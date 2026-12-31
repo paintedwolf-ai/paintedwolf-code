@@ -379,14 +379,19 @@ func TestCredentialMultiRootRecheckAndRootReplacement(t *testing.T) {
 
 	// A rotation of root A during root B's scan must be read before Await returns.
 	repochangetest.Settle(t, rootA)
-	var sawRootA, rotated atomic.Bool
+	var rotated atomic.Bool
 	var rotatedOnce sync.Once
 	files.index.onScan = func(rootPath, _ string) {
-		switch filepath.Clean(rootPath) {
-		case filepath.Clean(rootA):
-			sawRootA.Store(true)
-		case filepath.Clean(rootB):
+		if filepath.Clean(rootPath) == filepath.Clean(rootB) {
 			rotatedOnce.Do(func() {
+				testutil.WaitFor(t, "first value of root A is read", func() bool {
+					for _, v := range files.harvest.FileValues("proj-1") {
+						if v.Secret() == "root-a-v1-1111" {
+							return true
+						}
+					}
+					return false
+				})
 				if err := os.WriteFile(filepath.Join(rootA, ".env"), []byte("TOKEN=root-a-v2-3333\n"), 0o600); err != nil {
 					t.Errorf("rotate root A .env: %v", err)
 				}
@@ -395,9 +400,6 @@ func TestCredentialMultiRootRecheckAndRootReplacement(t *testing.T) {
 		}
 	}
 	testutil.FailErr(t, "await both roots", awaitCredentials(t.Context(), files))
-	if !sawRootA.Load() {
-		t.Fatal("root A was not scanned before replacement")
-	}
 	if !rotated.Load() {
 		t.Fatal("root B scan did not trigger root A rotation")
 	}

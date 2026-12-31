@@ -150,6 +150,18 @@ func TestSaveAtAStartWaitsForTheMessagesBeforeIt(t *testing.T) {
 	host, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "start again", err)
 	t.Cleanup(func() { _ = host.Close() })
+	// Each step of the save records how many messages were still open at that time.
+	for _, statement := range []string{
+		`CREATE TABLE save_steps (open_messages INTEGER NOT NULL)`,
+		`CREATE TRIGGER record_save_step AFTER UPDATE OF phase ON project_promotions
+			WHEN NEW.phase <> OLD.phase BEGIN
+				INSERT INTO save_steps SELECT COUNT(*) FROM prompt_submissions
+				WHERE project_id = NEW.project_id AND status <> 'complete';
+			END`,
+	} {
+		_, err = host.DB.ExecContext(t.Context(), statement)
+		testutil.FailErr(t, "record the steps of the save", err)
+	}
 	testutil.FailErr(t, "start recovered host", host.startRunners(t.Context()))
 	testutil.FailErr(t, "wait for the background", host.Server.WaitForBackground(t.Context()))
 	for i, id := range messages {
@@ -169,14 +181,11 @@ func TestSaveAtAStartWaitsForTheMessagesBeforeIt(t *testing.T) {
 	if string(published) != "idea" {
 		t.Fatalf("promoted idea.txt = %q, want %q", string(published), "idea")
 	}
-	var finishedBeforePromotion int
-	testutil.FailErr(t, "check submission ordering against promotion", host.DB.QueryRowContext(
-		t.Context(),
-		"SELECT COUNT(*) FROM prompt_submissions WHERE project_id = ? AND status = 'complete'",
-		projectID,
-	).Scan(&finishedBeforePromotion))
-	if finishedBeforePromotion != len(messages) {
-		t.Fatalf("completed submissions = %d, want %d", finishedBeforePromotion, len(messages))
+	var steps, early int
+	testutil.FailErr(t, "read the steps of the save", host.DB.QueryRowContext(t.Context(),
+		"SELECT COUNT(*), COUNT(*) FILTER (WHERE open_messages > 0) FROM save_steps").Scan(&steps, &early))
+	if steps == 0 || early != 0 {
+		t.Fatalf("%d of %d steps of the save ran before the messages were complete", early, steps)
 	}
 	var transcriptCount int
 	testutil.FailErr(t, "count settled chat messages", host.DB.QueryRowContext(
