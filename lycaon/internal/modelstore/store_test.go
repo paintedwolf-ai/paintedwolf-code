@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -58,11 +60,28 @@ func TestStageVerifyActivate(t *testing.T) {
 func TestDigestMismatchLeavesNothing(t *testing.T) {
 	s := newStore(t)
 	a := testArtifact(t, []byte("real"))
-	if err := s.Stage(newReader([]byte("wrong")), a); err == nil {
-		t.Fatal("expected digest mismatch error")
+	err := s.Stage(newReader([]byte("fake")), a)
+	if err == nil || !strings.Contains(err.Error(), "digest mismatch") {
+		t.Fatalf("Stage equal-length mismatched payload err = %v, want digest mismatch", err)
 	}
 	if s.Verified(a.Digest) {
 		t.Fatal("mismatched payload must not verify")
+	}
+	var leftover []string
+	walkErr := filepath.WalkDir(s.root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			leftover = append(leftover, path)
+		}
+		return nil
+	})
+	if walkErr != nil && !errors.Is(walkErr, os.ErrNotExist) {
+		t.Fatalf("walk store after rejected stage: %v", walkErr)
+	}
+	if len(leftover) != 0 {
+		t.Fatalf("digest mismatch left files in store: %v", leftover)
 	}
 }
 
