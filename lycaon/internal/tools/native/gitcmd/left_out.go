@@ -134,8 +134,10 @@ func (r leavingRead) excluded(ctx context.Context, args []string) ([]string, []b
 		}
 		before := len(excluded)
 		for _, name := range strings.Split(names.String(), "\x00") {
-			// Git may put an empty line between a commit and its files.
-			name = strings.TrimPrefix(name, "\n")
+			if args[0] == "log" || args[0] == "show" {
+				// Git may put an empty line between a commit and its files.
+				name = strings.TrimPrefix(name, "\n")
+			}
 			if args[0] == "status" && len(name) > 3 {
 				name = name[3:]
 			}
@@ -425,9 +427,12 @@ func (r leavingRead) shownObjects(ctx context.Context) (options []string, object
 func (r leavingRead) treeLines(ctx context.Context, args []string, base string, files sandbox.LeftOutFiles, out io.Writer) (*keptLines, error) {
 	lines := &keptLines{out: out, end: '\n'}
 	var names bytes.Buffer
-	if _, status, err := r.list(ctx, args, &names); err != nil || status != 0 {
-		// Git reports its own error for the form as written.
-		return lines, err
+	diagnostics, status, err := r.list(ctx, args, &names)
+	if err == nil && status != 0 {
+		err = fmt.Errorf("list the entries of a tree: status %d: %s", status, diagnostics)
+	}
+	if err != nil {
+		return nil, err
 	}
 	for _, name := range strings.Split(strings.TrimSuffix(names.String(), "\x00"), "\x00") {
 		lines.keep = append(lines.keep, !files.Leave(filepath.Join(base, filepath.FromSlash(name))))
