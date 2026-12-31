@@ -134,7 +134,6 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 
 	mounts := make(map[string]*rootMount, len(narrowed))
 	preparedRoots := make([]adapter.PreparedRoot, 0, len(narrowed))
-	attemptedMounts := make([]string, 0, len(narrowed))
 	rollback := func() error {
 		var errs []error
 		for _, m := range mounts {
@@ -147,8 +146,14 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 		}
 		_ = core.ReleaseView()
 		// A mount that could not be detached keeps its record, so startup recovery can still settle it.
-		active, checkErr := anyMountPathActive(attemptedMounts)
-		if checkErr != nil {
+		// The records name each mount by the resolved path the kernel lists.
+		recorded, checkErr := adapter.LoadRecordedConnections(runtimeViewDir)
+		attempted := make([]string, 0, len(recorded))
+		for _, rec := range recorded {
+			attempted = append(attempted, rec.MountPath)
+		}
+		active, tableErr := anyMountPathActive(attempted)
+		if checkErr = errors.Join(checkErr, tableErr); checkErr != nil {
 			errs = append(errs, checkErr)
 		} else if len(errs) == 0 && !active {
 			if rmErr := a.removeRuntimeDir(runtimeViewDir); rmErr != nil {
@@ -163,7 +168,6 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 		if custom := strings.TrimSpace(req.TargetRootDirs[g.RootID]); custom != "" {
 			mountDir = filepath.Clean(custom)
 		}
-		attemptedMounts = append(attemptedMounts, filepath.Clean(mountDir))
 		rm, mErr := a.mountSingleRoot(ctx, req.ViewID, runtimeViewDir, g, mountDir, absBacking, core)
 		if mErr != nil {
 			return nil, errors.Join(mErr, rollback())
