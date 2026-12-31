@@ -49,7 +49,7 @@ func (r reductionSynthesizer) schedule(ctx context.Context, sc *compaction.Simpl
 		return
 	}
 	_ = r.m.Gate.WithSessionTreeAdmission(ctx, info.ID, func() error {
-		if !m.Gate.MayDrain(token) {
+		if !r.m.Gate.MayDrain(token) {
 			return lifecycle.ErrStopping
 		}
 		started := r.m.Runner.Synthesis.Start(ctx, info.ID, func(workCtx context.Context) {
@@ -76,7 +76,7 @@ func (r reductionSynthesizer) run(ctx context.Context, token lifecycle.Turn, sc 
 	published := false
 	err := r.m.Runner.Execute(ctx, info.ID, func(publishCtx context.Context) error {
 		return r.m.Gate.WithSessionTreeAdmission(publishCtx, info.ID, func() error {
-			if !m.Gate.MayDrain(token) {
+			if !r.m.Gate.MayDrain(token) {
 				return lifecycle.ErrStopping
 			}
 			if compactErr == nil && (report.SessionCompacted || report.ChunksCompacted > 0) {
