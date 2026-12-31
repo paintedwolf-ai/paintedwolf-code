@@ -152,7 +152,9 @@ func TestDiscoverContentForStateDoesNotMutateInput(t *testing.T) {
 			Packages:   []LockedPackage{bPkg, aPkg},
 		}
 		before := append([]LockedPackage(nil), original.Packages...)
-		content, _, _, err := DiscoverContentForState(DeviceState{Desired: EmptyDesired(), Lock: original}, nil)
+		desired := EmptyDesired()
+		desired.Packs = []DesiredPack{{ID: "acme/b"}, {ID: "acme/a"}}
+		content, _, _, err := DiscoverContentForState(DeviceState{Desired: desired, Lock: original}, nil)
 		if err != nil {
 			t.Fatalf("DiscoverContentForState: %v", err)
 		}

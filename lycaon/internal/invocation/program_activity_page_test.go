@@ -357,7 +357,8 @@ func TestReceiptRevisionTracksScopedActivityDisplayChange(t *testing.T) {
 	}
 	searchBefore, err := f.recorder.SearchReceiptDocument(t.Context(), f.session, scoped, invocation.ReceiptSearch{Revision: before.Revision, Query: "@app/src/a.go", CaseSensitive: true, Limit: 10})
 	testutil.FailErr(t, "pinned search before rename", err)
-	if len(searchBefore.Matches) != 1 || searchBefore.Matches[0].Row != 0 {
+	// The header names the subject itself and again in its step.
+	if len(searchBefore.Matches) != 2 || searchBefore.Matches[0].Row != 0 || searchBefore.Matches[1].Row != 0 {
 		t.Fatalf("search matches before rename = %+v", searchBefore.Matches)
 	}
 
@@ -380,7 +381,7 @@ func TestReceiptRevisionTracksScopedActivityDisplayChange(t *testing.T) {
 	}
 	searchAfter, err := f.recorder.SearchReceiptDocument(t.Context(), f.session, scoped, invocation.ReceiptSearch{Revision: after.Revision, Query: "@code/src/a.go", CaseSensitive: true, Limit: 10})
 	testutil.FailErr(t, "pinned search after rename", err)
-	if len(searchAfter.Matches) != 1 || searchAfter.Matches[0].Row != 0 {
+	if len(searchAfter.Matches) != 2 || searchAfter.Matches[0].Row != 0 || searchAfter.Matches[1].Row != 0 {
 		t.Fatalf("search matches after rename = %+v", searchAfter.Matches)
 	}
 

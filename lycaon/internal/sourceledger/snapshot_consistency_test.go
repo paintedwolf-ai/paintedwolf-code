@@ -479,7 +479,14 @@ func TestReadViewSupportsQueryFileVersionsAndReviewPathHistory(t *testing.T) {
 	testutil.FailErr(t, "OpenReadView", err)
 	defer func() { _ = rv.Close() }()
 
-	// Concurrent write after ReadView snapshot opened.
+	// SQLite takes the snapshot of a read transaction at its first read.
+	opened, err := rv.History.QueryFileVersions(ctx, "p1", fileID, 0, 10)
+	testutil.FailErr(t, "first QueryFileVersions on ReadView", err)
+	if len(opened.Versions) != 1 {
+		t.Fatalf("versions before the concurrent write = %+v, want only v1", opened.Versions)
+	}
+
+	// Concurrent write after the ReadView took its snapshot.
 	mustRecord(t, store, ctx, RecordInput{
 		RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt"},
 		ProjectID:      "p1",

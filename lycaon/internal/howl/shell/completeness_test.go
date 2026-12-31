@@ -336,13 +336,13 @@ func TestRecordCompletenessCrossAliasCoverageAndRevocation(t *testing.T) {
 	// Graph coverage on main stays completely separate from record coverage.
 	stdout.Reset()
 	testutil.FailErr(t, "read main graph coverage", s.script(ctx, strings.NewReader("SELECT count(*) FROM main.coverage;")))
-	if strings.TrimSpace(stdout.String()) != "0" {
-		t.Fatalf("graph main.coverage count = %q, want 0", stdout.String())
+	if strings.TrimSpace(stdout.String()) != "1" {
+		t.Fatalf("graph main.coverage count = %q, want only its own row", stdout.String())
 	}
 	stdout.Reset()
-	testutil.FailErr(t, "read main graph coverage rows", s.script(ctx, strings.NewReader("SELECT relation, reason FROM main.coverage;")))
-	if strings.TrimSpace(stdout.String()) != "" {
-		t.Fatalf("graph main.coverage leaked rows: %q", stdout.String())
+	testutil.FailErr(t, "read main graph coverage rows", s.script(ctx, strings.NewReader("SELECT path, relation FROM main.coverage;")))
+	if strings.TrimSpace(stdout.String()) != "a.py|calls" {
+		t.Fatalf("graph main.coverage rows = %q, want only a.py|calls", stdout.String())
 	}
 
 	// Revoking rootB blocks both data and count queries against rec.coverage
