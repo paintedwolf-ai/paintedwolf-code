@@ -136,7 +136,7 @@ func TestDeclaredEvidenceMatchesAFourDigitPIN(t *testing.T) {
 		t.Fatal("guessed evidence must not have a lower floor than declared evidence")
 	}
 	const pin = "8429"
-	managed := harvestMatcher(t, HarvestedValue{
+	managed := matcherWithHarvest(t, HarvestedValue{
 		Name: "vault pin", Secret: pin,
 		RuleID: ManagedRuleID, Title: "Managed PIN",
 		Source: SourceRememberedMatch, NonDisclosable: true,
