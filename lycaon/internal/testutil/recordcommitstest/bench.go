@@ -272,12 +272,14 @@ func Relations(edit ...func(map[recordrelations.Name]*recordrelations.WriteSpec)
 
 // Operations are the writes of Relations, and the shared resource that a test
 // adds beside them.
-var Operations = []string{"shared_findings.insert", "host_resources.insert", "host_resources.share"}
+func Operations() []string {
+	return []string{"shared_findings.insert", "host_resources.insert", "host_resources.share"}
+}
 
 // Reach reads every kind and has the Operations.
 func Reach(session string) *recordrelations.Reach {
 	granted := map[string]bool{}
-	for _, op := range Operations {
+	for _, op := range Operations() {
 		granted[op] = true
 	}
 	return &recordrelations.Reach{

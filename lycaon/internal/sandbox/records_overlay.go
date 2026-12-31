@@ -16,7 +16,6 @@ type OverlayTranslationReason string
 const (
 	OverlayErrMissingSuccessor   OverlayTranslationReason = "missing_permission_successor"
 	OverlayErrAmbiguousSuccessor OverlayTranslationReason = "ambiguous_permission_successor"
-	OverlayErrUnknownSelector    OverlayTranslationReason = "unknown_selector"
 )
 
 // OverlayTranslationError is a typed diagnostic returned at load when a
@@ -44,7 +43,9 @@ func (e *OverlayTranslationError) Error() string {
 // inventory using matchToolPattern, then maps each match through the single
 // authoritative catalog-closed mapping from ResolveReleasedToolOperations.
 // Neither newly added live contracts nor future retirements expand the frozen
-// wildcard set. Current live denials remain separate and are preserved.
+// wildcard set. A selector that matches no released tool denies a live tool, an
+// MCP tool or a program, and translates to nothing; toolvocab.ValidateProfiles
+// refuses one that names nothing at all.
 func TranslateReleasedSelectors(
 	selectors []string,
 	inventory []string,
@@ -86,11 +87,6 @@ func TranslateReleasedSelectors(
 		if sel == "" {
 			continue
 		}
-		// MCP dynamic prefix denials are preserved as live tool denials.
-		if strings.HasPrefix(sel, "mcp_") {
-			continue
-		}
-
 		// Expand selector strictly against the frozen released inventory.
 		var matches []string
 		for _, toolName := range inventory {
@@ -98,25 +94,6 @@ func TranslateReleasedSelectors(
 				matches = append(matches, toolName)
 			}
 		}
-		if len(matches) == 0 {
-			if !strings.Contains(sel, "*") {
-				// Current live tool outside v1.0.2: keep separate as a live denial.
-				if _, ok := toolcontract.Lookup(sel); ok {
-					continue
-				}
-				return nil, &OverlayTranslationError{
-					Selector: sel,
-					Reason:   OverlayErrUnknownSelector,
-					Detail:   "selector matches no frozen v1.0.2 released tool or current live tool contract",
-				}
-			}
-			return nil, &OverlayTranslationError{
-				Selector: sel,
-				Reason:   OverlayErrUnknownSelector,
-				Detail:   "wildcard selector matches no tool in the frozen v1.0.2 released inventory",
-			}
-		}
-
 		for _, matched := range matches {
 			if ops := toolToOps[matched]; len(ops) > 0 {
 				for _, op := range ops {

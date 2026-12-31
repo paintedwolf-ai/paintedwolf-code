@@ -118,7 +118,6 @@ func (c *recordCommit) approve(ctx context.Context, requests []recordrelations.W
 			return err
 		}
 	}
-	c.moveActs()
 	for _, act := range c.acts {
 		if err := r.Boundary.judge(ctx, act); err != nil {
 			return err
@@ -129,11 +128,7 @@ func (c *recordCommit) approve(ctx context.Context, requests []recordrelations.W
 		if err != nil || approval == "" {
 			return err
 		}
-		if err := answered(ctx, approval); err != nil {
-			return err
-		}
-		c.moveActs()
-		return nil
+		return answered(ctx, approval)
 	})
 }
 
@@ -152,16 +147,10 @@ func (c *recordCommit) actsOf(requests []recordrelations.WriteRequest) error {
 		c.acts = append(c.acts, &policyAct{
 			tool: tool, profileID: tc.ProfileID(), args: args, tc: &tc,
 			refused: func(err error) error { return refusedRequest(request, err) },
+			source:  func() tools.InvocationSource { return c.tc.Source },
 		})
 	}
 	return nil
-}
-
-// moveActs gives the acts the folders that the call has now.
-func (c *recordCommit) moveActs() {
-	for _, act := range c.acts {
-		act.tc.Source = c.tc.Source
-	}
 }
 
 // requestContext is the tool call's context without what belongs to the command
@@ -179,10 +168,14 @@ func requestContext(tc tools.ToolContext, tool string) tools.ToolContext {
 // It returns nothing when no act needed a card.
 func (r *Records) ask(ctx context.Context, tc tools.ToolContext, open []*policyAct) (string, error) {
 	reviews := make([]*hitl.PreparedApproval, 0, len(open))
+	var first *policyAct
 	for _, act := range open {
 		_, err := r.Approvals.awaitApproval(hitl.WithApprovalPreparation(ctx), act.tool, act.args, act.tc, act.decision.Approval, act.confine)
 		var review *hitl.PreparedApproval
 		if errors.As(err, &review) {
+			if first == nil {
+				first = act
+			}
 			reviews = append(reviews, review)
 			continue
 		}
@@ -194,7 +187,7 @@ func (r *Records) ask(ctx context.Context, tc tools.ToolContext, open []*policyA
 		return "", nil
 	}
 	approval, err := r.reviewCommit(ctx, tc, reviews)
-	return approval, open[0].refuse(err)
+	return approval, first.refuse(err)
 }
 
 func (r *Records) reviewCommit(ctx context.Context, tc tools.ToolContext, reviews []*hitl.PreparedApproval) (string, error) {

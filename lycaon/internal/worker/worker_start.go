@@ -17,9 +17,11 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -249,7 +251,7 @@ func (s *WorkerStarts) completeTask(ctx context.Context, tctx tools.ToolContext,
 	if err := ApplyEnqueueDefaults(task, home, s.deps.Workers); err != nil {
 		return err
 	}
-	return s.deps.Queue.PrepareEnqueue(ctx, "", task)
+	return runstate.RefuseToolCall(toolcontract.ToolTask, s.deps.Queue.PrepareEnqueue(ctx, "", task))
 }
 
 // completeWorker settles which worker the job runs on. Without a name the
@@ -288,6 +290,7 @@ func (s *WorkerStarts) Start(ctx context.Context, p PreparedStart) (StartedWorke
 	err := s.deps.Queue.CommitStart(ctx, p.Task, func(tx *sql.Tx) error {
 		round, err := s.StartTx(ctx, tx, p)
 		started.Worker = round.Worker
+		started.Task.WorkerRecordID, started.Task.WorkerName = round.WorkerID, round.Worker
 		return err
 	})
 	var prior *AlreadyStartedError
@@ -295,8 +298,12 @@ func (s *WorkerStarts) Start(ctx context.Context, p PreparedStart) (StartedWorke
 		return s.alreadyStarted(ctx, p.actor(), prior.Task)
 	}
 	if err != nil {
-		return StartedWorker{}, err
+		return StartedWorker{}, runstate.RefuseToolCall(toolcontract.ToolTask, err)
 	}
+	if p.Subject != nil {
+		started.Task.ReviewOf = p.Subject.ResultID
+	}
+	started.Task.WorkspaceKind = workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{Task: &started.Task}).Kind
 	if p.Subject != nil {
 		s.deps.Reviews.NoteReviewAccounted(p.actor().SessionID, p.Subject.JobID)
 		started.Reviewed = resultWorkerState(ctx, s.deps.Reviews, p.actor(), p.Subject.ResultID)
@@ -324,6 +331,9 @@ func (s *WorkerStarts) StartTx(ctx context.Context, tx *sql.Tx, p PreparedStart)
 				}
 			}
 			return s.deps.Queue.InsertTaskTx(ctx, tx, p.Task)
+		},
+		AnnounceJob: func(ctx context.Context, tx *sql.Tx) error {
+			return s.deps.Queue.AnnounceTaskTx(ctx, tx, p.Task.ID)
 		},
 	}
 	if planned := p.Planned; planned != nil {
@@ -361,4 +371,30 @@ func (s *WorkerStarts) StartTx(ctx context.Context, tx *sql.Tx, p PreparedStart)
 		return StartedRound{}, err
 	}
 	return StartedRound{WorkerID: start.Worker.WorkerID, Worker: start.Worker.Name, Round: start.Round.Ordinal}, nil
+}
+
+// StartOutcome is what a start did, as typed facts. The task tool and an
+// inserted workers row both answer with it, and the text about a started worker
+// is rendered from it.
+type StartOutcome struct {
+	WorkerID  string `json:"worker_id"`
+	Worker    string `json:"worker"`
+	AgentType string `json:"agent_type"`
+	ScopeMode string `json:"scope_mode"`
+	// Outcome is workerStarted, or workerQueued while it waits for the workers
+	// it follows.
+	Outcome string `json:"outcome"`
+	Round   int64  `json:"round"`
+	JobID   string `json:"job_id"`
+}
+
+func startOutcome(start PreparedStart, round StartedRound) StartOutcome {
+	outcome := workerStarted
+	if len(start.Task.AfterWorkers) > 0 {
+		outcome = workerQueued
+	}
+	return StartOutcome{
+		WorkerID: round.WorkerID, Worker: round.Worker, AgentType: start.Task.AgentType,
+		ScopeMode: string(start.Task.EffectiveScope().Mode), Outcome: outcome, Round: round.Round, JobID: start.Task.ID,
+	}
 }

@@ -289,6 +289,8 @@ func settleRoundRow(ctx context.Context, q *db.Queries, params db.SettleWorkerRo
 
 func buildContinuationTask(settled *api.WorkerTask, nextJobID string) api.WorkerTask {
 	scope, files := roundFocus(api.TaskScope{Mode: settled.EffectiveScope().Mode}, nil, workerrecords.Worker{}, settled)
+	// Only a worker's first round names what the worker starts on.
+	scope.BaseOverlayID = ""
 	next := api.WorkerTask{
 		ID:              nextJobID,
 		ProjectID:       settled.ProjectID,
