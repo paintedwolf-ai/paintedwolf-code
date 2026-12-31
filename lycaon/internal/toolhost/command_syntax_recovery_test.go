@@ -67,6 +67,7 @@ const (
 	mendedGo  = "package p\n\nfunc g() {}\n"
 	soundPy   = "def f():\n    pass\n\ndef g():\n    pass\n"
 	brokenPy  = "def f():\n    pass\n\ndef g(:\n    pass\n"
+	notes     = "Things to do (first:\n- call { them }) back\n- write [ a letter\n"
 	worsePy   = "def f(:\n    pass\n\ndef g(:\n    pass\n"
 	soundJSON = "{\"a\": 1}\n"
 )
@@ -183,6 +184,9 @@ func TestThePythonWriteCheckIsOnlyForNewContentOfTheProject(t *testing.T) {
 		"move and mend":             {`os.rename('broken.go', 'moved.go'); open('moved.go', 'w').write(` + "'''" + mendedGo + "'''" + `)`, false, map[string]string{"moved.go": mendedGo, "broken.go": ""}},
 		"move and mend in part":     {`os.rename('worse.py', 'moved.py'); open('moved.py', 'w').write(` + "'''" + brokenPy + "'''" + `)`, false, map[string]string{"moved.py": brokenPy, "worse.py": ""}},
 		"move and break":            {`os.rename('sound.go', 'moved.go'); open('moved.go', 'w').write(` + "'''" + brokenGo + "'''" + `)`, true, map[string]string{"moved.go": "", "sound.go": soundGo}},
+		"move notes and break":      {`os.rename('notes.txt', 'moved.go'); open('moved.go', 'w').write(` + "'''" + brokenGo + "'''" + `)`, true, map[string]string{"moved.go": "", "notes.txt": notes}},
+		"move Python and break":     {`os.rename('worse.py', 'moved.go'); open('moved.go', 'w').write(` + "'''" + brokenGo + "'''" + `)`, true, map[string]string{"moved.go": "", "worse.py": worsePy}},
+		"move notes to sound Go":    {`os.rename('notes.txt', 'moved.go'); open('moved.go', 'w').write(` + "'''" + soundGo + "'''" + `)`, false, map[string]string{"moved.go": soundGo, "notes.txt": ""}},
 		"break, then mend":          {`open('sound.go', 'w').write('package'); open('sound.go', 'w').write(` + "'''" + mendedGo + "'''" + `)`, false, map[string]string{"sound.go": mendedGo}},
 		"break, then fail":          {`open('sound.go', 'w').write('package'); raise SystemExit(3)`, false, map[string]string{"sound.go": soundGo}},
 		"break after another place": {`open('mended.go', 'w').write(` + "'''" + mendedGo + "'''" + `); open('sound.go', 'w').write('package')`, true, map[string]string{"sound.go": soundGo, "mended.go": ""}},
@@ -194,7 +198,7 @@ func TestThePythonWriteCheckIsOnlyForNewContentOfTheProject(t *testing.T) {
 			f.Configure = func(tc *tools.ToolContext) {
 				tc.Effects.ReportTerminalStop = func(reject *toolrejection.ToolReject) { stop = reject }
 			}
-			for file, content := range map[string]string{"sound.go": soundGo, "broken.go": brokenGo, "worse.py": worsePy} {
+			for file, content := range map[string]string{"sound.go": soundGo, "broken.go": brokenGo, "worse.py": worsePy, "notes.txt": notes} {
 				testutil.FailErr(t, "seed "+file, os.WriteFile(filepath.Join(f.Dir, file), []byte(content), 0o600))
 			}
 			_, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": "import os\n" + program.code}, runner.Run)
