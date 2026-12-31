@@ -46,6 +46,8 @@ disable:
 	testutil.FailErr(t, "load profile", err)
 	seed := EmptyDesired()
 	seed = setPackRow(seed, DesiredPack{ID: "acme/basic", Enabled: boolPtr(true)})
+	seed = setPackRow(seed, DesiredPack{ID: "painted-wolf/options", Enabled: boolPtr(true)})
+	seed = setPackRow(seed, DesiredPack{ID: "acme/other", Enabled: boolPtr(true)})
 	desired := loaded.ApplyTo(seed)
 
 	wantDisabled := []string{
@@ -66,13 +68,25 @@ disable:
 		}
 	}
 
-	wantPacks := map[string]bool{"acme/basic": true, "painted-wolf/options": true, "acme/other": true}
+	wantPackEnabled := map[string]bool{
+		"acme/basic":           true,
+		"painted-wolf/options": false,
+		"acme/other":           false,
+	}
 	for _, p := range desired.Packs {
-		if !wantPacks[p.ID] {
+		want, ok := wantPackEnabled[p.ID]
+		if !ok {
 			t.Errorf("unit id %q written as a pack row, want disabled entry", p.ID)
+			continue
+		}
+		if p.Enabled == nil || *p.Enabled != want {
+			t.Errorf("pack %q Enabled = %v, want %v", p.ID, p.Enabled, want)
+		}
+		if PackEnabled(desired, p.ID) != want {
+			t.Errorf("PackEnabled(desired, %q) = %v, want %v", p.ID, PackEnabled(desired, p.ID), want)
 		}
 	}
-	if len(desired.Packs) != len(wantPacks) {
-		t.Errorf("packs = %d rows, want %d", len(desired.Packs), len(wantPacks))
+	if len(desired.Packs) != len(wantPackEnabled) {
+		t.Errorf("packs = %d rows, want %d", len(desired.Packs), len(wantPackEnabled))
 	}
 }
