@@ -335,17 +335,17 @@ var workerViews = []invariants.Invariant{{
 		}
 	},
 }, {
-	Name:  "worker-result-files-built-in-one-place",
-	Claim: "overlayplan.ResultFiles is constructed in one production function (worker.MergeService.ResultFiles) so merge planning and landing agree on the files a result changes.",
+	Name:  "worker-result-rounds-grouped-in-one-place",
+	Claim: "overlayplan.LatestResult is constructed in one production function (workerroster.Source.LatestResults) so the merge plan and a promotion preview agree on the rounds that land with a result.",
 	Anchors: []invariants.Anchor{
-		invariants.Decl("internal/overlayplan", "ResultFiles"),
-		invariants.Func("internal/worker", "MergeService.ResultFiles"),
+		invariants.Decl("internal/overlayplan", "LatestResult"),
+		invariants.Func("internal/workerroster", "Source.LatestResults"),
 	},
 	Check: func(r *invariants.Run) {
 		const (
-			ownerPkg = "github.com/lycaon/lycaon/internal/worker"
-			ownerFn  = "ResultFiles"
-			filesPkg = "github.com/lycaon/lycaon/internal/overlayplan"
+			ownerPkg = "github.com/lycaon/lycaon/internal/workerroster"
+			ownerFn  = "LatestResults"
+			planPkg  = "github.com/lycaon/lycaon/internal/overlayplan"
 		)
 		for _, pkg := range r.TypedPackages(invariants.Source...) {
 			for _, f := range pkg.Files {
@@ -365,8 +365,8 @@ var workerViews = []invariants.Invariant{{
 							return true
 						}
 						if named, ok := pkg.Info.TypeOf(lit).(*types.Named); ok && named.Obj() != nil && named.Obj().Pkg() != nil &&
-							named.Obj().Pkg().Path() == filesPkg && named.Obj().Name() == "ResultFiles" {
-							r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel + ":" + fn.Name.Name}, "constructs overlayplan.ResultFiles outside worker.MergeService.ResultFiles")
+							named.Obj().Pkg().Path() == planPkg && named.Obj().Name() == "LatestResult" {
+							r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel + ":" + fn.Name.Name}, "constructs overlayplan.LatestResult outside workerroster.Source.LatestResults")
 						}
 						return true
 					})

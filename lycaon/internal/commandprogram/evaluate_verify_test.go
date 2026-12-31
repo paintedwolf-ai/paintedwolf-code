@@ -102,7 +102,7 @@ func TestCheckVerdictFollowsWhatItJudges(t *testing.T) {
 			f := newEvalFixture(t)
 			out, checks, err := runChecked(t, f, c.program, testDeclaredCheck)
 			if err != nil && c.verdict != unverifiable {
-				t.Fatal(err)
+				testutil.FailErr(t, "run checked program", err)
 			}
 			got := checks.Verdict()
 			if got.Verdict != c.verdict || got.Text != c.text || got.Status != c.checkStatus {

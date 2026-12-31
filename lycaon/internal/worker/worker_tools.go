@@ -326,7 +326,7 @@ type workerHistoryResult struct {
 	Worker      string                 `json:"worker"`
 	AgentType   string                 `json:"agent_type"`
 	ScopeMode   string                 `json:"scope_mode"`
-	State       workerstate.State      `json:"state"`
+	State       api.WorkerState        `json:"state"`
 	Reason      workerstate.Reason     `json:"reason,omitempty"`
 	Brief       string                 `json:"brief"`
 	Rounds      []workerHistoryRound   `json:"rounds"`
@@ -403,19 +403,19 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 }
 
 // instructRefusalCode names the state an instruction cannot reach.
-func instructRefusalCode(state workerstate.State) (policycode.Code, bool) {
+func instructRefusalCode(state api.WorkerState) (policycode.Code, bool) {
 	switch state {
-	case workerstate.Asking:
+	case api.WorkerStateAsking:
 		return policycode.InstructWorkerAsking, true
-	case workerstate.Waiting:
+	case api.WorkerStateWaiting:
 		return policycode.InstructWorkerWaiting, true
-	case workerstate.Planned:
+	case api.WorkerStatePlanned:
 		return policycode.InstructWorkerPlanned, true
-	case workerstate.Recovering:
+	case api.WorkerStateRecovering:
 		return policycode.InstructWorkerRecovering, true
-	case workerstate.Closed:
+	case api.WorkerStateClosed:
 		return policycode.InstructWorkerClosed, true
-	case workerstate.Working, workerstate.Delivered, workerstate.Idle, workerstate.Failed:
+	case api.WorkerStateWorking, api.WorkerStateDelivered, api.WorkerStateIdle, api.WorkerStateFailed:
 	}
 	return policycode.Code{}, false
 }
@@ -463,10 +463,10 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 		if refusal.View.Reason != workerstate.ReasonNone {
 			data["reason"] = string(refusal.View.Reason)
 		}
-		if refusal.View.State == workerstate.Waiting {
+		if refusal.View.State == api.WorkerStateWaiting {
 			data["worker_run_paused"] = refusal.View.Reason == workerstate.ReasonRunPaused
 		}
-		if refusal.View.State == workerstate.Recovering {
+		if refusal.View.State == api.WorkerStateRecovering {
 			data["worker_workspace_unreadable"] = refusal.Recovery == workerstate.RecordUnavailable
 		}
 		switch refusal.Op {

@@ -165,7 +165,7 @@ func TestWorkerCopyAdmissionAgreement(t *testing.T) {
 	contractcheck.FailErr(t, "new promote reader", err)
 
 	for _, cell := range derivedWorkerStateMatrix() {
-		if cell.view.State == workerstate.Delivered && !cell.facts.OpenChanges {
+		if cell.view.State == api.WorkerStateDelivered && !cell.facts.OpenChanges {
 			continue
 		}
 		block, err := inject.RenderTurnStateBlock(context.Background(), renderer, "sess-admit", inject.TurnStateInjectInput{
@@ -235,7 +235,7 @@ func TestWorkerCopyAdmissionAgreement(t *testing.T) {
 		Worker: "w-live", Instructions: "go", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 	}, nil)
 	var ref *workerops.Refusal
-	if !errors.As(err, &ref) || ref.View.State != workerstate.Asking || !ref.View.Admits(workerstate.OpAnswer) {
+	if !errors.As(err, &ref) || ref.View.State != api.WorkerStateAsking || !ref.View.Admits(workerstate.OpAnswer) {
 		t.Fatalf("expected asking refusal admitting answer, got %v", err)
 	}
 	delete(decs, "child")

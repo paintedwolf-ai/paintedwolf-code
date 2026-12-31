@@ -309,7 +309,7 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 	// Turn 3: hiding the external selector queues project.posture.changed; reverting before consumption drops it.
 	externalHidden = true
 	if _, err := prof.CompileMachine(ctx, sess, "implement"); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "prof.CompileMachine failed", err)
 	}
 	if got := kicks.TakePendingKickIDUnless(sess.ID, nil); got != "coordinator-posture-changed" {
 		t.Fatalf("pending kick after external hidden = %q want coordinator-posture-changed", got)
@@ -324,11 +324,11 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 	// Toggle true -> false -> true before consumption drops the no-op notice.
 	externalHidden = false
 	if _, err := prof.CompileMachine(ctx, sess, "implement"); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "prof.CompileMachine failed", err)
 	}
 	externalHidden = true
 	if _, err := prof.CompileMachine(ctx, sess, "implement"); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "prof.CompileMachine failed", err)
 	}
 	if _, ok := kicks.PeekPendingKickID(sess.ID); ok {
 		t.Fatal("reverted external selector visibility left a pending notice")
