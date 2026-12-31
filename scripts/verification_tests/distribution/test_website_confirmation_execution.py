@@ -60,3 +60,13 @@ class WebsitePublicationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "not verified"):
                 confirmation.wait_for_website("https://paintedwolf.ai", self.expected, seconds=0, legacy_catalog=True)
         self.assertEqual(get.call_count, 1)
+
+    def test_non_object_json_receipt_raises_value_error_and_retries(self):
+        for bad in ([], 123, "receipt", None):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                confirmation.validate_website_receipt(bad, self.expected)
+        responses = [Response(b"[]"), Response(b"123"), Response(self.receipt), Response(self.page)]
+        with patch.object(confirmation.urllib.request, "urlopen", side_effect=responses) as get, \
+                patch.object(confirmation.time, "sleep"):
+            confirmation.wait_for_website("https://paintedwolf.ai", self.expected, seconds=30, legacy_catalog=True)
+        self.assertEqual(get.call_count, 4)

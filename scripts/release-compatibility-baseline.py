@@ -45,15 +45,21 @@ def stable_version(release):
     return published_version(release, "stable")
 
 
-def same_release_commit(source_ref, tag):
+def resolve_commit(revision):
     try:
-        shas = subprocess.check_output(
-            ["git", "rev-parse", "--verify", source_ref + "^{commit}", "refs/tags/" + tag + "^{commit}"],
-            text=True,
-        ).splitlines()
+        sha = subprocess.check_output(
+            ["git", "rev-parse", "--verify", revision],
+            stderr=subprocess.DEVNULL, text=True,
+        ).strip()
     except (subprocess.CalledProcessError, OSError):
-        return False
-    return len(shas) == 2 and bool(re.fullmatch(r"[0-9a-f]{40}", shas[0])) and shas[0] == shas[1]
+        return None
+    return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else None
+
+
+def same_release_commit(source_ref, tag):
+    source_sha = resolve_commit(source_ref + "^{commit}")
+    tag_sha = resolve_commit("refs/tags/" + tag + "^{commit}")
+    return source_sha is not None and source_sha == tag_sha
 
 
 def resolve(release, candidate_ref="HEAD", publish=True):

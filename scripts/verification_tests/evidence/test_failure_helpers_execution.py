@@ -65,6 +65,7 @@ func fixture(t *testing.T) {
             "benchmark receiver": "if err != nil {\n\t\tb.Fatal(err)\n\t}",
             "single line": "if err != nil { t.Fatal(err) }",
             "inside an expression": "defer func() { t.Fatal( err ) }()",
+            "multi-line call": "if err != nil {\n\t\tt.Fatal(\n\t\t\terr,\n\t\t)\n\t}",
         }
         for name, statement in forms.items():
             with self.subTest(form=name), tempfile.TemporaryDirectory() as directory:
@@ -80,6 +81,8 @@ func fixture(t *testing.T) {
             't.Fatalf("run: %v", err)',
             "log.Fatal(err)",
             "// t.Fatal(err) is refused.",
+            'msg := "t.Fatal(err)"',
+            "raw := `t.Fatal(err)`",
         ]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
