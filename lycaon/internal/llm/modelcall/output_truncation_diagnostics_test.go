@@ -231,3 +231,17 @@ func TestOutputTruncationDiagnosticsConcurrentSameID(t *testing.T) {
 		t.Fatal(msg)
 	}
 }
+
+func TestLowOutputCeilingRequiresKnownProviderLimit(t *testing.T) {
+	t.Parallel()
+
+	effective, ceiling, low := modelcall.LowOutputCeiling(modelinfo.Entry{MaxTokens: 4096})
+	if low || effective != 0 || ceiling != 0 {
+		t.Fatalf("unknown provider limit returned effective=%d ceiling=%d low=%v, want 0/0/false", effective, ceiling, low)
+	}
+
+	effective, ceiling, low = modelcall.LowOutputCeiling(modelinfo.Entry{MaxTokens: 4096, ProviderMaxTokens: 16384})
+	if !low || effective != 4096 || ceiling != 16384 {
+		t.Fatalf("known provider limit returned effective=%d ceiling=%d low=%v, want 4096/16384/true", effective, ceiling, low)
+	}
+}

@@ -32,5 +32,5 @@ func RestoreNativeTrash(source string, destination Location, expected string) er
 	if err := renameNoReplace(unix.AT_FDCWD, source, parent.fd, parent.name); err != nil {
 		return err
 	}
-	return fsyncFD(parent.fd)
+	return syncParentFD(parent.fd)
 }

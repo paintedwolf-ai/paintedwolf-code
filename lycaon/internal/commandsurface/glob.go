@@ -182,6 +182,29 @@ type globber struct {
 	files      GlobFiles
 	maxMatches int
 	visitsLeft int
+	refusal    error
+}
+
+// globRefusal marks a directory refusal that may be skipped after a wildcard
+// when another candidate matches, and surfaced only when written literally
+// before the first wildcard or when nothing matches.
+type globRefusal interface {
+	GlobRefusal() bool
+}
+
+func isGlobRefusal(err error) bool {
+	var r globRefusal
+	return errors.As(err, &r) && r.GlobRefusal()
+}
+
+func (g *globber) skipRefused(err error) bool {
+	if !isGlobRefusal(err) {
+		return false
+	}
+	if g.refusal == nil {
+		g.refusal = err
+	}
+	return true
 }
 
 // expand matches one pattern component by component.
@@ -194,12 +217,25 @@ func (g *globber) expand(pattern string) ([]string, error) {
 		pattern = strings.TrimLeft(pattern, "/")
 	}
 	components := strings.Split(pattern, "/")
+	seenWildcard := false
 	for k, component := range components {
+		if GlobActive(component) {
+			seenWildcard = true
+		}
 		last := k == len(components)-1
 		var next []string
 		for _, base := range candidates {
 			found, err := g.component(base, component, last && !dirOnly)
 			if err != nil {
+				if seenWildcard && g.skipRefused(err) {
+					continue
+				}
+				// An absolute grant can start below unreadable ancestors. Carry
+				// only the spelling until the next explicit path checks its scope.
+				if !seenWildcard && !last && strings.HasPrefix(base, "/") && !GlobActive(components[k+1]) && isGlobRefusal(err) {
+					next = append(next, joinGlob(base, unescapeGlob(component)))
+					continue
+				}
 				return nil, err
 			}
 			next = append(next, found...)
@@ -209,7 +245,7 @@ func (g *globber) expand(pattern string) ([]string, error) {
 		}
 		candidates = next
 		if len(candidates) == 0 {
-			return nil, nil
+			return nil, g.refusal
 		}
 	}
 	if dirOnly {
@@ -253,6 +289,9 @@ func (g *globber) component(base, component string, last bool) ([]string, error)
 			continue
 		}
 		if out, err = g.admitted(out, joinGlob(base, name)); err != nil {
+			if g.skipRefused(err) {
+				continue
+			}
 			return nil, err
 		}
 	}
@@ -279,6 +318,9 @@ func (g *globber) globstar(base string, last bool) ([]string, error) {
 	walk = func(dir string) error {
 		entries, err := g.readDir(dir)
 		if err != nil {
+			if g.skipRefused(err) {
+				return nil
+			}
 			return err
 		}
 		for _, entry := range entries {
@@ -288,6 +330,9 @@ func (g *globber) globstar(base string, last bool) ([]string, error) {
 			candidate := joinGlob(dir, entry.Name)
 			ok, err := g.files.Admit(g.ctx, candidate)
 			if err != nil {
+				if g.skipRefused(err) {
+					continue
+				}
 				return err
 			}
 			if !ok {

@@ -74,9 +74,7 @@ type toolCaptures struct {
 type toolResultProjection struct {
 	reject  *toolrejection.ToolReject
 	content string
-	// outputBanner is the host notice that ends content, if the fit appended one.
-	outputBanner string
-	facts        guidance.ToolResultFacts
+	facts   guidance.ToolResultFacts
 	// limit records how session output limits cut what the model receives.
 	limit agentpresence.OutputLimit
 }
@@ -90,11 +88,9 @@ func (p toolResultProjection) withCode(code policycode.Code) toolResultProjectio
 // invoked records whether the action started.
 type toolInvocation struct {
 	content string
-	// outputBanner is the host notice the output fit appended to content.
-	outputBanner string
-	facts        guidance.ToolResultFacts
-	reject       *guidance.Refusal
-	invoked      bool
+	facts   guidance.ToolResultFacts
+	reject  *guidance.Refusal
+	invoked bool
 	// hostAnswered marks a result produced before the subsystem owner ran.
 	hostAnswered     bool
 	receipt          *api.InvocationReceipt
@@ -108,7 +104,7 @@ type toolInvocation struct {
 // [OAR-OPS-6] Parallel captures cannot deliver content withheld by policy.
 func (t *toolInvocation) replaceContent(content string) {
 	t.content = content
-	t.outputBanner = ""
+	t.facts.HostNote = ""
 	t.facts.ContentReplaced = true
 	t.captures = toolCaptures{}
 	for i := range t.facts.Feedback {
@@ -127,7 +123,7 @@ func (t toolInvocation) refusedBy(reject *guidance.Refusal) toolInvocation {
 		return t
 	}
 	t.content = reject.Body
-	t.outputBanner = ""
+	t.facts.HostNote = ""
 	// The final refusal selects the card; earlier observations remain attached.
 	t.facts = reject.Facts.Merge(t.facts)
 	t.reject = reject

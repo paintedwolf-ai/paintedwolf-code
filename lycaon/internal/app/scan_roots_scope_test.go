@@ -31,8 +31,8 @@ func seedAppScopeTestScans(t *testing.T, ctx context.Context, sqlStore *scanbase
 	seedScan := func(id, assessID, scanner string, target api.ScanTargetKind, targetPaths []string, baseSnap string, findings []api.SecurityFinding, warnings []api.ScanWarning, at time.Time) {
 		t.Helper()
 		rec := api.CodeScan{
-			ID: id, AssessmentID: assessID, CanonicalPath: canonicalPath,
-			SourceSnapshotID: "snap-" + id, ScannerID: scanner,
+			ScanSource: api.ScanSource{SourceSnapshotID: "snap-" + id, SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
+			ID:         id, AssessmentID: assessID, CanonicalPath: canonicalPath, ScannerID: scanner,
 			Categories: []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
 			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 			TargetKind: target, TargetPaths: targetPaths,
@@ -42,7 +42,6 @@ func seedAppScopeTestScans(t *testing.T, ctx context.Context, sqlStore *scanbase
 				FingerprintScheme: api.ScanFingerprintScheme,
 			},
 			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 			CreatedAt: at,
 		}
 		testutil.FailErr(t, "insert "+id, sqlStore.Runs.Insert(ctx, rec, targetPaths, baseSnap))
@@ -98,13 +97,6 @@ func seedAppScopeTestScans(t *testing.T, ctx context.Context, sqlStore *scanbase
 		ID: "pass-part", CanonicalPath: canonicalPath, Scanners: []string{"opengrep", "gitleaks"},
 		Trigger: api.ScanTriggerManual, RequestedAt: t0.Add(time.Minute), RequiredRoots: reqRoots, StartOrder: 2,
 	}))
-	for _, link := range []struct{ passID, scanID string }{
-		{"pass-base", "scan-base"},
-		{"pass-part", "scan-part"},
-		{"pass-part", "scan-zero"},
-	} {
-		testutil.FailErr(t, "bind "+link.scanID, sqlStore.FullPasses.BindFullPassScan(ctx, link.passID, link.scanID))
-	}
 }
 
 func pruneAppScopeTestScan(t *testing.T, ctx context.Context, store *db.Store, projID, scanID string, at time.Time) {
@@ -274,8 +266,8 @@ func TestUnrestrictedProfileExcludesRecoveryPathConsistently(t *testing.T) {
 	seedComplete := func(passID, scanID string, order int64, findings []api.SecurityFinding, at time.Time) {
 		t.Helper()
 		rec := api.CodeScan{
-			ID: scanID, AssessmentID: passID, CanonicalPath: canonicalPath,
-			SourceSnapshotID: "snap-" + scanID, ScannerID: "opengrep",
+			ScanSource: api.ScanSource{SourceSnapshotID: "snap-" + scanID, SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
+			ID:         scanID, AssessmentID: passID, CanonicalPath: canonicalPath, ScannerID: "opengrep",
 			Categories: []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
 			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 			TargetKind: api.ScanTargetFull,
@@ -285,7 +277,6 @@ func TestUnrestrictedProfileExcludesRecoveryPathConsistently(t *testing.T) {
 				FingerprintScheme: api.ScanFingerprintScheme,
 			},
 			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 			CreatedAt: at,
 		}
 		testutil.FailErr(t, "insert "+scanID, sqlStore.Runs.Insert(ctx, rec, nil, ""))
@@ -310,7 +301,6 @@ func TestUnrestrictedProfileExcludesRecoveryPathConsistently(t *testing.T) {
 			ID: passID, CanonicalPath: canonicalPath, Scanners: []string{"opengrep"},
 			Trigger: api.ScanTriggerManual, RequestedAt: at, RequiredRoots: reqRoots, StartOrder: order,
 		}))
-		testutil.FailErr(t, "bind "+scanID, sqlStore.FullPasses.BindFullPassScan(ctx, passID, scanID))
 	}
 
 	ordinary := api.SecurityFinding{

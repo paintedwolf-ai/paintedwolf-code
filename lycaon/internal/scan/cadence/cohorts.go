@@ -26,18 +26,28 @@ type dispatchCohort struct {
 	rows   []scanbase.SeriesRow
 }
 
-func dispatchCohorts(claimed []scanbase.SeriesRow) []dispatchCohort {
-	order := make([]string, 0, 1)
-	byPass := make(map[string][]scanbase.SeriesRow)
+func dispatchCohorts(claimed []scanbase.SeriesRow, selections map[string]dispatchSelection) []dispatchCohort {
+	type cohortKey struct {
+		passID string
+		kind   api.ScanTargetKind
+	}
+	order := make([]cohortKey, 0, 1)
+	byKey := make(map[cohortKey][]scanbase.SeriesRow)
 	for _, row := range claimed {
-		if _, seen := byPass[row.DispatchPassID]; !seen {
-			order = append(order, row.DispatchPassID)
+		key := cohortKey{passID: row.DispatchPassID}
+		if key.passID == "" {
+			if sel := selections[row.ScannerID].target; sel != nil {
+				key.kind = sel.Kind
+			}
 		}
-		byPass[row.DispatchPassID] = append(byPass[row.DispatchPassID], row)
+		if _, seen := byKey[key]; !seen {
+			order = append(order, key)
+		}
+		byKey[key] = append(byKey[key], row)
 	}
 	out := make([]dispatchCohort, 0, len(order))
-	for _, passID := range order {
-		out = append(out, dispatchCohort{passID: passID, rows: byPass[passID]})
+	for _, key := range order {
+		out = append(out, dispatchCohort{passID: key.passID, rows: byKey[key]})
 	}
 	return out
 }
@@ -120,12 +130,6 @@ func (d rootDispatcher) enqueueCohort(ctx context.Context, generation dispatchGe
 		if err := claims.finishDispatch(ctx, row, record); err != nil {
 			failures = append(failures, newDispatchFailure(row.ScannerID, err))
 			continue
-		}
-		if cohort.passID != "" {
-			if err := d.c.fullPasses.BindFullPassScan(ctx, cohort.passID, record.ID); err != nil {
-				slog.WarnContext(ctx, "bind full pass requesters", "component", "scan_cadence",
-					"pass_id", cohort.passID, "scan_id", record.ID, "error", err)
-			}
 		}
 		records = append(records, record)
 	}
