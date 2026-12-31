@@ -75,7 +75,7 @@ func Resolve(
 		return out
 	}
 	if line <= 0 && excerpt == "" {
-		out.Handle = observationOfPath(ev, path, handleHint)
+		out.Handle = observationOfPath(ev, path)
 		out.Verdict = VerdictUnverifiable
 		if out.Handle != "" {
 			out.Verdict = VerdictTraced
@@ -142,13 +142,10 @@ func Resolve(
 }
 
 // observationOfPath is the record behind a citation that names a file and nothing in
-// it: the hinted one, or else the newest current record of the file, one that observed
-// its content before one that only listed it. Records of different parts of a file do
-// not compete, because no line says which one is meant.
-func observationOfPath(ev Ledger, path, handleHint string) string {
-	if hint := validHandleHintForPath(ev, path, handleHint); hint != "" {
-		return hint
-	}
+// it: the newest current record of the file, one that observed its content before one
+// that only listed it. Records of different parts of a file do not compete, because no
+// line says which one is meant. A check that names the file observed nothing in it.
+func observationOfPath(ev Ledger, path string) string {
 	handles := ev.byPathOrder[path]
 	if len(handles) == 0 {
 		handles = ev.ByPath[path]
