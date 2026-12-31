@@ -78,7 +78,8 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 			if usesRecoveryMove(&current.Plan) && verifyErr != nil && !errors.Is(verifyErr, ErrSourceMutationDiverged) {
 				return verifyErr
 			}
-			applied = verifyErr == nil
+			// Without the identity of its entry, a create cannot claim the one it finds.
+			applied = verifyErr == nil && (current.Plan.Kind != "create" || current.Plan.DestinationIdentity != "")
 		}
 		if current.Plan.Kind == "delete" {
 			identity, statErr := fspath.EntryIdentity(current.Plan.AbsPath)

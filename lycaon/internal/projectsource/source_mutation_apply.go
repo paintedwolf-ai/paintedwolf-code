@@ -25,8 +25,6 @@ func applySourceMutation(ctx context.Context, plan *sourceMutationPlan) error {
 			Path: plan.Path, RootID: plan.RootID, AbsPath: plan.AbsPath, SizeBytes: int64(len(plan.After)),
 			SHA256: plan.AfterSHA, Before: plan.Before, After: plan.After, Changed: plan.Changed,
 		}, BaseSHA256: plan.BaseSHA256, RootPath: plan.RootPath, OutsideParentIdentity: plan.OutsideParentIdentity})
-	case "create":
-		return applySourceCreate(ctx, plan)
 	case "rename":
 		return applySourceRename(plan)
 	case "batch_write":
@@ -61,6 +59,12 @@ func verifySourceMutationApplied(ctx context.Context, plan *sourceMutationPlan, 
 		info, err := os.Lstat(plan.AbsPath)
 		if err != nil {
 			return ErrSourceMutationDiverged
+		}
+		// Rows applied by earlier releases recorded no identity.
+		if plan.DestinationIdentity != "" {
+			if err := requireSourceIdentity(plan.AbsPath, plan.DestinationIdentity); err != nil {
+				return err
+			}
 		}
 		if plan.EntryKind == SourceEntryFolder && info.IsDir() {
 			entries, readErr := os.ReadDir(plan.AbsPath)
@@ -155,56 +159,57 @@ func rollbackSourceBatch(ctx context.Context, plan *sourceMutationPlan, applied 
 	return rollbackErr
 }
 
-func applySourceCreate(ctx context.Context, plan *sourceMutationPlan) error {
-	info, err := os.Lstat(plan.AbsPath)
-	if err == nil {
-		if plan.EntryKind == SourceEntryFolder && info.IsDir() {
-			entries, readErr := os.ReadDir(plan.AbsPath)
-			if readErr == nil && len(entries) == 0 {
-				return nil
-			}
-		}
-		if plan.EntryKind == SourceEntryFile && info.Mode().IsRegular() {
-			matched, readErr := planMatchesAfterDigest(ctx, plan)
-			if readErr != nil {
-				return readErr
-			}
-			if matched {
-				return nil
-			}
-		}
-		return ErrSourceExists
-	}
-	if !os.IsNotExist(err) {
-		return err
-	}
-	if plan.EntryKind == SourceEntryFolder {
-		_, err := fseffect.MkdirAll(fseffect.Location{Root: plan.RootPath, Rel: filepath.FromSlash(plan.Path)}, sourceCreateDirMode)
-		return err
-	}
-	if plan.CreateParents {
-		parent := filepath.Dir(filepath.FromSlash(plan.Path))
-		if parent != "." {
-			if _, err := fseffect.MkdirAll(fseffect.Location{Root: plan.RootPath, Rel: parent}, sourceCreateDirMode); err != nil {
-				return err
-			}
-		}
-	}
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: plan.RootPath, Rel: filepath.FromSlash(plan.Path)},
-		Source:   bytes.NewReader(plan.After), Mode: sourceCreateFileMode,
-		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
-			_, statErr := target.Lstat()
-			if os.IsNotExist(statErr) {
-				return nil
-			}
-			if statErr != nil {
-				return statErr
-			}
+// applySourceCreate publishes a new entry built in a private stage. Its journaled
+// identity is the only proof that an entry at the path is this operation's own.
+func applySourceCreate(ctx context.Context, effects *SourceEffects, row *sourceMutationRow) error {
+	plan := &row.Plan
+	switch _, err := os.Lstat(plan.AbsPath); {
+	case err == nil:
+		if plan.DestinationIdentity == "" {
 			return ErrSourceExists
-		},
-	})
-	return err
+		}
+		err := verifySourceMutationApplied(ctx, plan, row.memory)
+		if errors.Is(err, ErrSourceMutationDiverged) {
+			return ErrSourceExists
+		}
+		return err
+	case !os.IsNotExist(err):
+		return err
+	case row.Status == SourceMutationFileApplied:
+		// The created entry was removed afterwards; that removal stands.
+		return ErrSourceMutationDiverged
+	}
+	stage, err := effects.openSourceStage(ctx, row, plan.AbsPath)
+	if err != nil {
+		return err
+	}
+	if err := stage.Close(); err != nil {
+		return err
+	}
+	entry := fseffect.Location{Root: plan.StageAbs, Rel: "entry"}
+	if plan.EntryKind == SourceEntryFolder {
+		_, err = fseffect.MkdirAll(entry, sourceCreateDirMode)
+	} else {
+		_, err = fseffect.CreateExclusive(fseffect.ReplaceRequest{Location: entry, Source: bytes.NewReader(plan.After), Mode: sourceCreateFileMode})
+	}
+	if err != nil {
+		return err
+	}
+	staged := filepath.Join(plan.StageAbs, "entry")
+	if plan.DestinationIdentity, err = fspath.EntryIdentity(staged); err != nil {
+		return err
+	}
+	if err := effects.publishSourceStage(ctx, row, filepath.FromSlash(plan.Path)); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			err = ErrSourceExists
+		}
+		if !sourceMutationPathExists(staged) {
+			return err
+		}
+		plan.DestinationIdentity = ""
+		return errors.Join(err, clearSourceStage(plan))
+	}
+	return effects.removeSourceStage(plan)
 }
 
 func applySourceRename(plan *sourceMutationPlan) error {

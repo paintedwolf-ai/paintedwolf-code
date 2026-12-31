@@ -99,6 +99,8 @@ func (s *SourceEffects) applyMutation(ctx context.Context, row *sourceMutationRo
 		return s.applySourceMove(ctx, row)
 	case "copy":
 		return s.applySourceCopy(ctx, row)
+	case "create":
+		return applySourceCreate(ctx, s, row)
 	default:
 		if err := s.startSourceEffect(ctx, row); err != nil {
 			return err

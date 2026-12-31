@@ -254,7 +254,6 @@ func prepareRestoreOverAbsent(
 		Path:                      rel,
 		AbsPath:                   abs,
 		EntryKind:                 SourceEntryFile,
-		CreateParents:             true,
 	}
 	if req.Version.State == api.SourceVersionStateAbsent {
 		plan.Kind = "write"
