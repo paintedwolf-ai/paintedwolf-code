@@ -447,10 +447,10 @@ func TestStatementReadViewAccountingAndOverlappingStatements(t *testing.T) {
 	prov := &scanrecords.Provider{
 		Coordinator: coord,
 		Passes:      sqlStore.FullPasses,
-		Accounting:  dbBackedAccounting{store: rawDB, scanID: "scan-acct", scan: *finalized},
+		Accounting:  dbBackedAccounting{store: hook, scanID: "scan-acct", scan: *finalized},
 		ScannedDigest: func(ctx context.Context, revision, _, _ string) (string, error) {
 			var n int
-			if err := db.InReadSnapshot(ctx, rawDB, func(tx *sql.Tx) error {
+			if err := db.InReadSnapshot(ctx, hook, func(tx *sql.Tx) error {
 				return tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM code_scans WHERE id = 'scan-acct'`).Scan(&n)
 			}); err != nil {
 				return "", err
@@ -467,7 +467,7 @@ func TestStatementReadViewAccountingAndOverlappingStatements(t *testing.T) {
 		}, "sess-acct")
 		prov.BindSession(r, func(ctx context.Context) (scanrecords.SessionSummaryScope, error) {
 			var n int
-			if err := db.InReadSnapshot(ctx, rawDB, func(tx *sql.Tx) error {
+			if err := db.InReadSnapshot(ctx, hook, func(tx *sql.Tx) error {
 				return tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM code_scans WHERE id = 'scan-acct'`).Scan(&n)
 			}); err != nil {
 				return scanrecords.SessionSummaryScope{}, err

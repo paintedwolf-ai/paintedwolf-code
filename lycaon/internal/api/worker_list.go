@@ -263,7 +263,7 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 		AgentType:      page.Worker.AgentType,
 		Brief:          page.Worker.Charter.Goal,
 		ChildSessionID: page.Worker.ChildSessionID,
-		State:          wire.WorkerState(page.State.State),
+		State:          page.State.State,
 		Reason:         wire.WorkerStateReason(page.State.Reason),
 		Rounds:         rounds,
 		Messages:       messages,

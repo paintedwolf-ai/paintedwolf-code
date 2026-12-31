@@ -52,6 +52,7 @@ var workerBranchReferences = []invariants.Invariant{{
 		{Call: "check", Finding: "violation", Key: "internal/workspace/job_meta.go:hasLayeredV2Fields:ParentCheckpointIDs", Reason: "identifies the record format"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/stacked_parent.go:JobMeta.checkedParents:ParentCheckpointIDs", Reason: "checks the record against the retained preparation"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/stacked_parent.go:JobMeta.surveyParents:ParentCheckpointIDs", Reason: "locates the store for read-only inspection and checks its claim"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/round_start.go:BranchStartsFrom:ParentCheckpointIDs", Reason: "names a settled round's base for its lineage and opens no files; a preparation from that base takes and verifies its own claim"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/stacked.go:(*Coordinator).stackedParents:OpenCheckpointChainLayers", Reason: "opens the preparation in its original order"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/stacked_promote.go:resolveStackedPromotionPlan:OpenCheckpointChainLayers", Reason: "plans promotion from the selected publication"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/stacked_parent.go:(*Manager).PublishSealedOverlayCheckpoint:OpenCheckpointChainLayers", Reason: "publishes a named overlay and its explicit base"},
@@ -113,7 +114,7 @@ var workerBranchReferences = []invariants.Invariant{{
 	Check: checkBranchReferences,
 }, {
 	Name:  "worker-settled-change-proof",
-	Claim: "Round settlement uses the logical checkpoint changes. Only inventory, journal snapshots and mount flushes inspect physical names. Only a worker paused for a decision can use live entries and a live source revision to build the parent proof.",
+	Claim: "Round settlement uses the logical checkpoint changes. Only inventory, journal snapshots and the flushes of mounts and working copies inspect physical names. Only a worker paused for a decision can use live entries and a live source revision to build the parent proof.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/workspace", "InspectBranch"),
 		invariants.Func("internal/worker", "BranchService.inspectRound"),
@@ -303,6 +304,7 @@ func checkWorkerChangeProof(r *invariants.Run) {
 					switch caller {
 					case inventory,
 						(invariants.Identity{Pkg: layer, Name: "snapshotJournal"}),
+						(invariants.Identity{Pkg: layer + "/adapter", Recv: "statCapture", Name: "reconcileCoreEntries"}),
 						(invariants.Identity{Pkg: layer + "/adapter/fuselinux", Name: "collectBoundedFlushPaths"}),
 						(invariants.Identity{Pkg: layer + "/adapter/nfsdarwin", Recv: "Adapter", Name: "syncMountedRootFiles"}):
 						return

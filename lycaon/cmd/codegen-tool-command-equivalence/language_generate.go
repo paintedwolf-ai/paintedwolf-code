@@ -121,7 +121,7 @@ func validateLanguageCatalog(root string, c toolcontract.LanguageCatalog) error 
 		if !owners[command.Owner] {
 			return fmt.Errorf("unknown subsystem owner for %s", command.Name)
 		}
-		if len(command.FixtureIDs) < 2 || command.Unsupported.Kind == "" || command.Unsupported.Code == "" || len(command.Unsupported.Words) == 0 || command.Unsupported.Fallback {
+		if len(command.FixtureIDs) < 2 || command.Unsupported.Kind == "" || command.Unsupported.Code == "" || len(command.Unsupported.Words) == 0 {
 			return fmt.Errorf("incomplete rejection fixture for %s", command.Name)
 		}
 		names[command.Name] = true

@@ -15,7 +15,7 @@ work="$(mktemp -d)" && cp -R "third_party/$name" "$work/b"
     mkdir -p "$(dirname "$work/a/$f")" && cat "$release/$f" >"$work/a/$f"
   fi
 done
-(cd "$work" && git diff --no-index --no-prefix --no-renames --full-index a b) >"third_party/$name.patch"
+(cd "$work" && git diff --no-index --no-prefix --no-renames --full-index --binary a b) >"third_party/$name.patch"
 ```
 
 After a change in `gotreesitter/` also run `./task codegen:parser-version`.
@@ -485,8 +485,7 @@ v0.73.1, annotated tag `d3be1c9bfd547be77995536f0d374dcdfe9929dd`, commit
 
 Upstream module checksum: `h1:Ni9jaVMxsehcx9IwJ4ZAL/sr2c4dOEg1DHIAwPUVlyo=`.
 The upstream `LICENSE`, `src/LICENSE`, and source notices remain in the module
-directory. `fzf/UPSTREAM-MANIFEST.json` records every file in the pinned
-upstream commit, its SHA-256 digest, and whether it is included.
+directory.
 Module dependencies pinned in `lycaon/go.mod` for this runtime are
 `github.com/junegunn/go-shellwords` (MIT, splits option files and
 `FZF_DEFAULT_OPTS`), `github.com/rivo/uniseg` v0.4.7 (MIT, Unicode
@@ -494,7 +493,7 @@ grapheme/width data), `github.com/charlievieth/fastwalk` v1.0.14 (MIT), and
 the Windows terminal packages `github.com/gdamore/tcell/v2` v2.9.0 and
 `github.com/gdamore/encoding` v1.0.1 (Apache-2.0).
 
-[fzf.patch](fzf/fzf.patch) holds every change to the copied files:
+[fzf.patch](fzf.patch) holds every change to the copied files:
 
 - `src/algo/algo.go` replaces mutable package-global scoring tables with
   immutable `*Scheme` values initialized once per scheme (`default`, `path`,
@@ -515,20 +514,10 @@ the Windows terminal packages `github.com/gdamore/tcell/v2` v2.9.0 and
   the option it is refused for.
 - `hostassets.go` embeds the shell integration scripts.
 
-The manifest and the patch together account for every file:
-
-```
-python3 scripts/license_policy/third_party_copy.py check third_party/fzf
-```
-
 To update this copy, verify the release commit and module checksum above,
-extract the same runtime subset, and apply `fzf.patch` with `git apply`. After a
-change to a copied file, record it from the unpacked upstream module
-(`go mod download -json github.com/junegunn/fzf@v0.73.1` names its directory)
-with `python3 scripts/license_policy/third_party_copy.py write third_party/fzf <directory>`,
-and run `./task test:digest -- -race ./internal/tools/native/search/...
+extract the same runtime subset, and apply `fzf.patch` with `git apply`. Then
+run `./task test:digest -- -race ./internal/tools/native/search/...
 ./internal/commandmode/... ./internal/commandprogram/...`.
-
 
 ## SQLite driver
 

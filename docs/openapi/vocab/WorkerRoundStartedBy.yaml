@@ -1,0 +1,7 @@
+name: WorkerRoundStartedBy
+description: What caused a worker round to start.
+go_const_prefix: WorkerRoundStartedBy
+values:
+  - id: dispatch
+  - id: instruction
+  - id: continuation

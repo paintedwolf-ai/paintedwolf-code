@@ -443,6 +443,12 @@ func (m *Checkpoints) ListPending(ctx context.Context, sessionID string, kind *a
 	return out, nil
 }
 
+// HasPending reports whether a session has a pending checkpoint of a kind
+// without reading any card.
+func (m *Checkpoints) HasPending(ctx context.Context, sessionID string, kind api.CheckpointKind) (bool, error) {
+	return m.Store.HasPending(ctx, sessionID, kind)
+}
+
 // OldestPendingCheckpoints reports, per session, when the oldest live human
 // checkpoint was issued. It feeds the cross-project attention view in one read.
 func (m *Checkpoints) OldestPendingCheckpoints(ctx context.Context) (map[string]time.Time, error) {

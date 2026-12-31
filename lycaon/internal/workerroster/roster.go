@@ -7,7 +7,6 @@ package workerroster
 import (
 	"context"
 	"log/slog"
-	"slices"
 	"sort"
 	"strings"
 
@@ -133,7 +132,7 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 			LatestJobID: row.LatestJobID, Round: row.Round,
 			Name: row.Name, AgentType: row.Agent, ScopeMode: row.ScopeMode,
 			WorkspaceState: row.WorkspaceState,
-			State:          api.WorkerState(row.State), Reason: api.WorkerStateReason(row.Reason),
+			State:          row.State, Reason: api.WorkerStateReason(row.Reason),
 			StateLabel: row.StateLabel, WorkspaceLabel: row.WorkspaceLabel, UpdatedAt: row.UpdatedAt,
 			About: row.About, Question: row.Question,
 			ParkedReason: row.ParkedReason, ParkedUntilAt: row.ParkedUntilAt,
@@ -258,19 +257,18 @@ func unreadableRow(w workerrecords.Worker) Row {
 	}
 }
 
-var attentionOrder = []workerstate.State{
-	workerstate.Asking, workerstate.Recovering, workerstate.Failed, workerstate.Delivered, workerstate.Closed,
-	workerstate.Working, workerstate.Waiting, workerstate.Planned, workerstate.Idle,
+// attentionRanks orders the states by how much they need the coordinator, the
+// most urgent first.
+var attentionRanks = map[workerstate.State]int{
+	workerstate.Asking: 0, workerstate.Recovering: 1, workerstate.Failed: 2, workerstate.Delivered: 3, workerstate.Closed: 4,
+	workerstate.Working: 5, workerstate.Waiting: 6, workerstate.Planned: 7, workerstate.Idle: 8,
 }
 
 // AttentionRank returns the roster's attention rank for a listed worker state,
 // or (0, false) when state is not in the roster order.
 func AttentionRank(s workerstate.State) (int, bool) {
-	i := slices.Index(attentionOrder, s)
-	if i < 0 {
-		return 0, false
-	}
-	return i, true
+	rank, ok := attentionRanks[s]
+	return rank, ok
 }
 
 // priority orders states by how much they need the coordinator.
@@ -278,7 +276,7 @@ func priority(s workerstate.State) int {
 	if rank, ok := AttentionRank(s); ok {
 		return rank
 	}
-	return len(attentionOrder)
+	return len(attentionRanks)
 }
 
 func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot) (Row, error) {

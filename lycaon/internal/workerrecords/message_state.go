@@ -6,22 +6,14 @@ import (
 	"math"
 
 	"github.com/lycaon/lycaon/internal/db"
-)
-
-// ReadState is what a message's recipient has been shown of it.
-type ReadState string
-
-const (
-	ReadStateUnread  ReadState = "unread"
-	ReadStateRead    ReadState = "read"
-	ReadStateBlocked ReadState = "blocked"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // MessageState is one message's standing with its recipient. Sender and
 // recipient see the same state.
 type MessageState struct {
 	Recipient Role
-	Read      ReadState
+	Read      api.WorkerMessageReadState
 	// ReadAt is when the recipient read it; empty until then.
 	ReadAt string
 	// OpenedRound is the latest round whose opening set holds the message;
@@ -45,7 +37,7 @@ func (m *Messages) MessageStates(ctx context.Context, actor Actor, workerID stri
 		return nil, err
 	}
 	out := map[int64]MessageState{}
-	add := func(recipient Role, seq int64, state ReadState, readAt string) {
+	add := func(recipient Role, seq int64, state api.WorkerMessageReadState, readAt string) {
 		out[seq] = MessageState{Recipient: recipient, Read: state, ReadAt: readAt, OpenedRound: openings[seq]}
 	}
 	for _, reader := range []struct {
@@ -67,14 +59,14 @@ func (m *Messages) MessageStates(ctx context.Context, actor Actor, workerID stri
 			return nil, err
 		}
 		for _, seq := range seqs {
-			add(reader.role, seq, ReadStateUnread, "")
+			add(reader.role, seq, api.WorkerMessageReadStateUnread, "")
 		}
 		for seq := range blocks {
-			add(reader.role, seq, ReadStateBlocked, "")
+			add(reader.role, seq, api.WorkerMessageReadStateBlocked, "")
 		}
 		// A read supersedes an earlier block.
 		for seq, read := range reads {
-			add(reader.role, seq, ReadStateRead, read.ReadAt)
+			add(reader.role, seq, api.WorkerMessageReadStateRead, read.ReadAt)
 		}
 	}
 	return out, nil

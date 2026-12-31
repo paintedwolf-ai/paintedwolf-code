@@ -1547,9 +1547,9 @@ type WorkerRoundsRow struct {
 	ReplyState   *api.WorkerReplyState
 	Unread       *int64
 	ReadAt       *string
-	ReadState    *string
+	ReadState    *api.WorkerMessageReadState
 	OpenedRound  *int64
-	StartedBy    *string
+	StartedBy    *api.WorkerRoundStartedBy
 	NextRound    *int64
 	NextRefused  *api.WorkerRoundNextRefused
 	ResultHandle *string
@@ -1568,6 +1568,12 @@ func (r WorkerRoundsRow) validate() error {
 	}
 	if r.ReplyState != nil && !slices.Contains([]string{"waiting", "answered", "ended"}, string(*r.ReplyState)) {
 		return fmt.Errorf("record relation worker_rounds.reply_state: unlisted value %q", string(*r.ReplyState))
+	}
+	if r.ReadState != nil && !slices.Contains([]string{"read", "unread", "blocked"}, string(*r.ReadState)) {
+		return fmt.Errorf("record relation worker_rounds.read_state: unlisted value %q", string(*r.ReadState))
+	}
+	if r.StartedBy != nil && !slices.Contains([]string{"dispatch", "instruction", "continuation"}, string(*r.StartedBy)) {
+		return fmt.Errorf("record relation worker_rounds.started_by: unlisted value %q", string(*r.StartedBy))
 	}
 	if r.NextRefused != nil && !slices.Contains([]string{"spend_limit", "workflow_stopped", "approval_withdrawn", "results_waiting", "result_unsealed", "write_overlap"}, string(*r.NextRefused)) {
 		return fmt.Errorf("record relation worker_rounds.next_refused: unlisted value %q", string(*r.NextRefused))

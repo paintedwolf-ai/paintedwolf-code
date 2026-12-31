@@ -84,6 +84,11 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 			}
 			action.Mutations.FileChanges = append(action.Mutations.FileChanges, change.Preview)
 		}
+		if op := tc.Invocation.NativeOperation; op != nil {
+			action.Invocation.NativeCommand = op.Command()
+		}
+		call, _ := ctx.Value(callApprovalsKey{}).(*callApprovals)
+		action.Invocation.CurrentActionReview = call.wholeCallReview(action)
 		result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
 		if err != nil {
 			return err
