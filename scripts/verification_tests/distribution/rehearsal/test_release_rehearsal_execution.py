@@ -69,6 +69,14 @@ class LimitTests(unittest.TestCase):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 self.check(self.archive(*entries))
 
+    def test_entry_count_limit_enforces_exact_boundary(self):
+        version = ("Product.app/Contents/Resources/release-version", "file", b"1.1.0\n")
+        at_limit = [version, ("Product.app/a", "file", b""), ("Product.app/b", "file", b""), ("Product.app/c", "file", b"")]
+        self.check(self.archive(*at_limit))
+        over_limit = [*at_limit, ("Product.app/d", "file", b"")]
+        with self.assertRaisesRegex(ValueError, "expansion limit"):
+            self.check(self.archive(*over_limit))
+
     def test_size_alone_decides_an_artifact_that_is_not_an_archive(self):
         installer = self.root / "Product.exe"
         installer.write_bytes(b"x" * 4096)
@@ -78,13 +86,19 @@ class LimitTests(unittest.TestCase):
             self.check(installer, platform="windows-x86_64")
 
     def test_the_command_reports_a_refusal_and_its_status(self):
+        script = str(limits.LIMITS.parents[1] / "scripts/release_assembly/artifact_limits.py")
+        valid = rehearsal.updater_archive(self.root / "Valid.app.tar.gz", "1.1.0")
+        ok = subprocess.run([sys.executable, script, "--artifact", str(valid), "--version", "1.1.0",
+                             "--platform", "darwin-aarch64"], capture_output=True, text=True)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+
         artifact = self.root / "Product.app.tar.gz"
         with artifact.open("wb") as sparse:
             sparse.truncate(json.loads(limits.LIMITS.read_text())["max_download_bytes"] + 1)
-        result = subprocess.run([sys.executable, str(limits.LIMITS.parents[1] / "scripts/release_assembly/artifact_limits.py"),
-                                 "--artifact", str(artifact), "--version", "1.1.0", "--platform", "darwin-aarch64"],
-                                capture_output=True, text=True)
+        result = subprocess.run([sys.executable, script, "--artifact", str(artifact), "--version", "1.1.0",
+                                 "--platform", "darwin-aarch64"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 1)
+        self.assertIn("download limit", result.stderr)
 
 
 class AssemblyTests(unittest.TestCase):
