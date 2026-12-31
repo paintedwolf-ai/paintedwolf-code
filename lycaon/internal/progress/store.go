@@ -8,8 +8,9 @@ import (
 
 // AckOutcome reports transaction-scoped worker handle resolution and accounting.
 type AckOutcome struct {
-	AccountedJobIDs []string
-	UnknownHandles  []string
+	AccountedJobIDs     []string
+	UnknownHandles      []string
+	StoppedWithWorkLeft []string
 }
 
 // TxReconciler coordinates durable result accounting inside the progress transaction

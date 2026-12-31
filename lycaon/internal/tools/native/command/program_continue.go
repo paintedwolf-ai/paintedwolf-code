@@ -32,7 +32,7 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 	handle, stamped, err := r.startProgramJob(ctx, e, ending, startedAt, nil)
 	if err != nil {
 		if !errors.Is(err, errProgramOutputDetached) {
-			r.interruptProgram(ctx, run, ending)
+			interruptForeground(ctx, r.Supervisor, r.clock(), run.root.Identity.ProgramID, ending)
 			go func() {
 				<-ending.done
 				ending.releaseNotices()
@@ -117,6 +117,7 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 	if err := <-attached; err != nil {
 		return "", confine.StampedRefusal{}, errors.Join(errProgramOutputDetached, err)
 	}
+	ending.continued.Store(true)
 	supervisor.continueAs(programID, handle)
 	e.waits.promoted(func() func() { return registry.BeginPersonWait(session, handle) })
 	return handle, stamped, nil
@@ -181,7 +182,7 @@ func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 	if e.err != nil && status == 0 {
 		status = 1
 	}
-	state := outcome.State.SettledActivityState()
+	state := foregroundEnd(outcome.State, e.settlement.foreground).SettledActivityState()
 	if state == api.CommandActivityStateCompleted && (e.err != nil || (status != 0 && !e.settlement.comparison)) {
 		state = api.CommandActivityStateFailed
 	}

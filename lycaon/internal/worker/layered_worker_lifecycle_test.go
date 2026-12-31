@@ -265,7 +265,7 @@ func TestMaterializedWorkerReachesOnlyItsOwnBranch(t *testing.T) {
 	task := fixture.claim(t)
 	root := task.WorkspaceRoot
 	binding := &workspace.Binding{ID: task.ID, Root: root}
-	t.Cleanup(func() { _ = fixture.manager.DestroyWorkerWorkspace(t.Context(), binding) })
+	t.Cleanup(func() { _ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding) })
 	snap, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
 	if !ok || snap.Adapter.PreparationKind != adapter.PreparationMaterialized {
 		t.Fatalf("the default selector chose: ok=%v %+v", ok, snap.Adapter)
@@ -333,7 +333,7 @@ func TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion(t *testing.T) {
 	binding := &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}
 	t.Cleanup(func() {
 		if !destroyed {
-			_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), binding)
+			_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding)
 		}
 	})
 	if snap.Readiness != claim.StateReady {
@@ -584,7 +584,7 @@ func TestCompletionPublishesEachWorkerIntoTheRecoveryStoreAndDestroyDropsItsRete
 
 	testutil.FailErr(t, "destroy first", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: first.ID, Root: first.WorkspaceRoot}))
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: second.ID, Root: second.WorkspaceRoot})
+		_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: second.ID, Root: second.WorkspaceRoot})
 	})
 	if _, err := coordinator.LoadWorkerJournal(first.ID); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("destroy kept the journal: %v", err)
@@ -632,7 +632,7 @@ func TestRecordingARepeatedWriterDropsTheOnesThatEnded(t *testing.T) {
 	fixture := newLayeredWorkerFixture(t, fixtureMountedSelector())
 	task := fixture.claim(t)
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
+		_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
 	})
 	record := workspace.BranchProcessRecorder(task.WorkspaceRoot)
 	for range 3 {
@@ -653,7 +653,7 @@ func TestEngineLaunchesInAViewAreRecordedLikeCommands(t *testing.T) {
 	fixture := newLayeredWorkerFixture(t, fixtureMountedSelector())
 	task := fixture.claim(t)
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
+		_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
 	})
 	view := requireMountedView(t, fixture.selector, task.WorkspaceRoot)
 	coordinator := fixture.recovery

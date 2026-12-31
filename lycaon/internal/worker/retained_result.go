@@ -40,13 +40,29 @@ func (c RoundChanges) report(previous *api.WorkerChangeReport, saved bool) *api.
 	if previous != nil {
 		report = *previous
 	}
-	report.WorkspaceDirty = c.Err != nil || (!saved && len(c.Paths) != 0)
+	report.WorkspaceDirty = c.Err != nil || (!saved && (len(c.Paths) != 0 || c.gitOnly))
 	report.ChangedPaths = slices.Clone(c.Paths)
 	report.Changed = c.changed
 	report.DiffStat = nil
 	report.SettledCheckIds = c.checkIDs
 	report.SourceRevision, report.SourceRootDigest = c.source.Revision, c.source.RootDigest
 	return &report
+}
+
+func (k keptChanges) applyStorageLocations(report *api.WorkerChangeReport) *api.WorkerChangeReport {
+	if !k.inRecoveryFolder && k.inWorkspace == "" {
+		return report
+	}
+	if report == nil {
+		report = &api.WorkerChangeReport{}
+	}
+	if k.inRecoveryFolder {
+		report.ChangesInRecoveryFolder = true
+	}
+	if k.inWorkspace != "" {
+		report.ChangesInWorkspace = k.inWorkspace
+	}
+	return report
 }
 
 func (k keptChanges) addRecoveryNotice(result *api.WorkerResult) {

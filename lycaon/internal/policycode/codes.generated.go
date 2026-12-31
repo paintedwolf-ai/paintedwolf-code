@@ -345,6 +345,9 @@ var (
 	OverlayPromoteNoPaths                       = Code{"OVERLAY_PROMOTE_NO_PATHS", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteNotFound                      = Code{"OVERLAY_PROMOTE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteNotPending                    = Code{"OVERLAY_PROMOTE_NOT_PENDING", api.ToolResultUiVisibilityBenign}
+	OverlayPromoteParentLanding                 = Code{"OVERLAY_PROMOTE_PARENT_LANDING", api.ToolResultUiVisibilityBenign}
+	OverlayPromoteParentRejected                = Code{"OVERLAY_PROMOTE_PARENT_REJECTED", api.ToolResultUiVisibilityBenign}
+	OverlayPromoteParentUnrecorded              = Code{"OVERLAY_PROMOTE_PARENT_UNRECORDED", api.ToolResultUiVisibilityBenign}
 	OverlayPromotePreviewStale                  = Code{"OVERLAY_PROMOTE_PREVIEW_STALE", api.ToolResultUiVisibilityNormal}
 	OverlayPromoteResolutionsRequired           = Code{"OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSessionMismatch               = Code{"OVERLAY_PROMOTE_SESSION_MISMATCH", api.ToolResultUiVisibilityBenign}
@@ -674,11 +677,14 @@ var (
 	WorkerEvidenceHandleUnknown                 = Code{"WORKER_EVIDENCE_HANDLE_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	WorkerExcerptHandleMismatch                 = Code{"WORKER_EXCERPT_HANDLE_MISMATCH", api.ToolResultUiVisibilityBenign}
 	WorkerImplementNoArtifact                   = Code{"WORKER_IMPLEMENT_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}
+	WorkerMessageTooLarge                       = Code{"WORKER_MESSAGE_TOO_LARGE", api.ToolResultUiVisibilityBenign}
 	WorkerNameUnknown                           = Code{"WORKER_NAME_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	WorkerReportRequired                        = Code{"WORKER_REPORT_REQUIRED", api.ToolResultUiVisibilityBenign}
 	WorkerResultStatusMissing                   = Code{"WORKER_RESULT_STATUS_MISSING", api.ToolResultUiVisibilityNormal}
+	WorkerRoundCanceled                         = Code{"WORKER_ROUND_CANCELED", api.ToolResultUiVisibilityBenign}
 	WorkerScoutNoSurveyEvidence                 = Code{"WORKER_SCOUT_NO_SURVEY_EVIDENCE", api.ToolResultUiVisibilityBenign}
 	WorkerSpendLimitReached                     = Code{"WORKER_SPEND_LIMIT_REACHED", api.ToolResultUiVisibilityBenign}
+	WorkerStartedInNewChat                      = Code{"WORKER_STARTED_IN_NEW_CHAT", api.ToolResultUiVisibilityBenign}
 	WorkerSummaryNoArtifact                     = Code{"WORKER_SUMMARY_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}
 	WorkerSummaryTooLong                        = Code{"WORKER_SUMMARY_TOO_LONG", api.ToolResultUiVisibilityBenign}
 	WorkerTurnNoProse                           = Code{"WORKER_TURN_NO_PROSE", api.ToolResultUiVisibilityBenign}

@@ -41,9 +41,7 @@ const WORKER_SUMMARY_STATE_LABELS: Readonly<Record<WorkerSummaryStatus, string>>
 const WORKER_STATES: Readonly<Record<string, string>> = {
   ...WORKER_SUMMARY_STATE_LABELS,
   started: "Started",
-  applied: "Applied",
   queued: "Queued",
-  not_applied: "Not applied",
 };
 
 const SINGULAR: Readonly<Record<string, string>> = {

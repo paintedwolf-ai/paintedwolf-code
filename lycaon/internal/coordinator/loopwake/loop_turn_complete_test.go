@@ -128,7 +128,7 @@ func TestOnTurnCompleteParksForHostObligation(t *testing.T) {
 		ParentWorkerReading: idleParentReading,
 		// Host holds outrank workflow retry timers.
 		LoopWakeSignalDeps: LoopWakeSignalDeps{
-			WorkflowObligationsOpen: func(context.Context, string) bool { return true },
+			WorkflowObligationsOpen: func(context.Context, string) (bool, error) { return true, nil },
 		},
 		WorkflowSource: workflowFixturePorts(hostObligationParkWF{
 			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "ingest"},
@@ -239,7 +239,7 @@ func TestOnTurnCompleteObligationsOpenArmsWorkflowRetry(t *testing.T) {
 		},
 		ParentWorkerReading: idleParentReading,
 		LoopWakeSignalDeps: LoopWakeSignalDeps{
-			WorkflowObligationsOpen: func(context.Context, string) bool { return true },
+			WorkflowObligationsOpen: func(context.Context, string) (bool, error) { return true, nil },
 		},
 	})
 	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-oblig", HostTurnFacts())
@@ -270,7 +270,7 @@ func TestOnTurnCompleteObligationsOpenAppliesToUserTurns(t *testing.T) {
 		},
 		ParentWorkerReading: idleParentReading,
 		LoopWakeSignalDeps: LoopWakeSignalDeps{
-			WorkflowObligationsOpen: func(context.Context, string) bool { return true },
+			WorkflowObligationsOpen: func(context.Context, string) (bool, error) { return true, nil },
 		},
 	})
 	loop.Waits.OnTurnComplete(context.Background(), "sess-oblig-user", UserTurnFacts())
@@ -290,7 +290,7 @@ func TestOnTurnCompleteObligationsSettledParksForUser(t *testing.T) {
 		},
 		ParentWorkerReading: idleParentReading,
 		LoopWakeSignalDeps: LoopWakeSignalDeps{
-			WorkflowObligationsOpen: func(context.Context, string) bool { return false },
+			WorkflowObligationsOpen: func(context.Context, string) (bool, error) { return false, nil },
 		},
 	})
 	loop.Waits.OnTurnComplete(context.Background(), "sess-settled", HostTurnFacts())
@@ -346,7 +346,7 @@ func TestUserTurnSettlementClaimOrdersLaterWakeAfterBoundary(t *testing.T) {
 		},
 		ParentWorkerReading: idleParentReading,
 		WorkflowSource:      workflowFixturePorts(activeLoopWorkflow{}),
-		HostWakeActionable:  func(context.Context, HostWakeActionableInput) api.WakeReason { return "" },
+		HostWakeActionable:  func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil },
 		RunPrompt: func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts++
 			return &promptresult.Result{}, nil

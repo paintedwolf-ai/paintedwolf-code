@@ -483,7 +483,7 @@ func (txn *Transaction) loadJournal() (transactionJournal, bool, error) {
 	if err := decodeStrict(raw, &journal); err != nil {
 		return journal, true, err
 	}
-	if err := txn.validateJournal(journal); err != nil {
+	if err := validateJournal(journal); err != nil {
 		return journal, true, err
 	}
 	return journal, true, nil

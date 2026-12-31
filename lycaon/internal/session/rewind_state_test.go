@@ -221,7 +221,7 @@ func TestHostRewindRefusesPreviewAndApplyWhenWorkerStateReadFails(t *testing.T) 
 	testutil.FailErr(t, "append anchor", repos.Transcript.AppendMessages(ctx, sessionID, anchor))
 
 	// Wire an unreadable worker ledger through the production worker port so
-	// workerState.ForSession returns WorkersInFlight==0 with WorkerReadUnknown==true.
+	// workerState.ForSession returns WorkersInFlight==0 with WorkersUnread set.
 	mgr.Workers.State.SetWorkers(unreadableWorkerLedger{})
 
 	if _, err := mgr.Chats.Rewinds.PreviewRewind(ctx, sessionID, anchor.ID); !errors.Is(err, checkpointcontrol.ErrSessionNotIdle) {
@@ -242,6 +242,22 @@ func (unreadableWorkerLedger) ListBySession(context.Context, string, string, ...
 
 func (unreadableWorkerLedger) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
 	return nil, errors.New("worker ledger unreadable")
+}
+
+func (unreadableWorkerLedger) ListPendingOutcomesForParent(context.Context, string, string) ([]api.WorkerTask, error) {
+	return nil, errors.New("worker ledger unreadable")
+}
+
+func (unreadableWorkerLedger) ListPendingOverlaysForParent(context.Context, string, string) ([]api.WorkerTask, error) {
+	return nil, errors.New("worker ledger unreadable")
+}
+
+func (unreadableWorkerLedger) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
+	return nil, false, errors.New("worker ledger unreadable")
+}
+
+func (unreadableWorkerLedger) ParentGeneration(context.Context, string) (int64, error) {
+	return 0, errors.New("worker ledger unreadable")
 }
 
 func (unreadableWorkerLedger) Get(string) (*api.WorkerTask, bool) {

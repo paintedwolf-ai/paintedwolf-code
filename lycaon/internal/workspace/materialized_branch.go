@@ -216,6 +216,11 @@ func (m *Manager) settleMaterializedRuntime(ctx context.Context, branchRoot stri
 	}
 	m.forgetBranchViews(clean)
 	releaseBranchClaimState(clean)
+	if meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean)); err == nil && meta.folderState() == folderMaterialized {
+		if manifest, mErr := adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(clean)); mErr == nil && manifest {
+			m.offerMaterializedBranch(clean, BranchName(clean), meta)
+		}
+	}
 	return nil
 }
 
@@ -381,7 +386,7 @@ func restoreCheckpoint(ctx context.Context, stateRoot, branchRoot string, meta J
 		return err
 	}
 	id := meta.LastPublishedCheckpointID
-	_, err = publishLayeredCheckpoint(ctx, branchRoot, view, id, meta.LastPublishedCheckpointDigest)
+	_, err = publishLayeredCheckpoint(ctx, branchRoot, view, id, meta.LastPublishedCheckpointDigest, nil)
 	if errors.Is(err, checkpoint.ErrContentChanged) {
 		// The worker's Git objects were already exported beside the checkpoint that did not come back.
 		if discardErr := view.services.recovery.CheckpointStore().DiscardUnpublished(id); discardErr != nil {

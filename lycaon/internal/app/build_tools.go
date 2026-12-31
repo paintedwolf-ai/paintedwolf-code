@@ -221,26 +221,15 @@ func wireCoordinatorWatchDelivery(
 	}
 }
 
-// wakeParkedWorker makes a worker job runnable when it is parked with an
-// unread instruction.
-func (b *serveBuilder) wakeParkedWorker(ctx context.Context, jobID string) error {
-	woken, err := b.server.Coordinator.CoordinatorLoop().Subscriptions.WakeParkedWorker(ctx, jobID)
-	if err != nil || !woken {
-		return err
-	}
-	_, err = b.workerRuntime.Queue.ResumeReadyWaits(ctx)
-	return err
-}
-
 func (b *serveBuilder) registerCoordinatorTools() error {
 	if err := b.workerRuntime.RegisterPlanTools(b.execution.Host.Registry); err != nil {
 		return fmt.Errorf("blueprint worker plan tools: %w", err)
 	}
 	workerOps := &workerops.Service{
-		Reader:     b.boards.WorkerReader(),
-		Agents:     prompts.AgentMutationCapable,
-		Accounted:  b.sessions.Manager.Coordinator.ProgressClosure.Release,
-		WakeParked: b.wakeParkedWorker,
+		Reader:           b.boards.WorkerReader(),
+		Agents:           prompts.AgentMutationCapable,
+		Accounted:        b.sessions.Manager.Coordinator.ProgressClosure.Release,
+		ResumeReadyWaits: b.workerRuntime.Queue.ResumeReadyWaits,
 	}
 	taskDeps := taskToolDeps(b)
 	taskDeps.Reviews = workerOps
@@ -294,6 +283,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		},
 	}
 	b.worker.merge = workerMergeSvc
+	b.sessions.Manager.Promotion.SetResultFiles(workerMergeSvc.ResultFiles)
 	if err := b.registerRecovery(bootrecovery.Entry{
 		// Reconcile database and worktree state under the lease after graph wiring.
 		Name: "worker-merge-applies", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,

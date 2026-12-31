@@ -16,6 +16,15 @@ func storedGeneration(generation uint64) int64 {
 	return int64(generation)
 }
 
+// SessionDeleteSet returns the exact set of sessions that deleting rootSessionID
+// would remove, refusing if any member belongs to another session tree.
+func (sg *sqlSessions) SessionDeleteSet(ctx context.Context, rootSessionID string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return db.SessionDeleteSet(ctx, sg.core.db, rootSessionID)
+}
+
 // SessionTreeIDs returns the root and every descendant session. Secret evidence
 // is keyed to a tree, so tree-scoped work resolves membership here.
 func (sg *sqlSessions) SessionTreeIDs(ctx context.Context, rootSessionID string) ([]string, error) {

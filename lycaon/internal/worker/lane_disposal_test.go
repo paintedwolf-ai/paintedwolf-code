@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -26,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -61,13 +63,29 @@ func TestRejectionReachesLaterRoundsOfTheLane(t *testing.T) {
 	f.deliverWith(t, "job-1", "checkpoint-1")
 	f.deliverWith(t, "job-2", "checkpoint-2")
 	f.deliverWith(t, "job-3", "")
+	storeDir := filepath.Join(enginepaths.WorkerRecoveryRootUnder(testbaseline.DataDir(t, f.db)), "checkpoints")
+	cpStore, err := checkpoint.NewStore(storeDir)
+	testutil.FailErr(t, "open checkpoint store", err)
+	testutil.FailErr(t, "publish checkpoint-1", cpStore.PublishComposedManifest(t.Context(), checkpoint.Manifest{
+		FormatVersion: checkpoint.FormatVersion, CheckpointID: "checkpoint-1", WorkerID: f.workerID,
+	}, nil))
+	testutil.FailErr(t, "publish checkpoint-2", cpStore.PublishComposedManifest(t.Context(), checkpoint.Manifest{
+		FormatVersion: checkpoint.FormatVersion, CheckpointID: "checkpoint-2", WorkerID: f.workerID,
+		ParentCheckpoints: []string{"checkpoint-1"},
+	}, nil))
+	laneRoot := filepath.Join(testbaseline.DataDir(t, f.db), "worker-branches", "lane.1")
+	testutil.FailErr(t, "save lane job meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(laneRoot), workspace.JobMeta{
+		Roots:                     []workspace.JobMetaRoot{{ID: "root", Path: t.TempDir(), Label: "root", IsPrimary: true}},
+		CheckpointStoreDir:        storeDir,
+		LastPublishedCheckpointID: "checkpoint-2",
+	}))
 
 	testutil.FailErr(t, "insert running round", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
 		ID: "job-4", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
 		AgentType: "repo-researcher", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
 		Prompt: "survey", Brief: "survey",
 	}))
-	_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-job-4"}, f.workerID, workerrecords.RoundSpec{JobID: "job-4", ExecutionTarget: "local"})
+	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-job-4"}, f.workerID, workerrecords.RoundSpec{JobID: "job-4", ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit running round", err)
 	_, err = merge.RejectOverlay(t.Context(), "coord", "job-1", "wrong approach")
 	wantReject(t, err, policycode.OverlayRejectWorkerWorking.String())
@@ -137,7 +155,7 @@ func (f *workerToolsFixture) claimRound(t *testing.T, jobID string) *api.WorkerT
 func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	f := newWorkerToolsFixture(t)
 	claimed := f.claimRound(t, "job-1")
-	won, err := f.queue.store.FailJob(t.Context(), claimed, "limit", nil, keptChanges{checkpointID: "checkpoint-1"}, "")
+	won, _, err := f.queue.store.FailJob(t.Context(), claimed, "limit", nil, keptChanges{checkpointID: "checkpoint-1"}, "")
 	if err != nil || !won {
 		t.Fatalf("fail: won=%v err=%v", won, err)
 	}
@@ -148,12 +166,14 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	testutil.FailErr(t, "read result", f.db.QueryRowContext(t.Context(), `SELECT id FROM worker_results WHERE worker_job_id = 'job-1'`).Scan(&resultID))
 	_, err = f.run(t, ShelveOverlayTool, "call-shelve", map[string]any{"overlay_id": resultID, "reason": "later"})
 	testutil.FailErr(t, "shelve the failed round's changes", err)
+	testutil.FailErr(t, "deliver job-1 outcome", f.queue.MarkOutcomeDelivered(t.Context(), "job-1"))
 
 	f.claimRound(t, "job-2")
 	won, err = f.queue.store.CancelJob(t.Context(), "job-2", nil, keptChanges{checkpointID: "checkpoint-2"})
 	if err != nil || !won {
 		t.Fatalf("cancel: won=%v err=%v", won, err)
 	}
+	testutil.FailErr(t, "deliver job-2 outcome", f.queue.MarkOutcomeDelivered(t.Context(), "job-2"))
 	rounds, err := f.records.Rounds(t.Context(), f.coord, f.workerID)
 	testutil.FailErr(t, "rounds", err)
 	if len(rounds) != 2 || rounds[0].CheckpointID != "checkpoint-1" || rounds[1].CheckpointID != "checkpoint-2" {
@@ -164,7 +184,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	}
 
 	claimed = f.claimRound(t, "job-3")
-	won, err = f.queue.store.FailJob(t.Context(), claimed, "error", nil, keptChanges{}, "")
+	won, _, err = f.queue.store.FailJob(t.Context(), claimed, "error", nil, keptChanges{}, "")
 	if err != nil || !won {
 		t.Fatalf("fail without changes: won=%v err=%v", won, err)
 	}
@@ -183,7 +203,7 @@ func (recoveryRenderer) RenderExecuteFailure(err error) api.WorkerFailure {
 	return api.WorkerFailure{Message: missing.Folder}
 }
 
-func newSettlementFixture(t *testing.T) *layeredWorkerFixture {
+func newDisposalFixture(t *testing.T) *layeredWorkerFixture {
 	t.Helper()
 	selector := platform.NewSelector(platform.Config{})
 	selector.BudgetFor = func(class adapter.BudgetClass) adapter.BudgetFact {
@@ -202,7 +222,7 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 		for _, fault := range faults {
 			t.Run(string(end)+"/"+fault, func(t *testing.T) {
 				ctx := t.Context()
-				f := newSettlementFixture(t)
+				f := newDisposalFixture(t)
 				task := f.claim(t)
 				q := f.queue
 				q.SetFailureRenderer(recoveryRenderer{})
@@ -270,7 +290,10 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 							t.Fatalf("completed with missing repository: won=%v err=%v", won, err)
 						}
 						var returned bool
-						won, returned, err = settleFailedClaim(ctx, q, q.reads, task, err)
+						won, returned, err = settleFailedClaim(ctx, q, q.reads, task, err, func() error {
+							t.Fatal("a missing repository cannot be resurveyed")
+							return nil
+						})
 						if returned {
 							t.Fatal("accepted report retried despite missing repository")
 						}
@@ -473,7 +496,7 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 func runSettledChangesAfterFolderChangesCase(t *testing.T, end api.WorkerStatus, fault, checks string) {
 	t.Helper()
 	ctx := t.Context()
-	f := newSettlementFixture(t)
+	f := newDisposalFixture(t)
 	repos := store.NewSQL(f.db)
 	host := session.NewHost(repos, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
 	host.Workers.Summaries.SetTasks(f.queue.reads)
@@ -674,7 +697,7 @@ func checkParentDelivery(t *testing.T, host *session.Host, repos *store.Reposito
 		t.Error("delivery requested the revision of a later round")
 		return "later", "other"
 	})
-	input, ok, err := host.Workers.Results.ReadTask(ctx, got.ID)
+	input, ok, err := host.Workers.Results.TaskByID(ctx, got.ID)
 	testutil.FailErr(t, "read delivery input", err)
 	if !ok {
 		t.Fatal("missing delivery input")

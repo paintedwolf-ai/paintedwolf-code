@@ -2,13 +2,11 @@ package instructions
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/session/promptinput"
-	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -74,11 +72,9 @@ func (m *Service) Apply(ctx context.Context, id string, in promptinput.Input) (s
 	if err := m.captures.SealPromptCheckpoint(ctx, id, userMsg.ID); err != nil {
 		return "", err
 	}
-	if err := m.transcript.Append(ctx, id, userMsg); err != nil {
-		// The admission ID makes a replayed append idempotent.
-		if in.SubmissionMessageID() == "" || !errors.Is(err, store.ErrDuplicateMessageID) {
-			return "", err
-		}
+	// The admission ID makes a replayed append idempotent.
+	if err := m.transcript.AppendOnce(ctx, id, userMsg); err != nil {
+		return "", err
 	}
 	if userPrompt != "" {
 		if m.clearWatchFence != nil && promptinput.VisibleIntent(userMsg) {

@@ -61,6 +61,7 @@ type boardToolWorker struct {
 	DispositionLabel   string                      `json:"disposition_label,omitempty"`
 	WorkspaceLabel     string                      `json:"workspace_label,omitempty"`
 	UnreadMessageCount int                         `json:"unread_message_count,omitempty"`
+	RepliesWaiting     int                         `json:"replies_waiting,omitempty"`
 	UpdatedAt          string                      `json:"updated_at,omitempty"`
 	ReadPaths          []string                    `json:"read_paths,omitempty"`
 	ReadOmitted        int                         `json:"read_omitted,omitempty"`
@@ -73,6 +74,7 @@ type boardToolOverlayMergePlan struct {
 	PromoteSequence    []string                         `json:"promote_sequence,omitempty"`
 	SharedPaths        []api.OverlayMergeSharedPath     `json:"shared_paths,omitempty"`
 	SharedPathsOmitted int                              `json:"shared_paths_omitted,omitempty"`
+	OverlapsUnknown    bool                             `json:"overlaps_unknown,omitempty"`
 	Entries            []boardToolOverlayMergePlanEntry `json:"entries,omitempty"`
 }
 
@@ -89,6 +91,7 @@ type boardToolOverlayMergePlanEntry struct {
 	PromoteAfter         []string                   `json:"promote_after,omitempty"`
 	BlockedBy            []string                   `json:"blocked_by,omitempty"`
 	PreviewStale         bool                       `json:"preview_stale,omitempty"`
+	FilesUnread          bool                       `json:"files_unread,omitempty"`
 }
 
 func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardToolView {
@@ -143,6 +146,7 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 				DispositionLabel:   w.DispositionLabel,
 				WorkspaceLabel:     w.WorkspaceLabel,
 				UnreadMessageCount: w.UnreadMessageCount,
+				RepliesWaiting:     w.RepliesWaiting,
 				UpdatedAt:          w.UpdatedAt,
 				ReadPaths:          w.ReadPaths,
 				ReadOmitted:        w.ReadOmitted,
@@ -158,6 +162,7 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 			PromoteSequence:    view.OverlayMergePlan.PromoteSequence,
 			SharedPaths:        shared,
 			SharedPathsOmitted: sharedOmitted,
+			OverlapsUnknown:    view.OverlayMergePlan.OverlapsUnknown,
 		}
 		if len(view.OverlayMergePlan.Entries) > 0 {
 			plan.Entries = make([]boardToolOverlayMergePlanEntry, 0, len(view.OverlayMergePlan.Entries))
@@ -187,6 +192,7 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 					PromoteAfter:         e.PromoteAfter,
 					BlockedBy:            e.BlockedBy,
 					PreviewStale:         e.PreviewStale,
+					FilesUnread:          e.FilesUnread,
 				})
 			}
 		}

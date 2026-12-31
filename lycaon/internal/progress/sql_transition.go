@@ -41,9 +41,10 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 	}
 
 	var (
-		before, after   Snapshot
-		edited          rowEditOutcome
-		accountedJobIDs []string
+		before, after       Snapshot
+		edited              rowEditOutcome
+		accountedJobIDs     []string
+		stoppedWithWorkLeft []string
 	)
 	err := s.transcript.AppendMessagesWith(ctx, key, func(tx *sql.Tx) ([]api.Message, error) {
 		q := db.New(tx)
@@ -75,6 +76,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 				}
 			}
 			accountedJobIDs = ack.AccountedJobIDs
+			stoppedWithWorkLeft = ack.StoppedWithWorkLeft
 		}
 		edited, txErr = applyRowMutation(before, mutation, opts.Basis)
 		if txErr != nil {
@@ -112,6 +114,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 	if len(mutation.AcknowledgeResults) > 0 {
 		opts.Reconciler.Release(key, accountedJobIDs)
 		result.ReconciliationStatus = ReconciliationAcknowledged
+		result.StoppedWithWorkLeft = stoppedWithWorkLeft
 	}
 	if before.DocumentVersion() != after.DocumentVersion() {
 		NotifyWriteObservers(ctx, WriteEvent{SessionID: key, Before: before, After: after})

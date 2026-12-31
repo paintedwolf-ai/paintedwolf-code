@@ -1,8 +1,11 @@
 package progress
 
 import (
+	"fmt"
+	"math"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/db"
 	api "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -41,6 +44,15 @@ func NewSnapshot(runID string, rows ...Row) Snapshot {
 
 // DocumentVersion returns the committed monotonic document version.
 func (s Snapshot) DocumentVersion() uint64 { return s.documentVersion }
+
+// StoredVersion returns the document version as the store holds it. A version
+// that no store can hold is a damaged value.
+func (s Snapshot) StoredVersion() (int64, error) {
+	if s.documentVersion > math.MaxInt64 {
+		return 0, fmt.Errorf("progress version %d: %w", s.documentVersion, db.ErrDamaged)
+	}
+	return int64(s.documentVersion), nil
+}
 
 // WithDocumentVersion returns a copy with the committed document version attached.
 func (s Snapshot) WithDocumentVersion(version uint64) Snapshot {
