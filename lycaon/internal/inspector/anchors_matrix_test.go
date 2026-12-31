@@ -65,7 +65,10 @@ func TestEvidenceAnchoredMatrix(t *testing.T) {
 				GateType:    string(evidence.GateTypeSecurity),
 				GateVerdict: string(evidence.GateVerdictPassed),
 				Artifacts: map[string]any{
-					"sarif_statistics": map[string]any{"critical": 0},
+					"sarif_statistics":      map[string]any{"critical": 0},
+					"coverage_status":       "complete",
+					"execution_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					"fingerprint_scheme":    api.ScanFingerprintScheme,
 				},
 			},
 			wantOK: false,
@@ -76,7 +79,52 @@ func TestEvidenceAnchoredMatrix(t *testing.T) {
 				GateType:    string(evidence.GateTypeSecurity),
 				GateVerdict: string(evidence.GateVerdictPassed),
 				Artifacts: map[string]any{
+					"source_snapshot_id":    "snapshot-1",
+					"coverage_status":       "complete",
+					"execution_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					"fingerprint_scheme":    api.ScanFingerprintScheme,
+				},
+			},
+			wantOK: false,
+		},
+		{
+			name: "security passed without coverage_status",
+			rec: evidence.Record{
+				GateType:    string(evidence.GateTypeSecurity),
+				GateVerdict: string(evidence.GateVerdictPassed),
+				Artifacts: map[string]any{
+					"source_snapshot_id":    "snapshot-1",
+					"sarif_statistics":      map[string]any{"critical": 0},
+					"execution_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					"fingerprint_scheme":    api.ScanFingerprintScheme,
+				},
+			},
+			wantOK: false,
+		},
+		{
+			name: "security passed without execution_fingerprint",
+			rec: evidence.Record{
+				GateType:    string(evidence.GateTypeSecurity),
+				GateVerdict: string(evidence.GateVerdictPassed),
+				Artifacts: map[string]any{
 					"source_snapshot_id": "snapshot-1",
+					"sarif_statistics":   map[string]any{"critical": 0},
+					"coverage_status":    "complete",
+					"fingerprint_scheme": api.ScanFingerprintScheme,
+				},
+			},
+			wantOK: false,
+		},
+		{
+			name: "security passed without fingerprint_scheme",
+			rec: evidence.Record{
+				GateType:    string(evidence.GateTypeSecurity),
+				GateVerdict: string(evidence.GateVerdictPassed),
+				Artifacts: map[string]any{
+					"source_snapshot_id":    "snapshot-1",
+					"sarif_statistics":      map[string]any{"critical": 0},
+					"coverage_status":       "complete",
+					"execution_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 				},
 			},
 			wantOK: false,
