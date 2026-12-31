@@ -551,15 +551,15 @@ describe("ComposerStatusChips project trust state", () => {
     await waitFor(() => expect(preparation.ready()).toBe(true));
 
     const chip = screen.getByTestId("status-chip-trust");
-    expect(chip.textContent).not.toBe("Trust unavailable");
+    await waitFor(() => expect(chip.textContent).toBe("Trust"));
 
     fireEvent.click(chip);
     flush();
-    const reviewButton = await waitFor(() => screen.getByRole("button", { name: /review/i }));
-    fireEvent.click(reviewButton);
+    fireEvent.click(screen.getByTestId("trust-open-review"));
 
-    await waitFor(() => expect(openProjectTrustReview).toHaveBeenCalledWith("p1"));
-    expect(chip.textContent).not.toBe("Trust unavailable");
+    expect((await screen.findByRole("alert")).textContent).toContain("review open failed");
+    expect(openProjectTrustReview).toHaveBeenCalledWith("p1");
+    expect(chip.textContent).toBe("Trust");
   });
 
 });
