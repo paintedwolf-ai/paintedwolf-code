@@ -130,10 +130,15 @@ class RepositoryValidationTests(unittest.TestCase):
         self.refuses(rebind(receipt, directory), directory, "gpgv failed")
 
     def test_signed_rpm_metadata_binds_every_listed_metadata_object(self):
-        receipt, directory = generation("rpm-0.0.1", self.work / "primary")
-        [primary] = directory.glob("repodata/*-primary.xml.gz")
-        primary.write_bytes(primary.read_bytes() + b"changed")
-        self.refuses(rebind(receipt, directory), directory, "selected size")
+        receipt, directory = generation("rpm-0.0.1", self.work / "unchanged")
+        admit(receipt, directory, self.catalog, True)
+        for kind in ("primary", "filelists", "other"):
+            with self.subTest(metadata=kind):
+                receipt, directory = generation("rpm-0.0.1", self.work / kind)
+                matches = list(directory.glob(f"repodata/*-{kind}.xml*"))
+                self.assertTrue(matches, f"fixture missing {kind} metadata object")
+                matches[0].write_bytes(matches[0].read_bytes() + b"changed")
+                self.refuses(rebind(receipt, directory), directory, "selected size|checksum")
         receipt, directory = generation("rpm-0.0.1", self.work / "repomd")
         metadata = directory / "repodata/repomd.xml"
         metadata.write_bytes(metadata.read_bytes().replace(b"<revision>", b"<revision>1"))

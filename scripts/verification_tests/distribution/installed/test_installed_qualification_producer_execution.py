@@ -165,12 +165,24 @@ class InstalledQualificationProducerTests(unittest.TestCase):
                                              {"source_commit":"a"*40,"source_tree":"c"*40},"b"*40)
 
     def test_run_bounded_kills_real_hanging_and_flooding_children_and_returns_normal_output(self):
+        import os
         self.assertEqual(
             run_bounded([sys.executable, "-c", "import sys; sys.stdout.write('ok')"], limit=64, timeout=5),
             b"ok",
         )
-        with self.assertRaises(TimeoutError):
-            run_bounded([sys.executable, "-c", "import signal; signal.pause()"], limit=64, timeout=0.2)
+        with tempfile.TemporaryDirectory() as tmp:
+            pid_file = Path(tmp) / "hang.pid"
+            with self.assertRaises(TimeoutError):
+                run_bounded(
+                    [sys.executable, "-c",
+                     f"import os, pathlib, signal; pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid())); signal.pause()"],
+                    limit=64,
+                    timeout=0.3,
+                )
+            if pid_file.exists():
+                child_pid = int(pid_file.read_text().strip())
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(child_pid, 0)
         with self.assertRaisesRegex(ValueError, "exceeded"):
             run_bounded(
                 [sys.executable, "-c", "import sys\nwhile True:\n sys.stdout.buffer.write(b'x' * 4096)\n sys.stdout.buffer.flush()"],

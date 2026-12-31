@@ -54,8 +54,9 @@ class PacmanRepositoryCliAndSignatureTests(unittest.TestCase):
              patch.object(pacman_repository, "sign"), \
              patch.object(pacman_repository, "keyring", side_effect=lambda *_a: fake_keyring(self.work)), \
              patch.object(pacman_repository, "run", side_effect=lambda cmd, _h: Path(cmd[cmd.index("--output") + 1]).write_bytes(b"sig")), \
-             patch.object(pacman_repository, "verify"):
+             patch.object(pacman_repository, "verify") as verify_mock:
             pacman_repository.binary_signature(subject, sig_out, self.catalog, self.work / "priv.asc", True)
+        verify_mock.assert_called_once()
         self.assertEqual(sig_out.read_bytes(), b"sig")
 
         dest = self.work / "assembled"
@@ -108,7 +109,12 @@ class PacmanInstallationContractTests(unittest.TestCase):
              patch.object(pacman_installation.subprocess, "run"), \
              patch.object(pacman_installation.subprocess, "check_output", return_value=PACKAGE + "\n"):
             pacman_installation.install(pkg, root, self.work / "cat", PACKAGE)
+            local_conf = (root / "pacman.conf").read_text()
+            self.assertIn("SigLevel = Required DatabaseRequired", local_conf)
+            self.assertIn("LocalFileSigLevel = Required", local_conf)
             pacman_installation.install(pkg, root, self.work / "cat", PACKAGE, self.work / "repo")
+            repo_conf = (root / "pacman.conf").read_text()
+            self.assertIn("SigLevel = Required DatabaseRequired", repo_conf)
         with patch.object(pacman_installation, "selection", return_value=({"fingerprint": "F" * 40}, self.work / "pub.asc")), \
              patch.object(pacman_installation, "keyring", side_effect=lambda *_a: fake_keyring(self.work)), \
              patch.object(pacman_installation, "run"), \
