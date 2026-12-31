@@ -428,9 +428,10 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 			}
 			if published := q.uninspectedRoundCheckpoint(ctx, task, &kept); !published {
 				if retainedRec != nil {
-					applyRecoveryRecord(&kept, retainedRec)
-					if len(kept.changes.Paths) > 0 {
-						kept.changes.observed = true
+					kept.inRecoveryFolder = true
+					if inspect {
+						// Mandatory retention ran without surveying this round.
+						kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
 					}
 				} else if paths, ok := q.Branches.recoveredWorkPaths(task.ID); ok {
 					kept.inRecoveryFolder = true

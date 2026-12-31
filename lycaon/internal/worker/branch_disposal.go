@@ -48,6 +48,10 @@ func verifyDisposedTree(ctx context.Context, task *api.WorkerTask, proof *recove
 }
 
 func (s *SQLStore) releaseBranch(ctx context.Context, id string, empty bool, manager WorkerWorkspaceManager) (bool, error) {
+	return s.releaseBranchMode(ctx, id, empty, false, manager)
+}
+
+func (s *SQLStore) releaseBranchMode(ctx context.Context, id string, empty, allowRecovered bool, manager WorkerWorkspaceManager) (bool, error) {
 	row, err := s.queries.GetWorkerJob(ctx, id)
 	if err != nil || row.WorkspaceRelpath.String == "" {
 		return false, err
@@ -56,7 +60,7 @@ func (s *SQLStore) releaseBranch(ctx context.Context, id string, empty bool, man
 	if !api.WorkerStatus(row.Status).IsTerminal() || !(disposedResult(status) || empty && (status == api.WorkerMergeStatusAborted || status == "")) {
 		return false, fmt.Errorf("worker %s has no bound final result", id)
 	}
-	return s.releaseFolder(ctx, manager, row, db.ListReferencedWorkerBranchesRow{Folder: row.WorkspaceRelpath.String})
+	return s.releaseFolder(ctx, manager, row, db.ListReferencedWorkerBranchesRow{Folder: row.WorkspaceRelpath.String}, allowRecovered)
 }
 
 // A successful read-only review has no write survey. For a writer,
@@ -88,7 +92,7 @@ func cleanRound(row db.WorkerJobs, review bool) (bool, error) {
 
 // Only the final holder needs the disk. The transaction rechecks whether
 // another reference remains before committing either kind of release.
-func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceManager, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow) (bool, error) {
+func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceManager, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow, allowRecovered bool) (bool, error) {
 	refs, err := workerrecords.BranchReferences(ctx, s.queries)
 	if err != nil {
 		return false, err
@@ -128,7 +132,7 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 				closedWorkspace = true
 			}
 		}
-		if inRecovery || closedWorkspace {
+		if allowRecovered && (inRecovery || closedWorkspace) {
 			if holders == 1 && closedWorkspace && !inRecovery {
 				if retainer, ok := manager.(CanceledWorkRetainer); ok && task != nil && task.WorkspaceRoot != "" {
 					primary := projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true}
@@ -317,7 +321,7 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) (int, error
 		if !empty && !disposedResult(status) {
 			continue
 		}
-		gone, err := b.store.releaseBranch(ctx, row.ID, empty, manager)
+		gone, err := b.store.releaseBranchMode(ctx, row.ID, empty, true, manager)
 		record(gone, err, row.ID)
 	}
 	for _, ref := range refs {
@@ -325,7 +329,7 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) (int, error
 			return removed, errors.Join(append(blocked, err)...)
 		}
 		if ref.Retired != 0 {
-			gone, err := b.store.releaseFolder(ctx, manager, db.WorkerJobs{}, ref)
+			gone, err := b.store.releaseFolder(ctx, manager, db.WorkerJobs{}, ref, true)
 			record(gone, err, ref.LaneWorker)
 		}
 	}

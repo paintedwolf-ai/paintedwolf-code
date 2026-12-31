@@ -137,7 +137,10 @@ type FolderRelease struct {
 // PrepareFolderRelease ends access before reading the disconnected view.
 func (m *Manager) PrepareFolderRelease(ctx context.Context, binding *Binding) (FolderRelease, error) {
 	root := binding.Root
-	if err := m.settleBranchRuntime(ctx, root, binding, nil); err != nil {
+	if binding.RetainedInRecovery {
+		m.forgetBranchViews(root)
+		forgetSettledBranchClaim(root)
+	} else if err := m.settleBranchRuntime(ctx, root, binding, nil); err != nil {
 		return FolderRelease{}, &SettlementError{Err: err}
 	}
 	if err := RefuseMountedBranch(root); err != nil {

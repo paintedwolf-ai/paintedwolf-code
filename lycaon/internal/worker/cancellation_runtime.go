@@ -115,7 +115,10 @@ func (b *BranchService) retainUnpublishedEnd(ctx context.Context, task *api.Work
 		return nil
 	}
 	if retained != nil {
-		applyRecoveryRecord(kept, retained)
+		kept.inRecoveryFolder = true
+		if kept.changes.Err == nil {
+			applyRecoveryRecord(kept, retained)
+		}
 		return nil
 	}
 	if kept.unsaved == nil || kept.inRecoveryFolder {
@@ -135,6 +138,25 @@ func (b *BranchService) retainUnpublishedEnd(ctx context.Context, task *api.Work
 	}
 	if rec != nil {
 		applyRecoveryRecord(kept, rec)
+		return nil
+	}
+	// Mounted views are skipped by RetainCanceledWork; settle the mounted
+	// runtime so its own salvage writes a recovery record if anything changed.
+	b.mu.Lock()
+	ws := b.workerWorkspace
+	b.mu.Unlock()
+	if settler, ok := ws.(WorkerRuntimeSettler); ok {
+		if err := settler.SettleBranchRuntime(ctx, task.WorkspaceRoot, nil); err != nil {
+			return err
+		}
+		if paths, ok := b.recoveredWorkPaths(task.ID); ok {
+			kept.inRecoveryFolder = true
+			for _, p := range paths {
+				if p != "" && !slices.Contains(kept.changes.Paths, p) {
+					kept.changes.Paths = append(kept.changes.Paths, p)
+				}
+			}
+		}
 	}
 	return nil
 }

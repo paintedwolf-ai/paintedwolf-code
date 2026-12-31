@@ -208,8 +208,8 @@ func TestAReviewerWhoseRecordCannotBeReadDoesNotRunInCurrentSource(t *testing.T)
 	// Bind a reviewer worker and round with a review subject so job loading
 	// resolves WorkspaceKindReviewedState and ClaimWorkerBranch consults worker records.
 	_, err = w.database.ExecContext(t.Context(), `INSERT INTO workers
-		(id, session_id, project_id, name, agent_type, scope_mode, write_paths_json, charter_json, operation_id, created_at, updated_at)
-		VALUES ('reviewer-worker', 'coord', ?, 'reviewer-1', 'reviewer', 'read', '[]', '{"goal":"review"}', 'op-create-reviewer', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		(id, session_id, project_id, name, agent_type, scope_mode, charter_json, operation_id, created_at, updated_at)
+		VALUES ('reviewer-worker', 'coord', ?, 'reviewer-1', 'reviewer', 'read', '{"goal":"review"}', 'op-create-reviewer', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
 		testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "insert reviewer worker", err)
 	reviewSubject := fmt.Sprintf(`{"result_id":%q,"worker_id":%q,"job_id":%q,"checkpoint_id":%q}`, resultID, w.workerID, first.ID, cpID)

@@ -513,18 +513,19 @@ func TestAFailedRoundReportsWhatStaysUnpublished(t *testing.T) {
 // A failed mounted round that wrote no recovery record must not claim its
 // changes are in the recovery folder.
 func TestFailedMountedRoundWithoutRecoveryRecordDoesNotClaimRecoveryFolder(t *testing.T) {
-	w := newKeptWorker(t, workspaceKind{name: "mounted, one per job", mounted: true, ownWorkspace: true})
-	task := w.startRound()
-	reopen := w.closeStore()
-	_, err := w.engine.Queue.Fail(t.Context(), task, errors.New("provider failed"))
+	f := newEngineFixture(t)
+	task := f.claimMountedWorker()
+	f.giveParentSession(task)
+	reopen := f.closeStore()
+	_, err := f.engine.Queue.Fail(t.Context(), task, errors.New("provider failed"))
 	reopen()
 	testutil.FailErr(t, "fail mounted round", err)
-	records, err := w.engine.Recovery.ListInterruptedRecords(task.ID)
+	records, err := f.engine.Recovery.ListInterruptedRecords(task.ID)
 	testutil.FailErr(t, "list recovery records", err)
 	if len(records) != 0 {
 		t.Fatalf("expected no recovery records, got %+v", records)
 	}
-	got, _ := w.engine.Tasks.Get(task.ID)
+	got, _ := f.engine.Tasks.Get(task.ID)
 	if got.Result != nil && got.Result.ChangeReport != nil && got.Result.ChangeReport.ChangesInRecoveryFolder {
 		t.Fatalf("failed mounted round without a recovery record claimed recovery folder: %+v", got.Result.ChangeReport)
 	}
@@ -538,10 +539,9 @@ func TestEarlierCheckpointIsNotOfferedAsStoppedSecondRoundResult(t *testing.T) {
 	w := f.newLaneWorker()
 	first := w.startRound("job-1", "")
 	writeTreeFile(t, first.WorkspaceRoot, "app.txt", "first round\n")
-	_, err := w.engine.Queue.Complete(t.Context(), first, api.WorkerResult{Status: "complete", Summary: "done"})
-	testutil.FailErr(t, "complete first round", err)
+	w.stop("job-1")
 
-	second := w.startRound("job-2", "second round")
+	second := w.startRound("job-2", "go on")
 	writeTreeFile(t, second.WorkspaceRoot, "second.txt", "second round edit\n")
 	// Settle the runtime before Cancel so FinishCanceled runs without inspecting the view.
 	testutil.FailErr(t, "settle view before cancel", f.engine.Workspace.SettleBranchRuntime(t.Context(), second.WorkspaceRoot, nil))
