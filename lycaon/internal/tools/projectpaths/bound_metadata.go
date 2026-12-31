@@ -156,7 +156,7 @@ func (d *BoundDir) VisibleChild(name string) bool {
 		}
 	}
 	files := d.dir.leftOut
-	return files == nil || !files.NamesOnly() || !files.Leave(filepath.Join(d.dir.Resolved.Abs, name))
+	return files == nil || !files.Leave(filepath.Join(d.dir.Resolved.Abs, name))
 }
 
 // Close releases the held directory and root descriptors.
