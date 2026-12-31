@@ -430,7 +430,7 @@ func (e *Executor) collectToolPolicyReviews(
 				// A reached stage carries the entry that reached it and runs bound
 				// to its own operation, without the entry's execution facts.
 				evalTC.Invocation.PathArguments = e.Metadata.registry.ApprovalPathArguments(evalTool, nil)
-				evalTC.Invocation.EntryTool, evalTC.Invocation.Check = tool, check
+				evalTC.Invocation.ActionEntry = hitl.ActionEntry{EntryTool: tool, Check: check}
 				evalTC.Execution = tools.InvocationExecution{}
 				boundOp := e.bindPreflightStageOperation(evalTool, stage, evalTC)
 				unbound = boundOp == nil

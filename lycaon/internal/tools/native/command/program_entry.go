@@ -225,7 +225,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		}
 	}()
 
-	checks, err := r.bindProgramChecks(ctx, tool, source, snapshot.Plan.Statements, tc)
+	checks, err := checkBinder{tool: tool, tc: tc, rows: r.ProgressStore, observer: r.CheckObserver, project: r.DeclaredCommand}.bind(ctx, source, snapshot.Plan.Statements)
 	if err != nil {
 		return "", err
 	}

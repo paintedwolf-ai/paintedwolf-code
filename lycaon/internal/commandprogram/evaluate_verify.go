@@ -132,49 +132,53 @@ func (r *CheckRun) output(w io.Writer) io.Writer {
 	return io.MultiWriter(lasting, r.Output)
 }
 
+// verifyCommand runs one verify command on behalf of a frame.
+type verifyCommand struct {
+	frame     *frame
+	statement commandsurface.Statement
+	check     *Check
+}
+
 // verify judges the stages before it, the text it was given to run, or an
 // observation the host makes. Its status is the check's.
 func (f *frame) verify(ctx context.Context, s commandsurface.Statement, fields Fields) error {
-	check := f.e.ports.Checks.at(f.parent.SourceUnitID, s.ID)
-	if check == nil {
-		if spec, ok, err := ResolveCommand(fields); err == nil && ok {
-			if bound, err := f.e.ports.Binder.Bind(spec, fields); err == nil && bound.Help {
-				return f.inProcess(ctx, s, spec.Name, func(context.Context, toolcontract.OperationInvocation) (toolcontract.ProducerResult, error) {
-					return WriteCatalogHelp(spec, f.io.streams.Output)
-				})
-			}
-		}
-		return f.refuse(s.SyntaxLocation, policycode.CommandSyntaxUnsupported, "verify written out in the submitted command", nil)
+	if check := f.e.ports.Checks.at(f.parent.SourceUnitID, s.ID); check != nil {
+		return verifyCommand{frame: f, statement: s, check: check}.execute(ctx)
 	}
+	if spec, ok, err := ResolveCommand(fields); err == nil && ok {
+		if bound, err := f.e.ports.Binder.Bind(spec, fields); err == nil && bound.Help {
+			return f.inProcess(ctx, s, spec.Name, func(context.Context, toolcontract.OperationInvocation) (toolcontract.ProducerResult, error) {
+				return WriteCatalogHelp(spec, f.io.streams.Output)
+			})
+		}
+	}
+	return f.refuse(s.SyntaxLocation, policycode.CommandSyntaxUnsupported, "verify written out in the submitted command", nil)
+}
+
+func (v verifyCommand) execute(ctx context.Context) error {
+	f, check, location := v.frame, v.check, v.statement.SyntaxLocation
 	if check.Runs() && !check.Piped && f.functions > 0 && f.upstream != nil {
-		refusal := f.refuse(s.SyntaxLocation, policycode.CommandSyntaxUnsupported, "COMMAND | verify in the function's own body", nil)
+		refusal := f.refuse(location, policycode.CommandSyntaxUnsupported, "COMMAND | verify in the function's own body", nil)
 		refusal.PipeStarted = true
 		return refusal
 	}
-	run, err := f.beginRecorded(ctx, s.SyntaxLocation, CheckCommand)
+	run, err := f.beginRecorded(ctx, location, CheckCommand)
 	if err != nil {
 		return err
 	}
 	defer run.close(ctx)
 	if !check.Runs() {
-		result, err := f.observeCheck(ctx, check)
+		result, err := v.observe(ctx)
 		return f.settle(ctx, run, CallOutcome{Producer: result}, err)
 	}
 	checks := f.e.ports.Checks
-	began := CheckRun{Check: check, ExecutionID: run.inv.Identity.ExecutionID, Directory: f.e.pristine.state.directory, Altered: len(f.prefix) > 0, origin: f.e.pristine.state.directory, round: f.round}
-	if up := f.upstream; check.Piped && up != nil {
-		began.Directory, began.Moved, began.Altered = up.directory, up.moved, up.altered || check.quoted
-		began.Reading = up.reading
-	} else if !check.Piped {
-		began.Reading = checks.read(ctx)
-	}
-	judged := checks.begin(began)
+	judged := checks.begin(v.started(ctx, run))
 	var status int
 	var stopped bool
 	if check.Piped {
-		status, stopped, err = f.verifyUpstream(ctx, judged)
+		status, stopped, err = v.judgeUpstream(ctx, judged)
 	} else {
-		status, stopped, err = f.verifyText(ctx, run, s, judged)
+		status, stopped, err = v.runText(ctx, run, judged)
 		endReading(ctx, judged.Reading)
 	}
 	stopped = stopped || err != nil
@@ -191,17 +195,31 @@ func (f *frame) verify(ctx context.Context, s commandsurface.Statement, fields F
 	return f.settle(ctx, run, CallOutcome{Producer: result}, err)
 }
 
-func (f *frame) observeCheck(ctx context.Context, check *Check) (toolcontract.ProducerResult, error) {
-	observed, err := check.Observe(ctx)
+// started is the check's run with the state its checked commands start in.
+func (v verifyCommand) started(ctx context.Context, run *childRun) CheckRun {
+	f, start := v.frame, v.frame.e.pristine.state.directory
+	began := CheckRun{Check: v.check, ExecutionID: run.inv.Identity.ExecutionID, Directory: start, Altered: len(f.prefix) > 0, origin: start, round: f.round}
+	if up := f.upstream; v.check.Piped && up != nil {
+		began.Directory, began.Moved, began.Altered = up.directory, up.moved, up.altered || v.check.quoted
+		began.Reading = up.reading
+	} else if !v.check.Piped {
+		began.Reading = f.e.ports.Checks.read(ctx)
+	}
+	return began
+}
+
+func (v verifyCommand) observe(ctx context.Context) (toolcontract.ProducerResult, error) {
+	streams := v.frame.io.streams
+	observed, err := v.check.Observe(ctx)
 	if err != nil {
 		var coded interface{ PolicyCode() policycode.Code }
 		if ctx.Err() != nil || errors.As(err, &coded) {
 			return ownerResult(err), err
 		}
-		_, err = fmt.Fprintf(f.io.streams.Error, "verify: %s\n", err)
+		_, err = fmt.Fprintf(streams.Error, "verify: %s\n", err)
 		return ordinaryResult(1), err
 	}
-	if _, err := io.WriteString(f.io.streams.Output, observed.Text+"\n"); err != nil {
+	if _, err := io.WriteString(streams.Output, observed.Text+"\n"); err != nil {
 		return ownerResult(err), err
 	}
 	if observed.Passed {
@@ -210,7 +228,9 @@ func (f *frame) observeCheck(ctx context.Context, check *Check) (toolcontract.Pr
 	return ordinaryResult(1), nil
 }
 
-func (f *frame) verifyUpstream(ctx context.Context, judged *CheckRun) (int, bool, error) {
+// judgeUpstream passes the checked output on and waits for the stages' status.
+func (v verifyCommand) judgeUpstream(ctx context.Context, judged *CheckRun) (int, bool, error) {
+	f := v.frame
 	if f.upstream == nil || !f.upstream.judged {
 		return 2, true, errors.New("a piped check has no pipeline to judge")
 	}
@@ -244,10 +264,11 @@ func (f *frame) verifyUpstream(ctx context.Context, judged *CheckRun) (int, bool
 	return status, stopped, err
 }
 
-// verifyText runs the check's own command text as a program of its own: from
+// runText runs the check's own command text as a program of its own: from
 // the program's starting folder and variables, with this statement's prefix
 // assignments and output.
-func (f *frame) verifyText(ctx context.Context, run *childRun, s commandsurface.Statement, judged *CheckRun) (status int, stopped bool, err error) {
+func (v verifyCommand) runText(ctx context.Context, run *childRun, judged *CheckRun) (status int, stopped bool, err error) {
+	f, s := v.frame, v.statement
 	f.e.pristineMu.Lock()
 	g, release, err := f.e.pristine.isolate(ctx, f.state.latch)
 	f.e.pristineMu.Unlock()
