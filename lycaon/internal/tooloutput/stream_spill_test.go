@@ -46,6 +46,93 @@ func TestSettledStreamChargesActualPreviewBytes(t *testing.T) {
 	}
 }
 
+type failingNthStateAdmission struct {
+	failAt   int
+	calls    int
+	current  int64
+	releases []int
+}
+
+func (q *failingNthStateAdmission) ReserveProgramState(_ context.Context, n int64) (func(), error) {
+	q.calls++
+	idx := q.calls
+	if idx == q.failAt {
+		return nil, errors.New("settled preview quota exhausted")
+	}
+	q.current += n
+	q.releases = append(q.releases, 0)
+	slot := len(q.releases) - 1
+	return func() {
+		q.releases[slot]++
+		q.current -= n
+	}, nil
+}
+
+func TestRetainScreenedStreamPreviewReservationFailureDiscardsBlobAndReleasesOnce(t *testing.T) {
+	root := t.TempDir()
+	state := &failingNthStateAdmission{failAt: 3}
+	out, err := RetainScreenedStream(t.Context(), ScreenedReader(io.NopCloser(bytes.NewReader([]byte("hello world\n")))), StreamSpillOptions{
+		Store:         blobstore.Store{Root: root},
+		ClaimID:       "preview-reserve-fail",
+		MaximumBytes:  1024,
+		PreviewBytes:  4096,
+		RetainedState: state,
+		WorkingMemory: fixtureStreamMemory{},
+		Admission:     spillAdmissionFunc(func(context.Context, int64) (func(), error) { return func() {}, nil }),
+	})
+	if err == nil || out != nil {
+		t.Fatalf("expected error on settled preview reservation failure, got out=%+v err=%v", out, err)
+	}
+	if state.current != 0 {
+		t.Fatalf("retained state balance after failure = %d, want 0 (double-release if negative)", state.current)
+	}
+	for i, count := range state.releases {
+		if count != 1 {
+			t.Fatalf("reservation %d released %d times, want 1", i+1, count)
+		}
+	}
+	var leftover []string
+	_ = filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr == nil && !info.IsDir() {
+			leftover = append(leftover, path)
+		}
+		return nil
+	})
+	if len(leftover) != 0 {
+		t.Fatalf("staged blob was not discarded after settled preview reservation failure: %v", leftover)
+	}
+}
+
+func TestSettledStreamTrimsPreviewBackingCapacity(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data string
+	}{
+		{name: "empty", data: ""},
+		{name: "short", data: "hello"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := RetainScreenedStream(t.Context(), ScreenedReader(io.NopCloser(bytes.NewReader([]byte(tc.data)))), StreamSpillOptions{
+				Store:         blobstore.Store{Root: t.TempDir()},
+				ClaimID:       "trim-preview-" + tc.name,
+				MaximumBytes:  1024,
+				PreviewBytes:  4096,
+				RetainedState: fixtureStreamMemory{},
+				WorkingMemory: fixtureStreamMemory{},
+				Admission:     spillAdmissionFunc(func(context.Context, int64) (func(), error) { return func() {}, nil }),
+			})
+			testutil.FailErr(t, "retain stream", err)
+			defer out.Close()
+			if len(out.Display.Preview) != len(tc.data) {
+				t.Fatalf("preview len = %d, want %d", len(out.Display.Preview), len(tc.data))
+			}
+			if cap(out.Display.Preview) != len(tc.data) {
+				t.Fatalf("preview cap = %d, want %d (retains 4KB backing slice)", cap(out.Display.Preview), len(tc.data))
+			}
+		})
+	}
+}
+
 func TestScreenedStreamSpillKeepsCompleteBinarySeparateFromPreview(t *testing.T) {
 	want := bytes.Repeat([]byte{'a', 0, '\r', '\n', 0xff}, 20000)
 	released := 0
