@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -166,6 +167,9 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		prior, ok, err := latestRoundJob(ctx, deps, tctx, w)
 		if err != nil {
 			return api.WorkerTask{}, fmt.Errorf("read the paths of the worker's last round: %w", err)
+		}
+		if ok && prior.WorkspaceKind == api.WorkerWorkspaceKindUnreadable {
+			return api.WorkerTask{}, fmt.Errorf("%w: worker job %s scope is unreadable", db.ErrDamaged, prior.ID)
 		}
 		if ok && prior.EffectiveScope().Mode == taskScope.Mode {
 			priorScope := prior.EffectiveScope()
@@ -426,6 +430,12 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 		}
 		if refusal.View.Reason != workerstate.ReasonNone {
 			data["reason"] = string(refusal.View.Reason)
+		}
+		if refusal.View.State == workerstate.Waiting {
+			data["worker_run_paused"] = refusal.View.Reason == workerstate.ReasonRunPaused
+		}
+		if refusal.View.State == workerstate.Recovering {
+			data["worker_workspace_unreadable"] = refusal.Recovery == workerstate.RecordUnavailable
 		}
 		switch refusal.Op {
 		case workerstate.OpCancel:

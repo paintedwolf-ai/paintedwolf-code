@@ -58,7 +58,6 @@ func seedTwoFolderPass(t *testing.T, store *scanbase.SQLStore, passID, dirA, dir
 		passID, scanIDA, t0.Add(time.Second).Format(time.RFC3339),
 	)
 	testutil.FailErr(t, "bind assessment scan A", err)
-	testutil.FailErr(t, "BindFullPassScan A", store.FullPasses.BindFullPassScan(ctx, passID, scanIDA))
 	if !uncoveredB && scanIDB != "" {
 		seedCompareScanWithID(t, store, scanIDB, dirB, findingsB...)
 		_, err = store.DB().ExecContext(ctx,
@@ -66,7 +65,6 @@ func seedTwoFolderPass(t *testing.T, store *scanbase.SQLStore, passID, dirA, dir
 			passID, scanIDB, t0.Add(time.Second).Format(time.RFC3339),
 		)
 		testutil.FailErr(t, "bind assessment scan B", err)
-		testutil.FailErr(t, "BindFullPassScan B", store.FullPasses.BindFullPassScan(ctx, passID, scanIDB))
 	}
 }
 
@@ -228,10 +226,11 @@ func TestFullPassReceiptRunningAndMissingWithUncovered(t *testing.T) {
 		t0 := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
 
 		runningScan := api.CodeScan{
-			ID: "scan-running", CanonicalPath: dirA, ScannerID: "lycaon-sast",
+			ScanSource: api.ScanSource{SourceSnapshotID: "snap-1"},
+			ID:         "scan-running", CanonicalPath: dirA, ScannerID: "lycaon-sast",
 			Status: api.CodeScanStatusRunning, Trigger: api.ScanTriggerPhaseEnter,
-			TargetKind: api.ScanTargetFull, SourceSnapshotID: "snap-1",
-			StartedAt: &t0,
+			TargetKind: api.ScanTargetFull,
+			StartedAt:  &t0,
 		}
 		testutil.FailErr(t, "insert running scan", store.Runs.Insert(ctx, runningScan, nil, ""))
 		testutil.FailErr(t, "InsertFullPass", store.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
@@ -257,7 +256,6 @@ func TestFullPassReceiptRunningAndMissingWithUncovered(t *testing.T) {
 			"pass-running", "scan-running", t0.Add(time.Second).Format(time.RFC3339),
 		)
 		testutil.FailErr(t, "bind assessment running scan", err)
-		testutil.FailErr(t, "BindFullPassScan", store.FullPasses.BindFullPassScan(ctx, "pass-running", "scan-running"))
 
 		pass, err := store.FullPasses.FullPass(ctx, "pass-running")
 		testutil.FailErr(t, "FullPass", err)
@@ -313,9 +311,9 @@ func TestFullPassReceiptRunningAndMissingWithUncovered(t *testing.T) {
 		if len(uncovered) != 1 || uncovered[0].(map[string]any)["root_id"] != "root-b" {
 			t.Fatalf("uncovered_roots = %#v, want [root-b] (receipt=%s)", got["uncovered_roots"], raw)
 		}
-		msg, _ := got["message"].(string)
-		if !strings.Contains(msg, "root-b") || !strings.Contains(msg, string(api.ScanCategorySAST)) {
-			t.Fatalf("message %q must name root-b and %s", msg, api.ScanCategorySAST)
+		categories, _ := uncovered[0].(map[string]any)["missing_categories"].([]any)
+		if len(categories) != 1 || categories[0] != string(api.ScanCategorySAST) {
+			t.Fatalf("missing categories = %+v", categories)
 		}
 	})
 }

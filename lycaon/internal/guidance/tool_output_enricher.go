@@ -46,7 +46,7 @@ type EnrichInput struct {
 }
 
 type EnrichResult struct {
-	Output string
+	Body string
 	// Facts records raised codes in order.
 	Facts                     ToolResultFacts
 	ToolSpecificBannerApplied bool
@@ -78,15 +78,18 @@ func (e *ToolOutputEnricher) ForgetSession(sessionID string) {
 }
 
 func (e *ToolOutputEnricher) Enrich(ctx context.Context, in EnrichInput) EnrichResult {
-	if strings.TrimSpace(in.Output) == "" || in.Session == nil {
-		return EnrichResult{Output: in.Output, Facts: in.Facts}
+	if in.Session == nil || (strings.TrimSpace(in.Output) == "" && in.Facts.Redaction == nil && in.Facts.QueryYear == "") {
+		return EnrichResult{Body: in.Output, Facts: in.Facts}
 	}
 
 	acc := newEnrichAccumulator(in.Output, in.Facts)
+	post := acc.facts.HostNote
+	acc.facts.HostNote = ""
 	var toolSpecific bool
-	toolSpecific = e.appendRaisedBanners(ctx, in, acc) || toolSpecific
 	toolSpecific = e.renderSecretReceiptIfPresent(ctx, in, acc) || toolSpecific
-	toolSpecific = e.renderPeriodHintIfPresent(ctx, acc) || toolSpecific
+	toolSpecific = e.renderPeriodHintIfPresent(ctx, in, acc) || toolSpecific
+	acc.facts.HostNote += post
+	toolSpecific = e.appendRaisedBanners(ctx, in, acc) || toolSpecific
 	toolSpecific = e.appendTUINotDrivenIfNeeded(ctx, in, acc) || toolSpecific
 	if strings.TrimSpace(in.Session.ParentSessionID) == "" {
 		toolSpecific = e.appendToolSpecificBanners(ctx, in, acc) || toolSpecific
@@ -97,7 +100,7 @@ func (e *ToolOutputEnricher) Enrich(ctx context.Context, in EnrichInput) EnrichR
 		e.appendSpecProgressBannerIfNeeded(ctx, in, acc, toolSpecific)
 	}
 	return EnrichResult{
-		Output:                    acc.body,
+		Body:                      acc.body,
 		Facts:                     acc.facts,
 		ToolSpecificBannerApplied: toolSpecific,
 	}
@@ -289,9 +292,8 @@ func AppendOutputBanner(out, code, msg string) string {
 	return out + "\n\n" + block
 }
 
-// renderSecretReceiptIfPresent expands a host receipt marker.
 func (e *ToolOutputEnricher) renderSecretReceiptIfPresent(ctx context.Context, in EnrichInput, acc *enrichAccumulator) bool {
-	if e == nil || e.hints == nil || !strings.Contains(acc.body, MarkerSecretReceipt) {
+	if e == nil || e.hints == nil || in.Facts.Redaction == nil {
 		return false
 	}
 
@@ -299,31 +301,18 @@ func (e *ToolOutputEnricher) renderSecretReceiptIfPresent(ctx context.Context, i
 	if !ok {
 		return false
 	}
-	lines := strings.Split(acc.body, "\n")
-	rendered := false
-	for i, line := range lines {
-		token, count, parsed := ParseSecretReceiptMarker(line)
-		if !parsed {
-			continue
-		}
-		data := map[string]any{"receipt_token": token, "tool": in.Tool}
-		what, _, fix := RenderHintFields(ctx, policycode.SecretRedactedReceipt.String(), entry, data, e.nextSteps)
-		lines[i] = strings.TrimSpace(what+" "+fix) +
-			"\nredacted: " + strconv.Itoa(count) + " · unredact: " + strconv.Quote(token) +
-			"\nCode: " + policycode.SecretRedactedReceipt.String()
-		rendered = true
-	}
-	if !rendered {
-		return false
-	}
-	acc.body = strings.Join(lines, "\n")
+	token, count := in.Facts.Redaction.Token, in.Facts.Redaction.Count
+	data := map[string]any{"receipt_token": token, "tool": in.Tool}
+	what, _, fix := RenderHintFields(ctx, policycode.SecretRedactedReceipt.String(), entry, data, e.nextSteps)
+	acc.facts.HostNote += "\n" + strings.TrimSpace(what+" "+fix) +
+		"\nredacted: " + strconv.Itoa(count) + " · unredact: " + strconv.Quote(token) +
+		"\nCode: " + policycode.SecretRedactedReceipt.String()
 	acc.facts = acc.facts.WithRendered(policycode.SecretRedactedReceipt)
 	return true
 }
 
-// renderPeriodHintIfPresent expands a host period marker.
-func (e *ToolOutputEnricher) renderPeriodHintIfPresent(ctx context.Context, acc *enrichAccumulator) bool {
-	if e == nil || e.hints == nil || !strings.Contains(acc.body, MarkerPeriodHint) {
+func (e *ToolOutputEnricher) renderPeriodHintIfPresent(ctx context.Context, in EnrichInput, acc *enrichAccumulator) bool {
+	if e == nil || e.hints == nil || in.Facts.QueryYear == "" {
 		return false
 	}
 
@@ -331,21 +320,8 @@ func (e *ToolOutputEnricher) renderPeriodHintIfPresent(ctx context.Context, acc 
 	if !ok {
 		return false
 	}
-	lines := strings.Split(acc.body, "\n")
-	rendered := false
-	for i, line := range lines {
-		year, parsed := ParsePeriodHintMarker(line)
-		if !parsed {
-			continue
-		}
-		what, _, fix := RenderHintFields(ctx, policycode.WebSearchYearInQuery.String(), entry, map[string]any{"year": year}, e.nextSteps)
-		lines[i] = strings.TrimSpace(what+" "+fix) + "\nCode: " + policycode.WebSearchYearInQuery.String()
-		rendered = true
-	}
-	if !rendered {
-		return false
-	}
-	acc.body = strings.Join(lines, "\n")
+	what, _, fix := RenderHintFields(ctx, policycode.WebSearchYearInQuery.String(), entry, map[string]any{"year": in.Facts.QueryYear}, e.nextSteps)
+	acc.facts.HostNote += "\n" + strings.TrimSpace(what+" "+fix) + "\nCode: " + policycode.WebSearchYearInQuery.String()
 	acc.facts = acc.facts.WithRendered(policycode.WebSearchYearInQuery)
 	return true
 }

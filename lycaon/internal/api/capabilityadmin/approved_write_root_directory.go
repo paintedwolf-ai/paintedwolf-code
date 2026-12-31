@@ -9,7 +9,44 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/osrefusal"
 )
+
+// ApprovalSetupError reports that an approved filesystem creation could not be
+// set up. Nothing was allowed or run and the checkpoint remains open.
+type ApprovalSetupError struct {
+	Path    string
+	File    bool
+	Refusal osrefusal.Refusal
+	Reason  string
+	Err     error
+}
+
+func (e *ApprovalSetupError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.Err != nil {
+		return fmt.Sprintf("approval setup for %s failed: %v", e.Path, e.Err)
+	}
+	return fmt.Sprintf("approval setup for %s failed: %s", e.Path, e.Reason)
+}
+
+func (e *ApprovalSetupError) Unwrap() error { return e.Err }
+
+func approvalSetupError(entry hitl.ApprovedWriteRootCreation, reason string, err error) error {
+	ref, _ := osrefusal.Classify(err, filepath.Dir(entry.Path))
+	if ref.Path == "" && ref.Kind != osrefusal.KindNone {
+		ref.Path = entry.Path
+	}
+	return &ApprovalSetupError{
+		Path:    entry.Path,
+		File:    entry.File,
+		Refusal: ref,
+		Reason:  reason,
+		Err:     err,
+	}
+}
 
 func realizeApprovedCreations(
 	ctx context.Context,
@@ -27,7 +64,7 @@ func realizeApprovedCreations(
 	for _, entry := range entries {
 		if createdIDs[entry.Path] != "" || !creationCoveredByRoots(entry, roots) {
 			undoEntries()
-			return nil, nil, nil, fmt.Errorf("creation entry is not covered by approved write roots")
+			return nil, nil, nil, approvalSetupError(entry, "creation entry is not covered by approved write roots", nil)
 		}
 		parentID := entry.ParentIdentity
 		if parentID == "" {
@@ -65,23 +102,23 @@ func realizeApprovedEntry(ctx context.Context, entry hitl.ApprovedWriteRootCreat
 		return "", nil, err
 	}
 	if !filepath.IsAbs(entry.Path) || filepath.Clean(entry.Path) != entry.Path || parentID == "" {
-		return "", nil, fmt.Errorf("invalid approved creation target")
+		return "", nil, approvalSetupError(entry, "invalid approved creation target", nil)
 	}
 	if entry.File {
 		if confine.ControlPlaneWriteDenied(entry.Path) {
-			return "", nil, fmt.Errorf("approved file no longer passes the write boundary")
+			return "", nil, approvalSetupError(entry, "approved file no longer passes the write boundary", nil)
 		}
 	} else {
 		if refused, _ := confine.GrantedWriteRootRefused(entry.Path); refused {
-			return "", nil, fmt.Errorf("approved directory no longer passes the write boundary")
+			return "", nil, approvalSetupError(entry, "approved directory no longer passes the write boundary", nil)
 		}
 	}
 	parent, err := filepath.EvalSymlinks(filepath.Dir(entry.Path))
 	if err != nil || filepath.Join(parent, filepath.Base(entry.Path)) != entry.Path {
-		return "", nil, fmt.Errorf("approved creation parent changed")
+		return "", nil, approvalSetupError(entry, "approved creation parent changed", err)
 	}
 	if hitl.RestoringChatGrant(ctx) {
-		return "", nil, fmt.Errorf("created entry authority requires fresh review after restart")
+		return "", nil, approvalSetupError(entry, "created entry authority requires fresh review after restart", nil)
 	}
 	loc := fseffect.Location{Root: parent, Rel: filepath.Base(entry.Path)}
 	if entry.File {
@@ -91,13 +128,13 @@ func realizeApprovedEntry(ctx context.Context, entry hitl.ApprovedWriteRootCreat
 		}
 		identity, undo, err := fseffect.CreateApprovedFile(loc, parentID, mode)
 		if err != nil {
-			return "", nil, fmt.Errorf("create approved file: %w", err)
+			return "", nil, approvalSetupError(entry, "create approved file", err)
 		}
 		return identity, undo, nil
 	}
 	identity, undo, err := fseffect.MkdirApproved(loc, parentID, 0o700)
 	if err != nil {
-		return "", nil, fmt.Errorf("create approved directory: %w", err)
+		return "", nil, approvalSetupError(entry, "create approved directory", err)
 	}
 	return identity, undo, nil
 }

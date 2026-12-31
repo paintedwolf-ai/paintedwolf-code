@@ -135,7 +135,11 @@ func projectedRowsWith(t *testing.T, database *sql.DB, table string, columns []s
 			quoted[i] = expectedDraftStatusExpr
 		}
 	}
-	rows, err := database.QueryContext(t.Context(), `SELECT `+strings.Join(quoted, ",")+` FROM "`+table+`"`)
+	query := `SELECT ` + strings.Join(quoted, ",") + ` FROM "` + table + `"`
+	if table == "worker_current_outcomes" {
+		query += " WHERE delivered_at IS NOT NULL"
+	}
+	rows, err := database.QueryContext(t.Context(), query)
 	testutil.FailErr(t, "read "+table, err)
 	defer func() { _ = rows.Close() }()
 	var out []string
@@ -314,6 +318,14 @@ func TestReleasedCorpusUpgradesToCurrentAndRetainsUserData(t *testing.T) {
 				upgraded := tableColumns(t, reader)
 				for table, columns := range released {
 					after, ok := upgraded[table]
+					if table == "worker_outcome_deliveries" {
+						// The current view projects receipts from both results and decisions.
+						got := projectedRows(t, reader, "worker_current_outcomes", columns)
+						if ok || !slices.Equal(got, before[table]) {
+							t.Fatalf("worker receipts: old table present=%t, before %v, after %v", ok, before[table], got)
+						}
+						continue
+					}
 					if successor, retired := retiredByRegisteredSteps[table]; retired {
 						if ok {
 							t.Fatalf("retired table %s survived upgrade", table)

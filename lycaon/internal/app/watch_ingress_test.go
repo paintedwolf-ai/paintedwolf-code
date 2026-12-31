@@ -131,9 +131,10 @@ func assertBuiltWatchScanProducer(t *testing.T, built *ServeApp, probe watchIngr
 	t.Helper()
 	ctx := t.Context()
 	scanRow := api.CodeScan{
-		ID: "watch-ingress-scan", SessionID: probe.owner.SessionID, CanonicalPath: root,
+		ScanSource: api.ScanSource{HeadSHA: "test-head"},
+		ID:         "watch-ingress-scan", SessionID: probe.owner.SessionID, CanonicalPath: root,
 		Categories: []api.ScanCategory{api.ScanCategorySecurity}, Status: api.CodeScanStatusPending,
-		CreatedAt: time.Now().UTC(), HeadSHA: "test-head", Trigger: api.ScanTriggerManual,
+		CreatedAt: time.Now().UTC(), Trigger: api.ScanTriggerManual,
 	}
 	testutil.FailErr(t, "seed requested scan", scan.NewSQLStore(built.DB).Runs.Insert(ctx, scanRow, nil, ""))
 	receipt := probe.register(t, awaitstore.Condition{Kind: "scan_done"}, watch.Authority{})
@@ -227,6 +228,9 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 		SET merge_status = 'pending', workspace_relpath = ?, scope_json = '{"mode":"write"}'
 		WHERE id = ?`, enginepaths.WorkerBranchesDirName+"/"+job, job)
 	testutil.FailErr(t, "publish worker outcome state", err)
+	_, err = built.DB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at)
+		SELECT 'watch-ingress-result', id, status, created_at FROM worker_jobs WHERE id = ?`, job)
+	testutil.FailErr(t, "record worker result", err)
 	testutil.FailErr(t, "acknowledge worker outcome", built.Workers.Queue.MarkOutcomeDelivered(ctx, job))
 	built.Sessions.Manager.Coordinator.Workers.Terminal(ctx, probe.owner.SessionID, job)
 	probe.expectMatch(t, idle, "all_workers_idle")

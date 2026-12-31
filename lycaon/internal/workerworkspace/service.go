@@ -473,7 +473,10 @@ func (s *Service) buildLaneBinding(
 		if bindingTask == nil && branchRoot != "" {
 			state, incarnation = s.preparedState(branchRoot, laneGen)
 		} else {
-			state, incarnation = s.classifyLaneState(&latest, bindingTask, branchRoot, laneGen)
+			state, incarnation, err = s.classifyLaneState(&latest, bindingTask, branchRoot, laneGen)
+			if err != nil {
+				return laneBinding{}, err
+			}
 		}
 		roots = s.descriptorRoots(ctx, bindingTask, branchRoot)
 	} else if !errors.Is(err, workspace.ErrBranchVolumeUnavailable) {
@@ -526,23 +529,29 @@ func (s *Service) classifyLaneState(
 	latest, bindingTask *wire.WorkerTask,
 	branchRoot string,
 	laneGen int64,
-) (State, string) {
+) (State, string, error) {
 	if branchRoot != "" {
 		if snap, ok := workspace.BranchWorkspaceState(branchRoot); ok && snap.Readiness == claim.StateRecoveryRequired {
-			return StateRecovering, ""
+			return StateRecovering, "", nil
 		}
 	}
 	if latest != nil && (latest.WorkspacePreparation != nil ||
 		(branchRoot == "" && latest.Status.IsExecuting())) {
-		return StatePreparing, ""
+		return StatePreparing, "", nil
 	}
-	if branchRoot != "" && workspace.BranchTreePresent(branchRoot) {
-		return StateReady, s.incarnations.TokenForLane(branchRoot, laneGen)
+	if branchRoot != "" {
+		present, err := workspace.BranchTreePresent(branchRoot)
+		if err != nil {
+			return "", "", err
+		}
+		if present {
+			return StateReady, s.incarnations.TokenForLane(branchRoot, laneGen), nil
+		}
 	}
 	if worker.BranchRecoverable(bindingTask) {
-		return StateCleared, ""
+		return StateCleared, "", nil
 	}
-	return StateGone, ""
+	return StateGone, "", nil
 }
 
 func (s *Service) descriptorRoots(ctx context.Context, task *wire.WorkerTask, branchRoot string) []Root {

@@ -52,7 +52,6 @@ type TaskToolDeps struct {
 type ReviewBinder interface {
 	Review(ctx context.Context, actor workerrecords.Actor, resultID string) (workerrecords.ReviewSubject, error)
 	NoteReviewAccounted(sessionID, jobID string)
-	ReviewStarted(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, subject workerrecords.ReviewSubject) error
 	stoppedWorkerReader
 }
 
@@ -157,9 +156,6 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			SpawnReason:     api.SpawnReasonHumanRequest,
 			Status:          api.WorkerStatusPending,
 			ExecutionTarget: DefaultExecutionTarget(deps.Workers),
-		}
-		if err := ApplyEnqueueDefaults(&task, projScope, deps.Workers); err != nil {
-			return "", err
 		}
 		task.SourceCall.ID = strings.TrimSpace(tctx.Identity.ToolCallID)
 		if deps.BindWorkflowTask != nil {

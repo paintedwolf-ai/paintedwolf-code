@@ -143,10 +143,11 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	ledger := sourceledger.New(sqlDB, filepath.Join(dataDir, "source-content"), sourceledger.Timing{})
 	queue.Branches.SetBaselineStore(ledger.Baselines)
 
-	mgr := workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-	rec, err := mgr.CheckpointCoordinator()
-	testutil.FailErr(t, "open checkpoint coordinator", err)
-	mgr.WithRecovery(rec)
+	branchesDir := filepath.Join(dataDir, "worker-branches")
+	privateGit, err := workspace.OpenPrivateGit(branchesDir)
+	testutil.FailErr(t, "open private git", err)
+	rec := openEngineRecovery(t, dataDir, privateGit)
+	mgr := workspace.NewManager(branchesDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithPrivateGit(privateGit).WithRecovery(rec)
 	queue.Branches.SetWorkerWorkspaceManager(mgr)
 	fw := &faultWorkspaces{Manager: mgr}
 	records := workerrecords.New(sqlDB)
@@ -205,9 +206,9 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	agents := orchestrationtest.Registry(t)
 	plan := plantest.New(t, plantest.Deps(records))
 	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{
-		Queue: queue, Agents: agents, Workers: DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan,
+		Queue: queue, Agents: agents, Workers: DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan, ComposePrompt: testComposePrompt,
 	}))
-	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{Ops: ops, Queue: queue, Tasks: queue.reads, Workers: DefaultWorkersConfig(), Plan: plan}))
+	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{Ops: ops, Queue: queue, Tasks: queue.reads, Workers: DefaultWorkersConfig(), Plan: plan, ComposePrompt: testComposePrompt}))
 	testutil.FailErr(t, "register overlay tools", RegisterOverlayTools(reg, OverlayToolDeps{Merge: merge, Results: ops}))
 	testutil.FailErr(t, "register answer tool", RegisterAnswerDecisionTool(reg, AnswerDecisionToolDeps{Answer: answer, Workers: ops}))
 	testutil.FailErr(t, "register cancel tool", RegisterWorkerCancelTool(reg, CancelToolDeps{Cancel: cancel, Workers: ops}))
@@ -319,6 +320,7 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	if !won {
 		t.Fatal("job 1 completion lost claim")
 	}
+	testutil.FailErr(t, "deliver job 1", e.queue.MarkOutcomeDelivered(t.Context(), job1.ID))
 	names1, ok, err := e.records.NamesByJob(t.Context(), job1.ID)
 	testutil.FailErr(t, "names job 1", err)
 	if !ok || names1.Handle == "" {
@@ -396,6 +398,7 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	if !won {
 		t.Fatal("job 2 completion lost claim")
 	}
+	testutil.FailErr(t, "deliver job 2", e.queue.MarkOutcomeDelivered(t.Context(), job2.ID))
 	names2, _, err := e.records.NamesByJob(t.Context(), job2.ID)
 	testutil.FailErr(t, "names job 2", err)
 
@@ -404,12 +407,12 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	})
 	testutil.FailErr(t, "instruct r3", err)
 
-	_, _, err = e.invoke(t, "promote_overlay", "promote-while-working", map[string]any{"overlay_id": names2.Handle})
-	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
+	// R3 is running/unsettled: rejecting or shelving R2 is refused while R3 is active
+	// (promoting a settled checkpoint while a later round runs is admitted).
 	_, _, err = e.invoke(t, "reject_overlay", "reject-while-working", map[string]any{"overlay_id": names2.Handle})
 	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
-	_, err = e.merge.PromoteOverlay(t.Context(), "coord", job2.ID, api.PromoteOverlayInput{})
-	wantReject(t, err, policycode.OverlayPromoteNotPending.String())
+	_, _, err = e.invoke(t, ShelveOverlayTool, "shelve-while-working", map[string]any{"overlay_id": names2.Handle, "reason": "wait"})
+	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 	_, err = e.merge.RejectOverlay(t.Context(), "coord", job2.ID, "discard")
 	wantReject(t, err, policycode.OverlayRejectWorkerWorking.String())
 }
@@ -436,6 +439,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	if !won {
 		t.Fatal("job 1 completion lost claim")
 	}
+	testutil.FailErr(t, "deliver job 1", e.queue.MarkOutcomeDelivered(t.Context(), job1.ID))
 	names1, _, err := e.records.NamesByJob(t.Context(), job1.ID)
 	testutil.FailErr(t, "names job 1", err)
 	_, _, err = e.invoke(t, "promote_overlay", "promote-r1", map[string]any{"overlay_id": names1.Handle})
@@ -458,6 +462,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	if !won {
 		t.Fatal("job 2 completion lost claim")
 	}
+	testutil.FailErr(t, "deliver job 2", e.queue.MarkOutcomeDelivered(t.Context(), job2.ID))
 
 	_, effects3, err := e.invoke(t, InstructWorkerTool, "instruct-r3", map[string]any{
 		"worker": "fixer", "instructions": "also add extra.go",
@@ -476,6 +481,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	if !won {
 		t.Fatal("job 3 completion lost claim")
 	}
+	testutil.FailErr(t, "deliver job 3", e.queue.MarkOutcomeDelivered(t.Context(), job3.ID))
 	names3, _, err := e.records.NamesByJob(t.Context(), job3.ID)
 	testutil.FailErr(t, "names job 3", err)
 
@@ -565,6 +571,7 @@ func TestPromotionRefreshFailureHoldAndClosedWorkerCallback(t *testing.T) {
 	if !won {
 		t.Fatal("complete lost claim")
 	}
+	testutil.FailErr(t, "deliver job 1", e.queue.MarkOutcomeDelivered(t.Context(), job1.ID))
 
 	// Inject workspace preparation failure during promote_overlay's idle refresh:
 	// promotion still commits landed files, surfaces Error, and next round retries preparation only.

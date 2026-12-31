@@ -26,6 +26,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+var ErrNoPendingJobs = errors.New("no pending worker jobs")
+var ErrMaxWorkers = errors.New("max workers reached")
+
+const MaxWorkers = 48
+
 // TaskAdmission guards worker admission against session stop.
 type TaskAdmission interface {
 	WithTaskAdmission(ctx context.Context, task api.WorkerTask, fn func() error) error

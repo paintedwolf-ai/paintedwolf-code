@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -163,9 +164,19 @@ func registerCorePosture(reg *ConditionRegistry) error {
 	}); err != nil {
 		return err
 	}
-	return reg.RegisterParameterized("posture_is:", func(ec EvalContext) (bool, error) {
-		want := suffixAfter(ec.ConditionID, "posture_is:")
-		return want != "" && string(ec.SessionPosture) == want, nil
+	// Project rules may also write a posture as one bare condition name.
+	for _, posture := range api.AllSessionPostureValues() {
+		if err := reg.Register("posture_is_"+string(posture), func(ec EvalContext) (bool, error) {
+			return ec.SessionPosture == posture, nil
+		}); err != nil {
+			return err
+		}
+	}
+	const prefix = "posture_is:"
+	return reg.registerParameterized(prefix, func(ec EvalContext) (bool, error) {
+		return string(ec.SessionPosture) == suffixAfter(ec.ConditionID, prefix), nil
+	}, func(arg string) bool {
+		return posture.Valid(api.SessionPosture(arg))
 	})
 }
 
@@ -415,18 +426,6 @@ func registerCoreRuleFacts(reg *ConditionRegistry) error {
 		name string
 		fn   ConditionFunc
 	}{
-		{"posture_is_spec", func(ec EvalContext) (bool, error) {
-			return ec.SessionPosture == api.SessionPostureSpec, nil
-		}},
-		{"posture_is_build", func(ec EvalContext) (bool, error) {
-			return ec.SessionPosture == api.SessionPostureBuild, nil
-		}},
-		{"posture_is_orchestrate", func(ec EvalContext) (bool, error) {
-			return ec.SessionPosture == api.SessionPostureOrchestrate, nil
-		}},
-		{"posture_is_vet", func(ec EvalContext) (bool, error) {
-			return ec.SessionPosture == api.SessionPostureVet, nil
-		}},
 		{"posture_unresolved", func(ec EvalContext) (bool, error) {
 			return ec.SessionPosture == "", nil
 		}},

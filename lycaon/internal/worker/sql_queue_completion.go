@@ -11,7 +11,6 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -71,18 +70,6 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	}
 	q.outcomes.raise()
 	return true, nil
-}
-
-// resultChangedPaths lists the files a round changed since the worker's previous result.
-func (b *BranchService) resultChangedPaths(ctx context.Context, task *api.WorkerTask, checkpointID, overlayPath string) ([]string, error) {
-	roots := b.rootRefs(ctx, task)
-	if strings.TrimSpace(checkpointID) != "" {
-		return session.InspectOverlayChanges(ctx, task, roots, checkpointID)
-	}
-	if strings.TrimSpace(overlayPath) != "" {
-		return session.InspectOverlayChanges(ctx, task, roots, "")
-	}
-	return nil, nil
 }
 
 // WorkerResultStatusMissingCode settles a result that declares no settlement

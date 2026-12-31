@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -401,7 +402,7 @@ func TestCancellationRecoveryContinuesPastCleanupFailure(t *testing.T) {
 	for range 2 {
 		id := enqueueCancellationWorker(t, q)
 		claimCancellationWorker(t, q)
-		_, err := q.RequestCancellation(t.Context(), id, askedByPerson())
+		_, err := q.RequestCancellation(t.Context(), id, workerrecords.NewStop(workerrecords.StopByPerson, ""))
 		testutil.FailErr(t, "request cancellation", err)
 		expireCancellationClaim(t, q, id)
 	}

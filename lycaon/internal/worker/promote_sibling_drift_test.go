@@ -113,6 +113,7 @@ func TestFilteredPreviewKeepsPathAdviceOutOfWholeResultPlan(t *testing.T) {
 			cache.SetLatestResults(func(context.Context, string) (map[string]overlayplan.LatestResult, error) {
 				return latest, nil
 			})
+			cache.SetResultFiles(f.merge.ResultFiles)
 			checkPlan := func(want api.WorkerPromoteOrderKind) {
 				t.Helper()
 				tasks, err := f.svcs.Tasks.ListPendingOverlayPromote(ctx, f.parent)

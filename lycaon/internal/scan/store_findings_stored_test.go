@@ -71,3 +71,37 @@ func TestStoreReadDistinguishesZeroFindingsStoredFromUnknown(t *testing.T) {
 		}
 	}
 }
+
+func TestSummaryPreservesReportedFindingsCountMatchingGet(t *testing.T) {
+	database := testdbfixture.Open(t, "summary-count-parity.db")
+	root := t.TempDir()
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, root)
+	store := NewSQLStore(database)
+	coord := NewCoordinator(store, nil, nil)
+	ctx := t.Context()
+
+	run := authorityScan("scan-parity", "assess-parity", root, "snap-1", "sast", api.ScanTargetFull, nil)
+	testutil.FailErr(t, "insert", store.Runs.Insert(ctx, run, nil, ""))
+	claimed, err := store.Runs.ClaimNext(ctx)
+	testutil.FailErr(t, "claim", err)
+	findings := []api.SecurityFinding{
+		{RuleID: "r1", Level: api.FindingLevelHigh, Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-1"}, Message: "a", Locations: []api.SecurityFindingLocation{{URI: "a.go", StartLine: 1}}},
+		{RuleID: "r2", Level: api.FindingLevelHigh, Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-2"}, Message: "b", Locations: []api.SecurityFindingLocation{{URI: "b.go", StartLine: 2}}},
+	}
+	won, err := store.Runs.FinalizeCompleteJSON(ctx, claimed, []byte(`{"FindingsCount":1}`), findings, nil, api.ScanCoverageComplete)
+	testutil.FailErr(t, "finalize", err)
+	if !won {
+		t.Fatal("expected completion win")
+	}
+
+	summary, err := coord.Summary(ctx, "scan-parity")
+	testutil.FailErr(t, "summary", err)
+	full, err := coord.Get(ctx, "scan-parity")
+	testutil.FailErr(t, "get", err)
+	if summary.FindingsCount != full.FindingsCount || summary.FindingsCount != 1 {
+		t.Fatalf("FindingsCount mismatch: summary=%d full=%d, want 1", summary.FindingsCount, full.FindingsCount)
+	}
+	if summary.FindingsStored == nil || full.FindingsStored == nil || *summary.FindingsStored != 2 || *full.FindingsStored != 2 {
+		t.Fatalf("FindingsStored mismatch: summary=%v full=%v, want 2", summary.FindingsStored, full.FindingsStored)
+	}
+}

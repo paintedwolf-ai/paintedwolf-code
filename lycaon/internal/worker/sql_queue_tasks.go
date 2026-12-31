@@ -83,10 +83,6 @@ func (r *TaskReads) ListCancellationRequestsByRunID(ctx context.Context, runID s
 	return r.store.ListCancellationRequestsByRunID(ctx, runID)
 }
 
-func (r *TaskReads) ListByWorkspacePath(ctx context.Context, workspacePath string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
-	return r.store.ListByWorkspacePath(ctx, workspacePath, status...)
-}
-
 // ListPendingOverlayPromote returns write workers with undecided changes on
 // record, however their round ended. Backed directly by undecided_worker_overlays,
 // so shelved and otherwise decided changes are not listed.
@@ -124,7 +120,11 @@ func (r *TaskReads) Get(jobID string) (*api.WorkerTask, bool) {
 func (r *TaskReads) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, sqlQueueGetTimeout)
 	defer cancel()
-	return r.store.readTask(ctx, jobID)
+	task, ok, err := r.store.readTask(ctx, jobID)
+	if err == nil && ok && task != nil && r.branches != nil {
+		r.branches.decorateTask(task)
+	}
+	return task, ok, err
 }
 
 func (r *TaskReads) AttemptsSpent(ctx context.Context, jobID string) (int, bool, error) {

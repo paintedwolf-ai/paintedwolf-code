@@ -219,7 +219,7 @@ func (f *roundsRoundsFixture) settleJobWithCheckpoint(t *testing.T, jobID, check
 	})
 	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`, string(report), now, jobID)
 	testutil.FailErr(t, "complete job", err)
-	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resultID, jobID, now)
+	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at, delivered_at) VALUES (?, ?, 'complete', ?, ?)`, resultID, jobID, now, now)
 	testutil.FailErr(t, "insert result", err)
 	if checkpointID != "" {
 		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'pending' WHERE id = ?`, jobID)
@@ -1353,6 +1353,7 @@ func TestWorkflowWorkerReplacementRefusedOrBrokenLeavesExactBeforeOrAfter(t *tes
 		WorkerRecords: f.records,
 		Reviews:       f.ops,
 		Plan:          plan,
+		ComposePrompt: testComposePrompt,
 		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-replace", "implement", workID
 			return nil
@@ -1464,6 +1465,7 @@ func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.
 		WorkerRecords: f.records,
 		Reviews:       f.ops,
 		Plan:          plan,
+		ComposePrompt: testComposePrompt,
 		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-planned", "implement", workID
 			return nil
@@ -1524,8 +1526,8 @@ func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.
 	testutil.FailErr(t, "settle after plan_forbid_job_update", f.queue.SettleLeftHeldJobs(ctx))
 	w, err = f.records.Worker(ctx, f.coord, planned.WorkerID)
 	testutil.FailErr(t, "read planned worker after committed start", err)
-	if !strings.Contains(w.Charter.SharedContext, "committed updated goal") {
-		t.Fatalf("planned worker charter after committed start = %q, want substring %q", w.Charter.SharedContext, "committed updated goal")
+	if w.Charter.Supplement == nil || !strings.Contains(w.Charter.Supplement.Goal, "committed updated goal") {
+		t.Fatalf("planned worker charter after committed start = %+v, want supplement goal containing %q", w.Charter, "committed updated goal")
 	}
 	rounds, err = f.records.Rounds(ctx, f.coord, planned.WorkerID)
 	testutil.FailErr(t, "read planned worker rounds after commit", err)

@@ -48,7 +48,8 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 		}
 		roots = layout.Roots
 	}
-	if m.recovery == nil {
+	coord := m.recoveryCoordinator() //nolint:contextcheck // Private Git opens once for the engine.
+	if coord == nil {
 		return unresolvedRetention(jobID, viewID, root, errNoRecoveryCoordinator)
 	}
 	manifest, err := adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root))
@@ -62,16 +63,16 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 	}
 	switch {
 	case err == nil:
-		_, err = m.recovery.PreserveChangedWorkingFiles(jobID, viewID, "changed paths of a canceled worker", changed)
+		_, err = coord.PreserveChangedWorkingFiles(jobID, viewID, "changed paths of a canceled worker", changed)
 	case ctx.Err() != nil:
 		// The caller gave up; this says nothing about the baseline.
 	default:
-		_, err = m.recovery.PreserveWholeWorkingTree(jobID, viewID, fmt.Sprintf("changes of a canceled worker could not be listed: %v", err), root)
+		_, err = coord.PreserveWholeWorkingTree(jobID, viewID, fmt.Sprintf("changes of a canceled worker could not be listed: %v", err), root)
 	}
 	if err != nil {
 		return unresolvedRetention(jobID, viewID, root, err)
 	}
-	if m.recovery.HasSpaceReserve() && meta.folderState() == folderMaterialized && manifest {
+	if coord.HasSpaceReserve() && meta.folderState() == folderMaterialized && manifest {
 		m.offerMaterializedBranch(filepath.Clean(root), jobID, meta)
 	}
 	return nil
@@ -79,7 +80,8 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 
 // ReleaseSpaceReserve frees the room set aside for finishing a cancel on a full volume.
 func (m *Manager) ReleaseSpaceReserve() bool {
-	return m.recovery != nil && m.recovery.ReleaseSpaceReserve()
+	coord := m.recoveryCoordinator()
+	return coord != nil && coord.ReleaseSpaceReserve()
 }
 
 func changedWorkingFiles(ctx context.Context, root, baselinePath string, roots []projectroot.RootRef) ([]recovery.ChangedWorkingFile, error) {

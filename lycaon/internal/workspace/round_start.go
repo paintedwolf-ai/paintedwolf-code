@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -79,9 +80,24 @@ func BranchStartsFrom(branchRoot string, settled SettledCheckpoint) ([]string, e
 		return nil, fmt.Errorf("read what the workspace holds: %w", err)
 	}
 	if last == "" {
-		return meta.ParentCheckpointIDs, nil
+		return slices.Clone(meta.ParentCheckpointIDs), nil
 	}
 	return []string{last}, nil
+}
+
+func lastHeldCheckpoint(branchRoot string, settled SettledCheckpoint) (string, error) {
+	clean := strings.TrimSpace(branchRoot)
+	if clean == "" {
+		return "", nil
+	}
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(clean)))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return meta.lastHeldCheckpoint(settled)
 }
 
 // Check the last publication by ID before opening the manifest.
@@ -90,7 +106,7 @@ func (meta JobMeta) lastHeldCheckpoint(settled SettledCheckpoint) (string, error
 	accepts := func(id string) bool { return settled == nil || settled(id) }
 	id, laneID := strings.TrimSpace(meta.LastPublishedCheckpointID), ""
 	seen := make(map[string]bool)
-	for id != "" {
+	for id != "" && !slices.Contains(meta.ReplacedCheckpointIDs, id) {
 		if seen[id] {
 			return "", fmt.Errorf("%w: cycle at checkpoint %s", checkpoint.ErrInvalidManifest, id)
 		}
@@ -119,6 +135,11 @@ func (meta JobMeta) lastHeldCheckpoint(settled SettledCheckpoint) (string, error
 		}
 		id = manifest.ParentCheckpoints[0]
 	}
+	for _, replaced := range slices.Backward(meta.ReplacedCheckpointIDs) {
+		if accepts(replaced) {
+			return replaced, nil
+		}
+	}
 	return "", nil
 }
 
@@ -134,10 +155,10 @@ func RoundStart(ctx context.Context, stateRoot, root string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(changes.Entries) == 0 {
+	if len(changes.Entries) == 0 && !changes.RefsChanged {
 		return id, nil
 	}
-	id, err = PublishBranchCheckpoint(ctx, stateRoot, root)
+	id, err = PublishBranchCheckpoint(ctx, stateRoot, root, func(string) bool { return true })
 	if err == nil && id == "" {
 		err = fmt.Errorf("no publication for inherited changes in %s", root)
 	}

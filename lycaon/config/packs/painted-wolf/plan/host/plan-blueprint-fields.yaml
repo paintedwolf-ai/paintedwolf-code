@@ -1,16 +1,21 @@
 # Blueprint gates read YAML frontmatter, comparing trimmed, lowercase field values.
 # A declared title distinct from `blueprint` or `plan` enables path retargeting.
+# labels tell the agent what to write: the title, and each field from its key and values.
+# choose_when completes "write this value when ...".
 # research_depth shares workflow.DepthLevel; TestPlanDepthVocabularyMatchesWorkflowDepth
 # checks that the vocabularies agree.
+labels:
+  title: "`title:` in frontmatter (a name, not the host placeholder)"
+  field: '{{ key }}: in frontmatter ({{ values|join:" | " }})'
 fields:
   - key: research_depth
     values:
-      # none: every fact the approach needs is already in hand.
       - id: none
         opens_research: false
-      # light: one or two questions, with the files that answer them named.
+        choose_when: every fact the approach needs is already in hand
       - id: light
         opens_research: true
-      # thorough: the shape of the change is what research has to find.
+        choose_when: one or two specific questions remain, with the files already named
       - id: thorough
         opens_research: true
+        choose_when: finding the shape of the change is what research is for

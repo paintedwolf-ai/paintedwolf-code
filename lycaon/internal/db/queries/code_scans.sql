@@ -438,21 +438,21 @@ INSERT INTO scan_run_facts (
     scan_id, base_snapshot_id, assessment_id, target_kind, target_paths_json, deleted_paths_json,
     execution_manifest_json, execution_fingerprint, fingerprint_scheme,
     source_capture_quality, source_admission_mode, coverage_status, failure_code,
-    finding_set_id
+    finding_set_id, worker_source_json
 ) VALUES (
     sqlc.arg(scan_id), sqlc.arg(base_snapshot_id), sqlc.arg(assessment_id), sqlc.arg(target_kind),
     sqlc.arg(target_paths_json), sqlc.arg(deleted_paths_json),
     sqlc.arg(execution_manifest_json), sqlc.arg(execution_fingerprint),
     sqlc.arg(fingerprint_scheme), sqlc.arg(source_capture_quality),
     sqlc.arg(source_admission_mode), sqlc.arg(coverage_status),
-    sqlc.arg(failure_code), sqlc.arg(finding_set_id)
+    sqlc.arg(failure_code), sqlc.arg(finding_set_id), sqlc.arg(worker_source_json)
 );
 
 -- name: GetScanRunFacts :one
 SELECT assessment_id, target_kind, target_paths_json, deleted_paths_json,
        execution_manifest_json, execution_fingerprint, fingerprint_scheme,
        source_capture_quality, source_admission_mode, coverage_status,
-       failure_code, finding_set_id
+       failure_code, finding_set_id, worker_source_json
 FROM scan_run_facts
 WHERE scan_id = sqlc.arg(scan_id);
 
@@ -474,6 +474,7 @@ WHERE scan_id = sqlc.arg(scan_id);
 -- name: LatestCoveringFindingSetBase :one
 SELECT fs.id
 FROM scan_finding_sets fs
+JOIN scan_run_facts source ON source.scan_id = fs.scan_id AND source.worker_source_json = ''
 WHERE fs.canonical_path = sqlc.arg(canonical_path)
   AND fs.scanner_id = sqlc.arg(scanner_id)
   AND fs.execution_fingerprint = sqlc.arg(execution_fingerprint)
