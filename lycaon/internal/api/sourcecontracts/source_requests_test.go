@@ -606,8 +606,12 @@ func buildDurableEntryOpCases(
 			},
 			wantOKStatus: http.StatusCreated,
 			verifyEffect: func() {
-				if _, err := os.Stat(filepath.Join(root, "created-retry.txt")); err != nil {
+				info, err := os.Stat(filepath.Join(root, "created-retry.txt"))
+				if err != nil {
 					t.Fatalf("created-retry.txt missing after retry: %v", err)
+				}
+				if !info.Mode().IsRegular() {
+					t.Fatalf("created-retry.txt mode = %v, want regular file", info.Mode())
 				}
 			},
 		},
@@ -653,6 +657,9 @@ func buildDurableEntryOpCases(
 				if string(raw) != "renamed" {
 					t.Fatalf("renamed target = %q, want %q", raw, "renamed")
 				}
+				if _, err := os.Stat(filepath.Join(root, "rename-src.txt")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("rename-src.txt stat after rename retry = %v, want not-exist", err)
+				}
 			},
 		},
 		{
@@ -676,6 +683,11 @@ func buildDurableEntryOpCases(
 				testutil.FailErr(t, "read copied target", err)
 				if string(raw) != "copied" {
 					t.Fatalf("copied target = %q, want %q", raw, "copied")
+				}
+				srcRaw, err := os.ReadFile(filepath.Join(root, "copy-src.txt"))
+				testutil.FailErr(t, "read copy source after copy retry", err)
+				if string(srcRaw) != "copied" {
+					t.Fatalf("copy-src.txt = %q, want %q", srcRaw, "copied")
 				}
 			},
 		},
@@ -813,13 +825,19 @@ func TestDurableSourceOperationsRetryAllSixKindsAndExcludeSynchronousReplace(t *
 	// Synchronous replace executes inline and is excluded from the durable retry table.
 	testutil.FailErr(t, "seed sync file", os.WriteFile(filepath.Join(root, "sync.txt"), []byte("before"), 0o600))
 	beforeSum := sha256.Sum256([]byte("before"))
+	syncOpID := uuid.NewString()
 	replaceRec := httptest.NewRecorder()
 	srv.ServeHTTP(replaceRec, contractfixture.NewAuthedRequest(http.MethodPut, "/v1/projects/"+p.ID+"/source?checkout_target=project", bytes.NewReader(mustJSON(wire.PutProjectSourceRequest{
-		OperationID: uuid.NewString(), RootID: rootID, Path: "sync.txt", Content: "after",
+		OperationID: syncOpID, RootID: rootID, Path: "sync.txt", Content: "after",
 		Encoding: "utf-8", BaseSHA256: hex.EncodeToString(beforeSum[:]),
 	}))))
 	if replaceRec.Code != http.StatusOK {
 		t.Fatalf("synchronous replace status = %d, want 200 (body=%s)", replaceRec.Code, replaceRec.Body.String())
+	}
+	syncBytes, err := os.ReadFile(filepath.Join(root, "sync.txt"))
+	testutil.FailErr(t, "read synchronously replaced file", err)
+	if string(syncBytes) != "after" {
+		t.Fatalf("sync.txt = %q, want %q", syncBytes, "after")
 	}
 	listRec := httptest.NewRecorder()
 	srv.ServeHTTP(listRec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/source/operations", nil))
@@ -828,8 +846,11 @@ func TestDurableSourceOperationsRetryAllSixKindsAndExcludeSynchronousReplace(t *
 	}
 	var listed wire.SourceOperationList
 	testutil.FailErr(t, "decode listed operations", json.Unmarshal(listRec.Body.Bytes(), &listed))
+	if len(listed.Operations) < len(cases) {
+		t.Fatalf("durable operations count = %d, want at least %d", len(listed.Operations), len(cases))
+	}
 	for _, op := range listed.Operations {
-		if op.Operation == "replaceProjectSource" {
+		if op.ID == syncOpID || op.Operation == "replaceProjectSource" {
 			t.Fatalf("synchronous replaceProjectSource unexpectedly appeared in durable operation list: %+v", op)
 		}
 	}

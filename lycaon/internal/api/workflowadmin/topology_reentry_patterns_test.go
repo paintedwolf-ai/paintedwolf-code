@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -125,24 +126,40 @@ func (h *hookTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitID 
 }
 
 type hookRecordTopology struct {
-	inner        *workflowphases.Service
-	beforeRecord func(ctx context.Context, runID string)
+	inner             *workflowphases.Service
+	beforeRecord      func(ctx context.Context, runID string)
+	afterRecord       func(ctx context.Context, runID string)
+	mu                sync.Mutex
+	advanceEntryIDs   []int64
+	advanceFailedOnce bool
 }
 
 func (h *hookRecordTopology) RecordTopologyStages(ctx context.Context, runID string, outputs map[string]string, workerIDs map[string][]string, designForkCriterion string) error {
 	if h.beforeRecord != nil {
 		h.beforeRecord(ctx, runID)
 	}
-	return h.inner.RecordTopologyStages(ctx, runID, outputs, workerIDs, designForkCriterion)
+	err := h.inner.RecordTopologyStages(ctx, runID, outputs, workerIDs, designForkCriterion)
+	if err == nil && h.afterRecord != nil {
+		h.afterRecord(ctx, runID)
+	}
+	return err
 }
 
 func (h *hookRecordTopology) TryAutoAdvanceWithEntry(ctx context.Context, runID string) (*wire.WorkflowRun, int64, error) {
-	return h.inner.TryAutoAdvanceWithEntry(ctx, runID)
+	run, entryID, err := h.inner.TryAutoAdvanceWithEntry(ctx, runID)
+	h.mu.Lock()
+	if err != nil {
+		h.advanceFailedOnce = true
+	} else if entryID != 0 {
+		h.advanceEntryIDs = append(h.advanceEntryIDs, entryID)
+	}
+	h.mu.Unlock()
+	return run, entryID, err
 }
 
 func TestAllFourTopologyPatternsSurvivePhaseReentry(t *testing.T) {
 	for _, tc := range allFourReentryPatterns {
-		for _, timing := range []string{"while_running", "before_recording"} {
+		for _, timing := range []string{"while_running", "before_recording", "after_recording"} {
 			t.Run(tc.name+"/"+timing, func(t *testing.T) {
 				runReentryPatternCase(t, tc, timing)
 			})
@@ -294,6 +311,11 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 			triggerReentry()
 		}
 	}
+	if timing == "after_recording" {
+		topoHook.afterRecord = func(_ context.Context, _ string) {
+			triggerReentry()
+		}
+	}
 
 	agentReg := orchestration.NewMemoryAgentRegistry()
 	testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(ctx, agentReg))
@@ -323,6 +345,16 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 	testutil.FailErr(t, "get final vars", err)
 	if out := runstate.TopologyStageOutput(vars, tc.stage); !strings.Contains(out, "visit-2:") {
 		t.Fatalf("final stage output = %q, want visit-2 result", out)
+	}
+	finalWake, hasWake := runstate.PhaseWakeFromVars(vars)
+	if !hasWake || finalWake.EntryID <= 0 {
+		t.Fatalf("expected stamped phase_wake entry ID on final review phase, got %+v (has=%v)", finalWake, hasWake)
+	}
+	topoHook.mu.Lock()
+	gotEntries := append([]int64(nil), topoHook.advanceEntryIDs...)
+	topoHook.mu.Unlock()
+	if !slices.Contains(gotEntries, finalWake.EntryID) {
+		t.Fatalf("TryAutoAdvanceWithEntry entry IDs = %v, want final review entry ID %d", gotEntries, finalWake.EntryID)
 	}
 	assertVisit2WorkersDispatchedOnce(t, records, run.ID, tc.workersPerVisit, &mu, dispatchCount)
 }

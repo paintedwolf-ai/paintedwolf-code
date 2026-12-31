@@ -262,6 +262,52 @@ func TestSourceAPISymbolSearchIndexedMatchesLiveAbbreviationsRankingAndCase(t *t
 		},
 	}
 
+	t.Run("case_sensitivity_reaches_live_and_warm_search", func(t *testing.T) {
+		const mixedCaseSrc = "package p\n\nfunc ParseCfg() {}\nfunc parsecfg() {}\n"
+		for _, tc := range []struct {
+			name          string
+			caseSensitive bool
+			wantLower     bool
+		}{
+			{name: "insensitive", caseSensitive: false, wantLower: true},
+			{name: "sensitive", caseSensitive: true, wantLower: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				exec, symbol := indexedSymbolLeg(t, mixedCaseSrc, "ParseCfg", tc.caseSensitive)
+				leg := search.PlanLeg{Symbol: symbol}
+
+				coldRep, err := exec.Run(t.Context(), leg)
+				testutil.FailErr(t, "cold "+tc.name, err)
+				if coldRep.Symbol.FilesOutlined == 0 {
+					t.Fatalf("cold %s unexpectedly outlined 0 files", tc.name)
+				}
+				awaitWarmDeclarations(t, symbol.Roots[0])
+				warmRep, err := exec.Run(t.Context(), leg)
+				testutil.FailErr(t, "warm "+tc.name, err)
+				if warmRep.Symbol.FilesOutlined != 0 {
+					t.Fatalf("warm %s outlined %d files, want 0", tc.name, warmRep.Symbol.FilesOutlined)
+				}
+				for _, run := range []struct {
+					label string
+					hits  []search.Hit
+				}{{"cold", coldRep.Hits}, {"warm", warmRep.Hits}} {
+					hasUpper, hasLower := false, false
+					for _, h := range run.hits {
+						if h.Title == "ParseCfg" {
+							hasUpper = true
+						}
+						if h.Title == "parsecfg" {
+							hasLower = true
+						}
+					}
+					if !hasUpper || hasLower != tc.wantLower {
+						t.Fatalf("%s %s hits=%+v, want ParseCfg=true parsecfg=%v", tc.name, run.label, run.hits, tc.wantLower)
+					}
+				}
+			})
+		}
+	})
+
 	// Isolate each case in its own root, config dir, and executor so the cold
 	// control is guaranteed to execute live outlining (FilesOutlined > 0) before
 	// comparing against complete warm indexed results (FilesOutlined == 0).
