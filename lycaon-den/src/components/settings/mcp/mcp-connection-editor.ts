@@ -10,9 +10,9 @@ import { type ConnectionDraft, emptyConnectionDraft, draftFromProvider, connecti
 import type { McpSettingsScope } from "./McpSettingsPanel.tsx";
 import { createSettingsWriter } from "../settings-write-error.ts";
 
-type McpConnectionEditorOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "projectLocal" | "providerWriter" | "beginProviderMutation" | "catchNotice" | "setOperationError">;
+type McpConnectionEditorOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "projectLocal" | "providerWriter" | "beginProviderMutation" | "catchNotice" | "operationError" | "setOperationError">;
 
-export function createMcpConnectionEditor({ currentClient, projectId, projectLocal, providerWriter, beginProviderMutation, catchNotice, setOperationError }: McpConnectionEditorOptions) {
+export function createMcpConnectionEditor({ currentClient, projectId, projectLocal, providerWriter, beginProviderMutation, catchNotice, operationError, setOperationError }: McpConnectionEditorOptions) {
   const writer = createSettingsWriter({
     client: currentClient,
     projectId,
@@ -27,6 +27,8 @@ export function createMcpConnectionEditor({ currentClient, projectId, projectLoc
   >();
   let draftEpoch = 0;
   let activeSaveEpoch: number | null = null;
+  /** The panel-level notice a save left behind after its draft had changed. */
+  let lateFailure: { providerId: string; notice: AppNotice } | undefined;
 
   const setConnectionDraft = (
     next: ConnectionDraft | ((prev: ConnectionDraft) => ConnectionDraft),
@@ -63,6 +65,10 @@ export function createMcpConnectionEditor({ currentClient, projectId, projectLoc
     activeSaveEpoch = saveEpoch;
     setConnectionBusy(true);
     setConnectionError(undefined);
+    if (lateFailure?.providerId === provider.id) {
+      if (operationError() === lateFailure.notice) setOperationError(undefined);
+      lateFailure = undefined;
+    }
     await writer.run({
       setting: `MCP connection (${provider.id})`,
       write: ({ client: c, projectId: pId }) =>
@@ -95,10 +101,9 @@ export function createMcpConnectionEditor({ currentClient, projectId, projectLoc
         if (draftEpoch === saveEpoch) {
           setConnectionError(notice);
         } else {
-          setOperationError({
-            ...notice,
-            title: `${provider.id}: ${notice.title}`,
-          });
+          const late = { ...notice, title: `${provider.id}: ${notice.title}` };
+          lateFailure = { providerId: provider.id, notice: late };
+          setOperationError(late);
         }
       },
       onFinally: () => {

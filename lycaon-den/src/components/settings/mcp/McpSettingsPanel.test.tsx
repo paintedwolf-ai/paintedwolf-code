@@ -14,6 +14,9 @@ vi.mock("../../../platform/desktop/external-link.ts", () => ({
   confirmAndOpenExternalLink,
 }));
 
+const confirmDestructive = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("../../../platform/interaction/confirm-dialog.ts", () => ({ confirmDestructive }));
+
 const servers: McpProvider[] = [
   { id: "opengrep", enabled: false, class: "local", tool_loading: "auto" },
   {
@@ -47,6 +50,12 @@ function mockClient(overrides: Record<string, unknown> = {}) {
     checkMcpProviders: vi.fn(),
     ...overrides,
   };
+}
+
+/** Lets every answer that is already on its way reach the panel. */
+async function settled() {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  flush();
 }
 
 async function openCustomAdd(kind: "local" | "web" = "local") {
@@ -2033,5 +2042,127 @@ describe("McpSettingsPanel", () => {
     flush();
 
     expect((screen.getByTestId("mcp-enable-docs") as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("does not show a deleted provider again when an earlier reconciliation read answers late", async () => {
+    const docs: McpProvider = {
+      id: "docs", enabled: false, class: "web", transport: "http",
+      url: "https://initial.example.com/mcp", tool_loading: "auto",
+    };
+    const other: McpProvider = { ...docs, id: "other", url: "https://other.example.com/mcp" };
+    const saves: Array<(provider: McpProvider) => void> = [];
+    let answerStaleRead!: (rows: McpProvider[]) => void;
+    const listMcpProviders = vi.fn()
+      .mockResolvedValueOnce([docs, other])
+      .mockImplementationOnce(
+        () => new Promise<McpProvider[]>((resolve) => { answerStaleRead = resolve; }),
+      )
+      .mockResolvedValue([other]);
+    const updateMcpProvider = vi.fn(
+      () => new Promise<McpProvider>((resolve) => { saves.push(resolve); }),
+    );
+    const deleteMcpProvider = vi.fn(async () => undefined);
+    const client = mockClient({ listMcpProviders, updateMcpProvider, deleteMcpProvider });
+    render(() => <McpSettingsPanel client={client as never} />);
+
+    // Two overlapping saves make the panel read the list again once both have settled.
+    for (const url of ["https://first.example.com/mcp", "https://second.example.com/mcp"]) {
+      fireEvent.click(await screen.findByTestId("mcp-provider-docs"));
+      flush();
+      fireEvent.input(await screen.findByTestId("mcp-editor-url"), { target: { value: url } });
+      flush();
+      fireEvent.click(screen.getByTestId("mcp-save-connection-docs"));
+      flush();
+      fireEvent.click(screen.getByTestId("mcp-back"));
+      flush();
+    }
+    await waitFor(() => expect(saves).toHaveLength(2));
+    saves.forEach((settle) => settle({ ...docs, url: "https://second.example.com/mcp" }));
+    await waitFor(() => expect(listMcpProviders).toHaveBeenCalledTimes(2));
+
+    fireEvent.click(await screen.findByTestId("mcp-provider-docs"));
+    flush();
+    fireEvent.click(await screen.findByTestId("mcp-delete-provider-docs"));
+    await waitFor(() => expect(deleteMcpProvider).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(listMcpProviders).toHaveBeenCalledTimes(3));
+    await settled();
+    const back = screen.queryByTestId("mcp-back");
+    if (back) fireEvent.click(back);
+    flush();
+    await waitFor(() => expect(screen.queryByTestId("mcp-provider-docs")).toBeNull());
+
+    answerStaleRead([docs, other]);
+    await settled();
+    expect(screen.queryByTestId("mcp-provider-docs")).toBeNull();
+    expect(screen.getByTestId("mcp-provider-other")).toBeTruthy();
+  });
+
+  it("ignores a connection check that answers after its provider was deleted", async () => {
+    const docs: McpProvider = {
+      id: "docs", enabled: true, class: "web", transport: "http",
+      url: "https://docs.example.com/mcp", tool_loading: "auto",
+    };
+    const other: McpProvider = { ...docs, id: "other", url: "https://other.example.com/mcp" };
+    let answerCheck!: (rows: McpCheckRow[]) => void;
+    const checkMcpProviders = vi.fn(
+      () => new Promise<McpCheckRow[]>((resolve) => { answerCheck = resolve; }),
+    );
+    let rows = [docs, other];
+    const listMcpProviders = vi.fn(async () => rows);
+    const deleteMcpProvider = vi.fn(async () => { rows = [other]; });
+    const client = mockClient({ listMcpProviders, checkMcpProviders, deleteMcpProvider });
+
+    render(() => <McpSettingsPanel client={client as never} />);
+    await screen.findByTestId("mcp-provider-docs");
+    fireEvent.click(screen.getByTestId("mcp-test-connection"));
+    flush();
+    await waitFor(() => expect(checkMcpProviders).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByTestId("mcp-provider-docs"));
+    flush();
+    fireEvent.click(await screen.findByTestId("mcp-delete-provider-docs"));
+    await waitFor(() => expect(deleteMcpProvider).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(listMcpProviders).toHaveBeenCalledTimes(2));
+    await settled();
+
+    answerCheck([{ provider_id: "docs", status: "healthy" }]);
+    await settled();
+    // An accepted check reads the provider list again.
+    expect(listMcpProviders).toHaveBeenCalledTimes(2);
+  });
+
+  it("clears a late save failure once a later save of that provider succeeds", async () => {
+    const docs: McpProvider = {
+      id: "docs", enabled: false, class: "web", transport: "http",
+      url: "https://initial.example.com/mcp", tool_loading: "auto",
+    };
+    let rejectSave!: (err: Error) => void;
+    const updateMcpProvider = vi.fn()
+      .mockImplementationOnce(
+        () => new Promise<McpProvider>((_, reject) => { rejectSave = reject; }),
+      )
+      .mockResolvedValueOnce({ ...docs, url: "https://second.example.com/mcp" });
+    const client = mockClient({ listMcpProviders: vi.fn(async () => [docs]), updateMcpProvider });
+    render(() => <McpSettingsPanel client={client as never} />);
+    fireEvent.click(await screen.findByTestId("mcp-provider-docs"));
+    flush();
+    const url = (await screen.findByTestId("mcp-editor-url")) as HTMLInputElement;
+    fireEvent.input(url, { target: { value: "https://first.example.com/mcp" } });
+    flush();
+    fireEvent.click(screen.getByTestId("mcp-save-connection-docs"));
+    flush();
+    await waitFor(() => expect(updateMcpProvider).toHaveBeenCalledTimes(1));
+    fireEvent.input(url, { target: { value: "https://second.example.com/mcp" } });
+    flush();
+    rejectSave(new LycaonApiError("save failed mid-edit", 500, "internal_error"));
+    await waitFor(() =>
+      expect(screen.getByTestId("mcp-load-error").textContent).toContain("save failed mid-edit"));
+
+    const save = screen.getByTestId("mcp-save-connection-docs") as HTMLButtonElement;
+    await waitFor(() => expect(save.disabled).toBe(false));
+    fireEvent.click(save);
+    flush();
+    await waitFor(() => expect(updateMcpProvider).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByTestId("mcp-load-error")).toBeNull());
   });
 });

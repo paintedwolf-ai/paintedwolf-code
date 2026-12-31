@@ -168,14 +168,19 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
     });
   };
 
+  let removalVersion = 0;
+
   const testConnection = async () => {
+    const startVersion = removalVersion;
     setCheckRunning(true);
     setCheckError(undefined);
     try {
       const rows = await currentClient().checkMcpProviders(projectId());
+      if (startVersion !== removalVersion) return;
       setCheckRows(rows);
       await reloadProviders();
     } catch (err) {
+      if (startVersion !== removalVersion) return;
       setCheckError(catchNotice(err));
     } finally {
       setCheckRunning(false);
@@ -191,18 +196,28 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
       destructive: true,
     });
     if (!confirmed) return;
+    const setProviders = providerWriter();
+    const startClient = currentClient();
+    // Provider list reads that began before the removal must not show the provider again.
+    const slot = beginProviderMutation(projectId(), provider.id);
     setTogglingId(provider.id);
     setOperationError(undefined);
     await writer.run({
       setting: `MCP provider removal (${provider.id})`,
-      write: ({ client: startClient, projectId: startProjectId }) =>
-        startClient.deleteMcpProvider(
+      write: async ({ client: c, projectId: startProjectId }) => {
+        await c.deleteMcpProvider(
           provider.id,
           typeof startProjectId === "string" ? startProjectId : undefined,
-        ),
+        );
+        removalVersion += 1;
+        if (slot.markApplied()) {
+          setProviders((prev) => prev.filter((row) => row.id !== provider.id));
+        }
+      },
       reload: () => reloadProviders(),
       onFinally: () => {
         if (writer.isMounted()) setTogglingId(undefined);
+        slot.finish(startClient, setProviders);
       },
     });
   };
