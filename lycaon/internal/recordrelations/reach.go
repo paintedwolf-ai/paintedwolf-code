@@ -25,7 +25,6 @@ type NotAvailableError struct {
 	Kind     Kind
 	Scope    string
 	Reader   string
-	Reason   string
 }
 
 func (e *NotAvailableError) Error() string {
@@ -73,8 +72,6 @@ func (top Topology) CanSeeCoordinationRow(rel Name, workerID, assignmentID strin
 type Reach struct {
 	// Nil admits all catalog kinds.
 	Kinds            map[Kind]bool
-	// Withheld lists relations whose required tool the profile does not allow.
-	Withheld         map[Name]bool
 	CommandScope     CommandScope
 	RootRelations    []string
 	CommandExecution bool
@@ -151,14 +148,6 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 	allowed := r.AllowedKind(rel.Kind)
 	if r.CommandScope == CommandScopeRecords && isRootDB {
 		allowed = allowed && r.AllowedRootOwner(rel.Owner)
-	}
-	if r.Withheld[rel.Name] {
-		return false, &NotAvailableError{
-			Relation: rel.Name,
-			Kind:     rel.Kind,
-			Reader:   r.ReaderRole(),
-			Reason:   "required_tool",
-		}
 	}
 	switch rel.ExecutionCapability {
 	case ExecutionNone:
