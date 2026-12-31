@@ -5,6 +5,7 @@ import type {
   GitDiffStatItem,
   GitWorktreesView,
   NavigationTarget,
+  SourceComparison,
   SourceComparisonSelector,
 } from "../../api/types.ts";
 import { fileEditPreviewFixture } from "../../test/file-edit-fixture.ts";
@@ -146,14 +147,7 @@ describe("worktree and revision open targets", () => {
       }],
     });
 
-    // Open a primary buffer AND pre-open the worker checkout's buffer with an existing documentId.
-    const primaryKey = openFilesBuffer(PROJECT_ID, {
-      rootId: ROOT_ID,
-      rootLabel: "repo",
-      path: "src/app.ts",
-      intent: "permanent",
-      documentId: "doc-primary",
-    });
+    // The worker buffer is already open, and the primary buffer is the one in front.
     const existingWorkerKey = openFilesBuffer(PROJECT_ID, {
       rootId: ROOT_ID,
       rootLabel: "repo",
@@ -162,6 +156,14 @@ describe("worktree and revision open targets", () => {
       worktreeId: WORKER_WT,
       documentId: "doc-worker-existing",
     });
+    const primaryKey = openFilesBuffer(PROJECT_ID, {
+      rootId: ROOT_ID,
+      rootLabel: "repo",
+      path: "src/app.ts",
+      intent: "permanent",
+      documentId: "doc-primary",
+    });
+    expect(projectFilesState(PROJECT_ID).activeKey).toBe(primaryKey);
 
     registerOpenSourceProjectLookup(() => ({ roots: ROOTS }));
     registerOpenSourceSink((req) => {
@@ -843,7 +845,7 @@ describe("worktree and revision open targets", () => {
         after_blob_oid: "bbbb0002",
       }],
     }));
-    const readerHost = sourceReaderFixture(async () => ({
+    const readComparison = vi.fn(async (_project: string, _source: SourceComparisonSelector): Promise<SourceComparison> => ({
       in_range: true,
       location_changed: false,
       truncated: false,
@@ -863,6 +865,7 @@ describe("worktree and revision open targets", () => {
         content: "new\n",
       },
     }));
+    const readerHost = sourceReaderFixture(readComparison);
     const client = stubFilesClient({
       ...readerHost.methods,
       getGitDiff,
@@ -932,7 +935,28 @@ describe("worktree and revision open targets", () => {
         REPO_ID,
         expect.objectContaining({ worktree_id: WORKER_WT, mode: "staged", path: "src/staged.ts" }),
       );
-      expect(Object.keys(projectFilesState(PROJECT_ID).byKey).length).toBeGreaterThan(0);
+      expect(projectFilesState(PROJECT_ID).order).toHaveLength(1);
     });
+
+    // The tab in front shows the staged side of this file, read from the two staged blobs.
+    const state = projectFilesState(PROJECT_ID);
+    const opened = state.activeKey ? state.byKey[state.activeKey] : undefined;
+    expect(opened).toMatchObject({
+      kind: "diff",
+      rootId: ROOT_ID,
+      path: "src/staged.ts",
+      diffPreview: { version: { path: "src/staged.ts", versionId: "bbbb0002", availability: "available" } },
+    });
+    expect(readComparison.mock.calls.map(([, source]) => source)).toEqual([expect.objectContaining({
+      kind: "blob",
+      root_id: ROOT_ID,
+      before_blob_oid: "bbbb0001",
+      blob_oid: "bbbb0002",
+    })]);
+    const source = opened?.diffPreview?.version.source;
+    if (source?.kind !== "reader") throw new Error("expected readable diff content");
+    const reader = sourceReaderAccess(client, PROJECT_ID, source.reader);
+    expect(await reader.content("before")).toBe("old\n");
+    expect(await reader.content("after")).toBe("new\n");
   });
 });
