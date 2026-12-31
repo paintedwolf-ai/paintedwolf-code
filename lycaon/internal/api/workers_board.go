@@ -19,18 +19,7 @@ import (
 )
 
 func validWorkerStatus(status wire.WorkerStatus) bool {
-	switch status {
-	case wire.WorkerStatusPending,
-		wire.WorkerStatusRunning,
-		wire.WorkerStatusWaiting,
-		wire.WorkerStatusComplete,
-		wire.WorkerStatusFailed,
-		wire.WorkerStatusCanceled,
-		wire.WorkerStatusHeld:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(wire.AllWorkerStatusValues(), status)
 }
 
 func (s *Workers) handleWorkerCancel(w http.ResponseWriter, r *http.Request) {
