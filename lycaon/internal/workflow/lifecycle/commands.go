@@ -365,7 +365,13 @@ func (m *Commands) cancelTree(ctx context.Context, target *api.WorkflowRun, expe
 	if err != nil {
 		return nil, err
 	}
-	unlock := m.Vars.LockSessionOnce(target.SessionID)
+	unlockSession := m.Vars.LockSessionOnce(target.SessionID)
+	// A stamp of the run's variables also advances its revision.
+	unlockRun := m.Vars.LockOnce(target.ID)
+	unlock := func() {
+		unlockRun()
+		unlockSession()
+	}
 	fresh, err := m.Runs.Get(ctx, target.ID)
 	if err != nil {
 		unlock()
