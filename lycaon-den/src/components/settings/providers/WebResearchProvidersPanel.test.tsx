@@ -328,11 +328,22 @@ describe("WebResearchProvidersPanel rejected credentials", () => {
     // Settled result was cleared on save.
     expect(queryByTestId("web-research-test-result-searxng")).toBeNull();
 
-    // Late test from old endpoint resolves — must be ignored!
+    // The answer for the old endpoint reaches the panel and is ignored.
     resolveLateTest({ ok: true, latency_ms: 99 });
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flush();
     expect(queryByTestId("web-research-test-result-searxng")).toBeNull();
+
+    // A settled result belongs to the endpoint it tested, so the next save clears it.
+    testWebResearchProvider.mockResolvedValueOnce({ ok: true, latency_ms: 7 });
+    fireEvent.click(getByTestId("web-research-test-searxng"));
+    await waitFor(() =>
+      expect(getByTestId("web-research-test-result-searxng").textContent).toContain("7 ms"));
+    fireEvent.input(endpointInput, { target: { value: "http://127.0.0.1:7777" } });
+    flush();
+    fireEvent.click(getByTestId("web-research-save-config-searxng"));
+    await waitFor(() => expect(updateWebResearchProvider).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(queryByTestId("web-research-test-result-searxng")).toBeNull());
   });
 
   it.each([
@@ -434,6 +445,45 @@ describe("WebResearchProvidersPanel rejected credentials", () => {
       }
     },
   );
+
+  it.each([
+    { removal: "succeeds", status: "Key rejected" },
+    { removal: "fails", status: "Key saved" },
+  ])("treats a status read from before a key removal that $removal", async ({ removal, status }) => {
+    const stored = { configured: true, credential_present: true, credential_source: "stored" as const };
+    let answerEarlierRead!: (res: WebResearchProvidersResponse) => void;
+    const getWebResearchProviders = vi.fn()
+      .mockReturnValueOnce(new Promise((resolve) => { answerEarlierRead = resolve; }))
+      .mockRejectedValue(new Error("reload failed"));
+    const deleteWebResearchCredential = removal === "succeeds"
+      ? vi.fn().mockResolvedValue(undefined)
+      : vi.fn().mockRejectedValue(new Error("removal refused"));
+    const { getByTestId, unmount } = renderPanel(
+      statusWith(braveMeta({ ...stored, credential_rejected: REJECTION })),
+      {
+        getWebResearchProviders,
+        deleteWebResearchCredential,
+        testWebResearchProvider: vi.fn().mockResolvedValue({ ok: true, latency_ms: 9 }),
+      },
+      ["brave"],
+    );
+    try {
+      fireEvent.click(await waitFor(() => getByTestId("web-research-row-brave")));
+      fireEvent.click(await waitFor(() => getByTestId("web-research-test-brave")));
+      await waitFor(() => expect(getWebResearchProviders).toHaveBeenCalledTimes(1));
+      fireEvent.click(getByTestId("web-research-clear-key-brave"));
+      await waitFor(() => expect(deleteWebResearchCredential).toHaveBeenCalledTimes(1));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      // The earlier read saw the key; it counts only while the key is still there.
+      answerEarlierRead(statusWith(braveMeta(stored)));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      flush();
+      expect(getByTestId("web-research-key-status-brave").textContent).toBe(status);
+    } finally {
+      unmount();
+    }
+  });
 
   it("still publishes an earlier status read when a newer read fails", async () => {
     const initial = braveMeta({
