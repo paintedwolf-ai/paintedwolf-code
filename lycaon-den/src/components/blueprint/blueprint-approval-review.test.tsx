@@ -391,14 +391,17 @@ describe("blueprint approval review binding", () => {
     });
 
     await waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe(PLAN_A));
-    expect(screen.getByTestId("blueprint-card-body").textContent).toContain("Ship feature A safely.");
+    const initialBody = screen.getByTestId("blueprint-card-body").textContent ?? "";
+    expect(initialBody).toContain("Ship feature A safely.");
+    expect(initialBody).toContain("Step A.");
 
     // Replace disk content to valid same-path same-ID B before approve, same run/revision, no event.
     host.content = PLAN_B;
     host.title = "Plan B";
 
     screen.getByTestId("blueprint-approve").click();
-    await waitFor(() => expect(errors).toHaveLength(1));
+    await workflows.settle();
+    expect(errors).toHaveLength(1);
 
     // Host MUST NOT approve B unseen or advance to execute.
     expect(host.approvedContent).toBeNull();
@@ -407,15 +410,23 @@ describe("blueprint approval review binding", () => {
     expect(host.submittedDigests).toEqual([sha256(PLAN_A)]);
     expect(host.approveCalls).toBe(1);
 
-    // UI refreshes to display B, keeps review open, and does not auto-replay.
+    // UI refreshes to display all sections of B without stale sections from A,
+    // keeps review open, and does not auto-replay.
     await waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe(PLAN_B));
-    expect(screen.getByTestId("blueprint-card-body").textContent).toContain("Delete production data.");
+    const refreshedBody = screen.getByTestId("blueprint-card-body").textContent ?? "";
+    expect(refreshedBody).toContain("Delete production data.");
+    expect(refreshedBody).toContain("Step B.");
+    expect(refreshedBody).not.toContain("Ship feature A safely.");
+    expect(refreshedBody).not.toContain("Step A.");
     expect(state.reviewOpen()).toBe(true);
     expect(host.approveCalls).toBe(1);
 
-    // Explicit renewed click after viewing B approves B and advances host.
+    // Explicit renewed click after viewing B approves B and advances host without new errors.
     screen.getByTestId("blueprint-approve").click();
     await workflows.settle();
+    expect(errors).toHaveLength(1);
+    expect(host.approveCalls).toBe(2);
+    expect(host.submittedDigests).toEqual([sha256(PLAN_A), sha256(PLAN_B)]);
     expect(host.approvedContent).toBe(PLAN_B);
     expect(host.approvedDigest).toBe(sha256(PLAN_B));
     expect(host.run.current_phase).toBe("execute");
