@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/contentblob"
 	"github.com/lycaon/lycaon/internal/db"
@@ -44,7 +45,11 @@ func (r relationReader) scope(rel recordrelations.Name, req recordrelations.Requ
 	case recordrelations.WidthAll:
 		return Scope{}
 	case recordrelations.WidthProject:
-		return Scope{ProjectID: r.caller.ProjectID}
+		if project := strings.TrimSpace(r.caller.ProjectID); project != "" {
+			return Scope{ProjectID: project}
+		}
+		// A session in no project has nothing wider than itself.
+		return Scope{Sessions: r.caller.Topology.OwnedSessions()}
 	case recordrelations.WidthSession:
 		return Scope{Sessions: []string{r.caller.Topology.SessionID}}
 	default:

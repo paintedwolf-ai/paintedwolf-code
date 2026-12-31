@@ -642,3 +642,21 @@ func TestAnswersSayWhatFoldersWithheld(t *testing.T) {
 		t.Errorf("both folders visible: %d rows, gaps %v; want five and no gap", rows, gaps)
 	}
 }
+
+// Without a project, asking for the project's results asks for no other chat's.
+func TestProjectScopeWithoutAProjectStaysInTheChat(t *testing.T) {
+	tr := newTranscript(t)
+	testdbseed.InsertSession(t, tr.db, "other-chat", projectID)
+	tr.deliver(t, coordinatorSession, "read", `{"path":"notes.txt","content":"mine"}`)
+	tr.deliver(t, "other-chat", "read", `{"path":"notes.txt","content":"other"}`)
+	for project, want := range map[string]int{"": 1, projectID: 2} {
+		readers := &recordrelations.Readers{}
+		tr.svc.BindRelations(readers, recall.RelationCaller{ProjectID: project, Topology: recordrelations.Topology{SessionID: coordinatorSession}})
+		rows, _, err := readers.Observations(t.Context(), recordrelations.Request{Equal: map[string]any{"scope": "project"}})
+		testutil.FailErr(t, "read observations", err)
+		hits := tr.answer(t, recall.Caller{SessionID: coordinatorSession, ProjectID: project}, "handle:read#1", recall.WidenProject).Hits
+		if len(rows) != want || len(hits) != want {
+			t.Errorf("project %q: %d observations and %d recalled, want %d", project, len(rows), len(hits), want)
+		}
+	}
+}
