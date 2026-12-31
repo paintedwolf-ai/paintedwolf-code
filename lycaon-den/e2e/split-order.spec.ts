@@ -394,11 +394,11 @@ webE2e.describe("session tabs in the stage title bar", () => {
       return {
         maxHeightPx: Number.parseFloat(clipStyle.maxHeight),
         overflow: clipStyle.overflow,
-        viewportOverscroll: viewportStyle?.overscrollBehavior ?? null,
+        viewportOverscrollY: viewportStyle?.overscrollBehaviorY ?? null,
       };
     });
     expect(Math.abs(styles.maxHeightPx - 900 * 0.4)).toBeLessThanOrEqual(2);
     expect(styles.overflow).toBe("hidden");
-    expect(styles.viewportOverscroll).toBe("none");
+    expect(styles.viewportOverscrollY).toBe("none");
   });
 });
