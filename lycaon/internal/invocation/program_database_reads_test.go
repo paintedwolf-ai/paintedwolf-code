@@ -65,10 +65,10 @@ func TestDatabaseReadCardFollowsItsStatements(t *testing.T) {
 		{"complete read", databaseResult(toolcontract.EffectNone, read), recall, 3},
 		{"stopped after a complete statement", stopped, recall, -1},
 		{"partial read", databaseResult(toolcontract.EffectNone, partial), recall, -1},
-		{"joined with another table", databaseResult(toolcontract.EffectNone, joined), "Run command", -1},
-		{"read that also wrote", databaseResult(toolcontract.EffectCompleted, read), "Run command", -1},
-		{"nothing completed", databaseResult(toolcontract.EffectNone), "Run command", -1},
-		{"not recorded", toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, "Run command", -1},
+		{"joined with another table", databaseResult(toolcontract.EffectNone, joined), "Run SQL", -1},
+		{"read that also wrote", databaseResult(toolcontract.EffectCompleted, read), "Run SQL", -1},
+		{"nothing completed", databaseResult(toolcontract.EffectNone), "Run SQL", -1},
+		{"not recorded", toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, "Run SQL", -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newProgramReceiptFixture(t)
@@ -96,8 +96,8 @@ func TestDatabaseReadCardFollowsItsStatements(t *testing.T) {
 func TestRepeatedDatabaseReadsAllDecideTheCard(t *testing.T) {
 	for other, label := range map[string]string{
 		`{"statements":[{"index":1,"relations":["messages"],"rows":1}]}`:                     toolpresentation.Label("recall"),
-		`{"statements":[{"index":1,"relations":["messages"],"other_tables":true,"rows":1}]}`: "Run command",
-		``: "Run command",
+		`{"statements":[{"index":1,"relations":["messages"],"other_tables":true,"rows":1}]}`: "Run SQL",
+		``: "Run SQL",
 	} {
 		f := newProgramReceiptFixture(t)
 		id := settleDatabaseRead(t, f, databaseResult(toolcontract.EffectNone, wire.CommandDatabaseStatement{Index: 1, Relations: []string{"observations"}, Rows: 3}))

@@ -18,8 +18,7 @@ func statementReads(t *testing.T, readers *recordrelations.Readers, args ...stri
 	h.records = readers
 	res, err := Run(t.Context(), Invocation{
 		Args: args, Broker: h, Budget: h, OperationID: "reads",
-		AdmitWrite: func(context.Context, Write) error { return nil },
-		Stdout:     io.Discard, Stderr: io.Discard,
+		Stdout: io.Discard, Stderr: io.Discard,
 	})
 	testutil.FailErr(t, "run statements", err)
 	reads := res.Reads()
