@@ -143,10 +143,11 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	ledger := sourceledger.New(sqlDB, filepath.Join(dataDir, "source-content"), sourceledger.Timing{})
 	queue.Branches.SetBaselineStore(ledger.Baselines)
 
-	mgr := workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-	rec, err := mgr.CheckpointCoordinator()
-	testutil.FailErr(t, "open checkpoint coordinator", err)
-	mgr.WithRecovery(rec)
+	branchesDir := filepath.Join(dataDir, "worker-branches")
+	privateGit, err := workspace.OpenPrivateGit(branchesDir)
+	testutil.FailErr(t, "open private git", err)
+	rec := openEngineRecovery(t, dataDir, privateGit)
+	mgr := workspace.NewManager(branchesDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithPrivateGit(privateGit).WithRecovery(rec)
 	queue.Branches.SetWorkerWorkspaceManager(mgr)
 	fw := &faultWorkspaces{Manager: mgr}
 	records := workerrecords.New(sqlDB)

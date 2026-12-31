@@ -581,6 +581,7 @@ func (f laneRounds) publish(t *testing.T, mode string, r1 *api.WorkerTask) {
 	if err != nil || !won {
 		t.Fatalf("complete r2: won=%v err=%v", won, err)
 	}
+	testutil.FailErr(t, "deliver r2", q.MarkOutcomeDelivered(t.Context(), r2.ID))
 	_, cp2, ok := workspace.BranchCheckpoint(r2.WorkspaceRoot)
 	if !ok || cp2 == "" || cp2 == cp1 {
 		t.Fatalf("round 2 checkpoint = %q (cp1=%q, ok=%v)", cp2, cp1, ok)
