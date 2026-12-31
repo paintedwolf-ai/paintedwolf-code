@@ -152,8 +152,8 @@ func startRoundHost(t *testing.T, database *db.Store, told *[]int64) *roundHost 
 			UpdateMessage:  func(context.Context, string, string, api.Message) error { return nil },
 		},
 		Nudges: deps,
-		Control: promptloop.ControlDeps{WorkerGracefulCancelPending: func(context.Context, *api.Session) (string, bool) {
-			return "interrupted", h.calls >= h.limit
+		Control: promptloop.ControlDeps{WorkerGracefulCancelPending: func(context.Context, *api.Session) (string, bool, error) {
+			return "interrupted", h.calls >= h.limit, nil
 		}},
 	})
 	return h

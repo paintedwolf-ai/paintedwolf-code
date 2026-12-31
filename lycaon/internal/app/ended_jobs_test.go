@@ -22,9 +22,7 @@ func endRound(t *testing.T, jobs *worker.SQLStore, queue *worker.SQLQueue, claim
 	var err error
 	switch status {
 	case api.WorkerStatusComplete:
-		var done worker.JobCompletion
-		done, err = jobs.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}, claimed.ClaimToken, "", "", "", "")
-		ended = done.Committed
+		ended, err = queue.Complete(ctx, claimed, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)})
 	case api.WorkerStatusFailed:
 		ended, err = queue.Fail(ctx, claimed, errors.New("boom"))
 	case api.WorkerStatusCanceled:

@@ -147,8 +147,8 @@ func TestRoundChangeParityAcrossAllReaders(t *testing.T) {
 			}
 			notice, _, err := rosterSrc.ResultNotice(ctx, "job-1")
 			testutil.FailErr(t, "ResultNotice", err)
-			if got, _ := notice["disposition"].(string); got != tc.wantNoticeDisp {
-				t.Fatalf("ResultNotice disposition = %q, want %q", got, tc.wantNoticeDisp)
+			if notice == nil || notice.Disposition != tc.wantNoticeDisp {
+				t.Fatalf("ResultNotice = %+v, want disposition %q", notice, tc.wantNoticeDisp)
 			}
 
 			// 4. coordinationrecords WorkerRounds.Changed.

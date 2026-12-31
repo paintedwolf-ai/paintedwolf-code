@@ -97,7 +97,7 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 	_, err = store.ExecContext(ctx, `INSERT INTO worker_baselines (id, job_id, created_at) VALUES (?, 'job-ready', ?)`,
 		overlay, time.Now().UTC().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "seed overlay", err)
-	done, err := jobs.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)},
+	done, err := jobs.CompleteJob(ctx, false, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)},
 		claimed.ClaimToken, api.WorkerMergeStatusPending, overlay+".db", "checkpoint-1", "")
 	testutil.FailErr(t, "complete job", err)
 	if !done.Committed || done.Suspended {
@@ -117,7 +117,7 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 	// Rounds end in each other way a round can.
 	startRound(t, store, api.WorkerTask{ID: "job-partial"}, nil)
 	claimed = claimRound(t, jobs)
-	_, err = jobs.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial)}, claimed.ClaimToken, "", "", "", "")
+	_, err = jobs.CompleteJob(ctx, false, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial)}, claimed.ClaimToken, "", "", "", "")
 	testutil.FailErr(t, "complete part of a job", err)
 	failed := startRound(t, store, api.WorkerTask{ID: "job-failed"}, nil)
 	queue := worker.NewSQLServices(store, 0).Queue
