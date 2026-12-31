@@ -62,6 +62,16 @@ func (a Policy) relation(name string) bool {
 	return root == schema.Graph || root == schema.Record || a.Objects[schema.RecordsSchema+"."+name].Kind == schema.Record
 }
 
+// namesRelation reports whether the statement text names any declared relation.
+func (a Policy) namesRelation(named statementNames) bool {
+	for name := range named.after {
+		if a.relation(name) {
+			return true
+		}
+	}
+	return false
+}
+
 // searchOrder lists the databases in the order SQLite looks an unqualified name
 // up: TEMP, main, then the attached ones in the order of their attachment.
 func searchOrder(ctx context.Context, c *sql.Conn) (out []string, err error) {

@@ -259,22 +259,28 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 			}
 		}
 	}
+	named := namesIn(tokens)
 	var err error
-	if a.places, err = a.findPlaces(ctx, c); err != nil {
-		return nil, err
+	if a.places == nil && a.namesRelation(named) {
+		if a.places, err = a.findPlaces(ctx, c); err != nil {
+			return nil, err
+		}
 	}
 	p.places = a.places
-	named := namesIn(tokens)
 	if code, target, ok := a.recordTarget(tokens); ok {
 		return nil, &Refusal{Code: code, Records: true, Target: target}
 	}
 	var denied error
+	var needPlaces bool
 	err = sqlconn.Access(c, func(raw sqlconn.Control) error {
 		if err := raw.RegisterAuthorizer(func(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
 			action := Action{code, x, y, db, origin}
 			resolved := action
 			switch code {
 			case sqlite.AuthRead:
+				if a.places == nil && a.relation(Fold(x)) {
+					needPlaces = true
+				}
 				// SQLite may read a condition of the statement inside a view,
 				// and a view never reads its own name.
 				if db == "" && (origin == "" || Fold(origin) == Fold(x)) {
@@ -286,6 +292,9 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 				}
 				resolved.Database = a.schemaOf(db, Fold(x))
 			case sqlite.AuthPragma:
+				if a.places == nil && a.relation(Fold(y)) {
+					needPlaces = true
+				}
 				resolved.Database = a.schemaOf(db, Fold(y))
 			default: // Only reads and pragmas can leave the schema open.
 			}
@@ -336,6 +345,12 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 		}
 		return nil
 	})
+	if needPlaces && a.places == nil {
+		if a.places, err = a.findPlaces(ctx, c); err != nil {
+			return nil, err
+		}
+		return a.Compile(ctx, c, text, tokens)
+	}
 	if err != nil {
 		return nil, err
 	}
