@@ -29,23 +29,35 @@ export function ProjectThumbnail(props: Props) {
     return [62 + (h % 28), 84 - (h % 18), 70 + (h % 22)];
   };
   const [liveReady, setLiveReady] = createSignal(false);
+  const [liveFailed, setLiveFailed] = createSignal(false);
   const [placeholderReady, setPlaceholderReady] = createSignal(false);
   let revealGen = 0;
-  let cancelLiveReveal: (() => void) | undefined;
+  let cancelReveal: (() => void) | undefined;
 
   const bumpReveal = () => {
     revealGen += 1;
-    cancelLiveReveal?.();
-    cancelLiveReveal = undefined;
+    cancelReveal?.();
+    cancelReveal = undefined;
     setLiveReady(false);
+    setLiveFailed(false);
     return revealGen;
   };
 
   const scheduleLiveReveal = () => {
     const gen = revealGen;
-    cancelLiveReveal?.();
-    cancelLiveReveal = afterPaint(() => {
+    cancelReveal?.();
+    cancelReveal = afterPaint(() => {
       if (gen === revealGen) setLiveReady(true);
+    });
+  };
+
+  const handleLiveError = () => {
+    const gen = revealGen;
+    cancelReveal?.();
+    setLiveReady(false);
+    setLiveFailed(true);
+    cancelReveal = afterPaint(() => {
+      if (gen === revealGen) setPlaceholderReady(true);
     });
   };
 
@@ -61,10 +73,10 @@ export function ProjectThumbnail(props: Props) {
   });
 
   onCleanup(() => {
-    cancelLiveReveal?.();
+    cancelReveal?.();
   });
 
-  const showLive = () => !!props.src && liveReady();
+  const showLive = () => !!props.src && !liveFailed() && liveReady();
 
   return (
     <div
@@ -89,7 +101,7 @@ export function ProjectThumbnail(props: Props) {
           {(w) => <div class="project-thumb__line" style={{ width: `${w}%` }} />}
         </For>
       </div>
-      <Show when={props.src}>
+      <Show when={!liveFailed() && props.src ? props.src : undefined}>
         {(src) => (
           <img
             class={["project-thumb project-thumb--live", { "project-thumb--live-ready": liveReady() }]}
@@ -98,9 +110,12 @@ export function ProjectThumbnail(props: Props) {
             alt=""
             loading="lazy"
             ref={(el) => {
-              if (el && el.complete && el.naturalWidth > 0) scheduleLiveReveal();
+              if (!el || !el.complete) return;
+              if (el.naturalWidth > 0) scheduleLiveReveal();
+              else handleLiveError();
             }}
             onLoad={() => scheduleLiveReveal()}
+            onError={() => handleLiveError()}
           />
         )}
       </Show>
