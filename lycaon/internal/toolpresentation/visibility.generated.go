@@ -276,7 +276,6 @@ var activityHeadlines = map[string]string{
 	"terminal_send":                  "running commands",
 	"terminal_snapshot":              "running commands",
 	"update_progress":                "coordinating",
-	"verify":                         "checking work",
 	"view_image":                     "viewing images",
 	"view_video":                     "viewing videos",
 	"wait":                           "waiting",
