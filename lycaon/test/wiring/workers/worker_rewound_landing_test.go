@@ -1,12 +1,14 @@
 package workers
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -78,8 +80,23 @@ func TestRewindUndoesALandingForEveryReader(t *testing.T) {
 	if len(preview.Issues) > 0 {
 		t.Fatalf("rewind issues: %+v", preview.Issues)
 	}
+	stream, unsubscribe, err := f.h.Events.Subscribe(f.ctx, events.Subscription{Project: f.sess.ProjectID, Viewer: testutil.HostOwner()})
+	testutil.FailErr(t, "watch the board", err)
+	defer unsubscribe()
 	_, err = rewinds.RewindToPrompt(f.ctx, uuid.NewString(), f.sess.ID, anchor, preview.PlanDigest)
 	testutil.FailErr(t, "rewind the landing", err)
+	// A client that only listens must learn that the landing no longer stands.
+	for told := false; !told; {
+		envelope := testutil.Receive(t, "a board that shows the landing undone", stream)
+		if envelope.Topic != api.EventTopicBoard {
+			continue
+		}
+		var board api.BoardEvent
+		testutil.FailErr(t, "decode board", json.Unmarshal(envelope.Data, &board))
+		told = slices.ContainsFunc(board.Snapshot.Workers, func(w api.BoardWorker) bool {
+			return w.Name == "writer" && w.ResultDisposition == api.WorkerResultUndone
+		})
+	}
 
 	if _, exists := f.primary("undone.go"); exists {
 		t.Fatal("the rewind left the landed file in the project")
