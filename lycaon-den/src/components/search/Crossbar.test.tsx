@@ -686,6 +686,7 @@ describe("Crossbar", () => {
     flush();
 
     fireEvent.click(oldRow);
+    invokeCommand("list.confirm");
     flush();
     await Promise.resolve();
     await Promise.resolve();
@@ -699,6 +700,10 @@ describe("Crossbar", () => {
       results: [{ id: "res-2", title: "Fresh issue row", arguments: { issue_id: "I-2" } }],
     });
     const freshRow = await screen.findByText("Fresh issue row");
+    // The Enter on the old row chose nothing in the new list.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(invokeProjectCommand).not.toHaveBeenCalled();
     fireEvent.click(freshRow);
     flush();
 
@@ -1295,7 +1300,7 @@ describe("source lane keyboard", () => {
     expect(onEscalate).not.toHaveBeenCalled();
   });
 
-  it("waits for the current source query before activating when Enter is pressed over stale results", async () => {
+  it("runs a waiting Enter for its own source query only", async () => {
     const activation: ContributionCommand = {
       id: "acme/issues:open",
       provider: "acme/issues",
@@ -1308,8 +1313,8 @@ describe("source lane keyboard", () => {
       result_treatment: "discard",
       input: [{ id: "issue-id", title: "Issue", type: "string", required: true }],
     };
-    const frame: ContributionFrameResponse = {
-      frame_revision: "frame-source",
+    const frame = (revision: string): ContributionFrameResponse => ({
+      frame_revision: revision,
       commands: [activation],
       menus: [], keybindings: [], binding_defaults: [], editor_actions: [], themes: [],
       configuration: [], requirements: [], operations: [], notes: [],
@@ -1318,22 +1323,21 @@ describe("source lane keyboard", () => {
         requirement: "acme/issues:tracker", tool: "search", min_query_length: 2,
         max_results: 20, ready: true, activation_command: activation.id,
       }],
-    };
-    seedContributionFrameForTest(frame);
+    });
+    seedContributionFrameForTest(frame("frame-1"));
 
-    let resolveB!: (value: { frame_revision: string; source_id: string; provider: string; results: Array<{ id: string; title: string; arguments: Record<string, string> }> }) => void;
-    const invokeProjectCommand = vi.fn(async () => ({ status: "completed" as const, frame_revision: "frame-source" }));
-    const searchContributionSource = vi.fn((_pid: string, _sourceId: string, body: { query: string }) => {
-      if (body.query === "aa") {
-        return Promise.resolve({
-          frame_revision: "frame-source",
+    const answers: Array<() => void> = [];
+    const invokeProjectCommand = vi.fn(async () => ({ status: "completed" as const, frame_revision: "frame-2" }));
+    const searchContributionSource = vi.fn((_pid: string, _sourceId: string, body: { query: string; frame_revision: string }) =>
+      new Promise((resolve) => {
+        const id = `${body.query} ${body.frame_revision}`;
+        answers.push(() => resolve({
+          frame_revision: body.frame_revision,
           source_id: "acme/issues:search",
           provider: "tracker",
-          results: [{ id: "I-A", title: "Old result A", arguments: { "issue-id": "I-A" } }],
-        });
-      }
-      return new Promise((resolve) => { resolveB = resolve; });
-    });
+          results: [{ id, title: id, arguments: { "issue-id": id } }],
+        }));
+      }));
     vi.mocked(getLycaonClient).mockReturnValue(stubClient({
       search: vi.fn(async () => ({ hits: [] })),
       searchContributionSource,
@@ -1351,33 +1355,44 @@ describe("source lane keyboard", () => {
         onNavigateHit={vi.fn()}
       />
     ));
-
-    // 1. Results for A arrive.
     const input = screen.getByTestId("crossbar-input");
-    fireEvent.input(input, { target: { value: "issues: aa" } });
-    await screen.findByText("Old result A");
+    const typeAndConfirm = async (query: string) => {
+      const asked = answers.length;
+      fireEvent.input(input, { target: { value: `issues: ${query}` } });
+      invokeCommand("list.confirm");
+      await waitFor(() => expect(answers).toHaveLength(asked + 1));
+    };
+    const settledWithoutRun = async (row: string) => {
+      await screen.findByText(row);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(invokeProjectCommand).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("contribution-command-flow")).toBeNull();
+    };
 
-    // 2. Type B and press Enter at once while B is still waiting.
-    fireEvent.input(input, { target: { value: "issues: bb" } });
-    invokeCommand("list.confirm");
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(screen.queryByTestId("contribution-command-flow")).toBeNull();
+    // The extension reloads while Enter waits for the first results.
+    await typeAndConfirm("aa");
+    seedContributionFrameForTest(frame("frame-2"));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]?.();
+    await settledWithoutRun("aa frame-2");
+
+    // Enter over the rows of the previous query chooses neither them nor their successors.
+    await typeAndConfirm("bb");
+    answers[2]?.();
+    await settledWithoutRun("bb frame-2");
+
+    // With no row on screen, Enter waits for the first row of the query it was pressed for.
+    fireEvent.input(input, { target: { value: "" } });
+    await waitFor(() => expect(screen.queryByText("bb frame-2")).toBeNull());
+    await typeAndConfirm("cc");
     expect(invokeProjectCommand).not.toHaveBeenCalled();
-
-    // 3. B arrives: Enter's pending activation runs with B's result, never A's.
-    await waitFor(() => expect(resolveB).toBeDefined());
-    resolveB({
-      frame_revision: "frame-source",
-      source_id: "acme/issues:search",
-      provider: "tracker",
-      results: [{ id: "I-B", title: "New result B", arguments: { "issue-id": "I-B" } }],
-    });
+    answers[3]?.();
     await waitFor(() => expect(invokeProjectCommand).toHaveBeenCalledOnce());
     expect(invokeProjectCommand).toHaveBeenCalledWith(
       "p1",
       "acme/issues:open",
-      expect.objectContaining({ args: { "issue-id": "I-B" } }),
+      expect.objectContaining({ frame_revision: "frame-2", args: { "issue-id": "cc frame-2" } }),
     );
   });
 
