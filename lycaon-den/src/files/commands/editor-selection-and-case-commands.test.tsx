@@ -7,6 +7,7 @@ import { EditorView, keymap } from "@codemirror/view";
 import { buildEditorCommandBridge } from "../../components/source/editor/editor-command-bridge.ts";
 import { EDITOR_MUTATION_COMMAND_IDS } from "../../components/source/editor/editor-commands.ts";
 import { resetContributionStoreForTest } from "../../contributions/contribution-store.ts";
+import { dispatchContributionCommand } from "../../contributions/dispatch.ts";
 import { seedStockFrame } from "../../contributions/stock-frame-test.ts";
 import {
   claimShortcutBoundary,
@@ -212,6 +213,40 @@ describe("editor case transformation and Mod+D selection across buffer modes", (
     expect(f.runBridgeKey("Mod-Alt-u")).toBe(true);
     expect(f.view.state.doc.toString()).toBe("hello WORLD\n");
     expect(f.runBridgeKey("Mod-Alt-l")).toBe(true);
+    expect(f.view.state.doc.toString()).toBe("hello world\n");
+  });
+
+  it("invokes upper and lower case transforms by their fixed contribution command IDs", async () => {
+    const f = mountEditorFixture("writable", "hello World\n", EditorSelection.single(0, 5));
+    const deps = { client: null, projectId: PROJECT, sessionId: null };
+
+    const upperFirst = await dispatchContributionCommand(
+      "painted-wolf/platform:editor-to-upper-case",
+      deps,
+    );
+    expect(upperFirst.ok).toBe(true);
+    expect(f.view.state.doc.toString()).toBe("HELLO World\n");
+
+    const lowerFirst = await dispatchContributionCommand(
+      "painted-wolf/platform:editor-to-lower-case",
+      deps,
+    );
+    expect(lowerFirst.ok).toBe(true);
+    expect(f.view.state.doc.toString()).toBe("hello World\n");
+
+    f.view.dispatch({ selection: EditorSelection.single(6, 11) });
+    const upperSecond = await dispatchContributionCommand(
+      "painted-wolf/platform:editor-to-upper-case",
+      deps,
+    );
+    expect(upperSecond.ok).toBe(true);
+    expect(f.view.state.doc.toString()).toBe("hello WORLD\n");
+
+    const lowerSecond = await dispatchContributionCommand(
+      "painted-wolf/platform:editor-to-lower-case",
+      deps,
+    );
+    expect(lowerSecond.ok).toBe(true);
     expect(f.view.state.doc.toString()).toBe("hello world\n");
   });
 
