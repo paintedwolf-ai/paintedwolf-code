@@ -4,6 +4,7 @@ package command_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -125,6 +127,45 @@ func TestTheResultThatShowsAJobsEndSaysSo(t *testing.T) {
 	testutil.FailErr(t, "wait for & job", err)
 	if ended := read(); !slices.Equal(ended, []string{handle}) {
 		t.Fatalf("shown ends = %v, want %s", ended, handle)
+	}
+}
+
+// A command that fails without a result shows no job's end, so the end stays owed.
+func TestACommandWithoutAResultShowsNoJobsEnd(t *testing.T) {
+	f := newProgramFixture(t)
+	f.Runtime.Evaluate = func(ctx context.Context, plan commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
+		outcome, err := commandprogram.Evaluate(ctx, plan, ports)
+		return outcome, errors.Join(err, &commandprogram.ResultNotRecorded{Cause: errors.New("the receipt could not be stored")})
+	}
+	call := &tools.ToolInvocationOut{}
+	f.Configure = func(tc *tools.ToolContext) { tc.Effects.Out = call }
+	out, err := f.call(t, t.Context(), "external -- /bin/sh -c 'exit 3' &\nwait $!")
+	if err == nil || out != "" {
+		t.Fatalf("the command returned %q, %v; want no result", out, err)
+	}
+	if len(call.ShownEnds) != 0 {
+		t.Fatalf("a call without a result shows %v", call.ShownEnds)
+	}
+}
+
+// What a job waits for is shown by the job's own output, not by the result of
+// the command that started it.
+func TestACommandDoesNotShowTheEndsItsJobWaitedFor(t *testing.T) {
+	f := newProgramFixture(t)
+	call := &tools.ToolInvocationOut{}
+	f.Configure = func(tc *tools.ToolContext) { tc.Effects.Out = call }
+	_, err := f.call(t, t.Context(), "external -- /bin/sh -c 'exit 3' &")
+	testutil.FailErr(t, "launch the first job", err)
+	first := onlyLedgerJob(t, f)
+	_, _, err = f.Background.Lifecycle.Wait(t.Context(), f.Session, first)
+	testutil.FailErr(t, "wait for the first job", err)
+	out, err := f.call(t, t.Context(), "wait "+first+" &\nwait $!")
+	testutil.FailErr(t, "wait in a job", err)
+	if outcome := decodeOutcome(t, out); outcome.Status != 3 {
+		t.Fatalf("the waiting job ended with %d, want the first job's status: %s", outcome.Status, out)
+	}
+	if len(call.ShownEnds) != 1 || call.ShownEnds[0].SourceID == first {
+		t.Fatalf("the command shows %v, want only the end of the job it waited for, not %s", call.ShownEnds, first)
 	}
 }
 
