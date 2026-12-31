@@ -238,7 +238,8 @@ func TestPromotedDocumentMergesDirtyDraft(t *testing.T) {
 	}
 	stored, err := f.store.Get(t.Context(), document.ID)
 	testutil.FailErr(t, "reload document", err)
-	if !stored.Dirty || stored.BaseSHA256 != textfile.SHA256([]byte(promotedContent)) {
+	if !stored.Dirty || stored.BaseContent != promotedContent || stored.BaseSHA256 != textfile.SHA256([]byte(promotedContent)) ||
+		stored.Draft != "promoted base\nuser edits\n" {
 		t.Fatalf("dirty draft not merged over promoted base: %+v", stored)
 	}
 }
