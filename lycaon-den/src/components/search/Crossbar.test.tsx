@@ -1224,8 +1224,10 @@ describe("Crossbar", () => {
 });
 
 describe("source lane keyboard", () => {
-  it("Enter activates the highlighted source result instead of escalating", async () => {
+  it("Enter runs the highlighted source result once, with its own arguments, instead of escalating", async () => {
     const onEscalate = vi.fn();
+    const onClose = vi.fn();
+    const invokeProjectCommand = vi.fn(async () => ({ status: "completed" as const, frame_revision: "frame-source" }));
     const activation: ContributionCommand = {
       id: "acme/issues:open",
       provider: "acme/issues",
@@ -1261,6 +1263,7 @@ describe("source lane keyboard", () => {
           { id: "I-2", title: "Fix bug", arguments: { "issue-id": "I-2" } },
         ],
       })),
+      invokeProjectCommand,
       resolveContributionChoices: vi.fn(async () => ({ choices: [] })),
     }));
 
@@ -1269,7 +1272,7 @@ describe("source lane keyboard", () => {
         open
         originProjectId="p1"
         contributionActions={{ phase: "ready", commands: [activation] }}
-        onClose={vi.fn()}
+        onClose={onClose}
         onEscalate={onEscalate}
         onNavigateHit={vi.fn()}
       />
@@ -1285,7 +1288,10 @@ describe("source lane keyboard", () => {
       expect(rows[1]?.classList.contains("den-crossbar__row--active")).toBe(true);
     });
     invokeCommand("list.confirm");
-    await screen.findByTestId("contribution-command-flow");
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(invokeProjectCommand.mock.calls).toEqual([
+      ["p1", "acme/issues:open", expect.objectContaining({ frame_revision: "frame-source", args: { "issue-id": "I-2" } })],
+    ]);
     expect(onEscalate).not.toHaveBeenCalled();
   });
 
