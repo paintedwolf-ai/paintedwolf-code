@@ -765,6 +765,7 @@ class LicensesNpmNoticesTests(unittest.TestCase):
             (nm / "shared-lib" / "package.json").write_text(json.dumps({
                 "name": "shared-lib", "version": "1.0.0", "license": "MIT",
             }))
+            (nm / "shared-lib" / "LICENSE").write_text("licence text of 1.0.0\n")
             # pkg-b depends on top-level shared-lib@1.0.0
             (nm / "pkg-b").mkdir(parents=True)
             (nm / "pkg-b" / "package.json").write_text(json.dumps({
@@ -780,6 +781,7 @@ class LicensesNpmNoticesTests(unittest.TestCase):
             (nm / "pkg-a" / "node_modules" / "shared-lib" / "package.json").write_text(json.dumps({
                 "name": "shared-lib", "version": "2.0.0", "license": "Apache-2.0",
             }))
+            (nm / "pkg-a" / "node_modules" / "shared-lib" / "LICENSE").write_text("licence text of 2.0.0\n")
 
             result = subprocess.run(
                 ["bun", str(copied_script)],
@@ -787,10 +789,12 @@ class LicensesNpmNoticesTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("### shared-lib@1.0.0", result.stdout)
-            self.assertIn("### shared-lib@2.0.0", result.stdout)
-            self.assertEqual(result.stdout.count("### shared-lib@1.0.0"), 1)
-            self.assertEqual(result.stdout.count("### shared-lib@2.0.0"), 1)
+            for version, license_id in (("1.0.0", "MIT"), ("2.0.0", "Apache-2.0")):
+                heading = f"### shared-lib@{version}\n"
+                self.assertEqual(result.stdout.count(heading), 1)
+                section = result.stdout.split(heading, 1)[1].split("\n### ", 1)[0]
+                self.assertIn(f"- License: {license_id}", section)
+                self.assertIn(f"licence text of {version}", section)
 
     def test_resolves_nested_versions_through_symlinked_node_modules_bun_layout(self):
         if shutil.which("bun") is None:
@@ -809,6 +813,8 @@ class LicensesNpmNoticesTests(unittest.TestCase):
             (shared_v2 / "package.json").write_text(json.dumps({
                 "name": "shared-lib", "version": "2.0.0", "license": "Apache-2.0",
             }))
+            (shared_v1 / "LICENSE").write_text("licence text of 1.0.0\n")
+            (shared_v2 / "LICENSE").write_text("licence text of 2.0.0\n")
             (pkg_a / "package.json").write_text(json.dumps({
                 "name": "pkg-a", "version": "1.0.0", "license": "MIT",
                 "dependencies": {"shared-lib": "2.0.0"},
@@ -840,10 +846,12 @@ class LicensesNpmNoticesTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("### shared-lib@1.0.0", result.stdout)
-            self.assertIn("### shared-lib@2.0.0", result.stdout)
-            self.assertEqual(result.stdout.count("### shared-lib@1.0.0"), 1)
-            self.assertEqual(result.stdout.count("### shared-lib@2.0.0"), 1)
+            for version, license_id in (("1.0.0", "MIT"), ("2.0.0", "Apache-2.0")):
+                heading = f"### shared-lib@{version}\n"
+                self.assertEqual(result.stdout.count(heading), 1)
+                section = result.stdout.split(heading, 1)[1].split("\n### ", 1)[0]
+                self.assertIn(f"- License: {license_id}", section)
+                self.assertIn(f"licence text of {version}", section)
 
 
 class TestRunManifestBrowserTests(unittest.TestCase):
@@ -932,6 +940,14 @@ echo '// generated active' > active.sql.go
             self.assertNotEqual(check.returncode, 0, "check must fail when stale deleted.sql.go exists")
             self.assertIn("deleted.sql.go", check.stderr)
             self.assertTrue((db_dir / "handwritten.go").is_file(), "handwritten file must be kept")
+
+            (db_dir / "deleted.sql.go").unlink()
+            clean = subprocess.run(
+                ["bash", str(repo / "scripts" / "db-sqlc.sh"), "check"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
 
 
 class LowGuardScriptTests(unittest.TestCase):
