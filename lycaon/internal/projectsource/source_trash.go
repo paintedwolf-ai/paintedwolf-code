@@ -360,7 +360,7 @@ func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutatio
 		if moveErr != nil {
 			return &sourceeffect.AppliedError{OperationID: row.ID, Cause: moveErr}
 		}
-		return nil
+		return returnChangedEntry(ctx, s, row)
 	}
 	plan.NativeTrash.Receipt = receipt
 	// Persist the recovery location even if the native service lost its final acknowledgement.
@@ -372,12 +372,46 @@ func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutatio
 		if desktoptrash.HasSourceLeftover(moveErr) {
 			return &sourceeffect.AppliedError{OperationID: row.ID, Cause: moveErr}
 		}
-		return nil
+		return returnChangedEntry(ctx, s, row)
 	}
 	if moveErr == nil {
 		moveErr = fmt.Errorf("system trash left the selected item in place")
 	}
 	return &SourceTrashFailedError{Cause: moveErr}
+}
+
+// returnChangedEntry puts a moved file back when a save landed between the
+// content check and the move. If its path is taken again, the file stays in
+// Trash with its receipt.
+func returnChangedEntry(ctx context.Context, effects *SourceEffects, row *sourceMutationRow) error {
+	plan := &row.Plan
+	receipt := plan.NativeTrash.Receipt
+	if plan.BaseSHA256 == "" || plan.EntryKind != SourceEntryFile || receipt.Path == "" {
+		return nil
+	}
+	if _, err := os.Lstat(receipt.Path); err != nil {
+		return nil //nolint:nilerr // The move is done; an unreadable Trash cannot disprove the content checked before it.
+	}
+	if err := verifySourceFileSHA256(receipt.Path, plan.BaseSHA256); !errors.Is(err, ErrSourceWriteConflict) {
+		return nil
+	}
+	restore := effects.trashRestore
+	if restore == nil {
+		restore = desktoptrash.RestoreWith
+	}
+	var relocate func(fseffect.Location, fseffect.Location, string) error
+	if plan.Disposal == sourceDisposalDiscard {
+		relocate = effects.relocate
+	}
+	settled := context.WithoutCancel(ctx)
+	destination := fseffect.Location{Root: plan.RootPath, Rel: filepath.FromSlash(plan.Path)}
+	if err := restore(settled, receipt, destination, relocate); err != nil {
+		return &sourceeffect.AppliedError{OperationID: row.ID,
+			Cause: fmt.Errorf("%w: the file changed while it was being deleted and is kept at %s: %w", ErrSourceWriteConflict, receipt.Path, err)}
+	}
+	plan.NativeTrash, plan.EntryRecoveryKey, plan.RecoveryID = nil, "", ""
+	plan.DeleteStarted, plan.DeleteIdentity = false, ""
+	return errors.Join(ErrSourceWriteConflict, effects.Journal.update(settled, row))
 }
 
 func (s *SourceEffects) restoreNativeTrash(ctx context.Context, row *sourceMutationRow) error {
