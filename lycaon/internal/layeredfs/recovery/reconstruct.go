@@ -227,6 +227,13 @@ func clearEntryInCore(core *layeredfs.Core, qp layeredfs.QualifiedPath) error {
 	return nil
 }
 
+func removeMaterializedPath(matPath string) error {
+	if err := os.RemoveAll(matPath); err != nil && !errors.Is(err, syscall.ENOTDIR) {
+		return err
+	}
+	return nil
+}
+
 func applySingleEntryToView(
 	c *Coordinator,
 	view *adapter.PreparedView,
@@ -241,7 +248,7 @@ func applySingleEntryToView(
 			return err
 		}
 		if matPath != "" {
-			if err := os.RemoveAll(matPath); err != nil {
+			if err := removeMaterializedPath(matPath); err != nil {
 				return fmt.Errorf("recovery: remove materialized %s: %w", e.Path.Rel, err)
 			}
 		}
@@ -252,7 +259,7 @@ func applySingleEntryToView(
 			return err
 		}
 		if matPath != "" {
-			if err := os.RemoveAll(matPath); err != nil {
+			if err := removeMaterializedPath(matPath); err != nil {
 				return fmt.Errorf("recovery: remove replaced materialized %s: %w", e.Path.Rel, err)
 			}
 		}
@@ -267,10 +274,29 @@ func applySingleEntryToView(
 		if mode == 0 {
 			mode = 0o755
 		}
-		if _, err := core.Mkdir(e.Path, mode); err != nil && !errors.Is(err, fs.ErrExist) {
-			return fmt.Errorf("recovery: mkdir %s: %w", e.Path.Rel, err)
+		if _, err := core.Mkdir(e.Path, mode); err != nil {
+			if !errors.Is(err, fs.ErrExist) {
+				return fmt.Errorf("recovery: mkdir %s: %w", e.Path.Rel, err)
+			}
+			attr, statErr := core.Lstat(e.Path)
+			if statErr != nil {
+				return fmt.Errorf("recovery: stat existing %s: %w", e.Path.Rel, statErr)
+			}
+			if attr.Kind != layeredfs.EntryDirectory {
+				if err := clearEntryInCore(core, e.Path); err != nil {
+					return err
+				}
+				if _, err := core.Mkdir(e.Path, mode); err != nil {
+					return fmt.Errorf("recovery: mkdir %s: %w", e.Path.Rel, err)
+				}
+			}
 		}
 		if matPath != "" {
+			if info, statErr := os.Lstat(matPath); statErr == nil && !info.IsDir() {
+				if err := removeMaterializedPath(matPath); err != nil {
+					return fmt.Errorf("recovery: remove materialized non-dir %s: %w", e.Path.Rel, err)
+				}
+			}
 			if err := os.MkdirAll(matPath, mode|0o700); err != nil {
 				return fmt.Errorf("recovery: mkdir materialized %s: %w", e.Path.Rel, err)
 			}
@@ -283,7 +309,7 @@ func applySingleEntryToView(
 			return fmt.Errorf("recovery: symlink %s: %w", e.Path.Rel, err)
 		}
 		if matPath != "" {
-			if err := os.RemoveAll(matPath); err != nil {
+			if err := removeMaterializedPath(matPath); err != nil {
 				return fmt.Errorf("recovery: remove materialized symlink %s: %w", e.Path.Rel, err)
 			}
 			if err := os.Symlink(e.Final.LinkTarget, matPath); err != nil {
@@ -321,7 +347,7 @@ func applyRegularEntryToView(
 			}
 			if matPath != "" {
 				srcMat := filepath.Join(filepath.Dir(matPath), mustRel(filepath.Dir(e.Path.Rel), src.Rel))
-				if err := os.RemoveAll(matPath); err != nil {
+				if err := removeMaterializedPath(matPath); err != nil {
 					return fmt.Errorf("recovery: remove materialized hardlink target %s: %w", e.Path.Rel, err)
 				}
 				if err := os.Link(srcMat, matPath); err != nil {
@@ -344,6 +370,9 @@ func applyRegularEntryToView(
 		return fmt.Errorf("recovery: write %s: %w", e.Path.Rel, err)
 	}
 	if matPath != "" {
+		if err := removeMaterializedPath(matPath); err != nil {
+			return fmt.Errorf("recovery: remove materialized %s: %w", e.Path.Rel, err)
+		}
 		if err := os.WriteFile(matPath, raw, mode); err != nil {
 			return fmt.Errorf("recovery: write materialized %s: %w", e.Path.Rel, err)
 		}

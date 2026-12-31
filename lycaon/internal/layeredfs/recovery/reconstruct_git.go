@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -44,8 +45,18 @@ func ensureParentDirsInCore(core *layeredfs.Core, qp layeredfs.QualifiedPath, ma
 		} else {
 			cur = cur + "/" + p
 		}
-		if _, err := core.Mkdir(layeredfs.QualifiedPath{RootID: qp.RootID, Rel: cur}, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
-			return fmt.Errorf("recovery: ensure parent dir %s: %w", cur, err)
+		qpDir := layeredfs.QualifiedPath{RootID: qp.RootID, Rel: cur}
+		if _, err := core.Mkdir(qpDir, 0o755); err != nil {
+			if !errors.Is(err, fs.ErrExist) {
+				return fmt.Errorf("recovery: ensure parent dir %s: %w", cur, err)
+			}
+			attr, statErr := core.Lstat(qpDir)
+			if statErr != nil {
+				return fmt.Errorf("recovery: stat parent dir %s: %w", cur, statErr)
+			}
+			if attr.Kind != layeredfs.EntryDirectory {
+				return fmt.Errorf("recovery: ensure parent dir %s: %w", cur, syscall.ENOTDIR)
+			}
 		}
 	}
 	if matPath != "" {

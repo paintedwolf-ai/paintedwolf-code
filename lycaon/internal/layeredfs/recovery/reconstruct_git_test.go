@@ -499,3 +499,210 @@ func TestApplyCheckpointToViewFailsThenSucceedsAfterClearingBlocker(t *testing.T
 		t.Fatalf("materialized body = %q, want %q", string(gotMat), string(body))
 	}
 }
+
+func TestApplyCheckpointToViewCopiedViewReplacesSymlinkWithoutTouchingOutsideFile(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := t.Context()
+
+	outsidePath := filepath.Join(t.TempDir(), "outside.txt")
+	const outsideInitial = "outside-original-content\n"
+	writeFile(t, outsidePath, outsideInitial)
+
+	restoredBody := []byte("restored-regular-file\n")
+	blobSHA, _, err := fx.cpStore.WriteBlobBytes(restoredBody)
+	testutil.FailErr(t, "store restored blob", err)
+
+	eagerAdp := adapter.NewEagerCopyAdapter()
+	view, err := eagerAdp.Prepare(ctx, adapter.PrepareRequest{
+		ViewID:     "view-copied-symlink-replace",
+		WorkerID:   "worker-copied-symlink-replace",
+		BackingDir: filepath.Join(fx.baseDir, "backing-copied-symlink-replace"),
+		RuntimeDir: filepath.Join(fx.baseDir, "runtime"),
+		Grants: []adapter.RootGrant{
+			{RootID: "primary", Label: "primary", SourcePath: fx.trunkDir, IsPrimary: true},
+		},
+	})
+	testutil.FailErr(t, "prepare copied view", err)
+	defer func() { _, _ = eagerAdp.Release(context.Background(), view.ViewID) }()
+
+	matFile := filepath.Join(view.Roots[0].WorkspacePath, "target.txt")
+	testutil.FailErr(t, "create symlink in copied view", os.Symlink(outsidePath, matFile))
+
+	manifest := checkpoint.Manifest{
+		WorkerID: "worker-copied-symlink-replace",
+		Entries: []checkpoint.ManifestEntry{
+			{
+				Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "target.txt"},
+				Kind: layeredfs.EntryRegular,
+				Final: layeredfs.ChangeFinalAttr{
+					Mode:   0o644,
+					SHA256: blobSHA,
+					Size:   int64(len(restoredBody)),
+				},
+			},
+		},
+	}
+
+	testutil.FailErr(t, "ApplyCheckpointToView over symlink in copied view", fx.coord.ApplyCheckpointToView(ctx, view, manifest))
+
+	gotOutside, err := os.ReadFile(outsidePath)
+	testutil.FailErr(t, "read outside file", err)
+	if string(gotOutside) != outsideInitial {
+		t.Fatalf("outside file mutated through symlink: got %q, want %q", string(gotOutside), outsideInitial)
+	}
+	info, err := os.Lstat(matFile)
+	testutil.FailErr(t, "lstat restored copied file", err)
+	if info.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("copied view entry %s is still a symlink after regular-file restore", matFile)
+	}
+	gotMat, err := os.ReadFile(matFile)
+	testutil.FailErr(t, "read restored copied file", err)
+	if string(gotMat) != string(restoredBody) {
+		t.Fatalf("copied view file = %q, want %q", string(gotMat), string(restoredBody))
+	}
+}
+
+func TestApplyCheckpointToViewCopiedViewIgnoresENOTDIROnDeletedChildAndChecksMkdirKind(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := t.Context()
+
+	writeFile(t, filepath.Join(fx.trunkDir, "now_file"), "regular-file-now\n")
+	writeFile(t, filepath.Join(fx.trunkDir, "was_file"), "becomes-dir\n")
+
+	eagerAdp := adapter.NewEagerCopyAdapter()
+	copiedView, err := eagerAdp.Prepare(ctx, adapter.PrepareRequest{
+		ViewID:     "view-copied-enotdir",
+		WorkerID:   "worker-copied-enotdir",
+		BackingDir: filepath.Join(fx.baseDir, "backing-copied-enotdir"),
+		RuntimeDir: filepath.Join(fx.baseDir, "runtime"),
+		Grants: []adapter.RootGrant{
+			{RootID: "primary", Label: "primary", SourcePath: fx.trunkDir, IsPrimary: true},
+		},
+	})
+	testutil.FailErr(t, "prepare copied view", err)
+	defer func() { _, _ = eagerAdp.Release(context.Background(), copiedView.ViewID) }()
+
+	manifest := checkpoint.Manifest{
+		WorkerID: "worker-copied-enotdir",
+		Entries: []checkpoint.ManifestEntry{
+			{
+				Path:    layeredfs.QualifiedPath{RootID: "primary", Rel: "now_file/child.txt"},
+				Kind:    layeredfs.EntryAbsent,
+				Deleted: true,
+			},
+			{
+				Path:  layeredfs.QualifiedPath{RootID: "primary", Rel: "was_file"},
+				Kind:  layeredfs.EntryDirectory,
+				Final: layeredfs.ChangeFinalAttr{Mode: 0o755},
+			},
+		},
+	}
+	testutil.FailErr(t, "ApplyCheckpointToView on copied view with ENOTDIR delete and file-to-dir", fx.coord.ApplyCheckpointToView(ctx, copiedView, manifest))
+
+	attr, err := copiedView.Core.Lstat(layeredfs.QualifiedPath{RootID: "primary", Rel: "was_file"})
+	testutil.FailErr(t, "core Lstat was_file", err)
+	if attr.Kind != layeredfs.EntryDirectory {
+		t.Fatalf("was_file core kind = %v, want EntryDirectory", attr.Kind)
+	}
+	matInfo, err := os.Lstat(filepath.Join(copiedView.Roots[0].WorkspacePath, "was_file"))
+	testutil.FailErr(t, "materialized Lstat was_file", err)
+	if !matInfo.IsDir() {
+		t.Fatalf("was_file materialized mode = %v, want directory", matInfo.Mode())
+	}
+
+	// On a mounted view (no materialized path), a non-directory parent blocker must fail with the path.
+	mountedView, err := fx.mountedAdp.Prepare(ctx, adapter.PrepareRequest{
+		ViewID:     "view-mounted-parent-nondir",
+		WorkerID:   "worker-mounted-parent-nondir",
+		BackingDir: filepath.Join(fx.baseDir, "backing-mounted-parent-nondir"),
+		RuntimeDir: filepath.Join(fx.baseDir, "runtime"),
+		Grants: []adapter.RootGrant{
+			{RootID: "primary", Label: "primary", SourcePath: fx.trunkDir, IsPrimary: true},
+		},
+	})
+	testutil.FailErr(t, "prepare mounted view", err)
+	defer func() { _, _ = fx.mountedAdp.Release(context.Background(), mountedView.ViewID) }()
+
+	err = fx.coord.ApplyCheckpointToView(ctx, mountedView, checkpoint.Manifest{
+		WorkerID: "worker-mounted-parent-nondir",
+		Entries: []checkpoint.ManifestEntry{
+			{
+				Path:  layeredfs.QualifiedPath{RootID: "primary", Rel: "now_file/nested_dir"},
+				Kind:  layeredfs.EntryDirectory,
+				Final: layeredfs.ChangeFinalAttr{Mode: 0o755},
+			},
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "now_file") {
+		t.Fatalf("ApplyCheckpointToView mounted view with file parent = %v, want error naming now_file", err)
+	}
+}
+
+func TestPrepareStackedWorkerViewAbortReleasesGitViewWithUncanceledContext(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	ctx := t.Context()
+
+	parentView, err := fx.mountedAdp.Prepare(ctx, fx.prepareRequest("view-stack-abort-parent"))
+	testutil.FailErr(t, "prepare parent view", err)
+	defer func() { _, _ = fx.mountedAdp.Release(context.Background(), parentView.ViewID) }()
+
+	pub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
+		Core:             parentView.Core,
+		Store:            fx.cpStore,
+		WorkerID:         "worker-stack-abort-parent",
+		TaskID:           "task-stack-abort",
+		ProjectID:        "proj-stack-abort",
+		SourceGeneration: "gen-1",
+		SelectedRoots:    []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: fx.trunkDir, IsPrimary: true}},
+	})
+	testutil.FailErr(t, "NewPublisher", err)
+	_, err = pub.Publish(ctx, checkpoint.PublishRequest{
+		CheckpointID: "cp-stack-abort-parent",
+		PrivateGit: checkpoint.PrivateGitSnapshot{
+			// Invalid HeadRef triggers failure inside applyPrivateGitSnapshotToView so abort runs.
+			HeadRef: "refs/heads/invalid..branch",
+		},
+	})
+	testutil.FailErr(t, "Publish parent checkpoint", err)
+
+	reqCtx, cancel := context.WithCancel(ctx)
+	var releaseCalled bool
+	var releaseCtxErr error
+	const childViewID = "view-stack-abort-child"
+
+	_, err = fx.coord.PrepareStackedWorkerView(reqCtx, recovery.StackedViewRequest{
+		ChildWorkerID:      "worker-stack-abort-child",
+		ChildViewID:        childViewID,
+		TaskID:             "task-stack-abort",
+		ProjectID:          "proj-stack-abort",
+		ParentCheckpointID: "cp-stack-abort-parent",
+		AdapterID:          fx.mountedAdp.ID(),
+		Prepare: func(pCtx context.Context, parents recovery.StackedParents) (*adapter.PreparedView, error) {
+			v, pErr := prepareStackedOver(fx.mountedAdp, fx.prepareRequest(childViewID), "worker-stack-abort-child", fx.gitMgr)(pCtx, parents)
+			if pErr != nil {
+				return nil, pErr
+			}
+			// Cancel caller context before applyPrivateGitSnapshotToView fails so abort runs with a canceled ctx.
+			cancel()
+			return v, nil
+		},
+		Release: func(rCtx context.Context, v *adapter.PreparedView) error {
+			releaseCalled = true
+			releaseCtxErr = rCtx.Err()
+			_, relErr := fx.mountedAdp.Release(rCtx, v.ViewID)
+			return relErr
+		},
+	})
+	if err == nil {
+		t.Fatal("PrepareStackedWorkerView unexpectedly succeeded with invalid HeadRef")
+	}
+	if !releaseCalled {
+		t.Fatal("abort did not call req.Release")
+	}
+	if releaseCtxErr != nil {
+		t.Fatalf("abort passed canceled context to req.Release: %v", releaseCtxErr)
+	}
+	if _, ok := fx.gitMgr.RepoMetrics(childViewID, "."); ok {
+		t.Fatalf("abort leaked view %q in GitManager", childViewID)
+	}
+}
