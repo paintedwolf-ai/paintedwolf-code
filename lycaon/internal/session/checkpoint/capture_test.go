@@ -247,7 +247,10 @@ func TestCheckpointTwoFailedWritesThenNewCheckpointMarksOldIncomplete(t *testing
 
 func TestCheckpointIncompleteMarkSurvivesRestartAfterWriteFailure(t *testing.T) {
 	t.Parallel()
-	baseStore, dir := newTestCheckpointStore(t)
+	baseStore, folder := newTestCheckpointStore(t)
+	// The project names its root through a link, so its path and its folder differ.
+	dir := filepath.Join(t.TempDir(), "link")
+	testutil.FailErr(t, "link project", os.Symlink(folder, dir))
 	refs := &failNPutRefs{References: baseStore.references}
 	store := New(baseStore.stateRoot, dir, refs)
 
