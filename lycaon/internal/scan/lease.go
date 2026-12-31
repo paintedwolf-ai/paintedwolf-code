@@ -34,18 +34,16 @@ func (s *RunStore) RecoverExpiredClaims(ctx context.Context) ([]api.CodeScan, er
 	var recovered []api.CodeScan
 	for _, id := range ids {
 		won := false
+		const reason = "scan interrupted after its host lease expired"
 		err := s.tx.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
 			changed, err := q.FailExpiredScanClaim(ctx, db.FailExpiredScanClaimParams{
-				Error: db.NullString("scan interrupted after its host lease expired"), CompletedAt: db.NullString(now),
+				Error: db.NullString(reason), CompletedAt: db.NullString(now),
 				ID: id, ExpiredBefore: db.NullString(now),
 			})
 			if err != nil || changed != 1 {
 				return err
 			}
-			if err := q.SetScanRunFailure(ctx, db.SetScanRunFailureParams{
-				CoverageStatus: string(api.ScanCoverageUnavailable),
-				FailureCode:    "SCAN_LEASE_EXPIRED", ScanID: id,
-			}); err != nil {
+			if err := recordNoResult(ctx, q, id, api.CodeScanStatusFailed, "SCAN_LEASE_EXPIRED", reason); err != nil {
 				return err
 			}
 			won = true

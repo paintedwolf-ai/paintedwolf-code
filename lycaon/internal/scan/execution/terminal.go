@@ -106,7 +106,6 @@ func (r *Runner) failWithCode(ctx context.Context, job *api.CodeScan, code strin
 		// Another terminal writer settled the scan.
 		return
 	}
-	slog.WarnContext(ctx, "scan failed", "scan_id", job.ID, "scanner_id", job.ScannerID, "code", code, "error", cause)
 	job.Status = api.CodeScanStatusFailed
 	job.Error = cause.Error()
 	job.FailureCode = code
@@ -126,7 +125,6 @@ func (r *Runner) timeout(ctx context.Context, job *api.CodeScan, policy scancata
 	if !won {
 		return
 	}
-	slog.WarnContext(ctx, "scan failed", "scan_id", job.ID, "scanner_id", job.ScannerID, "code", scanbase.FailureTimeout, "error", message)
 	job.Status = api.CodeScanStatusTimedOut
 	job.Error = message
 	job.FailureCode = scanbase.FailureTimeout

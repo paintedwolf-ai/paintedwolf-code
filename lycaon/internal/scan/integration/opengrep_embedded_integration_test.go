@@ -35,7 +35,12 @@ func TestOpenGrepEmbeddedSourceRecovery(t *testing.T) {
 	scanner := bundleddriver.NewOpenGrepScanner(bundleddriver.OpenGrepOptions{
 		ID: "embedded-recovery", HomeDir: home, Manifest: manifest, Jobs: 1,
 	})
-	project := t.TempDir()
+	// The scanner starts in the folder behind the link, one level deeper than the
+	// link says, and still has to find the scripts taken out of the pages.
+	folder := filepath.Join(t.TempDir(), "behind", "link")
+	testutil.FailErr(t, "create project", os.MkdirAll(folder, 0o700))
+	project := filepath.Join(t.TempDir(), "project")
+	testutil.FailErr(t, "link project", os.Symlink(folder, project))
 	sources := map[string]string{
 		"svg.html":     "<svg><script>foreign()</script></svg>\n<script>const code = location.hash; eval(code);</script>",
 		"math.html":    "<script>const code = location.hash;</script>\n<math><script>foreign()</script></math>\n<script>eval(code);</script>",
