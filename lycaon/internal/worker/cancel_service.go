@@ -8,12 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -31,18 +31,19 @@ type CancelService struct {
 	OnJobSettled func(ctx context.Context, childSessionID, jobID string) error
 }
 
-type damagedTaskIdentityReader interface {
-	ReadTaskIdentity(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
-}
-
 func readTaskForCancel(ctx context.Context, tasks WorkerTasks, jobID string) (*api.WorkerTask, bool, error) {
 	task, ok, err := tasks.ReadTask(ctx, jobID)
-	if err != nil && errors.Is(err, db.ErrDamaged) {
-		if idReader, has := tasks.(damagedTaskIdentityReader); has {
-			return idReader.ReadTaskIdentity(ctx, jobID)
-		}
+	if err == nil {
+		return task, ok, nil
 	}
-	return task, ok, err
+	readable, damaged, readErr := jobstate.ReadableTask(task, err)
+	if readErr != nil {
+		return nil, false, readErr
+	}
+	if damaged {
+		return readable, true, nil
+	}
+	return nil, false, nil
 }
 
 // CancelJob is a person's stop from the worker pane: it fences at once with

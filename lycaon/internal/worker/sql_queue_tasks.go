@@ -127,32 +127,6 @@ func (r *TaskReads) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask
 	return task, ok, err
 }
 
-// ReadTaskIdentity returns a job's core identity columns without decoding
-// mutable JSON payloads so a damaged job can still be stopped and released.
-func (r *TaskReads) ReadTaskIdentity(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
-	if r == nil || r.store == nil {
-		return nil, false, errors.New("worker queue not configured")
-	}
-	ctx, cancel := context.WithTimeout(ctx, sqlQueueGetTimeout)
-	defer cancel()
-	row, err := r.store.queries.GetWorkerJob(ctx, jobID)
-	if db.IsNoRows(err) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	return &api.WorkerTask{
-		ID:              row.ID,
-		ProjectID:       row.ProjectID,
-		WorkspacePath:   row.WorkspacePath,
-		ParentSessionID: db.StringFromNull(row.ParentSessionID),
-		ChildSessionID:  db.StringFromNull(row.ChildSessionID),
-		Status:          api.WorkerStatus(row.Status),
-		ClaimToken:      db.StringFromNull(row.ClaimToken),
-	}, true, nil
-}
-
 func (r *TaskReads) AttemptsSpent(ctx context.Context, jobID string) (int, bool, error) {
 	report, acceptedAt, err := latestAcceptedReport(ctx, r.store.queries, jobID)
 	if err != nil {
