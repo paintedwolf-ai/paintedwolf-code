@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -59,6 +60,8 @@ func (r *heldXargsChildren) RunNested(ctx context.Context, _ commandprogram.Oper
 			return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.WritePathDenied, EffectCertainty: toolcontract.EffectNone}, r.secondErr
 		case "failed":
 			return toolcontract.ProducerResult{Status: 7, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectCompleted}, r.secondErr
+		case "canceled before its owner":
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, fmt.Errorf("admit child: %w", ctx.Err())
 		default:
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
 		}
@@ -82,6 +85,7 @@ func TestXargsEarlyConsumerClosesBlockedInputAndActiveChildren(t *testing.T) {
 	}{
 		{"serial", 1, ""},
 		{"interrupted sibling", 2, ""},
+		{"sibling interrupted before its owner", 2, "canceled before its owner"},
 		{"independent refusal", 2, "refused"},
 		{"independent failure", 2, "failed"},
 	} {
@@ -114,7 +118,7 @@ func TestXargsEarlyConsumerClosesBlockedInputAndActiveChildren(t *testing.T) {
 				t.Fatalf("early close: %v", cause)
 			}
 			switch tc.secondMode {
-			case "":
+			case "", "canceled before its owner":
 				stages := []commandprogram.PipelineStageOutcome{
 					{ExecutionID: "xargs", Result: toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, RequiredInputComplete: true, Closure: commandprogram.NativeConsumerClosure(output, cause, "xargs", "head")},
 					{ExecutionID: "head", Result: toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, RequiredInputComplete: true},

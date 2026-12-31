@@ -61,11 +61,34 @@ var errBatchDeliveryStopped = errors.New("batch output delivery stopped")
 // Closing the output cancels outstanding batches. Only the interruption
 // caused by that cleanup belongs to the delivery error already retained.
 func completedBatch(ctx context.Context, result toolcontract.ProducerResult, err error) batchOutcome {
-	if errornode.Same(context.Cause(ctx), errBatchDeliveryStopped) && errornode.Same(err, context.Canceled) &&
-		result.Terminal == toolcontract.ProducerInterrupted && result.StopCode == policycode.ToolOwnerInterrupted {
+	// The cancellation can meet a child at any step, before or after its owner
+	// starts, so its stop code and wrapping differ; its receipt keeps them.
+	if errornode.Same(context.Cause(ctx), errBatchDeliveryStopped) && onlyCanceled(err) &&
+		result.Terminal == toolcontract.ProducerInterrupted && (result.StopCode.IsZero() || result.StopCode == policycode.ToolOwnerInterrupted) {
 		return batchOutcome{}
 	}
 	return batchResult(result, err)
+}
+
+// onlyCanceled reports whether every failure in err is the cancellation. One
+// joined with another failure still needs its own handling.
+func onlyCanceled(err error) bool {
+	if errornode.Same(err, context.Canceled) || errornode.Same(err, errBatchDeliveryStopped) {
+		return true
+	}
+	switch node := err.(type) { //nolint:errorlint // Each node is judged by itself.
+	case interface{ Unwrap() []error }:
+		failures := node.Unwrap()
+		for _, failure := range failures {
+			if !onlyCanceled(failure) {
+				return false
+			}
+		}
+		return len(failures) > 0
+	case interface{ Unwrap() error }:
+		return onlyCanceled(node.Unwrap())
+	}
+	return false
 }
 
 func batchResult(result toolcontract.ProducerResult, failure error) batchOutcome {
