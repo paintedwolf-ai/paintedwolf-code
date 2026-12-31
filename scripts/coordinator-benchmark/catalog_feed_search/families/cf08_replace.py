@@ -32,7 +32,7 @@ from .cf08_corpus import (
     generate_r04_case,
     sha256_bytes,
 )
-from harness_requests import editor_open_request, project_removal_request, source_restore_request, source_write_request
+from harness_requests import editor_open_request, settle_project_removal, source_restore_request, source_write_request
 
 
 class CF08SidecarRunner:
@@ -60,11 +60,9 @@ class CF08SidecarRunner:
         token = str(assess.get("assessment_token") or "")
         if not token:
             raise RuntimeError(f"project {project_id} removal assessment omitted assessment_token: {assess}")
-        self._transport.request(
-            f"/v1/projects/{project_id}/removals",
-            project_removal_request(operation_id=str(uuid.uuid4()), assessment_token=token),
-            method="POST",
-        )
+        receipt = settle_project_removal(self._transport.request, f"/v1/projects/{project_id}", assessment_token=token)
+        if receipt.get("project_state") != "deleted":
+            raise RuntimeError(f"project {project_id} was not removed: {receipt}")
 
     def _safe_remove_project(self, project_id: str) -> str | None:
         if not project_id:
