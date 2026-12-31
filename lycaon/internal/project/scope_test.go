@@ -93,4 +93,25 @@ func TestScopeFromToolContextExplicitRoot(t *testing.T) {
 	if scope.WorkspacePath != secondaryPath {
 		t.Fatalf("WorkspacePath = %q want %q", scope.WorkspacePath, secondaryPath)
 	}
+
+	// Nil roots with blank path yields HasRoots=false; nonblank explicit path keeps its exact spelling.
+	blankNoRoots := ScopeFromToolContext(" "+p.ID+" ", "", nil, "   ")
+	if blankNoRoots.HasRoots || blankNoRoots.WorkspacePath != "" || blankNoRoots.WorkspaceRootID != "" || blankNoRoots.ProjectID != p.ID {
+		t.Fatalf("nil roots + blank path = %+v", blankNoRoots)
+	}
+	const explicitRawPath = "  /explicit/raw/workspace  "
+	explicitNoRoots := ScopeFromToolContext(p.ID, "", nil, explicitRawPath)
+	if !explicitNoRoots.HasRoots || explicitNoRoots.WorkspacePath != explicitRawPath || explicitNoRoots.WorkspaceRootID != "" {
+		t.Fatalf("nil roots + explicit path = %+v, want exact path %q", explicitNoRoots, explicitRawPath)
+	}
+
+	// Roots with a distinct explicit nonblank path retain that spelling while keeping the root ID.
+	withExplicitAndID := ScopeFromToolContext(p.ID, secondaryID, RootRefsFrom(p), explicitRawPath)
+	if !withExplicitAndID.HasRoots || withExplicitAndID.WorkspaceRootID != secondaryID || withExplicitAndID.WorkspacePath != explicitRawPath {
+		t.Fatalf("roots + explicit path + rootID = %+v, want root=%q path=%q", withExplicitAndID, secondaryID, explicitRawPath)
+	}
+	withExplicitDefaultID := ScopeFromToolContext(p.ID, "", RootRefsFrom(p), explicitRawPath)
+	if !withExplicitDefaultID.HasRoots || withExplicitDefaultID.WorkspaceRootID != p.Roots[0].ID || withExplicitDefaultID.WorkspacePath != explicitRawPath {
+		t.Fatalf("roots + explicit path + blank rootID = %+v, want primary root=%q path=%q", withExplicitDefaultID, p.Roots[0].ID, explicitRawPath)
+	}
 }
