@@ -1,15 +1,18 @@
-import type { HistoryRetentionPolicy, HistoryRetentionRule, HistoryStorageLane, HistoryStorageLaneId } from "../../api/types.ts";
+import type { HistoryClassUsage, HistoryRetentionPolicy, HistoryRetentionRule, HistoryStorageLane, HistoryStorageLaneId } from "../../api/types.ts";
 import { HISTORY_STORAGE_LANE_ID } from "../../api/vocab.generated.ts";
 
-export const HISTORY_CLASSES = [
-  { id: "recordings", label: "Recordings", loss: "Replay of removed recordings" },
-  { id: "checkpoints", label: "Rewind checkpoints", loss: "Rewind to removed checkpoints" },
-  { id: "source_revisions", label: "File revision bodies", loss: "Opening removed historical file versions" },
-  { id: "scan_detail", label: "Scan details", loss: "Detailed results from removed scans" },
-  { id: "receipt_detail", label: "Model usage receipts", loss: "Individual model call details" },
-] as const;
+export type HistoryClass = HistoryClassUsage["class"];
 
-export type HistoryClass = (typeof HISTORY_CLASSES)[number]["id"];
+const HISTORY_CLASS_META = {
+  recordings: { label: "Recordings", loss: "Replay of removed recordings" },
+  checkpoints: { label: "Rewind checkpoints", loss: "Rewind to removed checkpoints" },
+  source_revisions: { label: "File revision bodies", loss: "Opening removed historical file versions" },
+  scan_detail: { label: "Scan details", loss: "Detailed results from removed scans" },
+  receipt_detail: { label: "Model usage receipts", loss: "Individual model call details" },
+} as const satisfies Record<HistoryClass, { label: string; loss: string }>;
+
+export const HISTORY_CLASSES: readonly { readonly id: HistoryClass; readonly label: string; readonly loss: string }[] =
+  (Object.keys(HISTORY_CLASS_META) as HistoryClass[]).map((id) => ({ id, ...HISTORY_CLASS_META[id] }));
 export const RETENTION_MODES = [
   { value: "forever", label: "Keep forever" },
   { value: "max_age", label: "Keep for a number of days" },
