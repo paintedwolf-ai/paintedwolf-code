@@ -39,11 +39,11 @@ func CoordinatorSurfaceCardVars(card SurfaceCard, offered []string, commandMutat
 		PublishesText: card.PublishesText,
 	}
 	offeredSet := toolNameSet(offered)
-	out.MayEdit = offeredSet[toolcontract.ToolRestoreVersion] || (offeredSet[toolcontract.ToolCommand] && commandMutates)
-	out.MayRun = offeredSet[toolcontract.ToolVerify] || (offeredSet[toolcontract.ToolCommand] && commandMutates)
+	out.MayRun = offeredSet[toolcontract.ToolCommand] && commandMutates
+	out.MayEdit = out.MayRun || offeredSet[toolcontract.ToolRestoreVersion]
 	out.MayDispatch = anyPresent(surfaceCardDispatchTools, offeredSet)
 
-	if !out.MayEdit && !out.MayRun && !out.MayDispatch && out.Rule == "" {
+	if !out.MayEdit && !out.MayDispatch && out.Rule == "" {
 		if names := presentNames(offered, offeredSet); len(names) > 0 && len(names) <= surfaceCardMaxEnumerated {
 			out.OnlyTools = names
 		}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -423,7 +422,7 @@ func seedArgs(labels ...string) map[string]any {
 // deliverRealWorkerKick finishes a worker, gives its result to the coordinator
 // and returns the result's handle. Until the outcome is marked delivered, no
 // turn may end on it.
-func deliverRealWorkerKick(t *testing.T, h fittedSessionHarness, jobID, digest string, vars map[string]any) string {
+func deliverRealWorkerKick(t *testing.T, h fittedSessionHarness, jobID, digest string, result *anchor.FinishedWorker) string {
 	t.Helper()
 	q := worker.NewSQLServices(h.store.DB(), 1).Queue
 	_, err := q.Enqueue(t.Context(), wire.WorkerTask{
@@ -438,10 +437,10 @@ func deliverRealWorkerKick(t *testing.T, h fittedSessionHarness, jobID, digest s
 	}
 	var resultID string
 	testutil.FailErr(t, "read result of "+jobID, h.store.DB().QueryRowContext(t.Context(), `SELECT id FROM worker_results WHERE worker_job_id = ?`, jobID).Scan(&resultID))
-	if notice, ok := vars["worker_result"].(map[string]any); ok {
-		notice["result_handle"] = resultID
+	if result != nil {
+		result.ResultHandle = resultID
 	}
-	h.jobs.deliver(t, h.mgr, h.sess.ID, jobID, digest, vars)
+	h.jobs.deliver(t, h.mgr, h.sess.ID, jobID, digest, result)
 	testutil.FailErr(t, "mark outcome delivered "+jobID, q.MarkOutcomeDelivered(t.Context(), jobID))
 	return resultID
 }
@@ -454,41 +453,40 @@ const settledAttempt = 1
 // to the live claim.
 type settledRounds struct {
 	mu      sync.Mutex
-	notices map[string]map[string]any
+	notices map[string]anchor.FinishedWorker
 }
 
 func newSettledRounds(mgr *session.Host) *settledRounds {
-	r := &settledRounds{notices: map[string]map[string]any{}}
+	r := &settledRounds{notices: map[string]anchor.FinishedWorker{}}
 	mgr.SetWorkerResultNotices(r.notice)
 	return r
 }
 
-func (r *settledRounds) notice(_ context.Context, jobID string) (map[string]any, int, error) {
+func (r *settledRounds) notice(_ context.Context, jobID string) (*anchor.FinishedWorker, int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	notice, ok := r.notices[jobID]
 	if !ok {
 		return nil, 0, nil
 	}
-	return maps.Clone(notice), settledAttempt, nil
+	return &notice, settledAttempt, nil
 }
 
 // deliver settles the job's round and delivers its result under that claim.
-// Without a worker_result fact the round settles unacknowledged.
-func (r *settledRounds) deliver(t *testing.T, mgr *session.Host, sessionID, jobID, digest string, vars map[string]any) {
+// Without a result the round settles unacknowledged.
+func (r *settledRounds) deliver(t *testing.T, mgr *session.Host, sessionID, jobID, digest string, result *anchor.FinishedWorker) {
 	t.Helper()
-	notice := map[string]any{"worker": "implementer", "leg_status": "complete", "disposition": "none", "acknowledged": false}
-	if result, ok := vars["worker_result"].(map[string]any); ok {
-		notice = result
+	notice := anchor.FinishedWorker{Worker: "implementer", LegStatus: "complete", Disposition: "none", Acknowledged: false}
+	if result != nil {
+		notice = *result
 	}
 	r.mu.Lock()
-	r.notices[jobID] = maps.Clone(notice)
+	r.notices[jobID] = notice
 	r.mu.Unlock()
 	mgr.Coordinator.Guidance.Emit(t.Context(), sessionID, anchor.WorkerTaskFinished, anchor.Envelope{
 		Subject:       jobID,
 		WorkerDigest:  digest,
 		WorkerAttempt: settledAttempt,
-		Vars:          vars,
 	})
 	testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(t.Context(), sessionID))
 }
@@ -613,11 +611,9 @@ func runFittedKickBranches(t *testing.T, defLimits settings.SessionLimits) map[s
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Open work and wait for worker.")
 		testutil.FailErr(t, "fresh init", err)
 		appendResolvedWake(t, h)
-		freshResult := deliverRealWorkerKick(t, h, "job-fresh", "Host worker digest: partial findings in src/a.go.", map[string]any{
-			"worker_result": map[string]any{
-				"worker": "fixer", "leg_status": "partial",
-				"disposition": "pending", "changed": []string{"src/a.go"},
-			},
+		freshResult := deliverRealWorkerKick(t, h, "job-fresh", "Host worker digest: partial findings in src/a.go.", &anchor.FinishedWorker{
+			Worker: "fixer", LegStatus: "partial",
+			Disposition: "pending", Changed: []string{"src/a.go"},
 		})
 		req := runHostContinuation(t, h)
 		if findMessageContaining(req, freshResult) == "" || findMessageContaining(req, "src/a.go") == "" {
@@ -646,11 +642,9 @@ func runFittedKickBranches(t *testing.T, defLimits settings.SessionLimits) map[s
 		if len(snap.Rows) != 1 || snap.Rows[0].State != "done" {
 			t.Fatalf("late_result expected settled progress before late arrival, got %+v", snap.Rows)
 		}
-		lateResult := deliverRealWorkerKick(t, h, "job-late", "Host worker digest: late audit after settlement.", map[string]any{
-			"worker_result": map[string]any{
-				"worker": "verifier", "leg_status": "complete",
-				"disposition": "none", "acknowledged": false,
-			},
+		lateResult := deliverRealWorkerKick(t, h, "job-late", "Host worker digest: late audit after settlement.", &anchor.FinishedWorker{
+			Worker: "verifier", LegStatus: "complete",
+			Disposition: "none", Acknowledged: false,
 		})
 		req := runHostContinuation(t, h)
 		hasSettledAssistant := false
@@ -751,18 +745,14 @@ func runFittedOverlayKickBranch(t *testing.T, defLimits settings.SessionLimits) 
 	h.mgr.Coordinator.Guidance.SetWorkers(ledger)
 	_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Coordinate overlay worker.")
 	testutil.FailErr(t, "overlay init", err)
-	overlayResult := deliverRealWorkerKick(t, h, "job-ov", "Host worker digest: patch ready in overlay.", map[string]any{
-		"worker_result": map[string]any{
-			"worker": "fixer", "leg_status": "complete",
-			"disposition": "pending", "changed": []string{"src/ov.go"},
-		},
+	overlayResult := deliverRealWorkerKick(t, h, "job-ov", "Host worker digest: patch ready in overlay.", &anchor.FinishedWorker{
+		Worker: "fixer", LegStatus: "complete",
+		Disposition: "pending", Changed: []string{"src/ov.go"},
 	})
 	runHostContinuation(t, h)
-	secondResult := deliverRealWorkerKick(t, h, "job-2", "Host worker digest: second worker finished.", map[string]any{
-		"worker_result": map[string]any{
-			"worker": "reviewer", "leg_status": "complete",
-			"disposition": "none", "acknowledged": false,
-		},
+	secondResult := deliverRealWorkerKick(t, h, "job-2", "Host worker digest: second worker finished.", &anchor.FinishedWorker{
+		Worker: "reviewer", LegStatus: "complete",
+		Disposition: "none", Acknowledged: false,
 	})
 	req := runHostContinuation(t, h)
 	ws := h.mgr.Workers.State.ForSession(ctx, h.sess)
@@ -998,9 +988,7 @@ func TestLateResultSurvivesBackgroundChunkCompaction(t *testing.T) {
 	_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Complete work and settle.")
 	testutil.FailErr(t, "late init", err)
 
-	lateResult := deliverRealWorkerKick(t, h, "job-late", "Host worker digest: late audit after settlement.", map[string]any{
-		"worker_result": map[string]any{"worker": "verifier", "leg_status": "complete", "disposition": "none", "acknowledged": false},
-	})
+	lateResult := deliverRealWorkerKick(t, h, "job-late", "Host worker digest: late audit after settlement.", &anchor.FinishedWorker{Worker: "verifier", LegStatus: "complete", Disposition: "none", Acknowledged: false})
 	testutil.FailErr(t, "ScheduleChunks", h.mgr.Runner.History.ScheduleChunks(ctx, h.sess))
 	testutil.FailErr(t, "wait for compaction", h.mgr.Runner.History.Runner.WaitContext(t.Context()))
 

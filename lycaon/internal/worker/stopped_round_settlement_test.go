@@ -15,6 +15,9 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/questionledgers"
+	"github.com/lycaon/lycaon/internal/questionrelations"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -910,4 +913,68 @@ func TestAWithdrawalFinishesHoweverItsRoundSettles(t *testing.T) {
 		}
 		f.assertWithdrawn(t)
 	})
+}
+
+// A round that a settlement starts has already heard how the round before it
+// ended: its start in the event ledger is not before that round's end.
+func TestSettledRoundsEventsPrecedeTheNextRound(t *testing.T) {
+	f := newSettlementFixture(t, 4)
+	f.startReadRound(t)
+	f.requestStop(t)
+	f.fence(t)
+	f.instruct(t, "after-stop", "do this next")
+	f.settleStopped(t)
+
+	marks := func(jobID string) (started, settled int64) {
+		t.Helper()
+		var end sql.NullInt64
+		testutil.FailErr(t, "event bounds of "+jobID, f.db.QueryRowContext(t.Context(),
+			`SELECT started_global_seq, settled_global_seq FROM task_event_watermarks WHERE task_id = ? AND session_id = ?`,
+			jobID, f.coord.SessionID).Scan(&started, &end))
+		return started, end.Int64
+	}
+	started, settled := marks("job-1")
+	next, nextSettled := marks(NextRoundJobID("job-1"))
+	if settled <= started || next < settled || nextSettled != 0 {
+		t.Fatalf("round 1 spans events %d to %d and round 2 starts at %d (end %d); want round 2 to start open, at or after round 1's end", started, settled, next, nextSettled)
+	}
+}
+
+func TestStoppedRoundsWithKeptChangesOpenAReadablePromotion(t *testing.T) {
+	for _, status := range []api.WorkerStatus{api.WorkerStatusFailed, api.WorkerStatusCanceled} {
+		t.Run(string(status), func(t *testing.T) {
+			ctx := t.Context()
+			f := newSettlementFixture(t, 1)
+			claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}, nil)
+			kept := keptChanges{checkpointID: "kept"}
+			var won bool
+			var err error
+			if status == api.WorkerStatusFailed {
+				won, _, err = f.q.store.FailJob(ctx, claimed, "boom", nil, kept, "")
+			} else {
+				won, err = f.q.store.CancelJob(ctx, claimed.ID, nil, kept)
+			}
+			if err != nil || !won {
+				t.Fatalf("settle round = %v, %v", won, err)
+			}
+			tx, err := f.db.BeginTx(ctx, nil)
+			testutil.FailErr(t, "read promotion", err)
+			defer func() { _ = tx.Rollback() }()
+			rc := questionrelations.ReaderContext{Tx: tx, Reach: recordrelations.Reach{
+				Topology: recordrelations.Topology{SessionID: f.coord.SessionID},
+				Kinds:    map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true},
+			}}
+			events, _, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "promotion_opened"}})
+			testutil.FailErr(t, "read promotions opened", err)
+			if len(events) != 1 || events[0].RequirementId == nil {
+				t.Fatalf("promotions opened = %+v, want one for the stopped round", events)
+			}
+			id := *events[0].RequirementId
+			reqs, _, err := questionrelations.ReadRequirements(ctx, rc, recordrelations.Request{Equal: map[string]any{"id": id}})
+			testutil.FailErr(t, "read requirement", err)
+			if len(reqs) != 1 || reqs[0].State != string(questionledgers.ReqOpen) {
+				t.Fatalf("requirement %s = %+v, want open", id, reqs)
+			}
+		})
+	}
 }
