@@ -60,6 +60,9 @@ export function boardWorkerForTask(
 function reconcileWorkerRow(row: WorkerTask, bw: BoardWorker): WorkerTask {
   const isLatestRound =
     !bw.latest_job_id?.trim() || bw.latest_job_id.trim() === row.id;
+  const sameRound =
+    bw.round === undefined || row.round === undefined || bw.round === row.round;
+  const resultMatchesRound = isLatestRound && sameRound;
   const next: WorkerTask = {
     ...row,
     worker_record_id: bw.worker_id?.trim() || row.worker_record_id,
@@ -68,9 +71,13 @@ function reconcileWorkerRow(row: WorkerTask, bw: BoardWorker): WorkerTask {
     ...(isLatestRound
       ? {
           round: bw.round ?? row.round,
-          result_handle: bw.result_handle?.trim() || row.result_handle,
-          result_disposition: bw.result_disposition ?? row.result_disposition,
-          shelve_reason: bw.shelve_reason?.trim() || row.shelve_reason,
+          ...(resultMatchesRound
+            ? {
+                result_handle: bw.result_handle?.trim() || row.result_handle,
+                result_disposition: bw.result_disposition ?? row.result_disposition,
+                shelve_reason: bw.shelve_reason?.trim() || row.shelve_reason,
+              }
+            : {}),
           parked_reason:
             bw.parked_reason?.trim() ||
             (bw.reason === WORKER_STATE_REASON.PARKED ? row.parked_reason : undefined),
