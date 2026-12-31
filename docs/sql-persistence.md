@@ -81,6 +81,8 @@ The highest-level operation that needs atomicity defines the transaction. Lower 
 
 Long external work (provider calls, commands, scanning, filesystem copies) never runs inside a transaction: persist intent, release the writer, do the work, then commit the observed result under a revision check.
 
+A Python program that changes chat databases and files is recorded here before the first change is made; the record is then carried out to the end, also after a restart ([What a Python program saves](chat-databases.md#what-a-python-program-saves)).
+
 ### Command and query paths
 
 Domain stores expose separate command and query ports. A command encloses its precondition read, compare-and-set, fact writes, projection marker and outbox append in one writer transaction, and returns the committed result assembled inside it. A command is never declared successful by reading the read pool after commit: a WAL reader may legally hold an older snapshot, and a delayed projection cannot turn a committed command into a failed one. Outcomes are explicit: committed with result and revision, rejected or conflicted before commit, commit outcome unknown, or committed with a projection pending. Only operations with an idempotent identity reconcile an unknown outcome; retrying an unkeyed mutation is not recovery.

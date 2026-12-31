@@ -369,7 +369,8 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	testutil.FailErr(t, "build coordinator frame", err)
 	profileID, err := coord.Profiles.PromptToolProfile(ownerCtx, reloadedSess)
 	testutil.FailErr(t, "resolve prompt tool profile", err)
-	frame.Machine = coord.Profiles.ProjectMachine(ownerCtx, reloadedSess, profileID)
+	frame.Machine, err = coord.Profiles.ProjectMachine(ownerCtx, reloadedSess, profileID)
+	testutil.FailErr(t, "project prompt machine", err)
 	if coord.Assembly.ToolContext != nil {
 		frame.Machine.Surface.SessionScratchDir = coord.Assembly.ToolContext.ScratchDir(ownerCtx, reloadedSess)
 		frame.Machine.Surface.Fingerprint = frame.Machine.Surface.CacheFingerprint()
@@ -730,7 +731,11 @@ waitPark:
 	}
 
 	// The stored view may have advanced since this request was fitted.
-	window := histSvc.Limits.Compaction(ownerCtx, sess).ModelContextWindow
+	resolvedBudget, lookupErr := histSvc.Limits.Compaction(ownerCtx, sess)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	window := resolvedBudget.ModelContextWindow
 	if got, cap := tokenest.EstimateDefault(resumedContinuation.Content), compaction.ContinuationRenderBudget(window); got > cap {
 		t.Fatalf("resumed continuation exceeded receiver budget: got=%d cap=%d", got, cap)
 	}

@@ -64,6 +64,7 @@ var baseContractCases = []contractCase{
 	},
 	// The root's protected operand is a native session resource. The stock
 	// SQLite corpus owns stream parity, these cases own full catalog dispatch.
+	// The pattern leaves out records.db, which every session has.
 	{
 		Case: commandconformance.Case{
 			ID:          "query-sqlite-list",

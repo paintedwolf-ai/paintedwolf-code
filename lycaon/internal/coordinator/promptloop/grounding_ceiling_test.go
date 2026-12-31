@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -191,5 +192,24 @@ func TestCitationRepairExhaustionKeepsPinnedReport(t *testing.T) {
 	g := committed.Grounding
 	if g == nil || !g.HostAssembled || g.Traced || len(g.CitedEvidence) != 1 || g.CitedEvidence[0].Handle != "read#1" {
 		t.Fatalf("exhaustion did not retain exactly the supported citation: %+v", g)
+	}
+}
+
+func TestCloseoutRetryBudgetKeepsOrdinaryLimitWhenFrictionReadFails(t *testing.T) {
+	loop := &turnCloseout{Deps: CloseoutDeps{CloseoutTrackingDeps: CloseoutTrackingDeps{
+		RecordGroundingFriction: func(context.Context, string) (guidance.GroundingFriction, error) {
+			return guidance.GroundingFriction{}, errors.New("store unavailable")
+		},
+	}}}
+	st := &promptLoopTurnState{}
+	budget := loop.closeoutRetryBudget(t.Context(), "sess-1", st, "UNGROUNDED_CLAIM", guidance.CloseoutDraft{})
+	if budget.friction != nil {
+		t.Fatalf("budget.friction = %+v, want nil when friction read fails", budget.friction)
+	}
+	if budget.exhausted() {
+		t.Fatalf("first attempt exhausted under unreadable friction: attempt=%d last=%d", budget.attempt, budget.lastAttempt())
+	}
+	if got, want := budget.lastAttempt(), loop.maxCitationGroundingRetries(); got != want {
+		t.Fatalf("lastAttempt = %d, want ordinary limit %d", got, want)
 	}
 }

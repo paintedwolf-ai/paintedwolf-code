@@ -584,7 +584,7 @@ func TestEvidenceVersionUsesCoveringIndexPlan(t *testing.T) {
 		t.Fatalf("MaxCustodySeq query plan must use idx_evidence_records_custody_seq without scan:\n%s", maxSeqPlan)
 	}
 
-	ver0, err := st.Evidence.EvidenceVersion(ctx, sess.ID)
+	ver0, err := st.Evidence.EvidenceVersion(ctx, sess.ID, "")
 	testutil.FailErr(t, "initial version", err)
 	if ver0.MaxCustodySeq != 0 || ver0.HasStaged {
 		t.Fatalf("initial EvidenceVersion = %+v, want {MaxCustodySeq:0 HasStaged:false}", ver0)
@@ -601,14 +601,14 @@ func TestEvidenceVersionUsesCoveringIndexPlan(t *testing.T) {
 		Origins:          []evidence.FileOrigin{{Path: "doc.txt", URLs: []string{"https://example.test/doc"}}},
 	}))
 
-	verStaged, err := st.Evidence.EvidenceVersion(ctx, sess.ID)
+	verStaged, err := st.Evidence.EvidenceVersion(ctx, sess.ID, "")
 	testutil.FailErr(t, "staged version", err)
 	if !verStaged.HasStaged {
 		t.Fatalf("staged EvidenceVersion = %+v, want HasStaged=true", verStaged)
 	}
 
 	testutil.FailErr(t, "commit", st.Evidence.CommitProgramPublication(ctx, sess.ID, progID))
-	verCommitted, err := st.Evidence.EvidenceVersion(ctx, sess.ID)
+	verCommitted, err := st.Evidence.EvidenceVersion(ctx, sess.ID, "")
 	testutil.FailErr(t, "committed version", err)
 	if verCommitted.MaxCustodySeq == 0 || verCommitted.HasStaged {
 		t.Fatalf("committed EvidenceVersion = %+v, want MaxCustodySeq>0 and HasStaged=false", verCommitted)
@@ -698,5 +698,49 @@ func TestOriginAddressesSurviveJournalAndPublicationBoundaries(t *testing.T) {
 			}
 			check()
 		})
+	}
+}
+
+func TestRecoverDirectWritesSkipsDamagedRecordAndRecoversLaterChat(t *testing.T) {
+	ctx := t.Context()
+	st := newSQLTestStore(t)
+	chatDamaged, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create damaged chat", err)
+	chatHealthy, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create healthy chat", err)
+
+	// Insert a damaged direct-write fallback row that sorts before the healthy one.
+	_, err = st.DB().ExecContext(ctx,
+		`INSERT INTO invocation_program_publication_fallbacks (write_id, portion_index, session_id, chat_session_id, fallback_json, fallback_digest)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		"01-damaged-direct", 0, chatDamaged.ID, "", "{}", strings.Repeat("0", 64),
+	)
+	testutil.FailErr(t, "seed damaged direct write", err)
+
+	// Record a healthy direct-write fallback row in a second chat.
+	testutil.FailErr(t, "record healthy direct write", st.Evidence.RecordProgramPublicationFallback(
+		ctx,
+		evidence.ProgramProvenanceTarget{SessionID: chatHealthy.ID, ProjectDir: chatHealthy.WorkspacePath},
+		evidence.ProgramHTTPProvenance{
+			DirectWriteID: "02-healthy-direct",
+			Tool:          "python",
+			Origins:       []evidence.FileOrigin{{Path: "out.txt", External: true, URLs: []string{"https://example.test/data"}}},
+		},
+	))
+
+	// Recovery must succeed overall, skip the damaged record, and recover the healthy chat.
+	testutil.FailErr(t, "RecoverDirectWrites", st.Evidence.RecoverDirectWrites(ctx))
+
+	// Healthy chat recovered its origin.
+	healthyOrigins, err := st.Evidence.ExternalCustody(ctx, chatHealthy.ID, chatHealthy.WorkspacePath, "")
+	testutil.FailErr(t, "healthy ExternalCustody", err)
+	got := healthyOrigins.Of("out.txt", nil)
+	if !got.Held || len(got.URLs) != 1 || got.URLs[0] != "https://example.test/data" {
+		t.Fatalf("healthy recovered origin = %+v, want https://example.test/data", got)
+	}
+
+	// Damaged chat kept its record so reads still fail closed (FILE_ORIGIN_UNREADABLE).
+	if _, err := st.Evidence.ExternalCustody(ctx, chatDamaged.ID, chatDamaged.WorkspacePath, ""); err == nil {
+		t.Fatal("damaged chat ExternalCustody succeeded; want error because damaged record must remain")
 	}
 }

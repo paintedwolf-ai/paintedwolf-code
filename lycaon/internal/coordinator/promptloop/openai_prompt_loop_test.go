@@ -108,8 +108,10 @@ func TestPromptLoopOpenAIProviderTwoTurns(t *testing.T) {
 	provider := openaicompat.New("openai-test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "gpt-4o"}})
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-			Tools:  reg,
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
+			Tools: reg,
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
 			},
@@ -203,8 +205,10 @@ func TestPromptLoopReassignsCollidingToolCallIDsAcrossTurns(t *testing.T) {
 	provider := openaicompat.New("openai-test", mockServer.URL, "test-key", []modelinfo.Entry{{ID: "gpt-4o"}})
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-			Tools:  reg,
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
+			Tools: reg,
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
 			},

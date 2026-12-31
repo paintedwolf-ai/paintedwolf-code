@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 )
 
@@ -254,13 +255,15 @@ type CleanIndex interface {
 
 // Host supplies repository-level integration callbacks owned by sourcecatalog.
 type Host struct {
-	DirPath         func() (string, error)
-	IsRootFenced    func(projectID, rootPath string) bool
-	AdmitBackground func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error)
-	StampOf         func(os.FileInfo) FileStamp
-	PathAllowed     func(rel string, scope Scope) bool
-	AdmitStore      func(ctx context.Context, rootPath, file string, admit func() error) error
-	MaxOpenStores   int
+	SecretMatcher    *secretmatch.Matcher
+	SecretMatcherErr error
+	DirPath          func() (string, error)
+	IsRootFenced     func(projectID, rootPath string) bool
+	AdmitBackground  func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error)
+	StampOf          func(os.FileInfo) FileStamp
+	PathAllowed      func(rel string, scope Scope) bool
+	AdmitStore       func(ctx context.Context, rootPath, file string, admit func() error) error
+	MaxOpenStores    int
 	// AwaitFile waits until no maintenance is about to remove the store file.
 	AwaitFile func(ctx context.Context, file string) error
 	// YieldBackground gives up the scan's admission and waits to be admitted

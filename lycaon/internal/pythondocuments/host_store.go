@@ -1,9 +1,10 @@
 package pythondocuments
 
 import (
+	"bytes"
 	"context"
 	"errors"
-	"io"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -29,32 +30,43 @@ var ErrMutationDoorUnavailable = errors.New("host mutation door not configured")
 // Painted Wolf's editor subsystem.
 type EditorDraft struct {
 	DocumentID string
-	Revision   string
+	Revision   int64
+	Size       int64
 	Bytes      []byte
 	BaseSHA256 string
 	Dirty      bool
 	Absent     bool
 }
 
-// EditorBridge connects HostDocumentStore to Painted Wolf's live editor
-// document service (e.g. tools.EditorDocuments) for unsaved draft capture and
-// revision-checked publication. Any error returned by CaptureDraft MUST
-// propagate rather than falling back to saved disk bytes.
+func (d EditorDraft) identity() string { return fmt.Sprintf("doc=%s|rev=%d", d.DocumentID, d.Revision) }
+
+// EditorBridge reads and changes open documents. When StatDraft or CaptureDraft
+// fails, the state is unknown: the file on disk may be older and is no substitute.
 type EditorBridge interface {
+	// StatDraft reports an unsaved editor document's metadata without opening
+	// any document or materializing its text.
+	StatDraft(ctx context.Context, rootID, branch, relPath string) (EditorDraft, bool, error)
 	CaptureDraft(ctx context.Context, rootID, branch, relPath string) (EditorDraft, bool, error)
-	PublishDraft(ctx context.Context, rootID, branch, relPath string, baseRev DocumentRevision, data []byte) (DocumentRevision, bool, error)
+	// PublishDraft calls begin immediately before the edit reaches the document.
+	// An error before begin leaves the document unchanged. An UnsavedEditError
+	// comes with the revision that the document now has.
+	PublishDraft(ctx context.Context, opID, rootID, branch, relPath string, base DocumentVersion, data []byte, begin func()) (DocumentRevision, bool, error)
+	// UnreadVersion returns the last revision of a document, found at current,
+	// before anybody but this program wrote in it since the program started.
+	UnreadVersion(ctx context.Context, documentID string, current int64) (int64, error)
 }
 
-// MutationDoor adapts HostDocumentStore publication onto Painted Wolf's single
-// apply-and-record source mutation door (tools/native/source_write.go:
-// applyAgentFile, removeAgentPath, renameAgentEntry, mkdirAgentPath).
-// HostDocumentStore never mutates workspace files directly outside this door.
+// MutationDoor is the only way HostDocumentStore changes files. Its methods run
+// under RunOperation, with the records in the attached ledger.
 type MutationDoor interface {
+	SetOperationLedger(ledger OperationLedger)
 	ApplyFile(ctx context.Context, req PublishWriteRequest) (PublishResult, error)
 	RemovePath(ctx context.Context, req PublishDeleteRequest) (PublishResult, error)
 	RenamePath(ctx context.Context, req PublishMoveRequest) (PublishResult, error)
 	MkdirPath(ctx context.Context, req PublishMkdirRequest) (PublishResult, error)
 	SetTimesPath(ctx context.Context, req PublishSetTimesRequest) (PublishResult, error)
+	// WriteLanded reports whether the file already is what req makes it.
+	WriteLanded(req PublishWriteRequest) (PublishResult, bool)
 }
 
 // HostRootConfig maps one logical RootID/Branch to a physical directory on the
@@ -70,14 +82,30 @@ type HostRootConfig struct {
 	AdmitListLink func(rel string) error
 }
 
-// HostDocumentStore is the production DocumentStore backed by real workspace
-// root directories for reads, an optional EditorBridge for unsaved editor
-// drafts, and an injected MutationDoor for all workspace publications.
+// HostDocumentStore reads the workspace roots and the text of open documents. It
+// writes through the editor for an open document and through door for a file.
 type HostDocumentStore struct {
 	mu     sync.RWMutex
 	roots  map[hostRootKey]HostRootConfig
 	editor EditorBridge
 	door   MutationDoor
+	ops    OperationLedger
+}
+
+// SetOperationLedger attaches the ledger that records each publication step.
+func (s *HostDocumentStore) SetOperationLedger(ledger OperationLedger) {
+	s.mu.Lock()
+	s.ops = ledger
+	s.mu.Unlock()
+	if s.door != nil {
+		s.door.SetOperationLedger(ledger)
+	}
+}
+
+func (s *HostDocumentStore) operationLedger() OperationLedger {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.ops
 }
 
 type hostRootKey struct {
@@ -87,9 +115,8 @@ type hostRootKey struct {
 
 var _ DocumentStore = (*HostDocumentStore)(nil)
 
-// NewHostDocumentStore constructs a production HostDocumentStore over the
-// supplied physical roots, optional EditorBridge, and apply-and-record
-// MutationDoor.
+// NewHostDocumentStore returns a store over roots. editor and door may be nil: no
+// document is open, or nothing can be written.
 func NewHostDocumentStore(roots []HostRootConfig, editor EditorBridge, door MutationDoor) *HostDocumentStore {
 	m := make(map[hostRootKey]HostRootConfig, len(roots))
 	for _, r := range roots {
@@ -114,6 +141,12 @@ func (s *HostDocumentStore) rootFor(target pythonruntime.CanonicalTarget) (HostR
 }
 
 func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno) {
+	return s.lookAt(ctx, target, true)
+}
+
+// lookAt describes a document. Only with read does it open a file on disk, to
+// return its text and identify it by content.
+func (s *HostDocumentStore) lookAt(ctx context.Context, target pythonruntime.CanonicalTarget, read bool) (DocumentSnapshot, pythonruntime.Errno) {
 	root, errno := s.rootFor(target)
 	if errno != pythonruntime.ErrnoSuccess {
 		return DocumentSnapshot{Target: target}, errno
@@ -174,14 +207,23 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 	}
 
 	if s.editor != nil && rel != "" {
-		draft, ok, err := s.editor.CaptureDraft(ctx, target.RootID, target.Branch, rel)
+		var (
+			draft EditorDraft
+			ok    bool
+			err   error
+		)
+		if !read {
+			draft, ok, err = s.editor.StatDraft(ctx, target.RootID, target.Branch, rel)
+		} else {
+			draft, ok, err = s.editor.CaptureDraft(ctx, target.RootID, target.Branch, rel)
+		}
 		if err != nil {
 			// Never silently fall back to saved disk bytes when editor capture
 			// fails; doing so could select a stale or wrong revision.
 			return DocumentSnapshot{Target: target}, mapOSErrno(err)
 		}
 		if ok {
-			snap := snapshotFromEditorDraft(target, draft, linfo, lstatErr)
+			snap := snapshotFromEditorDraft(target, draft, linfo, lstatErr, read)
 			snap.HostPath = abs
 			return snap, pythonruntime.ErrnoSuccess
 		}
@@ -197,35 +239,55 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 		return DocumentSnapshot{Target: target}, mapOSErrno(lstatErr)
 	}
 
-	f, err := fseffect.OpenRead(fseffect.Location{Root: root.Dir, Rel: filepath.FromSlash(rel)})
+	if !read {
+		dev, ino, backingID, atime := statBackingMeta(linfo)
+		return DocumentSnapshot{
+			Target:     target,
+			Size:       linfo.Size(),
+			Mode:       linfo.Mode(),
+			AccessTime: atime,
+			ModTime:    linfo.ModTime().UTC(),
+			Dev:        dev,
+			Inode:      ino,
+			Revision: DocumentRevision{
+				RootID:          target.RootID,
+				Branch:          target.Branch,
+				DocumentID:      target.DocumentID,
+				BackingIdentity: backingID,
+				ModTimeUnixNano: linfo.ModTime().UnixNano(),
+				HasModTime:      true,
+			},
+		}, pythonruntime.ErrnoSuccess
+	}
+	loc := fseffect.Location{Root: root.Dir, Rel: filepath.FromSlash(rel)}
+	reopen := func() (*os.File, error) { return fseffect.OpenRead(loc) }
+	f, err := reopen()
 	if err != nil {
 		return DocumentSnapshot{Target: target}, mapOSErrno(err)
 	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(f)
+	txt, sha, finfo, err := readFileTextWithInfo(ctx, f, reopen)
 	if err != nil {
 		return DocumentSnapshot{Target: target}, mapOSErrno(err)
 	}
-	sha := SHA256Hex(data)
-	dev, ino, backingID, atime := statBackingMeta(linfo)
+	dev, ino, backingID, atime := statBackingMeta(finfo)
 	return DocumentSnapshot{
 		Target:     target,
 		HostPath:   abs,
-		Bytes:      data,
-		Mode:       linfo.Mode(),
+		Text:       txt,
+		Size:       txt.Size(),
+		Mode:       finfo.Mode(),
 		AccessTime: atime,
-		ModTime:    linfo.ModTime().UTC(),
+		ModTime:    finfo.ModTime().UTC(),
 		Dev:        dev,
 		Inode:      ino,
 		Revision: DocumentRevision{
-			RootID:           target.RootID,
-			Branch:           target.Branch,
-			DocumentID:       target.DocumentID,
-			DocumentRevision: "disk:" + sha,
-			DiskSHA256:       sha,
-			BackingIdentity:  backingID,
-			ModTimeUnixNano:  linfo.ModTime().UnixNano(),
-			HasModTime:       true,
+			RootID:          target.RootID,
+			Branch:          target.Branch,
+			DocumentID:      target.DocumentID,
+			DiskSHA256:      sha,
+			BackingIdentity: backingID,
+			ModTimeUnixNano: finfo.ModTime().UnixNano(),
+			HasModTime:      true,
 		},
 	}, pythonruntime.ErrnoSuccess
 }
@@ -243,21 +305,25 @@ func statBackingMeta(info os.FileInfo) (dev, ino uint64, backingID string, atime
 	return dev, ino, backingID, atime
 }
 
-func snapshotFromEditorDraft(target pythonruntime.CanonicalTarget, draft EditorDraft, linfo os.FileInfo, lstatErr error) DocumentSnapshot {
+func snapshotFromEditorDraft(target pythonruntime.CanonicalTarget, draft EditorDraft, linfo os.FileInfo, lstatErr error, read bool) DocumentSnapshot {
 	diskSHA := draft.BaseSHA256
-	if diskSHA == "" {
+	if read && diskSHA == "" {
 		diskSHA = SHA256Hex(draft.Bytes)
+	}
+	size := draft.Size
+	if size == 0 {
+		size = int64(len(draft.Bytes))
 	}
 	resolved := target
 	resolved.DocumentID = draft.DocumentID
 	rev := DocumentRevision{
-		RootID:           target.RootID,
-		Branch:           target.Branch,
-		DocumentID:       draft.DocumentID,
-		DocumentRevision: draft.Revision,
-		DiskSHA256:       diskSHA,
-		UnsavedDraft:     draft.Dirty,
-		Absent:           draft.Absent,
+		RootID:       target.RootID,
+		Branch:       target.Branch,
+		DocumentID:   draft.DocumentID,
+		Version:      draft.Revision,
+		DiskSHA256:   diskSHA,
+		UnsavedDraft: draft.Dirty,
+		Absent:       draft.Absent,
 	}
 	var mode fs.FileMode = 0o644
 	var dev, ino uint64
@@ -271,10 +337,15 @@ func snapshotFromEditorDraft(target pythonruntime.CanonicalTarget, draft EditorD
 		rev.ModTimeUnixNano = linfo.ModTime().UnixNano()
 		rev.HasModTime = true
 	}
+	var text *Text
+	if read {
+		text = memoryText(bytes.Clone(draft.Bytes))
+	}
 	return DocumentSnapshot{
 		Target:     resolved,
 		Revision:   rev,
-		Bytes:      append([]byte(nil), draft.Bytes...),
+		Size:       size,
+		Text:       text,
 		Mode:       mode,
 		AccessTime: atime,
 		ModTime:    mtime,
@@ -312,7 +383,7 @@ func (s *HostDocumentStore) StatDocument(ctx context.Context, target pythonrunti
 			Inode:      ino,
 		}, pythonruntime.ErrnoSuccess
 	}
-	return s.ReadDocument(ctx, target)
+	return s.lookAt(ctx, target, false)
 }
 
 func (s *HostDocumentStore) ListDir(ctx context.Context, target pythonruntime.CanonicalTarget) ([]pythonruntime.DirEntry, pythonruntime.Errno) {
@@ -373,6 +444,20 @@ func (s *HostDocumentStore) ListDir(ctx context.Context, target pythonruntime.Ca
 	return out, pythonruntime.ErrnoSuccess
 }
 
+// UnreadRevision implements DocumentStore.
+func (s *HostDocumentStore) UnreadRevision(ctx context.Context, found DocumentRevision) (DocumentRevision, error) {
+	document, ok := found.Document()
+	if !ok || s.editor == nil {
+		return found, nil
+	}
+	version, err := s.editor.UnreadVersion(ctx, document.ID(), document.Revision())
+	if err != nil {
+		return DocumentRevision{}, err
+	}
+	found.Version = version
+	return found, nil
+}
+
 func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRequest) (PublishResult, error) {
 	root, errno := s.rootFor(req.Target)
 	if errno != pythonruntime.ErrnoSuccess {
@@ -387,32 +472,169 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 		}
 	}
 	rel := cleanRelPath(req.Target.RelPath)
+	want := req.Operation()
+	if res, handled, err := s.resumePriorWrite(ctx, req, want, rel); handled {
+		return res, err
+	}
+	if stagedDocID := req.BaseRevision.DocumentID; stagedDocID != "" {
+		return s.publishPinnedEditorWrite(ctx, want, req, rel, stagedDocID)
+	}
 	if s.editor != nil {
+		draft, open, capErr := s.editor.CaptureDraft(ctx, req.Target.RootID, req.Target.Branch, rel)
+		if capErr != nil {
+			return PublishResult{}, capErr
+		}
+		if open {
+			// The program found a file or nothing here, so it has not seen this text.
+			return s.rejectEditorUnavailable(ctx, want, req, draft.identity())
+		}
+	}
+	return s.dispatchDiskWrite(ctx, req)
+}
+
+func (s *HostDocumentStore) resumePriorWrite(
+	ctx context.Context,
+	req PublishWriteRequest,
+	want OperationRecord,
+	rel string,
+) (PublishResult, bool, error) {
+	prior, answered, err := priorOperation(ctx, s.operationLedger(), want)
+	if answered {
+		return prior.Result, true, err
+	}
+	if prior.Status != OperationPending {
+		return PublishResult{}, false, nil
+	}
+	unresolved := &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
+	switch prior.Owner {
+	case OperationOwnerDisk:
+		if s.door != nil {
+			if res, ok := s.door.WriteLanded(req); ok {
+				prior.Status, prior.Result = OperationCommitted, res
+				return res, true, s.operationLedger().SaveOperation(ctx, prior)
+			}
+		}
+		return PublishResult{}, false, nil
+	case OperationOwnerEditor:
+		pinnedDocID := prior.DocumentID
+		if s.editor == nil || req.BaseRevision.DocumentID != "" && pinnedDocID != "" && req.BaseRevision.DocumentID != pinnedDocID {
+			return PublishResult{}, true, unresolved
+		}
+		draft, open, err := s.editor.CaptureDraft(ctx, req.Target.RootID, req.Target.Branch, rel)
+		if err != nil {
+			return PublishResult{}, true, err
+		}
+		if !open || (pinnedDocID != "" && draft.DocumentID != pinnedDocID) {
+			return PublishResult{}, true, unresolved
+		}
+		if req.BaseRevision.DocumentID != draft.DocumentID {
+			return PublishResult{}, true, unresolved
+		}
+		res, err := s.dispatchEditorWrite(ctx, want, req, rel, true)
+		return res, true, err
+	default:
+		return PublishResult{}, true, unresolved
+	}
+}
+
+func (s *HostDocumentStore) publishPinnedEditorWrite(
+	ctx context.Context,
+	want OperationRecord,
+	req PublishWriteRequest,
+	rel, stagedDocID string,
+) (PublishResult, error) {
+	want.Owner = OperationOwnerEditor
+	want.DocumentID = stagedDocID
+	if s.editor == nil {
+		return s.rejectEditorUnavailable(ctx, want, req, "absent")
+	}
+	draft, open, capErr := s.editor.CaptureDraft(ctx, req.Target.RootID, req.Target.Branch, rel)
+	if capErr != nil {
+		return PublishResult{}, capErr
+	}
+	if !open {
+		return s.rejectEditorUnavailable(ctx, want, req, "absent")
+	}
+	if draft.DocumentID != stagedDocID {
+		return s.rejectEditorUnavailable(ctx, want, req, draft.identity())
+	}
+	return s.dispatchEditorWrite(ctx, want, req, rel, false)
+}
+
+func (s *HostDocumentStore) rejectEditorUnavailable(
+	ctx context.Context,
+	want OperationRecord,
+	req PublishWriteRequest,
+	actualRev string,
+) (PublishResult, error) {
+	c := pythonruntime.RevisionConflict{
+		Target:           req.Target,
+		ExpectedRevision: req.BaseRevision.Identity(),
+		ActualRevision:   actualRev,
+	}
+	return RunOperation(ctx, s.operationLedger(), want, nil, func(func()) (PublishResult, error) {
+		return PublishResult{Conflict: &c}, &RevisionConflictError{Conflict: c}
+	})
+}
+
+func (s *HostDocumentStore) dispatchEditorWrite(
+	ctx context.Context,
+	want OperationRecord,
+	req PublishWriteRequest,
+	rel string,
+	pendingReplay bool,
+) (PublishResult, error) {
+	base, ok := req.BaseRevision.Document()
+	if !ok {
+		return s.rejectEditorUnavailable(ctx, want, req, "open")
+	}
+	want.Owner = OperationOwnerEditor
+	want.DocumentID = base.ID()
+	return RunOperation(ctx, s.operationLedger(), want, nil, func(markEffectStarted func()) (PublishResult, error) {
+		root, _ := s.rootFor(req.Target)
 		change := req.FileChange(filepath.Join(root.Dir, filepath.FromSlash(rel)))
 		recordOrigin, err := evidence.BeginFileChanges(ctx, change)
 		if err != nil {
 			return PublishResult{}, err
 		}
-		rev, handled, err := s.editor.PublishDraft(ctx, req.Target.RootID, req.Target.Branch, rel, req.BaseRevision, req.Bytes)
+		rev, handled, err := s.editor.PublishDraft(ctx, req.OperationID, req.Target.RootID, req.Target.Branch, rel, base, req.Bytes, markEffectStarted)
 		if err != nil {
 			var conflictErr *RevisionConflictError
 			if errors.As(err, &conflictErr) {
 				c := conflictErr.Conflict
 				return PublishResult{Conflict: &c}, err
 			}
+			var unsaved *UnsavedEditError
+			if errors.As(err, &unsaved) {
+				change.Kind = evidence.FileJoined
+				recordOrigin(change)
+				return PublishResult{CommittedRevision: rev, BytesWritten: int64(len(req.Bytes))}, err
+			}
 			return PublishResult{}, err
 		}
-		if handled {
-			if rev.UnsavedDraft { // The file on disk is still the old one.
-				change.Kind = evidence.FileJoined
+		if !handled {
+			if pendingReplay {
+				return PublishResult{}, &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
 			}
-			recordOrigin(change)
-			return PublishResult{
-				CommittedRevision: rev,
-				BytesWritten:      int64(len(req.Bytes)),
-			}, nil
+			c := pythonruntime.RevisionConflict{
+				Target:           req.Target,
+				ExpectedRevision: req.BaseRevision.Identity(),
+				ActualRevision:   "editor_unavailable",
+			}
+			return PublishResult{Conflict: &c}, &RevisionConflictError{Conflict: c}
 		}
-	}
+		if rev.UnsavedDraft { // The file on disk is still the old one.
+			change.Kind = evidence.FileJoined
+		}
+		recordOrigin(change)
+		return PublishResult{
+			CommittedRevision: rev,
+			BytesWritten:      int64(len(req.Bytes)),
+		}, nil
+	})
+}
+
+func (s *HostDocumentStore) dispatchDiskWrite(ctx context.Context, req PublishWriteRequest) (PublishResult, error) {
 	if s.door == nil {
 		return PublishResult{}, ErrMutationDoorUnavailable
 	}

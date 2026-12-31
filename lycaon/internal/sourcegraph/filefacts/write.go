@@ -122,12 +122,11 @@ func (w *Writer) number(query string, args ...any) int64 {
 }
 
 func (w *Writer) name(s string) int64 {
-	s = w.safe(s)
 	if id, ok := w.names[s]; ok {
 		return id
 	}
 	// The update that changes nothing lets the row's number be returned.
-	id := w.number("INSERT INTO fact_names(name) VALUES(?) ON CONFLICT(name) DO UPDATE SET name=name RETURNING id", s)
+	id := w.number("INSERT INTO fact_names(name) VALUES(?) ON CONFLICT(name) DO UPDATE SET name=name RETURNING id", w.safe(s))
 	if len(w.names) >= maxNames {
 		clear(w.names)
 	}
@@ -157,7 +156,7 @@ func bit(on bool, value int) int {
 func (w *Writer) Put(f *File) error {
 	flags := bit(f.Broken, fileBroken) | bit(f.HasText, fileText) | bit(f.DirectProof, fileDirect) | bit(f.LostImports, fileLostImports) | bit(f.DirectImports, fileDirectImports)
 	id := w.number("INSERT OR REPLACE INTO fact_files VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
-		w.clear(f.Path), w.safe(f.Path), w.safe(f.Lang), f.Size, w.safe(f.Problem), f.Nodes, len(f.Sites), f.Python, flags, w.safe(f.Header), w.text(w.safeStrings(f.Lost), !f.Broken), w.text(w.safeGaps(f.Gaps), len(f.Gaps) == 0), w.text(f.Open, len(f.Open) == 0), w.text(w.safeStars(f.Stars), len(f.Stars) == 0))
+		w.clear(f.Path), f.Path, w.safe(f.Lang), f.Size, w.safe(f.Problem), f.Nodes, len(f.Sites), f.Python, flags, w.safe(f.Header), w.text(w.safeStrings(f.Lost), !f.Broken), w.text(w.safeGaps(f.Gaps), len(f.Gaps) == 0), w.text(f.Open, len(f.Open) == 0), w.text(w.safeStars(f.Stars), len(f.Stars) == 0))
 	for slot, d := range f.Decls {
 		flags := bit(d.Static, declStatic) | bit(d.Direct, declDirect)
 		w.exec("INSERT INTO fact_decls VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, slot, d.Index, d.Parent, d.Start, d.End, d.Line, d.Column, w.name(d.Node.Kind),

@@ -89,7 +89,11 @@ func TestCompactionFollowsCurrentProviderModelFactsWithoutSessionCarryover(t *te
 	check := func(selection llm.ModelRef, window int) {
 		t.Helper()
 		session.ProviderID, session.Model = selection.ProviderID, selection.Model
-		if actual := service.Compaction(t.Context(), session).ModelContextWindow; actual != window*75/100 {
+		resolvedBudget, lookupErr := service.Compaction(t.Context(), session)
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
+		if actual := resolvedBudget.ModelContextWindow; actual != window*75/100 {
 			t.Fatalf("compaction retained another selection's facts: %+v window=%d", selection, actual)
 		}
 	}
@@ -121,7 +125,15 @@ func TestBriefLimitFollowsTheSessionWindowNotTheProjectModel(t *testing.T) {
 		service.SetModelSources(coordinatorPolicy{llm.ModelRef{ProviderID: "hosted", Model: strconv.Itoa(project)}}, facts)
 		for _, w := range sizes {
 			session := &api.Session{ProviderID: "hosted", Model: strconv.Itoa(w)}
-			if got, want := service.WorkerSummaryMaxChars(t.Context(), session), alone.WorkerSummaryMaxChars(t.Context(), session); got != want {
+			resolvedLimits, lookupErr := alone.WorkerSummaryMaxChars(t.Context(), session)
+			if lookupErr != nil {
+				t.Fatal(lookupErr)
+			}
+			sessionLimits, lookupErr := service.WorkerSummaryMaxChars(t.Context(), session)
+			if lookupErr != nil {
+				t.Fatal(lookupErr)
+			}
+			if got, want := sessionLimits, resolvedLimits; got != want {
 				t.Errorf("project window %d, session window %d: brief limit %d, want %d", project, w, got, want)
 			}
 		}
@@ -132,7 +144,11 @@ func TestBriefLimitFollowsTheSessionWindowNotTheProjectModel(t *testing.T) {
 	service.SetFallback(fixedConfig{configured})
 	service.SetModelSources(nil, facts)
 	for _, w := range sizes {
-		if got := service.WorkerSummaryMaxChars(t.Context(), &api.Session{ProviderID: "hosted", Model: strconv.Itoa(w)}); got != 123 {
+		resolvedLimits, lookupErr := service.WorkerSummaryMaxChars(t.Context(), &api.Session{ProviderID: "hosted", Model: strconv.Itoa(w)})
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
+		if got := resolvedLimits; got != 123 {
 			t.Errorf("session window %d: brief limit %d, want the configured 123", w, got)
 		}
 	}
@@ -217,10 +233,18 @@ agent_pool:
 	if projectCfg.ModelContextWindow != 196608 {
 		t.Fatalf("project live = %d want 196608", projectCfg.ModelContextWindow)
 	}
-	if got := mgr.Compaction(t.Context(), nil); got.ModelContextWindow != 96000 {
+	resolvedLimits, lookupErr := mgr.Compaction(t.Context(), nil)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	if got := resolvedLimits; got.ModelContextWindow != 96000 {
 		t.Fatalf("nil session compaction window = %d want 96000", got.ModelContextWindow)
 	}
-	if got := mgr.Compaction(t.Context(), &api.Session{ProviderID: "fw", Model: "accounts/fireworks/models/kimi-k2p7-code"}); got.ModelContextWindow != 196608 {
+	modelBudget, lookupErr := mgr.Compaction(t.Context(), &api.Session{ProviderID: "fw", Model: "accounts/fireworks/models/kimi-k2p7-code"})
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	if got := modelBudget; got.ModelContextWindow != 196608 {
 		t.Fatalf("session model compaction window = %d want 196608", got.ModelContextWindow)
 	}
 }
@@ -268,9 +292,20 @@ func feedOnlyLimits(t *testing.T, model string, feedWindow int) (*Service, *api.
 func TestFeedOnlyWindowBoundsLimits(t *testing.T) {
 	t.Run("a 32K window lowers every budget", func(t *testing.T) {
 		large, largeSess, _ := feedOnlyLimits(t, "feed-large", 1_048_572)
-		ceiling := large.Compaction(t.Context(), largeSess)
+		ceiling, lookupErr := large.Compaction(t.Context(), largeSess)
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
 		mgr, sess, unknown := feedOnlyLimits(t, "feed-small", 32768)
-		got, fallback := mgr.Compaction(t.Context(), sess), mgr.Compaction(t.Context(), unknown)
+		resolvedLimits, lookupErr := mgr.Compaction(t.Context(), unknown)
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
+		sessionLimits, lookupErr := mgr.Compaction(t.Context(), sess)
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
+		got, fallback := sessionLimits, resolvedLimits
 		windows, err := modelinfo.LoadModelContextWindows()
 		testutil.FailErr(t, "load context windows", err)
 		pct := fallback.LiveBudgetPct
@@ -303,7 +338,10 @@ func TestFeedOnlyWindowBoundsLimits(t *testing.T) {
 	})
 	t.Run("a 1M window stays at the absolute cap", func(t *testing.T) {
 		mgr, sess, _ := feedOnlyLimits(t, "feed-large", 1_048_572)
-		got := mgr.Compaction(t.Context(), sess)
+		got, lookupErr := mgr.Compaction(t.Context(), sess)
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
 		if got.ModelContextWindow != 196608 || got.HardCeilingTokens != 196608*85/100 {
 			t.Fatalf("live %d, hard %d", got.ModelContextWindow, got.HardCeilingTokens)
 		}

@@ -33,8 +33,8 @@ func (sessionMap) UpdateSession(context.Context, string, func(*api.Session)) err
 // fixedLimits gives each coordinator session its own brief limit.
 type fixedLimits map[string]int
 
-func (l fixedLimits) WorkerSummaryMaxChars(_ context.Context, parent *api.Session) int {
-	return l[parent.ID]
+func (l fixedLimits) WorkerSummaryMaxChars(_ context.Context, parent *api.Session) (int, error) {
+	return l[parent.ID], nil
 }
 
 // projection records each session the service asks to project.

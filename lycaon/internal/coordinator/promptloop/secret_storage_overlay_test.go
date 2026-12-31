@@ -528,8 +528,8 @@ func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *te
 	buildTestLoop := func(maxBytes int, appended *[]api.Message) *PromptLoop {
 		return NewPromptLoopForTest(PromptLoopDeps{
 			Context: ContextDeps{
-				Limits: func(context.Context, *api.Session) settings.SessionLimits {
-					return settings.SessionLimits{MaxToolResultBytes: maxBytes, MaxToolSpillBytes: 64 << 10}
+				Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.SessionLimits{MaxToolResultBytes: maxBytes, MaxToolSpillBytes: 64 << 10}, nil
 				},
 			},
 			Projection: ProjectionDeps{
@@ -570,7 +570,7 @@ func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *te
 			},
 		}
 		last := time.Time{}
-		st := &promptLoopTurnState{}
+		st := &promptLoopTurnState{limits: settings.SessionLimits{MaxToolResultBytes: capBytes}}
 		history, err := loop.Batch.persistClassifiedToolOutcome(context.Background(), sess.ID, sess, nil, toolCallOutcome{
 			toolName:       "command",
 			toolMsg:        rawMsg,
@@ -625,7 +625,7 @@ func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *te
 			},
 		}
 		last := time.Time{}
-		st := &promptLoopTurnState{}
+		st := &promptLoopTurnState{limits: settings.SessionLimits{MaxToolResultBytes: capBytes}}
 		history, err := loop.Batch.persistClassifiedToolOutcome(context.Background(), sess.ID, sess, nil, toolCallOutcome{
 			toolName:       "command",
 			toolMsg:        rawMsg,

@@ -21,7 +21,7 @@ type readFindingsPageResult struct {
 }
 
 func readFindings(ctx context.Context, args map[string]any, tctx tools.ToolContext, deps ToolDeps) (string, error) {
-	if deps.Findings == nil || deps.Findings() == nil || deps.RootSession == nil {
+	if deps.Findings == nil || deps.Findings() == nil {
 		return "", fmt.Errorf("findings unavailable")
 	}
 	_, hasID := args["finding_id"]
@@ -35,7 +35,7 @@ func readFindings(ctx context.Context, args map[string]any, tctx tools.ToolConte
 		}
 	}
 	store := deps.Findings()
-	root := deps.RootSession(ctx, tctx.Identity.SessionID)
+	root := tctx.ChatSessionID()
 	if root == "" {
 		return "", fmt.Errorf("findings session required")
 	}

@@ -52,7 +52,10 @@ func (m *Service) projectSnapshot(ctx context.Context, sess *api.Session, refres
 			return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
 		}
 	}
-	cfg := m.compactionConfig(ctx, sess)
+	cfg, err := m.compactionConfig(ctx, sess)
+	if err != nil {
+		return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
+	}
 	bounds := canonicalTailBounds(cfg)
 	snap, err := m.compactionStore.ReadHistorySnapshot(ctx, sess.ID, bounds.maxRows)
 	if err != nil {
@@ -63,9 +66,15 @@ func (m *Service) projectSnapshot(ctx context.Context, sess *api.Session, refres
 
 // Fit assembles prompt history and schedules durable compaction.
 func (m *Service) Fit(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string) ([]api.Message, compaction.CompactionReport, error) {
-	assembled, report := m.Assemble(ctx, sess, history, surfaceID)
+	assembled, report, err := m.Assemble(ctx, sess, history, surfaceID)
+	if err != nil {
+		return nil, compaction.CompactionReport{}, err
+	}
 	if m.Compactor != nil {
-		cfg := m.compactionConfig(ctx, sess)
+		cfg, err := m.compactionConfig(ctx, sess)
+		if err != nil {
+			return nil, compaction.CompactionReport{}, err
+		}
 		// Per-call fitting does not lower the durable retry threshold.
 		est := m.BudgetTokens(ctx, sess, report.TokensBefore)
 		if est >= cfg.HardCeilingTokens {
@@ -118,11 +127,14 @@ func (m *Service) applyViewForRequest(ctx context.Context, sess *api.Session, hi
 	if m == nil || sess == nil || view == nil || view.Generation < sess.CompactionGeneration {
 		return appliedViewResult{messages: history}
 	}
+	cfg, err := m.compactionConfig(ctx, sess)
+	if err != nil {
+		return appliedViewResult{messages: history}
+	}
 	origGen := sess.CompactionGeneration
 	if !preview {
 		sess.CompactionGeneration = view.Generation
 	}
-	cfg := m.compactionConfig(ctx, sess)
 	if restored, tailMark, tailDim, shortened, ok := m.applyRestoredReceiverView(ctx, sess, view, history, cfg, preview); ok {
 		return appliedViewResult{messages: restored, view: view, tail: tailMark, tailDim: tailDim, shortenedOrds: shortened}
 	}
