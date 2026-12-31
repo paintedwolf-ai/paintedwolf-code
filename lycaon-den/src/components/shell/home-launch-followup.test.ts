@@ -294,7 +294,7 @@ describe("home launch durable follow-up handoff", () => {
     expect(homeLaunches.record(id)?.proposedText).toBe("Edited replacement");
 
     // Subcase B: older stage ("Edited replacement") enters shared mutation, then edit() replaces it before rejection.
-    // Because the composer is now empty, edit() automatically re-stages "Surviving replacement" after the stale failure.
+    // Gate replacement staging so we can verify durable manifest persistence after the stale rejection and recover across reload.
     updateComposerDocumentDraft(chat, "");
     let releaseOlderFailure!: () => void;
     const enteredB = new Promise<void>((resolve) => { sharedBehavior.onMutationEnter = resolve; });
@@ -303,10 +303,78 @@ describe("home launch durable follow-up handoff", () => {
     first.controller.retry(id);
     await enteredB;
 
+    let releaseReplacementStage!: () => void;
+    const enteredReplacement = new Promise<void>((resolve) => { sharedBehavior.onMutationEnter = resolve; });
+    sharedBehavior.mutationGate = new Promise<void>((resolve) => { releaseReplacementStage = resolve; });
     first.controller.edit(id, "Surviving replacement");
+    await enteredReplacement;
+
     releaseOlderFailure();
-    await vi.waitFor(() => expect(composerDraftForSession(chat.sessionId)).toBe("Surviving replacement"));
-    await vi.waitFor(() => expect(homeLaunches.record(id)).toBeUndefined());
+    await vi.waitFor(async () => {
+      const manifest = await outbox.read();
+      expect(manifest.launches.find((l) => l.launchId === id)?.proposedText).toBe("Surviving replacement");
+    });
+    expect(homeLaunches.runtime(id)?.blocker).toBeUndefined();
+
+    // Simulate reload before the in-memory replacement finishes: replacement survives in the manifest and stages without resending.
+    vi.mocked(driveLaunch).mockClear();
+    resetHomeLaunchesForTest(outbox);
+    const reloaded = createControllerFixture();
+    try {
+      await reloaded.controller.load();
+      await vi.waitFor(() => expect(composerDraftForSession(chat.sessionId)).toBe("Surviving replacement"));
+      await vi.waitFor(() => expect(homeLaunches.record(id)).toBeUndefined());
+      expect(driveLaunch).not.toHaveBeenCalledWith(id);
+    } finally {
+      releaseReplacementStage();
+    }
+  });
+
+  it("keeps a persisted replacement follow-up blocked and durable across reload when the composer is occupied", async () => {
+    const outbox = memoryHomeOutbox();
+    resetHomeLaunchesForTest(outbox);
+    const first = createControllerFixture();
+    const chat = { projectId: "proj-1", sessionId: "sess-edit-reload-occupied" };
+
+    const id = first.controller.submit(baseDraft);
+    await waitForHomeSubmission(id);
+    applyHostState(id, admittedHostState(id, chat.projectId, chat.sessionId));
+    updateLaunch(id, (r) => ({ ...r, sendAttempted: true, proposedText: "Initial follow-up" }));
+
+    let releaseOlderFailure!: () => void;
+    const enteredOlder = new Promise<void>((resolve) => { sharedBehavior.onMutationEnter = resolve; });
+    sharedBehavior.mutationGate = new Promise<void>((resolve) => { releaseOlderFailure = resolve; });
+    sharedBehavior.failNextMutation = true;
+    first.handoff(id, chat, "Initial follow-up");
+    await enteredOlder;
+
+    let releaseReplacementStage!: () => void;
+    const enteredReplacement = new Promise<void>((resolve) => { sharedBehavior.onMutationEnter = resolve; });
+    sharedBehavior.mutationGate = new Promise<void>((resolve) => { releaseReplacementStage = resolve; });
+    first.controller.edit(id, "Occupied replacement");
+    await enteredReplacement;
+
+    releaseOlderFailure();
+    await vi.waitFor(async () => {
+      const manifest = await outbox.read();
+      expect(manifest.launches.find((l) => l.launchId === id)?.proposedText).toBe("Occupied replacement");
+    });
+
+    // Occupied composer control: reload must preserve the user's draft and keep the replacement durable.
+    updateComposerDocumentDraft(chat, "User typed draft");
+    vi.mocked(driveLaunch).mockClear();
+    resetHomeLaunchesForTest(outbox);
+    const reloaded = createControllerFixture();
+    try {
+      await reloaded.controller.load();
+      await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker?.code).toBe("send_refused"));
+      expect(composerDraftForSession(chat.sessionId)).toBe("User typed draft");
+      expect(homeLaunches.record(id)?.proposedText).toBe("Occupied replacement");
+      expect((await outbox.read()).launches.find((l) => l.launchId === id)?.proposedText).toBe("Occupied replacement");
+      expect(driveLaunch).not.toHaveBeenCalledWith(id);
+    } finally {
+      releaseReplacementStage();
+    }
   });
 
   it("re-stages edited follow-up text after admission when a previous staging attempt was refused", async () => {
