@@ -66,16 +66,17 @@ func TestPrivatePageLimitDiscardsFullWorkWithoutChangingRecovery(t *testing.T) {
 	reserve, err := storage.RequiredBytes(plan.ScratchBytes())
 	testutil.FailErr(t, "compute exact reserve", err)
 
+	fullTarget := migrations.Baseline{Revision: plan.Source.Revision + 1, Shape: plan.Target.Shape}
 	fullStep := migrations.Step{
 		ID:       "fill-pages",
 		Source:   []byte("INSERT INTO history VALUES('full', zeroblob(1048576))"),
-		Revision: plan.Target.Revision,
+		Revision: fullTarget.Revision,
 		Apply: func(ctx context.Context, tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, "INSERT INTO history VALUES('full', zeroblob(1048576))")
 			return err
 		},
 	}
-	fullRegistry, err := migrations.New(plan.Target, []migrations.Released{{Baseline: plan.Source}}, []migrations.Step{fullStep})
+	fullRegistry, err := migrations.New(fullTarget, []migrations.Released{{Baseline: plan.Source}}, []migrations.Step{fullStep})
 	testutil.FailErr(t, "register full step", err)
 	fullPlan, err := fullRegistry.Plan(plan.Source)
 	testutil.FailErr(t, "plan full step", err)

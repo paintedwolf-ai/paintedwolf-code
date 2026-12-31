@@ -99,9 +99,7 @@ func TestPlanBudgetsEverySkippedMigrationWithoutOverflow(t *testing.T) {
 		t.Fatal("current store has migration scratch budget")
 	}
 	steps[1].ScratchBytes = ^uint64(0)
-	overflowRegistry, err := New(third, releasedThrough(second, steps[0]), steps)
-	testutil.FailErr(t, "register overflow route", err)
-	if _, err := overflowRegistry.Plan(first); err == nil || !strings.Contains(err.Error(), "overflow") {
+	if _, err := New(third, releasedThrough(second, steps[0]), steps); err == nil || !strings.Contains(err.Error(), "overflow") {
 		t.Fatalf("overflowed working-space budget err = %v, want overflow error", err)
 	}
 }

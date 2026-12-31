@@ -203,7 +203,7 @@ func TestRetainedStorageCoversNoteCarrierRoute(t *testing.T) {
 	testutil.FailErr(t, "create messages", err)
 	before, err := NoteCarrier().Writes(t.Context(), store, 0)
 	testutil.FailErr(t, "measure empty messages", err)
-	_, err = store.ExecContext(t.Context(), `INSERT INTO messages (id, role, kind, content, tool_calls_json) VALUES ('m1', 'assistant', '', zeroblob(65536), '[{"id":"c1"}]')`)
+	_, err = store.ExecContext(t.Context(), `INSERT INTO messages (id, role, kind, content, tool_calls_json) VALUES ('m1', 'assistant', '', printf('%.*c', 65536, 'x'), '[{"id":"c1"}]')`)
 	testutil.FailErr(t, "grow messages", err)
 	after, err := NoteCarrier().Writes(t.Context(), store, 0)
 	testutil.FailErr(t, "measure populated messages", err)

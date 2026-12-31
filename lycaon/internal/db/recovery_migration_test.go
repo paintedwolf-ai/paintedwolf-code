@@ -56,12 +56,12 @@ func TestRecoveryMigrationRollsBackBeforeRecordingAndCompletesOnce(t *testing.T)
 	// Resuming a persisted compact state after reopen must complete compaction
 	// without re-running the rewrite callback.
 	const reopenOwner = "fixture-reopen"
-	_, err = database.ExecContext(ctx, `INSERT INTO recovery_storage (owner, state, updated_at) VALUES (?, 'compact', '2026-10-01T00:00:00Z')`, reopenOwner)
+	_, err = database.ExecContext(ctx, `INSERT INTO recovery_storage (owner, state) VALUES (?, 'compact')`, reopenOwner)
 	testutil.FailErr(t, "seed persisted compact state", err)
 	path := filepath.Join(t.TempDir(), "reopen.db")
 	db1, err := Open(path)
 	testutil.FailErr(t, "open reopen fixture", err)
-	_, err = db1.ExecContext(ctx, `INSERT INTO recovery_storage (owner, state, updated_at) VALUES (?, 'compact', '2026-10-01T00:00:00Z')`, reopenOwner)
+	_, err = db1.ExecContext(ctx, `INSERT INTO recovery_storage (owner, state) VALUES (?, 'compact')`, reopenOwner)
 	testutil.FailErr(t, "seed compact state before close", err)
 	testutil.FailErr(t, "close before reopen", db1.Close())
 

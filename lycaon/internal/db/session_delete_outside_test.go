@@ -23,6 +23,9 @@ func seedOutsideSessionFiles(t *testing.T, store *Store, projectID, outsideRootI
 	testutil.FailErr(t, "begin outside seed tx", err)
 	defer func() { _ = tx.Rollback() }()
 
+	var lastSeq int
+	testutil.FailErr(t, "read last version sequence", tx.QueryRowContext(t.Context(), `SELECT coalesce(max(seq), 0) FROM source_versions WHERE project_id = ?`, projectID).Scan(&lastSeq))
+
 	fileIDs := make([]string, 0, count)
 	for i := range count {
 		opID := fmt.Sprintf("%s-op-%d", prefix, i/100)
@@ -43,7 +46,7 @@ func seedOutsideSessionFiles(t *testing.T, store *Store, projectID, outsideRootI
 		_, err = tx.ExecContext(t.Context(), `
 			INSERT INTO source_versions (id, file_id, project_id, operation_id, root_id, path, state, content_sha256, byte_size, capture_state, capture_quality, created_ts, seq)
 			VALUES (?, ?, ?, ?, ?, ?, 'content', ?, 4, 'metadata_only', 'exact', ?, ?)`,
-			verID, fileID, projectID, opID, outsideRootID, name, fmt.Sprintf("%064x", i+1), now, i+1)
+			verID, fileID, projectID, opID, outsideRootID, name, fmt.Sprintf("%064x", i+1), now, lastSeq+i+1)
 		testutil.FailErr(t, "insert source version", err)
 		_, err = tx.ExecContext(t.Context(), `
 			INSERT INTO source_effects (id, project_id, operation_id, file_id, after_version_id, root_id, path, op, entry_kind, ordinal, created_ts)
