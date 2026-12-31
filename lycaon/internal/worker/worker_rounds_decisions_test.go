@@ -758,7 +758,7 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 	}
 	// If a stale decision row exists for an already-terminal job, Resolve distinguishes job state from a changed question.
 	stalePayload, err := json.Marshal(api.WorkerDecisionRequest{
-		ChildSessionID: "rounds-child", WorkerID: jobID, Question: "Use JSON or CBOR?", Options: []string{"JSON", "CBOR"},
+		DecisionID: "stale-decision", ChildSessionID: "rounds-child", WorkerID: jobID, Question: "Use JSON or CBOR?", Options: []string{"JSON", "CBOR"},
 	})
 	testutil.FailErr(t, "marshal stale decision", err)
 	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_decisions
