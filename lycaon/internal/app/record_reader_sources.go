@@ -80,6 +80,10 @@ func (s appWorkerRosterSource) WorkerTasks(ctx context.Context, sessionID string
 	return s.tasks.ListBySession(ctx, s.projectID, sessionID)
 }
 
+func (s appWorkerRosterSource) JobStop(ctx context.Context, jobID string) (*workerrecords.JobStop, error) {
+	return s.records.JobStop(ctx, jobID)
+}
+
 func (s appWorkerRosterSource) WorkerRecords(ctx context.Context, sessionID string) ([]workerrecords.Worker, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if s.records == nil || sessionID == "" {
@@ -106,6 +110,14 @@ func (s appWorkerRosterSource) WorkerTouchedPaths(_ context.Context, jobID strin
 	}
 	paths, complete := s.touches.Lookup(jobID)
 	return paths, complete, nil
+}
+
+func (s appWorkerRosterSource) MessageStates(ctx context.Context, workerID string) (map[int64]workerrecords.MessageState, error) {
+	if s.records == nil || strings.TrimSpace(workerID) == "" || s.rootSession == "" {
+		return nil, nil
+	}
+	actor := workerrecords.Actor{SessionID: s.rootSession, Role: workerrecords.RoleCoordinator, PrincipalID: s.rootSession}
+	return s.records.Messages.MessageStates(ctx, actor, workerID)
 }
 
 func (s appWorkerRosterSource) Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error) {

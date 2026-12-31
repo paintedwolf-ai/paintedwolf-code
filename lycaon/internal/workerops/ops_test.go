@@ -474,11 +474,13 @@ func (f *fixture) settleStop(t *testing.T, jobID string) {
 	q := db.New(f.db)
 	_, err := q.SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now()), JobID: jobID})
 	testutil.FailErr(t, "settle round", err)
-	withdrawal, err := workerrecords.ReadWithdrawal(t.Context(), q, jobID)
+	stop, err := workerrecords.ReadJobStop(t.Context(), q, jobID)
+	testutil.FailErr(t, "read stop", err)
+	row, err := q.GetWorker(t.Context(), f.workerID)
+	testutil.FailErr(t, "read worker", err)
+	withdrawal, err := stop.Withdrawal(t.Context(), q, row, jobID)
 	testutil.FailErr(t, "read withdrawal", err)
-	if withdrawal != nil {
-		testutil.FailErr(t, "finish withdrawal", workerrecords.FinishWithdrawal(t.Context(), q, withdrawal, "coord", now()))
-	}
+	testutil.FailErr(t, "finish withdrawal", withdrawal.Settle(t.Context(), q, now()))
 }
 
 // A pending round whose producer has not delivered waits on its

@@ -658,6 +658,51 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 		return Stop{}, err
 	}
 	records := s.Reader.Records
+	out, err := recordStop(ctx, records, actor, op, snap, reason)
+	if err != nil {
+		return Stop{}, err
+	}
+	if out.JobID != "" {
+		round, found, err := records.RoundByJob(ctx, out.JobID)
+		if err != nil {
+			return Stop{}, err
+		}
+		if found && round.SettledAt == "" {
+			if err := cancel(ctx, out.JobID); err != nil {
+				return Stop{}, err
+			}
+		}
+	}
+	if out.Withdrawn {
+		current, err := records.Worker(ctx, actor, snap.Worker.ID)
+		if err != nil {
+			return Stop{}, err
+		}
+		out.Withdrawn = current.ClosedAt != ""
+	}
+	return out, nil
+}
+
+// StopTx records the same stop in the caller's transaction. The caller ends the
+// stopped round after its commit; Withdrawn then says that the worker closes
+// with that round.
+func (s *Service) StopTx(ctx context.Context, tx *sql.Tx, actor workerrecords.Actor, op workerrecords.Op, workerID, reason string) (Stop, error) {
+	reader := s.Reader
+	reader.Records = reader.Records.Within(tx)
+	w, err := reader.Records.Worker(ctx, actor, workerID)
+	if err != nil {
+		return Stop{}, err
+	}
+	snap, err := reader.Read(ctx, actor, w)
+	if err != nil {
+		return Stop{}, err
+	}
+	return recordStop(ctx, reader.Records, actor, op, snap, reason)
+}
+
+// recordStop records what a stop asks for. A repeated operation asks for the
+// same again, whatever the worker's state is by then.
+func recordStop(ctx context.Context, records *workerrecords.Store, actor workerrecords.Actor, op workerrecords.Op, snap Snapshot, reason string) (Stop, error) {
 	prior, repeated, err := records.RecordedStop(ctx, actor, op)
 	if err != nil {
 		return Stop{}, err
@@ -672,27 +717,9 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 	if withdraw {
 		request = records.RequestWithdrawStop
 	}
-	out := Stop{Worker: snap.Worker.Name}
+	out := Stop{Worker: snap.Worker.Name, Withdrawn: withdraw}
 	if out.JobID, err = request(ctx, actor, op, snap.Worker.ID, reason); err != nil {
 		return Stop{}, err
-	}
-	if out.JobID != "" {
-		round, found, err := records.RoundByJob(ctx, out.JobID)
-		if err != nil {
-			return Stop{}, err
-		}
-		if found && round.SettledAt == "" {
-			if err := cancel(ctx, out.JobID); err != nil {
-				return Stop{}, err
-			}
-		}
-	}
-	if withdraw {
-		current, err := records.Worker(ctx, actor, snap.Worker.ID)
-		if err != nil {
-			return Stop{}, err
-		}
-		out.Withdrawn = current.ClosedAt != ""
 	}
 	return out, nil
 }

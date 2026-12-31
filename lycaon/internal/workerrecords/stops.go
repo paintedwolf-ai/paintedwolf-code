@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -37,9 +36,10 @@ func NewStop(by StopRequester, reason string) Stop {
 // JobStop is what the stops recorded for a job amount to.
 type JobStop struct {
 	// MessageSeq is the worker's last message at the latest stop.
-	MessageSeq    int64
-	ByCoordinator bool
-	Reason        string
+	MessageSeq          int64
+	ByCoordinator       bool
+	coordinatorRequests []string
+	Reason              string
 }
 
 // RecordStopTx records a stop for a job that has not ended. The job never
@@ -70,7 +70,10 @@ func ReadJobStop(ctx context.Context, q *db.Queries, jobID string) (*JobStop, er
 	out := &JobStop{}
 	for _, row := range rows {
 		out.MessageSeq = max(out.MessageSeq, row.MessageSeq)
-		out.ByCoordinator = out.ByCoordinator || StopRequester(row.RequestedBy) == StopByCoordinator
+		if StopRequester(row.RequestedBy) == StopByCoordinator {
+			out.ByCoordinator = true
+			out.coordinatorRequests = append(out.coordinatorRequests, row.ID)
+		}
 		if row.Reason != "" {
 			out.Reason = row.Reason
 		}
@@ -157,41 +160,6 @@ func (s *Store) RecordedStop(ctx context.Context, actor Actor, op Op) (StopRecei
 	return receipt, true, nil
 }
 
-// ReadWithdrawal returns the stop of a job that withdraws its worker, or nil.
-// The operation that asked for the stop is its only record of that.
-func ReadWithdrawal(ctx context.Context, q *db.Queries, jobID string) (*StopReceipt, error) {
-	stops, err := q.ListWorkerJobStops(ctx, jobID)
-	if err != nil {
-		return nil, err
-	}
-	for _, stop := range slices.Backward(stops) {
-		if StopRequester(stop.RequestedBy) != StopByCoordinator {
-			continue
-		}
-		op, err := q.GetWorkerOperation(ctx, stop.ID)
-		if db.IsNoRows(err) || (err == nil && op.Kind != requestStopKind) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		var receipt StopReceipt
-		if err := json.Unmarshal([]byte(op.ReceiptJson), &receipt); err != nil {
-			return nil, fmt.Errorf("decode stop %s: %w", stop.ID, err)
-		}
-		if receipt.Withdraw {
-			return &receipt, nil
-		}
-	}
-	return nil, nil
-}
-
-// FinishWithdrawal closes the worker of a withdrawal whose round just settled,
-// with the queries of the settlement's transaction.
-func FinishWithdrawal(ctx context.Context, q *db.Queries, withdrawal *StopReceipt, closedBy, at string) error {
-	return closeWorker(ctx, q, withdrawal.WorkerID, closedBy, withdrawal.Reason, at)
-}
-
 // RequestedStop returns the reason of the coordinator's stop that the running
 // round of childSessionID has yet to close out for.
 func (s *Store) RequestedStop(ctx context.Context, childSessionID string) (reason string, requested bool, err error) {
@@ -200,4 +168,57 @@ func (s *Store) RequestedStop(ctx context.Context, childSessionID string) (reaso
 		return "", false, nil
 	}
 	return reason, err == nil, err
+}
+
+// JobStop returns the stop requests recorded for the job.
+func (s *Store) JobStop(ctx context.Context, jobID string) (*JobStop, error) {
+	return ReadJobStop(ctx, s.q, jobID)
+}
+
+// MarkTextCopied marks workers holding text copied from a saved record.
+func (s *Store) MarkTextCopied(ctx context.Context, workerID string) error {
+	_, err := s.q.SetWorkerTextCopied(ctx, db.SetWorkerTextCopiedParams{UpdatedAt: s.stamp(), ID: workerID})
+	return err
+}
+
+// Withdrawal is the recorded intent to close a worker at settlement.
+type Withdrawal struct{ workerID, session, reason string }
+
+// Withdrawal finds the operation that withdrew the worker. A stop may have
+// been recorded directly by the host with no worker operation. Its reason
+// alone cannot establish withdrawal.
+func (s *JobStop) Withdrawal(ctx context.Context, q *db.Queries, w db.Workers, jobID string) (*Withdrawal, error) {
+	if s == nil || w.ClosedAt.Valid {
+		return nil, nil
+	}
+	for _, id := range s.coordinatorRequests {
+		op, err := q.GetWorkerOperation(ctx, id)
+		if db.IsNoRows(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if op.SessionID != w.SessionID || op.Kind != requestStopKind {
+			continue
+		}
+		var receipt StopReceipt
+		if err := json.Unmarshal([]byte(op.ReceiptJson), &receipt); err != nil {
+			return nil, fmt.Errorf("decode stop %s: %w", id, err)
+		}
+		if receipt.JobID == jobID && receipt.WorkerID == w.ID && receipt.Withdraw {
+			return &Withdrawal{workerID: w.ID, session: w.SessionID, reason: receipt.Reason}, nil
+		}
+	}
+	return nil, nil
+}
+
+// Settle closes the withdrawn worker in the transaction that
+// settles its last round. A process restart between request and settlement
+// cannot reopen the worker.
+func (r *Withdrawal) Settle(ctx context.Context, q *db.Queries, now string) error {
+	if r == nil {
+		return nil
+	}
+	return closeWorker(ctx, q, r.workerID, r.session, r.reason, now)
 }
