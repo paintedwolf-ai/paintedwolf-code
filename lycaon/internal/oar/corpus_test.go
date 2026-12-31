@@ -82,10 +82,13 @@ func TestFixtureWholeNumbersPreserveInt64Max(t *testing.T) {
 		"below_int64_min": "-9223372036854775809",
 	} {
 		t.Run(name, func(t *testing.T) {
-			bad := strings.ReplaceAll(raw, "9223372036854775807", literal)
-			if _, decErr := decodeFixture([]byte(bad)); decErr == nil {
-				t.Fatalf("%s: out-of-range integer %s was accepted", name, literal)
-			}
+			fx, err := decodeFixture([]byte(strings.NewReplacer(
+				`"test.big": 9223372036854775807`, `"test.big": `+literal,
+				`"when": "test.big == 9223372036854775807"`, `"when": "test.big != 0", "on_error": "fail_closed"`,
+				`{"decision": "block"}`, `{"decision": "block", "code": "BIG_INT", "applied": ["BIG_INT:errored"]}`,
+			).Replace(raw)))
+			testutil.FailErr(t, "decode "+name, err)
+			testutil.FailErr(t, "run "+name, runner.RunFixture(t.Context(), fx))
 		})
 	}
 
