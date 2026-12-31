@@ -382,8 +382,12 @@ func checkSpawnSubset(_ CatalogValidateOptions, reg *workflowdef.Registry) []api
 }
 
 // checkSurfaceProgress validates progress-gated surfaces.
-func checkSurfaceProgress() []api.ComposeValidationError {
-	surfaces, err := compileSurfacePlans(1)
+func checkSurfaceProgress(opts CatalogValidateOptions) []api.ComposeValidationError {
+	compile := surface.CompileToolPlans
+	if opts.surfacePlans != nil {
+		compile = opts.surfacePlans
+	}
+	surfaces, err := compile(1)
 	if err != nil {
 		return nil
 	}

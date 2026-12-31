@@ -139,9 +139,7 @@ func TestPostRedirectGetHTMLRecognizedAsRemotePage(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			prev := doOutboundHTTP
-			t.Cleanup(func() { doOutboundHTTP = prev })
-			doOutboundHTTP = func(ctx context.Context, req outboundhttp.Request) (outboundhttp.Response, error) {
+			exchange := func(ctx context.Context, req outboundhttp.Request) (outboundhttp.Response, error) {
 				if req.BeforeHopRequest != nil {
 					if err := req.BeforeHopRequest(ctx, outboundhttp.HopRequest{URL: postURL, Method: http.MethodPost}); err != nil {
 						return outboundhttp.Response{}, err
@@ -183,7 +181,7 @@ func TestPostRedirectGetHTMLRecognizedAsRemotePage(t *testing.T) {
 			defer scope.Close()
 			ex, err := Perform(ctx, Deps{Boundary: testBoundary()}, args, tools.ToolContext{
 				Identity: tools.InvocationIdentity{Agent: toolprofiles.DefaultToolProfileID},
-			}, ExchangeOptions{})
+			}, ExchangeOptions{do: exchange})
 			testutil.FailErr(t, "perform", err)
 			if ex.RemotePage != tc.wantRemotePage {
 				t.Fatalf("RemotePage = %v, want %v (final=%s)", ex.RemotePage, tc.wantRemotePage, ex.FinalURL)

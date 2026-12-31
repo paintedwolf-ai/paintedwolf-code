@@ -14,9 +14,24 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// pollWait is the blocking poll(2) call in waitFDReadable; tests override it
-// to synchronize cancellation strictly after the pre-poll context checks.
-var pollWait = unix.Poll
+// Tests act strictly after the context checks of waitFDReadable, just before it
+// blocks in poll(2), and see what woke it.
+var (
+	testHookBeforePoll func()
+	testHookAfterPoll  func([]unix.PollFd)
+)
+
+// pollWait blocks until a descriptor is ready.
+func pollWait(fds []unix.PollFd) error {
+	if testHookBeforePoll != nil {
+		testHookBeforePoll()
+	}
+	_, err := unix.Poll(fds, -1)
+	if testHookAfterPoll != nil && err == nil {
+		testHookAfterPoll(fds)
+	}
+	return err
+}
 
 func pollFD(fd uintptr) (int32, error) {
 	if fd > math.MaxInt32 {
@@ -172,7 +187,7 @@ func waitFDReadable(ctx, scopeCtx context.Context, fd int32) error {
 				waitErr = io.EOF
 				return
 			}
-			_, perr := pollWait(fds, -1)
+			perr := pollWait(fds)
 			if perr != nil {
 				if errors.Is(perr, syscall.EINTR) {
 					continue

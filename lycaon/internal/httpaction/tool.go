@@ -101,6 +101,9 @@ type ExchangeOptions struct {
 	// Dial replaces the resolve argument: address and connect-to overrides
 	// pass the same loopback authority and destination policy as the URL.
 	Dial []outboundhttp.ResolveMapping
+
+	// do replaces the transport in tests that need a remote host. Nil sends the request.
+	do func(context.Context, outboundhttp.Request) (outboundhttp.Response, error)
 }
 
 // Exchange is a command frontend's unmodified response. Presentation and
@@ -554,14 +557,16 @@ func send(
 	}
 	req.PreserveHeaderValues = opts.PreserveHeaderValues
 	req.ConnectTimeout, req.WireHeaders, req.TLS = opts.ConnectTimeout, opts.WireHeaders, opts.TLS
-	resp, err := doOutboundHTTP(ctx, req)
+	do := outboundhttp.Do
+	if opts.do != nil {
+		do = opts.do
+	}
+	resp, err := do(ctx, req)
 	if err != nil {
 		return resp, nil, err
 	}
 	return resp, loopbackObs.settle(ctx, tctx, spec, resp), nil
 }
-
-var doOutboundHTTP = outboundhttp.Do
 
 // sendReject maps a typed transport failure.
 func sendReject(ctx context.Context, err error) *toolrejection.ToolReject {

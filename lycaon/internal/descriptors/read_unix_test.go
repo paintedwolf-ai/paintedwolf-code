@@ -17,7 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// waitForBlockingPoll hooks pollWait so the test acts only after waitFDReadable
+// waitForBlockingPoll hooks the poll so the test acts only after waitFDReadable
 // has passed its pre-poll ctx.Err()/scopeCtx.Err() checks and is entering
 // unix.Poll(fds, -1). It returns a channel closed on entry and a channel that
 // receives the revents observed when poll(2) wakes.
@@ -26,20 +26,18 @@ func waitForBlockingPoll(t *testing.T) (entering <-chan struct{}, woke <-chan [2
 	enterCh := make(chan struct{})
 	wokeCh := make(chan [2]int16, 1)
 	var once, restoreOnce sync.Once
-	orig := pollWait
 	restore = func() {
-		restoreOnce.Do(func() { pollWait = orig })
+		restoreOnce.Do(func() { testHookBeforePoll, testHookAfterPoll = nil, nil })
 	}
-	pollWait = func(fds []unix.PollFd, timeout int) (int, error) {
-		once.Do(func() { close(enterCh) })
-		n, err := orig(fds, timeout)
-		if err == nil && len(fds) == 2 {
-			select {
-			case wokeCh <- [2]int16{fds[0].Revents, fds[1].Revents}:
-			default:
-			}
+	testHookBeforePoll = func() { once.Do(func() { close(enterCh) }) }
+	testHookAfterPoll = func(fds []unix.PollFd) {
+		if len(fds) != 2 {
+			return
 		}
-		return n, err
+		select {
+		case wokeCh <- [2]int16{fds[0].Revents, fds[1].Revents}:
+		default:
+		}
 	}
 	t.Cleanup(restore)
 	return enterCh, wokeCh, restore

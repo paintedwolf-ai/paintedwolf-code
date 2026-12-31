@@ -132,14 +132,14 @@ func TestOneEntryRenameIsNotCommittedBeforeItsContentIsWritten(t *testing.T) {
 			root := t.TempDir()
 			testutil.FailErr(t, "seed old name", os.WriteFile(filepath.Join(root, "readme.md"), before.Content, 0o600))
 			failures := tc.failedSyncs
-			renameEntry = func(from, to fseffect.Location, identity string) error {
-				if err := fseffect.ReplaceByRelocateGuarded(from, to, identity); err != nil || failures == 0 {
-					return err
+			testHookAfterRename = func() error {
+				if failures == 0 {
+					return nil
 				}
 				failures--
 				return &fseffect.PublicationError{Result: fseffect.Result{Publication: fseffect.PublicationReplaced}, Cause: syscall.EIO}
 			}
-			t.Cleanup(func() { renameEntry = fseffect.ReplaceByRelocateGuarded })
+			t.Cleanup(func() { testHookAfterRename = nil })
 			pub, err := (step{file: File{RootPath: root, Mode: 0o600}, before: before, after: tc.after}).renameThenWrite()
 			if pub != tc.want || !errors.Is(err, syscall.EIO) {
 				t.Fatalf("rename = (%v, %v), want (%v, %v)", pub, err, tc.want, syscall.EIO)
@@ -179,10 +179,7 @@ func TestOneEntryRenameLeavesAFileSavedMeanwhile(t *testing.T) {
 			save(t, root, "readme.md", "theirs")
 		}, fseffect.PublicationNotCommitted, "readme.md", "theirs"},
 		{"between the content check and the rename", func(t *testing.T, root string) {
-			renameEntry = func(from, to fseffect.Location, identity string) error {
-				save(t, root, "readme.md", "theirs")
-				return fseffect.ReplaceByRelocateGuarded(from, to, identity)
-			}
+			testHookBeforeRename = func() { save(t, root, "readme.md", "theirs") }
 		}, fseffect.PublicationNotCommitted, "readme.md", "theirs"},
 		{"between the rename and the new content", func(t *testing.T, root string) {
 			testHookBetweenWrites = func() { save(t, root, "README.md", "theirs") }
@@ -192,7 +189,7 @@ func TestOneEntryRenameLeavesAFileSavedMeanwhile(t *testing.T) {
 			root := t.TempDir()
 			before, after := version("readme.md", "old"), version("README.md", "new")
 			testutil.FailErr(t, "seed old name", os.WriteFile(filepath.Join(root, "readme.md"), before.Content, 0o600))
-			t.Cleanup(func() { renameEntry, testHookBetweenWrites = fseffect.ReplaceByRelocateGuarded, nil })
+			t.Cleanup(func() { testHookBeforeRename, testHookBetweenWrites = nil, nil })
 			tc.arrange(t, root)
 			pub, err := (step{file: File{RootPath: root, Mode: 0o600}, before: before, after: after}).renameThenWrite()
 			if err == nil || pub != tc.want {

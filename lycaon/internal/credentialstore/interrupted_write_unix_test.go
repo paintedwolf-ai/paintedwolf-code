@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -30,19 +29,16 @@ func TestInterruptedCiphertextReplacementPreservesCommittedNamespaces(t *testing
 	case "writer":
 		// Interrupt the production backend commit inside fseffect.Replace after
 		// the first 64 bytes of real encrypted ciphertext reach the staged file.
-		origReplace := replaceVaultFile
-		replaceVaultFile = func(req fseffect.ReplaceRequest) (fseffect.Result, error) {
-			raw, err := io.ReadAll(req.Source)
-			if err != nil {
-				return fseffect.Result{}, err
-			}
+		backend := newDevelopmentBackend(path, NamespaceManagedSecrets).(*namespaceBackend)
+		backend.vault.ciphertextSource = func(source io.Reader) io.Reader {
+			raw, err := io.ReadAll(source)
+			testutil.FailErr(t, "read ciphertext", err)
 			if len(raw) <= 64 {
 				t.Fatalf("committed ciphertext too short: %d bytes", len(raw))
 			}
-			req.Source = io.MultiReader(bytes.NewReader(raw[:64]), ciphertextBarrier{os.Stdin})
-			return origReplace(req)
+			return io.MultiReader(bytes.NewReader(raw[:64]), ciphertextBarrier{os.Stdin})
 		}
-		err := newDevelopmentBackend(path, NamespaceManagedSecrets).Set("next", "fixture")
+		err := backend.Set("next", "fixture")
 		t.Fatalf("production commit returned before interruption: %v", err)
 	}
 	dir := t.TempDir()

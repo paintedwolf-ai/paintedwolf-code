@@ -14,14 +14,19 @@ import (
 const noEngineMessage = "no verified bundled text recognizer: stage one with ./task den:stage-engine -- --ocr-only, " +
 	"or point LYCAON_OCR_ROOT at a staged ocr directory"
 
-var resolveEngine = ocrengine.Resolve
-
 // SkipIfNoEngine skips a test on a machine without a verified engine, or fails
 // it when LYCAON_OCR_REQUIRED=1 says a skip would hide missing coverage.
 func SkipIfNoEngine(t testing.TB) {
 	t.Helper()
 	configureStaged(t)
-	if _, err := resolveEngine(); err == nil {
+	_, err := ocrengine.Resolve()
+	requireEngine(t, err)
+}
+
+// requireEngine ends the test unless the engine resolved.
+func requireEngine(t testing.TB, resolveErr error) {
+	t.Helper()
+	if resolveErr == nil {
 		return
 	}
 	if os.Getenv(ocrengine.EnvRequired) == "1" {
