@@ -269,7 +269,7 @@ if [[ "${GO_RAW}" != "${TMP_RAW}" ]]; then
   cp "${GO_RAW}" "${TMP_RAW}"
 fi
 
-DIGEST_ARGS=(--name "${NAME}" --process-rc "${GO_RC}" --raw-log "${RAW#${ARTIFACT_ROOT}/}")
+DIGEST_ARGS=(--name "${NAME}" --process-rc "${GO_RC}" --raw-log "${RAW#${ARTIFACT_ROOT}/}" --manifest "${MANIFEST}")
 if [[ -n "${REPLAY_MANIFEST}" ]]; then
   DIGEST_ARGS+=(--replay-manifest "${REPLAY_MANIFEST}")
 fi

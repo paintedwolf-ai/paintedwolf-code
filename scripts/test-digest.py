@@ -10,7 +10,12 @@ import re
 import sys
 from collections import defaultdict
 
-from verification_results import GO_EXECUTED_ACTIONS, GO_TERMINAL_ACTIONS
+from verification_results import (
+    GO_EXECUTED_ACTIONS,
+    GO_TERMINAL_ACTIONS,
+    is_filtered_go_argv,
+    missing_required_children,
+)
 from verification_timings import seconds, write_slowest
 
 
@@ -304,10 +309,24 @@ def main(argv: list[str]) -> int:
         "--replay-manifest",
         help="path to the prior failed run manifest.json to verify every recorded failure ran and passed",
     )
+    parser.add_argument(
+        "--manifest",
+        help="path to the current run manifest.json for required full-run child verification",
+    )
     args = parser.parse_args(argv)
 
     raw_path = args.raw_log
     last_run_dir = os.environ.get("LAST_RUN_DIR")
+    filtered_run = False
+    if args.manifest and os.path.isfile(args.manifest):
+        try:
+            with open(args.manifest, encoding="utf-8") as fh:
+                manifest_data = json.load(fh)
+            if isinstance(manifest_data, dict):
+                filtered_run = is_filtered_go_argv(manifest_data.get("go_argv"))
+        except (OSError, ValueError):
+            filtered_run = False
+    events: list[dict] = []
 
     output: dict[tuple[str, str], list[str]] = defaultdict(list)
     failed_output: dict[tuple[str, str], list[str]] = defaultdict(list)
@@ -346,6 +365,7 @@ def main(argv: list[str]) -> int:
             build_errors.append("Invalid test event: " + line)
             continue
 
+        events.append(ev)
         pkg = ev.get("Package", "")
         test = ev.get("Test", "")
         action = ev.get("Action", "")
@@ -398,6 +418,11 @@ def main(argv: list[str]) -> int:
                 failed_output[key].extend(output.pop(key, []))
             else:
                 failed_pkgs.add(pkg)
+
+    for pkg, children in missing_required_children(events, filtered=filtered_run).items():
+        for child in children:
+            failed_tests.append((pkg, child))
+            failed_output[(pkg, child)].append(f"required child subtest {child} did not pass")
 
     if not packages_seen:
         build_errors.append("No package results were captured; verification is incomplete")

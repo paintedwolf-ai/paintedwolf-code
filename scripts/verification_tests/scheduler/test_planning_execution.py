@@ -520,6 +520,50 @@ class PlanningTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assertFalse(package_results(raw, 0, 0)["completed"])
 
+    def test_missing_required_children_invalidates_only_its_own_package(self):
+        required = {"pkg/a": ("TestParent/child_one", "TestParent/child_two")}
+        mixed_raw = "\n".join(json.dumps(event) for event in [
+            {"Package": "pkg/a", "Test": "TestParent/child_one", "Action": "pass"},
+            {"Package": "pkg/a", "Test": "TestParent/child_two", "Action": "skip"},
+            {"Package": "pkg/a", "Test": "TestParent", "Action": "pass"},
+            {"Package": "pkg/a", "Action": "pass"},
+            {"Package": "pkg/b", "Action": "fail"},
+            {"Package": "pkg/c", "Action": "pass"},
+        ])
+        mixed = package_results(mixed_raw, 1, 1, required_by_package=required)
+        self.assertTrue(mixed["completed"])
+        self.assertEqual(mixed["packages"], {"pkg/a": "fail", "pkg/b": "fail", "pkg/c": "pass"})
+        self.assertEqual(mixed["missing_required_children"], {"pkg/a": ["TestParent/child_two"]})
+
+        alone_raw = "\n".join(json.dumps(event) for event in [
+            {"Package": "pkg/a", "Test": "TestParent/child_one", "Action": "pass"},
+            {"Package": "pkg/a", "Action": "pass"},
+            {"Package": "pkg/c", "Action": "pass"},
+        ])
+        alone = package_results(alone_raw, 0, 1, required_by_package=required)
+        self.assertTrue(alone["completed"])
+        self.assertEqual(alone["packages"], {"pkg/a": "fail", "pkg/c": "pass"})
+
+        filtered = package_results(alone_raw, 0, 0, required_by_package=required, filtered=True)
+        self.assertTrue(filtered["completed"])
+        self.assertEqual(filtered["packages"], {"pkg/a": "pass", "pkg/c": "pass"})
+        self.assertNotIn("missing_required_children", filtered)
+
+        # Also verify the real manifest-bound package through test-digest.py.
+        digest_script = SCRIPT.parent / "test-digest.py"
+        wea_raw = "\n".join(json.dumps(event) for event in [
+            {"Package": "github.com/lycaon/lycaon/test/wea", "Test": "TestWEATB06E06RewindBlockersAndBoundaries/blocker_working_file_changed", "Action": "skip"},
+            {"Package": "github.com/lycaon/lycaon/test/wea", "Action": "pass"},
+            {"Package": "github.com/lycaon/lycaon/pkg/other", "Action": "pass"},
+        ])
+        proc = subprocess.run(
+            [sys.executable, str(digest_script), "--name", "wea", "--process-rc", "0"],
+            input=wea_raw, text=True, capture_output=True,
+        )
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("blocker_working_file_changed", proc.stdout)
+        self.assertNotIn("pkg/other", proc.stdout)
+
     def test_a_large_follower_does_not_expand_a_small_oldest_request_without_bound(self):
         stage = planning.expand(["test:digest"])[0]
         oldest = ({}, stage, ["a"])
