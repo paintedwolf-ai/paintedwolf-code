@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/sqlshape"
+	"github.com/lycaon/lycaon/internal/watch"
 )
 
 // faultyStore wraps a real SQLStore to inject deterministic persistence faults
@@ -18,6 +19,7 @@ type faultyStore struct {
 	inner          *SQLStore
 	mu             sync.Mutex
 	failCommitEval error
+	commits        int // how often an answer was to be stored
 	failCommitPres error
 	failCancel     error
 }
@@ -29,6 +31,7 @@ func (f *faultyStore) RegisterAtomic(ctx context.Context, sub *Subscription, owe
 func (f *faultyStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope, settles EvaluationSettles) error {
 	f.mu.Lock()
 	err := f.failCommitEval
+	f.commits++
 	f.mu.Unlock()
 	if err != nil {
 		return err
@@ -173,7 +176,7 @@ func TestEvaluationFaultMatrixPreservesLiveStateAndRecovers(t *testing.T) {
 	// Clear CommitEvaluationAtomic fault, inject CommitPresentation fault -> commits durably, presentation uncommitted.
 	fStore.failCommitEval = nil
 	fStore.failCommitPres = errors.New("pres commit failed")
-	clk.Advance(retryDelays[0])
+	clk.Advance(watch.RetryDelay(0))
 	eng.StepScheduler(t.Context())
 	if len(deliveries) != 1 {
 		t.Fatalf("expected 1 delivery on retry, got %d", len(deliveries))
@@ -228,7 +231,7 @@ func TestEvaluationFaultMatrixPreservesLiveStateAndRecovers(t *testing.T) {
 	}
 
 	fStore.failCommitEval = nil
-	clk.Advance(retryDelays[0])
+	clk.Advance(watch.RetryDelay(0))
 	engOcc.StepScheduler(t.Context())
 	if occSub.Occurrences.ExaminedThrough != 1 || occSub.Occurrences.DeliveredThrough != 1 || len(occDeliveries) != 1 {
 		t.Fatalf("retry did not commit/deliver occurrence: examined=%d delivered=%d deliveries=%d",
@@ -419,7 +422,7 @@ func TestNarrowedVisibilityAndDurableCancelGuardWithRestart(t *testing.T) {
 
 	// The retry still tells of the changed view.
 	fStore.failCommitEval = nil
-	clk.Advance(retryDelays[0])
+	clk.Advance(watch.RetryDelay(0))
 	eng.StepScheduler(t.Context())
 	if len(deliveries) != 1 || deliveries[0].Reason != DeliveryBasisChanged {
 		t.Fatalf("retry lost narrowed visibility facts: %+v", deliveries)
@@ -502,9 +505,96 @@ func TestFailedKeyAccessPreservesBaselineAndPositionUntilRecovery(t *testing.T) 
 	keys.mu.Lock()
 	keys.err = nil
 	keys.mu.Unlock()
-	clk.Advance(retryDelays[0])
+	clk.Advance(watch.RetryDelay(0))
 	eng.StepScheduler(t.Context())
 	if len(deliveries) != 1 || deliveries[0].Change == nil || deliveries[0].Change.Added != 1 {
 		t.Fatalf("expected added=1 after key provider recovery, got %+v", deliveries)
 	}
+}
+
+// A store that keeps failing is asked ever more rarely, and again at once when it
+// takes a change of what the watch reads.
+func TestAWatchDoesNotPressAFailingStore(t *testing.T) {
+	w := newFaultyWatch(t)
+	w.store.failCommitEval = errors.New("disk full")
+	w.change(t)
+	for end := w.clock.Now().Add(time.Hour); ; w.engine.StepScheduler(t.Context()) {
+		next, ok := w.engine.NextStep()
+		if !ok || next.After(end) {
+			break
+		}
+		if wait := next.Sub(w.clock.Now()); wait > 0 {
+			w.clock.Advance(wait)
+		}
+	}
+	// After 1, 2, 4, 8, 16 and 32 seconds it is once a minute.
+	if want := 1 + 6 + 58; w.store.commits != want {
+		t.Fatalf("the store was asked %d times in an hour, want %d", w.store.commits, want)
+	}
+	w.store.failCommitEval = nil
+	w.change(t)
+	if len(w.told) != 1 {
+		t.Fatalf("%d fires after the store works again, want one at once", len(w.told))
+	}
+}
+
+// A fire that a message shows while it is taken back is no failure of the store.
+func TestAFireShownMeanwhileDoesNotDelayTheNextLook(t *testing.T) {
+	w := newFaultyWatch(t)
+	w.store.failCommitEval = ErrFireShown
+	w.change(t)
+	w.store.failCommitEval = nil
+	w.engine.StepScheduler(t.Context())
+	if w.store.commits != 2 || len(w.told) != 1 {
+		t.Fatalf("%d attempts and %d fires, want the second attempt at once with one fire", w.store.commits, len(w.told))
+	}
+}
+
+// faultyWatch is a one-time watch on a condition that change makes true.
+type faultyWatch struct {
+	engine *Engine
+	store  *faultyStore
+	clock  *manualClock
+	told   []DeliveryEnvelope
+	rev    int64
+}
+
+func newFaultyWatch(t *testing.T) *faultyWatch {
+	t.Helper()
+	w := &faultyWatch{clock: &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}}
+	w.store = &faultyStore{inner: storeOn(openQueryEngineTestDB(t), w.clock)}
+	source := StoreKey{Store: "main", Table: "scan_findings"}
+	w.engine = NewEngine(Config{
+		BootID: "b1", Clock: w.clock, Catalog: baseCatalog(), KeyProvider: staticKeyProvider{key: []byte("k")}, Store: w.store,
+		Evaluator: &mockEvaluator{
+			validateOK: true,
+			authFn: func(RouteContext, sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {
+				return sqlshape.AuthorizerFacts{Compiled: true, Reads: []sqlshape.AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}}}
+			},
+			evalFn: func(RouteContext, *Subscription) (EvalSnapshot, error) {
+				snap := EvalSnapshot{Columns: []string{"id"}, Complete: true, Position: NewPositionVector(), WallClock: w.clock.Now()}
+				snap.Position.Entries[source] = w.rev
+				if w.rev > 0 {
+					snap.Rows = []Row{{Values: []sqlshape.ParamValue{sqlshape.TextParam("f1")}}}
+				}
+				return snap, nil
+			},
+		},
+		Arbiter: offeredTo(func(env DeliveryEnvelope) error { w.told = append(w.told, env); return nil }),
+	})
+	_, refusal, err := w.engine.Register(t.Context(), RegisterInput{
+		WatchID: "w-faulty", Handle: "watch#faulty", Route: RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v1"},
+		Request: sqlshape.AnalyzeRequest{SQL: "SELECT id FROM scan_findings", Mode: sqlshape.ModeSatisfied},
+	})
+	if err != nil || refusal != nil {
+		t.Fatalf("register: %+v, %v", refusal, err)
+	}
+	return w
+}
+
+func (w *faultyWatch) change(t *testing.T) {
+	t.Helper()
+	w.rev++
+	w.engine.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}})
+	w.engine.StepScheduler(t.Context())
 }

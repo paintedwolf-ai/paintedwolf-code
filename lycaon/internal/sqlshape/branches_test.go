@@ -42,6 +42,8 @@ func TestACompoundWithoutSomeBranchesReturnsTheRowsOfTheOthers(t *testing.T) {
 		"SELECT n FROM a WHERE n < ? UNION SELECT n FROM b WHERE n < ? UNION ALL SELECT n FROM c WHERE n > ? ORDER BY n",
 		"SELECT n FROM a WHERE n < ? UNION ALL SELECT n FROM b WHERE n < ? UNION SELECT n FROM c WHERE n > ? ORDER BY n;",
 		"WITH small(n) AS (SELECT n FROM a WHERE n < ?) SELECT n FROM small UNION ALL SELECT n FROM (SELECT n FROM b UNION SELECT n FROM b) WHERE n < ? UNION ALL SELECT n FROM c WHERE n > ? ORDER BY 1 LIMIT 3",
+		"SELECT n FROM a WHERE n < ?1 UNION ALL SELECT n FROM b WHERE n > ?3 UNION ALL SELECT n FROM c WHERE n < ?2 AND n < ?1 ORDER BY n",
+		"SELECT n FROM a WHERE n < ?2 UNION ALL SELECT n FROM b WHERE n > ? UNION ALL SELECT n FROM c WHERE n < ?1 ORDER BY n",
 	} {
 		compound, ok := SplitCompound(statement)
 		if !ok || compound.Branches() != 3 {

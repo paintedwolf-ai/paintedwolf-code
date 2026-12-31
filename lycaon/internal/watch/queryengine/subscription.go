@@ -70,8 +70,9 @@ type OccurrenceProgress struct {
 
 // Retry counts what went wrong since the last evaluation that succeeded.
 type Retry struct {
-	SQLFailures int
-	At          time.Time // no evaluation before
+	SQLFailures  int
+	HostFailures int       // of the store or another part of the host, not of the query
+	At           time.Time // no evaluation before
 }
 
 // PendingWork is what an evaluation still has to look at.

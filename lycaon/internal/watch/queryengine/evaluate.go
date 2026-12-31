@@ -3,7 +3,9 @@ package queryengine
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync/atomic"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sqlshape"
@@ -167,13 +169,18 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 		committed = v.authorityFailed(ctx, sub, err)
 		return
 	}
-	if err != nil {
+	if errors.Is(err, ErrAuthorityOutage) {
 		v.live.postpone(sub)
+		return
+	}
+	if err != nil {
+		v.hostFailed(ctx, sub, err)
 		return
 	}
 	stale, release, err := v.deliveries.stale(ctx, sub.WatchID, live.VisibilityFingerprint)
 	defer release()
 	if err != nil {
+		v.hostFailed(ctx, sub, err)
 		return
 	}
 	viewChanged := len(stale) > 0 || live.VisibilityFingerprint != sub.Route.VisibilityFingerprint
@@ -200,6 +207,7 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 	sub.Full = false
 	v.live.mu.Unlock()
 	if err != nil {
+		v.hostFailed(ctx, sub, err)
 		return
 	}
 
@@ -228,6 +236,7 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 	// Taken back before the read, which then includes what is owed again.
 	takenBack, freed, err := v.deliveries.takeBack(ctx, cand, stale)
 	if err != nil {
+		v.hostFailed(ctx, sub, err)
 		return
 	}
 
@@ -269,6 +278,7 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 		return
 	}
 	if vErr != nil {
+		v.hostFailed(ctx, sub, vErr)
 		return
 	}
 	if !valid || snap.awaitsSource() && !tells(cand, snap) {
@@ -287,6 +297,7 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 	var key []byte
 	if cand.Analysis.Mode == sqlshape.ModeChange {
 		if key, err = v.watchKey(ctx, sub.WatchID); err != nil {
+			v.hostFailed(ctx, sub, err)
 			return
 		}
 	}
@@ -345,7 +356,9 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 	// Persist the isolated candidate and its pending fires before publishing.
 	if v.store != nil {
 		if err := v.store.CommitEvaluationAtomic(ctx, cand, envelopes, EvaluationSettles{TakenBack: takenBack, Held: goesOn}); err != nil {
-			if errors.Is(err, errSubscriptionPaused) {
+			// A fire that a message showed meanwhile is told, so the next look, at
+			// once, does not take it back.
+			if errors.Is(err, errSubscriptionPaused) || errors.Is(err, ErrFireShown) {
 				owed = true
 				return
 			}
@@ -358,7 +371,7 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 				committed = true
 				return
 			}
-			// Persistence failed: live sub stays untouched; defer restores the full pending facts.
+			v.hostFailed(ctx, sub, err)
 			return
 		}
 	}
@@ -407,6 +420,26 @@ func (v *evaluations) authorityFailed(ctx context.Context, sub *Subscription, er
 	}
 	v.live.postpone(sub)
 	return false
+}
+
+// hostFailed puts off a look that the host could not finish. A change of what the
+// query reads brings it back earlier.
+func (v *evaluations) hostFailed(ctx context.Context, sub *Subscription, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	v.live.mu.Lock()
+	failures := sub.Retry.HostFailures
+	delay := watch.RetryDelay(failures)
+	sub.Retry.HostFailures++
+	sub.Retry.At = v.live.clock.Now().Add(delay)
+	v.live.mu.Unlock()
+	switch {
+	case failures == 0:
+		slog.WarnContext(ctx, "a watched query could not be looked at", "watch_id", sub.WatchID, "error", err, "retry_after", delay)
+	case delay == time.Minute && watch.RetryDelay(failures-1) < delay:
+		slog.ErrorContext(ctx, "a watched query still cannot be looked at", "watch_id", sub.WatchID, "error", err, "retry_after", delay)
+	}
 }
 
 func (v *evaluations) sqlFailed(ctx context.Context, sub *Subscription) bool {

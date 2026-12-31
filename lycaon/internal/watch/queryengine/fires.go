@@ -202,7 +202,7 @@ func (b fireBuilder) occurrences(sub *Subscription, snap EvalSnapshot, unread in
 
 	// What is owed beyond this page stays owed. The rest is told here, or gone.
 	sub.Occurrences.Owed = slices.DeleteFunc(slices.Clone(sub.Occurrences.Owed), func(r Row) bool {
-		return !snap.HasMorePages || r.OccurrenceSeq <= snap.Rows[len(snap.Rows)-1].OccurrenceSeq
+		return !snap.HasMorePages || len(snap.Rows) > 0 && r.OccurrenceSeq <= snap.Rows[len(snap.Rows)-1].OccurrenceSeq
 	})
 	if len(newRows) == 0 {
 		return nil

@@ -277,3 +277,24 @@ func questions(t *testing.T, store *db.Store, write func(*sql.Tx) error) {
 	testutil.FailErr(t, "write ledger", write(tx))
 	testutil.FailErr(t, "commit", tx.Commit())
 }
+
+// Minutes that a clock change skips are due together, so a look may end between
+// them. The next one goes on after the last one read.
+func TestALookGoesOnInsideASkippedHour(t *testing.T) {
+	f := newWatchEngineFixture(t)
+	number := func(hour, minute int) int64 { return time.Date(2027, 3, 14, hour, minute, 0, 0, time.UTC).Unix() / 60 }
+	f.clock.now = time.Date(2027, 3, 14, 7, 5, 0, 0, time.UTC)
+	req := f.request("$db/records.db", "SELECT seq, epoch FROM calendar WHERE zone = 'America/New_York'")
+	req.Mode = sqlshape.ModeOccurrence
+	sub := f.subscription(t, req)
+	sub.Occurrences.Epoch, sub.Occurrences.ExaminedThrough = "America/New_York", number(2, 20)
+	snap, err := f.evaluator.Evaluate(t.Context(), f.route, sub)
+	testutil.FailErr(t, "look", err)
+	var want []int64
+	for next := number(2, 21); next <= number(3, 5); next++ {
+		want = append(want, next)
+	}
+	if got := occurrenceNumbers(snap); !slices.Equal(got, want) {
+		t.Fatalf("read %v, want %v", got, want)
+	}
+}

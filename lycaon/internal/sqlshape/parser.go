@@ -155,9 +155,8 @@ func (FuncCallExpr) exprNode() {}
 
 // parser parses the strict allowlisted SQL grammar.
 type parser struct {
-	tokens     []Token
-	pos        int
-	paramIndex int
+	tokens []Token
+	pos    int
 }
 
 // ParseStrict parses tokens under the strict allowlisted grammar.
@@ -743,14 +742,7 @@ func (p *parser) parsePrimary() (Expr, error) {
 		return LiteralExpr{Value: v}, nil
 	case TokParam:
 		p.pos++
-		idx := p.paramIndex
-		if len(tok.Raw) > 1 {
-			if n, err := strconv.Atoi(tok.Raw[1:]); err == nil && n >= 1 {
-				idx = n - 1
-			}
-		}
-		p.paramIndex++
-		return ParamExpr{Index: idx}, nil
+		return ParamExpr{Index: tok.Param - 1}, nil
 	case TokIdent, TokQuotedIdent:
 		if tok.Kind == TokIdent {
 			switch tok.Upper {

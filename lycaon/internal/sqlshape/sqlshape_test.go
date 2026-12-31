@@ -1,7 +1,12 @@
 package sqlshape
 
 import (
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type stubCatalog struct {
@@ -568,6 +573,94 @@ func TestChangeKeyIdentifiesEveryTableOccurrence(t *testing.T) {
 		}})
 		if (refusal == nil) != tc.proven || refusal != nil && refusal.Reason != RefusalTransitionKey {
 			t.Errorf("%s: refused with %v, want key proven %t", tc.statement, refusal, tc.proven)
+		}
+	}
+}
+
+// Nothing wakes a watch for the time in these places, so it may not depend on it.
+func TestAWatchThatDependsOnTheTimeIsRefusedWhereverItReadsIt(t *testing.T) {
+	joined := "SELECT f.id FROM scan_findings f JOIN process_details p ON %s"
+	for name, c := range map[string]struct {
+		sql    string
+		reason RefusalReason
+	}{
+		"a time function in a join":            {fmt.Sprintf(joined, "p.id = f.id AND datetime('now') > f.state"), RefusalClockDependent},
+		"a clock column in a join":             {fmt.Sprintf(joined, "p.quiet_ms > f.line_no"), RefusalTimeShape},
+		"a snapshot column in a join":          {"SELECT f.id FROM scan_findings f JOIN calls c ON c.site_id = f.id", RefusalSnapshotScopedID},
+		"a time function in the order":         {"SELECT id FROM scan_findings ORDER BY state > datetime('now')", RefusalClockDependent},
+		"a clock column in the order":          {"SELECT id FROM process_details ORDER BY quiet_ms / 1000", RefusalTimeShape},
+		"a snapshot column in the order":       {"SELECT path FROM calls ORDER BY site_id", RefusalSnapshotScopedID},
+		"a time function in a nested order":    {"SELECT id FROM scan_findings WHERE EXISTS (SELECT 1 FROM calls ORDER BY datetime('now'))", RefusalClockDependent},
+		"a join and an order without the time": {fmt.Sprintf(joined, "p.id = f.id") + " ORDER BY f.state", ""},
+	} {
+		facts := AuthorizerFacts{Compiled: true}
+		for relation, columns := range map[string][]string{
+			"scan_findings": {"id", "state", "line_no"}, "process_details": {"id", "quiet_ms"}, "calls": {"site_id", "path"},
+		} {
+			if strings.Contains(c.sql, relation) {
+				for _, column := range columns {
+					facts.Reads = append(facts.Reads, AuthorizerRead{Schema: "main", Relation: relation, Column: column})
+				}
+			}
+		}
+		_, ref := Analyze(AnalyzeRequest{SQL: c.sql, Mode: ModeSatisfied}, testCatalog(), facts)
+		var got RefusalReason
+		if ref != nil {
+			got = ref.Reason
+		}
+		if got != c.reason {
+			t.Errorf("%s: refused for %q (%+v), want %q", name, got, ref, c.reason)
+		}
+	}
+}
+
+// A column without a name cannot be found in the order, so rows may still tie.
+func TestAnOrderOverAnUnnamedColumnIsNotTotal(t *testing.T) {
+	for columns, total := range map[string]bool{"state, line_no + 1": false, "state, line_no": false, "state": true} {
+		_, ref := Analyze(
+			AnalyzeRequest{SQL: "SELECT " + columns + " FROM scan_findings ORDER BY state LIMIT 5", Mode: ModeChange, On: []Transition{TransitionAdded}},
+			testCatalog(),
+			AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "state"}, {Schema: "main", Relation: "scan_findings", Column: "line_no"}}},
+		)
+		if (ref == nil) != total || ref != nil && ref.Reason != RefusalUnstableOrder {
+			t.Errorf("%q gives %+v, want total=%t", columns, ref, total)
+		}
+	}
+}
+
+func TestACalendarNamesItsTimesAsText(t *testing.T) {
+	for times, admitted := range map[string]bool{"'09:00', '10:30'": true, "'09:00', 540, 541, 542, 543, 544, 545, 546, 547, 548": false} {
+		_, ref := Analyze(
+			AnalyzeRequest{SQL: "SELECT seq, epoch FROM calendar WHERE time IN (" + times + ")", Mode: ModeOccurrence},
+			testCatalog(),
+			AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{{Schema: "main", Relation: "calendar", Column: "seq"}, {Schema: "main", Relation: "calendar", Column: "time"}}},
+		)
+		if (ref == nil) != admitted || ref != nil && ref.Reason != RefusalTimeShape {
+			t.Errorf("times %s give %+v, want admitted=%t", times, ref, admitted)
+		}
+	}
+}
+
+// Placeholders have the numbers that SQLite gives them.
+func TestPlaceholdersAreNumberedAsInSQLite(t *testing.T) {
+	for statement, want := range map[string][]int{
+		"SELECT ?, ?": {1, 2}, "SELECT ?2, ?": {2, 3}, "SELECT ?1, ?, ?1, ?": {1, 2, 1, 3},
+	} {
+		tokens, err := Lex(statement)
+		testutil.FailErr(t, statement, err)
+		var got []int
+		for _, tok := range tokens {
+			if tok.Kind == TokParam {
+				got = append(got, tok.Param)
+			}
+		}
+		if !slices.Equal(got, want) || CountParamPlaceholders(tokens) != slices.Max(want) {
+			t.Errorf("%s: numbers %v for %d values, want %v", statement, got, CountParamPlaceholders(tokens), want)
+		}
+	}
+	for _, statement := range []string{"SELECT ?0", "SELECT ?99999999999999999999"} {
+		if _, err := Lex(statement); err == nil {
+			t.Errorf("%s was read", statement)
 		}
 	}
 }

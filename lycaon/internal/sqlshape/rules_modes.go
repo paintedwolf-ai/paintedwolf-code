@@ -30,10 +30,7 @@ func checkAST(req AnalyzeRequest, ast *QueryAST, specs map[string]RelationSpec, 
 			out.OrderByColumns = append(out.OrderByColumns, strings.ToLower(col.Column))
 		}
 		if len(ast.Branches) > 0 {
-			aliases := branchAliases(ast.Branches[0])
-			if isClockColumnRef(oi.Expr, aliases, specs) {
-				rc.add(Refusal{Reason: RefusalTimeShape})
-			}
+			checkTimelessExpr(oi.Expr, branchAliases(ast.Branches[0]), specs, rc)
 		}
 	}
 
@@ -203,14 +200,7 @@ func checkBranchExpressions(req AnalyzeRequest, br *SelectBranch, aliases map[st
 		}
 	}
 	for _, j := range br.Joins {
-		walkExpr(j.On, func(e Expr) {
-			if c, ok := e.(ColumnRef); ok {
-				checkSnapshotScopedRef(c, aliases, specs, rc)
-				if isClockColumnRef(c, aliases, specs) {
-					rc.add(Refusal{Reason: RefusalTimeShape, Column: c.Column})
-				}
-			}
-		})
+		checkTimelessExpr(j.On, aliases, specs, rc)
 	}
 	for _, g := range br.GroupBy {
 		checkSnapshotScopedRef(g, aliases, specs, rc)
@@ -231,21 +221,28 @@ func checkBranchExpressions(req AnalyzeRequest, br *SelectBranch, aliases map[st
 			}
 		})
 	}
-	if br.Having != nil {
-		walkExpr(br.Having, func(e Expr) {
-			switch n := e.(type) {
-			case ClockKeywordExpr:
-				rc.add(Refusal{Reason: RefusalClockDependent})
-			case FuncCallExpr:
-				checkFuncCallExpr(n, aliases, specs, rc)
-			case ColumnRef:
-				checkSnapshotScopedRef(n, aliases, specs, rc)
-				if isClockColumnRef(n, aliases, specs) {
-					rc.add(Refusal{Reason: RefusalTimeShape, Column: n.Column})
-				}
-			}
-		})
+	checkTimelessExpr(br.Having, aliases, specs, rc)
+	for _, item := range br.OrderBy {
+		checkTimelessExpr(item.Expr, aliases, specs, rc)
 	}
+}
+
+// checkTimelessExpr refuses an expression whose value changes with the time, or
+// that names a row by an ID of one snapshot.
+func checkTimelessExpr(expr Expr, aliases map[string]string, specs map[string]RelationSpec, rc *refusalCollector) {
+	walkExpr(expr, func(e Expr) {
+		switch n := e.(type) {
+		case ClockKeywordExpr:
+			rc.add(Refusal{Reason: RefusalClockDependent})
+		case FuncCallExpr:
+			checkFuncCallExpr(n, aliases, specs, rc)
+		case ColumnRef:
+			checkSnapshotScopedRef(n, aliases, specs, rc)
+			if isClockColumnRef(n, aliases, specs) {
+				rc.add(Refusal{Reason: RefusalTimeShape, Column: n.Column})
+			}
+		}
+	})
 }
 
 func checkFuncCallExpr(fn FuncCallExpr, aliases map[string]string, specs map[string]RelationSpec, rc *refusalCollector) {
@@ -724,6 +721,8 @@ func projectionHasStar(br *SelectBranch) bool {
 	return false
 }
 
+// projectedNames lists the names of the result's columns, or nothing when one of
+// them is not known here.
 func projectedNames(br *SelectBranch) []string {
 	var names []string
 	for _, item := range br.Columns {
@@ -734,6 +733,8 @@ func projectedNames(br *SelectBranch) []string {
 			names = append(names, strings.ToLower(item.Alias))
 		} else if col, ok := item.Expr.(ColumnRef); ok {
 			names = append(names, strings.ToLower(col.Column))
+		} else {
+			return nil
 		}
 	}
 	return names

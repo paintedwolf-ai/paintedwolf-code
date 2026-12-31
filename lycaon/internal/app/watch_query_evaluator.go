@@ -512,10 +512,14 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 	args := watchArgs(req.Params)
 	if sub.Analysis.Mode == sqlshape.ModeOccurrence {
 		after, owed := sub.OccurrencesToRead(snap.OccurrenceEpoch)
+		least := slices.Min(append(slices.Clone(owed), after+1))
 		if occurrence.zone != nil {
 			clock.Zone, clock.After, clock.Until = occurrence.zone.String(), clock.Now, clock.Now
 			if after != 0 {
-				clock.After = questionrelations.MinuteDue(occurrence.zone, after)
+				// The minutes that a clock change skips are due together, so the
+				// instant of the last one read is generated again. The page leaves
+				// out what was read by its number.
+				clock.After = questionrelations.MinuteDue(occurrence.zone, least).Add(-time.Nanosecond)
 			}
 		}
 		owedJSON, err := json.Marshal(owed)
@@ -525,7 +529,7 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 		if prepared, err = reader.Prepare(occurrencePage(req.SQL, occurrence.sequence)); err != nil {
 			return snap, err
 		}
-		args = append(args, slices.Min(append(owed, after+1)), after, string(owedJSON), int64(queryengine.OccurrencePageSize))
+		args = append(args, least, after, string(owedJSON), int64(queryengine.OccurrencePageSize))
 	}
 	answer, err := reader.query(prepared, args...)
 	if err != nil {

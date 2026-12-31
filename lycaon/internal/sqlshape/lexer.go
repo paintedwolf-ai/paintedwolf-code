@@ -29,11 +29,13 @@ type Token struct {
 	Upper string // uppercase keyword/ident for matching
 	Pos   int
 	End   int
+	Param int // the number that SQLite gives a placeholder, from 1
 }
 
 // Lex tokenizes a SQLite statement, stripping comments and whitespace.
 func Lex(sql string) ([]Token, error) {
 	var tokens []Token
+	params := 0
 	n := len(sql)
 	i := 0
 	for i < n {
@@ -125,7 +127,16 @@ func Lex(sql string) ([]Token, error) {
 				i++
 			}
 			raw := sql[start:i]
-			tokens = append(tokens, Token{Kind: TokParam, Raw: raw, Value: raw, Pos: start, End: i})
+			// A bare ? is one more than the largest number before it.
+			number := params + 1
+			if len(raw) > 1 {
+				var err error
+				if number, err = strconv.Atoi(raw[1:]); err != nil || number < 1 {
+					return nil, fmt.Errorf("invalid parameter %s at offset %d", raw, start)
+				}
+			}
+			params = max(params, number)
+			tokens = append(tokens, Token{Kind: TokParam, Raw: raw, Value: raw, Pos: start, End: i, Param: number})
 			continue
 		}
 		// Number literal
@@ -233,12 +244,12 @@ func isIdentCont(c byte) bool {
 	return isIdentStart(c) || (c >= '0' && c <= '9') || c == '$'
 }
 
-// CountParamPlaceholders counts positional/numbered `?` placeholders in tokens.
+// CountParamPlaceholders returns how many values the placeholders in tokens take.
 func CountParamPlaceholders(tokens []Token) int {
 	count := 0
 	for _, tok := range tokens {
 		if tok.Kind == TokParam {
-			count++
+			count = max(count, tok.Param)
 		}
 	}
 	return count

@@ -2,6 +2,7 @@ package sqlshape
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -13,10 +14,11 @@ type Compound struct {
 	after    compoundPart // ORDER BY and LIMIT
 }
 
-// compoundPart is a piece of the statement and the range of its parameters.
+// compoundPart is a piece of the statement: its text around each placeholder, and
+// the numbers of these.
 type compoundPart struct {
-	text             string
-	firstArg, endArg int
+	texts  []string
+	params []int
 }
 
 // SplitCompound splits a statement at its top-level UNIONs. It reports false for
@@ -38,15 +40,14 @@ func SplitCompound(sql string) (Compound, bool) {
 		return Compound{}, false
 	}
 	part := func(from, to int) compoundPart {
-		out := compoundPart{text: sql[from:to]}
+		var out compoundPart
 		for _, tok := range tokens {
-			if tok.Kind == TokParam && tok.Pos < to {
-				out.endArg++
-				if tok.Pos < from {
-					out.firstArg++
-				}
+			if tok.Kind == TokParam && tok.Pos >= from && tok.Pos < to {
+				out.texts, out.params = append(out.texts, sql[from:tok.Pos]), append(out.params, tok.Param)
+				from = tok.End
 			}
 		}
+		out.texts = append(out.texts, sql[from:to])
 		return out
 	}
 	start, end := top[first].Pos, len(sql)
@@ -82,9 +83,16 @@ func (c Compound) Branches() int { return len(c.branches) }
 func (c Compound) Only(columns []string, params []ParamValue, keep ...int) (string, []ParamValue) {
 	var out strings.Builder
 	var values []ParamValue
+	renumbered := map[int]int{}
 	write := func(p compoundPart) {
-		out.WriteString(p.text)
-		values = append(values, params[p.firstArg:p.endArg]...)
+		for i, number := range p.params {
+			if renumbered[number] == 0 {
+				values = append(values, params[number-1])
+				renumbered[number] = len(values)
+			}
+			out.WriteString(p.texts[i] + "?" + strconv.Itoa(renumbered[number]))
+		}
+		out.WriteString(p.texts[len(p.params)])
 	}
 	write(c.before)
 	names := make([]string, len(columns))

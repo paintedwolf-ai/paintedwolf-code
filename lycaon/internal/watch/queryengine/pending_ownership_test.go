@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/sqlshape"
+	"github.com/lycaon/lycaon/internal/watch"
 )
 
 // memoryRetainedStore models the host retained-result store with screening and
@@ -530,7 +531,7 @@ func TestDefaultRetainPendingFactsAndDurableOwedTerminalNotice(t *testing.T) {
 	// must persist durably, and fresh engine on boot-2 must deliver the owed notice.
 	fs.failCancel = nil
 	arb.failNext = errors.New("delivery transport down for terminal notice")
-	clk.Advance(retryDelays[0])
+	clk.Advance(watch.RetryDelay(0))
 	eng1.StepScheduler(ctx)
 	if sub.State != StateTerminal || sub.Terminal != TerminalAuthorityLost {
 		t.Fatalf("expected terminal(authority_lost) after store healed, got %s(%s)", sub.State, sub.Terminal)

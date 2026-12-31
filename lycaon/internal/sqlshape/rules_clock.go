@@ -150,6 +150,9 @@ func checkBranchCalendar(req AnalyzeRequest, br *SelectBranch, aliases map[strin
 			for column, named := range map[string]map[string]bool{"time": times, "zone": zones} {
 				_, values, _ := matchColumnEqOrIn(c, tr.EffectiveName(), rel, column, aliases, specs, req.Params)
 				for _, value := range values {
+					if value.Type != ParamText {
+						rc.add(Refusal{Reason: RefusalTimeShape, Relation: rel, Column: column})
+					}
 					named[value.Text] = true
 				}
 			}
