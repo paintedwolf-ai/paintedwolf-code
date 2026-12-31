@@ -39,11 +39,9 @@ func TestStartOrchestratedTopologyErrorsAndHoldBehavior(t *testing.T) {
 			WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
 		})
 		testutil.FailErr(t, "StartHuman bugbash", err)
-		// Advance past bound phases ("hunt", "triage") to unbound phase "expand".
-		_, err = wfMgr.Phases.Advance(ctx, run.ID)
-		testutil.FailErr(t, "advance to triage", err)
-		_, err = wfMgr.Phases.Advance(ctx, run.ID)
-		testutil.FailErr(t, "advance to expand", err)
+		// Phases "hunt" and "triage" are gated on their stages; "expand" has no topology.
+		_, err = f.sessions.DB().ExecContext(ctx, "UPDATE workflow_runs SET current_phase = 'expand' WHERE id = ?", run.ID)
+		testutil.FailErr(t, "move run to expand", err)
 		unbound, err := wfMgr.Store.Runs.Get(ctx, run.ID)
 		testutil.FailErr(t, "reload unbound run", err)
 		if unbound.CurrentPhase != "expand" {
