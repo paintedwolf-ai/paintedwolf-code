@@ -287,6 +287,8 @@ func TestASecretsCardCoversNoFurtherStage(t *testing.T) {
 		}
 		tc.Direct.DirectIPAuthorized = true
 		tc.Effects.Secrets = fixture.Resolve(t, args)
+		_, compileErr := hitl.CompileCheckpointApprovalPlan(hitl.CheckpointRequest{ProposedAction: &review.Action, Title: review.Title, Decision: review.Decision})
+		testutil.FailErr(t, "compile the card", compileErr)
 		permission, err := e.Secrets.composeToolSecretReview(t.Context(), &review, tc)
 		testutil.FailErr(t, "compose the review", err)
 		if (permission != nil) != secret || (review.Action.Presentation.FurtherStages == "") != secret {
