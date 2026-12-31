@@ -19,6 +19,7 @@ import {
   recordCreatedSessionInRecents,
 } from "../../chat/session/session-lifecycle.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
+import { LatestOperation } from "../../shared/latest-operation.ts";
 import { createModalFocusTrap } from "../../platform/interaction/modal-focus-trap.ts";
 import type { ProjectSessionsStore } from "../../store/project-sessions-store.ts";
 import type { RecentsStore } from "../../store/recents-store.ts";
@@ -131,10 +132,17 @@ export function ChatDestinationPicker(props: Props) {
     void loadSessions(nextProjectId, gen);
   };
 
+  const createOp = new LatestOperation({
+    current: () => request()?.id ?? "",
+    equals: (a, b) => a === b,
+  });
+  onCleanup(() => createOp.invalidate());
+
   const createChat = async (requestId: string) => {
     const client = getLycaonClient();
     const selectedProjectId = projectId();
     if (!client || !selectedProjectId || !isRequestCurrent(requestId) || creatingRequestId() === requestId) return;
+    const token = createOp.begin();
     setCreatingRequestId(requestId);
     setError(null);
     try {
@@ -145,15 +153,16 @@ export function ChatDestinationPicker(props: Props) {
       };
       await recordCreatedSessionInRecents(props.recents, destination);
       await props.projectSessions.refresh();
-      if (!isRequestCurrent(requestId)) return;
+      if (!token.isCurrent() || !isRequestCurrent(requestId)) return;
       await openChatDestination(destination);
-      if (!isRequestCurrent(requestId)) return;
+      if (!token.isCurrent() || !isRequestCurrent(requestId)) return;
       settleChatDestination(destination, requestId);
     } catch {
-      if (isRequestCurrent(requestId)) {
+      if (token.isCurrent() && isRequestCurrent(requestId)) {
         setError("Could not create a chat in this project.");
       }
     } finally {
+      token.finish();
       setCreatingRequestId((active) => (active === requestId ? null : active));
     }
   };
