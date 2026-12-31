@@ -54,11 +54,6 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 	if err != nil {
 		return Facts{}, err
 	}
-	if hasLane && s.workspaces != nil {
-		if err := s.workspaces.CheckFolder(ctx, prep.PreparationRef); err != nil {
-			return Facts{}, err
-		}
-	}
 	f.HasLane, f.Generation, f.StartLeftOut = hasLane, prep.BindingGeneration, prep.StartLeftOut
 	if hasLane {
 		if f.RecoveryRequired, err = state.Readiness(ctx, prep.PreparationRef); err != nil {
@@ -69,8 +64,8 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 			return Facts{}, err
 		}
 		switch origin {
-		case workspace.BranchPresent, workspace.BranchRecoverable:
-		case workspace.BranchLost:
+		case workspace.BranchPresent:
+		case workspace.BranchRecoverable, workspace.BranchLost:
 			f.LaneLost = true
 		default:
 			return Facts{}, fmt.Errorf("unknown worker folder state %d", origin)

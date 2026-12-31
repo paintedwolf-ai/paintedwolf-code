@@ -43,8 +43,8 @@ type Facts struct {
 	SubjectCheckpoint string
 	// HasLane reports a lane branch the worker already holds.
 	HasLane bool
-	// LaneLost reports a held lane whose tree is gone and that nothing can
-	// rebuild, as a mounted one stopped before it published is.
+	// LaneLost reports a held lane whose tree is gone, as a mounted one is
+	// after its round stops. The next round gets a new lane from what it held.
 	LaneLost bool
 	// Generation is the lane binding these facts were read at.
 	Generation int64

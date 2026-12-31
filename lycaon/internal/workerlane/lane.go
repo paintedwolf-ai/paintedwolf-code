@@ -110,7 +110,7 @@ func (s *Service) Admit(ctx context.Context, req Request) (Binding, error) {
 		if err != nil {
 			return Binding{}, err
 		}
-		if ok {
+		if ok && (!req.Facts.LaneLost || current.BindingGeneration != req.Facts.Generation) {
 			return Binding{Root: current.PreparationRef, Generation: current.BindingGeneration, Action: sel.Action}, nil
 		}
 		if sel.Action == ActionKeep {
