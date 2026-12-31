@@ -252,7 +252,7 @@ func TestReleaseFolderReturnsTrueOnWriteLoss(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("CancelJob: won=%v err=%v", won, err)
 	}
-	gone, err := f.queue.store.releaseBranch(ctx, task.ID, true, f.manager)
+	gone, err := branchDisposal{store: f.queue.store, workspaces: f.manager}.releaseBranch(ctx, task.ID, true)
 	if !gone {
 		t.Fatalf("releaseBranch gone=%v want true on write loss (err=%v)", gone, err)
 	}
@@ -310,10 +310,10 @@ func TestIsOnlyWriteLossRejectsMixedErrorsAndReleaseFolderReturnsFalse(t *testin
 		t.Fatalf("CancelJob: won=%v err=%v", won, err)
 	}
 
-	gone, err := f.queue.store.releaseBranch(ctx, task.ID, true, &mixedLossDestroyManager{
+	gone, err := branchDisposal{store: f.queue.store, workspaces: &mixedLossDestroyManager{
 		WorkerWorkspaceManager: f.manager,
 		destroyErr:             mixedErr,
-	})
+	}}.releaseBranch(ctx, task.ID, true)
 	if gone {
 		t.Fatalf("releaseBranch gone = true on write loss joined with another error, want false (err=%v)", err)
 	}

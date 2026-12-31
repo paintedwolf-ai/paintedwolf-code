@@ -322,7 +322,7 @@ func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.Wo
 		return
 	}
 	cleanup := context.WithoutCancel(ctx)
-	gone, err := b.store.releaseBranch(cleanup, task.ID, true, ws)
+	gone, err := branchDisposal{store: b.store, workspaces: ws}.releaseBranch(cleanup, task.ID, true)
 	if err != nil {
 		if gone && isOnlyWriteLoss(err) {
 			workerWorkspaceLog.Warn("worker workspace removed with lost writes", "job_id", task.ID, "error", err)
