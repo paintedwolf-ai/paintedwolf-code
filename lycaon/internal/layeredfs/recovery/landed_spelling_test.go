@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -174,7 +173,7 @@ func runStackedAncestorEvidenceErrorCases(t *testing.T) {
 		}
 	})
 
-	t.Run("unreadable_file_and_folder_and_deletion_folder_error_naming_path", func(t *testing.T) {
+	t.Run("an earlier result where the project cannot be read still stands", func(t *testing.T) {
 		for _, tc := range []string{"file", "folder_above", "deletion_folder"} {
 			t.Run(tc, func(t *testing.T) {
 				fx, project, promoter := setupStackedAncestorEvidenceFixture(t,
@@ -206,11 +205,12 @@ func runStackedAncestorEvidenceErrorCases(t *testing.T) {
 					testutil.FailErr(t, "chmod dir 000", os.Chmod(filepath.Join(project, "sub"), 0o000))
 					t.Cleanup(func() { _ = os.Chmod(filepath.Join(project, "sub"), 0o755) })
 				}
-				_, err := fx.coord.ResolveStackedPromotionPlan(t.Context(), recovery.StackedPromotionRequest{
+				plan, err := fx.coord.ResolveStackedPromotionPlan(t.Context(), recovery.StackedPromotionRequest{
 					ChildCheckpointID: "child", TargetRoots: map[string]string{"primary": project}, Promoter: promoter,
 				})
-				if err == nil || !strings.Contains(err.Error(), "sub/a.txt") {
-					t.Fatalf("%s: err = %v, want error naming sub/a.txt", tc, err)
+				testutil.FailErr(t, "plan", err)
+				if !slices.Equal(plan.LandedAncestors, []string{"parent"}) || len(plan.Preview.Conflicts) != 0 {
+					t.Fatalf("landed = %v, conflicts = %+v", plan.LandedAncestors, plan.Preview.Conflicts)
 				}
 			})
 		}
