@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -81,8 +82,17 @@ func TestDatabaseBrokerRequiresProfileAndPreservesConcreteType(t *testing.T) {
 	}
 }
 
+// useStockRefusals renders refusals from the shipped policy copy.
+func useStockRefusals(t *testing.T, f *programtest.Fixture) {
+	t.Helper()
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load refusal copy", err)
+	f.Runtime.Executor.Rejections.SetRejectFormatter(guidance.NewStaticRejectFormatter(hints))
+}
+
 func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 	f, _, frame, _ := recordsFixture(t, []string{"root"})
+	useStockRefusals(t, f)
 	// Genuine host-bound installed skill directory (not named "skills", bound in Files.ReadRoots).
 	installedSkillDir := filepath.Join(t.TempDir(), "host-installed-guide")
 	testutil.FailErr(t, "mkdir installed skill", os.MkdirAll(installedSkillDir, 0o700))
@@ -190,6 +200,7 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 
 func TestProfileWithholdsRecordsFromCommandAndGuest(t *testing.T) {
 	f, _, _, _ := recordsFixture(t, []string{"root"})
+	useStockRefusals(t, f)
 	profile := sandbox.ToolProfile{
 		ID:             "fixture",
 		Tools:          map[string]bool{"command": true, "python": true},
