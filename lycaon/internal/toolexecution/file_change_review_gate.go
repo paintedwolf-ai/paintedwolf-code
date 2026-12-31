@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -246,8 +247,8 @@ func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[str
 		var places []projectroot.FilePlaces
 		for _, path := range paths {
 			canonical := fspath.CanonicalPath(path)
-			if slices.ContainsFunc(approved, func(grant pathgrant.Path) bool {
-				return grant.Access == pathgrant.AccessRead && (grant.Path == canonical || grant.Tree && confine.PathAtOrUnder(canonical, grant.Path))
+			if _, stored := gitrepo.StoredObject(path); !stored && slices.ContainsFunc(approved, func(grant pathgrant.Path) bool {
+				return grant.Access == pathgrant.AccessRead && grant.Path == canonical
 			}) {
 				continue
 			}
