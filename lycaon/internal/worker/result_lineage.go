@@ -146,6 +146,9 @@ func (b *BranchService) readCheckpoint(checkpointID, storeDir string) (resultlin
 	if storeDir == "" {
 		return resultlineage.Checkpoint{}, errors.New("no checkpoint store")
 	}
+	if _, err := os.Stat(storeDir); err != nil {
+		return resultlineage.Checkpoint{}, err
+	}
 	store, err := checkpoint.NewStore(storeDir)
 	if err != nil {
 		return resultlineage.Checkpoint{}, err
