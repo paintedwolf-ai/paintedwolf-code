@@ -44,6 +44,8 @@ func stepKinds() []stepKind {
 		{"case-only rename", stepSide{"readme.md", file, "body"}, stepSide{"README.md", file, "body"}},
 		{"case-only rename with new content", stepSide{"readme.md", file, "body"}, stepSide{"README.md", file, "changed"}},
 		{"link", stepSide{"link", link, "one"}, stepSide{"link", link, "two"}},
+		{"link replaced by a file", stepSide{"entry", link, "one"}, stepSide{"entry", file, "body"}},
+		{"file replaced by a link", stepSide{"entry", file, "body"}, stepSide{"entry", link, "one"}},
 		{"link rename", stepSide{"old", link, "one"}, stepSide{"new", link, "one"}},
 		{"case-only link rename", stepSide{"link", link, "one"}, stepSide{"LINK", link, "one"}},
 		{"deletion", stepSide{"file.txt", file, "body"}, stepSide{"file.txt", absent, ""}},
@@ -216,6 +218,16 @@ func (f *recoveryFixture) requireSettled(t *testing.T, kind stepKind, applied bo
 	back := f.countHistory(t, kind.before.path, sourceledger.CauseSessionRewindRollback)
 	if applied && (forward != 1 || back != 0) || !applied && (forward > 1 || forward != back) {
 		t.Fatalf("history has %d steps forwards and %d back, applied=%v", forward, back, applied)
+	}
+	side := kind.before
+	if applied {
+		side = kind.after
+	}
+	var state string
+	testutil.FailErr(t, "read recorded state", f.handle.QueryRowContext(t.Context(),
+		`SELECT state FROM source_branch_heads WHERE project_id = ? AND path = ?`, f.proj.ID, side.path).Scan(&state))
+	if state != string(side.state) {
+		t.Fatalf("history records %s as %s, want %s", side.path, state, side.state)
 	}
 }
 

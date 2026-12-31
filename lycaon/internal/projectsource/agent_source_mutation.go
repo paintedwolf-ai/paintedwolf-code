@@ -225,14 +225,12 @@ func observeAgentEffect(effect *sourceeffect.Plan) error {
 	if effect.MetadataOnly {
 		return fmt.Errorf("metadata effect has no durable completion marker")
 	}
-	kind := fseffect.EndpointFile
-	switch effect.Record.EntryKind {
-	case sourceledger.EntryKindLink:
-		kind = fseffect.EndpointLink
-	case sourceledger.EntryKindDirectory:
-		kind = fseffect.EndpointFolder
+	kind := endpointKind(effect.Record.EntryKind)
+	beforeKind := kind
+	if effect.BeforeEntryKind != "" {
+		beforeKind = endpointKind(effect.BeforeEntryKind)
 	}
-	before := fseffect.Endpoint{Location: effect.Target, Kind: kind, SHA256: effect.Record.BeforeSHA256}
+	before := fseffect.Endpoint{Location: effect.Target, Kind: beforeKind, SHA256: effect.Record.BeforeSHA256}
 	after := fseffect.Endpoint{Location: effect.Target, Kind: kind, SHA256: effect.Record.AfterSHA256}
 	switch effect.Record.Op {
 	case api.SourceChangeOpCreate:
@@ -248,6 +246,17 @@ func observeAgentEffect(effect *sourceeffect.Plan) error {
 		return nil
 	}
 	return errors.Join(errors.New("file effect is not complete on disk"), view.Reason)
+}
+
+func endpointKind(entryKind string) fseffect.EndpointKind {
+	switch entryKind {
+	case sourceledger.EntryKindLink:
+		return fseffect.EndpointLink
+	case sourceledger.EntryKindDirectory:
+		return fseffect.EndpointFolder
+	default:
+		return fseffect.EndpointFile
+	}
 }
 
 // Attribution and removal of duplicate journal bodies commit in one transaction.

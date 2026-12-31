@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -74,7 +75,7 @@ func (s step) unexpected(view fseffect.StepView) error {
 var (
 	testHookBetweenWrites      func()
 	testHookBeforeRemoveCommit func() error
-	renameEntry                = fseffect.Rename
+	renameEntry                = fseffect.ReplaceByRelocateGuarded
 )
 
 func betweenWrites() {
@@ -127,7 +128,7 @@ func (s step) takeBack(from fseffect.StepState) error {
 		_, err := s.remove(s.after, endpoint(s.file.RootPath, s.before).Check)
 		return err
 	case fseffect.StepRenamed:
-		_, err := s.rename(s.after.Path, s.before.Path)
+		_, err := s.rename(s.renamed(), s.before.Path)
 		return err
 	default:
 		return nil
@@ -162,7 +163,7 @@ func (s step) writeThenRemove() (fseffect.PublicationState, error) {
 // renameThenWrite serves a disk on which both names are one entry. The step is
 // committed only once that entry also holds the new content.
 func (s step) renameThenWrite() (fseffect.PublicationState, error) {
-	pub, err := s.rename(s.before.Path, s.after.Path)
+	pub, err := s.rename(s.before, s.after.Path)
 	if !pub.Committed() || s.before.SHA256 == s.after.SHA256 {
 		return pub, err
 	}
@@ -173,16 +174,21 @@ func (s step) renameThenWrite() (fseffect.PublicationState, error) {
 			return pub, err
 		}
 	}
-	if _, undoErr := s.rename(s.after.Path, s.before.Path); undoErr != nil {
+	if _, undoErr := s.rename(s.renamed(), s.before.Path); undoErr != nil {
 		return fseffect.PublicationUnknown, s.diverged(errors.Join(err, undoErr))
 	}
 	return fseffect.PublicationNotCommitted, err
 }
 
 func (s step) writeRenamed() (fseffect.PublicationState, error) {
-	renamed := s.before
-	renamed.Path = s.after.Path
-	return s.replace(renamed)
+	return s.replace(s.renamed())
+}
+
+// renamed is the old version under its new name.
+func (s step) renamed() sourceledger.RestorableVersion {
+	v := s.before
+	v.Path = s.after.Path
+	return v
 }
 
 func (s step) diverged(err error) error {
@@ -194,8 +200,20 @@ func (s step) oldNameExists() error {
 	return err
 }
 
-func (s step) rename(from, to string) (fseffect.PublicationState, error) {
-	err := renameEntry(s.file.RootPath, filepath.FromSlash(from), filepath.FromSlash(to))
+// rename moves the entry only while it holds from's content. The entry itself
+// is compared once more next to the rename. No system call renames on condition
+// of content, so a save into the same file after the check is moved along with
+// it; its content is kept under the other name.
+func (s step) rename(from sourceledger.RestorableVersion, to string) (fseffect.PublicationState, error) {
+	source := endpoint(s.file.RootPath, from)
+	identity, err := fspath.EntryIdentity(filepath.Join(source.Root, source.Rel))
+	if err == nil {
+		err = source.Check()
+	}
+	if err != nil {
+		return fseffect.PublicationNotCommitted, s.unexpected(fseffect.StepView{Reason: err})
+	}
+	err = renameEntry(source.Location, fseffect.Location{Root: source.Root, Rel: filepath.FromSlash(to)}, identity)
 	var published *fseffect.PublicationError
 	if errors.As(err, &published) {
 		return published.Publication, err
@@ -214,38 +232,46 @@ func (s step) remove(v sourceledger.RestorableVersion, otherCopy func() error) (
 	if err != nil {
 		return fseffect.PublicationNotCommitted, err
 	}
+	req := fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: loc}
 	if v.State == api.SourceVersionStateLink {
-		if otherCopy != nil {
-			if err := otherCopy(); err != nil {
-				return fseffect.PublicationNotCommitted, err
-			}
-		}
-		return fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveLink, Location: loc, LinkSHA256: v.SHA256})
+		// fseffect compares the text of a link itself.
+		req.Kind, req.LinkSHA256 = fseffect.RemoveLink, v.SHA256
 	}
-	return fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: loc, BeforeCommit: func(target fseffect.Target) error {
+	req.BeforeCommit = func(target fseffect.Target) error {
 		if testHookBeforeRemoveCommit != nil {
 			if hookErr := testHookBeforeRemoveCommit(); hookErr != nil {
 				return hookErr
 			}
 		}
-		// The descriptor held by fseffect confines the last check and unlink.
-		file, err := target.Open()
-		if err != nil {
-			return err
-		}
-		raw, readErr := io.ReadAll(io.LimitReader(file, int64(len(v.Content))+1))
-		_ = file.Close()
-		if readErr != nil {
-			return readErr
-		}
-		if textfile.SHA256(raw) != v.SHA256 {
-			return fmt.Errorf("rewind file changed: %s", v.Path)
+		if req.Kind == fseffect.RemoveFile {
+			if err := holdsContent(target, v); err != nil {
+				return err
+			}
 		}
 		if otherCopy != nil {
 			return otherCopy()
 		}
 		return nil
-	}})
+	}
+	return fseffect.Remove(req)
+}
+
+// holdsContent reads through the descriptor held by fseffect, which confines
+// the last check and the unlink to one folder.
+func holdsContent(target fseffect.Target, v sourceledger.RestorableVersion) error {
+	file, err := target.Open()
+	if err != nil {
+		return err
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(file, int64(len(v.Content))+1))
+	_ = file.Close()
+	if readErr != nil {
+		return readErr
+	}
+	if textfile.SHA256(raw) != v.SHA256 {
+		return fmt.Errorf("rewind file changed: %s", v.Path)
+	}
+	return nil
 }
 
 // replace writes the new version at its name while that name still holds current.

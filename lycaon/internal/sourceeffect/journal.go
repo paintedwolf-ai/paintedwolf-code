@@ -108,6 +108,8 @@ type Plan struct {
 	Change sourcefeed.Change        `json:"change"`
 	Target fseffect.Location        `json:"target"`
 	From   fseffect.Location        `json:"from,omitempty"`
+	// BeforeEntryKind is set when the entry was of another kind than Record.EntryKind.
+	BeforeEntryKind string `json:"before_entry_kind,omitempty"`
 	// MetadataOnly effects cannot be inferred from content after interruption.
 	MetadataOnly bool `json:"metadata_only,omitempty"`
 }

@@ -132,14 +132,14 @@ func TestOneEntryRenameIsNotCommittedBeforeItsContentIsWritten(t *testing.T) {
 			root := t.TempDir()
 			testutil.FailErr(t, "seed old name", os.WriteFile(filepath.Join(root, "readme.md"), before.Content, 0o600))
 			failures := tc.failedSyncs
-			renameEntry = func(root, from, to string) error {
-				if err := fseffect.Rename(root, from, to); err != nil || failures == 0 {
+			renameEntry = func(from, to fseffect.Location, identity string) error {
+				if err := fseffect.ReplaceByRelocateGuarded(from, to, identity); err != nil || failures == 0 {
 					return err
 				}
 				failures--
 				return &fseffect.PublicationError{Result: fseffect.Result{Publication: fseffect.PublicationReplaced}, Cause: syscall.EIO}
 			}
-			t.Cleanup(func() { renameEntry = fseffect.Rename })
+			t.Cleanup(func() { renameEntry = fseffect.ReplaceByRelocateGuarded })
 			pub, err := (step{file: File{RootPath: root, Mode: 0o600}, before: before, after: tc.after}).renameThenWrite()
 			if pub != tc.want || !errors.Is(err, syscall.EIO) {
 				t.Fatalf("rename = (%v, %v), want (%v, %v)", pub, err, tc.want, syscall.EIO)
@@ -155,6 +155,79 @@ func TestOneEntryRenameIsNotCommittedBeforeItsContentIsWritten(t *testing.T) {
 				t.Fatalf("%s = %q, want %q", tc.wantName, got, tc.wantContents)
 			}
 		})
+	}
+}
+
+func TestOneEntryRenameLeavesAFileSavedMeanwhile(t *testing.T) {
+	version := func(path, body string) sourceledger.RestorableVersion {
+		return sourceledger.RestorableVersion{RootID: "r", Path: path, State: api.SourceVersionStateContent, SHA256: textfile.SHA256([]byte(body)), Content: []byte(body)}
+	}
+	// save replaces the entry, as editors do, so its identity changes too.
+	save := func(t *testing.T, root, name, body string) {
+		t.Helper()
+		staged := filepath.Join(t.TempDir(), "staged")
+		testutil.FailErr(t, "stage save", os.WriteFile(staged, []byte(body), 0o600))
+		testutil.FailErr(t, "save", os.Rename(staged, filepath.Join(root, name)))
+	}
+	for _, tc := range []struct {
+		name       string
+		arrange    func(t *testing.T, root string)
+		want       fseffect.PublicationState
+		file, body string
+	}{
+		{"before the content check", func(t *testing.T, root string) {
+			save(t, root, "readme.md", "theirs")
+		}, fseffect.PublicationNotCommitted, "readme.md", "theirs"},
+		{"between the content check and the rename", func(t *testing.T, root string) {
+			renameEntry = func(from, to fseffect.Location, identity string) error {
+				save(t, root, "readme.md", "theirs")
+				return fseffect.ReplaceByRelocateGuarded(from, to, identity)
+			}
+		}, fseffect.PublicationNotCommitted, "readme.md", "theirs"},
+		{"between the rename and the new content", func(t *testing.T, root string) {
+			testHookBetweenWrites = func() { save(t, root, "README.md", "theirs") }
+		}, fseffect.PublicationUnknown, "README.md", "theirs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			before, after := version("readme.md", "old"), version("README.md", "new")
+			testutil.FailErr(t, "seed old name", os.WriteFile(filepath.Join(root, "readme.md"), before.Content, 0o600))
+			t.Cleanup(func() { renameEntry, testHookBetweenWrites = fseffect.ReplaceByRelocateGuarded, nil })
+			tc.arrange(t, root)
+			pub, err := (step{file: File{RootPath: root, Mode: 0o600}, before: before, after: after}).renameThenWrite()
+			if err == nil || pub != tc.want {
+				t.Fatalf("rename = (%v, %v), want (%v, an error)", pub, err, tc.want)
+			}
+			entries, err := os.ReadDir(root)
+			testutil.FailErr(t, "list folder", err)
+			got, readErr := os.ReadFile(filepath.Join(root, tc.file))
+			testutil.FailErr(t, "read saved file", readErr)
+			if len(entries) != 1 || entries[0].Name() != tc.file || string(got) != tc.body {
+				t.Fatalf("folder lists %v with %q, want only %s with %q", entries, got, tc.file, tc.body)
+			}
+		})
+	}
+}
+
+func TestOneEntryRenameRefusesALinkedFolder(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	body := []byte("body")
+	testutil.FailErr(t, "seed outside file", os.WriteFile(filepath.Join(outside, "readme.md"), body, 0o600))
+	testutil.FailErr(t, "link folder", os.Symlink("inside", filepath.Join(root, "linked")))
+	testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(root, "inside"), 0o700))
+	testutil.FailErr(t, "seed inside file", os.WriteFile(filepath.Join(root, "inside", "readme.md"), body, 0o600))
+	testutil.FailErr(t, "link outside folder", os.Symlink(outside, filepath.Join(root, "away")))
+	for _, folder := range []string{"linked", "away"} {
+		before := sourceledger.RestorableVersion{RootID: "r", Path: folder + "/readme.md", State: api.SourceVersionStateContent, SHA256: textfile.SHA256(body), Content: body}
+		pub, err := (step{file: File{RootPath: root}, before: before}).rename(before, folder+"/README.md")
+		if err == nil || pub != fseffect.PublicationNotCommitted {
+			t.Fatalf("rename through %s = (%v, %v), want a refusal", folder, pub, err)
+		}
+		entries, err := os.ReadDir(filepath.Join(root, folder))
+		testutil.FailErr(t, "list linked folder", err)
+		if len(entries) != 1 || entries[0].Name() != "readme.md" {
+			t.Fatalf("folder behind %s lists %v, want readme.md", folder, entries)
+		}
 	}
 }
 
