@@ -844,6 +844,22 @@ export function assignmentPatch(policy: ModelPolicy, stored?: ModelPolicy): Mode
   return patch;
 }
 
+/**
+ * Puts the roles edited between `from` and `policy` on `onto`. A role that differs only by
+ * unfinished rows is no edit yet: the rows stay until the role is changed elsewhere.
+ */
+export function rebaseAssignments(policy: ModelPolicy, from: ModelPolicy, onto: ModelPolicy): ModelPolicy {
+  const mine = assignmentPatch(policy, from);
+  const theirs = assignmentPatch(onto, from);
+  const keeps = (role: "coordinator" | "lite" | "agent_pool") => role in mine || !(role in theirs);
+  return {
+    ...onto,
+    coordinator: keeps("coordinator") ? policy.coordinator : onto.coordinator,
+    lite: keeps("lite") ? policy.lite : onto.lite,
+    agent_pool: keeps("agent_pool") ? policy.agent_pool : onto.agent_pool,
+  };
+}
+
 /** Whether the cleaned assignment payload differs from stored settings. */
 export function hasAssignmentChanges(policy: ModelPolicy, stored: ModelPolicy): boolean {
   return Object.keys(assignmentPatch(policy, stored)).length > 0;

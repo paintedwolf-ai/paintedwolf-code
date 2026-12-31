@@ -29,26 +29,35 @@ type Options<T> = {
   stored: () => StoredSettings<T> | undefined;
   /** Whether an edit has anything to send. Defaults to any difference. */
   changed?: (value: T, baseline: T) => boolean;
+  /**
+   * Moves the edits made between `from` and `value` onto `onto`. For hosts that store
+   * fields one by one; without it the value is one piece and an edit replaces all of it.
+   */
+  rebase?: (value: T, from: T, onto: T) => T;
   /** Writes to `request.scope` and reports its own errors. */
   save: (request: SettingsSaveRequest<T>) => Promise<SettingsSaveOutcome<T>>;
   delayMs?: number;
 };
 
+/** A host value as compared and stored: its JSON and the revision it came with. */
+type Snapshot = { readonly json: string; readonly revision: string | undefined };
+
 type ScopeDraft<T> = {
   readonly scope: ResolvedSettingsScope;
   readonly key: string;
   value: T;
-  baseline: string;
-  revision: string | undefined;
+  /** The host value the text was made on. */
+  base: Snapshot;
   /** Counts edits, so a reply can tell whether the text moved on. */
   version: number;
   /** The host refused this text; only another edit sends it again. */
   held: boolean;
   /** A newer revision stored elsewhere under this text; only the person decides between them. */
-  foreign: { baseline: string; revision: string } | undefined;
-  /** The stored value seen last, and the one a host reply has made obsolete since. */
-  seen: string;
-  obsolete: string | undefined;
+  foreign: Snapshot | undefined;
+  /** The stored value that arrived last. While a save runs it only waits here. */
+  latest: Snapshot;
+  /** What was stored when the last answered save started; the answer is newer. */
+  obsolete: Snapshot | undefined;
   running: Promise<unknown> | undefined;
   readonly scheduler: CoalescedAsyncScheduler;
 };
@@ -67,32 +76,66 @@ export function createSettingsDraft<T>(options: Options<T>) {
   const publish = () => { setPublished((count) => count + 1); };
 
   const parse = (json: string) => JSON.parse(json) as T;
-  const edited = (draft: ScopeDraft<T>) => JSON.stringify(draft.value) !== draft.baseline;
+  const sameSnapshot = (a: Snapshot | undefined, b: Snapshot) =>
+    a?.json === b.json && a.revision === b.revision;
+  const edited = (draft: ScopeDraft<T>) => JSON.stringify(draft.value) !== draft.base.json;
   const needsSave = (draft: ScopeDraft<T>) =>
     !draft.held && !draft.foreign && edited(draft) &&
-    (options.changed?.(draft.value, parse(draft.baseline)) ?? true);
+    (options.changed?.(draft.value, parse(draft.base.json)) ?? true);
   const current = () => {
     published();
     const scope = options.scope();
     return scope ? drafts.get(settingsScopeKey(scope)) : undefined;
   };
 
-  const settle = (draft: ScopeDraft<T>, sentVersion: number, outcome: SettingsSaveOutcome<T>) => {
-    const unchanged = draft.version === sentVersion;
+  /**
+   * Puts the text on a newer host value, or leaves the choice to the person where both are
+   * whole values. Returns whether the draft changed.
+   */
+  const advance = (draft: ScopeDraft<T>, next: Snapshot): boolean => {
+    const text = JSON.stringify(draft.value);
+    if (draft.base.json === next.json) {
+      if (!draft.foreign && sameSnapshot(draft.base, next)) return false;
+    } else if (text === draft.base.json || text === next.json) {
+      draft.value = parse(next.json);
+      draft.held = false;
+    } else if (options.rebase) {
+      draft.value = options.rebase(draft.value, parse(draft.base.json), parse(next.json));
+    } else {
+      // Without revisions the text stays on the value it was made on.
+      if (next.revision === undefined || sameSnapshot(draft.foreign, next)) return false;
+      draft.foreign = next;
+      return true;
+    }
+    draft.base = next;
+    draft.foreign = undefined;
+    return true;
+  };
+
+  /** Takes over what the host answered to a save that sent `sent`. */
+  const settle = (
+    draft: ScopeDraft<T>,
+    sent: { json: string; version: number },
+    outcome: SettingsSaveOutcome<T>,
+  ) => {
+    const unchanged = draft.version === sent.version;
     if (outcome.status === "failed") {
       if (unchanged) draft.held = true;
       return;
     }
-    draft.obsolete = draft.seen;
-    const baseline = JSON.stringify(outcome.value);
-    if (outcome.status === "conflict" && !unchanged && outcome.revision !== undefined) {
-      draft.foreign = { baseline, revision: outcome.revision };
-      return;
+    const answer: Snapshot = { json: JSON.stringify(outcome.value), revision: outcome.revision };
+    if (outcome.status === "conflict") {
+      if (!unchanged && answer.revision !== undefined) {
+        draft.foreign = answer;
+        return;
+      }
+      draft.held = true;
+    } else {
+      draft.held = false;
+      if (unchanged) draft.value = parse(answer.json);
+      else if (options.rebase) draft.value = options.rebase(draft.value, parse(sent.json), parse(answer.json));
     }
-    draft.baseline = baseline;
-    draft.revision = outcome.revision;
-    draft.held = outcome.status === "conflict";
-    if (outcome.status === "saved" && unchanged) draft.value = parse(draft.baseline);
+    draft.base = answer;
   };
 
   /** Saves what is left, at once when nobody looks at the scope any more. */
@@ -112,28 +155,30 @@ export function createSettingsDraft<T>(options: Options<T>) {
     write: (request: SettingsSaveRequest<T>) => Promise<SettingsSaveOutcome<T>>,
   ): Promise<void> => {
     draft.scheduler.cancel();
-    const sentVersion = draft.version;
-    const sent = JSON.stringify(draft.value);
+    const sent = { json: JSON.stringify(draft.value), version: draft.version };
+    const storedAtStart = draft.latest;
     const attempt = async () => write({
       scope: draft.scope,
-      value: parse(sent),
-      baseline: parse(draft.baseline),
-      revision: draft.revision,
+      value: parse(sent.json),
+      baseline: parse(draft.base.json),
+      revision: draft.base.revision,
     });
-    const run = attempt().then(
-      (outcome) => {
-        draft.running = undefined;
-        settle(draft, sentVersion, outcome);
-        publish();
-        proceed(draft);
-      },
-      (error: unknown) => {
-        draft.running = undefined;
-        publish();
-        proceed(draft);
-        throw error;
-      },
-    );
+    const finish = (outcome?: SettingsSaveOutcome<T>) => {
+      draft.running = undefined;
+      if (outcome) settle(draft, sent, outcome);
+      if (!sameSnapshot(storedAtStart, draft.latest)) {
+        draft.obsolete = undefined;
+        advance(draft, draft.latest);
+      } else if (outcome && outcome.status !== "failed") {
+        draft.obsolete = storedAtStart;
+      }
+      publish();
+      proceed(draft);
+    };
+    const run = attempt().then(finish, (error: unknown) => {
+      finish();
+      throw error;
+    });
     draft.running = run.catch(() => undefined);
     publish();
     return run;
@@ -152,20 +197,18 @@ export function createSettingsDraft<T>(options: Options<T>) {
 
   const receive = (stored: StoredSettings<T>) => {
     const key = settingsScopeKey(stored.scope);
-    const baseline = JSON.stringify(stored.value);
-    const seen = JSON.stringify([baseline, stored.revision]);
+    const next: Snapshot = { json: JSON.stringify(stored.value), revision: stored.revision };
     const draft = drafts.get(key);
     if (!draft) {
       const created: ScopeDraft<T> = {
         scope: stored.scope,
         key,
-        value: parse(baseline),
-        baseline,
-        revision: stored.revision,
+        value: parse(next.json),
+        base: next,
         version: 0,
         held: false,
         foreign: undefined,
-        seen,
+        latest: next,
         obsolete: undefined,
         running: undefined,
         scheduler: createCoalescedAsyncScheduler(() => saveWaiting(created), options.delayMs ?? 400),
@@ -174,30 +217,14 @@ export function createSettingsDraft<T>(options: Options<T>) {
       publish();
       return;
     }
-    draft.seen = seen;
+    draft.latest = next;
+    if (draft.running) return;
     // The store can still hold what it held before the host answered the last save.
-    if (draft.obsolete === seen) return;
+    if (sameSnapshot(draft.obsolete, next)) return;
     draft.obsolete = undefined;
-    if (draft.baseline === baseline) {
-      draft.revision = stored.revision;
-      return;
-    }
-    const same = JSON.stringify(draft.value) === baseline;
-    if (!same && (draft.running || edited(draft))) {
-      // Unsaved text stays on the value it was made on. Where the host counts revisions,
-      // a save replaces the whole value, so it waits for the person's decision.
-      if (draft.running || stored.revision === undefined || draft.foreign?.baseline === baseline) return;
-      draft.scheduler.cancel();
-      draft.foreign = { baseline, revision: stored.revision };
-      publish();
-      return;
-    }
-    draft.baseline = baseline;
-    draft.revision = stored.revision;
-    draft.held = false;
-    draft.foreign = undefined;
-    if (!same) draft.value = parse(baseline);
+    if (!advance(draft, next)) return;
     publish();
+    proceed(draft);
   };
 
   createEffect(
@@ -264,8 +291,7 @@ export function createSettingsDraft<T>(options: Options<T>) {
     replaceForeign() {
       const draft = untrack(current);
       if (!draft?.foreign) return;
-      draft.baseline = draft.foreign.baseline;
-      draft.revision = draft.foreign.revision;
+      draft.base = draft.foreign;
       draft.foreign = undefined;
       draft.held = false;
       publish();
@@ -277,11 +303,10 @@ export function createSettingsDraft<T>(options: Options<T>) {
       if (!draft) return;
       draft.scheduler.cancel();
       if (draft.foreign) {
-        draft.baseline = draft.foreign.baseline;
-        draft.revision = draft.foreign.revision;
+        draft.base = draft.foreign;
         draft.foreign = undefined;
       }
-      draft.value = parse(draft.baseline);
+      draft.value = parse(draft.base.json);
       draft.version += 1;
       draft.held = false;
       publish();
