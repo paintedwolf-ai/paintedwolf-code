@@ -116,5 +116,26 @@ describe("shell onboarding authority", () => {
     expect(controller.modelsChecked()).toBe(true);
     expect(controller.providerGap()).toBe("no_provider");
     expect(controller.showNoProviderBanner()).toBe(true);
+
+    const reload = () => {
+      settingsStore.invalidate();
+      return loadSettingsPanel(settingsStore, getLycaonClient()!, [], "providers");
+    };
+    // A confirmed answer stays valid while a later read runs.
+    let answer!: (value: { providers: [] }) => void;
+    seams.providers.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const running = reload();
+    await waitFor(() => expect(seams.providers).toHaveBeenCalledTimes(3));
+    flush();
+    expect(controller.providerGap()).toBe("no_provider");
+    answer({ providers: [] });
+    await running;
+
+    // It also stays valid when a later read fails.
+    seams.providers.mockRejectedValueOnce(new Error("host read failed"));
+    await reload();
+    flush();
+    expect(settingsStore.panelError(getLycaonClient()!, "providers")).toBeTruthy();
+    expect(controller.providerGap()).toBe("no_provider");
   });
 });
