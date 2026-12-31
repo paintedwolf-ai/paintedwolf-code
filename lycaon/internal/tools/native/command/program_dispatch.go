@@ -750,6 +750,9 @@ func (d *ProgramDispatcher) prepareChildFailure(streams commandprogram.Streams, 
 		d.writeStatementRefusal(streams, command, cause)
 		return refusedResult(reject.Code), cause
 	}
+	if errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}, cause
+	}
 	return refusedResult(policycode.CommandOperandInvalid), cause
 }
 
