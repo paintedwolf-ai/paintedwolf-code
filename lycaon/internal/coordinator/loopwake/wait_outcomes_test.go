@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -317,6 +318,38 @@ type hurriedClock struct{ commandprogram.Clock }
 
 func (c hurriedClock) AfterFunc(_ time.Duration, f func()) func() bool {
 	return c.Clock.AfterFunc(time.Millisecond, f)
+}
+
+// heldClock never fires a timer. It tells when one was armed and whether it was stopped.
+type heldClock struct {
+	commandprogram.Clock
+	armed   chan struct{}
+	stopped atomic.Bool
+}
+
+func (c *heldClock) AfterFunc(time.Duration, func()) func() bool {
+	close(c.armed)
+	return func() bool { c.stopped.Store(true); return true }
+}
+
+// A closed engine probes no longer, so it cannot end a wait that the next one takes up.
+func TestTheEnginesCloseJoinsItsConditionProbes(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
+	t.Cleanup(server.Close)
+	f := newEndingFixture(t, false)
+	lease := f.lease(awaitstore.Condition{Kind: string(loopwake.WaitTriggerHTTPReady), URL: server.URL, Method: http.MethodGet, StatusMin: 200, StatusMax: 299})
+	lease.LoopbackPorts = []uint16{uint16(server.Listener.Addr().(*net.TCPAddr).Port)}
+	_, err := f.waits.Arm(t.Context(), lease)
+	testutil.FailErr(t, "wait on the server", err)
+	clock := &heldClock{Clock: commandprogram.SystemClock(), armed: make(chan struct{})}
+	f.loop.Subscriptions.SetClock(clock)
+	testutil.FailErr(t, "take up the wait", loopwake.RecoverWaitLeases(t.Context(), f.loop.Subscriptions, f.waits))
+	testutil.AwaitClosed(t, "the probe waits for its next turn", clock.armed)
+	f.loop.Waits.StopSleepTimers()
+	f.join()
+	if !clock.stopped.Load() {
+		t.Fatal("the engine closed while its probe went on")
+	}
 }
 
 // endWait ends a wait while the nth step of the engine fails, and returns what
