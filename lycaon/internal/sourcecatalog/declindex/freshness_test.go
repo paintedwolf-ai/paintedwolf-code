@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -513,7 +513,6 @@ func TestListingDecidesTombstonesCaseAndNarrowRights(t *testing.T) {
 	// must count as refused too, whatever the rules say of the files themselves.
 	t.Run("narrow_rights_caller_does_not_tombstone_hidden_files", func(t *testing.T) {
 		mgr, _, broadQ := seedWatchedSubdir(t, "secret/deep")
-		mgr.Invalidate(func(string) ([]string, bool) { return []string{"keep.go"}, true })
 
 		for _, tc := range []struct {
 			name   string
@@ -562,16 +561,18 @@ func TestListingDecidesTombstonesCaseAndNarrowRights(t *testing.T) {
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				// Without a change the read would use the last broad one and not walk.
+				mgr.Invalidate(func(string) ([]string, bool) { return []string{"keep.go"}, true })
 				nq := tc.narrow(broadQ)
-				for range 2 {
+				for read := range 2 {
 					res, err := mgr.Enumerate(ctx, "k", nq)
 					testutil.FailErr(t, "narrow read", err)
 					var got []string
 					for _, row := range res.Rows {
 						got = append(got, row.Path)
 					}
-					if res.Incomplete || !slices.Equal(got, tc.want) {
-						t.Fatalf("narrow read = incomplete:%v rows:%v, want %v", res.Incomplete, got, tc.want)
+					if res.Incomplete || !slices.Equal(got, tc.want) || read == 0 && res.TreeWalks != 1 {
+						t.Fatalf("narrow read = incomplete:%v walks:%d rows:%v, want %v", res.Incomplete, res.TreeWalks, got, tc.want)
 					}
 				}
 				// Broad caller must still see secret/deep/a.go without having to re-parse it.
