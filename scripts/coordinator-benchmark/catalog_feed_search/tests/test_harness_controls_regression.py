@@ -37,6 +37,7 @@ from catalog_feed_search.live_controls_feed import DRAIN_SENTINEL_REL_PATH, exec
 from catalog_feed_search.queries import ReplaceSpec
 from catalog_feed_search.references import SearchHit
 from catalog_feed_search.seeds import BASE_SEED_PRIMARY, ReplaySelector
+from host_route_stub import host_route
 
 
 def _captured_call(
@@ -165,6 +166,7 @@ class TestCF08ReplaceControls(unittest.TestCase):
                     self.root_dir: Path | None = None
 
                 def request(self, path: str, body=None, method: str = "POST"):
+                    path = host_route(method, path)
                     if path == "/v1/projects" and method == "POST":
                         self.root_dir = Path(body["roots"][0]["path"])
                         return {"id": "p1", "roots": [{"id": "r1", "path": str(self.root_dir)}]}
@@ -221,6 +223,7 @@ class TestCF08ReplaceControls(unittest.TestCase):
                     self.orig_bytes = b""
 
                 def request(self, path: str, body=None, method: str = "POST"):
+                    path = host_route(method, path)
                     if path == "/v1/projects" and method == "POST":
                         self.root_dir = Path(body["roots"][0]["path"])
                         self.orig_bytes = (self.root_dir / "a.txt").read_bytes()
