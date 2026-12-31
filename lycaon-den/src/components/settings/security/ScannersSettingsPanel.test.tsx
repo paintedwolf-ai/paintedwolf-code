@@ -534,8 +534,18 @@ describe("ScannersSettingsPanel", () => {
     expect(getByTestId("scanners-selected-sast")).toBeTruthy();
   });
 
-  it("seeds the project overlay when the override is turned on", async () => {
-    const client = mockClient();
+  it("seeds the project overlay with every engine when the override is turned on", async () => {
+    const seeded = new Map<string, boolean>();
+    const client = mockClient({
+      listProjectScanners: vi.fn(async () => ({
+        ...catalog,
+        scanners: catalog.scanners.map((s) =>
+          seeded.has(s.id) ? { ...s, enabled: seeded.get(s.id)!, catalog_source: "project" as const } : s),
+      })),
+      updateProjectScanner: vi.fn(async (_projectId: string, id: string, patch: { enabled: boolean }) => {
+        seeded.set(id, patch.enabled);
+      }),
+    });
     const { getByTestId } = render(() => (
       <ScannersSettingsPanel
         client={client as never}
@@ -551,19 +561,19 @@ describe("ScannersSettingsPanel", () => {
     );
     fireEvent.click(getByTestId("project-override-toggle"));
 
-    await waitFor(() => {
-      // Seed the override from resolved project settings.
-      expect(client.updateProjectScanner).toHaveBeenCalledWith(
-        "p1",
-        "lycaon-sast",
-        { enabled: true },
-      );
-      expect(client.updateProjectScanner).toHaveBeenCalledWith(
-        "p1",
-        "gitleaks",
-        { enabled: false },
-      );
-    });
+    await waitFor(() =>
+      expect(
+        getByTestId("project-settings-override").getAttribute("data-enabled"),
+      ).toBe("true"),
+    );
+    // Seed the override from resolved project settings.
+    expect(client.updateProjectScanner.mock.calls).toEqual([
+      ["p1", "lycaon-sast", { enabled: true }],
+      ["p1", "lycaon-sca", { enabled: true }],
+      ["p1", "trivy_sca", { enabled: false }],
+      ["p1", "gitleaks", { enabled: false }],
+    ]);
+    expect(getByTestId("scanners-selected-sca").textContent).toBe("OSV-Scalibr");
   });
 
   it("removes project overrides via one host operation when turned off and restores device settings", async () => {
