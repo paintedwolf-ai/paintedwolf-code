@@ -166,7 +166,7 @@ func (s *session) executeAttach(ctx context.Context, req attachRequest) (err err
 	if err := s.records.Bind(alias, l.RecordReaders); err != nil {
 		return err
 	}
-	s.records.BindReach(alias, l.Reach)
+	s.records.BindReach(alias, l.Reach, l.Records)
 	if l.Records && len(s.store.policy.WritableRecords) > 0 {
 		s.records.BindWritable(alias, s.store.policy.WritableRecords, s.store.in.Records.host.writeHost())
 	}
