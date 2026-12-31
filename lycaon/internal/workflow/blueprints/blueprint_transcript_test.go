@@ -286,4 +286,36 @@ func TestRunSyncSelfHealsBlueprintCardAfterFailedRetargetUpdate(t *testing.T) {
 	if healed.WorkflowRunID != run.ID {
 		t.Fatalf("healed card WorkflowRunID = %q, want %q", healed.WorkflowRunID, run.ID)
 	}
+
+	// Another run's card at the same path stays as it is while this run repairs its own.
+	stale := healed
+	stale.Blueprint = initialCard.Blueprint
+	_, err = sessStore.Transcript.UpdateMessage(ctx, run.SessionID, healed.ID, stale)
+	testutil.FailErr(t, "return the card to its old path", err)
+	earlier := &api.WorkflowRun{
+		ID: "earlier-run", SessionID: run.SessionID, ProjectID: run.ProjectID, WorkflowID: run.WorkflowID,
+		WorkflowVersion: run.WorkflowVersion, Status: api.WorkflowRunStatusComplete, CurrentPhase: run.CurrentPhase,
+	}
+	testutil.FailErr(t, "create the earlier run", mgr.Store.State.CreateState(ctx, earlier, "", nil))
+	foreignMeta := *healed.Blueprint
+	foreign := api.Message{
+		ID: "foreign-card", Role: api.MessageRoleAssistant, Kind: api.MessageKindBlueprint, Visibility: api.MessageVisibilityTranscript,
+		Content: "earlier run", WorkflowRunID: earlier.ID, Blueprint: &foreignMeta, CreatedAt: healed.CreatedAt,
+	}
+	testutil.FailErr(t, "add another run's card", sessStore.Transcript.AppendMessages(ctx, run.SessionID, foreign))
+	testutil.FailErr(t, "sync beside another run's card", mgr.Blueprints.SyncBlueprintTranscript(ctx, run.ProjectID, reboundRun.BlueprintPath, false))
+	msgs, err = sessStore.Transcript.GetMessages(ctx, run.SessionID)
+	testutil.FailErr(t, "GetMessages beside another run's card", err)
+	for _, msg := range msgs {
+		switch msg.ID {
+		case healed.ID:
+			if msg.Blueprint == nil || msg.Blueprint.BlueprintPath != reboundRun.BlueprintPath {
+				t.Errorf("own card = %+v, want path %q", msg.Blueprint, reboundRun.BlueprintPath)
+			}
+		case foreign.ID:
+			if msg.Content != foreign.Content {
+				t.Errorf("another run's card was rewritten to %q", msg.Content)
+			}
+		}
+	}
 }
