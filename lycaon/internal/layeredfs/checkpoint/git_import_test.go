@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -228,8 +229,13 @@ func TestCheckpointGitImportPackedRefsConcurrentCASAndAuthorizedGitDirs(t *testi
 			t.Fatalf("recovered ref %s = %q, want %q", refName, got, oidA)
 		}
 	}
-	if _, err := os.Stat(intentPath); !os.IsNotExist(err) {
-		t.Fatalf("expected crash recovery intent file removed, got err=%v", err)
+	// The intent stays as the record of the finished import.
+	rawDone, err := os.ReadFile(intentPath)
+	testutil.FailErr(t, "read import record", err)
+	var done GitRefImportRecord
+	testutil.FailErr(t, "decode import record", json.Unmarshal(rawDone, &done))
+	if !done.Completed || !maps.Equal(done.PlannedRefs, intentRec.PlannedRefs) {
+		t.Fatalf("import record after recovery = %+v, want completed", done)
 	}
 
 	// 5. Concurrent conflicting imports racing on the same destination ref.
