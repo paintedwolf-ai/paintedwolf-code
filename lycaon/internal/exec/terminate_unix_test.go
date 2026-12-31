@@ -164,7 +164,7 @@ func TestAsyncPipelineKillEndsJobsHoldingItsOutputPipe(t *testing.T) {
 }
 
 func TestPTYKillEndsTheWholeSessionAndSparesOthers(t *testing.T) {
-	other := exec.Command("/bin/sh", "-c", "sleep 60")
+	other := exec.Command("/bin/sh", "-c", "exec sleep 60")
 	other.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	testutil.FailErr(t, "start unrelated process", other.Start())
 	otherInc, ok := osprocess.IncarnationOf(other.Process.Pid)
