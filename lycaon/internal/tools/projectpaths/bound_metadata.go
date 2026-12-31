@@ -290,7 +290,7 @@ func (p BoundPath) leaves(path string) bool {
 
 // StaysClosed reports, and records, a found folder whose entries stay out.
 func (p BoundPath) StaysClosed() bool {
-	return p.leftOut != nil && p.leftOut.NamesOnly() && p.leftOut.Closes(fspath.CanonicalPath(p.Resolved.Abs))
+	return p.leftOut != nil && p.leftOut.Closes(fspath.CanonicalPath(p.Resolved.Abs))
 }
 
 // ReadDirFollowed is ReadDir for a caller that reads what the entries hold or
