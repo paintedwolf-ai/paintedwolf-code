@@ -80,7 +80,7 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 			Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{"reason": "file approval is not configured"},
 		})
 	}
-	tc.AdoptProgramReads(read.At, read.Use)
+	tc.Files.AdoptProgramReads(read.At, read.Use)
 	for {
 		action, result, err := e.decideRedirect(ctx, &tc, tc.EffectActionID(), read.Operator, hitl.NativePathTarget{Path: read.Path}, read.Use)
 		if err != nil {
@@ -96,7 +96,7 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 		if err != nil {
 			return nil, err
 		}
-		if tc.AdoptProgramReads(read.At, read.Use) {
+		if tc.Files.AdoptProgramReads(read.At, read.Use) {
 			answered()
 			continue
 		}

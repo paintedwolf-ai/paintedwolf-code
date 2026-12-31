@@ -184,15 +184,15 @@ func TestProgramReadsSerializesAsksAndAdoptsNewPlaces(t *testing.T) {
 
 	tc := ToolContext{}
 	tc.Files.ProgramReads = reads
-	if !tc.AdoptProgramReads("", toolcontract.ReadUse{}) {
+	if !tc.Files.AdoptProgramReads("", toolcontract.ReadUse{}) {
 		t.Fatal("first AdoptProgramReads() = false, want true")
 	}
-	if tc.AdoptProgramReads("", toolcontract.ReadUse{}) {
+	if tc.Files.AdoptProgramReads("", toolcontract.ReadUse{}) {
 		t.Fatal("repeated AdoptProgramReads() = true with no new places, want false")
 	}
 
 	reads.Open([]hitl.ProgramRead{placeA, placeB})
-	if !tc.AdoptProgramReads("", toolcontract.ReadUse{}) {
+	if !tc.Files.AdoptProgramReads("", toolcontract.ReadUse{}) {
 		t.Fatal("AdoptProgramReads() = false after new place opened, want true")
 	}
 	if len(tc.Files.ApprovedFileAccess) != 2 {

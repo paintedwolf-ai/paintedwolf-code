@@ -193,16 +193,6 @@ func (r RootSpec) hostPath(relPath string) string {
 	return filepath.Join(filepath.FromSlash(r.GuestPath), filepath.FromSlash(relPath))
 }
 
-// ReadRules answers for one program which files on the host a person's rules
-// keep from it. Paths are absolute host paths.
-type ReadRules interface {
-	// Hides reports, and records, an entry that a listing leaves out.
-	Hides(path string) bool
-	// ReviewRead answers before the program gets the content of the file at
-	// reached, which it opened as named. It can wait for a person.
-	ReviewRead(ctx context.Context, named, reached string) error
-}
-
 // DocumentSnapshot is the host-captured representation of a workspace entry,
 // including unsaved editor bytes when present.
 type DocumentSnapshot struct {
