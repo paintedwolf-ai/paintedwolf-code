@@ -733,8 +733,11 @@ host_facts:
  - name: paintedwolf.database_write
    type: bool
    diagnostic: true
- - name: paintedwolf.records_command_refusal
-   type: string
+ - name: paintedwolf.records_command_form_refused
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_command_refused
+   type: bool
    diagnostic: true
  - name: paintedwolf.records_example
    type: string
@@ -2344,6 +2347,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.state
    type: string
+   diagnostic: true
+ - name: paintedwolf.version_binary
+   type: bool
    diagnostic: true
  - name: paintedwolf.status
    type: string
