@@ -2,6 +2,8 @@ package progress
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -112,6 +114,9 @@ type VerificationPredicate struct {
 // VerificationObservation is produced by a host-owned adapter. Caller prose
 // and command stdout cannot supply a structural measure or browser assertion.
 type VerificationObservation struct {
+	// CheckID is the check the run was started for. The item may have another
+	// one by the time the run is observed.
+	CheckID        uint64                `json:"-"`
 	InspectionNote string                `json:"inspection_note,omitempty"`
 	Mismatch       bool                  `json:"mismatch,omitempty"`
 	RefusalCode    string                `json:"refusal_code,omitempty"`
@@ -124,6 +129,10 @@ type VerificationObservation struct {
 	Executed       bool                  `json:"executed,omitempty"`
 	Skipped        bool                  `json:"skipped,omitempty"`
 }
+
+// otherContent is the reason of an attempt that did not run on the content its
+// check was declared for.
+const otherContent = "unavailable_or_stale_subject"
 
 // VerificationDecision records the outcome for the exact requested subject.
 type VerificationDecision struct {
@@ -164,7 +173,7 @@ func (o VerificationObjective) Validate() error {
 func (o VerificationObjective) Evaluate(current VerificationArtifact, observed VerificationObservation) VerificationDecision {
 	d := VerificationDecision{Status: api.VerificationDecisionUnverified}
 	if o.Validate() != nil {
-		d.Reason = "unavailable_or_stale_subject"
+		d.Reason = otherContent
 		return d
 	}
 	if observed.ReceiptID == "" || observed.Objective != o {
@@ -178,7 +187,7 @@ func (o VerificationObjective) Evaluate(current VerificationArtifact, observed V
 	}
 	if current != o.Artifact {
 		d.ReceiptID = ""
-		d.Reason = "unavailable_or_stale_subject"
+		d.Reason = otherContent
 		return d
 	}
 	if observed.Method == VerificationMethodManualInspection {
@@ -237,6 +246,10 @@ type VerificationRecord struct {
 type VerificationAttempt struct {
 	Observation VerificationObservation `json:"observation"`
 	Decision    VerificationDecision    `json:"decision"`
+	// Run is given when a program made the observation, until it is recorded.
+	Run *RunEnd `json:"-"`
+	// RecordedAt is when the attempt was recorded, and zero until then.
+	RecordedAt time.Time `json:"-"`
 	// verificationID is the attempt's task, and empty until it is recorded.
 	verificationID string
 }
@@ -302,7 +315,6 @@ func applyVerificationEdits(session string, m Mutation, opts ApplyOptions, edit 
 			skip[u.ID] = true
 		}
 	}
-	found := false
 	for i := range edit.plan.rows {
 		row := &edit.plan.rows[i]
 		if spec := declarations[row.ID]; spec != nil {
@@ -320,37 +332,81 @@ func applyVerificationEdits(session string, m Mutation, opts ApplyOptions, edit 
 		if skip[row.ID] {
 			row.skipCheck()
 		}
-		if observed := opts.Observation; observed != nil && observed.Objective.ItemID == row.ID {
-			if row.Verification == nil || observed.Objective != row.Verification.Objective || observed.ReceiptID == "" {
-				return errors.New("verification receipt does not match the scoped objective")
-			}
-			found = true
-			prior := row.Verification
-			decision := prior.Objective.Evaluate(opts.CurrentArtifact, *observed)
-			duplicate := false
-			for _, h := range prior.History {
-				if h.Observation.ReceiptID == observed.ReceiptID {
-					if h.Observation != *observed {
-						return errors.New("conflicting verification receipt")
-					}
-					duplicate = true
-					break
-				}
-			}
-			if !duplicate {
-				next := *prior
-				next.History = append(slices.Clone(prior.History), VerificationAttempt{Observation: *observed, Decision: decision})
-				if decision.Status != api.VerificationDecisionUnverified && decision.Status != api.VerificationDecisionSkipped || prior.Decision.Status != api.VerificationDecisionFailed {
-					next.Decision = decision
-				}
-				row.Verification = &next
-			}
-		}
-	}
-	if opts.Observation != nil && !found {
-		return ErrVerificationItemUnavailable
 	}
 	return nil
+}
+
+// observeCheckTx records an observation in the check it names and returns that
+// check. The first end recorded of a run stands. A check that its item no longer
+// has keeps its own record; what is observed of it never reaches the check that
+// came after.
+func observeCheckTx(ctx context.Context, tx *sql.Tx, session string, opts ApplyOptions, plan *plan) (Check, error) {
+	observed := *opts.Observation
+	ended := false
+	if opts.Run != nil {
+		var err error
+		if ended, err = runEndedTx(ctx, tx, opts.Run.Start.verificationID()); err != nil {
+			return Check{}, err
+		}
+	}
+	for i := range plan.rows {
+		row := &plan.rows[i]
+		if row.Verification != nil && row.Verification.CheckID == observed.CheckID {
+			if ended {
+				return Check{ItemID: row.ID, Record: row.Verification}, nil
+			}
+			next, err := row.Verification.observe(opts.CurrentArtifact, observed, opts.Run)
+			if err != nil {
+				return Check{}, err
+			}
+			row.Verification = next
+			return Check{ItemID: row.ID, Record: next}, nil
+		}
+	}
+	checks, err := ChecksTx(ctx, tx, session)
+	if err != nil {
+		return Check{}, err
+	}
+	at, found := slices.BinarySearchFunc(checks, observed.CheckID, compareCheck)
+	if !found {
+		return Check{}, undeclaredCheck(observed.CheckID)
+	}
+	check := checks[at]
+	if ended {
+		return check, nil
+	}
+	if check.Record, err = check.Record.observe(opts.CurrentArtifact, observed, opts.Run); err != nil {
+		return Check{}, err
+	}
+	return check, WriteCheckTx(ctx, tx, check.Record, plan.nextCheck)
+}
+
+func undeclaredCheck(number uint64) error {
+	return fmt.Errorf("%w: number %d was not declared", ErrCheckConflict, number)
+}
+
+// observe adds an attempt and the decision it makes. Observing the same receipt
+// again changes nothing.
+func (v *VerificationRecord) observe(current VerificationArtifact, observed VerificationObservation, run *RunEnd) (*VerificationRecord, error) {
+	if observed.Objective != v.Objective || observed.ReceiptID == "" {
+		return nil, errors.New("verification receipt does not match the scoped objective")
+	}
+	for _, h := range v.History {
+		if h.Observation.ReceiptID == observed.ReceiptID {
+			if h.Observation != observed {
+				return nil, errors.New("conflicting verification receipt")
+			}
+			return v, nil
+		}
+	}
+	decision := v.Objective.Evaluate(current, observed)
+	next := *v
+	next.History = append(slices.Clone(v.History), VerificationAttempt{Observation: observed, Decision: decision, Run: run})
+	decides := decision.Status != api.VerificationDecisionUnverified && decision.Status != api.VerificationDecisionSkipped
+	if decides || v.Decision.Status != api.VerificationDecisionFailed {
+		next.Decision = decision
+	}
+	return &next, nil
 }
 
 // declareObjective binds a declared subject and expectation to its item.

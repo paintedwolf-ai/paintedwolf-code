@@ -118,9 +118,9 @@ func (m *Service) evaluateFinishEligibility(
 	}
 	var blockedVerificationRowIDs map[string]struct{}
 	var sourceEval sessionverification.SourceGateEvaluation
-	var sourceEvalErr error
+	var sourceEvalErr, blockedErr error
 	if m.Verification != nil {
-		blockedVerificationRowIDs = m.Verification.CurrentFailedVerificationRowIDs(ctx, sess, snap)
+		blockedVerificationRowIDs, blockedErr = m.Verification.CurrentFailedVerificationRowIDs(ctx, sess, snap)
 		if !sess.IsWorkerChild() {
 			sourceEval, sourceEvalErr = m.Verification.EvaluateSourceGate(ctx, sess, history)
 		}
@@ -147,7 +147,7 @@ func (m *Service) evaluateFinishEligibility(
 		BlockedVerificationRowIDs: blockedVerificationRowIDs,
 		SourceVerifyBlocked:       sourceEval.HasSourceBlocker(),
 		SourceVerifyBlockerKey:    sourceEval.BlockerKey,
-		SourceVerifyReadFailed:    sourceEvalErr != nil,
+		SourceVerifyReadFailed:    sourceEvalErr != nil || blockedErr != nil,
 	}
 	decision := workeroutcomes.EvaluateReportEligibility(req)
 	if sourceEvalErr != nil && decision.Inputs.Unknown == nil {

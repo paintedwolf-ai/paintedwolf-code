@@ -10,10 +10,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// CurrentFailedVerificationRowIDs requires a matching failed settlement on the current source.
-func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api.Session, snap progress.Snapshot) map[string]struct{} {
+// CurrentFailedVerificationRowIDs requires a matching failed settlement on the
+// current source. An error means that the settlements could not be read.
+func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api.Session, snap progress.Snapshot) (map[string]struct{}, error) {
 	if m == nil || sess == nil || m.settlements == nil || len(snap.Rows) == 0 {
-		return nil
+		return nil, nil
 	}
 	var candidates []progress.Row
 	for _, row := range snap.Rows {
@@ -34,19 +35,19 @@ func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api
 		candidates = append(candidates, row)
 	}
 	if len(candidates) == 0 {
-		return nil
+		return nil, nil
 	}
 	currentRev, currentRoot := m.SettledRevision(ctx, m.SourceEvidenceRoot(ctx, sess))
 	if strings.TrimSpace(currentRev) == "" || strings.TrimSpace(currentRoot) == "" {
-		return nil
+		return nil, nil
 	}
 	rootID := sessiontree.Root(sess)
 	if rootID == "" {
-		return nil
+		return nil, nil
 	}
-	settlements, err := m.settlements.ListVerificationSettlements(ctx, rootID)
+	_, settlements, err := m.settlements.ListCheckRuns(ctx, rootID)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out map[string]struct{}
 	for _, row := range candidates {
@@ -59,7 +60,7 @@ func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api
 		if sourceMatch(obj.Artifact.Version, obj.Artifact.Identity, currentRev, currentRoot) != api.VerificationSourceMatchCurrent {
 			continue
 		}
-		if !hasCurrentFailedSettlement(settlements, rootID, obj, receiptID, currentRev, currentRoot) {
+		if !hasCurrentFailedSettlement(settlements, rootID, row.Verification, receiptID, currentRev, currentRoot) {
 			continue
 		}
 		if out == nil {
@@ -67,23 +68,22 @@ func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api
 		}
 		out[id] = struct{}{}
 	}
-	return out
+	return out, nil
 }
 
 func hasCurrentFailedSettlement(
 	settlements []invocation.VerificationSettlement,
 	rootID string,
-	obj progress.VerificationObjective,
+	check *progress.VerificationRecord,
 	receiptID, currentRev, currentRoot string,
 ) bool {
-	wantItem := strings.TrimSpace(obj.ItemID)
-	wantSession := strings.TrimSpace(obj.SessionID)
-	wantTurn := strings.TrimSpace(obj.TurnID)
+	wantSession := strings.TrimSpace(check.Objective.SessionID)
+	wantTurn := strings.TrimSpace(check.Objective.TurnID)
 	for _, s := range settlements {
 		if strings.TrimSpace(s.RootSessionID) != rootID ||
 			strings.TrimSpace(s.SessionID) != wantSession ||
 			strings.TrimSpace(s.TurnID) != wantTurn ||
-			strings.TrimSpace(s.ObjectiveID) != wantItem {
+			s.CheckID != check.CheckID {
 			continue
 		}
 		if s.RunDisposition != api.VerificationRunDispositionExact ||

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -45,6 +46,13 @@ func ReadTasks(ctx context.Context, rc ReaderContext, req recordrelations.Reques
 	}
 	if shown["scan"] {
 		rows, err := readScanTasks(ctx, rc, sessionID, idFilter, activeEpoch, basisKey)
+		if err != nil {
+			return nil, nil, err
+		}
+		out = append(out, rows...)
+	}
+	if shown[progress.VerificationTask] {
+		rows, err := readVerificationTasks(ctx, rc, sessionID, idFilter, activeEpoch, basisKey)
 		if err != nil {
 			return nil, nil, err
 		}

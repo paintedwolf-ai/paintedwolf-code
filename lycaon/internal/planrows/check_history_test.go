@@ -3,6 +3,7 @@ package planrows_test
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/progress"
@@ -10,12 +11,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// checkHistory plays one order of changes and keeps what each check was when a
-// later one replaced it.
+// checkHistory plays one order of changes and keeps what each check was when it
+// was last observed.
 type checkHistory struct {
 	*fixture
 	item int64
 	want []progress.Check
+	// run is the check that a run was started for and has not decided yet.
+	run *progress.VerificationRecord
 }
 
 func (h *checkHistory) start() {
@@ -48,25 +51,47 @@ func (h *checkHistory) declare() {
 	h.want = append(h.want, last)
 }
 
+// startRun begins a run for the item's current check.
+func (h *checkHistory) startRun() {
+	h.t.Helper()
+	h.run = h.current()
+}
+
+// observe ends the run in progress, or one that started just now.
 func (h *checkHistory) observe(receipt, result string) {
 	h.t.Helper()
-	was := h.current()
+	was := h.run
+	h.run = nil
+	if was == nil {
+		was = h.current()
+	}
 	if was == nil {
 		return
 	}
-	_, err := h.plans.Apply(h.t.Context(), session, progress.Mutation{}, progress.ApplyOptions{
+	out, err := h.plans.Apply(h.t.Context(), session, progress.Mutation{}, progress.ApplyOptions{
 		CurrentArtifact: was.Objective.Artifact,
 		Observation: &progress.VerificationObservation{
-			ReceiptID: receipt, Objective: was.Objective, Method: progress.VerificationMethodTestSuite,
+			CheckID: was.CheckID, ReceiptID: receipt, Objective: was.Objective, Method: progress.VerificationMethodTestSuite,
 			Selector: "./...", Observed: result, Count: 3, Executed: true,
 		},
 	})
 	testutil.FailErr(h.t, "observe "+receipt, err)
-	now := h.snapshot().Rows[0].Verification
-	if len(now.History) != len(was.History)+1 || now.Decision.ReceiptID != receipt {
-		h.t.Fatalf("receipt %s left %+v", receipt, now)
+	now := out.ObservedCheck
+	if now.Record.CheckID != was.CheckID || now.Record.Decision.ReceiptID != receipt {
+		h.t.Fatalf("receipt %s of check %d left %+v", receipt, was.CheckID, now.Record)
 	}
-	h.want[len(h.want)-1].Record = now
+	at := slices.IndexFunc(h.want, func(c progress.Check) bool { return c.Record.CheckID == was.CheckID })
+	if at < 0 {
+		return
+	}
+	if want := h.want[at]; len(now.Record.History) != len(want.Record.History)+1 || now.SupersededBy != want.SupersededBy {
+		h.t.Fatalf("receipt %s left %+v, superseded by %d", receipt, now.Record, now.SupersededBy)
+	}
+	for _, c := range h.read() {
+		if c.Record.CheckID == was.CheckID {
+			h.want[at] = c
+		}
+	}
 }
 
 func (h *checkHistory) giveUp() {
@@ -96,12 +121,12 @@ func (h *checkHistory) read() []progress.Check {
 	return got
 }
 
-// In every order of declaring, deciding, giving up and starting the plan over,
-// the plan shows each check with its own decisions only, and a replaced check
-// stays what it was.
+// In every order of declaring, starting and ending runs, giving up and starting
+// the plan over, a run decides only the check it was started for.
 func TestEachCheckKeepsItsOwnDecisionInEveryOrder(t *testing.T) {
 	steps := []func(*checkHistory, int){
 		func(h *checkHistory, _ int) { h.declare() },
+		func(h *checkHistory, _ int) { h.startRun() },
 		func(h *checkHistory, i int) { h.observe(fmt.Sprintf("pass-%d", i), "pass") },
 		func(h *checkHistory, i int) { h.observe(fmt.Sprintf("fail-%d", i), "fail") },
 		func(h *checkHistory, _ int) { h.giveUp() },
@@ -120,6 +145,7 @@ func TestEachCheckKeepsItsOwnDecisionInEveryOrder(t *testing.T) {
 		testutil.FailErr(t, "start over", h.plans.Clear(t.Context(), session))
 		h.start()
 		h.declare()
+		h.startRun()
 		for i, rest := 0, order; i < length; i, rest = i+1, rest/len(steps) {
 			steps[rest%len(steps)](h, order*length+i)
 			if got := h.read(); len(got) != len(h.want) || len(got) > 0 && !reflect.DeepEqual(got, h.want) {

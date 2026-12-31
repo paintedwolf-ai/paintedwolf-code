@@ -33,6 +33,7 @@ func newCheck(session, item string, number uint64) *VerificationRecord {
 func observed(check *VerificationRecord, receipt, exit string, artifact VerificationArtifact) *VerificationRecord {
 	next := *check
 	observation := VerificationObservation{
+		CheckID:   check.CheckID,
 		ReceiptID: receipt, Objective: check.Objective, Method: VerificationMethodChildExit, Selector: "unit",
 		Observed: exit, Executed: exit != "",
 	}
@@ -75,7 +76,7 @@ func asWritten(check Check) VerificationRecord {
 	record := *check.Record
 	record.appliedSeq, record.History = 0, slices.Clone(record.History)
 	for i := range record.History {
-		record.History[i].verificationID = ""
+		record.History[i].verificationID, record.History[i].RecordedAt = "", time.Time{}
 	}
 	return record
 }
@@ -282,15 +283,14 @@ func TestChecksLiveAsLongAsTheirSession(t *testing.T) {
 	}
 }
 
-func TestCheckNumbersStayReservedAcrossWriters(t *testing.T) {
+func TestChecksAreDeclaredInTheOrderOfTheirNumbers(t *testing.T) {
 	store := testdbfixture.Open(t, "checks.db")
 	testdbseed.InsertSession(t, store, "s", testdbseed.DefaultProjectID)
 	first := newCheck("s", "p1", 1)
-	testutil.FailErr(t, "reserve numbers", writeCheckEvents(t, store, 5, first))
-	if err := writeCheckEvents(t, store, 9, newCheck("s", "p2", 4)); !errors.Is(err, ErrCheckConflict) {
-		t.Fatalf("declaration in the reserved range: %v", err)
+	testutil.FailErr(t, "declare two checks and skip to check seven", writeCheckEvents(t, store, 8, first, newCheck("s", "p2", 7)))
+	if err := writeCheckEvents(t, store, 8, newCheck("s", "p2", 4)); !errors.Is(err, ErrCheckConflict) {
+		t.Fatalf("declaration after a later check: %v", err)
 	}
-	testutil.FailErr(t, "skip to check seven", writeCheckEvents(t, store, 8, newCheck("s", "p2", 7)))
 	testutil.FailErr(t, "append to check one", writeCheckEvents(t, store, 8, observed(first, "late", "1", first.Objective.Artifact)))
 
 	start := make(chan struct{})

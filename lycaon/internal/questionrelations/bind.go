@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
@@ -47,7 +48,9 @@ type ReaderContext struct {
 	Tx     *sql.Tx
 	Reach  recordrelations.Reach
 	Guards GuardFacts
-	Now    func() time.Time
+	// Content reads what a check is about, as this reader sees it now.
+	Content progress.ContentNow
+	Now     func() time.Time
 	// DefaultZone is the host's IANA zone name, for calendar reads that name no
 	// zone. Empty means that the host does not say which zone it uses.
 	DefaultZone string
@@ -80,6 +83,7 @@ func BindReaders(readers *recordrelations.Readers, within readScope) {
 	readers.Requirements = bindReader(within, ReadRequirements)
 	readers.WorkerDetails = bindReader(within, complete(ReadWorkerDetails))
 	readers.ScanDetails = bindReader(within, complete(ReadScanDetails))
+	readers.VerificationDetails = bindReader(within, complete(ReadVerificationDetails))
 	readers.DecisionDetails = bindReader(within, complete(ReadDecisionDetails))
 	readers.Elapsed = bindReader(within, complete(func(context.Context, ReaderContext, recordrelations.Request) ([]recordrelations.ElapsedRow, error) {
 		return ReadElapsed(), nil
@@ -134,6 +138,17 @@ func optString[T ~string](s T) *T {
 		return nil
 	}
 	return &s
+}
+
+func optBool(b *bool) *int64 {
+	if b == nil {
+		return nil
+	}
+	var v int64
+	if *b {
+		v = 1
+	}
+	return &v
 }
 
 func nullStrPtr(ns sql.NullString) *string {

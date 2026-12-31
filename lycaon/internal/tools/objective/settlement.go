@@ -72,18 +72,6 @@ func ScreenDisplayText(ctx context.Context, text string) string {
 	return runeclamp.FitBytes(strings.TrimSpace(out), 240)
 }
 
-// TerminalOccurrenceKey returns the canonical idempotency key for a program's
-// terminal settlement.
-func TerminalOccurrenceKey(programID string) string {
-	return "program_settled:" + strings.TrimSpace(programID)
-}
-
-// PreSpawnRefusalOccurrenceKey returns the canonical idempotency key for a
-// pre-spawn refusal before any child execution launched.
-func PreSpawnRefusalOccurrenceKey(toolCallID string) string {
-	return "pre_spawn_refusal:" + strings.TrimSpace(toolCallID)
-}
-
 // RecordPreSpawnRefusal records a blocked pre-spawn attempt for an invocation
 // that bound an objective_id before launch. Never overwrites an earlier failed
 // decision on the objective. Uses a detached context so durable settlement
@@ -98,59 +86,30 @@ func (s Settler) RecordPreSpawnRefusal(
 		return nil
 	}
 	settleCtx := context.WithoutCancel(ctx)
-	programID := strings.TrimSpace(binding.ProgramID)
-	if programID == "" {
-		programID = strings.TrimSpace(tc.Identity.ToolCallID)
-	}
-	occID := PreSpawnRefusalOccurrenceKey(tc.Identity.ToolCallID)
 	rev, rootDigest := sourceledger.VerificationState(settleCtx, tc.Source.Observations, tools.HostWriteRoot(tc))
-	var decisionStatus api.VerificationDecision
-	if binding.RunDisposition == api.VerificationRunDispositionExact && s.ProgressStore != nil {
-		actual := progress.VerificationArtifact{
-			Kind:     binding.Objective.Artifact.Kind,
-			Identity: rootDigest,
-			Version:  rev,
-		}
-		obs := progress.VerificationObservation{
+	end := progress.RunEnd{
+		Start:            binding.RunStart(),
+		ExecutionState:   api.VerificationExecutionStateUnstarted,
+		SourceRevision:   rev,
+		SourceRootDigest: rootDigest,
+		RefusalCode:      refusalCode,
+	}
+	if binding.RunDisposition != api.VerificationRunDispositionExact || s.ProgressStore == nil {
+		return s.Recorder.VerificationBindings().EndRun(settleCtx, binding, end)
+	}
+	_, err := s.ProgressStore.Apply(settleCtx, binding.Objective.SessionID, progress.Mutation{}, progress.ApplyOptions{
+		CurrentArtifact: progress.VerificationArtifact{Kind: binding.Objective.Artifact.Kind, Identity: rootDigest, Version: rev},
+		Observation: &progress.VerificationObservation{
+			CheckID:     binding.CheckID,
 			ReceiptID:   tc.Identity.ToolCallID,
 			Objective:   binding.Objective,
-			Method:      "child_exit",
+			Method:      progress.VerificationMethodChildExit,
 			Selector:    binding.Objective.Predicate.Selector,
-			Executed:    false,
 			RefusalCode: refusalCode,
-		}
-		applied, err := s.ProgressStore.Apply(settleCtx, binding.Objective.SessionID, progress.Mutation{}, progress.ApplyOptions{
-			CurrentArtifact: actual,
-			Observation:     &obs,
-		})
-		if err != nil {
-			return err
-		}
-		decisionStatus = attemptDecisionStatus(applied.Snapshot.Rows, binding.Objective.ItemID, obs.ReceiptID)
-	}
-	if bindings := s.Recorder.VerificationBindings(); bindings != nil {
-		_, err := bindings.RecordVerificationSettlement(settleCtx, invocation.VerificationSettlement{
-			ProgramID:            programID,
-			TerminalOccurrenceID: occID,
-			SessionID:            tc.Identity.SessionID,
-			RootSessionID:        binding.RootSessionID,
-			TurnID:               binding.Objective.TurnID,
-			ObjectiveID:          binding.Objective.ItemID,
-			ToolCallID:           tc.Identity.ToolCallID,
-			ChildReceiptID:       tc.Identity.ToolCallID,
-			RunDisposition:       binding.RunDisposition,
-			ExecutionState:       api.VerificationExecutionStateUnstarted,
-			ObjectiveDecision:    decisionStatus,
-			SourceRevision:       rev,
-			SourceRootDigest:     rootDigest,
-			Subject:              ScreenDisplayText(settleCtx, binding.Objective.Artifact.Identity),
-			RefusalCode:          refusalCode,
-			DisplayName:          binding.DisplayName,
-			SettledAt:            time.Now().UTC(),
-		})
-		return err
-	}
-	return nil
+		},
+		Run: &end,
+	})
+	return err
 }
 
 // RecordBinding persists an admitted objective binding if present.
@@ -228,186 +187,115 @@ func (s Settler) SettleProgram(
 	if tc.Effects.Out != nil {
 		sourceRun = tc.Effects.Out.SourceRun
 	}
-	occID := TerminalOccurrenceKey(outcome.ProgramID)
-	detailRef := usableDetailRef(outcome)
-
-	var rev, rootDigest string
+	end := progress.RunEnd{
+		Start:           binding.RunStart(),
+		ExecutionState:  api.VerificationExecutionStateExecuted,
+		ObservedVerdict: settlementObservedVerdict(sourceRun, outcome),
+		ExitCode:        &outcome.Check.Status,
+		DetailRef:       usableDetailRef(outcome),
+		RefusalCode:     outcome.RefusalCode,
+	}
 	if sourceRun != nil {
-		rev, rootDigest = sourceRun.SourceRevision, sourceRun.SourceRootDigest
-	}
-	exitCode := outcome.Check.Status
-	observedVerdict := settlementObservedVerdict(sourceRun, outcome)
-	screenedSubject := ScreenDisplayText(settleCtx, binding.Objective.Artifact.Identity)
-
-	// Related runs NEVER certify the objective.
-	if binding.RunDisposition != api.VerificationRunDispositionExact {
-		if bindings != nil {
-			_, err := bindings.RecordVerificationSettlement(settleCtx, invocation.VerificationSettlement{
-				ProgramID:            outcome.ProgramID,
-				TerminalOccurrenceID: occID,
-				SessionID:            tc.Identity.SessionID,
-				RootSessionID:        binding.RootSessionID,
-				TurnID:               binding.Objective.TurnID,
-				ObjectiveID:          binding.Objective.ItemID,
-				ToolCallID:           tc.Identity.ToolCallID,
-				RunDisposition:       api.VerificationRunDispositionRelated,
-				ExecutionState:       api.VerificationExecutionStateExecuted,
-				ObservedVerdict:      observedVerdict,
-				ExitCode:             &exitCode,
-				SourceRevision:       rev,
-				SourceRootDigest:     rootDigest,
-				Subject:              screenedSubject,
-				DetailRef:            detailRef,
-				RefusalCode:          outcome.RefusalCode,
-				DisplayName:          binding.DisplayName,
-				SettledAt:            time.Now().UTC(),
-			})
-			return "", err
+		end.SourceRevision, end.SourceRootDigest = sourceRun.SourceRevision, sourceRun.SourceRootDigest
+		if sourceRun.UserIntentID != "" && sourceRun.UserIntentID != binding.Objective.TurnID {
+			end.TurnID = sourceRun.UserIntentID
 		}
-		return "", nil
 	}
-
-	settlement, err := s.evaluateExact(settleCtx, *binding, tc, outcome, sourceRun, occID, detailRef, rev, rootDigest, observedVerdict, screenedSubject, exitCode)
+	observation, exitCode, err := s.observeExact(settleCtx, *binding, outcome, sourceRun)
 	if err != nil {
 		return "", err
 	}
-	if bindings != nil {
-		if _, err := bindings.RecordVerificationSettlement(settleCtx, settlement); err != nil {
-			return "", err
-		}
+	if observation == nil {
+		return "", bindings.EndRun(settleCtx, *binding, end)
 	}
-	return settlement.ObjectiveDecision, nil
+	end.ExitCode = &exitCode
+	return s.recordExact(settleCtx, tc, *observation, end)
 }
 
-func (s Settler) evaluateExact(
+// observeExact returns what the run observed of the exact check it was started
+// for and the checker's exit status, or nil when nothing the run did can decide
+// that check.
+func (s Settler) observeExact(
 	ctx context.Context,
 	binding invocation.ProgramObjectiveBinding,
-	tc tools.ToolContext,
 	outcome TerminalOutcome,
 	sourceRun *tools.SourceRunCapture,
-	occID, detailRef, rev, rootDigest string,
-	observedVerdict api.VerificationObservedVerdict,
-	screenedSubject string,
-	exitCode int,
-) (invocation.VerificationSettlement, error) {
+) (observed *progress.VerificationObservation, exitCode int, err error) {
 	o := binding.Objective
-	settlement := invocation.VerificationSettlement{
-		ProgramID:            outcome.ProgramID,
-		TerminalOccurrenceID: occID,
-		SessionID:            tc.Identity.SessionID,
-		RootSessionID:        binding.RootSessionID,
-		TurnID:               o.TurnID,
-		ObjectiveID:          o.ItemID,
-		ToolCallID:           tc.Identity.ToolCallID,
-		RunDisposition:       api.VerificationRunDispositionExact,
-		ExecutionState:       api.VerificationExecutionStateExecuted,
-		ObservedVerdict:      observedVerdict,
-		ExitCode:             &exitCode,
-		SourceRevision:       rev,
-		SourceRootDigest:     rootDigest,
-		Subject:              screenedSubject,
-		DetailRef:            detailRef,
-		RefusalCode:          outcome.RefusalCode,
-		DisplayName:          binding.DisplayName,
-		SettledAt:            time.Now().UTC(),
+	if binding.RunDisposition != api.VerificationRunDispositionExact || s.Recorder == nil || s.ProgressStore == nil {
+		return nil, 0, nil
 	}
-
-	// Cross-intent, non-check, or unverifiable runs MUST NEVER mutate the target objective.
-	if sourceRun != nil {
-		if !sourceRun.IsCheck || (sourceRun.UserIntentID != "" && sourceRun.UserIntentID != o.TurnID) {
-			if sourceRun.UserIntentID != "" {
-				settlement.TurnID = sourceRun.UserIntentID
-			}
-			return settlement, nil
-		}
-		if observedVerdict == api.VerificationObservedVerdictUnverifiable {
-			return settlement, nil
-		}
-	}
-
-	if s.Recorder == nil || s.ProgressStore == nil {
-		return settlement, nil
+	if sourceRun != nil && (!sourceRun.IsCheck ||
+		settlementObservedVerdict(sourceRun, outcome) == api.VerificationObservedVerdictUnverifiable ||
+		(sourceRun.UserIntentID != "" && sourceRun.UserIntentID != o.TurnID)) {
+		return nil, 0, nil
 	}
 	receipts := s.Recorder.VerificationReceipts()
 	childID, err := receipts.MatchingChild(ctx, o.SessionID, outcome.ProgramID, outcome.Check.SourceUnitID, outcome.Check.UnitText, o.Predicate.Checker)
+	if errors.Is(err, invocation.ErrVerificationChildNotFound) || errors.Is(err, invocation.ErrVerificationChildAmbiguous) {
+		return nil, 0, nil
+	}
 	if err != nil {
-		if errors.Is(err, invocation.ErrVerificationChildNotFound) || errors.Is(err, invocation.ErrVerificationChildAmbiguous) {
-			return settlement, nil
-		}
-		return settlement, err
+		return nil, 0, err
 	}
 	child, err := receipts.ReadChild(ctx, o.SessionID, o.TurnID, childID)
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, invocation.ErrVerificationChildNoStatus) {
+		return nil, 0, nil
+	}
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, invocation.ErrVerificationChildNoStatus) {
-			return settlement, nil
-		}
-		return settlement, err
+		return nil, 0, err
 	}
 	if child.StartedAt.Before(binding.DeclaredAt) {
-		return settlement, nil
+		return nil, 0, nil
 	}
-	childExit := child.Status
-	settlement.ExitCode = &childExit
-	settlement.ChildReceiptID = childID
-
-	obs := progress.VerificationObservation{
+	obs := &progress.VerificationObservation{
+		CheckID:   binding.CheckID,
 		ReceiptID: childID,
 		Objective: o,
 		Selector:  o.Predicate.Selector,
-		Method:    "child_exit",
+		Method:    progress.VerificationMethodChildExit,
 		Observed:  strconv.Itoa(child.Status),
 		Executed:  true,
 	}
 	if o.Predicate.Kind == progress.VerificationPredicateSuite {
-		obs.Method = "test_suite"
-		obs.Observed = ""
+		obs.Method, obs.Observed = progress.VerificationMethodTestSuite, ""
 		if outcome.Check.Suite != nil {
 			obs.Count, obs.Observed, obs.Skipped = outcome.Check.Suite.Observation()
 		}
 	}
-
-	// Fail closed on missing or mismatched source identity.
-	currentRev, currentRoot := sourceledger.VerificationState(ctx, tc.Source.Observations, tools.HostWriteRoot(tc))
-	actual := progress.VerificationArtifact{
-		Kind:     o.Artifact.Kind,
-		Identity: currentRoot,
-		Version:  currentRev,
-	}
-	if rev == "" || rootDigest == "" || rev != o.Artifact.Version || rootDigest != o.Artifact.Identity {
-		actual.Version, actual.Identity = rev, rootDigest
-	}
-
-	decision := o.Evaluate(actual, obs)
-	satisfied := decision.Status == api.VerificationDecisionVerified
-	settlement.AssertionSatisfied = &satisfied
-	if o.Predicate.Kind == progress.VerificationPredicateSuite && !satisfied && childExit == 0 && (decision.Reason == "no_tests_executed" || decision.Reason == "assertion_not_executed") {
-		settlement.ObservedVerdict = api.VerificationObservedVerdictUnverifiable
-	} else if decision.Status == api.VerificationDecisionSkipped {
-		settlement.ObservedVerdict = api.VerificationObservedVerdictSkipped
-	}
-	applied, applyErr := s.ProgressStore.Apply(ctx, o.SessionID, progress.Mutation{}, progress.ApplyOptions{
-		CurrentArtifact: actual,
-		Observation:     &obs,
-	})
-	if applyErr != nil {
-		return settlement, applyErr
-	}
-	settlement.ObjectiveDecision = attemptDecisionStatus(applied.Snapshot.Rows, o.ItemID, obs.ReceiptID)
-	return settlement, nil
+	return obs, child.Status, nil
 }
 
-// attemptDecisionStatus returns the objective decision only when it was recorded
-// for this attempt's receipt, avoiding copying an earlier attempt's status.
-func attemptDecisionStatus(rows []progress.Row, itemID, receiptID string) api.VerificationDecision {
-	if receiptID == "" {
-		return ""
+// recordExact records the end of a run with what it observed, and the decision
+// that makes when it is the one in force.
+func (s Settler) recordExact(ctx context.Context, tc tools.ToolContext, obs progress.VerificationObservation, end progress.RunEnd) (api.VerificationDecision, error) {
+	o := obs.Objective
+	// Fail closed on missing or mismatched source identity.
+	ran := progress.VerificationArtifact{Kind: o.Artifact.Kind, Identity: end.SourceRootDigest, Version: end.SourceRevision}
+	if ran == o.Artifact {
+		ran.Version, ran.Identity = sourceledger.VerificationState(ctx, tc.Source.Observations, tools.HostWriteRoot(tc))
 	}
-	for _, row := range rows {
-		if row.ID == itemID && row.Verification != nil && row.Verification.Decision.ReceiptID == receiptID {
-			return row.Verification.Decision.Status
+	if o.Predicate.Kind == progress.VerificationPredicateSuite {
+		switch decision := o.Evaluate(ran, obs); {
+		case decision.Status == api.VerificationDecisionSkipped:
+			end.ObservedVerdict = api.VerificationObservedVerdictSkipped
+		case *end.ExitCode == 0 && (decision.Reason == "no_tests_executed" || decision.Reason == "assertion_not_executed"):
+			end.ObservedVerdict = api.VerificationObservedVerdictUnverifiable
 		}
 	}
-	return ""
+	applied, err := s.ProgressStore.Apply(ctx, o.SessionID, progress.Mutation{}, progress.ApplyOptions{
+		CurrentArtifact: ran,
+		Observation:     &obs,
+		Run:             &end,
+	})
+	if err != nil {
+		return "", err
+	}
+	// A decision that an earlier run made is not this run's.
+	if decision := applied.ObservedCheck.Record.Decision; decision.ReceiptID == obs.ReceiptID {
+		return decision.Status, nil
+	}
+	return "", nil
 }
 
 // settlementObservedVerdict is the check's own verdict. A run whose source is

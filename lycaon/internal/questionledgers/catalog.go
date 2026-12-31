@@ -169,6 +169,24 @@ func MapVerification(decision api.VerificationDecision, refused bool) (TaskMappi
 	}
 }
 
+// childReasons are the states a parent takes from its children, worst first.
+var childReasons = []struct {
+	state  RequirementState
+	reason string
+}{{ReqBlocked, "child_blocked"}, {ReqUnknown, "child_unknown"}, {ReqOpen, "child_open"}, {ReqMet, ""}}
+
+// AggregateRequirement gives a parent the worst state of its children and the
+// reason for it. Void children do not count. A parent with no other child is
+// open, for the reason empty.
+func AggregateRequirement(children []RequirementState, empty string) (RequirementState, string) {
+	for _, c := range childReasons {
+		if slices.Contains(children, c.state) {
+			return c.state, c.reason
+		}
+	}
+	return ReqOpen, empty
+}
+
 // MapCheckDecision maps the decision in force on a check to the state of its
 // requirement when the decision was made.
 func MapCheckDecision(decision api.VerificationDecision) (RequirementState, error) {
@@ -310,6 +328,12 @@ var eventCatalog = map[string]EventKindSpec{
 		Audience:            AudienceOwnedSession,
 		HasRequirementID:    true,
 		HasRequirementState: true,
+	},
+	"verification_started": {
+		Kind:           "verification_started",
+		PermissionKind: "session",
+		Audience:       AudienceOwnedSession,
+		HasTaskID:      true,
 	},
 	"verification_recorded": {
 		Kind:           "verification_recorded",

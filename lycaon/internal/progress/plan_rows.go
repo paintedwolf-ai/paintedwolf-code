@@ -120,7 +120,7 @@ func (s *SQLStore) CheckWritesTx(ctx context.Context, tx *sql.Tx, sessionID stri
 		return err
 	}
 	_, err = planRun(ctx, db.New(tx), key, before.RunID)
-	return noWorkflow(err)
+	return writeRefusal(err)
 }
 
 // WriteTx changes the plan in the caller's transaction and appends the same
@@ -138,7 +138,7 @@ func (s *SQLStore) WriteTx(ctx context.Context, tx *sql.Tx, sessionID string, wr
 	}
 	after, err := writePlan(ctx, tx, key, before, next, "")
 	if err != nil {
-		return nil, noWorkflow(err)
+		return nil, writeRefusal(err)
 	}
 	messages := transitionMessages(before, after)
 	if len(messages) == 0 {
@@ -158,7 +158,11 @@ func (s *SQLStore) Announce(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-func noWorkflow(err error) error {
+// writeRefusal says in the terms of rows why a plan was not written.
+func writeRefusal(err error) error {
+	if passed, ok := errors.AsType[*checkNumberPassedError](err); ok {
+		return &WriteRefusal{Reason: WriteStaleBasis, Number: passed.number, Check: true}
+	}
 	if errors.Is(err, ErrNoWorkflowRun) {
 		return &WriteRefusal{Reason: WriteNoWorkflow}
 	}

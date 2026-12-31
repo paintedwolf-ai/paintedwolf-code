@@ -71,6 +71,7 @@ const (
 	SourceLines            Name = "source_lines"
 	SystemInfo             Name = "system_info"
 	Tasks                  Name = "tasks"
+	VerificationDetails    Name = "verification_details"
 	WorkerDetails          Name = "worker_details"
 	WorkerPaths            Name = "worker_paths"
 	WorkerReports          Name = "worker_reports"
@@ -164,6 +165,7 @@ var queryTables = []QueryTable{
 	{Name: "system_info", Database: "records"},
 	{Name: "tasks", Database: "records"},
 	{Name: "unresolved_calls", Database: "root"},
+	{Name: "verification_details", Database: "records"},
 	{Name: "worker_details", Database: "records"},
 	{Name: "worker_paths", Database: "records"},
 	{Name: "worker_reports", Database: "records"},
@@ -202,10 +204,10 @@ var compiled = []Relation{
 	{Name: OverlayPaths, Database: "records", Kind: "coordination", FurtherKinds: nil, Owner: "worker_merge", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"worker_id", "path"}, Persistable: false, Completeness: "retained_body", Subject: "workers", Requires: nil, Disambiguates: nil, Columns: []string{"overlay_id", "worker_id", "root_id", "path", "change_kind", "complete"}, Arguments: nil, Write: nil},
 	{Name: PathReservations, Database: "records", Kind: "coordination", FurtherKinds: nil, Owner: "handoff", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path", "leg_label"}, Persistable: false, Completeness: "retained_body", Subject: "workers", Requires: nil, Disambiguates: nil, Columns: []string{"path", "root_id", "task_id", "leg_label"}, Arguments: nil, Write: nil},
 	{Name: Plan, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "progress", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "plan", Requires: nil, Disambiguates: nil, Columns: []string{"id", "label", "state", "position"}, Arguments: nil, Write: &WriteSpec{Columns: map[string]WriteColumnSpec{"id": {Authority: "host", Shape: ""}, "label": {Authority: "agent", Shape: "text"}, "position": {Authority: "agent", Shape: "integer"}, "state": {Authority: "agent", Shape: "text", Values: []string{"pending", "done", "na", "optional"}}}, OwnRows: true, Operations: []WriteOperation{{ID: "plan.insert", Owner: []WriteOwnerRule{{Role: "coordinator_session", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "insert", Columns: nil}, {Kind: "insert_select", Columns: nil}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/planrows.(*Service).Apply", Effect: "host_state", Ask: "allowed", StableKey: []string{"id"}, IDColumn: "id", KeyAtCommit: false, Defaults: map[string]any{"state": string("pending")}, HostDefaults: nil, PermanentRows: true, ImmutableRows: false, ReadBackStagedOnly: false, OpensNewRound: false, ReleasedTools: []string{"update_progress"}}, {ID: "plan.update", Owner: []WriteOwnerRule{{Role: "coordinator_session", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "update", Columns: []string{"label", "state", "position"}}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/planrows.(*Service).Apply", Effect: "host_state", Ask: "allowed", StableKey: []string{"id"}, IDColumn: "", KeyAtCommit: false, Defaults: nil, HostDefaults: nil, PermanentRows: true, ImmutableRows: false, ReadBackStagedOnly: false, OpensNewRound: false, ReleasedTools: []string{"update_progress"}}}}},
-	{Name: PlanChecks, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "progress", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"id", "plan_id", "kind", "artifact_kind", "artifact_identity", "artifact_version", "selector", "checker", "action_selector", "expected", "minimum", "maximum", "superseded_by", "decision", "reason", "receipt_id"}, Arguments: nil, Write: &WriteSpec{Columns: map[string]WriteColumnSpec{"action_selector": {Authority: "agent", Shape: "text"}, "artifact_identity": {Authority: "agent", Shape: "text"}, "artifact_kind": {Authority: "agent", Shape: "text", Values: []string{"file", "source_tree", "deployment"}}, "artifact_version": {Authority: "agent", Shape: "text"}, "checker": {Authority: "agent", Shape: "text"}, "decision": {Authority: "host", Shape: ""}, "expected": {Authority: "agent", Shape: "text"}, "id": {Authority: "host", Shape: ""}, "kind": {Authority: "agent", Shape: "text", Values: []string{"page_count", "transition", "suite", "exit_status"}}, "maximum": {Authority: "agent", Shape: "integer"}, "minimum": {Authority: "agent", Shape: "integer"}, "plan_id": {Authority: "agent", Shape: "integer"}, "reason": {Authority: "host", Shape: ""}, "receipt_id": {Authority: "host", Shape: ""}, "selector": {Authority: "agent", Shape: "text"}, "superseded_by": {Authority: "host", Shape: ""}}, OwnRows: true, Operations: []WriteOperation{{ID: "plan_checks.insert", Owner: []WriteOwnerRule{{Role: "coordinator_session", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "insert", Columns: nil}, {Kind: "insert_select", Columns: nil}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/planrows.(*Service).Apply", Effect: "host_state", Ask: "allowed", StableKey: []string{"id"}, IDColumn: "id", KeyAtCommit: false, Defaults: map[string]any{"decision": string("unverified"), "reason": string("awaiting_receipt")}, HostDefaults: nil, PermanentRows: true, ImmutableRows: true, ReadBackStagedOnly: false, OpensNewRound: false, ReleasedTools: []string{"update_progress"}}}}},
+	{Name: PlanChecks, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "progress", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"id", "plan_id", "kind", "artifact_kind", "artifact_identity", "artifact_version", "selector", "checker", "action_selector", "expected", "minimum", "maximum", "superseded_by", "decision", "reason", "receipt_id", "same_content"}, Arguments: nil, Write: &WriteSpec{Columns: map[string]WriteColumnSpec{"action_selector": {Authority: "agent", Shape: "text"}, "artifact_identity": {Authority: "agent", Shape: "text"}, "artifact_kind": {Authority: "agent", Shape: "text", Values: []string{"file", "source_tree", "deployment"}}, "artifact_version": {Authority: "agent", Shape: "text"}, "checker": {Authority: "agent", Shape: "text"}, "decision": {Authority: "host", Shape: ""}, "expected": {Authority: "agent", Shape: "text"}, "id": {Authority: "host", Shape: ""}, "kind": {Authority: "agent", Shape: "text", Values: []string{"page_count", "transition", "suite", "exit_status"}}, "maximum": {Authority: "agent", Shape: "integer"}, "minimum": {Authority: "agent", Shape: "integer"}, "plan_id": {Authority: "agent", Shape: "integer"}, "reason": {Authority: "host", Shape: ""}, "receipt_id": {Authority: "host", Shape: ""}, "same_content": {Authority: "host", Shape: ""}, "selector": {Authority: "agent", Shape: "text"}, "superseded_by": {Authority: "host", Shape: ""}}, OwnRows: true, Operations: []WriteOperation{{ID: "plan_checks.insert", Owner: []WriteOwnerRule{{Role: "coordinator_session", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "insert", Columns: nil}, {Kind: "insert_select", Columns: nil}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/planrows.(*Service).Apply", Effect: "host_state", Ask: "allowed", StableKey: []string{"id"}, IDColumn: "id", KeyAtCommit: false, Defaults: map[string]any{"decision": string("unverified"), "reason": string("awaiting_receipt")}, HostDefaults: nil, PermanentRows: true, ImmutableRows: true, ReadBackStagedOnly: false, OpensNewRound: false, ReleasedTools: []string{"update_progress"}}}}},
 	{Name: ProcessDetails, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "processes", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "command", Identity: []string{"id"}, Content: []string{"exit_code"}}, Untrusted: []string{"command", "failure"}, Persistable: false, Completeness: "ledger_window", Subject: "commands", Requires: nil, Disambiguates: nil, Columns: []string{"id", "incarnation", "mode", "command", "exit_code", "signal", "refusals", "reason", "failure", "started_at", "ended_at", "quiet_ms"}, Arguments: nil, Write: nil},
 	{Name: Processes, Database: "records", Kind: "sandbox", FurtherKinds: nil, Owner: "processes", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"name"}, Persistable: false, Completeness: "host_snapshot", Subject: "processes", Requires: nil, Disambiguates: nil, Columns: []string{"pid", "incarnation", "ppid", "name", "state", "owned", "job_id", "started_at", "cpu_ms", "resident_bytes", "captured_at"}, Arguments: nil, Write: nil},
-	{Name: Requirements, Database: "records", Kind: "session", FurtherKinds: []Kind{"coordination"}, Owner: "sessions", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "tasks", Requires: nil, Disambiguates: nil, Columns: []string{"id", "kind", "subject", "state", "reason"}, Arguments: nil, Write: nil},
+	{Name: Requirements, Database: "records", Kind: "session", FurtherKinds: []Kind{"coordination"}, Owner: "sessions", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "tasks", Requires: nil, Disambiguates: nil, Columns: []string{"id", "kind", "parent_id", "subject", "state", "reason", "same_content"}, Arguments: nil, Write: nil},
 	{Name: ResultAcknowledgements, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "progress", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"task_id"}, Arguments: nil, Write: &WriteSpec{Columns: map[string]WriteColumnSpec{"task_id": {Authority: "agent", Shape: "text", References: &ColumnReference{Relation: "tasks", Column: "id"}}}, OwnRows: true, Operations: []WriteOperation{{ID: "result_acknowledgements.insert", Owner: []WriteOwnerRule{{Role: "coordinator_session", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "insert", Columns: nil}, {Kind: "insert_select", Columns: nil}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/session/progressclosure.(*AcknowledgementRows).Apply", Effect: "host_state", Ask: "allowed", StableKey: []string{"task_id"}, IDColumn: "", KeyAtCommit: false, Defaults: nil, HostDefaults: nil, PermanentRows: true, ImmutableRows: true, ReadBackStagedOnly: true, OpensNewRound: false, ReleasedTools: []string{"update_progress"}}}}},
 	{Name: ReviewAssignments, Database: "records", Kind: "review", FurtherKinds: nil, Owner: "board", ExecutionCapability: "", RequiresTool: "", WorkerRows: "none", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "reviews", Requires: nil, Disambiguates: nil, Columns: []string{"assignment_id", "run_id", "work_id", "agent", "purpose", "job_status", "revision", "predecessor_job_ids"}, Arguments: nil, Write: nil},
 	{Name: ReviewRuns, Database: "records", Kind: "review", FurtherKinds: nil, Owner: "board", ExecutionCapability: "", RequiresTool: "", WorkerRows: "none", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"questions"}, Persistable: false, Completeness: "delivery_only", Subject: "reviews", Requires: nil, Disambiguates: nil, Columns: []string{"run_id", "phase", "revision", "work_ids", "questions", "review_prerequisite"}, Arguments: nil, Write: nil},
@@ -233,6 +235,7 @@ var compiled = []Relation{
 	{Name: SourceLines, Database: "root", Kind: "root", FurtherKinds: nil, Owner: "source_ledger", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "provenance", Identity: []string{"root_id", "path", "start_line"}, Content: []string{"actor"}}, Untrusted: nil, Persistable: true, Completeness: "ledger_window", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"root_id", "path", "start_line", "end_line", "actor", "detail", "turn", "at"}, Arguments: nil, Write: nil},
 	{Name: SystemInfo, Database: "records", Kind: "sandbox", FurtherKinds: nil, Owner: "processes", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "host_snapshot", Subject: "system", Requires: nil, Disambiguates: nil, Columns: []string{"os", "arch", "os_version", "cpu_count", "memory_bytes"}, Arguments: nil, Write: nil},
 	{Name: Tasks, Database: "records", Kind: "session", FurtherKinds: []Kind{"coordination"}, Owner: "sessions", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "tasks", Requires: nil, Disambiguates: nil, Columns: []string{"id", "kind", "state", "sub_state", "outcome", "result_ref", "accounted", "carries_on", "started_seq", "settled_seq", "running_ms"}, Arguments: nil, Write: nil},
+	{Name: VerificationDetails, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "progress", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"observed", "note"}, Persistable: false, Completeness: "delivery_only", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"id", "check_id", "tool_call_id", "disposition", "exit_status", "receipt_id", "method", "executed", "observed", "count", "decision", "reason", "refusal_code", "note", "same_content"}, Arguments: nil, Write: nil},
 	{Name: WorkerDetails, Database: "records", Kind: "coordination", FurtherKinds: nil, Owner: "workers", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"worker", "brief", "shelve_reason"}, Persistable: false, Completeness: "delivery_only", Subject: "workers", Requires: nil, Disambiguates: nil, Columns: []string{"id", "worker_id", "worker", "round", "brief", "review_of", "root_id", "workflow_run_id", "workflow_phase", "workflow_work_id", "spawn_reason", "execution_target", "disposition", "shelve_reason", "turns", "tool_calls", "started_at", "completed_at"}, Arguments: nil, Write: nil},
 	{Name: WorkerPaths, Database: "records", Kind: "coordination", FurtherKinds: nil, Owner: "workers", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path"}, Persistable: false, Completeness: "retained_body", Subject: "workers", Requires: nil, Disambiguates: nil, Columns: []string{"task_id", "root_id", "path", "kind"}, Arguments: nil, Write: nil},
 	{Name: WorkerReports, Database: "records", Kind: "coordination", FurtherKinds: nil, Owner: "workers", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"brief", "suggested_next_task", "objectives_met", "remaining_risk", "findings", "finding_dispositions", "coverage_gaps", "coverage_review", "cited_urls", "cited_results", "evidence_obligations", "verification", "failure", "error"}, Persistable: false, Completeness: "delivery_only", Subject: "workers", Requires: nil, Disambiguates: nil, Columns: []string{"task_id", "leg_status", "declared_leg_status", "report_evaluated", "hint_code", "brief", "suggested_next_task", "objectives_met", "remaining_risk", "findings", "finding_dispositions", "coverage_gaps", "coverage_review", "cited_urls", "cited_results", "evidence_obligations", "verification", "grounding", "policy_feedback", "workspace_dirty", "mutation_tools", "survey_tools", "receipt_count", "failure", "error"}, Arguments: nil, Write: nil},
@@ -764,10 +767,11 @@ type PlanChecksRow struct {
 	Decision         api.VerificationDecision
 	Reason           *string
 	ReceiptId        *string
+	SameContent      *int64
 }
 
 func (r PlanChecksRow) values() []any {
-	return []any{r.Id, r.PlanId, r.Kind, r.ArtifactKind, r.ArtifactIdentity, r.ArtifactVersion, text(r.Selector), text(r.Checker), text(r.ActionSelector), text(r.Expected), integer(r.Minimum), integer(r.Maximum), integer(r.SupersededBy), string(r.Decision), text(r.Reason), text(r.ReceiptId)}
+	return []any{r.Id, r.PlanId, r.Kind, r.ArtifactKind, r.ArtifactIdentity, r.ArtifactVersion, text(r.Selector), text(r.Checker), text(r.ActionSelector), text(r.Expected), integer(r.Minimum), integer(r.Maximum), integer(r.SupersededBy), string(r.Decision), text(r.Reason), text(r.ReceiptId), integer(r.SameContent)}
 }
 func (r PlanChecksRow) isUntrusted() bool { return false }
 func (r PlanChecksRow) validate() error {
@@ -830,15 +834,17 @@ func (r ProcessesRow) isUntrusted() bool { return r.RowUntrusted }
 
 // RequirementsRow is one row of requirements.
 type RequirementsRow struct {
-	Id      string
-	Kind    string
-	Subject *string
-	State   string
-	Reason  *string
+	Id          string
+	Kind        string
+	ParentId    *string
+	Subject     *string
+	State       string
+	Reason      *string
+	SameContent *int64
 }
 
 func (r RequirementsRow) values() []any {
-	return []any{r.Id, r.Kind, text(r.Subject), r.State, text(r.Reason)}
+	return []any{r.Id, r.Kind, text(r.ParentId), text(r.Subject), r.State, text(r.Reason), integer(r.SameContent)}
 }
 func (r RequirementsRow) isUntrusted() bool { return false }
 
@@ -1480,6 +1486,32 @@ func (r TasksRow) values() []any {
 }
 func (r TasksRow) isUntrusted() bool { return false }
 
+// VerificationDetailsRow is one row of verification_details.
+type VerificationDetailsRow struct {
+	Id          string
+	CheckId     int64
+	ToolCallId  *string
+	Disposition *string
+	ExitStatus  *int64
+	ReceiptId   *string
+	Method      *string
+	Executed    *int64
+	Observed    *string
+	Count       *int64
+	Decision    *string
+	Reason      *string
+	RefusalCode *string
+	Note        *string
+	SameContent *int64
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
+}
+
+func (r VerificationDetailsRow) values() []any {
+	return []any{r.Id, r.CheckId, text(r.ToolCallId), text(r.Disposition), integer(r.ExitStatus), text(r.ReceiptId), text(r.Method), integer(r.Executed), text(r.Observed), integer(r.Count), text(r.Decision), text(r.Reason), text(r.RefusalCode), text(r.Note), integer(r.SameContent)}
+}
+func (r VerificationDetailsRow) isUntrusted() bool { return r.RowUntrusted }
+
 // WorkerDetailsRow is one row of worker_details.
 type WorkerDetailsRow struct {
 	Id              string
@@ -1802,6 +1834,7 @@ type Readers struct {
 	SourceLines            func(context.Context, Request) ([]SourceLinesRow, []Incomplete, error)
 	SystemInfo             func(context.Context, Request) ([]SystemInfoRow, []Incomplete, error)
 	Tasks                  func(context.Context, Request) ([]TasksRow, []Incomplete, error)
+	VerificationDetails    func(context.Context, Request) ([]VerificationDetailsRow, []Incomplete, error)
 	WorkerDetails          func(context.Context, Request) ([]WorkerDetailsRow, []Incomplete, error)
 	WorkerPaths            func(context.Context, Request) ([]WorkerPathsRow, []Incomplete, error)
 	WorkerReports          func(context.Context, Request) ([]WorkerReportsRow, []Incomplete, error)
@@ -1930,6 +1963,8 @@ func (r *Readers) reader(name Name) reader {
 		return adapt(SystemInfo, r.SystemInfo)
 	case Tasks:
 		return adapt(Tasks, r.Tasks)
+	case VerificationDetails:
+		return adapt(VerificationDetails, r.VerificationDetails)
 	case WorkerDetails:
 		return adapt(WorkerDetails, r.WorkerDetails)
 	case WorkerPaths:

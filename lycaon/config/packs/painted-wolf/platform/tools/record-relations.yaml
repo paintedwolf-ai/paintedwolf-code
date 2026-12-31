@@ -1118,6 +1118,7 @@ relations:
         decision: host
         reason: host
         receipt_id: host
+        same_content: host
       operations:
         - id: plan_checks.insert
           owner:
@@ -1202,6 +1203,16 @@ relations:
     persistable: false
     completeness: delivery_only
     subject: scans
+    reader: none
+  verification_details:
+    database: records
+    kind: session
+    owner: progress
+    evidence: { kind: none }
+    untrusted: [observed, note]
+    persistable: false
+    completeness: delivery_only
+    subject: none
     reader: none
   decision_details:
     database: records

@@ -365,7 +365,7 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 			if tc.Host.RecordReaders != nil {
 				readers = *tc.Host.RecordReaders
 			}
-			tc.Host.BindRecordReadersForReach(reach, &readers)
+			tc.Host.BindRecordReadersForReach(tc, reach, &readers)
 			return &readers
 		}
 		if tc.Host.RootRecordReaders == nil || entry.RootID() == "" {

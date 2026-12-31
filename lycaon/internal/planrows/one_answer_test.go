@@ -270,7 +270,7 @@ func TestAStatementReadsOneStateOfThePlan(t *testing.T) {
 	first := f.item("first", "pending", nil)
 	f.must(first, f.check(first.ID.(int64)))
 	var readers recordrelations.Readers
-	planrows.Bind(&readers, f.plans, session)
+	planrows.Bind(&readers, f.plans, session, nil)
 	statement := func() context.Context { return recordrelations.WithStatementScope(t.Context()) }
 	orphans := func(items []recordrelations.PlanRow, checks []recordrelations.PlanChecksRow) error {
 		for _, c := range checks {

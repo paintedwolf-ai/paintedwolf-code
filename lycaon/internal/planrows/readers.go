@@ -46,8 +46,9 @@ func (s *statementPlan) read(ctx context.Context) (planState, error) {
 	return s.seen, nil
 }
 
-// Bind adds the readers of one session's plan.
-func Bind(target *recordrelations.Readers, source Source, sessionID string) {
+// Bind adds the readers of one session's plan. content says what its checks are
+// about now.
+func Bind(target *recordrelations.Readers, source Source, sessionID string, content progress.ContentNow) {
 	plan := &statementPlan{Source: source, sessionID: sessionID}
 	target.Plan = recordrelations.CompleteReader(func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.PlanRow, error) {
 		state, err := plan.read(ctx)
@@ -72,7 +73,11 @@ func Bind(target *recordrelations.Readers, source Source, sessionID string) {
 		}
 		out := make([]recordrelations.PlanChecksRow, len(state.checks))
 		for i, check := range state.checks {
-			if out[i], err = checkRow(check); err != nil {
+			same, err := check.Record.SameContent(ctx, content)
+			if err != nil {
+				return nil, err
+			}
+			if out[i], err = checkRow(check, same); err != nil {
 				return nil, err
 			}
 		}
@@ -89,7 +94,7 @@ func itemNumber(id string) (int64, error) {
 	return int64(n), err //nolint:gosec // G115 — the store counts in int64.
 }
 
-func checkRow(check progress.Check) (recordrelations.PlanChecksRow, error) {
+func checkRow(check progress.Check, same *bool) (recordrelations.PlanChecksRow, error) {
 	item, err := itemNumber(check.ItemID)
 	if err != nil {
 		return recordrelations.PlanChecksRow{}, err
@@ -105,8 +110,18 @@ func checkRow(check progress.Check) (recordrelations.PlanChecksRow, error) {
 		Minimum: optional(int64(predicate.Minimum)), Maximum: optional(int64(predicate.Maximum)),
 		SupersededBy: optional(int64(check.SupersededBy)), //nolint:gosec // G115 — the store counts in int64.
 		Decision:     record.Decision.Status, Reason: optional(record.Decision.Reason),
-		ReceiptId: optional(record.Decision.ReceiptID),
+		ReceiptId: optional(record.Decision.ReceiptID), SameContent: flag(same),
 	}, nil
+}
+
+func flag(b *bool) *int64 {
+	if b == nil {
+		return nil
+	}
+	if *b {
+		return new(int64(1))
+	}
+	return new(int64(0))
 }
 
 // optional is NULL for a value that was not given.

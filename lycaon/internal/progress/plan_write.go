@@ -1,6 +1,7 @@
 package progress
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -84,12 +85,15 @@ func writePlan(ctx context.Context, tx *sql.Tx, key string, before Snapshot, nex
 			return Snapshot{}, err
 		}
 	}
-	// A replaced check comes before the one that replaced it.
+	var checks []*VerificationRecord
 	for _, r := range slices.Concat(next.replaced, next.rows) {
-		if r.Verification == nil || reflect.DeepEqual(was[r.ID], r.Verification) {
-			continue
+		if r.Verification != nil && !reflect.DeepEqual(was[r.ID], r.Verification) {
+			checks = append(checks, r.Verification)
 		}
-		if err := WriteCheckTx(ctx, tx, r.Verification, next.nextCheck); err != nil {
+	}
+	slices.SortFunc(checks, func(a, b *VerificationRecord) int { return cmp.Compare(a.CheckID, b.CheckID) })
+	for _, check := range checks {
+		if err := WriteCheckTx(ctx, tx, check, next.nextCheck); err != nil {
 			return Snapshot{}, err
 		}
 	}

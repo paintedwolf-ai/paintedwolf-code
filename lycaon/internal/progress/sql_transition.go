@@ -86,6 +86,11 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 				return nil, txErr
 			}
 		}
+		if opts.Observation != nil {
+			if result.ObservedCheck, txErr = observeCheckTx(ctx, tx, key, opts, &edited.plan); txErr != nil {
+				return nil, txErr
+			}
+		}
 		after, txErr = writePlan(ctx, tx, key, before, edited.plan, opts.RunID)
 		if txErr != nil {
 			return nil, txErr

@@ -20,6 +20,7 @@ type rowKind struct {
 var taskKinds = []rowKind{
 	{name: "worker", permission: recordrelations.CoordinationKind},
 	{name: "scan", permission: recordrelations.SessionKind},
+	{name: progress.VerificationTask, permission: recordrelations.SessionKind},
 }
 
 var requirementKinds = []rowKind{
@@ -28,6 +29,9 @@ var requirementKinds = []rowKind{
 	{name: "user_input", permission: recordrelations.CoordinationKind, coordinatorOnly: true},
 	{name: "decision", permission: recordrelations.CoordinationKind},
 	{name: "promotion", permission: recordrelations.CoordinationKind, coordinatorOnly: true},
+	{name: planRequirement, permission: recordrelations.SessionKind, coordinatorOnly: true},
+	{name: planItemRequirement, permission: recordrelations.SessionKind, coordinatorOnly: true},
+	{name: checkRequirement, permission: recordrelations.SessionKind, coordinatorOnly: true},
 }
 
 var eventKinds = func() []rowKind {

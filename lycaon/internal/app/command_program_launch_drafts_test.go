@@ -22,8 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
 const diskReader = `external -- python3 -c 'import sys; sys.stdout.buffer.write(open(sys.argv[1],"rb").read())'`
