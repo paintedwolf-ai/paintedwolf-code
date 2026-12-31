@@ -221,7 +221,7 @@ func (v *DatabaseView) storedFiles(ctx context.Context, s declindex.FactSnapshot
 			}
 		case head != nil:
 			file.Lang, file.Size = head.Lang, head.Size
-		case head == nil && f.State == declindex.DeclarationStateError:
+		case f.State == declindex.DeclarationStateError:
 			file.Lang = filekind.LanguageForPath(f.Path)
 			partial = partial || file.Lang == ""
 		}
