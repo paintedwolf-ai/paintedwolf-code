@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -75,7 +76,8 @@ func (n synthesisDelayNudge) FormatNudge(ctx context.Context, code string, data 
 // finishOpenProgress runs the finish guards and returns the whole permission
 // result so callers can verify both expected allow and exact refusal code.
 func finishOpenProgress(ctx context.Context, mgr *Host, sess *api.Session, surfaceID string, invokeAllowed bool) (*guidance.Refusal, bool) {
-	return mgr.Coordinator.Guards.BeforeFinish(ctx, sess, nil, "Final summary.", guidance.CloseoutDraft{}, surfaceID, true, nil, invokeAllowed)
+	const answer = "Final summary."
+	return mgr.Coordinator.Guards.BeforeFinish(ctx, sess, nil, answer, guidance.ParseCloseoutDraft(answer, citationmd.Options{}), surfaceID, true, nil, invokeAllowed)
 }
 
 func rejectCloseout(t *testing.T, mgr *Host, sess *api.Session, surfaceID string) (string, bool) {
