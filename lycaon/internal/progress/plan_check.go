@@ -45,11 +45,15 @@ func checkPlan(reportTurn bool, before, after []Row) error {
 	return nil
 }
 
-// onlyCloses reports whether after is before with items set to done or na.
+// onlyCloses reports whether after is before with items set to done or na. An
+// item may bring its check when it closes, and keeps it afterwards.
 func onlyCloses(before, after []Row) bool {
 	return slices.EqualFunc(before, after, func(was, now Row) bool {
 		closed := now.State == ProgressStateDone || now.State == ProgressStateNA
+		if now.State == ProgressStateNA {
+			was.skipCheck()
+		}
 		return now.ID == was.ID && now.Label == was.Label &&
-			(closed || now.State == was.State && reflect.DeepEqual(now.Verification, was.Verification))
+			(closed && now.State != was.State || now.State == was.State && reflect.DeepEqual(now.Verification, was.Verification))
 	})
 }

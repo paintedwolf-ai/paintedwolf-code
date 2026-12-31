@@ -11,7 +11,7 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
 message: Report-turn update_progress may only close existing rows
-what: This is the report turn, and the call would add, remove, relabel or reopen a row, or change a check of an open one.
+what: This is the report turn, and the call would add, remove, relabel or reopen a row, or change a check of a row that it does not close.
 cause: On the report turn, update_progress may only set existing rows to done or na and acknowledge worker results.
 why: New plan scope belongs to the investigation turn before the report turn; the report turn holds the report once the plan is terminal
 fix: Update existing rows with `update` (`state` set to `"done"` or `"na"`) only — omit `replace`, `add`, `remove`, and `label`, and do not reopen terminal rows — then deliver the final report

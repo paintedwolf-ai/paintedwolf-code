@@ -74,6 +74,12 @@ func changes(t *testing.T) []change {
 		{name: "check an open item", tool: map[string]any{"update": list(map[string]any{"id": "p1", "state": "pending"}), "objective": objective}, rows: one(func(f *fixture) recordrelations.WriteRequest {
 			return f.check(1)
 		})},
+		{name: "check a done item", tool: map[string]any{"update": list(map[string]any{"id": "p2", "state": "done"}), "objective": objective}, rows: one(func(f *fixture) recordrelations.WriteRequest {
+			return f.check(2)
+		})},
+		{name: "check an item given up", tool: map[string]any{"update": list(map[string]any{"id": "p3", "state": "na"}), "objective": objective}, rows: one(func(f *fixture) recordrelations.WriteRequest {
+			return f.check(3)
+		})},
 		{name: "close and check", closing: true, tool: map[string]any{"update": list(map[string]any{"id": "p1", "state": "done"}), "objective": objective}, rows: func(f *fixture) []recordrelations.WriteRequest {
 			return []recordrelations.WriteRequest{f.update(0, map[string]any{"state": "done"}), f.check(1)}
 		}},
