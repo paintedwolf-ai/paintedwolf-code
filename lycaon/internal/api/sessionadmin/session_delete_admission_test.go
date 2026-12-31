@@ -81,7 +81,7 @@ func TestHandleDeleteSessionRefusesPartialBackgroundReviewAndLeavesBothRunning(t
 
 	runner := hostcmd.NewRunner()
 	dir := t.TempDir()
-	startBg := func(label string) string {
+	startBg := func(label, seconds string) string {
 		handle, startErr := reg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
 			SessionID: chat.ID,
 			ProjectID: "proj-1",
@@ -90,14 +90,14 @@ func TestHandleDeleteSessionRefusesPartialBackgroundReviewAndLeavesBothRunning(t
 			Request: hostcmd.Request{
 				Launch:     lyexec.HostLaunch(label),
 				ProjectDir: dir,
-				Stages:     []lyexec.Stage{{Name: "sleep", Args: []string{"30"}}},
+				Stages:     []lyexec.Stage{{Name: "sleep", Args: []string{seconds}}},
 			},
 		})
 		testutil.FailErr(t, "start "+label, startErr)
 		return handle
 	}
-	reviewed := startBg("reviewed-cmd")
-	unreviewed := startBg("unreviewed-cmd")
+	reviewed := startBg("reviewed-cmd", "30")
+	unreviewed := startBg("unreviewed-cmd", "31")
 
 	chatSvc := chats.New(sessionStore.Sessions, nil, &promptstate.MutexRegistry{}, nil, nil, chats.Lifecycle{
 		Gate: lifecycle.New(sessionStore.Sessions),

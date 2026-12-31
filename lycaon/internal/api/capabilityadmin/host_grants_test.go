@@ -102,8 +102,8 @@ func TestSettingsHostGrantPersistsAndAnnouncesOnlyAdmittedLeases(t *testing.T) {
 	grants := s.Grants.Settings.Approvals.GlobalGrants()
 	if len(grants) != 1 || grants[0].ID != created.ID || created.Category != wire.ApprovalGrantCategoryHost ||
 		created.Scope != wire.ApprovalGrantScopeProject || grants[0].ProjectID != chat.ProjectID ||
-		grants[0].GrantedByPersonID != testutil.HostOwner().ID || grants[0].Pattern != "*.api.example.com:8443" {
-		t.Fatalf("created %+v persisted %+v, want one normalized project lease with port '*.api.example.com:8443'", created, grants)
+		grants[0].GrantedByPersonID != testutil.HostOwner().ID || grants[0].Pattern != "*.example.com:8443" {
+		t.Fatalf("created %+v persisted %+v, want one project lease on the approval card's pattern '*.example.com:8443'", created, grants)
 	}
 	got, facets := published.recorded()
 	want := wire.SettingsEvent{Area: wire.SettingsAreaApprovals, Scope: wire.SettingsScopeGlobal, Action: "updated"}

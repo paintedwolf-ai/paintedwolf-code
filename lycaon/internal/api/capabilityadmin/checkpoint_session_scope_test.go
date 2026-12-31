@@ -22,7 +22,7 @@ func TestCheckpointResolutionStaysWithinItsSession(t *testing.T) {
 	})
 	testutil.FailErr(t, "open checkpoint", err)
 	request := func(method, path, body string) *httptest.ResponseRecorder {
-		req := contractfixture.NewAuthedRequest(method, "/v1/sessions/"+path, strings.NewReader(body))
+		req := contractfixture.NewAuthedRequest(method, "/v1/sessions"+path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		resp := httptest.NewRecorder()
 		server.ServeHTTP(resp, req)
@@ -38,7 +38,7 @@ func TestCheckpointResolutionStaysWithinItsSession(t *testing.T) {
 		{http.MethodGet, "/invocations", ""},
 		{http.MethodGet, "/bootstrap", ""},
 	} {
-		resp := request(tc.method, unknown+tc.path, tc.body)
+		resp := request(tc.method, "/"+unknown+tc.path, tc.body)
 		var failure wire.ErrorResponse
 		testutil.FailErr(t, "decode refusal", json.Unmarshal(resp.Body.Bytes(), &failure))
 		if resp.Code != http.StatusNotFound || failure.Code != wire.ApiErrorCodeSessionNotFound {
@@ -60,14 +60,14 @@ func TestCheckpointResolutionStaysWithinItsSession(t *testing.T) {
 		{http.MethodPost, resolve, `{"kind":"tool_approval","action":"reject"}`},
 		{http.MethodPost, resolve + "/unlock-challenges", `{"window_label":"main","option_id":"approve_current_action"}`},
 	} {
-		resp := request(tc.method, otherSession.ID+tc.path, tc.body)
+		resp := request(tc.method, "/"+otherSession.ID+tc.path, tc.body)
 		if resp.Code != http.StatusNotFound {
 			t.Fatalf("existing foreign session %s %s: status=%d body=%s, want 404", tc.method, tc.path, resp.Code, resp.Body.String())
 		}
 	}
 
 	list := func() []wire.CheckpointEvent {
-		resp := request(http.MethodGet, session.ID+"/checkpoints?kind=tool_approval", "")
+		resp := request(http.MethodGet, "/"+session.ID+"/checkpoints?kind=tool_approval", "")
 		var result wire.CheckpointListResponse
 		testutil.FailErr(t, "decode pending checkpoints", json.Unmarshal(resp.Body.Bytes(), &result))
 		if resp.Code != http.StatusOK {
@@ -78,7 +78,7 @@ func TestCheckpointResolutionStaysWithinItsSession(t *testing.T) {
 	if got := list(); len(got) != 1 || got[0].ID != pending.CheckpointID {
 		t.Fatalf("pending checkpoints after refused requests: %+v", got)
 	}
-	resp := request(http.MethodPost, session.ID+resolve, `{"kind":"tool_approval","action":"reject","guidance":"Keep the current state."}`)
+	resp := request(http.MethodPost, "/"+session.ID+resolve, `{"kind":"tool_approval","action":"reject","guidance":"Keep the current state."}`)
 	var resolved wire.CheckpointResponse
 	testutil.FailErr(t, "decode settlement", json.Unmarshal(resp.Body.Bytes(), &resolved))
 	if resp.Code != http.StatusOK || resolved.SessionID != session.ID || resolved.ID != pending.CheckpointID || resolved.Result["approved"] != false || resolved.Result["guidance"] != "Keep the current state." {
