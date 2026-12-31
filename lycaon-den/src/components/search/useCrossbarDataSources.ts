@@ -116,6 +116,7 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
   const sourceResults = () => sourcePage().results;
   const [searchErrorNote, setSearchErrorNote] = createSignal("");
   const [searchCoverage, setSearchCoverage] = createSignal<Pick<SearchResponse, "issues" | "exhaustive"> | null>(null);
+  const [symbolRefreshStopped, setSymbolRefreshStopped] = createSignal(false);
   const [revisions, setRevisions] = createSignal<CrossbarRevisions>(EMPTY_REVISIONS);
 
   const searchBusy = () => searching() || indexing();
@@ -179,6 +180,7 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     matchPrefs: options.matchPrefs,
     setHitsPage,
     setSearchCoverage,
+    setSymbolRefreshStopped,
     setSearchErrorNote,
     setSearching,
   });
@@ -320,7 +322,9 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     const errors = [searchErrorNote(), showsInventory() ? indexError() : ""].filter(Boolean);
     return (
       [...new Set(errors)].join(" ") ||
-      searchCoverageNote(searchCoverage(), showsInventory() ? indexCoverage() : [])
+      searchCoverageNote(searchCoverage(), showsInventory() ? indexCoverage() : [], {
+        symbolRefreshStopped: symbolRefreshStopped(),
+      })
     );
   };
 

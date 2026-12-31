@@ -47,12 +47,13 @@ export type CrossbarRequestOptions = {
   matchPrefs: () => SearchMatchPrefs;
   setHitsPage: (page: CrossbarHitsPage) => void;
   setSearchCoverage: (coverage: Pick<SearchResponse, "issues" | "exhaustive"> | null) => void;
+  setSymbolRefreshStopped: (stopped: boolean) => void;
   setSearchErrorNote: (message: string) => void;
   setSearching: (busy: boolean) => void;
 };
 
 export function createCrossbarRequests({ open, originProjectId, originSessionId, mode, hasLocalFileArm,
-  activeSource, matchPrefs, setHitsPage, setSearchCoverage, setSearchErrorNote, setSearching,
+  activeSource, matchPrefs, setHitsPage, setSearchCoverage, setSymbolRefreshStopped, setSearchErrorNote, setSearching,
 }: CrossbarRequestOptions) {
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
   let searchGeneration = 0;
@@ -117,6 +118,7 @@ export function createCrossbarRequests({ open, originProjectId, originSessionId,
           void runSearch(trimmed, "background");
         }
       });
+      setSymbolRefreshStopped(searchRefresh.symbolExhausted());
       setSearchErrorNote("");
       setSearchCoverage(result);
     } catch (err) {
@@ -143,6 +145,7 @@ export function createCrossbarRequests({ open, originProjectId, originSessionId,
   const scheduleSearch = (q: string) => {
     searchController?.abort();
     searchRefresh.reset();
+    setSymbolRefreshStopped(false);
     if (debounceTimer) clearTimeout(debounceTimer);
     searchGeneration++;
     setSearchErrorNote("");
