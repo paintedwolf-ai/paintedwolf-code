@@ -1375,7 +1375,10 @@
         "records_filter_required",
         "records_not_available",
         "records_copy_refused",
-        "records_coded"
+        "records_coded",
+        "database_host_owned",
+        "plan_invalid",
+        "records_held"
       ],
       "groups": {
         "recovery_safe": [
@@ -1385,7 +1388,9 @@
           "records_filter_required",
           "records_not_available",
           "records_copy_refused",
-          "records_coded"
+          "records_coded",
+          "database_host_owned",
+          "plan_invalid"
         ],
         "request": [
           "read_only",
@@ -1417,7 +1422,8 @@
           "source_changed",
           "interrupted",
           "budget_exceeded",
-          "filling"
+          "filling",
+          "records_held"
         ],
         "undecided": [
           "recovery",

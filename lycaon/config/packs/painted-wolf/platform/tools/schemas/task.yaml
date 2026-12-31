@@ -87,7 +87,7 @@ schema:
       maxLength: 64
       description: "Unique session name; defaults to the agent name."
     files:
-      description: "Focus files in the worker session; bare paths or `@label/path` for attachments."
+      description: "Focus files in the worker session; bare paths or `@label/path` for attachments. Supplied by a planned leg when omitted; `[]` for none."
       type: array
       maxItems: 12
       items:

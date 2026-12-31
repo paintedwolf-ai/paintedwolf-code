@@ -18,7 +18,7 @@ type batch struct {
 	text                                   strings.Builder
 	quote                                  byte
 	lineComment, blockComment, hasSQL, bol bool
-	read, lexed int
+	read, lexed                            int
 	// line is the script line being read. The statement in text begins at
 	// byte start, on line first.
 	line, first, start int
@@ -27,6 +27,9 @@ type batch struct {
 }
 
 func (s *session) script(ctx context.Context, r io.Reader) error {
+	if err := s.store.usable(); err != nil {
+		return err
+	}
 	b := batch{src: bufio.NewReaderSize(r, 4096), bol: true, line: s.progress.lines + 1}
 	err := b.run(ctx, s)
 	if err != nil && b.hasSQL {

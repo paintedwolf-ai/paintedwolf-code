@@ -330,7 +330,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			Refusal: testGuestRefusal,
 		}, pythonruntime.NewStopLatch(nil), p)
 		d := &workspaceDevice{session: s}
-		t.Cleanup(func() { _ = d.end() })
+		t.Cleanup(func() { _ = d.end(t.Context()) })
 		return d, revoked
 	}
 
@@ -353,7 +353,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatalf("%v Stat succeeded after revocation", body["action"])
 		}
 		_ = f.Close()
-		if d.end() == nil {
+		if d.end(t.Context()) == nil {
 			t.Fatalf("%v close succeeded after revocation", body["action"])
 		}
 	}
@@ -376,7 +376,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatalf("buffered fetch published %d bytes (errno=%v) after revocation", n, errno)
 		}
 		_ = f.Close()
-		if d.end() == nil {
+		if d.end(t.Context()) == nil {
 			t.Fatal("close succeeded after buffered fetch revocation")
 		}
 	}
@@ -400,7 +400,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatalf("revocation reply error = %q, want COMMAND_DATABASE_STATE_UNVERIFIED", rep.Error)
 		}
 		_ = f.Close()
-		if d.end() == nil {
+		if d.end(t.Context()) == nil {
 			t.Fatal("close succeeded after revocation")
 		}
 	}
@@ -570,7 +570,7 @@ func TestWorkspaceRecordsWarningAtEnd(t *testing.T) {
 		s := newWorkspaceSession(t.Context(), shallowRecordsDatabase(p), pythonruntime.NewStopLatch(nil), p)
 		d := &workspaceDevice{session: s}
 		t.Cleanup(func() {
-			_ = d.end()
+			_ = d.end(context.Background())
 			s.closeStages()
 			s.cancel()
 		})
