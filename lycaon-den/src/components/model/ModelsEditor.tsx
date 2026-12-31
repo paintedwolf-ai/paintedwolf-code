@@ -106,10 +106,12 @@ export function ModelsEditor(props: Props) {
           return props.projectId === projectId;
         }
       };
+      const saveToken = draftState.beginSave();
       try {
         const patch = assignmentPatch(policy, props.settingsStore.state.modelPolicy);
         const updated = await props.client.updateModelPolicySettings(patch, projectId);
         if (sameProject()) {
+          draftState.acknowledgeSave(cloneModelPolicy(updated), saveToken, autoSave.runSynced);
           props.settingsStore.actions.setModelPolicy(updated);
         }
       } catch (err) {
@@ -118,6 +120,8 @@ export function ModelsEditor(props: Props) {
             err instanceof Error ? err.message : String(err),
           );
         }
+      } finally {
+        draftState.endSave(saveToken);
       }
     },
   });

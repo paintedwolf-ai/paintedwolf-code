@@ -25,4 +25,27 @@ describe("settings drafts", () => {
     flush();
     expect(draft.value().command).toBe("external");
   });
+
+  it("keeps a revert made while a save is in flight, but takes over external changes when no save is in flight", () => {
+    const draft = createSettingsDraft({ command: "A" });
+    const sync = (apply: () => void) => apply();
+
+    // Typing and undoing without any save still accepts an external update.
+    draft.set({ command: "B" });
+    draft.set({ command: "A" });
+    draft.receive({ command: "C" }, sync);
+    flush();
+    expect(draft.value().command).toBe("C");
+    expect(draft.dirty()).toBe(false);
+
+    // Reverting to C while a save of D is in flight survives the D reply.
+    draft.set({ command: "D" });
+    const token = draft.beginSave();
+    draft.set({ command: "C" });
+    expect(draft.acknowledgeSave({ command: "D" }, token, sync)).toBe(false);
+    draft.endSave(token);
+    flush();
+    expect(draft.value().command).toBe("C");
+    expect(draft.dirty()).toBe(true);
+  });
 });
