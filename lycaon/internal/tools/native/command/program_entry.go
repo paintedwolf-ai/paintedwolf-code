@@ -254,7 +254,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
 		return "", toolrejection.RejectInvalidArguments(policycode.SessionOutputUnavailable, map[string]any{"path": "$output"})
 	}
-	ctx, owners, failureAttempt, verification, err := bindProgramRunOwners(ctx, r, run, tc, args, paths, memory)
+	ctx, owners, failureAttempt, err := bindProgramRunOwners(ctx, r, run, tc, args, paths, memory)
 	if err != nil {
 		return "", err
 	}
@@ -307,13 +307,14 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	run.isolateEvaluationEffects()
 	park := call.park
 	ports.Waits = park
+	sources := checks.readSources(tc)
 	ports.Checks = checks.stated
 	untilComplete, _ := args["until_complete"].(bool)
 	handedOff = true
 	return r.attend(callCtx, &programEvaluation{
 		ctx: ctx, run: run, call: call, park: park, untilComplete: untilComplete, plan: snapshot.Plan, ports: ports, dispatcher: dispatcher,
 		stdout: stdout, stderr: stderr, outputs: outputs, scope: scope,
-		paths: paths, verification: verification, objectiveBinding: pendingBinding, checks: checks, failureAttempt: failureAttempt, settleInvocation: owners.SettleInvocation, release: release, callTC: callTC,
+		paths: paths, sources: sources, objectiveBinding: pendingBinding, checks: checks, failureAttempt: failureAttempt, settleInvocation: owners.SettleInvocation, release: release, callTC: callTC,
 	})
 }
 

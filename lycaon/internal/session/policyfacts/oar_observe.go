@@ -411,6 +411,15 @@ func ObserveGrepStoppedFiles(gc *oar.GuardContext, raised guidance.ToolResultFac
 	gc.PutRejectData(policycode.GrepStoppedFiles.String(), raised.FeedbackFor(policycode.GrepStoppedFiles).Details)
 }
 
+// ObserveRelatedCheck publishes the progress row a check did not decide to
+// post-tool policy.
+func ObserveRelatedCheck(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(policycode.VerifyRunRelated) {
+		return
+	}
+	gc.PutRejectData(policycode.VerifyRunRelated.String(), raised.FeedbackFor(policycode.VerifyRunRelated).Details)
+}
+
 // ObserveWorkerStartedInNewChat publishes the rounds an instructed worker's new
 // chat does not hold to post-tool policy.
 func ObserveWorkerStartedInNewChat(gc *oar.GuardContext, raised guidance.ToolResultFacts) {

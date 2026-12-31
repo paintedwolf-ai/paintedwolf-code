@@ -3710,6 +3710,11 @@
       "emit": "guard:verify",
       "summary": "This project has no selected check, and `verify` was not given one."
     },
+    "VERIFY_RUN_RELATED": {
+      "category": "informational",
+      "emit": "guard:verify_run_related",
+      "summary": "What ran is not the check that {{ paintedwolf.check_row }} declares. It ran another command, or the declared one with another folder, variables or input than the program started with."
+    },
     "VERIFY_UNVERIFIABLE": {
       "category": "recoverable",
       "emit": "guard:verify",

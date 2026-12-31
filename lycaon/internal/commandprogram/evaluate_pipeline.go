@@ -117,7 +117,7 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 	}
 	defer unblock()
 	results := make([]stageResult, len(stages))
-	ended := f.judgeStages(frames, pipes, results)
+	ended := f.judgeStages(ctx, stages, frames, pipes, results)
 	var wg sync.WaitGroup
 	for i := range stages {
 		wg.Add(1)
@@ -142,9 +142,10 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 }
 
 // judgeStages gives each stage of a program with checks its own record of
-// unhandled failures and the stages before it. The channels it returns close as
+// unhandled failures and the stages before it, and reads the source for a check
+// that judges them. The channels it returns close as
 // the stages end; it returns nil for a program without checks.
-func (f *frame) judgeStages(frames []*frame, pipes []*BytePipe, results []stageResult) []chan struct{} {
+func (f *frame) judgeStages(ctx context.Context, stages []commandsurface.Statement, frames []*frame, pipes []*BytePipe, results []stageResult) []chan struct{} {
 	if len(f.e.ports.Checks.All()) == 0 {
 		return nil
 	}
@@ -152,12 +153,20 @@ func (f *frame) judgeStages(frames []*frame, pipes []*BytePipe, results []stageR
 	if f.failureHandled {
 		enclosing = nil
 	}
+	upstream := upstreamStages{}
+	if checks := f.e.ports.Checks; checks.judging(f.parent.SourceUnitID, stages) {
+		upstream.directory = f.state.directory
+		upstream.moved, upstream.altered = f.started()
+		upstream.read = checks.read(ctx)
+	}
 	ended, scopes := make([]chan struct{}, len(frames)), make([]*checkScope, len(frames))
 	for i, stage := range frames {
 		ended[i], scopes[i] = make(chan struct{}), &checkScope{parent: enclosing}
 		stage.check, stage.failureHandled = scopes[i], false
 		if i > 0 {
-			stage.upstream = &upstreamStages{pipes: pipes[:i], results: results[:i], scopes: scopes[:i], ended: ended[:i]}
+			before := upstream
+			before.pipes, before.results, before.scopes, before.ended = pipes[:i], results[:i], scopes[:i], ended[:i]
+			stage.upstream = &before
 		}
 	}
 	return ended

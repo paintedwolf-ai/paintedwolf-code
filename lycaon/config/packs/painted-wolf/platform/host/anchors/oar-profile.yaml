@@ -1468,6 +1468,10 @@ host_facts:
    type: int
    observation: Inputs a completed multi-file grep stopped on a record budget.
    diagnostic: true
+ - name: paintedwolf.check_row
+   type: string
+   observation: The progress row that a check named and did not decide.
+   diagnostic: true
  - name: paintedwolf.grep_stopped_inputs
    type: list<string>
    observation: Each stopped input as path:line.
