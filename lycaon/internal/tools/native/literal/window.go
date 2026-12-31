@@ -126,10 +126,19 @@ var errWindowDone = errors.New("window complete")
 // runWindow runs one head or tail input. A line window of stdin copies whole
 // input lines, so the producer's mappings carry through it.
 func (inv *invocation) runWindow(in *input, w window, run func(*invocation, *input, window) error) error {
-	if !in.stdin || w.bytes || in.stream == nil {
+	if w.bytes {
 		return run(inv, in, w)
 	}
-	return inv.out.mapStdin(inv.ctx, in.stream, inv.owners.Revisions.Memory, func() error { return run(inv, in, w) })
+	return inv.copyLines(in, func() error { return run(inv, in, w) })
+}
+
+// copyLines runs a command that copies whole lines of in. For stdin the
+// producer's mappings carry through the copied lines.
+func (inv *invocation) copyLines(in *input, run func() error) error {
+	if !in.stdin || in.stream == nil {
+		return run()
+	}
+	return inv.out.mapStdin(inv.ctx, in.stream, inv.owners.Revisions.Memory, run)
 }
 
 func headInput(inv *invocation, in *input, w window) error {
