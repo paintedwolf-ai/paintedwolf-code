@@ -4,7 +4,6 @@ package recovery_test
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -176,16 +175,30 @@ func TestMountedWorkerWorkflowCheckpointCrashRecoveryAndStackedPromotion(t *test
 	childConnections := verifyRecoveredMountAndStackedChild(t, baseDir, trunkDir, cpStore, gitMgr, host, views, coord, recRes, headOIDA)
 	views.requireAbsent(t, childConnections)
 	views.requireAbsent(t, recConnections)
+}
 
-	// Verify trunk Git metadata survived mounted view releases untouched.
-	trunkHead, err := os.ReadFile(filepath.Join(trunkDir, ".git", "HEAD"))
-	testutil.FailErr(t, "read trunk .git/HEAD after releases", err)
-	if len(trunkHead) == 0 {
-		t.Fatal("expected trunk .git/HEAD intact after mounted view releases")
-	}
-	if status := gittest.Run(t, trunkDir, "status", "--porcelain"); status != "" {
-		t.Fatalf("trunk git status dirtied after mounted view releases: %q", status)
-	}
+// projectState is what a person sees of the project: its branch and commit, its Git status and the
+// content of every file.
+func projectState(t *testing.T, dir string) string {
+	t.Helper()
+	var state strings.Builder
+	state.WriteString(gittest.Run(t, dir, "symbolic-ref", "HEAD") + gittest.Run(t, dir, "for-each-ref"))
+	state.WriteString(gittest.Run(t, dir, "status", "--porcelain"))
+	testutil.FailErr(t, "read project", filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if entry.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		state.WriteString("\n" + path + "\n" + string(raw))
+		return err
+	}))
+	return state.String()
 }
 
 func verifyRecoveredMountAndStackedChild(
@@ -276,6 +289,13 @@ func verifyRecoveredMountAndStackedChild(
 		t.Fatalf("expected child_nfs.txt promoted to trunk, got %q err=%v", string(got), rErr)
 	}
 
+	// The landing leaves its files uncommitted. The releases must add nothing to it, although the
+	// recovered parent's view still holds changes.
+	if status := gittest.Run(t, trunkDir, "status", "--porcelain"); strings.TrimSpace(status) != "M README.md\n?? child_nfs.txt\n?? parent_feature.txt" {
+		t.Fatalf("project status after the landing: %q", status)
+	}
+	landed := projectState(t, trunkDir)
+
 	// Release both mounted views; the caller verifies no connection remains.
 	if _, err := coord.CancelAndRelease(t.Context(), recovery.CancelReleaseRequest{
 		WorkerID: "worker-nfs-child",
@@ -296,8 +316,8 @@ func verifyRecoveredMountAndStackedChild(
 	if adp.IsViewActive(stacked.ChildViewID) || adp.IsViewActive(recRes.ViewID) {
 		t.Fatalf("expected 0 active views after CancelAndRelease")
 	}
-	if _, err := os.Stat(filepath.Join(trunkDir, ".git")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		testutil.FailErr(t, "stat path", err)
+	if released := projectState(t, trunkDir); released != landed {
+		t.Fatalf("releasing the mounted views changed the project:\n%s\nwant what was landed:\n%s", released, landed)
 	}
 	return childConnections
 }
