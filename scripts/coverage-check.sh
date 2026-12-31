@@ -22,34 +22,7 @@ python3 "$ROOT/scripts/verification_lifecycle/snib_coverage.py" measure-internal
 
 COVERAGE_PROFILE="$profile" bash "$ROOT/scripts/coverage-packages.sh"
 
-total="$(python3 - "${profile}" <<'PYCOV'
-from decimal import Decimal
-import sys
-
-blocks = {}
-with open(sys.argv[1], encoding="utf-8") as handle:
-    for index, raw in enumerate(handle):
-        line = raw.strip()
-        if not line or (index == 0 and line.startswith("mode:")):
-            continue
-        parts = line.split()
-        if len(parts) != 3:
-            continue
-        loc, stmts_raw, count_raw = parts
-        stmts = int(stmts_raw)
-        count = int(count_raw)
-        key = (loc, stmts)
-        blocks[key] = blocks.get(key, 0) + count
-
-total_stmts = sum(stmts for _, stmts in blocks)
-if total_stmts <= 0:
-    raise SystemExit(1)
-covered_stmts = sum(stmts for (_, stmts), count in blocks.items() if count > 0)
-pct = (Decimal(covered_stmts) * Decimal(100)) / Decimal(total_stmts)
-one_decimal = pct.quantize(Decimal("0.1"))
-print(f"{one_decimal:.1f}" if pct == one_decimal else format(pct.normalize(), "f"))
-PYCOV
-)" || true
+total="$(python3 "$ROOT/scripts/coverage_policy.py" profile-total "${profile}")"
 if [[ -z "${total}" ]]; then
   echo "coverage-check: could not parse total coverage" >&2
   exit 1

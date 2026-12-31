@@ -49,23 +49,8 @@ is_exempt() {
   return 1
 }
 
-# Aggregate cover-profile statement ranges by package.
-report="$(awk '
-  NR == 1 { next }
-  {
-    split($1, location, ":")
-    file = location[1]
-    sub(/\/[^\/]+$/, "", file)
-    statements = $2 + 0
-    total[file] += statements
-    if (($3 + 0) > 0) covered[file] += statements
-  }
-  END {
-    for (pkg in total) {
-      if (total[pkg] > 0) printf "%s %.17g\n", pkg, (covered[pkg] * 100.0) / total[pkg]
-    }
-  }
-' "${profile}" | sort)"
+# Aggregate cover-profile statement ranges by package using the shared strict reader.
+report="$(python3 "$ROOT/scripts/coverage_policy.py" profile-packages "${profile}")"
 
 [[ -n "${report}" ]] || { echo "coverage-packages: no packages in profile" >&2; exit 1; }
 
