@@ -52,7 +52,7 @@ type Message struct {
 	ArtifactRef   string     `json:"artifact_ref,omitempty"`
 	ReplyTo       []int64    `json:"reply_to,omitempty"`
 	NeedsReply    bool       `json:"needs_reply"`
-	ReplyState    ReplyState `json:"reply_state,omitempty"`
+	ReplyState    api.WorkerReplyState `json:"reply_state,omitempty"`
 	CreatedAt     string     `json:"created_at"`
 }
 

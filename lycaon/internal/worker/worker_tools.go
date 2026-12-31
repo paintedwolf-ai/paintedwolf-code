@@ -294,7 +294,7 @@ type workerHistoryMessage struct {
 	Round      int64                    `json:"round"`
 	Text       string                   `json:"text"`
 	NeedsReply bool                     `json:"needs_reply,omitempty"`
-	ReplyState workerrecords.ReplyState `json:"reply_state,omitempty"`
+	ReplyState api.WorkerReplyState `json:"reply_state,omitempty"`
 	ReplyTo    []int64                  `json:"reply_to,omitempty"`
 }
 

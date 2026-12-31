@@ -5880,8 +5880,9 @@ CREATE TABLE worker_reply_requests (
     worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
     seq INTEGER NOT NULL CHECK (seq > 0),
     state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN (
-        -- values:pkg/api.WorkerReplyState
+        -- codegen:WorkerReplyState:start
         'waiting', 'answered', 'ended'
+        -- codegen:WorkerReplyState:end
     )),
     closed_by TEXT NOT NULL DEFAULT '',
     closed_at TEXT,

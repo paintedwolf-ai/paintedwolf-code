@@ -1356,7 +1356,7 @@ type WorkerRoundsRow struct {
 	OverlayId    *string
 	NeedsReply   int64
 	ReplyTo      *string
-	ReplyState   *string
+	ReplyState   *api.WorkerReplyState
 	ResultHandle *string
 	CreatedAt    string
 	// RowUntrusted marks whether this row carries untrusted content.
@@ -1370,6 +1370,9 @@ func (r WorkerRoundsRow) isUntrusted() bool { return r.RowUntrusted }
 func (r WorkerRoundsRow) validate() error {
 	if r.ScopeMode != nil && !slices.Contains([]string{"read", "write"}, string(*r.ScopeMode)) {
 		return fmt.Errorf("record relation worker_rounds.scope_mode: unlisted value %q", string(*r.ScopeMode))
+	}
+	if r.ReplyState != nil && !slices.Contains([]string{"waiting", "answered", "ended"}, string(*r.ReplyState)) {
+		return fmt.Errorf("record relation worker_rounds.reply_state: unlisted value %q", string(*r.ReplyState))
 	}
 	return nil
 }
