@@ -363,8 +363,8 @@ func programLaunchLeavesADraftItsOwnStageIsReading(t *testing.T) {
 	if live, err := service.CurrentSnapshot(t.Context(), p.ID, other.ID); err != nil || live.Dirty || readTreeFile(t, f, "other.txt") != "typed elsewhere\n" {
 		t.Fatalf("the launch did not save the other draft: %+v, %v", live, err)
 	}
-	if live, err := service.CurrentSnapshot(t.Context(), p.ID, piped.ID); err != nil || live.Draft != "typed and piped\n" {
-		t.Fatalf("the piped draft changed: %+v, %v", live, err)
+	if live, err := service.CurrentSnapshot(t.Context(), p.ID, piped.ID); err != nil || !live.Dirty || live.Revision != piped.Revision || live.Draft != "typed and piped\n" || readTreeFile(t, f, "piped.txt") != "saved\n" {
+		t.Fatalf("the piped draft did not preserve its dirty revision/old disk bytes: live=%+v err=%v disk=%q", live, err, readTreeFile(t, f, "piped.txt"))
 	}
 	later := callDocumentProgram(t, f, diskReader+" piped.txt")
 	if later.Status != 0 || later.Stdout != "typed and piped\n" || readTreeFile(t, f, "piped.txt") != "typed and piped\n" {

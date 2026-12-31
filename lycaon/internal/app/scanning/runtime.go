@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
@@ -215,6 +216,22 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	}, nil
 }
 
+const defaultReconcileBindTimeout = 10 * time.Second
+
+func bindRetryContext(parent context.Context, remaining int) (context.Context, context.CancelFunc) {
+	budget := defaultReconcileBindTimeout
+	if deadline, ok := parent.Deadline(); ok {
+		avail := time.Until(deadline)
+		if avail > 0 && remaining > 0 {
+			slice := avail / time.Duration(remaining+1)
+			if slice > 0 && slice < budget {
+				budget = slice
+			}
+		}
+	}
+	return context.WithTimeout(parent, budget)
+}
+
 func wireTerminalHandlers(runner *scanexecution.Runner, cadence *scancadence.Service, deps Dependencies) {
 	var pendingBindMu sync.Mutex
 	var bindRetryMu sync.Mutex
@@ -264,8 +281,11 @@ func wireTerminalHandlers(runner *scanexecution.Runner, cadence *scancadence.Ser
 			}
 			pendingBindMu.Unlock()
 			sort.Strings(ids)
-			for _, id := range ids {
-				if err := deps.BindMovedFiles(c, snapshot[id]); err != nil {
+			for i, id := range ids {
+				itemCtx, cancel := bindRetryContext(c, len(ids)-i)
+				err := deps.BindMovedFiles(itemCtx, snapshot[id])
+				cancel()
+				if err != nil {
 					errs = append(errs, err)
 					continue
 				}

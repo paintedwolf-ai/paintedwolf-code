@@ -100,10 +100,24 @@ func TestCredentialIndexRetainsRemovedBindings(t *testing.T) {
 	}
 	testutil.FailErr(t, "delete credential fixture", os.Remove(path))
 	testutil.FailErr(t, "observe deletion", awaitCredentials(t.Context(), files))
-	for _, value := range files.harvest.FileValues("proj-1") {
+	afterDelete := files.harvest.FileValues("proj-1")
+	if len(afterDelete) != 2 {
+		t.Fatalf("after deletion retained %d bindings, want exact 2: %+v", len(afterDelete), afterDelete)
+	}
+	retiredFirst, retiredSecond := false, false
+	for _, value := range afterDelete {
 		if !value.Retired {
 			t.Fatalf("deleted file retained active binding: %+v", value)
 		}
+		if value.Secret() == "first-value-4411" {
+			retiredFirst = true
+		}
+		if value.Secret() == "second-value-5533" {
+			retiredSecond = true
+		}
+	}
+	if !retiredFirst || !retiredSecond {
+		t.Fatalf("after deletion missing retired original bindings (first=%v second=%v): %+v", retiredFirst, retiredSecond, afterDelete)
 	}
 }
 
