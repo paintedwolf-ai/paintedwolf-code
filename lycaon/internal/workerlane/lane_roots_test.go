@@ -298,7 +298,7 @@ func TestAdmitChecksResetAndUnreadableLaneMetadata(t *testing.T) {
 
 	t.Run("unreadable_lane_metadata_returns_mismatch_error", func(t *testing.T) {
 		f := newRoundFixture(t)
-		_, ok, err := f.records.LatestPreparation(ctx, f.actor, f.workerID)
+		prep, ok, err := f.records.LatestPreparation(ctx, f.actor, f.workerID)
 		testutil.FailErr(t, "LatestPreparation", err)
 		if !ok {
 			t.Fatal("expected prepared lane")
@@ -311,6 +311,7 @@ func TestAdmitChecksResetAndUnreadableLaneMetadata(t *testing.T) {
 			Facts: workerlane.Facts{
 				Write:      true,
 				HasLane:    true,
+				Generation: prep.BindingGeneration,
 				LaneLanded: true,
 			},
 			Roots:        rootsB,
@@ -376,13 +377,15 @@ func TestBaseStatesCarriedThroughSecondWriteRoundSameAndOtherFolder(t *testing.T
 
 			_, err := sqlDB.ExecContext(ctx, `
 				INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, scope_json, merge_status, result_json, workspace_roots_json, prompt, brief, created_at)
-				VALUES ('job-p', ?, 'coord', 'implementer', 'complete', '{"mode":"write"}', ?, ?, ?, 'p', 'b', '2026-01-01T00:00:00Z')`,
+				VALUES ('job-p', ?, 'coord', 'implementer', 'running', '{"mode":"write"}', ?, ?, ?, 'p', 'b', '2026-01-01T00:00:00Z')`,
 				testdbseed.DefaultProjectID, tc.baseMerge, tc.baseResultJSON, string(rootsAJSON))
 			testutil.FailErr(t, "seed parent job", err)
 			wP, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "wp"}, workerrecords.WorkerSpec{Name: "parent", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite})
 			testutil.FailErr(t, "create parent", err)
 			_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "rp"}, wP.WorkerID, workerrecords.RoundSpec{JobID: "job-p", ExecutionTarget: "local"})
 			testutil.FailErr(t, "admit parent", err)
+			_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = 'job-p'`)
+			testutil.FailErr(t, "complete parent job", err)
 			_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-p', 'job-p', 'complete', '2026-01-01T00:01:00Z')`)
 			testutil.FailErr(t, "insert res-p", err)
 			if tc.baseCheckpoint == "" {

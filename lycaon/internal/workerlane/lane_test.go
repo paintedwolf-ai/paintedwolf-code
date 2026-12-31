@@ -461,12 +461,14 @@ func TestResetToOwnUnlandedRoundPreservesOpenBaseDependency(t *testing.T) {
 	insertJob := func(jobID string) {
 		t.Helper()
 		_, err := sqlDB.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
-			VALUES (?, ?, 'coord', 'implementer', 'complete', 'p', 'b', '2026-01-01T00:00:00Z')`, jobID, testdbseed.DefaultProjectID)
+			VALUES (?, ?, 'coord', 'implementer', 'running', 'p', 'b', '2026-01-01T00:00:00Z')`, jobID, testdbseed.DefaultProjectID)
 		testutil.FailErr(t, "insert "+jobID, err)
 	}
 	settle := func(jobID, resID, cpID, at string) {
 		t.Helper()
-		_, err := sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resID, jobID, at)
+		_, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, jobID)
+		testutil.FailErr(t, "complete "+jobID, err)
+		_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resID, jobID, at)
 		testutil.FailErr(t, "insert "+resID, err)
 		_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = ? WHERE job_id = ?`, at, cpID, jobID)
 		testutil.FailErr(t, "settle "+jobID, err)
@@ -558,9 +560,9 @@ func TestUpgradedV10StackedStoreOpenParentAndChild(t *testing.T) {
 				_, err := sqlDB.ExecContext(ctx, `
 					INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, scope_json, workspace_relpath, merge_status, result_json, prompt, brief, created_at)
 					VALUES
-						('job-p', ?, 'coord', 'implementer', 'complete', '{"mode":"write"}', 'worker-branches/job-p', ?, '{"status":"complete","summary":"done"}', 'p', 'b', '2026-01-01T00:00:00Z'),
-						('job-c', ?, 'coord', 'implementer', ?, '{"mode":"write","base_overlay_id":"job-p"}', 'worker-branches/job-c', ?, NULL, 'p', 'b', '2026-01-01T00:00:01Z')`,
-					testdbseed.DefaultProjectID, pMerge, testdbseed.DefaultProjectID, cStatus, cMerge,
+						('job-p', ?, 'coord', 'implementer', 'running', '{"mode":"write"}', 'worker-branches/job-p', ?, '{"status":"complete","summary":"done"}', 'p', 'b', '2026-01-01T00:00:00Z'),
+						('job-c', ?, 'coord', 'implementer', 'running', '{"mode":"write","base_overlay_id":"job-p"}', 'worker-branches/job-c', ?, NULL, 'p', 'b', '2026-01-01T00:00:01Z')`,
+					testdbseed.DefaultProjectID, pMerge, testdbseed.DefaultProjectID, cMerge,
 				)
 				testutil.FailErr(t, "seed v1.0 jobs", err)
 
@@ -568,6 +570,8 @@ func TestUpgradedV10StackedStoreOpenParentAndChild(t *testing.T) {
 				testutil.FailErr(t, "create parent", err)
 				_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "rp"}, wP.WorkerID, workerrecords.RoundSpec{JobID: "job-p", ExecutionTarget: "local"})
 				testutil.FailErr(t, "admit parent", err)
+				_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = 'job-p'`)
+				testutil.FailErr(t, "complete parent job", err)
 				_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-p', 'job-p', 'complete', '2026-01-01T00:01:00Z')`)
 				testutil.FailErr(t, "insert res-p", err)
 				// Upgraded v1.0 parent round has settled_at with unknown checkpoint.
@@ -578,6 +582,8 @@ func TestUpgradedV10StackedStoreOpenParentAndChild(t *testing.T) {
 				testutil.FailErr(t, "create child", err)
 				_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "rc"}, wC.WorkerID, workerrecords.RoundSpec{JobID: "job-c", ExecutionTarget: "local"})
 				testutil.FailErr(t, "admit child", err)
+				_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = ? WHERE id = 'job-c'`, cStatus)
+				testutil.FailErr(t, "set child job status", err)
 
 				switch fate {
 				case "rejected":
