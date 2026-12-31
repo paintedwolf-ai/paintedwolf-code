@@ -178,6 +178,15 @@ func (m *Service) sourceEvidenceRoot(ctx context.Context, sess *api.Session) (st
 	return strings.TrimSpace(root), nil
 }
 
+// SessionRevision leaves the revision unknown if the session's source cannot be established.
+func (m *Service) SessionRevision(ctx context.Context, sess *api.Session) (string, string) {
+	root, err := m.sourceEvidenceRoot(ctx, sess)
+	if err != nil {
+		return "", ""
+	}
+	return m.Revision(ctx, root)
+}
+
 // EvidenceRootFor returns the host data dir when the session has a project_id.
 func (m *Service) EvidenceRootFor(sess *api.Session) string {
 	if sess == nil {

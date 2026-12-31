@@ -36,6 +36,13 @@ func (r *toggleJobReader) ReadTask(_ context.Context, id string) (*api.WorkerTas
 	return t, ok, nil
 }
 
+func (r *toggleJobReader) ParentGeneration(context.Context, string) (int64, error) {
+	if r.err != nil {
+		return 0, r.err
+	}
+	return 1, nil
+}
+
 func TestFailedReadAtTurnOpeningPreservesRoundAndFinishedNotices(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -83,21 +90,20 @@ func checkNoticesAcrossReadFailure(t *testing.T, order []anchor.ID, ended bool) 
 		}
 		return "", false, false, nil
 	})
-	results.SetResultNotices(func(_ context.Context, jobID string) (map[string]any, int, error) {
+	results.SetResultNotices(func(_ context.Context, jobID string) (*anchor.FinishedWorker, int, error) {
 		if jobs.err != nil {
 			return nil, 0, jobs.err
 		}
 		if jobID != doneJob {
 			return nil, 0, nil
 		}
-		return map[string]any{
-			"worker":        "builder",
-			"leg_status":    "complete",
-			"result_handle": "result-1",
-			"disposition":   "pending",
-			"acknowledged":  false,
-			"changed":       []string{"app.go"},
-			"not_applied":   []string(nil),
+		return &anchor.FinishedWorker{
+			Worker:       "builder",
+			LegStatus:    "complete",
+			ResultHandle: "result-1",
+			Disposition:  "pending",
+			Acknowledged: false,
+			Changed:      []string{"app.go"},
 		}, 1, nil
 	})
 

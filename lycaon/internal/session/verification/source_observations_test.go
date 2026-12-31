@@ -175,7 +175,7 @@ func TestWorkerVerificationDoesNotSubstituteTheParentAfterAReadFailure(t *testin
 	matches := func(job, root string) bool {
 		return m.CheckMatchesCurrentSource(workercontext.WithJob(t.Context(), job), sess, "check", "revision", root)
 	}
-	if passed, repair, exhausted := m.GateState(ctx, sess, nil); passed || repair || exhausted {
+	if passed, repair, exhausted, _ := m.GateState(ctx, sess, nil); passed || repair || exhausted {
 		t.Fatalf("missing worker source produced a gate decision: %v %v %v", passed, repair, exhausted)
 	}
 	if summary := m.VerificationSummary(ctx, sess, nil); summary == nil || len(summary.Attempts) != 1 || summary.Attempts[0].SourceMatch != api.VerificationSourceMatchUnknown {
@@ -187,8 +187,8 @@ func TestWorkerVerificationDoesNotSubstituteTheParentAfterAReadFailure(t *testin
 	if matches("unreadable", sess.WorkspacePath) || len(roots) != 0 {
 		t.Fatalf("read source roots %v without establishing the worker binding", roots)
 	}
-	if passed, _, _ := m.GateState(workercontext.WithJob(t.Context(), "absent"), sess, nil); !passed {
-		t.Fatal("missing job lost the session workspace check")
+	if passed, _, _, err := m.GateState(workercontext.WithJob(t.Context(), "absent"), sess, nil); err != nil || !passed {
+		t.Fatalf("missing job lost the session workspace check: passed=%v err=%v", passed, err)
 	}
 	if !matches("absent", sess.WorkspacePath) || !matches("assigned", "branch") {
 		t.Fatalf("verification did not use the established root: %v", roots)
