@@ -58,7 +58,8 @@ func RebindableWatch(t testing.TB) (string, func()) {
 	return root, func() {
 		t.Helper()
 		repochange.CloseRoot(root)
-		Watch(t, root)
+		repochange.EnsureRoot(t.Context(), root)
+		t.Cleanup(func() { repochange.CloseRoot(root) })
 	}
 }
 
