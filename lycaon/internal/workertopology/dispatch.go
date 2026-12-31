@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -34,13 +35,16 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 	}
 	r.mu.Unlock()
 	if !ok || !foundUnit {
-		return nil, fmt.Errorf("topology unit %q not found in batch %q: %w", unitID, batchID, orchestration.ErrTopologyUnitNotFound)
+		return nil, fmt.Errorf("%w: unit %q in batch %q", orchestration.ErrTopologyUnitNotFound, unitID, batchID)
 	}
 
 	actor := coordinatorActorForSession(batchCopy.SessionID)
 	roundOp := workerrecords.Op{ID: "topology:" + batchID + ":round:" + unitID}
 	if kind, raw, exists, err := r.Records.Operation(ctx, actor, roundOp); err != nil {
-		return nil, err
+		if errors.Is(err, workerrecords.ErrOperationConflict) || errors.Is(err, workerrecords.ErrInvalidActor) {
+			return nil, err
+		}
+		return nil, runstate.NotWritten(err)
 	} else if exists {
 		if kind != "admit_round" {
 			return nil, workerrecords.ErrOperationConflict
@@ -211,13 +215,8 @@ func (r *Runtime) projectWorkerUnit(
 			}
 		}
 	}
-	if latest.SettledAt != "" {
-		if latest.ResultID != "" {
-			return api.LegStatusComplete, "", jobID, nil
-		}
-		return api.LegStatusCanceled, "", jobID, nil
-	}
-	return api.LegStatusRunning, "", jobID, nil
+	// Only the job says how its round ended; a failed one has a result too.
+	return "", "", "", fmt.Errorf("%w: worker %q has no job %q", orchestration.ErrTopologyUnitNotFound, w.ID, jobID)
 }
 
 func computeBatchStatus(units []orchestration.TopologyUnit, current orchestration.TopologyBatchStatus) orchestration.TopologyBatchStatus {

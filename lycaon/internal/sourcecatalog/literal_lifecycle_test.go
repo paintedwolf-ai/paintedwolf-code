@@ -331,7 +331,8 @@ func TestContentPreparationDefersWhileInitialDiscoveryIsIncomplete(t *testing.T)
 	}
 
 	// Simulate an active initial discovery pass whose latest published generation is partial.
-	partialReader := *reader
+	// Borrow the pinned transaction without copying its counter or owning cleanup.
+	partialReader := IndexReader{db: reader.db, tx: reader.tx, Status: reader.Status, store: reader.store}
 	partialReader.Status.Complete = false
 	partialReader.Status.Revision = reader.Status.Revision - 1
 	reader.store.mu.Lock()

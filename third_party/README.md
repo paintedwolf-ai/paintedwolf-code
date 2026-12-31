@@ -12,12 +12,18 @@ The upstream license and source notices remain in the module directory.
 The upstream Git ignore files are omitted so all module files remain visible
 to this repository.
 
-The source modifications are recorded in [gotreesitter.patch](gotreesitter.patch).
+The copy itself is the record of the modifications; compare it with the released
+module to see them. `ParserRevision` in
+[`revision.go`](../lycaon/internal/tsparse/revision.go) holds a digest of the
+copy, and a test asks for the new value after each change to it.
+
 Swift recovery must inspect erroneous `if_statement` and `while_statement`
 parents even when those statement nodes exist. Otherwise, an optional-binding
 condition can absorb its body as a trailing closure and prevent recovery of the
 complete source. The existing recovery pass reparses with synthetic parentheses
-and remaps the tree to the original source coordinates.
+and remaps the tree to the original source coordinates. It also separates several
+conditions at their commas, leaves a statement alone whose parent is damaged, and
+repairs an `if` that recovery kept without its enclosing body.
 
 The PowerShell grammar requires a statement in its program production, rejecting
 valid scripts containing only comments or whitespace. The local compatibility
@@ -31,12 +37,45 @@ TypeScript and TSX finalization stays inside the active parse whenever a timeout
 or cancellation flag is set. The upstream lazy finalizer creates a new parser
 without those limits, so deferring it would escape the caller's budget.
 
+C# recovery parses a statement or member again inside a synthetic class. An
+unfinished block then takes the closing brace of that class, and the recovered
+node ends past the source. Such a node is refused, so the text stays an error.
+
+The Cairo grammar blob (`grammars/grammar_blobs/cairo.bin`) and highlight query
+are repinned from `https://github.com/amaanq/tree-sitter-cairo`
+(`6238f609bea233040fe927858156dee5515a0745`, which did not parse Cairo 2
+`visibility_modifier` / `pub` declarations) to the official StarkWare Cairo
+grammar `https://github.com/starkware-libs/tree-sitter-cairo` (Apache-2.0),
+commit `638b096f276196e0e201970f39f665c2e4613b0d`:
+
+- `src/parser.c` SHA-256: `2fb592fda7bcad7f97e52c2c7bf5e41a715eb2fc2b4139737b8fb05b08ccf1c4`
+- `queries/highlights.scm` SHA-256: `231ba765fbcb4bb313836196b988de0ec896fd0cef713dc7bc26cbc356776c02`
+- Compiled with `go run ./cmd/ts2go -input <parser.c> -output <out.go> -package grammars -name cairo`
+  yielding `grammar_blobs/cairo.bin` (2075 states, 250 symbols, no external scanner),
+  SHA-256 `470a316a0b884aa48763286a6ef4462985763f277f92640fcc7829fbdad52dc9`.
+- Removed the obsolete `amaanq/tree-sitter-cairo` external scanner files
+  (`cairo_scanner.go`, `cairo_external_lex_states_gen.go`,
+  `z_subset_scanner_register_cairo.go`) and updated `languages.lock`,
+  `languages.manifest`, `grammar_updates.json`, `registry_builtin_gen.go`,
+  `z_subset_registry_register_cairo.go`, and `zzz_scanner_attachments.go`.
+
+A failed scan skips what every scan from the same state would fail on again.
+Upstream moves one character and scans once more, so damaged text followed by
+many blank lines takes time that grows with the square of its length and runs
+far past the parse timeout. The tokens stay the same; `lexer_test.go` compares
+both ways.
+
+`ImportRef` names its kind with a type, and the generated language data also holds
+the extensions of prose languages. `cmd/ts2go` checks the bounds of the tables
+that it reads.
+
 The host regression fixtures are in
 [`swift_test.go`](../lycaon/internal/syntaxhealth/swift_test.go) and its adjacent
 `testdata/swift/` directory. They retain the original source bytes.
 
 To update this dependency, replace the module directory with the verified source
-of the selected release and review whether the patch is still needed. Update
+of the selected release, and bring over each modification that is still needed.
+Update
 `lycaon/go.mod`, its module checksums, and this record together. Run the source
 parser regression suites and the repository closeout checks through `./task`.
 When an upstream release includes the correction, remove the local replacement
@@ -409,6 +448,57 @@ The upstream `LICENSE` and source notices remain in the module directory.
 `lycaon/internal/layeredfs/nfsserver` translates NFSv3 and MOUNTv3 RPCs against
 `lycaon/internal/layeredfs` using this pinned module.
 
+## fzf fuzzy finder
+
+`fzf/` contains the runtime Go module subset of `github.com/junegunn/fzf`
+v0.73.1, annotated tag `d3be1c9bfd547be77995536f0d374dcdfe9929dd`, commit
+`ce4bef75954bebd87e0886435bcf8c6904328ab0` (MIT).
+
+Upstream module checksum: `h1:Ni9jaVMxsehcx9IwJ4ZAL/sr2c4dOEg1DHIAwPUVlyo=`.
+The upstream `LICENSE`, `src/LICENSE`, and source notices remain in the module
+directory. `fzf/UPSTREAM-MANIFEST.json` records every file in the pinned
+upstream commit, its SHA-256 digest, and whether it is included.
+Module dependencies pinned in `lycaon/go.mod` for this runtime are
+`github.com/junegunn/go-shellwords` (MIT, splits option files and
+`FZF_DEFAULT_OPTS`), `github.com/rivo/uniseg` v0.4.7 (MIT, Unicode
+grapheme/width data), `github.com/charlievieth/fastwalk` v1.0.14 (MIT), and
+the Windows terminal packages `github.com/gdamore/tcell/v2` v2.9.0 and
+`github.com/gdamore/encoding` v1.0.1 (Apache-2.0).
+
+[fzf.patch](fzf/fzf.patch) holds every change to the copied files:
+
+- `src/algo/algo.go` replaces mutable package-global scoring tables with
+  immutable `*Scheme` values initialized once per scheme (`default`, `path`,
+  `history`) from pristine defaults. `algo.SchemeByName` returns one of them
+  without mutating package state. `algo.Init` only selects the one that the
+  package-level functions and upstream's own `Run` use.
+- `src/result.go` and `src/pattern.go` pass per-invocation sort criteria and
+  `*algo.Scheme` through pattern compilation and scoring instead of reading
+  package-global `sortCriteria` or package-level `algo` functions.
+- `src/options.go` adds `defaultOptionsWithEnv` and `parseOptionsWithHost` so
+  host option parsing never consults ambient `os.Getenv`, `os.Stdin`,
+  `os.ReadFile`, `os.Stat`, or history file I/O. It records each option the
+  parser reads, with its place in argv.
+- `src/hostadapter.go` exports `ParseHostOptions` and `HostMatcher` for
+  isolated option parsing, extended query matching, delimiter/field transforms
+  (`--delimiter`, `--nth`, `--with-nth`, `--accept-nth`), ANSI handling,
+  tiebreak criteria, and per-worker `HostSlab` scratch. A refused argv names
+  the option it is refused for.
+- `hostassets.go` embeds the shell integration scripts.
+
+The manifest and the patch together account for every file:
+
+```
+python3 scripts/license_policy/third_party_copy.py check third_party/fzf
+```
+
+To update this copy, verify the release commit and module checksum above,
+extract the same runtime subset, and apply `fzf.patch` with `git apply`. After a
+change to a copied file, record it from the unpacked upstream module
+(`go mod download -json github.com/junegunn/fzf@v0.73.1` names its directory)
+with `python3 scripts/license_policy/third_party_copy.py write third_party/fzf <directory>`,
+and run `./task test:digest -- -race ./internal/tools/native/search/...
+./internal/commandmode/... ./internal/commandprogram/...`.
 
 ## SQLite driver
 

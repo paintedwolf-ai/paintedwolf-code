@@ -97,7 +97,7 @@ func openTurnForLoading(t *testing.T, app *ServeApp, sess *wire.Session, text st
 	testutil.FailErr(t, "append opening", store.NewSQL(app.DB).Transcript.AppendMessages(t.Context(), sess.ID, msg))
 	rows := []wire.Message{msg}
 	loading := app.Sessions.Manager.Coordinator.Loading
-	decision, err := loading.Begin(t.Context(), sess, promptinput.Input{TurnKind: turnkind.User, Text: text}, rows, rows, "implement", "coordinator", msg.ID)
+	decision, err := loading.Begin(t.Context(), sess, promptinput.Input{TurnKind: turnkind.User, Text: text}, rows, rows, "implement_investigate", "coordinator", msg.ID)
 	testutil.FailErr(t, "begin turn loading", err)
 	if decision == nil {
 		t.Fatal("expected a turn-load decision")

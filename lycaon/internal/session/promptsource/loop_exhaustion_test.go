@@ -36,7 +36,7 @@ import (
 
 type stubSettlementGate struct{}
 
-func (stubSettlementGate) InProgress(context.Context, string) bool { return false }
+func (stubSettlementGate) InProgress(context.Context, string) (bool, error) { return false, nil }
 
 func TestLoopBuildSettlesASessionWhoseStateNeedsRepair(t *testing.T) {
 	noticeCfg, err := usernotice.LoadNoticeDir(filepath.Join(configlayout.FindModuleRoot(), "config", "packs", "painted-wolf", "platform", "host", "user-notices"))
@@ -105,7 +105,7 @@ func TestLoopBuildSettlesASessionWhoseStateNeedsRepair(t *testing.T) {
 
 type activeTurnGate struct{ active bool }
 
-func (g activeTurnGate) InProgress(context.Context, string) bool { return g.active }
+func (g activeTurnGate) InProgress(context.Context, string) (bool, error) { return g.active, nil }
 
 func TestSettleBlockedDoesNotResetActiveNewerTurnToIdle(t *testing.T) {
 	for _, guardMode := range []string{"prompt_mutex", "gate_in_progress", "prompt_execution_active"} {

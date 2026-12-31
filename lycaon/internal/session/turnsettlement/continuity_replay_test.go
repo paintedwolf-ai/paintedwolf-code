@@ -45,7 +45,7 @@ import (
 
 type replayGate struct{}
 
-func (replayGate) InProgress(context.Context, string) bool { return false }
+func (replayGate) InProgress(context.Context, string) (bool, error) { return false, nil }
 
 type replayProfiles struct{}
 

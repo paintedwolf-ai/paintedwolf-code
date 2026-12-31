@@ -2203,6 +2203,13 @@ CREATE TABLE IF NOT EXISTS invocation_program_outputs (
     inline_digest TEXT NOT NULL DEFAULT '' CHECK (length(inline_digest) IN (0,64)),
     inline_body BLOB CHECK (inline_body IS NULL OR (stream='arguments' AND length(inline_body)<=16384 AND blob_json='{}' AND length(inline_digest)=64)),
     blob_id TEXT CHECK (blob_id IS NULL OR blob_id <> ''),
+    state TEXT NOT NULL DEFAULT 'present' CHECK (state IN (
+        -- values:internal/outputspace.State
+        'present', 'released', 'releasing'
+    )),
+    -- What the text and its published copy take on disk.
+    retained_bytes INTEGER NOT NULL DEFAULT 0 CHECK (retained_bytes >= 0),
+    CHECK (state <> 'released' OR retained_bytes = 0),
     FOREIGN KEY (program_id, execution_id) REFERENCES invocation_program_executions(program_id, id) ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_invocation_program_outputs_program ON invocation_program_outputs(program_id, id);
@@ -3062,13 +3069,16 @@ CREATE TABLE IF NOT EXISTS approval_operations (
     authority_body TEXT NOT NULL DEFAULT '' CHECK ((authority_format = '') = (authority_body = '') AND (authority_body = '' OR json_valid(authority_body)))
 ) STRICT;
 
--- Resolved checkpoint metadata awaiting its tool row.
+-- A person's decisions about a call that the model has not been given. The
+-- first goes with the call's result; a later one gets its own message.
 CREATE TABLE IF NOT EXISTS checkpoint_decision_stamps (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    checkpoint_id TEXT NOT NULL,
     tool_call_id TEXT NOT NULL,
-    decision_json TEXT NOT NULL CHECK (decision_json = '' OR json_valid(decision_json)),
+    decision_json TEXT NOT NULL CHECK (json_valid(decision_json)),
+    after_result INTEGER NOT NULL CHECK (after_result IN (0, 1)),
     created_at TEXT NOT NULL,
-    PRIMARY KEY (session_id, tool_call_id)
+    PRIMARY KEY (session_id, checkpoint_id)
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_approval_operations_status
@@ -3460,6 +3470,9 @@ CREATE INDEX IF NOT EXISTS idx_evidence_records_session_path ON evidence_records
 CREATE INDEX IF NOT EXISTS idx_evidence_records_live ON evidence_records(session_id) WHERE superseded_by IS NULL;
 CREATE INDEX IF NOT EXISTS idx_evidence_records_content_blob
     ON evidence_records(project_id, content_blob_sha256) WHERE content_blob_sha256 != '';
+CREATE INDEX IF NOT EXISTS idx_evidence_records_custody_seq
+    ON evidence_records(session_id, CAST(json_extract(line_ranges, '$.custody_seq') AS INTEGER))
+    WHERE json_extract(line_ranges, '$.custody_seq') IS NOT NULL;
 
 CREATE TRIGGER IF NOT EXISTS evidence_records_project_session_insert
 BEFORE INSERT ON evidence_records
@@ -6351,7 +6364,7 @@ CREATE TABLE invocation_program_publications (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     state TEXT NOT NULL DEFAULT 'preparing' CHECK (state IN (
         -- codegen:ProgramPublicationState:start
-        'preparing', 'staged', 'committed'
+        'preparing', 'staged', 'committed', 'abandoned'
         -- codegen:ProgramPublicationState:end
     )),
     intent_json TEXT NOT NULL DEFAULT '',
@@ -6360,10 +6373,16 @@ CREATE TABLE invocation_program_publications (
     chat_session_id TEXT NOT NULL DEFAULT '',
     shared_custody_start INTEGER NOT NULL DEFAULT 0 CHECK (shared_custody_start >= 0),
     materialized INTEGER NOT NULL DEFAULT 0 CHECK (materialized IN (0,1)),
+    damaged_error TEXT NOT NULL DEFAULT '',
     CHECK ((chat_session_id = '') = (shared_custody_start = 0)),
     CHECK (state = 'staged' OR (primary_custody_start = 0 AND shared_custody_start = 0)),
     CHECK (materialized = 0 OR state = 'committed'),
-    CHECK ((state = 'preparing' AND intent_json = '' AND intent_digest = '') OR
+    CHECK (damaged_error = '' OR (state = 'committed' AND materialized = 0)),
+    CHECK ((state IN (
+        -- codegen:ProgramPublicationState.unwritten:start
+        'preparing', 'abandoned'
+        -- codegen:ProgramPublicationState.unwritten:end
+    ) AND intent_json = '' AND intent_digest = '') OR
            (state = 'staged' AND json_valid(intent_json) AND length(CAST(intent_json AS BLOB)) <= 1048576 AND length(intent_digest) = 64) OR
            (state = 'committed' AND intent_json = '' AND length(intent_digest) = 64))
 ) STRICT;
@@ -6374,7 +6393,7 @@ CREATE INDEX idx_program_publications_pending
         -- codegen:ProgramPublicationState.written:start
         'staged', 'committed'
         -- codegen:ProgramPublicationState.written:end
-    ) AND materialized = 0;
+    ) AND materialized = 0 AND damaged_error = '';
 
 CREATE INDEX idx_program_publications_primary_custody
     ON invocation_program_publications(session_id, primary_custody_start)
@@ -6386,6 +6405,41 @@ CREATE INDEX idx_program_publications_shared_custody
 
 CREATE INDEX idx_program_publications_session
     ON invocation_program_publications(session_id);
+
+CREATE TABLE invocation_program_publication_pages (
+    program_id TEXT NOT NULL REFERENCES invocation_program_publications(program_id) ON DELETE CASCADE,
+    page_index INTEGER NOT NULL CHECK (page_index >= 0),
+    page_json TEXT NOT NULL CHECK (json_valid(page_json) AND length(CAST(page_json AS BLOB)) <= 1048576),
+    PRIMARY KEY (program_id, page_index)
+) WITHOUT ROWID, STRICT;
+
+CREATE TABLE invocation_program_publication_fallbacks (
+    write_id TEXT NOT NULL CHECK (write_id <> ''),
+    program_id TEXT REFERENCES invocation_program_publications(program_id) ON DELETE CASCADE,
+    portion_index INTEGER NOT NULL CHECK (portion_index >= 0),
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    chat_session_id TEXT NOT NULL,
+    fallback_json TEXT NOT NULL CHECK (json_valid(fallback_json) AND length(CAST(fallback_json AS BLOB)) <= 1048576),
+    fallback_digest TEXT NOT NULL CHECK (length(fallback_digest) = 64),
+    CHECK (program_id IS NULL OR program_id = write_id),
+    PRIMARY KEY (write_id, portion_index)
+) WITHOUT ROWID, STRICT;
+
+CREATE INDEX idx_program_publication_fallbacks_session
+    ON invocation_program_publication_fallbacks(session_id);
+
+CREATE INDEX idx_program_publication_fallbacks_chat
+    ON invocation_program_publication_fallbacks(chat_session_id);
+CREATE INDEX idx_program_publication_fallbacks_program
+    ON invocation_program_publication_fallbacks(program_id);
+
+CREATE TRIGGER invocation_program_publications_no_abandon_with_fallback
+BEFORE UPDATE OF state ON invocation_program_publications
+WHEN NEW.state = 'abandoned'
+  AND EXISTS (SELECT 1 FROM invocation_program_publication_fallbacks f WHERE f.program_id = NEW.program_id)
+BEGIN
+    SELECT RAISE(ABORT, 'program publication with fallback cannot be abandoned');
+END;
 
 CREATE TABLE watch_registrations (
     watch_id TEXT PRIMARY KEY,

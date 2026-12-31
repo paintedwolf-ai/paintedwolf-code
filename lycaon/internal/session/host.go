@@ -185,7 +185,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.ViewContexts = viewcontext.New(store.Transcript)
 	m.Limits = sessionlimits.New(cfg, m.Workspace)
 	bindModelSources(svc, turnCuration, m.Limits)
-	turnSpend := spendguard.New(store.Sessions, m.Limits, tracker)
+	turnSpend := spendguard.New(m.Limits, tracker)
 	var router *llm.StaticModelRouter
 	if svc != nil {
 		router = svc.Router
@@ -216,7 +216,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	rewinds := checkpointcontrol.NewRewinds(store.Sessions, store.Transcript, store.Rewind, captures, &turnExecution.Prompt, m.Workspace, nil, nil, nil, checkpointcontrol.Runtime{
 		WorkersInFlight: func(ctx context.Context, sess *api.Session) (int, bool) {
 			state := workerState.ForSession(ctx, sess)
-			return state.WorkersInFlight, state.WorkerReadUnknown
+			return state.WorkersInFlight, state.WorkersUnread != nil
 		},
 		ResetWorkers: m.RewindRuntime.ResetWorkers, ResetCoordinator: m.RewindRuntime.ResetCoordinator, ResetTurnLedgers: m.RewindRuntime.ResetTurnLedgers, ResetProgress: m.RewindRuntime.ResetProgress, ResetQueue: m.RewindRuntime.ResetQueue,
 	})
@@ -246,6 +246,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Coordinator.Batch = batchcontrol.New(store.Sessions, store.Transcript, workerState, m.Verification, m.Coordinator.Guidance)
 	turnSettlement := turnsettlement.New(store.Sessions, gate, &turnExecution.Prompt, turnStatus, m.Workspace, m.Coordinator.Batch)
 	turnSettlement.Clocks = turnClocks
+	m.Stops.SetStopEnded(turnSettlement.SettleAfterStop)
 	m.Coordinator.Nudges = turnnudges.New(m.Coordinator.Loading.Ledger, turnSpend)
 	turnInstructions := instructions.New(store.Sessions, store.Transcript, turnTranscript, captures, m.Coordinator.Guidance.DeliverPending)
 	turnInstructions.SetWaitEnds(func(ctx context.Context, sessionID string, show func(messageID, text string) error) error {
@@ -268,6 +269,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Profiles.SetExternalObserver(m.ProjectControl.ObserveSessionCommandExternal)
 	m.Coordinator.Guards = turnguards.New(store.Sessions, m.ToolPolicy, m.Verification, m.Coordinator.Feedback, workerState, m.Workers, m.Workspace, m.Coordinator.Batch, m.Coordinator.ProgressClosure, turnCloseouts, m.Profiles, m.Limits)
 	turnSettlement.BindReportDelivery(store.Sessions, m.Coordinator.Guards)
+	m.Coordinator.Guards.PythonSource = m.Workers.Workspaces.PythonSource
 	m.Coordinator.Loading.SetPolicy(m.Coordinator.Guards.Policy)
 	m.Resources.State.Settlement = turnSettlement
 	m.Resources.State.Batch = m.Coordinator.Batch

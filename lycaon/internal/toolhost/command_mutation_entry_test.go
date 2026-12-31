@@ -37,9 +37,7 @@ import (
 func composedMutationEntry(t *testing.T) (*programtest.Fixture, *projectsource.SourceMutationService, *project.Project, *sourceledger.Store) {
 	t.Helper()
 	fixture := programtest.New(t, programtest.Options{})
-	root, err := filepath.EvalSymlinks(fixture.Dir)
-	testutil.FailErr(t, "canonicalize root", err)
-	fixture.Dir = root
+	root := attachDurableRoot(t, fixture)
 	runtime, err := NewRuntime(RuntimeConfig{ConfigRoot: configlayout.FindModuleRoot(), Catalog: extpackstest.StockCatalog(t)})
 	testutil.FailErr(t, "compose production tool host", err)
 	hints, err := guidance.LoadHintConfigStock()
@@ -50,8 +48,6 @@ func composedMutationEntry(t *testing.T) (*programtest.Fixture, *projectsource.S
 	testutil.FailErr(t, "compose production program services", runtime.Commands.SetProgramServices(ProgramServices{Recorder: fixture.Recorder, Blobs: original.Blobs, Projector: original.Projector, Progress: original.Progress, Sessions: original.Sessions, Provenance: original.Provenance, SourceObserver: original.SourceObserver}))
 	runtime.Commands.SetBackgroundRegistry(fixture.Background)
 	fixture.Runtime = runtime.Commands.programs()
-	_, err = fixture.Database.ExecContext(t.Context(), `INSERT INTO project_roots (id,project_id,path,label,is_primary,added_at) VALUES ('r1',?,?,'root',1,?)`, testdbseed.DefaultProjectID, root, timelayout.Format(time.Now().UTC()))
-	testutil.FailErr(t, "attach durable root", err)
 	ledger := sourceledger.New(fixture.Database, t.TempDir(), sourceledger.Timing{})
 	service := projectsource.NewSourceMutationService(fixture.Database, ledger)
 	t.Cleanup(func() { testutil.FailErr(t, "close source mutation service", service.Close()) })
@@ -68,6 +64,17 @@ func composedMutationEntry(t *testing.T) (*programtest.Fixture, *projectsource.S
 	}
 	p := &project.Project{ID: testdbseed.DefaultProjectID, Roots: []project.Root{{ID: "r1", ProjectID: testdbseed.DefaultProjectID, Path: root, IsPrimary: true}}}
 	return fixture, service, p, ledger
+}
+
+// attachDurableRoot records the fixture's folder as the root of its project.
+func attachDurableRoot(t *testing.T, fixture *programtest.Fixture) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(fixture.Dir)
+	testutil.FailErr(t, "canonicalize root", err)
+	fixture.Dir = root
+	_, err = fixture.Database.ExecContext(t.Context(), `INSERT INTO project_roots (id,project_id,path,label,is_primary,added_at) VALUES ('r1',?,?,'root',1,?)`, testdbseed.DefaultProjectID, root, timelayout.Format(time.Now().UTC()))
+	testutil.FailErr(t, "attach durable root", err)
+	return root
 }
 
 // settledProgramOutcome decodes a command entry call's result to its settled

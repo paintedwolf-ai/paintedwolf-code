@@ -82,6 +82,7 @@ var doorExemptions = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "cmd/codegen-web-research-catalog/main.go", Reason: "generates web research catalog in the checkout"},
 	{Call: "check", Finding: "violation", Key: "cmd/codegen-wire-enums/main.go", Reason: "generates staged wire enum declarations in the checkout"},
 	{Call: "check", Finding: "violation", Key: "cmd/codegen-worker-branch-tools/main.go", Reason: "generates worker branch tool definitions in the checkout"},
+	{Call: "check", Finding: "violation", Key: "cmd/codegen-workspace-schema/main.go", Reason: "generates the workspace SQLite schema reference in the checkout"},
 
 	{Call: "check", Finding: "violation", Key: "internal/fseffect/file_lock_unix.go", Reason: "opens a lock file to hold an advisory lock and writes no content"},
 

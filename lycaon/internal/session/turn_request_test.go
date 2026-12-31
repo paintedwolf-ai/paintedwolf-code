@@ -188,12 +188,12 @@ func noFolderLoadable(t *testing.T) []string {
 // loadablePolicy permits the named tools, each offered as a deferred schema.
 type loadablePolicy struct{ tools []string }
 
-func (p loadablePolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
+func (p loadablePolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
 	out := make([]tools.ToolMeta, 0, len(p.tools))
 	for _, name := range p.tools {
 		out = append(out, tools.ToolMeta{Name: name, Description: name, Deferred: true})
 	}
-	return out
+	return out, nil
 }
 
 func (loadablePolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {

@@ -74,7 +74,7 @@ func TestRootFileOpenerFIFOReplacementBetweenLstatAndOpen(t *testing.T) {
 				return nil
 			}
 
-			u := scanOneFile(context.Background(), osRoot, scanOpener, DiscoveredFile{Path: scanRel}, ext, mgr.stampOf, 1, maxDeclarationFileBytes)
+			u := scanOneFile(context.Background(), persistedRows{osRoot: osRoot, opener: scanOpener, stampOf: mgr.stampOf, floorOf: mgr.changeFloor}, DiscoveredFile{Path: scanRel}, ext, 1)
 			if !scanHookRan {
 				t.Fatal("expected beforeOpen hook to run between Lstat and Open in scanOneFile")
 			}

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -25,14 +26,9 @@ func (r requestReceipts) ListTurnLoadReceiptsForTurns(context.Context, []string)
 	return r.rows, r.err
 }
 
-type requestWorker struct {
-	task *api.WorkerTask
-	err  error
-}
+type requestWorker struct{ task *api.WorkerTask }
 
-func (w requestWorker) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
-	return w.task, w.task != nil, w.err
-}
+func (w requestWorker) Get(string) (*api.WorkerTask, bool) { return w.task, w.task != nil }
 
 func TestTurnRequestRetainsResolvedWorkflowAndRecordedDecision(t *testing.T) {
 	history := []api.Message{{ID: "opening", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "/build", WorkflowRunID: "run"}, {ID: "foreign", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "unrelated", WorkflowRunID: "other"}}
@@ -56,14 +52,14 @@ func TestTurnRequestRetainsResolvedWorkflowAndRecordedDecision(t *testing.T) {
 			}
 		})
 	}
-	s := &Service{workerQueue: requestWorker{task: &api.WorkerTask{ID: "job", ParentSessionID: "parent", ChildSessionID: "child", AgentType: "implementer", Brief: "Original charter", LegID: "leg", Prompt: "Scoped follow-up"}}}
+	s := &Service{workerQueue: requestWorker{&api.WorkerTask{ID: "job", ParentSessionID: "parent", ChildSessionID: "child", AgentType: "implementer", Brief: "Original charter", LegID: "leg", Prompt: "Scoped follow-up"}}}
 	child := &api.Session{ID: "child", ParentSessionID: "parent", AgentType: "implementer"}
-	text, ok, err := s.WorkerRequest(t.Context(), child, "", "opening", []api.Message{{ID: "opening", WorkerID: "job"}})
-	if err != nil || !ok || text != "Scoped follow-up" {
+	text, ok := s.WorkerRequest(child, "", "opening", []api.Message{{ID: "opening", WorkerID: "job"}})
+	if !ok || text != "Scoped follow-up" {
 		t.Fatalf("worker request=%q ok=%v", text, ok)
 	}
 	child.ParentSessionID = "foreign"
-	if _, ok, err = s.WorkerRequest(t.Context(), child, "job", "", nil); err != nil || ok {
+	if _, ok = s.WorkerRequest(child, "job", "", nil); ok {
 		t.Fatal("assignment crossed parent session")
 	}
 
@@ -71,26 +67,25 @@ func TestTurnRequestRetainsResolvedWorkflowAndRecordedDecision(t *testing.T) {
 	// standing brief from its records even when job.Brief holds a work ID or
 	// LegID is set.
 	child.ParentSessionID = "parent"
-	cont := &Service{workerQueue: requestWorker{task: &api.WorkerTask{
+	cont := &Service{workerQueue: requestWorker{&api.WorkerTask{
 		ID: "job-cont", ParentSessionID: "parent", ChildSessionID: "child",
 		AgentType: "implementer", Brief: "work-unit-42", LegID: "leg-1", Prompt: "",
 	}}}
-	cont.SetWorkerBriefs(func(_ context.Context, jobID string) (string, bool, error) {
+	cont.SetWorkerBriefs(func(jobID string) (string, bool) {
 		if jobID == "job-cont" {
-			return "Implement the parser cleanly", true, nil
+			return "Implement the parser cleanly", true
 		}
-		return "", false, nil
+		return "", false
 	})
-	text, ok, err = cont.WorkerRequest(t.Context(), child, "job-cont", "", nil)
-	if err != nil || !ok || text != "Implement the parser cleanly" {
-		t.Fatalf("continuation request = (%q, %v, %v)", text, ok, err)
+	text, ok = cont.WorkerRequest(child, "job-cont", "", nil)
+	if !ok || text != "Implement the parser cleanly" {
+		t.Fatalf("continuation worker request = (%q, %v), want standing brief", text, ok)
 	}
-	for _, want := range []error{nil, errors.New("unreadable records")} {
-		cont.SetWorkerBriefs(func(context.Context, string) (string, bool, error) { return "", false, want })
-		text, ok, err = cont.WorkerRequest(t.Context(), child, "job-cont", "", nil)
-		if ok || text != "" || !errors.Is(err, want) {
-			t.Fatalf("continuation on brief miss = (%q, %v, %v), want empty, false, %v", text, ok, err, want)
-		}
+	// If records lookup fails or returns no brief for a continuation job,
+	// WorkerRequest returns no request rather than falling back to job.Brief.
+	cont.SetWorkerBriefs(func(string) (string, bool) { return "", false })
+	if text, ok = cont.WorkerRequest(child, "job-cont", "", nil); ok || text != "" {
+		t.Fatalf("continuation worker request on brief miss = (%q, %v), want empty/false", text, ok)
 	}
 }
 
@@ -188,9 +183,9 @@ func TestRecoveryTurnsWithTextReuseOriginalOpeningAndDecision(t *testing.T) {
 					action, opening, text, decide, origOpening, origText)
 			}
 			sess := &api.Session{ID: "session"}
-			if got, err := svc.Begin(t.Context(), sess, in, history, history, "implement", "coordinator", "recovery-msg"); err != nil {
-				t.Fatal(err)
-			} else if got != nil {
+			got, err := svc.Begin(t.Context(), sess, in, history, history, "implement", "coordinator", "recovery-msg")
+			testutil.FailErr(t, "resume turn", err)
+			if got != nil {
 				t.Fatalf("Begin(%s) returned new decision %+v instead of reusing saved decision", action, got.opening)
 			}
 		})
@@ -239,9 +234,7 @@ func TestRecoveryTurnsWithTextReuseOriginalOpeningAndDecision(t *testing.T) {
 		}
 		sess := &api.Session{ID: "session"}
 		got, err := svc.Begin(t.Context(), sess, in, history, history, "implement", "coordinator", "user-keep-going")
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "start new turn", err)
 		if got == nil || got.opening.OpeningMessageID != "user-keep-going" || got.state.User != "Keep going" {
 			t.Fatalf("user Begin = %+v, want new decision for user-keep-going / \"Keep going\"", got)
 		}

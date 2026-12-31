@@ -22,7 +22,7 @@ import (
 
 // Engine answers whether a tool may appear in the LLM schema and whether it may run.
 type Engine interface {
-	ListForPrompt(ctx context.Context, sess *api.Session, profileID string) []tools.ToolMeta
+	ListForPrompt(ctx context.Context, sess *api.Session, profileID string) ([]tools.ToolMeta, error)
 	EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error
 }
 
@@ -40,7 +40,7 @@ type EngineDeps struct {
 	Rules            RuleEvaluator
 	Workflows        WorkflowSource
 	Postures         func(context.Context, *api.Session) (PostureRegistry, error)
-	ToolAccess       func(context.Context, *api.Session) sandbox.ToolAccess
+	ToolAccess       func(context.Context, *api.Session) (sandbox.ToolAccess, error)
 	RejectFormatter  *guidance.ToolRejectFormatter
 	BlockPlane       *toolfeedback.BlockPlane
 	PreInvoke        PreInvokeGuard
@@ -66,9 +66,9 @@ func WithPythonSource(ctx context.Context, source toolcontract.PythonSource) con
 	return context.WithValue(ctx, pythonSourceKey{}, source)
 }
 
-func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) []tools.ToolMeta {
+func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) ([]tools.ToolMeta, error) {
 	if e == nil || e.deps.ToolLister == nil {
-		return nil
+		return nil, nil
 	}
 	if sess != nil && strings.TrimSpace(sess.ID) != "" {
 		ctx = sandbox.WithSessionID(ctx, sess.ID)
@@ -76,7 +76,11 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 	pythonSource, _ := ctx.Value(pythonSourceKey{}).(toolcontract.PythonSource)
 	filter := platform.ToolFilter{ProfileID: profileID, SurfaceID: coordinatorSurfaceFromContext(ctx), PythonSession: toolcontract.SessionPythonSource(sess, pythonSource)}
 	if e.deps.ToolAccess != nil {
-		filter.ToolAccess = e.deps.ToolAccess(ctx, sess)
+		access, err := e.deps.ToolAccess(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+		filter.ToolAccess = access
 	}
 	if roots, ok := coordinatorTurnFrameProjectRootCount(ctx); ok {
 		filter.ProjectRootCount = roots
@@ -115,7 +119,7 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 		}
 		out = append(out, meta)
 	}
-	return out
+	return out, nil
 }
 
 func (e *engine) EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {

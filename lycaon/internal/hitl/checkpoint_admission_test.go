@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -362,7 +363,9 @@ func newTestManager(t *testing.T) (db.ReadHandle, *hitl.Checkpoints, string) {
 	sqlDB := testdbfixture.Open(t, "hitl.db")
 	hub := events.NewMemoryHub()
 	pub := &events.Publisher{Hub: hub}
-	mgr := hitl.NewCheckpoints(hitl.NewSQLStore(sqlDB), pub, authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(sqlDB)}})
+	checkpoints := hitl.NewSQLStore(sqlDB)
+	checkpoints.ShowFurtherDecisionTx = store.ShowFurtherDecisionTx
+	mgr := hitl.NewCheckpoints(checkpoints, pub, authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(sqlDB)}})
 	t.Cleanup(func() { testutil.FailErr(t, "stop checkpoint expiries", mgr.StopExpiryTimers(context.Background())) })
 	return sqlDB, mgr, "sess-hitl-1"
 }

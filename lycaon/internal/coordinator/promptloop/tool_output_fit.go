@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
@@ -43,19 +42,11 @@ func toolWireProjectionBytes(msg api.Message) int {
 // added by transcript.Project (and commit-time evidence handle tagging when
 // eligible) for a MessageRoleTool payload so the first pass of fitToolOutput
 // reserves close to the final wire budget.
-func toolWireProjectionOverhead(sess *api.Session, tc api.ToolCall, origin api.MessageOrigin, run toolInvocation, toolCtx tools.ToolContext) int {
-	rev, digest := invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
-	if src := run.captures.sourceRun; src != nil {
-		rev, digest = src.SourceRevision, src.SourceRootDigest
-	}
-	status := api.InvocationStatusCompleted
-	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
-		status = api.InvocationStatusRejected
-	}
+func (l *toolBatch) toolWireProjectionOverhead(ctx context.Context, sess *api.Session, tc api.ToolCall, origin api.MessageOrigin, run toolInvocation, toolCtx tools.ToolContext) int {
+	settledRun, settled := l.invocationSettlement(ctx, tc, toolCtx, run)
 	content := "x"
 	var handles []string
-	if run.captures.commandProgram != nil || (sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args)) {
-		const sampleHandle = "command#9999"
+	if sampleHandle := sampleDeliveryHandle(sess, tc, run); sampleHandle != "" {
 		content = guidance.PrependHandleTag(content, sampleHandle)
 		handles = []string{sampleHandle}
 	}
@@ -71,15 +62,7 @@ func toolWireProjectionOverhead(sess *api.Session, tc api.ToolCall, origin api.M
 			Tool:       tc.Name,
 			ToolCallID: tc.ID,
 			Content:    content,
-			Invocation: &api.InvocationReceipt{
-				ID:               uuid.Nil.String(),
-				Tool:             tc.Name,
-				ToolCallID:       tc.ID,
-				Status:           status,
-				Invoked:          true,
-				SourceRevision:   rev,
-				SourceRootDigest: digest,
-			},
+			Invocation: projectedInvocationReceipt(tc, settledRun, settled),
 		},
 	}
 	return max(toolWireDataHeaderBytes, toolWireProjectionBytes(probe)-len("x"))
@@ -168,46 +151,22 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 	}
 	framing := toolOutputFraming{
 		frameSource:     frameSource,
-		wireHeaderBytes: toolWireProjectionOverhead(sess, tc, toolOrigin, *run, toolCtx),
-	}
-	rev, digest := invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
-	if src := run.captures.sourceRun; src != nil {
-		rev, digest = src.SourceRevision, src.SourceRootDigest
+		wireHeaderBytes: l.toolWireProjectionOverhead(ctx, sess, tc, toolOrigin, *run, toolCtx),
 	}
 	probe := *l.Tools
 	probe.Deps.VisualStore = visual.ProjectionStore(probe.Deps.VisualStore)
 	probe.Deps.DesignateProjectCover = nil
 	measureProjected := func(candidate toolInvocation) int {
 		probeMsg := probe.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, &candidate)
-		candidate.presentation(toolOrigin, tc.Name).frame(&probeMsg)
 		if probeMsg.ToolResult != nil {
-			status := api.InvocationStatusCompleted
-			if candidate.facts.Resolution() == api.ToolResultOutcomeRejected {
-				status = api.InvocationStatusRejected
-			}
-			probeMsg.ToolResult.Invocation = &api.InvocationReceipt{
-				ID:               uuid.Nil.String(),
-				Tool:             tc.Name,
-				ToolCallID:       tc.ID,
-				Status:           status,
-				Invoked:          true,
-				SourceRevision:   rev,
-				SourceRootDigest: digest,
-			}
-			if candidate.captures.commandProgram != nil || (sess != nil && toolEvidenceEligible(candidate, tc.Name, tc.Args)) {
-				probeMsg.EvidenceHandles = append(probeMsg.EvidenceHandles, "command#9999")
-				probeMsg.Content = prependEvidenceHandles(probeMsg.Content, probeMsg.EvidenceHandles)
-				probeMsg.ToolResult.Content = probeMsg.Content
-				var state promptLoopTurnState
-				state.noteDeliveryCoverage(candidate.captures.sourceDeliveries)
-				state.stateDeliveryCoverage(&probeMsg)
-			}
+			settledRun, settled := l.invocationSettlement(ctx, tc, toolCtx, candidate)
+			probeMsg.ToolResult.Invocation = projectedInvocationReceipt(tc, settledRun, settled)
 		}
-		probeMsg.Content += candidate.facts.HostNote
-		if probeMsg.ToolResult != nil {
-			probeMsg.ToolResult.Content = probeMsg.Content
-		}
-		return toolWireProjectionBytes(probeMsg)
+		var state promptLoopTurnState
+		state.noteDeliveryCoverage(candidate.captures.sourceDeliveries)
+		view := candidate.presentation(toolOrigin, tc.Name)
+		row := stampDeliveryRow(probeMsg, view, sampleDeliveryHandle(sess, tc, candidate), probeMsg.Content, &state)
+		return toolWireProjectionBytes(appendDeliveryNote(row, view.note))
 	}
 	projected := l.fitMeasuredToolOutput(ctx, sess, tc, run, framing, effectiveMaxBytes, measureProjected)
 	if projected.reject != nil {

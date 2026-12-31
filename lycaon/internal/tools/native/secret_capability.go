@@ -73,10 +73,11 @@ func generateSecret(ctx context.Context, service *secretcap.Service, args map[st
 func SecretUsageForTurn(tctx tools.ToolContext, variable string) string {
 	reach := tools.TurnReach(tctx)
 	if !reach.Known() {
-		if variable != "" {
-			return fmt.Sprintf("Use \"$%s\" in a supported shell-program secret sink or pass the reference token in a supported tool field; the host resolves it only after policy and approval checks.", variable)
+		text := secretcap.Usage(variable, nil)
+		if variable == "" {
+			return text.AnyToolNoVariable
 		}
-		return "Use the reference token in a supported outbound tool field; the host resolves it only after policy and approval checks."
+		return text.AnyTool
 	}
 	var varTools []string
 	for _, name := range toolcontract.ClassMembers(toolcontract.ClassProgramExecution) {
@@ -94,25 +95,26 @@ func SecretUsageForTurn(tctx tools.ToolContext, variable string) string {
 			break
 		}
 	}
+	envKey := variable
+	if envKey == "" {
+		envKey = "ADMIN_PASSWORD"
+	}
+	text := secretcap.Usage(envKey, varTools)
 	var parts []string
 	if variable != "" && len(varTools) > 0 {
-		parts = append(parts, fmt.Sprintf("In %s (no env field), expand \"$%s\" in a supported secret sink.", strings.Join(varTools, " and "), variable))
+		parts = append(parts, text.Programs)
 	}
 	if hasTerminalOpen {
-		envKey := variable
-		if envKey == "" {
-			envKey = "ADMIN_PASSWORD"
-		}
-		parts = append(parts, fmt.Sprintf("In terminal_open, pass the reference token in env (e.g. env: {%q: \"<reference>\"}) with argv command, not \"$%s\".", envKey, envKey))
+		parts = append(parts, text.TerminalOpen)
 	} else if hasTerminalSend {
-		parts = append(parts, "In terminal_send, pass the reference token.")
+		parts = append(parts, text.TerminalSend)
 	}
 	if hasArgTool {
-		parts = append(parts, "In argument tools, pass the reference token.")
+		parts = append(parts, text.Arguments)
 	} else if len(parts) == 0 {
-		parts = append(parts, "Pass the reference token to a supported tool field.")
+		parts = append(parts, text.Fallback)
 	}
-	parts = append(parts, "The host resolves it only after policy and approval checks.")
+	parts = append(parts, text.Closing)
 	return strings.Join(parts, " ")
 }
 

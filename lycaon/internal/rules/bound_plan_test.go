@@ -17,7 +17,7 @@ func TestStubRefusalNamesTheBoundPlan(t *testing.T) {
 	testutil.FailErr(t, "build conditions registry", err)
 	testutil.FailErr(t, "RegisterRuleConditions failed", RegisterRuleConditions(reg))
 	bound := settingsoverlay.DirName() + "/blueprints/ship-it.md"
-	out, err := evaluateOrderedRules(reg, loadSpecRules(t).Rules, EvalContext{EvalContext: conditions.EvalContext{
+	out, err := evaluateOrderedRules(t.Context(), reg, loadSpecRules(t).Rules, EvalContext{EvalContext: conditions.EvalContext{
 		SessionPosture: api.SessionPostureSpec, BlueprintPath: bound,
 		ToolName: "task", ToolArgs: map[string]any{"agent_type": "plan-reviewer"}, AllowedAgents: []string{"plan-reviewer"},
 	}})

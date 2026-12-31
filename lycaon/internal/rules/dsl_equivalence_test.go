@@ -116,7 +116,7 @@ func TestMatchWhenRequiresRegistry(t *testing.T) {
 }
 
 func TestEngineOrderingFirstMatchWins(t *testing.T) {
-	out, err := evaluateOrderedRules(ruleTestRegistry(t), loadSpecRules(t).Rules, EvalContext{EvalContext: conditions.EvalContext{
+	out, err := evaluateOrderedRules(t.Context(), ruleTestRegistry(t), loadSpecRules(t).Rules, EvalContext{EvalContext: conditions.EvalContext{
 		SessionPosture: api.SessionPostureSpec,
 		ToolName:       "plan_from_blueprint",
 	}})

@@ -127,7 +127,7 @@ func TestSealOpenWorldSnapshotsRegisteredTools(t *testing.T) {
 		Profiles: map[string]sandbox.ToolProfile{
 			"implement": {ID: "implement", Tools: map[string]bool{"read": true}, DenyTools: []string{"blocked_*"}},
 		},
-		ToolAccess:      func(context.Context, *api.Session) sandbox.ToolAccess { return sandbox.ToolAccessAll },
+		ToolAccess:      func(context.Context, *api.Session) (sandbox.ToolAccess, error) { return sandbox.ToolAccessAll, nil },
 		RegisteredTools: func() []string { return []string{"read", "future_tool", "mcp_github_list", "blocked_tool"} },
 	}
 	sess := &api.Session{ID: "sess-open", AgentType: "implementer"}
@@ -143,6 +143,24 @@ func TestSealOpenWorldSnapshotsRegisteredTools(t *testing.T) {
 	}
 	if got := rows[0].MCPInventory.Tools; len(got) != 1 || got[0] != "mcp_github_list" {
 		t.Fatalf("MCP tools = %v", got)
+	}
+}
+
+func TestSealRecordsNoGrantsWhileToolAccessIsUnread(t *testing.T) {
+	ledgerStore := authztest.NewStore(t, "sess-unread")
+	unread := errors.New("workflow cannot be read")
+	sealer := &authzcontext.Sealer{
+		Store:           ledgerStore,
+		ToolAccess:      func(context.Context, *api.Session) (sandbox.ToolAccess, error) { return "", unread },
+		RegisteredTools: func() []string { return []string{"read"} },
+	}
+	if err := sealer.Seal(t.Context(), &api.Session{ID: "sess-unread"}, "implement", ""); !errors.Is(err, unread) || !errors.Is(err, authzledger.ErrSealFailed) {
+		t.Fatalf("seal = %v", err)
+	}
+	rows, err := ledgerStore.ListContexts(t.Context(), "sess-unread")
+	testutil.FailErr(t, "list contexts", err)
+	if len(rows) != 0 {
+		t.Fatalf("contexts = %+v", rows)
 	}
 }
 

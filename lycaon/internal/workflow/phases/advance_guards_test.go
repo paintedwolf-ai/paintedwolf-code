@@ -130,12 +130,14 @@ func TestPhaseChangeBetweenTopologyStageSettleAndAdvanceHoldsNewPhase(t *testing
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
 				ID:                 "build",
+				Next:               "review",
 				BindTopologyStage:  "implement",
 				CompleteWhen:       "var_truthy:ready",
 				AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 			},
 			{
 				ID:                 "review",
+				Next:               "done",
 				CompleteWhen:       "var_truthy:ready",
 				AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 			},

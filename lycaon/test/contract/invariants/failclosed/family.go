@@ -79,5 +79,9 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 			{Call: "check", Finding: "violation", Key: "internal/sourcesnapshot/read.go:load", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
 		},
 		Check: storedRowReadersKeepDecodeErrors,
+	}, {
+		Name:    "symbolsearch-incomplete-follows-gaps",
+		Anchors: []invariants.Anchor{invariants.Decl(symbolSearchDir, "Result.Incomplete")},
+		Check:   symbolsearchIncompleteFollowsGaps,
 	},
 }}

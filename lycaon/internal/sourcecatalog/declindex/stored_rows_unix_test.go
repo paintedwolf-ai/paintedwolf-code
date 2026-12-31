@@ -1,0 +1,90 @@
+//go:build linux || darwin
+
+package declindex
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/mappedfile"
+)
+
+func TestMain(m *testing.M) {
+	mappedfile.ServeIfChild()
+	os.Exit(m.Run())
+}
+
+// A stored row must never outlive the bytes it describes: once it settles,
+// every way of changing the file changes its key, and a program that could
+// change it unseen keeps it from settling.
+func TestStoredRowsFollowEveryWayOfChangingAFile(t *testing.T) {
+	for _, parent := range storedRowsTestDirs {
+		t.Run(filepath.Base(parent), func(t *testing.T) {
+			if parent != "" {
+				t.Setenv("GOTMPDIR", parent)
+			}
+			dir := t.TempDir()
+			mgr := newTestManager(t)
+			ext := &testVersionedExtractor{version: "v1"}
+			clock := filepath.Join(dir, "clock")
+			dir = filepath.Join(dir, "tree")
+			testutil.FailErr(t, "create tree", os.Mkdir(dir, 0o700))
+			path := filepath.Join(dir, "a.go")
+			expect := func(want string) {
+				t.Helper()
+				waitForLaterTick(t, path, clock)
+				res, err := mgr.Enumerate(t.Context(), "p|r", Query{ProjectID: "p", RootID: "r", RootPath: dir, Extractor: ext})
+				testutil.FailErr(t, "enumerate", err)
+				names := make([]string, len(res.Rows))
+				for i, row := range res.Rows {
+					names[i] = row.Name
+				}
+				if !slices.Equal(names, []string{want}) {
+					t.Fatalf("declarations = %v, want %s", names, want)
+				}
+			}
+
+			testutil.FailErr(t, "write", os.WriteFile(path, []byte("DECL function Alpha\n"), 0o600))
+			expect("Alpha")
+			testutil.FailErr(t, "overwrite in place", os.WriteFile(path, []byte("DECL function Bravo\n"), 0o600))
+			expect("Bravo")
+
+			mapped := mappedfile.Map(t, path, len("DECL function Bravo\n"))
+			testutil.FailErr(t, "first mapped store", mapped.Write([]byte("DECL function Candy\n")))
+			if mappedWritersVisible {
+				expect("Candy")
+			}
+			// This store leaves every field of the revision key unchanged.
+			testutil.FailErr(t, "second mapped store", mapped.Write([]byte("DECL function Delta\n")))
+			live, err := os.ReadFile(path)
+			testutil.FailErr(t, "direct read", err)
+			if string(live) != "DECL function Delta\n" {
+				t.Fatalf("direct read = %q, want the mapped bytes", live)
+			}
+			if !mappedWritersVisible {
+				testutil.FailErr(t, "flush", mapped.Sync())
+			}
+			expect("Delta")
+		})
+	}
+}
+
+// waitForLaterTick returns once a new write would get a later ctime than path
+// has, so that a shared clock tick is not what keeps its row from settling.
+func waitForLaterTick(t *testing.T, path, clock string) {
+	t.Helper()
+	changed := func(name string) int64 {
+		info, err := os.Stat(name)
+		testutil.FailErr(t, "stat", err)
+		return defaultFileStamp(info).Changed
+	}
+	for last := changed(path); t.Context().Err() == nil; {
+		testutil.FailErr(t, "write clock file", os.WriteFile(clock, []byte("x"), 0o600))
+		if changed(clock) > last {
+			return
+		}
+	}
+}

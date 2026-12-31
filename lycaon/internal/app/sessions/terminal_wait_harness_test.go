@@ -97,8 +97,8 @@ func (c *scriptedWaitLLM) Stream(ctx context.Context, req modelcall.CompletionRe
 
 type noopTurnPolicy struct{ metas []tools.ToolMeta }
 
-func (p noopTurnPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return p.metas
+func (p noopTurnPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return p.metas, nil
 }
 func (noopTurnPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
 	return nil

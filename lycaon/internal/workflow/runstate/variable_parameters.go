@@ -37,7 +37,7 @@ func ApplyAutoApproveEffects(vars map[string]any, manifest workflowdef.Manifest)
 			if !ok {
 				return vars, fmt.Errorf("unknown intake key %q", key)
 			}
-			vars = SetDecisionChoice(vars, key, q.AutoApprove, "")
+			vars = SetDecisionChoice(vars, key, q.AutoApprove)
 			vars = SetHostVar(vars, "intake."+key, q.AutoApprove)
 		}
 	}
