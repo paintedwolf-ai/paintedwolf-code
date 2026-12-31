@@ -346,7 +346,7 @@ func TestWorkspaceGuestRevocation(t *testing.T) {
 	for _, failure := range []string{"query", "settlement"} {
 		t.Run(failure, func(t *testing.T) {
 			rootDir := t.TempDir()
-			h := &guestAuthority{revokeAfterLoad: failure == "query", failClose: failure == "settlement"}
+			h := &guestAuthority{writable: true, revokeAfterLoad: failure == "query", failClose: failure == "settlement"}
 			resp := runAuthorizedGuest(t, rootDir, `
 import sqlite3
 db=sqlite3.connect("$db/src.db")
