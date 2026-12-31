@@ -137,3 +137,36 @@ func TestCommitsBeforeALimitAreWhole(t *testing.T) {
 		}
 	}
 }
+
+func TestRefsReportsIncompleteWhenCheckedOutBranchMovesBetweenReads(t *testing.T) {
+	repo := importHistory(t, hourly(2))
+
+	const joinQuery = "SELECT c.sha FROM git_refs r JOIN git_commits c ON c.sha = r.sha WHERE r.is_head = 1"
+	res, rows := queryCommits(t, gitrelations.Config{RootDir: repo}, joinQuery)
+	if res.Status != 0 || len(res.Coverage) != 0 || len(rows) != 1 || rows[0] == "" {
+		t.Fatalf("steady join: status %d, coverage %+v, rows %v", res.Status, res.Coverage, rows)
+	}
+
+	var moved bool
+	cfg := gitrelations.Config{
+		RootDir: repo,
+		RunGit: func(ctx context.Context, dir string, args []string, dst io.Writer) (int, error) {
+			if !moved && len(args) > 0 && args[0] == "for-each-ref" {
+				moved = true
+				runGitFixture(t, repo, "commit", "--allow-empty", "-m", "concurrent advance")
+			}
+			_, code, err := gitexec.RunTo(ctx, dir, args, gitexec.Opts{Profile: gitexec.ProfileHermetic, Offline: true, MaxOutput: 32 << 20}, dst)
+			return code, err
+		},
+	}
+	res, _ = queryCommits(t, cfg, joinQuery)
+	if !moved {
+		t.Fatal("runner did not intercept for-each-ref")
+	}
+	hasUnavailable := slices.ContainsFunc(res.Coverage, func(e recordrelations.CoverageEntry) bool {
+		return e.Reason == recordrelations.ReasonLedgerUnavailable
+	})
+	if res.Status != 3 || !hasUnavailable {
+		t.Fatalf("moved head join: status %d, coverage %+v, want incomplete with ReasonLedgerUnavailable", res.Status, res.Coverage)
+	}
+}

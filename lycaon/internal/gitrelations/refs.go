@@ -100,11 +100,11 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 		return nil, gaps, nil
 	}
 
-	rows, malformed := parseForEachRefZ(r.cfg.RootID, out, view)
+	rows, malformed, headMoved := parseForEachRefZ(r.cfg.RootID, out, view)
 	if len(rows) > r.cfg.MaxRefs {
 		return nil, nil, ErrWorkBudget
 	}
-	if malformed {
+	if malformed || headMoved {
 		gaps = append(gaps, recordrelations.Incomplete{
 			Reason:  recordrelations.ReasonLedgerUnavailable,
 			Subject: r.cfg.RootID,
@@ -127,29 +127,30 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 	return rows, gaps, nil
 }
 
-func parseForEachRefZ(rootID string, raw []byte, view actorView) ([]recordrelations.GitRefsRow, bool) {
+func parseForEachRefZ(rootID string, raw []byte, view actorView) ([]recordrelations.GitRefsRow, bool, bool) {
 	if len(raw) == 0 {
-		return nil, false
+		return nil, false, false
 	}
 	// Each record ends with "\x00\n" from for-each-ref --format=...%00.
 	records := bytes.Split(raw, []byte{'\n'})
 	var rows []recordrelations.GitRefsRow
+	var headMoved bool
 	for i, rec := range records {
 		if len(rec) == 0 && i == len(records)-1 {
 			continue
 		}
 		rec = bytes.TrimSuffix(rec, []byte{'\r'})
 		if len(rec) == 0 || rec[len(rec)-1] != 0 {
-			return rows, true
+			return rows, true, headMoved
 		}
 		fields := bytes.Split(rec[:len(rec)-1], []byte{0})
 		if len(fields) != 3 {
-			return rows, true
+			return rows, true, headMoved
 		}
 		name := string(fields[0])
 		sha := string(fields[1])
 		if !isCanonicalHex(sha) {
-			return rows, true
+			return rows, true, headMoved
 		}
 		kind, ok := refKind(name)
 		if !ok {
@@ -163,6 +164,9 @@ func parseForEachRefZ(rootID string, raw []byte, view actorView) ([]recordrelati
 		} else if !view.detached && strings.TrimSpace(string(fields[2])) == "*" {
 			isHead = 1
 		}
+		if isHead == 1 && view.tipSHA != "" && sha != view.tipSHA {
+			headMoved = true
+		}
 		rows = append(rows, recordrelations.GitRefsRow{
 			RootId: rootID,
 			Name:   name,
@@ -173,7 +177,7 @@ func parseForEachRefZ(rootID string, raw []byte, view actorView) ([]recordrelati
 			RowUntrusted: true,
 		})
 	}
-	return rows, false
+	return rows, false, headMoved
 }
 
 var refNamespaces = []struct {
