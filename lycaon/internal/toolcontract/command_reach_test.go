@@ -129,30 +129,28 @@ func TestCommandLanguageReachableMixedModeAndMutatingForms(t *testing.T) {
 }
 
 func TestValidateDeclarationsRejectsNegativeWritesOperand(t *testing.T) {
-	makeCatalog := func(writesOperand *int) LanguageCatalog {
-		return LanguageCatalog{
-			Commands: []CommandSpecification{{
-				Name: "sample",
-				Effects: []CommandEffectRequirement{{
-					Mode:    "mutate",
-					Classes: []CommandEffectClass{CommandMutation},
-				}},
-				OperationModes: []OperationMode{{
-					Mode:          "create",
-					WritesOperand: writesOperand,
-				}},
+	makeSpec := func(writesOperand *int) CommandSpecification {
+		return CommandSpecification{
+			Name: "sample",
+			Effects: []EffectRequirement{{
+				Mode:     "mutate",
+				Requires: []string{string(CommandMutation)},
+			}},
+			OperationModes: []OperationMode{{
+				Mode:          "create",
+				WritesOperand: writesOperand,
 			}},
 		}
 	}
-	if err := makeCatalog(nil).ValidateDeclarations(); err != nil {
+	if err := makeSpec(nil).validateDeclarations(); err != nil {
 		t.Fatalf("optional absent writes_operand refused: %v", err)
 	}
 	zero := 0
-	if err := makeCatalog(&zero).ValidateDeclarations(); err != nil {
+	if err := makeSpec(&zero).validateDeclarations(); err != nil {
 		t.Fatalf("writes_operand 0 refused: %v", err)
 	}
 	negative := -1
-	if err := makeCatalog(&negative).ValidateDeclarations(); err == nil {
+	if err := makeSpec(&negative).validateDeclarations(); err == nil {
 		t.Fatal("negative writes_operand accepted")
 	}
 }
