@@ -1,6 +1,6 @@
 import { resetSessionTranscriptChatTest } from "./session-transcript-chat-test-harness.ts";
 
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import { render } from "@solidjs/testing-library";
 import { SessionTranscript } from "./transcript-viewport-test-harness.tsx";
@@ -217,6 +217,7 @@ describe("SessionTranscript diffs of command edits", () => {
     const [group] = groups(container);
     expect(group!.getAttribute("data-files")).toBe("45");
     group!.querySelector<HTMLButtonElement>("button.den-transcript-disclosure-toggle")!.click();
+    flush();
     const mountedDiffs = group!.querySelectorAll('[data-testid="file-edit-diff"]');
     expect(mountedDiffs.length).toBeGreaterThan(0);
     expect(mountedDiffs.length).toBeLessThan(45);
