@@ -3,10 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -90,5 +93,46 @@ func TestPromptRenderSkillFlagExclusivity(t *testing.T) {
 	}
 	if _, err := parsePromptsRenderFlags([]string{"--surface", "implement_routing"}); err == nil {
 		t.Fatal("--surface without --skill must fail")
+	}
+}
+
+// An author's check fails with exit code 1 and names what the persona lost,
+// apart from the rendered text.
+func TestPromptRenderCheckReportsABrokenPersona(t *testing.T) {
+	project := t.TempDir()
+	agents := filepath.Join(project, settingsoverlay.DirName(), "prompt_files", "agents")
+	testutil.FailErr(t, "create prompt override", os.MkdirAll(agents, 0o750))
+	testutil.FailErr(t, "write prompt override", os.WriteFile(filepath.Join(agents, "implementer.md"), []byte("## Grounding\n\nStripped."), 0o600))
+
+	var stdout, stderr bytes.Buffer
+	exitCode, err := executePromptsRender(t.Context(), []string{"--project", project, "--agent", "implementer", "--check"}, &stdout, &stderr)
+	testutil.FailErr(t, "check persona", err)
+	if exitCode != 1 || !strings.Contains(stderr.String(), "violation: missing_heading:") {
+		t.Fatalf("exit %d, stderr %q", exitCode, stderr.String())
+	}
+	if !strings.HasSuffix(stdout.String(), "Stripped.\n") || strings.Contains(stdout.String(), "violation:") {
+		t.Fatalf("stdout = %q, want only the rendered persona", stdout.String())
+	}
+}
+
+func TestPromptRenderCheckWithoutAPersonaSaysItChecksNothing(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	exitCode, err := executePromptsRender(t.Context(), []string{"partials/finish-handoff.md", "--check"}, &stdout, &stderr)
+	testutil.FailErr(t, "check template", err)
+	if exitCode != 0 || !strings.Contains(stderr.String(), "pass --agent") {
+		t.Fatalf("exit %d, stderr %q", exitCode, stderr.String())
+	}
+}
+
+func TestPromptRenderFailureNamesTheCause(t *testing.T) {
+	for _, tc := range []struct{ arg, want string }{
+		{"--no-such-flag", "--no-such-flag"},
+		{"partials/no-such-template.md", "no-such-template"},
+	} {
+		var stdout, stderr bytes.Buffer
+		_, err := executePromptsRender(t.Context(), []string{tc.arg}, &stdout, &stderr)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || stdout.Len() != 0 {
+			t.Fatalf("%s: err %v, stdout %q", tc.arg, err, stdout.String())
+		}
 	}
 }
