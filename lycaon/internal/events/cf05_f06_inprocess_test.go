@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -72,7 +73,20 @@ func TestCF05_F06_SubscribersAndContinuityGapsInProcess(t *testing.T) {
 		for c, cs := range clients {
 			for b := 0; b < burstLen; b++ {
 				select {
-				case env := <-cs.ch:
+				case env, ok := <-cs.ch:
+					if !ok {
+						t.Fatalf("instance %d client %d channel closed at burst %d", i, c, b)
+					}
+					var payload struct {
+						Seq *int `json:"seq"`
+					}
+					testutil.FailErr(t, "decode burst payload", json.Unmarshal(env.Data, &payload))
+					if payload.Seq == nil || *payload.Seq != b {
+						t.Fatalf("instance %d client %d burst %d got payload %s", i, c, b, string(env.Data))
+					}
+					if env.Cursor == "" || env.Cursor == cs.cursor {
+						t.Fatalf("instance %d client %d burst %d cursor did not advance: %q", i, c, b, env.Cursor)
+					}
 					cs.cursor = env.Cursor
 					cs.wakes++
 				default:
@@ -108,7 +122,20 @@ func TestCF05_F06_SubscribersAndContinuityGapsInProcess(t *testing.T) {
 					continue
 				}
 				select {
-				case env := <-cs.ch:
+				case env, ok := <-cs.ch:
+					if !ok {
+						t.Fatalf("instance %d survivor %d channel closed during drop %d", i, idx, d)
+					}
+					var payload struct {
+						Drop *int `json:"drop"`
+					}
+					testutil.FailErr(t, "decode survivor payload", json.Unmarshal(env.Data, &payload))
+					if payload.Drop == nil || *payload.Drop != d {
+						t.Fatalf("instance %d survivor %d drop %d got payload %s", i, idx, d, string(env.Data))
+					}
+					if env.Cursor == "" || env.Cursor == cs.cursor {
+						t.Fatalf("instance %d survivor %d drop %d cursor did not advance: %q", i, idx, d, env.Cursor)
+					}
 					cs.cursor = env.Cursor
 					cs.wakes++
 				default:
@@ -124,11 +151,29 @@ func TestCF05_F06_SubscribersAndContinuityGapsInProcess(t *testing.T) {
 			victim.ch = ch
 			victim.unsub = unsub
 			select {
-			case env := <-victim.ch:
+			case env, ok := <-victim.ch:
+				if !ok {
+					t.Fatalf("instance %d reconnected client channel closed on drop %d", i, d)
+				}
+				var payload struct {
+					Drop *int `json:"drop"`
+				}
+				testutil.FailErr(t, "decode replayed payload", json.Unmarshal(env.Data, &payload))
+				if payload.Drop == nil || *payload.Drop != d {
+					t.Fatalf("instance %d reconnected client drop %d got payload %s (savedCursor=%q, env.Cursor=%q)", i, d, string(env.Data), savedCursor, env.Cursor)
+				}
+				if env.Cursor == "" || env.Cursor == savedCursor {
+					t.Fatalf("instance %d reconnected client drop %d cursor did not progress past %q: got %q", i, d, savedCursor, env.Cursor)
+				}
 				victim.cursor = env.Cursor
 				victim.wakes++
 			default:
 				t.Fatalf("instance %d reconnected client missed replayed event on drop %d", i, d)
+			}
+			select {
+			case extra, ok := <-victim.ch:
+				t.Fatalf("instance %d reconnected client drop %d had unexpected extra buffered event (ok=%v): %+v", i, d, ok, extra)
+			default:
 			}
 		}
 
