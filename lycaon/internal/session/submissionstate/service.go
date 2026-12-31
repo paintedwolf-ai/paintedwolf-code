@@ -198,6 +198,13 @@ func (m *Service) LeaveOpen(sessionID, submissionID string, again func(context.C
 	m.leftOpen.add(sessionID, submissionID, again)
 }
 
+// ForgetSession drops what a deleted session left open.
+func (m *Service) ForgetSession(sessionID string) {
+	m.leftOpen.mu.Lock()
+	defer m.leftOpen.mu.Unlock()
+	delete(m.leftOpen.sessions, sessionID)
+}
+
 type leftOpenReceipts struct {
 	mu       sync.Mutex
 	sessions map[string]map[string]func(context.Context) error
