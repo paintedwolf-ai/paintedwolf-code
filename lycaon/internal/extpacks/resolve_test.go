@@ -53,6 +53,10 @@ func TestResolvePlanDisabledOmitsPlanVertical(t *testing.T) {
 	if !eff.HasLoaded("workflows/implement") {
 		t.Fatal("implement workflow should still load")
 	}
+	// The options workflow shows its blueprint without the plan pack.
+	if !eff.HasLoaded("workflows/options") || !eff.HasLoaded(GuidanceUnitID("blueprint")) {
+		t.Fatal("options and the blueprint inject must load without the plan pack")
+	}
 }
 
 func TestResolveSecurityDisabledOmitsJailOAR(t *testing.T) {
