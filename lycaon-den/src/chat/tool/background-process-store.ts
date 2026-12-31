@@ -1,5 +1,4 @@
 import type { LycaonClient } from "../../api/client.ts";
-import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import type {
   BackgroundProcessActivity,
   BackgroundProcessEvent,
@@ -34,8 +33,14 @@ const sessionRecency = new Map<string, true>();
 const refreshTokens = new Map<string, { changed: boolean }>();
 const listeners = new Map<() => void, (() => Interest) | undefined>();
 const preparing = new Map<string, Promise<void>>();
+let connectedClient: () => LycaonClient | null = () => null;
 const BACKGROUND_PROCESS_SESSION_CAP = 64;
 const MAX_BACKGROUND_TEXT_CHARS = 8192;
+
+/** The connection supplies its client here; importing the connection would close an import cycle. */
+export function registerBackgroundProcessClient(source: () => LycaonClient | null): void {
+  connectedClient = source;
+}
 
 function capText(text: string): string {
   if (text.length <= MAX_BACKGROUND_TEXT_CHARS) return text;
@@ -249,7 +254,7 @@ export function isBackgroundProcessAbsentAfterRead(sessionId: string, processId:
     reconcileScheduledSessions.add(sid);
     queueMicrotask(() => {
       reconcileScheduledSessions.delete(sid);
-      const client = getLycaonClient();
+      const client = connectedClient();
       if (!client || !hydratedSessions.has(sid)) return;
       void refreshBackgroundProcessSnapshots(client, sid).catch(() => undefined);
     });
