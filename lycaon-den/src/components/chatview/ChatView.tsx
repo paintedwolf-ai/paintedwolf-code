@@ -7,6 +7,7 @@ import { sessionScope } from "../../notices/notice-scope.ts";
 import { NoticeReporterProvider } from "../../notices/notice-reporter.tsx";
 import { ensureSessionChrome } from "../../chat/session/session-chrome.ts";
 import { BlueprintReviewModal } from "../blueprint/BlueprintReviewModal.tsx";
+import { DenButton } from "../primitives/DenButton.tsx";
 import { useChatTabChrome } from "../../chat/composer/chat-tab-chrome.tsx";
 import { isPendingSessionId } from "../../chat/session/session-scope.ts";
 import { setChatTabRailBindings } from "../../chat/composer/chat-tab-rail-bindings.ts";
@@ -251,14 +252,13 @@ export function ChatView(props: ChatViewProps) {
                       ? "A previous rewind may have been done; the message text cannot be brought back."
                       : "A rewind in this chat is unfinished."}
               </span>
-              <button
-                type="button"
-                class="btn-link"
+              <DenButton
+                variant="link"
                 data-testid="chat-reopen-unfinished-rewind"
                 onClick={reopenRecovery}
               >
                 Open rewind
-              </button>
+              </DenButton>
             </div>
           </Show>
           {composer.render()}

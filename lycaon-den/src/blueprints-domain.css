@@ -204,15 +204,6 @@
   color: var(--den-text-muted);
 }
 
-.den-blueprint-tasks__list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
 .den-blueprint-tasks__item {
   display: flex;
   flex-direction: column;
@@ -220,13 +211,6 @@
   padding: 8px 10px;
   border: 1px solid var(--den-border);
   border-radius: var(--den-radius-sm);
-}
-
-.den-blueprint-tasks__row {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
 }
 
 .den-blueprint-tasks__id {
