@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
-	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
