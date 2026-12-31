@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { flush } from "solid-js";
 import { tryConsumeEscapeLadder } from "./escape-ladder.ts";
 import {
   findController,
@@ -43,15 +44,18 @@ describe("inline edit dismisses before find", () => {
       mode: { kind: "inline" },
       anchor: { top: 10, left: 10, width: 300 },
     });
+    flush();
 
     expect(inlineEditOpen()).not.toBeNull();
     expect(findController.isOpen()).toBe(true);
 
     expect(tryConsumeEscapeLadder()).toBe(true);
+    flush();
     expect(inlineEditOpen()).toBeNull();
     expect(findController.isOpen()).toBe(true);
 
     expect(tryConsumeEscapeLadder()).toBe(true);
+    flush();
     expect(findController.isOpen()).toBe(false);
 
     expect(tryConsumeEscapeLadder()).toBe(false);
