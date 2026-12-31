@@ -171,6 +171,47 @@ func TestAttributionReadSnapshotConsistentAcrossConcurrentWrite(t *testing.T) {
 	}
 }
 
+func TestVersionAttributionUnknownWhenSavedBytesUnavailable(t *testing.T) {
+	store, ctx := seedSavedTextAttribution(t)
+	v2Head, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "a.txt")
+	testutil.FailErr(t, "resolve v2 head", err)
+
+	// Supersede v2 so v2 is no longer head, but its saved text state and blob still exist.
+	mustRecord(t, store, ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt"},
+		ProjectID:      "p1",
+		Op:             api.SourceChangeOpWrite,
+		Origin:         api.SourceChangeOriginUser,
+		OperationID:    "op-v3",
+		Before:         []byte("alpha\ngamma\n"),
+		After:          []byte("alpha\ngamma\ndelta\n"),
+	})
+
+	presentRes, presentKnown, err := store.History.VersionAttribution(ctx, "p1", v2Head.VersionID)
+	testutil.FailErr(t, "VersionAttribution with present saved blob", err)
+	if !presentKnown {
+		t.Fatal("VersionAttribution returned known=false while saved version bytes were present")
+	}
+	assertSavedAgentLine(t, presentRes)
+
+	// Remove the superseded version's content blob while keeping its text metadata.
+	var objectPath string
+	err = store.sqlDB.QueryRowContext(ctx,
+		`SELECT object_path FROM source_file_versions WHERE id = ?`, v2Head.VersionID,
+	).Scan(&objectPath)
+	testutil.FailErr(t, "lookup v2 object_path", err)
+	if objectPath == "" {
+		t.Fatal("expected persisted object_path for v2")
+	}
+	testutil.FailErr(t, "remove v2 blob", store.Content.Remove(objectPath))
+
+	_, missingKnown, err := store.History.VersionAttribution(ctx, "p1", v2Head.VersionID)
+	testutil.FailErr(t, "VersionAttribution with missing saved blob", err)
+	if missingKnown {
+		t.Fatal("VersionAttribution returned known=true after saved version bytes became unavailable")
+	}
+}
+
 func seedSavedTextAttribution(t *testing.T) (*Store, context.Context) {
 	t.Helper()
 	store, ctx := openLedger(t)
