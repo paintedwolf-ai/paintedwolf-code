@@ -17,7 +17,7 @@ import (
 // column the relation lacks or leaves out one it requires.
 func RecordRead(name recordrelations.Name, where map[string]string) string {
 	rel, ok := recordrelations.Lookup(string(name))
-	if !ok || rel.Evidence.Carried() && len(where) == 0 {
+	if !ok || len(rel.Arguments) > 0 || rel.Evidence.Carried() && len(where) == 0 {
 		return ""
 	}
 	for _, required := range rel.Requires {

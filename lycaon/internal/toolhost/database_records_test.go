@@ -146,9 +146,9 @@ func TestRecordsEntryCountsTowardAttachments(t *testing.T) {
 	}
 }
 
-func recordsFixture(t *testing.T, labels []string) (*programtest.Fixture, string, *workspace.Frame, *atomic.Int32) {
+func recordsFixture(t *testing.T, labels []string, toolsEnabled ...string) (*programtest.Fixture, string, *workspace.Frame, *atomic.Int32) {
 	t.Helper()
-	f := newComposedProgramFixture(t)
+	f := newComposedProgramFixture(t, toolsEnabled...)
 	reg := &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "agent"}}}
 	var sources []projectroot.RootRef
 	for i, label := range labels {
