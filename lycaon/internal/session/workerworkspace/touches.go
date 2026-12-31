@@ -18,8 +18,24 @@ type TouchLedger struct {
 	byJob map[string]*roundTouches
 }
 
+// Outcomes of a write's own reservation that path_reservations has notices for.
+const (
+	reservationBlocked = "blocked"
+	reservationOverlap = "overlap_reserved"
+)
+
+type overlap struct {
+	job  string
+	path layeredfs.QualifiedPath
+}
+
 type roundTouches struct {
+	workerID string
 	paths    map[layeredfs.QualifiedPath]string
+	// holds are the reservations of writes under way, each with the job that
+	// holds the file against this one.
+	holds    map[layeredfs.QualifiedPath]string
+	told     map[overlap]bool
 	complete bool
 	pending  int
 }
@@ -61,6 +77,69 @@ func (l *TouchLedger) RecordTouch(jobID string, path layeredfs.QualifiedPath, ro
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.round(jobID, false).paths[path] = projectroot.DisplayPath(roots, activeRootID, path.RootID, path.Rel)
+}
+
+// reserve notes the reservation that a write under way was given. The file is a
+// change of the round only once the write commits.
+func (l *TouchLedger) reserve(jobID, workerID string, path layeredfs.QualifiedPath, holder string) {
+	jobID = strings.TrimSpace(jobID)
+	if l == nil || jobID == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r := l.round(jobID, false)
+	r.workerID = strings.TrimSpace(workerID)
+	if r.holds == nil {
+		r.holds = map[layeredfs.QualifiedPath]string{}
+	}
+	r.holds[path] = holder
+}
+
+// overlap reports, once per other round and file, that another worker holds or
+// has changed the file this round just recorded. Because every round records
+// before it asks, of two concurrent writers at least one is told.
+func (l *TouchLedger) overlap(jobID string, path layeredfs.QualifiedPath) (display, outcome string) {
+	jobID = strings.TrimSpace(jobID)
+	if l == nil {
+		return "", ""
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r := l.byJob[jobID]
+	if r == nil {
+		return "", ""
+	}
+	holder, reserved := r.holds[path]
+	if !reserved {
+		return "", ""
+	}
+	delete(r.holds, path)
+	for id, other := range l.byJob {
+		if id == jobID || (r.workerID != "" && other.workerID == r.workerID) {
+			continue
+		}
+		if _, changed := other.paths[path]; changed && r.tell(id, path) {
+			outcome = reservationOverlap
+		}
+	}
+	if holder != "" && (r.tell(holder, path) || outcome != "") {
+		outcome = reservationBlocked
+	}
+	return r.paths[path], outcome
+}
+
+// tell marks another round's claim on a file and reports whether it is new.
+func (r *roundTouches) tell(job string, path layeredfs.QualifiedPath) bool {
+	key := overlap{job: job, path: path}
+	if r.told[key] {
+		return false
+	}
+	if r.told == nil {
+		r.told = map[overlap]bool{}
+	}
+	r.told[key] = true
+	return true
 }
 
 func (l *TouchLedger) touched(jobID string, path layeredfs.QualifiedPath) bool {

@@ -16,9 +16,6 @@ tools:
   message_coordinator: sticky
   web_search: true
   fetch_url: true
-  handoff_reserve: true
-  handoff_release: true
-  handoff_release_all: true
   source_history: sticky
   verify: sticky
   complete_leg: sticky
