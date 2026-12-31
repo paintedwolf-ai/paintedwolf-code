@@ -70,8 +70,7 @@ def evaluate_g03_refusal(
 
     model_marker_present = (
         expected_code in call.model_facing_message
-        or "regex_work_steps" in call.model_facing_message
-        or "GREP_MATCH_BUDGET" in call.model_facing_message
+        or (expected_code == "GREP_MATCH_BUDGET" and "regex_work_steps" in call.model_facing_message)
     )
     if require_model_partial_marker and not model_marker_present:
         issues.append(f"model_facing_message missing typed early-stop/refusal marker for {expected_code}")

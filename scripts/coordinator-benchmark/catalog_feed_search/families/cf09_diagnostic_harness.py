@@ -85,26 +85,37 @@ def verify_diagnostic_qualification(
     detected_kinds: set[str] = set()
     deduped_ok = True
     bounded_ok = True
+    seen_keys: set[tuple[Any, ...]] = set()
 
     for rec in injected_records:
+        if (
+            not rec.get("project_id")
+            or not rec.get("root_id")
+            or rec.get("generation_instance") is None
+            or rec.get("generation_revision") is None
+        ):
+            violations.append(f"missing_record_identity: {rec}")
         disagreements = rec.get("disagreements") or []
         if len(disagreements) > max_disagreements_bound:
             bounded_ok = False
             violations.append(
                 f"unbounded_report: {len(disagreements)} > {max_disagreements_bound}"
             )
-        seen_keys: set[tuple[Any, ...]] = set()
         for item in disagreements:
             if not isinstance(item, dict):
                 continue
             kind = str(item.get("kind") or "")
+            path = str(item.get("path") or "")
+            if not kind or not path:
+                violations.append(f"missing_disagreement_identity: {item}")
+                continue
             detected_kinds.add(kind)
             key = (
                 rec.get("project_id"),
                 rec.get("root_id"),
                 rec.get("generation_instance"),
                 rec.get("generation_revision"),
-                item.get("path"),
+                path,
                 kind,
             )
             if key in seen_keys:
@@ -116,6 +127,8 @@ def verify_diagnostic_qualification(
     if missing_kinds:
         violations.append(f"undetected_injected_disagreements: {missing_kinds}")
 
+    if not declared_gap_records:
+        violations.append("missing_declared_gap_cases: at least one declared-gap record must run")
     false_positives = 0
     for rec in declared_gap_records:
         disagreements = rec.get("disagreements") or []
