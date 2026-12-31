@@ -76,13 +76,20 @@ class LinuxPayloadTests(unittest.TestCase):
             self.assertEqual(built, {"hook": b"native hook", "container": False})
 
     def test_catalog_requires_valid_unique_helper_and_entry_point_roles(self):
-        self.assertIn("pw-vault-identity", load()["helpers"])
-        self.assertIn("pw-desktop-settings", load()["helpers"])
-        for value in [{"format_version": 0}, {"format_version": 1, "helpers": ["pw", "pw"], "entry_points": ["pw"]},
-                      {"format_version": 1, "helpers": ["pw"], "entry_points": ["missing"]}]:
-            with tempfile.TemporaryDirectory() as directory:
+        complete = load()
+        self.assertIn("pw-vault-identity", complete["helpers"])
+        self.assertIn("pw-desktop-settings", complete["helpers"])
+        mutations = (
+            ("format_version", 0),
+            ("helpers", [*complete["helpers"], complete["helpers"][0]]),
+            ("entry_points", [*complete["entry_points"], "missing"]),
+        )
+        for field, value in mutations:
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as directory:
+                broken = json.loads(json.dumps(complete))
+                broken[field] = value
                 path = Path(directory) / "payload.json"
-                path.write_text(json.dumps(value))
+                path.write_text(json.dumps(broken))
                 with self.assertRaises(ValueError):
                     load(path)
 

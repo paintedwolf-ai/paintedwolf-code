@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import signal
 import sys
 import tempfile
 import time
@@ -337,15 +338,26 @@ class DiagnosticProcessTests(unittest.TestCase):
             result = owner.diagnostic([sys.executable, '-c', script], os.environ.copy())
             grandchild = int(marker.read_text())
         self.assertEqual((result.returncode, result.stdout), (0, b'owned child\n'))
-        while True:
-            try:
-                # procfs raises ESRCH when the task exits between open and read.
-                state = Path(f'/proc/{grandchild}/stat').read_text().rsplit(')', 1)[1].split()[0]
-            except (FileNotFoundError, ProcessLookupError):
-                return
-            if state == 'Z':
-                return
-            time.sleep(0.05)
+        stopped = False
+        try:
+            for _ in range(100):
+                try:
+                    # procfs raises ESRCH when the task exits between open and read.
+                    state = Path(f'/proc/{grandchild}/stat').read_text().rsplit(')', 1)[1].split()[0]
+                except (FileNotFoundError, ProcessLookupError):
+                    stopped = True
+                    break
+                if state == 'Z':
+                    stopped = True
+                    break
+                time.sleep(0.05)
+            self.assertTrue(stopped, f'owned grandchild {grandchild} remained alive after diagnostic returned')
+        finally:
+            if not stopped:
+                try:
+                    os.kill(grandchild, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
     def test_diagnostic_output_is_bounded(self):
         with self.assertRaisesRegex(ValueError, 'output exceeded its bound'):
