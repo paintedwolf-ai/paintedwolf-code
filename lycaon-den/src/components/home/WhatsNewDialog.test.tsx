@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { flush } from "solid-js";
 import { WhatsNewDialog } from "./WhatsNewDialog.tsx";
 import { REPOSITORY_URL } from "../../../shared/brand.ts";
 
@@ -144,6 +145,7 @@ describe("WhatsNewDialog", () => {
     fireEvent.click(retryCopy);
     await Promise.resolve();
     await Promise.resolve();
+    flush();
     expect(retryCopy.textContent).toBe("Copy release link");
   });
 });
