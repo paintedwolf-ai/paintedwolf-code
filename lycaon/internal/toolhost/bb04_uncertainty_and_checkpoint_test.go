@@ -4,12 +4,12 @@ package toolhost
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -17,12 +17,14 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/httpaction"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
@@ -176,10 +178,18 @@ func TestBB04M11L05CheckpointResumeBoundary(t *testing.T) {
 		hitsBefore := serverHits.Load()
 
 		raw, err := f.Call(t, t.Context(), fmt.Sprintf("printf 'prior-before-deny\\n' > prior.txt; curl -sS '%s/ok'", srv.URL))
-		if err == nil {
+		if err != nil {
+			reject := toolrejection.AsToolReject(err)
+			if reject == nil || reject.Code != policycode.SandboxLoopbackConnectDenied {
+				t.Fatalf("denied checkpoint returned unexpected error: %v (want %s)", err, policycode.SandboxLoopbackConnectDenied)
+			}
+		} else {
 			out := decodeProgramOutcome(t, raw)
 			if out.State != "rejected" || out.Refusal == nil || out.CompletedEffects != 1 {
 				t.Fatalf("denied checkpoint outcome = %+v refusal=%+v", out, out.Refusal)
+			}
+			if out.Refusal.Code != policycode.SandboxLoopbackConnectDenied.String() {
+				t.Fatalf("denied checkpoint refusal code = %q, want %q", out.Refusal.Code, policycode.SandboxLoopbackConnectDenied.String())
 			}
 		}
 		if gate.calls.Load() != 1 {
@@ -201,26 +211,40 @@ func TestBB04M11L05CheckpointResumeBoundary(t *testing.T) {
 	})
 
 	t.Run("bounded-state-memory-failure-at-checkpoint-resume-no-retry-loop", func(t *testing.T) {
+		mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
+		testutil.FailErr(t, "allocate 64 MiB program memory", err)
+		release, err := mem.ReserveProgramState(t.Context(), 64<<20)
+		testutil.FailErr(t, "reserve full 64 MiB state budget", err)
+		defer release()
+
 		gate := &bb04CheckpointGate{
-			await: func(_ context.Context, _ tools.LoopbackConnectAsk) (tools.LoopbackConnectResult, error) {
-				return tools.LoopbackConnectResult{}, &toolcontract.ProgramMemoryLimitError{
-					LimitID:  toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountState),
-					Maximum:  64 << 20,
-					Observed: (64 << 20) + 1,
-				}
+			await: func(ctx context.Context, _ tools.LoopbackConnectAsk) (tools.LoopbackConnectResult, error) {
+				_, overErr := mem.ReserveProgramState(ctx, 1)
+				return tools.LoopbackConnectResult{}, overErr
 			},
 		}
 		f := newBB04HTTPOwnerFixture(t, gate)
 		hitsBefore := serverHits.Load()
 
 		raw, err := f.Call(t, t.Context(), fmt.Sprintf("printf 'prior-before-cap\\n' > prior.txt; curl -sS '%s/ok'", srv.URL))
-		if err == nil {
-			out := decodeProgramOutcome(t, raw)
-			if out.State == "completed" && out.Status == 0 {
-				t.Fatalf("state-cap checkpoint failure unexpectedly succeeded: %+v", out)
+		if err != nil {
+			var memLimit *toolcontract.ProgramMemoryLimitError
+			reject := toolrejection.AsToolReject(err)
+			if errors.As(err, &memLimit) {
+				if memLimit.LimitID != toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountState) {
+					t.Fatalf("state-cap error LimitID = %q, want %q", memLimit.LimitID, toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountState))
+				}
+			} else if reject == nil || reject.Code != policycode.CommandLimitExceeded {
+				t.Fatalf("state-cap checkpoint returned unexpected error: %v", err)
 			}
-		} else if !strings.Contains(err.Error(), "memory exceeded") && !strings.Contains(err.Error(), "COMMAND_LIMIT_EXCEEDED") {
-			t.Logf("checkpoint resume returned error: %v", err)
+		} else {
+			out := decodeProgramOutcome(t, raw)
+			if out.State != "rejected" || out.Refusal == nil || out.CompletedEffects != 1 {
+				t.Fatalf("state-cap checkpoint outcome = %+v refusal=%+v", out, out.Refusal)
+			}
+			if out.Refusal.Code != policycode.CommandLimitExceeded.String() {
+				t.Fatalf("state-cap checkpoint refusal code = %q, want %q", out.Refusal.Code, policycode.CommandLimitExceeded.String())
+			}
 		}
 		if gate.calls.Load() != 1 {
 			t.Fatalf("L05 checkpoint resume looped: Await calls = %d, want 1", gate.calls.Load())
