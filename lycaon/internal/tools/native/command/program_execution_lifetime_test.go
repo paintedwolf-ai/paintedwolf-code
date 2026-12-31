@@ -142,9 +142,10 @@ func TestAStageTheHostCannotWaitForStillReports(t *testing.T) {
 	f.Configure = func(tc *tools.ToolContext) { effects = tools.ToolInvocationOut{}; tc.Effects.Out = &effects }
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	_, callErr := f.call(t, ctx, "timeout 60 external -- /bin/sh -c 'printf no > \"$1\"; printf x > \"$2\"; sleep 60' sh "+outside+" "+marker)
-	if callErr == nil {
-		t.Fatal("expected failed outcome when host wait registration fails")
+	out, callErr := f.call(t, ctx, "timeout 60 external -- /bin/sh -c 'printf no > \"$1\"; printf x > \"$2\"; sleep 60' sh "+outside+" "+marker)
+	testutil.FailErr(t, "report the program the host could not wait for", callErr)
+	if outcome := decodeOutcome(t, out); outcome.Status == 0 || outcome.Refusal == nil {
+		t.Fatalf("expected a refused outcome when host wait registration fails: %s", out)
 	}
 	if !injected.Load() {
 		t.Fatal("wait refusal fault was never injected")
@@ -225,9 +226,10 @@ func TestInvokeNativeReleasesPreparationOnBindingChangeAndAdmissionRefusal(t *te
 				memory = mem
 				return owners(tc, paths, mem, admission)
 			}
-			_, err := f.call(t, t.Context(), "printf 'x\\n' | head -n 1")
-			if err == nil {
-				t.Fatalf("%s: expected error", tc.name)
+			out, err := f.call(t, t.Context(), "printf 'x\\n' | head -n 1")
+			testutil.FailErr(t, "report the refused program", err)
+			if outcome := decodeOutcome(t, out); outcome.Status == 0 || outcome.Refusal == nil {
+				t.Fatalf("%s: expected a refused outcome: %s", tc.name, out)
 			}
 			if prepared.Load() < 2 {
 				t.Fatalf("%s: prepared=%d, want at least 2 (preflight + reviewed)", tc.name, prepared.Load())

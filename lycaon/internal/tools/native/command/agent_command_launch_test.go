@@ -4,13 +4,16 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolchain"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -110,10 +113,20 @@ func TestAgentCommandLaunchRecordsItsProcessInTheWorkersView(t *testing.T) {
 }
 
 func TestBindAgentLaunchSettlesOutcomeFacts(t *testing.T) {
+	if !confine.Available() {
+		if runtime.GOOS == "linux" {
+			t.Fatal("linux confinement is unavailable on this host")
+		}
+		t.Skip("this host has no confinement adapter")
+	}
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
 	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	root := projectroot.RootRef{ID: "root-bind", Path: t.TempDir(), IsPrimary: true}
 	out := &tools.ToolInvocationOut{}
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "sess-bind", ProjectID: "proj-bind"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{root}, ActiveRootID: root.ID},
 		Effects:  tools.InvocationEffects{Out: out},
 	}
 	_, release, err := BindAgentLaunch(t.Context(), tctx, "git", "git ls-remote origin", nil)
