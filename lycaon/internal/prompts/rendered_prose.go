@@ -28,7 +28,8 @@ type orderedItem struct {
 // and any blank line or non-item line starts a new block.
 func RenderedProseStructureDrift(text string) []string {
 	var drift []string
-	inFence := false
+	var fenceChar byte
+	fenceLen := 0
 	prevBlank := false
 	blankRunReported := false
 	afterSeparator := false
@@ -41,12 +42,20 @@ func RenderedProseStructureDrift(text string) []string {
 	}
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			inFence = !inFence
-			prevBlank, blankRunReported, afterSeparator, prev = false, false, false, orderedItem{}
-			continue
+		if ch, n := fenceMarkerRun(trimmed); ch != 0 {
+			if fenceChar == 0 {
+				if ch == '~' || !strings.ContainsRune(trimmed[n:], '`') {
+					fenceChar, fenceLen = ch, n
+					prevBlank, blankRunReported, afterSeparator, prev = false, false, false, orderedItem{}
+					continue
+				}
+			} else if ch == fenceChar && n >= fenceLen && strings.TrimSpace(trimmed[n:]) == "" {
+				fenceChar, fenceLen = 0, 0
+				prevBlank, blankRunReported, afterSeparator, prev = false, false, false, orderedItem{}
+				continue
+			}
 		}
-		if inFence {
+		if fenceChar != 0 {
 			continue
 		}
 		where := fmt.Sprintf("line %d", i+1)
@@ -82,10 +91,25 @@ func RenderedProseStructureDrift(text string) []string {
 	// blanks are already reported by the run rule above, so only the
 	// exactly-one-trailing-blank shape lands here, and a fence left open at
 	// EOF keeps its interior literal.
-	if n := len(lines); n >= 2 && !inFence && strings.TrimSpace(lines[n-1]) == "" && strings.TrimSpace(lines[n-2]) != "" {
+	if n := len(lines); n >= 2 && fenceChar == 0 && strings.TrimSpace(lines[n-1]) == "" && strings.TrimSpace(lines[n-2]) != "" {
 		drift = append(drift, fmt.Sprintf("line %d: blank line at EOF (single final newline expected)", n))
 	}
 	return drift
+}
+
+func fenceMarkerRun(trimmed string) (byte, int) {
+	if len(trimmed) < 3 || (trimmed[0] != '`' && trimmed[0] != '~') {
+		return 0, 0
+	}
+	ch := trimmed[0]
+	n := 0
+	for n < len(trimmed) && trimmed[n] == ch {
+		n++
+	}
+	if n < 3 {
+		return 0, 0
+	}
+	return ch, n
 }
 
 // isTableSeparatorRow reports whether a trimmed line is a markdown table
