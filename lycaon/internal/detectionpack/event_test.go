@@ -79,6 +79,8 @@ func TestEventImages(t *testing.T) {
 		{"nice -n 10 terraform destroy", []string{"terraform"}},
 		{"env -i HOME=/tmp aws s3 ls", []string{"aws"}},
 		{"time -p aws s3 ls", []string{"aws"}},
+		{"time -o timing.txt aws s3 ls", []string{"aws"}},
+		{"env -S TOKEN=x aws s3 ls", []string{"aws"}},
 		{"stdbuf -oL aws s3 ls", []string{"aws"}},
 		{"", nil},
 	}
