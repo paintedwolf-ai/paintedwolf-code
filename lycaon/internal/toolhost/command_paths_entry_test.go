@@ -338,6 +338,7 @@ func TestWorkerWritesScratchThroughEveryWriteForm(t *testing.T) {
 			"redirected folder": "(cd \"" + dir + "\" && echo 'play()' > game.js)",
 			"tee":               "echo 'play()' | tee % >/dev/null",
 			"copy":              "echo 'play()' > plain && cp plain %",
+			"move":              "echo 'play()' > plain && mv plain %",
 		} {
 			t.Run(dir+" "+name, func(t *testing.T) {
 				f, calls := newWorkerPathsFixture(t)
@@ -349,10 +350,12 @@ func TestWorkerWritesScratchThroughEveryWriteForm(t *testing.T) {
 				}
 				held, err := calls.ListActiveReservations(t.Context(), "parent")
 				testutil.FailErr(t, "list reservations", err)
+				reserved := false
 				for _, row := range held {
-					if dir != "$api" && filepath.Base(row.Path) == "game.js" {
-						t.Fatalf("a scratch file was reserved as %q", row.Path)
-					}
+					reserved = reserved || filepath.Base(row.Path) == "game.js"
+				}
+				if reserved != (dir == "$api") {
+					t.Fatalf("game.js reserved = %v in %+v", reserved, held)
 				}
 				folder := map[string]string{"$scratch": f.scratch, "$TMPDIR": enginepaths.ProgramTempUnder(f.scratch), "$api": f.api.Path}[dir]
 				if _, err := os.Stat(filepath.Join(folder, "game.js")); err != nil {
@@ -437,7 +440,7 @@ type failingWorkerCoord struct {
 	cause error
 }
 
-func (c failingWorkerCoord) BeforeWorkerWrite(context.Context, tools.ToolContext, tools.WorkerWriteTarget) error {
+func (c failingWorkerCoord) BeforeWorkerWrite(context.Context, tools.ToolContext, ...tools.WorkerWriteTarget) error {
 	return c.cause
 }
 
@@ -474,30 +477,42 @@ func TestCommandsReportEveryUncodedWriteFailure(t *testing.T) {
 		return source, filepath.Join(f.api.Path, target), decodeProgramOutcome(t, out)
 	}
 	for name, form := range forms {
-		// A copy and a move reserve nothing, so no reservation can fail.
-		if name != "copy" && name != "move" {
-			for _, cause := range []error{errors.New("fixture coordination failed"), context.DeadlineExceeded} {
-				t.Run(name+" "+cause.Error(), func(t *testing.T) {
-					source, _, got := run(t, "plain", form, cause)
-					if got.Status == 0 || strings.Count(got.Stderr, cause.Error()) != 1 {
-						t.Fatalf("%s: status %d, stderr %q", source, got.Status, got.Stderr)
-					}
-				})
-			}
-		}
-		// A write into a missing folder may create it; one that does not leave
-		// the file says so.
-		for _, target := range []string{"missing/game.js", "folder"} {
-			t.Run(name+" "+target, func(t *testing.T) {
-				source, path, got := run(t, target, form, nil)
-				written, err := os.Lstat(path)
-				if got.Status == 0 && err == nil && written.Mode().IsRegular() {
-					return
+		for _, cause := range []error{errors.New("fixture coordination failed"), context.DeadlineExceeded} {
+			t.Run(name+" "+cause.Error(), func(t *testing.T) {
+				target := "plain"
+				if name == "copy" || name == "move" {
+					target = "other"
 				}
-				if got.Status == 0 || strings.TrimSpace(got.Stderr) == "" {
+				source, path, got := run(t, target, form, cause)
+				if got.Status == 0 || strings.Count(got.Stderr, cause.Error()) != 1 {
 					t.Fatalf("%s: status %d, stderr %q", source, got.Status, got.Stderr)
+				}
+				if _, err := os.Lstat(path); target == "other" && !os.IsNotExist(err) {
+					t.Fatalf("%s wrote without its reservation: %v", source, err)
 				}
 			})
 		}
+		t.Run(name+" missing folder", func(t *testing.T) {
+			source, path, got := run(t, "typo/deep/game.js", form, nil)
+			if got.Status == 0 || (name != "edit in place" && !strings.Contains(got.Stderr, "typo: ")) {
+				t.Fatalf("%s: status %d, stderr %q", source, got.Status, got.Stderr)
+			}
+			if _, err := os.Lstat(filepath.Dir(filepath.Dir(path))); !os.IsNotExist(err) {
+				t.Fatalf("%s made the folder: %v", source, err)
+			}
+			if data, err := os.ReadFile(filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(path))), "plain")); err != nil || string(data) != "play()\n" {
+				t.Fatalf("%s changed its source: %q, %v", source, data, err)
+			}
+		})
+		t.Run(name+" folder in the way", func(t *testing.T) {
+			source, path, got := run(t, "folder", form, nil)
+			written, err := os.Lstat(path)
+			if got.Status == 0 && err == nil && written.Mode().IsRegular() {
+				return
+			}
+			if got.Status == 0 || strings.TrimSpace(got.Stderr) == "" {
+				t.Fatalf("%s: status %d, stderr %q", source, got.Status, got.Stderr)
+			}
+		})
 	}
 }
