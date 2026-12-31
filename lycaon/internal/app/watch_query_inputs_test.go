@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -44,7 +45,9 @@ type tableReads struct {
 
 func (r *tableReads) observe(t *testing.T, databasePath string) {
 	t.Helper()
-	sqlite.RegisterConnectionHook(func(conn sqlite.ExecQuerierContext, dsn string) error {
+	driver, err := db.SQLiteDriver()
+	testutil.FailErr(t, "store driver", err)
+	driver.RegisterConnectionHook(func(conn sqlite.ExecQuerierContext, dsn string) error {
 		if !strings.Contains(dsn, databasePath) {
 			return nil
 		}
@@ -176,6 +179,8 @@ func newWatchedApp(t *testing.T, reads *tableReads) (*ServeApp, *project.Project
 	tc, err := app.Sessions.Manager.ToolContext.Build(ctx, sess, "coordinator", inject.Machine{})
 	testutil.FailErr(t, "tool context", err)
 	testutil.FailErr(t, "bind records", tc.Host.BindRecords(ctx, &tc))
+	reach := recordrelations.Reach{Topology: recordaccess.Topology(tc)}
+	tc.Host.BindRecordReadersForReach(&reach, tc.Host.RecordReaders)
 	seedSourceChange(t, app, tc)
 	return app, proj, tc
 }

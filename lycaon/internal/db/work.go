@@ -145,7 +145,8 @@ func TitleFold(title string) string {
 	}, title)
 }
 
-func appSQLiteDriver() (*sqlite.Driver, error) {
+// SQLiteDriver returns the driver that opens every connection of the host store.
+func SQLiteDriver() (*sqlite.Driver, error) {
 	appDriverOnce.Do(func() {
 		drv := &sqlite.Driver{}
 		if err := drv.RegisterDeterministicScalarFunction(
@@ -197,7 +198,7 @@ func openCountedWithRevisions(dsn string, observe CommitObserver, revCfg *WatchR
 	if _, err := sqlite.NewConnector(dsn); err != nil {
 		return nil, err
 	}
-	drv, err := appSQLiteDriver()
+	drv, err := SQLiteDriver()
 	if err != nil {
 		return nil, err
 	}
