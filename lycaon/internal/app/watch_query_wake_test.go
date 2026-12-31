@@ -240,14 +240,18 @@ func TestSubscriptionsGiveWayToCommits(t *testing.T) {
 func TestOutsideChangesWakeSubscriptionsOfUnattendedProjects(t *testing.T) {
 	a := newWatchApp(t)
 	gittest.InitCommit(t, a.dir, "first")
-	handles := map[string]string{}
-	for _, relation := range []string{"git_status", "source_changes"} {
-		handles[relation] = a.subscribe(t, `"$db/watched.db" "SELECT path FROM `+relation+` WHERE path='made-outside.txt'"`)
+	// The history of changes begins with a file that a session wrote.
+	a.run(t, `printf 'mine\n' > written.txt`)
+	handles := map[string]string{
+		"made-outside.txt": a.subscribe(t, `"$db/watched.db" "SELECT path FROM git_status WHERE path='made-outside.txt'"`),
+		"written.txt":      a.subscribe(t, `"$db/watched.db" "SELECT path FROM source_changes WHERE path='written.txt' AND actor='external'"`),
 	}
-	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(a.dir, "made-outside.txt"), []byte("new\n"), 0o644))
-	for relation, handle := range handles {
-		if delivery := a.wait(t, handle); delivery.Reason != queryengine.DeliverySatisfied || len(delivery.Rows) != 1 || delivery.Rows[0][0] != "made-outside.txt" {
-			t.Errorf("%s delivery = %+v", relation, delivery)
+	for _, name := range []string{"made-outside.txt", "written.txt"} {
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(a.dir, name), []byte("from outside\n"), 0o644))
+	}
+	for path, handle := range handles {
+		if delivery := a.wait(t, handle); delivery.Reason != queryengine.DeliverySatisfied || len(delivery.Rows) != 1 || delivery.Rows[0][0] != path {
+			t.Errorf("%s delivery = %+v", path, delivery)
 		}
 	}
 }
@@ -283,7 +287,7 @@ func TestSubscriptionsFollowNamedFiles(t *testing.T) {
 // refused, and what it had begun to follow is free for the next one.
 func TestSubscriptionsOnTooManyFoldersAreRefused(t *testing.T) {
 	a := newWatchApp(t)
-	for i := range 130 {
+	for i := range 600 {
 		testutil.FailErr(t, "folder", os.MkdirAll(filepath.Join(a.dir, "many", fmt.Sprint(i)), 0o755))
 	}
 	for range 2 {
@@ -312,12 +316,12 @@ func TestSubscriptionsReadAttachedDatabasesTogether(t *testing.T) {
 	last := a.subscribe(t, join+`b.n=`+fmt.Sprint(steps)+`"`)
 	// A Python program saves what it changed in both databases together.
 	for range steps {
-		a.run(t, `python3 -c 'import sqlite3, sys
-for name in sys.argv[1:]:
-    database = sqlite3.connect(name)
+		a.run(t, `python3 -c 'import os, sqlite3
+for name in ("first", "second"):
+    database = sqlite3.connect(os.path.join(os.environ["db"], name + ".db"))
     database.execute("UPDATE step SET n=n+1")
     database.commit()
-    database.close()' "$db/first.db" "$db/second.db"`)
+    database.close()'`)
 	}
 	for _, handle := range []string{torn, last} {
 		delivery := a.wait(t, handle)
