@@ -60,7 +60,7 @@ func attachedDisplayPath(root RootRef, activeID, rel string) string {
 		rel = "."
 	}
 	if root.ID == activeID || root.Label == "" {
-		if _, _, variable := ParseVariablePrefix(rel); variable || strings.HasPrefix(rel, "@") {
+		if IsFolderAddress(rel) {
 			return "./" + rel
 		}
 		return rel
