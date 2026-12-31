@@ -156,7 +156,7 @@ func TestFailedPromotionLeavesDocumentUnchanged(t *testing.T) {
 
 func TestHeldPromotionWinsExternalObservationRace(t *testing.T) {
 	f := newExternalFixture(t, map[string]string{"a.txt": "base\n"})
-	f.service.SetSourcePaths(projectsource.NewSourceMutationService(f.store.db, sourceledger.New(f.store.db, t.TempDir(), sourceledger.Timing{})).Paths)
+	f.service.SetSourceMutations(projectsource.NewSourceMutationService(f.store.db, sourceledger.New(f.store.db, t.TempDir(), sourceledger.Timing{})))
 	document := f.open(t, "a.txt")
 	hold := holdPromoted(t, f, "a.txt")
 	f.write(t, "a.txt", "base\npromoted\n")
@@ -186,7 +186,7 @@ func TestHeldPromotionWinsExternalObservationRace(t *testing.T) {
 func TestReleaseReobservesHeldPathsNotImported(t *testing.T) {
 	ctx := t.Context()
 	f := newExternalFixture(t, map[string]string{"a.txt": "base\n", "b.txt": "base\n", "c.txt": "base\n"})
-	f.service.SetSourcePaths(projectsource.NewSourceMutationService(f.store.db, sourceledger.New(f.store.db, t.TempDir(), sourceledger.Timing{})).Paths)
+	f.service.SetSourceMutations(projectsource.NewSourceMutationService(f.store.db, sourceledger.New(f.store.db, t.TempDir(), sourceledger.Timing{})))
 	names := []string{"a.txt", "b.txt", "c.txt"}
 	var ids []string
 	for _, name := range names {

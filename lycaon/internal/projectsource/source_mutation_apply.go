@@ -83,7 +83,10 @@ func verifySourceMutationApplied(ctx context.Context, plan *sourceMutationPlan, 
 		}
 		return ErrSourceMutationDiverged
 	case "rename":
-		if sourceMutationPathExists(plan.FromAbs) || !sourceMutationPathExists(plan.ToAbs) {
+		if !sourceMutationPathExists(plan.ToAbs) {
+			return ErrSourceMutationDiverged
+		}
+		if sourceMutationPathExists(plan.FromAbs) && requireSourceIdentity(plan.FromAbs, plan.EntryIdentity) == nil {
 			return ErrSourceMutationDiverged
 		}
 		identity := plan.EntryIdentity
@@ -213,7 +216,7 @@ func applySourceCreate(ctx context.Context, effects *SourceEffects, row *sourceM
 func applySourceRename(plan *sourceMutationPlan) error {
 	fromExists := sourceMutationPathExists(plan.FromAbs)
 	toExists := sourceMutationPathExists(plan.ToAbs)
-	if !fromExists && toExists {
+	if toExists && (!fromExists || requireSourceIdentity(plan.FromAbs, plan.EntryIdentity) != nil) {
 		return requireSourceIdentity(plan.ToAbs, plan.EntryIdentity)
 	}
 	if !fromExists || toExists {

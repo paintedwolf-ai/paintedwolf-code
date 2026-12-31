@@ -37,7 +37,7 @@ func (r *RewindService) sourceRewindDocuments(ctx context.Context, p *project.Pr
 	}
 	selected := rewindDocuments(docs, files)
 	if mode == "apply" {
-		if issues := rewindDocumentIssues(docs, selected); len(issues) > 0 {
+		if issues := rewindDocumentIssues(docs, files); len(issues) > 0 {
 			return &sourceledger.RewindBlockedError{Issues: issues}
 		}
 	}
@@ -47,27 +47,6 @@ func (r *RewindService) sourceRewindDocuments(ctx context.Context, p *project.Pr
 		f, ok := selected[d.ID]
 		if !ok {
 			continue
-		}
-		destination := f.Target.Path
-		if mode == "rollback" || applyErr != nil {
-			destination = f.Expected.Path
-		}
-		if applyErr != nil {
-			if ledger := s.history; ledger != nil {
-				head, err := ledger.ResolveHeadByFile(ctx, p.ID, f.BranchID, f.FileID)
-				if err != nil {
-					reconcileErr = errors.Join(reconcileErr, err)
-					continue
-				}
-				destination = head.Path
-			}
-		}
-		if d.Path != destination {
-			_, err := s.store.db.ExecContext(ctx, `UPDATE editor_documents SET path=?,revision=revision+1,updated_at=? WHERE id=? AND revision=?`, destination, time.Now().UTC().Format(time.RFC3339Nano), d.ID, d.Revision)
-			if err != nil {
-				reconcileErr = errors.Join(reconcileErr, err)
-				continue
-			}
 		}
 		expectedSHA := f.Target.SHA256
 		if mode == "rollback" || applyErr != nil {
@@ -96,11 +75,15 @@ func rewindDocuments(docs []*Document, files []sourceledger.RewindFile) map[stri
 	return selected
 }
 
-func rewindDocumentIssues(docs []*Document, selected map[string]sourceledger.RewindFile) []sourceledger.RewindIssue {
+func rewindDocumentIssues(docs []*Document, files []sourceledger.RewindFile) []sourceledger.RewindIssue {
 	issues := []sourceledger.RewindIssue{}
+	selected := rewindDocuments(docs, files)
 	for _, d := range docs {
 		f, ok := selected[d.ID]
 		if !ok {
+			if d.Dirty && rewindMovesOnto(files, d) {
+				issues = append(issues, sourceledger.RewindIssue{RootID: d.RootID, Path: d.Path, Code: "document_has_unsaved_changes"})
+			}
 			continue
 		}
 		if d.Dirty || d.Diverged || (f.DocumentID != "" && (f.DocumentID != d.ID || f.DocumentRevision != d.Revision)) {
@@ -108,6 +91,17 @@ func rewindDocumentIssues(docs []*Document, selected map[string]sourceledger.Rew
 		}
 	}
 	return issues
+}
+
+// rewindMovesOnto reports whether a file returns to the path of another
+// file's document.
+func rewindMovesOnto(files []sourceledger.RewindFile, d *Document) bool {
+	for _, f := range files {
+		if f.Expected.Path != f.Target.Path && f.BranchID == d.BranchID && f.Target.RootID == d.RootID && f.Target.Path == d.Path {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *RewindService) CheckSourceRewind(ctx context.Context, p *project.Project, files []sourceledger.RewindFile) ([]sourceledger.RewindIssue, error) {
@@ -118,7 +112,7 @@ func (r *RewindService) CheckSourceRewind(ctx context.Context, p *project.Projec
 	if err != nil {
 		return nil, err
 	}
-	return rewindDocumentIssues(docs, rewindDocuments(docs, files)), nil
+	return rewindDocumentIssues(docs, files), nil
 }
 
 func (w semanticRewinder) reconcileRewoundDocument(ctx context.Context, p *project.Project, id, expectedSHA, personID string, checkpoint []byte) error {
@@ -126,6 +120,10 @@ func (w semanticRewinder) reconcileRewoundDocument(ctx context.Context, p *proje
 	unlock := s.docLocks.lock(documentLockKey(id))
 	defer unlock()
 	d, err := s.store.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		// The document gave way to a file that returned to its path.
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -136,6 +134,7 @@ func (w semanticRewinder) reconcileRewoundDocument(ctx context.Context, p *proje
 		}
 		return err
 	}
+	s.noteEntry(ctx, p, d)
 	if d.BaseSHA256 == read.SHA256 {
 		if d.Diverged || d.Absent {
 			previous := d.Revision

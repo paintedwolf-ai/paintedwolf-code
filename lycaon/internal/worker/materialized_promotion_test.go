@@ -777,7 +777,7 @@ func openPromotedSiblings(t *testing.T, database db.Handle, svc *MergeService, r
 	mutations := projectsource.NewSourceMutationService(database, ledger)
 	t.Cleanup(func() { testutil.FailErr(t, "close source mutations", mutations.Close()) })
 	docs := editordoc.New(store, ledger, ledger.History, svc.Projects, documentcore.New)
-	docs.SetSourcePaths(mutations.Paths)
+	docs.SetSourceMutations(mutations)
 	t.Cleanup(func() { testutil.FailErr(t, "close editor", docs.Close(context.Background())) })
 	svc.Documents = docs
 	project, err := svc.Projects.Get(t.Context(), testdbseed.DefaultProjectID)

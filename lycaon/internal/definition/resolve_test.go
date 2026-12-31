@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourceparse"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/symbolsearch"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -31,6 +32,7 @@ type folder struct {
 }
 
 func (f *folder) SourceID() string                   { return "project" }
+func (f *folder) BranchForRoot(string) sourcebranch.ID { return sourcebranch.Trunk }
 func (f *folder) WorkspaceID() string                { return "workspace" }
 func (f *folder) SourceRoots() []projectroot.RootRef { return []projectroot.RootRef{f.root} }
 
