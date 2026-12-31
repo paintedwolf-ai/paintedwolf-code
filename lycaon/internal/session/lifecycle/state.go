@@ -157,18 +157,36 @@ func (m *State) Stopping(rootID string) bool {
 
 // WithSessionTreeAdmission serializes new work against session stop.
 func (m *State) WithSessionTreeAdmission(ctx context.Context, sessionID string, fn func() error) error {
-	rootID, err := m.chat(ctx, sessionID)
+	leave, err := m.AdmitSessionTree(ctx, sessionID)
 	if err != nil {
 		return err
 	}
-	gate := m.retainGate(rootID)
-	defer m.releaseGate(rootID, gate)
-	gate.mu.RLock()
-	defer gate.mu.RUnlock()
-	if m.Stopping(rootID) {
-		return ErrStopping
-	}
+	defer leave()
 	return fn()
+}
+
+// AdmitSessionTree holds back a session stop until leave is called, for work
+// that spans more than one function. The holder must not admit itself again:
+// a stop that waits in between blocks the second admission.
+func (m *State) AdmitSessionTree(ctx context.Context, sessionID string) (leave func(), err error) {
+	rootID, err := m.chat(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	gate := m.retainGate(rootID)
+	gate.mu.RLock()
+	leave = sync.OnceFunc(func() {
+		gate.mu.RUnlock()
+		m.releaseGate(rootID, gate)
+	})
+	m.mu.Lock()
+	stopping := m.active[rootID] != nil
+	m.mu.Unlock()
+	if stopping {
+		leave()
+		return nil, ErrStopping
+	}
+	return leave, nil
 }
 
 // Take runs claim as WithSessionTreeAdmission does and returns the turn the

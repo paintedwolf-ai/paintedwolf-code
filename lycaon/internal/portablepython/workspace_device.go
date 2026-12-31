@@ -3,6 +3,7 @@ package portablepython
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"io/fs"
 	"sync"
@@ -32,7 +33,6 @@ type workspaceDevice struct {
 	active  *workspaceFile
 	closed  bool
 }
-
 
 func (d *workspaceDevice) OpenFile(name string, _ w.Oflag, _ fs.FileMode) (w.File, w.Errno) {
 	d.mu.Lock()
@@ -79,7 +79,7 @@ func (d *workspaceDevice) Lstat(name string) (sys.Stat_t, w.Errno) { return d.St
 
 // end closes the program's connections. It fails when the program's work with
 // its databases cannot be trusted, and then nothing may be saved.
-func (d *workspaceDevice) end() error {
+func (d *workspaceDevice) end(ctx context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.closed = true
@@ -87,8 +87,10 @@ func (d *workspaceDevice) end() error {
 		d.active.clear()
 	}
 	s := d.session
-	if s.closeConnections() != nil || s.failed || s.usage.Requests != 0 && !s.valid() {
-		return errWorkspace
+	closeErr := s.closeConnections()
+	_, settleErr := s.records.End(ctx)
+	if closeErr != nil || settleErr != nil || s.failed || s.usage.Requests != 0 && !s.valid() {
+		return errors.Join(errWorkspace, settleErr)
 	}
 	return nil
 }

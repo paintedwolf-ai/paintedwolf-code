@@ -282,6 +282,7 @@
         "editor_root_detached",
         "source_presentation_effect_changed",
         "source_already_exists",
+        "source_has_unsaved_text",
         "source_cross_root",
         "source_not_empty",
         "source_inventory_pending",
@@ -515,6 +516,7 @@
           "source_write_conflict",
           "editor_revision_conflict",
           "source_already_exists",
+          "source_has_unsaved_text",
           "source_not_empty",
           "source_version_changed",
           "source_history_not_found",
@@ -1373,7 +1375,10 @@
         "records_filter_required",
         "records_not_available",
         "records_copy_refused",
-        "records_coded"
+        "records_coded",
+        "database_host_owned",
+        "plan_invalid",
+        "records_held"
       ],
       "groups": {
         "recovery_safe": [
@@ -1383,7 +1388,9 @@
           "records_filter_required",
           "records_not_available",
           "records_copy_refused",
-          "records_coded"
+          "records_coded",
+          "database_host_owned",
+          "plan_invalid"
         ],
         "request": [
           "read_only",
@@ -1415,7 +1422,8 @@
           "source_changed",
           "interrupted",
           "budget_exceeded",
-          "filling"
+          "filling",
+          "records_held"
         ],
         "undecided": [
           "recovery",
@@ -1427,6 +1435,13 @@
           "filling"
         ]
       }
+    },
+    "DecisionTransition": {
+      "values": [
+        "opened",
+        "answered",
+        "cleared"
+      ]
     },
     "DetectionPackRejectCode": {
       "values": [
@@ -2402,6 +2417,7 @@
         "host_secret_redaction_notice",
         "user_continuation",
         "worker_assignment",
+        "worker_continuation",
         "worker_decision_answer",
         "person_decision",
         "closeout_blocked",
@@ -2718,6 +2734,15 @@
           "policy"
         ]
       }
+    },
+    "ResultChange": {
+      "values": [
+        "none",
+        "open",
+        "landed",
+        "rejected",
+        "shelved"
+      ]
     },
     "ReviewedArgumentsRepresentation": {
       "values": [
@@ -3153,11 +3178,6 @@
           "prepared",
           "file_applied",
           "diverged"
-        ],
-        "holds_retarget": [
-          "prepared",
-          "file_applied",
-          "committed"
         ],
         "in_flight": [
           "prepared",
@@ -3863,6 +3883,10 @@
         "aborted"
       ],
       "groups": {
+        "available": [
+          "merged",
+          "aborted"
+        ],
         "in_flight": [
           "pending",
           "applying",
@@ -3875,11 +3899,6 @@
         "unclaimed": [
           "pending",
           "rebasing"
-        ],
-        "unlanded": [
-          "orphaned",
-          "rejected",
-          "aborted"
         ]
       }
     },
@@ -3901,6 +3920,16 @@
         "reset",
         "recovering",
         "unreadable"
+      ]
+    },
+    "WorkerRoundNextRefused": {
+      "values": [
+        "spend_limit",
+        "workflow_stopped",
+        "approval_withdrawn",
+        "results_waiting",
+        "result_unsealed",
+        "write_overlap"
       ]
     },
     "WorkerState": {
@@ -3987,13 +4016,6 @@
           "failed",
           "canceled",
           "open"
-        ],
-        "reactable": [
-          "complete",
-          "partial",
-          "failed",
-          "open",
-          "needs_decision"
         ],
         "resumable": [
           "held",

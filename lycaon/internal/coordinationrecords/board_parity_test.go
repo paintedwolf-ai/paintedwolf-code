@@ -20,12 +20,14 @@ import (
 )
 
 type stubWorkerSource struct {
+	stops        map[string]*workerrecords.JobStop
 	workers      []api.BoardWorker
 	tasks        []api.WorkerTask
 	records      []workerrecords.Worker
 	rounds       map[string][]workerrecords.Round
 	messages     map[string][]workerrecords.Message
 	touches      *workerworkspace.TouchLedger
+	states       map[string]map[int64]workerrecords.MessageState
 	reservations []api.BoardReservationEntry
 }
 
@@ -35,6 +37,10 @@ func (s *stubWorkerSource) BoardWorkers(_ context.Context, _ string) ([]api.Boar
 func (s *stubWorkerSource) WorkerTasks(_ context.Context, _ string) ([]api.WorkerTask, error) {
 	return s.tasks, nil
 }
+func (s *stubWorkerSource) JobStop(ctx context.Context, jobID string) (*workerrecords.JobStop, error) {
+	return s.stops[jobID], nil
+}
+
 func (s *stubWorkerSource) WorkerRecords(_ context.Context, _ string) ([]workerrecords.Worker, error) {
 	return s.records, nil
 }
@@ -47,6 +53,9 @@ func (s *stubWorkerSource) WorkerTouchedPaths(_ context.Context, jobID string) (
 	}
 	paths, complete := s.touches.Lookup(jobID)
 	return paths, complete, nil
+}
+func (s *stubWorkerSource) MessageStates(_ context.Context, workerID string) (map[int64]workerrecords.MessageState, error) {
+	return s.states[workerID], nil
 }
 func (s *stubWorkerSource) Reservations(_ context.Context, _ string) ([]api.BoardReservationEntry, error) {
 	return s.reservations, nil
@@ -646,5 +655,56 @@ func TestRecordReadersReportGapsAndUseNullForUnknownFields(t *testing.T) {
 	}
 	if len(oRows) != 1 || len(oGaps) != 1 || oGaps[0].Reason != recordrelations.ReasonUnreadable {
 		t.Fatalf("OverlayPaths = (%d rows, gaps=%+v), want 1 row and 1 unreadable gap", len(oRows), oGaps)
+	}
+}
+
+func TestWorkerAssignmentUsesTheLastRound(t *testing.T) {
+	src := &stubWorkerSource{
+		workers: []api.BoardWorker{{WorkerID: "worker"}},
+		records: []workerrecords.Worker{{ID: "worker", Files: []string{"plan.go"}}},
+	}
+	d := Deps{Workers: src}
+	check := func(want string) {
+		t.Helper()
+		rows, _, err := d.readWorkers(t.Context(), recordrelations.Request{})
+		if err != nil || len(rows) != 1 || rows[0].Files == nil || *rows[0].Files != want {
+			t.Fatalf("read %+v, %v, want files %s", rows, err, want)
+		}
+	}
+	check(`["plan.go"]`)
+	src.workers[0].LatestJobID = "last"
+	if rows, _, err := d.readWorkers(t.Context(), recordrelations.Request{}); err == nil || len(rows) != 0 {
+		t.Errorf("missing job supplied a worker assignment: %+v, %v", rows, err)
+	}
+	src.tasks = []api.WorkerTask{{ID: "last", Files: []string{"chosen.go"}}}
+	check(`["chosen.go"]`)
+	src.tasks[0].Files = []string{}
+	check(`[]`)
+	src.tasks[0].Files = nil
+	check(`[]`)
+}
+
+func TestStoppedJobCannotReadSuccessorInstructions(t *testing.T) {
+	src := build45WorkerFixture()
+	const wid = "w-01"
+	src.stops = map[string]*workerrecords.JobStop{"old": {MessageSeq: 1}}
+	src.rounds[wid] = []workerrecords.Round{{Ordinal: 1}}
+	src.messages[wid] = []workerrecords.Message{
+		{Seq: 1, RoundOrdinal: 1, RecipientRole: workerrecords.RoleWorker, Body: "first"},
+		{Seq: 2, RoundOrdinal: 1, RecipientRole: workerrecords.RoleWorker, Body: "second"},
+	}
+	src.states = map[string]map[int64]workerrecords.MessageState{wid: {1: {Read: workerrecords.ReadStateUnread}, 2: {Read: workerrecords.ReadStateUnread}}}
+	for _, tc := range []struct {
+		job  string
+		want int
+	}{{"old", 1}, {"new", 2}} {
+		d := Deps{SessionID: "child", RootSessionID: "root", Workers: src, IsWorker: true, WorkerID: wid, WorkerJobID: tc.job}
+		rows, _, err := d.readWorkerRounds(t.Context(), recordrelations.Request{})
+		testutil.FailErr(t, "rounds", err)
+		count, err := d.unreadForReader(t.Context(), wid)
+		testutil.FailErr(t, "unread", err)
+		if count != int64(tc.want) || len(rows) != tc.want || *rows[tc.want-1].Seq != int64(tc.want) {
+			t.Fatalf("%s saw unread=%d rows=%+v", tc.job, count, rows)
+		}
 	}
 }

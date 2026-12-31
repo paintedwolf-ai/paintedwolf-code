@@ -115,7 +115,7 @@ func TestPresentedReadInvariantAcrossRoundStartsFailuresRestartsAndInFlightArriv
 	})
 	testutil.FailErr(t, "append in-flight", err)
 
-	testutil.FailErr(t, "commit response 1", eng.CommitTurnContext(t.Context(), workerSess.ID, "resp-1"))
+	testutil.FailErr(t, "commit response 1", eng.CommitTurnContext(t.Context(), workerSess.ID, "resp-1", nil))
 	reads, err = f.records.Messages.Reads(t.Context(), f.alpha, f.alphaID, f.alpha.SessionID)
 	testutil.FailErr(t, "reads after resp-1", err)
 	if len(reads) != 1 {
@@ -134,7 +134,7 @@ func TestPresentedReadInvariantAcrossRoundStartsFailuresRestartsAndInFlightArriv
 	eng.BeginPromptTurn(workerSess.ID)
 	_, err = eng.BuildCompletionMessages(t.Context(), workerSess, []api.Message{{Role: api.MessageRoleUser, Content: "continue"}}, nil)
 	testutil.FailErr(t, "request 2 assembly", err)
-	testutil.FailErr(t, "commit response 2", eng.CommitTurnContext(t.Context(), workerSess.ID, "resp-2"))
+	testutil.FailErr(t, "commit response 2", eng.CommitTurnContext(t.Context(), workerSess.ID, "resp-2", nil))
 
 	reads, err = f.records.Messages.Reads(t.Context(), f.alpha, f.alphaID, f.alpha.SessionID)
 	testutil.FailErr(t, "reads after resp-2", err)
@@ -161,7 +161,7 @@ func TestPresentedReadInvariantAcrossRoundStartsFailuresRestartsAndInFlightArriv
 	wMsg2, err := f.records.AppendMessage(t.Context(), f.alpha, workerrecords.Op{ID: "w-msg-2"}, f.alphaID, workerrecords.MessageSpec{Body: "worker note 2"})
 	testutil.FailErr(t, "append worker note 2", err)
 	// Commit records only wMsg1 (wMsg2 arrived after assembly).
-	testutil.FailErr(t, "commit coord resp-1", eng.CommitTurnContext(t.Context(), coordSess.ID, "coord-resp-1"))
+	testutil.FailErr(t, "commit coord resp-1", eng.CommitTurnContext(t.Context(), coordSess.ID, "coord-resp-1", nil))
 	coordReads, err := f.records.Messages.Reads(t.Context(), f.coord, f.alphaID, f.coord.SessionID)
 	testutil.FailErr(t, "coord reads", err)
 	if len(coordReads) != 1 || coordReads[wMsg1.Seq].Ref != "coord-resp-1" {

@@ -66,11 +66,15 @@ Host wakes and worker completions belong to the existing batch. A partial worker
 
 ## Worker model and rounds
 
-`task` creates a worker with a role, a session-unique name, a brief and a read or write scope. It may wait on named sibling workers, stack onto a pending write result, or start a read-only reviewer bound to one exact result.
+`task` creates a worker with a role, a session-unique name, a brief and a read or write scope. It may wait on named sibling workers, stack onto a pending write result, or start a read-only reviewer bound to one exact result. The worker, its job and its first round are recorded in one transaction, so a refused start leaves nothing behind.
+
+A row does the same: `INSERT INTO workers` in the records database starts a worker, and an update that sets `stop` stops one. Both ways use one service, with the same rules, and a commit with several rows starts all of its workers or none. A session writes these rows only where its profile has the tool that does the same ([Authorization](authorization.md#approval-pipeline)).
 
 Each round is one job on the worker's child session and workspace; every claim appends a fenced attempt. Transient failures retry within a bounded policy, and an attempt that ended in a wait or in a question to the coordinator does not count; other failures settle the round at once. A report the host accepted ends the model's work: whatever stops the job after that, later attempts only settle it. An idle worker keeps its conversation and workspace, so follow-on work goes back to the worker that knows the area.
 
 **Collaboration** never blocks the sender: a worker messages the coordinator, and an instruction reaches a working worker before its next model call or starts a new round for an idle one. **Obligation** blocks: a worker's decision request suspends it in `asking` with its workspace held, and the coordinator's answer resumes the same round. Instructions are refused while a worker is asking, so the question is answered rather than bypassed.
+
+A message is read once a model request that carried its whole body was answered. The host places outstanding messages in the next request; a coordinator can also read one from `worker_rounds` in the records database. A query's output counts only for rows that kept their identity and body through every pipe and limit. A cut message stays outstanding and the output notice offers the command that reads it alone; a message withheld by secret screening is blocked, and a later whole read supersedes the block. Waiting on or watching `worker_rounds` never reads a message. The relation shows this as `unread`, `read_state` and `read_at`, and [`record-relations.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml) declares under `read_columns` which column completes a read.
 
 Which worker tools reach the coordinator, and whether the sender keeps working, is declared once by the catalog's `chat_item` (`note` or `question`) in [`tool-presentation.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml). The spawn roster and each worker's assignment list its check-ins from that field and the worker's resolved tools. The person follows the exchange in the [worker drawer](den.md#worker-drawer).
 

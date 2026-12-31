@@ -287,6 +287,12 @@ func (s twoWorkerRosterStub) BoardWorkers(context.Context, string) ([]api.BoardW
 func (s twoWorkerRosterStub) WorkerRecords(context.Context, string) ([]workerrecords.Worker, error) {
 	return s.records, nil
 }
+func (twoWorkerRosterStub) MessageStates(context.Context, string) (map[int64]workerrecords.MessageState, error) {
+	return nil, nil
+}
+func (twoWorkerRosterStub) JobStop(context.Context, string) (*workerrecords.JobStop, error) {
+	return nil, nil
+}
 func (s twoWorkerRosterStub) WorkerRounds(_ context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error) {
 	return s.rounds[workerID], s.msgs[workerID], nil
 }

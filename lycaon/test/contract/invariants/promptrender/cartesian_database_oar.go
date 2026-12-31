@@ -87,6 +87,9 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					if variant.kind == shell.RecordsCopyRefused {
 						cause = errors.Join(cause, &shell.CopyRefusedError{Relations: []string{"messages"}, Target: "saved_notes"})
 					}
+					if variant.refusal != nil {
+						cause = errors.Join(cause, variant.refusal)
+					}
 					if variant.coded != nil {
 						cause = errors.Join(cause, variant.coded)
 						if _, ok := shell.RecoveryTarget(shell.Kind(cause), cause); !ok {
@@ -131,6 +134,15 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 							want++
 						}
 					}
+					for _, tool := range variant.tools {
+						calls, _ := cell.Reach.Sequence(ctx, toolreach.Call{Tool: tool})
+						for _, call := range calls {
+							if !slices.ContainsFunc(obs.NextCalls, func(next toolreach.Call) bool { return next.Tool == call.Tool }) {
+								return fmt.Errorf("%s: the refusal does not lead to %s", label, call.Tool)
+							}
+						}
+						want += len(calls)
+					}
 					if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != rejection.Code.String() || len(obs.NextCalls) != want || obs.Historical == "" {
 						return fmt.Errorf("%s: incomplete or actionable protected refusal %+v", label, obs)
 					}
@@ -155,13 +167,13 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 							return fmt.Errorf("%s: unauthorized omitted root count %d exposed", label, variant.rootsMore)
 						}
 					}
-					if want == 2 {
+					if want == 2 && len(variant.tools) == 0 {
 						load := obs.NextCalls[0]
 						if load.Tool != toolreach.LoaderTool || load.Partial || len(load.Args) != 1 || load.Args["need"] != "command" {
 							return fmt.Errorf("%s: wrong managed loader %+v", label, load)
 						}
 					}
-					if want > 0 {
+					if want > 0 && len(variant.tools) == 0 {
 						call := obs.NextCalls[want-1]
 						if call.Tool != "command" || call.Partial || len(call.Args) != 1 || call.Program != "sqlite3" || !databaseDiscovery(ctx, call.Args["command"], variant.database(), variant.command) {
 							return fmt.Errorf("%s: wrong managed next call %+v", label, obs.NextCalls)
@@ -379,7 +391,9 @@ type databaseStopCase struct {
 	// required is the value a record read lacked.
 	required string
 	// coded is what a record relation refused the read with.
-	coded recordrelations.CodedError
+	coded   recordrelations.CodedError
+	refusal error
+	tools   []string
 	// fallback simulates a recovery projection that fell back to another root
 	// (Discovery set, Relation cleared).
 	fallback bool
@@ -439,7 +453,28 @@ func databaseStops(queries map[string][]string) ([]databaseStopCase, error) {
 		databaseStopCase{kind: shell.RecordsReadOnly, roots: []string{visibleDatabase}, revoked: true},
 	)
 	records, err := recordsStops()
-	return append(cases, records...), err
+	return append(append(cases, records...), relationRefusals()...), err
+}
+
+// relationRefusals refuses a read and a write of a record relation, each with
+// the relation known and unknown. No recovery supplies the name. A change to
+// workers that no statement may make leads to the tools that make it.
+func relationRefusals() []databaseStopCase {
+	var cases []databaseStopCase
+	for _, relation := range []recordrelations.Name{recordrelations.Workers, ""} {
+		cases = append(cases,
+			databaseStopCase{kind: shell.RecordsNotAvailable, relation: string(relation), refusal: &recordrelations.NotAvailableError{Relation: relation, Kind: recordrelations.CoordinationKind}},
+			databaseStopCase{kind: shell.DatabaseHostOwned, relation: string(relation), refusal: &recordrelations.HostOwnedError{Table: string(relation), Column: "round"}},
+		)
+		for _, reason := range []recordrelations.WriteRefusalReason{recordrelations.ReasonWriteKindWithheld, recordrelations.ReasonContextNotAllowed, recordrelations.ReasonConflictClause} {
+			refused := databaseStopCase{kind: shell.PlanInvalid, relation: string(relation), refusal: &recordrelations.RequestInvalidError{Table: string(relation), Reason: string(reason)}}
+			if relation == recordrelations.Workers && reason != recordrelations.ReasonConflictClause {
+				refused.tools = []string{"task", "worker_cancel"}
+			}
+			cases = append(cases, refused)
+		}
+	}
+	return cases
 }
 
 // recordsStops takes from the record catalog one required value with its
