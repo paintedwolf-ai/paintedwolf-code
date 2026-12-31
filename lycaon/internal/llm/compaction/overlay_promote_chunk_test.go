@@ -199,3 +199,52 @@ func TestCompactChunkOverlayPromoteDropsWholeEntriesWithoutCuttingJSON(t *testin
 		t.Fatalf("not_clean count mismatch: kept=%d omitted=%d want=%d", len(got.NotClean), got.NotCleanOmitted, len(notClean))
 	}
 }
+
+// Every list of a promote result can be cut to the budget, and each cut entry is
+// counted, so the reader knows what is missing.
+func TestTrimOverlayPromoteChunkCountsEveryDroppedEntry(t *testing.T) {
+	in := tooloutput.OverlayToolResult{
+		ResultHandle:      "selected",
+		Mode:              "promote",
+		SpillPath:         "/tmp/spill.json",
+		ConflictDigest:    []api.WorkerPromoteConflictDigest{{Path: "a.go", BranchDelta: "+ line"}, {Path: "b.go"}},
+		ReadyResolutions:  []api.WorkerReadyResolution{{Path: "a.go"}, {Path: "b.go"}},
+		NotClean:          []api.WorkerPromotePathStatus{{Path: "a.go", Status: api.WorkerPromotePathOutcomeConflict}},
+		PromoteAfter:      []string{"p1", "p2", "p3"},
+		BlockedBy:         []string{"b1", "b2"},
+		OverlapOverlayIDs: []string{"o1"},
+		SourceEvidence:    &api.WorkerSourceEvidence{Kind: "verify", Status: "passed", EvidenceRefs: []string{"e1", "e2"}},
+		Changed:           &api.ChangedPathSummary{Files: 5, Sample: []string{"a.go", "b.go"}, Omitted: 3},
+		SiblingsUnread:    &api.WorkerSiblingsUnread{Results: []string{"s1", "s2"}, Omitted: 1},
+	}
+	raw, err := json.Marshal(in)
+	testutil.FailErr(t, "marshal promote result", err)
+	out, ok := TrimOverlayPromoteChunkToBudget(string(raw), 1)
+	if !ok {
+		t.Fatal("promote result was not trimmed")
+	}
+	_, body, _, ok := hostmarker.SplitToolJSONBody(out)
+	if !ok {
+		t.Fatalf("trimmed result has no JSON body: %s", out)
+	}
+	var got tooloutput.OverlayToolResult
+	testutil.FailErr(t, "decode trimmed result", json.Unmarshal([]byte(body), &got))
+	want := tooloutput.OverlayToolResult{
+		ResultHandle:              "selected",
+		Mode:                      "promote",
+		SpillPath:                 "/tmp/spill.json",
+		ConflictDigestOmitted:     2,
+		ReadyResolutionsOmitted:   2,
+		NotCleanOmitted:           1,
+		PromoteAfterOmitted:       3,
+		BlockedByOmitted:          2,
+		OverlapOverlayIDsOmitted:  1,
+		SourceEvidence:            &api.WorkerSourceEvidence{Kind: "verify", Status: "passed"},
+		SourceEvidenceRefsOmitted: 2,
+		Changed:                   &api.ChangedPathSummary{Files: 5, Omitted: 5},
+		SiblingsUnread:            &api.WorkerSiblingsUnread{Omitted: 3},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("trimmed result = %+v\nwant %+v", got, want)
+	}
+}

@@ -1,6 +1,7 @@
 package providerwire
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -130,5 +131,38 @@ func TestProjectToolMetaForModelWalksByPositionAndPreservesLiteralValues(t *test
 	}
 	if origPreset["default"].(map[string]any)["title"] != "raw-default-title" {
 		t.Fatalf("original default literal mutated via projection")
+	}
+}
+
+// Text of an untrusted tool is labeled wherever a schema can hold it. Values the
+// tool accepts, and parameters that share a keyword's name, stay as they are.
+func TestProjectToolMetaForModelMarksNestedAnnotationsOnly(t *testing.T) {
+	const label = "Data from tool (tool_metadata):\n"
+	described := func(text string) map[string]any { return map[string]any{"type": "string", "description": text} }
+	schema := func(prefix string) map[string]any {
+		return map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"examples": described(prefix + "a parameter named like a keyword"),
+				"anything": true,
+			},
+			"anyOf":                []any{described(prefix + "one"), true},
+			"items":                []any{described(prefix + "tuple entry")},
+			"additionalProperties": described(prefix + "extra"),
+			"not":                  false,
+			"dependencies":         []any{"kept"},
+			"allOf":                "kept",
+			"title":                []any{"kept"},
+			"default":              map[string]any{"description": "a value", "list": []any{"a", map[string]any{"title": "b"}}},
+		}
+	}
+	raw := schema("")
+	projected := ProjectToolMetaForModel(tools.ToolMeta{Name: "mcp_nested", UntrustedMetadata: true, ArgsSchema: raw})
+	if want := schema(label); !reflect.DeepEqual(projected.ArgsSchema, want) {
+		t.Fatalf("schema = %#v\nwant %#v", projected.ArgsSchema, want)
+	}
+	projected.ArgsSchema["default"].(map[string]any)["list"].([]any)[0] = "changed"
+	if !reflect.DeepEqual(raw, schema("")) {
+		t.Fatalf("the registered schema changed: %#v", raw)
 	}
 }
