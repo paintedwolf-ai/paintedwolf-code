@@ -6,6 +6,7 @@
 #
 # database      root (each root database) or records (the reserved records database)
 # kind          record kind, the permission axis: session | sandbox | root | coordination | review
+# further_kinds record kinds of the rows that do not have the relation's own; a row has one kind
 # owner         subsystem owner, from the native-tools.yaml owner vocabulary
 # execution_capability
 #               optional producer-starting capability: command_execution | loopback_probe
@@ -920,3 +921,86 @@ relations:
       - { field: native.secretListResult.count, drop: derived }
       - { field: native.secretListResult.values_disclosed, drop: derived }
       - { field: secretcap.Metadata.chat_session_id, drop: unhomed }
+  tasks:
+    database: records
+    kind: session
+    further_kinds: [coordination]
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: tasks
+    reader: none
+  events:
+    database: records
+    kind: session
+    further_kinds: [coordination]
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: ledger_window
+    subject: events
+    reader: none
+  requirements:
+    database: records
+    kind: session
+    further_kinds: [coordination]
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: tasks
+    reader: none
+  worker_details:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [worker, brief, shelve_reason]
+    persistable: false
+    completeness: delivery_only
+    subject: workers
+    reader: none
+  scan_details:
+    database: records
+    kind: session
+    owner: scans
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: scans
+    reader: none
+  decision_details:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [question, options]
+    persistable: false
+    completeness: delivery_only
+    subject: workers
+    reader: none
+  elapsed:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: time
+    reader: none
+  calendar:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: time
+    reader: none
