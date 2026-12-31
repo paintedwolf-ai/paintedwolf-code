@@ -27,9 +27,9 @@ func (r TreeRemoval) Remove(loc Location, expected string) error {
 		return ErrPostcondition
 	}
 	if err := r.removeAt(parent.fd, parent.name, ".", expected); err != nil {
-		return treeWalkError(err)
+		return WithOutcome(PerhapsMade, treeWalkError(err))
 	}
-	return syncParentFD(parent.fd)
+	return WithOutcome(Made, syncParentFD(parent.fd))
 }
 
 func (r *TreeRemoval) removeAt(parent int, name, rel, expected string) (result error) {

@@ -19,6 +19,8 @@ type SQLStore struct {
 	db      db.Handle
 	queries *db.Queries
 	outbox  *eventoutbox.Outbox
+
+	ShowFurtherDecisionTx func(context.Context, *sql.Tx, string, string, *api.CheckpointDecisionMeta) error
 }
 
 func (s *SQLStore) SetEventOutbox(outbox *eventoutbox.Outbox) {
@@ -179,17 +181,8 @@ func (s *SQLStore) resolveCheckpoint(ctx context.Context, row StoredCheckpoint, 
 	committed.ContentResult = contentResult
 	committed.ResolvedAt = &resolvedAt
 	committed.Resolution = &resolution
-	if err := stageCheckpointDecisionTx(ctx, tx, committed, status); err != nil {
+	if err := s.recordCheckpointDecisionTx(ctx, tx, committed, status); err != nil {
 		return false, err
-	}
-	applied, err := patchCheckpointDecisionTx(ctx, tx, committed, status)
-	if err != nil {
-		return false, err
-	}
-	if applied {
-		if err := deleteCheckpointDecisionStampTx(ctx, tx, committed); err != nil {
-			return false, err
-		}
 	}
 	if seal != nil {
 		if err := seal(tx, committed); err != nil {

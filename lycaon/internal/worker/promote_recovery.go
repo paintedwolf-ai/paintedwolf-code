@@ -46,7 +46,7 @@ func (s *MergeService) reclaimOrphanedApply(ctx context.Context, task *api.Worke
 	roots := s.taskRootRefs(ctx, task)
 	promote := PromoteRootsForTask(task, roots)
 	if _, err := recoverPromoteTransaction(ctx, s.hostDataDirFor(task), jobID, promote, task); err != nil {
-		return true, fmt.Errorf("recover interrupted promote: %w", err)
+		return true, fmt.Errorf("%w: %w", checkpoint.ErrTransactionUnfinished, err)
 	}
 	cleanupCtx, cancel := promoteCleanupContext(ctx)
 	err = s.Store.ReleaseMergeApply(cleanupCtx, jobID, token)
@@ -57,13 +57,21 @@ func (s *MergeService) reclaimOrphanedApply(ctx context.Context, task *api.Worke
 	return true, nil
 }
 
+// Only applying jobs enter recovery. Leave the claim to expire while a journal remains.
+func (s *MergeService) failedTransactionStart(ctx context.Context, claim *mergeApplyClaim, err error) error {
+	if errors.Is(err, checkpoint.ErrTransactionUnfinished) {
+		return err
+	}
+	return errors.Join(err, s.releaseMergeClaim(ctx, claim))
+}
+
 // failPromoteTransaction rolls the target back before the job returns to pending. If rollback
 // cannot finish the job stays applying, so its expired lease brings recovery back to the record.
 func failPromoteTransaction(ctx context.Context, tx *promoteTransaction, revertPending func() error, cause error) error {
 	cleanupCtx, cancel := promoteCleanupContext(ctx)
 	defer cancel()
 	if err := tx.rollback(cleanupCtx); err != nil {
-		return errors.Join(cause, err)
+		return errors.Join(checkpoint.ErrTransactionUnfinished, err, cause)
 	}
 	return errors.Join(cause, revertPending())
 }

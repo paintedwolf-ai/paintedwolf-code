@@ -75,4 +75,9 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 		Anchors: []invariants.Anchor{invariants.Decl("internal/session/approvalstate", "AskGate.FinishCheckpoint")},
 		Check:   checkpointRegistrationsEndFromStoredState,
 	},
+	{
+		Name:    "symbolsearch-incomplete-follows-gaps",
+		Anchors: []invariants.Anchor{invariants.Decl(symbolSearchDir, "Result.Incomplete")},
+		Check:   symbolsearchIncompleteFollowsGaps,
+	},
 }}

@@ -182,6 +182,28 @@ func TestARuleOnAToolIsAnsweredOnceForItsRedirects(t *testing.T) {
 	}
 }
 
+// A statement that may send asks when its input redirect names a file the first
+// card did not show, and does not ask again when the first card already showed
+// that file.
+func TestMaySendRedirectAsksOnlyWhenUnshownOnFirstCard(t *testing.T) {
+	p := newProgramHost(t, gate.PostureBalanced)
+	const rule = "  - category: tool\n    pattern: command\n    effect: ask\n"
+	t.Run("shown on first card", func(t *testing.T) {
+		s := programCallsUnder(t, p, strings.NewReplacer(), []string{"{ cat; } < sub/b.txt"}, rule)
+		seedSensitive(t, s.dir)
+		if plans := allowEveryCard(t, s); len(plans) != 1 {
+			t.Errorf("%d approvals, want 1: %v", len(plans), asked(plans))
+		}
+	})
+	t.Run("unshown on first card", func(t *testing.T) {
+		s := programCallsUnder(t, p, strings.NewReplacer(), []string{"f=sub/b.txt; { cat; } < \"$f\""}, rule)
+		seedSensitive(t, s.dir)
+		if plans := allowEveryCard(t, s); len(plans) != 2 {
+			t.Errorf("%d approvals, want 2: %v", len(plans), asked(plans))
+		}
+	})
+}
+
 // What a card showed a command doing to a file opens nothing else about it to
 // another command. The rule makes the first one ask in every case.
 func TestAnAnswerGivesAnotherCommandOnlyWhatItsCardNamed(t *testing.T) {

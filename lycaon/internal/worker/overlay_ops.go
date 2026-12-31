@@ -52,7 +52,7 @@ func (s *MergeService) PromoteReviewedOverlay(ctx context.Context, sessionID, ov
 		})
 		var pending *promoteReviewPending
 		if !errors.As(err, &pending) {
-			return out, err
+			return out, translateCheckpointError(ctx, s, overlayID, err)
 		}
 		// The review may wait for a person, so it runs without the promote lock.
 		// Content that moved meanwhile is reviewed again.
@@ -521,7 +521,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		},
 	})
 	if err != nil {
-		return api.WorkerMergeResult{}, errors.Join(err, revertPending())
+		return api.WorkerMergeResult{}, s.failedTransactionStart(ctx, claim, err)
 	}
 	if err := s.applyPromoteEffects(claimCtx, tx, promote, work, plans); err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
@@ -667,7 +667,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(work.task, work.roots),
 	})
 	if err != nil {
-		return out, errors.Join(err, s.releaseMergeClaim(ctx, claim))
+		return out, s.failedTransactionStart(ctx, claim, err)
 	}
 	revertPending := func() error { return s.releaseMergeClaim(ctx, claim) }
 	if work.checkpointID != "" {

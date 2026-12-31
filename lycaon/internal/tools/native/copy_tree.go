@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -113,9 +114,20 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 	if err := walkMutationTree(ctx, root, base, ".", nil, leave, inspect, nil, memory); err != nil {
 		return err
 	}
-	created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(destination), nil)
-	result.Effects += created
-	if err != nil {
+	makeFolder := func(rel string, target projectpaths.Resolved) error {
+		change := evidence.FileChange{Kind: evidence.FileWritten, Folder: true, Path: target.Abs, From: []string{filepath.Join(source.Abs, rel)}}
+		record, err := evidence.BeginFileChanges(ctx, change)
+		if err != nil {
+			return err
+		}
+		created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(target), nil)
+		result.Effects += created
+		if created > 0 {
+			record(change)
+		}
+		return err
+	}
+	if err := makeFolder(".", destination); err != nil {
 		return err
 	}
 	page, err := newCopyPage(ctx, tc, op, result)
@@ -130,18 +142,14 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 				toChild := projectpaths.ChildResolved(tc, destination, rel)
 				if !projectpaths.IsSpecialMutationRel(toChild.ScopeRel) {
 					projectpaths.RecordResolvedMutation(ctx, tc, toChild)
-					created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(toChild), nil)
-					result.Effects += created
-					return err
+					return makeFolder(rel, toChild)
 				}
 			}
 			target, err := assertCopyWritePath(ctx, t.Boundary, tc, to, tc.ProfileID())
 			if err != nil {
 				return err
 			}
-			created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(target), nil)
-			result.Effects += created
-			return err
+			return makeFolder(rel, target)
 		}
 		used.Files++
 		if err := copyTreeWithinCaps(used.Files, used.Bytes, caps, filepath.ToSlash(pair.From)); err != nil {

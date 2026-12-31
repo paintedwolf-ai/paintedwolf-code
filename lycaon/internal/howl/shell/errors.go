@@ -128,7 +128,7 @@ func decidedKind(err error) ErrorKind {
 	kind := causeKind(err)
 	var limit *hardening.Limit
 	switch {
-	case kind == Uncertain:
+	case kind == Uncertain, kind == Filling && (errors.As(err, &limit) || errors.Is(err, context.DeadlineExceeded)):
 		return kind
 	case errors.As(err, &limit):
 		return BudgetExceeded

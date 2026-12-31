@@ -148,10 +148,6 @@ func (e *Boundary) decideRedirect(ctx context.Context, tc *tools.ToolContext, ex
 	if err != nil || result == nil {
 		return action, nil, err
 	}
-	if !target.Write && result.Decision != nil && result.Decision.File == nil &&
-		!slices.ContainsFunc(result.MatchedRules, func(m hitl.ApprovalRuleMatch) bool { return m.Category == "path" }) {
-		action.Invocation.OnlyReads = true
-	}
 	if hitl.CurrentActionReviewCovers(action, result) {
 		covered := *result
 		covered.Decision, result = nil, &covered

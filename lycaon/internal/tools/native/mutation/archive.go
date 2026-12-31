@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -92,7 +93,7 @@ func readOpened(bound projectpaths.BoundPath, maximum int64, limit string) ([]by
 }
 
 // publishCreated captures an output path and publishes created bytes there.
-func (inv *invocation) publishCreated(operand string, data []byte, noReplace bool) (bool, error) {
+func (inv *invocation) publishCreated(operand string, data []byte, sources []string, noReplace bool) (bool, error) {
 	bound, err := bindWritePath(inv, operand)
 	if err != nil {
 		return false, err
@@ -105,11 +106,23 @@ func (inv *invocation) publishCreated(operand string, data []byte, noReplace boo
 		inv.fail(operand, "already exists")
 		return false, nil
 	}
-	if _, err := inv.owners.publish(inv.ctx, inv.tc, target, data); err != nil {
+	_, err = inv.owners.publish(inv.ctx, inv.tc, target, data, evidence.FileChange{Kind: evidence.FileWritten, From: sources})
+	if err != nil {
 		return false, err
 	}
 	inv.effects++
 	return true, nil
+}
+
+// entrySources are the files an archive is created from.
+func entrySources(entries []sourceEntry) []string {
+	var sources []string
+	for _, entry := range entries {
+		if !entry.dir {
+			sources = append(sources, entry.source)
+		}
+	}
+	return sources
 }
 
 // sourceEntry is one file or directory an archive is created from.

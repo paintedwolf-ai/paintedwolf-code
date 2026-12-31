@@ -175,6 +175,9 @@ func TestRegisteredRetirementsReproduceReleasedCorpusRows(t *testing.T) {
 					if r.Table == "source_worktrees" {
 						releasedstore.SeedSourceWorktrees(t, database)
 					}
+					if r.Table == "checkpoint_decision_stamps" {
+						releasedstore.SeedCheckpointDecisionStamps(t, database)
+					}
 					var captured []string
 					if r.Table == "session_progress" && r.Column == "content" {
 						releasedstore.SeedSessionProgress(t, database)

@@ -242,9 +242,43 @@ func commandStreamFiles(args map[string]any) []string {
 		return append(plan.WritePaths(), plan.ReadPaths()...)
 	}
 	var files []string
+	if raw, ok := args["command"].(string); ok && strings.TrimSpace(raw) != "" {
+		if parsed, parseErr := commandsurface.ParseAdmitted(context.Background(), nil, []byte(raw), commandsurface.ParseOptions{}); parseErr == nil {
+			defer parsed.Release()
+			add := func(path string) {
+				if path != "" && !slices.Contains(files, path) {
+					files = append(files, path)
+				}
+			}
+			commandsurface.WalkPlan(parsed.Plan.Statements, commandsurface.PlanVisitor{
+				Redirect: func(r commandsurface.ProgramRedirect) {
+					if r.Operator == "<" {
+						if text, ok := commandsurface.StaticWordText(r.Target); ok {
+							add(text)
+						}
+					}
+				},
+				Command: func(cmd commandsurface.CommandNode) {
+					simple, ok := cmd.(commandsurface.SimpleCommand)
+					if !ok || len(simple.Words) < 2 {
+						return
+					}
+					head, ok := commandsurface.StaticWordText(simple.Words[0])
+					if !ok || (head != "source" && head != ".") {
+						return
+					}
+					if text, ok := commandsurface.StaticWordText(simple.Words[1]); ok {
+						add(text)
+					}
+				},
+			})
+		}
+	}
 	for _, key := range []string{"stdout_to", "stderr_to", "stdin_from"} {
 		if s, ok := args[key].(string); ok && strings.TrimSpace(s) != "" {
-			files = append(files, strings.TrimSpace(s))
+			if trimmed := strings.TrimSpace(s); !slices.Contains(files, trimmed) {
+				files = append(files, trimmed)
+			}
 		}
 	}
 	return files

@@ -534,6 +534,12 @@
       "emit": "guard:command_operation_admission",
       "summary": "This operation{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %} is outside {% if paintedwolf.tool_profile %}profile **{{ paintedwolf.tool_profile }}**{% else %}the active permission profile{% endif %}."
     },
+    "COMMAND_OPTION_FILE_CHANGED": {
+      "branch_instruction": "Review the changed option file and retry the command",
+      "category": "recoverable",
+      "emit": "guard:command_option_file_changed",
+      "summary": "`{{ tool }}()` refused to run because its bound option file changed after approval."
+    },
     "COMMAND_OPTION_UNSUPPORTED": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
@@ -1088,6 +1094,12 @@
       "emit": "guard:tool",
       "summary": "This call cannot review the change to {{ paintedwolf.path }}."
     },
+    "FILE_ORIGIN_UNREADABLE": {
+      "branch_instruction": "Do not make the same change in another way",
+      "category": "recoverable",
+      "emit": "guard:tool",
+      "summary": "This operation changed nothing, because the chat's record of files that came from outside cannot be read."
+    },
     "FINDING_UNGROUNDED": {
       "branch_instruction": "Preserve the finding’s intent and correct its evidence reference; do not invent a handle or re-record an already accepted note.",
       "category": "recoverable",
@@ -1105,6 +1117,18 @@
       "category": "recoverable",
       "emit": "guard:find",
       "summary": "find walk root {{ paintedwolf.path }} does not exist."
+    },
+    "FZF_HISTORY_REFUSED": {
+      "branch_instruction": "Run fzf without `--history` or choose a different history file path",
+      "category": "recoverable",
+      "emit": "guard:fzf_history_refused",
+      "summary": "`{{ tool }}()` refused fzf history file access."
+    },
+    "FZF_TERMINAL_REQUIRED": {
+      "branch_instruction": "Use `fzf -f QUERY` for non-interactive command execution",
+      "category": "recoverable",
+      "emit": "guard:fzf_terminal_required",
+      "summary": "`{{ tool }}()` refused interactive fzf because no terminal session is attached."
     },
     "GIT_BISECT_DIRTY_TREE": {
       "branch_instruction": "Leave the current changes in place; commit or stash them only if that is part of the task.",
@@ -1909,11 +1933,35 @@
       "severity": "info",
       "summary": "Overlay {{ paintedwolf.overlay_id }} was orphaned because its base {{ paintedwolf.base_overlay_id }} was rejected."
     },
+    "OVERLAY_PROMOTE_BLOCKED": {
+      "branch_instruction": "If the block needs attention, tell the user what prevented landing.",
+      "category": "recoverable",
+      "emit": "rule:overlay_promote",
+      "summary": "The worker result is saved but could not be landed."
+    },
+    "OVERLAY_PROMOTE_CHECKPOINT_UNAVAILABLE": {
+      "branch_instruction": "Reject the unusable result and run a fresh worker round instead of retrying landing.",
+      "category": "recoverable",
+      "emit": "rule:overlay_promote",
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has an unusable checkpoint"
+    },
     "OVERLAY_PROMOTE_CONFLICT": {
       "branch_instruction": "Reconcile current conflict paths explicitly and preserve already accepted work",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has {{ paintedwolf.conflict_count }} unresolved path conflict(s){% if paintedwolf.paths %}: {{ paintedwolf.paths }}{% if paintedwolf.paths_omitted %} and {{ paintedwolf.paths_omitted }} more{% endif %}{% else %}{% if paintedwolf.paths_omitted %} ({{ paintedwolf.paths_omitted }} omitted from inline list){% endif %}{% endif %}.{% if paintedwolf.spill_path %} Complete assessment is retained at {{ paintedwolf.spill_path }}.{% endif %}"
+    },
+    "OVERLAY_PROMOTE_GIT_DIR_UNAUTHORIZED": {
+      "branch_instruction": "Do not retry landing against an unauthorized Git directory.",
+      "category": "blocked",
+      "emit": "rule:overlay_promote",
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} references an unauthorized Git directory"
+    },
+    "OVERLAY_PROMOTE_GIT_REF_CONFLICT": {
+      "branch_instruction": "Check the destination Git refs, preview the result again, then land it.",
+      "category": "recoverable",
+      "emit": "rule:overlay_promote",
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} hit a destination Git ref conflict"
     },
     "OVERLAY_PROMOTE_NOT_FOUND": {
       "branch_instruction": "Branch on Code; check the handle against the roster",
@@ -1932,6 +1980,12 @@
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has no applicable paths for this operation."
+    },
+    "OVERLAY_PROMOTE_PREVIEW_STALE": {
+      "branch_instruction": "Preview the result again against the current project state, then land it.",
+      "category": "recoverable",
+      "emit": "rule:overlay_promote",
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has a stale preview"
     },
     "OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED": {
       "branch_instruction": "{% if paintedwolf.whole_file_count %}Preserve the current project file if you cannot verify the replacement.{% else %}Preview first, then give tier-appropriate resolutions for every conflict path, then promote.{% endif %}",
@@ -3027,10 +3081,10 @@
       "summary": "{% if paintedwolf.requested %}Workflow{% if paintedwolf.workflow_id %} `{{ paintedwolf.workflow_id }}`{% endif %} phase `{{ paintedwolf.requested }}` requires Agent mode.{% else %}Workflow{% if paintedwolf.workflow_id %} `{{ paintedwolf.workflow_id }}`{% endif %} requires Agent mode to advance via `{{ tool }}`.{% endif %}"
     },
     "SESSION_OUTPUT_UNAVAILABLE": {
-      "branch_instruction": "Keep the delivered result until output storage is available",
+      "branch_instruction": "Preserve earlier results",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "This call has no session output folder, so {{ paintedwolf.path }} cannot resolve."
+      "summary": "{% if paintedwolf.output_released %}The saved output at {{ paintedwolf.path }} was removed to make room for newer output.{% else %}This call has no session output folder, so {{ paintedwolf.path }} cannot resolve.{% endif %}"
     },
     "SESSION_SCRATCH_UNAVAILABLE": {
       "branch_instruction": "Branch on Code; never re-create scratch files inside an attached folder",
@@ -3978,7 +4032,7 @@
     },
     "WORKFLOW_FEEDBACK_ANSWER_RECEIVED": {
       "category": "expected_behavior",
-      "summary": "User answered — read the answered question's tool result and continue. Prose is not the answer."
+      "summary": "User answered — read the answer and continue. Prose is not the answer."
     },
     "WORKFLOW_FEEDBACK_CARD_PENDING": {
       "category": "user-decision",

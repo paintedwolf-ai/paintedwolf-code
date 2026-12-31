@@ -96,7 +96,7 @@ func (w *declRowBatcher) Flush() error {
 		} else {
 			foldKey = screenString(w.screen, foldKey)
 		}
-		w.args = append(w.args, name, foldKey, screenString(w.screen, r.Kind), screenString(w.screen, r.Path), r.Line, r.Ordinal, r.RevisionKey)
+		w.args = append(w.args, name, foldKey, screenString(w.screen, r.Kind), r.Path, r.Line, r.Ordinal, r.RevisionKey)
 	}
 	w.n = 0
 	_, err := w.tx.ExecContext(w.ctx, w.sql.String(), w.args...)
