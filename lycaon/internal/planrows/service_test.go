@@ -16,7 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
-	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -140,7 +140,7 @@ func labels(s progress.Snapshot) []string {
 func reason(err error) string {
 	var refused *recordrelations.RequestInvalidError
 	if errors.As(err, &refused) {
-		if _, unexplained := toolhost.DatabaseStop(shell.PlanInvalid, refused, shell.Result{}).Data["plan_reason"]; unexplained {
+		if _, unexplained := projectpaths.DatabaseStop(shell.PlanInvalid, refused, shell.Result{}).Data["plan_reason"]; unexplained {
 			return "without an explanation: " + refused.Reason
 		}
 		return refused.Reason

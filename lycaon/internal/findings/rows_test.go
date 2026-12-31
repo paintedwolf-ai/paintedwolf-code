@@ -166,9 +166,12 @@ func TestARowIsJudgedAgainAfterItsApproval(t *testing.T) {
 		return nil
 	}
 	call := f.bench.Store.Begin(rowSession, "call", "coordinator")
-	p, err := call.Propose(t.Context(), "op", []recordrelations.WriteRequest{finding("new", "", "a.go")}, recordcommitstest.Admit(map[string]recordcommits.Preparer{findingRows: f.preparer}))
+	admit := recordcommitstest.Admit(map[string]recordcommits.Preparer{findingRows: f.preparer})
+	admit.Approve = func(ctx context.Context, _ []recordrelations.WriteRequest, answered func(context.Context, string) error) error {
+		return answered(ctx, "approval")
+	}
+	p, err := call.Propose(t.Context(), "op", []recordrelations.WriteRequest{finding("new", "", "a.go")}, admit)
 	testutil.FailErr(t, "propose", err)
-	p.Approved("approval")
 	record, err := call.Commit(t.Context(), p)
 	testutil.FailErr(t, "commit", errors.Join(err, record.Err()))
 	if !slices.Equal(judged, []bool{false, true}) {

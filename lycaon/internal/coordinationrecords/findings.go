@@ -3,7 +3,6 @@ package coordinationrecords
 import (
 	"context"
 	"errors"
-	"math"
 	"sort"
 
 	"github.com/lycaon/lycaon/internal/findings"
