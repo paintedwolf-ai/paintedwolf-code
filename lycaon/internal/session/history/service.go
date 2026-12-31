@@ -63,11 +63,11 @@ type Service struct {
 	enrichment        pendingEnrichment
 	cutoffs           cutoffTracker
 	continuity        continuityTracker
-	recordsReadable   func(context.Context, *api.Session) bool
+	recallAvailable   func(context.Context, *api.Session) bool
 }
 
-func New(sessionStore Sessions, transcriptStore Transcript, compactionStore Compaction, gate *lifecycle.State, workspace *sessionscope.Service, limits *limits.Service, router *llm.StaticModelRouter, recordsReadable func(context.Context, *api.Session) bool) *Service {
-	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, compactionStore: compactionStore, Gate: gate, Workspace: workspace, Limits: limits, router: router, Runner: NewRunner(), recordsReadable: recordsReadable}
+func New(sessionStore Sessions, transcriptStore Transcript, compactionStore Compaction, gate *lifecycle.State, workspace *sessionscope.Service, limits *limits.Service, router *llm.StaticModelRouter, recall func(context.Context, *api.Session) bool) *Service {
+	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, compactionStore: compactionStore, Gate: gate, Workspace: workspace, Limits: limits, router: router, Runner: NewRunner(), recallAvailable: recall}
 }
 func (m *Service) SetCompactor(compactor compaction.ContextCompactor) {
 	m.Compactor = compactor

@@ -6,7 +6,6 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -49,9 +48,6 @@ func truncateMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, sessionID, 
 	if err := qtx.DeleteEvidenceIndexFromMessageOrd(ctx, db.DeleteEvidenceIndexFromMessageOrdParams{
 		SessionID: sql.NullString{String: sessionID, Valid: true}, SessionID_2: sessionID, Ord: anchorOrd,
 	}); err != nil {
-		return 0, nil, nil, err
-	}
-	if err := search.TombstoneRemovedResults(ctx, tx, sessionID, anchorOrd); err != nil {
 		return 0, nil, nil, err
 	}
 	if err := qtx.DeleteDraftVersionsFromMessageOrd(ctx, db.DeleteDraftVersionsFromMessageOrdParams{

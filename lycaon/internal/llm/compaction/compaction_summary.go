@@ -268,7 +268,7 @@ func summaryItemTextsOrEmpty(items []messageview.ContinuationSummaryItem) []stri
 	return out
 }
 
-// CompactedSource identifies a summarized or reduced row by its record address.
+// CompactedSource identifies a summarized or reduced row for recall.
 type CompactedSource struct {
 	Handles      []string
 	Tool         string
@@ -324,8 +324,8 @@ func (s CompactedSource) templateVars() map[string]any {
 }
 
 // renderContinuation renders the selected facts and their recovery addresses.
-func renderContinuation(ctx context.Context, summary compactionSummary, sources []CompactedSource, omitted int) (string, error) {
-	reach, occurrence := continuationOccurrence(ctx, summary, sources, omitted)
+func renderContinuation(ctx context.Context, summary compactionSummary, sources []CompactedSource, recallAvailable bool, omitted int) (string, error) {
+	reach, occurrence := continuationOccurrence(ctx, summary, sources, recallAvailable, omitted)
 	out, err := guidance.RenderGuidanceWithReach(ctx, reach, guidance.CompactionContinuationRecordRef, occurrence)
 	if err != nil {
 		return "", err
@@ -337,15 +337,18 @@ func renderContinuation(ctx context.Context, summary compactionSummary, sources 
 }
 
 // continuationOccurrence is the reach and facts a continuation record renders
-// from. A record written outside a request reaches nothing until one renders it.
-func continuationOccurrence(ctx context.Context, summary compactionSummary, sources []CompactedSource, omitted int) (toolreach.Request, map[string]any) {
+// from: recall stays out of reach unless the profile offers it and the
+// recipient's reach is established.
+func continuationOccurrence(ctx context.Context, summary compactionSummary, sources []CompactedSource, recallAvailable bool, omitted int) (toolreach.Request, map[string]any) {
 	rows := make([]map[string]any, 0, len(sources))
 	for _, s := range sources {
 		rows = append(rows, s.templateVars())
 	}
 	reach := toolreach.FromContext(ctx)
-	if !reach.Known() {
+	reacquire := summary.Reacquire
+	if !recallAvailable || !reach.Known() {
 		reach = toolreach.Offered(nil)
+		reacquire = nil
 	}
 	return reach, map[string]any{
 		"level":               summary.Level,
@@ -354,7 +357,7 @@ func continuationOccurrence(ctx context.Context, summary compactionSummary, sour
 		"reference_only":      summary.ReferenceOnly,
 		"facts":               summaryItemTexts(summary.Facts),
 		"completed":           summaryItemTexts(summary.Completed),
-		"reacquire":           summaryItemTexts(summary.Reacquire),
+		"reacquire":           summaryItemTexts(reacquire),
 		"compacted_sources":   rows,
 		"sources_omitted":     omitted,
 	}

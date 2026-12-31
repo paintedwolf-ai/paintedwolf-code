@@ -8,7 +8,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -105,14 +104,14 @@ func TestTerminalAndCommandShareLaunchEnvironmentAndScratch(t *testing.T) {
 			}
 		}
 	}
-	processes := hostprocess.New()
-	capture, err := processes.Capture(t.Context(), tc.Identity.SessionID)
+	processes, err := hostprocess.New()
+	testutil.FailErr(t, "session process owner", err)
+	listed, err := processes.List(t.Context(), tc.Identity.SessionID, pid, 0, 1)
 	testutil.FailErr(t, "inspect owned terminal process", err)
-	i := slices.IndexFunc(capture.Processes, func(p hostprocess.CapturedProcess) bool { return p.PID == pid })
-	if i < 0 || !capture.Processes[i].Owned {
-		t.Fatalf("terminal %d is not the session's own process", pid)
+	if len(listed.Processes) != 1 || !listed.Processes[0].Owned || listed.Processes[0].Reference == "" {
+		t.Fatalf("terminal not registered with session process owner: %+v", listed)
 	}
-	process := capture.Processes[i].Process
+	process := listed.Processes[0]
 	line, ok := lineage.Of(pid)
 	if !ok {
 		t.Fatal("terminal process lost its live action lineage")

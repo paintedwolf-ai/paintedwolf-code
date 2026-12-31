@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -14,12 +15,12 @@ import (
 
 type recordedCommand struct {
 	Execution *messageview.ContinuationExecution `json:"execution"`
-	MessageID string                             `json:"message_id"`
+	Result    recall.HistoryRequest              `json:"result"`
 	Handles   []string                           `json:"handles,omitempty"`
 }
 
 // projectCompletedCommands replaces whole settled exchanges, never executable call arguments.
-func projectCompletedCommands(ctx context.Context, rows []api.Message, tokens ...int) []api.Message {
+func projectCompletedCommands(ctx context.Context, recallAvailable bool, rows []api.Message, tokens ...int) []api.Message {
 	out := make([]api.Message, 0, len(rows))
 	for i := 0; i < len(rows); i++ {
 		end, records := completedCommandExchange(rows, i)
@@ -28,9 +29,11 @@ func projectCompletedCommands(ctx context.Context, rows []api.Message, tokens ..
 			out = append(out, rows[i])
 			continue
 		}
-		encoded, _ := json.Marshal(records) //nolint:errchkjson // Records contain typed execution facts and row addresses.
-		content, err := guidance.RenderGuidanceWithReach(ctx, turnReach(ctx), "compaction/command-exchange-reference", map[string]any{
-			"message_id":   rows[i].ID,
+		request := recordedHistoryRequest(rows[i])
+		raw, _ := json.Marshal(request)     //nolint:errchkjson // History coordinates are plain values.
+		encoded, _ := json.Marshal(records) //nolint:errchkjson // Records contain typed execution facts and coordinates.
+		content, err := guidance.RenderGuidanceWithReach(ctx, recallReach(ctx, recallAvailable), "compaction/command-exchange-reference", map[string]any{
+			"history_json": string(raw),
 			"records_json": string(encoded),
 		})
 		if err != nil || content == "" || tokenest.EstimateDefault(content) >= compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(rows[i:end])) {
@@ -70,7 +73,7 @@ func completedCommandExchange(rows []api.Message, at int) (int, []recordedComman
 		if execution == nil || execution.ReceiptID == "" || execution.ProgramSource == "" || r.CommandProgram.SettledAt == nil {
 			return at, nil
 		}
-		records = append(records, recordedCommand{Execution: execution, MessageID: result.ID, Handles: result.EvidenceHandles})
+		records = append(records, recordedCommand{Execution: execution, Result: recordedHistoryRequest(result), Handles: result.EvidenceHandles})
 		delete(pending, r.ToolCallID)
 		end++
 	}
@@ -78,4 +81,8 @@ func completedCommandExchange(rows []api.Message, at int) (int, []recordedComman
 		return at, nil
 	}
 	return end, records
+}
+
+func recordedHistoryRequest(row api.Message) recall.HistoryRequest {
+	return recall.HistoryRequest{ThroughOrd: row.Ord, MessageID: row.ID, SourceSeq: row.Seq, Format: "text", BodyRunes: 4096}
 }

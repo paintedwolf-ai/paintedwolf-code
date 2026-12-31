@@ -27,7 +27,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/internal/tokenest"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/trainingcapture"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -414,7 +413,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, nil, context.Cause(ctx)
 	}
-	l.bindTurnRequest(sessionID, st, turn)
+	l.bindTurnRequest(ctx, sessionID, profileID, st, turn)
 	req, surfaceID, transcriptEstimate := turn.Req, turn.SurfaceID, turn.TranscriptEstimate
 	// One id joins usage and completion records.
 	req.Debug.CallID = llmCallID
@@ -833,25 +832,20 @@ func turnTimeoutCause(streamCtx context.Context, budget *llm.CallBudget) error {
 	return nil
 }
 
-func (l *modelTurn) bindTurnRequest(sessionID string, st *promptLoopTurnState, turn coordinatorTurnRequest) {
+func (l *modelTurn) bindTurnRequest(ctx context.Context, sessionID, profileID string, st *promptLoopTurnState, turn coordinatorTurnRequest) {
 	if st == nil {
 		return
 	}
 	// Assembly can refine the preliminary surface before dispatch.
 	l.Context.pinTurnSurface(st, sessionID, turn.SurfaceID)
-	st.turnPrograms = turn.Programs
+	st.turnPrograms = nil
 	st.turnToolPlan = turn.ToolPlan
 	st.turnWorkerRoster = turn.WorkerRoster
-}
-
-// programReach freezes the native programs one request admits, before its
-// history is fitted: a notice in that history may name a program.
-func (l *modelTurn) programReach(ctx context.Context, sessionID, profileID, surfaceID string) *toolreach.ProgramTable {
-	if l.Tools == nil || l.Tools.Deps.ProgramReach == nil {
-		return nil
+	if resolve := l.Tools.Deps.ProgramReach; resolve != nil {
+		reachCtx := ctx
+		if strings.TrimSpace(sessionID) != "" {
+			reachCtx = sandbox.WithSessionID(ctx, sessionID)
+		}
+		st.turnPrograms = resolve(reachCtx, profileID, turn.SurfaceID)
 	}
-	if strings.TrimSpace(sessionID) != "" {
-		ctx = sandbox.WithSessionID(ctx, sessionID)
-	}
-	return l.Tools.Deps.ProgramReach(ctx, profileID, surfaceID)
 }

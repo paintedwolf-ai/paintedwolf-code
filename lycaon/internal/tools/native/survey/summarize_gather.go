@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/summarize"
-	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 func (g *summarizeGatherer) stampWork(res *summarize.Result) {
@@ -58,7 +57,10 @@ func (g *summarizeGatherer) Gather(ctx context.Context, req summarize.Request) (
 				Kind:      summarize.StructureKindInline,
 				Head:      headLines(req.Content, g.caps.Gather.FileHeadLines),
 				StartLine: 1,
-				LineCount: textfile.CountLines(req.Content),
+				LineCount: outline.TotalLines,
+			}
+			if sc.LineCount <= 0 {
+				sc.LineCount = strings.Count(req.Content, "\n") + 1
 			}
 			lines := strings.Split(req.Content, "\n")
 			for _, sym := range outline.Symbols {

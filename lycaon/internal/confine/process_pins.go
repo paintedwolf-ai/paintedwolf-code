@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-
-	"github.com/lycaon/lycaon/internal/lineage"
 )
 
 // LaunchPaths opens metadata handles under the initiating operation's current
@@ -44,8 +42,6 @@ type ProcessInputs struct {
 	entry   launchEntry
 	cwd     *os.File
 	cwdInfo os.FileInfo
-	// lineage is the launch the sandbox's own processes are recorded in.
-	lineage *lineage.Lineage
 	mu      sync.Mutex
 	closed  bool
 	bound   bool
@@ -111,9 +107,6 @@ func CaptureProcessInputs(ctx context.Context, path string, paths LaunchPaths, l
 	accepted = true
 	return inputs, nil
 }
-
-// AttributeTo names the boundary whose lineage the launch belongs to.
-func (p *ProcessInputs) AttributeTo(c Confinement) { p.lineage = c.lineage }
 
 func sameImage(info os.FileInfo, change fileChange, current os.FileInfo) bool {
 	observed, err := nativeFileChange(current)

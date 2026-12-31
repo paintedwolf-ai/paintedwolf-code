@@ -128,12 +128,10 @@ type AccountingRow struct {
 type AccountingPreview struct {
 	InventoryRevision string
 	WorkflowRevision  string
-	// RevisionMoved reports that InventoryRevision is not the one asked about.
-	RevisionMoved bool
-	ScopeComplete bool
-	Withheld      bool
-	IsSubtotal    bool
-	Rows          []AccountingRow
+	ScopeComplete     bool
+	Withheld          bool
+	IsSubtotal        bool
+	Rows              []AccountingRow
 	// Scans are the run's ended scans of the root, as the reader sees them.
 	Scans []api.CodeScan
 }
@@ -146,7 +144,7 @@ type RunInventory struct {
 }
 
 // AccountingPreviewer reads a session's active workflow run without recording
-// any state. RunInventory's revision is the one PreviewAccounting compares for
+// any state. RunInventory's revision is the one PreviewAccounting accepts for
 // the same scope.
 type AccountingPreviewer interface {
 	RunInventory(ctx context.Context, sessionID string, scope scanfindings.InventoryScope) (RunInventory, error)

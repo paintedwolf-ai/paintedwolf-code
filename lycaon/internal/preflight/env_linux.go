@@ -3,13 +3,10 @@
 package preflight
 
 import (
-	"context"
 	"errors"
 	"os"
 
 	"golang.org/x/sys/unix"
-
-	"github.com/lycaon/lycaon/internal/hostos"
 )
 
 // osComponent names the compared system version in floor verdicts.
@@ -17,11 +14,11 @@ const osComponent = "kernel"
 
 // osProductVersion reports the running kernel release as a bare dotted version.
 var osProductVersion = func() (string, error) {
-	release, err := hostos.Host{}.Version(context.Background())
-	if err != nil {
+	var u unix.Utsname
+	if err := unix.Uname(&u); err != nil {
 		return "", err
 	}
-	return kernelRelease(release)
+	return kernelRelease(unix.ByteSliceToString(u.Release[:]))
 }
 
 // libcPaths lists where distributions install the C library, most common first.

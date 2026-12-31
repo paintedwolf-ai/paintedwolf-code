@@ -163,7 +163,7 @@ func runRelaunchErrorMarkerHelper() int {
 	var openBeforeClose bool
 	relaunchErr := func() error {
 		defer func() { _ = marker.Close() }()
-		_, _, _, err := Relaunch("/nonexistent/lycaon-helper", nil, []byte("{}"), Network{Mode: NetworkDeny}, Channels{Marker: marker})
+		_, _, _, err := Relaunch("/nonexistent/lycaon-helper", nil, []byte("{}"), Network{Mode: NetworkDeny}, marker, nil, nil)
 		runtime.GC()
 		runtime.GC()
 		_, fdErr := unix.FcntlInt(uintptr(dupFD), unix.F_GETFD, 0)
@@ -201,7 +201,7 @@ func TestRelaunchErrorPreservesAndCallerClosesTemporaryMarker(t *testing.T) {
 
 func TestRelaunchRejectsMalformedPlan(t *testing.T) {
 	t.Parallel()
-	_, _, _, err := Relaunch("/nonexistent/lycaon-helper", nil, []byte("{not-json"), Network{Mode: NetworkDeny}, Channels{})
+	_, _, _, err := Relaunch("/nonexistent/lycaon-helper", nil, []byte("{not-json"), Network{Mode: NetworkDeny}, nil, nil, nil)
 	if err == nil {
 		t.Fatal("Relaunch accepted malformed plan JSON")
 	}

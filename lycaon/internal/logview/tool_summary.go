@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/ingestion"
-	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 // toolSummary produces a developer-readable one-line summary of a tool call paired
@@ -327,8 +326,8 @@ func receiptStr(r map[string]any, key string) string {
 
 // contentLines counts lines in a read-style result's content field.
 func contentLines(r map[string]any) int {
-	if c, ok := r["content"].(string); ok {
-		return textfile.CountLines(c)
+	if c, ok := r["content"].(string); ok && c != "" {
+		return strings.Count(c, "\n") + 1
 	}
 	return 0
 }

@@ -23,7 +23,6 @@ type Table struct {
 // Vocabulary is the platform vocabulary an entry may use.
 type Vocabulary struct {
 	Owners        map[string]bool
-	Tools         map[string]bool
 	EvidenceKinds map[string]bool
 }
 
@@ -51,14 +50,11 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		if !vocab.Owners[e.Owner] {
 			errs = append(errs, fmt.Errorf("record relation %s: owner %q is not a subsystem owner", name, e.Owner))
 		}
-		if e.RequiresTool != "" && !vocab.Tools[e.RequiresTool] {
-			errs = append(errs, fmt.Errorf("record relation %s: required tool %q is not a native tool", name, e.RequiresTool))
-		}
 		if e.Evidence.Kind != NoEvidence && !vocab.EvidenceKinds[e.Evidence.Kind] {
 			errs = append(errs, fmt.Errorf("record relation %s: unknown evidence kind %q", name, e.Evidence.Kind))
 		}
-		r := Relation{Name: name, Database: e.Database, Kind: e.Kind, Owner: e.Owner, ExecutionCapability: e.ExecutionCapability, RequiresTool: e.RequiresTool, WorkerRows: e.WorkerRows, Evidence: e.Evidence,
-			Untrusted: e.Untrusted, Persistable: *e.Persistable, Completeness: e.Completeness, Requires: e.Requires, Disambiguates: e.Disambiguates}
+		r := Relation{Name: name, Database: e.Database, Kind: e.Kind, Owner: e.Owner, ExecutionCapability: e.ExecutionCapability, Evidence: e.Evidence,
+			Untrusted: e.Untrusted, Persistable: *e.Persistable, Completeness: e.Completeness, Requires: e.Requires}
 		for _, col := range t.Columns {
 			if col.Hidden {
 				r.Arguments = append(r.Arguments, col.Name)
@@ -77,7 +73,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		}
 		all := append(slices.Clone(r.Columns), r.Arguments...)
 		named := slices.Concat(e.Evidence.Identity, e.Evidence.Content, e.Untrusted)
-		for _, q := range e.pins() {
+		for _, q := range e.Requires {
 			named = append(named, q.Column)
 		}
 		for _, f := range e.Fields {
@@ -98,7 +94,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		out = append(out, r)
 	}
 	for _, r := range out {
-		for _, q := range r.Pins() {
+		for _, q := range r.Requires {
 			src, ok := tables[q.From.Relation]
 			if !ok || src.Database != r.Database {
 				errs = append(errs, fmt.Errorf("record relation %s takes %s from %s, outside its database", r.Name, q.Column, q.From.Relation))

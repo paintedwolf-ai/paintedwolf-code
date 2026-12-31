@@ -68,7 +68,7 @@ func TestPreviewFitRequestLeavesCutoffsAndSessionUntouched(t *testing.T) {
 		transcriptStore: sessionStore.Transcript,
 		compactionStore: sessionStore.Compaction,
 		Compactor:       compaction.NewSimpleCompactor(cfg, nil),
-		recordsReadable: func(context.Context, *api.Session) bool { return true },
+		recallAvailable: func(context.Context, *api.Session) bool { return true },
 	}
 
 	tightBudgets := fixedWindowBudgets{window: 1200, output: 512, headroom: 128}

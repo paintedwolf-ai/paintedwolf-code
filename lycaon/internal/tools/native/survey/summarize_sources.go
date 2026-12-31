@@ -1,6 +1,7 @@
 package survey
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
-	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -83,12 +83,15 @@ func (g *summarySources) structureFromContent(ctx context.Context, display, root
 		Kind:          summarize.StructureKindFile,
 		Head:          head,
 		StartLine:     1,
-		LineCount:     textfile.CountLines(content),
+		LineCount:     strings.Count(string(content), "\n") + 1,
 		Language:      outline.Language,
 		OutlineSource: outline.Source,
 		RootID:        rootID,
 		ScopeRel:      scopeRel,
 		Parses:        outline.Parses,
+	}
+	if outline.TotalLines > 0 {
+		sc.LineCount = outline.TotalLines
 	}
 	lines := strings.Split(string(content), "\n")
 	for _, sym := range outline.Symbols {
@@ -183,11 +186,11 @@ func (g *summarySources) structureFromStream(ctx context.Context, abs, display, 
 	var head strings.Builder
 	var observed strings.Builder
 	digest := sha256.New()
-	var lines textfile.LineCounter
+	totalLines := 1
 	err := g.scanSummaryChunks(ctx, abs, chunkBytes, func(startLine int, chunk []byte) error {
 		_, _ = observed.Write(chunk)
 		_, _ = digest.Write(chunk)
-		lines.Add(chunk)
+		totalLines += bytes.Count(chunk, []byte{'\n'})
 		appendSummaryHead(&head, chunk, headLimit, headLines, &headLineCount)
 
 		outline, err := fileoutline.BuildContent(ctx, display, chunk, int64(len(chunk)))
@@ -226,7 +229,7 @@ func (g *summarySources) structureFromStream(ctx context.Context, abs, display, 
 	sc.Head = head.String()
 	sc.StartLine = 1
 	sc = summarize.FocusSource(ctx, g.rerank, g.task, sc, observed.String(), headLines)
-	sc.LineCount = int(lines.Lines())
+	sc.LineCount = totalLines
 	sc.ContentHash = hex.EncodeToString(digest.Sum(nil))
 	if ip := g.moduleImport(ctx, display); ip != "" {
 		sc.ImportPath = ip

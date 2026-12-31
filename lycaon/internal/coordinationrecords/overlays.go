@@ -28,13 +28,14 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 	var out []recordrelations.OverlayPathsRow
 	hidden := false
 	unreadable := false
-	excludedByID := false
 
+	top := d.topology()
 	for _, e := range entries {
 		overlayID := strings.TrimSpace(e.OverlayID)
 		workerID := strings.TrimSpace(e.WorkerID)
 		rootID := strings.TrimSpace(e.RootID)
-		if overlayID == "" {
+		p := cleanOverlayPath(e.Path)
+		if overlayID == "" || workerID == "" || p == "" {
 			unreadable = true
 			continue
 		}
@@ -44,22 +45,11 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		if filterWorker != "" && workerID != filterWorker {
 			continue
 		}
-		if d.IsWorker && workerID != d.WorkerID {
-			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.OverlayPaths, req, overlayID, workerID) {
-				excludedByID = true
-			}
-			continue
-		}
-		if workerID == "" {
-			unreadable = true
-			continue
-		}
-		p := cleanOverlayPath(e.Path)
-		if p == "" {
-			unreadable = true
-			continue
-		}
 		if filterRoot != "" && rootID != filterRoot {
+			continue
+		}
+		if !top.CanSeeCoordinationRow(recordrelations.OverlayPaths, workerID, "") {
+			hidden = true
 			continue
 		}
 		if d.VisibleRoots != nil && rootID != "" && !d.VisibleRoots[rootID] {
@@ -94,9 +84,7 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		}
 		return out[i].Path < out[j].Path
 	})
-	if withheld := recordrelations.WithheldWorkerRecord(recordrelations.OverlayPaths, req, excludedByID); len(withheld) > 0 {
-		gaps = append(gaps, withheld...)
-	} else if hidden && !slices.ContainsFunc(gaps, func(g recordrelations.Incomplete) bool { return g.Reason == recordrelations.ReasonWithheld }) {
+	if hidden && !slices.ContainsFunc(gaps, func(g recordrelations.Incomplete) bool { return g.Reason == recordrelations.ReasonWithheld }) {
 		gaps = append(gaps, d.gap(recordrelations.ReasonWithheld, true)...)
 	}
 	gaps = append(gaps, d.gap(recordrelations.ReasonUnreadable, unreadable)...)

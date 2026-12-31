@@ -23,26 +23,18 @@ func TestWorkerSummaryFeedbackSelectsFactsByHint(t *testing.T) {
 		"next_steps":        recovery,
 	}
 	for _, tc := range []struct {
-		code      policycode.Code
-		want      []string
-		unrelated []string
+		code            policycode.Code
+		want, unrelated string
 	}{
-		{policycode.WorkerSummaryNoArtifact, []string{recovery}, []string{handle}},
-		{policycode.WorkerEvidenceHandleUnknown, []string{handle, recovery}, nil},
+		{policycode.WorkerSummaryNoArtifact, recovery, handle},
+		{policycode.WorkerEvidenceHandleUnknown, handle, recovery},
 	} {
 		t.Run(tc.code.String(), func(t *testing.T) {
 			result := workercompletion.WorkerSummaryEvalResult{HintCode: tc.code, HintData: data}
 			text, err := result.FormatFeedback(t.Context(), hints)
 			testutil.FailErr(t, "format registry feedback", err)
-			for _, want := range append(tc.want, tc.code.String()) {
-				if !strings.Contains(text, want) {
-					t.Errorf("feedback for %s lacks %q: %q", tc.code, want, text)
-				}
-			}
-			for _, unrelated := range tc.unrelated {
-				if strings.Contains(text, unrelated) {
-					t.Errorf("feedback for %s carries another rule's fact %q: %q", tc.code, unrelated, text)
-				}
+			if !strings.Contains(text, tc.want) || strings.Contains(text, tc.unrelated) || !strings.Contains(text, tc.code.String()) {
+				t.Fatalf("feedback for %s must identify the code and select %q without %q, got %q", tc.code, tc.want, tc.unrelated, text)
 			}
 		})
 	}

@@ -14,7 +14,6 @@ import (
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -171,7 +170,7 @@ func (m *Service) recordBinding(sess *api.Session) func(context.Context, *tools.
 }
 
 // bindWorkerSubtree populates authoritative descendant worker and child session
-// identities for non-worker sessions from the worker records.
+// identities for non-worker sessions from the worker ledger.
 func (m *Service) bindWorkerSubtree(ctx context.Context, sess *api.Session, tctx *tools.ToolContext) error {
 	if m == nil || m.workers == nil || sess == nil || sess.IsWorkerChild() || strings.TrimSpace(sess.ID) == "" {
 		return nil
@@ -182,16 +181,19 @@ func (m *Service) bindWorkerSubtree(ctx context.Context, sess *api.Session, tctx
 	for len(queue) > 0 {
 		parentID := queue[0]
 		queue = queue[1:]
-		workers, err := m.workers.Workers(ctx, workerrecords.Actor{SessionID: parentID, Role: workerrecords.RoleCoordinator, PrincipalID: parentID})
+		tasks, err := m.workers.ListBySession(ctx, sess.ProjectID, parentID)
 		if err != nil {
 			return err
 		}
-		for _, worker := range workers {
-			if children == nil {
-				children = map[string]string{}
+		for _, task := range tasks {
+			wid := strings.TrimSpace(task.WorkerRecordID)
+			csid := strings.TrimSpace(task.ChildSessionID)
+			if wid != "" {
+				if children == nil {
+					children = map[string]string{}
+				}
+				children[wid] = csid
 			}
-			csid := worker.ChildSessionID
-			children[worker.ID] = csid
 			if csid != "" && !visited[csid] {
 				visited[csid] = true
 				queue = append(queue, csid)

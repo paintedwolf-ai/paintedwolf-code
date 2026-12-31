@@ -544,8 +544,8 @@ func TestSummarizeStreamsFileStructureInBoundedChunks(t *testing.T) {
 	if !ok {
 		t.Fatal("streamed structure was unavailable")
 	}
-	if want := 303; sc.LineCount != want {
-		t.Fatalf("line count = %d, want %d", sc.LineCount, want)
+	if sc.LineCount != strings.Count(body, "\n")+1 {
+		t.Fatalf("line count = %d", sc.LineCount)
 	}
 	foundLast := false
 	for _, symbol := range sc.Symbols {

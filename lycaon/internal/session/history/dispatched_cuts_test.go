@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -427,11 +428,11 @@ func TestDispatchedCutsDetectsInvalidationWatermarkAuthorityAndRetainedMutations
 		t.Fatalf("req2 missing summary removal receipt for history:summary:sum-inv: %+v", receipts2)
 	}
 
-	// 2. Rendering authority change (recordsReadable flipped) emits ReceiptRecoveryChanged.
-	svc.recordsReadable = func(context.Context, *api.Session) bool { return true }
+	// 2. Rendering authority change (recall flipped via offered tools) emits ReceiptRecoveryChanged.
 	req3, err := svc.FitRequest(ctx, sess, hist2, modelcall.CompletionRequest{
 		Model:      sess.Model,
 		Messages:   hist2,
+		Tools:      []tools.ToolMeta{{Name: "recall"}},
 		Provenance: &modelcall.PromptProvenance{AgentID: "coordinator"},
 	}, &dispatchedHookBudgets{window: 131072}, nil)
 	testutil.FailErr(t, "fit 3", err)
@@ -806,7 +807,7 @@ func TestShortenedRowReceiptsTable(t *testing.T) {
 				Generation: 1, CoveredThroughOrd: 1, CoveredThroughID: "u1",
 				Messages: []api.Message{makeCompactionSummaryMsg("sum-tbl", "Earlier summary.")},
 			}
-			out1, short1, err := spliceView(ctx, canonical1, viewSend1, "", 2)
+			out1, short1, err := spliceView(ctx, canonical1, viewSend1, "", 2, true)
 			testutil.FailErr(t, "splice send 1", err)
 			state1 := buildHistoryCutState(requestBuild{
 				view: view, key: key, work: markRow(canonical1[1]), workDim: cutoffLimitRows,
@@ -819,7 +820,7 @@ func TestShortenedRowReceiptsTable(t *testing.T) {
 				canonical2[1].Content = "Canonical content mutated in same step."
 				canonical2[1].Seq = 99
 			}
-			out2, short2, err := spliceView(ctx, canonical2, view, "", 4)
+			out2, short2, err := spliceView(ctx, canonical2, view, "", 4, true)
 			testutil.FailErr(t, "splice send 2", err)
 			if tc.mutateUnshortened {
 				for i := range out2 {

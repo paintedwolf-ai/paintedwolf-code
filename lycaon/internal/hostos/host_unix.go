@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-var declared = Capabilities{System: true, Identity: true, NumericOwnership: true, Machine: true}
+var declared = Capabilities{System: true, Identity: true, NumericOwnership: true}
 
 func platformSystem() (System, error) {
 	var name unix.Utsname

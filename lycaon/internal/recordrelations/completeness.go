@@ -1,7 +1,6 @@
 package recordrelations
 
 import (
-	"context"
 	"fmt"
 	"slices"
 )
@@ -16,7 +15,6 @@ const (
 	ReasonShallowHistory         IncompleteReason = "shallow_history"
 	ReasonLedgerUnavailable      IncompleteReason = "ledger_unavailable"
 	ReasonInventoryRevisionMoved IncompleteReason = "inventory_revision_moved"
-	ReasonUnobserved             IncompleteReason = "unobserved"
 	ReasonBudget                 IncompleteReason = "budget"
 	// ReasonWithheld says that rows this reader may not see were left out. It
 	// never says which.
@@ -38,7 +36,6 @@ var incompleteReasons = []IncompleteReason{
 	ReasonShallowHistory,
 	ReasonLedgerUnavailable,
 	ReasonInventoryRevisionMoved,
-	ReasonUnobserved,
 	ReasonBudget,
 	ReasonWithheld,
 	ReasonNotRetained,
@@ -46,9 +43,6 @@ var incompleteReasons = []IncompleteReason{
 	ReasonNotCompleted,
 	ReasonNotStarted,
 }
-
-// IncompleteReasons returns the closed set of typed incompleteness reasons.
-func IncompleteReasons() []IncompleteReason { return slices.Clone(incompleteReasons) }
 
 // ValidIncompleteReason reports whether r is in the closed reason set.
 func ValidIncompleteReason(r IncompleteReason) bool {
@@ -65,17 +59,15 @@ func (c Completeness) Allows(r IncompleteReason) bool {
 	}
 	switch c {
 	case DeliveryOnly:
-		return r == ReasonWithheld
+		return false
 	case RetainedBody:
 		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonWithheld || r == ReasonNotRetained || r == ReasonUnreadable || r == ReasonNotCompleted || r == ReasonNotStarted
 	case LedgerWindow:
 		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonLedgerUnavailable || r == ReasonWithheld || r == ReasonNotRetained
 	case GitHistory:
-		return r == ReasonShallowHistory || r == ReasonLedgerUnavailable || r == ReasonWithheld
+		return r == ReasonShallowHistory || r == ReasonLedgerUnavailable
 	case InventoryRevision:
 		return r == ReasonInventoryRevisionMoved || r == ReasonSettling || r == ReasonWithheld || r == ReasonNotRetained || r == ReasonNotCompleted || r == ReasonNotStarted
-	case HostSnapshot:
-		return r == ReasonUnobserved
 	default:
 		return false
 	}
@@ -95,25 +87,6 @@ type CoverageEntry struct {
 	Reason   IncompleteReason
 	Subject  string
 	Count    int64
-}
-
-// DistinctReasons lists each reason of entries once, in the closed set's order.
-func DistinctReasons(entries []CoverageEntry) []string {
-	var out []string
-	for _, reason := range IncompleteReasons() {
-		if slices.ContainsFunc(entries, func(e CoverageEntry) bool { return e.Reason == reason }) {
-			out = append(out, string(reason))
-		}
-	}
-	return out
-}
-
-// CompleteReader adapts a reader that returns every row in scope or fails.
-func CompleteReader[R any](read func(context.Context, Request) ([]R, error)) func(context.Context, Request) ([]R, []Incomplete, error) {
-	return func(ctx context.Context, req Request) ([]R, []Incomplete, error) {
-		rows, err := read(ctx, req)
-		return rows, nil, err
-	}
 }
 
 func validateIncomplete(rel Relation, items []Incomplete) ([]CoverageEntry, error) {
@@ -137,15 +110,3 @@ func validateIncomplete(rel Relation, items []Incomplete) ([]CoverageEntry, erro
 	}
 	return out, nil
 }
-
-// WorkLimitError reports a read of Relation that stopped at its work limit.
-// NarrowBy lists the columns the statement did not filter by equality and whose
-// filter makes the reader do less work.
-type WorkLimitError struct {
-	Relation Name
-	NarrowBy []string
-	Err      error
-}
-
-func (e *WorkLimitError) Error() string { return string(e.Relation) + ": " + e.Err.Error() }
-func (e *WorkLimitError) Unwrap() error { return e.Err }

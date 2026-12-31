@@ -1,8 +1,6 @@
 package compaction
 
 import (
-	"context"
-
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/requestframe"
@@ -16,21 +14,21 @@ const contextTrimNoticeID = "host-context-trim-notice"
 
 // DeterministicFitWithReserve also aims to leave reserve tokens free after a
 // required drop, so the cut it chooses can hold across later appends.
-func DeterministicFitWithReserve(ctx context.Context, cfg CompactionConfig, messages []ContextMessage, maxTokens, reserve int) []ContextMessage {
+func DeterministicFitWithReserve(cfg CompactionConfig, messages []ContextMessage, maxTokens, reserve int) []ContextMessage {
 	// Repeated fitting retains one notice even when a later pass fits.
 	trimmed := hasContextTrimNotice(messages)
 	messages = withoutContextTrimNotice(messages)
 	head, body := splitCompactionCheckpointHead(messages)
 	noticeCost := 0
 	if trimmed {
-		noticeCost = EstimateMessagesTokens([]ContextMessage{contextTrimNotice(ctx)})
+		noticeCost = EstimateMessagesTokens([]ContextMessage{contextTrimNotice()})
 	}
 	if maxTokens <= 0 || len(messages) == 0 || EstimateMessagesTokens(messages)+noticeCost <= maxTokens {
-		return assembleFit(ctx, head, body, trimmed)
+		return assembleFit(head, body, trimmed)
 	}
 
 	// Over budget here, so a notice is certain; reserve its cost before sizing.
-	budget := maxTokens - EstimateMessagesTokens(head) - EstimateMessagesTokens([]ContextMessage{contextTrimNotice(ctx)})
+	budget := maxTokens - EstimateMessagesTokens(head) - EstimateMessagesTokens([]ContextMessage{contextTrimNotice()})
 	reserveBudget := budget
 	if reserve > 0 {
 		reserveBudget = max(1, budget-reserve)
@@ -44,7 +42,7 @@ func DeterministicFitWithReserve(ctx context.Context, cfg CompactionConfig, mess
 
 	pinned := retainedDroppedRows(body, drop, kickBoundary)
 	kept := alignCompactionTail(body[drop:])
-	return assembleFit(ctx, head, joinRows(pinned, kept), trimmed || drop > 0)
+	return assembleFit(head, joinRows(pinned, kept), trimmed || drop > 0)
 }
 
 func retainedDroppedRows(body []ContextMessage, drop, kickBoundary int) []ContextMessage {
@@ -65,7 +63,7 @@ func joinRows(pinned, kept []ContextMessage) []ContextMessage {
 }
 
 // assembleFit places the trim notice after checkpoints and leading pinned rows.
-func assembleFit(ctx context.Context, head, body []ContextMessage, trimmed bool) []ContextMessage {
+func assembleFit(head, body []ContextMessage, trimmed bool) []ContextMessage {
 	out := make([]ContextMessage, 0, len(head)+len(body)+1)
 	out = append(out, head...)
 	if !trimmed {
@@ -76,7 +74,7 @@ func assembleFit(ctx context.Context, head, body []ContextMessage, trimmed bool)
 		lead++
 	}
 	out = append(out, body[:lead]...)
-	out = append(out, contextTrimNotice(ctx))
+	out = append(out, contextTrimNotice())
 	return append(out, body[lead:]...)
 }
 
@@ -234,7 +232,7 @@ func latestUserIntentIndex(body []ContextMessage) int {
 }
 
 // contextTrimNotice omits counts because later fitting passes may remove more rows.
-func contextTrimNotice(ctx context.Context) ContextMessage {
+func contextTrimNotice() ContextMessage {
 	return ContextMessage{
 		ID: contextTrimNoticeID,
 		ContextMessageProvenance: ContextMessageProvenance{
@@ -244,7 +242,7 @@ func contextTrimNotice(ctx context.Context) ContextMessage {
 			TrustTier:       api.ContentTrustTierTrusted,
 		},
 		Role:          string(api.MessageRoleSystem),
-		Content:       guidance.ContextTrimNotice(ctx),
+		Content:       guidance.ContextTrimNotice,
 		ContextPinned: true,
 	}
 }

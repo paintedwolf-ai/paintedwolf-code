@@ -80,14 +80,11 @@ type Relation struct {
 	Kind                Kind
 	Owner               string
 	ExecutionCapability ExecutionCapability
-	RequiresTool        string
-	WorkerRows          WorkerRows
 	Evidence            Evidence
 	Untrusted           []string
 	Persistable         bool
 	Completeness        Completeness
 	Requires            []Require
-	Disambiguates       []Require
 	// Columns are the visible DDL columns in order; Arguments are the hidden
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
@@ -134,13 +131,15 @@ type Request struct {
 	// contains, instead of only taking it from another relation's row.
 	Stated []string
 	// Columns names the columns the statement reads, or is nil when they are
-	// not known. A reader may leave any other column empty, and reports a
-	// missing fact only where it was asked for.
+	// not known. A reader may leave any other column empty.
 	Columns map[string]bool
 	// First is set when the statement needs only the first rows of an order.
 	// SQLite still orders and limits the rows, so a reader may ignore it.
 	First *First
 }
+
+// Reads reports whether the statement may read a column.
+func (r Request) Reads(column string) bool { return r.Columns == nil || r.Columns[column] }
 
 // States reports whether the statement itself contains a column's value.
 func (r Request) States(column string) bool { return slices.Contains(r.Stated, column) }
@@ -156,11 +155,6 @@ type First struct {
 type Order struct {
 	Column string
 	Desc   bool
-}
-
-// Reads reports whether the statement may read any of these columns.
-func (r Request) Reads(columns ...string) bool {
-	return r.Columns == nil || slices.ContainsFunc(columns, func(c string) bool { return r.Columns[c] })
 }
 
 // FilterRequiredError reports a read without a value it requires, or with an
@@ -202,15 +196,11 @@ type CodedError interface {
 	RejectData() map[string]any
 }
 
-// Pins lists the columns that together name one record of the relation.
-func (r Relation) Pins() []Require { return slices.Concat(r.Requires, r.Disambiguates) }
-
 // Example is a query of the right shape for a relation that requires a value:
-// each value that names the record comes from the newest row of its declared source.
+// each required value comes from the newest row of its declared source.
 // Names are catalog identifiers, never model text.
 func (r Relation) Example() string {
-	pins := r.Pins()
-	if len(pins) == 0 {
+	if len(r.Requires) == 0 {
 		return ""
 	}
 	type group struct {
@@ -220,8 +210,8 @@ func (r Relation) Example() string {
 		as      []string
 	}
 	var groups []*group
-	pin := make([]string, 0, len(pins))
-	for _, q := range pins {
+	pin := make([]string, 0, len(r.Requires))
+	for _, q := range r.Requires {
 		var g *group
 		for _, candidate := range groups {
 			if candidate.source == q.From.Relation && candidate.order == q.From.Order {

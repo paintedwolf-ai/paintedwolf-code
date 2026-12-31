@@ -15,7 +15,6 @@ import (
 	execpkg "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostos"
 	logview "github.com/lycaon/lycaon/internal/logview"
-	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 // writeClipboard is the pasteboard sink for an empty `|` pipe. Tests replace it.
@@ -110,7 +109,7 @@ func (m modelPipe) handlePipeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // runPipe sends the detail buffer to the clipboard (empty cmd) or to `$SHELL -c cmd`.
 func (m modelPipe) runPipe(cmd string) tea.Cmd {
 	text := m.pipeExport()
-	lines := textfile.CountLines(text)
+	lines := strings.Count(text, "\n")
 	if strings.TrimSpace(text) == "" {
 		return m.flashStatus("nothing to pipe")
 	}

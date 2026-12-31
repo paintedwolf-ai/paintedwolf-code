@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/howl/shell"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 // Ledger uses a dedicated private SQLite handle managed and cleared by the
@@ -44,9 +43,9 @@ type mapping struct {
 }
 
 func (inv Inventory) AvailableNamespace() string {
-	name := recordrelations.DefaultNamespace
+	name := "db"
 	for i := 2; inv.occupied(name); i++ {
-		name = fmt.Sprintf("%s_%d", recordrelations.DefaultNamespace, i)
+		name = fmt.Sprintf("db_%d", i)
 	}
 	return name
 }
@@ -156,19 +155,19 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return &mapping{entries: entries, records: Entry{Key: opaque(records, inv.Scope.Actor), Name: recordrelations.RecordsName, records: true}, namespace: ns}, nil
+	return &mapping{entries: entries, records: Entry{Key: opaque(records, inv.Scope.Actor), Name: RecordsName, records: true}, namespace: ns}, nil
 }
 
 // reserveRecords fails closed rather than suffixing: the records operand is
 // the same in every session. opaque length-prefixes each part, so this
 // three-part holder key never equals a root's two-part key.
 func reserveRecords(ctx context.Context, tx *sql.Tx, scope string) (string, error) {
-	key := opaque(scope, "", recordrelations.RecordsName)
-	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO reservations VALUES(?,?,?)", scope, recordrelations.RecordsName, key); err != nil {
+	key := opaque(scope, "", RecordsName)
+	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO reservations VALUES(?,?,?)", scope, RecordsName, key); err != nil {
 		return "", err
 	}
 	var holder string
-	if err := tx.QueryRowContext(ctx, "SELECT holder FROM reservations WHERE scope=? AND name=?", scope, recordrelations.RecordsName).Scan(&holder); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT holder FROM reservations WHERE scope=? AND name=?", scope, RecordsName).Scan(&holder); err != nil {
 		return "", err
 	}
 	if holder != key {

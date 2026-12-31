@@ -7,12 +7,11 @@ import (
 
 func TestCompletenessRulesValidateClosedReasons(t *testing.T) {
 	want := map[Completeness][]IncompleteReason{
-		DeliveryOnly:      {ReasonWithheld, ReasonBudget},
+		DeliveryOnly:      {ReasonBudget},
 		RetainedBody:      {ReasonSettling, ReasonUnrecordedHistory, ReasonWithheld, ReasonNotRetained, ReasonUnreadable, ReasonNotCompleted, ReasonNotStarted, ReasonBudget},
 		LedgerWindow:      {ReasonSettling, ReasonUnrecordedHistory, ReasonLedgerUnavailable, ReasonWithheld, ReasonNotRetained, ReasonBudget},
-		GitHistory:        {ReasonShallowHistory, ReasonLedgerUnavailable, ReasonWithheld, ReasonBudget},
+		GitHistory:        {ReasonShallowHistory, ReasonLedgerUnavailable, ReasonBudget},
 		InventoryRevision: {ReasonInventoryRevisionMoved, ReasonSettling, ReasonWithheld, ReasonNotRetained, ReasonNotCompleted, ReasonNotStarted, ReasonBudget},
-		HostSnapshot:      {ReasonUnobserved, ReasonBudget},
 	}
 	for _, rule := range completenessRules {
 		allowed := map[IncompleteReason]bool{}

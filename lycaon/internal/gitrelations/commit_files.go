@@ -3,7 +3,6 @@ package gitrelations
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -51,7 +50,40 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 	}
 
 	if shaVal, hasSHA := req.Equal["sha"]; hasSHA {
-		return r.commitFilesForSHA(ctx, repo.Root, view.tipSHA, shaVal, paths, req, gaps)
+		sha, ok := shaVal.(string)
+		if !ok || len(sha) != len(view.tipSHA) || !isCanonicalHex(sha) {
+			return nil, gaps, nil
+		}
+		if err := r.chargeCommit(ctx); err != nil {
+			return nil, nil, err
+		}
+		reachable, unreadable, err := r.isReachableFrom(ctx, repo.Root, sha, view.tipSHA)
+		if err != nil {
+			return nil, nil, err
+		}
+		if unreadable {
+			gaps = append(gaps, recordrelations.Incomplete{
+				Reason:  recordrelations.ReasonLedgerUnavailable,
+				Subject: sha,
+				Count:   1,
+			})
+			return nil, gaps, nil
+		}
+		if !reachable {
+			return nil, gaps, nil
+		}
+		diff, unreadable, err := r.diffCommitFiles(ctx, repo.Root, sha, paths)
+		if err != nil {
+			return nil, nil, err
+		}
+		if unreadable {
+			gaps = append(gaps, recordrelations.Incomplete{
+				Reason:  recordrelations.ReasonLedgerUnavailable,
+				Subject: sha,
+				Count:   1,
+			})
+		}
+		return diff.rows, r.unlisted(gaps, diff.unnameable), nil
 	}
 
 	limitArg := fmt.Sprintf("%d", r.cfg.MaxCommitFilesWork+1)
@@ -72,9 +104,6 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 	}
 	out, code, err := r.runBounded(ctx, repo.Root, revArgs)
 	if err != nil {
-		if errors.Is(err, ErrWorkBudget) {
-			return nil, nil, workLimit("git_commit_files", req, "sha", "path")
-		}
 		if isFatalError(ctx, err) {
 			return nil, nil, err
 		}
@@ -95,7 +124,7 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 	}
 	shas := strings.Fields(string(out))
 	if len(shas) > r.cfg.MaxCommitFilesWork {
-		return nil, nil, workLimit("git_commit_files", req, "sha", "path")
+		return nil, nil, ErrWorkBudget
 	}
 
 	var all []recordrelations.GitCommitFilesRow
@@ -113,12 +142,9 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 			continue
 		}
 		if err := r.chargeCommit(ctx); err != nil {
-			if errors.Is(err, ErrWorkBudget) {
-				return nil, nil, workLimit("git_commit_files", req, "sha", "path")
-			}
 			return nil, nil, err
 		}
-		diff, unreadable, err := r.diffCommitFiles(ctx, repo.Root, sha, paths, req)
+		diff, unreadable, err := r.diffCommitFiles(ctx, repo.Root, sha, paths)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -134,43 +160,6 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 		skipped += diff.unnameable
 	}
 	return all, r.unlisted(gaps, skipped), nil
-}
-
-func (r *Reader) commitFilesForSHA(ctx context.Context, repoRoot, tipSHA string, shaVal any, paths *changePaths, req recordrelations.Request, gaps []recordrelations.Incomplete) ([]recordrelations.GitCommitFilesRow, []recordrelations.Incomplete, error) {
-	sha, ok := shaVal.(string)
-	if !ok || len(sha) != len(tipSHA) || !isCanonicalHex(sha) {
-		return nil, gaps, nil
-	}
-	if err := r.chargeCommit(ctx); err != nil {
-		return nil, nil, err
-	}
-	reachable, unreadable, err := r.isReachableFrom(ctx, repoRoot, sha, tipSHA)
-	if err != nil {
-		return nil, nil, err
-	}
-	if unreadable {
-		gaps = append(gaps, recordrelations.Incomplete{
-			Reason:  recordrelations.ReasonLedgerUnavailable,
-			Subject: sha,
-			Count:   1,
-		})
-		return nil, gaps, nil
-	}
-	if !reachable {
-		return nil, gaps, nil
-	}
-	diff, unreadable, err := r.diffCommitFiles(ctx, repoRoot, sha, paths, req)
-	if err != nil {
-		return nil, nil, err
-	}
-	if unreadable {
-		gaps = append(gaps, recordrelations.Incomplete{
-			Reason:  recordrelations.ReasonLedgerUnavailable,
-			Subject: sha,
-			Count:   1,
-		})
-	}
-	return diff.rows, r.unlisted(gaps, diff.unnameable), nil
 }
 
 // commitDiff is one commit's visible files, and how many this host cannot name.
@@ -201,7 +190,7 @@ func commitDiffArgs(format, sha string) []string {
 	}
 }
 
-func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, sha string, paths *changePaths, req recordrelations.Request) (commitDiff, bool, error) {
+func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, sha string, paths *changePaths) (commitDiff, bool, error) {
 	statusOut, statusCode, err := r.runBounded(ctx, repoRoot, commitDiffArgs("--name-status", sha))
 	if err != nil {
 		if isFatalError(ctx, err) {
@@ -260,9 +249,6 @@ func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, sha string, path
 		diff.rows = append(diff.rows, row)
 	}
 	if err := r.chargeCommitFiles(ctx, len(diff.rows)); err != nil {
-		if errors.Is(err, ErrWorkBudget) {
-			return commitDiff{}, false, workLimit("git_commit_files", req, "sha", "path")
-		}
 		return commitDiff{}, false, err
 	}
 	return diff, false, nil

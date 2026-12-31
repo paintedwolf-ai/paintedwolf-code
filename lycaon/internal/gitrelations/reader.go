@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,7 +35,7 @@ const (
 
 // ErrWorkBudget reports that a Git relation scan exceeded its work or output
 // budget. It wraps graph.ErrLimit so the SQL shell classifies it as
-// BudgetExceeded. A WorkLimitError around it names the filters that help.
+// BudgetExceeded with a narrowing hint.
 var ErrWorkBudget = fmt.Errorf("git relation work budget exceeded: %w", graph.ErrLimit)
 
 // CommandRunner executes one hermetic read-only Git command in dir, streaming
@@ -118,11 +117,6 @@ func (r *Reader) Bind(readers *recordrelations.Readers) {
 	readers.GitCommitFiles = r.CommitFiles
 	readers.GitRefs = r.Refs
 	readers.GitStatus = r.Status
-}
-
-func workLimit(relation recordrelations.Name, req recordrelations.Request, columns ...string) error {
-	columns = slices.DeleteFunc(slices.Clone(columns), func(column string) bool { _, filtered := req.Equal[column]; return filtered })
-	return &recordrelations.WorkLimitError{Relation: relation, NarrowBy: columns, Err: ErrWorkBudget}
 }
 
 func (r *Reader) discover() (gitstate.RepoState, gitrepo.Repo, string) {

@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/promptattach/attacherr"
 	"github.com/lycaon/lycaon/internal/promptattach/format"
 	"github.com/lycaon/lycaon/internal/runeclamp"
-	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 // TruncationMarker formats the locked trailing truncation line.
@@ -26,6 +25,18 @@ func BodyHint(mime, path string) string {
 		return fmt.Sprintf("[full attachment content: command(command=%q) to query, or command(command=%q) for a line slice]", fmt.Sprintf("jq . %s", path), fmt.Sprintf("sed -n 1,80p %s", path))
 	}
 	return fmt.Sprintf("[full attachment content: command(command=%q) for a line slice, or command(command=%q) to search]", fmt.Sprintf("sed -n 1,80p %s", path), fmt.Sprintf("grep -n PATTERN %s", path))
+}
+
+// CountLines treats a trailing newline as a terminator.
+func CountLines(s string) int {
+	if s == "" {
+		return 0
+	}
+	n := strings.Count(s, "\n")
+	if !strings.HasSuffix(s, "\n") {
+		n++
+	}
+	return n
 }
 
 func truncatePrefix(text string, maxBytes int) (prefix string, kept int, truncated bool) {
@@ -63,7 +74,7 @@ func frameTextBlob(store blobstore.Store, blob blobstore.Blob, mime string, maxB
 	attrs := []string{fmt.Sprintf("bytes=%q", strconv.FormatInt(blob.Size, 10))}
 	// Truncated previews omit an unknown full line count.
 	if !truncated {
-		attrs = append(attrs, fmt.Sprintf("lines=%q", strconv.Itoa(textfile.CountLines(preview))))
+		attrs = append(attrs, fmt.Sprintf("lines=%q", strconv.Itoa(CountLines(preview))))
 	}
 	return frameWithHint(blob, mime, preview, truncated, blob.Size, int64(len(preview)), attrs), nil
 }
@@ -73,7 +84,7 @@ func frameExtract(blob blobstore.Blob, mime, text string, maxBytes int, extraAtt
 	preview, kept, truncated := truncatePrefix(text, maxBytes)
 	attrs := append([]string{
 		fmt.Sprintf("bytes=%q", strconv.Itoa(len(text))),
-		fmt.Sprintf("lines=%q", strconv.Itoa(textfile.CountLines(text))),
+		fmt.Sprintf("lines=%q", strconv.Itoa(CountLines(text))),
 	}, extraAttrs...)
 	return frameWithHint(blob, mime, preview, truncated, int64(len(text)), int64(kept), attrs)
 }
@@ -86,7 +97,7 @@ func frameSnippet(name, mime, body string, maxBytes int) string {
 	}
 	return FormatFence(name, mime, preview, truncated,
 		fmt.Sprintf("bytes=%q", strconv.Itoa(len(body))),
-		fmt.Sprintf("lines=%q", strconv.Itoa(textfile.CountLines(body))),
+		fmt.Sprintf("lines=%q", strconv.Itoa(CountLines(body))),
 	)
 }
 

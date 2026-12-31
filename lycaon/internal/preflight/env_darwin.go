@@ -3,19 +3,15 @@
 package preflight
 
 import (
-	"context"
-
 	"golang.org/x/sys/unix"
-
-	"github.com/lycaon/lycaon/internal/hostos"
 )
 
 // osComponent names the compared system version in floor verdicts.
 const osComponent = "macos"
 
-// osProductVersion reports the macOS product version.
+// osProductVersion reads the macOS marketing version from the kernel.
 var osProductVersion = func() (string, error) {
-	return hostos.Host{}.Version(context.Background())
+	return unix.Sysctl("kern.osproductversion")
 }
 
 // Darwin has no glibc, so the version probe has no C library to compare.

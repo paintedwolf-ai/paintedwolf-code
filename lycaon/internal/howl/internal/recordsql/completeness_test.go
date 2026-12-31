@@ -26,7 +26,6 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 		recordrelations.LedgerWindow:      recordrelations.ReasonSettling,
 		recordrelations.GitHistory:        recordrelations.ReasonShallowHistory,
 		recordrelations.InventoryRevision: recordrelations.ReasonInventoryRevisionMoved,
-		recordrelations.HostSnapshot:      recordrelations.ReasonUnobserved,
 	}
 	disallowedReason := map[recordrelations.Completeness]recordrelations.IncompleteReason{
 		recordrelations.DeliveryOnly:      recordrelations.ReasonShallowHistory,
@@ -34,7 +33,6 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 		recordrelations.LedgerWindow:      recordrelations.ReasonInventoryRevisionMoved,
 		recordrelations.GitHistory:        recordrelations.ReasonSettling,
 		recordrelations.InventoryRevision: recordrelations.ReasonShallowHistory,
-		recordrelations.HostSnapshot:      recordrelations.ReasonShallowHistory,
 	}
 	seenRules := map[recordrelations.Completeness]bool{}
 	testedRelations := 0

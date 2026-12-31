@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -130,7 +131,8 @@ func TestScriptBoundaries(t *testing.T) {
 	defer s.close(t.Context())
 	s.opts = Options{format: format{mode: "list", sep: "|"}}
 	text := "/*\nCREATE TABLE danger(id);\n.quit\n*/\nSELECT '" + strings.Repeat(";", 40000) + "';\n"
-	if err := s.script(t.Context(), strings.NewReader(text)); err != nil {
+	b := batch{src: bufio.NewReader(strings.NewReader(text)), bol: true}
+	if err := b.run(t.Context(), s); err != nil {
 		t.Fatalf("adversarial input: %v", err)
 	}
 	if s.statements != 1 || s.output != (outputUsage{delivered: outputSize{bytes: 40001, rows: 1}}) {

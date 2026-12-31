@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -53,7 +52,7 @@ func TestRecordsReadOnlyProjectionFactsAndNarrowing(t *testing.T) {
 		id := fmt.Sprintf("w%d", i)
 		roots = append(roots, workspace.Root{ID: id, Label: id, Variable: id, Authority: "one", Visible: true})
 		if i < toolrejection.DatabaseVisibleCap {
-			wantRoots = append(wantRoots, recordrelations.QuotedOperand("db", id+".db"))
+			wantRoots = append(wantRoots, workspace.QuotedOperand("db", id+".db"))
 		}
 	}
 	scope := workspace.Scope{Project: "p", Session: "s1", Actor: "agent"}
@@ -83,15 +82,13 @@ func TestRecordsReadOnlyProjectionFactsAndNarrowing(t *testing.T) {
 	}
 
 	writableReach := promptstest.StockToolReach(t, "command").WithProgramTable(
-		promptstest.DatabasePrograms(
-			recordrelations.Reach{},
+		toolreach.NewProgramTable(
 			map[string]bool{"sqlite3": true},
 			map[string]map[string]bool{"sqlite3": {"query": true, "session": true}},
 		),
 	)
 	readOnlyReach := promptstest.StockToolReach(t, "command").WithProgramTable(
-		promptstest.DatabasePrograms(
-			recordrelations.Reach{},
+		toolreach.NewProgramTable(
 			map[string]bool{"sqlite3": true},
 			map[string]map[string]bool{"sqlite3": {"query": true}},
 		),

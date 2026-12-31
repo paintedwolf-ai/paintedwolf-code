@@ -311,10 +311,6 @@ func TestRecordCompletenessCrossAliasCoverageAndRevocation(t *testing.T) {
 		t.Fatalf("expected 2 distinct statement-scoped snapshots for two peer reads, got %v (evidence=%+v)", snaps, s.result.Evidence)
 	}
 
-	if s.result.CoverageTable != "rec.coverage" || len(s.result.CoverageGaps()) != 1 {
-		t.Fatalf("two reads of one gap: table %q, gaps %+v, want rec.coverage and the gap once", s.result.CoverageTable, s.result.CoverageGaps())
-	}
-
 	// Reading rec.coverage exposes peer's gaps across the database boundary
 	// with the four public columns and includes rootB in evidence.
 	stdout.Reset()
@@ -581,14 +577,6 @@ func TestRecordCompletenessAllRulesMatrix(t *testing.T) {
 			readers: func(inc []recordrelations.Incomplete) *recordrelations.Readers {
 				return &recordrelations.Readers{ScanAccounting: func(context.Context, recordrelations.Request) ([]recordrelations.ScanAccountingRow, []recordrelations.Incomplete, error) {
 					return []recordrelations.ScanAccountingRow{{GroupId: "g1", Status: "ok"}}, inc, nil
-				}}
-			},
-		},
-		{
-			rule: recordrelations.HostSnapshot, rel: recordrelations.SystemInfo, table: "system_info", col: "os", reason: recordrelations.ReasonUnobserved,
-			readers: func(inc []recordrelations.Incomplete) *recordrelations.Readers {
-				return &recordrelations.Readers{SystemInfo: func(context.Context, recordrelations.Request) ([]recordrelations.SystemInfoRow, []recordrelations.Incomplete, error) {
-					return []recordrelations.SystemInfoRow{{Os: "linux"}}, inc, nil
 				}}
 			},
 		},

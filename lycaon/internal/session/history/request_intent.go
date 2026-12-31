@@ -10,12 +10,14 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 // prepareRequestHistory restores the active instruction before reserving its tokens.
 func prepareRequestHistory(ctx context.Context, service *Service, sess *api.Session, history []api.Message, req modelcall.CompletionRequest) ([]api.Message, modelcall.CompletionRequest, error) {
+	recall := toolreach.FromContext(ctx).Status("recall") == toolreach.Callable
 	var view *store.CompactionView
 	if service != nil && (service.sessionStore != nil && service.transcriptStore != nil && service.compactionStore != nil) && sess != nil {
 		readCtx, readSpan := observability.BeginBlockingPhase(ctx, observability.PhaseHistoryRead, observability.PhaseOwner{}, nil)
@@ -29,7 +31,7 @@ func prepareRequestHistory(ctx context.Context, service *Service, sess *api.Sess
 	}
 	projection := projectRequest(req.Messages, history)
 	rows := messageview.PreserveRequestIntent(projection.history, history)
-	rows, err := restoreRequestOmissions(ctx, view, history, rows)
+	rows, err := restoreRequestOmissions(ctx, view, history, rows, recall)
 	if err != nil {
 		return nil, req, err
 	}
@@ -50,7 +52,7 @@ func validateRequestIntent(source, messages []api.Message) error {
 	return fmt.Errorf("fitted request lost active instruction %q", intent.ID)
 }
 
-func restoreRequestOmissions(ctx context.Context, view *store.CompactionView, source, rows []api.Message) ([]api.Message, error) {
+func restoreRequestOmissions(ctx context.Context, view *store.CompactionView, source, rows []api.Message, recall bool) ([]api.Message, error) {
 	isCoverage := func(r api.Message) bool {
 		return r.RequestAssembly.Role == requestframe.HistoryCoverage || messageview.IsHistoryCoverageNotice(r)
 	}
@@ -70,13 +72,13 @@ func restoreRequestOmissions(ctx context.Context, view *store.CompactionView, so
 				err    error
 			)
 			if ok {
-				notice, err = omissionNotice(ctx, existing.ID, from, through)
+				notice, err = omissionNoticeForRecall(ctx, recall, existing.ID, from, through)
 			} else {
 				var covered int64
 				if view != nil {
 					covered = view.CoveredThroughOrd
 				}
-				notice, err = omissionFallbackNotice(ctx, existing.ID, covered)
+				notice, err = omissionFallbackNoticeForRecall(ctx, recall, existing.ID, covered)
 			}
 			if err != nil {
 				return nil, err
@@ -96,7 +98,7 @@ func restoreRequestOmissions(ctx context.Context, view *store.CompactionView, so
 	if len(intervals) == 0 {
 		return rows, nil
 	}
-	notices, err := renderOmissionNoticesForIntervals(ctx, intervals, false)
+	notices, err := renderOmissionNoticesForIntervals(ctx, recall, intervals, false)
 	if err != nil {
 		return nil, err
 	}

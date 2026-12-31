@@ -312,9 +312,7 @@ func (e *Capabilities) authorizeMissingSocketGrants(
 		predicted.Socket.SocketScopes = maps.Clone(scopes)
 		review := e.buildDirectIPApprovalReview(ctx, tool, args, predicted, capReq.DirectIP.DeclaredDestinations)
 		if e.directIPRuntime == nil || !e.directIPRuntime.Authorized(tc.PermitIdentity(), review.Lease.ActionDigest) {
-			if e.directIPLeaseCovers(review.Action, review.Lease) {
-				e.issueLeasedDirectIPPermit(review.Action, predicted, review.Lease)
-			} else {
+			if !e.directIPLeaseAuthorizes(review.Action, predicted, review.Lease) {
 				direct = &review
 			}
 		}

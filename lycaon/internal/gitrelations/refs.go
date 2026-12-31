@@ -3,9 +3,7 @@ package gitrelations
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitstate"
@@ -65,15 +63,9 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 		return nil, gaps, nil
 	}
 
-	// A pattern also matches the refs below it. Git keeps none below a ref that
-	// exists, so the first match is the named ref or there is none.
-	count := r.cfg.MaxRefs + 1
-	if hasNameFilter {
-		count = 1
-	}
 	args := []string{
 		"for-each-ref",
-		fmt.Sprintf("--count=%d", count),
+		fmt.Sprintf("--count=%d", r.cfg.MaxRefs+1),
 		"--format=%(refname)%00%(objectname)%00%(HEAD)%00",
 	}
 	if hasNameFilter {
@@ -89,9 +81,6 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 
 	out, code, err := r.runBounded(ctx, repo.Root, args)
 	if err != nil {
-		if errors.Is(err, ErrWorkBudget) {
-			return nil, nil, workLimit("git_refs", req, "name")
-		}
 		if isFatalError(ctx, err) {
 			return nil, nil, err
 		}
@@ -112,11 +101,8 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 	}
 
 	rows, malformed := parseForEachRefZ(r.cfg.RootID, out, view)
-	if hasNameFilter {
-		rows = slices.DeleteFunc(rows, func(row recordrelations.GitRefsRow) bool { return row.Name != nameFilter })
-	}
 	if len(rows) > r.cfg.MaxRefs {
-		return nil, nil, workLimit("git_refs", req, "name")
+		return nil, nil, ErrWorkBudget
 	}
 	if malformed {
 		gaps = append(gaps, recordrelations.Incomplete{
@@ -128,7 +114,7 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 
 	if !hasNameFilter && view.detached && view.tipSHA != "" {
 		if len(rows) >= r.cfg.MaxRefs {
-			return nil, nil, workLimit("git_refs", req, "name")
+			return nil, nil, ErrWorkBudget
 		}
 		rows = append(rows, recordrelations.GitRefsRow{
 			RootId: r.cfg.RootID,

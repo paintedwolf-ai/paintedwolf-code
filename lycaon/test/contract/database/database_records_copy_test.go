@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -20,7 +21,7 @@ func TestOneCommandCannotSaveWhatItReadFromATranscript(t *testing.T) {
 			},
 		}
 	}
-	records, root := `"$db/`+recordrelations.RecordsName+`"`, `"$db/root.db"`
+	records, root := `"$db/`+workspace.RecordsName+`"`, `"$db/root.db"`
 	read := `sqlite3 ` + records + ` 'SELECT body FROM messages'`
 	save := func(table string) string {
 		return `sqlite3 ` + root + ` "CREATE TABLE ` + table + `(x); INSERT INTO ` + table + ` VALUES ('private words')"`

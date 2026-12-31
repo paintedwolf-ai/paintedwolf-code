@@ -39,27 +39,16 @@ const (
 	reportSettledUnavailable = 0xfd
 )
 
-// Channels connect a relaunched helper to the launch it belongs to.
-type Channels struct {
-	// Marker is the lineage marker, when there is one. The outer helper keeps
-	// it, so the broker attributes the connections it forwards to the action.
-	Marker *os.File
-	// Refusals receives each refused socket call when it is set.
-	Refusals *os.File
-	// Inherited follow the helper's fixed descriptors, from InheritedStartFD.
-	Inherited []*os.File
-	// Helpers receives the sandbox's own processes, which stay beside the
-	// target and cannot be inspected, before the target can start.
-	Helpers func(pids []int)
-}
-
 // Relaunch runs the helper again as PID 1 of fresh user, mount, PID, and
-// network namespaces, hands it the plan over an inherited pipe, serves what it
-// hands back over the control socket, and relays signals and exit status until
-// it ends. The returned signal, when set, killed the target and should end this process
+// network namespaces, hands it the plan over an inherited pipe and the lineage
+// marker when there is one, serves what it hands back over the control
+// socket, and relays signals and exit status until it ends. This process keeps
+// the marker, so the broker attributes the connections it forwards to the
+// action, and reports each refused socket call to refusals when it is set. The
+// returned signal, when set, killed the target and should end this process
 // the same way. ended counts live processes still in the launch's PID namespace
 // when the target exited.
-func Relaunch(self string, args []string, plan []byte, network Network, channels Channels) (code int, sig syscall.Signal, ended int, err error) {
+func Relaunch(self string, args []string, plan []byte, network Network, marker, refusals *os.File, inherited []*os.File) (code int, sig syscall.Signal, ended int, err error) {
 	var parsed Plan
 	if err := json.Unmarshal(plan, &parsed); err != nil {
 		return 0, 0, 0, fmt.Errorf("decode plan: %w", err)
@@ -67,7 +56,7 @@ func Relaunch(self string, args []string, plan []byte, network Network, channels
 	// Keep marker alive for the full lifetime of Relaunch so any caller-owned
 	// *os.File finalizer cannot close the outer helper's lineage marker while
 	// the forwarder is dialing the egress broker.
-	defer runtime.KeepAlive(channels.Marker)
+	defer runtime.KeepAlive(marker)
 	// The parent-death signal is tied to the thread that forks.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -98,8 +87,8 @@ func Relaunch(self string, args []string, plan []byte, network Network, channels
 	}
 	// A nil *os.File stored in the interface would not read as no feed.
 	var lines io.Writer
-	if channels.Refusals != nil {
-		lines = channels.Refusals
+	if refusals != nil {
+		lines = refusals
 	}
 	sup, err := newSupervisor(control, parsed.Filesystem, network, lines)
 	if err != nil {
@@ -112,12 +101,12 @@ func Relaunch(self string, args []string, plan []byte, network Network, channels
 	}
 	defer sup.close()
 	// A nil marker leaves its descriptor closed in the child.
-	cmd.ExtraFiles = append([]*os.File{read, channels.Marker, reportWrite, controlChild}, channels.Inherited...)
+	cmd.ExtraFiles = append([]*os.File{read, marker, reportWrite, controlChild}, inherited...)
 	cmd.SysProcAttr = namespaceAttr()
 	events := notifyForwarded()
 	defer signal.Stop(events)
 	err = cmd.Start()
-	for _, file := range channels.Inherited {
+	for _, file := range inherited {
 		_ = file.Close()
 	}
 	_ = read.Close()
@@ -127,7 +116,6 @@ func Relaunch(self string, args []string, plan []byte, network Network, channels
 		_ = write.Close()
 		return 0, 0, 0, classifyLaunch(err, sysctlIs(appArmorUsernsSysctl, 1))
 	}
-	sup.helpers, sup.announce = []int{cmd.Process.Pid}, channels.Helpers
 	go sup.serve()
 	go func() {
 		defer func() { _ = write.Close() }()

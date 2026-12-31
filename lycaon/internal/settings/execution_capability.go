@@ -21,16 +21,12 @@ func (g *RuleApprovalGate) executionCapabilityCovers(action hitl.ProposedAction)
 	}
 	now := time.Now()
 	for _, capability := range capabilities {
-		allowing := []string{capability}
-		if spec, ok := hitl.ExecutionCapabilitySpecFor(capability); ok && spec.Within != "" {
-			allowing = append(allowing, string(spec.Within))
-		}
-		if slices.ContainsFunc(action.Execution.AuthorizedExecutionCapabilities, func(authorized string) bool { return slices.Contains(allowing, authorized) }) {
+		if slices.Contains(action.Execution.AuthorizedExecutionCapabilities, capability) {
 			continue
 		}
 		if !slices.ContainsFunc(live, func(grant hitl.ApprovalGrant) bool {
 			return grant.Predicate.Category == hitl.ApprovalGrantCategoryExecutionCapability &&
-				slices.Contains(allowing, grant.Predicate.Pattern) &&
+				grant.Predicate.Pattern == capability &&
 				grant.Scope == hitl.ApprovalGrantScopeChat &&
 				grant.ProjectID == action.Scope.ProjectID &&
 				grant.ChatSessionID == action.Scope.ChatSession() &&

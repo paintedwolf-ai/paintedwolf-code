@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
@@ -54,10 +53,6 @@ func (w overlayWiringWorkspace) RootCount(_ context.Context, _ *api.Session) int
 	return len(w.roots)
 }
 
-func (w overlayWiringWorkspace) DatabaseFrame(context.Context, *api.Session, string) (*workspace.Frame, error) {
-	return nil, nil
-}
-
 func (w overlayWiringWorkspace) SettingsRoots(_ context.Context, _ *api.Session) []string {
 	return append([]string(nil), w.settingsRoots...)
 }
@@ -86,10 +81,6 @@ func (w overlayAuthoritylessWorkspace) SettingsPath(context.Context, *api.Sessio
 
 func (w overlayAuthoritylessWorkspace) RootCount(context.Context, *api.Session) int {
 	return len(w.settingsRoots)
-}
-
-func (w overlayAuthoritylessWorkspace) DatabaseFrame(context.Context, *api.Session, string) (*workspace.Frame, error) {
-	return nil, nil
 }
 
 func (w overlayAuthoritylessWorkspace) SettingsRoots(context.Context, *api.Session) []string {

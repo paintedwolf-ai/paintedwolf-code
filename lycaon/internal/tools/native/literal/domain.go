@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/survey"
+	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
@@ -190,7 +191,7 @@ func captureWindowDocumentIdentity(ctx context.Context, tc tools.ToolContext, ro
 	if err != nil || !open || doc.ID == "" || doc.Revision <= 0 {
 		return "", 0
 	}
-	lines := textfile.SplitLines(doc.Text)
+	lines := toolkit.SplitLines(doc.Text)
 	if !tools.MatchesWholeDocumentWindow(doc, lines, startLine, endLine, body) {
 		return "", 0
 	}

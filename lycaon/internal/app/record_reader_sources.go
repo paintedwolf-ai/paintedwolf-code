@@ -190,7 +190,6 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 	}
 
 	var authorizedHandles map[string]bool
-	peerOwners := map[string]string{}
 	if s.isWorker {
 		workerActor := actor
 		if s.childSessionID != "" {
@@ -219,16 +218,7 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 			}
 		}
 		for _, task := range tasks {
-			wid := strings.TrimSpace(task.WorkerRecordID)
-			if wid != s.workerID && !ownedJobs[strings.TrimSpace(task.ID)] {
-				if wid != "" {
-					if h := strings.TrimSpace(task.ResultHandle); h != "" {
-						peerOwners[h] = wid
-					}
-					if ov := strings.TrimSpace(task.OverlayID); ov != "" {
-						peerOwners[ov] = wid
-					}
-				}
+			if strings.TrimSpace(task.WorkerRecordID) != s.workerID && !ownedJobs[strings.TrimSpace(task.ID)] {
 				continue
 			}
 			if h := strings.TrimSpace(task.ResultHandle); h != "" {
@@ -253,14 +243,10 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 		if id == "" || (filterOverlay != "" && id != filterOverlay) {
 			continue
 		}
-		// Prove worker ownership from positive task/round bindings before calling
-		// Result so denied peers never load manifests and only affect completeness
-		// when queried by exact id.
 		if s.isWorker && !authorizedHandles[id] {
-			out = append(out, coordinationrecords.OverlayPathEntry{
-				OverlayID: id,
-				WorkerID:  peerOwners[id],
-			})
+			if filterWorker == "" || filterWorker != s.workerID {
+				hidden = true
+			}
 			continue
 		}
 		ref, err := s.records.Result(ctx, actor, id)
@@ -576,11 +562,11 @@ func projectReviewBindingSubject(ctx context.Context, binding reviewcoverage.Bin
 }
 
 // resolveReviewPathRoot binds a review fact path to its root. Only workers write
-// labels, so a path that a scan names has none. A bare path belongs to the one
-// root all of folders name, or to none.
+// labels: a fact of scans alone has none. A bare path belongs to the one root all
+// of folders name, or to none.
 func resolveReviewPathRoot(fact reviewcoverage.Fact, raw string, folders []string, roots []projectroot.RootRef) (rootID, rel string) {
 	bind := projectroot.BindRecordedPath
-	if len(fact.Scans) > 0 {
+	if len(fact.Scans) > 0 && len(fact.Tasks) == 0 {
 		bind = projectroot.BindUnlabeledPath
 	}
 	rootID, rel, bare := bind(roots, raw)
