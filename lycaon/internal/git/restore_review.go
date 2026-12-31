@@ -142,9 +142,9 @@ func prepareRestoreReview(ctx context.Context, dir, source string, staged, workt
 // readIndexTree names the tree of the checkout's index. It reads a copy,
 // because Git rewrites the index it makes a tree of.
 func (r *restoreReview) readIndexTree(ctx context.Context, dir string) (string, error) {
-	repo, ok := gitrepo.Discover(dir)
-	if !ok {
-		return "", ErrNotRepository
+	repo, err := gitrepo.Discover(dir)
+	if err != nil {
+		return "", err
 	}
 	opts := hermeticOpts(0)
 	opts.IndexFile = filepath.Join(r.scratch, "live.index")

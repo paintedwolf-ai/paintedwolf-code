@@ -15,13 +15,13 @@ import (
 )
 
 // probeEngine answers the engine protocol from a shell script: hello, then a
-// turn-load decision that loads web_search and task.
+// turn-load decision that loads web_search and fetch_url.
 const probeEngine = `#!/bin/sh
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
     *'"method":"hello"'*) printf '{"id":%s,"engine":{"name":"fake-bialy","model":"test","device":"vulkan:0","adapter":"Fake GPU","probe_ms":265.5,"head":"turn-load"}}\n' "$id" ;;
-    *'"method":"decide"'*) printf '{"id":%s,"answers":{"tools":{"type":"multi","probabilities":{"web_search":0.9,"task":0.8},"confidence":0.9}}}\n' "$id" ;;
+    *'"method":"decide"'*) printf '{"id":%s,"answers":{"tools":{"type":"multi","probabilities":{"web_search":0.9,"fetch_url":0.8},"confidence":0.9}}}\n' "$id" ;;
     *) printf '{"id":%s,"error":"unknown method"}\n' "$id" ;;
   esac
 done
@@ -74,8 +74,8 @@ func TestDecideProbeAnswersThroughTheEngine(t *testing.T) {
 	if report.Decision.Abstained || report.Decision.Failure != "" {
 		t.Fatalf("decision = %+v, want an answered decision", report.Decision)
 	}
-	if len(report.Decision.Tools) != 2 || report.Decision.Tools["web_search"] != 0.9 || report.Decision.Tools["task"] != 0.8 {
-		t.Fatalf("tools = %+v, want web_search and task loaded", report.Decision.Tools)
+	if len(report.Decision.Tools) != 2 || report.Decision.Tools["web_search"] != 0.9 || report.Decision.Tools["fetch_url"] != 0.8 {
+		t.Fatalf("tools = %+v, want web_search and fetch_url loaded", report.Decision.Tools)
 	}
 	if strings.Contains(out, `"candidates"`) {
 		t.Fatal("probe echoed the scored candidate set")

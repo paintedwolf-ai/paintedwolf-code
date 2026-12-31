@@ -294,6 +294,10 @@ func LoadMergedScannerConfig(moduleRoot, projectDir, homeDir string) (*ScannerCo
 
 // LoadMergedScannerCatalog merges catalogs and returns rejected trust-gate rows.
 func LoadMergedScannerCatalog(moduleRoot, projectDir, homeDir string) (*ScannerConfig, []RejectedRow, error) {
+	return loadScannerCatalog(moduleRoot, projectDir, homeDir, loadOptionalScannerConfig)
+}
+
+func loadScannerCatalog(moduleRoot, projectDir, homeDir string, load func(string) (*ScannerConfig, error)) (*ScannerConfig, []RejectedRow, error) {
 	moduleRoot = strings.TrimSpace(moduleRoot)
 	if moduleRoot == "" {
 		return nil, nil, fmt.Errorf("module root required")
@@ -310,7 +314,7 @@ func LoadMergedScannerCatalog(moduleRoot, projectDir, homeDir string) (*ScannerC
 		return nil, nil, fmt.Errorf("bundled scanners: %w", err)
 	}
 
-	userCfg, err := loadOptionalScannerConfig(UserScannersPath(homeDir))
+	userCfg, err := load(UserScannersPath(homeDir))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -320,7 +324,7 @@ func LoadMergedScannerCatalog(moduleRoot, projectDir, homeDir string) (*ScannerC
 	// person's lines had no effect instead of silently omitting them.
 	var projectRejected []RejectedRow
 	if projectDir = strings.TrimSpace(projectDir); projectDir != "" {
-		projectCfg, err = loadOptionalScannerConfig(ProjectScannersPath(projectDir))
+		projectCfg, err = load(ProjectScannersPath(projectDir))
 		if err != nil {
 			projectCfg = nil
 			projectRejected = append(projectRejected, RejectedRow{

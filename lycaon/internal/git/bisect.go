@@ -53,9 +53,9 @@ type BisectStep struct {
 var bisectFiles = []string{"BISECT_START", "BISECT_TERMS", "BISECT_NAMES", "BISECT_LOG", "BISECT_EXPECTED_REV", "BISECT_ANCESTORS_OK", "BISECT_RUN", "BISECT_FIRST_PARENT", "BISECT_HEAD"}
 
 func bisectPath(_ context.Context, dir, name string) (string, error) {
-	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.GitDir == "" {
-		return "", ErrNotRepository
+	repo, err := gitrepo.Discover(dir)
+	if err != nil {
+		return "", err
 	}
 	return filepath.Join(repo.GitDir, name), nil
 }
@@ -114,8 +114,8 @@ func ReadBisect(ctx context.Context, dir string) (BisectState, error) {
 // readBisectRefsFast reports false when Git has to answer. A ref that is no
 // ordinary file is an error, as Git would wait for a pipe there.
 func readBisectRefsFast(dir string, state *BisectState) (bool, error) {
-	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.GitDir == "" || repo.CommonDir == "" {
+	repo, _ := gitrepo.Discover(dir)
+	if repo.GitDir == "" || repo.CommonDir == "" {
 		return false, nil
 	}
 	if hasBisect, err := packedRefsHave(repo.CommonDir, "refs/bisect/"); err != nil || hasBisect {
@@ -231,9 +231,9 @@ func writeBisect(effect gitstate.Effect, dir string, files map[string]string, ap
 			return err
 		}
 	}
-	repo, hasRepo := gitrepo.Discover(dir)
+	repo, repoErr := gitrepo.Discover(dir)
 	for ref, oid := range refs {
-		if hasRepo && repo.CommonDir != "" && strings.HasPrefix(ref, "refs/bisect/") && !strings.Contains(ref, "..") && validObjectID(oid) {
+		if repoErr == nil && repo.CommonDir != "" && strings.HasPrefix(ref, "refs/bisect/") && !strings.Contains(ref, "..") && validObjectID(oid) {
 			if _, err := fseffect.Replace(fseffect.ReplaceRequest{Location: fseffect.Location{Root: repo.WorktreeStorageDir(), Rel: filepath.FromSlash(ref)}, Source: strings.NewReader(oid + "\n"), Mode: 0o644, DirMode: 0o755, PreserveMode: true}); err == nil {
 				continue
 			}
@@ -291,8 +291,8 @@ var clearBisectRefsAfterReadDir func()
 // clearBisectRefsFast deletes loose marks without Git. cleared is false if Git has to
 // delete what is left.
 func clearBisectRefsFast(dir string) (deleted []BisectMark, cleared bool) {
-	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.GitDir == "" || repo.CommonDir == "" {
+	repo, err := gitrepo.Discover(dir)
+	if err != nil || repo.GitDir == "" || repo.CommonDir == "" {
 		return nil, false
 	}
 	if hasBisect, err := packedRefsHave(repo.CommonDir, "refs/bisect/"); err != nil || hasBisect {
@@ -502,7 +502,7 @@ var commitSubjectCache sync.Map // string -> string
 // commit HEAD is detached at.
 func BisectStart(ctx context.Context, dir string) (string, error) {
 	if ctx.Err() == nil {
-		if repo, ok := gitrepo.Discover(dir); ok && repo.GitDir != "" {
+		if repo, err := gitrepo.Discover(dir); err == nil && repo.GitDir != "" {
 			if line, err := readHead(repo); err == nil {
 				if ref, ok := headSymref(line); ok {
 					if branch, ok := strings.CutPrefix(ref, branchRefPrefix); ok && branch != "" {
