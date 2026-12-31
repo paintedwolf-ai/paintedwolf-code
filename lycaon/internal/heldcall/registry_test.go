@@ -284,11 +284,20 @@ func TestSettledResultsAreRetainedUpToTheBound(t *testing.T) {
 		handles = append(handles, outcome.Handle)
 		waitSettled(t, registry, outcome.Handle)
 	}
-	if _, err := registry.Status("s", handles[0]); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("oldest result error = %v, want it evicted", err)
+	for i := range 3 {
+		if _, err := registry.Status("s", handles[i]); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("evicted result %d error = %v, want ErrNotFound", i, err)
+		}
 	}
-	if _, err := registry.Status("s", handles[len(handles)-1]); err != nil {
-		testutil.FailErr(t, "newest result", err)
+	for i := 3; i < len(handles); i++ {
+		want := string(rune('a' + i))
+		st, err := registry.Status("s", handles[i])
+		if err != nil {
+			t.Fatalf("retained result %d (%s) error = %v", i, want, err)
+		}
+		if st.Running || st.Settled == nil || st.Settled.Outcome != api.ToolResultOutcomeCompleted || st.Settled.Content != want {
+			t.Fatalf("retained result %d = %+v, want completed with content %q", i, st, want)
+		}
 	}
 }
 
