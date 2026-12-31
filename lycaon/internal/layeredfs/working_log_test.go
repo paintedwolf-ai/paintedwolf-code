@@ -356,7 +356,7 @@ func TestResumeRefusesUnknownFormatAndDamagedMiddleRecordWithoutDeletingWork(t *
 		exit(c)
 
 		logPath := filepath.Join(f.backing, "journal", workingLogName)
-		workDir := filepath.Join(f.backing, "work")
+		workDir := filepath.Join(f.backing, "working")
 		workBefore := listWorkFiles(t, workDir)
 		rawBefore, err := os.ReadFile(logPath)
 		testutil.FailErr(t, "read log", err)
@@ -388,7 +388,7 @@ func TestResumeRefusesUnknownFormatAndDamagedMiddleRecordWithoutDeletingWork(t *
 		exit(c)
 
 		logPath := filepath.Join(f.backing, "journal", workingLogName)
-		workDir := filepath.Join(f.backing, "work")
+		workDir := filepath.Join(f.backing, "working")
 		workBefore := listWorkFiles(t, workDir)
 		raw, err := os.ReadFile(logPath)
 		testutil.FailErr(t, "read log", err)
@@ -414,29 +414,22 @@ func TestResumeRefusesUnknownFormatAndDamagedMiddleRecordWithoutDeletingWork(t *
 	})
 }
 
-type staticGitInterceptor struct {
-	gitDir string
-}
-
-func (g staticGitInterceptor) InterceptGitAccess(_ string, qpath QualifiedPath, _ bool) (GitInterceptOutcome, error) {
-	if qpath.Rel == ".git" {
-		return GitInterceptOutcome{Intercepted: true, RedirectRoot: g.gitDir}, nil
-	}
-	if sub, ok := filepath.Rel(".git", filepath.FromSlash(qpath.Rel)); ok == nil && sub != ".." && sub[0] != '.' {
-		return GitInterceptOutcome{Intercepted: true, RedirectRoot: g.gitDir, RedirectRel: filepath.ToSlash(sub)}, nil
-	}
-	return GitInterceptOutcome{}, nil
-}
-
 func TestFailedRepositoryRenamePreservesBothNamesAndReplayableIdentities(t *testing.T) {
-	f := newLogFixture(t, workerSeed)
-	gitDir := filepath.Join(t.TempDir(), "private-git")
-	testutil.FailErr(t, "mkdir refs/heads", os.MkdirAll(filepath.Join(gitDir, "refs", "heads"), 0o755))
-
+	f := newLogFixture(t, map[string]string{".git/refs/heads/seed": "oid-seed\n"})
+	dstHost := filepath.Join(f.trunk, ".git", "refs", "heads", "b")
+	aside := dstHost + ".aside"
+	// A folder that is not empty takes b's place just before the host move, which then fails even as
+	// root. Moving b aside keeps it the file the log names.
 	cfg := f.config()
-	cfg.GitInterceptor = staticGitInterceptor{gitDir: gitDir}
+	cfg.FaultHooks = &FaultHooks{NamespacePreCommitHook: func(op string, _ QualifiedPath) {
+		if op == "rename" {
+			testutil.FailErr(t, "move host b aside", os.Rename(dstHost, aside))
+			testutil.FailErr(t, "block host b", os.MkdirAll(filepath.Join(dstHost, "blocker"), 0o755))
+		}
+	}}
 	c, err := New(cfg)
-	testutil.FailErr(t, "New core with git interceptor", err)
+	testutil.FailErr(t, "New", err)
+	f.withGitInPlace(c)
 
 	qpA := primary(".git/refs/heads/a")
 	qpB := primary(".git/refs/heads/b")
@@ -450,19 +443,12 @@ func TestFailedRepositoryRenamePreservesBothNamesAndReplayableIdentities(t *test
 	attrBBefore, err := c.Lstat(qpB)
 	testutil.FailErr(t, "Lstat b before", err)
 
-	// Replace host destination b with a non-empty directory so os.Rename(srcHost, dstHost) fails
-	// deterministically (even when running as root).
-	dstHost := filepath.Join(gitDir, "refs", "heads", "b")
-	testutil.FailErr(t, "remove host b file", os.Remove(dstHost))
-	testutil.FailErr(t, "mkdir host b dir", os.MkdirAll(filepath.Join(dstHost, "blocker"), 0o755))
-
 	if err := c.Rename(qpA, qpB); err == nil {
 		t.Fatal("expected repository Rename to fail when host rename fails")
 	}
 
-	// Restore host b file so both names remain readable and verifiable across live Core and Resume.
 	testutil.FailErr(t, "remove blocker dir", os.RemoveAll(dstHost))
-	testutil.FailErr(t, "restore host b file", os.WriteFile(dstHost, []byte("oid-b\n"), 0o644))
+	testutil.FailErr(t, "put host b back", os.Rename(aside, dstHost))
 
 	attrAAfter, err := c.Lstat(qpA)
 	testutil.FailErr(t, "Lstat a after failed rename", err)
@@ -481,9 +467,10 @@ func TestFailedRepositoryRenamePreservesBothNamesAndReplayableIdentities(t *test
 	}
 
 	exit(c)
-	resumed, _, err := Resume(cfg)
+	resumed, _, err := Resume(f.config())
 	testutil.FailErr(t, "Resume after failed repository rename", err)
 	defer func() { _ = resumed.ReleaseView() }()
+	f.withGitInPlace(resumed)
 
 	resA, err := resumed.Lstat(qpA)
 	testutil.FailErr(t, "resumed Lstat a", err)
