@@ -135,3 +135,29 @@ func TestInputProjectionWaitsForProducerMappingsAfterConsumerCloses(t *testing.T
 		t.Fatalf("first delivered line mappings = %+v", delivered)
 	}
 }
+
+func TestInputProjectionCopiedLinePreservesPrintedLineNumbers(t *testing.T) {
+	memory := mappingMemory(t, 1<<20)
+	base := candidateMappingFixture()
+	base.OutputStartByte, base.OutputEndByte = 0, 10
+	base.SourceStartByte, base.SourceEndByte = 0, 10
+	input := &settledInput{Reader: strings.NewReader(""), mappings: []toolcontract.StreamSourceMapping{base}}
+
+	projection := NewInputProjection(t.Context(), input, memory)
+	// Numbered line body followed by its unnumbered newline coalesces into one numbered line mapping.
+	projection.CopiedLine(0, 7, 4, 1)
+	projection.CopiedLine(4, 11, 1, 0)
+	projection.CopiedLine(5, 19, 4, 2)
+	projection.CopiedLine(9, 23, 1, 0)
+	var delivered recordedMappings
+	testutil.FailErr(t, "record numbered projection", projection.Record(&delivered))
+	if len(delivered) != 2 {
+		t.Fatalf("numbered projection = %+v, want 2 separate line mappings", delivered)
+	}
+	if delivered[0].PrintedLine != 1 || delivered[0].OutputStartByte != 7 || delivered[0].OutputEndByte != 12 || delivered[0].SourceStartByte != 0 || delivered[0].SourceEndByte != 5 {
+		t.Fatalf("line 1 mapping = %+v", delivered[0])
+	}
+	if delivered[1].PrintedLine != 2 || delivered[1].OutputStartByte != 19 || delivered[1].OutputEndByte != 24 || delivered[1].SourceStartByte != 5 || delivered[1].SourceEndByte != 10 {
+		t.Fatalf("line 2 mapping = %+v", delivered[1])
+	}
+}
