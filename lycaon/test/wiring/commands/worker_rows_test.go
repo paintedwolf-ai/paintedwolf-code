@@ -209,8 +209,8 @@ func bindProgramWorktree(t *testing.T, s *commandProgramSession) {
 		wire.GitWorktreeBindRequest{RepoID: repos.Repos[0].RepoID, Branch: "session/rows"}, http.StatusOK)
 }
 
-// startsWorkerLeg starts a worker child session linked to a claimed worker_jobs
-// row so worker-leg record operations (such as path_reservations) are authorized.
+// startsWorkerLeg starts the child session of a worker whose first round is
+// claimed, so record operations of a worker (such as path_reservations) are authorized.
 func (p *programHost) startsWorkerLeg(t *testing.T, program string, rules string) *commandProgramSession {
 	t.Helper()
 	parent := p.withClient(t, programModel(map[string]any{"command": program}), wire.CreateSessionRequest{}, rules)
@@ -232,6 +232,15 @@ func (p *programHost) startsWorkerLeg(t *testing.T, program string, rules string
 			1, 'fixture', 'fixture-claim', ?)`,
 		jobID, parent.project, parent.dir, legID, parent.session, child.ID, time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano))
 	testutil.FailErr(t, "insert worker_jobs row", err)
+	_, err = parent.h.DB.ExecContext(t.Context(), `
+		INSERT INTO workers (id, project_id, session_id, child_session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
+		VALUES (?1, ?2, ?3, ?4, 'reserver', 'implementer', 'write', ?1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		"worker-"+child.ID, parent.project, parent.session, child.ID)
+	testutil.FailErr(t, "insert workers row", err)
+	_, err = parent.h.DB.ExecContext(t.Context(), `
+		INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, operation_id, created_at)
+		VALUES (?1, 1, ?2, 'local', ?2, '2026-01-01T00:00:00Z')`, "worker-"+child.ID, jobID)
+	testutil.FailErr(t, "insert worker_rounds row", err)
 	s := *parent
 	s.session = child.ID
 	s.jobID = jobID
