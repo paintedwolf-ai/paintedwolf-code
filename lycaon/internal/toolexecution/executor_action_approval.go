@@ -49,18 +49,9 @@ func (e *Approvals) awaitApproval(
 			HostResources:        append([]string(nil), tc.Host.HostResources...),
 			HostResourceFamilies: append([]string(nil), tc.Host.HostResourceFamilies...),
 		},
-		Scope: tc.ApprovalScope(confReq.GrantedWriteRoots...),
-		Sockets: hitl.ActionSockets{
-			SocketGrants:            append([]confine.SocketGrant(nil), tc.Socket.SocketGrants...),
-			SocketScopes:            maps.Clone(tc.Socket.SocketScopes),
-			AuthorizedSocketDigests: append([]string(nil), tc.Socket.AuthorizedSocketDigests...),
-		},
-		Egress: hitl.ActionEgress{
-			AuthorizedDirectIP:   tc.Direct.DirectIPAuthorized,
-			DirectIPRequested:    tc.Direct.DirectIPRequested,
-			Visibility:           directIPVisibility(tc.Direct.DirectIPRequested),
-			DeclaredDestinations: append([]string(nil), tc.Direct.DirectIPDeclared...),
-		},
+		Scope:   tc.ApprovalScope(confReq.GrantedWriteRoots...),
+		Sockets: callSockets(tc),
+		Egress:  callEgress(tc),
 		Execution: hitl.ActionExecution{
 			Contained: hitl.ContainedForRequest(confReq),
 			ExecutionBoundaryDigest: executionBoundaryDigestForPolicy(
@@ -110,6 +101,26 @@ func (e *Approvals) awaitApproval(
 		action.Presentation.FurtherStages = approvalResult.FurtherStages
 	}
 	return e.awaitActionApproval(ctx, action, args, tc, approvalResult)
+}
+
+// callSockets lists a call's sockets and those already approved for it. Every
+// review of the call reads them here, so an answered socket is not asked again.
+func callSockets(tc tools.ToolContext) hitl.ActionSockets {
+	return hitl.ActionSockets{
+		SocketGrants:            append([]confine.SocketGrant(nil), tc.Socket.SocketGrants...),
+		SocketScopes:            maps.Clone(tc.Socket.SocketScopes),
+		AuthorizedSocketDigests: append([]string(nil), tc.Socket.AuthorizedSocketDigests...),
+	}
+}
+
+// callEgress is a call's direct network request and its approval.
+func callEgress(tc tools.ToolContext) hitl.ActionEgress {
+	return hitl.ActionEgress{
+		AuthorizedDirectIP:   tc.Direct.DirectIPAuthorized,
+		DirectIPRequested:    tc.Direct.DirectIPRequested,
+		Visibility:           directIPVisibility(tc.Direct.DirectIPRequested),
+		DeclaredDestinations: append([]string(nil), tc.Direct.DirectIPDeclared...),
+	}
 }
 
 func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) (map[string]any, error) {
