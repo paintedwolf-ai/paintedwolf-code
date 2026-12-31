@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -127,11 +128,12 @@ func bindScanContextsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID
 		}
 		changed = changed || passBound
 	}
-	bound, err := bindScanRecipientsTx(ctx, qtx, tx, scanID, workflowRunID, sessionID, createdAt)
+	bound, err := bindScanRecipientsTx(ctx, qtx, tx, scanID, workflowRunID, sessionID, at)
 	return changed || bound, err
 }
 
-func bindScanRecipientsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID, workflowRunID, sessionID, createdAt string) (bool, error) {
+func bindScanRecipientsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID, workflowRunID, sessionID string, at time.Time) (bool, error) {
+	createdAt := timelayout.Format(at)
 	changed := false
 	if workflowRunID = strings.TrimSpace(workflowRunID); workflowRunID != "" {
 		rows, err := qtx.BindScanWorkflowRun(ctx, db.BindScanWorkflowRunParams{
@@ -152,6 +154,18 @@ func bindScanRecipientsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scan
 		if rows > 0 {
 			if err := joinScanTaskTx(ctx, tx, scanID, sessionID); err != nil {
 				return false, err
+			}
+			// A scan that already ended has no transition of its own left.
+			scan, err := qtx.GetCodeScan(ctx, scanID)
+			if err != nil {
+				return false, err
+			}
+			if StatusTerminal(api.CodeScanStatus(scan.Status)) {
+				if err := owedresults.OpenTx(ctx, tx, sessionID, owedresults.Occurrence{
+					Kind: owedresults.KindScan, SourceID: scanID,
+				}, at); err != nil {
+					return false, err
+				}
 			}
 		}
 		changed = changed || rows > 0
@@ -192,17 +206,16 @@ func bindFullPassRequestersTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, 
 	if err != nil {
 		return false, err
 	}
-	createdAt := timelayout.Format(at)
 	changed := false
 	for _, sessionID := range sessions {
-		bound, err := bindScanRecipientsTx(ctx, qtx, tx, scanID, "", sessionID, createdAt)
+		bound, err := bindScanRecipientsTx(ctx, qtx, tx, scanID, "", sessionID, at)
 		if err != nil {
 			return false, err
 		}
 		changed = changed || bound
 	}
 	for _, workflowRunID := range workflowRuns {
-		bound, err := bindScanRecipientsTx(ctx, qtx, tx, scanID, workflowRunID, "", createdAt)
+		bound, err := bindScanRecipientsTx(ctx, qtx, tx, scanID, workflowRunID, "", at)
 		if err != nil {
 			return false, err
 		}

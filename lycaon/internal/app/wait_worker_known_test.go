@@ -72,7 +72,6 @@ func newNamedWaitProfile(t *testing.T, profile *sandbox.ToolProfile) *namedWait 
 		f.caller.WorkerJobID = f.job("", "parent", "owner", "other")
 	}
 	t.Cleanup(func() { f.loop.ForgetSession(context.Background(), "parent") })
-	outcomes := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: f.tasks})
 	deps := loopwake.LoopDeps{
 		GetSession: func(_ context.Context, id string) (*api.Session, error) {
 			return &api.Session{ID: id, ProjectID: testdbseed.DefaultProjectID, Status: api.SessionStatusIdle}, nil
@@ -107,7 +106,6 @@ func newNamedWaitProfile(t *testing.T, profile *sandbox.ToolProfile) *namedWait 
 			return &promptresult.Result{}, nil
 		},
 	}
-	deps.ObserveCompletion = outcomes.ObserveCompletion
 	deps.WorkerName = func(ctx context.Context, id string) (string, error) {
 		if f.nameUnavailable.Load() {
 			f.db.Arm("GetWorkerJobNames", 1)

@@ -34,6 +34,23 @@ func MessageID(in promptinput.Input) string {
 	return uuid.NewString()
 }
 
+// HoldsContinuation reports whether the chat already holds a submitted prompt
+// as direction inside the turn it was sent into.
+func (m *Service) HoldsContinuation(ctx context.Context, sessionID string, in promptinput.Input) (bool, error) {
+	id := in.SubmissionMessageID()
+	if id == "" {
+		return false, nil
+	}
+	stored, err := m.transcriptStore.GetMessage(ctx, sessionID, id)
+	if errors.Is(err, store.ErrMessageNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the prompt's message %s: %w", id, err)
+	}
+	return stored.Kind == api.MessageKindUserContinuation, nil
+}
+
 // AppendContinuation records direction inside the open visible turn. With
 // settle, the message and what settle writes are stored together or not at all.
 func (m *Service) AppendContinuation(ctx context.Context, sessionID string, in promptinput.Input, settle func(*sql.Tx) error) (api.Message, error) {

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -32,7 +33,8 @@ func newClosureGuardManager(t *testing.T, store progress.Store) *Host {
 	hints, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "load hint registry", err)
 	rejectFmt := guidance.NewStaticRejectFormatter(hints)
-	mgr, _ := newTestManager(t)
+	mgr, sessionStore := newTestManager(t)
+	testdbseed.InsertSession(t, sessionStore.DB(), "root-1", testdbseed.DefaultProjectID)
 	mgr.SetRejectFormatter(rejectFmt)
 	mgr.SetProgressStore(store)
 	mgr.Coordinator.ProgressClosure.SetNames(closureTestNames{

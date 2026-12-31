@@ -57,6 +57,7 @@ func newGitProgramFixture(t *testing.T, workerBranch bool) *gitProgramFixture {
 		tc.Effects.Out = f.out
 		if workerBranch {
 			tc.Source.SourceWorkspaceKind, tc.Identity.WorkerJobID = api.SourceWorkspaceKindWorker, "job-1"
+			tc.Source.WorkerBranchID = "job-1"
 			tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = f.Dir, programBranch{}
 		}
 	}
@@ -209,7 +210,9 @@ func (parkedGitLease) Promote(context.Context, func() (tools.PromotedProgram, er
 
 func (parkedGitLease) LeaseID() string { return "lease" }
 
-func (parkedGitLease) Settle(context.Context, string, error) {}
+func (parkedGitLease) KeepResume(context.Context, json.RawMessage) error { return nil }
+
+func (parkedGitLease) Settle(context.Context, string, []api.ShownEnd, error) {}
 
 // A parked call's result is settled at the park, so what ran before it is
 // stated there and what runs after it never reaches the call.

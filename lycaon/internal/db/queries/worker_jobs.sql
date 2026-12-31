@@ -792,6 +792,24 @@ SELECT CAST(COALESCE(j.parent_session_id, '') AS TEXT) AS parent_session_id,
        CAST(COALESCE(j.child_session_id, '') AS TEXT) AS child_session_id,
        CAST(COALESCE(j.leg_id, '') AS TEXT) AS leg_id,
        CAST(COALESCE(j.delegation_id, '') AS TEXT) AS delegation_id,
-       CAST(COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = j.id), 0) AS INTEGER) AS round
+       CAST(COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = j.id), 0) AS INTEGER) AS round,
+       j.attempt
 FROM worker_jobs j
 WHERE j.id = ?;
+
+-- A rewind that removes a round's dispatch also accounts for its result, so
+-- nothing raises it again. An open decision or change still asks for an answer.
+-- name: AccountWorkerResultsFromSessionOrd :exec
+INSERT INTO worker_result_dispositions (result_id, worker_id, accounted_operation_id, accounted_at)
+SELECT r.result_id, r.worker_id, sqlc.arg(operation_id), sqlc.arg(accounted_at)
+FROM messages m
+JOIN worker_round_changes r ON r.job_id = json_extract(NULLIF(m.tool_result_json, ''), '$.dispatch.worker_id')
+JOIN worker_jobs j ON j.id = r.job_id AND j.parent_session_id = m.session_id
+LEFT JOIN worker_decisions d ON d.job_id = j.id
+WHERE m.session_id = sqlc.arg(session_id) AND m.ord >= sqlc.arg(ord)
+  AND r.settled_at IS NOT NULL AND r.result_id IS NOT NULL AND d.job_id IS NULL
+  AND NOT (r.file_result AND COALESCE(r.change_state, '') = '')
+ON CONFLICT (result_id) DO UPDATE SET
+    accounted_operation_id = excluded.accounted_operation_id,
+    accounted_at = excluded.accounted_at
+WHERE worker_result_dispositions.accounted_at IS NULL;

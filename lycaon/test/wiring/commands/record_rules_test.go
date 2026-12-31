@@ -30,7 +30,8 @@ const (
 	countsPlan     = `SELECT count(*) FROM session_progress_items WHERE session_id = ?1 AND state = 'pending'`
 	countsFindings = `SELECT count(*) FROM findings WHERE session_id = ?1`
 	countsWorkers  = `SELECT count(*) FROM workers WHERE session_id = ?1`
-	countsStops    = `SELECT count(*) FROM workers WHERE session_id = ?1 AND stop_requested_at IS NOT NULL`
+	countsStops    = `SELECT count(*) FROM workers WHERE session_id = ?1 AND EXISTS (SELECT 1 FROM worker_rounds r JOIN worker_stops s ON s.worker_job_id = r.job_id WHERE r.worker_id = workers.id)`
+	listsReserved  = `SELECT path FROM call_reservations WHERE agent IN (SELECT id FROM worker_jobs WHERE parent_session_id = ?1) ORDER BY path`
 	countsAccounts = `SELECT count(*) FROM worker_result_dispositions d JOIN worker_results r ON r.id = d.result_id JOIN worker_jobs j ON j.id = r.worker_job_id WHERE j.parent_session_id = ?1 AND d.accounted_at IS NOT NULL`
 )
 
@@ -40,6 +41,8 @@ var recordRows = map[string]recordRow{
 		insertsWorkers("path-explorer", readScope, "one"), `sqlite3 "$db/records.db" "BEGIN; `), `; COMMIT"`)},
 	"workers.stop":                   {sql: "UPDATE workers SET stop = 'requested' WHERE name = 'helper'", changes: countsStops},
 	"workers.results_ahead":          {sql: "UPDATE workers SET results_ahead = 2 WHERE name = 'helper'"},
+	"path_reservations.reserve":      {sql: "INSERT INTO path_reservations(path) VALUES ('wanted.txt')", changes: listsReserved},
+	"path_reservations.release":      {sql: "DELETE FROM path_reservations WHERE path = 'held.txt'", changes: listsReserved},
 	"shared_findings.insert":         {sql: "INSERT INTO shared_findings(summary, ref) VALUES ('The notes have two lines.', 'notes.txt')", changes: countsFindings},
 	"plan.insert":                    {sql: "INSERT INTO plan(label) VALUES ('check the notes')", changes: countsPlan},
 	"plan.update":                    {sql: "UPDATE plan SET state = 'done' WHERE id = 1", changes: countsPlan},
@@ -54,6 +57,8 @@ func toolCalls() map[string]map[string]any {
 	return map[string]map[string]any{
 		toolcontract.ToolUpdateProgress: {"update": []any{map[string]any{"id": "p1", "state": "done"}}},
 		toolcontract.ToolRecordFinding:  {"summary": "The notes have two lines.", "ref": "notes.txt"},
+		toolcontract.ToolHandoffReserve: {"paths": []any{"wanted.txt"}},
+		toolcontract.ToolHandoffRelease: {"paths": []any{"held.txt"}},
 		toolcontract.ToolWorkerCancel:   {"worker": "helper"},
 		toolcontract.ToolTask:           wiring.TaskToolArgs("path-explorer", "Read the notes"),
 	}
@@ -179,7 +184,7 @@ func (p *programHost) inChat(t *testing.T, a ruledAttempt, rules string) ruledCa
 	return ruledCall{s, func() error { return s.prompt(t.Context()) }}
 }
 
-// inWorker makes the call in a worker that has read the notes.
+// inWorker makes the call in a worker that has read the notes and holds a path.
 func (p *programHost) inWorker(t *testing.T, a ruledAttempt, rules string) ruledCall {
 	t.Helper()
 	scripts := wiring.NewQueuedWorkerScripts()
@@ -198,6 +203,12 @@ func (p *programHost) inWorker(t *testing.T, a ruledAttempt, rules string) ruled
 	testutil.FailErr(t, "load session", err)
 	_, err = s.h.ToolRegistry.Run(ctx, toolcontract.ToolTask, wiring.TaskToolArgs("implementer", "Read the notes.", "notes.txt"), s.h.CoordinatorToolContext(t, ctx, sess, s.dir))
 	testutil.FailErr(t, "start the worker", err)
+	jobs := s.column(t, `SELECT id FROM worker_jobs WHERE parent_session_id = ?`)
+	if len(jobs) != 1 {
+		t.Fatalf("workers' jobs = %v, want one", jobs)
+	}
+	_, err = s.h.Boards.Calls.Reserve(ctx, s.session, []string{"held.txt"}, jobs[0])
+	testutil.FailErr(t, "reserve a path for the worker", err)
 	return ruledCall{s, func() error { return wiring.DrainPendingWorkerJobs(ctx, s.h, s.project, s.session) }}
 }
 

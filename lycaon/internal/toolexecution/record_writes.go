@@ -168,6 +168,13 @@ func (c *recordCommit) approve(ctx context.Context, requests []recordrelations.W
 		if err := c.actsOf(requests); err != nil {
 			return err
 		}
+		call, _ := ctx.Value(callApprovalsKey{}).(*callApprovals)
+		for _, approval := range call.wholeCallApprovals() {
+			for _, act := range c.acts {
+				act.answered = act.tc.Invocation.EntryTool
+				r.Boundary.recordApproval(act, approval)
+			}
+		}
 	}
 	for _, act := range c.acts {
 		if err := r.Boundary.judge(ctx, act); err != nil {

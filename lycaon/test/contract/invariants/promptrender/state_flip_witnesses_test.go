@@ -76,25 +76,20 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 		}
 	})
 
-	t.Run("verification_call_follows_loading_and_posture", func(t *testing.T) {
+	t.Run("verification_call_follows_posture", func(t *testing.T) {
 		t.Parallel()
-		type offer struct{ check, load bool }
 		for _, tc := range []struct {
 			st   hoststate.CoordinatorState
-			want func(offer) bool
+			want bool
 		}{
-			{investigate(api.SessionModeAgent, api.SessionPostureBuild, hoststate.LoadingAllLoaded, hoststate.RootsSingleGit), func(o offer) bool { return o.check }},
-			{investigate(api.SessionModeAgent, api.SessionPostureBuild, hoststate.LoadingFloorOnly, hoststate.RootsSingleGit), func(o offer) bool { return !o.check }},
-			{investigate(api.SessionModeAgent, api.SessionPostureSpec, hoststate.LoadingAllLoaded, hoststate.RootsSingleGit), func(o offer) bool { return !o.check }},
-			{investigate(api.SessionModeAgent, api.SessionPostureSpec, hoststate.LoadingFloorOnly, hoststate.RootsSingleGit), func(o offer) bool { return !o.check }},
+			{investigate(api.SessionModeAgent, api.SessionPostureBuild, hoststate.LoadingAllLoaded, hoststate.RootsSingleGit), true},
+			{investigate(api.SessionModeAgent, api.SessionPostureBuild, hoststate.LoadingFloorOnly, hoststate.RootsSingleGit), true},
+			{investigate(api.SessionModeAgent, api.SessionPostureSpec, hoststate.LoadingAllLoaded, hoststate.RootsSingleGit), false},
+			{investigate(api.SessionModeAgent, api.SessionPostureSpec, hoststate.LoadingFloorOnly, hoststate.RootsSingleGit), false},
 		} {
 			text := renderStandingForWitness(t, s, tc.st, "./task test:digest")
-			got := offer{
-				check: strings.Contains(text, "`verify`"),
-				load:  slices.Contains(toolvocab.ToolsIn(s.Names, text), "request_tools"),
-			}
-			if !tc.want(got) {
-				t.Errorf("%s: verification offer %+v", tc.st.ID, got)
+			if got := strings.Contains(text, "`verify`"); got != tc.want {
+				t.Errorf("%s: verification offered = %v, want %v", tc.st.ID, got, tc.want)
 			}
 		}
 	})

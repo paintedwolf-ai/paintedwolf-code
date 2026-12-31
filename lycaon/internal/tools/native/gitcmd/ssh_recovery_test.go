@@ -101,3 +101,17 @@ func TestMediatedGitSSHReportsAgentRequestOnlyWithAWithheldSocket(t *testing.T) 
 		}
 	}
 }
+
+func TestMediatedGitSSHDoesNotAssignAnAgentFailureToTheLastRemote(t *testing.T) {
+	attempts := []confine.GitTransportAttempt{
+		{Destination: "first.example:22", Outcome: confine.GitTransportCauseEstablished},
+		{Destination: "second.example:22", Outcome: confine.GitTransportCauseEstablished, HostKeyAccepted: true},
+	}
+	input := gitSSHLaunchInput{
+		mediated: true, failed: true, requestedAgent: "/tmp/example-signing-agent.sock",
+		transport: confine.SummarizeGitTransport("exec", "git fetch --all", 128, true, "", "", "", "", 0, attempts),
+	}
+	if recovery, refusals, _ := evaluateGitSSHRecovery(t.Context(), input); recovery != nil || len(refusals) > 0 {
+		t.Fatalf("ambiguous remote recovery = %+v and refusals %+v", recovery, refusals)
+	}
+}

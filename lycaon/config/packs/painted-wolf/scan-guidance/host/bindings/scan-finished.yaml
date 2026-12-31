@@ -4,8 +4,9 @@ selector:
   surface: coordinator
 effect: inform
 render: coordinator-scan-finished
+parts: instruction_then_worker_data
 tier: builtin
 invariants:
   trigger_class: wait_trigger
   fires_in:
-  - "wait() scan_done condition — host security scan reached terminal status"
+  - the first opening after a scan of the session finishes

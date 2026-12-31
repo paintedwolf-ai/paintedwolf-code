@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/exec/internal/procsignal"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -134,7 +135,7 @@ func startEngineLossFixture(t *testing.T, role string) (*exec.Cmd, string, ospro
 	if !ok {
 		t.Fatal("engine child exited before the stop")
 	}
-	t.Cleanup(func() { _ = osprocess.Signal(child, syscall.SIGKILL) })
+	t.Cleanup(func() { _ = procsignal.Signal(child, syscall.SIGKILL) })
 	return engine, dir, child
 }
 

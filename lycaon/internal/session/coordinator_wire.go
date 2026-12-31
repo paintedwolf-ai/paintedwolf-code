@@ -44,7 +44,7 @@ func acquireCoordinatorSources(m *Host, store *sessionstore.Repositories, client
 	m.Coordinator.Tools = &promptsource.Tools{
 		Results: &promptsource.ToolResults{Batch: m.Coordinator.Batch, Guards: m.Coordinator.Guards,
 			Guidance: m.Coordinator.Guidance, Policy: m.ToolPolicy, WorkerState: m.Workers.State},
-		Catalog: &m.Catalog, DataDir: m.Workspace.DataDir, Feedback: m.Coordinator.Feedback, Guards: m.Coordinator.Guards,
+		Catalog: &m.Catalog, Folders: m.Coordinator.Closeout, DataDir: m.Workspace.DataDir, Feedback: m.Coordinator.Feedback, Guards: m.Coordinator.Guards,
 		History: m.Runner.History, Naming: m.Chats.Naming, Processes: m.Processes,
 		SessionStore: store.Sessions, EvidenceStore: store.Evidence, Verification: m.Verification, Workspace: m.Workspace,
 	}
@@ -58,7 +58,7 @@ func acquireCoordinatorSources(m *Host, store *sessionstore.Repositories, client
 	}
 	m.Coordinator.Completion = &promptsource.Closeout{Batch: m.Coordinator.Batch, Closeout: m.Coordinator.Closeout, Closeouts: m.Runner.Closeouts, Evidence: m.Verification.Evidence, Guards: m.Coordinator.Guards, Hints: nil, Nudges: m.Coordinator.Nudges, Policy: m.ToolPolicy, Rejects: nil, RenderKick: m.Workers.RenderKick, RenderRepairKick: m.Workers.RenderRepairKick, Reports: nil, Verification: m.Verification}
 	m.Coordinator.Assembly = &promptsource.Assembly{Messages: store.Transcript.ReadMessageWindow, Briefs: m.SourceBriefs, Catalog: &m.Catalog, Closeout: m.Coordinator.Closeout, Feedback: nil, Frame: nil, Guards: m.Coordinator.Guards, Hints: nil, Limits: m.Limits, Loading: m.Coordinator.Loading, Model: m.Coordinator.Model, Notes: m.Workers.Notes, PolicyIndex: m.Coordinator.PolicyIndex, Processes: m.Processes, Profiles: m.Profiles, Prompts: nil, Repository: nil, Runtime: nil, Scan: nil, Stash: stash, State: m.Workers.State, WebResearch: nil, WorkerContext: nil, BriefLimit: m.Workers.WorkerSummaryMaxChars, Workspace: m.Workspace, Workspaces: m.Workers.Workspaces, ToolContext: m.ToolContext}
-	m.Coordinator.Loop = &promptsource.Loop{ActiveRuns: nil, Admission: m.Admission, Clocks: m.Runner.Clocks, Events: nil, Frame: nil, Grounding: nil, Guidance: m.Coordinator.Guidance, Limits: m.Limits, Loading: m.Coordinator.Loading, Processes: m.Processes, Runtime: nil, ScanInFlight: scanInFlight, SessionStore: store.Sessions, TranscriptStore: store.Transcript, Settlement: m.Runner.Settlement, State: m.Workers.State, Results: m.Workers.Results, Submissions: m.Submissions, Turns: m.Runner.Turns, Workers: nil, Workflow: nil}
+	m.Coordinator.Loop = &promptsource.Loop{ActiveRuns: nil, Admission: m.Admission, Clocks: m.Runner.Clocks, Events: nil, Frame: nil, Grounding: nil, Guidance: m.Coordinator.Guidance, Limits: m.Limits, Loading: m.Coordinator.Loading, Processes: m.Processes, Runtime: nil, ScanInFlight: scanInFlight, SessionStore: store.Sessions, TranscriptStore: store.Transcript, Settlement: m.Runner.Settlement, State: m.Workers.State, Submissions: m.Submissions, Turns: m.Runner.Turns, Workers: nil, Workflow: nil}
 }
 
 // bindCoordinatorRuntime connects the acquired session peers to one coordinator loop.
@@ -66,6 +66,9 @@ func bindCoordinatorRuntime(m *Host, store *sessionstore.Repositories) {
 	runtime := coordinator.NewRuntime(m.Coordinator.RuntimeDependencies())
 	if store != nil && store.CompletionCues != nil {
 		runtime.CompletionCues().SetStore(store.CompletionCues)
+	}
+	if store != nil && store.Sessions != nil {
+		runtime.Anchors().SetSessions(store.Sessions.Get)
 	}
 	if m.Verification != nil {
 		cues := runtime.CompletionCues()
@@ -119,7 +122,22 @@ func bindCoordinatorRuntime(m *Host, store *sessionstore.Repositories) {
 
 	m.Coordinator.Admission = m.Admission
 	m.Coordinator.Runtime = runtime
-	m.Coordinator.Workers = &coordinatorcontrol.Workers{Runtime: runtime, Batch: m.Coordinator.Batch, Settlement: m.Runner.Settlement, Digests: m.Workers.Digests, Results: m.Workers.Results}
+	m.Coordinator.Workers = &coordinatorcontrol.Workers{Runtime: runtime, Batch: m.Coordinator.Batch, Settlement: m.Runner.Settlement, Admission: m.Admission, Digests: m.Workers.Digests, Results: m.Workers.Results}
+	m.Coordinator.Owed = &coordinatorcontrol.Owed{Guidance: m.Coordinator.Guidance, Runtime: runtime, Results: m.Workers.Results, Digests: m.Workers.Digests, Command: m.Processes.EndedCommand}
+	m.Coordinator.Owed.Bind()
+	// A notice is as long as one tool result at most.
+	m.Coordinator.Guidance.SetMessageLimit(func(ctx context.Context, sessionID string) (int, error) {
+		sess, err := store.Sessions.Get(ctx, sessionID)
+		if err != nil || sess == nil {
+			return 0, err
+		}
+		limits, err := m.Limits.Effective(ctx, sess)
+		return limits.MaxToolResultBytes, err
+	})
+	m.Coordinator.Loop.Owed = m.Coordinator.Owed.List
+	m.Coordinator.Loop.JobOwed = m.Coordinator.Guidance.JobOwed
+	m.Coordinator.Workers.Owed = m.Coordinator.Owed
+	m.Coordinator.Scans.Owed = m.Coordinator.Owed
 	m.Coordinator.Nudging.RoundNotice = m.Coordinator.Workers.RoundNotice
 	m.Coordinator.Scans.Runtime = runtime
 

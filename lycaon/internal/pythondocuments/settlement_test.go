@@ -228,9 +228,6 @@ func TestPartialMultiFileCommitFifthTargetConflicts(t *testing.T) {
 	if len(report.Conflicts) != 1 || report.Conflicts[0].Target.RelPath != "f5.txt" {
 		t.Fatalf("expected 1 conflict on f5.txt, got %+v", report.Conflicts)
 	}
-	if len(report.Unsaved) != 1 || report.Unsaved[0].RelPath != "f5.txt" {
-		t.Fatalf("unsaved changes = %+v, want f5.txt", report.Unsaved)
-	}
 
 	// Verify f1..f4 survived on host and f5 preserved the human edit.
 	for i := 1; i <= 4; i++ {

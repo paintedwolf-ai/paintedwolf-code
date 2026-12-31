@@ -605,7 +605,7 @@ func TestACommandReadsRecordsAndThenStopsAWorker(t *testing.T) {
 	)
 	stopped := func(t *testing.T, s *commandProgramSession, result string) {
 		t.Helper()
-		if got := s.column(t, `SELECT results_ahead || ' ' || (stop_requested_at IS NOT NULL) FROM workers WHERE session_id = ?`); !slices.Equal(got, []string{"3 1"}) {
+		if got := s.column(t, `SELECT results_ahead || ' ' || EXISTS (SELECT 1 FROM worker_rounds r JOIN worker_stops s ON s.worker_job_id = r.job_id WHERE r.worker_id = workers.id) FROM workers WHERE session_id = ?`); !slices.Equal(got, []string{"3 1"}) {
 			t.Errorf("the worker is %v: %s", got, result)
 		}
 	}

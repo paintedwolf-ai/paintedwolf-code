@@ -4,6 +4,7 @@ package loopwake_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -63,9 +64,9 @@ func waitKinds() map[loopwake.WaitTrigger]waitKind {
 	aWorkerFinishes := func(t *testing.T, f *endingFixture) {
 		round := &f.workers.Workers[0]
 		round.State, round.JobStatus = api.WorkerStateDelivered, api.WorkerStatusComplete
-		round.DeliveryOutstanding, f.finished = true, true
+		round.DeliveryOutstanding = true
 		f.workers.PendingDeliveryJobs = []string{round.Key.JobID}
-		f.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), endingSession, "job-1", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})
+		f.finish(anchor.WorkerTaskFinished, "job-1")
 		f.loop.Cycles.OnWorkerCycleTerminal(t.Context(), endingSession, "job-1")
 	}
 	return map[loopwake.WaitTrigger]waitKind{
@@ -90,7 +91,7 @@ func waitKinds() map[loopwake.WaitTrigger]waitKind {
 			chatOnly: true,
 			arm:      onCondition(awaitstore.Condition{Kind: string(loopwake.WaitTriggerScanDone)}),
 			happens: func(t *testing.T, f *endingFixture) {
-				f.loop.Nudges.NudgeScanFinished(t.Context(), endingSession, "scan-1", anchor.Envelope{ScanID: "scan-1"})
+				f.finish(anchor.ScanFinished, "scan-1")
 			},
 		},
 		loopwake.WaitTriggerProcessDone: {
@@ -106,7 +107,7 @@ func waitKinds() map[loopwake.WaitTrigger]waitKind {
 		loopwake.WaitTriggerWatchMatch: {arm: selectWatch, happens: func(t *testing.T, f *endingFixture) {
 			fact := watch.ProcessCompletionFact{OccurrenceID: "run-1", Handle: "command-1", Outcome: awaitstore.OutcomeSatisfied, Report: endingResult}
 			f.loop.Subscriptions.RecordOrHold(t.Context(), watch.Happening{Key: "command-1", Session: endingSession, Record: func(ctx context.Context) error {
-				_, err := f.watches.RecordProcessCompletion(ctx, endingSession, fact)
+				_, err := f.watches.RecordProcessDone(ctx, endingSession, fact)
 				return err
 			}})
 		}},
@@ -132,7 +133,7 @@ func waitKinds() map[loopwake.WaitTrigger]waitKind {
 			}
 			f.program = f.park()
 			return f.program.LeaseID()
-		}, happens: func(t *testing.T, f *endingFixture) { f.program.Settle(t.Context(), endingResult, nil) }},
+		}, happens: func(t *testing.T, f *endingFixture) { f.program.Settle(t.Context(), endingResult, nil, nil) }},
 	}
 }
 
@@ -298,7 +299,7 @@ func (f *endingFixture) takeUp() {
 		f.stop = stop
 		f.visible.Store(0)
 		f.start()
-		f.loop.Subscriptions.SetLostProgramResult(func(ctx context.Context, _, _ string) (tools.ProgramReceipt, error) {
+		f.loop.Subscriptions.SetLostProgramResult(func(ctx context.Context, _, _ string, _ json.RawMessage) (tools.ProgramReceipt, error) {
 			return tools.ProgramReceipt{State: api.CommandProgramStateCompleted, Result: endingResult}, f.ask(ctx)
 		})
 		if f.probed {

@@ -93,6 +93,7 @@ type ReviewSubjectRecord struct {
 }
 
 // OverlayPathEntry is one root-resolved overlay path from the overlay plan owner.
+// For an overlay of a worker the reader may not see it holds only the ids known.
 type OverlayPathEntry struct {
 	OverlayID  string
 	WorkerID   string

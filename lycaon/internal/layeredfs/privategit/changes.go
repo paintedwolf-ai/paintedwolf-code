@@ -16,7 +16,7 @@ func (m *Manager) RefsChanged(ctx context.Context, viewID string, base *Reposito
 		return false, nil
 	}
 	view.mu.Lock()
-	lookup, err := establishedRepoLocked(m, view, ".")
+	lookup, err := establishedRepoLocked(ctx, m, view, ".")
 	repo := view.repos["."]
 	view.mu.Unlock()
 	if err != nil || !lookup.established {

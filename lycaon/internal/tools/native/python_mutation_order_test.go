@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythondocuments/documentstest"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -95,6 +96,11 @@ func (s fileStep) runInProgram(ctx context.Context, overlay *pythondocuments.Ove
 	return nil
 }
 
+func publishAll(ctx context.Context, overlay *pythondocuments.OverlayAdapter) error {
+	_, err := documentstest.Publish(ctx, overlay)
+	return err
+}
+
 func treeOf(t *testing.T, dir string) string {
 	t.Helper()
 	var out []string
@@ -130,6 +136,7 @@ func TestPythonMutationDoorLandsFolderChangesInAnyOrder(t *testing.T) {
 		"rename away, recreate, write":            "mv d old; mkdir d; write d/a new",
 		"swap in a folder, rename its file":       "read d/a; mv d old; mv src d; mv d/a d/z",
 		"swap in a folder, move its file out":     "read d/a; mv d old; mv src d; mv d/a out",
+		"swap in a folder, write the file read":   "read d/a; mv d old; mv src d; write d/a new",
 		"swap in a folder, write in both":         "mv d old; mv src d; write d/a new; write old/a newer",
 		"swap in a folder, delete its file":       "read d/a; mv d old; mv src d; rm d/a",
 		"look for the target, then rename":        "probe new/a; mv d new; mv new/a new/z",
@@ -157,7 +164,7 @@ func TestPythonMutationDoorLandsFolderChangesInAnyOrder(t *testing.T) {
 				testutil.FailErr(t, "reference "+part, step.runOnDisk(want))
 				testutil.FailErr(t, "program", step.runInProgram(ctx, overlay))
 			}
-			if _, err := overlay.Settle(ctx, true); err != nil {
+			if err := errors.Join(overlay.Preflight(ctx), publishAll(ctx, overlay)); err != nil {
 				t.Errorf("settle: %v", err)
 			}
 			if got, want := treeOf(t, dir), treeOf(t, want); got != want {
@@ -211,7 +218,7 @@ func TestPythonMutationDoorLandsRandomProgramsInFull(t *testing.T) {
 				break
 			}
 		}
-		if _, err := overlay.Settle(ctx, true); err != nil {
+		if err := errors.Join(overlay.Preflight(ctx), publishAll(ctx, overlay)); err != nil {
 			t.Errorf("seed %d: %s: settle: %v", seed, strings.Join(steps, "; "), err)
 			failed++
 			continue

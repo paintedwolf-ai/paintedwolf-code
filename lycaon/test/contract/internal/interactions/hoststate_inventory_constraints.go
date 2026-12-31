@@ -11,10 +11,12 @@ const (
 	srcWorkerOnlyFacts      = "internal/prompts/reader_facts.go:fillWorkerReaderFacts runs for workers only"
 	srcSpawnRoster          = "internal/session/readerfacts/resolver.go:Derive gives worker children no spawn roster"
 	srcBranchView           = "internal/session/workerworkspace:OnWorkerBranch holds for worker children only"
+	srcSessionParent        = "internal/session/readerfacts/resolver.go:Derive sets WorkerLeg from the session's parent, which a coordinator has not"
 	srcEditLimit            = "internal/tools/readcaps/caps.go:MaxMutationBytes"
 	srcRunnerTimings        = "internal/toolcontract:ProgramInlineWait and ProgramParkThreshold"
 	srcPlanFields           = "internal/conditions:PlanStubHeadings and PlanBlueprintField over the bundled plan fields"
 	srcCadence              = "internal/prompts/reader_facts.go:fillCoordinatorReaderFacts sets visual_review_cadence on_request"
+	srcWorkerReadScope      = "config/packs/painted-wolf/*/tools/profiles: no worker profile sets read_scope"
 	srcAskUser              = "config/packs/painted-wolf/*/tools/profiles: no worker profile admits ask_user"
 	srcRejectCodes          = "internal/prompts/reader_facts.go:fillWorkerReaderFacts recoverableRejectCodes over the shipped hint catalog"
 )
@@ -39,6 +41,7 @@ var readerFactConstraints = map[string]map[string]string{
 		"visual_review_cadence":              srcCadence,
 		"visual_show_terminal_needs_request": srcTerminalOpenSticky,
 		"worker_check_ins":                   srcWorkerOnlyFacts,
+		"worker_leg":                         srcSessionParent,
 	},
 	RecipientWorker: {
 		"can_ask_user_secret":        srcAskUser,
@@ -55,6 +58,7 @@ var readerFactConstraints = map[string]map[string]string{
 		"plan_research_depths":       srcPlanFields,
 		"plan_stub_headings":         srcPlanFields,
 		"read_globs":                 srcCoordinatorOnlyFacts,
+		"read_scope_set":             srcWorkerReadScope,
 		"recall_may_widen":           srcWorkerRole,
 		"reject_codes":               srcRejectCodes,
 		"runner_inline_wait_seconds": srcRunnerTimings,

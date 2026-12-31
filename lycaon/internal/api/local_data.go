@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
@@ -54,6 +55,9 @@ func (s *LocalData) branchRetentionDeps() branchretention.Deps {
 			out := make(map[string]branchretention.JobState, len(jobs))
 			for _, job := range jobs {
 				out[job.ID] = branchretention.JobState{Sealed: job.Sealed}
+				if job.Branch != "" {
+					out[job.Branch] = branchretention.JobState{Sealed: job.Sealed}
+				}
 			}
 			return out, nil
 		},
@@ -127,9 +131,13 @@ func (s *LocalData) handleClearLocalData(w http.ResponseWriter, r *http.Request)
 			OK: res.OK,
 		}
 		if !res.OK {
-			s.responses.Logger.WarnContext(r.Context(), "local data bucket clear failed", "bucket", res.ID, "err", res.Error)
+			s.responses.Logger.WarnContext(r.Context(), "local data bucket clear failed", "bucket", res.ID, "err", res.Err)
 			clearRes.Code = wire.ApiErrorCodeInternalError
 			clearRes.Message = "this data could not be cleared"
+			if errors.Is(res.Err, scratch.ErrProgramsLeft) {
+				clearRes.Code = wire.ApiErrorCodeLocalDataInUse
+				clearRes.Message = "some files were kept because a program may still be using them"
+			}
 		}
 		out.Results = append(out.Results, clearRes)
 	}

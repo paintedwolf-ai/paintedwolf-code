@@ -15,7 +15,6 @@ import (
 // on the host when the program began keeps that identity through every rename,
 // so its base revision never depends on what stands at a path later.
 type planEntry struct {
-	node *overlayNode
 	kind nodeKind
 	host *pythonruntime.CanonicalTarget // where it stood before the program; nil when created
 	seq  uint64
@@ -43,11 +42,6 @@ type place struct {
 	in   *planEntry
 	dir  CanonicalKey
 	name string
-}
-
-type parentFolder struct {
-	entry  *planEntry
-	target pythonruntime.CanonicalTarget
 }
 
 type settlePlan struct {
@@ -120,13 +114,13 @@ func (p *settlePlan) collectLocked() {
 			continue
 		}
 		n.mu.Lock()
-		e := &planEntry{node: n, kind: n.kind, host: n.host, seq: n.mutationSeq, final: n.target}
+		e := &planEntry{kind: n.kind, host: n.host, seq: n.mutationSeq, final: n.target}
 		var preservedOriginPath string
 		if n.keptHostContent && n.hostPath != "" {
 			preservedOriginPath = n.hostPath
 		}
 		e.template = survivingMutation{
-			node: n, seq: n.mutationSeq, isDir: n.kind == nodeDir, mode: n.mode,
+			isDir: n.kind == nodeDir, mode: n.mode,
 			parentOpID: n.parentOpID, writeOriginFrame: n.writeOriginFrame, flushCloseFrame: n.flushCloseFrame,
 			origin: n.origin.Clone(), originTracked: n.originTracked, preservedOriginPath: preservedOriginPath,
 		}
@@ -148,8 +142,8 @@ func (p *settlePlan) collectLocked() {
 		all = append(all, e)
 	}
 	for _, r := range a.removed {
-		e := &planEntry{node: r, kind: r.kind, host: r.host, seq: r.mutationSeq, removed: true}
-		e.template = survivingMutation{node: r, seq: r.mutationSeq, isDir: r.kind == nodeDir, parentOpID: r.parentOpID}
+		e := &planEntry{kind: r.kind, host: r.host, seq: r.mutationSeq, removed: true}
+		e.template = survivingMutation{isDir: r.kind == nodeDir, parentOpID: r.parentOpID}
 		all = append(all, e)
 	}
 	for _, e := range all {
@@ -305,7 +299,7 @@ func (p *settlePlan) publish(e *planEntry) {
 		m.op, m.target = pythonruntime.WorkspaceDelete, e.current()
 	case e.move:
 		source := e.current()
-		m.op, m.source, m.target, m.stagedSource = pythonruntime.WorkspaceMove, &source, e.final, e.staged
+		m.op, m.source, m.target = pythonruntime.WorkspaceMove, &source, e.final
 	case e.host != nil:
 		m.op, m.target = pythonruntime.WorkspaceWrite, e.final
 		if base, _ := p.a.pins.pinnedBase(*e.host); base.Absent { // so far only in the editor
@@ -316,16 +310,13 @@ func (p *settlePlan) publish(e *planEntry) {
 	default:
 		m.op, m.target = pythonruntime.WorkspaceCreate, e.final
 	}
-	m.key = p.a.mounts.canonicalKey(m.target)
 	if e.host != nil {
-		m.addParent(e.in)
 		if !e.removed && p.occupied[p.finalPlace(e)] == e {
 			m.replaces = e // only the spelling of its name changes
 		}
 		p.leave(e)
 	}
 	if !e.removed {
-		m.addParent(e.parent)
 		if old := p.occupied[p.finalPlace(e)]; old != nil && old != e {
 			m.replaces = old
 			p.leave(old)
@@ -338,12 +329,6 @@ func (p *settlePlan) publish(e *planEntry) {
 	}
 	e.done = true
 	p.out = append(p.out, m)
-}
-
-func (m *survivingMutation) addParent(e *planEntry) {
-	if e != nil && (len(m.parents) == 0 || m.parents[0].entry != e) {
-		m.parents = append(m.parents, parentFolder{e, e.current()})
-	}
 }
 
 // stageOne moves one entry of a circular wait to a free name outside every
@@ -392,11 +377,10 @@ func (p *settlePlan) stageOne(ctx context.Context) error {
 	}
 	p.used[key] = true
 	m := survivingMutation{
-		key: key, seq: pick.seq, entry: pick, op: pythonruntime.WorkspaceMove, target: target, source: &source,
+		entry: pick, op: pythonruntime.WorkspaceMove, target: target, source: &source,
 		mode: pick.template.mode, isDir: pick.template.isDir, stagingMove: true, parentOpID: pick.template.parentOpID,
 		writeOriginFrame: pick.template.writeOriginFrame, flushCloseFrame: pick.template.flushCloseFrame,
 	}
-	m.addParent(pick.in)
 	p.leave(pick)
 	pick.in, pick.at, pick.staged = nil, target, true
 	p.enter(pick)

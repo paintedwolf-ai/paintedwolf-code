@@ -36,16 +36,15 @@ type RingBuffer struct {
 	totalBytes int
 	maxBytes   int
 	truncated  bool
+	// numbers survive chunk eviction for readers of earlier snapshots.
+	numbers outputRange
 	// evicted is the number of the last chunk dropped.
 	evicted uint64
 	// screened is the end of the last window screening saw. The buffer keeps
 	// everything until screening has seen it.
 	screened int64
 	sequence *outputSequence
-	// forgottenHandle is set once the table lets this job go, so later writes
-	// before the job ends keep sequence.forgotten up to date.
-	forgottenHandle string
-	mono            func() time.Duration
+	mono     func() time.Duration
 	// lastWrite is when the program last wrote, and nil before it has. Text the
 	// host adds is not the program's.
 	lastWrite *time.Duration
@@ -132,12 +131,10 @@ func (b *RingBuffer) appendLocked(writer outputWriter, text string) int64 {
 	start := b.nextCursor
 	b.nextCursor += int64(len(text))
 	b.sequence.last++
-	if b.forgottenHandle != "" {
-		if b.sequence.forgotten == nil {
-			b.sequence.forgotten = map[string]uint64{}
-		}
-		b.sequence.forgotten[b.forgottenHandle] = b.sequence.last
+	if b.numbers.first == 0 {
+		b.numbers.first = b.sequence.last
 	}
+	b.numbers.last = b.sequence.last
 	b.chunks = append(b.chunks, OutputChunk{
 		Cursor:     start,
 		Stream:     writer.stream,

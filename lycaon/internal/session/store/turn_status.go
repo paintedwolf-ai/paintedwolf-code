@@ -8,8 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 )
 
-// LatestTurnHeadState reads the session turn head status and whether a host
-// interruption explicitly authorized automatic continuation.
+// LatestTurnHeadState reads where the session's latest turn stands, including a
+// resumed execution.
 func (t *sqlTurns) LatestTurnHeadState(ctx context.Context, sessionID string) (TurnHeadState, error) {
 	row, err := t.core.queries.GetLatestTurnHeadState(ctx, strings.TrimSpace(sessionID))
 	if db.IsNoRows(err) {
@@ -20,6 +20,8 @@ func (t *sqlTurns) LatestTurnHeadState(ctx context.Context, sessionID string) (T
 	}
 	return TurnHeadState{
 		Status:              TurnStatus(row.Status),
+		Origin:              TurnOrigin(row.Origin),
+		StoppedBy:           TurnStop(row.StoppedBy),
 		ContinuationHandoff: row.ContinuationHandoff > 0,
 	}, nil
 }

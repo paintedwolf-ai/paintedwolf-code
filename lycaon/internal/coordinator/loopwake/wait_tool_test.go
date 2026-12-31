@@ -433,6 +433,17 @@ func busyWaitLoopDeps() LoopDeps {
 	return deps
 }
 
+// waitingLoopDeps is a session whose own turn has ended while the workers of
+// its workflow run.
+func waitingLoopDeps() LoopDeps {
+	deps := idleWaitLoopDeps()
+	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
+		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
+	})
+	deps.ParentWorkerReading = busyParentReading
+	return deps
+}
+
 func pendingAskIdleWaitLoopDeps() LoopDeps {
 	deps := idleWaitLoopDeps()
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{

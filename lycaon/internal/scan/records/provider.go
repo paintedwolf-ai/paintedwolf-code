@@ -308,6 +308,29 @@ func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, s
 	}
 }
 
+// BindUnreadRoot attaches every per-root scan reader failing with err, for a
+// root whose scope could not be read.
+func (p *Provider) BindUnreadRoot(readers *recordrelations.Readers, err error) {
+	readers.ScanPasses = unread[recordrelations.ScanPassesRow](err)
+	readers.ScanRuns = unread[recordrelations.ScanRunsRow](err)
+	readers.ScanFindings = unread[recordrelations.ScanFindingsRow](err)
+	readers.FindingRequirements = unread[recordrelations.FindingRequirementsRow](err)
+	readers.ScanGroups = unread[recordrelations.ScanGroupsRow](err)
+	readers.ScanCoverage = unread[recordrelations.ScanCoverageRow](err)
+	readers.ScanTotals = unread[recordrelations.ScanTotalsRow](err)
+	readers.ScanTotalsForPass = unread[recordrelations.ScanTotalsForPassRow](err)
+	readers.ScanComparison = unread[recordrelations.ScanComparisonRow](err)
+	readers.ScanCurrentAssessment = unread[recordrelations.ScanCurrentAssessmentRow](err)
+	readers.ScanLatestAttempt = unread[recordrelations.ScanLatestAttemptRow](err)
+	readers.ScanAccounting = unread[recordrelations.ScanAccountingRow](err)
+}
+
+func unread[R any](err error) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+	return func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+		return nil, nil, err
+	}
+}
+
 // BindSession attaches the session-level scan readers for records.db authorized
 // by session and project scope independently of root mounting.
 func (p *Provider) BindSession(readers *recordrelations.Readers, readScope func(context.Context) (SessionSummaryScope, error)) {

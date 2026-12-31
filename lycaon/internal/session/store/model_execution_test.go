@@ -24,7 +24,7 @@ func TestModelAllowanceUsesSettledOutputsAcrossTurns(t *testing.T) {
 	if err := st.Turns.ConfigureModelLimit(ctx, sess.ID, 3); err == nil {
 		t.Fatal("allowance changed")
 	}
-	first, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
+	first, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(TurnOriginUser))}})
 	testutil.FailErr(t, "begin turn", err)
 	settle := func(execution TurnExecution, iteration int, scripted bool) ModelOutput {
 		t.Helper()
@@ -48,7 +48,7 @@ func TestModelAllowanceUsesSettledOutputsAcrossTurns(t *testing.T) {
 	}
 	_, err = st.Turns.SettleModelOutput(ctx, firstOutput)
 	testutil.FailErr(t, "settled output remains replayable after finalization", err)
-	second, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginLoopWake, InputJSON: "{}"})
+	second, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginLoopWake, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(TurnOriginLoopWake))}})
 	testutil.FailErr(t, "begin host continuation", err)
 	if err := st.Turns.AdmitModelResponse(ctx, sess.ID, first.Attempt.ID); err == nil {
 		t.Fatal("old attempt admitted")
@@ -98,7 +98,7 @@ func TestSQLCloseoutSurvivesHostTurnAndClearsOnNewUserAdmission(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	begin := func(origin TurnOrigin) TurnExecution {
 		t.Helper()
-		turn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: origin, InputJSON: "{}"})
+		turn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: origin, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(origin))}})
 		testutil.FailErr(t, "admit turn", err)
 		return turn
 	}
@@ -187,7 +187,7 @@ func TestCloseoutRollsBackWhenFinalizingCheckpointLosesItsClaim(t *testing.T) {
 	ctx := t.Context()
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	turn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
+	turn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(TurnOriginUser))}})
 	testutil.FailErr(t, "begin turn", err)
 	_, err = st.core.db.ExecContext(ctx, "UPDATE turn_attempts SET status='interrupted' WHERE id=?", turn.Attempt.ID)
 	testutil.FailErr(t, "invalidate attempt claim", err)
@@ -213,7 +213,7 @@ func TestSettleModelOutputIterationCollisionReturnsTypedError(t *testing.T) {
 	ctx := t.Context()
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	turn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
+	turn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(TurnOriginUser))}})
 	testutil.FailErr(t, "begin turn", err)
 
 	emptySeed, err := st.Turns.SettledModelOutputIteration(ctx, "")

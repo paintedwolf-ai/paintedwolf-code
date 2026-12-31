@@ -78,10 +78,13 @@ func TestMutationBrokeParseFixEndsWithCompleteActionAcrossSurfaces(t *testing.T)
 		tool           string
 		commandSurface bool
 		teeReachable   bool
+		program        bool
 	}{
 		{name: "direct_mutation_surface", tool: "replace_lines", commandSurface: false, teeReachable: false},
 		{name: "command_surface_with_tee", tool: "command", commandSurface: true, teeReachable: true},
 		{name: "command_surface_without_tee", tool: "command", commandSurface: true, teeReachable: false},
+		{name: "python_program_with_tee", tool: "python", program: true, teeReachable: true},
+		{name: "python_program_without_tee", tool: "python", program: true},
 	}
 
 	for _, tc := range cases {
@@ -95,6 +98,7 @@ func TestMutationBrokeParseFixEndsWithCompleteActionAcrossSurfaces(t *testing.T)
 				"parse_error":              "line 2: missing token",
 				"mutation_new_path":        false,
 				"syntax_override_commands": "tee",
+				"program_effects_final":    tc.program,
 			})
 			result, err := pipeline.EvaluateBlock(context.Background(), AnchorToolRejected, gc)
 			testutil.FailErr(t, "evaluate", err)
@@ -112,9 +116,12 @@ func TestMutationBrokeParseFixEndsWithCompleteActionAcrossSurfaces(t *testing.T)
 				t.Fatalf("%s: rendered fix lost correction action: %q", tc.name, fix)
 			}
 			hasTee := strings.Contains(fix, "tee")
-			wantTee := tc.commandSurface && tc.teeReachable
+			wantTee := (tc.commandSurface || tc.program) && tc.teeReachable
 			if hasTee != wantTee {
 				t.Fatalf("%s: fix tee offer = %v, want %v: %q", tc.name, hasTee, wantTee, fix)
+			}
+			if offered := strings.Contains(fix, "`syntax_override_reason`"); offered != (!tc.commandSurface && !tc.program) {
+				t.Fatalf("%s: an argument the call lacks is offered, or its own is not: %q", tc.name, fix)
 			}
 		})
 	}

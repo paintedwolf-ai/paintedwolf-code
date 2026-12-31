@@ -45,7 +45,7 @@ func BindSourceInvocations(t *testing.T, database db.ReadHandle, projectID, owne
 		})
 		testutil.FailErr(t, "begin source invocation", err)
 	}
-	testutil.FailErr(t, "settle source turn", st.Turns.SettleTurnWithHandoff(ctx, turn.Turn.ID, turn.Attempt.ID, sessionstore.TurnStatusComplete, false, out.ID, "{}", ""))
+	testutil.FailErr(t, "settle source turn", st.Turns.SettleTurnWithHandoff(ctx, turn.Turn.ID, turn.Attempt.ID, sessionstore.TurnStatusComplete, false, out.ID, "{}", "", ""))
 }
 
 // FormatWatchedFile captures the formatter through normal disk reconciliation.

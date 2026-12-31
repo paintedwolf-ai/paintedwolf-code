@@ -893,6 +893,8 @@ func stateUnsavedChanges(resp *ToolResponse, workspace *workspaceDevice, roots [
 	}
 	unsaved, reason := missingChanges(report), ""
 	switch {
+	case len(unsaved) == 0 && resp.Databases != nil && resp.Databases.Outcome == DatabaseRefused:
+		return // no file was at stake; the database gives its own answer
 	case report.PartialFailure != nil:
 		reason = report.PartialFailure.Error()
 		// The operating system's own words, without the host's file steps.
@@ -915,10 +917,14 @@ func stateUnsavedChanges(resp *ToolResponse, workspace *workspaceDevice, roots [
 }
 
 // missingChanges names every change that is not on disk now: dropped with the
-// whole settlement, failed, or still owed.
+// whole settlement, failed, or still owed. A change that a stop
+// left open is not among them.
 func missingChanges(report *pythonruntime.SettlementReport) []pythonruntime.CanonicalTarget {
 	missing := slices.Clone(report.Discarded)
 	for _, failed := range report.Failed {
+		if failed.Reason == pythonruntime.FileChangeUnresolved {
+			continue
+		}
 		// A move can write its destination and then fail to remove its source.
 		written := failed.Operation == pythonruntime.WorkspaceMove && slices.ContainsFunc(report.Published, func(change pythonruntime.PublishedChange) bool {
 			return change.Target == failed.Target

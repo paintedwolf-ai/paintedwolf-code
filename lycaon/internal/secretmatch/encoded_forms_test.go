@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -141,5 +142,27 @@ func TestBase64SpellingOfAHarvestedValueStaysWordBounded(t *testing.T) {
 	}
 	if hits := m.ScreenContext(context.Background(), "value "+encoded+" end"); len(hits) != 1 {
 		t.Fatalf("hits = %+v, want the standalone base64 spelling", hits)
+	}
+}
+
+// Whatever a value holds, what QuotedLine writes is one line, reads back as the
+// value and is one of the spellings a screen looks for.
+func TestQuotedLineIsAlwaysRecognized(t *testing.T) {
+	value := `quote " ' back \u2028 <&> `
+	for r := rune(0); r < 0x120; r++ {
+		value += string(r)
+	}
+	value += "\u2028\u2029\ufeff\ufffe\uffff🔐"
+	quoted, ok := QuotedLine(value)
+	if !ok || strings.ContainsAny(quoted, "\r\n\u0085\u2028\u2029") {
+		t.Fatalf("QuotedLine = %q, %v", quoted, ok)
+	}
+	var read string
+	testutil.FailErr(t, "read back", json.Unmarshal([]byte(quoted), &read))
+	if read != value || !slices.Contains(EncodedForms(value), quoted[1:len(quoted)-1]) {
+		t.Fatalf("QuotedLine wrote %q", quoted)
+	}
+	if _, ok := QuotedLine("not text \xff"); ok {
+		t.Fatal("bytes that are not text got a spelling")
 	}
 }

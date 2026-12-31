@@ -1,6 +1,7 @@
 package toolexecution
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -78,6 +79,7 @@ type NativeEffect struct {
 	Check             bool // a verify judges the stage
 	PrepareReviewed   func(context.Context, map[string]any, tools.ToolContext) (PreparedNativeEffect, error)
 	ValidateCandidate func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool)
+	ManagedWrite      *tools.FileSecretWriteRequest
 }
 
 // sessionScopeRefusal refuses an operation outside its declared session scope.
@@ -132,6 +134,11 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err := surface.ValidateOperation(bound); err != nil {
 		return result, err
 	}
+	if effect.ManagedWrite != nil {
+		if err := checkManagedWriteLegacyDenials(ctx, e.Metadata, surface.profile, bound, effect.ManagedWrite); err != nil {
+			return result, err
+		}
+	}
 	if effect.Stage.ExecutionID != invocation.Identity.ExecutionID || effect.Stage.OperationID != facts.Identity || len(effect.Stage.Argv) == 0 || !stageMatchesOperation(bound, effect.Stage.Argv) {
 		return result, fmt.Errorf("native stage does not match bound operation")
 	}
@@ -152,6 +159,11 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 			scope = tools.MergeStageFailed
 		}
 		program.MergeChild(context.WithoutCancel(ctx), child, scope)
+		if err == nil {
+			for _, end := range child.TakeShownEnds() {
+				cmp.Or(tools.ResultOf(ctx), program).AddShownEnd(end)
+			}
+		}
 		_ = child.CloseChangedFilesSpool()
 	}()
 	tc.Effects.CheckMutationProgress = func(ctx context.Context, rootID, path string) error {
@@ -211,7 +223,9 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err := validateNativeArguments(facts, effect.Argv, arguments.values, tc); err != nil {
 		return result, err
 	}
-	if err := validateNativeSecretSlotsDetailed(facts, effect.Argv, arguments.values); err != nil {
+	if effect.ManagedWrite != nil {
+		tc.Invocation.DeferredManagedWrite = effect.ManagedWrite
+	} else if err := validateNativeSecretSlotsDetailed(facts, effect.Argv, arguments.values); err != nil {
 		return result, err
 	}
 	// The external operation is bound to the command owner. Retain the
@@ -365,6 +379,9 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	}
 	if err := e.recheckNativeOwnerAdmission(ctx, frame, surface.profile, bound, progressFacts, tc); err != nil {
 		return result, err
+	}
+	if effect.ManagedWrite != nil {
+		tc.Effects.ResolveFileSecretWrite = managedFileWriteResolver(e.Secrets)
 	}
 	ownerStarted, result.OwnerInvoked = true, true
 	result.Producer, err = prepared.InvokeOwner(ctx, tc, effect.Streams)

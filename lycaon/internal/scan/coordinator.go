@@ -74,6 +74,8 @@ type CoordinatorImpl struct {
 	snapshots *sourcesnapshot.Store
 	Settings  *settings.SecurityScannersStore
 	Registry  CodeScannerRegistry
+	// OnEnded tells the sessions a scan is bound to that it has ended.
+	OnEnded func(ctx context.Context, scan api.CodeScan)
 }
 
 // sourceVerify is the re-read policy a scan's source publication runs under.
@@ -409,6 +411,7 @@ func (c *CoordinatorImpl) enqueueWithSnapshotPublish(ctx context.Context, draft 
 		if !won {
 			return nil, fmt.Errorf("scan %s could not be superseded by %s", rec.ID, existing.ID)
 		}
+		c.reportEnded(ctx, existing.ID)
 		return projectScanContexts(existing, draft.assessmentID, draft.workflowRunID, draft.sessionID), nil
 	}
 	bound, err := c.runs.BindPublishedSourceSnapshot(ctx, rec.ID, snapshot)
@@ -419,11 +422,33 @@ func (c *CoordinatorImpl) enqueueWithSnapshotPublish(ctx context.Context, draft 
 	return projectScanContexts(bound, draft.assessmentID, draft.workflowRunID, draft.sessionID), nil
 }
 
-// failPending ends a scan that never started. The caller already returns the
-// cause, so an end that cannot be recorded is only logged.
+// failPending ends a scan that never reached a scanner. The caller already
+// returns the cause, so an end that cannot be recorded is only logged.
 func (c *CoordinatorImpl) failPending(ctx context.Context, id, code, reason string) {
-	if _, err := c.runs.FinalizePendingFailure(ctx, id, code, reason); err != nil {
+	committed, err := c.runs.FinalizePendingFailure(ctx, id, code, reason)
+	if err != nil {
 		slog.ErrorContext(ctx, "record scan failure", "scan_id", id, "code", code, "reason", reason, "error", err)
+		return
+	}
+	if committed.Won {
+		c.reportEnded(ctx, id)
+	}
+}
+
+// reportEnded passes a scan that has ended to OnEnded, after a commit that ended
+// it or that bound a session to it.
+func (c *CoordinatorImpl) reportEnded(ctx context.Context, id string) {
+	if c.OnEnded == nil {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	scan, err := c.reads.Get(ctx, id)
+	if err != nil {
+		slog.WarnContext(ctx, "read a scan that may have ended", "scan_id", id, "error", err)
+		return
+	}
+	if scan != nil && StatusTerminal(scan.Status) {
+		c.OnEnded(ctx, *scan)
 	}
 }
 

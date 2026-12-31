@@ -157,7 +157,15 @@ func (v ResultViews) runScanCompare(
 	if left != "" && right != "" {
 		tctx.SetDisplaySubject(left + " → " + right)
 	}
-	return marshalDrilldownJSON(resp)
+	out, err := marshalDrilldownJSON(resp)
+	if err != nil {
+		return "", err
+	}
+	// Only complete scans can be compared.
+	for _, id := range []string{resolvedOld, resolvedNew} {
+		showScanEnd(tctx.Effects.Out, id, api.CodeScanStatusComplete)
+	}
+	return out, nil
 }
 
 func assertScanInSessionProject(ctx context.Context, coord scanbase.ScanCoordinator, projectDirs []string, scanID string, notFoundCode policycode.Code) error {

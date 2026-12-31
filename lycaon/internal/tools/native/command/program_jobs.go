@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostprocess"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -53,7 +54,7 @@ func jobActivityState(result toolcontract.ProducerResult, err error) api.Command
 	case toolcontract.ProducerFailed:
 		return api.CommandActivityStateFailed
 	}
-	if err == nil && (result.Status == 0 || (result.PublicationEligible && result.PublicationBasis == toolcontract.NativeComparisonPublication)) {
+	if err == nil && (result.Status == 0 || completedComparison(result)) {
 		return api.CommandActivityStateCompleted
 	}
 	return api.CommandActivityStateFailed
@@ -166,6 +167,7 @@ func (j *SessionJobs) BeginProgram(ctx context.Context, origin ProgramJobOrigin)
 		}
 	}
 	ctx = context.WithValue(ctx, programJobsKey{}, &programJobs{})
+	ctx = tools.WithResult(ctx, origin.ToolContext.Effects.Out)
 	return context.WithValue(ctx, sessionJobsKey{}, programJobsBinding{owner: j, origin: origin}), nil
 }
 
@@ -208,6 +210,8 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRe
 			ctx, cancel := context.WithCancelCause(jobCtx)
 			defer cancel(nil)
 			ctx = context.WithValue(ctx, jobProcessKey{}, tracker)
+			// A job whose end this one waits for stays owed until a result names it.
+			ctx = tools.WithResult(ctx, &tools.ToolInvocationOut{})
 			ctx = programstages.WithTracker(ctx, stages)
 			stopAfter := context.AfterFunc(stopCtx, func() { cancel(context.Cause(stopCtx)) })
 			defer stopAfter()
@@ -324,62 +328,73 @@ func (j *SessionJobs) record(handle string, result toolcontract.ProducerResult, 
 // any job the session holds, one its program started with & or not. Nothing
 // outside this session's jobs is addressable.
 func (j *SessionJobs) Resolve(reference string) (string, error) {
-	if handle, ok := j.resolveStarted(reference); ok {
-		return handle, nil
+	handle := j.lookup(reference)
+	if handle == "" {
+		return "", j.unknownReference(reference)
 	}
-	if known, _ := j.Registry.State(j.SessionID, reference); known {
-		return reference, nil
-	}
-	return "", j.unknownReference(reference)
+	return handle, nil
 }
 
-// resolveStarted resolves the references only the & job table knows.
-func (j *SessionJobs) resolveStarted(reference string) (string, bool) {
+// A stale job reference cannot fall through to another process.
+func (j *SessionJobs) lookup(reference string) string {
+	if !strings.HasPrefix(reference, "%") {
+		if pid, err := strconv.Atoi(reference); err == nil && pid > 0 {
+			return j.resolveJobPID(pid)
+		}
+		if known, _ := j.Registry.State(j.SessionID, reference); known {
+			return reference
+		}
+		return ""
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if strings.HasPrefix(reference, "%") {
-		n, _ := strconv.Atoi(reference[1:])
-		var latest, previous *shellJob
-		for _, job := range j.started {
-			if job.number == 0 {
-				continue
-			}
-			if job.number == n {
-				return job.handle, true
-			}
-			if latest == nil || job.number > latest.number {
-				previous, latest = latest, job
-			} else if previous == nil || job.number > previous.number {
-				previous = job
-			}
+	n, _ := strconv.Atoi(reference[1:])
+	var latest, previous *shellJob
+	for _, job := range j.started {
+		if job.number == 0 {
+			continue
 		}
-		switch reference {
-		case "%%", "%+", "%":
-			if latest != nil {
-				return latest.handle, true
-			}
-		case "%-":
-			if previous != nil {
-				return previous.handle, true
-			}
+		if job.number == n {
+			return job.handle
 		}
-	} else if pid, err := strconv.Atoi(reference); err == nil && pid > 0 {
-		var ended *shellJob
-		for _, job := range j.started {
-			if job.publicID != pid {
-				continue
-			}
-			// Another process can have the number only after the job's end.
-			if job.outcome == nil {
-				return job.handle, true
-			}
-			ended = job
-		}
-		if ended != nil && (ended.process.PID == 0 || !hostprocess.ProcessExists(pid)) {
-			return ended.handle, true
+		if latest == nil || job.number > latest.number {
+			previous, latest = latest, job
+		} else if previous == nil || job.number > previous.number {
+			previous = job
 		}
 	}
-	return "", false
+	switch reference {
+	case "%%", "%+", "%":
+		if latest != nil {
+			return latest.handle
+		}
+	case "%-":
+		if previous != nil {
+			return previous.handle
+		}
+	}
+	return ""
+}
+
+// resolveJobPID finds the job a process number names. Another process can have
+// the number only after the job's end.
+func (j *SessionJobs) resolveJobPID(pid int) string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	var ended []*shellJob
+	for _, job := range j.started {
+		if job.publicID != pid {
+			continue
+		}
+		if job.outcome == nil {
+			return job.handle
+		}
+		ended = append(ended, job)
+	}
+	if len(ended) == 1 && (ended[0].process.PID == 0 || !hostprocess.ProcessExists(pid)) {
+		return ended[0].handle
+	}
+	return ""
 }
 
 // ResolveChild is Resolve for a program that waits: the number of a job the
@@ -503,11 +518,11 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 	if waitErr != nil && !(outcome != nil && errors.Is(waitErr, bgprocess.ErrProcessNotFound)) {
 		return toolcontract.ProducerResult{}, j.jobLookupError(waitErr, handle)
 	}
+	var tc tools.ToolContext
+	if binding, hasBinding := ctx.Value(sessionJobsKey{}).(programJobsBinding); hasBinding {
+		tc = binding.origin.ToolContext
+	}
 	if registrar != nil {
-		var tc tools.ToolContext
-		if binding, hasBinding := ctx.Value(sessionJobsKey{}).(programJobsBinding); hasBinding {
-			tc = binding.origin.ToolContext
-		}
 		if tc.Identity.SessionID == "" {
 			tc.Identity.SessionID = j.SessionID
 		}
@@ -518,7 +533,7 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 			return toolcontract.ProducerResult{}, err
 		}
 	}
-	j.Registry.Observe(j.SessionID, handle)
+	tools.ResultOf(ctx).AddShownEnd(owedresults.KindProcess.End(handle))
 	if outcome == nil {
 		return heldJobResult(exitCode, stopped), nil
 	}

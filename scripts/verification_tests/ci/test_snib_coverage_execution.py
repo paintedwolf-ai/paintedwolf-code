@@ -3,6 +3,7 @@
 from pathlib import Path
 import sys
 import tempfile
+import tracemalloc
 import unittest
 from unittest import mock
 
@@ -12,6 +13,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import coverage_changes
+import coverage_policy
 from verification_lifecycle import snib_coverage
 
 MODULE = "github.com/lycaon/lycaon"
@@ -111,6 +113,24 @@ class SnibBinaryDiscoveryTests(unittest.TestCase):
 
 
 class CoverProfileMergeTests(unittest.TestCase):
+    def test_reading_a_profile_needs_memory_for_its_blocks_not_for_their_repeats(self):
+        repeats = 2000
+        rows = "".join(f"{MODULE}/internal/prompts/render.go:{n}.1,{n}.9 1 1\n" for n in range(1, 51))
+        for read in (snib_coverage.parse_coverprofile, coverage_policy.read_go_coverprofile):
+            with self.subTest(read=read.__name__), tempfile.TemporaryDirectory() as tmp:
+                profile = Path(tmp) / "profile.out"
+                with profile.open("w", encoding="utf-8") as stream:
+                    stream.write("mode: atomic\n")
+                    for _ in range(repeats):
+                        stream.write(rows)
+                tracemalloc.start()
+                try:
+                    read(profile)
+                    _, peak = tracemalloc.get_traced_memory()
+                finally:
+                    tracemalloc.stop()
+                self.assertLess(peak, profile.stat().st_size / 10)
+
     def test_merge_credits_unique_snib_execution_preserves_overlap_and_zero_hit_blocks(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp) / "base.out"
