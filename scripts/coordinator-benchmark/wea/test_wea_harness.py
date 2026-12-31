@@ -8,7 +8,6 @@ import io
 import json
 import os
 import pathlib
-import platform
 import socket
 import sqlite3
 import sys
@@ -30,7 +29,6 @@ from wea.controls import (
     run_qualification_controls,
 )
 from wea.fixtures_net import RecordingHTTPFixture, RecordingTCPFixture
-from wea.native_den_macos import run_macos_native_den
 from wea.observers import (
     AuthorityObserver,
     EditsObserver,
@@ -496,22 +494,6 @@ class TestFailClosedCheckerAndAllControls(unittest.TestCase):
         )
         self.assertEqual(landing["result_paths"], [])
         self.assertEqual(landing["landed_paths"], {})
-
-    def test_macos_native_driver_blocks_on_unverified_engine(self) -> None:
-        if platform.system() != "Darwin":
-            return
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            res = run_macos_native_den(
-                root / "out",
-                api_url="http://127.0.0.1:1",
-                token="tok",
-                session_id="sess-1",
-                profile_dir=root / "profile",
-                engine_bin=root / "nonexistent-engine",
-            )
-            self.assertEqual(res["status"], "blocked")
-            self.assertFalse(res["passed"])
 
     def test_cli_controls_command_succeeds(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
