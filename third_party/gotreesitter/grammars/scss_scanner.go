@@ -121,10 +121,18 @@ func (ScssExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, 
 
 // scssLookaheadFindsOpenBrace scans forward from the current lexer position,
 // skipping quoted strings and /*...*/ or //... comments, and returns true if
-// an unquoted, uncommented '{' is reached before ';', '}', or EOF.
+// an unquoted, uncommented '{' is reached before ';', '}', or EOF. The address
+// in an unquoted url(...) is text: its "//" starts no comment.
 func scssLookaheadFindsOpenBrace(lexer *gotreesitter.ExternalLexer) bool {
+	urlMatched := 0 // letters of "url" just read
 	for {
 		ch := lexer.Lookahead()
+		if ch == '(' && urlMatched == len("url") {
+			scssSkipURLAddress(lexer)
+			urlMatched = 0
+			continue
+		}
+		urlMatched = scssMatchURL(urlMatched, ch)
 		switch ch {
 		case 0, ';', '}':
 			return false
@@ -168,6 +176,40 @@ func scssLookaheadFindsOpenBrace(lexer *gotreesitter.ExternalLexer) bool {
 				}
 			}
 		default:
+			lexer.Advance(false)
+		}
+	}
+}
+
+// scssMatchURL returns how many letters of "url" are matched once ch follows
+// matched letters. It is -1 inside any other word.
+func scssMatchURL(matched int, ch rune) int {
+	if matched >= 0 && matched < len("url") && unicode.ToLower(ch) == rune("url"[matched]) {
+		return matched + 1
+	}
+	if unicode.IsLetter(ch) || unicode.IsDigit(ch) || ch == '_' || ch == '-' || ch == '$' {
+		return -1
+	}
+	return 0
+}
+
+// scssSkipURLAddress advances past the '(' of url( and, unless the address is
+// quoted, past the address and its ')'.
+func scssSkipURLAddress(lexer *gotreesitter.ExternalLexer) {
+	lexer.Advance(false)
+	for isScssSpace(lexer.Lookahead()) {
+		lexer.Advance(false)
+	}
+	if ch := lexer.Lookahead(); ch == '"' || ch == '\'' {
+		return
+	}
+	for lexer.Lookahead() != 0 {
+		ch := lexer.Lookahead()
+		lexer.Advance(false)
+		if ch == ')' {
+			return
+		}
+		if ch == '\\' && lexer.Lookahead() != 0 {
 			lexer.Advance(false)
 		}
 	}
