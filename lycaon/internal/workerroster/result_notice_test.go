@@ -28,7 +28,7 @@ func TestResultNoticeIncludesLiveDispositionAndAcknowledged(t *testing.T) {
 	if notice == nil || attempt != task.Attempt {
 		t.Fatalf("result notice attempt=%d, want %d", attempt, task.Attempt)
 	}
-	if notice["disposition"] != "pending" || notice["acknowledged"] != false {
+	if notice.Disposition != "pending" || notice.Acknowledged {
 		t.Fatalf("pending notice = %#v, want disposition=pending acknowledged=false", notice)
 	}
 	if disp, ack, ok, err := f.source.ResultFacts(t.Context(), "job-1"); err != nil || !ok || disp != "pending" || ack {
@@ -44,7 +44,7 @@ func TestResultNoticeIncludesLiveDispositionAndAcknowledged(t *testing.T) {
 	testutil.FailErr(t, "SetChange landed", err)
 	notice, _, err = f.source.ResultNotice(t.Context(), "job-1")
 	testutil.FailErr(t, "ResultNotice landed", err)
-	if notice == nil || notice["disposition"] != "landed" || notice["acknowledged"] != false {
+	if notice == nil || notice.Disposition != "landed" || notice.Acknowledged {
 		t.Fatalf("landed notice = %#v, want disposition=landed acknowledged=false", notice)
 	}
 	if disp, ack, ok, err := f.source.ResultFacts(t.Context(), "job-1"); err != nil || !ok || disp != "landed" || ack {
@@ -56,7 +56,7 @@ func TestResultNoticeIncludesLiveDispositionAndAcknowledged(t *testing.T) {
 	testutil.FailErr(t, "AccountResult", err)
 	notice, _, err = f.source.ResultNotice(t.Context(), "job-1")
 	testutil.FailErr(t, "ResultNotice landed+ack", err)
-	if notice == nil || notice["disposition"] != "landed" || notice["acknowledged"] != true {
+	if notice == nil || notice.Disposition != "landed" || !notice.Acknowledged {
 		t.Fatalf("landed+ack notice = %#v, want disposition=landed acknowledged=true", notice)
 	}
 	if disp, ack, ok, err := f.source.ResultFacts(t.Context(), "job-1"); err != nil || !ok || disp != "landed" || !ack {
@@ -70,7 +70,7 @@ func TestResultNoticeIncludesLiveDispositionAndAcknowledged(t *testing.T) {
 
 	notice, _, err = f.source.ResultNotice(t.Context(), "job-2")
 	testutil.FailErr(t, "ResultNotice none", err)
-	if notice == nil || notice["disposition"] != "none" || notice["acknowledged"] != false {
+	if notice == nil || notice.Disposition != "none" || notice.Acknowledged {
 		t.Fatalf("none notice = %#v, want disposition=none acknowledged=false", notice)
 	}
 	if disp, ack, ok, err := f.source.ResultFacts(t.Context(), "job-2"); err != nil || !ok || disp != "none" || ack {

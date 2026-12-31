@@ -47,6 +47,10 @@ func (s *Store) GetByIdentity(ctx context.Context, projectID string, branch sour
 	return s.get(ctx, `SELECT `+documentColumns+` FROM editor_documents WHERE project_id = ? AND branch_id = ? AND root_id = ? AND path = ?`, projectID, branch, rootID, path)
 }
 
+func (s *Store) getUnsaved(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (*Document, error) {
+	return s.get(ctx, `SELECT `+documentColumns+` FROM editor_documents WHERE project_id = ? AND branch_id = ? AND root_id = ? AND path = ? AND dirty = 1`, projectID, branch, rootID, path)
+}
+
 func (s *Store) ListProject(ctx context.Context, projectID, rootID string) ([]*Document, error) {
 	query := `SELECT ` + documentColumns + ` FROM editor_documents WHERE project_id = ?`
 	args := []any{projectID}

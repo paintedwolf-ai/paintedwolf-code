@@ -23,6 +23,7 @@ type Call struct {
 
 	mu    sync.Mutex
 	ended bool
+	onEnd func(CallOutcomeNoticesResult)
 }
 
 // ErrCallRequired reports a record write that no tool call made. A record names
@@ -50,6 +51,9 @@ func (c *Call) next(operationID string) (Commit, error) {
 	c.store.mu.Lock()
 	defer c.store.mu.Unlock()
 	call := c.store.live[callKey{c.sessionID, c.id}]
+	if call == nil {
+		return Commit{}, ErrCallRequired
+	}
 	call.wrote = true
 	call.positions[operationID]++
 	return Commit{Key: Key{c.sessionID, operationID, call.positions[operationID]}, ToolCallID: c.id, Principal: c.principal}, nil
@@ -333,22 +337,27 @@ func (c *Call) End(ctx context.Context) ([]Record, error) {
 	ctx = context.WithoutCancel(ctx)
 	rows, err := s.queries.ListRecordCommitsForCall(ctx, db.ListRecordCommitsForCallParams{SessionID: c.sessionID, ToolCallID: c.id})
 	if err != nil {
+		c.notifyEnd(CallOutcomeNoticesResult{State: OutcomeNoticesUnknown})
 		return nil, errors.Join(ErrUncertain, err)
 	}
 	var out []Record
+	var all []Record
 	var errs []error
 	for _, row := range rows {
 		r := readRecord(row)
-		if r.State != Committed || r.holder != s.holder {
+		if r.State == Committed && r.holder == s.holder {
+			settled, err := s.decideEnd(ctx, r)
+			if err != nil {
+				errs = append(errs, ErrUncertain, err)
+				settled = r
+			}
+			out = append(out, settled)
+			all = append(all, settled)
 			continue
 		}
-		settled, err := s.decideEnd(ctx, r)
-		if err != nil {
-			errs = append(errs, ErrUncertain, err)
-			settled = r
-		}
-		out = append(out, settled)
+		all = append(all, r)
 	}
+	c.notifyEnd(collectOutcomeNotices(all))
 	return out, errors.Join(errs...)
 }
 

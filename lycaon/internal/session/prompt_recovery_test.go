@@ -504,6 +504,13 @@ func (c crash) restart(t *testing.T, texts []string, unreadable ...int) *restart
 	}
 	for _, in := range inputs[c.linked:after.asked] {
 		in.Continuation = true
+		raw, err := json.Marshal(in)
+		testutil.FailErr(t, "encode the sent prompt", err)
+		journaled, err := repos.Submissions.ApplyModeAndQueuedPromptSubmissionInputs(ctx, "", nil, []store.PromptSubmissionInputUpdate{{ID: in.SubmissionID, InputJSON: string(raw)}})
+		testutil.FailErr(t, "journal the prompt as sent into the turn", err)
+		if !journaled {
+			t.Fatal("the sent prompt was not journaled")
+		}
 		_, err = before.Runner.Instructions.Apply(ctx, sess.ID, in)
 		testutil.FailErr(t, "store a prompt sent into the turn", err)
 		after.want = append(after.want, in.Text)

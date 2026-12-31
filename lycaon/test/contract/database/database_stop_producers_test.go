@@ -205,10 +205,11 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 		testutil.FailErr(t, "hold its write lock", err)
 		t.Cleanup(func() { _ = held.Rollback() })
 	}},
-	// An earlier call of the chat has a commit that nothing has settled yet.
+	// An earlier call of the chat still has its commit open.
 	shell.RecordsHeld: {script: `sqlite3 "$db/` + workspace.RecordsName + `" "INSERT INTO shared_findings(summary, body) VALUES ('later', 'text')"`, before: func(t *testing.T, w databaseWorld) {
 		bench := recordcommitstest.New(t, w.f.Session)
 		bench.After = recordcommitstest.Expired
+		bench.Roots = busyRoot{}
 		bench.Open()
 		earlier := bench.Store.Begin(w.f.Session, "earlier", "fixture")
 		proposal, err := earlier.Propose(t.Context(), "earlier", []recordrelations.WriteRequest{{
@@ -268,6 +269,13 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 		}, declindex.FactQuery{})
 		testutil.AwaitClosed(t, "background fill running", held.reached)
 	}},
+}
+
+// busyRoot is a root whose writer has not finished.
+type busyRoot struct{}
+
+func (busyRoot) HoldRoot(context.Context, string, string) (recordcommits.HeldRoot, error) {
+	return nil, recordcommits.ErrRootBusy
 }
 
 type heldFillExtractor struct {

@@ -210,7 +210,7 @@ class Application:
             if setup.get('dispatches'):
                 observed['dispatches'],flow['automatic_responses']=smoke_workers.intended_dispatches(self,session,project,setup['dispatches'],existing,operation)
             if operation.get('verification'):
-                smoke_workers.invoke(self,session,'command',{'command':'python3 -B -m unittest discover','verification':True})
+                smoke_workers.invoke(self,session,'command',{'command':'python3 -B -m unittest discover | verify'})
             if operation.get('progress'):
                 smoke_workers.reconcile_progress(self,session,operation['progress'])
             elif continuation_progress and not existing:

@@ -24,7 +24,7 @@ func TestArgvShapeObservationVerifyRequired(t *testing.T) {
 }
 
 func TestArgvShapeObservationConflict(t *testing.T) {
-	for _, tool := range []string{"command", "verify"} {
+	for _, tool := range []string{"command"} {
 		tr := ArgvShapeObservation(tool, commandsurface.ErrArgvConflict)
 		if tr == nil || tr.Code != policycode.CommandArgvConflict {
 			t.Fatalf("%s: got %#v", tool, tr)

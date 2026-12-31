@@ -32,7 +32,7 @@ func TestSecretUsageForTurnMatrix(t *testing.T) {
 	}
 
 	var full tools.ToolContext
-	full.Turn.TurnOfferedToolNames = []string{"command", "verify", "terminal_open", "edit"}
+	full.Turn.TurnOfferedToolNames = []string{"command", "terminal_open", "edit"}
 	gotFull := native.SecretUsageForTurn(full, "API_KEY")
 	for _, want := range []string{`command and verify`, `"$API_KEY"`, `terminal_open`, `"API_KEY": "<reference>"`, `argument tools`} {
 		if !strings.Contains(gotFull, want) {

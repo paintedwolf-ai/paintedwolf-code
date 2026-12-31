@@ -17678,10 +17678,6 @@ components:
         workers_omitted:
           type: integer
           minimum: 0
-        promote_paths:
-          type: array
-          items:
-            $ref: '#/components/schemas/WorkerPromoteJobPathStatus'
         overlay_merge_plan:
           x-go-pointer: true
           $ref: '#/components/schemas/OverlayMergePlan'
@@ -17822,7 +17818,7 @@ components:
           type: array
           items:
             type: string
-          description: Repo-relative paths the worker's live round holds with handoff_reserve.
+          description: Repo-relative paths held in path_reservations by the worker's live round.
     RepoBrief:
       x-go-generate: true
       x-go-field-order:
@@ -29295,19 +29291,6 @@ components:
         - conflict
         - applied
         - dropped
-    WorkerPromoteOrderKind:
-      type: string
-      description: |
-        How a clean overlay path relates to pending sibling overlays on shared
-        files. independent — 3-way clean; sibling order does not change outcome.
-        sequential — promote one at a time and re-preview when changes overlap or advice is incomplete.
-        clean_if_first — clean now but conflicts if listed siblings land first.
-        clean_after — not clean now; becomes clean after listed siblings promote.
-      enum:
-        - independent
-        - sequential
-        - clean_if_first
-        - clean_after
     WorkerPromoteConflictTier:
       type: string
       description: |
@@ -29423,7 +29406,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerMergeHunk'
-        overlap_worker_ids:
+        overlap_overlay_ids:
           type: array
           items:
             type: string
@@ -29516,23 +29499,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerPromotePathStatus'
-        siblings_unread:
-          $ref: '#/components/schemas/WorkerSiblingsUnread'
+        unknown_overlap:
+          $ref: '#/components/schemas/WorkerUnknownOverlap'
           x-go-pointer: true
-          description: Present when ordering advice is incomplete. Promote sequentially.
         overlap_overlay_ids:
-          type: array
-          items:
-            type: string
-        promote_order:
-          $ref: '#/components/schemas/WorkerPromoteOrderKind'
-        promote_after:
-          description: Handles of results that must land before these changes are clean.
-          type: array
-          items:
-            type: string
-        blocked_by:
-          description: Handles of results these changes must land before.
           type: array
           items:
             type: string
@@ -29608,36 +29578,14 @@ components:
         hunk_count:
           type: integer
           minimum: 0
-        promote_order:
-          $ref: '#/components/schemas/WorkerPromoteOrderKind'
-        promote_after:
-          description: Handles of results that must land before this path is clean.
+        overlap_overlay_ids:
+          x-go-name: OverlapOverlayIDs
+          description: Handles of pending results that also change this path or a containing or contained entry.
           type: array
           items:
             type: string
-        blocked_by:
-          description: Handles of results this path must land before.
-          type: array
-          items:
-            type: string
-        promote_order_note:
-          type: string
         conflict_tier:
           $ref: '#/components/schemas/WorkerPromoteConflictTier'
-    WorkerPromoteJobPathStatus:
-      x-go-generate: true
-      type: object
-      required:
-        - worker_id
-      additionalProperties: false
-      properties:
-        worker_id:
-          type: string
-          format: uuid
-        paths:
-          type: array
-          items:
-            $ref: '#/components/schemas/WorkerPromotePathStatus'
     WorkerTask:
       type: object
       required:
@@ -37752,7 +37700,7 @@ components:
         variable:
           type: string
           maxLength: 64
-          description: Shell variable name bound in `command` and `verify` programs for this secret. Absent for cookie and token jars.
+          description: Shell variable name bound in `command` programs for this secret. Absent for cookie and token jars.
         purpose:
           type: string
         scope:
@@ -44558,55 +44506,21 @@ components:
           type: array
           items:
             type: string
-        clean_paths:
-          type: array
-          items:
-            type: string
-        conflict_paths:
-          type: array
-          items:
-            type: string
-        promote_order:
-          $ref: '#/components/schemas/WorkerPromoteOrderKind'
-        promote_after:
-          description: Handles of results that must land before this one is clean.
-          type: array
-          items:
-            type: string
-            format: uuid
-        blocked_by:
-          description: Handles of results this one must land before.
-          type: array
-          items:
-            type: string
-            format: uuid
-        preview_stale:
-          type: boolean
-        files_unread:
-          description: True when this result's changed files could not be read; overlaps with it are unknown and it is omitted from promote_sequence.
-          type: boolean
     OverlayMergePlan:
       x-go-generate: true
       type: object
-      required:
-        - pending_count
       additionalProperties: false
       properties:
+        unreadable:
+          type: string
+          description: Reason the pending results are unavailable. No counts or paths accompany it.
         pending_count:
           type: integer
           minimum: 0
-        promote_sequence:
-          description: Result handles in landing order.
-          type: array
-          items:
-            type: string
         shared_paths:
           type: array
           items:
             $ref: '#/components/schemas/OverlayMergeSharedPath'
-        overlaps_unknown:
-          description: True when one or more entries have unread files, so overlaps with them are unknown.
-          type: boolean
         entries:
           type: array
           items:
@@ -50783,21 +50697,24 @@ components:
                 type: string
               why:
                 type: string
-    WorkerSiblingsUnread:
-      x-go-generate: true
+    WorkerUnknownOverlap:
       type: object
+      x-go-generate: true
       additionalProperties: false
-      description: Pending results whose changes or handles could not be read for ordering.
+      description: Pending results whose changes or handles could not be determined.
       properties:
-        results:
-          type: array
-          description: Known result handles with incomplete information.
-          items:
-            type: string
-        omitted:
-          type: integer
-          minimum: 0
-          description: Number left unnamed, including results whose handles could not be read.
         list_unread:
           type: boolean
-          description: True when the pending list itself was unavailable. No count is given.
+          description: The pending results could not be listed. No count is available.
+        workers:
+          type: array
+          items:
+            type: string
+        workers_omitted:
+          type: integer
+          minimum: 0
+          description: Worker names in the full result that were left out of this summary.
+        unnamed_count:
+          type: integer
+          minimum: 0
+          description: Results without an available name or handle.

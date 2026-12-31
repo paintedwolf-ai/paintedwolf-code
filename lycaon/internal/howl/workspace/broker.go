@@ -26,14 +26,14 @@ type broker struct {
 	dir     string
 	disk    bool
 	reach   func(context.Context) (*recordrelations.Reach, error)
-	readers func(Entry) *recordrelations.Readers
+	readers func(Entry, *recordrelations.Reach) *recordrelations.Readers
 }
 
 // BindRecords returns the stored broker with reach and record readers on every
 // lease it opens. reach is called per opened lease so rule changes take effect
-// on the next connection, while readers see the entry so a root relation is
-// bound by its logical root and never by its storage key.
-func BindRecords(stored shell.Broker, reach func(context.Context) (*recordrelations.Reach, error), readers func(Entry) *recordrelations.Readers) (shell.Broker, error) {
+// on the next connection. readers sees that reach, and the entry, so a root
+// relation is bound by its logical root and never by its storage key.
+func BindRecords(stored shell.Broker, reach func(context.Context) (*recordrelations.Reach, error), readers func(Entry, *recordrelations.Reach) *recordrelations.Readers) (shell.Broker, error) {
 	b, ok := stored.(*broker)
 	if !ok || b == nil || reach == nil || readers == nil {
 		return nil, ErrUnavailable
@@ -47,11 +47,11 @@ func (b *broker) Guard(ctx context.Context, roots []string, fn func() error) err
 	return b.frame.Guard(ctx, roots, fn)
 }
 
-func (b *broker) recordReaders(e Entry) *recordrelations.Readers {
+func (b *broker) recordReaders(e Entry, reach *recordrelations.Reach) *recordrelations.Readers {
 	if b.readers == nil {
 		return nil
 	}
-	return b.readers(e)
+	return b.readers(e, reach)
 }
 
 // StoredBroker exposes a synthetic directory to SQLite and keeps the backing
@@ -152,7 +152,7 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 		lease = candidate
 		lease.Source = source
 		lease.Reach = reach
-		lease.RecordReaders = b.recordReaders(e)
+		lease.RecordReaders = b.recordReaders(e, reach)
 		lease.Close = sync.OnceValue(func() error { closed.Store(true); defer release(); return hold.Close() })
 		return nil
 	})
@@ -194,7 +194,7 @@ func (b *broker) openRecords(ctx context.Context, e Entry) (*shell.Lease, error)
 		if err != nil {
 			return err
 		}
-		lease = &shell.Lease{RootID: e.Key, ReadOnly: true, New: true, Memory: true, Records: true, Reach: reach, RecordReaders: b.recordReaders(e),
+		lease = &shell.Lease{RootID: e.Key, ReadOnly: true, New: true, Memory: true, Records: true, Reach: reach, RecordReaders: b.recordReaders(e, reach),
 			Validate: func(ctx context.Context) error { return validate(ctx, e.Key) }, Authorize: validate,
 			Close: sync.OnceValue(func() error { closed.Store(true); unpin(); return nil })}
 		return nil
