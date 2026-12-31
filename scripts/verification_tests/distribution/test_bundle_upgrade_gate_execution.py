@@ -289,3 +289,17 @@ class GateTests(unittest.TestCase):
                     gate.rehearse(self.fixtures, evidence, self.case_id)
                 self.assertEqual(json.loads((evidence / "receipt.json").read_text())["candidate_source"], source)
                 self.assertEqual(summary.exists(), expected)
+
+    def test_published_summary_claims_releases_work_only_on_pass(self):
+        summary = self.root / "summary-status.md"
+        for result, claims_work in (("passed", True), ("failed", False), ("cancelled", False)):
+            with self.subTest(result=result):
+                summary.unlink(missing_ok=True)
+                gate.summarize(
+                    {"candidate_source": "published", "case_id": self.case_id,
+                     "candidate_version": "1.1.0", "result": result},
+                    str(summary),
+                )
+                text = summary.read_text()
+                self.assertIn(f": {result}", text)
+                self.assertEqual("releases work" in text, claims_work)

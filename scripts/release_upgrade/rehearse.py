@@ -113,10 +113,16 @@ def summarize(receipt: dict, path: str | None):
     if not path or receipt.get("candidate_source") != "published":
         return
     case = receipt["case_id"]
+    result = receipt["result"]
+    if result == "passed":
+        detail = ("Both releases are published builds signed with production keys. This run shows that the "
+                  "upgrade harness and those releases work; it shows nothing about the current source.\n")
+    else:
+        detail = ("Both releases are published builds signed with production keys. This run did not pass "
+                  "and shows nothing about the current source.\n")
     with open(path, "a") as summary:
-        summary.write(f"### Installed upgrade {case} to published {receipt['candidate_version']}: {receipt['result']}\n\n"
-                      "Both releases are published builds signed with production keys. This run shows that the "
-                      "upgrade harness and those releases work; it shows nothing about the current source.\n")
+        summary.write(f"### Installed upgrade {case} to published {receipt['candidate_version']}: {result}\n\n"
+                      + detail)
 
 
 def main():
