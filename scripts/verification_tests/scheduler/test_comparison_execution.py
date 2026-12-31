@@ -516,10 +516,9 @@ else:
         )
         self.assertEqual(foreign_cmp.returncode, 2, foreign_cmp.stdout + foreign_cmp.stderr)
         self.assertEqual(json.loads(foreign_cmp.stdout)["verdict"], "unverified")
-        with patch.object(sys, "path", [str(tools), *sys.path]):
-            executed = python_coverage.executed_lines(data, ["scripts/verification_lifecycle/comparison.py"])
-        self.assertTrue(executed["scripts/verification_lifecycle/comparison.py"],
-                        "child comparison execution was not measured by coverage")
+        source = "scripts/verification_lifecycle/comparison.py"
+        measured = python_coverage.read_measurements(self.scripts.parent, data, [source], self.root / "cov-reader", tools)
+        self.assertTrue(measured[source].executed, "child comparison execution was not measured by coverage")
 
 
 if __name__ == "__main__":

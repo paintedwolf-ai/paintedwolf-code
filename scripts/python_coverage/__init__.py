@@ -10,7 +10,6 @@ when its path ends with that source's repository path.
 
 from contextlib import contextmanager
 import fnmatch
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -230,83 +229,18 @@ def environment(work, tools, files, *, base_python=None, data=None):
 class Measurement:
     """Statements of one source and which of them any measured process executed."""
 
-    def __init__(self, parser, executed, *, statements=None, line_map=None):
-        self.parser = parser
-        if parser is not None:
-            self.statements = parser.statements
-            self.executed = parser.translate_lines(executed) & self.statements
-            self._line_map = None
-        else:
-            self.statements = set(statements or ())
-            self.executed = set(executed or ()) & self.statements
-            self._line_map = {int(k): set(v) for k, v in (line_map or {}).items()}
+    def __init__(self, statements, executed, line_map):
+        self.statements = set(statements)
+        self.executed = set(executed) & self.statements
+        self._line_map = {int(line): set(mapped) for line, mapped in line_map.items()}
 
     def changed(self, lines):
         """(changed lines, covered) for each statement a changed line belongs to."""
         grouped = {}
         for line in lines:
-            if self.parser is not None:
-                mapped = self.parser.translate_lines({line}) & self.statements
-            else:
-                mapped = self._line_map.get(line, set()) & self.statements
-            for statement in mapped:
+            for statement in self._line_map.get(line, set()) & self.statements:
                 grouped.setdefault(statement, set()).add(line)
         return [(grouped[statement], statement in self.executed) for statement in sorted(grouped)]
-
-
-def executed_lines(data, files, *, root=None):
-    """Lines each changed source ran in any measured process, matching exact file content when root is given."""
-    # Reading data files leaves a measured gate process alone; a second Coverage object would stop it saving.
-    from coverage import CoverageData
-    from coverage.exceptions import DataError
-    expected_hashes = {}
-    recorded_hashes = {}
-    if root is not None:
-        root_path = Path(root)
-        for path in files:
-            try:
-                expected_hashes[path] = hashlib.sha256((root_path / path).read_bytes()).hexdigest()
-            except OSError:
-                expected_hashes[path] = None
-        for digest_file in sorted(data.glob("digests.*.json")):
-            try:
-                doc = json.loads(digest_file.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if isinstance(doc, dict):
-                for measured, digest in doc.items():
-                    if isinstance(measured, str) and isinstance(digest, str):
-                        recorded_hashes.setdefault(measured, set()).add(digest)
-                        recorded_hashes.setdefault(measured.replace(os.sep, "/"), set()).add(digest)
-    executed = {path: set() for path in files}
-    for file in sorted(data.glob(".coverage.*")):
-        recorded = CoverageData(str(file))
-        try:
-            recorded.read()
-        except DataError:
-            continue  # A process killed while saving leaves a partial file.
-        for measured in recorded.measured_files():
-            normalized = measured.replace(os.sep, "/")
-            for path in files:
-                if not normalized.endswith("/" + path):
-                    continue
-                if root is not None:
-                    expected = expected_hashes.get(path)
-                    if expected is None:
-                        continue
-                    actual = None
-                    try:
-                        actual = hashlib.sha256(Path(measured).read_bytes()).hexdigest()
-                    except OSError:
-                        pass
-                    if actual is not None:
-                        if actual != expected:
-                            continue
-                    elif (expected not in recorded_hashes.get(measured, ())
-                          and expected not in recorded_hashes.get(normalized, ())):
-                        continue
-                executed[path].update(recorded.lines(measured) or ())
-    return executed
 
 
 def suite_command(python, root, name, suite):
@@ -352,7 +286,7 @@ def run(root, suites):
     return failed
 
 
-def _read_in_pinned_env(root, data, files, work, reader_tools):
+def read_measurements(root, data, files, work, reader_tools):
     """Read coverage data and parse statements inside the pinned coverage virtual environment."""
     reader_python, _ = python_tools.suite_environment(work / "reader-python", [reader_tools])
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
@@ -372,12 +306,7 @@ def _read_in_pinned_env(root, data, files, work, reader_tools):
         if not isinstance(entry, dict) or "error" in entry:
             out[path] = RuntimeError(entry["error"] if isinstance(entry, dict) and "error" in entry else "missing measurement")
         else:
-            out[path] = Measurement(
-                None,
-                entry["executed"],
-                statements=entry["statements"],
-                line_map=entry["line_map"],
-            )
+            out[path] = Measurement(entry["statements"], entry["executed"], entry["line_map"])
     return out
 
 
@@ -416,4 +345,4 @@ def measure(root, files, suites, work, *, suite_env=None, extra_suites=None):
     if not any(data.glob("started.*")):
         missing = RuntimeError("coverage.py did not start in any measured suite process")
         return {path: missing for path in files}
-    return _read_in_pinned_env(root, data, files, work, reader_tools)
+    return read_measurements(root, data, files, work, reader_tools)
