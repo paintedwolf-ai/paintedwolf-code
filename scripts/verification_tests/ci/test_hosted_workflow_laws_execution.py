@@ -164,9 +164,11 @@ class CacheAndActionLaws(unittest.TestCase):
             "save": "true",
             "save-caches": "true",
             "lookup-only": "false",
+            "tools": "all",
             "nix": "true",
             "playwright": "true",
             "go": "true",
+            "cargo": "true",
             "rust": "true",
             "bun": "true",
         }
@@ -180,7 +182,6 @@ class CacheAndActionLaws(unittest.TestCase):
         branch = {**event("pull_request", **{"github.ref": "refs/heads/feature"}), "inputs": base_inputs, "steps": steps_ctx}
         main_ref = {**event("push", **{"github.ref": "refs/heads/main"}), "inputs": base_inputs, "steps": steps_ctx}
         writes = 0
-        main_writes = 0
         for name in actions():
             for step in action(name):
                 guard = None
@@ -190,11 +191,16 @@ class CacheAndActionLaws(unittest.TestCase):
                     guard = step.inputs.get("save-if", "true")
                 if guard is not None:
                     writes += 1
-                    self.assertFalse(truthy(evaluate(guard, branch)), f"{name}: {step.uses} allowed save on feature branch")
-                    if truthy(evaluate(guard, main_ref)):
-                        main_writes += 1
+                    for os_name in ("Linux", "macOS"):
+                        self.assertFalse(
+                            truthy(evaluate(guard, {**branch, "runner": {"os": os_name}})),
+                            f"{name}: {step.uses} allowed save on feature branch ({os_name})",
+                        )
+                    self.assertTrue(
+                        any(truthy(evaluate(guard, {**main_ref, "runner": {"os": os_name}})) for os_name in ("Linux", "macOS")),
+                        f"{name}: {step.uses} never permitted save on refs/heads/main",
+                    )
         self.assertTrue(writes)
-        self.assertEqual(main_writes, writes, "every cache save guard must permit saving on refs/heads/main")
 
     def test_release_and_qualification_consumers_disable_setup_caches_and_prefix_fallback(self):
         # Workflows that qualify a bound source or reach a deployment environment restore only exact keys.

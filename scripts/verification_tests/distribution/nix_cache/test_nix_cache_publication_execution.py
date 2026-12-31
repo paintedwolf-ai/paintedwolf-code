@@ -213,9 +213,10 @@ class CachePublicationTests(unittest.TestCase):
         self.publish()
         request = self.report["request"]
         # Remove publication plan and release record so only the narinfo references nar/content.nar.xz.
-        for key in list(self.store.list()):
-            if key.startswith(("publication-plans/", "release-records/")):
-                (self.store.root / key).unlink()
+        for pattern in ("publication-plans/*", "release-records/**/*"):
+            for path in self.store.root.glob(pattern):
+                if path.is_file():
+                    path.unlink()
         self.store.put_bytes("nar/orphan.nar.xz", b"orphan")
         removed = collect(request, dt.datetime(2021, 1, 1, tzinfo=dt.timezone.utc),
                           authorize=lambda *args: True, backend_factory=self.factory)

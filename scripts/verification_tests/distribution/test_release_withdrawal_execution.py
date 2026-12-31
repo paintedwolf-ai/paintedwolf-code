@@ -49,6 +49,7 @@ class WebsiteWithdrawalTests(unittest.TestCase):
         stable = self.prepared(channel='stable', bad='2.0.0', good=None)['channels'][0]
         preview = self.prepared(channel='preview', bad='2.0.0', good='1.9.0', content='replacement')['channels'][0]
         stable['path'] = 'Casks/painted-wolf-code.rb'
+        stable['bad_distribution_sha256'] = 'a' * 64
         preview['path'] = 'Casks/painted-wolf-code@preview.rb'
         mirror_release = {'id': 7, 'tag_name': 'v2.0.0', 'draft': False, 'body': 'Notes', 'immutable': False}
         prepared = {
@@ -90,7 +91,7 @@ class WebsiteWithdrawalTests(unittest.TestCase):
         self.assertNotIn('painted-wolf-code.rb', put_calls[0][0])
         self.assertIn(('PATCH', 'repos/owner/product/releases/7'), [(m, ep) for m, ep, _ in calls])
         self.assertEqual(wait.call_count, 1)
-        self.assertEqual(wait.call_args.args[1]['channel'], 'stable')
+        self.assertEqual(wait.call_args.args[0]['channel'], 'stable')
 
     def test_missing_github_object_is_distinct_from_permission_failure(self):
         import release_withdrawal as withdrawal
