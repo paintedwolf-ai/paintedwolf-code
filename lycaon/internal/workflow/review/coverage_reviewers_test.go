@@ -35,6 +35,29 @@ func TestCoverageCompletionRepairsAgainstRecordedAssignment(t *testing.T) {
 	testutil.FailErr(t, "leave ordinary worker unconstrained", mgr.Assignments.ValidateCoverageCompletion(t.Context(), task, nil))
 }
 
+// A defect in one assessment's own members names that member and does not send the
+// whole assignment again.
+func TestCoverageMemberDefectIsRefusedWithoutTheAssignment(t *testing.T) {
+	mgr, run, _, database := reviewAssignmentDatabaseFixture(t)
+	mgr.Coverage.Inventory = fakeInventory{run: []api.CodeScan{{ID: "scan", Status: api.CodeScanStatusComplete, Warnings: []api.ScanWarning{{Kind: "file_partial_semantics", File: "service/main.go"}}}}}
+	task := &api.WorkerTask{ID: "review", WorkflowRunID: run.ID, WorkflowPhase: "judge", AgentType: "auditor"}
+	bindReview(t, mgr, database, run, task)
+	binding, err := mgr.Assignments.TaskCoverageAssignment(t.Context(), task)
+	testutil.FailErr(t, "load assignment", err)
+	facts := binding.Subject.Facts
+	if len(facts.Gaps) == 0 {
+		t.Fatalf("the fixture assigns no gap: %+v", facts)
+	}
+	review := &api.CoverageReview{Revision: facts.Revision}
+	for _, gap := range facts.Gaps {
+		review.Assessments = append(review.Assessments, api.CoverageAssessment{ID: gap.ID, CitedEvidence: []api.CitationGroundingCitedEvidence{{Handle: "read#1", Line: 3}}})
+	}
+	rejected := toolrejection.AsToolReject(mgr.Assignments.ValidateCoverageCompletion(t.Context(), task, review))
+	if rejected == nil || rejected.Code != policycode.CompleteLegCoverageInvalid || rejected.Data["detail"] == "" || rejected.Data["assignment"] != "" {
+		t.Fatalf("rejection = %+v, want the named defects alone", rejected)
+	}
+}
+
 func TestCompletedReviewerGapDoesNotInvalidateAssessment(t *testing.T) {
 	mgr, run, manifest, database := reviewAssignmentDatabaseFixture(t)
 	task := api.WorkerTask{ID: "review-with-gap", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, AgentType: "auditor"}
