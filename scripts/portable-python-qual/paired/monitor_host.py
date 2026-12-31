@@ -120,14 +120,21 @@ def sample_cpu_1s() -> dict:
     }
 
 
+def list_processes(columns: str) -> list[str]:
+    """Return one line per process. A host that cannot be read raises: it must never pass for an idle one."""
+    everyone = "-eo" if platform.system() == "Linux" else "-Ao"
+    proc = subprocess.run(["ps", everyone, columns], capture_output=True, text=True, check=True)
+    rows = proc.stdout.splitlines()[1:]
+    if not rows:
+        raise RuntimeError(f"ps listed no processes for {columns}")
+    return rows
+
+
 def list_descendant_pids(root_pids: set[int]) -> set[int]:
     if not root_pids:
         return set()
-    sys_name = platform.system()
-    cmd = ["ps", "-eo", "pid,ppid"] if sys_name == "Linux" else ["ps", "-Ao", "pid,ppid"]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     children: dict[int, list[int]] = {}
-    for line in proc.stdout.splitlines()[1:]:
+    for line in list_processes("pid,ppid"):
         parts = line.split()
         if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
             pid, ppid = int(parts[0]), int(parts[1])
@@ -144,12 +151,10 @@ def list_descendant_pids(root_pids: set[int]) -> set[int]:
 
 
 def scan_competing_processes(ignore_pids: set[int]) -> list[dict]:
-    sys_name = platform.system()
-    cmd = ["ps", "-eo", "pid,pcpu,user,args"] if sys_name == "Linux" else ["ps", "-Ao", "pid,pcpu,user,args"]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    processes = list_processes("pid,pcpu,user,args")
     ignored = list_descendant_pids(ignore_pids | {os.getpid(), os.getppid()})
     found = []
-    for line in proc.stdout.splitlines()[1:]:
+    for line in processes:
         parts = line.strip().split(None, 3)
         if len(parts) < 4 or not parts[0].isdigit():
             continue
