@@ -62,7 +62,9 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 		return rowCreditPlan{}
 	}
 	shape := admit.ClassifySelect(p)
-	statement.Reshaped = !shape.PlainSelect
+	if statement != nil {
+		statement.Reshaped = !shape.PlainSelect
+	}
 	readEvidence := readRelations(p, shape, servedBy, statement)
 	if len(readEvidence) == 0 {
 		return rowCreditPlan{}

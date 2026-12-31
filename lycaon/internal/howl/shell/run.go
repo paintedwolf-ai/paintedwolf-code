@@ -448,8 +448,10 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof, read *
 	}
 	s.countRows(out.rows)
 	s.empty = out.rows == 0 && !out.truncated
-	read.Rows = out.rows
-	read.Totals = credit.tally.totals()
+	if read != nil {
+		read.Rows = out.rows
+		read.Totals = credit.tally.totals()
+	}
 	if out.truncated {
 		s.store.tracing = nil
 		if len(p.Writes) > 0 {
@@ -457,15 +459,19 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof, read *
 		}
 		credit.noteCut()
 		s.result.OutputTruncated = true
-		read.OutputCut = true
+		if read != nil {
+			read.OutputCut = true
+		}
 		s.records.RecordDeliveryTruncation("output_truncated")
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement=%d truncated_output=true\n", s.statements)
 	}
 	s.noteUncredited(credit.uncredited)
-	for _, u := range credit.uncredited {
-		// OutputCut states a cut; the rows before it kept their credit.
-		if u.Reason != UncreditedCut {
-			read.Uncredited = append(read.Uncredited, api.CommandRelationGap{Relation: u.Relation, Reason: u.Reason})
+	if read != nil {
+		for _, u := range credit.uncredited {
+			// OutputCut states a cut; the rows before it kept their credit.
+			if u.Reason != UncreditedCut {
+				read.Uncredited = append(read.Uncredited, api.CommandRelationGap{Relation: u.Relation, Reason: u.Reason})
+			}
 		}
 	}
 	return nil

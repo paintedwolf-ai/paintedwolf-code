@@ -19,7 +19,9 @@ func readRelations(p *admit.Plan, shape admit.SelectShape, servedBy func(string)
 		db := admit.Fold(obj.DB)
 		rel, ok := recordrelations.Lookup(obj.Name)
 		if !ok || !slices.Contains(servedBy(obj.Name), db) {
-			read.OtherTables = true
+			if read != nil {
+				read.OtherTables = true
+			}
 			if obj.DB != "" {
 				nonRecordRead[admit.Fold(obj.Name)] = true
 			}
@@ -47,8 +49,10 @@ func readRelations(p *admit.Plan, shape admit.SelectShape, servedBy func(string)
 	slices.SortFunc(relations, func(a, b evidenceRead) int {
 		return strings.Compare(string(a.relation.Name), string(b.relation.Name))
 	})
-	for _, item := range relations {
-		read.Relations = append(read.Relations, string(item.relation.Name))
+	if read != nil {
+		for _, item := range relations {
+			read.Relations = append(read.Relations, string(item.relation.Name))
+		}
 	}
 	return slices.DeleteFunc(relations, func(item evidenceRead) bool { return !item.relation.Evidence.Carried() })
 }
