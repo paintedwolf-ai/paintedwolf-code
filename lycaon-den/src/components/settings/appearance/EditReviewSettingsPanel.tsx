@@ -107,7 +107,7 @@ export function EditReviewSettingsPanel(props: Props) {
             throw err;
           }
         },
-        onError: () => {
+        rollback: () => {
           if (refreshed) publish(refreshed);
         },
         onSuccess: publish,

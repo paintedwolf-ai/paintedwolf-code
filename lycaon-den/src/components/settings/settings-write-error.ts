@@ -134,7 +134,16 @@ type SettingsWriteRunBase<T, C = unknown> = {
   formatError?: (err: unknown) => string;
   /** Optional custom notice title for a write failure. */
   title?: string;
-  /** Called on write failure before reporting (e.g. to roll back optimistic UI). */
+  /**
+   * Puts host data back after a failed write, e.g. an optimistic value or a reload made on
+   * a conflict. Like `onSuccess` it runs only when connection and project match and no later
+   * save superseded this one, because the data belongs to the connection it was read from.
+   */
+  rollback?: (err: unknown, attempt: SettingsWriteAttempt<C>) => void;
+  /**
+   * Always called on write failure before reporting, also on a replaced connection. For the
+   * caller's own state (busy marks, the captured error), never for host data: use `rollback`.
+   */
   onError?: (err: unknown, attempt: SettingsWriteAttempt<C>) => void;
   /** Called after `write` succeeds when connection and project match and not superseded. */
   onSuccess?: (result: T, attempt: SettingsWriteAttempt<C>) => void;
@@ -165,6 +174,7 @@ export interface SettingsWriter<C = unknown, RequireInline extends boolean = tru
  * - A host error or post-answer caller error reports the real reason even if the connection changed.
  * - A failed reload after a good save reports that the page could not be refreshed using the reload error.
  * - `onSuccess` and `reload` run when connection and project match and not superseded (even after page close).
+ * - After a failed write `onError` always runs; `rollback` runs under the conditions of `onSuccess`.
  * - Throwing callbacks are caught and reported, `onFinally` always runs, and `run()` never rejects.
  * - Notice identity includes the setting unchanged so distinct settings never overwrite one another.
  */
@@ -291,13 +301,15 @@ export function createSettingsWriter<C = unknown>(
     };
 
     const handleFailure = (err: unknown) => {
-      try {
-        spec.onError?.(err, attempt);
-      } catch (onErrorErr) {
+      for (const callback of [spec.onError, isSameTarget() ? spec.rollback : undefined]) {
         try {
-          reportOutcome("write", onErrorErr, true);
-        } catch {
-          // Preserve primary error reporting.
+          callback?.(err, attempt);
+        } catch (callbackErr) {
+          try {
+            reportOutcome("write", callbackErr, true);
+          } catch {
+            // Preserve primary error reporting.
+          }
         }
       }
       try {
