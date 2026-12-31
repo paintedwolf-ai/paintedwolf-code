@@ -192,11 +192,11 @@ func TestLayoutIsWholeOnTheFirstRequestAfterADelivery(t *testing.T) {
 	if readyCov.InventoryState != "ready" || readyCov.Resolution != "subtree_rollups" || readyCov.InventoryEntries != 4 {
 		t.Fatalf("first layout after the delivery = %+v, want all four entries of a ready inventory", readyCov)
 	}
-	if readyTotal != 1 || len(readyRecs) != 1 || readyRecs[0].Path != "pkg" || len(readyRecs[0].Body) == 0 ||
+	if readyTotal != readyCov.EntriesExamined || readyTotal != 4 || len(readyRecs) != 1 || readyRecs[0].Path != "pkg" || len(readyRecs[0].Body) == 0 ||
 		!strings.Contains(readyRecs[0].Body[0], "files=2") ||
 		!strings.Contains(readyRecs[0].Body[0], "pkg/late.go") ||
 		!strings.Contains(readyRecs[0].Body[0], "pkg/sub/old.go") {
-		t.Fatalf("ready root layout records = (total=%d, recs=%+v), want pkg rollup including pkg/late.go and pkg/sub/old.go", readyTotal, readyRecs)
+		t.Fatalf("ready root layout records = (total=%d, recs=%+v), want four entries in one pkg rollup including pkg/late.go and pkg/sub/old.go", readyTotal, readyRecs)
 	}
 	pkgRecs, _, _ := layout("pkg")
 	seenPkgPaths := map[string]bool{}

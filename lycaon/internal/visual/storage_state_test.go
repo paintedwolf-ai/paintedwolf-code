@@ -280,7 +280,7 @@ func TestDurableStoreListProjectUsesStableSeekPages(t *testing.T) {
 
 	// Equal timestamps across a page boundary must still seek stably by ID without duplicates or skips.
 	const tiedTS = "2026-01-01T00:00:00.000000000Z"
-	_, err = f.sqlDB.ExecContext(t.Context(), `UPDATE visual_artifacts SET created_at = ? WHERE project_id = ?`, tiedTS, f.project)
+	_, err = f.sqlDB.ExecContext(t.Context(), `UPDATE artifacts SET created_at = ? WHERE project_id = ?`, tiedTS, f.project)
 	testutil.FailErr(t, "tie created_at", err)
 	tiePage1, err := f.store.ListProject(t.Context(), f.project, ArtifactPageQuery{Limit: 2})
 	testutil.FailErr(t, "tied page 1", err)
