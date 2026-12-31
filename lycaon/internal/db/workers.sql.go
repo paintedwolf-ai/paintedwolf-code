@@ -312,19 +312,6 @@ func (q *Queries) DeletePlannedRunWorkerProducerDependencies(ctx context.Context
 	return err
 }
 
-const deleteRoundlessWorker = `-- name: DeleteRoundlessWorker :execrows
-DELETE FROM workers WHERE id = ?
-  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id)
-`
-
-func (q *Queries) DeleteRoundlessWorker(ctx context.Context, id string) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteRoundlessWorker, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const deleteRoundlessWorkerProducerDependencies = `-- name: DeleteRoundlessWorkerProducerDependencies :exec
 DELETE FROM worker_dependencies
 WHERE worker_id = ?1
@@ -334,15 +321,6 @@ WHERE worker_id = ?1
 
 func (q *Queries) DeleteRoundlessWorkerProducerDependencies(ctx context.Context, workerID string) error {
 	_, err := q.db.ExecContext(ctx, deleteRoundlessWorkerProducerDependencies, workerID)
-	return err
-}
-
-const deleteWorkerOperation = `-- name: DeleteWorkerOperation :exec
-DELETE FROM worker_operations WHERE operation_id = ?
-`
-
-func (q *Queries) DeleteWorkerOperation(ctx context.Context, operationID string) error {
-	_, err := q.db.ExecContext(ctx, deleteWorkerOperation, operationID)
 	return err
 }
 
@@ -1567,39 +1545,6 @@ func (q *Queries) IsSettlementAdmittedRoundJob(ctx context.Context, jobID string
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
-}
-
-const listOpenWorkerLaneRefs = `-- name: ListOpenWorkerLaneRefs :many
-SELECT p.preparation_ref
-FROM worker_workspace_preparations p
-JOIN workers w ON w.id = p.worker_id
-WHERE w.closed_at IS NULL
-  AND p.preparation_ref != ''
-  AND p.generation = (SELECT MAX(q.generation) FROM worker_workspace_preparations q WHERE q.worker_id = p.worker_id)
-`
-
-// The current lane of every open worker.
-func (q *Queries) ListOpenWorkerLaneRefs(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listOpenWorkerLaneRefs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var preparation_ref string
-		if err := rows.Scan(&preparation_ref); err != nil {
-			return nil, err
-		}
-		items = append(items, preparation_ref)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listOutstandingWorkerMessages = `-- name: ListOutstandingWorkerMessages :many

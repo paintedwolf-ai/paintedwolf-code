@@ -254,13 +254,6 @@ FROM worker_messages
 WHERE worker_id = sqlc.arg(worker_id) AND seq < sqlc.arg(before_seq)
 ORDER BY seq DESC LIMIT sqlc.arg(page_limit);
 
--- name: DeleteRoundlessWorker :execrows
-DELETE FROM workers WHERE id = ?
-  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id);
-
--- name: DeleteWorkerOperation :exec
-DELETE FROM worker_operations WHERE operation_id = ?;
-
 -- name: GetWorkerResultDisposition :one
 SELECT result_id, worker_id, accounted_operation_id, accounted_at, change_state,
        change_operation_id, landed_change_id, shelve_reason, changed_at, criteria_outcomes_json
@@ -473,15 +466,6 @@ WHERE COALESCE(workspace_relpath, '') != ''
 -- name: ReleaseWorkerPreparationFolder :execrows
 UPDATE worker_workspace_preparations SET preparation_ref = ''
 WHERE worker_id = ? AND generation = ? AND preparation_ref = ?;
-
--- name: ListOpenWorkerLaneRefs :many
--- The current lane of every open worker.
-SELECT p.preparation_ref
-FROM worker_workspace_preparations p
-JOIN workers w ON w.id = p.worker_id
-WHERE w.closed_at IS NULL
-  AND p.preparation_ref != ''
-  AND p.generation = (SELECT MAX(q.generation) FROM worker_workspace_preparations q WHERE q.worker_id = p.worker_id);
 
 -- name: GetWorkerJobNames :one
 -- A job's worker name and, once its round settles, the result handle, what

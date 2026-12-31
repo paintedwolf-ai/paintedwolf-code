@@ -330,7 +330,7 @@ func (s *Service) queued(ctx context.Context, w workerrecords.Worker, m workerre
 	s.askForReadyWaits(ctx)
 	return Receipt{
 		Worker: w.Name, Outcome: api.WorkerInstructOutcomeQueued, State: workerstate.Working, Round: m.RoundOrdinal,
-		JobID: m.JobID, AgentType: m.AgentType, InstructionSeq: m.Seq,
+		WorkerID: m.WorkerID, JobID: m.JobID, AgentType: m.AgentType, InstructionSeq: m.Seq,
 	}
 }
 

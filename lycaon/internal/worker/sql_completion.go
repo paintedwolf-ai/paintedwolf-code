@@ -378,17 +378,6 @@ func (s *SQLStore) ParkJob(ctx context.Context, claimed *api.WorkerTask) (bool, 
 	return true, nil
 }
 
-// amendResult rewrites the recorded result of an ended job. amend returns false to leave it as it is.
-func (s *SQLStore) amendResult(ctx context.Context, id string, amend func(*api.WorkerResult) bool) error {
-	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
-		changed, err := amendResultTx(ctx, q, id, amend)
-		if err != nil || !changed {
-			return err
-		}
-		return s.emitJobTx(ctx, tx, id)
-	})
-}
-
 // Keep the job and its recorded result identical within the caller's transaction.
 func amendResultTx(ctx context.Context, q *db.Queries, id string, amend func(*api.WorkerResult) bool) (bool, error) {
 	job, err := q.GetWorkerJob(ctx, id)
