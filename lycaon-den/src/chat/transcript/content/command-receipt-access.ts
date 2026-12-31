@@ -101,16 +101,16 @@ export async function openCommandReceiptAccess(options: {
   const revision = () => segments().map(segment => segment.revision).join(":");
   const refresh = async (signal: AbortSignal) => {
     const token = refreshOp.begin();
-    adoptOp.invalidateAll();
+    const segTokens = groups.map((_, at) => adoptOp.begin(at));
     try {
       const next = await bootstrap(signal);
       if (token.isCurrent()) {
-        adoptOp.invalidateAll();
-        setSegments(next);
+        setSegments(current => next.map((seg, at) => (segTokens[at]!.finish() ? seg : current[at]!)));
       }
     } catch (err) {
       if (token.isCurrent()) throw err;
     } finally {
+      for (const segToken of segTokens) segToken.finish();
       token.finish();
     }
   };
