@@ -165,6 +165,20 @@ func TestUnreadSiblingHandlesStayBoundedAndCounted(t *testing.T) {
 		if len(raw) > MaxOverlayResultBytes || read == nil || len(read.Results) > MaxOverlayHandleList || read.Omitted+len(read.Results) != MaxOverlayHandleList+5 || gap.Omitted != 2 || wire.PromoteOrder != api.WorkerPromoteOrderSequential {
 			t.Fatalf("bytes=%d, original omissions=%d, order=%q", len(raw), gap.Omitted, wire.PromoteOrder)
 		}
+		inputSet := make(map[string]bool, len(gap.Results))
+		for _, h := range gap.Results {
+			inputSet[h] = true
+		}
+		seen := make(map[string]bool, len(read.Results))
+		for _, h := range read.Results {
+			if !inputSet[h] {
+				t.Fatalf("retained unread handle %q not present in input", h)
+			}
+			if seen[h] {
+				t.Fatalf("duplicate retained unread handle %q", h)
+			}
+			seen[h] = true
+		}
 	}
 }
 

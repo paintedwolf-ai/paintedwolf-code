@@ -204,6 +204,15 @@ func TestConflictWithoutEveryVersionIsNeverMergedByItself(t *testing.T) {
 			r := newSharedFileResult(t, tc.seed, tc.work, tc.drift)
 			before, err := os.Lstat(r.file)
 			testutil.FailErr(t, "stat project file", err)
+			var beforeBytes []byte
+			var beforeTarget string
+			if before.Mode()&os.ModeSymlink != 0 {
+				beforeTarget, err = os.Readlink(r.file)
+				testutil.FailErr(t, "readlink project file before", err)
+			} else {
+				beforeBytes, err = os.ReadFile(r.file)
+				testutil.FailErr(t, "read project file before", err)
+			}
 
 			preview, err := r.service.PreviewForSession(t.Context(), "parent", r.jobID, PromoteDetailFull, nil)
 			testutil.FailErr(t, "preview", err)
@@ -225,6 +234,19 @@ func TestConflictWithoutEveryVersionIsNeverMergedByItself(t *testing.T) {
 			testutil.FailErr(t, "stat project file again", err)
 			if after.Mode() != before.Mode() || after.Size() != before.Size() || !os.SameFile(before, after) {
 				t.Errorf("project file was replaced: %v, was %v", after.Mode(), before.Mode())
+			}
+			if before.Mode()&os.ModeSymlink != 0 {
+				afterTarget, err := os.Readlink(r.file)
+				testutil.FailErr(t, "readlink project file after", err)
+				if afterTarget != beforeTarget {
+					t.Errorf("symlink target changed: %q, was %q", afterTarget, beforeTarget)
+				}
+			} else {
+				afterBytes, err := os.ReadFile(r.file)
+				testutil.FailErr(t, "read project file after", err)
+				if string(afterBytes) != string(beforeBytes) {
+					t.Errorf("project file bytes changed after refused promotion")
+				}
 			}
 		})
 	}

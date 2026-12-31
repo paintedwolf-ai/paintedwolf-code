@@ -66,6 +66,7 @@ type joinProbeExecutor struct {
 	started  chan struct{}
 	canceled chan struct{}
 	release  chan struct{}
+	aborted  atomic.Int32
 }
 
 func (e *joinProbeExecutor) Execute(ctx context.Context, _ api.WorkerTask, _ WorkerRunContext) (api.WorkerResult, error) {
@@ -129,8 +130,14 @@ func TestPollerAbortWaitsForExecutionExit(t *testing.T) {
 		t.Fatalf("cancel returned before worker execution unwound: %v", err)
 	default:
 	}
+	if executor.aborted.Load() != 0 {
+		t.Fatalf("AbortWorkerRuntime ran %d times before execution exited", executor.aborted.Load())
+	}
 	close(executor.release)
 	testutil.FailErr(t, "cancel worker", <-cancelDone)
+	if executor.aborted.Load() != 1 {
+		t.Fatalf("AbortWorkerRuntime calls = %d, want 1 after execution exited", executor.aborted.Load())
+	}
 	poller.cancelMu.Lock()
 	registered := poller.cancels[id]
 	poller.cancelMu.Unlock()
@@ -167,7 +174,10 @@ func TestPollerAbortHonorsCallerCancellation(t *testing.T) {
 
 func (*countingStartExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error { return nil }
 
-func (*joinProbeExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error { return nil }
+func (e *joinProbeExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error {
+	e.aborted.Add(1)
+	return nil
+}
 
 // Stopping a worker that is asking removes its unanswered question, so its
 // next round does not suspend on it.

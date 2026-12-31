@@ -363,7 +363,10 @@ func TestOverlayToolResultPropertyCeilingAndAccounting(t *testing.T) {
 				}
 			}
 			proj := mustProjectOverlay(t, out)
-			assertOverlayResultInvariants(t, out, proj)
+			raw := assertOverlayResultInvariants(t, out, proj)
+			if len(raw) > worker.MaxOverlayResultBytes {
+				t.Fatalf("%s: encoded overlay JSON %d bytes exceeds ceiling %d", tc.name, len(raw), worker.MaxOverlayResultBytes)
+			}
 			if tc.name == "many_handles" {
 				if len(proj.PromoteAfter) != worker.MaxOverlayHandleList || proj.PromoteAfterOmitted != 36 {
 					t.Fatalf("promote_after=%d omitted=%d", len(proj.PromoteAfter), proj.PromoteAfterOmitted)

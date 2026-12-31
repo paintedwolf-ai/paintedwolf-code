@@ -70,6 +70,11 @@ func TestExecuteRetainsChildSessionForDenTranscript(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
+			if err := store.Transcript.AppendMessages(ctx, child.ID, api.Message{
+				ID: "child-msg-1", Role: api.MessageRoleAssistant, Content: "worker transcript evidence",
+			}); err != nil {
+				return nil, err
+			}
 			childID = child.ID
 			return child, nil
 		},
@@ -103,5 +108,10 @@ func TestExecuteRetainsChildSessionForDenTranscript(t *testing.T) {
 	}
 	if _, err := store.Sessions.Get(ctx, childID); err != nil {
 		t.Fatalf("child session removed after worker completion: %v", err)
+	}
+	msgs, err := store.Transcript.GetMessages(ctx, childID)
+	testutil.FailErr(t, "read retained child transcript", err)
+	if len(msgs) != 1 || msgs[0].Content != "worker transcript evidence" {
+		t.Fatalf("retained child transcript = %+v, want 1 preserved message", msgs)
 	}
 }

@@ -196,6 +196,8 @@ func (f *canceledRun) requireNothingLeft() {
 	claimed, err := f.sql.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
 	if err == nil {
 		f.t.Errorf("job %s of a canceled run was claimed", claimed.ID)
+	} else if !errors.Is(err, worker.ErrNoPendingJobs) {
+		f.t.Errorf("ClaimNext after cancel = %v, want ErrNoPendingJobs", err)
 	}
 	workers, err := f.records.ByWorkflowRun(ctx, f.run.ID)
 	testutil.FailErr(f.t, "list the workers of the run", err)

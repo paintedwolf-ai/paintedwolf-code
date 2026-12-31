@@ -56,6 +56,11 @@ func TestWorkerPromoteRoundTripsSelfIdentifyingEncodings(t *testing.T) {
 			if !bytes.Equal(got, after) {
 				t.Fatalf("promoted bytes=%x want=%x", got, after)
 			}
+			decoded, det, err := textfile.Decode(got, textfile.Limits{})
+			testutil.FailErr(t, "decode promoted bytes", err)
+			if det.Encoding != encoding || decoded != "after 世界\n" {
+				t.Fatalf("promoted encoding=%q decoded=%q, want %q / %q", det.Encoding, decoded, encoding, "after 世界\n")
+			}
 		})
 	}
 }
