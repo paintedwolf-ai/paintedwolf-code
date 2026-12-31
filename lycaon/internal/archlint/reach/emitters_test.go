@@ -422,10 +422,11 @@ func TestLoadEmittersTracksHostPolicyPassages(t *testing.T) {
 		testutil.FailErr(t, "write "+rel, os.WriteFile(p, []byte(body), 0o600))
 	}
 	write("registry.json", `{"hint_codes":{"HINT":{"summary":"ok"}}}`)
-	write("packs/platform/policy/HINT.yaml", "spec_version: \"1.0\"\nid: HINT\nkind: hint\nmessage: ok\n")
-	write("packs/platform/host/policy-passages.yaml", "paintedwolf.host_passage: \"ok\"\n")
-	write("packs/platform/other/policy-passages.yaml", "paintedwolf.non_host_passage: \"ignored\"\n")
-	write("facts.yaml", "host_facts:\n  - name: paintedwolf.host_passage\n  - name: paintedwolf.non_host_passage\n")
+	write("packs/painted-wolf/platform/policy/HINT.yaml", "spec_version: \"1.0\"\nid: HINT\nkind: hint\nmessage: ok\n")
+	write("packs/painted-wolf/platform/host/policy-passages.yaml", "paintedwolf.host_passage: \"ok\"\n")
+	write("packs/other-pack/host/policy-passages.yaml", "paintedwolf.other_pack_passage: \"ignored\"\n")
+	write("packs/painted-wolf/platform/other/policy-passages.yaml", "paintedwolf.non_host_passage: \"ignored\"\n")
+	write("facts.yaml", "host_facts:\n  - name: paintedwolf.host_passage\n  - name: paintedwolf.other_pack_passage\n  - name: paintedwolf.non_host_passage\n")
 	write("anchors.yaml", "anchors:\n  - id: anchor.one\n")
 	write("mod/go.mod", "module example.com/passages\n\ngo 1.24\n")
 	write("mod/cmd/app/main.go", "package main\n\nfunc main() { _ = \"HINT\"; _ = \"anchor.one\" }\n")
@@ -453,7 +454,10 @@ func TestLoadEmittersTracksHostPolicyPassages(t *testing.T) {
 		}
 	}
 	if unproduced["paintedwolf.host_passage"] {
-		t.Errorf("host/policy-passages.yaml fact reported as unproduced: %v", got)
+		t.Errorf("painted-wolf/platform/host/policy-passages.yaml fact reported as unproduced: %v", got)
+	}
+	if !unproduced["paintedwolf.other_pack_passage"] {
+		t.Errorf("other-pack/host/policy-passages.yaml fact was not reported as unproduced: %v", got)
 	}
 	if !unproduced["paintedwolf.non_host_passage"] {
 		t.Errorf("non-host policy-passages.yaml fact was not reported as unproduced: %v", got)
