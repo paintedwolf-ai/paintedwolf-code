@@ -270,10 +270,11 @@ func TestCommandOutputIsAccountedByRecordRelations(t *testing.T) {
 }
 
 func TestCommandOutputSerializesUnstartedWorkFields(t *testing.T) {
-	reg := bgprocess.NewRegistry(bgprocess.Config{
-		OutputProjector: captureprojection.New(&secretmatch.Matcher{}, nil),
+	reg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	reg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+	t.Cleanup(func() {
+		testutil.FailErr(t, "close background registry", reg.Lifecycle.Close(context.Background()))
 	})
-	t.Cleanup(func() { reg.StopAll() })
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "sess-unstarted", ProjectID: "proj-unstarted"},
 	}
