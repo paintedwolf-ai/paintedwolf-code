@@ -206,20 +206,30 @@ func workflowErrorContext(err error) (map[string]any, bool) {
 	}
 	var unavailable *runstate.WorkflowVersionUnavailableError
 	if errors.As(err, &unavailable) && unavailable != nil {
-		out := map[string]any{}
-		if id := strings.TrimSpace(unavailable.WorkflowID); id != "" {
-			out["workflow_id"] = id
-		}
-		if version := strings.TrimSpace(unavailable.Version); version != "" {
-			out["version"] = version
-		}
-		return out, true
+		return pinnedWorkflow(unavailable.WorkflowID, unavailable.Version), true
 	}
 	var missing *workflowdef.PhaseMissingError
 	if errors.As(err, &missing) {
-		return map[string]any{"workflow_id": missing.WorkflowID, "version": missing.Version, "phase": missing.Phase}, true
+		out := pinnedWorkflow(missing.WorkflowID, missing.Version)
+		if phase := strings.TrimSpace(missing.Phase); phase != "" {
+			out["phase"] = phase
+		}
+		return out, true
 	}
 	return nil, false
+}
+
+// pinnedWorkflow names the workflow and version a run is held to, as far as
+// they are known.
+func pinnedWorkflow(id, version string) map[string]any {
+	out := map[string]any{}
+	if id = strings.TrimSpace(id); id != "" {
+		out["workflow_id"] = id
+	}
+	if version = strings.TrimSpace(version); version != "" {
+		out["version"] = version
+	}
+	return out
 }
 
 // SpendCeilingContext is the session_spend_ceiling_reached render context an

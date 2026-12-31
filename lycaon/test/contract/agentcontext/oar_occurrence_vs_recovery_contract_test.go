@@ -168,6 +168,10 @@ func (*actorCheckpointStub) ResolveCheckpoint(context.Context, string, string, a
 func (*actorCheckpointStub) ListPendingForParent(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }
+func (*actorCheckpointStub) HasPending(context.Context, string, api.CheckpointKind) (bool, error) {
+	return false, nil
+}
+
 func (*actorCheckpointStub) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }

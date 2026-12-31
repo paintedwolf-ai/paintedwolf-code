@@ -323,15 +323,8 @@ func idleSettlementGuard(sessionID string, facts TurnSettlementFacts, elig worke
 }
 
 func (l *Waits) hasActiveCoordinatorLease(ctx context.Context, sessionID string) (active bool, err error) {
-	store := l.Subscriptions.durableWaitStore()
-	if store == nil {
-		return false, nil
-	}
-	lease, found, err := store.ForSession(ctx, sessionID)
-	if err != nil {
-		return false, err
-	}
-	return found && strings.TrimSpace(lease.WorkerJobID) == "" && !l.Subscriptions.endings.overtaken(lease), nil
+	lease, holds, err := l.Subscriptions.sessionWait(ctx, sessionID)
+	return holds && strings.TrimSpace(lease.WorkerJobID) == "", err
 }
 
 // OnTurnComplete decides whether the completed turn settles or continues based

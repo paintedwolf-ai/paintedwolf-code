@@ -208,6 +208,7 @@ func registerContextualToolsCoordinatorExtras(
 	queue := services.Queue
 	if err := worker.RegisterTaskTool(reg, worker.TaskToolDeps{
 		Queue:         queue,
+		Tasks:         services.Tasks,
 		Agents:        agents,
 		Workers:       worker.DefaultWorkersConfig(),
 		WorkerRecords: workerrecords.New(sqlDB),

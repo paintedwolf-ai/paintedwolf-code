@@ -33,11 +33,13 @@ type Guidance interface {
 	Emit(context.Context, string, anchor.ID, anchor.Envelope)
 }
 type Waits interface {
-	SessionSleepingOnProcess(sessionID, handle string) bool
+	WaitReportPending(ctx context.Context, sessionID, handle string)
 }
 type Nudges interface {
+	// NudgeProcessRefused returns nil when no wait of the session is for the handle.
 	NudgeProcessRefused(context.Context, string, string, anchor.Envelope) *actionoutcome.Ticket
-	NudgeProcessFinished(context.Context, string, string, anchor.Envelope)
+	// EndProcessWait reports whether the session's wait took the handle's end.
+	EndProcessWait(ctx context.Context, sessionID, handle string, env anchor.Envelope) (taken bool, err error)
 }
 type Service struct {
 	Background   *bgprocess.Registry

@@ -160,3 +160,8 @@ func plainDatabaseWord(parts []commandsurface.WordNode) bool {
 	}
 	return true
 }
+
+var _ commandprogram.DirectoryFrame = (*ProgramDispatcher)(nil)
+
+// Directory is this frame's absolute working directory, which PWD holds.
+func (d *ProgramDispatcher) Directory() string { return d.paths.Directory() }

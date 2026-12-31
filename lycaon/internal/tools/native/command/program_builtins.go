@@ -172,7 +172,7 @@ func waitBuiltin(jobs *SessionJobs) commandprogram.OperationDispatcher {
 		if named {
 			exact = make([]string, len(handles))
 			for i, reference := range handles {
-				handle, err := jobs.Resolve(reference)
+				handle, err := jobs.ResolveChild(ctx, reference)
 				if err != nil {
 					return ownerFailure(err), err
 				}
@@ -205,33 +205,6 @@ func waitBuiltin(jobs *SessionJobs) commandprogram.OperationDispatcher {
 			}
 		}
 		return last, nil
-	})
-}
-
-func killOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) NativeOperation {
-	return preparedHostBuiltin(spec, func(_ commandprogram.OperationRequest, bound commandprogram.BoundArgv) (hostedBody, error) {
-		signal := "TERM"
-		if option, ok := bound.Last("-s"); ok {
-			signal = option.Values[0].Value
-		}
-		targets := bound.Operands().Values()
-		if len(targets) == 0 {
-			return nil, projectpaths.RefuseArguments(spec.Name, spec.Argv)
-		}
-		if _, _, ok := jobSignal(signal); !ok {
-			return nil, refuseSignal(spec.Name, spec.Argv, signal)
-		}
-		return func(ctx context.Context, _ tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
-			for _, handle := range targets {
-				if err := jobs.Signal(ctx, handle, signal); err != nil {
-					if reject := toolrejection.AsToolReject(err); reject != nil && reject.Data != nil {
-						reject.Data["command"] = "kill"
-					}
-					return ownerFailure(err), err
-				}
-			}
-			return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectAttempted}, nil
-		}, nil
 	})
 }
 

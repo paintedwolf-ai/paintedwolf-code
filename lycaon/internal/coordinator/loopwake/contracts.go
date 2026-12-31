@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -77,8 +78,11 @@ type LoopProcessDeps struct {
 	ProcessSubject func(sessionID, handle string) string
 	// ProcessReport returns the published account of an ended process job;
 	// false until its completion is published.
-	ProcessReport                  func(sessionID, handle string) (report string, published bool)
-	CheckProcessRefusals           func(ctx context.Context, sessionID string, handles []string, anyProcess bool)
+	ProcessReport        func(sessionID, handle string) (report string, published bool)
+	CheckProcessRefusals func(ctx context.Context, sessionID string, handles []string, anyProcess bool)
+	// ProcessEndedSince returns the first process job that ended since a time and
+	// what was published of it.
+	ProcessEndedSince              func(ctx context.Context, sessionID string, since time.Time) (handle, report string, ended bool, err error)
 	DropPendingKicksForBatchSeq    func(sessionID string, batchSeq int)
 	DropPendingKicksBeforeBatchSeq func(sessionID string, liveSeq int)
 	OnLoopQuiescent                func(ctx context.Context, sessionID string)
