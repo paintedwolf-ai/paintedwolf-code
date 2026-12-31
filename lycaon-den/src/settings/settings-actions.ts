@@ -43,7 +43,7 @@ export async function refreshModelPolicy(
     client.getModelPolicySettings(projectId, undefined, FRESH_READ),
     client.getModelPolicySettings(projectId, true, FRESH_READ),
   ]);
-  if (shouldApply()) store.actions.setModelPolicy(policy, effectivePolicy);
+  if (shouldApply()) store.actions.setModelPolicy(policy, projectId, effectivePolicy);
 }
 
 export async function refreshPricing(
@@ -92,12 +92,15 @@ export async function loadSettingsPanel(
           fresh ? client.getModelPolicySettings(projectId, undefined, FRESH_READ) : client.getModelPolicySettings(projectId),
           fresh ? client.getModelPolicySettings(projectId, true, FRESH_READ) : client.getModelPolicySettings(projectId, true),
         ]);
-        return { providers: providers.providers, modelRuleWarnings, modelPolicy, effectiveModelPolicy };
+        return { providers: providers.providers, modelRuleWarnings, modelPolicy, modelPolicyProjectId: projectId, effectiveModelPolicy };
       }
       case "approvals":
         return { approvals: await (fresh ? client.getApprovalsSettings(projectId, FRESH_READ) : client.getApprovalsSettings(projectId)) };
       case "edit-review":
-        return { review: await (fresh ? client.getReviewSettings(projectId, FRESH_READ) : client.getReviewSettings(projectId)) };
+        return {
+          review: await (fresh ? client.getReviewSettings(projectId, FRESH_READ) : client.getReviewSettings(projectId)),
+          reviewProjectId: projectId,
+        };
       case "budgets":
         return { limits: await (fresh ? client.getLimitsSettings(undefined, FRESH_READ) : client.getLimitsSettings()) };
       case "pricing":

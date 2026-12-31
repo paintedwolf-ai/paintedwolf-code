@@ -6,6 +6,8 @@ import { ModelsEditor } from "./ModelsEditor.tsx";
 import { createAppStore } from "../../store/app-state.ts";
 import { createSettingsStore } from "../../store/settings-store.ts";
 import type { ModelPolicy, ModelPolicyPatch, ProviderMeta } from "../../api/types.ts";
+import { APP_SCOPE, noticeScopeKey } from "../../notices/notice-scope.ts";
+import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { mockProjectsStore } from "../../test/projects-fixture.ts";
 import { providerModel } from "../../test/provider-fixtures.ts";
@@ -121,6 +123,7 @@ describe("ModelsEditor", () => {
     };
     const settingsStore = createSettingsStore({
       providers: catalog,
+      modelPolicyProjectId: "proj-1",
       modelPolicy: emptyPolicy,
     });
     const client = mockClient({
@@ -146,7 +149,7 @@ describe("ModelsEditor", () => {
   it("edits only the selected project role even when device roles are unavailable", async () => {
     const empty: ModelPolicy = { agent_pool: { selection: "round_robin", models: [] } };
     const stale = { provider_id: "removed", model: "missing" };
-    const settingsStore = createSettingsStore({ providers: catalog, modelPolicy: empty });
+    const settingsStore = createSettingsStore({ providers: catalog, modelPolicyProjectId: "proj-1", modelPolicy: empty });
     const save = saveAssignments(settingsStore);
     const client = mockClient({
       getModelPolicySettings: vi.fn().mockResolvedValue({
@@ -175,6 +178,7 @@ describe("ModelsEditor", () => {
   it("shows summarizer model slot when override is on", async () => {
     const settingsStore = createSettingsStore({
       providers: catalog,
+      modelPolicyProjectId: "proj-1",
       modelPolicy: policy,
     });
 
@@ -188,6 +192,7 @@ describe("ModelsEditor", () => {
   it("shows role and worker pickers when override is on", async () => {
     const settingsStore = createSettingsStore({
       providers: catalog,
+      modelPolicyProjectId: "proj-1",
       modelPolicy: policy,
     });
 
@@ -208,6 +213,7 @@ describe("ModelsEditor", () => {
   it("shows the saved coordinator model in the picker", async () => {
     const settingsStore = createSettingsStore({
       providers: catalog,
+      modelPolicyProjectId: "proj-1",
       modelPolicy: policy,
     });
 
@@ -223,6 +229,7 @@ describe("ModelsEditor", () => {
   it("reveals worker pool controls and auto-saves when the pool toggle is on", async () => {
     const settingsStore = createSettingsStore({
       providers: catalog,
+      modelPolicyProjectId: "proj-1",
       modelPolicy: policy,
     });
     const client = mockClient({
@@ -254,6 +261,7 @@ describe("ModelsEditor", () => {
   it("auto-saves lite model slot changes", async () => {
     const settingsStore = createSettingsStore({
       providers: catalog,
+      modelPolicyProjectId: "proj-1",
       modelPolicy: policy,
     });
     const client = mockClient({
@@ -282,6 +290,7 @@ describe("ModelsEditor", () => {
     // Use a fresh policy because the settings store mutates its input object.
     const settingsStore = createSettingsStore({
       providers: catalog,
+      modelPolicyProjectId: "proj-1",
       modelPolicy: {
         coordinator: { provider_id: "openai", model: "gpt-4o-mini" },
         lite: { provider_id: "openai", model: "gpt-4o-mini" },
@@ -326,6 +335,7 @@ describe("ModelsEditor", () => {
   it("does not persist when the provider list changes", async () => {
     const settingsStore = createSettingsStore({
       providers: catalog,
+      modelPolicyProjectId: "proj-1",
       modelPolicy: policy,
     });
     const client = mockClient({
@@ -343,6 +353,7 @@ describe("ModelsEditor", () => {
   it("does not repeatedly save an empty worker pool row across delays with fresh server responses", async () => {
     const settingsStore = createSettingsStore({
       providers: catalog,
+      modelPolicyProjectId: "proj-1",
       modelPolicy: {
         coordinator: { provider_id: "openai", model: "gpt-4o-mini" },
         lite: { provider_id: "openai", model: "gpt-4o-mini" },
@@ -399,6 +410,7 @@ describe("ModelsEditor", () => {
     const projectA = wireProject("/tmp/project-a");
     const settingsStore = createSettingsStore({
       providers: catalog,
+      modelPolicyProjectId: "proj-1",
       modelPolicy: policy,
     });
     const save = saveAssignments(settingsStore);
@@ -434,6 +446,7 @@ describe("ModelsEditor", () => {
     const projectA = wireProject("/tmp/project-a");
     const settingsStore = createSettingsStore({
       providers: catalog,
+      modelPolicyProjectId: "proj-1",
       modelPolicy: policy,
     });
     const save = saveAssignments(settingsStore);
@@ -486,6 +499,7 @@ describe("ModelsEditor", () => {
     };
     const settingsStore = createSettingsStore({
       providers: catalog,
+      modelPolicyProjectId: projectA.id,
       modelPolicy: policyA,
     });
 
@@ -524,7 +538,7 @@ describe("ModelsEditor", () => {
     // Switch to project B before B's policy arrives, then deliver B's policy.
     setProjectId(projectB.id);
     flush();
-    settingsStore.actions.setModelPolicy(policyB);
+    settingsStore.actions.setModelPolicy(policyB, projectB.id);
     flush();
 
     // Finish A's save and advance past autosave debounce.
@@ -543,4 +557,109 @@ describe("ModelsEditor", () => {
     expect(save).toHaveBeenCalledTimes(1);
     view.unmount();
   });
+
+  it("saves an edit made just before a project change for its own project and names that project when it fails", async () => {
+    const notices = createNoticeStore();
+    registerNoticePublisher(notices);
+    try {
+      const save = vi.fn().mockRejectedValue(new Error("disk full"));
+      const f = await renderTwoProjects(save);
+      await f.chooseLite("ollama-llama3.1");
+      expect(save).not.toHaveBeenCalled();
+
+      f.open(f.projectB.id);
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(save).toHaveBeenCalledWith({ lite: { provider_id: "ollama", model: "llama3.1" } }, f.projectA.id);
+      f.settingsStore.actions.setModelPolicy(policyOf("gpt-4o"), f.projectB.id);
+      await vi.advanceTimersByTimeAsync(900);
+
+      expect(notices.index().get(noticeScopeKey(APP_SCOPE))).toMatchObject([
+        { title: "Failed to save Model policy (project-a)", message: "disk full" },
+      ]);
+      expect(f.settingsStore.state.error).toBeUndefined();
+      expect(f.lite()).toContain("gpt-4o");
+      expect(save).toHaveBeenCalledTimes(1);
+
+      // The refused choice is still there for the person to send again.
+      f.open(f.projectA.id);
+      f.settingsStore.actions.setModelPolicy(policyOf("gpt-4o-mini"), f.projectA.id);
+      flush();
+      expect(f.lite()).toContain("llama3.1");
+      f.view.unmount();
+    } finally {
+      registerNoticePublisher(null);
+    }
+  });
+
+  it("keeps a chosen model through another window's change and sends only that choice", async () => {
+    const save = vi.fn(async (_patch: ModelPolicyPatch, _projectId?: string) => ({
+      ...policyOf("gpt-4o"),
+      lite: { provider_id: "ollama", model: "llama3.1" },
+    }));
+    const f = await renderTwoProjects(save);
+    await f.chooseLite("ollama-llama3.1");
+    f.settingsStore.actions.setModelPolicy(policyOf("gpt-4o"), f.projectA.id);
+    flush();
+    expect(f.lite()).toContain("llama3.1");
+    await vi.advanceTimersByTimeAsync(450);
+    expect(save.mock.calls).toEqual([
+      [{ lite: { provider_id: "ollama", model: "llama3.1" } }, f.projectA.id],
+    ]);
+    flush();
+    expect(f.lite()).toContain("llama3.1");
+    expect(f.view.getByTestId("coordinator-model-picker").getAttribute("data-value")).toMatch(/gpt-4o$/);
+    f.view.unmount();
+  });
+
+  it("shows project A's models again after a switch to B and back before B has answered", async () => {
+    const f = await renderTwoProjects(vi.fn());
+    f.open(f.projectB.id);
+    expect(f.view.queryByTestId("lite-model-picker")).toBeNull();
+    expect(f.view.getByTestId("project-settings-override").getAttribute("data-enabled")).toBe("false");
+    f.open(f.projectA.id);
+    expect(f.lite()).toContain("gpt-4o-mini");
+    f.view.unmount();
+  });
 });
+
+function policyOf(model: string): ModelPolicy {
+  const ref = { provider_id: "openai", model };
+  return { coordinator: ref, lite: ref, agent_pool: { selection: "round_robin", models: [ref] } };
+}
+
+async function renderTwoProjects(updateModelPolicySettings: LycaonClient["updateModelPolicySettings"]) {
+  const projectA = wireProject("/tmp/project-a", "proj-a", "project-a");
+  const projectB = wireProject("/tmp/project-b", "proj-b", "project-b");
+  const settingsStore = createSettingsStore({
+    providers: catalog,
+    modelPolicyProjectId: projectA.id,
+    modelPolicy: policyOf("gpt-4o-mini"),
+  });
+  const client = mockClient({ updateModelPolicySettings });
+  const [projectId, setProjectId] = createSignal(projectA.id);
+  const view = render(() => (
+    <ModelsEditor
+      projects={mockProjectsStore([projectA, projectB])}
+      client={client}
+      appStore={createAppStore()}
+      settingsStore={settingsStore}
+      projectId={projectId()}
+    />
+  ));
+  await waitFor(() => view.getByTestId("lite-model-picker"));
+  vi.useFakeTimers();
+  return {
+    projectA,
+    projectB,
+    settingsStore,
+    view,
+    lite: () => view.getByTestId("lite-model-picker").getAttribute("data-value"),
+    open: (id: string) => { setProjectId(id); flush(); },
+    chooseLite: async (option: string) => {
+      fireEvent.click(view.getByTestId("lite-model-picker"));
+      await vi.advanceTimersByTimeAsync(0);
+      fireEvent.click(screen.getByTestId(`lite-model-picker-option-${option}`));
+      flush();
+    },
+  };
+}

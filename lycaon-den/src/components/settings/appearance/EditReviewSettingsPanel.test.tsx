@@ -5,6 +5,7 @@ import { createSettingsStore } from "../../../store/settings-store.ts";
 import { assertNamedControl } from "../../../test/controls.ts";
 import { createAppStore } from "../../../store/app-state.ts";
 import { mockProjectsStore } from "../../../test/projects-fixture.ts";
+import type { ReviewSettingsResponse } from "../../../api/types.ts";
 import { wireProject } from "../../../api/mocks/project-fixture.ts";
 import { EditReviewSettingsPanel } from "./EditReviewSettingsPanel.tsx";
 
@@ -18,14 +19,14 @@ describe("edit review drafts", () => {
       inherited_review_paths: [],
       merged_from: [],
     };
-    store.actions.setReview(review);
+    store.actions.setReview(review, undefined);
     const view = render(() => <EditReviewSettingsPanel client={{ updateReviewSettings: vi.fn() } as never}
       settingsStore={store} appStore={createAppStore()} projects={mockProjectsStore()} />);
     const input = assertNamedControl(screen.getByTestId("edit-review-path-0"), "textbox") as HTMLInputElement;
     input.focus();
     fireEvent.input(input, { target: { value: "src/components/**" } });
     expect(screen.getByTestId("edit-review-path-0")).toBe(input);
-    store.actions.setReview({ ...review, review_paths: [{ path: "src/**", tool: "" }] });
+    store.actions.setReview({ ...review, review_paths: [{ path: "src/**", tool: "" }] }, undefined);
     expect(document.activeElement).toBe(input);
     expect(input.value).toBe("src/components/**");
     view.unmount();
@@ -41,7 +42,7 @@ describe("edit review drafts", () => {
       inherited_review_paths: [{ path: "**", reason: "Every edit asks for review" }],
       merged_from: ["bundled"],
       rejected: [{ code: "project_unreadable", detail: ".paintedwolf/review.yaml: unknown field reson" }],
-    });
+    }, undefined);
     const view = render(() => <EditReviewSettingsPanel client={{ updateReviewSettings: update } as never}
       settingsStore={store} appStore={createAppStore()} projects={mockProjectsStore()} />);
     const alert = screen.getByTestId("edit-review-rejected");
@@ -61,7 +62,7 @@ describe("edit review drafts", () => {
       inherited_review_paths: [],
       merged_from: ["global"],
       rejected: [{ code: "project_unreadable", detail: ".paintedwolf/review.yaml: unknown field reson" }],
-    });
+    }, undefined);
     flush();
     const input = screen.getByTestId("edit-review-path-0") as HTMLInputElement;
     expect(input.closest("fieldset")?.disabled).toBe(true);
@@ -81,7 +82,7 @@ describe("edit review drafts", () => {
         inherited_review_paths: [],
         merged_from: [],
       };
-      store.actions.setReview(baseReview);
+      store.actions.setReview(baseReview, undefined);
 
       let resolveFirst!: (value: typeof baseReview) => void;
       let resolveSecond!: (value: typeof baseReview) => void;
@@ -173,7 +174,7 @@ describe("edit review drafts", () => {
         merged_from: [],
       };
       const store = createSettingsStore();
-      store.actions.setReview(reviewA);
+      store.actions.setReview(reviewA, projectA.id);
 
       let resolveSaveA!: (value: typeof reviewA) => void;
       const updateReviewSettings = vi.fn().mockImplementation(
@@ -212,7 +213,7 @@ describe("edit review drafts", () => {
       // Switch to project B before B's review has arrived, then deliver B's review.
       setProjectId(projectB.id);
       flush();
-      store.actions.setReview(reviewB);
+      store.actions.setReview(reviewB, projectB.id);
       flush();
 
       // Finish A's save and advance past autosave debounce.
@@ -235,4 +236,95 @@ describe("edit review drafts", () => {
       vi.useRealTimers();
     }
   });
+
+  it("loads project B while project A's trailing save runs and never stores an empty set over B", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = renderTwoProjects();
+      f.type("a-1/**");
+      await vi.advanceTimersByTimeAsync(450);
+      f.type("a-2/**");
+      f.open(f.projectB.id);
+      await f.replies[0]!(reviewOf("a-1/**", "rev-a2"));
+      expect(f.updateReviewSettings).toHaveBeenLastCalledWith(
+        { review_paths: [{ path: "a-2/**", tool: "" }], expected_revision: "rev-a2" },
+        f.projectA.id,
+      );
+
+      // B's rules arrive while A's trailing save is still running.
+      f.store.actions.setReview(reviewOf("b/**", "rev-b1"), f.projectB.id);
+      flush();
+      expect(f.path()).toBe("b/**");
+      await f.replies[1]!(reviewOf("a-2/**", "rev-a3"));
+      await vi.advanceTimersByTimeAsync(900);
+      expect(f.path()).toBe("b/**");
+      expect(f.updateReviewSettings.mock.calls.map(([, projectId]) => projectId))
+        .toEqual([f.projectA.id, f.projectA.id]);
+      f.view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows project A's rules again after a switch to B and back before B has answered", () => {
+    const f = renderTwoProjects();
+    f.open(f.projectB.id);
+    expect(f.path()).toBeUndefined();
+    f.open(f.projectA.id);
+    expect(f.path()).toBe("a/**");
+    f.view.unmount();
+  });
 });
+
+function reviewOf(path: string, revision: string): ReviewSettingsResponse {
+  return {
+    scope: "project",
+    revision,
+    review_paths: [{ path, tool: "" }],
+    owned_review_paths: [{ path, tool: "" }],
+    inherited_review_paths: [],
+    merged_from: [],
+  };
+}
+
+function renderTwoProjects() {
+  const projectA = wireProject("/tmp/project-a", "proj-a", "project-a");
+  const projectB = wireProject("/tmp/project-b", "proj-b", "project-b");
+  const store = createSettingsStore();
+  store.actions.setReview(reviewOf("a/**", "rev-a1"), projectA.id);
+  const replies: Array<(review: ReviewSettingsResponse) => Promise<void>> = [];
+  const updateReviewSettings = vi.fn((_update: unknown, _projectId?: string) =>
+    new Promise<ReviewSettingsResponse>((resolve) => {
+      replies.push(async (review) => {
+        resolve(review);
+        await vi.advanceTimersByTimeAsync(0);
+        flush();
+      });
+    }));
+  const [projectId, setProjectId] = createSignal(projectA.id);
+  const view = render(() => (
+    <EditReviewSettingsPanel
+      client={{ updateReviewSettings } as never}
+      settingsStore={store}
+      appStore={createAppStore()}
+      projects={mockProjectsStore([projectA, projectB])}
+      projectId={projectId()}
+      alwaysProjectScope
+    />
+  ));
+  flush();
+  return {
+    projectA,
+    projectB,
+    store,
+    replies,
+    updateReviewSettings,
+    view,
+    path: () => (screen.queryByTestId("edit-review-path-0") as HTMLInputElement | null)?.value,
+    type: (value: string) => {
+      fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value } });
+      flush();
+    },
+    open: (id: string) => { setProjectId(id); flush(); },
+  };
+}

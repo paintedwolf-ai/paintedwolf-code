@@ -20,6 +20,8 @@ export interface SettingsState {
   /** Canonical labels for provider instances. */
   providerKinds?: ProviderKindTemplate[];
   modelPolicy?: ModelPolicy;
+  /** Project whose `modelPolicy` this is; undefined for the device. */
+  modelPolicyProjectId?: string;
   effectiveModelPolicy?: ModelPolicy;
   approvals?: ApprovalConfigResponse;
   limits?: SettingsLimitsResponse;
@@ -28,6 +30,8 @@ export interface SettingsState {
     limits: SettingsLimitsResponse;
   };
   review?: ReviewSettingsResponse;
+  /** Project whose `review` this is; undefined for the device. */
+  reviewProjectId?: string;
   pricing?: SettingsPricingResponse;
   error?: string;
 }
@@ -42,14 +46,14 @@ export type SettingsStoreActions = {
   setProviders: (list: ProviderListResponse) => void;
   setModelRuleWarnings: (warnings: ModelRuleWarning[]) => void;
   setProviderKinds: (kinds: ProviderKindTemplate[]) => void;
-  setModelPolicy: (policy: ModelPolicy, effectivePolicy?: ModelPolicy) => void;
+  setModelPolicy: (policy: ModelPolicy, projectId: string | undefined, effectivePolicy?: ModelPolicy) => void;
   setApprovals: (approvals: ApprovalConfigResponse) => void;
   setLimits: (limits: SettingsLimitsResponse) => void;
   setEffectiveLimits: (
     projectId: string,
     limits: SettingsLimitsResponse,
   ) => void;
-  setReview: (review: ReviewSettingsResponse) => void;
+  setReview: (review: ReviewSettingsResponse, projectId: string | undefined) => void;
   setPricing: (pricing: SettingsPricingResponse) => void;
 };
 
@@ -103,9 +107,9 @@ export function createSettingsStore(
       if (device) return device.actions.setProviderKinds(kinds);
       setState({ providerKinds: kinds });
     },
-    setModelPolicy(policy, effectivePolicy) {
+    setModelPolicy(policy, projectId, effectivePolicy) {
       invalidate();
-      setState({ modelPolicy: policy, effectiveModelPolicy: effectivePolicy });
+      setState({ modelPolicy: policy, modelPolicyProjectId: projectId, effectiveModelPolicy: effectivePolicy });
     },
     setApprovals(approvals) {
       invalidate();
@@ -119,9 +123,9 @@ export function createSettingsStore(
     setEffectiveLimits(projectId, limits) {
       setState({ effectiveLimits: { projectId, limits } });
     },
-    setReview(review) {
+    setReview(review, projectId) {
       invalidate();
-      setState({ review });
+      setState({ review, reviewProjectId: projectId });
     },
     setPricing(pricing) {
       if (device) return device.actions.setPricing(pricing);
