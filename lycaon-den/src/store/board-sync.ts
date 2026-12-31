@@ -1,4 +1,5 @@
 import type { BoardEvent, BoardView } from "../api/types.ts";
+import { snapshot as storeSnapshot } from "solid-js";
 import type { AppState, AppStoreActions } from "./app-state-model.ts";
 import { boardMatchesCurrentSession } from "./session-coordination-actions.ts";
 
@@ -65,17 +66,37 @@ export function createBoardCoalescer(
 
 export function createStoreBoardCoalescer(
   actions: AppStoreActions,
-  state?: Pick<AppState, "boardEventEpoch" | "sessionViewEpoch" | "currentSession">,
+  state?: Pick<AppState, "boardEventEpoch" | "sessionViewEpoch" | "currentSession" | "activeWorkflowRun" | "workflowRuns">,
 ): BoardCoalescer {
+  let scheduledRunId: string | undefined;
   return createBoardCoalescer(
-    (snapshot) => actions.setBoard(snapshot),
+    (snapshot) => {
+      const boardRunId = snapshot.active_workflow_run?.id;
+      const selected = state?.activeWorkflowRun;
+      // While the board waited, a refetch that knew the board's run chose another one.
+      // Keep that choice and take the rest of the board.
+      const overtaken =
+        state !== undefined &&
+        boardRunId !== undefined &&
+        selected?.id !== scheduledRunId &&
+        selected?.id !== boardRunId &&
+        (boardRunId === scheduledRunId || state.workflowRuns.some((run) => run.id === boardRunId));
+      actions.setBoard(
+        overtaken
+          ? { ...snapshot, active_workflow_run: selected ? storeSnapshot(selected) : undefined }
+          : snapshot,
+      );
+    },
     state
       ? {
           accepts: (snapshot) =>
             boardMatchesCurrentSession(state.currentSession?.id, snapshot),
           acceptedEpoch: () =>
             `${state.sessionViewEpoch}:${state.boardEventEpoch}`,
-          onSchedule: (snapshot) => actions.markBoardEventScheduled(snapshot),
+          onSchedule: (snapshot) => {
+            scheduledRunId = state.activeWorkflowRun?.id;
+            actions.markBoardEventScheduled(snapshot);
+          },
           onCancel: () => actions.cancelPendingBoardEvent(),
         }
       : undefined,
