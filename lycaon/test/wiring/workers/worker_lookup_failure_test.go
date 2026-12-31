@@ -21,19 +21,24 @@ import (
 
 type failFirstWorkspaceTaskRead struct {
 	*worker.TaskReads
-	job   string
-	reads int
+	job        string
+	afterSpawn bool
+	fault      error
+	reads      int
 }
 
 func (r *failFirstWorkspaceTaskRead) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
-	task, found, err := r.SQLQueue.ReadTask(ctx, id)
+	task, found, err := r.TaskReads.ReadTask(ctx, id)
 	if id == r.job && err == nil && found && (!r.afterSpawn || task.ChildSessionID != "") {
 		r.reads++
 		if r.reads == 1 {
-			return nil, false, r.fault
+			if r.fault != nil {
+				return nil, false, r.fault
+			}
+			return nil, false, errors.New("task lookup failed")
 		}
 	}
-	return r.TaskReads.ReadTask(ctx, id)
+	return task, found, err
 }
 
 func TestWorkerTaskLookupFailureStopsReadScopedTurn(t *testing.T) {
@@ -142,7 +147,7 @@ func checkInstructionRead(t *testing.T, name string) {
 		return instructionProfile{agents(sess), reads}
 	}
 	if name == "task" {
-		h.Sessions.Manager.Workers.Workspaces.SetTasks(&failFirstWorkspaceTaskRead{SQLQueue: q, job: id, fault: fault})
+		h.Sessions.Manager.Workers.Workspaces.SetTasks(&failFirstWorkspaceTaskRead{TaskReads: h.Workers.Tasks, job: id, fault: fault})
 	}
 	loader.ReviewSubject = func(context.Context, string) (string, string, bool, error) {
 		return "builder", "result", true, reads.read("review")
