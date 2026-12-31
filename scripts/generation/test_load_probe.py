@@ -39,16 +39,25 @@ class Runtime:
 
 
 class Process:
-    stdin = stdout = type("Pipe", (), {"close": lambda self: None})()
+    def __init__(self, exit_code=0, timeout_on_wait=False):
+        self.stdin = type("Pipe", (), {"close": lambda self: None})()
+        self.stdout = type("Pipe", (), {"close": lambda self: None})()
+        self.exit_code = exit_code
+        self.timeout_on_wait = timeout_on_wait
+        self.killed = False
+        self.wait_timeouts = []
 
     def poll(self):
-        return None
+        return None if not self.killed else -9
 
     def kill(self):
-        pass
+        self.killed = True
 
-    def wait(self):
-        return 0
+    def wait(self, timeout=None):
+        self.wait_timeouts.append(timeout)
+        if timeout is not None and self.timeout_on_wait and not self.killed:
+            raise subprocess.TimeoutExpired(["runner"], timeout)
+        return -9 if self.killed else self.exit_code
 
 
 class LoadProbe(unittest.TestCase):
@@ -157,6 +166,59 @@ class LoadProbe(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not the export's"):
             self.probe()
         self.assertFalse((self.root / "receipt.json").exists())
+
+    def test_runner_start_failure_writes_failed_receipt(self):
+        def failing_popen(*args, **kwargs):
+            raise OSError("No such file or directory: runner")
+
+        argv = ["--student", "e4b", "--device", "mlx", "--export-receipt", str(self.root / "export_receipt.json"),
+                "--reference", str(self.root / "behavior.json"), "--out", str(self.root / "receipt.json")]
+        for name in ("bundle", "runner", "renderer", "verifier", "authority"):
+            argv += ["--" + name, str(self.root / name)]
+        status = main(argv, self.run_tool, failing_popen)
+        receipt = json.loads((self.root / "receipt.json").read_text())
+        self.assertEqual((status, receipt["passed"], receipt["failure"]["code"]), (2, False, "load_failed"))
+        self.assertIn("No such file", receipt["failure"]["detail"])
+
+    def test_renderer_output_missing_prompt_tokens_or_invalid_json_writes_failed_receipt(self):
+        for raw in (json.dumps({"other": [1, 2]}), "not-json"):
+            with self.subTest(raw=raw):
+                def run_tool(command, **kwargs):
+                    if command[0] == str(self.root / "renderer"):
+                        return subprocess.CompletedProcess(command, 0, raw, "")
+                    return self.run_tool(command, **kwargs)
+
+                argv = ["--student", "e4b", "--device", "mlx", "--export-receipt", str(self.root / "export_receipt.json"),
+                        "--reference", str(self.root / "behavior.json"), "--out", str(self.root / "receipt.json")]
+                for name in ("bundle", "runner", "renderer", "verifier", "authority"):
+                    argv += ["--" + name, str(self.root / name)]
+                status = main(argv, run_tool, lambda *args, **kwargs: Process())
+                receipt = json.loads((self.root / "receipt.json").read_text())
+                self.assertEqual((status, receipt["passed"], receipt["failure"]["code"]), (2, False, "render_failed"))
+
+    def test_shutdown_waits_with_timeout_without_killing_and_requires_zero_exit(self):
+        argv = ["--student", "e4b", "--device", "mlx", "--export-receipt", str(self.root / "export_receipt.json"),
+                "--reference", str(self.root / "behavior.json"), "--out", str(self.root / "receipt.json")]
+        for name in ("bundle", "runner", "renderer", "verifier", "authority"):
+            argv += ["--" + name, str(self.root / name)]
+
+        clean = Process(exit_code=0)
+        status = main(argv, self.run_tool, lambda *args, **kwargs: clean)
+        self.assertEqual(status, 0)
+        self.assertFalse(clean.killed)
+        self.assertTrue(any(timeout is not None and timeout > 0 for timeout in clean.wait_timeouts))
+
+        nonzero = Process(exit_code=3)
+        status = main(argv, self.run_tool, lambda *args, **kwargs: nonzero)
+        receipt = json.loads((self.root / "receipt.json").read_text())
+        self.assertEqual((status, receipt["passed"], receipt["failure"]["code"]), (2, False, "shutdown_failed"))
+        self.assertFalse(nonzero.killed)
+
+        hung = Process(timeout_on_wait=True)
+        status = main(argv, self.run_tool, lambda *args, **kwargs: hung)
+        receipt = json.loads((self.root / "receipt.json").read_text())
+        self.assertEqual((status, receipt["passed"], receipt["failure"]["code"]), (2, False, "shutdown_failed"))
+        self.assertTrue(hung.killed)
 
 
 if __name__ == "__main__":

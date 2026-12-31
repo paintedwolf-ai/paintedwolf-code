@@ -198,13 +198,17 @@ class RuntimeCoverageTests(unittest.TestCase):
             )
             build = root / "build"
             binary = build / "generation-reference"
+            def emit_benchmark(_command, **kwargs):
+                kwargs["stdout"].write('{"tok_s": 10}\n')
+                return types.SimpleNamespace(returncode=0)
+
             with mock.patch.object(runtime, "artifact_root", return_value=root / "artifacts"), \
                     mock.patch.object(runtime, "paths", return_value=(root / "source", build)), \
                     mock.patch.object(runtime, "verified_build", return_value={"binary_sha256": "abc"}), \
                     mock.patch.object(runtime, "file_digest", return_value="digest"), \
                     mock.patch.object(runtime.os, "getloadavg", return_value=(1, 2, 3)), \
                         mock.patch.object(runtime.platform, "platform", return_value="fixture-platform"), \
-                        mock.patch.object(runtime.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)) as run, \
+                        mock.patch.object(runtime.subprocess, "run", side_effect=emit_benchmark) as run, \
                         contextlib.redirect_stdout(io.StringIO()) as output:
                     runtime.bench(args)
             self.assertIn(str(binary), str(run.call_args.args[0]))
@@ -221,6 +225,31 @@ class RuntimeCoverageTests(unittest.TestCase):
                     mock.patch.object(runtime, "paths", return_value=(root / "source", build)), \
                     mock.patch.object(runtime, "verified_build", return_value={"binary_sha256": "abc"}):
                 with self.assertRaisesRegex(ValueError, "requires --device-pci"):
+                    runtime.bench(args)
+
+    def test_bench_refuses_empty_output_even_on_zero_exit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            model = root / "model"
+            model.mkdir()
+            fixture = root / "prompt.json"
+            fixture.write_text(json.dumps({"prompt_tokens": [1, 2], "allowed_tools": ["command"]}))
+            args = argparse.Namespace(
+                model=model, artifact_identity="identity", prompt=3, messages=None, prompt_file=fixture,
+                tokens=2, backend="native", reference_model_size="e4b", trials=1,
+                ple="mapped", prefill_chunk=2, kv_bits=16, verify_last_logits=False,
+                checkpoint_tokens=0, device_pci="0000:01:00.0", reference_cpu="avx2",
+            )
+            build = root / "build"
+            with mock.patch.object(runtime, "artifact_root", return_value=root / "artifacts"), \
+                    mock.patch.object(runtime, "paths", return_value=(root / "source", build)), \
+                    mock.patch.object(runtime, "verified_build", return_value={"binary_sha256": "abc"}), \
+                    mock.patch.object(runtime, "file_digest", return_value="digest"), \
+                    mock.patch.object(runtime.os, "getloadavg", return_value=(1, 2, 3)), \
+                    mock.patch.object(runtime.platform, "platform", return_value="fixture-platform"), \
+                    mock.patch.object(runtime.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(RuntimeError, "no output"):
                     runtime.bench(args)
 
     def test_cli_validates_selection_constraints_before_dispatch(self):
