@@ -86,8 +86,8 @@ func (r *tableReads) set(on bool) {
 	}
 }
 
-// identityTables say who may read, not what a relation holds. A watch follows
-// them through its route's authority.
+// identityTables say who may read, in which mode, and what a session is called,
+// not what a relation holds. A watch follows them through its route's authority.
 var identityTables = []string{"sessions", "projects", "project_roots"}
 
 // openingMessages is read only for the message that opened a turn. That message
@@ -100,9 +100,10 @@ func subscribableRelations() []recordrelations.Relation {
 	})
 }
 
-// A watch wakes for the tables its relation declares, so a relation's reader
-// may read no other host table: a change there would leave the watch showing
-// rows that an ordinary query no longer returns.
+// A watch wakes for the tables its relation, or the kinds that it asks for,
+// declare. So the reader may read no other host table: a change there would
+// leave the watch showing rows that an ordinary query no longer returns. A
+// declared table that does not exist never wakes a watch.
 func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 	var reads tableReads
 	app, proj, tc := newWatchedApp(t, &reads)
@@ -113,40 +114,55 @@ func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 		if relation.Database != recordrelations.RecordsDatabase {
 			readers = tc.Host.RootRecordReaders(proj.Roots[0].ID, "")
 		}
-		// A schema change makes every open connection compile its cached
-		// statements again.
-		_, err := app.DB.ExecContext(ctx, fmt.Sprintf(`CREATE TABLE recompile_for_%s (x)`, relation.Name))
-		testutil.FailErr(t, "change schema", err)
+		parts := []recordrelations.WatchKindEntry{{}}
+		if len(relation.Watch.Kinds) > 0 {
+			parts = relation.Watch.Kinds
+		}
+		for _, part := range parts {
+			name, request := string(relation.Name), recordrelations.Request{}
+			if part.Kind != "" {
+				name += " of kind " + part.Kind
+				request.Equal = map[string]any{"kind": part.Kind}
+			}
+			declared, transactional := map[string]bool{}, false
+			for _, input := range slices.Concat(relation.Watch.RevisionInputs, part.RevisionInputs) {
+				declared[input.Table] = true
+				if input.Contract == recordrelations.WatchContractTransactional {
+					transactional = true
+					if !hostTable(t, app, input.Table) {
+						t.Errorf("%s declares %s, which is no table", name, input.Table)
+					}
+				}
+			}
+			// A schema change makes every open connection compile its cached
+			// statements again.
+			_, err := app.DB.ExecContext(ctx, fmt.Sprintf(`CREATE TABLE "recompile for %s" (x)`, name))
+			testutil.FailErr(t, "change schema", err)
 
-		reads.set(true)
-		rows, _, err := readers.ReadRows(ctx, relation.Name, recordrelations.Request{})
-		reads.set(false)
-		if errors.Is(err, recordrelations.ErrNoReader) {
-			unread = append(unread, relation.Name)
-			continue
-		}
-		testutil.FailErr(t, "read "+string(relation.Name), err)
-
-		declared, transactional := map[string]bool{}, false
-		for _, input := range relation.Watch.RevisionInputs {
-			declared[input.Table] = true
-			transactional = transactional || input.Contract == recordrelations.WatchContractTransactional
-		}
-		if !transactional {
-			// The store's own events announce its changes.
-			continue
-		}
-		if len(reads.tables) == 0 {
-			t.Errorf("%s: its reader compiled no statement here", relation.Name)
-		}
-		if len(rows) == 0 {
-			t.Errorf("%s: no rows; its reader did not reach everything it reads", relation.Name)
-		}
-		for _, table := range slices.Sorted(maps.Keys(reads.tables)) {
-			if declared[table] || slices.Contains(identityTables, table) || table == openingMessages || !hostTable(t, app, table) {
+			reads.set(true)
+			rows, _, err := readers.ReadRows(ctx, relation.Name, request)
+			reads.set(false)
+			if errors.Is(err, recordrelations.ErrNoReader) {
+				unread = append(unread, relation.Name)
+				break
+			}
+			testutil.FailErr(t, "read "+name, err)
+			if !transactional {
+				// The store's own events announce its changes.
 				continue
 			}
-			t.Errorf("%s reads %s and does not declare it as a revision input", relation.Name, table)
+			if len(reads.tables) == 0 {
+				t.Errorf("%s: its reader compiled no statement here", name)
+			}
+			if len(rows) == 0 {
+				t.Errorf("%s: no rows; its reader did not reach everything it reads", name)
+			}
+			for _, table := range slices.Sorted(maps.Keys(reads.tables)) {
+				if declared[table] || slices.Contains(identityTables, table) || table == openingMessages || !hostTable(t, app, table) {
+					continue
+				}
+				t.Errorf("%s reads %s and does not declare it as a revision input", name, table)
+			}
 		}
 	}
 	if noReaderYet := []recordrelations.Name{recordrelations.CommandResults, recordrelations.EndpointReadiness}; !slices.Equal(unread, noReaderYet) {
