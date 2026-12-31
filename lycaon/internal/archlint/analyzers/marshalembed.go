@@ -43,47 +43,53 @@ func runMarshalEmbed(pass *analysis.Pass) (any, error) {
 }
 
 func reportMarshalEmbed(pass *analysis.Pass, st *ast.StructType, name *ast.Ident) {
-	if name != nil && declaresMarshalJSON(pass.TypesInfo.Defs[name]) {
-		return
-	}
 	if !namesJSONField(st) {
 		return
 	}
+	var outerType types.Type
 	label := "struct"
 	if name != nil {
 		label = name.Name
+		if obj := pass.TypesInfo.Defs[name]; obj != nil {
+			outerType = obj.Type()
+		}
+	} else {
+		outerType = pass.TypesInfo.TypeOf(st)
 	}
-	for _, field := range st.Fields.List {
-		if len(field.Names) > 0 || jsonTagName(field) == "-" {
-			continue
-		}
-		embedded := pass.TypesInfo.TypeOf(field.Type)
-		if embedded == nil {
-			continue
-		}
-		if method, _, _ := types.LookupFieldOrMethod(embedded, true, nil, "MarshalJSON"); method != nil {
-			if _, isFunc := method.(*types.Func); isFunc {
-				pass.Reportf(field.Pos(), "%s embeds %s, whose MarshalJSON hides %s's JSON fields", label, types.TypeString(embedded, types.RelativeTo(pass.Pkg)), label)
-			}
-		}
+	if outerType == nil {
+		return
 	}
+	method, index, _ := types.LookupFieldOrMethod(outerType, true, nil, "MarshalJSON")
+	if method == nil || len(index) <= 1 {
+		return
+	}
+	if _, isFunc := method.(*types.Func); !isFunc {
+		return
+	}
+	field := fieldAtIndex(st, index[0])
+	if field == nil {
+		return
+	}
+	embedded := pass.TypesInfo.TypeOf(field.Type)
+	if embedded == nil {
+		return
+	}
+	pass.Reportf(field.Pos(), "%s embeds %s, whose MarshalJSON hides %s's JSON fields", label, types.TypeString(embedded, types.RelativeTo(pass.Pkg)), label)
 }
 
-func declaresMarshalJSON(obj types.Object) bool {
-	typeName, ok := obj.(*types.TypeName)
-	if !ok {
-		return false
-	}
-	named, ok := typeName.Type().(*types.Named)
-	if !ok {
-		return false
-	}
-	for i := 0; i < named.NumMethods(); i++ {
-		if named.Method(i).Name() == "MarshalJSON" {
-			return true
+func fieldAtIndex(st *ast.StructType, idx int) *ast.Field {
+	pos := 0
+	for _, field := range st.Fields.List {
+		n := len(field.Names)
+		if n == 0 {
+			n = 1
 		}
+		if idx < pos+n {
+			return field
+		}
+		pos += n
 	}
-	return false
+	return nil
 }
 
 // namesJSONField reports whether a named field of the struct declares a JSON
