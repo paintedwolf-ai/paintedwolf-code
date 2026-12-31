@@ -940,8 +940,8 @@ func TestWorkerJobFileListIntegrity(t *testing.T) {
 	task.Files = []string{" good "}
 	id, err := q.Enqueue(ctx, task)
 	testutil.FailErr(t, "enqueue good files", err)
-	if row, ok := q.Get(id); !ok || !slices.Equal(row.Files, []string{"good"}) {
-		t.Errorf("files after admission %+v", row)
+	if row, ok, err := q.ReadTask(ctx, id); err != nil || !ok || !slices.Equal(row.Files, []string{"good"}) {
+		t.Errorf("files after admission %+v %v", row, err)
 	}
 	store := func(raw any) {
 		t.Helper()
