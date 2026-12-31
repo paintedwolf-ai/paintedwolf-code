@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -199,11 +200,26 @@ func compareEntriesForReconstruction(a, b checkpoint.ManifestEntry) int {
 
 func clearEntryInCore(core *layeredfs.Core, qp layeredfs.QualifiedPath) error {
 	attr, err := core.Lstat(qp)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("recovery: stat %s before unlink: %w", qp.Rel, err)
+	}
+	if attr.Kind == layeredfs.EntryDirectory {
+		entries, err := core.ReadDir(qp)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("recovery: list %s before unlink: %w", qp.Rel, err)
+		}
+		for _, child := range entries {
+			childRel := child.Name
+			if qp.Rel != "" && qp.Rel != "." {
+				childRel = qp.Rel + "/" + child.Name
+			}
+			if err := clearEntryInCore(core, layeredfs.QualifiedPath{RootID: qp.RootID, Rel: childRel}); err != nil {
+				return err
+			}
+		}
 	}
 	if err := core.Unlink(qp, attr.Kind == layeredfs.EntryDirectory); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("recovery: unlink %s: %w", qp.Rel, err)
@@ -281,7 +297,7 @@ func applySingleEntryToView(
 	default:
 	}
 	for k, v := range e.Final.Xattrs {
-		if err := core.SetXattr(e.Path, k, v, false); err != nil {
+		if err := core.SetXattr(e.Path, k, v, true); err != nil {
 			return fmt.Errorf("recovery: set xattr %s on %s: %w", k, e.Path.Rel, err)
 		}
 	}
@@ -325,11 +341,11 @@ func applyRegularEntryToView(
 		mode = 0o644
 	}
 	if _, err := core.WriteFile(e.Path, raw, mode); err != nil {
-		return err
+		return fmt.Errorf("recovery: write %s: %w", e.Path.Rel, err)
 	}
 	if matPath != "" {
 		if err := os.WriteFile(matPath, raw, mode); err != nil {
-			return err
+			return fmt.Errorf("recovery: write materialized %s: %w", e.Path.Rel, err)
 		}
 	}
 	return nil
