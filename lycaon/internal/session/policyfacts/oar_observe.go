@@ -399,15 +399,6 @@ func ObserveRelatedCheck(gc *oar.GuardContext, raised guidance.ToolResultFacts) 
 	gc.PutRejectData(policycode.VerifyRunRelated.String(), raised.FeedbackFor(policycode.VerifyRunRelated).Details)
 }
 
-// ObserveWorkerStartedInNewChat publishes the rounds an instructed worker's new
-// chat does not hold to post-tool policy.
-func ObserveWorkerStartedInNewChat(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
-	if gc == nil || !raised.HasCode(policycode.WorkerStartedInNewChat) {
-		return
-	}
-	gc.PutRejectData(policycode.WorkerStartedInNewChat.String(), raised.FeedbackFor(policycode.WorkerStartedInNewChat).Details)
-}
-
 // ObserveLostVersion publishes the version file a program could not
 // open because its bytes are not kept.
 func ObserveLostVersion(gc *oar.GuardContext, lost *guidance.LostVersion) {
