@@ -67,6 +67,17 @@ func TestWireEnumInputs(t *testing.T) {
 			sites:   []invariants.Finding{{Call: "enum_ts_color", Name: "only_in_declared", File: "lycaon/pkg/api/color.go", Line: 4, Column: 7, Key: "blue"}},
 		},
 		{
+			name: "string-enums-match-openapi-and-types",
+			files: map[string]string{
+				"lycaon/pkg/api/color.go": "package api\ntype Color string\nconst Red Color = \"red\"\n",
+				spec:                      preamble + "    Color: {type: string, enum: [red]}\n",
+			},
+			input:   types,
+			valid:   "interface Types {\n        Color: \"red\";\n}\n",
+			invalid: "interface Types {\n        Color: \"red\" | \"blue\";\n}\n",
+			sites:   []invariants.Finding{{Call: "enum_ts_color", Name: "only_in_registered", File: types, Line: 2, Key: "blue"}},
+		},
+		{
 			name: "redaction-sources-match-the-wire",
 			files: map[string]string{
 				"lycaon/pkg/api/redact.go": "package api\ntype RedactionSource string\nconst Rule RedactionSource = \"rule\"\n",
