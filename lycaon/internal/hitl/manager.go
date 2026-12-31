@@ -637,7 +637,7 @@ func (t ContentReviewTarget) Same(other ContentReviewTarget, foldsCase bool) boo
 	if t.Path == "" || t.RootID != other.RootID {
 		return false
 	}
-	return t.Path == other.Path || (foldsCase && strings.EqualFold(t.Path, other.Path))
+	return t.Path == other.Path || (foldsCase && fspath.FoldName(t.Path) == fspath.FoldName(other.Path))
 }
 
 // ContentReviewSkip leaves one file out of the review settings until its end.
