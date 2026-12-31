@@ -413,8 +413,17 @@ func refusalProducers() []refusalProducer {
 						Absent:     capDraft.Absent,
 					}
 				}
+				target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "protected.txt"}
+				if err := toolhost.ReviewPythonFilesForTest(f.t.Context(), f.tc, door, bridge, []pythondocuments.StagedFileMutation{{
+					Operation:    pythonruntime.WorkspaceWrite,
+					Target:       target,
+					BaseRevision: base,
+					Data:         []byte("python-overwrite\n"),
+				}}); err != nil {
+					return err
+				}
 				_, err := store.PublishWrite(f.t.Context(), pythondocuments.PublishWriteRequest{
-					Target:       pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "protected.txt"},
+					Target:       target,
 					BaseRevision: base,
 					Bytes:        []byte("python-overwrite\n"),
 				})
@@ -443,10 +452,21 @@ func refusalProducers() []refusalProducer {
 						Absent:     capDraft.Absent,
 					}
 				}
+				srcTarget := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "src.txt"}
+				dstTarget := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "protected.txt"}
+				if err := toolhost.ReviewPythonFilesForTest(f.t.Context(), f.tc, door, bridge, []pythondocuments.StagedFileMutation{{
+					Operation:          pythonruntime.WorkspaceRename,
+					Source:             &srcTarget,
+					SourceBaseRevision: &srcBase,
+					Target:             dstTarget,
+					BaseRevision:       dstBase,
+				}}); err != nil {
+					return err
+				}
 				_, err := store.PublishMove(f.t.Context(), pythondocuments.PublishMoveRequest{
-					Source:             pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "src.txt"},
+					Source:             srcTarget,
 					SourceBaseRevision: srcBase,
-					Target:             pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "protected.txt"},
+					Target:             dstTarget,
 					TargetBaseRevision: dstBase,
 				})
 				return err
