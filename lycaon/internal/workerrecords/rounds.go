@@ -183,6 +183,9 @@ type RoundSpec struct {
 	// Accounts is the result this round answers; admission accounts for it
 	// when nothing has yet.
 	Accounts string `json:"-"`
+	// Copied means that the assignment holds text that its coordinator copied.
+	// The worker keeps that for its later rounds.
+	Copied bool `json:"copied,omitempty"`
 }
 
 // RoundReceipt names an admitted round and, when admission wrote a starting
@@ -273,7 +276,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	} else if !db.IsNoRows(err) {
 		return RoundReceipt{}, err
 	}
-	w, err := admissionWorker(ctx, q, actor, workerID)
+	w, err := coordinatorWorker(ctx, q, actor, workerID)
 	if err != nil {
 		return RoundReceipt{}, err
 	}
@@ -315,6 +318,11 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	charterJSON, err := applyRoundProfileChange(ctx, q, w, spec, now)
 	if err != nil {
 		return RoundReceipt{}, err
+	}
+	if spec.Copied {
+		if _, err := q.SetWorkerTextCopied(ctx, db.SetWorkerTextCopiedParams{UpdatedAt: now, ID: w.ID}); err != nil {
+			return RoundReceipt{}, err
+		}
 	}
 	firstSeq, lastSeq := spec.InstructionFirstSeq, spec.InstructionLastSeq
 	var seq int64
@@ -410,26 +418,6 @@ func jobEnded(job db.WorkerJobs) bool {
 	return job.CancelRequestedAt.Valid
 }
 
-func admissionWorker(ctx context.Context, q *db.Queries, actor Actor, workerID string) (db.Workers, error) {
-	if actor.Role == RoleHost {
-		w, err := q.GetWorker(ctx, strings.TrimSpace(workerID))
-		if db.IsNoRows(err) {
-			return db.Workers{}, ErrWorkerNotFound
-		}
-		if err != nil {
-			return db.Workers{}, err
-		}
-		if w.SessionID != actor.SessionID {
-			return db.Workers{}, ErrWorkerNotFound
-		}
-		if w.ClosedAt.Valid {
-			return db.Workers{}, ErrWorkerClosed
-		}
-		return w, nil
-	}
-	return coordinatorWorker(ctx, q, actor, workerID)
-}
-
 func applyRoundProfileChange(ctx context.Context, q *db.Queries, w db.Workers, spec RoundSpec, now string) (string, error) {
 	charterJSON := w.CharterJson
 	if spec.Goal == "" && spec.AgentType == "" {
@@ -519,11 +507,14 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 	if err != nil {
 		return StartWorkerResult{}, fmt.Errorf("%w: %w", ErrInvalidRound, err)
 	}
-	tx, err := s.handle.BeginTx(ctx, nil)
-	if err != nil {
-		return StartWorkerResult{}, err
+	tx := s.tx
+	if tx == nil {
+		tx, err = s.handle.BeginTx(ctx, nil)
+		if err != nil {
+			return StartWorkerResult{}, err
+		}
+		defer func() { _ = tx.Rollback() }()
 	}
-	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
 	now := s.stamp()
 
@@ -577,8 +568,10 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 			return StartWorkerResult{}, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return StartWorkerResult{}, err
+	if s.tx == nil {
+		if err := tx.Commit(); err != nil {
+			return StartWorkerResult{}, err
+		}
 	}
 	return StartWorkerResult{Worker: workerReceipt, Round: roundReceipt}, nil
 }

@@ -164,7 +164,7 @@ func (m *Manager) settleBranchRuntime() { m.releaseBranchRuntime() }`,
 		"placement": `import "github.com/lycaon/lycaon/internal/workerplacement"
 func forgetPlacedBranch() { new(exclusiveBranch).removeHeldLocks(); workerplacement.ForgetBranch() }
 func removeLayoutMirror() { removeBranchMetadata() }`,
-		"round_start": "func ReadBranchOrigin(m JobMeta) []string { return m.ParentCheckpointIDs }",
+		"round_start": "func BranchStartsFrom(m JobMeta) []string { return m.ParentCheckpointIDs }",
 		"materialized_branch": `import "os"
 func (*Manager) reopenMaterializedBranch() { _ = os.RemoveAll("backing") }`,
 	} {

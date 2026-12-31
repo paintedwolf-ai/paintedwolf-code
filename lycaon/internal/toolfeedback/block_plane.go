@@ -79,7 +79,6 @@ func (bp *BlockPlane) evaluateBlock(ctx context.Context, anchor, tool, profile s
 	gc.ObserveToolCall(tool, args)
 	fillOccurrenceIdentity(ctx, gc)
 	gc.Session.PermissionProfile = profile
-	gc.Progress.VerifyHasCommand = commandsurface.HasCommandInput(args)
 	gc.DeriveToolClassFacts()
 	if observe != nil {
 		if err := observe(gc); err != nil {
@@ -117,7 +116,6 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 	gc.ObserveToolCall(tool, args)
 	fillOccurrenceIdentity(ctx, gc)
 	gc.Session.PermissionProfile = profile
-	gc.Progress.VerifyHasCommand = commandsurface.HasCommandInput(args)
 	gc.DeriveToolClassFacts()
 	if bp.MCPCatalog != nil {
 		oar.ObserveMCPStructuralPre(gc, tool, bp.MCPCatalog)

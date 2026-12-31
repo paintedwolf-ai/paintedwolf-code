@@ -28,6 +28,9 @@ type batch struct {
 }
 
 func (s *session) script(ctx context.Context, r io.Reader) error {
+	if err := s.store.usable(); err != nil {
+		return err
+	}
 	b := batch{src: bufio.NewReaderSize(r, 4096), bol: true, line: s.progress.lines + 1}
 	err := b.run(ctx, s)
 	if err != nil && b.hasSQL {
@@ -203,7 +206,7 @@ func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
 	// A terminator inside a trigger body does not end the statement.
 	if terminated && !complete {
 		if b.lexed > sqlconn.MaxSQL*MaxStatements {
-			return fail(BudgetExceeded, "script exceeds input limit")
+			return reached(hardening.BoundScript, sqlconn.MaxSQL*MaxStatements)
 		}
 		return nil
 	}

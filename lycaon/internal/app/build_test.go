@@ -453,8 +453,9 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	var notifiedParents []string
 	quiet.Now = func() time.Time { return now }
 	quiet.After = 2 * time.Minute
-	quiet.Notify = func(_ context.Context, parentID string, _ kick.WorkerRoundNoticeFacts) {
+	quiet.Notify = func(_ context.Context, parentID string, _ kick.WorkerRoundNoticeFacts) error {
 		notifiedParents = append(notifiedParents, parentID)
+		return nil
 	}
 	quiet.Check(t.Context()) // prime start window
 	now = now.Add(3 * time.Minute)
@@ -496,6 +497,7 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 		"implementer",
 		wire.WorkerTaskCharter{Goal: "Fix auth"},
 		&wire.WorkerTask{ID: jobID, ChildSessionID: workerChild.ID, Prompt: "check middleware", Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite}},
+		nil,
 	)
 	testutil.FailErr(t, "compose worker assignment", err)
 	if !strings.Contains(rendered, "auth-fixer") || !strings.Contains(rendered, "check middleware") {

@@ -1,5 +1,5 @@
 id: coordinator
-description: Coordinator that restores files and dispatches workers without verify or mutating command
+description: Coordinator that restores files and dispatches workers without a mutating command
 command_effects: [read_only]
 command_tokens: [session-owned-process-control]
 tools:

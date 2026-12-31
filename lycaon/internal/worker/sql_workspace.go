@@ -3,38 +3,50 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
-// SetChildSessionID records the child session for transcript drill-down.
+// SetChildSessionID records the child session for transcript drill-down and
+// binds its task start watermark in the same committing transaction.
 func (s *SQLStore) SetChildSessionID(ctx context.Context, jobID, childSessionID string) error {
 	jobID = strings.TrimSpace(jobID)
 	childSessionID = strings.TrimSpace(childSessionID)
 	if jobID == "" || childSessionID == "" {
 		return fmt.Errorf("job_id and child_session_id required")
 	}
-	return s.mutateInTx(ctx, jobID, func(q *db.Queries) error {
+	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
 		if err := q.SetWorkerJobChildSession(ctx, db.SetWorkerJobChildSessionParams{
 			ChildSessionID: db.NullString(childSessionID),
 			ID:             jobID,
 		}); err != nil {
 			return err
 		}
-		_, err := q.BindWorkerChildByJob(ctx, db.BindWorkerChildByJobParams{
+		if _, err := q.BindWorkerChildByJob(ctx, db.BindWorkerChildByJobParams{
 			ChildSessionID: db.NullString(childSessionID), UpdatedAt: timelayout.Format(time.Now().UTC()), JobID: jobID,
-		})
-		return err
+		}); err != nil {
+			return err
+		}
+		if err := questionledgers.RecordTaskStartedTx(ctx, tx, "worker", jobID); err != nil {
+			return err
+		}
+		return s.emitJobTx(ctx, tx, jobID)
 	})
 }
+
+// errRoundStartUnread leaves a round without its folder, so another attempt can
+// bind both.
+var errRoundStartUnread = errors.New("the state a worker round starts from could not be recorded")
 
 // SetWorkerWorkspace binds one branch snapshot and its exact baseline.
 func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baselinePath string) (bool, error) {
@@ -61,9 +73,11 @@ func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baseline
 			if err != nil {
 				return false, err
 			}
-			if id, err := workspace.RoundStart(ctx, stateRoot, root); err == nil {
-				start = sql.NullString{String: id, Valid: true}
+			id, err := workspace.RoundStart(ctx, stateRoot, root)
+			if err != nil {
+				return false, fmt.Errorf("%w: %w", errRoundStartUnread, err)
 			}
+			start = sql.NullString{String: id, Valid: true}
 		} else if !db.IsNoRows(err) {
 			return false, err
 		}

@@ -80,6 +80,7 @@ var (
 	CommandArgvRequired                         = Code{"COMMAND_ARGV_REQUIRED", api.ToolResultUiVisibilityBenign}
 	CommandChangesIncomplete                    = Code{"COMMAND_CHANGES_INCOMPLETE", api.ToolResultUiVisibilityBenign}
 	CommandConcurrencyCapReached                = Code{"COMMAND_CONCURRENCY_CAP_REACHED", api.ToolResultUiVisibilityBenign}
+	CommandDatabaseHostOwned                    = Code{"COMMAND_DATABASE_HOST_OWNED", api.ToolResultUiVisibilityBenign}
 	CommandDatabaseLimitedFiles                 = Code{"COMMAND_DATABASE_LIMITED_FILES", api.ToolResultUiVisibilityBenign}
 	CommandDatabaseNameUnknown                  = Code{"COMMAND_DATABASE_NAME_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	CommandDatabaseOperandProtected             = Code{"COMMAND_DATABASE_OPERAND_PROTECTED", api.ToolResultUiVisibilityBenign}
@@ -105,6 +106,7 @@ var (
 	CommandOptionUnsupported                    = Code{"COMMAND_OPTION_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	CommandOutputNoLiveJob                      = Code{"COMMAND_OUTPUT_NO_LIVE_JOB", api.ToolResultUiVisibilityBenign}
 	CommandOutputScreenLimit                    = Code{"COMMAND_OUTPUT_SCREEN_LIMIT", api.ToolResultUiVisibilityBenign}
+	CommandPlanInvalid                          = Code{"COMMAND_PLAN_INVALID", api.ToolResultUiVisibilityBenign}
 	CommandPlatformUnavailable                  = Code{"COMMAND_PLATFORM_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	CommandPublicationPending                   = Code{"COMMAND_PUBLICATION_PENDING", api.ToolResultUiVisibilityBenign}
 	CommandPwdNotCwd                            = Code{"COMMAND_PWD_NOT_CWD", api.ToolResultUiVisibilityBenign}
@@ -639,7 +641,6 @@ var (
 	TuiNotDriven                                = Code{"TUI_NOT_DRIVEN", api.ToolResultUiVisibilityBenign}
 	UnknownRootLabel                            = Code{"UNKNOWN_ROOT_LABEL", api.ToolResultUiVisibilityBenign}
 	VerifyCommandUndeclared                     = Code{"VERIFY_COMMAND_UNDECLARED", api.ToolResultUiVisibilityBenign}
-	VerifyDeclaredCommandOverride               = Code{"VERIFY_DECLARED_COMMAND_OVERRIDE", api.ToolResultUiVisibilityBenign}
 	VerifyUnverifiable                          = Code{"VERIFY_UNVERIFIABLE", api.ToolResultUiVisibilityBenign}
 	VersionFileNotRetained                      = Code{"VERSION_FILE_NOT_RETAINED", api.ToolResultUiVisibilityBenign}
 	VetPostureDelegationForbidden               = Code{"VET_POSTURE_DELEGATION_FORBIDDEN", api.ToolResultUiVisibilityNormal}

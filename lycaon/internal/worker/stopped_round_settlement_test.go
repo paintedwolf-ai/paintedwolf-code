@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -11,9 +12,20 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/questionledgers"
+	"github.com/lycaon/lycaon/internal/questionrelations"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -139,6 +151,95 @@ func (f *settlementFixture) assertNoNextRound(t *testing.T, wantRefused api.Work
 	testutil.FailErr(t, "rounds", err)
 	if len(rounds) != 1 || rounds[0].NextRound != 0 || rounds[0].NextRefused != wantRefused {
 		t.Fatalf("rounds = %+v, want one round with next_refused=%q", rounds, wantRefused)
+	}
+}
+
+// A stop alone wakes nobody. An instruction sent after it that no round can take
+// goes back to the coordinator, live and after a restart.
+func TestARefusedInstructionAfterAStopReachesTheCoordinator(t *testing.T) {
+	for name, instructed := range map[string]bool{"stop alone": false, "refused instruction": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newSettlementFixture(t, 4)
+			f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+				return api.WorkerRoundNextRefusedWriteOverlap, nil
+			}
+			f.startReadRound(t)
+			f.requestStop(t)
+			f.fence(t)
+			var want api.WorkerRoundNextRefused
+			if instructed {
+				f.instruct(t, "after-stop", "do this instead")
+				want = api.WorkerRoundNextRefusedWriteOverlap
+			}
+			f.settleStopped(t)
+			f.assertNoNextRound(t, want)
+
+			poller, _ := tellingPoller(f.q)
+			woken := &invariantMockSessions{}
+			bridge := poller.Outcomes.recorder.(*SessionOutcomeBridge)
+			bridge.Workers, bridge.State, bridge.Closure = woken, woken, woken
+			testutil.FailErr(t, "deliver", poller.Outcomes.DeliverPending(t.Context()))
+			if woken.nudgeCalled != instructed {
+				t.Fatalf("coordinator woken = %v, want %v", woken.nudgeCalled, instructed)
+			}
+
+			tx, err := f.db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+			testutil.FailErr(t, "begin", err)
+			defer func() { _ = tx.Rollback() }()
+			standings, err := workeroutcomes.ResultStandings(t.Context(), tx, []string{"job-1"})
+			testutil.FailErr(t, "read the recorded standing", err)
+			if standing := standings["job-1"]; standing.StartsCoordinatorTurn() != instructed {
+				t.Fatalf("recorded standing = %q", standing)
+			}
+		})
+	}
+}
+
+// The stopped round's one card in the coordinator's transcript says what became
+// of the instruction sent after the stop, which only the settlement decides.
+func TestAStoppedRoundsCardShowsItsSettlement(t *testing.T) {
+	for name, refused := range map[string]api.WorkerRoundNextRefused{"admitted": "", "refused": api.WorkerRoundNextRefusedWriteOverlap} {
+		t.Run(name, func(t *testing.T) {
+			f := newSettlementFixture(t, 4)
+			f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+				return refused, nil
+			}
+			claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
+
+			transcripts := store.NewSQL(f.db.(db.ReadHandle))
+			host := session.NewHost(transcripts, session.Models{Client: llm.NewMockProvider(testMockConfig(t)), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+			host.SetWorkerQueue(f.q.reads, f.q, f.q.Branches)
+			host.Workers.Results.SetProofs(&coordinatorView{})
+			host.Workers.Results.SetWorkflowSource(&coordinatorView{})
+			runner := &fakePromptRunner{promptWorker: func(context.Context, string, string, string) (*promptresult.Result, error) {
+				f.requestStop(t)
+				f.instruct(t, "after-stop", "do this instead")
+				return &promptresult.Result{}, nil
+			}}
+			exec := NewLocalWorkerExecutor(host.Workers, f.q, host.Workspace, runner, host.Runner.Transcript, runner, f.records, host.Workers.Cancellations)
+			exec.SetPromptInjects(testInjectRenderer(t))
+			coordinator := &invariantMockSessions{}
+			poller := NewLocalWorkerPoller(f.q, f.q.reads, exec, DefaultWorkersConfig(),
+				&SessionOutcomeBridge{Workers: coordinator, State: coordinator, Closure: coordinator, Results: host.Workers.Results})
+			poller.execute(t.Context(), claimed)
+			testutil.FailErr(t, "deliver", poller.Outcomes.DeliverPending(t.Context()))
+
+			messages, err := transcripts.Transcript.GetMessages(t.Context(), "coord")
+			testutil.FailErr(t, "read the coordinator's transcript", err)
+			var cards []*api.WorkerSummaryMeta
+			for _, message := range messages {
+				if message.WorkerSummary != nil {
+					cards = append(cards, message.WorkerSummary)
+				}
+			}
+			wantNext := 2
+			if refused != "" {
+				wantNext = 0
+			}
+			if len(cards) != 1 || cards[0].NextRound != wantNext || cards[0].NextRefused != refused || !strings.Contains(cards[0].Envelope, stopReason) {
+				t.Fatalf("cards = %+v, want one with next_round=%d next_refused=%q and the stop's reason", cards, wantNext, refused)
+			}
+		})
 	}
 }
 
@@ -565,12 +666,12 @@ func TestPostStopInstructionIsNotShownOrMarkedReadByOldRound(t *testing.T) {
 		t.Fatalf("outstanding messages = %+v, want only pre-stop seq %d (never post-stop %d)", page.Messages, before, after)
 	}
 
-	// Even if a caller passes both seqs to RecordReads, only the pre-stop message
+	// Even if a caller passes both seqs to RecordOutcomes, only the pre-stop message
 	// is marked read; the post-stop instruction stays unread for round 2.
-	inserted, err := f.records.Messages.RecordReads(t.Context(), f.child, []workerrecords.MessageRef{
+	inserted, err := f.records.Messages.RecordOutcomes(t.Context(), f.child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{
 		{WorkerID: f.worker.WorkerID, Seq: before},
 		{WorkerID: f.worker.WorkerID, Seq: after},
-	}, workerrecords.ReadSourcePresented, "resp-closing")
+	}}, "resp-closing")
 	testutil.FailErr(t, "record reads", err)
 	if inserted != 1 {
 		t.Fatalf("inserted reads = %d, want 1 (post-stop message must stay unread)", inserted)
@@ -703,4 +804,177 @@ func TestLateStopReportsMissingContinuation(t *testing.T) {
 	svc := CancelService{Queue: f.q, Tasks: missingJob{WorkerTasks: f.q.reads, id: next.ID}}
 	_, err := svc.cancelImmediate(t.Context(), first, "coord", workerrecords.NewStop(workerrecords.StopByPerson, ""))
 	roundsAssertRejectCode(t, err, policycode.WorkerCancelNotFound.String())
+}
+
+var errStoppedMidWithdrawal = errors.New("the host ended during the withdrawal")
+
+// holdRound gives the worker a round that waits for its paused run.
+func (f *settlementFixture) holdRound(t *testing.T) {
+	t.Helper()
+	testutil.FailErr(t, "insert held job", f.q.store.InsertTask(t.Context(), api.WorkerTask{
+		ID: "job-1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+		AgentType: "implementer", Brief: "Ship the parser", Prompt: "Implement part 1", ExecutionTarget: api.ExecutionTargetLocal,
+		Status: api.WorkerStatusHeld, HoldReason: pauseHold(api.WorkerStatusHeld), Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+	}))
+	_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit"}, f.worker.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-1", StartedBy: api.WorkerRoundStartedByDispatch, ExecutionTarget: string(api.ExecutionTargetLocal),
+	})
+	testutil.FailErr(t, "admit round", err)
+}
+
+func (f *settlementFixture) withdraw(t *testing.T, cancel func(context.Context, string) error) (workerops.Stop, error) {
+	t.Helper()
+	return newOpsForFixture(f).Stop(t.Context(), f.coord, workerrecords.Op{ID: "withdraw"}, f.worker.Name, stopReason, cancel)
+}
+
+func (f *settlementFixture) cancelRound(ctx context.Context, jobID string) error {
+	_, err := (&CancelService{Queue: f.q, Tasks: f.q.reads}).CancelForSession(ctx, "coord", jobID, stopReason)
+	return err
+}
+
+func (f *settlementFixture) assertWithdrawn(t *testing.T) {
+	t.Helper()
+	w, err := f.records.Worker(t.Context(), f.coord, f.worker.WorkerID)
+	testutil.FailErr(t, "read worker", err)
+	if w.ClosedAt == "" || w.ClosedReason != stopReason {
+		t.Fatalf("withdrawn worker = %+v", w)
+	}
+	unexpected := func(_ context.Context, jobID string) error {
+		t.Errorf("repeating the withdrawal stopped %s again", jobID)
+		return nil
+	}
+	if stop, err := f.withdraw(t, unexpected); err != nil || !stop.Withdrawn {
+		t.Fatalf("repeated withdrawal = %+v, %v", stop, err)
+	}
+}
+
+// A withdrawal asked for once is finished by whatever settles the round it
+// stops: the call itself, the same call again, or the host after a restart.
+func TestAWithdrawalFinishesHoweverItsRoundSettles(t *testing.T) {
+	interrupted := func(context.Context, string) error { return errStoppedMidWithdrawal }
+	for name, finish := range map[string]func(*testing.T, *settlementFixture){
+		"same call": func(t *testing.T, f *settlementFixture) {
+			stop, err := f.withdraw(t, f.cancelRound)
+			testutil.FailErr(t, "withdraw", err)
+			if !stop.Withdrawn || stop.JobID != "job-1" {
+				t.Fatalf("stop = %+v", stop)
+			}
+		},
+		"repeated call": func(t *testing.T, f *settlementFixture) {
+			if _, err := f.withdraw(t, interrupted); !errors.Is(err, errStoppedMidWithdrawal) {
+				t.Fatalf("interrupted withdrawal: %v", err)
+			}
+			stop, err := f.withdraw(t, f.cancelRound)
+			testutil.FailErr(t, "withdraw again", err)
+			if !stop.Withdrawn || stop.JobID != "job-1" {
+				t.Fatalf("stop = %+v", stop)
+			}
+		},
+		"settled before the answer": func(t *testing.T, f *settlementFixture) {
+			if _, err := f.withdraw(t, func(ctx context.Context, jobID string) error {
+				testutil.FailErr(t, "stop round", f.cancelRound(ctx, jobID))
+				return errStoppedMidWithdrawal
+			}); !errors.Is(err, errStoppedMidWithdrawal) {
+				t.Fatalf("interrupted withdrawal: %v", err)
+			}
+		},
+		"restart": func(t *testing.T, f *settlementFixture) {
+			if _, err := f.withdraw(t, interrupted); !errors.Is(err, errStoppedMidWithdrawal) {
+				t.Fatalf("interrupted withdrawal: %v", err)
+			}
+			f.q = NewSQLServices(f.db, 4).Queue
+			f.records = workerrecords.New(f.db)
+			SetSettlementContinuation(f.q, f.records, func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+				return "", nil
+			})
+			_, err := f.q.RecoverExpiredClaims(t.Context())
+			testutil.FailErr(t, "recover after the restart", err)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSettlementFixture(t, 4)
+			f.holdRound(t)
+			finish(t, f)
+			f.assertNoNextRound(t, "")
+			f.assertWithdrawn(t)
+		})
+	}
+
+	t.Run("planned worker", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		planned, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "plan"}, workerrecords.WorkerSpec{
+			Name: "planned", AgentType: "implementer", ScopeMode: "write", DelegationID: "delegation", LegID: "leg",
+		})
+		testutil.FailErr(t, "plan worker", err)
+		f.worker = planned
+		stop, err := f.withdraw(t, func(context.Context, string) error { return errStoppedMidWithdrawal })
+		if err != nil || !stop.Withdrawn || stop.JobID != "" {
+			t.Fatalf("stop = %+v, %v", stop, err)
+		}
+		f.assertWithdrawn(t)
+	})
+}
+
+// A round that a settlement starts has already heard how the round before it
+// ended: its start in the event ledger is not before that round's end.
+func TestSettledRoundsEventsPrecedeTheNextRound(t *testing.T) {
+	f := newSettlementFixture(t, 4)
+	f.startReadRound(t)
+	f.requestStop(t)
+	f.fence(t)
+	f.instruct(t, "after-stop", "do this next")
+	f.settleStopped(t)
+
+	marks := func(jobID string) (started, settled int64) {
+		t.Helper()
+		var end sql.NullInt64
+		testutil.FailErr(t, "event bounds of "+jobID, f.db.QueryRowContext(t.Context(),
+			`SELECT started_global_seq, settled_global_seq FROM task_event_watermarks WHERE task_id = ? AND session_id = ?`,
+			jobID, f.coord.SessionID).Scan(&started, &end))
+		return started, end.Int64
+	}
+	started, settled := marks("job-1")
+	next, nextSettled := marks(NextRoundJobID("job-1"))
+	if settled <= started || next < settled || nextSettled != 0 {
+		t.Fatalf("round 1 spans events %d to %d and round 2 starts at %d (end %d); want round 2 to start open, at or after round 1's end", started, settled, next, nextSettled)
+	}
+}
+
+func TestStoppedRoundsWithKeptChangesOpenAReadablePromotion(t *testing.T) {
+	for _, status := range []api.WorkerStatus{api.WorkerStatusFailed, api.WorkerStatusCanceled} {
+		t.Run(string(status), func(t *testing.T) {
+			ctx := t.Context()
+			f := newSettlementFixture(t, 1)
+			claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}, nil)
+			kept := keptChanges{checkpointID: "kept"}
+			var won bool
+			var err error
+			if status == api.WorkerStatusFailed {
+				won, _, err = f.q.store.FailJob(ctx, claimed, "boom", nil, kept, "")
+			} else {
+				won, err = f.q.store.CancelJob(ctx, claimed.ID, nil, kept)
+			}
+			if err != nil || !won {
+				t.Fatalf("settle round = %v, %v", won, err)
+			}
+			tx, err := f.db.BeginTx(ctx, nil)
+			testutil.FailErr(t, "read promotion", err)
+			defer func() { _ = tx.Rollback() }()
+			rc := questionrelations.ReaderContext{Tx: tx, Reach: recordrelations.Reach{
+				Topology: recordrelations.Topology{SessionID: f.coord.SessionID},
+				Kinds:    map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true},
+			}}
+			events, _, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "promotion_opened"}})
+			testutil.FailErr(t, "read promotions opened", err)
+			if len(events) != 1 || events[0].RequirementId == nil {
+				t.Fatalf("promotions opened = %+v, want one for the stopped round", events)
+			}
+			id := *events[0].RequirementId
+			reqs, _, err := questionrelations.ReadRequirements(ctx, rc, recordrelations.Request{Equal: map[string]any{"id": id}})
+			testutil.FailErr(t, "read requirement", err)
+			if len(reqs) != 1 || reqs[0].State != string(questionledgers.ReqOpen) {
+				t.Fatalf("requirement %s = %+v, want open", id, reqs)
+			}
+		})
+	}
 }

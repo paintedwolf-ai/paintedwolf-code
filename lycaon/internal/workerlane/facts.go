@@ -50,14 +50,9 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 		}
 		f.SubjectCheckpoint = h.CheckpointID
 	}
-	prep, hasLane, err := s.records.LatestPreparation(ctx, actor, workerID)
+	prep, hasLane, err := s.current(ctx, actor, workerID)
 	if err != nil {
 		return Facts{}, err
-	}
-	if hasLane && s.workspaces != nil {
-		if err := s.workspaces.CheckFolder(ctx, prep.PreparationRef); err != nil {
-			return Facts{}, err
-		}
 	}
 	f.HasLane, f.Generation, f.StartLeftOut = hasLane, prep.BindingGeneration, prep.StartLeftOut
 	if hasLane {
@@ -68,7 +63,13 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 		if err != nil {
 			return Facts{}, err
 		}
-		f.LaneLost = origin.Lost
+		switch origin {
+		case workspace.BranchPresent:
+		case workspace.BranchRecoverable, workspace.BranchLost:
+			f.LaneLost = true
+		default:
+			return Facts{}, fmt.Errorf("unknown worker folder state %d", origin)
+		}
 	}
 	rounds, err := s.records.Rounds(ctx, actor, workerID)
 	if err != nil {
@@ -98,7 +99,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 	if last < 0 {
 		return f, nil
 	}
-	f.LastResultID, f.UndoneAt = rounds[last].ResultID, undoneAt
+	f.LastResultID = rounds[last].ResultID
 	for i := last; i >= 0; i-- {
 		r := rounds[i]
 		if !r.FileResult {
@@ -177,6 +178,10 @@ func (s *Service) changeStates(ctx context.Context, actor workerrecords.Actor, w
 	undoneAt := ""
 	out := make(map[string]string, len(dispositions))
 	for _, d := range dispositions {
+		state := ChangeState(d.ChangeState)
+		if !state.IsSettled() && !state.IsUnsettled() {
+			return nil, "", fmt.Errorf("unknown change disposition %q for result %s", state, d.ResultID)
+		}
 		out[d.ResultID] = d.ChangeState
 		undoneAt = max(undoneAt, d.UndoneAt)
 	}

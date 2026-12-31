@@ -274,17 +274,29 @@ func (b *BranchService) holdPreparedBranch(ctx context.Context, workerID string,
 }
 
 func checkPreparedTree(root string) error {
-	if snap, ok := workspace.BranchWorkspaceState(root); ok && snap.Readiness == claim.StateRecoveryRequired {
+	origin, err := workspace.ReadBranchOrigin(root)
+	if err != nil {
+		return errors.Join(ErrWorkerBranchUnread, err)
+	}
+	snap, ok := workspace.BranchWorkspaceState(root)
+	if !ok || snap.Readiness == claim.StateRecoveryRequired || snap.Readiness == claim.StateFailedPreparation {
 		return ErrWorkerBranchUnread
 	}
-	present, err := workspace.BranchTreePresent(root)
-	if err != nil {
-		return err
-	}
-	if !present {
+	switch origin {
+	case workspace.BranchUnknown:
+		return ErrWorkerBranchUnread
+	case workspace.BranchLost:
+		return ErrWorkerBranchGone
+	case workspace.BranchRecoverable:
 		return ErrWorkerBranchCleared
+	case workspace.BranchPresent:
+		if _, err := workspace.LoadBranchLayout(root); err != nil {
+			return errors.Join(ErrWorkerBranchUnread, err)
+		}
+		return nil
+	default:
+		return ErrWorkerBranchUnread
 	}
-	return nil
 }
 
 func (b *BranchService) rebuildPreparedTree(ctx context.Context, root string) (bool, error) {
@@ -391,7 +403,7 @@ func (s *MergeService) RecoverOrphanedMergeApplies(ctx context.Context) error {
 			if !ok || task == nil || task.MergeStatus != api.WorkerMergeStatusApplying {
 				continue
 			}
-			lock, lockErr := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
+			lock, lockErr := s.lockPromotion(ctx, task)
 			if lockErr != nil {
 				return lockErr
 			}

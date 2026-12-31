@@ -26,9 +26,6 @@ facts:
   - name: can_command_file_search
     type: bool
     states: Attached workspace roots exist and command admits every program of rg --files -0 | fzf --read0 -f.
-  - name: can_command_project_tags
-    type: bool
-    states: Attached workspace roots exist and command admits readtags --project-tags, but not sqlite3, whose definitions table is the taught way to find a declaration.
   - name: can_orient
     type: bool
     states: An inline workspace orientation tool is offered on this turn.
@@ -272,9 +269,6 @@ facts:
   - name: tool_check_survey_tools
     type: "[]string"
     states: Offered repository survey tools.
-  - name: tool_check_verify_tools
-    type: "[]string"
-    states: Offered verification tools.
   - name: tool_check_write_tools
     type: "[]string"
     states: Offered workspace write tools.

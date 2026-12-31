@@ -599,6 +599,16 @@ func holdsOnlySpecials(folder string) (bool, error) {
 	}), nil
 }
 
+func materializedSpecials(ctx context.Context, stateRoot, branchRoot string) (_ []layeredfs.QualifiedPath, err error) {
+	view, ok, err := materializedViewOf(ctx, stateRoot, branchRoot, nil)
+	if !ok || err != nil {
+		return nil, err
+	}
+	defer view.close(ctx, &err)
+	_, stats, err := adapter.NewEagerCopyAdapter().ChangedPaths(ctx, view.ViewID)
+	return stats.Specials, err
+}
+
 func materializedChangedWorkingFiles(ctx context.Context, stateRoot, branchRoot string) (_ []recovery.ChangedWorkingFile, err error) {
 	view, ok, err := materializedViewOf(ctx, stateRoot, branchRoot, nil)
 	if err != nil {

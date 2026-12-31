@@ -10,7 +10,6 @@ var declaredReaderFactScalarNames = []string{
 	"can_ask_user_secret",
 	"can_command_external_selector",
 	"can_command_file_search",
-	"can_command_project_tags",
 	"can_command_verify",
 	"can_git_bisect",
 	"can_git_commit",
@@ -96,7 +95,6 @@ var declaredReaderFactScalarNames = []string{
 	"token_session_owned_process_control",
 	"tool_check_scan_drilldown_tools",
 	"tool_check_survey_tools",
-	"tool_check_verify_tools",
 	"tool_check_write_tools",
 	"tool_profile",
 	"visual_review_cadence",
@@ -116,7 +114,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"can_ask_user_secret":                 {Name: "can_ask_user_secret", Type: "bool", States: "Ask-user is offered and its projected schema accepts response_type secret and the secret object."},
 	"can_command_external_selector":       {Name: "can_command_external_selector", Type: "bool", States: "Command is offered with external execution and the explicit external selector is visible."},
 	"can_command_file_search":             {Name: "can_command_file_search", Type: "bool", States: "Attached workspace roots exist and command admits every program of rg --files -0 | fzf --read0 -f."},
-	"can_command_project_tags":            {Name: "can_command_project_tags", Type: "bool", States: "Attached workspace roots exist and command admits readtags --project-tags, but not sqlite3, whose definitions table is the taught way to find a declaration."},
 	"can_command_verify":                  {Name: "can_command_verify", Type: "bool", States: "Command is offered and admits external execution for verification checks."},
 	"can_git_bisect":                      {Name: "can_git_bisect", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git bisect/worktree and external check execution through command."},
 	"can_git_commit":                      {Name: "can_git_commit", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git inspection, staging, and commit forms through command."},
@@ -202,7 +199,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"token_session_owned_process_control": {Name: "token_session_owned_process_control", Type: "bool", States: "The executor admits command programs that stop the session's own jobs and processes."},
 	"tool_check_scan_drilldown_tools":     {Name: "tool_check_scan_drilldown_tools", Type: "[]string", States: "Offered scan drill-down tools."},
 	"tool_check_survey_tools":             {Name: "tool_check_survey_tools", Type: "[]string", States: "Offered repository survey tools."},
-	"tool_check_verify_tools":             {Name: "tool_check_verify_tools", Type: "[]string", States: "Offered verification tools."},
 	"tool_check_write_tools":              {Name: "tool_check_write_tools", Type: "[]string", States: "Offered workspace write tools."},
 	"tool_profile":                        {Name: "tool_profile", Type: "string", States: "Active tool profile identifier."},
 	"visual_review_cadence":               {Name: "visual_review_cadence", Type: "string", States: "Visual review cadence for this reader's offered capture and edit tools."},
@@ -253,7 +249,6 @@ var (
 	ReaderFactCanAskUserSecret                = ReaderScalarKey[bool]{Name: "can_ask_user_secret", Type: "bool"}
 	ReaderFactCanCommandExternalSelector      = ReaderScalarKey[bool]{Name: "can_command_external_selector", Type: "bool"}
 	ReaderFactCanCommandFileSearch            = ReaderScalarKey[bool]{Name: "can_command_file_search", Type: "bool"}
-	ReaderFactCanCommandProjectTags           = ReaderScalarKey[bool]{Name: "can_command_project_tags", Type: "bool"}
 	ReaderFactCanCommandVerify                = ReaderScalarKey[bool]{Name: "can_command_verify", Type: "bool"}
 	ReaderFactCanGitBisect                    = ReaderScalarKey[bool]{Name: "can_git_bisect", Type: "bool"}
 	ReaderFactCanGitCommit                    = ReaderScalarKey[bool]{Name: "can_git_commit", Type: "bool"}
@@ -339,7 +334,6 @@ var (
 	ReaderFactTokenSessionOwnedProcessControl = ReaderScalarKey[bool]{Name: "token_session_owned_process_control", Type: "bool"}
 	ReaderFactToolCheckScanDrilldownTools     = ReaderScalarKey[[]string]{Name: "tool_check_scan_drilldown_tools", Type: "[]string"}
 	ReaderFactToolCheckSurveyTools            = ReaderScalarKey[[]string]{Name: "tool_check_survey_tools", Type: "[]string"}
-	ReaderFactToolCheckVerifyTools            = ReaderScalarKey[[]string]{Name: "tool_check_verify_tools", Type: "[]string"}
 	ReaderFactToolCheckWriteTools             = ReaderScalarKey[[]string]{Name: "tool_check_write_tools", Type: "[]string"}
 	ReaderFactToolProfile                     = ReaderScalarKey[string]{Name: "tool_profile", Type: "string"}
 	ReaderFactVisualReviewCadence             = ReaderScalarKey[string]{Name: "visual_review_cadence", Type: "string"}

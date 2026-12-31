@@ -6,7 +6,6 @@ package workerroster
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"strings"
 
@@ -160,99 +159,42 @@ func listedOnRoster(view workerstate.View) bool {
 	return view.Admits(workerstate.OpPromote) || view.Admits(workerstate.OpReject) || view.Admits(workerstate.OpShelve)
 }
 
-// LatestResults maps the job of each roster-visible worker's latest round with open
-// changes to the worker's name, that round's result handle, and whether
-// workerstate.DeriveResult currently admits promoting it.
-func (s Source) LatestResults(ctx context.Context, sessionID string) (map[string]overlayplan.LatestResult, error) {
+// MergePlan groups recorded paths under the results that carry them.
+func (s Source) MergePlan(ctx context.Context, sessionID string, tasks []api.WorkerTask) (overlayplan.Plan, error) {
+	results, err := s.LatestResults(ctx, sessionID, tasks, "")
+	if err != nil {
+		return overlayplan.Plan{}, err
+	}
+	return overlayplan.Build(results), nil
+}
+
+// LatestResults reads open results against one session's job inventory.
+func (s Source) LatestResults(ctx context.Context, sessionID string, tasks []api.WorkerTask, previewJob string) ([]overlayplan.LatestResult, error) {
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
 	workers, err := s.Reader.Records.Workers(ctx, actor)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]overlayplan.LatestResult{}
+	jobs := make(map[string]api.WorkerTask, len(tasks))
+	for _, task := range tasks {
+		jobs[task.ID] = task
+	}
+	var results []overlayplan.LatestResult
 	for _, w := range workers {
-		round, canPromote, ok, err := s.Reader.LatestOpenChange(ctx, actor, w)
+		rounds, err := s.Reader.LatestOpenChange(ctx, actor, w, jobs, previewJob)
 		if err != nil {
 			return nil, err
 		}
-		if ok {
-			out[round.JobID] = overlayplan.LatestResult{
-				WorkerID:   w.ID,
-				Worker:     w.Name,
-				Handle:     round.ResultID,
-				Ordinal:    round.Ordinal,
-				CanPromote: canPromote,
-			}
+		if len(rounds) == 0 {
+			continue
 		}
-	}
-	return out, nil
-}
-
-// ResolvePrerequisite resolves a prerequisite job ID from a stored overlay
-// preview against the recorded disposition of that round before display
-// handles are assembled.
-func (s Source) ResolvePrerequisite(
-	ctx context.Context,
-	sessionID string,
-	jobID string,
-	latest map[string]overlayplan.LatestResult,
-) (overlayplan.PrerequisiteResolution, error) {
-	jobID = strings.TrimSpace(jobID)
-	if jobID == "" {
-		return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteUnknown}, nil
-	}
-	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
-	round, ok, err := s.Reader.Records.RoundByJob(ctx, jobID)
-	if err != nil {
-		return overlayplan.PrerequisiteResolution{}, err
-	}
-	if !ok {
-		return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteUnknown}, nil
-	}
-	rounds, err := s.Reader.Records.Rounds(ctx, actor, round.WorkerID)
-	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
-		return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteUnknown}, nil
-	}
-	if err != nil {
-		return overlayplan.PrerequisiteResolution{}, err
-	}
-	for _, r := range rounds {
-		if r.JobID == jobID {
-			round = r
-			break
+		result := overlayplan.LatestResult{Worker: w.Name, Handle: rounds[0].ResultID}
+		for _, round := range rounds {
+			result.Jobs = append(result.Jobs, jobs[round.JobID])
 		}
+		results = append(results, result)
 	}
-	if strings.TrimSpace(round.ResultID) == "" {
-		return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteUnknown}, nil
-	}
-	disps, err := s.Reader.Records.Dispositions(ctx, actor, round.WorkerID)
-	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
-		return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteUnknown}, nil
-	}
-	if err != nil {
-		return overlayplan.PrerequisiteResolution{}, err
-	}
-	var changeState string
-	for _, d := range disps {
-		if d.ResultID == round.ResultID {
-			changeState = d.ChangeState
-			break
-		}
-	}
-	if changeState == workerrecords.ChangeLanded {
-		return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteLanded}, nil
-	}
-	if named, ok := latest[jobID]; ok && named.Handle != "" {
-		return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteOpen, Handle: named.Handle}, nil
-	}
-	if changeState == "" {
-		for _, named := range latest {
-			if named.WorkerID == round.WorkerID && named.Ordinal > round.Ordinal && named.Handle != "" {
-				return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteOpen, Handle: named.Handle}, nil
-			}
-		}
-	}
-	return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteUnknown}, nil
+	return results, nil
 }
 
 func (s Source) rows(ctx context.Context, sessionID string) ([]Row, error) {

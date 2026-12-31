@@ -34,7 +34,7 @@ const (
 )
 
 // RenderCommandOutputOmitted renders the bounded command output notice against the turn's frozen reach.
-func RenderCommandOutputOmitted(ctx context.Context, reach toolreach.Request, omittedLines, omittedSize, outputPath string, nextLine, endLine, totalLines int, totalBytes int64, complete bool) (string, error) {
+func RenderCommandOutputOmitted(ctx context.Context, reach toolreach.Request, omittedLines, omittedSize, outputPath string, nextLine, endLine, totalLines int, totalBytes int64, complete bool, readCommand string) (string, error) {
 	data := map[string]any{
 		"omitted_lines":      omittedLines,
 		"complete":           complete,
@@ -45,6 +45,7 @@ func RenderCommandOutputOmitted(ctx context.Context, reach toolreach.Request, om
 		"quoted_output_path": toolreach.QuotePath(outputPath, nil),
 		"next_line":          nextLine,
 		"end_line":           endLine,
+		"read_command":       readCommand,
 	}
 	block, err := RenderGuidanceWithReach(ctx, reach, UtilityCommandOutputOmittedRef, data)
 	if err != nil {

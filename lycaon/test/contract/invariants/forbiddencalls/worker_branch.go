@@ -52,7 +52,7 @@ var workerBranchReferences = []invariants.Invariant{{
 		{Call: "check", Finding: "violation", Key: "internal/workspace/job_meta.go:hasLayeredV2Fields:ParentCheckpointIDs", Reason: "identifies the record format"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/stacked_parent.go:JobMeta.checkedParents:ParentCheckpointIDs", Reason: "checks the record against the retained preparation"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/stacked_parent.go:JobMeta.surveyParents:ParentCheckpointIDs", Reason: "locates the store for read-only inspection and checks its claim"},
-		{Call: "check", Finding: "violation", Key: "internal/workspace/round_start.go:ReadBranchOrigin:ParentCheckpointIDs", Reason: "names a settled round's base for its lineage and opens no files; a preparation from that base takes and verifies its own claim"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/round_start.go:BranchStartsFrom:ParentCheckpointIDs", Reason: "names a settled round's base for its lineage and opens no files; a preparation from that base takes and verifies its own claim"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/stacked.go:(*Coordinator).stackedParents:OpenCheckpointChainLayers", Reason: "opens the preparation in its original order"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/stacked_promote.go:resolveStackedPromotionPlan:OpenCheckpointChainLayers", Reason: "plans promotion from the selected publication"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/stacked_parent.go:(*Manager).PublishSealedOverlayCheckpoint:OpenCheckpointChainLayers", Reason: "publishes a named overlay and its explicit base"},

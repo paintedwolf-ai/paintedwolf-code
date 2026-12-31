@@ -47,7 +47,7 @@ func TestRetiredScratchOperandsRefuseBeforeEffectInAllThreeTools(t *testing.T) {
 		`npm install @types/node`,
 	}
 
-	for _, tool := range []string{"command", "verify", "terminal_open"} {
+	for _, tool := range []string{"command", "terminal_open"} {
 		for _, tcCase := range retiredCases {
 			entered := false
 			reg := tools.NewDefaultRegistry()
@@ -166,7 +166,7 @@ func TestRetiredScratchOperandRefusesInProgramEntryAndNativeOperation(t *testing
 }
 
 func TestFP02RetiredVariableRefusesBeforeEffectAcrossAllThreeTools(t *testing.T) {
-	for _, toolName := range []string{"command", "verify", "terminal_open"} {
+	for _, toolName := range []string{"command", "terminal_open"} {
 		t.Run(toolName+"/compound", func(t *testing.T) {
 			host := newRetiredVariableHost(t)
 			cmdStr := "touch " + host.marker + ` && cat "$my_app/config.json"`

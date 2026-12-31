@@ -27,6 +27,7 @@ type fakeWorkspaces struct {
 	base     string
 	created  []createCall
 	evicted  []string
+	failRead error
 	failNext error
 	onCreate func()
 	inFlight atomic.Int32
@@ -34,6 +35,9 @@ type fakeWorkspaces struct {
 }
 
 func (f *fakeWorkspaces) CheckFolder(ctx context.Context, _ string) error {
+	if f.failRead != nil {
+		return f.failRead
+	}
 	return ctx.Err()
 }
 
@@ -200,12 +204,14 @@ func TestLaneOperationsSerializePerWorker(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := f.lanes.Admit(context.Background(), workerlane.Request{
+			winner, err := f.lanes.Admit(context.Background(), workerlane.Request{
 				Actor: f.actor, Op: workerrecords.Op{ID: "race-" + strconv.FormatInt(int64(i), 10)}, WorkerID: f.workerID,
 				Facts: workerlane.Facts{Write: true, HasLane: true, LaneLanded: true, Generation: 1},
 			})
 			if err != nil {
 				t.Errorf("admit: %v", err)
+			} else if winner.Root == "" || winner.Generation != 2 {
+				t.Errorf("unusable winning generation: %+v", winner)
 			}
 		}()
 	}
@@ -222,10 +228,11 @@ func TestLaneOperationsSerializePerWorker(t *testing.T) {
 // across its rounds.
 func TestReviewerLaneIsAViewOfItsSubject(t *testing.T) {
 	f := newLaneFixture(t)
+	lost := false
 	admit := func(op string) (workerlane.Binding, error) {
 		return f.lanes.Admit(t.Context(), workerlane.Request{
 			Actor: f.actor, Op: workerrecords.Op{ID: op}, WorkerID: f.workerID,
-			Facts: workerlane.Facts{Reviewer: true, SubjectCheckpoint: "cp-subject"},
+			Facts: workerlane.Facts{Reviewer: true, SubjectCheckpoint: "cp-subject", HasLane: lost, LaneLost: lost, Generation: 1},
 		})
 	}
 	first, err := admit("review-1")
@@ -237,6 +244,17 @@ func TestReviewerLaneIsAViewOfItsSubject(t *testing.T) {
 	testutil.FailErr(t, "second review round", err)
 	if again.Root != first.Root || len(f.ws.created) != 1 || len(f.ws.evicted) != 0 {
 		t.Fatalf("second round moved the view: %+v, created %+v", again, f.ws.created)
+	}
+	lost = true
+	replaced, err := admit("review-3")
+	testutil.FailErr(t, "review round after the view was lost", err)
+	if replaced.Root == first.Root || replaced.Generation != 2 || len(f.ws.created) != 2 || f.ws.created[1].parent != "cp-subject" {
+		t.Fatalf("lost view was not replaced: %+v, created %+v", replaced, f.ws.created)
+	}
+	winner, err := admit("review-3-again")
+	testutil.FailErr(t, "review round that lost the race", err)
+	if winner.Root != replaced.Root || len(f.ws.created) != 2 {
+		t.Fatalf("a newer view was replaced: %+v, created %+v", winner, f.ws.created)
 	}
 }
 

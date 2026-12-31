@@ -6,6 +6,7 @@
 #
 # database      root (each root database) or records (the reserved records database)
 # kind          record kind, the permission axis: session | sandbox | root | coordination | review
+# further_kinds record kinds of the rows that do not have the relation's own; a row has one kind
 # owner         subsystem owner, from the native-tools.yaml owner vocabulary
 # execution_capability
 #               optional producer-starting capability: command_execution | loopback_probe
@@ -13,6 +14,9 @@
 # worker_rows   which workers can have rows: none, or review_assignment for a worker that
 #               holds one. Every other worker is refused. Omitted when any worker can
 # evidence      kind from guidance/evidence-kinds.yaml with identity and content columns, or kind none
+# read_columns  columns whose complete delivery is their recipient's read of the
+#               row's message, and the identity columns a statement projects
+#               beside them; separate from evidence
 # untrusted     columns that may carry text the host did not write
 # persistable   rows may be copied into a root database
 # subject       records database only: the word for what the relation holds in the
@@ -23,14 +27,26 @@
 #               column a host-built example takes a value from (newest by order)
 # disambiguates columns a reader asks for only when the required values name more
 #               than one record; the example pins them too
+# presentation  tool: the tool-presentation.yaml entry whose action card a read of
+#               the relation has. noun: what a complete read counts; without it
+#               the card states no number. total: count by columns, not rows.
+#               A relation without one reads as a command.
 # fields        fields of the reader's typed result that are not a same-named
 #               column of the relation their declaring type becomes rows of
 #               (a sibling relation's column does not count), keyed by Go type
 #               and JSON name: mapped to a column of this relation (the
 #               fields below it are still accounted), or dropped with the reason
 #               derived | echo | paging | prose | receipt | related | unhomed
+# outcome_notices
+#               what a caller is told of an outcome that did not give it the record alone
 # reader        none: no current tool reads the relation
+# write         optional write block declaring owner rules, admitted forms,
+#               column authority (agent | host) and optional shape, settle point
+#               (commit | invocation_end), qualified Go service function and
+#               effect class (host_state | workspace | egress | credential)
 # Every entry states either fields or reader.
+
+outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
 
 relations:
   git_commits:
@@ -87,6 +103,7 @@ relations:
     untrusted: [body]
     persistable: false
     completeness: retained_body
+    presentation: { tool: recall }
     subject: messages
     fields:
       - { field: recall.Result.history, column: message_id }
@@ -120,6 +137,7 @@ relations:
     untrusted: [body]
     persistable: false
     completeness: retained_body
+    presentation: { tool: recall }
     subject: messages
     fields:
       - { field: recall.HistoryEntry.handles, column: handle_id }
@@ -131,6 +149,7 @@ relations:
     untrusted: [snippet]
     persistable: false
     completeness: delivery_only
+    presentation: { tool: recall, noun: results }
     subject: messages
     fields:
       - { field: recall.Result.hits, column: handle_id }
@@ -151,6 +170,7 @@ relations:
     untrusted: [text]
     persistable: false
     completeness: retained_body
+    presentation: { tool: recall }
     subject: messages
     requires:
       - { column: handle_id, from: { relation: observations, column: handle_id, order: created_at } }
@@ -257,6 +277,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: ledger_window
+    presentation: { tool: source_history }
     fields:
       - { field: survey.sourceHistoryResponse.mode, drop: echo }
       - { field: survey.sourceHistoryResponse.recorded, drop: derived }
@@ -308,6 +329,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: ledger_window
+    presentation: { tool: source_history }
     fields:
       - { field: survey.sourceHistoryResponse.effects, column: seq }
       - { field: survey.sourceHistoryResponse.version_id, column: version_id }
@@ -329,6 +351,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: ledger_window
+    presentation: { tool: source_history }
     fields:
       - { field: survey.sourceHistoryResponse.intervals, column: start_line }
   source_diff:
@@ -339,6 +362,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: ledger_window
+    presentation: { tool: source_history }
     requires:
       - { column: path, from: { relation: source_changes, column: path, order: seq } }
       - { column: base_version_id, from: { relation: source_changes, column: parent_version_id, order: seq } }
@@ -352,26 +376,100 @@ relations:
     kind: coordination
     owner: workers
     evidence: { kind: none }
-    untrusted: [about, parked_reason]
+    untrusted: [about, parked_reason, brief, scope, files, shared_context, stop_reason]
     persistable: false
     completeness: retained_body
+    presentation: { tool: worker_history }
     subject: workers
     fields:
       - { field: worker.workerHistoryResult.worker, column: name }
       - { field: worker.workerHistoryResult.scope_mode, drop: related }
-      - { field: worker.workerHistoryResult.brief, column: about }
+      - { field: worker.workerHistoryResult.brief, column: brief }
       - { field: worker.workerHistoryResult.rounds, drop: related }
       - { field: worker.workerHistoryResult.messages, drop: related }
       - { field: worker.workerHistoryResult.before, drop: paging }
       - { field: worker.workerHistoryResult.before_round, drop: paging }
+    write:
+      own_rows: true
+      columns:
+        worker_id: host
+        name: agent
+        agent_type: agent
+        role: host
+        state: host
+        reason: host
+        workspace_state: host
+        about: host
+        parked_reason: host
+        parked_until: host
+        latest_task_id: host
+        child_session_id: host
+        blueprint_path: host
+        unread_messages: host
+        replies_waiting: host
+        results_ahead: agent
+        brief: { authority: agent, shape: json }
+        scope: { authority: agent, shape: json }
+        files: { authority: agent, shape: json }
+        after_workers: { authority: agent, shape: json }
+        review_of: agent
+        shared_context: agent
+        workflow_work_id: agent
+        stop: agent
+        stop_reason: agent
+        outcome: host
+        round: host
+        attention_rank: host
+        started_at: host
+        updated_at: host
+        ended_at: host
+      operations:
+        - id: workers.insert
+          owner:
+            - role: coordinator_session
+              forbidden_columns: [stop, stop_reason]
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply
+          effect: host_state
+          ask: read_scope
+          stable_key: [worker_id]
+          id_column: worker_id
+          host_defaults: [name, results_ahead]
+          permanent_rows: true
+          opens_new_round: true
+          released_tools: [task]
+        - id: workers.stop
+          owner:
+            - role: coordinator_workers
+          forms: ["update(stop,stop_reason)"]
+          discriminator: { column: stop, values: [requested] }
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [worker_id]
+          permanent_rows: true
+          released_tools: [worker_cancel]
+        - id: workers.results_ahead
+          owner:
+            - role: coordinator_workers
+          forms: [update(results_ahead)]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply
+          effect: host_state
+          stable_key: [worker_id]
+          permanent_rows: true
   worker_rounds:
     database: records
     kind: coordination
     owner: workers
     evidence: { kind: none }
+    read_columns: { identity: [worker_id, seq], content: [text] }
     untrusted: [text]
     persistable: false
     completeness: delivery_only
+    presentation: { tool: worker_history }
     subject: workers
     fields:
       - { field: worker.workerHistoryMessage.from, column: from_actor }
@@ -406,6 +504,36 @@ relations:
     completeness: retained_body
     subject: workers
     reader: none
+    write:
+      job_column: task_id
+      outcome_notices:
+        blocked: "held by another worker; not reserved"
+        reserved_normalized: "stored under normalized path"
+        overlap_reserved: "reserved for you; another worker has changed this file in its own copy"
+      columns:
+        path: agent
+        root_id: host
+        task_id: host
+        leg_label: host
+      operations:
+        - id: path_reservations.reserve
+          owner:
+            - role: worker_leg
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply
+          effect: host_state
+          stable_key: [path, task_id]
+          released_tools: [handoff_reserve]
+        - id: path_reservations.release
+          owner:
+            - role: worker_leg
+          forms: [delete]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply
+          effect: host_state
+          stable_key: [path, task_id]
+          released_tools: [handoff_release, handoff_release_all]
   overlay_paths:
     database: records
     kind: coordination
@@ -433,6 +561,29 @@ relations:
       - { field: api.Finding.has_body, drop: derived }
       - { field: api.Finding.agent, column: agent }
       - { field: api.Finding.recorded_at, column: created_at }
+    write:
+      columns:
+        finding_id: host
+        seq: host
+        agent: host
+        summary: agent
+        body: agent
+        ref: agent
+        created_at: host
+      operations:
+        - id: shared_findings.insert
+          owner:
+            - role: worker_leg
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
+          effect: host_state
+          stable_key: [finding_id]
+          id_column: finding_id
+          permanent_rows: true
+          immutable_rows: true
+          defaults: { ref: "" }
+          released_tools: [record_finding]
 
   review_runs:
     database: records
@@ -489,6 +640,7 @@ relations:
     untrusted: [error]
     persistable: true
     completeness: retained_body
+    presentation: { tool: scan_list }
     fields:
       - { field: toolapi.ListScansResponse.scans, column: scan_id }
       - { field: toolapi.ListScansResponse.count, drop: derived }
@@ -525,9 +677,10 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [scan_id, fingerprint], content: [rule_id, summary] }
-    untrusted: [summary]
+    untrusted: [summary, ecosystem, package_name, package_version]
     persistable: true
     completeness: retained_body
+    presentation: { tool: scan_query }
     fields:
       - { field: api.ScanQueryResponse.findings, column: fingerprint }
       - { field: api.ScanQueryResponse.guidance, drop: prose }
@@ -569,7 +722,7 @@ relations:
       - { field: api.AdvisoryRef.cve_ids, drop: derived }
       - { field: api.AdvisoryRef.ghsa_ids, drop: derived }
       - { field: api.AdvisoryRef.aliases, drop: derived }
-      - { field: api.AdvisoryRef.package, drop: derived }
+      - { field: api.AdvisoryRef.package, column: package_name }
       - { field: api.AdvisoryRef.severity_source, drop: derived }
       - { field: api.AdvisoryRef.cvss, drop: derived }
       - { field: api.AdvisoryRef.fixed_versions, drop: derived }
@@ -577,6 +730,15 @@ relations:
       - { field: api.SecurityFindingHistory.introduced_at, column: introduced_at }
       - { field: api.SecurityFindingHistory.introduced_snapshot_id, column: scan_revision }
       - { field: api.SecurityFindingHistory.introduced_scan_id, column: introduced_scan_id }
+  finding_requirements:
+    database: root
+    kind: root
+    owner: scans
+    evidence: { kind: none }
+    untrusted: [requirement, version]
+    persistable: true
+    completeness: retained_body
+    reader: none
   scan_groups:
     database: root
     kind: root
@@ -585,6 +747,7 @@ relations:
     untrusted: [message]
     persistable: true
     completeness: retained_body
+    presentation: { tool: scan_query }
     fields:
       - { field: toolapi.ScanGroupsQueryResult.page_contract, drop: paging }
       - { field: toolapi.ScanGroupsQueryResult.scan_ids, column: scan_id }
@@ -608,6 +771,7 @@ relations:
     untrusted: [detail]
     persistable: true
     completeness: retained_body
+    presentation: { tool: scan_query }
     fields:
       - { field: toolapi.ScanCoverageQueryResult.scan_ids, column: scan_id }
       - { field: toolapi.ScanCoverageQueryResult.scope, drop: derived }
@@ -628,6 +792,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: retained_body
+    presentation: { tool: scan_summary, noun: findings, total: { sum: finding_count, level: severity, whole: scope_complete } }
     requires:
       - { column: scan_id, from: { relation: scan_runs, column: scan_id, order: created_at } }
     fields:
@@ -655,6 +820,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: retained_body
+    presentation: { tool: scan_summary }
     requires:
       - { column: pass_id, from: { relation: scan_runs, column: pass_id, order: created_at } }
     fields:
@@ -679,6 +845,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: retained_body
+    presentation: { tool: scan_compare }
     requires:
       - { column: new_scan_id, from: { relation: scan_runs, column: scan_id, order: created_at } }
     fields:
@@ -869,6 +1036,7 @@ relations:
     untrusted: [summary]
     persistable: false
     completeness: retained_body
+    presentation: { tool: workflow_catalog_summaries }
     subject: workflows
     fields:
       - { field: workflow.workflowCatalogSummariesResult.bundled_workflows, column: id }
@@ -918,9 +1086,93 @@ relations:
     untrusted: [purpose, chat_title]
     persistable: false
     completeness: delivery_only
+    presentation: { tool: secret_list, noun: secrets }
     subject: secret names
     fields:
       - { field: native.secretListResult.items, column: reference }
       - { field: native.secretListResult.count, drop: derived }
       - { field: native.secretListResult.values_disclosed, drop: derived }
       - { field: secretcap.Metadata.chat_session_id, drop: unhomed }
+  tasks:
+    database: records
+    kind: session
+    further_kinds: [coordination]
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: tasks
+    reader: none
+  events:
+    database: records
+    kind: session
+    further_kinds: [coordination]
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: ledger_window
+    subject: events
+    reader: none
+  requirements:
+    database: records
+    kind: session
+    further_kinds: [coordination]
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: tasks
+    reader: none
+  worker_details:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [worker, brief, shelve_reason]
+    persistable: false
+    completeness: delivery_only
+    subject: workers
+    reader: none
+  scan_details:
+    database: records
+    kind: session
+    owner: scans
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: scans
+    reader: none
+  decision_details:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [question, options]
+    persistable: false
+    completeness: delivery_only
+    subject: workers
+    reader: none
+  elapsed:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: time
+    reader: none
+  calendar:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: time
+    reader: none

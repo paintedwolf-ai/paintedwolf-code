@@ -2,6 +2,7 @@ id: coordinator
 description: Coordinator tools — orchestration, scoped inline work, and worker integration
 command_effects: [read_only, mutation, external_exec, network_egress]
 command_tokens: [session-owned-process-control]
+record_write_operations: [workers.results_ahead]
 merge_reconcile_writes: true
 tools:
   code_rewrite: true
@@ -49,7 +50,6 @@ tools:
   command_output: true
   held_result: true
   held_stop: true
-  verify: sticky
   skills_read: sticky
   secret_generate: sticky
   secret_list: sticky
