@@ -52,9 +52,9 @@ func (r *SQLRegistry) SetRootHistory(history *projectroot.History) {
 	r.retiredMu.Unlock()
 }
 
-// retiredVariables returns the union of variables retired by committed
+// RetiredVariables returns the union of variables retired by committed
 // registry mutations and any recorded in rootHistory for projectID.
-func (r *SQLRegistry) retiredVariables(projectID string) map[string]struct{} {
+func (r *SQLRegistry) RetiredVariables(projectID string) map[string]struct{} {
 	if r == nil {
 		return nil
 	}

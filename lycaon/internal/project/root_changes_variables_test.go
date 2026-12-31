@@ -1,14 +1,18 @@
 package project_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -101,7 +105,10 @@ func TestFP02NeighborStabilityAndRetiredVariableAvoidance(t *testing.T) {
 func TestFP02RegistrySerializesRetirementWithoutExternalKickAndIgnoresFailedCommits(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
 	ctx := t.Context()
-	reg := projecttest.NewRegistry(t)
+	store := testdbfixture.Open(t, "root-retirement.db")
+	reg := project.NewSQLRegistry(store)
+	outbox := &failableProjectOutbox{Outbox: eventoutbox.New(store, events.NewMemoryHub())}
+	reg.SetEventOutbox(outbox)
 	// Intentionally do NOT call SetRootHistory or EnqueueRootsChangedKick:
 	// SQLRegistry's own retiredVars protects the interval between
 	// commit and next allocation.
@@ -120,10 +127,36 @@ func TestFP02RegistrySerializesRetirementWithoutExternalKickAndIgnoresFailedComm
 	if _, err := reg.PatchRoot(ctx, created.ID, created.Roots[0].ID, project.PatchRootParams{Label: &dup}); err == nil {
 		t.Fatal("expected duplicate-label rename to fail")
 	}
+	if _, retired := reg.RetiredVariables(created.ID)["my_app"]; retired {
+		t.Fatal("duplicate-label rename unexpectedly retired my_app")
+	}
+
+	// A late commit failure on PatchRoot (after variable allocation and SQL
+	// update, failing at outbox enqueue before tx.Commit) must NOT retire $my_app.
+	outbox.fail = errors.New("outbox unavailable")
+	renamed := "portal"
+	if _, err := reg.PatchRoot(ctx, created.ID, created.Roots[0].ID, project.PatchRootParams{Label: &renamed}); !errors.Is(err, outbox.fail) {
+		t.Fatalf("late-failing rename error = %v, want %v", err, outbox.fail)
+	}
+	if _, retired := reg.RetiredVariables(created.ID)["my_app"]; retired {
+		t.Fatal("uncommitted PatchRoot retired my_app before commit")
+	}
+
+	// A late commit failure on DetachRoot must also NOT retire $my_app.
+	if _, err := reg.DetachRoot(ctx, created.ID, created.Roots[0].ID); !errors.Is(err, outbox.fail) {
+		t.Fatalf("late-failing detach error = %v, want %v", err, outbox.fail)
+	}
+	if _, retired := reg.RetiredVariables(created.ID)["my_app"]; retired {
+		t.Fatal("uncommitted DetachRoot retired my_app before commit")
+	}
+	outbox.fail = nil
 
 	// Detach my.app without calling History.Record; next attach must still skip $my_app.
 	_, err = reg.DetachRoot(ctx, created.ID, created.Roots[0].ID)
 	testutil.FailErr(t, "detach my.app", err)
+	if _, retired := reg.RetiredVariables(created.ID)["my_app"]; !retired {
+		t.Fatal("committed DetachRoot did not retire my_app")
+	}
 	attached, err := reg.AttachRoot(ctx, created.ID, project.AttachRootParams{
 		Path:  dir3,
 		Label: "my_app",
