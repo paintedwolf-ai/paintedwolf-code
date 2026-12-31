@@ -72,9 +72,14 @@ func newGraphResolver(ctx context.Context, projectDir string) *graphResolver {
 	}
 }
 
-func resolveReleaseGraph(ctx context.Context, source, constraint, projectDir string) (map[string]packageCandidate, string, error) {
+func resolveReleaseGraph(ctx context.Context, source, constraint, projectDir string) (_ map[string]packageCandidate, _ string, err error) {
 	r := newGraphResolver(ctx, projectDir)
-	source, err := normalizeInstallSource(source)
+	defer func() {
+		if err != nil {
+			r.cleanupCandidates()
+		}
+	}()
+	source, err = normalizeInstallSource(source)
 	if err != nil {
 		return nil, "", err
 	}
@@ -114,20 +119,25 @@ func resolveReleaseGraph(ctx context.Context, source, constraint, projectDir str
 	}
 	selected, err := r.solve(requirements, map[string]packageCandidate{})
 	if err != nil {
-		r.cleanupCandidates()
 		return nil, "", err
 	}
-	if err := rejectDependencyCycles(selected); err != nil {
-		r.cleanupCandidates()
+	if err = rejectDependencyCycles(selected); err != nil {
 		return nil, "", err
 	}
 	r.cleanupUnselected(selected)
 	return cloneCandidates(selected), rootID, nil
 }
 
-func resolveExactGraph(ctx context.Context, source, ref, projectDir string) (map[string]packageCandidate, string, error) {
+func resolveExactGraph(ctx context.Context, source, ref, projectDir string) (_ map[string]packageCandidate, _ string, err error) {
 	r := newGraphResolver(ctx, projectDir)
-	root, err := r.exactCandidate(source, ref, "")
+	var root packageCandidate
+	defer func() {
+		if err != nil {
+			root.cleanup()
+			r.cleanupCandidates()
+		}
+	}()
+	root, err = r.exactCandidate(source, ref, "")
 	if err != nil {
 		return nil, "", err
 	}
@@ -135,13 +145,9 @@ func resolveExactGraph(ctx context.Context, source, ref, projectDir string) (map
 	selected := map[string]packageCandidate{root.Manifest.ID: root}
 	selected, err = r.solve(requirements, selected)
 	if err != nil {
-		root.cleanup()
-		r.cleanupCandidates()
 		return nil, "", err
 	}
-	if err := rejectDependencyCycles(selected); err != nil {
-		root.cleanup()
-		r.cleanupCandidates()
+	if err = rejectDependencyCycles(selected); err != nil {
 		return nil, "", err
 	}
 	result := cloneCandidates(selected)
