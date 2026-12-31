@@ -260,6 +260,7 @@ mod tests {
             session_id: None,
             root_id: Some("root".into()),
             path: Some("notes.md".into()),
+            file_id: None,
             worktree_id: None,
             branch_id: None,
             stage_id: None,

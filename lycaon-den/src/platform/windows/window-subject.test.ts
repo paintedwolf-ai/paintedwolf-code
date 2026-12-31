@@ -30,7 +30,7 @@ describe("windowSubject", () => {
   it("parses the file identity and required view identity", () => {
     vi.stubGlobal("window", {
       location: {
-        search: "?window_subject=file&project_id=project-1&root_id=root-1&path=src%2Fa.ts&view_id=7",
+        search: "?window_subject=file&project_id=project-1&root_id=root-1&path=src%2Fa.ts&file_id=file-1&view_id=7",
       },
     });
     expect(windowSubject()).toEqual({
@@ -38,6 +38,7 @@ describe("windowSubject", () => {
       projectId: "project-1",
       rootId: "root-1",
       path: "src/a.ts",
+      fileId: "file-1",
       viewId: "7",
     });
     vi.unstubAllGlobals();

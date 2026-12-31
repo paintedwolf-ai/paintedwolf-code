@@ -10,6 +10,7 @@ import { moveFilesBuffer, setFilesActiveBuffer } from "../documents/project-file
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
 import { projectFilesState } from "../documents/files-buffer-state.ts";
 import { type FileBufferKey } from "../components/project-files-model.ts";
+import { isOutsideRoot, OUTSIDE_ROOT_LABEL } from "../source/outside-namespace.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 
 type TabDragDependencies = Pick<FilesScope, "projectId" | "state" | "filesRoots" | "tabsElement" | "scrollerElement" | "closeBuffer"> & {
@@ -72,16 +73,18 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
     target: { key: FileBufferKey; after: boolean } | null,
   ): boolean => {
     if (event.projectId !== projectId()) return false;
-    const root = filesRoots().find((candidate) => candidate.id === event.rootId);
-    if (!root) return false;
+    const outside = isOutsideRoot(projectId(), event.rootId);
+    const rootLabel = outside ? OUTSIDE_ROOT_LABEL : filesRoots().find((candidate) => candidate.id === event.rootId)?.label;
+    if (rootLabel === undefined || (outside && !event.fileId)) return false;
     const before = projectFilesState(projectId());
     const targetIndex = target
       ? before.order.indexOf(target.key) + (target.after ? 1 : 0)
       : before.order.length;
     const key = openFilesBuffer(projectId(), {
       rootId: event.rootId,
-      rootLabel: root.label,
+      rootLabel,
       path: event.path,
+      ...(event.fileId ? { fileId: event.fileId } : {}),
       ...(event.worktreeId ? { worktreeId: event.worktreeId } : {}),
       ...(event.branchId !== undefined ? { branchId: event.branchId } : {}),
       intent: "permanent",

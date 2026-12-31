@@ -28,6 +28,7 @@ export type ProjectFilesViewProps = {
     rootId: string,
     path: string,
     title: string,
+    fileId?: string,
   ) => void | Promise<void>;
   /** Native destination window used while a tab is being torn off the strip. */
   fileTabWindowDrag?: FileTabWindowDrag;

@@ -59,6 +59,8 @@ pub struct ItemWindowView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub worktree_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch_id: Option<String>,
@@ -125,6 +127,8 @@ struct FileTabDragEvent {
     project_id: String,
     root_id: String,
     path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     worktree_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -236,6 +240,7 @@ fn open_item_window(
     session_id: Option<String>,
     root_id: Option<String>,
     path: Option<String>,
+    file_id: Option<String>,
     worktree_id: Option<String>,
     branch_id: Option<String>,
     stage_id: Option<String>,
@@ -249,13 +254,13 @@ fn open_item_window(
     if !valid_id(&project_id) {
         return Err("invalid item window project".into());
     }
-    let (label, view_id, session_id, root_id, path, worktree_id, branch_id, stage_id) = match kind.as_str() {
+    let (label, view_id, session_id, root_id, path, file_id, worktree_id, branch_id, stage_id) = match kind.as_str() {
         "session" => {
             let session_id = session_id
                 .filter(|value| valid_id(value))
                 .ok_or("session id is required")?;
             let (label, view_id) = next_view_label(SESSION_LABEL_PREFIX, &session_id);
-            (label, view_id, Some(session_id), None, None, None, None, None)
+            (label, view_id, Some(session_id), None, None, None, None, None, None)
         }
         "file" => {
             let root_id = root_id
@@ -264,6 +269,7 @@ fn open_item_window(
             let path = path
                 .filter(|value| !value.trim().is_empty())
                 .ok_or("file path is required")?;
+            let file_id = file_id.filter(|value| valid_id(value));
             let worktree_id = worktree_id.filter(|value| !value.trim().is_empty());
             let branch_id = branch_id.map(|value| value.trim().to_string());
             let id = stable_file_id(
@@ -274,14 +280,14 @@ fn open_item_window(
                 branch_id.as_deref(),
             );
             let (label, view_id) = next_view_label(FILE_LABEL_PREFIX, &id);
-            (label, view_id, None, Some(root_id), Some(path), worktree_id, branch_id, None)
+            (label, view_id, None, Some(root_id), Some(path), file_id, worktree_id, branch_id, None)
         }
         "context" => {
             let stage_id = stage_id
                 .filter(|value| valid_id(value))
                 .ok_or("context stage is required")?;
             let (label, view_id) = next_view_label(CONTEXT_LABEL_PREFIX, &stage_id);
-            (label, view_id, None, None, None, None, None, Some(stage_id))
+            (label, view_id, None, None, None, None, None, None, Some(stage_id))
         }
         _ => return Err("unknown item window kind".into()),
     };
@@ -301,6 +307,10 @@ fn open_item_window(
         query.push_str(&percent_encode(root_id.as_deref().unwrap_or_default()));
         query.push_str("&path=");
         query.push_str(&percent_encode(path));
+        if let Some(file_id) = file_id.as_deref() {
+            query.push_str("&file_id=");
+            query.push_str(&percent_encode(file_id));
+        }
         if let Some(worktree_id) = worktree_id.as_deref() {
             query.push_str("&worktree_id=");
             query.push_str(&percent_encode(worktree_id));
@@ -373,6 +383,7 @@ fn open_item_window(
         session_id: session_id.clone(),
         root_id: root_id.clone(),
         path: path.clone(),
+        file_id: file_id.clone(),
         worktree_id: worktree_id.clone(),
         branch_id: branch_id.clone(),
         stage_id: stage_id.clone(),
@@ -440,6 +451,7 @@ pub fn ipc_open_item_window(
     session_id: Option<String>,
     root_id: Option<String>,
     path: Option<String>,
+    file_id: Option<String>,
     worktree_id: Option<String>,
     branch_id: Option<String>,
     stage_id: Option<String>,
@@ -448,7 +460,8 @@ pub fn ipc_open_item_window(
     position_y: Option<f64>,
 ) -> Result<(), String> {
     open_item_window(
-        app, kind, project_id, session_id, root_id, path, worktree_id, branch_id, stage_id, title,
+        app, kind, project_id, session_id, root_id, path, file_id, worktree_id, branch_id,
+        stage_id, title,
         position_x, position_y, None,
     )
     .map(drop)

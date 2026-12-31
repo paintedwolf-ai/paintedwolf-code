@@ -12,6 +12,7 @@ import {
   singleCheckoutWorktreeId,
   UNKNOWN_CHECKOUT_WRITE_ERROR,
 } from "../../files/source/files-checkout-scope.ts";
+import { isOutsideRoot, OUTSIDE_ROOT_LABEL } from "../../files/source/outside-namespace.ts";
 import { projectScope } from "../../notices/notice-scope.ts";
 import { publishNotice } from "../../notices/notice-store.ts";
 import { stageLabelFor } from "../stage/stage-registry.tsx";
@@ -38,11 +39,14 @@ type PeerWindowDependencies = Pick<ShellScope,
 
 export type ShellPeerWindows = ReturnType<typeof createShellPeerWindows>;
 
-/** Window addresses distinguish an explicit main checkout from an unresolved tab. */
+type WindowFile = Pick<FileBuffer, "rootId"> & Partial<Pick<FileBuffer, "worktreeId" | "branchId" | "checkoutUnavailable" | "fileId">>;
+
+/** Window addresses distinguish an explicit main checkout from an unresolved tab. Files outside the project open by ID. */
 function checkoutAddressForBuffer(
   projectId: string,
-  buffer: Pick<FileBuffer, "rootId" | "worktreeId" | "branchId" | "checkoutUnavailable">,
-): { worktreeId?: string; branchId: string } | null {
+  buffer: WindowFile,
+): { worktreeId?: string; branchId?: string; fileId?: string } | null {
+  if (isOutsideRoot(projectId, buffer.rootId)) return buffer.fileId ? { fileId: buffer.fileId } : null;
   const target = resolveBufferWriteTarget(projectId, buffer);
   if (!target) return null;
   if (target.checkoutTarget === "project") return { branchId: "" };
@@ -127,13 +131,12 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
           projectId: fileSubject.projectId,
           rootId: fileSubject.rootId,
           path: fileSubject.path,
+          ...(fileSubject.fileId ? { fileId: fileSubject.fileId } : {}),
           ...(fileSubject.worktreeId ? { worktreeId: fileSubject.worktreeId } : {}),
           ...(fileSubject.branchId !== undefined ? { branchId: fileSubject.branchId } : {}),
           intent: "permanent",
         },
-        () => ({
-          roots: project.roots.filter((root) => root.id === fileSubject.rootId),
-        }),
+        () => ({ roots: project.roots, outsideRootId: project.outside_root_id }),
       );
       if (resolved.status !== "resolved") {
         itemFileOpened = false;
@@ -142,8 +145,9 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
       openStage("files");
       openSourceInFilesStage({
         request: resolved.request,
-        rootLabelFor: (rootId) =>
-          project.roots.find((root) => root.id === rootId)?.label ?? rootId,
+        rootLabelFor: (rootId) => rootId === project.outside_root_id
+          ? OUTSIDE_ROOT_LABEL
+          : project.roots.find((root) => root.id === rootId)?.label ?? rootId,
         navigate: () => openStage("files"),
       });
     }).catch((err) => {
@@ -309,6 +313,7 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
           projectId: subject.projectId,
           rootId: subject.rootId,
           path: subject.path,
+          ...(subject.fileId ? { fileId: subject.fileId } : {}),
           ...(subject.worktreeId ? { worktreeId: subject.worktreeId } : {}),
           ...(subject.branchId !== undefined ? { branchId: subject.branchId } : {}),
           title: subject.title,
@@ -321,20 +326,20 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
     }
   };
 
-  const openFileWindow = async (file: {
-    rootId: string;
-    path: string;
-    worktreeId?: string;
-    branchId?: string;
-    title: string;
-    position?: ItemWindowDropPosition;
-  }) => {
+  const requireCheckout = (projectId: string, file: WindowFile) => {
+    const checkout = checkoutAddressForBuffer(projectId, file);
+    if (checkout) return checkout;
+    reportUnknownCheckout(projectId);
+    throw new Error(UNKNOWN_CHECKOUT_WRITE_ERROR);
+  };
+
+  /** Opens a tree row, which shows its folder's displayed checkout. */
+  const openFileWindow = async (file: { rootId: string; path: string; fileId?: string; title: string }) => {
     const projectId = activeProjectId();
     if (!projectId) throw new Error("No project is bound to the file.");
     await openItemWindow({
-      kind: "file",
-      projectId,
-      ...file,
+      kind: "file", projectId, rootId: file.rootId, path: file.path, title: file.title,
+      ...requireCheckout(projectId, file),
     });
   };
 
@@ -346,20 +351,17 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
     if (isWorkerFileBuffer(buffer) || isComposedBufferKind(buffer.kind)) {
       throw new Error("Worker overlay files cannot be moved to another window.");
     }
-    const checkout = checkoutAddressForBuffer(projectId, buffer);
-    if (!checkout) {
-      reportUnknownCheckout(projectId);
-      throw new Error(UNKNOWN_CHECKOUT_WRITE_ERROR);
-    }
-    return { projectId, buffer, checkout };
+    return { projectId, buffer, checkout: requireCheckout(projectId, buffer) };
   };
 
   const openFileInNewWindow = async (
     key: FileBufferKey,
     position?: ItemWindowDropPosition,
   ) => {
-    const { buffer, checkout } = resolveTransferableBuffer(key);
-    await openFileWindow({
+    const { projectId, buffer, checkout } = resolveTransferableBuffer(key);
+    await openItemWindow({
+      kind: "file",
+      projectId,
       rootId: buffer.rootId,
       path: buffer.path,
       ...checkout,

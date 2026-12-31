@@ -44,6 +44,7 @@ fn an_initiators_pending_drags_are_taken_once() {
                 session_id: None,
                 root_id: Some("root-1".into()),
                 path: Some("a.txt".into()),
+                file_id: None,
                 worktree_id: None,
                 branch_id: None,
                 stage_id: None,
