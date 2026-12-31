@@ -299,13 +299,23 @@ func TestRoundFrameInstructionsRespectSixteenKiBLimitAndRecordOmissions(t *testi
 	f.insertJob(t, "job-cap", coordSession, "child-cap", "running")
 	firstBody := strings.Repeat("A", 9000)
 	secondBody := strings.Repeat("B", 9000)
+	seedMsg := func(id, workerID string, seq int, body string) {
+		t.Helper()
+		_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_messages (
+			id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal, body, artifact_ref, needs_reply, operation_id, created_at
+		) VALUES (?, ?, ?, 'coordinator', ?, 'worker', 1, ?, '', 0, ?, ?)`,
+			id, workerID, seq, f.coord.SessionID, body, "op-"+id, stamp())
+		testutil.FailErr(t, "seed oversized instruction "+id, err)
+		_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_round_openings (worker_id, round, seq) VALUES (?, 1, ?)`, workerID, seq)
+		testutil.FailErr(t, "seed round opening "+id, err)
+	}
 	_, err := f.store.AdmitRound(t.Context(), f.coord, op("start-cap"), w.WorkerID, workerrecords.RoundSpec{
 		StartedBy: api.WorkerRoundStartedByInstruction,
-		JobID:     "job-cap", ExecutionTarget: "local", Instruction: firstBody,
+		JobID:     "job-cap", ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "start cap round", err)
-	_, err = f.store.AppendMessage(t.Context(), f.coord, op("steer-cap"), w.WorkerID, workerrecords.MessageSpec{Body: secondBody})
-	testutil.FailErr(t, "append second 9000-byte instruction", err)
+	seedMsg("msg-cap-1", w.WorkerID, 1, firstBody)
+	seedMsg("msg-cap-2", w.WorkerID, 2, secondBody)
 
 	frame, ok, err := f.store.RoundFrame(t.Context(), child)
 	testutil.FailErr(t, "read capped round frame", err)
@@ -345,9 +355,10 @@ func TestRoundFrameInstructionsRespectSixteenKiBLimitAndRecordOmissions(t *testi
 	f.insertJob(t, "job-single", coordSession, "child-single", "running")
 	_, err = f.store.AdmitRound(t.Context(), f.coord, op("start-single"), wSingle.WorkerID, workerrecords.RoundSpec{
 		StartedBy: api.WorkerRoundStartedByInstruction,
-		JobID:     "job-single", ExecutionTarget: "local", Instruction: strings.Repeat("Z", 20000),
+		JobID:     "job-single", ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "start single oversized round", err)
+	seedMsg("msg-single-1", wSingle.WorkerID, 1, strings.Repeat("Z", 20000))
 
 	singleFrame, ok, err := f.store.RoundFrame(t.Context(), childSingle)
 	testutil.FailErr(t, "read single oversized round frame", err)
@@ -376,9 +387,10 @@ func TestRoundFrameInstructionsRespectSixteenKiBLimitAndRecordOmissions(t *testi
 	utf8Body := "x" + strings.Repeat("🔥", 5000)
 	_, err = f.store.AdmitRound(t.Context(), f.coord, op("start-utf8"), wUTF8.WorkerID, workerrecords.RoundSpec{
 		StartedBy: api.WorkerRoundStartedByInstruction,
-		JobID:     "job-utf8", ExecutionTarget: "local", Instruction: utf8Body,
+		JobID:     "job-utf8", ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "start utf8 round", err)
+	seedMsg("msg-utf8-1", wUTF8.WorkerID, 1, utf8Body)
 	utf8Frame, ok, err := f.store.RoundFrame(t.Context(), childUTF8)
 	testutil.FailErr(t, "read utf8 round frame", err)
 	if !ok || len(utf8Frame.Instructions) != 1 {
@@ -405,14 +417,13 @@ func TestRoundFrameInstructionsRespectSixteenKiBLimitAndRecordOmissions(t *testi
 	f.insertJob(t, "job-mid", coordSession, "child-mid", "running")
 	_, err = f.store.AdmitRound(t.Context(), f.coord, op("start-mid"), wMid.WorkerID, workerrecords.RoundSpec{
 		StartedBy: api.WorkerRoundStartedByInstruction,
-		JobID:     "job-mid", ExecutionTarget: "local", Instruction: strings.Repeat("F", 9000),
+		JobID:     "job-mid", ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "start mid round", err)
-	_, err = f.store.AppendMessage(t.Context(), f.coord, op("mid-1"), wMid.WorkerID, workerrecords.MessageSpec{Body: strings.Repeat("M", 5000)})
-	testutil.FailErr(t, "append middle instruction", err)
+	seedMsg("msg-mid-1", wMid.WorkerID, 1, strings.Repeat("F", 9000))
+	seedMsg("msg-mid-2", wMid.WorkerID, 2, strings.Repeat("M", 5000))
 	newestMid := strings.Repeat("N", 9000)
-	_, err = f.store.AppendMessage(t.Context(), f.coord, op("mid-2"), wMid.WorkerID, workerrecords.MessageSpec{Body: newestMid})
-	testutil.FailErr(t, "append newest instruction", err)
+	seedMsg("msg-mid-3", wMid.WorkerID, 3, newestMid)
 
 	midFrame, ok, err := f.store.RoundFrame(t.Context(), childMid)
 	testutil.FailErr(t, "read mid round frame", err)

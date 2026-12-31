@@ -309,6 +309,12 @@ func TestEveryCoordinationRelationTellsUnreadFromEmpty(t *testing.T) {
 	}
 	// A chat without cost has its parts, each with zero.
 	table[recordrelations.Costs][nothing] = recordtest.Answer{SQL: "SELECT part, estimated_nano_usd FROM costs", Rows: 4, First: "total|0"}
+	for _, rel := range []recordrelations.Name{recordrelations.DecisionDetails, recordrelations.WorkerDetails} {
+		table[rel] = map[string]recordtest.Answer{
+			nothing: {Never: "bound by questionrelations"},
+			unread:  {Never: "bound by questionrelations"},
+		}
+	}
 	recordtest.CheckEveryState(t, owners, []string{nothing, unread}, table, func(_ recordrelations.Name, state string) *recordrelations.Readers {
 		var err error
 		if state == unread {

@@ -152,8 +152,10 @@ func (s *workspaceStore) usable() error {
 }
 
 func (s *session) finish(ctx context.Context, sql string) error {
-	if ref, refused := s.copyState.Refused(); refused {
-		return s.takeBack(ctx, classify(RecordsCopyRefused, ref))
+	if s.store.tx.dirty || (s.records != nil && len(s.records.StagedRequests()) > 0) {
+		if ref, refused := s.copyState.Refused(); refused {
+			return s.takeBack(ctx, classify(RecordsCopyRefused, ref))
+		}
 	}
 	proposal, err := s.store.in.Records.approved(ctx, s.store.in.OperationID, s.records.StagedRequests())
 	if err != nil {

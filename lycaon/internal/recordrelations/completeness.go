@@ -76,8 +76,11 @@ func (c Completeness) Allows(r IncompleteReason) bool {
 
 // MayReport reports whether a read of the relation may be incomplete for reason.
 func (r Relation) MayReport(reason IncompleteReason) bool {
-	if reason == ReasonWithheldKind || reason == ReasonUnreadable {
+	if reason == ReasonWithheldKind {
 		return len(r.FurtherKinds) > 0
+	}
+	if reason == ReasonUnreadable && len(r.FurtherKinds) > 0 {
+		return true
 	}
 	return r.Completeness.Allows(reason)
 }
