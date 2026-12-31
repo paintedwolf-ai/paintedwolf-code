@@ -252,7 +252,10 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 		},
 		RunPrompt: func(promptCtx context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			defer close(turnDone)
-			phase, _ := in.Env.Vars["advance_held_phase"].(string)
+			phase := ""
+			if in.Env.AdvanceHeld != nil {
+				phase = in.Env.AdvanceHeld.PhaseID
+			}
 			mu.Lock()
 			turnWake = in.Wake
 			turnHeldPhase = phase
@@ -316,8 +319,8 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 	if gotHeldPhase != "hunt" {
 		t.Fatalf("advance_held_phase = %q, want hunt", gotHeldPhase)
 	}
-	if envPhase, _ := gotEnv.Vars["advance_held_phase"].(string); envPhase != "hunt" {
-		t.Fatalf("informed advance_held_phase = %q, want hunt", envPhase)
+	if gotEnv.AdvanceHeld == nil || gotEnv.AdvanceHeld.PhaseID != "hunt" {
+		t.Fatalf("informed held phase = %+v, want hunt", gotEnv.AdvanceHeld)
 	}
 	for _, v := range gotEnv.Vars {
 		if s, ok := v.(string); ok && strings.Contains(s, rawErrText) {
@@ -780,7 +783,7 @@ func runNonPipelineEntryFailureScenario(t *testing.T, failKind string) {
 			ActiveRunVars: wfMgr.Store.Runs.GetScaffoldVars,
 		}),
 		QueueInform: func(_ context.Context, _ string, _ anchor.ID, env anchor.Envelope) {
-			if held, _ := env.Vars["advance_held_phase"].(string); held != "" {
+			if env.AdvanceHeld != nil {
 				mu.Lock()
 				informedHeld = true
 				mu.Unlock()
@@ -790,7 +793,10 @@ func runNonPipelineEntryFailureScenario(t *testing.T, failKind string) {
 			quiescentOnce.Do(func() { close(quiescent) })
 		},
 		RunPrompt: func(_ context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
-			phase, _ := in.Env.Vars["advance_held_phase"].(string)
+			phase := ""
+			if in.Env.AdvanceHeld != nil {
+				phase = in.Env.AdvanceHeld.PhaseID
+			}
 			mu.Lock()
 			promptCount++
 			turnWake = in.Wake
