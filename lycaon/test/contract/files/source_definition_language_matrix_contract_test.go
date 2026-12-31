@@ -187,7 +187,7 @@ func TestDeclarationInventoryCoversEverySupportedLanguage(t *testing.T) {
 				fixture.language, extracted.Supported, extracted.Err))
 			continue
 		}
-		maxParses := 1
+		maxParses := int64(1)
 		switch fixture.language {
 		case "vue", "svelte", "astro", "html":
 			// Page languages parse the outer document plus one embedded script.
