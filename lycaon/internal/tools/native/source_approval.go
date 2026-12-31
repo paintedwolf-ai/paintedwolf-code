@@ -36,7 +36,7 @@ func reviewAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutat
 }
 
 func mutationFileChange(m agentMutation, preview api.ApprovalFileChange) tools.FileChange {
-	return tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable, Removes: m.Op == api.SourceChangeOpDelete, MakesFolder: m.IsDir && m.Op == api.SourceChangeOpCreate}
+	return tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable, Removes: m.Op == api.SourceChangeOpDelete, MakesFolder: m.IsDir && m.Op == api.SourceChangeOpCreate, ReportsEnd: true}
 }
 
 func reviewHeldAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutation, target fseffect.Location, held fseffect.Target) error {

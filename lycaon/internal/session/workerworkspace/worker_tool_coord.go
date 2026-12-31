@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/call"
@@ -186,33 +187,42 @@ func PromptSource(sess *api.Session, task *api.WorkerTask) (string, toolcontract
 	return root, toolcontract.PythonSource{Worker: true, OnBranch: root != "", ReadOnly: !task.EffectiveScope().IsWrite()}
 }
 
-// BeforeWorkerWrite checks scope and reserves the targets for this worker.
-func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext, targets ...tools.WorkerWriteTarget) error {
-	if m == nil || strings.TrimSpace(tctx.Identity.WorkerJobID) == "" || len(targets) == 0 {
+// CheckWorkerScope refuses a change of path when the round only reads.
+func (m *Service) CheckWorkerScope(ctx context.Context, tctx tools.ToolContext, path string) error {
+	if m == nil || m.tasks == nil || strings.TrimSpace(tctx.Identity.WorkerJobID) == "" {
 		return nil
 	}
-	if m.tasks != nil {
-		task, ok, err := m.tasks.ReadTask(ctx, tctx.Identity.WorkerJobID)
-		if err != nil {
-			return fmt.Errorf("read worker job scope: %w", err)
-		}
-		if ok {
-			if scope := task.EffectiveScope(); !scope.IsWrite() {
-				return &toolrejection.ToolReject{
-					Code: policycode.TaskScopeReadMutationDenied,
-					Data: map[string]any{
-						"path":       targets[0].Path,
-						"agent_type": strings.TrimSpace(task.AgentType),
-						"scope_mode": string(scope.Mode),
-					},
-				}
-			}
-		}
+	task, ok, err := m.tasks.ReadTask(ctx, tctx.Identity.WorkerJobID)
+	if err != nil {
+		return fmt.Errorf("read worker job scope: %w", err)
 	}
-	var shared []string
+	if !ok {
+		return nil
+	}
+	scope := task.EffectiveScope()
+	if scope.IsWrite() {
+		return nil
+	}
+	return &toolrejection.ToolReject{
+		Code: policycode.TaskScopeReadMutationDenied,
+		Data: map[string]any{
+			"path":       path,
+			"agent_type": strings.TrimSpace(task.AgentType),
+			"scope_mode": string(scope.Mode),
+		},
+	}
+}
+
+// BeforeWorkerWrite reserves the targets for this worker.
+func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext, targets ...tools.WorkerWriteTarget) error {
+	if m == nil || strings.TrimSpace(tctx.Identity.WorkerJobID) == "" {
+		return nil
+	}
+	var shared []tools.WorkerWriteTarget
+	var paths []string
 	for _, target := range targets {
 		if target.RootID != "" {
-			shared = append(shared, target.Path)
+			shared, paths = append(shared, target), append(paths, target.Path)
 		}
 	}
 	sessionID := strings.TrimSpace(tctx.Identity.HandoffSessionID)
@@ -220,14 +230,46 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 	if len(shared) == 0 || sessionID == "" || agent == "" || m.calls == nil {
 		return nil
 	}
-	res, err := m.calls.Reserve(ctx, sessionID, shared, agent)
+	m.Touches.reserving.Lock()
+	defer m.Touches.reserving.Unlock()
+	res, err := m.calls.Reserve(ctx, sessionID, paths, agent)
 	if err != nil {
 		return err
 	}
-	for _, file := range res.Files {
-		m.Touches.reserve(tctx.Identity.WorkerJobID, tctx.Identity.WorkerRecordID, layeredfs.QualifiedPath{RootID: file.RootID, Rel: file.Path}, file.Holder)
+	for i, file := range res.Files {
+		callID := ""
+		if shared[i].ReportsEnd {
+			callID = tctx.Identity.ToolCallID
+		}
+		m.Touches.reserve(tctx.Identity.WorkerJobID, tctx.Identity.WorkerRecordID, layeredfs.QualifiedPath{RootID: file.RootID, Rel: file.Path},
+			hold{holder: file.Holder, added: file.Added, spelling: paths[i]}, callID)
 	}
 	return nil
+}
+
+// UnconfirmedWorkerWrite keeps the reservation of a change that may have landed.
+func (m *Service) UnconfirmedWorkerWrite(jobID, rootID, relPath string) {
+	if m != nil {
+		m.Touches.settleHold(jobID, layeredfs.QualifiedPath{RootID: rootID, Rel: relPath})
+	}
+}
+
+// EndWorkerCall releases what the call reserved for changes that did not land.
+func (m *Service) EndWorkerCall(ctx context.Context, tctx tools.ToolContext) {
+	job := strings.TrimSpace(tctx.Identity.WorkerJobID)
+	if m == nil || m.Touches == nil || job == "" || m.calls == nil {
+		return
+	}
+	m.Touches.reserving.Lock()
+	defer m.Touches.reserving.Unlock()
+	unused := m.Touches.endCall(job, tctx.Identity.ToolCallID)
+	if len(unused) == 0 {
+		return
+	}
+	sessionID, agent := strings.TrimSpace(tctx.Identity.HandoffSessionID), strings.TrimSpace(tctx.Identity.HandoffAgentID)
+	if err := m.calls.Release(context.WithoutCancel(ctx), sessionID, unused, agent); err != nil {
+		slog.WarnContext(ctx, "unused worker reservations were not released", "component", "worker_workspace", "job_id", job, "error", err)
+	}
 }
 
 // AfterWorkerWrite makes the committed path visible before publishing the board.

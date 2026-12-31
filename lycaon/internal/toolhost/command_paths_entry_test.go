@@ -516,3 +516,38 @@ func TestCommandsReportEveryUncodedWriteFailure(t *testing.T) {
 		})
 	}
 }
+
+// overtakenWorkerCoord lets another writer make the target right after its
+// reservation.
+type overtakenWorkerCoord struct {
+	tools.WorkerWriteCoordinator
+	path string
+}
+
+func (c overtakenWorkerCoord) BeforeWorkerWrite(ctx context.Context, tc tools.ToolContext, targets ...tools.WorkerWriteTarget) error {
+	return errors.Join(c.WorkerWriteCoordinator.BeforeWorkerWrite(ctx, tc, targets...), os.WriteFile(c.path, []byte("theirs"), 0o600))
+}
+
+func TestAFailedCommandLeavesNoReservation(t *testing.T) {
+	for _, source := range []string{"cp plain other", "mv plain other", "echo 'play()' > other", "echo 'play()' | tee other"} {
+		t.Run(source, func(t *testing.T) {
+			f, calls := newWorkerPathsFixture(t)
+			testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(f.api.Path, "plain"), []byte("play()\n"), 0o600))
+			configure, called := f.Configure, tools.ToolContext{}
+			f.Configure = func(tc *tools.ToolContext) {
+				configure(tc)
+				called = *tc
+				tc.Source.WorkerCoord = overtakenWorkerCoord{tc.Source.WorkerCoord, filepath.Join(f.api.Path, "other")}
+			}
+			out, err := f.Call(t, t.Context(), source)
+			testutil.FailErr(t, "run program", err)
+			got := decodeProgramOutcome(t, out)
+			called.Source.WorkerCoord.EndWorkerCall(t.Context(), called)
+			held, err := calls.ListActiveReservations(t.Context(), "parent")
+			testutil.FailErr(t, "list reservations", err)
+			if data, err := os.ReadFile(filepath.Join(f.api.Path, "other")); got.Status == 0 || err != nil || string(data) != "theirs" || len(held) != 0 {
+				t.Fatalf("status %d, stderr %q, file %q, held %+v", got.Status, got.Stderr, data, held)
+			}
+		})
+	}
+}

@@ -67,6 +67,8 @@ func publishReplacement(ctx context.Context, tc tools.ToolContext, path string, 
 	if result.Publication.Committed() {
 		deliver()
 		observeCommittedWorkerWrite(ctx, tc, path, result.SHA256, result.Bytes)
+	} else if result.Publication == fseffect.PublicationUnknown {
+		keepWorkerReservation(tc, path)
 	}
 	settle(false)
 	return result, err
@@ -80,6 +82,9 @@ func applyWorkerEffect(ctx context.Context, tc tools.ToolContext, mutation agent
 func applyWorkerEffectOutcome(ctx context.Context, tc tools.ToolContext, mutation agentMutation, apply func() (writeOutcome, error)) (writeOutcome, error) {
 	settle := beginWorkerEffect(tc)
 	outcome, err := apply()
+	if outcome == writeUnconfirmed {
+		keepWorkerReservation(tc, mutation.AbsPath, mutation.FromAbsPath)
+	}
 	if outcome == writeCommitted {
 		observeCommittedWorkerWrite(ctx, tc, mutation.AbsPath, mutation.AfterSHA256, mutation.AfterSize)
 		if mutation.FromAbsPath != "" {
@@ -88,6 +93,17 @@ func applyWorkerEffectOutcome(ctx context.Context, tc tools.ToolContext, mutatio
 	}
 	settle(outcome == writeUnconfirmed)
 	return outcome, err
+}
+
+func keepWorkerReservation(tc tools.ToolContext, paths ...string) {
+	if skipWorkerMutationHooks(tc) || tc.Source.WorkerCoord == nil {
+		return
+	}
+	for _, path := range paths {
+		if root, rel, ok := tc.SourceLocation(path); path != "" && ok {
+			tc.Source.WorkerCoord.UnconfirmedWorkerWrite(tc.Identity.WorkerJobID, root.ID, rel)
+		}
+	}
 }
 
 func observeCommittedWorkerWrite(ctx context.Context, tctx tools.ToolContext, absPath, sha256Hex string, size int64) {

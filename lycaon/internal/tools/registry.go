@@ -158,8 +158,14 @@ type ToolInvocationOut struct {
 
 // WorkerWriteCoordinator coordinates isolated worker writes.
 type WorkerWriteCoordinator interface {
-	// BeforeWorkerWrite checks the round's scope and reserves the targets.
+	// CheckWorkerScope refuses a change of path when the round only reads.
+	CheckWorkerScope(ctx context.Context, tctx ToolContext, path string) error
+	// BeforeWorkerWrite reserves the targets of an approved change.
 	BeforeWorkerWrite(ctx context.Context, tctx ToolContext, targets ...WorkerWriteTarget) error
+	// UnconfirmedWorkerWrite keeps the reservation of a change that may have landed.
+	UnconfirmedWorkerWrite(jobID, rootID, relPath string)
+	// EndWorkerCall releases what the call reserved and did not change.
+	EndWorkerCall(ctx context.Context, tctx ToolContext)
 	AfterWorkerWrite(ctx context.Context, tctx ToolContext, facts WorkerFileObservationFacts)
 	BeginWorkerEffect(jobID string) func(untracked bool)
 	ReleaseReservations(ctx context.Context, parentSessionID, jobID string) error
@@ -172,6 +178,8 @@ type WorkerWriteCoordinator interface {
 // folder, which several workers can make.
 type WorkerWriteTarget struct {
 	RootID, Path string
+	// ReportsEnd is the FileChange fact of the same name.
+	ReportsEnd bool
 }
 
 // WorkerFileObservationFacts carries structured file identity, layer, and digest

@@ -26,6 +26,7 @@ type workerCoordSpy struct {
 	untracked      bool
 	pendingByJob   map[string]int
 	untrackedByJob map[string]bool
+	kept           []string
 }
 
 func (s *workerCoordSpy) isPending(job string) bool {
@@ -66,6 +67,14 @@ func (s *workerCoordSpy) BeginWorkerEffect(job string) func(bool) {
 
 func (s *workerCoordSpy) ObserveWorkerRead(context.Context, tools.ToolContext, tools.WorkerFileObservationFacts) {
 }
+
+func (s *workerCoordSpy) CheckWorkerScope(context.Context, tools.ToolContext, string) error {
+	return nil
+}
+
+func (s *workerCoordSpy) UnconfirmedWorkerWrite(_, _, path string) { s.kept = append(s.kept, path) }
+
+func (s *workerCoordSpy) EndWorkerCall(context.Context, tools.ToolContext) {}
 
 func (s *workerCoordSpy) AfterWorkerWrite(_ context.Context, _ tools.ToolContext, facts tools.WorkerFileObservationFacts) {
 	s.after++
@@ -141,6 +150,11 @@ func TestEveryChangeReservesTheWorkersFiles(t *testing.T) {
 				t.Fatal("the coordinator reserved a file")
 			}
 			tc.Identity.WorkerJobID = "worker"
+			declined := tc
+			declined.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return errors.New("declined") }
+			if err := declined.ReviewFileChanges(t.Context(), tt.change); err == nil || spy.before != 0 {
+				t.Fatalf("a declined change reserved %+v: %v", spy.targets, err)
+			}
 			testutil.FailErr(t, "worker change", tc.ReviewFileChanges(t.Context(), tt.change))
 			if !slices.Equal(spy.targets, tt.want) {
 				t.Fatalf("reserved %+v, want %+v", spy.targets, tt.want)
@@ -164,7 +178,7 @@ func TestWorkerMutationSeparatesRefusalFromUncertainPublication(t *testing.T) {
 	err := applyAgentFileAdmitted(t.Context(), tc, testMutationTarget(path), []byte("blocked"), nil, "", func() error {
 		return refused
 	})
-	if !errors.Is(err, refused) || spy.after != 0 || spy.pending || spy.untracked {
+	if !errors.Is(err, refused) || spy.after != 0 || spy.pending || spy.untracked || len(spy.kept) != 0 {
 		t.Fatalf("refusal changed observations: err=%v observer=%+v", err, spy)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
@@ -179,7 +193,7 @@ func TestWorkerMutationSeparatesRefusalFromUncertainPublication(t *testing.T) {
 		}
 		return entryOutcome(syncErr)
 	})
-	if !errors.Is(err, syncErr) || spy.after != 0 || spy.pending || !spy.untracked {
+	if !errors.Is(err, syncErr) || spy.after != 0 || spy.pending || !spy.untracked || !slices.Equal(spy.kept, []string{"item"}) {
 		t.Fatalf("uncertain publication: err=%v observer=%+v", err, spy)
 	}
 }

@@ -14,6 +14,10 @@ import (
 
 // TouchLedger follows committed paths until release or rewind.
 type TouchLedger struct {
+	// reserving spans the stored reservation and its note here, so a release
+	// never takes a file that another call of the worker is about to change.
+	reserving sync.Mutex
+
 	mu    sync.RWMutex
 	byJob map[string]*roundTouches
 }
@@ -29,12 +33,26 @@ type overlap struct {
 	path layeredfs.QualifiedPath
 }
 
+// hold is one reservation of a write under way.
+type hold struct {
+	// holder is the job that holds the file against this one.
+	holder string
+	// spelling is the path as it was reserved.
+	spelling string
+	// added marks a stored reservation that these writes made.
+	added bool
+	// calls are the tool calls whose write has not landed yet.
+	calls map[string]bool
+}
+
 type roundTouches struct {
 	workerID string
 	paths    map[layeredfs.QualifiedPath]string
-	// holds are the reservations of writes under way, each with the job that
-	// holds the file against this one.
-	holds    map[layeredfs.QualifiedPath]string
+	// claimed are the paths that landed under a reservation. A folder that was
+	// only made is none, because several workers can make it.
+	claimed map[layeredfs.QualifiedPath]bool
+	// holds are the reservations of writes under way.
+	holds    map[layeredfs.QualifiedPath]*hold
 	told     map[overlap]bool
 	complete bool
 	pending  int
@@ -76,12 +94,67 @@ func (l *TouchLedger) RecordTouch(jobID string, path layeredfs.QualifiedPath, ro
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.round(jobID, false).paths[path] = projectroot.DisplayPath(roots, activeRootID, path.RootID, path.Rel)
+	r := l.round(jobID, false)
+	r.paths[path] = projectroot.DisplayPath(roots, activeRootID, path.RootID, path.Rel)
+	if r.settle(path) {
+		if r.claimed == nil {
+			r.claimed = map[layeredfs.QualifiedPath]bool{}
+		}
+		r.claimed[path] = true
+	}
+}
+
+// settle keeps the reservation of a write that landed or may have, and reports
+// whether there is one.
+func (r *roundTouches) settle(path layeredfs.QualifiedPath) bool {
+	h := r.holds[path]
+	if h != nil {
+		h.added, h.calls = false, nil
+	}
+	return h != nil
+}
+
+func (l *TouchLedger) settleHold(jobID string, path layeredfs.QualifiedPath) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if r := l.byJob[strings.TrimSpace(jobID)]; r != nil {
+		r.settle(path)
+	}
+}
+
+// endCall forgets the call's writes that did not land and returns the paths
+// that were reserved for nothing else.
+func (l *TouchLedger) endCall(jobID, callID string) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r := l.byJob[strings.TrimSpace(jobID)]
+	if r == nil {
+		return nil
+	}
+	var unused []string
+	for path, h := range r.holds {
+		if !h.calls[callID] {
+			continue
+		}
+		delete(h.calls, callID)
+		if len(h.calls) > 0 {
+			continue
+		}
+		delete(r.holds, path)
+		if h.added {
+			unused = append(unused, h.spelling)
+		}
+	}
+	return unused
 }
 
 // reserve notes the reservation that a write under way was given. The file is a
-// change of the round only once the write commits.
-func (l *TouchLedger) reserve(jobID, workerID string, path layeredfs.QualifiedPath, holder string) {
+// change of the round only once the write commits. callID is empty when nothing
+// reports the end of the write; its reservation then stays with the round.
+func (l *TouchLedger) reserve(jobID, workerID string, path layeredfs.QualifiedPath, given hold, callID string) {
 	jobID = strings.TrimSpace(jobID)
 	if l == nil || jobID == "" {
 		return
@@ -91,9 +164,22 @@ func (l *TouchLedger) reserve(jobID, workerID string, path layeredfs.QualifiedPa
 	r := l.round(jobID, false)
 	r.workerID = strings.TrimSpace(workerID)
 	if r.holds == nil {
-		r.holds = map[layeredfs.QualifiedPath]string{}
+		r.holds = map[layeredfs.QualifiedPath]*hold{}
 	}
-	r.holds[path] = holder
+	h := r.holds[path]
+	if h == nil {
+		h = &hold{}
+		r.holds[path] = h
+	}
+	h.holder, h.spelling, h.added = given.holder, given.spelling, h.added || given.added
+	if callID == "" {
+		h.added = false
+		return
+	}
+	if h.calls == nil {
+		h.calls = map[string]bool{}
+	}
+	h.calls[callID] = true
 }
 
 // overlap reports, once per other round and file, that another worker holds or
@@ -110,8 +196,8 @@ func (l *TouchLedger) overlap(jobID string, path layeredfs.QualifiedPath) (displ
 	if r == nil {
 		return "", ""
 	}
-	holder, reserved := r.holds[path]
-	if !reserved {
+	h := r.holds[path]
+	if h == nil {
 		return "", ""
 	}
 	delete(r.holds, path)
@@ -119,14 +205,28 @@ func (l *TouchLedger) overlap(jobID string, path layeredfs.QualifiedPath) (displ
 		if id == jobID || (r.workerID != "" && other.workerID == r.workerID) {
 			continue
 		}
-		if _, changed := other.paths[path]; changed && r.tell(id, path) {
+		if other.changed(path) && r.tell(id, path) {
 			outcome = reservationOverlap
 		}
 	}
-	if holder != "" && (r.tell(holder, path) || outcome != "") {
+	if h.holder != "" && (r.tell(h.holder, path) || outcome != "") {
 		outcome = reservationBlocked
 	}
 	return r.paths[path], outcome
+}
+
+// changed reports whether the round changed the path, a folder above it or
+// anything below it.
+func (r *roundTouches) changed(path layeredfs.QualifiedPath) bool {
+	if _, ok := r.paths[path]; ok {
+		return true
+	}
+	for own := range r.claimed {
+		if own.RootID == path.RootID && (strings.HasPrefix(own.Rel, path.Rel+"/") || strings.HasPrefix(path.Rel, own.Rel+"/")) {
+			return true
+		}
+	}
+	return false
 }
 
 // tell marks another round's claim on a file and reports whether it is new.

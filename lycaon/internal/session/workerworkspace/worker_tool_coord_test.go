@@ -93,13 +93,17 @@ func newOverlapFixture(t *testing.T) overlapFixture {
 
 type overlapWriter struct{ chat, folder, worker, job string }
 
-// write commits one file as a worker and returns what the call was told.
-func (f overlapFixture) write(t *testing.T, w overlapWriter, path string, told bool) []guidance.RecordOutcomeNotice {
-	t.Helper()
-	tctx := tools.ToolContext{
+func (f overlapFixture) context(w overlapWriter) tools.ToolContext {
+	return tools.ToolContext{
 		Identity: tools.InvocationIdentity{WorkerJobID: w.job, WorkerRecordID: w.worker, HandoffSessionID: "chat-" + w.chat, HandoffAgentID: w.job},
 		Source:   tools.InvocationSource{Roots: f.roots, ActiveRootID: "root-" + w.folder},
 	}
+}
+
+// write commits one file as a worker and returns what the call was told.
+func (f overlapFixture) write(t *testing.T, w overlapWriter, path string, told bool) []guidance.RecordOutcomeNotice {
+	t.Helper()
+	tctx := f.context(w)
 	if told {
 		tctx.Effects.Out = &tools.ToolInvocationOut{}
 	}
@@ -167,5 +171,85 @@ func TestOneOfTwoConcurrentWritersIsTold(t *testing.T) {
 		if len(told[0]) == 0 && len(told[1]) == 0 {
 			t.Fatalf("neither writer of %s was told", path)
 		}
+	}
+}
+
+func TestAFolderChangeMeetsTheFilesBelowIt(t *testing.T) {
+	first, second := overlapWriter{"A", "A", "w-1", "job-1"}, overlapWriter{"A", "A", "w-2", "job-2"}
+	for _, tc := range []struct {
+		name, held, changed string
+		released            bool
+		want                string
+	}{
+		{"folder over a held file", "src/game/rules.go", "src/game", false, reservationBlocked},
+		{"file in a held folder", "src/game", "src/game/rules.go", false, reservationBlocked},
+		{"folder over a changed file", "src/game/rules.go", "src/game", true, reservationOverlap},
+		{"file in a changed folder", "src/game", "src/game/rules.go", true, reservationOverlap},
+		{"folder of a longer name", "src/game2/rules.go", "src/game", false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newOverlapFixture(t)
+			f.write(t, first, tc.held, true)
+			if tc.released {
+				testutil.FailErr(t, "release", f.calls.Release(t.Context(), "chat-A", []string{tc.held}, first.job))
+			}
+			outcome := ""
+			for _, notice := range f.write(t, second, tc.changed, true) {
+				outcome = notice.Outcome
+			}
+			if outcome != tc.want {
+				t.Fatalf("outcome %q, want %q", outcome, tc.want)
+			}
+		})
+	}
+	t.Run("a folder both make", func(t *testing.T) {
+		f := newOverlapFixture(t)
+		f.service.AfterWorkerWrite(t.Context(), f.context(first), tools.WorkerFileObservationFacts{RootID: "root-A", RelPath: "gen"})
+		if got := f.write(t, second, "gen/part.go", true); len(got) != 0 {
+			t.Fatalf("a new folder was taken for a claim: %+v", got)
+		}
+	})
+}
+
+func TestACallKeepsOnlyTheReservationsOfWhatItChanged(t *testing.T) {
+	first := overlapWriter{"A", "A", "w-1", "job-1"}
+	const path = "src/game.go"
+	target := tools.WorkerWriteTarget{RootID: "root-A", Path: path, ReportsEnd: true}
+	facts := tools.WorkerFileObservationFacts{RootID: "root-A", RelPath: path}
+	for name, tc := range map[string]struct {
+		run  func(*testing.T, overlapFixture, func(call string) tools.ToolContext)
+		held bool
+	}{
+		"nothing landed": {func(*testing.T, overlapFixture, func(string) tools.ToolContext) {}, false},
+		"landed": {func(t *testing.T, f overlapFixture, in func(string) tools.ToolContext) {
+			f.service.AfterWorkerWrite(t.Context(), in("one"), facts)
+		}, true},
+		"may have landed": {func(_ *testing.T, f overlapFixture, _ func(string) tools.ToolContext) {
+			f.service.UnconfirmedWorkerWrite(first.job, "root-A", path)
+		}, true},
+		"another call is still writing": {func(t *testing.T, f overlapFixture, in func(string) tools.ToolContext) {
+			testutil.FailErr(t, "second call", f.service.BeforeWorkerWrite(t.Context(), in("two"), target))
+		}, true},
+		"landed before and failed again": {func(t *testing.T, f overlapFixture, in func(string) tools.ToolContext) {
+			f.service.AfterWorkerWrite(t.Context(), in("two"), facts)
+			testutil.FailErr(t, "write again", f.service.BeforeWorkerWrite(t.Context(), in("one"), target))
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newOverlapFixture(t)
+			in := func(callID string) tools.ToolContext {
+				tctx := f.context(first)
+				tctx.Identity.ToolCallID = callID
+				return tctx
+			}
+			testutil.FailErr(t, "reserve", f.service.BeforeWorkerWrite(t.Context(), in("one"), target))
+			tc.run(t, f, in)
+			f.service.EndWorkerCall(t.Context(), in("one"))
+			held, err := f.calls.ListActiveReservations(t.Context(), "chat-A")
+			testutil.FailErr(t, "list", err)
+			if (len(held) == 1) != tc.held {
+				t.Fatalf("held after the call: %+v", held)
+			}
+		})
 	}
 }

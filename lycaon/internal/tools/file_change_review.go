@@ -26,9 +26,12 @@ type FileChange struct {
 	Removes bool
 	// MakesFolder marks a change that only creates a folder.
 	MakesFolder bool
-	Preview     api.ApprovalFileChange
-	Path        string
-	FromPath    string
+	// ReportsEnd marks a change whose writer reports every landing to the
+	// worker's coordinator, so silence means that nothing changed.
+	ReportsEnd bool
+	Preview    api.ApprovalFileChange
+	Path       string
+	FromPath   string
 }
 
 // FileChangeReviewer runs the ordinary approval gate with prepared file evidence.
@@ -37,13 +40,14 @@ type FileChangeReviewer func(context.Context, []FileChange) error
 // ReviewFileChanges authorizes prepared changes before they reach their
 // destinations. It is the only place that decides review and progress and that
 // reserves a worker's files, so every write calls it, whoever owns the file. A
-// review can wait for a person, so progress is checked again after it. A
-// refusal is a *toolrejection.ChangeRefused.
+// review can wait for a person, so progress is checked again after it, and only
+// an approved change reserves. A refusal is a *toolrejection.ChangeRefused.
 func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChange) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	err := tc.reserveWorkerFiles(ctx, changes)
+	targets := tc.workerWriteTargets(changes)
+	err := tc.checkWorkerScope(ctx, targets)
 	if err == nil {
 		err = tc.checkMutationProgress(ctx, changes)
 	}
@@ -53,15 +57,18 @@ func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChan
 	if err == nil {
 		err = tc.checkMutationProgress(ctx, changes)
 	}
+	if err == nil {
+		err = tc.reserveWorkerFiles(ctx, targets)
+	}
 	if err == nil || ctx.Err() != nil {
 		return err
 	}
 	return &toolrejection.ChangeRefused{Err: err}
 }
 
-// reserveWorkerFiles tells a worker's coordinator which files it is about to
-// change. Its scratch belongs to it alone and needs no reservation.
-func (tc ToolContext) reserveWorkerFiles(ctx context.Context, changes []FileChange) error {
+// workerWriteTargets lists the files that a worker is about to change. Its
+// scratch belongs to it alone and needs no reservation.
+func (tc ToolContext) workerWriteTargets(changes []FileChange) []WorkerWriteTarget {
 	if strings.TrimSpace(tc.Identity.WorkerJobID) == "" || tc.Source.WorkerCoord == nil {
 		return nil
 	}
@@ -80,11 +87,22 @@ func (tc ToolContext) reserveWorkerFiles(ctx context.Context, changes []FileChan
 			}
 			target := WorkerWriteTarget{Path: path}
 			if ok && rel != "" && rel != "." && !change.MakesFolder {
-				target = WorkerWriteTarget{RootID: root.ID, Path: projectroot.DisplayPath(tc.Source.Roots, tc.Source.ActiveRootID, root.ID, rel)}
+				target = WorkerWriteTarget{RootID: root.ID, Path: projectroot.DisplayPath(tc.Source.Roots, tc.Source.ActiveRootID, root.ID, rel), ReportsEnd: change.ReportsEnd}
 			}
 			targets = append(targets, target)
 		}
 	}
+	return targets
+}
+
+func (tc ToolContext) checkWorkerScope(ctx context.Context, targets []WorkerWriteTarget) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	return tc.Source.WorkerCoord.CheckWorkerScope(ctx, tc, targets[0].Path)
+}
+
+func (tc ToolContext) reserveWorkerFiles(ctx context.Context, targets []WorkerWriteTarget) error {
 	if len(targets) == 0 {
 		return nil
 	}
