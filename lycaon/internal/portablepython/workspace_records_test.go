@@ -157,9 +157,9 @@ func TestWorkspaceRecordsDemoAttachAndTemp(t *testing.T) {
 	rootReaders := &recordrelations.Readers{
 		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ScanFindingsRow{
-				{Fingerprint: "f1", ScanId: "scan-1", Severity: "high", RuleId: "R1", Summary: "issue 1"},
-				{Fingerprint: "f2", ScanId: "scan-1", Severity: "high", RuleId: "R2", Summary: "issue 2"},
-				{Fingerprint: "f3", ScanId: "scan-1", Severity: "low", RuleId: "R3", Summary: "issue 3"},
+				{Fingerprint: "f1", ScanId: "scan-1", Kind: "sast", Severity: "high", RuleId: "R1", Summary: "issue 1"},
+				{Fingerprint: "f2", ScanId: "scan-1", Kind: "sast", Severity: "high", RuleId: "R2", Summary: "issue 2"},
+				{Fingerprint: "f3", ScanId: "scan-1", Kind: "sast", Severity: "low", RuleId: "R3", Summary: "issue 3"},
 			}, nil, nil
 		}, GitCommits: func(context.Context, recordrelations.Request) ([]recordrelations.GitCommitsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.GitCommitsRow{
@@ -585,7 +585,7 @@ func TestWorkspaceRecordsWarningAtEnd(t *testing.T) {
 		n := len(`{"rows":[[{"t":"s","v":"first"}]]}`)
 		partial := 0
 		if wantGap {
-			n += len(`,"incomplete":true`)
+			n += len(`,"incomplete":true,"incomplete_reasons":["shallow_history"]`)
 			partial++
 		}
 		s.usage.Bytes = workspaceTotal - n
