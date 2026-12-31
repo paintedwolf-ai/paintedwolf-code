@@ -249,7 +249,7 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	}
 	publish()
 	lock.changes.Add(1)
-	r.recordRetiredVariable(id, removed.Variable)
+	r.retired.record(id, removed.Variable)
 	return &RootChange{
 		Before: before, After: after, Removed: &removed, Changed: true, RootContextChanged: true,
 	}, nil
@@ -415,7 +415,7 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 		r.databases.advanceEpoch(rootID)
 	}
 	if retiredVar != "" {
-		r.recordRetiredVariable(id, retiredVar)
+		r.retired.record(id, retiredVar)
 	}
 	return &RootChange{
 		Before: before, After: after, Changed: true, RootContextChanged: rootContextChanged,
