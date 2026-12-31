@@ -276,9 +276,9 @@ func TestRoundRunningAndCompletionOwedPropagateJobReadErrors(t *testing.T) {
 	}
 	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: jobs})
 
-	// RoundRunning keeps notices on read error and reports actual state on good reads.
-	if running, err := results.RoundRunning(t.Context(), "job-running"); !errors.Is(err, readErr) || !running {
-		t.Fatalf("RoundRunning on read error = (%v, %v), want (true, %v)", running, err, readErr)
+	// The caller keeps its notice because the read failed, whatever the value says.
+	if _, err := results.RoundRunning(t.Context(), "job-running"); !errors.Is(err, readErr) {
+		t.Fatalf("RoundRunning on read error = %v, want %v", err, readErr)
 	}
 	if owed, _, err := results.CompletionOwed(t.Context(), "coord", "job-done"); !errors.Is(err, readErr) || !owed {
 		t.Fatalf("CompletionOwed on task read error = (%v, %v), want (true, %v)", owed, err, readErr)

@@ -2,6 +2,7 @@ package workeroutcomes
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -99,8 +100,20 @@ func readJob(ctx context.Context, req ReadParentRequest, jobID string) (*api.Wor
 	if jobID == "" {
 		return nil, nil
 	}
-	job, _, err := req.Ledger.ReadTask(ctx, jobID)
+	job, _, err := parentJobs{req.Ledger}.ReadTask(ctx, jobID)
 	return job, err
+}
+
+// parentJobs refuses a job with an unreadable stored assignment or result: a
+// parent's wait may not count it as answered.
+type parentJobs struct{ CycleLedger }
+
+func (l parentJobs) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
+	job, found, err := l.CycleLedger.ReadTask(ctx, jobID)
+	if err == nil && job != nil && job.WorkspaceKind == api.WorkerWorkspaceKindUnreadable {
+		return nil, false, fmt.Errorf("%w: job %s has an unreadable stored assignment or result", ErrResultStandingUnknown, jobID)
+	}
+	return job, found, err
 }
 
 // reportHoldingJobs lists a worker's unaccounted results that a final report
@@ -137,7 +150,7 @@ func reportHoldingJobs(ctx context.Context, req ReadParentRequest, summary worke
 }
 
 func stateReader(req ReadParentRequest) StateReader {
-	return StateReader{Jobs: req.Ledger, Decisions: req.Facts.Decisions, ApprovalWait: req.Facts.ApprovalWait, Readiness: req.Facts.Readiness}
+	return StateReader{Jobs: parentJobs{req.Ledger}, Decisions: req.Facts.Decisions, ApprovalWait: req.Facts.ApprovalWait, Readiness: req.Facts.Readiness}
 }
 
 func buildJobWorkerReading(
