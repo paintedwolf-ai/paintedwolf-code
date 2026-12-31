@@ -2042,6 +2042,7 @@ func newPortDecisionBroker(t *testing.T) (*LocalNetworkCheckpointBroker, *contro
 	loopback := approvalstate.NewSandboxPortGrantRuntime()
 	loopback.SetPortGrantsSource(source, approvalstate.PortDirectionConnect)
 	broker := &LocalNetworkCheckpointBroker{
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: cp,
 		Listen:      listen,
 		Loopback:    loopback,
@@ -2617,6 +2618,7 @@ func TestRealCallWithPortGrantBetweenPrepareAndPublishStillAsksForSecret(t *test
 	}
 
 	netBroker := &LocalNetworkCheckpointBroker{
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: hookedCP, Listen: listenRT, Loopback: loopbackRT, Authority: authority,
 		Posture: func(string) gate.Posture { return gate.PostureStrict },
 	}
