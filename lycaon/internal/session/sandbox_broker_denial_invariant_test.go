@@ -135,6 +135,12 @@ func (s *denialInvariantStores) authority() []string {
 			held = append(held, fmt.Sprintf("%s session lease %v", path.name, roots))
 		}
 	}
+	// A write grant for one file opens no root, so only the gate lists it.
+	for _, grant := range s.ruleGate.PathGrants(denialInvariantChat, "") {
+		if grant.Access == pathgrant.AccessWrite && !grant.Tree {
+			held = append(held, fmt.Sprintf("write file session lease %v", grant.Path))
+		}
+	}
 	return held
 }
 
@@ -144,6 +150,7 @@ func TestDenialInvariantAuthorityDetectsGrantedPortsAndPaths(t *testing.T) {
 		t.Fatalf("clean stores reported authority: %v", held)
 	}
 	grantedWrite := t.TempDir()
+	grantedFile := filepath.Join(t.TempDir(), "granted.txt")
 	grantedRead := t.TempDir()
 	for _, grant := range []hitl.ApprovalGrant{
 		{
@@ -167,7 +174,15 @@ func TestDenialInvariantAuthorityDetectsGrantedPortsAndPaths(t *testing.T) {
 			Predicate: hitl.ApprovalGrantPredicate{
 				Category: hitl.ApprovalGrantCategoryPath,
 				Pattern:  grantedWrite,
-				Path:     &pathgrant.Path{Path: grantedWrite, Access: pathgrant.AccessWrite},
+				Path:     &pathgrant.Path{Path: grantedWrite, Access: pathgrant.AccessWrite, Tree: true},
+			},
+		},
+		{
+			ID: "g-write-file", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: denialInvariantChat,
+			Predicate: hitl.ApprovalGrantPredicate{
+				Category: hitl.ApprovalGrantCategoryPath,
+				Pattern:  grantedFile,
+				Path:     &pathgrant.Path{Path: grantedFile, Access: pathgrant.AccessWrite},
 			},
 		},
 		{
@@ -186,7 +201,7 @@ func TestDenialInvariantAuthorityDetectsGrantedPortsAndPaths(t *testing.T) {
 		}
 	}
 	held := strings.Join(s.authority(), "\n")
-	for _, want := range []string{"listen session port lease", "loopback connect session port lease", "write root session lease", "read path session lease"} {
+	for _, want := range []string{"listen session port lease", "loopback connect session port lease", "write root session lease", "write file session lease", "read path session lease"} {
 		if !strings.Contains(held, want) {
 			t.Fatalf("authority() failed to observe %q; got:\n%s", want, held)
 		}
