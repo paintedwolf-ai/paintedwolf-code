@@ -321,12 +321,19 @@ fn check_from_forwarding(
     };
     let param = params_rest[..colon_pos].trim().trim_start_matches("mut ").trim();
 
-    let Some(init_open) = impl_body
+    // `fn from` returns `Self`, so the initializer is looked up inside its body.
+    let Some(fn_open) = params_rest.find('{') else {
+        violations.push(format!("{file}: `{header}` `fn from` has no body."));
+        return;
+    };
+    let fn_body = &params_rest[fn_open + 1..];
+
+    let Some(init_open) = fn_body
         .find("Self {")
         .map(|i| i + "Self {".len())
         .or_else(|| {
             let pat = format!("{target_name} {{");
-            impl_body.find(&pat).map(|i| i + pat.len())
+            fn_body.find(&pat).map(|i| i + pat.len())
         })
     else {
         violations.push(format!(
@@ -334,7 +341,7 @@ fn check_from_forwarding(
         ));
         return;
     };
-    let init_rest = &impl_body[init_open..];
+    let init_rest = &fn_body[init_open..];
     let Some(init_close) = matching_brace(init_rest) else {
         violations.push(format!("{file}: unterminated struct initializer in `{header}`."));
         return;
