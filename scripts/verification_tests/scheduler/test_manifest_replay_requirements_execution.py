@@ -227,6 +227,27 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
                 self.assertIn(tool_var, combined, f"refusal must name {tool_var}: {combined}")
                 self.assertIn(str(tool_path), combined, f"refusal must name missing path: {combined}")
 
+    def test_recorded_tool_rejects_directory_or_non_executable_file(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("test_run_manifest_mod", SCRIPT.with_name("test-run-manifest.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        dir_path = self.root / "tool-dir"
+        dir_path.mkdir()
+        non_exec = self.root / "tool-non-exec"
+        non_exec.write_text("#!/bin/sh\nexit 0\n")
+        non_exec.chmod(0o644)
+        exec_file = self.root / "tool-exec"
+        exec_file.write_text("#!/bin/sh\nexit 0\n")
+        exec_file.chmod(0o755)
+
+        mod._require_recorded_tools({"MY_TOOL": str(exec_file)}, ("MY_TOOL",))
+        for bad in (dir_path, non_exec):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "not executable"):
+                mod._require_recorded_tools({"MY_TOOL": str(bad)}, ("MY_TOOL",))
+
     def test_manifest_never_records_scheduler_prefix_secrets(self):
         self._write_switch_package("reqsecrets", "LYCAON_BROWSER_REQUIRED")
         secrets = {
