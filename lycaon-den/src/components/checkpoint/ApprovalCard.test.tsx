@@ -225,7 +225,15 @@ describe("ApprovalCard approval plan", () => {
     const primary = view.getByTestId(
       "approval-approve-primary",
     ) as HTMLButtonElement;
-    expect(primary.disabled).toBe(true);
+    expect(primary.textContent).toContain("Send unchanged");
+    expect(primary.disabled).toBe(false);
+    fireEvent.click(view.getByTestId("approval-grant-face"));
+    flush();
+    const menu = screen.getByTestId("approval-grant-menu");
+    const redactedItem = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+      (el) => (el.textContent ?? "").includes("Send redacted"),
+    );
+    expect(redactedItem?.disabled).toBe(true);
   });
 
   it("leaves the note off a card that does offer redaction", () => {

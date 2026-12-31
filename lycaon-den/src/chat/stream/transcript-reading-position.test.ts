@@ -85,8 +85,8 @@ describe("reading position", () => {
     const stop = f.controller.bindRuntime(runtime("s-unstable"));
     beginShellLayoutBusy();
     try {
-      // Unstable layout ignores even reader-driven scroll events.
-      f.stream.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
+      // Unstable layout ignores scroll drops even while a pointer is down.
+      f.stream.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
       f.scrollTo(0);
       f.controller.saveSession();
       expect(f.controller.following()).toBe(true);
@@ -101,9 +101,9 @@ describe("reading position", () => {
     const fZero = followingFixture("s-zero-height");
     fZero.controller.attachVirtualWindow(rowsWindow(fZero.stream, () => true));
     const stopZero = fZero.controller.bindRuntime(runtime("s-zero-height"));
-    Object.defineProperty(fZero.stream, "clientHeight", { value: 0, configurable: true });
+    fZero.resize(2_000, 0);
     try {
-      fZero.stream.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
+      fZero.stream.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
       fZero.scrollTo(0);
       fZero.controller.saveSession();
       expect(fZero.controller.following()).toBe(true);

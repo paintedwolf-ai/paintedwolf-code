@@ -205,7 +205,7 @@ describe("GlobalSearchView", () => {
         onNavigate={vi.fn()}
       />
     ));
-    await waitFor(() => expect(screen.getByText(/search unavailable/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("search-failed")).toBeTruthy());
     expect(screen.queryAllByTestId("search-result-row")).toHaveLength(0);
     failedView.unmount();
   });

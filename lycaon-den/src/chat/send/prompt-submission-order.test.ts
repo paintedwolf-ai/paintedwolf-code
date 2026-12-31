@@ -114,7 +114,7 @@ describe("prompt submission order", () => {
       expect((result as DOMException).name).toBe("AbortError");
     }
     expect(client.sendPrompt).toHaveBeenCalledTimes(1);
-    expect(store.state.pendingSends.session).toBeUndefined();
+    expect(store.state.pendingSends.session?.map((entry) => entry.text)).toEqual(["after stop"]);
   });
 
   it("does not submit optimistic entries removed while preparation waits", async () => {

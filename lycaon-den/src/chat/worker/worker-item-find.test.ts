@@ -103,7 +103,7 @@ describe("searchWorkerItem", () => {
               tool: "command",
               kind: "command",
               status: "completed",
-              resultText: "unique inner needle token",
+              output: "unique inner needle token",
             },
           ],
           receiptScopes: [],

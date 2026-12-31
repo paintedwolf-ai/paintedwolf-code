@@ -762,8 +762,10 @@ describe("blueprint approval review binding", () => {
       expect(client.approveBlueprint).not.toHaveBeenCalled();
 
       // Switch back, start a second approve, then open a newer review before response returns.
-      setCurrentProjectId("project-1");
-      setRun(makeRun({ id: "run-1", revision: 1 }));
+      flush(() => {
+        setCurrentProjectId("project-1");
+        setRun(makeRun({ id: "run-1", revision: 1 }));
+      });
       await waitFor(() => expect(state.inlineApprovalFor(BLUEPRINT_PATH)).toBe("ready"));
       state.approve(BLUEPRINT_PATH, { reviewedContent: PLAN_A });
       await waitFor(() => expect(client.approveBlueprint).toHaveBeenCalledOnce());

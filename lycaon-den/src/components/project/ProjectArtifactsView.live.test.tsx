@@ -383,12 +383,12 @@ describe("ProjectArtifactsView live updates", () => {
     const older = {
       ...makeItem("art-older", "Older capture", "2026-07-01T12:00:00Z"),
       session_id: "sess-older",
-      message_id: "msg-older",
+      origin_message_id: "msg-older",
     };
     const newer = {
       ...makeItem("art-newer", "Newer capture", "2026-07-02T12:00:00Z"),
       session_id: "sess-newer",
-      message_id: "msg-newer",
+      origin_message_id: "msg-newer",
     };
     let current = [older];
     listProjectArtifacts.mockImplementation(async () => ({ artifacts: current }));
@@ -418,7 +418,7 @@ describe("ProjectArtifactsView live updates", () => {
     expect(screen.getByTestId("project-artifacts-lightbox").textContent).toContain("Older capture");
     expect(screen.getByTestId("project-artifacts-lightbox-counter").textContent).toBe("2 / 2");
 
-    const revealBtn = screen.getByRole("button", { name: /reveal/i });
+    const revealBtn = screen.getByTestId("project-artifact-reveal");
     revealBtn.click();
     expect(onReveal).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "sess-older" }),
