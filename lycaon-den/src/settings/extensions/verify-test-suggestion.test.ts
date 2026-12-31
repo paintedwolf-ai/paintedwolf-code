@@ -293,6 +293,7 @@ describe("createVerifyTestSuggestion", () => {
 
   it("reports failure to the current project notice scope once and does not leak stale scope rejections", async () => {
     const noticeStore = createNoticeStore();
+    const publishSpy = vi.spyOn(noticeStore, "publish");
     registerNoticePublisher(noticeStore);
     try {
       let rejectStale!: (err: Error) => void;
@@ -316,6 +317,7 @@ describe("createVerifyTestSuggestion", () => {
 
         // Current-intent failure surfaces one notice in project "a".
         await expect(suggestion.accept()).rejects.toThrow("permission denied");
+        expect(publishSpy).toHaveBeenCalledTimes(1);
         const projectANotices = noticeStore.index().get(noticeScopeKey(projectScope("a"))) ?? [];
         expect(projectANotices).toHaveLength(1);
         expect(projectANotices[0]).toMatchObject({
@@ -331,6 +333,7 @@ describe("createVerifyTestSuggestion", () => {
         rejectStale(new Error("stale failure"));
         await expect(pendingStale).rejects.toThrow("stale failure");
 
+        expect(publishSpy).toHaveBeenCalledTimes(1);
         expect(noticeStore.index().get(noticeScopeKey(projectScope("b"))) ?? []).toHaveLength(0);
         const noticesAfterStale = noticeStore.index().get(noticeScopeKey(projectScope("a"))) ?? [];
         expect(noticesAfterStale).toHaveLength(1);
@@ -346,6 +349,7 @@ describe("createVerifyTestSuggestion", () => {
 
   it("reports a write failure even when an unrelated settings event fires mid-flight", async () => {
     const noticeStore = createNoticeStore();
+    const publishSpy = vi.spyOn(noticeStore, "publish");
     registerNoticePublisher(noticeStore);
     try {
       let rejectWrite!: (err: Error) => void;

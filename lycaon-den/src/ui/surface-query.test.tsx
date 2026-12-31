@@ -134,7 +134,7 @@ describe("surface queries", () => {
     expect(query.error()).toBe("Unavailable");
     expect(query.ready()).toBe(true);
 
-    // Cold failure leaves value undefined and ready false until a retry succeeds.
+    // Cold failure leaves value undefined and ready true so the surface can show the error.
     const coldLoad = vi.fn<() => Promise<string[]>>()
       .mockRejectedValueOnce(new Error("Cold offline"))
       .mockResolvedValueOnce(["recovered"]);
