@@ -20,7 +20,7 @@ func TestCollectInitialCoordinatorMatchesGuardsDecisionWatchWithGeneration(t *te
 						WorkerHandle: "worker-a",
 						JobID:        "job-a",
 						AskedAt:      "2026-05-01T12:00:00Z",
-						Request:      api.WorkerDecisionRequest{WorkerID: "job-a", ChildSessionID: "child-a", Question: "Proceed?"},
+						Request:      api.WorkerDecisionRequest{DecisionID: "decision-a", WorkerID: "job-a", ChildSessionID: "child-a", Question: "Proceed?"},
 					},
 				},
 			}, nil
