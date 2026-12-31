@@ -4474,10 +4474,25 @@ func cleanAcceptedStackSelectableAtEOF(source []byte, expectedEOFByte uint32, in
 
 func cleanAcceptedTreeLeavesRealTail(tree *Tree, source []byte, expectedEOFByte uint32, included []Range, continuationEscape byte) bool {
 	root := rawRootOrNil(tree)
-	if root == nil || root.HasError() || root.EndByte() >= expectedEOFByte {
+	if root == nil || root.EndByte() >= expectedEOFByte || root.HasError() && !onlyOmittedSourceIsWrong(root) {
 		return false
 	}
 	return !parserTailAllowsCleanAcceptance(source, root.EndByte(), expectedEOFByte, included, continuationEscape)
+}
+
+// onlyOmittedSourceIsWrong reports whether root has an error mark that none of
+// its children explains: its range covers source, such as an error extra beside
+// it, that is no part of the tree. What the tree does contain parsed cleanly.
+func onlyOmittedSourceIsWrong(root *Node) bool {
+	if root.IsError() {
+		return false
+	}
+	for i := 0; i < resultChildCount(root); i++ {
+		if child := resultChildAt(root, i); child != nil && (child.IsError() || child.isMissing() || child.HasError()) {
+			return false
+		}
+	}
+	return true
 }
 
 func (p *Parser) guardRealTokenAttachmentGap(source []byte, s *glrStack, tok Token, consumer string) bool {
