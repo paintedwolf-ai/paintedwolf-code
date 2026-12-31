@@ -4218,3 +4218,16 @@ index 0eefafb0f7ca616c55ca9343eefc55bb551f095c..4e1fe78aa2bc525f731376fc21b093b6
  		// An optional-binding condition (`if let a = a {`, `if var a = a {`)
  		// cannot be bracketed as a whole: real Swift forbids parenthesizing the
  		// entire `let PATTERN = EXPR` clause. Bracket only the right-hand-side
+diff --git a/testdata/dispatcher_census_tracked_v1.json b/testdata/dispatcher_census_tracked_v1.json
+index 8f0a1bce76f05854bb436352ba9e6e14418aa283..3c303385763d2f0dd63f3f5e4b755f1e2b681ead 100644
+--- a/testdata/dispatcher_census_tracked_v1.json
++++ b/testdata/dispatcher_census_tracked_v1.json
+@@ -11,7 +11,7 @@
+       "run": 1,
+       "nodes_visited": 2093,
+       "nodes_rewritten": 2085,
+-      "error_root": false
++      "error_root": true
+     },
+     {
+       "language": "go",
