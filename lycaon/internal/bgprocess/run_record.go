@@ -58,16 +58,21 @@ func (r *processTable) refusalLocked(proc *Process, workDir string, capacity fun
 		return ErrRegistryClosed
 	}
 	if reason, ok := r.checkAdmissionLocked(proc.ProjectID, proc.SessionID, proc.RootSessionID, workDir); !ok {
-		if proc.ProjectID != "" && r.fencedProjects[proc.ProjectID] > 0 {
-			return fmt.Errorf("%w: the project is being deleted", ErrTeardownInProgress)
-		}
-		if reason == TerminationRootDetached {
-			return fmt.Errorf("%w: the folder is being removed", ErrTeardownInProgress)
-		}
-		return ErrTeardownInProgress
+		return r.teardownErrorLocked(proc.ProjectID, reason)
 	}
 	r.pruneCompletedLocked(proc.SessionID)
 	return capacity()
+}
+
+// teardownErrorLocked words the refusal checkAdmissionLocked gave.
+func (r *processTable) teardownErrorLocked(projectID string, reason TerminationReason) error {
+	if projectID != "" && r.fencedProjects[projectID] > 0 {
+		return fmt.Errorf("%w: the project is being deleted", ErrTeardownInProgress)
+	}
+	if reason == TerminationRootDetached {
+		return fmt.Errorf("%w: the folder is being removed", ErrTeardownInProgress)
+	}
+	return ErrTeardownInProgress
 }
 
 // place makes an admitted job visible to its session.

@@ -18,6 +18,8 @@ import (
 const processCloseTimeout = exec.TerminateGrace + exec.PipelineWaitDelay + 3*time.Second
 
 // Promote makes a job visible and publishes buffered output and any observed exit.
+// A running job whose folder, chat or project is being torn down is stopped
+// instead, and the caller gets ErrTeardownInProgress.
 func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 	proc, err := r.jobs.lookup(sessionID, handle)
 	if err != nil {
@@ -46,6 +48,10 @@ func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 		killCancel = proc.cancel
 	}
 	running := proc.running && admitted
+	var refusal error
+	if !admitted && proc.running {
+		refusal = r.jobs.teardownErrorLocked(proc.ProjectID, teardownReason)
+	}
 	startEv, emitStart := r.jobs.indexProjectProcessLocked(proc)
 	publishProject := r.publishProject
 	r.jobs.mu.Unlock()
@@ -99,7 +105,7 @@ func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 	if running && refused {
 		r.refusalObserved(context.WithoutCancel(ctx), proc)
 	}
-	return nil
+	return refusal
 }
 
 // WatchIndex hands the process the Git index captured before it spawned. A
