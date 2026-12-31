@@ -4231,3 +4231,15 @@ index 8f0a1bce76f05854bb436352ba9e6e14418aa283..3c303385763d2f0dd63f3f5e4b755f1e
      },
      {
        "language": "go",
+diff --git a/testdata/result_compat_ownership_v1.json b/testdata/result_compat_ownership_v1.json
+index 1a9b1552a542270fe05c3e39ecfc794edffa9ec9..ca54ca84b00151c9fa223770a2110c7b97949cb6 100644
+--- a/testdata/result_compat_ownership_v1.json
++++ b/testdata/result_compat_ownership_v1.json
+@@ -2098,6 +2098,7 @@
+       "functions": [
+         "normalizePowerShellProgramShape",
+         "normalizePowerShellErrorProgramRoot",
++        "normalizePowerShellCommentOnlyProgram",
+         "normalizePowerShellPathCommandNameVariables",
+         "normalizePowerShellEnumStatementKeywordSpans"
+       ],
