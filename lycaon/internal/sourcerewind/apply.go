@@ -64,7 +64,7 @@ func (s *Service) apply(ctx context.Context, o *Operation, save func() error) er
 	if o.Phase == PhasePrepared {
 		// Validate the whole plan once more before the first mutation.
 		for _, f := range o.Files {
-			if err := matchState(f.RootPath, f.Expected); err != nil {
+			if err := f.step(false).require(fseffect.StepUntouched); err != nil {
 				return err
 			}
 		}
@@ -98,55 +98,14 @@ func (s *Service) Rollback(ctx context.Context, o *Operation, save func() error)
 	ctx = context.WithoutCancel(ctx)
 	recoveringRollback := o.Phase == PhaseRollingBack
 	if o.Pending && o.Applied < len(o.Files) {
-		f := o.Files[o.Applied]
-		effect, err := buildFileEffect(o, o.Applied, false, o.StepAttempt)
+		stand, err := s.standing(ctx, o, o.Applied, false)
 		if err != nil {
 			return err
 		}
-		receipt, err := s.Mutations.InspectEffectReceipt(ctx, effect)
-		if err != nil {
-			return err
-		}
-		switch receipt {
-		case sourceeffect.EffectReceiptCommitted:
-			if err := matchEffectResult(f, f.Expected, f.Target); err != nil {
-				return err
-			}
+		if stand.state == fseffect.StepDone {
 			o.Applied++
-		case sourceeffect.EffectReceiptFailed:
-			// Failed proves we did not publish. Never remove or adopt the
-			// destination because its content matches; only confirm our source
-			// is still intact before clearing Pending.
-			if err := matchState(f.RootPath, f.Expected); err != nil {
-				return err
-			}
-		case sourceeffect.EffectReceiptUnapplied:
-			// A stop between writing a rename target and removing its source
-			// leaves both endpoints with their exact expected content; remove
-			// the target after verifying both and continue rolling back.
-			if f.Expected.Path != f.Target.Path && matchState(f.RootPath, f.Expected) == nil && matchState(f.RootPath, f.Target) == nil {
-				if _, err := removeState(f.RootPath, f.Target); err != nil {
-					return err
-				}
-				break
-			}
-			// A stop between a case-only rename and writing new content leaves
-			// Target.Path holding Expected's content; take back the case rename.
-			if isInterruptedCaseOnlyContentRename(f.RootPath, f.Expected, f.Target) {
-				if _, err := renameCaseOnly(f.RootPath, f.Target.Path, f.Expected.Path); err != nil {
-					return err
-				}
-				break
-			}
-			// An uncommitted row does not abort rollback when disk proves the
-			// interrupted step changed nothing; skip it and restore the rest.
-			if err := matchEffectBefore(f, f.Expected, f.Target); err != nil {
-				return err
-			}
-		case sourceeffect.EffectReceiptNotFound:
-			if err := matchEffectBefore(f, f.Expected, f.Target); err != nil {
-				return err
-			}
+		} else if err := o.Files[o.Applied].step(false).takeBack(stand.state); err != nil {
+			return err
 		}
 		o.Pending = false
 		o.StepAttempt = 0
@@ -174,10 +133,9 @@ func (s *Service) Rollback(ctx context.Context, o *Operation, save func() error)
 
 func buildFileEffect(o *Operation, index int, reverse bool, stepAttempt int) (sourceeffect.Plan, error) {
 	f := o.Files[index]
-	before, after := f.Expected, f.Target
+	before, after := f.step(reverse).before, f.step(reverse).after
 	cause := sourceledger.CauseSessionRewind
 	if reverse {
-		before, after = after, before
 		cause = sourceledger.CauseSessionRewindRollback
 	}
 	op := api.SourceChangeOpWrite
@@ -224,188 +182,103 @@ func buildFileEffect(o *Operation, index int, reverse bool, stepAttempt int) (so
 	return effect, nil
 }
 
-func matchRenameAbsent(root, presentPath, absentPath string) error {
-	absent := sourceledger.RestorableVersion{
-		Path:  absentPath,
-		State: api.SourceVersionStateAbsent,
-	}
-	err := matchState(root, absent)
-	if err == nil {
-		return nil
-	}
-	same, sameErr := endpointsAreOneFile(root, presentPath, absentPath)
-	if sameErr != nil || !same {
-		return err
-	}
-	exists, exErr := exactEntryExists(root, absentPath)
-	if exErr != nil {
-		return exErr
-	}
-	if !exists {
-		return nil
-	}
-	return err
+// stepStanding is where one step stands after its journal and disk are compared.
+type stepStanding struct {
+	state fseffect.StepState
+	// attemptUsed means the current attempt already has a journal row.
+	attemptUsed bool
 }
 
-func isInterruptedCaseOnlyContentRename(root string, before, after sourceledger.RestorableVersion) bool {
-	if before.Path == after.Path || before.SHA256 == after.SHA256 {
-		return false
+// standing is the only place that decides whether a step was applied, never
+// started or stopped half way. Any other combination stops the rewind.
+func (s *Service) standing(ctx context.Context, o *Operation, index int, reverse bool) (stepStanding, error) {
+	// Inspecting settles an interrupted row, so the disk is read afterwards.
+	receipt, attemptUsed, err := s.lastReceipt(ctx, o, index, reverse)
+	if err != nil {
+		return stepStanding{}, err
 	}
-	same, err := endpointsAreOneFile(root, before.Path, after.Path)
-	if err != nil || !same {
-		return false
-	}
-	beforeExists, err := exactEntryExists(root, before.Path)
-	if err != nil || beforeExists {
-		return false
-	}
-	afterExists, err := exactEntryExists(root, after.Path)
-	if err != nil || !afterExists {
-		return false
-	}
-	renamedBefore := before
-	renamedBefore.Path = after.Path
-	return matchState(root, renamedBefore) == nil
-}
-
-func matchEffectBefore(f File, before, after sourceledger.RestorableVersion) error {
-	if err := matchState(f.RootPath, before); err != nil {
-		return err
-	}
-	if before.Path != after.Path {
-		if err := matchRenameAbsent(f.RootPath, before.Path, after.Path); err != nil {
-			return err
+	step := o.Files[index].step(reverse)
+	view := step.look()
+	stand := stepStanding{state: view.State, attemptUsed: attemptUsed}
+	switch receipt {
+	case sourceeffect.EffectReceiptCommitted:
+		if view.State == fseffect.StepDone {
+			return stand, nil
+		}
+	case sourceeffect.EffectReceiptUnapplied:
+		if view.State == fseffect.StepUntouched || view.State == fseffect.StepBothNames || view.State == fseffect.StepRenamed {
+			return stand, nil
+		}
+	case sourceeffect.EffectReceiptFailed, sourceeffect.EffectReceiptNotFound:
+		// This step wrote nothing, so a file at the new name is someone else's.
+		if view.State == fseffect.StepUntouched || view.State == fseffect.StepBothNames {
+			stand.state = fseffect.StepUntouched
+			return stand, nil
 		}
 	}
-	return nil
+	return stepStanding{}, fmt.Errorf("step %d with receipt %s: %w", index, receipt, step.unexpected(view))
 }
 
-func matchEffectResult(f File, before, after sourceledger.RestorableVersion) error {
-	if err := matchState(f.RootPath, after); err != nil {
-		return err
-	}
-	if before.Path != after.Path {
-		if err := matchRenameAbsent(f.RootPath, after.Path, before.Path); err != nil {
-			return err
+// lastReceipt finds the newest attempt with a journal row. A stop can fall
+// between saving the next attempt number and preparing its row.
+func (s *Service) lastReceipt(ctx context.Context, o *Operation, index int, reverse bool) (sourceeffect.EffectReceiptStatus, bool, error) {
+	for attempt := o.StepAttempt; ; attempt-- {
+		effect, err := buildFileEffect(o, index, reverse, attempt)
+		if err != nil {
+			return "", false, err
+		}
+		receipt, err := s.Mutations.InspectEffectReceipt(ctx, effect)
+		if err != nil {
+			return "", false, err
+		}
+		found := receipt != sourceeffect.EffectReceiptNotFound
+		if found || attempt == 0 {
+			return receipt, found && attempt == o.StepAttempt, nil
 		}
 	}
-	return nil
 }
 
 func (s *Service) applyFile(ctx context.Context, o *Operation, index int, reverse bool, recovering bool, save func() error) error {
-	f := o.Files[index]
-	before, after := f.Expected, f.Target
-	if reverse {
-		before, after = after, before
+	from := fseffect.StepUntouched
+	if recovering {
+		stand, err := s.standing(ctx, o, index, reverse)
+		if err != nil {
+			return err
+		}
+		if stand.state == fseffect.StepDone {
+			return nil
+		}
+		from = stand.state
+		if stand.attemptUsed {
+			o.StepAttempt++
+			if err := save(); err != nil {
+				return err
+			}
+		}
 	}
 	effect, err := buildFileEffect(o, index, reverse, o.StepAttempt)
 	if err != nil {
 		return err
 	}
-	if recovering {
-		receipt, err := s.Mutations.InspectEffectReceipt(ctx, effect)
-		if err != nil {
-			return err
-		}
-		switch receipt {
-		case sourceeffect.EffectReceiptCommitted:
-			return matchEffectResult(f, before, after)
-		case sourceeffect.EffectReceiptFailed:
-			// Failed proves we did not publish. Never adopt or remove the
-			// destination because its content matches; verify the pre-step
-			// state and mint a fresh attempt ID.
-			if err := matchEffectBefore(f, before, after); err != nil {
-				return err
-			}
-			o.StepAttempt++
-			if err := save(); err != nil {
-				return err
-			}
-			effect, err = buildFileEffect(o, index, reverse, o.StepAttempt)
-			if err != nil {
-				return err
-			}
-		case sourceeffect.EffectReceiptUnapplied:
-			// A stop between publishing a rename target and removing its source
-			// leaves both endpoints with their exact expected content; finish
-			// the interrupted rename by removing the source.
-			if before.Path != after.Path && matchState(f.RootPath, before) == nil && matchState(f.RootPath, after) == nil {
-				o.StepAttempt++
-				if err := save(); err != nil {
-					return err
-				}
-				effect, err = buildFileEffect(o, index, reverse, o.StepAttempt)
-				if err != nil {
-					return err
-				}
-				pending, err := s.Mutations.PrepareEffect(ctx, effect)
-				if err != nil {
-					return err
-				}
-				remPub, remErr := removeState(f.RootPath, before)
-				return errors.Join(remErr, pending.Finish(ctx, remPub, remErr))
-			}
-			// A stop between a case-only rename and writing new content leaves
-			// after.Path holding before's content; finish by writing after.
-			if isInterruptedCaseOnlyContentRename(f.RootPath, before, after) {
-				o.StepAttempt++
-				if err := save(); err != nil {
-					return err
-				}
-				effect, err = buildFileEffect(o, index, reverse, o.StepAttempt)
-				if err != nil {
-					return err
-				}
-				pending, err := s.Mutations.PrepareEffect(ctx, effect)
-				if err != nil {
-					return err
-				}
-				renamedBefore := before
-				renamedBefore.Path = after.Path
-				repPub, repErr := replaceState(f.RootPath, renamedBefore, after, f.Mode, f.AllowedRoots)
-				return errors.Join(repErr, pending.Finish(ctx, repPub, repErr))
-			}
-			// Only mint a new attempt ID when disk proves the earlier attempt
-			// left the pre-step state completely unchanged.
-			if err := matchEffectBefore(f, before, after); err != nil {
-				return err
-			}
-			o.StepAttempt++
-			if err := save(); err != nil {
-				return err
-			}
-			effect, err = buildFileEffect(o, index, reverse, o.StepAttempt)
-			if err != nil {
-				return err
-			}
-		}
-	}
 	pending, err := s.Mutations.PrepareEffect(ctx, effect)
 	if err != nil {
 		return err
 	}
-	pub, applyErr := transition(f, before, after)
-	finishErr := pending.Finish(ctx, pub, applyErr)
-	if !reverse && pub != nil && *pub == fseffect.PublicationNotCommitted {
-		var applied *sourceeffect.AppliedError
-		if !errors.As(finishErr, &applied) {
-			o.Pending = false
-			o.StepAttempt = 0
-			finishErr = errors.Join(finishErr, save())
-		}
+	pub, applyErr := o.Files[index].step(reverse).run(from)
+	finishErr := pending.Finish(ctx, &pub, applyErr)
+	if !reverse && pub == fseffect.PublicationNotCommitted {
+		o.Pending = false
+		o.StepAttempt = 0
+		finishErr = errors.Join(finishErr, save())
 	}
 	return errors.Join(applyErr, finishErr)
 }
 
+// Verify confirms that every step is complete, including that old names are gone.
 func (o *Operation) Verify() error {
 	for _, f := range o.Files {
-		if err := matchState(f.RootPath, f.Target); err != nil {
+		if err := f.step(false).require(fseffect.StepDone); err != nil {
 			return err
-		}
-		if f.Expected.Path != f.Target.Path {
-			if err := matchRenameAbsent(f.RootPath, f.Target.Path, f.Expected.Path); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
