@@ -23,13 +23,12 @@ type PolicyContext struct {
 	NativeInputs         *hitl.NativeActionInputs
 	NativeOperation      *toolcontract.BoundOperation
 	BoundStages          []toolcontract.ExecutionStage
-	EntryTool            string
-	Check                bool
-	ProfileID            string
-	ToolAccess           sandbox.ToolAccess
-	ToolName             string
-	ToolArgs             map[string]any
-	PathArguments        []string
+	hitl.ActionEntry
+	ProfileID     string
+	ToolAccess    sandbox.ToolAccess
+	ToolName      string
+	ToolArgs      map[string]any
+	PathArguments []string
 	// ResolvedFiles holds physical path identities for the invocation.
 	ResolvedFiles      []string
 	NativePathTargets  []hitl.NativePathTarget

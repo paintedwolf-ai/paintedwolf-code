@@ -117,7 +117,6 @@ func turnCapabilityReaderRegistrations() []ReaderBindingRegistration {
 		NewReaderScalarBinding(ReaderFactCanRequestGitCommit, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactCanRequestGitBisect, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactCanSpawnImplementer, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-		NewReaderScalarBinding(ReaderFactCanSpawnWebResearch, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactCanSpawnWorkers, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 	}
 }

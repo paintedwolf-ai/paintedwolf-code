@@ -206,19 +206,26 @@ type Verify string
 const (
 	// VerifyStat reuses digests when file metadata is unchanged.
 	VerifyStat Verify = "stat"
-	// VerifyContent re-hashes every admitted file.
+	// VerifyContent hashes every admitted file unless the file system proves it
+	// unchanged since its digests were read.
 	VerifyContent Verify = "content"
+	// VerifyReread hashes every admitted file, whatever the file system proves.
+	VerifyReread Verify = "reread"
 	// VerifyContentOnLag allows direct comparison when watcher delivery is uncertain.
 	VerifyContentOnLag Verify = "content_on_lag"
 )
 
 // Normalized returns a recognized mode, defaulting to VerifyStat.
 func (v Verify) Normalized() Verify {
-	if v == VerifyContent || v == VerifyContentOnLag {
+	if v.checksContent() || v == VerifyContentOnLag {
 		return v
 	}
 	return VerifyStat
 }
+
+// checksContent reports whether matching size and modification time alone
+// never vouch for a file.
+func (v Verify) checksContent() bool { return v == VerifyContent || v == VerifyReread }
 
 // Request identifies one source generation to publish.
 type Request struct {

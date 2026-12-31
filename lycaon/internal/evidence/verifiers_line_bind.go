@@ -107,15 +107,18 @@ func excerptLinesNormalized(excerpt string) []string {
 
 func excerptAtCitedLine(rec Record, claimPath string, line int, excerpt string, window int) bool {
 	excerpt = strings.TrimSpace(excerpt)
-	if excerpt == "" || line <= 0 || !ExcerptMeaningful(excerpt) {
-		return false
-	}
-	exLines := excerptLinesNormalized(excerpt)
-	if len(exLines) == 0 {
+	if excerpt == "" || line <= 0 {
 		return false
 	}
 	idx := lineContentIndex(rec, claimPath)
 	if idx == nil {
+		return false
+	}
+	if wholeLine(idx[line], line, excerpt) {
+		return true
+	}
+	exLines := excerptLinesNormalized(excerpt)
+	if len(exLines) == 0 || !ExcerptMeaningful(excerpt) {
 		return false
 	}
 	if window < 0 {

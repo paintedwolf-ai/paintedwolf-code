@@ -190,18 +190,18 @@ func deriveSpawnFactFlags(
 	host HostFacts,
 	surfaceID string,
 	catalog *extpacks.EffectiveCatalog,
-) (canSpawnImplementer, canSpawnWebResearch, canSpawnWorkers bool, err error) {
+) (canSpawnImplementer, canSpawnWorkers bool, err error) {
 	if len(host.SpawnAllowlist) == 0 {
-		return false, false, false, nil
+		return false, false, nil
 	}
 	if catalog == nil {
 		if catalog, err = extpacks.CatalogForConsumers(); err != nil {
-			return false, false, false, fmt.Errorf("spawn facts catalog: %w", err)
+			return false, false, fmt.Errorf("spawn facts catalog: %w", err)
 		}
 	}
 	defs, err := agentdef.LoadEffectiveWithCatalog(catalog)
 	if err != nil {
-		return false, false, false, fmt.Errorf("load effective agents for spawn facts: %w", err)
+		return false, false, fmt.Errorf("load effective agents for spawn facts: %w", err)
 	}
 	byID := make(map[string]agentdef.Profile, len(defs))
 	for _, d := range defs {
@@ -209,7 +209,6 @@ func deriveSpawnFactFlags(
 	}
 	lane, laneGated := spawn.LaneForSurface(surfaceID)
 	seen := make(map[string]bool, len(host.SpawnAllowlist))
-	kept := 0
 	for _, raw := range host.SpawnAllowlist {
 		name := strings.TrimSpace(raw)
 		if name == "" || seen[name] {
@@ -231,10 +230,10 @@ func deriveSpawnFactFlags(
 		}
 		caps, err := cachedAgentSurfaceChecksWithCatalog(catalog, name)
 		if err != nil {
-			return false, false, false, fmt.Errorf("agent surface checks for %q: %w", name, err)
+			return false, false, fmt.Errorf("agent surface checks for %q: %w", name, err)
 		}
 		if !caps.ok {
-			return false, false, false, fmt.Errorf("agent surface checks for %q: unresolved tool profile %q", name, prof.ToolProfile)
+			return false, false, fmt.Errorf("agent surface checks for %q: unresolved tool profile %q", name, prof.ToolProfile)
 		}
 		if host.SessionMode == string(api.SessionModeAsk) && caps.mutationCapable {
 			continue
@@ -242,15 +241,12 @@ func deriveSpawnFactFlags(
 		if host.RootCount == 0 && (caps.mutationCapable || caps.surveysProjectTree) {
 			continue
 		}
-		kept++
+		canSpawnWorkers = true
 		if caps.mutationCapable {
 			canSpawnImplementer = true
 		}
-		if isExternal {
-			canSpawnWebResearch = true
-		}
 	}
-	return canSpawnImplementer, canSpawnWebResearch, canSpawnImplementer || canSpawnWebResearch || kept > 0, nil
+	return canSpawnImplementer, canSpawnWorkers, nil
 }
 
 func buildReaderFacts(
@@ -369,7 +365,7 @@ func publishTurnReaderScalars(
 	loadableToolSet := toolNameSet(append(slices.Clone(offered), requestable...))
 	loadableHeld := readerProfileHeldSet(profile, loadableToolSet, effects, host.CommandExternalHidden)
 	hasAnyGit := host.HasGit || host.HasAnyGitRoot
-	canSpawnImpl, canSpawnWeb, canSpawnWorkers, err := deriveSpawnFactFlags(host, turn.SurfaceID, catalog)
+	canSpawnImpl, canSpawnWorkers, err := deriveSpawnFactFlags(host, turn.SurfaceID, catalog)
 	if err != nil {
 		return err
 	}
@@ -431,7 +427,6 @@ func publishTurnReaderScalars(
 		PublishReaderScalar(buildPub, ReaderFactCanRequestGitCommit, canRequestGitCommit),
 		PublishReaderScalar(buildPub, ReaderFactCanRequestGitBisect, canRequestGitBisect),
 		PublishReaderScalar(buildPub, ReaderFactCanSpawnImplementer, canSpawnImpl),
-		PublishReaderScalar(buildPub, ReaderFactCanSpawnWebResearch, canSpawnWeb),
 		PublishReaderScalar(buildPub, ReaderFactCanSpawnWorkers, canSpawnWorkers),
 	); err != nil {
 		return err

@@ -51,12 +51,12 @@ func (c *programChecks) readSources(tc tools.ToolContext) *checkSources {
 }
 
 // readProgram reads the source around a program that is a check itself.
-func (c *programChecks) readProgram(ctx context.Context, sources *checkSources) (ended func(context.Context)) {
+func (c *programChecks) readProgram(ctx context.Context, sources *checkSources) (judged context.Context, ended func(context.Context)) {
 	if sources == nil || c.runs() {
-		return func(context.Context) {}
+		return ctx, func(context.Context) {}
 	}
 	sources.program = sources.read(ctx)
-	return sources.program.End
+	return sources.program.Judged(ctx), sources.program.End
 }
 
 // runs reports that a check judges commands this program runs.
@@ -77,12 +77,22 @@ func (c *programChecks) verdict() *commandprogram.CheckVerdict {
 	return &verdict
 }
 
-// bindProgramChecks reads the program's verify commands and settles what each
-// one checks, refusing the program when one of them has no subject.
-func (r *ProgramRuntime) bindProgramChecks(ctx context.Context, tool, source string, statements []commandsurface.Statement, tc tools.ToolContext) (*programChecks, error) {
+// checkBinder settles what the verify commands of one call check.
+type checkBinder struct {
+	tool     string
+	tc       tools.ToolContext
+	rows     progress.Store
+	observer CheckObserver
+	// project answers a verify that names nothing.
+	project DeclaredVerifyCommand
+}
+
+// bind reads the program's verify commands, refusing the program when one of
+// them has no subject.
+func (b checkBinder) bind(ctx context.Context, source string, statements []commandsurface.Statement) (*programChecks, error) {
 	stated, err := commandprogram.ReadChecks(source, statements)
 	if err != nil {
-		if reject := toolcommand.ProgramSyntaxObservation(tool, err); reject != nil {
+		if reject := toolcommand.ProgramSyntaxObservation(b.tool, err); reject != nil {
 			return nil, reject
 		}
 		return nil, err
@@ -90,9 +100,9 @@ func (r *ProgramRuntime) bindProgramChecks(ctx context.Context, tool, source str
 	out := &programChecks{stated: stated}
 	for _, check := range stated.All() {
 		if check.Objective != "" {
-			err = r.bindObjectiveCheck(ctx, tool, check, tc, out)
+			err = b.bindObjective(ctx, check, out)
 		} else if !check.Piped {
-			check.Text = r.declaredCheck(tc)
+			check.Text = b.projectCheck()
 			if check.Text == "" {
 				err = undeclaredCheck(ctx)
 			}
@@ -115,15 +125,15 @@ func undeclaredCheck(ctx context.Context) error {
 	return &toolrejection.ToolReject{Code: policycode.VerifyCommandUndeclared}
 }
 
-func (r *ProgramRuntime) declaredCheck(tc tools.ToolContext) string {
-	if r.DeclaredCommand == nil {
+func (b checkBinder) projectCheck() string {
+	if b.project == nil {
 		return ""
 	}
-	return strings.TrimSpace(r.DeclaredCommand(tc.ActiveRootPath()))
+	return strings.TrimSpace(b.project(b.tc.ActiveRootPath()))
 }
 
-func (r *ProgramRuntime) bindObjectiveCheck(ctx context.Context, tool string, check *commandprogram.Check, tc tools.ToolContext, out *programChecks) error {
-	resolved, err := objective.Resolve(ctx, r.ProgressStore, tc, tool, check.Objective)
+func (b checkBinder) bindObjective(ctx context.Context, check *commandprogram.Check, out *programChecks) error {
+	resolved, err := objective.Resolve(ctx, b.rows, b.tc, b.tool, check.Objective)
 	if err != nil {
 		return err
 	}
@@ -131,20 +141,20 @@ func (r *ProgramRuntime) bindObjectiveCheck(ctx context.Context, tool string, ch
 	switch {
 	case check.Piped:
 	case check.Execution != "" || predicate.Kind == progress.VerificationPredicatePageCount:
-		if r.CheckObserver == nil {
+		if b.observer == nil {
 			return fmt.Errorf("check observations are not configured")
 		}
 		check.Observe = func(ctx context.Context) (commandprogram.CheckObservation, error) {
-			return r.CheckObserver.ObserveCheck(ctx, tc, resolved, check.Execution, check.InspectionNote)
+			return b.observer.ObserveCheck(ctx, b.tc, resolved, check.Execution, check.InspectionNote)
 		}
 		return nil
 	case predicate.Checker == "" || resolved.Objective.Artifact.Kind != progress.VerificationArtifactSourceTree:
-		return rejectCheck(tool, fmt.Sprintf("%s declares no command to run; judge an execution with verify %s --execution ID", check.Objective, check.Objective))
+		return rejectCheck(b.tool, fmt.Sprintf("%s declares no command to run; judge an execution with verify %s --execution ID", check.Objective, check.Objective))
 	default:
 		check.Text = predicate.Checker
 	}
 	if len(out.bound) > 0 && out.bound[0].Objective != check.Objective {
-		return rejectCheck(tool, "one program answers one progress row; check the other row in its own call")
+		return rejectCheck(b.tool, "one program answers one progress row; check the other row in its own call")
 	}
 	out.bound, out.objective = append(out.bound, check), resolved
 	if predicate.Kind == progress.VerificationPredicateSuite && check.Text == predicate.Checker && objective.GoJSONChecker(check.Text) {

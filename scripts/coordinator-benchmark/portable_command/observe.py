@@ -93,7 +93,8 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
         if pp.get('state') in progress_events
     ]
     progress_receipts = top_progress + env_progress
-    cmd_receipts = [r for r in audit['invocation_receipts'] if r['tool_name'] == 'command']
+    check_calls = {cid for rec in turn_records for cid in rec.get('check_call_ids') or ()}
+    cmd_receipts = [r for r in audit['invocation_receipts'] if r['tool_name'] == 'command' and r['tool_call_id'] not in check_calls]
     receipts_by_call = {r['tool_call_id']: r for r in audit['invocation_receipts'] if r['tool_name'] != 'update_progress'}
     env_prog_ids = {pp['execution_id'] for pp in audit.get('invocation_program_progress', [])}
     unexpected_receipts = [
@@ -146,8 +147,7 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
     if status_code is None:
         gaps.append('missing_program_status_code')
     complete = bool(outcome == 'completed' and host_stop is None and ((last_prog is not None and last_prog.get('state') == 'completed') or last_structured_ok))
-    receipts, effects, wrappers = _receipt_rows(audit, progress_receipts, draft_bindings=draft_bindings,
-        check_calls={cid for rec in turn_records for cid in rec.get('check_call_ids') or ()})
+    receipts, effects, wrappers = _receipt_rows(audit, progress_receipts, draft_bindings=draft_bindings, check_calls=check_calls)
     prog_ids = {p['id'] for p in audit['invocation_programs']}
     wrappers_valid = all(
         w.get('program_id') in prog_ids and w.get('owner') in {None, '', 'processes'}

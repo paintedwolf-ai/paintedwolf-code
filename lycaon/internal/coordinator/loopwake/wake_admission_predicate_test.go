@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func runningWorkerReading(projectID, sessID string, decision, prereq bool) workeroutcomes.ParentReading {
@@ -30,7 +30,7 @@ func runningWorkerReading(projectID, sessID string, decision, prereq bool) worke
 					Ordinal:              1,
 					JobID:                "job-running",
 				},
-				State: workerstate.Working,
+				State: api.WorkerStateWorking,
 			},
 		},
 	}
@@ -44,7 +44,7 @@ func runningWorkerReading(projectID, sessID string, decision, prereq bool) worke
 				Ordinal:              1,
 				JobID:                "job-decision",
 			},
-			State: workerstate.Asking,
+			State: api.WorkerStateAsking,
 		})
 	}
 	if prereq {
@@ -57,7 +57,7 @@ func runningWorkerReading(projectID, sessID string, decision, prereq bool) worke
 				Ordinal:              1,
 				JobID:                "job-prereq",
 			},
-			State: workerstate.Waiting,
+			State: api.WorkerStateWaiting,
 			Prerequisite: workeroutcomes.PrerequisiteState{
 				Held:              true,
 				HasActiveProducer: false,

@@ -22,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,7 +55,7 @@ func waitKinds() map[loopwake.WaitTrigger]waitKind {
 		return func(t *testing.T, f *endingFixture) string {
 			f.workers.Workers = []workeroutcomes.WorkerReading{{
 				Key:   workeroutcomes.WorkerRoundKey{WorkerID: "worker-1", WorkerName: "builder", Ordinal: 1, JobID: "job-1"},
-				State: workerstate.Working, JobStatus: api.WorkerStatusRunning,
+				State: api.WorkerStateWorking, JobStatus: api.WorkerStatusRunning,
 			}}
 			return arm(t, f)
 		}

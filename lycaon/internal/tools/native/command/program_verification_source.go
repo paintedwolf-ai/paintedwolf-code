@@ -22,30 +22,85 @@ type checkSources struct {
 }
 
 type checkedSource struct {
-	sources       *checkSources
+	sources *checkSources
+	// outer is the reading of a check that also judges this one's commands.
+	outer         *checkedSource
+	first         sync.Once
 	before, after commandSourceIdentity
 	start         tools.VerificationStartSnapshot
-	ended         bool
+	// drafts reports unsaved text that the checked commands may have read in
+	// place of the files. saved reports that the host saved it before the first
+	// command, and native that a command of the host, which serves such text, ran.
+	drafts, saved, native, ended bool
 }
+
+type checkedSourceKey struct{}
 
 // read opens the reading of one check.
 func (s *checkSources) read(ctx context.Context) commandprogram.SourceReading {
 	run := &checkedSource{sources: s}
-	// A launch in the check publishes open drafts. Saving them first keeps that
-	// from looking like a change the check made.
-	if _, err := tools.SaveLaunchDrafts(ctx, s.tc); err == nil {
-		run.start = captureVerificationStart(ctx, s.tc)
-		run.before = settledCheckSource(ctx, s.tc)
-	}
+	run.outer, _ = ctx.Value(checkedSourceKey{}).(*checkedSource)
+	run.drafts = openDrafts(ctx, s.tc)
+	run.observe(ctx)
 	return run
+}
+
+func (r *checkedSource) observe(ctx context.Context) {
+	r.start = captureVerificationStart(ctx, r.sources.tc)
+	r.before = settledCheckSource(ctx, r.sources.tc)
+}
+
+func (r *checkedSource) Judged(ctx context.Context) context.Context {
+	return context.WithValue(ctx, checkedSourceKey{}, r)
+}
+
+// beginCheckedCommand tells the checks around an admitted command that it is
+// about to run. launches marks a command that starts a process.
+func beginCheckedCommand(ctx context.Context, launches bool) {
+	run, _ := ctx.Value(checkedSourceKey{}).(*checkedSource)
+	for ; run != nil; run = run.outer {
+		run.first.Do(func() { run.saveDrafts(ctx, launches) })
+		if !launches {
+			run.sources.mu.Lock()
+			run.native = true
+			run.sources.mu.Unlock()
+		}
+	}
+}
+
+// saveDrafts saves the open drafts before the first checked command, so that
+// the check runs on the files. Ask mode saves nothing, and a caller that may
+// not change files has them saved only by a launch, which saves them anyway.
+func (r *checkedSource) saveDrafts(ctx context.Context, launches bool) {
+	tc := r.sources.tc
+	if tc.Source.AskMode || tc.Source.ReadOnly && !launches {
+		return
+	}
+	drafts := openDrafts(ctx, tc)
+	left, err := tools.SaveLaunchDrafts(ctx, tc)
+	r.sources.mu.Lock()
+	defer r.sources.mu.Unlock()
+	r.saved = err == nil && len(left.UnsavedDocuments) == 0
+	if r.saved && (r.drafts || drafts) {
+		// The save is the host's and not a change that the check made.
+		r.observe(ctx)
+	}
+	r.drafts = !r.saved
 }
 
 // End reads the source once more, after the check.
 func (r *checkedSource) End(ctx context.Context) {
-	after := settledCheckSource(ctx, r.sources.tc)
+	after, drafts := settledCheckSource(ctx, r.sources.tc), openDrafts(ctx, r.sources.tc)
 	r.sources.mu.Lock()
 	defer r.sources.mu.Unlock()
 	r.after, r.ended = after, true
+	r.drafts = r.drafts || drafts && (r.native || !r.saved)
+}
+
+// openDrafts reports open unsaved text, also when the host cannot tell.
+func openDrafts(ctx context.Context, tc tools.ToolContext) bool {
+	open, err := tools.OpenDrafts(ctx, tc)
+	return open || err != nil
 }
 
 // readings lists the readings of the checks that count.
@@ -61,7 +116,8 @@ func (s *checkSources) readings() []commandprogram.SourceReading {
 }
 
 // version is the source version every check ran on, unknown when one of them
-// could not be read. changed reports that there is no single version.
+// could not be read or may have run on unsaved text. changed reports that there
+// is no single version.
 func (s *checkSources) version() (identity commandSourceIdentity, start tools.VerificationStartSnapshot, changed bool) {
 	if s == nil {
 		return identity, start, false
@@ -78,6 +134,7 @@ func (s *checkSources) version() (identity commandSourceIdentity, start tools.Ve
 		if first {
 			start, first = run.start, false
 		}
+		unread = unread || run.drafts
 		for _, seen := range []commandSourceIdentity{run.before, run.after} {
 			switch {
 			case !seen.known():

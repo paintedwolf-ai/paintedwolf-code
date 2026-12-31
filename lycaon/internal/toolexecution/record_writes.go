@@ -175,7 +175,7 @@ func (c *recordCommit) actsOf(requests []recordrelations.WriteRequest) error {
 // requestContext is the tool call's context without what belongs to the command
 // that ran the SQL.
 func requestContext(tc tools.ToolContext, tool string) tools.ToolContext {
-	entry := tools.Invocation{EntryTool: tc.Invocation.EntryTool, Check: tc.Invocation.Check}
+	entry := tools.Invocation{ActionEntry: tc.Invocation.ActionEntry}
 	tc.Invocation, tc.Execution = entry, tools.InvocationExecution{}
 	if contract, ok := toolcontract.Lookup(tool); ok {
 		tc.Invocation.Contract = contract

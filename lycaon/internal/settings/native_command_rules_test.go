@@ -58,7 +58,7 @@ func TestRulesForVerifyJudgeTheCommandsOfACheck(t *testing.T) {
 			testutil.FailErr(t, "create approval store", err)
 			approval := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 			child := hitl.ProposedAction{Invocation: hitl.ActionInvocation{
-				Tool: "go", EntryTool: "command", Check: true,
+				Tool: "go", ActionEntry: hitl.ActionEntry{EntryTool: "command", Check: true},
 				BoundStages: []toolcontract.ExecutionStage{{Argv: []string{"go", "mod", "init", "example.com/x"}}},
 			}}
 			result, err := approval.Evaluate(t.Context(), child)
@@ -115,7 +115,7 @@ func TestNativeRuleSpecificityFollowsTheBoundForm(t *testing.T) {
 			approval := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 			for _, form := range []string{"kill", "pkill"} {
 				action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{
-					Tool: "process_signal", NativeCommand: form, EntryTool: "command",
+					Tool: "process_signal", NativeCommand: form, ActionEntry: hitl.ActionEntry{EntryTool: "command"},
 				}}
 				result, err := approval.Evaluate(t.Context(), action)
 				testutil.FailErr(t, "evaluate process rule", err)
@@ -134,7 +134,7 @@ func TestNativeRuleSpecificityFollowsTheBoundForm(t *testing.T) {
 // A rule about a program's stage is cited over one that also covers the
 // command that ran it, however either is written.
 func TestStageRuleOutranksARuleAboutItsEntry(t *testing.T) {
-	action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "delete", NativeCommand: "rm", EntryTool: "command"}}
+	action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "delete", NativeCommand: "rm", ActionEntry: hitl.ActionEntry{EntryTool: "command"}}}
 	for _, stage := range []string{"rm", "delete", "del*"} {
 		for _, entry := range []string{"command", "comm*", "*"} {
 			stageBundledApprovals(t, []settings.ApprovalRule{

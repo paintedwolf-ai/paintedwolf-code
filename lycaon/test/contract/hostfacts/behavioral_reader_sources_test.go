@@ -75,7 +75,6 @@ var readerScalarBehavioralFamily = map[string]string{
 	"can_request_git_commit":              "derived_capability",
 	"can_request_git_bisect":              "derived_capability",
 	"can_spawn_implementer":               "derived_capability",
-	"can_spawn_web_research":              "derived_capability",
 	"can_spawn_workers":                   "derived_capability",
 	"private_tmp_programs":                "derived_capability",
 	"session_records":                     "derived_capability",

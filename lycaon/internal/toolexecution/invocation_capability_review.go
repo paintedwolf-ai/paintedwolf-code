@@ -410,7 +410,7 @@ func (e *Executor) collectToolPolicyReviews(
 				// A reached stage carries the entry that reached it and runs bound
 				// to its own operation, without the entry's execution facts.
 				evalTC.Invocation.PathArguments = e.Metadata.registry.ApprovalPathArguments(evalTool, nil)
-				evalTC.Invocation.EntryTool, evalTC.Invocation.Check = tool, check
+				evalTC.Invocation.ActionEntry = hitl.ActionEntry{EntryTool: tool, Check: check}
 				evalTC.Execution = tools.InvocationExecution{}
 				boundOp := e.bindPreflightStageOperation(evalTool, stage, evalTC)
 				unbound = boundOp == nil
@@ -477,7 +477,7 @@ func (e *Executor) collectToolPolicyReviews(
 				review.StopTargets = e.Approvals.heldJobs(tc.Identity.SessionID, op)
 				op.Undecided = review.StopTargets == nil
 			}
-			opKey := stageTool + "\x00" + strconv.FormatBool(op.Undecided) + "\x00" + strconv.FormatBool(op.Check) + "\x00" + op.Directory + "\x00" + strings.Join(op.Argv, "\x00")
+			opKey := strings.Join(append([]string{stageTool, strconv.FormatBool(op.Undecided), strconv.FormatBool(op.Check), op.Directory}, op.Argv...), "\x00")
 			if evaluatedLowered[opKey] {
 				continue
 			}

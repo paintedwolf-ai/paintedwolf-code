@@ -53,8 +53,7 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 				// Command and entry-tool rules judge the stage that made these changes.
 				BoundStages:        toolcontract.CloneExecutionStages(tc.Invocation.NativeStages),
 				Tool:               tool,
-				EntryTool:          tc.Invocation.EntryTool,
-				Check:              tc.Invocation.Check,
+				ActionEntry:        tc.Invocation.ActionEntry,
 				Args:               args,
 				ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 				ActionID:           tc.EffectActionID(),
