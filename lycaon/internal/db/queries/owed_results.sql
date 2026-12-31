@@ -26,6 +26,22 @@ SET closed_at = sqlc.arg(closed_at), closed_by = sqlc.arg(closed_by), closed_ref
 WHERE session_id = sqlc.arg(session_id) AND kind = sqlc.arg(kind) AND source_id = sqlc.arg(source_id)
   AND attempt = sqlc.arg(attempt) AND closed_at IS NULL;
 
+-- The watch a command was handed off with has nothing left to tell once the
+-- session is owed no end of the command.
+-- name: SettleShownCommandWatch :exec
+UPDATE watch_matches
+SET reservation_state = 'delivered', retained_ref = COALESCE(NULLIF(retained_ref, ''), sqlc.arg(shown_by))
+WHERE reservation_state = 'pending'
+  AND watch_id IN (
+      SELECT watch.watch_id FROM watch_registrations watch
+      WHERE watch.session_id = sqlc.arg(session_id) AND watch.derived_command_handle = sqlc.arg(handle)
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM owed_results owed
+      WHERE owed.session_id = sqlc.arg(session_id) AND owed.kind = 'process'
+        AND owed.source_id = sqlc.arg(handle) AND owed.closed_at IS NULL
+  );
+
 -- An answered or withdrawn question is no longer owed.
 -- name: WithdrawOwedQuestion :exec
 DELETE FROM owed_results
