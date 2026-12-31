@@ -1,6 +1,7 @@
 package toolexecution
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -393,6 +394,9 @@ type policyAct struct {
 	// refused gives a refusal the form that the act's caller reports. It is nil
 	// for a tool call.
 	refused func(error) error
+	// answered names the command that ran the act, once a person's answer about
+	// that command holds for the act. A rule about both then counts as answered.
+	answered string
 	// source is where the act works now. It is nil for a tool call, whose folders
 	// stay the ones it was admitted with.
 	source func() tools.InvocationSource
@@ -419,6 +423,7 @@ func (b *Boundary) judge(ctx context.Context, act *policyAct) error {
 	}
 	act.eval = b.preInvokePolicyContext(act.tool, act.profileID, act.args, *act.tc, act.confine)
 	act.eval.RecordWriteOperation = act.recordOperation
+	act.eval.EntryTool = cmp.Or(act.eval.EntryTool, act.answered)
 	if act.settled != nil && *act.settled == hitl.ActionKeyForCurrentReview(proposedActionFromPolicy(act.eval)) {
 		return nil
 	}
