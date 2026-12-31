@@ -194,7 +194,7 @@ CREATE TABLE records.worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq I
 -- codegen:WorkerRoundStartedBy:end
 )), next_round INTEGER, next_refused TEXT CHECK(next_refused IN (
 -- codegen:WorkerRoundNextRefused:start
-'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap'
+'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'instructions_unreadable'
 -- codegen:WorkerRoundNextRefused:end
 )), result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
 CREATE TABLE records.worker_reports(task_id TEXT NOT NULL PRIMARY KEY, leg_status TEXT NOT NULL, declared_leg_status TEXT CHECK(declared_leg_status IN (

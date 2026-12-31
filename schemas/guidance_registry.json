@@ -257,13 +257,13 @@
       "branch_instruction": "Branch on Code CAPTURE_RECORD_INVALID; correct record and retry the same drive",
       "category": "recoverable",
       "emit": "guard:visual_capture",
-      "summary": "{{ tool }} received recording options it cannot use{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}."
+      "summary": "{{ tool }} received recording options it cannot use{% if paintedwolf.reason_cause %}: {{ paintedwolf.reason_cause }}{% else %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.{% endif %}"
     },
     "CAPTURE_ROUTE_INVALID": {
       "branch_instruction": "Branch on Code CAPTURE_ROUTE_INVALID; correct the fixture and retry the same call",
       "category": "recoverable",
       "emit": "guard:visual_capture",
-      "summary": "{{ tool }} received a request fixture it cannot install{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}."
+      "summary": "{{ tool }} received a request fixture it cannot install{% if paintedwolf.reason_cause %}: {{ paintedwolf.reason_cause }}{% else %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.{% endif %}"
     },
     "CAPTURE_SERVE_FAILED": {
       "branch_instruction": "Branch on Code CAPTURE_SERVE_FAILED; repair browser setup without substituting a TCP server",
@@ -281,7 +281,7 @@
       "branch_instruction": "Branch on Code CAPTURE_TARGET_INVALID; correct the indicated binding or actions without restarting unrelated work",
       "category": "recoverable",
       "emit": "guard:visual_capture",
-      "summary": "{{ tool }} received invalid page arguments{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}."
+      "summary": "{{ tool }} received invalid page arguments."
     },
     "CAPTURE_URL_NOT_LOOPBACK": {
       "branch_instruction": "Branch on Code CAPTURE_URL_NOT_LOOPBACK; use loopback url or project_dir",
@@ -1092,7 +1092,7 @@
       "branch_instruction": "Use supported evidence or report the gap.",
       "category": "recoverable",
       "emit": "guard:fetch_url",
-      "summary": "fetch_url cannot read Content-Type {{ paintedwolf.content_type }} ({{ paintedwolf.rejection_reason }})."
+      "summary": "fetch_url cannot read Content-Type {{ paintedwolf.content_type }}."
     },
     "FILE_CHANGE_APPROVAL_UNAVAILABLE": {
       "branch_instruction": "Do not retry the file change through another command while approval is unavailable.",
@@ -1900,13 +1900,13 @@
       "branch_instruction": "Preserve the intended dependency; resolve the base or explicitly choose an independent worker on primary before retrying.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "Dispatch could not resolve base_overlay_id {{ paintedwolf.base_overlay_id }} to a write overlay on this session{% if paintedwolf.rejection_reason %}: {{ paintedwolf.rejection_reason }}{% endif %}"
+      "summary": "Dispatch could not resolve base_overlay_id {{ paintedwolf.base_overlay_id }} to a write overlay on this session."
     },
     "OVERLAY_BASE_NOT_PENDING": {
       "branch_instruction": "Use the observed merge_status and current worker roster to preserve required base changes; do not assume a closed base was merged.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "Dispatch base_overlay_id {{ paintedwolf.base_overlay_id }} is {{ paintedwolf.merge_status }}, so it cannot stack on it{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}"
+      "summary": "Dispatch base_overlay_id {{ paintedwolf.base_overlay_id }} is {{ paintedwolf.merge_status }}, so it cannot stack on it."
     },
     "OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT": {
       "branch_instruction": "Use native tool calls for the decision. Do not repeat the completion claim, mark pending delivery done, or dispatch replacement work merely to close out. If a human decision is required, ask once through the channel this request offers.",
@@ -3754,13 +3754,13 @@
       "branch_instruction": "Branch on Code VIDEO_UNDECODABLE; view a re-encoded file",
       "category": "recoverable",
       "emit": "guard:view_video",
-      "summary": "{{ tool }} could not draw frames from {% if paintedwolf.path %}{{ paintedwolf.path }}{% else %}the video{% endif %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}."
+      "summary": "{{ tool }} could not draw frames from {% if paintedwolf.path %}{{ paintedwolf.path }}{% else %}the video{% endif %}."
     },
     "VIDEO_WINDOW_INVALID": {
       "branch_instruction": "Branch on Code VIDEO_WINDOW_INVALID; correct the times, window, or crop",
       "category": "recoverable",
       "emit": "guard:view_video",
-      "summary": "{{ tool }} was asked for a part of {% if paintedwolf.path %}{{ paintedwolf.path }}{% else %}the video{% endif %} that it does not have{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}."
+      "summary": "{{ tool }} was asked for a part of {% if paintedwolf.path %}{{ paintedwolf.path }}{% else %}the video{% endif %} that it does not have."
     },
     "WAIT_CONDITION_NOT_ALLOWED": {
       "branch_instruction": "Do not poll through an unrelated tool",

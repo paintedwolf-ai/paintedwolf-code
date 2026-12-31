@@ -36,18 +36,21 @@ func (e *promptSurface) renderCoordinatorStablePrompt(
 	if !ok && sess != nil && strings.TrimSpace(sess.WorkspacePath) != "" {
 		rootCount = 1
 	}
-	roster := frame.Roster
-	if roster == nil {
-		declared := frame.RunContext.AllowedAgents
+	declared := frame.RunContext.AllowedAgents
+	if frame.Roster != nil && len(frame.Roster.Declared) > 0 {
+		declared = frame.Roster.Declared
+	} else {
 		if len(declared) == 0 {
 			declared = spawn.AmbientAllowedAgents()
 		}
 		if sess.Mode == api.SessionModeAsk {
 			declared = prompts.ReadOnlyAgents(declared)
 		}
-		resolved := inject.ResolveAgentRoster(profile.SurfaceID, declared, rootCount, false, webSearchEnabled)
-		roster = &resolved
 	}
+	// Keep the standing prompt independent of repoKnownEmpty; per-turn spawn
+	// guidance reports measured workspace emptiness.
+	resolved := inject.ResolveAgentRoster(profile.SurfaceID, declared, rootCount, false, webSearchEnabled)
+	roster := &resolved
 	previous := e.loadExecutionModeState(sess.ID).LastFamily
 	causes := []surface.ModeTransitionCause(nil)
 	if turn != nil {

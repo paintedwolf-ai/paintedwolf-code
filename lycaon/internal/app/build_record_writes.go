@@ -40,6 +40,7 @@ func (b *serveBuilder) bindRecordWrites(rows *worker.WorkerRows) error {
 		}
 		preparers[name] = write.preparer
 	}
+	b.execution.Host.Executor.Metadata.SetRecordServices(b.sessions.Records.Serves)
 	b.execution.Host.Executor.Records.SetWrites(toolexecution.RecordWrites{
 		Store:     b.sessions.Records,
 		Profiles:  b.execution.Host.Boundary,

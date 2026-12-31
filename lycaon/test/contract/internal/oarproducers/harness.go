@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	coordgrounding "github.com/lycaon/lycaon/internal/coordinator/grounding"
 	"github.com/lycaon/lycaon/internal/curationctx"
@@ -797,6 +798,10 @@ func resolveRejectedInvocation(
 		} else if NativeHTTPAvailable(cell.Auth) || cell.IsBoundary {
 			return "command", args, data, NativeHTTPAvailable(cell.Auth)
 		}
+		return "", nil, nil, false
+	}
+	if code == policycode.VerifyCommandUndeclared.String() && !cell.Auth.Reach.Program(commandprogram.CheckCommand) {
+		// A turn that may run no check is refused for the effect instead.
 		return "", nil, nil, false
 	}
 	if v.need != "" {

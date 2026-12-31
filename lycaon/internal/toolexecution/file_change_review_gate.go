@@ -58,9 +58,12 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 				ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 				ActionID:           tc.EffectActionID(),
 			},
-			Scope: tc.ApprovalScope(confReq.GrantedWriteRoots...),
+			Scope:   tc.ApprovalScope(confReq.GrantedWriteRoots...),
+			Sockets: callSockets(tc),
+			Egress:  callEgress(tc),
 			Execution: hitl.ActionExecution{
-				Contained: hitl.ContainedForRequest(confReq),
+				Contained:                       hitl.ContainedForRequest(confReq),
+				AuthorizedExecutionCapabilities: tc.AuthorizedExecutionCapabilities(args, confReq),
 			},
 		}
 		files, policies := map[string]bool{}, map[string]bool{}

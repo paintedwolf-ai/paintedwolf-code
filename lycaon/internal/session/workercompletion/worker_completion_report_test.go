@@ -297,7 +297,7 @@ func TestEnrichWorkerCompletionReportDischargesVerificationFromHostReceipt(t *te
 	proof := workercompletion.WorkerCompletionProof{
 		ChangedPaths: []string{"src/a.go"}, Changed: testChangedSummary(t, "src/a.go"), SourceRevision: "boot:2", SourceRootDigest: "root",
 		InvocationReceipts: []workercompletion.WorkerInvocationReceipt{{
-			ID: "receipt-1", Tool: "verify", Status: api.InvocationStatusCompleted,
+			ID: "receipt-1", Tool: "command", IsCheck: true, Status: api.InvocationStatusCompleted,
 			EvidenceKind: "result", EvidenceRef: "message-1", Verdict: "passed",
 			SourceRevision: "boot:2", SourceRootDigest: "root",
 		}},
@@ -318,7 +318,7 @@ func TestEnrichWorkerCompletionReportRejectsStaleVerification(t *testing.T) {
 		workercompletion.WorkerCompletionProof{
 			ChangedPaths: []string{"src/a.go"}, Changed: testChangedSummary(t, "src/a.go"), SourceRevision: "boot:3", SourceRootDigest: "root",
 			InvocationReceipts: []workercompletion.WorkerInvocationReceipt{{
-				ID: "receipt-1", Tool: "verify", Status: api.InvocationStatusCompleted, Verdict: "passed",
+				ID: "receipt-1", Tool: "command", IsCheck: true, Status: api.InvocationStatusCompleted, Verdict: "passed",
 				SourceRevision: "boot:2", SourceRootDigest: "root",
 			}},
 		}, "complete",
@@ -334,7 +334,7 @@ func TestEnrichWorkerCompletionReportDoesNotTreatFailedVerifyAsSatisfied(t *test
 		workercompletion.WorkerCompletionProof{
 			ChangedPaths: []string{"src/a.go"}, Changed: testChangedSummary(t, "src/a.go"),
 			InvocationReceipts: []workercompletion.WorkerInvocationReceipt{{
-				ID: "receipt-1", Tool: "verify", Status: api.InvocationStatusCompleted, Verdict: "failed",
+				ID: "receipt-1", Tool: "command", IsCheck: true, Status: api.InvocationStatusCompleted, Verdict: "failed",
 			}},
 		},
 		"complete",

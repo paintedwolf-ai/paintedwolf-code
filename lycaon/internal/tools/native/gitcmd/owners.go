@@ -54,7 +54,7 @@ var readForms = map[string]operandRule{
 	"git blame": blameOperands, "git branch": anyOperands, "git tag": tagOperands, "git rev-parse": anyOperands,
 	"git rev-list": revListOperands, "git merge-base": mergeBaseOperands, "git remote": remoteOperands,
 	"git config": configOperands, "git stash list": noOperands, "git worktree list": noOperands, "git ls-files": anyOperands,
-	"git grep": grepOperands, "git describe": anyOperands, "git reflog": reflogOperands, "git shortlog": anyOperands,
+	"git check-ignore": checkIgnoreOperands, "git grep": grepOperands, "git describe": anyOperands, "git reflog": reflogOperands, "git shortlog": anyOperands,
 	"git ls-tree": lsTreeOperands, "git cat-file": catFileOperands, "git show-ref": anyOperands, "git for-each-ref": anyOperands,
 }
 
@@ -492,8 +492,8 @@ func (p Prepared) enterWorkerView(ctx context.Context, tc tools.ToolContext) (fu
 }
 
 // settle projects Git's exit onto the producer contract. Read commands have
-// no effect; diff --exit-code and merge-base --is-ancestor report status 1
-// as an answer, which still publishes.
+// no effect; diff --exit-code, merge-base --is-ancestor and check-ignore
+// report status 1 as an answer, which still publishes.
 func settle(status int, err error, name string) (toolcontract.ProducerResult, error) {
 	if err != nil {
 		result := toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
@@ -507,7 +507,7 @@ func settle(status int, err error, name string) (toolcontract.ProducerResult, er
 	}
 	result := toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}
 	result.PublicationEligible = status == 0
-	if status == 1 && (name == "git diff" || name == "git merge-base") {
+	if status == 1 && (name == "git diff" || name == "git merge-base" || name == "git check-ignore") {
 		result.PublicationEligible, result.PublicationBasis = true, toolcontract.NativeComparisonPublication
 	}
 	return result, nil

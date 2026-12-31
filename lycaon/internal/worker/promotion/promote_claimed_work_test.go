@@ -80,7 +80,7 @@ func TestIncompletePromotionKeepsTheWorkerFolder(t *testing.T) {
 			testutil.FailErr(t, "match baseline", os.Chtimes(other, original.ModTime(), original.ModTime()))
 			testutil.FailErr(t, "worker change", os.WriteFile(filepath.Join(branch, paths[0]), []byte("changed\n"), 0o644))
 			task := &api.WorkerTask{ID: "job", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
-				WorkspacePath: primary, WorkerFolders: testbaseline.Folders(t, branch), WorkspaceBaselinePath: baseline,
+				WorkspacePath: primary, WorkerFolders: testbaseline.BranchWithBaseline(t, branch, baseline),
 				MergeStatus: api.WorkerMergeStatusPending, Status: api.WorkerStatusComplete,
 				Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: paths}}
 			testbaseline.RecordBranch(t, "root", primary, branch)

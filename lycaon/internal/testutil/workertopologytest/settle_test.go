@@ -3,6 +3,7 @@ package workertopologytest
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"testing"
 
@@ -247,7 +248,7 @@ func TestDispatchAndSettleCrossClaimAndContextCancel(t *testing.T) {
 			"j1": j1Result,
 			"j2": j2Result,
 		} {
-			if got, ok := completedResults[jobID]; !ok || got != want {
+			if got, ok := completedResults[jobID]; !ok || !reflect.DeepEqual(got, want) {
 				t.Fatalf("completedResults[%q] = %+v (present=%v), want %+v", jobID, got, ok, want)
 			}
 		}

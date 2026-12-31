@@ -107,11 +107,17 @@ func ambientLedgerSatisfied(jobs []api.WorkerTask, tags []grounding.WorkerSummar
 		}
 	}
 	for _, j := range jobs {
-		if j.Status == api.WorkerStatusComplete && !hasSummaryForJob(tags, j.ID) {
+		if missesSummary(tags, j) {
 			return false
 		}
 	}
 	return true
+}
+
+// missesSummary leaves out a damaged job: its outcome cannot be delivered, so
+// the coordinator could never satisfy the ledger.
+func missesSummary(tags []grounding.WorkerSummaryTag, job api.WorkerTask) bool {
+	return job.Status == api.WorkerStatusComplete && job.WorkspaceKind != api.WorkerWorkspaceKindUnreadable && !hasSummaryForJob(tags, job.ID)
 }
 
 func hasSummaryForJob(tags []grounding.WorkerSummaryTag, jobID string) bool {
@@ -302,7 +308,7 @@ func (g *AmbientGroundingCoordinator) applyOARAmbientGrounding(ctx context.Conte
 	gc.Grounding.GroundingEscalated = grounding.Flagged(g.State.Get(key), g.Config)
 	missing, workers := 0, []string{}
 	for _, job := range in.Jobs {
-		if job.Status == api.WorkerStatusComplete && !hasSummaryForJob(in.SummaryTags, job.ID) {
+		if missesSummary(in.SummaryTags, job) {
 			missing++
 			if name := g.Names.Name(ctx, job.ID); name != "" {
 				workers = append(workers, name)
