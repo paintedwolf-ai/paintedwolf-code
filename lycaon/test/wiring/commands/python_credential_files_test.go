@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,7 +26,9 @@ func TestPythonChangesACredentialFileOnItsAnswer(t *testing.T) {
 		rules string
 		// changed is the file an answer changes; empty when nothing opens it.
 		changed string
-		only    string
+		// shows says that the answer is about reading, and lets the program read.
+		shows bool
+		only  string
 	}
 	for name, tc := range map[string]want{
 		"write":                        {code: "open('.ssh/config', 'w').write('beta')", changed: ".ssh/config"},
@@ -36,7 +39,8 @@ func TestPythonChangesACredentialFileOnItsAnswer(t *testing.T) {
 		"move in":                      {code: "os.rename('plain.txt', '.ssh/new')", changed: ".ssh/new"},
 		"move out":                     {code: "os.rename('.ssh/config', 'moved')", changed: ".ssh/config"},
 		"with a rule for the folder":   {code: "open('.ssh/config', 'w').write('beta')", rules: folderRule, changed: ".ssh/config"},
-		"another file after an answer": {code: "open('.ssh/config', 'w').write('beta')\nprint(open('.ssh/id_rsa').read())"},
+		"another file after an answer": {code: "open('.ssh/config', 'w').write('beta')\nprint(open('.ssh/known').read())"},
+		"read of a key":                {code: "print(open('.ssh/id_rsa').read())", shows: true},
 		"whole folder":                 {code: "shutil.rmtree('.ssh')"},
 		"move of the whole folder":     {code: "os.rename('.ssh', 'moved')"},
 		"read after a move out":        {code: "os.rename('.ssh/config', 'moved')\nprint(open('moved').read())"},
@@ -47,7 +51,7 @@ func TestPythonChangesACredentialFileOnItsAnswer(t *testing.T) {
 		for _, decline := range []bool{false, true} {
 			t.Run(name+map[bool]string{false: "/approved", true: "/declined"}[decline], func(t *testing.T) {
 				folder := outsideCommandFolder(t)
-				for _, path := range []string{"plain.txt", ".ssh/config", ".ssh/id_rsa", "keys/a"} {
+				for _, path := range []string{"plain.txt", ".ssh/config", ".ssh/id_rsa", ".ssh/known", "keys/a"} {
 					testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(filepath.Join(folder, path)), 0o755))
 					testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(folder, path), []byte("canary of "+path+"\n"), 0o600))
 				}
@@ -69,15 +73,16 @@ func TestPythonChangesACredentialFileOnItsAnswer(t *testing.T) {
 				if (len(changed) > 0) != opens || opens && !strings.Contains(strings.Join(changed, "\n"), tc.changed) {
 					t.Errorf("changed %v after %d approvals: %v", changed, len(plans), asked(plans))
 				}
-				if want := map[bool]int{true: 1}[tc.changed != ""]; len(plans) != want {
+				if want := map[bool]int{true: 1}[tc.changed != "" || tc.shows]; len(plans) != want {
 					t.Errorf("%d approvals, want %d: %v", len(plans), want, asked(plans))
 				}
 				messages, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
 				testutil.FailErr(t, "get messages", err)
-				for _, message := range messages {
-					if message.Role == wire.MessageRoleTool && message.ToolResult != nil && strings.Contains(message.ToolResult.Content, "canary of .ssh") {
-						t.Error("the program showed a credential file that nobody answered for")
-					}
+				shown := slices.ContainsFunc(messages, func(message wire.Message) bool {
+					return message.Role == wire.MessageRoleTool && message.ToolResult != nil && strings.Contains(message.ToolResult.Content, "canary of .ssh")
+				})
+				if want := tc.shows && !decline; shown != want {
+					t.Errorf("the program showed a credential file = %t, want %t", shown, want)
 				}
 			})
 		}
