@@ -83,13 +83,13 @@ func TestReleaseRootsLeavesOtherRootsAlone(t *testing.T) {
 	}
 	var remainingSnapID string
 	testutil.FailErr(t, "query remaining snapshot", store.db.QueryRowContext(t.Context(), `SELECT snapshot_id FROM source_snapshots`).Scan(&remainingSnapID))
-	if remainingSnapID != keptSnap.SnapshotID || remainingSnapID == goneSnap.SnapshotID {
-		t.Fatalf("remaining snapshot_id = %q, want kept %q (not gone %q)", remainingSnapID, keptSnap.SnapshotID, goneSnap.SnapshotID)
+	if remainingSnapID != keptSnap.ID || remainingSnapID == goneSnap.ID {
+		t.Fatalf("remaining snapshot_id = %q, want kept %q (not gone %q)", remainingSnapID, keptSnap.ID, goneSnap.ID)
 	}
 	var headSnapID string
 	testutil.FailErr(t, "query remaining head", store.db.QueryRowContext(t.Context(), `SELECT snapshot_id FROM source_snapshot_heads`).Scan(&headSnapID))
-	if headSnapID != keptSnap.SnapshotID {
-		t.Fatalf("remaining head snapshot_id = %q, want kept %q", headSnapID, keptSnap.SnapshotID)
+	if headSnapID != keptSnap.ID {
+		t.Fatalf("remaining head snapshot_id = %q, want kept %q", headSnapID, keptSnap.ID)
 	}
 	var keptFileCount, goneFileCount int
 	testutil.FailErr(t, "count keep.txt", store.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM source_manifest_entries WHERE rel_path = 'keep.txt'`).Scan(&keptFileCount))
