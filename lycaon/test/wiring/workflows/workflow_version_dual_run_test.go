@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -94,13 +95,15 @@ func TestWorkflowVersionDualRun_Concurrent100And200Isolation(t *testing.T) {
 
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
+	plan := toolsurface.Compile([]string{"command", "summarize", "recall"}, nil)
 	noTaskReader, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 		HasGit:    true,
 	}, prompts.TurnProjection{
 		ProfileID: "worker_readonly",
-		Offered:   []string{"command", "summarize", "recall"},
+		Plan:      plan,
+		Offered:   plan.ImmediateNames(),
 	})
 	testutil.FailErr(t, "build no-task reader", err)
 	heldTaskReader, err := prompts.NewReader(prompts.HostFacts{
