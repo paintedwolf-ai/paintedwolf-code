@@ -498,7 +498,7 @@ func csharpRecoverClassMethodDeclarationFromRange(source []byte, start, end uint
 	if method == nil {
 		return nil, false
 	}
-	if !shiftNodeBytes(method, int64(start)-int64(len(prefix))) {
+	if !csharpUnwrapRecovered(method, len(prefix), start, end) {
 		return nil, false
 	}
 	statements, ok := csharpRecoverMethodBlockStatementsFromRange(source, openBrace+1, uint32(closeBrace), p, arena)
@@ -573,7 +573,7 @@ func csharpRecoverClassMemberDeclarationFromRange(source []byte, start, end uint
 	if member == nil {
 		return nil, false
 	}
-	if !shiftNodeBytes(member, int64(start)-int64(len(prefix))) {
+	if !csharpUnwrapRecovered(member, len(prefix), start, end) {
 		return nil, false
 	}
 	recomputeNodePointsFromBytes(member, source)

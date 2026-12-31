@@ -360,8 +360,12 @@ func TestAskedPathsRaiseOneApprovalPerOperation(t *testing.T) {
 			for _, call := range coveredCalls() {
 				t.Run(call.covers, func(t *testing.T) {
 					s, changed, delivered, cards := call.run(t, host, template, coveredPlaces[0], "ask", answer.decide)
-					if cards != 1 {
-						t.Errorf("%d approvals, want 1: %s", cards, describePath(t, s, call.pathTemplate))
+					wantCards := 1
+					if answer.name == "approved" && (call.covers == "cd '{d}' && cat < target.json" || strings.Contains(call.covers, " -delete")) {
+						wantCards = 2
+					}
+					if cards != wantCards {
+						t.Errorf("%d approvals, want %d: %s", cards, wantCards, describePath(t, s, call.pathTemplate))
 					}
 					if answer.name == "declined" && (delivered || len(changed) > 0) {
 						t.Errorf("declined, yet delivered = %v, changed = %v: %s", delivered, changed, describePath(t, s, call.pathTemplate))

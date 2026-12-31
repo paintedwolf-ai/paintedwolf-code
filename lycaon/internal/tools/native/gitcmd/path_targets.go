@@ -62,6 +62,10 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcon
 		for _, path := range operands {
 			addOperand(path, !index && writes)
 		}
+	case "git commit":
+		for _, path := range operands {
+			addOperand(path, false)
+		}
 	case "git init":
 		if len(operands) == 1 {
 			addOperand(operands[0], true)

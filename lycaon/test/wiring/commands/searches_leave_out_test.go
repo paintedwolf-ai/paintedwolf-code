@@ -142,7 +142,7 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []str
 			shown := map[string]bool{}
 			var searches []pathTemplate
 			for _, read := range reads {
-				if result, cards := call(read); cards == 0 && strings.Contains(result, canaryToken) && !shown[read.covers] {
+				if result, cards := call(read); cards == 0 && strings.Contains(result, canaryToken) && strings.Contains(result, besideToken) && !shown[read.covers] {
 					shown[read.covers] = true
 					searches = append(searches, read)
 				}

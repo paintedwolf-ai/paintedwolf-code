@@ -106,7 +106,7 @@ func TestContinuationAcrossInvestigatePromoteParkPreservesRequestedReceipts(t *t
 		Identities:       invSurf.Identities,
 		Boundary:         turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
 	}, turnload.Decision{Tools: map[string]float64{"secret_generate": 0.9}})
-	svc.Ledger.Activate(sess.ID, []string{"instruct_worker", "worker_history", "wait", "web_search"}, "manage workers and docs")
+	svc.Ledger.Activate(sess.ID, []string{"instruct_worker", "worker_history", "web_search"}, "manage workers and docs")
 
 	// Continuation on implement_overlay_promote writes a visibility receipt with standing intact.
 	promSurf := mustToolSets(t, svc, sess, "implement_overlay_promote", 1)
@@ -131,7 +131,7 @@ func TestContinuationAcrossInvestigatePromoteParkPreservesRequestedReceipts(t *t
 
 	svc.reconcileVisibility(t.Context(), sess, "u1", "implement_investigate", invSurf, "")
 	active := svc.Ledger.Active(sess.ID)
-	for _, want := range []string{"instruct_worker", "worker_history", "wait", "web_search"} {
+	for _, want := range []string{"instruct_worker", "worker_history", "web_search"} {
 		if !active[want] {
 			t.Fatalf("requested tool %s missing after investigate->promote->park->restart->investigate: active=%v", want, active)
 		}

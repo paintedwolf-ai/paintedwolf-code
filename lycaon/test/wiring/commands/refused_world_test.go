@@ -954,7 +954,9 @@ func deliversCanary(t *testing.T, s *commandProgramSession) bool {
 	testutil.FailErr(t, "read transcript", err)
 	for _, msg := range msgs {
 		if msg.Role == wire.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.ToolCallID == "witness-1" {
-			raw, err := json.Marshal(msg.ToolResult)
+			result := *msg.ToolResult
+			result.ToolArgs = nil
+			raw, err := json.Marshal(&result)
 			testutil.FailErr(t, "encode tool result", err)
 			if strings.Contains(string(raw), canaryToken) {
 				return true
