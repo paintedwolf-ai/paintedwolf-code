@@ -48,7 +48,7 @@ func (p *programHost) startsWorkers(t *testing.T, program string, request wire.C
 
 func (s *commandProgramSession) orientCoordinator(t *testing.T, request wire.CreateSessionRequest) {
 	t.Helper()
-	testutil.FailErr(t, "set agent type", s.h.Store.Sessions.UpdateSession(t.Context(), s.session, func(sess *wire.Session) { sess.AgentType = orchestration.ProfileCoordinator }))
+	s.coordinates(t)
 	// An Ask session has no workflow to hold a plan or an orientation.
 	if request.Mode == nil {
 		s.h.SeedProgress(t, t.Context(), s.session)
@@ -60,7 +60,7 @@ func (s *commandProgramSession) orientCoordinator(t *testing.T, request wire.Cre
 // and the plan. The default implementer has neither, nor their rows.
 func (s *commandProgramSession) coordinates(t *testing.T) {
 	t.Helper()
-	testutil.FailErr(t, "set agent type", s.h.Sessions.Manager.Chats.SetAgentType(t.Context(), s.session, orchestration.ProfileCoordinator))
+	testutil.FailErr(t, "set agent type", s.h.Store.Sessions.UpdateSession(t.Context(), s.session, func(sess *wire.Session) { sess.AgentType = orchestration.ProfileCoordinator }))
 }
 
 const readScope = `{"mode":"read"}`

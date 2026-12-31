@@ -55,7 +55,7 @@ func TestCheckContentIsWhatIsThereNow(t *testing.T) {
 
 	now := checkContent(boundary, tctx)
 	statement := recordrelations.WithStatementScope(t.Context())
-	t.Cleanup(recordrelations.StatementScopeFrom(statement).End)
+	t.Cleanup(recordrelations.StatementScopeFrom(statement).Close)
 	for step, want := range []map[progress.VerificationArtifact][2]bool{
 		{file("report.txt"): {true, true}, file("gone.txt"): {true, true}, file(".env"): {false, false}, file(".ENV"): {false, false}, file("link.txt"): {false, false}, tree: {true, true}, deployment: {false, false}},
 		{file("report.txt"): {true, false}, file("gone.txt"): {true, false}, file(".env"): {false, false}, file(".ENV"): {false, false}, file("link.txt"): {false, false}, tree: {true, false}, deployment: {false, false}},
