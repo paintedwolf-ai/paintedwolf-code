@@ -34,10 +34,6 @@ func (m *Service) compileMachine(ctx context.Context, sess *api.Session, profile
 	if err != nil {
 		return inject.Machine{}, err
 	}
-	projectDir, err := m.workspace.ActivePath(ctx, sess)
-	if err != nil {
-		return inject.Machine{}, err
-	}
 	snapshot, reach, err := m.HostResources(ctx, sess, profileID)
 	if err != nil {
 		return inject.Machine{}, err

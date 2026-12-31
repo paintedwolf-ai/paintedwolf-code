@@ -65,8 +65,6 @@ type workspaceReply struct {
 	IncompleteReasons []string `json:"incomplete_reasons,omitempty"`
 	Names             []string `json:"names,omitempty"`
 	Kind              string   `json:"kind,omitempty"`
-
-	page workspacePage
 }
 
 // Read exact keys once. The default struct decoder folds case and silently
