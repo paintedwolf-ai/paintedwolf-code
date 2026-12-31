@@ -108,7 +108,7 @@ describe("watch writes", () => {
       workflowId: "default",
       modelId: "",
       allowUnpriced: false,
-      changedFields: new Set<string>(),
+      changedFields: new Set<never>(),
     };
     const editDraft = { ...draftFromSeed(editSeed), name: "Renamed sub-cent watch" };
     expect(normalizeDraft(editDraft, folders, ["default"], true, Date.now(), editSeed)).toMatchObject({
