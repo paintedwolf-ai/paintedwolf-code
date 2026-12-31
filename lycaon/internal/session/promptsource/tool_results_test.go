@@ -111,37 +111,42 @@ type noTurnSurface struct{}
 
 func (noTurnSurface) PromptTurnSurfaceID(string) string { return "" }
 
+// A parked call still crosses post-tool policy. A refusal replaces the result
+// and with it the producer's facts; otherwise the result stays as produced.
 func TestParkedToolResultKeepsPostPolicyFactsWithoutCompletionEnrichment(t *testing.T) {
-	rs := oar.NewRuleSet([]*oar.Rule{{
-		SpecVersion: "1.0",
-		ID:          "TEST_PARKED_POST_POLICY",
-		Kind:        oar.KindPolicy,
-		Anchor:      oar.AnchorToolPost,
-		When:        `tool == "command"`,
-		Effect:      oarcore.EffectBlock,
-		Code:        policycode.GrepStoppedFiles,
-		Enforcement: "enforce",
-		OnError:     "fail_closed",
-	}})
-	pipeline := oar.NewGuardPipeline(rs, nil, oar.NewCounterStore())
-	pipeline.EnableAnchor(oar.AnchorToolPost)
-
-	policy := policyfacts.New(nil)
-	policy.SetSources(nil, nil, nil, policyfeedback.New(), nil)
-	policy.SetSurface(noTurnSurface{})
-	policy.SetPipeline(pipeline)
-	results := &ToolResults{
-		Policy:   policy,
-		Enricher: &guidance.ToolOutputEnricher{},
-	}
 	facts := guidance.ToolResultFacts{}.WithCode(policycode.ToolOutputTruncated)
 	completion := &api.ToolCompletion{Operation: "command", State: "parked", ResourceKind: "wait", ResourceID: "lease-1"}
-	_, got := results.EnrichTool(t.Context(), &api.Session{ID: "session"}, "command", nil, "waiting for program", facts, completion, 0)
-	if !got.HasCode(policycode.ToolOutputTruncated) {
-		t.Fatalf("parked result lost producer fact: %+v", got)
+	enrich := func(refusedTool string) (string, guidance.ToolResultFacts) {
+		pipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{{
+			SpecVersion: "1.0",
+			ID:          "TEST_PARKED_POST_POLICY",
+			Kind:        oar.KindPolicy,
+			Anchor:      oar.AnchorToolPost,
+			When:        `tool == "` + refusedTool + `"`,
+			Effect:      oarcore.EffectBlock,
+			Code:        policycode.GrepStoppedFiles,
+			Enforcement: "enforce",
+			OnError:     "fail_closed",
+		}}), nil, oar.NewCounterStore())
+		pipeline.EnableAnchor(oar.AnchorToolPost)
+		policy := policyfacts.New(nil)
+		policy.SetSources(nil, nil, nil, policyfeedback.New(), nil)
+		policy.SetSurface(noTurnSurface{})
+		policy.SetPipeline(pipeline)
+		results := &ToolResults{Policy: policy, Enricher: &guidance.ToolOutputEnricher{}}
+		return results.EnrichTool(t.Context(), &api.Session{ID: "session"}, "command", nil, "waiting for program", facts, completion, 0)
 	}
-	if !got.HasCode(policycode.GrepStoppedFiles) || !got.ContentReplaced || got.Outcome != api.ToolResultOutcomeRejected {
-		t.Fatalf("parked result skipped post-tool policy pipeline: %+v", got)
+
+	output, got := enrich("read")
+	if output != "waiting for program" || !reflect.DeepEqual(got, facts) {
+		t.Fatalf("permitted parked result changed: %q %+v", output, got)
+	}
+	output, got = enrich("command")
+	if output == "waiting for program" || !got.HasCode(policycode.GrepStoppedFiles) || !got.ContentReplaced || got.Outcome != api.ToolResultOutcomeRejected {
+		t.Fatalf("parked result skipped post-tool policy: %q %+v", output, got)
+	}
+	if got.HasCode(policycode.ToolOutputTruncated) {
+		t.Fatalf("refused result still states facts about the replaced output: %+v", got)
 	}
 }
 
