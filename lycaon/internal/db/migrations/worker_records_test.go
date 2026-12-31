@@ -129,13 +129,13 @@ func TestWorkerRecordsMigratesDelegationsAndLegDependencies(t *testing.T) {
 	if depCount != 1 {
 		t.Fatalf("migrated dependencies = %d, want 1", depCount)
 	}
-	var consumerTitle, producerTitle string
+	var consumerLeg, producerLeg string
 	testutil.FailErr(t, "read dependency edge direction", database.QueryRow(`
-		SELECT cw.title, pw.title
+		SELECT cw.leg_id, pw.leg_id
 		FROM worker_dependencies d
 		JOIN workers cw ON cw.id = d.worker_id
-		JOIN workers pw ON pw.id = d.producer_worker_id`).Scan(&consumerTitle, &producerTitle))
-	if consumerTitle != "Second title" || producerTitle != "First title" {
-		t.Fatalf("dependency edge = (%q -> %q), want (Second title -> First title)", consumerTitle, producerTitle)
+		JOIN workers pw ON pw.id = d.producer_worker_id`).Scan(&consumerLeg, &producerLeg))
+	if consumerLeg != "leg-b" || producerLeg != "leg-a" {
+		t.Fatalf("dependency edge = (%q -> %q), want (leg-b -> leg-a)", consumerLeg, producerLeg)
 	}
 }

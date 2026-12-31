@@ -112,8 +112,9 @@ func TestWorkerChangeSummaryBackfillAndPreservation(t *testing.T) {
 	if err := json.Unmarshal([]byte(resultJSON), &res); err != nil {
 		t.Fatalf("unmarshal WorkerResult: %v", err)
 	}
-	if res.ChangeReport == nil || res.ChangeReport.Changed == nil || res.ChangeReport.Changed.Files != 3 || res.ChangeReport.Changed.Directories != 2 || len(res.ChangeReport.Changed.Groups) != 2 {
-		t.Fatalf("job-1 changed summary = %+v, want files=3 directories=2 groups=2", res.ChangeReport)
+	// Legacy reports list files only, so no changed directory entry is counted.
+	if res.ChangeReport == nil || res.ChangeReport.Changed == nil || res.ChangeReport.Changed.Files != 3 || res.ChangeReport.Changed.Directories != 0 || len(res.ChangeReport.Changed.Groups) != 2 {
+		t.Fatalf("job-1 changed summary = %+v, want files=3 directories=0 groups=2", res.ChangeReport)
 	}
 
 	// 2. Modern summary is preserved byte-for-byte over legacy changed_paths.
