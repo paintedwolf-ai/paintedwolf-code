@@ -148,7 +148,23 @@ WHERE r.worker_id = ? ORDER BY r.ordinal;
 -- name: SettleWorkerRoundByJob :execrows
 UPDATE worker_rounds
 SET settled_at = sqlc.arg(settled_at),
-    checkpoint_id = CAST(sqlc.arg(checkpoint_id) AS TEXT),
+    checkpoint_id = CASE
+        WHEN CAST(sqlc.arg(checkpoint_id) AS TEXT) = '' AND EXISTS (
+            SELECT 1 FROM worker_jobs j
+            WHERE j.id = worker_rounds.job_id AND COALESCE(j.workspace_baseline_id, '') != ''
+        ) THEN NULL
+        ELSE CAST(sqlc.arg(checkpoint_id) AS TEXT)
+    END,
+    legacy_folder_holders = CASE
+        WHEN CAST(sqlc.arg(checkpoint_id) AS TEXT) = '' AND EXISTS (
+            SELECT 1 FROM worker_jobs j
+            WHERE j.id = worker_rounds.job_id AND COALESCE(j.workspace_baseline_id, '') != ''
+        ) THEN (
+            SELECT COUNT(*) FROM worker_jobs other
+            WHERE other.workspace_relpath = NULLIF((SELECT workspace_relpath FROM worker_jobs WHERE id = worker_rounds.job_id), '')
+        )
+        ELSE NULL
+    END,
     next_round = sqlc.narg(next_round),
     next_refused = sqlc.arg(next_refused)
 WHERE job_id = sqlc.arg(job_id) AND settled_at IS NULL;
