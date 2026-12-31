@@ -444,6 +444,50 @@ func TestGenerationRaceOnArmAndWinnerCommit(t *testing.T) {
 	})
 }
 
+// A request can show the last result before its delivery is acknowledged. The
+// acknowledgement still ends a wait for the whole set, and only then.
+func TestShownResultStillEndsWholeSetWait(t *testing.T) {
+	h := newWholeSetHarness(t, "parent-shown-before-delivery")
+	h.deps.ObserveCompletion = observeOwed(func(context.Context, string, string) (bool, error) { return false, nil })
+	h.loop.SetDeps(h.deps)
+	first := idleWorkerReading(h.sessionID, "w1", "job-1", "complete")
+	reading := workeroutcomes.ParentReading{
+		ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: h.bumpGen(), Known: true,
+		Workers:             []workeroutcomes.WorkerReading{first, parkedWorkerReading(h.sessionID, "w2", "job-2")},
+		PendingDeliveryJobs: []string{"job-1"},
+	}
+	h.setReading(reading, nil)
+	res, err := h.callWait(map[string]any{
+		"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
+		"timeout_ms": 60000,
+	})
+	testutil.FailErr(t, "arm lease", err)
+	h.loop.Cycles.OnWorkerCycleTerminal(t.Context(), h.sessionID, "job-1")
+	active, armed, err := h.awaitDB.ForSession(t.Context(), h.sessionID)
+	testutil.FailErr(t, "read wait beside a running worker", err)
+	if !armed || active.ID != res.LeaseID {
+		t.Fatalf("wait ended while job-2 was running: armed=%v lease=%q", armed, active.ID)
+	}
+
+	reading.Generation = h.bumpGen()
+	reading.Workers = []workeroutcomes.WorkerReading{first, idleWorkerReading(h.sessionID, "w2", "job-2", "complete")}
+	reading.PendingDeliveryJobs = []string{"job-2"}
+	h.setReading(reading, nil)
+	h.loop.Cycles.OnWorkerCycleTerminal(t.Context(), h.sessionID, "job-2")
+	resumed := func() int {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return len(h.resumes)
+	}
+	testutil.WaitFor(t, "the finished set ends the wait", func() bool { return resumed() > 0 })
+	h.loop.Turns.WaitForAsyncTurns(t.Context())
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.resumes) != 1 || h.resumes[0].Condition.Kind != string(WaitTriggerAllWorkersIdle) {
+		t.Fatalf("resumes = %+v, want one for the finished set", h.resumes)
+	}
+}
+
 func TestRecoverWaitLeasesWholeSetTruthfulness(t *testing.T) {
 	t.Run("parked_worker_keeps_recovered_lease_armed", func(t *testing.T) {
 		h := newWholeSetHarness(t, "parent-rec-parked")

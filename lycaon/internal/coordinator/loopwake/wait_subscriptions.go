@@ -259,7 +259,8 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 	if store == nil || strings.TrimSpace(jobID) == "" {
 		return
 	}
-	if owed, err := l.completionOwed(ctx, sessionID, jobID); err != nil || !owed {
+	owed, err := l.completionOwed(ctx, sessionID, jobID)
+	if err != nil {
 		return
 	}
 	for range maxGenerationCommitAttempts {
@@ -269,6 +270,11 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 		}
 		triggers, _ := triggersFromConditions(lease.Conditions)
 		proj, hasGen, _ := l.Cycles.WholeSetWait(ctx, sessionID, jobID)
+		// The coordinator can see a result before its delivery is acknowledged.
+		// That result wakes nothing, but a wait whose whole set has finished ends.
+		if !owed && !(proj.Known && proj.Satisfied) {
+			return
+		}
 		winner, matched := waitConditionForWake(triggers, waitMatchInput{
 			Wake: anchor.WorkerTaskFinished, CompletingJobID: jobID,
 			Worker:        l.workerName(ctx, jobID, ""),
