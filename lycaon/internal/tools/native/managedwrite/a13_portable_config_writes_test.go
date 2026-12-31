@@ -792,8 +792,9 @@ var _ = api.CheckpointKindToolApproval
 
 type a13RetentionResources struct{}
 
-func (a13RetentionResources) ReserveSpill(context.Context, int64) (func(), error) {
-	return func() {}, nil
+func (a13RetentionResources) NewKeptHold() tooloutput.KeptHold {
+	free := func(context.Context, tooloutput.KeptPart, int64) (func(), error) { return func() {}, nil }
+	return testutil.NewKeptHold(free, free)
 }
 
 func (a13RetentionResources) Reserve(context.Context, int64) (func(), error) {
