@@ -375,6 +375,37 @@ func TestSessionUntrustedContentSpawnInheritance(t *testing.T) {
 	}
 }
 
+// A start that stops after it stored the chat leaves one that the next start of the same job
+// completes, with all that a worker chat takes from its parent.
+func TestInterruptedWorkerStartKeepsOneChat(t *testing.T) {
+	ctx := t.Context()
+	store := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+	parent, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent", err)
+	testutil.FailErr(t, "mark parent untrusted", store.Evidence.SeedUntrustedContent(ctx, parent.ID))
+	request := api.SpawnChildRequest{AgentType: "implementer", Prompt: "do work", WorkerJobID: "job-1"}
+	stored, err := store.Sessions.CreateChild(ctx, parent, request)
+	testutil.FailErr(t, "store chat", err)
+
+	child, err := mgr.Workers.SpawnChild(ctx, parent.ID, request)
+	testutil.FailErr(t, "start again", err)
+	if child.ID != stored.ID || !store.Evidence.SessionUntrustedContent(child.ID) {
+		t.Fatalf("second start has chat %s (untrusted %v), want %s", child.ID, child.UntrustedContent, stored.ID)
+	}
+	messages, err := store.Transcript.GetMessages(ctx, child.ID)
+	testutil.FailErr(t, "read chat", err)
+	if len(messages) != 1 {
+		t.Fatalf("assignment was given %d times", len(messages))
+	}
+	request.WorkerJobID = "job-2"
+	other, err := mgr.Workers.SpawnChild(ctx, parent.ID, request)
+	testutil.FailErr(t, "start another job", err)
+	if other.ID == child.ID {
+		t.Fatal("two jobs share a chat")
+	}
+}
+
 func TestMergeWorkerUntrustedIntoParent(t *testing.T) {
 	ctx := context.Background()
 	store := storetest.New(t, testdbseed.DefaultProjectID)
