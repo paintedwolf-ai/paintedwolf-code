@@ -12,6 +12,21 @@ type change struct {
 	text     string
 	// opens is the table whose first own lines these are; nil for any other.
 	opens tomlPath
+	// header marks an insertion that begins with a table header. A line of the
+	// table before it, inserted at the same place, comes first.
+	header bool
+}
+
+// place orders changes by where they stand.
+func (c change) place(other change) int {
+	switch {
+	case c.from != other.from || c.header == other.header:
+		return cmp.Compare(c.from, other.from)
+	case c.header:
+		return 1
+	default:
+		return -1
+	}
 }
 
 // tomlEditor collects the changes to a TOML document. Tables are found by the
@@ -40,7 +55,7 @@ func (e *editor) tomlText(doc *tomlDocument, write tomlWriter, was, now *Value) 
 // apply returns the range with its changes made. Lines inserted inside a range
 // that leaves come after it.
 func (t *tomlEditor) apply(changes []change, from, to int) string {
-	slices.SortStableFunc(changes, func(a, b change) int { return cmp.Compare(a.from, b.from) })
+	slices.SortStableFunc(changes, change.place)
 	var out strings.Builder
 	at := from
 	for i := 0; i < len(changes); i++ {
@@ -301,7 +316,7 @@ func (t *tomlEditor) add(path tomlPath, m Member) error {
 		if len(t.doc.statements) == 0 && strings.TrimSpace(t.edit.text) == "" {
 			text = strings.TrimPrefix(text, t.edit.newline)
 		}
-		t.insert(end, text)
+		t.insertSection(end, text)
 		return err
 	}
 	return t.addLine(path, m, header, list)
@@ -323,6 +338,11 @@ func (t *tomlEditor) sections(keys []string, v *Value) (string, error) {
 }
 
 func (t *tomlEditor) insert(at int, text string) { t.replace(at, at, text) }
+
+// insertSection inserts text that begins with a table header.
+func (t *tomlEditor) insertSection(at int, text string) {
+	t.changes = append(t.changes, change{from: at, to: at, text: text, header: true})
+}
 
 // addLine states a new single-line member after the table's other lines.
 func (t *tomlEditor) addLine(path tomlPath, m Member, header int, list []int) error {
@@ -364,7 +384,7 @@ func (t *tomlEditor) open(path tomlPath, at int, line string) {
 	if len(path) > 0 {
 		line = "[" + tomlDotted(path.keys()) + "]" + t.edit.newline + line
 	}
-	t.changes = append(t.changes, change{from: at, to: at, text: line + t.edit.newline, opens: append(tomlPath{}, path...)})
+	t.changes = append(t.changes, change{from: at, to: at, text: line + t.edit.newline, opens: append(tomlPath{}, path...), header: len(path) > 0})
 }
 
 // elements edits an array of tables.
@@ -401,7 +421,7 @@ func (t *tomlEditor) elements(path tomlPath, was, now *Value) error {
 			return err
 		}
 		list := t.below(path)
-		t.insert(t.edit.nextLine(t.doc.statements[list[len(list)-1]].to), text)
+		t.insertSection(t.edit.nextLine(t.doc.statements[list[len(list)-1]].to), text)
 	}
 	return nil
 }

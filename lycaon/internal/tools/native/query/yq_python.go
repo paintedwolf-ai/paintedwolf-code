@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
 )
 
 // pythonYqFlags are spellings only python yq (jq over YAML) has. Any of them

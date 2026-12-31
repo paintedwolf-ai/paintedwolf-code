@@ -302,6 +302,19 @@ func TestEditTOMLOpensAnImpliedTableOnce(t *testing.T) {
 	}
 }
 
+// A line added after a new table still goes to the table it was added to.
+func TestEditTOMLKeepsLinesAboveNewTables(t *testing.T) {
+	for _, tc := range []struct{ src, query, want string }{
+		{"a = 1\n", ".t = {x: 1} | .b = 2", "a = 1\nb = 2\n\n[t]\nx = 1\n"},
+		{"[a]\nz = 1\n", ".a.t = {x: 1} | .a.y = 2", "[a]\nz = 1\ny = 2\n\n[a.t]\nx = 1\n"},
+		{"[p]\nz = 1\n[a.sub]\nz = 1\n", ".a.x = 1 | .p.y = 2", "[p]\nz = 1\ny = 2\n[a]\nx = 1\n\n[a.sub]\nz = 1\n"},
+	} {
+		if got := mustEdit(t, "a.toml", tc.src, tc.query); got != tc.want {
+			t.Errorf("%s gave:\n%s\nwant:\n%s", tc.query, got, tc.want)
+		}
+	}
+}
+
 // Whatever format a file has, a text that has to be found in it again is
 // written in a spelling its readers know, also as a part of a longer text; a
 // key cannot be. A new format needs a sample here.
