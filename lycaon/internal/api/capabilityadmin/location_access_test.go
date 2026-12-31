@@ -38,6 +38,12 @@ func TestLocationAccessFollowsLiveSavedApprovals(t *testing.T) {
 	if access == nil || access.Mode != "write" || access.Tree || access.Path != file || access.Scope != "chat" || access.ExpiresAt == nil {
 		t.Fatalf("saved access = %+v", access)
 	}
+	// An exact location query on the parent directory must ignore the child file
+	// write grant and resolve only the project read grant on anchor itself.
+	exactDir := inventory.SourceLocationAccess("current", "project", anchor, true)
+	if exactDir == nil || exactDir.Mode != "read" || !exactDir.Tree || exactDir.Scope != "project" || exactDir.Path != anchor {
+		t.Fatalf("exact directory access leaked child grant: %+v", exactDir)
+	}
 	gate.grants = gate.grants[:4]
 	access = inventory.SourceLocationAccess("current", "project", file, true)
 	if access == nil || access.Mode != "read" || !access.Tree || access.Scope != "project" {

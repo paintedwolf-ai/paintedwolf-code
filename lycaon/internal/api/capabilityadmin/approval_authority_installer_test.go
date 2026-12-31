@@ -16,6 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -359,6 +361,68 @@ func TestAllFourAuthorityKindsInstallAndRollback(t *testing.T) {
 		t.Fatal("expected trust_destination without LLMService to fail")
 	}
 	testutil.FailErr(t, "rollback trust_destination", s.RollbackApprovalOption(t.Context(), "cp-trust", trustOpt))
+
+	// With a configured LLMService, trust_destination installs, preserves unchanged
+	// repeat installs, ignores mismatched checkpoint rollbacks, and withdraws on
+	// both matched RollbackApprovalOption and the returned undo closure.
+	llmDir := t.TempDir()
+	catalog, err := llm.NewProviderCatalogAt(filepath.Join(llmDir, "providers.local.yaml"))
+	testutil.FailErr(t, "load provider catalog", err)
+	creds := credentialstest.Open(t, filepath.Join(llmDir, "vault.age"))
+	registry, err := llm.NewRegistry(t.Context(), catalog, creds, nil)
+	testutil.FailErr(t, "create provider registry", err)
+	llmSvc := &llm.Service{Catalog: catalog, Registry: registry, Credentials: creds}
+	t.Cleanup(func() {
+		testutil.FailErr(t, "close llm service", llmSvc.Close(context.WithoutCancel(t.Context())))
+	})
+	var providerID, destID string
+	for _, entry := range catalog.List() {
+		if d := entry.SecretDestinationID(); d != "" && !entry.SecretScreenTrusted() {
+			providerID, destID = entry.ID, d
+			break
+		}
+	}
+	if providerID == "" {
+		t.Fatal("catalog has no untrusted provider destination for trust_destination test")
+	}
+	s.LLMService = llmSvc
+	configuredTrust := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{{
+		Kind: hitl.AuthorityTrustDestination,
+		TrustDestination: &hitl.TrustDestinationDelta{
+			ProviderID: providerID, DestinationID: destID, Label: "Provider",
+		},
+	}}}
+	undoTrust, err := s.InstallApprovalOption(t.Context(), "cp-trust-1", configuredTrust)
+	testutil.FailErr(t, "install configured trust_destination", err)
+	if entry, ok := catalog.Get(providerID); !ok || !entry.SecretScreenTrusted() || entry.SecretScreenTrustOperation != "cp-trust-1" {
+		t.Fatalf("after install: ok=%v entry=%+v", ok, entry)
+	}
+	// Repeat install under another checkpoint is unchanged and must not steal ownership.
+	undoRepeat, err := s.InstallApprovalOption(t.Context(), "cp-trust-other", configuredTrust)
+	testutil.FailErr(t, "repeat install trust_destination", err)
+	undoRepeat()
+	if entry, ok := catalog.Get(providerID); !ok || !entry.SecretScreenTrusted() || entry.SecretScreenTrustOperation != "cp-trust-1" {
+		t.Fatalf("repeat undo withdrew original trust: ok=%v entry=%+v", ok, entry)
+	}
+	// Mismatched checkpoint rollback leaves trust intact; matched rollback withdraws it.
+	testutil.FailErr(t, "foreign rollback trust_destination", s.RollbackApprovalOption(t.Context(), "cp-trust-other", configuredTrust))
+	if entry, ok := catalog.Get(providerID); !ok || !entry.SecretScreenTrusted() {
+		t.Fatalf("foreign rollback withdrew trust: ok=%v entry=%+v", ok, entry)
+	}
+	testutil.FailErr(t, "matched rollback trust_destination", s.RollbackApprovalOption(t.Context(), "cp-trust-1", configuredTrust))
+	if entry, ok := catalog.Get(providerID); !ok || entry.SecretScreenTrusted() {
+		t.Fatalf("matched rollback left trust active: ok=%v entry=%+v", ok, entry)
+	}
+	// Re-install and verify the returned undo withdraws it.
+	undoTrust, err = s.InstallApprovalOption(t.Context(), "cp-trust-2", configuredTrust)
+	testutil.FailErr(t, "re-install configured trust_destination", err)
+	if entry, ok := catalog.Get(providerID); !ok || !entry.SecretScreenTrusted() {
+		t.Fatalf("re-install did not set trust: ok=%v entry=%+v", ok, entry)
+	}
+	undoTrust()
+	if entry, ok := catalog.Get(providerID); !ok || entry.SecretScreenTrusted() {
+		t.Fatalf("returned undo left trust active: ok=%v entry=%+v", ok, entry)
+	}
 }
 
 func TestMigratedOldShapeApprovalsReplaySameAuthority(t *testing.T) {

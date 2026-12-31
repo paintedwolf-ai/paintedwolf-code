@@ -45,6 +45,27 @@ func TestCheckpointResolutionStaysWithinItsSession(t *testing.T) {
 			t.Fatalf("%s %s: %d %s", tc.method, tc.path, resp.Code, resp.Body.String())
 		}
 	}
+	// Create a second existing session and verify it cannot resolve or unlock
+	// the first session's pending checkpoint.
+	createResp := request(http.MethodPost, "", `{"posture":"build","project_id":"`+session.ProjectID+`"}`)
+	if createResp.Code != http.StatusCreated && createResp.Code != http.StatusOK {
+		t.Fatalf("create second session: %d %s", createResp.Code, createResp.Body.String())
+	}
+	var otherSession wire.Session
+	testutil.FailErr(t, "decode second session", json.Unmarshal(createResp.Body.Bytes(), &otherSession))
+	if otherSession.ID == "" || otherSession.ID == session.ID {
+		t.Fatalf("invalid second session: %+v", otherSession)
+	}
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPost, resolve, `{"kind":"tool_approval","action":"reject"}`},
+		{http.MethodPost, resolve + "/unlock-challenges", `{"window_label":"main","option_id":"approve_current_action"}`},
+	} {
+		resp := request(tc.method, otherSession.ID+tc.path, tc.body)
+		if resp.Code != http.StatusNotFound {
+			t.Fatalf("existing foreign session %s %s: status=%d body=%s, want 404", tc.method, tc.path, resp.Code, resp.Body.String())
+		}
+	}
+
 	list := func() []wire.CheckpointEvent {
 		resp := request(http.MethodGet, session.ID+"/checkpoints?kind=tool_approval", "")
 		var result wire.CheckpointListResponse
