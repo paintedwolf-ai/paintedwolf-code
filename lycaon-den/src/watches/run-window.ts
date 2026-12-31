@@ -79,7 +79,7 @@ export class RunWindow {
     recentlyEndedRuns.sort((a, b) => compareRunTime(b.ended_at ?? b.created_at, a.ended_at ?? a.created_at) || b.run_id.localeCompare(a.run_id));
     const standing = watches.map((watch) => {
       const rows = recent.get(watch.watch_id) ?? [];
-      rows.sort((a, b) => priority(b) - priority(a) || compareRunTime(b.scheduled_at, a.scheduled_at) || b.run_id.localeCompare(a.run_id));
+      rows.sort((a, b) => compareRunTime(b.scheduled_at, a.scheduled_at) || b.run_id.localeCompare(a.run_id));
       return { ...watch, active_run: rows.find(priority), recent_runs: rows };
     });
     return { standing, outstandingRuns, recentlyEndedRuns };
