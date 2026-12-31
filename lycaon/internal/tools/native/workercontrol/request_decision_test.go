@@ -14,42 +14,14 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
-	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-type fakeVisualStore struct {
-	visual.Store
-	root  string
-	items map[string]string
-}
-
-func (f fakeVisualStore) Resolve(_ context.Context, rootSessionID, artifactID string) visual.Resolution {
-	if rootSessionID != f.root {
-		return visual.Absent(visual.AbsenceForeign)
-	}
-	if mime, ok := f.items[artifactID]; ok {
-		return visual.Present(api.VisualArtifact{ID: artifactID, Mime: mime}, nil)
-	}
-	return visual.Absent(visual.AbsenceNotFound)
-}
-
-type fakeDecisionRecorder struct {
-	request api.WorkerDecisionRequest
-	calls   int
-}
-
-func (f *fakeDecisionRecorder) Put(_ context.Context, request api.WorkerDecisionRequest) error {
-	f.request = request
-	f.calls++
-	return nil
-}
 
 // Nothing sits above an addressed session to answer, so the refusal points at
 // the user rather than parking a job that no coordinator will wake.
 func TestRequestDecisionRejectsAddressedSession(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	rec := &fakeDecisionRecorder{}
+	rec := &workertools.StubDecisionRecorder{}
 	testutil.FailErr(t, "register", native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{Recorder: rec}))
 	_, err := reg.Run(context.Background(), workertools.RequestDecisionTool, map[string]any{
 		"question": "Refactor or work around?",
@@ -61,14 +33,14 @@ func TestRequestDecisionRejectsAddressedSession(t *testing.T) {
 	if !errors.As(err, &reject) || reject.Code != policycode.RequestDecisionAddressedSession {
 		t.Fatalf("err = %v want REQUEST_DECISION_ADDRESSED_SESSION", err)
 	}
-	if rec.calls != 0 {
-		t.Fatalf("recorder called %d times from an addressed session", rec.calls)
+	if rec.Calls != 0 {
+		t.Fatalf("recorder called %d times from an addressed session", rec.Calls)
 	}
 }
 
 func TestRequestDecisionRecords(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	rec := &fakeDecisionRecorder{}
+	rec := &workertools.StubDecisionRecorder{}
 	testutil.FailErr(t, "register", native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{Recorder: rec}))
 	out, err := reg.Run(context.Background(), "request_decision", map[string]any{
 		"question":      "Refactor the shared type or work around it?",
@@ -86,7 +58,7 @@ func TestRequestDecisionRecords(t *testing.T) {
 	if !strings.Contains(out, `"question":"Refactor the shared type or work around it?"`) {
 		t.Fatalf("structured result missing question: %q", out)
 	}
-	if rec.calls != 1 || rec.request.ChildSessionID != "child-1" || len(rec.request.Options) != 2 || rec.request.BlockerClass != api.WorkerBlockerSandbox {
+	if rec.Calls != 1 || rec.Request.ChildSessionID != "child-1" || len(rec.Request.Options) != 2 || rec.Request.BlockerClass != api.WorkerBlockerSandbox {
 		t.Fatalf("recorder = %+v", rec)
 	}
 
@@ -95,10 +67,10 @@ func TestRequestDecisionRecords(t *testing.T) {
 	const second = "22222222-2222-4222-8222-222222222222"
 	wantIDs := []string{first, second}
 	cmpReg := tools.NewDefaultRegistry()
-	cmpRec := &fakeDecisionRecorder{}
-	cmpStore := fakeVisualStore{
-		root:  "parent-1",
-		items: map[string]string{first: "image/png", second: "image/webp"},
+	cmpRec := &workertools.StubDecisionRecorder{}
+	cmpStore := workertools.StubVisualStore{
+		Root:  "parent-1",
+		Items: map[string]string{first: "image/png", second: "image/webp"},
 	}
 	testutil.FailErr(t, "register with artifacts", native.RegisterRequestDecisionTool(cmpReg, workertools.RequestDecisionDeps{
 		Recorder:      cmpRec,
@@ -117,7 +89,7 @@ func TestRequestDecisionRecords(t *testing.T) {
 		},
 	})
 	testutil.FailErr(t, "run with comparison artifacts", err)
-	if cmpRec.calls != 1 || cmpRec.request.ArtifactID != "" || !slices.Equal(cmpRec.request.ArtifactIDs, wantIDs) {
+	if cmpRec.Calls != 1 || cmpRec.Request.ArtifactID != "" || !slices.Equal(cmpRec.Request.ArtifactIDs, wantIDs) {
 		t.Fatalf("comparison recorder = %+v, want ArtifactIDs=%v", cmpRec, wantIDs)
 	}
 	var reply struct {
@@ -132,7 +104,7 @@ func TestRequestDecisionRecords(t *testing.T) {
 
 func TestRequestDecisionDefaultsBlockerClass(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	rec := &fakeDecisionRecorder{}
+	rec := &workertools.StubDecisionRecorder{}
 	testutil.FailErr(t, "register", native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{Recorder: rec}))
 	_, err := reg.Run(context.Background(), "request_decision", map[string]any{
 		"question": "q",
@@ -143,14 +115,14 @@ func TestRequestDecisionDefaultsBlockerClass(t *testing.T) {
 			WorkerJobID:     "job-1"},
 	})
 	testutil.FailErr(t, "run", err)
-	if rec.request.BlockerClass != api.WorkerBlockerDecision {
-		t.Fatalf("blockerClass = %q", rec.request.BlockerClass)
+	if rec.Request.BlockerClass != api.WorkerBlockerDecision {
+		t.Fatalf("blockerClass = %q", rec.Request.BlockerClass)
 	}
 }
 
 func TestRequestDecisionValidation(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register", native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{Recorder: &fakeDecisionRecorder{}}))
+	testutil.FailErr(t, "register", native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{Recorder: &workertools.StubDecisionRecorder{}}))
 	cases := []struct {
 		name string
 		args map[string]any
@@ -193,9 +165,9 @@ func TestDecisionAttachmentsCannotDisappearDuringParsing(t *testing.T) {
 		fourth = "44444444-4444-4444-8444-444444444444"
 		fifth  = "55555555-5555-4555-8555-555555555555"
 	)
-	store := fakeVisualStore{
-		root:  "parent",
-		items: map[string]string{first: "image/png", second: "image/png"},
+	store := workertools.StubVisualStore{
+		Root:  "parent",
+		Items: map[string]string{first: "image/png", second: "image/png"},
 	}
 	cases := []struct {
 		name       string
@@ -220,7 +192,7 @@ func TestDecisionAttachmentsCannotDisappearDuringParsing(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := tools.NewDefaultRegistry()
-			rec := &fakeDecisionRecorder{}
+			rec := &workertools.StubDecisionRecorder{}
 			testutil.FailErr(t, "register decision", native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{
 				Recorder:      rec,
 				Artifacts:     store,
@@ -236,8 +208,8 @@ func TestDecisionAttachmentsCannotDisappearDuringParsing(t *testing.T) {
 					WorkerJobID:     "job"},
 			})
 			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) || reject.Code != tc.wantCode || rec.calls != 0 {
-				t.Fatalf("args=%v err=%v want code=%s calls=%d", tc.attachment, err, tc.wantCode, rec.calls)
+			if !errors.As(err, &reject) || reject.Code != tc.wantCode || rec.Calls != 0 {
+				t.Fatalf("args=%v err=%v want code=%s calls=%d", tc.attachment, err, tc.wantCode, rec.Calls)
 			}
 			if tc.wantCode == policycode.RequestDecisionArtifactArity && reject.Data["count"] != tc.wantCount {
 				t.Fatalf("arity count = %v, want %d", reject.Data["count"], tc.wantCount)
@@ -247,7 +219,7 @@ func TestDecisionAttachmentsCannotDisappearDuringParsing(t *testing.T) {
 
 	// Valid pair control succeeds and records both IDs in order.
 	reg := tools.NewDefaultRegistry()
-	rec := &fakeDecisionRecorder{}
+	rec := &workertools.StubDecisionRecorder{}
 	testutil.FailErr(t, "register valid pair", native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{
 		Recorder:      rec,
 		Artifacts:     store,
@@ -261,7 +233,7 @@ func TestDecisionAttachmentsCannotDisappearDuringParsing(t *testing.T) {
 		Identity: tools.InvocationIdentity{SessionID: "child", ParentSessionID: "parent", WorkerJobID: "job"},
 	})
 	testutil.FailErr(t, "valid pair control", err)
-	if rec.calls != 1 || !slices.Equal(rec.request.ArtifactIDs, []string{first, second}) {
+	if rec.Calls != 1 || !slices.Equal(rec.Request.ArtifactIDs, []string{first, second}) {
 		t.Fatalf("valid pair recorder = %+v", rec)
 	}
 }
@@ -269,12 +241,12 @@ func TestDecisionAttachmentsCannotDisappearDuringParsing(t *testing.T) {
 // No options asks an open question; the request records with none.
 func TestRequestDecisionRecordsOpenQuestion(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	rec := &fakeDecisionRecorder{}
+	rec := &workertools.StubDecisionRecorder{}
 	testutil.FailErr(t, "register", native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{Recorder: rec}))
 	_, err := reg.Run(context.Background(), workertools.RequestDecisionTool, map[string]any{"question": "Which encoding does the caller expect?"},
 		tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "child-1", ParentSessionID: "parent-1", WorkerJobID: "job-1"}})
 	testutil.FailErr(t, "open question", err)
-	if rec.calls != 1 || len(rec.request.Options) != 0 || rec.request.Question != "Which encoding does the caller expect?" {
-		t.Fatalf("recorded %+v (%d calls)", rec.request, rec.calls)
+	if rec.Calls != 1 || len(rec.Request.Options) != 0 || rec.Request.Question != "Which encoding does the caller expect?" {
+		t.Fatalf("recorded %+v (%d calls)", rec.Request, rec.Calls)
 	}
 }
