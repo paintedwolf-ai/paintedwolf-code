@@ -26,6 +26,9 @@ func assertEveryMatchCarriesAGenericShape(t *testing.T, _ string) {
 	t.Helper()
 	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "secretmatch.BuildMatcher", err)
+	fingerprinter, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("k", 32)))
+	testutil.FailErr(t, "secretmatch.NewFingerprinter", err)
+	matcher.SetFingerprinter(fingerprinter)
 
 	const (
 		catalogSecret   = "AKIAQYJK5TXV4NZR7SGB"
