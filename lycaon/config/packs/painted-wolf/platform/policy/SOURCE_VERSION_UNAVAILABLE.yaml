@@ -12,10 +12,13 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:source_history
 message: content for source version is unavailable
 what: Content for source version is unavailable{% if paintedwolf.side %} on the {{ paintedwolf.side }} side ({{ paintedwolf.state }}){% endif %} — {{ paintedwolf.detail }}.
-cause: The version is recorded in the ledger, but its exact bytes were not captured or are no longer addressable.
-why: Large files, binary content, and metadata-only observations retain ledger coordinates without content blobs.
-fix: Inspect metadata via mode effects or lines instead of requesting content.
-instead: Branch on Code; query metadata instead of content
+cause: >-
+  {% if paintedwolf.state == "binary" %}The recorded version holds binary content rather than addressable text.{% else %}{% if paintedwolf.side %}The recorded version on the {{ paintedwolf.side }} side does not have addressable text bytes available.{% else %}Either the session has no configured source ledger, or the recorded version does not have addressable text bytes (for example, binary, oversized, or metadata-only content).{% endif %}{% endif %}
+why: >-
+  {% if paintedwolf.state == "binary" %}Binary versions cannot be diffed or restored as text.{% else %}Restoring or diffing exact content requires both an active source ledger and addressable text bytes for the requested version.{% endif %}
+fix: >-
+  {% if paintedwolf.state == "binary" %}Inspect file metadata with source_history (mode effects) when a ledger is active, or inspect the binary file directly instead of requesting text content.{% else %}When a source ledger is configured for this session, inspect recorded metadata with source_history (mode effects) instead of requesting content; if no ledger is configured, treat recorded history as unavailable and rely on current files or offered Git history tools.{% endif %}
+instead: Branch on Code; check ledger availability before querying metadata
 x-paintedwolf-scenarios:
   - id: default
     vars:
@@ -29,3 +32,8 @@ x-paintedwolf-scenarios:
       state: binary
       profile: implement
       tool: source_history
+  - id: restore_without_ledger
+    vars:
+      detail: the source ledger is not configured for this session
+      profile: implement
+      tool: restore_version
