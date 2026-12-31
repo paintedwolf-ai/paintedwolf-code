@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
@@ -119,7 +120,11 @@ func (s *SQLStore) CompleteJob(ctx context.Context, delivery resultDelivery, id 
 	if alreadyOrphaned {
 		mergeStatus = api.WorkerMergeStatusOrphaned
 	}
-	if !suspended {
+	if suspended {
+		if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerQuestion, id); err != nil {
+			return JobCompletion{}, err
+		}
+	} else {
 		resultID := uuid.NewString()
 		if err := q.InsertWorkerResult(ctx, db.InsertWorkerResultParams{
 			ID: resultID, WorkerJobID: id, Status: "complete", ResultJson: resultJSON,
@@ -160,6 +165,11 @@ func (s *SQLStore) CompleteJob(ctx context.Context, delivery resultDelivery, id 
 		}
 		if alreadyOrphaned {
 			if err := disposeWorkerRound(ctx, q, id, api.WorkerMergeStatusOrphaned, ""); err != nil {
+				return JobCompletion{}, err
+			}
+		}
+		if !next.coordinatorKnows {
+			if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerResult, id); err != nil {
 				return JobCompletion{}, err
 			}
 		}
@@ -296,6 +306,9 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 			return false, settlementOutcome{}, err
 		}
 	}
+	if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerResult, claimed.ID); err != nil {
+		return false, settlementOutcome{}, err
+	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, claimed.ID); err != nil {
 		return false, settlementOutcome{}, err
 	}
@@ -315,6 +328,9 @@ func endJobTx(ctx context.Context, tx *sql.Tx, q *db.Queries, finish questionled
 		return err
 	}
 	if err := q.DeleteWorkerDecisionByJob(ctx, finish.JobID); err != nil {
+		return err
+	}
+	if err := owedresults.WithdrawQuestionTx(ctx, tx, finish.JobID); err != nil {
 		return err
 	}
 	at := timelayout.Format(now)

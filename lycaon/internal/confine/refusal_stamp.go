@@ -2,6 +2,7 @@ package confine
 
 import (
 	"net"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -21,6 +22,8 @@ type RefusalContext struct {
 	// FailedStages are the finished invocation's failed stage command lines;
 	// empty while it runs.
 	FailedStages []string
+	// FailedExecutable is the argv[0] of a single failed stage.
+	FailedExecutable string
 	// SucceededStages are the command lines of stages that completed with exit 0.
 	SucceededStages []string
 	// Running reports an invocation observed before it ended.
@@ -74,6 +77,15 @@ func AttributeRefusal(b Boundary, context RefusalContext) StampedRefusal {
 	out.Observation.TerminationReason = context.TerminationReason
 	out.Observation.SettledProcesses = context.SettledProcesses
 	out.Observation.Refusals = context.Refusals
+	if context.FailedExecutable != "" && len(context.FailedStages) == 1 && !context.Running {
+		reader := filepath.Base(context.FailedExecutable)
+		for _, refusal := range context.Refusals.Refusals {
+			if refusal.Recovery == RecoverCredentialStore && (refusal.Process == "" || filepath.Base(refusal.Process) == reader) {
+				out.Observation.FailedCredentialReaders = []string{reader}
+				break
+			}
+		}
+	}
 	if len(context.GitTransports) > 0 {
 		out.Observation.GitTransports = make([]GitTransportObservation, len(context.GitTransports))
 		for i, tr := range context.GitTransports {

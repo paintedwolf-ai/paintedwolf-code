@@ -172,7 +172,7 @@ func TestBrokerAgentVerifyGitHelperPositiveAndNegativeControls(t *testing.T) {
 }
 
 func TestBrokerAgentVerifyGitHelperGuards(t *testing.T) {
-	callGuard := func(agent *brokerAgent, query *launchbroker.GitHelperQuery) launchbroker.Event {
+	checkGuard := func(agent *brokerAgent, query *launchbroker.GitHelperQuery) {
 		t.Helper()
 		pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
 		if err != nil {
@@ -180,17 +180,20 @@ func TestBrokerAgentVerifyGitHelperGuards(t *testing.T) {
 		}
 		client := os.NewFile(uintptr(pair[0]), "guard-client")
 		defer func() { _ = client.Close() }()
+		before := agent.helperVerifications
 		agent.verifyGitHelper(query, pair[1])
 		ev, err := launchbroker.ReadEvent(client)
 		if err != nil {
 			t.Fatalf("ReadEvent: %v", err)
 		}
-		return ev
+		agent.mu.Lock()
+		defer agent.mu.Unlock()
+		if ev.Error == "" || ev.GitHelper != nil || agent.helperVerifications != before {
+			t.Fatalf("expected refusal without a helper check: event=%+v checks=%d, previously %d", ev, agent.helperVerifications, before)
+		}
 	}
 
-	if ev := callGuard(&brokerAgent{calls: map[int]*brokerCall{}}, nil); ev.Error != "missing git helper query" {
-		t.Fatalf("nil query error = %q, want %q", ev.Error, "missing git helper query")
-	}
+	checkGuard(&brokerAgent{}, nil)
 
 	validQuery := &launchbroker.GitHelperQuery{
 		PeerPID:     os.Getpid(),
@@ -199,13 +202,8 @@ func TestBrokerAgentVerifyGitHelperGuards(t *testing.T) {
 		HelperPath:  "/bin/true",
 		GitBinary:   "/bin/sh",
 	}
-	if ev := callGuard(&brokerAgent{closing: true, calls: map[int]*brokerCall{}}, validQuery); ev.Error != "broker is closing" {
-		t.Fatalf("closing error = %q, want %q", ev.Error, "broker is closing")
-	}
-
-	if ev := callGuard(&brokerAgent{helperVerifications: maxConcurrentHelperVerifications, calls: map[int]*brokerCall{}}, validQuery); ev.Error != "broker git helper verification limit reached" {
-		t.Fatalf("limit error = %q, want %q", ev.Error, "broker git helper verification limit reached")
-	}
+	checkGuard(&brokerAgent{closing: true}, validQuery)
+	checkGuard(&brokerAgent{helperVerifications: maxConcurrentHelperVerifications}, validQuery)
 }
 
 const gitHelperPeerFixture = "PW_GIT_HELPER_PEER_FIXTURE"

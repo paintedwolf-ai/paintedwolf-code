@@ -7,12 +7,14 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -53,6 +55,7 @@ type LocalWorkerPoller struct {
 	sem              chan struct{}
 	capacityWake     chan struct{}
 	inflight         sync.WaitGroup
+	maintaining      atomic.Bool
 	cancelMu         sync.Mutex
 	cancels          map[string]*pollerExecution
 	abortReasons     map[string]bgprocess.TerminationReason
@@ -178,9 +181,7 @@ func (p *LocalWorkerPoller) Run(ctx context.Context) error {
 		wakes = source.Wakes()
 		asking.Go(func() { p.Outcomes.deliverCommitted(unlabelled, wakes.Outcomes) })
 	}
-	if err := p.maintain(ctx); err != nil {
-		workerPollerLog.Warn("worker queue maintenance failed", "error", err)
-	}
+	p.startMaintenance(ctx)
 	p.claimAvailable(ctx)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -201,9 +202,7 @@ func (p *LocalWorkerPoller) Run(ctx context.Context) error {
 			p.claimAvailable(ctx)
 		case <-ticker.C:
 			tick.Wake()
-			if err := p.maintain(ctx); err != nil {
-				workerPollerLog.Warn("worker queue maintenance failed", "error", err)
-			}
+			p.startMaintenance(ctx)
 			p.claimAvailable(ctx)
 		}
 	}
@@ -243,9 +242,31 @@ func (p *LocalWorkerPoller) settlePending(ctx context.Context) error {
 	return delivered
 }
 
+// startMaintenance renews the live claims and runs one round of maintenance beside
+// the claim loop: a round waits for the programs of the workers that it settles. While
+// one still runs, no other is started.
+func (p *LocalWorkerPoller) startMaintenance(ctx context.Context) {
+	p.renewActiveClaims(ctx)
+	if !p.maintaining.CompareAndSwap(false, true) {
+		return
+	}
+	p.inflight.Add(1)
+	go func() {
+		defer p.inflight.Done()
+		defer p.notifyCapacity() // a round can free workers to claim
+		defer p.maintaining.Store(false)
+		if err := p.maintain(ctx); err != nil {
+			workerPollerLog.Warn("worker queue maintenance failed", "error", err)
+		}
+	}()
+}
+
 func (p *LocalWorkerPoller) maintain(ctx context.Context) error {
 	// Renew live claims before the expiry sweep after scheduling pauses.
 	p.renewActiveClaims(ctx)
+	if err := workspace.RecoverHeldBranches(ctx); err != nil {
+		workerPollerLog.Warn("worker folder stays held", "error", err)
+	}
 	recovered, err := p.Queue.RecoverExpiredClaims(ctx)
 	p.fanOutRecovered(ctx, recovered)
 	p.Quiet.Check(ctx)

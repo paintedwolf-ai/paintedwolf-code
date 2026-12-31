@@ -22,10 +22,10 @@ func TestAppendOnceAcceptsOnlyTheStoredMessageAgain(t *testing.T) {
 		Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
 	}
 	for range 2 {
-		testutil.FailErr(t, "append the message", svc.AppendOnce(t.Context(), sess.ID, msg))
+		testutil.FailErr(t, "append the message", svc.AppendOnce(t.Context(), sess.ID, msg, nil))
 	}
 	msg.Content = "another result"
-	if err := svc.AppendOnce(t.Context(), sess.ID, msg); !errors.Is(err, store.ErrDuplicateMessageID) {
+	if err := svc.AppendOnce(t.Context(), sess.ID, msg, nil); !errors.Is(err, store.ErrDuplicateMessageID) {
 		t.Fatalf("another message under the same ID: %v", err)
 	}
 	stored, err := repos.Transcript.GetMessages(t.Context(), sess.ID)

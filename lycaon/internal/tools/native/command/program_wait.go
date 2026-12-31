@@ -88,6 +88,15 @@ func waitForSessionJobs(ctx context.Context, jobs *SessionJobs, request commandp
 			exact[i] = handle
 		}
 	}
+	switch {
+	case named:
+		defer request.HoldJobs(request.Argv[len(request.Argv)-len(references):], exact)()
+	case next && len(exact) > 0:
+		// Argv holds only wait and its option.
+		defer request.HoldJobs(request.Argv[1:2], []string{request.Argv[1].Value + " " + strings.Join(exact, " ")})()
+	case len(exact) > 0:
+		defer request.HoldBareWait(request.Argv[0], exact)()
+	}
 	statement := strings.Join(request.Argv.Values(), " ")
 	waitFor := func(ctx context.Context, handle string) (toolcontract.ProducerResult, error) {
 		result, err := jobs.Wait(ctx, handle, request.Wait, statement)

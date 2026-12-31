@@ -60,7 +60,7 @@ func watchedHappenings(t *testing.T) map[string]watchedHappening {
 	t.Helper()
 	out := map[string]watchedHappening{
 		"process_done": {awaitstore.Condition{}, func(s *Store, ctx context.Context, sessionID string) error {
-			_, err := s.RecordProcessCompletion(ctx, sessionID, ProcessCompletionFact{OccurrenceID: "run-1", Handle: "command-1", Outcome: awaitstore.OutcomeSatisfied})
+			_, err := s.RecordProcessDone(ctx, sessionID, ProcessCompletionFact{OccurrenceID: "run-1", Handle: "command-1", Outcome: awaitstore.OutcomeSatisfied})
 			return err
 		}},
 		"process_output": {awaitstore.Condition{Handle: "command-1"}, func(s *Store, ctx context.Context, sessionID string) error {

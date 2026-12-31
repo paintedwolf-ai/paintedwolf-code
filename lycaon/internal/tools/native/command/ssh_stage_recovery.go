@@ -8,14 +8,41 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-func isDirectSSHArgv(argv []string) bool {
-	return len(argv) > 0 && filepath.Base(argv[0]) == "ssh"
+// sshLaunch accepts env's assignment form only when the kernel also
+// identifies the refused process as ssh. Leave other wrappers untouched.
+func sshLaunch(args, env []string, refusals confine.SandboxRefusals) ([]string, []string) {
+	if len(args) > 0 && filepath.Base(args[0]) == "env" {
+		if len(refusals.Refusals) == 0 || slices.ContainsFunc(refusals.Refusals, func(r confine.SandboxRefusal) bool {
+			return filepath.Base(r.Process) != "ssh"
+		}) {
+			return nil, nil
+		}
+		args = args[1:]
+		if len(args) > 0 && args[0] == "--" {
+			args = args[1:]
+		}
+		env = slices.Clone(env)
+		for len(args) > 0 {
+			key, _, ok := strings.Cut(args[0], "=")
+			if !ok || !argv.IsEnvIdentifier(key) {
+				break
+			}
+			env = slices.DeleteFunc(env, func(entry string) bool { return strings.HasPrefix(entry, key+"=") })
+			env = append(env, args[0])
+			args = args[1:]
+		}
+	}
+	if len(args) == 0 || filepath.Base(args[0]) != "ssh" {
+		return nil, nil
+	}
+	return args, env
 }
 
 func evaluateDirectSSHStage(
@@ -29,7 +56,8 @@ func evaluateDirectSSHStage(
 	network []confine.EgressHost,
 	refusals confine.SandboxRefusals,
 ) (confine.SandboxRefusals, []confine.SSHRecoveryObservation) {
-	if !isDirectSSHArgv(argv) || exitCode == 0 || ctx.Err() != nil {
+	argv, stageEnv = sshLaunch(argv, stageEnv, refusals)
+	if len(argv) == 0 || exitCode == 0 || ctx.Err() != nil {
 		return refusals, nil
 	}
 	homeDir := lookupEnvValue(stageEnv, "HOME")

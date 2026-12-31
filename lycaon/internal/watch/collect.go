@@ -173,13 +173,6 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 		string(mJSON), string(wJSON), string(pJSON), nowStr); err != nil {
 		return CollectedBatch{}, false, err
 	}
-	for _, m := range claimed {
-		if m.SharedPresentation {
-			if err := promoteExistingPresentationClaimTx(ctx, tx, owner, m.OccurrenceID, ClaimCollectedFrame, deliveryID); err != nil {
-				return CollectedBatch{}, false, err
-			}
-		}
-	}
 	if err := tx.Commit(); err != nil {
 		return CollectedBatch{}, false, err
 	}
@@ -248,10 +241,6 @@ func CommitCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID str
 			}
 		}
 	}
-	owner := SessionOwner(sessionID)
-	if workerJobID != "" {
-		owner = JobOwner(sessionID, workerJobID)
-	}
 	var batch CollectedBatch
 	if err := json.Unmarshal([]byte(payloadJSON), &batch); err != nil {
 		return err
@@ -259,10 +248,8 @@ func CommitCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID str
 	if err := acknowledgeOverflowTx(ctx, tx, batch.Overflow); err != nil {
 		return err
 	}
-	for _, m := range batch.Matches {
-		if err := admitPresentation(ctx, tx, owner, m.OccurrenceID, deliveryID); err != nil {
-			return err
-		}
+	if err := closeOwedByDeliveryTx(ctx, tx, strings.TrimSpace(sessionID), strings.TrimSpace(deliveryID)); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err

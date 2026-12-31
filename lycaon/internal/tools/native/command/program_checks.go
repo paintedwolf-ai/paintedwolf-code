@@ -134,8 +134,8 @@ func (c *programChecks) objectiveBinding(ctx context.Context, tool string, tc to
 }
 
 // objectiveOutcome is what the check that answers the objective found.
-func (c *programChecks) objectiveOutcome(outcome ProgramOutcome, submitted string) objective.TerminalOutcome {
-	out := toObjectiveOutcome(outcome)
+func (c *programChecks) objectiveOutcome(outcome ProgramOutcome, hasAdmittedActivity bool, submitted string) objective.TerminalOutcome {
+	out := toObjectiveOutcome(outcome, hasAdmittedActivity)
 	if c.bound == nil {
 		return out
 	}

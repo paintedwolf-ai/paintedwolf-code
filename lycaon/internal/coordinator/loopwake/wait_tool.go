@@ -141,7 +141,7 @@ func executeWaitTool(ctx context.Context, loop *WaitSubscriptions, deps WaitTool
 			}
 			out, err := literaljson.Marshal(WaitToolResult{Status: "process_done", Conditions: []awaitstore.Condition{winner}})
 			if err == nil {
-				ObserveProcessWait(tctx.Identity.SessionID, winner, loop.loopDeps().ObserveProcess)
+				showCommandEnds(tctx, winner)
 			}
 			return string(out), err
 		}

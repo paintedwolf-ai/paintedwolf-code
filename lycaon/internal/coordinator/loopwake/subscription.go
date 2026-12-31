@@ -201,9 +201,6 @@ type waitMatchInput struct {
 	OverlayPromoteDue bool
 	// NeedsDecision unblocks the coordinator before sibling work settles.
 	NeedsDecision bool
-	// CompletionNotOwed marks a completing job whose completion is already
-	// settled at wake admission time so it cannot satisfy a parked wait.
-	CompletionNotOwed bool
 	// hasGeneration says that WholeSet's generation can guard an ending.
 	hasGeneration bool
 	// unread is why a fact about the workers could not be read.
@@ -263,9 +260,6 @@ func waitEventMatches(triggers []WaitTrigger, in waitMatchInput) bool {
 		_, ok := runningWorkerCondition(set, in, in.workerHandle(in.Subject))
 		return ok
 	case anchor.WorkerTaskFinished, anchor.LegFinished:
-		if in.CompletionNotOwed {
-			return false
-		}
 		if in.OverlayPromoteDue {
 			if _, ok := set[WaitTriggerOverlayPromote]; ok {
 				return true
@@ -346,9 +340,6 @@ func waitConditionForWake(triggers []WaitTrigger, in waitMatchInput) (awaitstore
 		trigger, ok := runningWorkerCondition(set, in, handle)
 		return awaitstore.Condition{Kind: string(trigger), Handles: []string{handle}, Outcome: outcome}, ok
 	case anchor.WorkerTaskFinished, anchor.LegFinished:
-		if in.CompletionNotOwed {
-			return awaitstore.Condition{}, false
-		}
 		if in.OverlayPromoteDue {
 			if _, ok := set[WaitTriggerOverlayPromote]; ok {
 				return awaitstore.Condition{Kind: string(WaitTriggerOverlayPromote), Outcome: awaitstore.OutcomeSatisfied}, true
@@ -495,4 +486,6 @@ type HostWakeActionableInput struct {
 	PostTurnDrain bool
 	// ReceiptID names the stored receipt of a turn that did not begin.
 	ReceiptID string
+	// Owed marks a wake for a result the session has not been shown.
+	Owed bool
 }

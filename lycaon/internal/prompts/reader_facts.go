@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -72,6 +73,7 @@ func DeclaredReader(catalog *extpacks.EffectiveCatalog, scopeID string) (Reader,
 		FolderDatabase: true,
 		HasGit:         true,
 		WebSearch:      true,
+		WorkerLeg:      profileID != CoordinatorProfileID && profileID != editorturn.ToolProfileID,
 		SpawnAllowlist: spawnAllowlist,
 	}, TurnProjection{ProfileID: profileID, SurfaceID: surfaceID, Declared: true})
 }

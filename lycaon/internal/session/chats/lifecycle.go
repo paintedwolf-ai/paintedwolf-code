@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
@@ -228,12 +229,12 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	}
 	ctx = bgprocess.WithTerminationReason(ctx, bgprocess.TerminationChatDeleted)
 	if m.workers != nil {
-		if err := m.workers.AbortAllWorkers(ctx, id, sess.ProjectID, "session deleted"); err != nil {
+		if err := m.workers.AbortAllWorkers(ctx, id, sess.ProjectID, "session deleted"); err != nil && !exec.OnlyProgramsLeft(err) {
 			return fmt.Errorf("dispose session workers: %w", err)
 		}
 	}
-	if err := m.DisposeRuntime(ctx, id); err != nil {
-		return fmt.Errorf("dispose session runtime: %w", err)
+	if err := m.disposeDeleted(ctx, id); err != nil {
+		return err
 	}
 	if m.settlements != nil {
 		if err := m.settlements.StopSettlements(ctx, deleteSet); err != nil {
@@ -263,7 +264,7 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	if checkpointErr != nil {
 		slog.WarnContext(ctx, "remove deleted session checkpoints", "session_id", id, "error", checkpointErr)
 	}
-	m.removeScratch(ctx, scratchNames)
+	m.removeScratch(ctx, deleteSet, scratchNames)
 	m.Gate.Forget(id)
 	if m.onUnavailable != nil {
 		m.onUnavailable(ctx, id)
@@ -290,6 +291,32 @@ func (m *Service) deleteStoredTree(ctx context.Context, id string, deleteSet []s
 				slog.WarnContext(ctx, "release deleted chat output", "session_id", sessionID, "error", err)
 			}
 		}
+	}
+	return nil
+}
+
+// StopPrograms ends every program that the session's commands started, and returns
+// exec.ErrStopIncomplete if one may be left.
+func (m *Service) StopPrograms(ctx context.Context, id string) error {
+	if m == nil || m.processes == nil {
+		return nil
+	}
+	return m.processes.Lifecycle.DisposeSession(ctx, id, bgprocess.TerminationReasonFromContext(ctx, bgprocess.TerminationChatDeleted))
+}
+
+// disposeDeleted ends the runtime of a session that is being deleted. A program that
+// cannot be ended does not keep the chat, only the scratch folder that it may use.
+func (m *Service) disposeDeleted(ctx context.Context, id string) error {
+	err := m.StopPrograms(ctx, id)
+	if exec.OnlyProgramsLeft(err) {
+		slog.WarnContext(ctx, "a program of a deleted chat may still run", "session_id", id, "err", err)
+		err = nil
+	}
+	if err == nil {
+		err = m.DisposeRuntime(ctx, id)
+	}
+	if err != nil {
+		return fmt.Errorf("dispose session runtime: %w", err)
 	}
 	return nil
 }

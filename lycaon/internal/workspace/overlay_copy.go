@@ -53,6 +53,9 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 		return err
 	}
 	defer locks.close()
+	if err := endBranchWriters(ctx, root); err != nil {
+		return err
+	}
 	metadata, err := m.releaseWorkerFiles(ctx, project, binding, &losses)
 	if err != nil || metadata != metadataGone {
 		return err

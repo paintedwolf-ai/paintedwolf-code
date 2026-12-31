@@ -303,9 +303,9 @@ func TestRuntimeOccupiedSeparatesDeliveredDecisionFromWholeSetWait(t *testing.T)
 	}
 }
 
-// TestReadersOfOneParentAgree: the reading, the wake decision, the idle and
-// occupancy checks and dispatch admission describe the same workers, and the
-// generation moves with them.
+// TestReadersOfOneParentAgree: the reading, the idle and occupancy checks and
+// dispatch admission describe the same workers, and the generation moves with
+// them.
 func TestReadersOfOneParentAgree(t *testing.T) {
 	f := newLifecycleFixture(t)
 	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
@@ -352,11 +352,6 @@ func TestReadersOfOneParentAgree(t *testing.T) {
 	testutil.FailErr(t, "ReadParent after mutation", err)
 	if r2.Generation <= r1.Generation {
 		t.Fatalf("expected generation to advance: before=%d after=%d", r1.Generation, r2.Generation)
-	}
-
-	state := workeroutcomes.NewState(workeroutcomes.StatePorts{Workers: f.tasks})
-	if state.ShouldNudge(t.Context(), f.parentID, f.projectID, "") {
-		t.Fatal("ShouldNudge must be false while parked round 2 is outstanding")
 	}
 
 	occ, err := workeroutcomes.ParentSessionRuntimeOccupied(t.Context(), f.tasks, f.projectID, f.parentID)

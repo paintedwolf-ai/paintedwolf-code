@@ -54,7 +54,7 @@ func TestLatestTurnHeadStateAndContinuationHandoff(t *testing.T) {
 	for _, status := range []TurnStatus{TurnStatusComplete, TurnStatusFailed} {
 		exec, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
 		testutil.FailErr(t, "begin turn", err)
-		testutil.FailErr(t, "settle turn", st.Turns.SettleTurnWithHandoff(ctx, exec.Turn.ID, exec.Attempt.ID, status, true, "", "{}", ""))
+		testutil.FailErr(t, "settle turn", st.Turns.SettleTurnWithHandoff(ctx, exec.Turn.ID, exec.Attempt.ID, status, true, "", "{}", "", ""))
 		head, err := st.Turns.LatestTurnHeadState(ctx, sess.ID)
 		testutil.FailErr(t, "read head state", err)
 		if head.Status != status || head.ContinuationHandoff {
@@ -65,7 +65,7 @@ func TestLatestTurnHeadStateAndContinuationHandoff(t *testing.T) {
 	// Host-interrupted settlement atomically persists continuation_handoff=true across reopen.
 	exec, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
 	testutil.FailErr(t, "begin interrupted turn", err)
-	testutil.FailErr(t, "settle interrupted with handoff", st.Turns.SettleTurnWithHandoff(ctx, exec.Turn.ID, exec.Attempt.ID, TurnStatusInterrupted, true, "", "", "paused"))
+	testutil.FailErr(t, "settle interrupted with handoff", st.Turns.SettleTurnWithHandoff(ctx, exec.Turn.ID, exec.Attempt.ID, TurnStatusInterrupted, true, "", "", "paused", ""))
 	head, err := NewSQL(st.core.db).Turns.LatestTurnHeadState(ctx, sess.ID)
 	testutil.FailErr(t, "read reopened head state", err)
 	if head.Status != TurnStatusInterrupted || !head.ContinuationHandoff {
@@ -112,7 +112,7 @@ func TestLatestTurnHeadStateAndContinuationHandoff(t *testing.T) {
 	exec3, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
 	testutil.FailErr(t, "begin fenced turn", err)
 	testutil.FailErr(t, "fence running turn", st.Turns.ClearContinuationHandoff(ctx, sess.ID))
-	testutil.FailErr(t, "late settle fenced turn", st.Turns.SettleTurnWithHandoff(ctx, exec3.Turn.ID, exec3.Attempt.ID, TurnStatusInterrupted, true, "", "", "paused"))
+	testutil.FailErr(t, "late settle fenced turn", st.Turns.SettleTurnWithHandoff(ctx, exec3.Turn.ID, exec3.Attempt.ID, TurnStatusInterrupted, true, "", "", "paused", ""))
 	fencedHead, err := NewSQL(st.core.db).Turns.LatestTurnHeadState(ctx, sess.ID)
 	testutil.FailErr(t, "read fenced head state", err)
 	if fencedHead.Status != TurnStatusInterrupted || fencedHead.ContinuationHandoff {
@@ -121,7 +121,7 @@ func TestLatestTurnHeadStateAndContinuationHandoff(t *testing.T) {
 
 	exec4, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
 	testutil.FailErr(t, "begin independent next turn", err)
-	testutil.FailErr(t, "settle next turn with handoff", st.Turns.SettleTurnWithHandoff(ctx, exec4.Turn.ID, exec4.Attempt.ID, TurnStatusInterrupted, true, "", "", "paused"))
+	testutil.FailErr(t, "settle next turn with handoff", st.Turns.SettleTurnWithHandoff(ctx, exec4.Turn.ID, exec4.Attempt.ID, TurnStatusInterrupted, true, "", "", "paused", ""))
 	nextHead, err := NewSQL(st.core.db).Turns.LatestTurnHeadState(ctx, sess.ID)
 	testutil.FailErr(t, "read next head state", err)
 	if nextHead.Status != TurnStatusInterrupted || !nextHead.ContinuationHandoff {

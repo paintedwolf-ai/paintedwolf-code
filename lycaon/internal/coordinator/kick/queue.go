@@ -1,6 +1,7 @@
 package kick
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 )
@@ -65,23 +66,15 @@ func (q *sessionKickQueue) pushLatest(item kickQueueItem, leases *atomic.Uint64)
 
 // Subjectless guidance covers all subjects of its kind.
 func (item kickQueueItem) covers(other kickQueueItem) bool {
-	return item.kickID == other.kickID && (item.subject == "" ||
-		(item.subject == other.subject && item.meta.workerAttempt >= other.meta.workerAttempt))
+	return item.kickID == other.kickID && (item.subject == "" || item.subject == other.subject)
 }
 
 func (q *sessionKickQueue) pushLocked(item kickQueueItem) {
 	if q.staged != nil && q.staged.covers(item) {
 		return
 	}
-	// Only unstaged guidance may be replaced. A rendered lease owns its acknowledgment.
-	for i, existing := range q.items {
-		if existing.covers(item) {
-			return
-		}
-		if item.subject != "" && item.covers(existing) {
-			q.items[i] = item
-			return
-		}
+	if slices.ContainsFunc(q.items, func(existing kickQueueItem) bool { return existing.covers(item) }) {
+		return
 	}
 	if len(q.items) >= MaxQueuedGuidance {
 		q.items = q.items[1:]
@@ -313,16 +306,18 @@ func (q *sessionKickQueue) dropStaged(item *kickQueueItem) {
 
 func (q *sessionKickQueue) ack(lease uint64) string {
 	q.mu.Lock()
-	defer q.mu.Unlock()
+	var observation DeliveryObservation
+	var subject string
 	if q.staged != nil && q.staged.lease == lease {
-		subject := q.staged.subject
-		if observation := q.staged.meta.observation; observation != nil {
-			observation.Observe()
-		}
+		subject = q.staged.subject
+		observation = q.staged.meta.observation
 		q.staged = nil
-		return subject
 	}
-	return ""
+	q.mu.Unlock()
+	if observation != nil {
+		observation.Observe()
+	}
+	return subject
 }
 
 // latest returns the kick held under latestKey, staged or queued.

@@ -13,7 +13,6 @@ import (
 func (l *PromptObservations) ObservePrompt(ctx context.Context, sessionID string) func(inject.CoordinatorTurnFrame) error {
 	seq := l.Nudges.nextSequence()
 	turn := actionoutcome.CurrentTurn(ctx)
-	leaseID := actionoutcome.CurrentLeaseID(ctx)
 	return func(frame inject.CoordinatorTurnFrame) error {
 		obs := observedWorkflow{sequence: seq, turn: turn}
 		if !frame.AnsweringUnderHost {
@@ -37,9 +36,6 @@ func (l *PromptObservations) ObservePrompt(ctx context.Context, sessionID string
 			obs.entryID = entryID
 		}
 		l.promptWorkflow.Store(sessionID, obs)
-		if l.Deliveries != nil && leaseID != "" {
-			l.Deliveries.observeBatchResumeForLease(sessionID, leaseID, frame.ObservedWorkerResults, frame.BatchWakeCount)
-		}
 		slog.DebugContext(ctx, "prompt wake observation",
 			"component", loopLogComponent,
 			"session_id", sessionID,
@@ -51,6 +47,10 @@ func (l *PromptObservations) ObservePrompt(ctx context.Context, sessionID string
 	}
 }
 func (l *PromptObservations) wakeConsumed(ctx context.Context, sessionID string, pending pendingLoopWake) bool {
+	// Only the message that closes a row consumes an owed result.
+	if pending.owed {
+		return false
+	}
 	if _, ready := l.Deliveries.waitWinner(sessionID); ready {
 		return false
 	}

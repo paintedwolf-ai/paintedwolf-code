@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/lineage"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -53,7 +54,7 @@ func jobActivityState(result toolcontract.ProducerResult, err error) api.Command
 	case toolcontract.ProducerFailed:
 		return api.CommandActivityStateFailed
 	}
-	if err == nil && (result.Status == 0 || (result.PublicationEligible && result.PublicationBasis == toolcontract.NativeComparisonPublication)) {
+	if err == nil && (result.Status == 0 || completedComparison(result)) {
 		return api.CommandActivityStateCompleted
 	}
 	return api.CommandActivityStateFailed
@@ -324,56 +325,77 @@ func (j *SessionJobs) record(handle string, result toolcontract.ProducerResult, 
 // any job the session holds, one its program started with & or not. Nothing
 // outside this session's jobs is addressable.
 func (j *SessionJobs) Resolve(reference string) (string, error) {
-	if handle, ok := j.resolveStarted(reference); ok {
-		return handle, nil
+	handle, _ := j.lookup(reference)
+	if handle == "" {
+		return "", j.unknownReference(reference)
 	}
-	if known, _ := j.Registry.State(j.SessionID, reference); known {
-		return reference, nil
-	}
-	return "", j.unknownReference(reference)
+	return handle, nil
 }
 
-// resolveStarted resolves the references only the & job table knows.
-func (j *SessionJobs) resolveStarted(reference string) (string, bool) {
+// A stale job reference cannot fall through to another process.
+func (j *SessionJobs) lookup(reference string) (string, int) {
+	if !strings.HasPrefix(reference, "%") {
+		if pid, err := strconv.Atoi(reference); err == nil && pid > 0 {
+			return j.resolveJobPID(pid)
+		}
+		if known, _ := j.Registry.State(j.SessionID, reference); known {
+			return reference, 0
+		}
+		return "", 0
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if strings.HasPrefix(reference, "%") {
-		n, _ := strconv.Atoi(reference[1:])
-		var latest, previous *shellJob
-		for _, job := range j.started {
-			if job.number == 0 {
-				continue
-			}
-			if job.number == n {
-				return job.handle, true
-			}
-			if latest == nil || job.number > latest.number {
-				previous, latest = latest, job
-			} else if previous == nil || job.number > previous.number {
-				previous = job
-			}
+	n, _ := strconv.Atoi(reference[1:])
+	var latest, previous *shellJob
+	for _, job := range j.started {
+		if job.number == 0 {
+			continue
 		}
-		switch reference {
-		case "%%", "%+", "%":
-			if latest != nil {
-				return latest.handle, true
-			}
-		case "%-":
-			if previous != nil {
-				return previous.handle, true
-			}
+		if job.number == n {
+			return job.handle, 0
 		}
-	} else if pid, err := strconv.Atoi(reference); err == nil && pid > 0 {
-		for _, job := range j.started {
-			if job.publicID != pid {
-				continue
-			}
-			if job.process.PID == 0 || hostprocess.IsCurrent(job.process.Identity) || !hostprocess.ProcessExists(pid) {
-				return job.handle, true
-			}
+		if latest == nil || job.number > latest.number {
+			previous, latest = latest, job
+		} else if previous == nil || job.number > previous.number {
+			previous = job
 		}
 	}
-	return "", false
+	switch reference {
+	case "%%", "%+", "%":
+		if latest != nil {
+			return latest.handle, 0
+		}
+	case "%-":
+		if previous != nil {
+			return previous.handle, 0
+		}
+	}
+	return "", 0
+}
+
+func (j *SessionJobs) resolveJobPID(pid int) (string, int) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	var retained string
+	count := 0
+	for _, job := range j.started {
+		if job.publicID != pid {
+			continue
+		}
+		if job.process.PID == 0 || hostprocess.IsCurrent(job.process.Identity) {
+			return job.handle, 0
+		}
+		retained = job.handle
+		count++
+	}
+	switch {
+	case count == 0:
+		return "", pid
+	case count == 1 && !hostprocess.ProcessExists(pid):
+		return retained, 0
+	default:
+		return "", 0
+	}
 }
 
 // unknownReference refuses a reference no job of this session answers to. A
@@ -481,11 +503,11 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 	if waitErr != nil && !(outcome != nil && errors.Is(waitErr, bgprocess.ErrProcessNotFound)) {
 		return toolcontract.ProducerResult{}, j.jobLookupError(waitErr, handle)
 	}
+	var tc tools.ToolContext
+	if binding, hasBinding := ctx.Value(sessionJobsKey{}).(programJobsBinding); hasBinding {
+		tc = binding.origin.ToolContext
+	}
 	if registrar != nil {
-		var tc tools.ToolContext
-		if binding, hasBinding := ctx.Value(sessionJobsKey{}).(programJobsBinding); hasBinding {
-			tc = binding.origin.ToolContext
-		}
 		if tc.Identity.SessionID == "" {
 			tc.Identity.SessionID = j.SessionID
 		}
@@ -496,7 +518,7 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 			return toolcontract.ProducerResult{}, err
 		}
 	}
-	j.Registry.Observe(j.SessionID, handle)
+	tc.Effects.Out.AddShownEnd(owedresults.KindProcess.End(handle))
 	if outcome == nil {
 		return heldJobResult(exitCode, stopped), nil
 	}
@@ -548,15 +570,14 @@ func (j *SessionJobs) Signal(ctx context.Context, reference, signal string) erro
 	if !ok {
 		return refuseSignal("kill", "", signal)
 	}
-	handle, err := j.Resolve(reference)
-	if err != nil {
-		if pid, convErr := strconv.Atoi(reference); convErr == nil && pid > 0 && (pid == os.Getpid() || hostprocess.ProcessExists(pid)) {
+	handle, pid := j.lookup(reference)
+	if handle == "" {
+		if pid > 0 && (pid == os.Getpid() || hostprocess.ProcessExists(pid)) {
 			if err := j.signalDescendant(ctx, pid, name); !errors.Is(err, errDescendantGone) {
 				return err
 			}
-			return unknownJob(reference)
 		}
-		return err
+		return j.unknownReference(reference)
 	}
 	j.mu.Lock()
 	if job := j.started[handle]; job != nil {

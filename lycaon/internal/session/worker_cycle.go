@@ -55,6 +55,7 @@ func (m *Host) SetWorkerQueue(tasks WorkerCycleTasks, progress promptsource.Work
 		m.Workers.Cards.SetTasks(tasks)
 		m.Workers.Summaries.SetTasks(tasks)
 		m.Workers.Results.SetWorkers(tasks)
+		m.Coordinator.Owed.Task = tasks.ReadTask
 		m.Workers.Workspaces.SetTasks(tasks)
 		m.Workers.Workspaces.SetBranches(branches)
 		m.Coordinator.Guidance.SetWorkers(tasks)

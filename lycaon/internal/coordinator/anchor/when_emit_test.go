@@ -31,6 +31,7 @@ func TestEmitHonorsConditionWhenFalse(t *testing.T) {
 
 	kicks := &kick.KickEngine{}
 	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
 	bus.SetRegistry(loaderReg)
 	bus.Emit(context.Background(), "sess-when", anchor.ComposeDone, anchor.Envelope{})
 	if id := kicks.TakePendingKickIDUnless("sess-when", nil); id != "" {

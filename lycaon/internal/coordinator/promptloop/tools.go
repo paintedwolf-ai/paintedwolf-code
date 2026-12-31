@@ -44,29 +44,30 @@ type toolCaptures struct {
 	programProgressPublished bool
 	planItemCompleted        bool
 	sourceContext            *api.SourceContext
+	overlayPromotion         *api.OverlayPromotion
+	ownerRef                 string
+	fileEdits                []api.FileEditSnapshot
+	fileEditsOmitted         int
+	visual                   *tools.VisualCapture
+	externalAccess           *api.ExternalAccess
+	displaySubject           string
+	skill                    *api.SkillActivation
+	process                  *api.ToolProcessHandle
+	verdict                  *api.VerdictOutcome
+	commandProgram           *api.CommandProgramReceipt
+	pythonReceiptID          string
+	commandStarted           bool
+	sourceDeliveries         []tools.SourceDeliveryTag
+	shownEnds                []api.ShownEnd
 	// shownFires lists the subscription fires the output shows.
-	shownFires       []string
-	overlayPromotion *api.OverlayPromotion
-	ownerRef         string
-	fileEdits        []api.FileEditSnapshot
-	fileEditsOmitted int
-	visual           *tools.VisualCapture
-	externalAccess   *api.ExternalAccess
-	displaySubject   string
-	skill            *api.SkillActivation
-	process          *api.ToolProcessHandle
-	verdict          *api.VerdictOutcome
-	commandProgram   *api.CommandProgramReceipt
-	pythonReceiptID  string
-	commandStarted   bool
-	sourceDeliveries []tools.SourceDeliveryTag
-	sourceRun        *tools.SourceRunCapture
-	listener         *api.LoopbackListenerFact
-	cardFacts        []api.ActionFact
-	dispatch         *api.WorkerDispatch
-	instruction      *api.WorkerInstructReceipt
-	workerReport     *api.WorkerReportAcceptance
-	completion       *api.ToolCompletion
+	shownFires   []string
+	sourceRun    *tools.SourceRunCapture
+	listener     *api.LoopbackListenerFact
+	cardFacts    []api.ActionFact
+	dispatch     *api.WorkerDispatch
+	instruction  *api.WorkerInstructReceipt
+	workerReport *api.WorkerReportAcceptance
+	completion   *api.ToolCompletion
 	// retrievedFrom is the handler-observed retrieval host.
 	retrievedFrom string
 	mcpEvidence   *evidence.MCPContent
@@ -470,6 +471,7 @@ func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
 		skill:          out.Skill, process: out.Process, verdict: out.Verdict,
 		commandProgram: out.CommandProgram, pythonReceiptID: out.PythonReceiptID, commandStarted: out.CommandStarted,
 		sourceDeliveries: append([]tools.SourceDeliveryTag(nil), out.SourceDeliveries...),
+		shownEnds:        append([]api.ShownEnd(nil), out.RecordDeliveries.Ends...),
 		sourceRun:        out.SourceRun, dispatch: out.Dispatch, instruction: out.Instruction, completion: out.Completion,
 		listener:      out.Listener,
 		cardFacts:     append([]api.ActionFact(nil), out.CardFacts...),

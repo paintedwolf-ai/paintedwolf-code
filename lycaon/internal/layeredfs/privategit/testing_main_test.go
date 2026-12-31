@@ -227,3 +227,10 @@ func copyFixtureFile(src, dst string, mode fs.FileMode) error {
 	}
 	return os.WriteFile(dst, raw, mode.Perm()|0o200)
 }
+
+func workerFile(t *testing.T, mgr *Manager, viewID, name string) string {
+	t.Helper()
+	view, err := getManagedView(mgr, viewID)
+	testutil.FailErr(t, "worker view", err)
+	return filepath.Join(view.worktreeDir, name)
+}

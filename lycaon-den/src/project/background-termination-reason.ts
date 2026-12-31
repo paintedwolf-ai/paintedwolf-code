@@ -4,6 +4,7 @@ const TERMINATION_REASON_LABELS: Record<
   BackgroundProcessTerminationReason,
   string
 > = {
+  stopped: "Stopped",
   stopped_by_user: "Stopped by you",
   stopped_by_agent: "Stopped by the agent",
   root_detached: "Stopped when the folder was removed",
