@@ -96,6 +96,7 @@ describe("shell navigation sink lifetime", () => {
       action: "reveal",
       intent: "permanent",
     }, { lookup });
+    calls.openStageWithPlacement.mockClear();
     openFilesSurface({ kind: "stage", projectId: "project" });
     expect(calls.openStageWithPlacement).toHaveBeenCalledWith("files", "routed");
     view.unmount(); expect(seams.status).toBeNull(); expect(seams.notice).toBeNull(); expect(seams.detach).toHaveBeenCalledOnce();
