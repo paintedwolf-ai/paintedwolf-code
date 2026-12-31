@@ -29,8 +29,8 @@ func TestReleasedWorkerRoundRecords(t *testing.T) {
 			if *row.ResultHandle == "result-saved" {
 				wantChanged = 1
 			}
-			if row.Changed != wantChanged {
-				t.Fatalf("%s changed = %d, want %d", *row.ResultHandle, row.Changed, wantChanged)
+			if row.Changed == nil || *row.Changed != wantChanged {
+				t.Fatalf("%s changed = %v, want %d", *row.ResultHandle, row.Changed, wantChanged)
 			}
 		}
 	})

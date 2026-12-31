@@ -167,10 +167,10 @@ func TestRoundChangeParityAcrossAllReaders(t *testing.T) {
 			testutil.FailErr(t, "coordinationrecords WorkerRounds", err)
 			foundR1 := false
 			for _, row := range rows {
-				if row.Round == 1 {
+				if row.Round != nil && *row.Round == 1 {
 					foundR1 = true
-					if row.Changed != tc.wantChangedRow {
-						t.Fatalf("coordinationrecords WorkerRounds.Changed = %d, want %d", row.Changed, tc.wantChangedRow)
+					if row.Changed == nil || *row.Changed != tc.wantChangedRow {
+						t.Fatalf("coordinationrecords WorkerRounds.Changed = %v, want %d", row.Changed, tc.wantChangedRow)
 					}
 				}
 			}
