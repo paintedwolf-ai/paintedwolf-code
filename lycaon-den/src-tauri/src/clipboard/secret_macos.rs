@@ -49,10 +49,32 @@ fn clear_from(board: &NSPasteboard, copy: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use objc2::rc::Retained;
+    use objc2::{msg_send, ClassType};
+    use std::io::Write;
+
+    /// `None` where nobody is logged in to a desktop, because the system's pasteboard
+    /// service runs only in such a session.
+    fn private_board() -> Option<Retained<NSPasteboard>> {
+        // SAFETY: the class method takes no arguments and returns a pasteboard or nil.
+        unsafe { msg_send![NSPasteboard::class(), pasteboardWithUniqueName] }
+    }
 
     #[test]
     fn secret_item_has_hints_and_clears_only_its_own_generation() {
-        let board = NSPasteboard::pasteboardWithUniqueName();
+        let Some(board) = private_board() else {
+            assert_ne!(
+                std::env::var("PW_TEST_HOST").as_deref(),
+                Ok("dedicated"),
+                "a dedicated test host has a desktop session, but the system gave no pasteboard"
+            );
+            // Not eprintln!, which the test harness hides when a test passes.
+            let _ = writeln!(
+                std::io::stderr(),
+                "NOT RUN: the secret clipboard test needs a Mac with somebody logged in to its desktop"
+            );
+            return;
+        };
         let first = write_to(&board, "first").unwrap();
         let items = board.pasteboardItems().unwrap();
         let item = items.objectAtIndex(0);
