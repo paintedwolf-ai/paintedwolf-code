@@ -7,6 +7,7 @@ import {
   refreshWorkflowCatalog,
   resumeActiveWorkflow,
   startWorkflowForSession,
+  type WorkflowMutationOptions,
 } from "../../chat/workflow/workflow-actions.ts";
 import {
   armedWorkflowFromPickerRow,
@@ -117,6 +118,15 @@ export function createChatWorkflowState(
     }
   };
 
+  /** The command took effect, so only the refresh is reported as failed. */
+  const refreshFailureAfter = (outcome: "started" | "updated"): WorkflowMutationOptions => ({
+    onRefreshError: (err) => {
+      setError(
+        `Workflow ${outcome}, but refreshing workflow state failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    },
+  });
+
   const runControl = (
     action: (
       appStore: AppStore,
@@ -191,13 +201,7 @@ export function createChatWorkflowState(
           workflow_version: entry.version ?? proposal.workflow_version,
           preset_id: entry.start_preset_id ?? proposal.preset_id,
         },
-        {
-          onRefreshError: (err) => {
-            setError(
-              `Workflow started, but refreshing workflow state failed: ${err instanceof Error ? err.message : String(err)}`,
-            );
-          },
-        },
+        refreshFailureAfter("started"),
       );
       setProposalDismissed(true);
     });
@@ -275,43 +279,19 @@ export function createChatWorkflowState(
     runControl,
     bindExit: (reason, target) =>
       runControl((appStore, client, sessionId, projectDir, projects) =>
-		exitActiveWorkflow(appStore, client, sessionId, projectDir, projects, reason, target, {
-          onRefreshError: (err) => {
-            setError(
-              `Workflow updated, but refreshing workflow state failed: ${err instanceof Error ? err.message : String(err)}`,
-            );
-          },
-        }),
+        exitActiveWorkflow(appStore, client, sessionId, projectDir, projects, reason, target, refreshFailureAfter("updated")),
       ),
     bindPause: () =>
       runControl((appStore, client, sessionId, projectDir, projects) =>
-        pauseActiveWorkflow(appStore, client, sessionId, projectDir, projects, {
-          onRefreshError: (err) => {
-            setError(
-              `Workflow updated, but refreshing workflow state failed: ${err instanceof Error ? err.message : String(err)}`,
-            );
-          },
-        }),
+        pauseActiveWorkflow(appStore, client, sessionId, projectDir, projects, refreshFailureAfter("updated")),
       ),
     bindResume: () =>
       runControl((appStore, client, sessionId, projectDir, projects) =>
-        resumeActiveWorkflow(appStore, client, sessionId, projectDir, projects, {
-          onRefreshError: (err) => {
-            setError(
-              `Workflow updated, but refreshing workflow state failed: ${err instanceof Error ? err.message : String(err)}`,
-            );
-          },
-        }),
+        resumeActiveWorkflow(appStore, client, sessionId, projectDir, projects, refreshFailureAfter("updated")),
       ),
     bindAdvance: () =>
       runControl((appStore, client, sessionId, projectDir, projects) =>
-        advanceActiveWorkflow(appStore, client, sessionId, projectDir, projects, {
-          onRefreshError: (err) => {
-            setError(
-              `Workflow updated, but refreshing workflow state failed: ${err instanceof Error ? err.message : String(err)}`,
-            );
-          },
-        }),
+        advanceActiveWorkflow(appStore, client, sessionId, projectDir, projects, refreshFailureAfter("updated")),
       ),
     bindJumpToRun: (run) => deps.scrollToRun(run),
   };
