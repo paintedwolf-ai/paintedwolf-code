@@ -325,28 +325,15 @@ func TestRootDetachAdmissionBoundaryBlocksConcurrentLaunchAndPromotion(t *testin
 	runner := hostcmd.NewRunner()
 	rootA := t.TempDir()
 
-	// Both jobs ignore SIGTERM, so they still run while StopUnderRoot waits for
-	// them: a concurrent launch and promotion meet the detach.
-	ready := func(handle string) {
-		t.Helper()
-		testutil.WaitFor(t, handle+" installs its SIGTERM trap", func() bool {
-			snap, readErr := reg.Output.ReadRawOutput("sess-1", handle, 0)
-			if readErr != nil {
-				return false
-			}
-			return slices.ContainsFunc(snap.Output.Chunks, func(c bgprocess.OutputChunk) bool { return strings.Contains(c.Text, "ready") })
-		})
-	}
 	bgHandle, err := reg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
 		SessionID: "sess-1", ProjectID: "proj-1", Runner: runner, Mode: bgprocess.JobModeBackground,
 		Request: hostcmd.Request{
 			Launch:     exec.HostLaunch("bg under rootA"),
 			ProjectDir: rootA,
-			Stages:     []exec.Stage{{Name: "sh", Args: []string{"-c", "trap '' TERM; printf ready; sleep 30"}}},
+			Stages:     []exec.Stage{{Name: "sleep", Args: []string{"30"}}},
 		},
 	})
 	testutil.FailErr(t, "start bgHandle", err)
-	ready(bgHandle)
 
 	awaitedHandle, err := reg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
 		SessionID: "sess-1", ProjectID: "proj-1", Runner: runner, Mode: bgprocess.JobModeAwaited,
@@ -354,24 +341,28 @@ func TestRootDetachAdmissionBoundaryBlocksConcurrentLaunchAndPromotion(t *testin
 		Request: hostcmd.Request{
 			Launch:     exec.HostLaunch("awaited under rootA"),
 			ProjectDir: rootA,
-			Stages:     []exec.Stage{{Name: "sh", Args: []string{"-c", "trap '' TERM; printf ready; sleep 29"}}},
+			Stages:     []exec.Stage{{Name: "sleep", Args: []string{"29"}}},
 		},
 	})
 	testutil.FailErr(t, "start awaitedHandle", err)
-	ready(awaitedHandle)
 
-	// Start StopUnderRoot and wait until it has marked rootA as detaching and
-	// requested the first stop. It stops the jobs one after the other in any order.
+	// StopUnderRoot asks one job after the other to stop, in any order. Hold it
+	// at the first, before any signal, so both jobs still run during the detach.
+	stopping := make(chan struct{}, 2)
+	held := make(chan struct{})
+	release := sync.OnceFunc(func() { close(held) })
+	t.Cleanup(release)
+	for _, h := range []string{bgHandle, awaitedHandle} {
+		reg.OnStop("sess-1", h, func(bgprocess.TerminationReason) {
+			stopping <- struct{}{}
+			<-held
+		})
+	}
 	stopErrCh := make(chan error, 1)
 	go func() {
 		stopErrCh <- reg.Lifecycle.StopUnderRoot(t.Context(), "proj-1", nil, rootA, nil, bgprocess.TerminationRootDetached)
 	}()
-	testutil.WaitFor(t, "StopUnderRoot requests the first stop", func() bool {
-		return slices.ContainsFunc([]string{bgHandle, awaitedHandle}, func(handle string) bool {
-			snap, snapErr := reg.Output.ReadRawOutput("sess-1", handle, 0)
-			return snapErr == nil && snap.TerminationReason == bgprocess.TerminationRootDetached
-		})
-	})
+	testutil.Receive(t, "StopUnderRoot requests the first stop", stopping)
 
 	// While StopUnderRoot is actively detaching rootA, both promoting awaitedHandle
 	// and launching a new background job under rootA must be refused.
@@ -389,6 +380,7 @@ func TestRootDetachAdmissionBoundaryBlocksConcurrentLaunchAndPromotion(t *testin
 	if !errors.Is(racedErr, bgprocess.ErrTeardownInProgress) || racedHandle != "" {
 		t.Fatalf("StartPipeline during StopUnderRoot = (%q, %v), want (\"\", ErrTeardownInProgress)", racedHandle, racedErr)
 	}
+	release()
 	testutil.FailErr(t, "StopUnderRoot", <-stopErrCh)
 
 	for _, h := range []string{bgHandle, awaitedHandle} {
