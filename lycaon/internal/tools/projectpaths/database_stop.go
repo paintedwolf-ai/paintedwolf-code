@@ -10,8 +10,30 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
+
+// limitFacts gives each bound of the host the fact its policy text states, in
+// the unit that text uses.
+var limitFacts = map[hardening.Bound]struct {
+	fact string
+	unit int64
+}{
+	hardening.BoundStatement:  {"database_limit_statement_kib", 1 << 10},
+	hardening.BoundScript:     {"database_limit_script_kib", 1 << 10},
+	hardening.BoundStatements: {"database_limit_statements", 1},
+	hardening.BoundRows:       {"database_limit_rows", 1},
+	hardening.BoundOutput:     {"database_limit_output_kib", 1 << 10},
+	hardening.BoundValue:      {"database_limit_value_kib", 1 << 10},
+	hardening.BoundObjects:    {"database_limit_objects", 1},
+	hardening.BoundName:       {"database_limit_name_bytes", 1},
+	hardening.BoundDatabase:   {"database_limit_database_mib", 1 << 20},
+	hardening.BoundSession:    {"database_limit_session_mib", 1 << 20},
+	hardening.BoundDatabases:  {"database_limit_databases", 1},
+	hardening.BoundLinks:      {"database_limit_links", 1},
+}
 
 // DatabaseStop attributes only this invocation. No replay or target is
 // offered from historical state. The enclosing program owns other effects.
@@ -41,8 +63,19 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	if reason == shell.BudgetExceeded {
 		var limit *hardening.Limit
 		if errors.As(err, &limit) {
-			data["database_limit_seconds"] = int64(limit.Time / time.Second)
-			data["database_limit_instructions"] = limit.Instructions
+			if named, ok := limitFacts[limit.Bound]; ok {
+				data[named.fact] = limit.Max / named.unit
+			} else {
+				data["database_limit_seconds"] = int64(limit.Time / time.Second)
+				data["database_limit_instructions"] = limit.Instructions
+			}
+		}
+		var memory *toolcontract.ProgramMemoryLimitError
+		if errors.As(err, &memory) {
+			data["database_limit_memory_mib"] = memory.Maximum >> 20
+		}
+		if errors.Is(err, graph.ErrLimit) {
+			data["database_limit_analysis"] = true
 		}
 	}
 	code := policycode.CommandDatabaseStateUnverified

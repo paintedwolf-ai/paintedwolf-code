@@ -34,16 +34,39 @@ const (
 	PreparationDeadline = 5 * time.Minute
 )
 
-// Limit is the bound of the host that ended a statement: its time, or its work
-// in SQLite instructions. One of the two is set.
+// Bound names what a limit of the host counts, other than time and work.
+type Bound string
+
+const (
+	BoundStatement  Bound = "statement bytes"
+	BoundScript     Bound = "script bytes"
+	BoundStatements Bound = "statements"
+	BoundRows       Bound = "rows"
+	BoundOutput     Bound = "output bytes"
+	BoundValue      Bound = "value bytes"
+	BoundObjects    Bound = "objects"
+	BoundName       Bound = "name bytes"
+	BoundDatabase   Bound = "database bytes"
+	BoundSession    Bound = "session bytes"
+	BoundDatabases  Bound = "databases"
+	BoundLinks      Bound = "linked files"
+)
+
+// Limit is the bound of the host that ended a statement: its time, its work in
+// SQLite instructions, or the most of what Bound names. One of the three is set.
 type Limit struct {
 	Time         time.Duration
 	Instructions int64
+	Bound        Bound
+	Max          int64
 }
 
 func (l *Limit) Error() string {
 	if l.Time > 0 {
 		return fmt.Sprintf("SQLite statement reached its limit of %v", l.Time)
+	}
+	if l.Bound != "" {
+		return fmt.Sprintf("database operation reached its limit of %d %s", l.Max, l.Bound)
 	}
 	return fmt.Sprintf("SQLite statement reached its limit of %d instructions", l.Instructions)
 }

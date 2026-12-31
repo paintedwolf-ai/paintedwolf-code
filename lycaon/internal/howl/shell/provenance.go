@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
 	"github.com/lycaon/lycaon/internal/howl/schema"
@@ -177,7 +178,7 @@ const maxObjectName = 1024
 // Existing objects with longer names can still be read, changed and dropped.
 func checkNewNames(p *admit.Plan) error {
 	if len(p.NewObjectName()) > maxObjectName {
-		return fail(BudgetExceeded, "object name too long")
+		return reached(hardening.BoundName, maxObjectName)
 	}
 	return nil
 }
@@ -204,8 +205,8 @@ func (s *workspaceStore) userObjects(ctx context.Context, db string) (result map
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if len(objects) > 256 {
-		return nil, errors.New("workspace object quota exceeded")
+	if len(objects) > maxObjects {
+		return nil, reached(hardening.BoundObjects, maxObjects)
 	}
 	return objects, nil
 }

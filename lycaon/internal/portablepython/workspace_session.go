@@ -169,7 +169,7 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 			code, reason = "", "partial"
 		}
 		var limit *hardening.Limit
-		if shell.Kind(err) == shell.BudgetExceeded && errors.As(err, &limit) {
+		if shell.Kind(err) == shell.BudgetExceeded && errors.As(err, &limit) && limit.Bound == "" {
 			reason = pythoncatalog.DatabaseLimit(int64(limit.Time/time.Second), limit.Instructions)
 		}
 		reply = workspaceReply{Error: reason, Code: code}
