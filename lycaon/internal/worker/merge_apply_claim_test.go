@@ -577,3 +577,7 @@ func TestInterruptedPromotionReturnsToPendingOnlyAfterRestoration(t *testing.T) 
 		})
 	}
 }
+
+func (s *MergeService) SetBeforeSettleForTest(fn func(context.Context)) {
+	s.beforeSettle = fn
+}
