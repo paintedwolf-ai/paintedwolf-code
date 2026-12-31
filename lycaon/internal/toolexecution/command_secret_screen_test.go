@@ -278,7 +278,7 @@ func TestASecretsCardCoversNoFurtherStage(t *testing.T) {
 		}}
 		tc := tools.ToolContext{
 			Invocation: tools.Invocation{Contract: catalogContract(t, "command")},
-			Identity:   tools.InvocationIdentity{SessionID: "s1", RootSessionID: "root-1", ProjectID: "p1", ToolCallID: "tc1"},
+			Identity:   tools.InvocationIdentity{SessionID: "s1", ParentSessionID: "root-1", ProjectID: "p1", ToolCallID: "tc1"},
 		}
 		tc.Direct.DirectIPAuthorized = true
 		tc.Effects.Secrets = fixture.Resolve(t, args)
