@@ -156,9 +156,10 @@ func normalizeScalaRecoveredObjectTemplateBodies(root *Node, source []byte, pars
 				n.children[i] = rebuilt
 				rebuilt.parent = n
 				rebuilt.childIndex = int32(i)
+				clearHasErrorIfRangeCovered(rebuilt, source, child.startByte, child.endByte)
 				for cur := n; cur != nil; cur = cur.parent {
-					cur.setHasError(false)
 					populateParentNode(cur, cur.children)
+					clearHasErrorIfRangeCovered(cur, source, cur.startByte, cur.endByte)
 				}
 				break
 			}

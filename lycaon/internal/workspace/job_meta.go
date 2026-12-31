@@ -3,6 +3,7 @@ package workspace
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -349,6 +350,10 @@ func LoadBranchLayout(branchRoot string) (SandboxLayout, error) {
 		return SandboxLayout{}, fmt.Errorf("worker branch root is not a directory")
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
+	if errors.Is(err, os.ErrNotExist) {
+		// Callers read ErrNotExist as an absent folder, and this one is there.
+		return SandboxLayout{}, fmt.Errorf("worker branch %s has no record", branchRoot)
+	}
 	if err != nil {
 		return SandboxLayout{}, err
 	}

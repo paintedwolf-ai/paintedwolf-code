@@ -28,10 +28,11 @@ export type WithdrawnRow = {
 /** Replay frames one at a time, reporting steps that lost their final row. */
 export function withdrawnRowsDuringReplay(
   frames: readonly { message: Message }[],
-  opts: { verboseMode?: boolean } = {},
+  opts: { verboseMode?: boolean; onObserved?: (keys: ReadonlyMap<string, string>) => void } = {},
 ): WithdrawnRow[] {
   const store = new Map<string, Message>();
   const withdrawn: WithdrawnRow[] = [];
+  const project = createTranscriptDisplayProjector();
   let previous = new Map<string, string>();
 
   frames.forEach((frame, index) => {
@@ -40,10 +41,11 @@ export function withdrawnRowsDuringReplay(
       frame.message.id,
       existing ? latestMessageSnapshot(existing, frame.message) : frame.message,
     );
-    const items = createTranscriptDisplayProjector()([...store.values()], undefined, {
+    const items = project([...store.values()], undefined, {
       verboseMode: opts.verboseMode ?? false,
     })[0]!;
     const current = visibleRowContinuity(items);
+    opts.onObserved?.(current);
     // Replay never pages, so every key seen so far is still retained.
     const retained = new Set([...previous.keys(), ...current.keys()]);
     for (const row of withdrawnRows(previous, current, retained)) {

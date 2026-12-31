@@ -313,6 +313,13 @@ func (p *LocalWorkerPoller) Abort(ctx context.Context, taskID string) error {
 			return err
 		}
 	}
+	defer func() {
+		p.cancelMu.Lock()
+		if p.cancels[key] == nil {
+			delete(p.abortReasons, key)
+		}
+		p.cancelMu.Unlock()
+	}()
 	task, found, err := p.Tasks.ReadTask(context.WithoutCancel(ctx), taskID)
 	if err != nil {
 		return fmt.Errorf("read worker job %s to release its runtime: %w", taskID, err)
@@ -413,9 +420,11 @@ func (p *LocalWorkerPoller) renewActiveClaims(ctx context.Context) {
 }
 
 func (p *LocalWorkerPoller) unregisterExecution(taskID string, execution *pollerExecution) {
+	key := strings.TrimSpace(taskID)
 	p.cancelMu.Lock()
-	if p.cancels[taskID] == execution {
-		delete(p.cancels, taskID)
+	if p.cancels[key] == execution {
+		delete(p.cancels, key)
+		delete(p.abortReasons, key)
 	}
 	p.cancelMu.Unlock()
 	execution.cancel(nil)

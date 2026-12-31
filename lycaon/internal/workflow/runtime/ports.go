@@ -26,5 +26,5 @@ type PhaseChecks interface {
 	ObligationChecks(context.Context, *api.WorkflowRun) ([]workflowphases.TransitionCheck, error)
 }
 type ObligationHolds interface {
-	HostObligationHeld(context.Context, string) (bool, error)
+	HostObligationHeldForRun(context.Context, *api.WorkflowRun) (bool, error)
 }

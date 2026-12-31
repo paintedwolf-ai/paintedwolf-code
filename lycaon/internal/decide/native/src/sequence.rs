@@ -302,6 +302,19 @@ mod tests {
         assert!(batch.input_ids[short..long].iter().all(|&t| t == tiny_id("[PAD]")));
         assert_eq!(batch.attention_mask[..long].iter().sum::<f32>() as usize, short);
         assert_eq!(&batch.marker_mask, &[1, 0, 0, 1, 1, 1]);
+        assert_eq!(
+            &batch.marker_pos,
+            &[
+                items[0].markers[0] as u32,
+                0,
+                0,
+                items[1].markers[0] as u32,
+                items[1].markers[1] as u32,
+                items[1].markers[2] as u32,
+            ]
+        );
+        assert_ne!(items[1].markers[0], items[1].markers[1]);
+        assert_ne!(items[1].markers[1], items[1].markers[2]);
         assert_eq!(batch.qtype, vec![0, 0]);
 
         // A single one-option question still gets two marker slots for the action head.

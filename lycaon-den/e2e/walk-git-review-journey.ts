@@ -48,7 +48,7 @@ export function registerGitReviewJourney(browserName: "chromium" | "webkit"): vo
     const pinResponse = await request.post(`${apiUrl}/v1/projects/${project.id}/source/pins`, { headers, data: { label: "Before the commit" } });
     expect(pinResponse.ok(), await pinResponse.text()).toBeTruthy();
     const { id: pinId } = await pinResponse.json() as { id: string };
-    const saved = await request.put(sourceUrl, { headers, data: {
+    const saved = await request.put(sourceUrl, { headers, params: { checkout_target: "project" }, data: {
       operation_id: randomUUID(), path: source.path, root_id: source.root_id,
       base_sha256: source.sha256, encoding: source.encoding, content: "export const value = 2;\n",
     } });

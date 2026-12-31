@@ -5,6 +5,7 @@ import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { pressComposerKey, sendDraft, typeDraft } from "../../test/composer-view-fixture.tsx";
 import { ChatView } from "./ChatView.tsx";
+import { transcriptViewportForSession } from "../../chat/stream/transcript-viewport.tsx";
 import { ChatTabChromeProvider } from "../../chat/composer/chat-tab-chrome.tsx";
 import { chatTabRailBindings, chatTabRailSessionId } from "../../chat/composer/chat-tab-rail-bindings.ts";
 import { CHAT_ATTACHMENT_DRAG_TYPE } from "../../chat/composer/chat-attachment-drag.ts";
@@ -18,8 +19,9 @@ import { setLycaonClientForTest } from "../../platform/connection/app-connection
 import { stubClient, type ClientStubs } from "../../test/client-fixture.ts";
 import { toolApprovalFixture } from "../../chat/checkpoint/approval-test-fixtures.ts";
 import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
-import { noticeActions, resetNoticeActionSinksForTest } from "../../notices/notice-actions.ts";
+import { resolvedNoticeActions, resetNoticeActionSinksForTest } from "../../notices/notice-actions.ts";
 import { applyTurnOutcome, resetTurnOutcomesForTests } from "../../chat/recovery/turn-outcome.ts";
+import { resetUnfinishedRewinds } from "../../test/unfinished-rewind-fixture.ts";
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 import {
   pendingAttachmentsForSession,
@@ -184,10 +186,12 @@ beforeEach(() => {
   runRewind.mockClear();
   alignRevealTarget.mockClear();
   resetTurnOutcomesForTests();
+  resetUnfinishedRewinds();
   resetNoticeActionSinksForTest();
 });
 
 afterEach(() => {
+  resetUnfinishedRewinds();
   setLycaonClientForTest(null);
 });
 
@@ -330,6 +334,31 @@ describe("ChatView composer", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it("keeps typed composer text when rejecting the pending tool approval fails", async () => {
+    const resolveCheckpoint = vi.fn(async () => {
+      throw new Error("checkpoint resolve failed");
+    });
+    const { appStore, onSend, composer } = mountChat({ client: { resolveCheckpoint } });
+    appStore.actions.setPendingCheckpoints(SESSION, appStore.state.sessionViewEpoch, appStore.state.checkpointEventEpoch, [{
+      checkpointId: "cp-fail",
+      sessionId: SESSION,
+      kind: "tool_approval",
+      status: "pending",
+      tool_approval: toolApprovalFixture({ tool: "request_tools", title: "Approve request_tools", command: "mkdir" }),
+    }]);
+    typeDraft(composer(), "Keep this guidance on failure");
+    pressComposerKey(composer(), { key: "Enter", code: "Enter" });
+    await waitFor(() =>
+      expect(resolveCheckpoint).toHaveBeenCalledWith(SESSION, "cp-fail", expect.objectContaining({
+        action: "reject",
+        guidance: "Keep this guidance on failure",
+      })),
+    );
+    await Promise.resolve();
+    expect(onSend).not.toHaveBeenCalled();
+    expect(composer().value).toBe("Keep this guidance on failure");
+  });
+
   it("returns focus to the composer when the approval card it resolved leaves", async () => {
     if (!("inert" in HTMLElement.prototype)) {
       // Browsers reflect Solid's `inert` property to the attribute; jsdom does not.
@@ -352,6 +381,49 @@ describe("ChatView composer", () => {
     await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalled());
     setPending([]);
     await waitFor(() => expect(document.activeElement).toBe(composer()));
+  });
+
+  it.each(["approval", "question"] as const)("follows the chat after answering a pending %s unless the reader moved meanwhile", async (kind) => {
+    const settle: Array<() => void> = [];
+    const answer = vi.fn(() => new Promise<never>((resolve) => { settle.push(resolve as () => void); }));
+    const { appStore, composer, setWorkflows } = mountChat({
+      client: kind === "approval" ? { resolveCheckpoint: answer } : { resolveWorkflowFeedback: answer },
+    });
+    seedTranscript(appStore);
+    const viewport = transcriptViewportForSession(SESSION)!;
+    const ask = (round: number) => {
+      if (kind === "question") {
+        setWorkflows({ active: workflowRun({ phase_id: `ask-${round}`, prompt: "Which branch?", response_type: "text" }) });
+        return screen.findByTestId("workflow-feedback-prompt");
+      }
+      appStore.actions.setPendingCheckpoints(SESSION, appStore.state.sessionViewEpoch, appStore.state.checkpointEventEpoch, [{
+        checkpointId: `cp-${round}`, sessionId: SESSION, kind: "tool_approval", status: "pending",
+        tool_approval: toolApprovalFixture({ tool: "request_tools", title: "Approve request_tools", command: "mkdir" }),
+      }]);
+      return screen.findByTestId("approval-no");
+    };
+    const send = async (text: string, round: number) => {
+      typeDraft(composer(), text);
+      pressComposerKey(composer(), { key: "Enter", code: "Enter" });
+      await waitFor(() => expect(answer).toHaveBeenCalledTimes(round));
+    };
+
+    await ask(1);
+    viewport.stopFollowing();
+    flush();
+    await send("first answer", 1);
+    settle[0]!();
+    await waitFor(() => expect(viewport.following()).toBe(true));
+    await waitFor(() => expect(composer().value).toBe(""));
+
+    await ask(2);
+    await send("second answer", 2);
+    // The reader leaves for an earlier place while the answer is on its way.
+    viewport.stopFollowing();
+    flush();
+    settle[1]!();
+    await waitFor(() => expect(composer().value).toBe(""));
+    expect(viewport.following()).toBe(false);
   });
 
   it("answers a pending workflow question from the composer", async () => {
@@ -476,8 +548,8 @@ describe("ChatView recovery", () => {
   it("serves prompt notice actions for this chat", async () => {
     const { appStore, onSend } = mountChat();
     seedTranscript(appStore);
-    const [retry] = noticeActions({ actions: ["prompt_retry"], scope: SESSION_SCOPE });
-    retry?.run();
+    const [retry] = resolvedNoticeActions({ actions: ["prompt_retry"], scope: SESSION_SCOPE });
+    retry?.run?.();
     await waitFor(() => expect(onSend).toHaveBeenCalledWith(expect.objectContaining({
       text: "Summarize the release notes",
       recovery: { action: "retry", after_message_id: "reply-1" },
@@ -490,8 +562,8 @@ describe("ChatView recovery", () => {
       .mockResolvedValue({ plan_digest: "digest-1", files: [], issues: [], truncated_message_count: 1 });
     const { appStore } = mountChat({ client: { previewSessionRewind } });
     seedTranscript(appStore);
-    const [rewind] = noticeActions({ actions: ["prompt_rewind_and_retry"], scope: SESSION_SCOPE });
-    rewind?.run();
+    const [rewind] = resolvedNoticeActions({ actions: ["prompt_rewind_and_retry"], scope: SESSION_SCOPE });
+    rewind?.run?.();
 
     expect(await screen.findByTestId("session-recover-dialog")).toBeTruthy();
     const confirm = screen.getByTestId("session-recover-confirm") as HTMLButtonElement;
@@ -513,7 +585,7 @@ describe("ChatView recovery", () => {
     runRewind.mockRejectedValueOnce(new Error("The session moved on."));
     const { appStore } = mountChat({ client: { previewSessionRewind } });
     seedTranscript(appStore);
-    noticeActions({ actions: ["prompt_rewind_and_retry"], scope: SESSION_SCOPE })[0]?.run();
+    resolvedNoticeActions({ actions: ["prompt_rewind_and_retry"], scope: SESSION_SCOPE })[0]?.run?.();
 
     const confirm = await screen.findByTestId("session-recover-confirm") as HTMLButtonElement;
     await waitFor(() => expect(confirm.disabled).toBe(false));

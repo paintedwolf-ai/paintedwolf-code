@@ -28,7 +28,7 @@ class PacmanPublicationTests(unittest.TestCase):
         self.production_catalog = trust(work / "production", rehearsal=False)
         self.generations = {version: generation(f"pacman-{version}-x86_64", work) for version in ["0.0.1", "0.0.2"]}
         self.version, self.production = "0.0.1", False
-        self.objects, self.events = {}, []
+        self.objects, self.events, self.public_reads = {}, [], []
         self.crash_after = None
         self.fail_suffix, self.race, self.reads = None, False, 0
 
@@ -56,6 +56,7 @@ class PacmanPublicationTests(unittest.TestCase):
 
     def public(self, url, source, mutable=False):
         key = url.removeprefix("https://repository.example.invalid/")
+        self.public_reads.append((key, mutable))
         if self.objects.get(key) != source.read_bytes():
             raise ValueError("public bytes differ")
 
@@ -78,6 +79,14 @@ class PacmanPublicationTests(unittest.TestCase):
         self.assertTrue(writes[-1].endswith("/pending.json"))
         self.assertTrue(all(not mutable for key, mutable in self.events if "/generations/" in key))
         self.assertTrue(result["public_verified"])
+        read_keys = {key for key, _ in self.public_reads}
+        self.assertTrue(any(k.endswith(PACKAGE_FILE) for k in read_keys), read_keys)
+        self.assertTrue(any(k.endswith(PACKAGE_FILE + ".sig") for k in read_keys), read_keys)
+        self.assertTrue(any(k.endswith("/painted-wolf-code-preview.db.tar.gz") for k in read_keys), read_keys)
+        self.assertTrue(any(k.endswith("/painted-wolf-code-preview.db.tar.gz.sig") for k in read_keys), read_keys)
+        self.assertTrue(any(k.endswith("/painted-wolf-code-preview.db") for k in read_keys), read_keys)
+        self.assertTrue(any(k.endswith("/painted-wolf-code-preview.db.sig") for k in read_keys), read_keys)
+        self.assertTrue(any(k.endswith("/current.json") for k in read_keys), read_keys)
         self.assertEqual(self.publish()["generation"], result["generation"])
 
     def test_interrupted_pair_upload_preserves_objects_and_retry_finishes(self):

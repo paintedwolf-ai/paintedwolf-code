@@ -704,6 +704,24 @@ func TestApplyTaskCheckpointWritesParentAfterChildReceipt(t *testing.T) {
 			testutil.FailErr(t, "commit child txn", childTxn.Commit())
 			testutil.FailErr(t, "settle stacked child", coord.SettleStackedPromotion("cp-child"))
 
+			// The child lands with what its parent changed, before any later edits.
+			for rel, want := range map[string]string{
+				"a.txt": "parent-a\n",
+				"b.txt": func() string {
+					if tc.dropFileB {
+						return "base-b\n"
+					}
+					return "parent-b\n"
+				}(),
+				"c.txt": "child-c\n",
+			} {
+				got, err := os.ReadFile(filepath.Join(primary, rel))
+				testutil.FailErr(t, "read "+rel+" before later edits", err)
+				if string(got) != want {
+					t.Fatalf("%s before later edits = %q, want %q", rel, got, want)
+				}
+			}
+
 			if !tc.dropFileB {
 				testutil.FailErr(t, "revert a.txt", os.WriteFile(filepath.Join(primary, "a.txt"), []byte("base-a\n"), 0o644))
 				testutil.FailErr(t, "revert b.txt", os.WriteFile(filepath.Join(primary, "b.txt"), []byte("base-b\n"), 0o644))
@@ -741,12 +759,15 @@ func TestApplyTaskCheckpointWritesParentAfterChildReceipt(t *testing.T) {
 			if string(gotB) != "parent-b\n" {
 				t.Fatalf("b.txt = %q, want %q", gotB, "parent-b\n")
 			}
-			if !tc.dropFileB {
-				gotA, err := os.ReadFile(filepath.Join(primary, "a.txt"))
-				testutil.FailErr(t, "read a.txt", err)
-				if string(gotA) != "parent-a\n" {
-					t.Fatalf("a.txt = %q, want %q", gotA, "parent-a\n")
-				}
+			gotA, err := os.ReadFile(filepath.Join(primary, "a.txt"))
+			testutil.FailErr(t, "read a.txt", err)
+			if string(gotA) != "parent-a\n" {
+				t.Fatalf("a.txt = %q, want %q", gotA, "parent-a\n")
+			}
+			gotC, err := os.ReadFile(filepath.Join(primary, "c.txt"))
+			testutil.FailErr(t, "read c.txt", err)
+			if string(gotC) != "child-c\n" {
+				t.Fatalf("c.txt = %q, want %q", gotC, "child-c\n")
 			}
 
 			// RevalidateTaskCheckpointPreview must return ErrStalePreviewCheckpointChanged when the task has no checkpoint (!ok).

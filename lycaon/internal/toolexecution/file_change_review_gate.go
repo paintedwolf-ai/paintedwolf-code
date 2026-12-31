@@ -155,6 +155,9 @@ func (e *Boundary) fileChangeReviews(tool string, args map[string]any, tc tools.
 		// and its boundary. The changes are part of that action, so its approval
 		// holds for them as far as it named their files and reasons.
 		reviewedAs(&action, args, current(), confReq)
+		if op := tc.Invocation.NativeOperation; op != nil {
+			action.Invocation.NativeCommand = op.Command()
+		}
 		if e.Approvals.contentReview != nil {
 			workflow, required, reviewErr := e.Approvals.contentReview.ReviewNeedForChanges(ctx, tool, action, changes)
 			if reviewErr != nil {

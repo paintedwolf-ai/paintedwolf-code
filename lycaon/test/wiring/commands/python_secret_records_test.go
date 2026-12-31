@@ -140,15 +140,16 @@ func TestPythonRequestEvidenceContainsOnlyOriginAndPath(t *testing.T) {
 			t.Fatal("stored Python call arguments contained managed bytes")
 		}
 	}
-	assertPythonReceipts(t)
+	assertPythonReceipts(t, server.URL, closedURL)
 }
 
-func assertPythonReceipts(t *testing.T) {
+func assertPythonReceipts(t *testing.T, origins ...string) {
 	t.Helper()
 	dir := filepath.Join(os.Getenv("LYCAON_CONFIG_DIR"), "portable-python", "receipts")
 	files, err := os.ReadDir(dir)
 	testutil.FailErr(t, "open receipts", err)
-	foundSource, foundPath := false, false
+	foundSource := false
+	seenOrigins := map[string]bool{}
 	for _, file := range files {
 		body, err := os.ReadFile(filepath.Join(dir, file.Name()))
 		testutil.FailErr(t, "read receipt", err)
@@ -162,10 +163,17 @@ func assertPythonReceipts(t *testing.T) {
 			foundSource = bytes.Contains(body, []byte("literal="))
 		case "http.jsonl":
 			for _, line := range bytes.Split(bytes.TrimSpace(body), []byte{'\n'}) {
+				if len(bytes.TrimSpace(line)) == 0 {
+					continue
+				}
 				var rec pythonevidence.LedgerHTTP
 				testutil.FailErr(t, "decode HTTP evidence", json.Unmarshal(line, &rec))
-				if rec.Record.Method == "GET" && strings.HasSuffix(rec.Record.URL, "/path") {
-					foundPath = true
+				if rec.Record.Method == "GET" {
+					for _, origin := range origins {
+						if rec.Record.URL == origin+"/path" {
+							seenOrigins[origin] = true
+						}
+					}
 				}
 			}
 			fallthrough
@@ -175,8 +183,13 @@ func assertPythonReceipts(t *testing.T) {
 			}
 		}
 	}
-	if !foundPath || !foundSource {
-		t.Fatalf("present HTTP method and path %v, submitted source %v", foundPath, foundSource)
+	for _, origin := range origins {
+		if !seenOrigins[origin] {
+			t.Fatalf("missing GET %s/path HTTP receipt (seen=%v)", origin, seenOrigins)
+		}
+	}
+	if !foundSource {
+		t.Fatalf("submitted source missing from executions.jsonl")
 	}
 }
 

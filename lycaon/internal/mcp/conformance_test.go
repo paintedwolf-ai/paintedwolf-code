@@ -75,14 +75,21 @@ func TestStdioServerSurvivesTheCallThatSpawnedIt(t *testing.T) {
 	if !strings.Contains(first, "one") {
 		t.Fatalf("first call = %q", first)
 	}
+	firstSession := reg.Connections.sessionFor("fixture")
+	if firstSession == nil {
+		t.Fatal("first call did not cache a pooled session")
+	}
 	second, err := reg.Calls.CallTool(context.Background(), CallScope{}, "fixture", "echo", map[string]any{"message": "two"})
 	testutil.FailErr(t, "second call", err)
 	if !strings.Contains(second, "two") {
 		t.Fatalf("second call = %q", second)
 	}
-	// Same session both times — a reconnect would mean the first call killed it.
+	// Same pooled session instance both times — a reconnect would replace the entry.
 	if sessions := reg.Connections.sessionCount(); sessions != 1 {
 		t.Fatalf("registry holds %d sessions, want the one it spawned", sessions)
+	}
+	if secondSession := reg.Connections.sessionFor("fixture"); secondSession != firstSession {
+		t.Fatal("second call replaced the pooled session instead of reusing the first")
 	}
 }
 
@@ -97,10 +104,17 @@ func TestCallToolAfterSyncToolsUsesLiveSession(t *testing.T) {
 	if got := reg.Catalog.LastSyncError("fixture"); got != "" {
 		t.Fatalf("sync error = %q", got)
 	}
+	syncedSession := reg.Connections.sessionFor("fixture")
+	if syncedSession == nil {
+		t.Fatal("SyncTools did not cache a pooled session")
+	}
 	out, err := reg.Calls.CallTool(context.Background(), CallScope{}, "fixture", "echo", map[string]any{"message": "after-sync"})
 	testutil.FailErr(t, "call after sync", err)
 	if !strings.Contains(out, "after-sync") {
 		t.Fatalf("call after sync = %q", out)
+	}
+	if afterSession := reg.Connections.sessionFor("fixture"); afterSession != syncedSession {
+		t.Fatal("CallTool replaced the pooled session cached by SyncTools")
 	}
 }
 

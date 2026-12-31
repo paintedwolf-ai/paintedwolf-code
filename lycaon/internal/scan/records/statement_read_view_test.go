@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -84,20 +85,25 @@ func TestStatementReadViewBothOrdersAndTwoPassJoin(t *testing.T) {
 		}, "sess-orders")
 
 		var once sync.Once
+		var hookFired atomic.Bool
+		var finWon1, finWon2 bool
 		var finErr error
 		hook.onBeginRead = func(call int) {
 			if call != 1 {
 				return
 			}
 			once.Do(func() {
+				hookFired.Store(true)
 				done := make(chan struct{})
 				go func() {
 					defer close(done)
-					if _, err := sqlStore.Runs.FinalizeCompleteJSON(context.Background(), c1, resultJSON, findings, nil, api.ScanCoverageComplete); err != nil {
+					var err error
+					finWon1, err = sqlStore.Runs.FinalizeCompleteJSON(context.Background(), c1, resultJSON, findings, nil, api.ScanCoverageComplete)
+					if err != nil {
 						finErr = err
 						return
 					}
-					_, finErr = sqlStore.Runs.FinalizeCompleteJSON(context.Background(), c2, resultJSON, findings, nil, api.ScanCoverageComplete)
+					finWon2, finErr = sqlStore.Runs.FinalizeCompleteJSON(context.Background(), c2, resultJSON, findings, nil, api.ScanCoverageComplete)
 				}()
 				<-done
 			})
@@ -106,11 +112,24 @@ func TestStatementReadViewBothOrdersAndTwoPassJoin(t *testing.T) {
 		out, _, err := recordtest.Query(ctx, readers, false, query)
 		testutil.FailErr(t, name+" query", err)
 		testutil.FailErr(t, name+" concurrent finalize", finErr)
+		if !hookFired.Load() {
+			t.Fatalf("%s: snapshot read hook never fired", name)
+		}
+		if !finWon1 || !finWon2 {
+			t.Fatalf("%s: concurrent finalize lost: won1=%v won2=%v", name, finWon1, finWon2)
+		}
 		if out != wantBefore && out != wantAfter {
 			t.Errorf("%s mixed snapshot = %q, want %q or %q", name, out, wantBefore, wantAfter)
 		}
 		if hook.calls.Load() != 1 {
 			t.Errorf("%s opened %d read snapshots, want 1", name, hook.calls.Load())
+		}
+		for _, id := range []string{"scan-1", "scan-2"} {
+			after, err := sqlStore.Reads.Get(ctx, id)
+			testutil.FailErr(t, name+" read finalized "+id, err)
+			if after == nil || after.Status != api.CodeScanStatusComplete {
+				t.Fatalf("%s: %s status after finalize = %+v, want complete", name, id, after)
+			}
 		}
 	}
 
@@ -428,10 +447,10 @@ func TestStatementReadViewAccountingAndOverlappingStatements(t *testing.T) {
 	prov := &scanrecords.Provider{
 		Coordinator: coord,
 		Passes:      sqlStore.FullPasses,
-		Accounting:  dbBackedAccounting{store: rawDB, scanID: "scan-acct", scan: *finalized},
+		Accounting:  dbBackedAccounting{store: hook, scanID: "scan-acct", scan: *finalized},
 		ScannedDigest: func(ctx context.Context, revision, _, _ string) (string, error) {
 			var n int
-			if err := db.InReadSnapshot(ctx, rawDB, func(tx *sql.Tx) error {
+			if err := db.InReadSnapshot(ctx, hook, func(tx *sql.Tx) error {
 				return tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM code_scans WHERE id = 'scan-acct'`).Scan(&n)
 			}); err != nil {
 				return "", err
@@ -448,7 +467,7 @@ func TestStatementReadViewAccountingAndOverlappingStatements(t *testing.T) {
 		}, "sess-acct")
 		prov.BindSession(r, func(ctx context.Context) (scanrecords.SessionSummaryScope, error) {
 			var n int
-			if err := db.InReadSnapshot(ctx, rawDB, func(tx *sql.Tx) error {
+			if err := db.InReadSnapshot(ctx, hook, func(tx *sql.Tx) error {
 				return tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM code_scans WHERE id = 'scan-acct'`).Scan(&n)
 			}); err != nil {
 				return scanrecords.SessionSummaryScope{}, err

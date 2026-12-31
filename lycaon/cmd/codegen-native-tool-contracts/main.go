@@ -171,7 +171,6 @@ func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]to
 		cfg.ValidatePaginatedArguments,
 		cfg.ValidateKeystrokeArg,
 		cfg.ValidateDisplayOnlyArgs,
-		cfg.ValidateProgramResultVersion,
 		cfg.ValidateRootlessCallArgs,
 		cfg.ValidateMultiRoot,
 	} {
@@ -328,10 +327,6 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 		b.WriteString(strconv.Quote(row.KeystrokeArg))
 	}
 	writeStringListField(b, "DisplayOnlyArgs", row.DisplayOnlyArgs)
-	if row.ProgramResultVersion > 0 {
-		b.WriteString(", ProgramResultVersion: ")
-		b.WriteString(strconv.Itoa(row.ProgramResultVersion))
-	}
 	b.WriteString("},\n")
 	return nil
 }

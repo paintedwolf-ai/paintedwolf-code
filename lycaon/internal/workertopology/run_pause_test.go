@@ -89,9 +89,11 @@ func (f *canceledRun) askForADecision() string {
 	jobID := f.dispatch()
 	testdbseed.InsertChildSession(t, f.sqlDB, "asking", f.run.SessionID)
 	testutil.FailErr(t, "bind the child", f.sql.SetChildSessionID(t.Context(), jobID, "asking"))
-	testutil.FailErr(t, "ask", sessiondecisions.NewSQL(f.sqlDB).Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := sessiondecisions.NewSQL(f.sqlDB).Put(t.Context(), api.WorkerDecisionRequest{
 		WorkerID: jobID, ChildSessionID: "asking", Question: "Which one?", Options: []string{"one", "two"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "ask", putErr)
+	}
 	won, err := f.sql.Complete(t.Context(), f.claim(), api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision), Summary: "which one"})
 	if err != nil || !won {
 		t.Fatalf("suspend = %v, %v", won, err)

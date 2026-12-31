@@ -112,7 +112,7 @@ func TestCompiledCredentialClassifierMatchesScalarReference(t *testing.T) {
 	}
 	wg.Wait()
 
-	if got := staticRuleSetCompilations.Load(); got != 2 {
+	if got := staticRuleSetCompilations.Load(); got != 3 {
 		t.Fatalf("static rule sets recompiled under concurrency: %d", got)
 	}
 }

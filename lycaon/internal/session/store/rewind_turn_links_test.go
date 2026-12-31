@@ -42,9 +42,16 @@ func TestRewindRemovesTurnsThroughTheirModelOutputs(t *testing.T) {
 					t.Fatalf("rewind from row %d left turns %v, want %v", anchor, got, want)
 				}
 			}
+			if len(rows) > 1 {
+				mid := len(rows) / 2
+				rewindFrom(t, st, sessionID, rows[mid].messageID)
+				if got, want := persistedTurnIDs(t, st, sessionID), rewindTurnIDs(rows[:mid]); !slices.Equal(got, want) {
+					t.Fatalf("committed interior rewind from row %d left turns %v, want %v", mid, got, want)
+				}
+			}
 			rewindFrom(t, st, sessionID, rows[0].messageID)
-			if got := turnsLeftAfterRewind(t, st, sessionID, 1); len(got) != 0 {
-				t.Fatalf("committed rewind left turns %v", got)
+			if got := persistedTurnIDs(t, st, sessionID); len(got) != 0 {
+				t.Fatalf("committed rewind from first row left turns %v", got)
 			}
 		})
 	}
@@ -123,6 +130,21 @@ func turnsLeftAfterRewind(t *testing.T, st *Repositories, sessionID string, ord 
 		ids = append(ids, id)
 	}
 	testutil.FailErr(t, "finish turns", result.Err())
+	return ids
+}
+
+func persistedTurnIDs(t *testing.T, st *Repositories, sessionID string) []string {
+	t.Helper()
+	result, err := st.core.db.QueryContext(t.Context(), `SELECT id FROM turns WHERE session_id = ? ORDER BY id`, sessionID)
+	testutil.FailErr(t, "list persisted turns", err)
+	defer func() { _ = result.Close() }()
+	var ids []string
+	for result.Next() {
+		var id string
+		testutil.FailErr(t, "scan persisted turn", result.Scan(&id))
+		ids = append(ids, id)
+	}
+	testutil.FailErr(t, "finish persisted turns", result.Err())
 	return ids
 }
 

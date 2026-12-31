@@ -72,28 +72,41 @@ func TestServeWaitsOnItsPauseFile(t *testing.T) {
 	pause := filepath.Join(t.TempDir(), "pause")
 	flushed := make(chan struct{})
 	done := make(chan int, 1)
+	var out, errOut bytes.Buffer
 	go func() {
-		var out, errOut bytes.Buffer
 		done <- serve(pause, bytes.NewReader(Request("/mnt", []string{"."})), &out, &errOut, func(string, []string) (int64, int64, error) {
 			close(flushed)
-			return 0, 1, nil
+			return 2, 1, nil
 		})
 	}()
 	var pid []byte
-	for pid == nil {
-		pid, _ = os.ReadFile(pause)
-		time.Sleep(time.Millisecond)
-	}
+	testutil.WaitFor(t, "pause file written", func() bool {
+		select {
+		case code := <-done:
+			t.Fatalf("helper exited %d before writing pause file: %s", code, errOut.String())
+		default:
+		}
+		raw, err := os.ReadFile(pause)
+		if err != nil {
+			return false
+		}
+		pid = raw
+		return true
+	})
 	if string(bytes.TrimSpace(pid)) != strconv.Itoa(os.Getpid()) {
 		t.Fatalf("pause file holds %q", pid)
 	}
 	select {
 	case <-flushed:
 		t.Fatal("flushed while paused")
-	default:
+	case <-time.After(20 * time.Millisecond):
 	}
 	testutil.FailErr(t, "resume the helper", os.Remove(pause))
-	if code := <-done; code != 0 {
-		t.Fatalf("exit %d", code)
+	testutil.AwaitClosed(t, "resumed flush", flushed)
+	if code := testutil.Receive(t, "helper exit", done); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if files, dirs := Reply(out.Bytes()); files != 2 || dirs != 1 {
+		t.Fatalf("resumed reply = (%d, %d), want (2, 1)", files, dirs)
 	}
 }

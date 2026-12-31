@@ -102,6 +102,10 @@ func (s *Store) TransferJobWatches(ctx context.Context, sessionID, fromJobID, to
 		}
 	}
 
+	stopped, err := isStoppedOrStopping(ctx, tx, s, sessionID)
+	if err != nil {
+		return JobTransferReceipt{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return JobTransferReceipt{}, err
 	}
@@ -117,7 +121,6 @@ func (s *Store) TransferJobWatches(ctx context.Context, sessionID, fromJobID, to
 	for _, leaseID := range canceledLeases {
 		s.heap.Remove(KindWaitDeadline, leaseID)
 	}
-	stopped, _ := s.IsSessionStopped(ctx, sessionID)
 	for _, w := range wokeAll {
 		s.heap.Remove(KindWaitDeadline, w.lease.ID)
 		if !stopped {

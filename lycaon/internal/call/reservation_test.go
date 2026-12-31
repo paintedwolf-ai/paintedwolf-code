@@ -3,6 +3,7 @@ package call_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -19,7 +20,7 @@ func openCallTestDB(t *testing.T) *db.Store {
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, "call.db")
 	dir := "/tmp/a"
-	rootID := testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dir)
+	rootID := testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root", dir)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	for _, sid := range []string{"sess-a", "sess-b"} {
 		_, err := sqlDB.ExecContext(t.Context(), `
@@ -34,13 +35,8 @@ func openCallTestDB(t *testing.T) *db.Store {
 func TestReserveConflictDifferentAgent(t *testing.T) {
 	ctx := context.Background()
 	sqlDB := openCallTestDB(t)
-	lookup := call.StoreSessionLookup{Get: func(_ context.Context, id string) (string, error) {
-		if id == "sess-a" || id == "sess-b" {
-			return "/tmp/a", nil
-		}
-		return "", call.ErrSessionNotFound
-	}}
-	mgr := call.NewSQLManager(sqlDB, lookup)
+
+	mgr := call.NewSQLManager(sqlDB)
 
 	out, err := mgr.Reserve(ctx, "sess-a", []string{"src/main.go"}, "job-a")
 	testutil.FailErr(t, "reserve a", err)
@@ -57,10 +53,8 @@ func TestReserveConflictDifferentAgent(t *testing.T) {
 func TestReserveIdempotentSameAgent(t *testing.T) {
 	ctx := context.Background()
 	sqlDB := openCallTestDB(t)
-	lookup := call.StoreSessionLookup{Get: func(_ context.Context, id string) (string, error) {
-		return "/tmp/a", nil
-	}}
-	mgr := call.NewSQLManager(sqlDB, lookup)
+
+	mgr := call.NewSQLManager(sqlDB)
 	_, err := mgr.Reserve(ctx, "sess-a", []string{"src/a.go"}, "job-a")
 	testutil.FailErr(t, "reserve first", err)
 	out, err := mgr.Reserve(ctx, "sess-a", []string{"src/a.go"}, "job-a")
@@ -73,9 +67,7 @@ func TestReserveIdempotentSameAgent(t *testing.T) {
 func TestReserveRejectsPathEscape(t *testing.T) {
 	ctx := context.Background()
 	sqlDB := openCallTestDB(t)
-	mgr := call.NewSQLManager(sqlDB, call.StoreSessionLookup{Get: func(context.Context, string) (string, error) {
-		return "/tmp/a", nil
-	}})
+	mgr := call.NewSQLManager(sqlDB)
 	_, err := mgr.Reserve(ctx, "sess-a", []string{"../escape.go"}, "job-a")
 	if err == nil {
 		t.Fatal("expected path escape error")
@@ -85,13 +77,8 @@ func TestReserveRejectsPathEscape(t *testing.T) {
 func TestListActiveReservations(t *testing.T) {
 	ctx := context.Background()
 	sqlDB := openCallTestDB(t)
-	lookup := call.StoreSessionLookup{Get: func(_ context.Context, id string) (string, error) {
-		if id == "sess-a" {
-			return "/tmp/a", nil
-		}
-		return "", call.ErrSessionNotFound
-	}}
-	mgr := call.NewSQLManager(sqlDB, lookup)
+
+	mgr := call.NewSQLManager(sqlDB)
 	_, err := mgr.Reserve(ctx, "sess-a", []string{"pkg/registry.py"}, "job-a")
 	testutil.FailErr(t, "reserve", err)
 	got, err := mgr.ListActiveReservations(ctx, "sess-a")
@@ -124,8 +111,8 @@ func TestReserveLetsAWorkerKeepItsPathsAcrossRounds(t *testing.T) {
 			testutil.FailErr(t, "settle", err)
 		}
 	}
-	lookup := call.StoreSessionLookup{Get: func(context.Context, string) (string, error) { return "/tmp/a", nil }}
-	mgr := call.NewSQLManager(sqlDB, lookup)
+
+	mgr := call.NewSQLManager(sqlDB)
 	_, err = mgr.Reserve(ctx, "sess-a", []string{"src/main.go"}, "job-1")
 	testutil.FailErr(t, "reserve in round 1", err)
 	out, err := mgr.Reserve(ctx, "sess-a", []string{"src/main.go"}, "job-2")
@@ -143,13 +130,8 @@ func TestReserveLetsAWorkerKeepItsPathsAcrossRounds(t *testing.T) {
 func TestReserveAndReleaseAreAtomicAcrossPaths(t *testing.T) {
 	ctx := context.Background()
 	sqlDB := openCallTestDB(t)
-	lookup := call.StoreSessionLookup{Get: func(_ context.Context, id string) (string, error) {
-		if id == "sess-a" || id == "sess-b" {
-			return "/tmp/a", nil
-		}
-		return "", call.ErrSessionNotFound
-	}}
-	mgr := call.NewSQLManager(sqlDB, lookup)
+
+	mgr := call.NewSQLManager(sqlDB)
 
 	// A later invalid path must not leave earlier paths reserved.
 	if _, err := mgr.Reserve(ctx, "sess-a", []string{"src/good.go", "../escape.go"}, "job-a"); err == nil {
@@ -159,6 +141,26 @@ func TestReserveAndReleaseAreAtomicAcrossPaths(t *testing.T) {
 	testutil.FailErr(t, "list after failed reserve", err)
 	if len(active) != 0 {
 		t.Fatalf("partial reservation leaked after error: %+v", active)
+	}
+
+	// A write failure on the second path must roll back the first inserted row.
+	_, err = sqlDB.ExecContext(ctx, `
+		CREATE TRIGGER fail_second_reserve BEFORE INSERT ON call_reservations
+		WHEN NEW.path = 'src/fail.go'
+		BEGIN
+			SELECT RAISE(ABORT, 'inject reserve failure');
+		END
+	`)
+	testutil.FailErr(t, "install reserve failure trigger", err)
+	if _, err := mgr.Reserve(ctx, "sess-a", []string{"src/first.go", "src/fail.go"}, "job-a"); err == nil {
+		t.Fatal("expected error when second reservation insert fails")
+	}
+	_, err = sqlDB.ExecContext(ctx, `DROP TRIGGER fail_second_reserve`)
+	testutil.FailErr(t, "drop reserve failure trigger", err)
+	active, err = mgr.ListActiveReservations(ctx, "sess-a")
+	testutil.FailErr(t, "list after mid-tx failed reserve", err)
+	if len(active) != 0 {
+		t.Fatalf("first reservation was not rolled back after second write failed: %+v", active)
 	}
 
 	// Seed two valid reservations, then fail a multi-path release on a later invalid path.
@@ -175,18 +177,33 @@ func TestReserveAndReleaseAreAtomicAcrossPaths(t *testing.T) {
 	if len(active) != 2 {
 		t.Fatalf("partial release leaked after error: %+v", active)
 	}
+
+	// A delete failure on the second path must roll back the first delete.
+	_, err = sqlDB.ExecContext(ctx, `
+		CREATE TRIGGER fail_second_release BEFORE DELETE ON call_reservations
+		WHEN OLD.path = 'src/b.go'
+		BEGIN
+			SELECT RAISE(ABORT, 'inject release failure');
+		END
+	`)
+	testutil.FailErr(t, "install release failure trigger", err)
+	if err := mgr.Release(ctx, "sess-a", []string{"src/a.go", "src/b.go"}, "job-a"); err == nil {
+		t.Fatal("expected error when second reservation delete fails")
+	}
+	_, err = sqlDB.ExecContext(ctx, `DROP TRIGGER fail_second_release`)
+	testutil.FailErr(t, "drop release failure trigger", err)
+	active, err = mgr.ListActiveReservations(ctx, "sess-a")
+	testutil.FailErr(t, "list after mid-tx failed release", err)
+	if len(active) != 2 {
+		t.Fatalf("first release was not rolled back after second delete failed: %+v", active)
+	}
 }
 
 func TestConcurrentReserveOnlyOneAgentWinsPath(t *testing.T) {
 	ctx := context.Background()
 	sqlDB := openCallTestDB(t)
-	lookup := call.StoreSessionLookup{Get: func(_ context.Context, id string) (string, error) {
-		if id == "sess-a" || id == "sess-b" {
-			return "/tmp/a", nil
-		}
-		return "", call.ErrSessionNotFound
-	}}
-	mgr := call.NewSQLManager(sqlDB, lookup)
+
+	mgr := call.NewSQLManager(sqlDB)
 
 	for i := range 20 {
 		path := fmt.Sprintf("src/contended-%d.go", i)
@@ -223,13 +240,8 @@ func TestConcurrentReserveOnlyOneAgentWinsPath(t *testing.T) {
 func TestReservePreservesExactPathSpaces(t *testing.T) {
 	ctx := context.Background()
 	sqlDB := openCallTestDB(t)
-	lookup := call.StoreSessionLookup{Get: func(_ context.Context, id string) (string, error) {
-		if id == "sess-a" || id == "sess-b" {
-			return "/tmp/a", nil
-		}
-		return "", call.ErrSessionNotFound
-	}}
-	mgr := call.NewSQLManager(sqlDB, lookup)
+
+	mgr := call.NewSQLManager(sqlDB)
 
 	outA, err := mgr.Reserve(ctx, " sess-a ", []string{"x"}, " job-a ")
 	testutil.FailErr(t, "reserve x", err)
@@ -245,5 +257,36 @@ func TestReservePreservesExactPathSpaces(t *testing.T) {
 	testutil.FailErr(t, "list trailing-space reservation", err)
 	if len(active) != 1 || active[0].Path != "x " || active[0].Agent != "job-b" {
 		t.Fatalf("active = %+v, want exact path \"x \"", active)
+	}
+}
+
+func TestReservationsUseFolderIdentityAcrossActiveFolders(t *testing.T) {
+	ctx := t.Context()
+	database := openCallTestDB(t)
+	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "other", "/tmp/b ")
+	_, err := database.ExecContext(ctx, "UPDATE sessions SET workspace_root_id='other' WHERE id='sess-b'")
+	testutil.FailErr(t, "switch active folder", err)
+	m := call.NewSQLManager(database)
+	a, err := m.Reserve(ctx, "sess-a", []string{"same", "./@other/same", "@other/ spaced "}, "a")
+	testutil.FailErr(t, "reserve first", err)
+	b, err := m.Reserve(ctx, "sess-b", []string{"same", "@root/same", " spaced "}, "b")
+	testutil.FailErr(t, "reserve second", err)
+	if len(a.Reserved) != 3 || !slices.Equal(b.Reserved, []string{"same"}) || !slices.Equal(b.Blocked, []string{"@root/same", " spaced "}) {
+		t.Fatalf("reservations a=%+v b=%+v", a, b)
+	}
+	rows, err := m.ListActiveReservations(ctx, "sess-a")
+	testutil.FailErr(t, "held files", err)
+	paths := map[string]bool{}
+	for _, r := range rows {
+		paths[r.Path] = true
+	}
+	if !paths["same"] || !paths["./@other/same"] || !paths["@other/ spaced "] {
+		t.Fatalf("bad display paths: %v", rows)
+	}
+	testutil.FailErr(t, "release with qualified reference", m.Release(ctx, "sess-a", []string{"@root/same"}, "a"))
+	got, err := m.Reserve(ctx, "sess-b", []string{"@root/same"}, "b")
+	testutil.FailErr(t, "reserve after release", err)
+	if !slices.Equal(got.Reserved, []string{"@root/same"}) {
+		t.Fatalf("released path still held: %+v", got)
 	}
 }

@@ -60,7 +60,7 @@ A completed turn newer than the person's `seen_at` stamp is unread. Each attenti
 
 ## Session recovery (rewind)
 
-Rewind removes a visible human prompt and everything after it, reversing the source contributions from that suffix. The host owns it so the agent cannot erase its own transcript or evidence. Only a turn opener is a boundary; a `user_continuation` stays inside its turn. Source attribution keeps permanent turn identities after removal, so a later prompt cannot inherit discarded work.
+Rewind removes a visible human prompt and everything after it, reversing the source contributions from that suffix. The host owns it so the agent cannot erase its own transcript or evidence. Only a turn opener is a boundary; a `user_continuation` stays inside its turn. Source attribution keeps permanent turn identities after removal, so a later prompt cannot inherit discarded work. A worker landing made in the removed turns stays on record, marked undone, and no reader counts it as current.
 
 ### Preview and conflicts
 
@@ -107,6 +107,16 @@ During an active foreground host wait (a parked command, subagent or explicit `w
 In-memory state is a durable projection (rebuilt from its source), a rebuildable cache (warmed again), a live resource registry (disposed with its session, settling its durable reference), or a bounded replay buffer (falling back to the transcript). No process-local map is the only proof of a durable fact, and an absent cache reads as warming, never as an authoritative empty result.
 
 ---
+
+## Tasks, events and requirements
+
+A worker round or scan appears in `tasks` in `records.db`. Its state describes what it is doing. Only a finished task has an outcome. A worker's `carries_on` tells the coordinator whether the worker continues on its own. See the [schema](../lycaon/internal/howl/schema/README.md) for columns.
+
+The host records each event in the transaction that makes it true. The `events` table numbers only events the reader can see. Compare `seq`, `started_seq` and `settled_seq` within one `epoch`. An earlier task can have unknown bounds.
+
+The `requirements` table describes what still needs to happen. For example, a promotion stays open until the changes have actually been applied, and ending a job voids its open question. The [coordinator's wake rules](coordination.md) also govern `workers_idle`.
+
+[Record access](host-records.md) depends on the tool profile and the reader's place in the session. A table can include both worker and scan rows. If the profile permits only one kind, `coverage` reports the other as `withheld_kind`. A stored row the host cannot decode can leave an `unreadable` gap.
 
 ## Machine truth
 

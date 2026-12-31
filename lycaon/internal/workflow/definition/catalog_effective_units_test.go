@@ -1,6 +1,7 @@
 package definition_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -59,5 +60,37 @@ func TestCatalogWorkflowsHonorDisabledUnit(t *testing.T) {
 	}
 	if !ids["plan"] {
 		t.Fatal("disabling one unit must not drop unrelated workflows")
+	}
+}
+
+func TestSealedWorkflowArchivesMatchExactExpectedSet(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	stock := extpackstest.StockCatalog(t)
+	manifests, sources, err := workflowdef.LoadPackManifestsForCatalog(stock)
+	testutil.FailErr(t, "LoadPackManifestsForCatalog", err)
+
+	var archived []string
+	for key, src := range sources {
+		if src.Origin == workflowdef.OriginArchive {
+			if !manifests[key].Retired {
+				t.Fatalf("archived manifest %s must be marked Retired", key)
+			}
+			archived = append(archived, key)
+		}
+	}
+	// A sealed version stays forever: runs that started on it resume on it.
+	want := []string{
+		workflowdef.ManifestKey("bugbash", "1.0.0"),
+		workflowdef.ManifestKey("bugbash", "1.1.0"),
+		workflowdef.ManifestKey("options", "1.0.0"),
+		workflowdef.ManifestKey("plan", "1.0.0"),
+		workflowdef.ManifestKey("recon-pack", "1.0.0"),
+		workflowdef.ManifestKey("security-survey", "1.0.0"),
+		workflowdef.ManifestKey("security-survey", "2.0.0"),
+	}
+	slices.Sort(archived)
+	slices.Sort(want)
+	if !slices.Equal(archived, want) {
+		t.Fatalf("sealed workflow versions = %v, want %v", archived, want)
 	}
 }

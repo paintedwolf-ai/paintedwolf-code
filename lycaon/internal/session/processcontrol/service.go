@@ -35,13 +35,13 @@ type SubjectDropper interface {
 	DropSubject(sessionID string, id anchor.ID, subject string) bool
 }
 type Waits interface {
-	SessionSleepingOnProcess(sessionID, handle string) bool
-	// SessionSleepingOnRefusal also covers a process the session watches.
+	// SessionSleepingOnRefusal covers a process the session waits on or watches.
 	SessionSleepingOnRefusal(sessionID, handle string) bool
 }
 type Nudges interface {
 	NudgeProcessRefused(context.Context, string, string, anchor.Envelope)
-	NudgeProcessFinished(context.Context, string, string, anchor.Envelope)
+	// EndProcessWait reports whether the session's wait took the handle's end.
+	EndProcessWait(ctx context.Context, sessionID, handle string, env anchor.Envelope) (taken bool, err error)
 }
 type Service struct {
 	Background   *bgprocess.Registry

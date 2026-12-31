@@ -116,8 +116,9 @@ const (
 	SandboxAskInvalidKey
 )
 
+// publishLockEntry is held while its channel is full.
 type publishLockEntry struct {
-	mu   sync.Mutex
+	held chan struct{}
 	refs int
 }
 
@@ -239,15 +240,15 @@ func (g *sandboxAskGuard) lockPublish(sessionID string, key AskKey) (func(), err
 	}
 	entry, ok := st.publishLocks[key]
 	if !ok {
-		entry = &publishLockEntry{}
+		entry = &publishLockEntry{held: make(chan struct{}, 1)}
 		st.publishLocks[key] = entry
 	}
 	entry.refs++
 	g.mu.Unlock()
 
-	entry.mu.Lock()
+	entry.held <- struct{}{}
 	return func() {
-		entry.mu.Unlock()
+		<-entry.held
 		g.mu.Lock()
 		entry.refs--
 		if entry.refs == 0 && st.publishLocks[key] == entry {

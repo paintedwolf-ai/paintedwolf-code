@@ -308,6 +308,10 @@ func runTouch(inv *invocation) error {
 		if err != nil {
 			return 0, err
 		}
+		if target.pin.Mode != toolcontract.AbsentRevision {
+			changed, err := inv.owners.Operations.Times.SetTimes(inv.ctx, []string{bound.Resolved.Abs}, access, modify, inv.tc)
+			return len(changed), err
+		}
 		if _, err := inv.owners.publish(inv.ctx, inv.tc, target, []byte{}, evidence.FileChange{Kind: evidence.FileWritten}); err != nil {
 			return 0, err
 		}

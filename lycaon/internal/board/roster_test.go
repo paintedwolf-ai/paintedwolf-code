@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -116,7 +117,19 @@ func TestBuildBoardViewForensicIncludesNoticeAndTasks(t *testing.T) {
 	rawBaseline := testbaseline.FromFiles(t, "root", baseline)
 
 	snap := fixtureSnapshot()
+	snap.ActiveWorkflowRun = &api.WorkflowRun{
+		ID:           "run-forensic-1",
+		WorkflowID:   "bugbash",
+		CurrentPhase: "verify",
+		Status:       api.WorkflowRunStatusRunning,
+	}
 	snap.Workers = &api.BoardWorkersSlice{
+		"workers": []api.BoardWorker{{
+			Name:        "fixer",
+			AgentType:   "implementer",
+			State:       api.WorkerStateDelivered,
+			LatestJobID: "job-1",
+		}},
 		"tasks": []api.WorkerTask{{
 			ID:                    "job-1",
 			Status:                api.WorkerStatusComplete,
@@ -129,6 +142,12 @@ func TestBuildBoardViewForensicIncludesNoticeAndTasks(t *testing.T) {
 	snap.PackContentHash = PackContentHash(snap, time.Now().UTC())
 
 	view := BuildBoardView(&snap, "sess-1", api.BoardDetailLevelForensic, time.Now().UTC())
+	if view.ActiveWorkflowRun == nil || view.ActiveWorkflowRun.ID != "run-forensic-1" {
+		t.Fatalf("forensic active_workflow_run = %+v, want run-forensic-1", view.ActiveWorkflowRun)
+	}
+	if len(view.Workers) != 1 || view.Workers[0].Name != "fixer" {
+		t.Fatalf("forensic workers = %+v, want named worker fixer", view.Workers)
+	}
 	if view.ForensicWorkers == nil {
 		t.Fatal("forensic_workers missing")
 	}
@@ -165,63 +184,18 @@ func TestBoardWorkersCarryTheirLiveRoundReservations(t *testing.T) {
 	}
 }
 
-func TestBuildBoardSummaryPendingMergeNeedsAction(t *testing.T) {
-	snap := api.BoardSnapshot{
-		Workers: &api.BoardWorkersSlice{
-			"tasks": []api.WorkerTask{
-				{ID: "a", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
-			},
-		},
-	}
-	got := BuildBoardSummary(snap)
-	if !strings.Contains(got, "promote or reject pending overlays") {
-		t.Fatalf("summary = %q", got)
-	}
-}
-
 func TestBuildBoardSummary(t *testing.T) {
-	snap := api.BoardSnapshot{
-		Workers: &api.BoardWorkersSlice{
-			"tasks": []api.WorkerTask{
-				{ID: "a", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, MergeStatus: api.WorkerMergeStatusPending},
-				{ID: "b", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, MergeStatus: api.WorkerMergeStatusPending},
-			},
-			"promote_paths": []api.WorkerPromoteJobPathStatus{{
-				WorkerID: "a",
-				Paths:    []api.WorkerPromotePathStatus{{Path: "x.go", Status: api.WorkerPromotePathOutcomeApplied}},
-			}},
-		},
+	tasks := []api.WorkerTask{
+		{ID: "a", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, MergeStatus: api.WorkerMergeStatusPending},
+		{ID: "b", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, MergeStatus: api.WorkerMergeStatusPending},
 	}
+	plan := overlayplan.Build([]overlayplan.LatestResult{{Worker: "author", Handle: "author-result", Jobs: tasks[:1]}, {Worker: "editor", Handle: "editor-result", Jobs: tasks[1:]}})
+	snap := api.BoardSnapshot{Workers: &api.BoardWorkersSlice{"tasks": tasks, "overlay_merge_plan": &plan}}
 	got := BuildBoardSummary(snap)
 	if !strings.Contains(got, "All workers complete") {
 		t.Fatalf("summary = %q", got)
 	}
 	if !strings.Contains(got, "2 overlay(s) pending merge") {
-		t.Fatalf("summary = %q", got)
-	}
-	if !strings.Contains(got, "no preview conflicts cached") {
-		t.Fatalf("summary = %q", got)
-	}
-}
-
-func TestBuildBoardSummaryConflictPreview(t *testing.T) {
-	snap := api.BoardSnapshot{
-		Workers: &api.BoardWorkersSlice{
-			"tasks": []api.WorkerTask{
-				{ID: "a", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
-			},
-			"promote_paths": []api.WorkerPromoteJobPathStatus{{
-				WorkerID: "a",
-				Paths: []api.WorkerPromotePathStatus{{
-					Path:      "shellsim/builtins.py",
-					Status:    api.WorkerPromotePathOutcomeConflict,
-					HunkCount: 84,
-				}},
-			}},
-		},
-	}
-	got := BuildBoardSummary(snap)
-	if !strings.Contains(got, "1 path(s) in conflict (preview)") {
 		t.Fatalf("summary = %q", got)
 	}
 }

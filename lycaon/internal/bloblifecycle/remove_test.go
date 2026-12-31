@@ -14,24 +14,48 @@ func TestManagedRemovalWaitsForCaptureAndRejectsOutsidePaths(t *testing.T) {
 	target := filepath.Join(root, "projects", "deleted")
 	testutil.FailErr(t, "create managed tree", os.MkdirAll(target, 0o700))
 	release := AcquirePublication(root)
-	started := make(chan struct{})
+	released := false
+	releaseOnce := func() {
+		if !released {
+			released = true
+			release()
+		}
+	}
+	defer releaseOnce()
+
+	lifecycle := ForDevice(root)
 	done := make(chan error, 1)
-	go func() { close(started); done <- RemoveTree(root, target) }()
-	<-started
+	go func() { done <- RemoveTree(root, target) }()
+
+	// Wait until RemoveTree is genuinely queued on the lifecycle write lock
+	// (blocking new TryRLock acquisitions) or finishes early.
+	testutil.WaitFor(t, "removal waiting for lifecycle write lock", func() bool {
+		if len(done) > 0 {
+			return true
+		}
+		if lifecycle.TryRLock() {
+			lifecycle.RUnlock()
+			return false
+		}
+		return true
+	})
 	select {
 	case err := <-done:
-		release()
 		t.Fatalf("cleanup passed active capture: %v", err)
 	default:
 	}
+	if lifecycle.TryRLock() {
+		lifecycle.RUnlock()
+		t.Fatal("expected RemoveTree to hold pending writer contention on lifecycle lock")
+	}
 	_, err := os.Stat(target)
 	testutil.FailErr(t, "captured directory remains", err)
-	release()
-	select {
-	case err := <-done:
-		testutil.FailErr(t, "finish deferred removal", err)
-	case <-t.Context().Done():
-		t.Fatal("cleanup did not finish after capture")
+
+	releaseOnce()
+	err = testutil.Receive(t, "finish deferred removal", done)
+	testutil.FailErr(t, "finish deferred removal", err)
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("removed target still exists: %v", err)
 	}
 	if err := RemoveTree(root, root); err == nil {
 		t.Fatal("cleanup accepted entire data root")

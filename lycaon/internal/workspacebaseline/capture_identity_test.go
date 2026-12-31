@@ -40,6 +40,23 @@ func TestCaptureRequiresTopologyBeforePublishing(t *testing.T) {
 }
 
 func TestCaptureRejectsInvalidIdentityAndInterruptedWalk(t *testing.T) {
+	// Accepted control case: valid identity with nil walk error publishes a manifest.
+	t.Run("valid identity accepted", func(t *testing.T) {
+		data, branch := t.TempDir(), t.TempDir()
+		abs := filepath.Join(branch, "file")
+		writeFile(t, abs, []byte("body"), 0o600)
+		info, err := os.Stat(abs)
+		testutil.FailErr(t, "stat", err)
+		store := workspacebaseline.New(nil, sourceblob.New(filepath.Join(data, "source-content")), filepath.Join(data, "manifests"))
+		ref, err := store.Capture(t.Context(), "job", func(_ context.Context, visit func(workspacebaseline.CaptureFile) error) error {
+			return visit(workspacebaseline.CaptureFile{RootID: "root", ScopeRel: "file", Abs: abs, Info: info})
+		})
+		testutil.FailErr(t, "valid capture", err)
+		if ref == "" {
+			t.Fatal("expected non-empty manifest path for valid identity")
+		}
+	})
+
 	for _, tc := range []struct {
 		name, rootID, rel string
 		interrupt         bool
@@ -61,13 +78,20 @@ func TestCaptureRejectsInvalidIdentityAndInterruptedWalk(t *testing.T) {
 				if err := visit(workspacebaseline.CaptureFile{RootID: tc.rootID, ScopeRel: tc.rel, Abs: abs, Info: info}); err != nil {
 					return err
 				}
-				return context.Canceled
+				if tc.interrupt {
+					return context.Canceled
+				}
+				return nil
 			})
 			if err == nil || ref != "" {
 				t.Fatalf("capture = %q, %v", ref, err)
 			}
-			if tc.interrupt && !errors.Is(err, context.Canceled) {
-				t.Fatalf("interruption = %v", err)
+			if tc.interrupt {
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("interruption = %v, want context.Canceled", err)
+				}
+			} else if errors.Is(err, context.Canceled) {
+				t.Fatalf("invalid identity %s failed with context.Canceled instead of identity error", tc.name)
 			}
 			assertNoManifests(t, data)
 		})

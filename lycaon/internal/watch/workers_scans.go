@@ -2,8 +2,6 @@ package watch
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -33,17 +31,12 @@ type WorkerWatchStateSnapshot struct {
 type OpenWorkerDecisionFact struct {
 	WorkerHandle string
 	JobID        string
-	// AskedAt tells the same question, asked again after its answer, from the first.
-	AskedAt string
-	Request api.WorkerDecisionRequest
+	AskedAt      string
+	Request      api.WorkerDecisionRequest
 }
 
 func (d OpenWorkerDecisionFact) occurrenceID() string {
-	jobID := strings.TrimSpace(d.JobID)
-	sum := sha256.Sum256([]byte(strings.Join([]string{
-		jobID, d.AskedAt, strings.TrimSpace(d.Request.Question), strings.Join(d.Request.Options, "\x1f"),
-	}, "\x00")))
-	return "worker_decision:" + jobID + ":" + hex.EncodeToString(sum[:8])
+	return "worker_decision:" + d.Request.DecisionID
 }
 
 // SettledWorkerFact describes a terminal worker round for handle reconciliation.
@@ -418,12 +411,13 @@ func claimAndRecordSessionWatch(s *Store, ctx context.Context, watchID string, i
 }
 
 // RecordScanDone delivers a finished code scan to matching live watches in sessionID.
+// It reports whether a watch tells the session of it, also when it was recorded before.
 func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanDoneFact) (bool, error) {
 	if !s.Configured() || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(scan.ScanID) == "" {
 		return false, nil
 	}
 	regs, err := liveSessionWatches(s, ctx, sessionID)
-	if err != nil || len(regs) == 0 {
+	if err != nil {
 		return false, err
 	}
 	occ := "scan_done:" + strings.TrimSpace(scan.ScanID)
@@ -455,7 +449,10 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 		claimed = claimed || ok
 		failed = append(failed, rErr)
 	}
-	return claimed, errors.Join(failed...)
+	if err := errors.Join(failed...); err != nil || claimed {
+		return claimed, err
+	}
+	return watchPresents(ctx, s, SessionOwner(sessionID), occ)
 }
 
 // LiveScanWatchSessions lists distinct coordinator sessions with a live scan_done watch.

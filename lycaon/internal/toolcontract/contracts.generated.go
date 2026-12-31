@@ -94,7 +94,6 @@ var compiledContracts = map[string]Contract{
 	"terminal_send":                  {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: CapabilityHeldTerminalInput, SecretReferenceSurface: SecretSurfaceTerminal, KeystrokeArg: "input"},
 	"terminal_snapshot":              {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
 	"update_progress":                {Owner: "progress", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SurveyNeutral: true},
-	"verify":                         {Owner: "processes", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityHostResource | CapabilitySocket | CapabilityDirectIP | CapabilityProcessControl | CapabilityCredentialStore | CapabilityHostExecution | CapabilityLocalListen | CapabilityLoopbackConnect | CapabilityWriteRoot | CapabilityReadPath | CapabilityPackageExecution, SecretReferenceSurface: SecretSurfaceCommand, ProgramResultVersion: 2},
 	"view_image":                     {Owner: "visual", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0},
 	"view_video":                     {Owner: "visual", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0},
 	"wait":                           {Owner: "loop_wake", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: CapabilityLoopbackConnect, AskAllowed: true},
@@ -206,7 +205,6 @@ const (
 	ToolTerminalSend                = "terminal_send"
 	ToolTerminalSnapshot            = "terminal_snapshot"
 	ToolUpdateProgress              = "update_progress"
-	ToolVerify                      = "verify"
 	ToolViewImage                   = "view_image"
 	ToolViewVideo                   = "view_video"
 	ToolWait                        = "wait"
@@ -338,21 +336,21 @@ var compiledClasses = map[string]Class{
 	"terminal_open":       ClassCommandSurface | ClassExecutionReceipt | ClassHeldTerminalView | ClassProducesVisual,
 	"terminal_read":       ClassExecutionReceipt | ClassPollsWork,
 	"terminal_snapshot":   ClassHeldTerminalView | ClassPollsWork | ClassProducesVisual,
-	"verify":              ClassCommandSurface | ClassExecutionReceipt | ClassProgramExecution,
 	"wait":                ClassPollsWork | ClassWorkerLifecycle,
 	"worker_history":      ClassWorkerLifecycle,
 	"workflow_advance":    ClassDefersPhaseExit,
 	"workflow_transition": ClassDefersPhaseExit,
-	"delegate_dispatch":   ClassStartsWorkerRound, // retired
+	"delegate_dispatch":   ClassStartsWorkerRound,                                              // retired
+	"verify":              ClassCommandSurface | ClassExecutionReceipt | ClassProgramExecution, // retired
 }
 
 var compiledClassMembers = map[Class][]string{
 	ClassAskReadOnlySurface:      {"command"},
-	ClassCommandSurface:          {"command", "verify", "terminal_open"},
+	ClassCommandSurface:          {"command", "terminal_open"},
 	ClassDefersPhaseExit:         {"ask_user", "workflow_advance", "workflow_transition", "submit_verdict"},
 	ClassDelegation:              {"plan_from_blueprint", "instruct_worker"},
 	ClassEndsWorkerCycle:         {"complete_leg", "request_decision"},
-	ClassExecutionReceipt:        {"command", "verify", "terminal_open", "command_output", "terminal_read"},
+	ClassExecutionReceipt:        {"command", "terminal_open", "command_output", "terminal_read"},
 	ClassHeldTerminalView:        {"terminal_open", "terminal_snapshot"},
 	ClassInlineSurvey:            {"command", "pack_board"},
 	ClassNextActionTarget:        {"read", "find", "list_dir", "summarize", "grep"},
@@ -362,7 +360,7 @@ var compiledClassMembers = map[Class][]string{
 	ClassPollsWork:               {"command_output", "terminal_read", "terminal_snapshot", "held_result", "wait"},
 	ClassProcessControl:          {"process_list"},
 	ClassProducesVisual:          {"render_view", "capture_page", "terminal_open", "terminal_snapshot"},
-	ClassProgramExecution:        {"command", "verify"},
+	ClassProgramExecution:        {"command"},
 	ClassPythonExecution:         {"python"},
 	ClassResumesWorker:           {"answer_decision"},
 	ClassScanDrilldown:           {"scan_list", "scan_summary", "scan_query"},
@@ -617,7 +615,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"terminal_send":                  MultiRootNone,
 	"terminal_snapshot":              MultiRootNone,
 	"update_progress":                MultiRootNone,
-	"verify":                         MultiRootCommand,
 	"view_image":                     MultiRootPathConsume,
 	"view_video":                     MultiRootPathConsume,
 	"wait":                           MultiRootNone,
@@ -703,6 +700,7 @@ var compiledRetirements = map[string]Retirement{
 	"state_query":                 {ContentContract: "paintedwolf.workflow_run_context"},
 	"state_update":                {Successors: []string{"workflow_advance", "workflow_transition"}},
 	"surface_note":                {ContentContract: "paintedwolf.markdown_note"},
+	"verify":                      {Successors: []string{"command"}},
 	"wc":                          {Successors: []string{"command"}},
 	"workflow_user_feedback":      {ContentContract: "paintedwolf.workflow_run_context"},
 	"write":                       {Successors: []string{"command"}},

@@ -105,7 +105,7 @@ export function FilesTabStrip(props: StripShellProps & {
   /** Changes when review marks change, which relabels tabs. */
   scopeMarksVersion: () => number;
   previousVersionForBuffer: (buffer: FileBuffer) => boolean;
-  agentPresenceForPath: (rootId: string, path: string) => FilesAgentPresence | null;
+  agentPresenceForPath: (rootId: string, path: string, branchId?: string) => FilesAgentPresence | null;
   mergingKey: FileBufferKey | undefined;
   requestCloseTab: (key: FileBufferKey) => void;
   onTabContextMenu: (key: FileBufferKey, anchor: ContextMenuAnchor) => void;
@@ -145,7 +145,7 @@ export function FilesTabStrip(props: StripShellProps & {
       ...(buffer.preview ? ["Preview"] : []),
       ...(buffer.pinned ? ["Pinned"] : []),
       ...trailingTabStateLabels({
-        agentLabels: props.agentPresenceForPath(buffer.rootId, buffer.path)?.labels ?? [],
+        agentLabels: props.agentPresenceForPath(buffer.rootId, buffer.path, buffer.branchId)?.labels ?? [],
         dirty: buffer.dirty,
         change: change(buffer),
       }),
@@ -160,7 +160,7 @@ export function FilesTabStrip(props: StripShellProps & {
         return {
           key,
           buffer,
-          agent: props.agentPresenceForPath(buffer.rootId, buffer.path),
+          agent: props.agentPresenceForPath(buffer.rootId, buffer.path, buffer.branchId),
           change: change(buffer),
           previousVersion: props.previousVersionForBuffer(buffer),
         };

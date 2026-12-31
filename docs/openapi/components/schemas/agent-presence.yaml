@@ -85,6 +85,7 @@ components:
         tool: {type: string, minLength: 1}
         root_id: {type: string, format: uuid}
         path: {type: string, minLength: 1, description: Root-relative path.}
+        branch_id: {type: string, pattern: '^[a-zA-Z0-9:._-]*$', description: Source branch identity of the checkout this activity targets; empty or omitted for the project folder trunk.}
         kind: {$ref: '#/components/schemas/AgentActivityKind'}
     AgentRead:
       x-go-generate: true
@@ -106,6 +107,7 @@ components:
         tool: {type: string, minLength: 1}
         root_id: {type: string, format: uuid}
         path: {type: string, minLength: 1, description: Root-relative path.}
+        branch_id: {type: string, pattern: '^[a-zA-Z0-9:._-]*$', description: Source branch identity of the checkout this read came from; empty or omitted for the project folder trunk.}
         document_id:
           type: string
           format: uuid
@@ -141,6 +143,7 @@ components:
           description: Approval checkpoint holding the mutation; present only while awaiting approval.
         root_id: {type: string, format: uuid}
         path: {type: string, minLength: 1, description: Root-relative target path.}
+        branch_id: {type: string, pattern: '^[a-zA-Z0-9:._-]*$', description: Source branch identity of the checkout this intent targets; empty or omitted for the project folder trunk.}
         to_path: {type: string, description: Root-relative destination for move and copy.}
         document_id: {type: string, format: uuid}
         epoch: {type: integer, format: int64, minimum: 1}
@@ -162,6 +165,7 @@ components:
         state: {$ref: '#/components/schemas/AgentWorkerDraftState'}
         root_id: {type: string, format: uuid}
         path: {type: string, minLength: 1, description: Root-relative path.}
+        branch_id: {type: string, pattern: '^[a-zA-Z0-9:._-]*$', description: Source branch identity of the checkout this read came from; empty or omitted for the project folder trunk.}
         document_id: {type: string, format: uuid}
         epoch: {type: integer, format: int64, minimum: 1}
         insertions: {type: integer, minimum: 0, x-go-pointer: true}

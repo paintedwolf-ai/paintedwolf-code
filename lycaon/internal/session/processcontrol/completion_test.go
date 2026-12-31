@@ -70,14 +70,15 @@ func (f *completionFixture) DropSubject(_ string, _ anchor.ID, subject string) b
 	}
 	return dropped
 }
-func (f *completionFixture) SessionSleepingOnProcess(_, handle string) bool {
-	return f.waiting && handle == "handle"
+func (f *completionFixture) SessionSleepingOnRefusal(_, handle string) bool {
+	return f.waiting && (handle == "handle" || handle == f.watched)
 }
-func (f *completionFixture) SessionSleepingOnRefusal(sessionID, handle string) bool {
-	return f.SessionSleepingOnProcess(sessionID, handle) || (f.waiting && handle == f.watched)
-}
-func (f *completionFixture) NudgeProcessFinished(context.Context, string, string, anchor.Envelope) {
+func (f *completionFixture) EndProcessWait(_ context.Context, _, handle string, _ anchor.Envelope) (bool, error) {
+	if !f.waiting || handle != "handle" {
+		return false, nil
+	}
 	f.wakes = append(f.wakes, anchor.ProcessFinished)
+	return true, nil
 }
 func (f *completionFixture) NudgeProcessRefused(context.Context, string, string, anchor.Envelope) {
 	f.wakes = append(f.wakes, anchor.ProcessRefused)
@@ -308,6 +309,10 @@ func TestCompletionDeliveryRespectsTerminationReasonRouting(t *testing.T) {
 	f := &completionFixture{}
 	service := newCompletionFixtureService(t, f)
 	service.SetLoop(f, f)
+	var endedProjects []string
+	service.SetCommandEnded(func(_ context.Context, projectID string) {
+		endedProjects = append(endedProjects, projectID)
+	})
 	now := time.Now()
 
 	for _, teardownReason := range []bgprocess.TerminationReason{
@@ -319,6 +324,7 @@ func TestCompletionDeliveryRespectsTerminationReasonRouting(t *testing.T) {
 	} {
 		service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
 			SessionID:         "session",
+			ProjectID:         "proj-1",
 			Handle:            "h-" + string(teardownReason),
 			OriginTool:        "command",
 			TerminationReason: teardownReason,
@@ -328,9 +334,13 @@ func TestCompletionDeliveryRespectsTerminationReasonRouting(t *testing.T) {
 	if len(f.emitted) != 0 || len(f.wakes) != 0 {
 		t.Fatalf("teardown completions delivered to session: emitted=%v wakes=%v", f.emitted, f.wakes)
 	}
+	if len(endedProjects) != 5 {
+		t.Fatalf("suppressed teardown completions notified commandEnded %d times, want 5 so queued chats can start", len(endedProjects))
+	}
 
 	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
 		SessionID:         "session",
+		ProjectID:         "proj-1",
 		Handle:            "h-agent",
 		OriginTool:        "command",
 		TerminationReason: bgprocess.TerminationStoppedByAgent,
@@ -338,6 +348,9 @@ func TestCompletionDeliveryRespectsTerminationReasonRouting(t *testing.T) {
 	})
 	if len(f.emitted) != 0 {
 		t.Fatalf("stopped_by_agent emitted unrequested completion kick: %v", f.emitted)
+	}
+	if len(endedProjects) != 6 {
+		t.Fatalf("stopped_by_agent did not notify commandEnded to release queued chats: got %d", len(endedProjects))
 	}
 
 	for _, liveReason := range []bgprocess.TerminationReason{
@@ -446,8 +459,8 @@ func TestCommandCompletionDigestIncludesGitTransportAndEffectCertainty(t *testin
 	if !released {
 		t.Fatal("HandleCommandCompletion did not invoke ReleaseNotices")
 	}
-	if len(f.captures) != 1 || f.captures[0].Command != "git push origin main" {
-		t.Fatalf("source run captures = %+v, want 1 git push capture", f.captures)
+	if len(f.captures) != 0 {
+		t.Fatalf("a program's completion recorded its run again: %+v", f.captures)
 	}
 	report, ok := service.Report("session", "bg-git")
 	if !ok {

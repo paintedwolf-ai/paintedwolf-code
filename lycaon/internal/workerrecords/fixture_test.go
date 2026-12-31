@@ -1,8 +1,6 @@
 package workerrecords_test
 
 import (
-	"context"
-	"database/sql"
 	"math"
 	"testing"
 	"time"
@@ -119,11 +117,18 @@ func (f *fixture) workerWithRound(t *testing.T, name, child, jobID string) (work
 	return w, childActor
 }
 
-func outboxHook(topic string) func(context.Context, *sql.Tx, any) error {
-	return func(ctx context.Context, tx *sql.Tx, _ any) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO event_outbox (event_id, topic, project_id, data_json, created_at) VALUES (?, ?, ?, '{}', ?)`,
-			topic+"-"+stamp(), topic, testdbseed.DefaultProjectID, stamp())
-		return err
+const receiptFault = "injected receipt fault"
+
+// refuseReceipts fails every operation at its last write until the returned
+// function is called.
+func refuseReceipts(t *testing.T, sqlDB *db.Store) func() {
+	t.Helper()
+	_, err := sqlDB.ExecContext(t.Context(), `CREATE TRIGGER refuse_receipts AFTER INSERT ON worker_operations
+		BEGIN SELECT RAISE(ABORT, '`+receiptFault+`'); END`)
+	testutil.FailErr(t, "refuse receipts", err)
+	return func() {
+		_, err := sqlDB.ExecContext(t.Context(), `DROP TRIGGER refuse_receipts`)
+		testutil.FailErr(t, "accept receipts", err)
 	}
 }
 

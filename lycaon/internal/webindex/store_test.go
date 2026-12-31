@@ -340,6 +340,7 @@ func TestClearEmptiesEverySchemaTable(t *testing.T) {
 	// Discover every non-internal table declared by schema.sql.
 	rows, err := s.readDB.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'docs_fts_%' ORDER BY name`)
 	testutil.FailErr(t, "list schema tables", err)
+	defer rows.Close()
 	var schemaTables []string
 	for rows.Next() {
 		var name string
@@ -347,7 +348,6 @@ func TestClearEmptiesEverySchemaTable(t *testing.T) {
 		schemaTables = append(schemaTables, name)
 	}
 	testutil.FailErr(t, "iterate table names", rows.Err())
-	testutil.FailErr(t, "close table rows", rows.Close())
 
 	seeders := map[string]func(){
 		"anchors": func() {

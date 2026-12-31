@@ -207,9 +207,46 @@ func (a *citationGroundingAudit) tracedCitationCheckMeta() (label, id string) {
 	return "Finding excerpts", "finding_excerpts"
 }
 
-func (a *citationGroundingAudit) recordTypedCitationChannels(report WorkerCompletionReport) {
+func (a *citationGroundingAudit) recordTypedCitationChannels(report WorkerCompletionReport, eval guidance.WorkerCitationEval) {
 	if len(report.CitedURLs) > 0 {
-		a.pass("url_citations", "URL citations", fmt.Sprintf("%d URL(s) matched web tool evidence", len(report.CitedURLs)), report.CitedURLs)
+		unobserved := make(map[string]bool, len(eval.UnobservedURLs))
+		for _, u := range eval.UnobservedURLs {
+			unobserved[strings.TrimSpace(u)] = true
+		}
+		var matched []string
+		for _, u := range report.CitedURLs {
+			trimmed := strings.TrimSpace(u)
+			if trimmed == "" || unobserved[trimmed] {
+				continue
+			}
+			matched = append(matched, u)
+		}
+		if len(eval.UnobservedURLs) == 0 {
+			if len(matched) > 0 {
+				a.pass("url_citations", "URL citations", fmt.Sprintf("%d URL(s) matched web tool evidence", len(matched)), matched)
+			}
+		} else if eval.Code == policycode.WorkerUrlNotObserved.String() {
+			if len(matched) > 0 {
+				_, id := a.typedCitationCheckMeta(eval.Code)
+				for i := range a.checks {
+					if a.checks[i].ID == id && a.checks[i].Status == api.CitationGroundingCheckStatusFailed {
+						a.checks[i].Matched = matched
+						break
+					}
+				}
+			}
+		} else {
+			label, id := a.typedCitationCheckMeta(policycode.WorkerUrlNotObserved.String())
+			a.addCheck(api.CitationGroundingCheck{
+				ID:      id,
+				Label:   label,
+				Status:  api.CitationGroundingCheckStatusFailed,
+				Kind:    api.CitationGroundingCheckKindCitation,
+				Summary: fmt.Sprintf("%d cited URL(s) not observed in web tool evidence", len(eval.UnobservedURLs)),
+				Failed:  eval.UnobservedURLs,
+				Matched: matched,
+			})
+		}
 	}
 	if guidance.TypedCitationChannelsEmpty(len(workerReportCitations(report)), len(report.CitedURLs)) {
 		a.passVacuous("typed_citations", "Typed citations", "No typed citations in report")

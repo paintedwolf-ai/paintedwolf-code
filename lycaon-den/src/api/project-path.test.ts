@@ -8,8 +8,7 @@ import {
 } from "./project-path.ts";
 
 describe("normalizeRepoRelativePath", () => {
-  it("normalizes backslashes and strips leading slashes", () => {
-    expect(normalizeRepoRelativePath("src\\foo.ts")).toBe("src/foo.ts");
+  it("strips leading slashes", () => {
     expect(normalizeRepoRelativePath("/src/foo.ts")).toBe("src/foo.ts");
     expect(normalizeRepoRelativePath("  a/b  ")).toBe("a/b");
   });
@@ -138,13 +137,16 @@ describe("resolveProjectFile", () => {
     });
   });
 
-  it("accepts backslash-relative paths", () => {
-    const project = wireProject("/Users/me/repo");
-    const got = resolveProjectFile(project, "src\\lib\\a.ts", "macos");
-    expect(got).toEqual({
-      absolutePath: "/Users/me/repo/src/lib/a.ts",
+  it.each([
+    ["macos", "/Users/me/repo", "/Users/me/repo/src/a\\b.ts", "src/a\\b.ts"],
+    ["linux", "/Users/me/repo", "/Users/me/repo/src/a\\b.ts", "src/a\\b.ts"],
+    ["windows", "C:/Users/me/repo", "C:\\Users\\me\\repo\\src\\a\\b.ts", "src/a/b.ts"],
+  ] as const)("reads a backslash as the %s host does", (platform, root, absolutePath, relative) => {
+    expect(resolveProjectFile(wireProject(root), "src/a\\b.ts", platform)).toEqual({
+      absolutePath,
       rootId: "proj-1-root",
     });
+    expect(relativeUnderRoot(`${root}/src/a\\b.ts`, root, platform)).toBe(relative);
   });
 
   it("picks longest matching root for absolute paths (nested roots)", () => {

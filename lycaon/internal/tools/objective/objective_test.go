@@ -21,34 +21,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestValidateCommandObjectiveArgs(t *testing.T) {
-	if id, ok, err := ValidateCommandArgs(map[string]any{"command": "echo hi"}); err != nil || ok || id != "" {
-		t.Fatalf("absent objective_id should pass: id=%q ok=%v err=%v", id, ok, err)
-	}
-	for _, tc := range []struct {
-		name string
-		args map[string]any
-	}{
-		{"missing verification flag", map[string]any{"command": "tox -e full", "objective_id": "p1"}},
-		{"verification false", map[string]any{"command": "tox -e full", "objective_id": "p1", "verification": false}},
-		{"invalid pattern", map[string]any{"command": "tox -e full", "objective_id": "p0", "verification": true}},
-		{"terminal capture", map[string]any{"command": "tox -e full", "objective_id": "p1", "verification": true, "terminal_capture": map[string]any{}}},
-		{"snapshot capture", map[string]any{"command": "tox -e full", "objective_id": "p1", "verification": true, "snapshot_capture": map[string]any{}}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := ValidateCommandArgs(tc.args)
-			reject := toolrejection.AsToolReject(err)
-			if reject == nil || !reject.BeforeEffect {
-				t.Fatalf("expected BeforeEffect ToolReject, got %v", err)
-			}
-		})
-	}
-	id, ok, err := ValidateCommandArgs(map[string]any{"command": "tox -e full", "objective_id": "p2", "verification": true})
-	if err != nil || !ok || id != "p2" {
-		t.Fatalf("valid objective_id rejected: id=%q ok=%v err=%v", id, ok, err)
-	}
-}
-
 func TestResolveObjectiveAndClassifyDisposition(t *testing.T) {
 	db := testdbfixture.Open(t, "objective-binding.db")
 	testdbseed.InsertWorkflowRun(t, db, "run-1", "sess-1", testdbseed.DefaultProjectID)
@@ -73,7 +45,7 @@ func TestResolveObjectiveAndClassifyDisposition(t *testing.T) {
 
 	resolved, err := Resolve(t.Context(), store, tc, "command", objID)
 	testutil.FailErr(t, "resolve valid objective", err)
-	if resolved.Objective.ItemID != objID || resolved.Objective.Predicate.Checker != textfile.StringSHA256("tox -e full") {
+	if resolved.Objective.ItemID != objID || resolved.Objective.Predicate.Checker != "tox -e full" {
 		t.Fatalf("unexpected resolved objective: %+v", resolved)
 	}
 	if got := ClassifyRunDisposition(resolved.Objective, "tox -e full"); got != "exact" {
@@ -143,8 +115,8 @@ func TestPreSpawnRefusalPreservesEarlierFailureAndSettlementIsIdempotent(t *test
 	tc.Identity.ToolCallID = "call-blocked-1"
 	tc.Turn.UserIntentID = "turn-1"
 
-	testutil.FailErr(t, "record pre-spawn refusal", settler.RecordPreSpawnRefusal(t.Context(), binding, "tox -e full", tc, "CAPABILITY_REFUSED"))
-	testutil.FailErr(t, "repeat pre-spawn refusal", settler.RecordPreSpawnRefusal(t.Context(), binding, "tox -e full", tc, "CAPABILITY_REFUSED"))
+	testutil.FailErr(t, "record pre-spawn refusal", settler.RecordPreSpawnRefusal(t.Context(), binding, tc, "CAPABILITY_REFUSED"))
+	testutil.FailErr(t, "repeat pre-spawn refusal", settler.RecordPreSpawnRefusal(t.Context(), binding, tc, "CAPABILITY_REFUSED"))
 
 	reloaded, err := store.Snapshot(t.Context(), "sess-1")
 	testutil.FailErr(t, "reload progress", err)
@@ -157,8 +129,77 @@ func TestPreSpawnRefusalPreservesEarlierFailureAndSettlementIsIdempotent(t *test
 	}
 	settlements, err := bindings.ListVerificationSettlements(t.Context(), "sess-1")
 	testutil.FailErr(t, "list settlements", err)
-	if len(settlements) != 1 || settlements[0].ExecutionState != "unstarted" || settlements[0].ObservedVerdict != "" || settlements[0].RefusalCode != "CAPABILITY_REFUSED" {
-		t.Fatalf("expected 1 idempotent unstarted settlement, got %+v", settlements)
+	if len(settlements) != 1 || settlements[0].ExecutionState != "unstarted" || settlements[0].ObservedVerdict != "" || settlements[0].RefusalCode != "CAPABILITY_REFUSED" || settlements[0].ObjectiveDecision != "" {
+		t.Fatalf("expected 1 idempotent unstarted settlement with empty objective decision, got %+v", settlements)
+	}
+}
+
+func TestExactSettlementDoesNotInheritEarlierFailedDecision(t *testing.T) {
+	storeDB := testdbfixture.Open(t, "settlement-attempt-decision.db")
+	testdbseed.InsertWorkflowRun(t, storeDB, "run-1", "sess-1", testdbseed.DefaultProjectID)
+	store := progress.NewSQLStore(storeDB)
+	recorder := invocation.NewSQLRecorder(storeDB)
+	bindings := recorder.VerificationBindings()
+
+	const checkerSrc = "tox -e full"
+	mutation, err := progress.PrepareMutation(map[string]any{
+		"add": []any{map[string]any{"label": "Run full gate"}},
+		"objective": map[string]any{
+			"artifact":  map[string]any{"kind": "source_tree", "identity": "root-digest", "version": "rev-1"},
+			"predicate": map[string]any{"kind": "exit_status", "checker": checkerSrc, "selector": "full", "expected": "0"},
+		},
+	})
+	testutil.FailErr(t, "prepare mutation", err)
+	added, err := store.Apply(t.Context(), "sess-1", mutation, progress.ApplyOptions{TurnID: "turn-1"})
+	testutil.FailErr(t, "apply mutation", err)
+	obj := added.Snapshot.Rows[0].Verification.Objective
+	declared := added.Snapshot.Rows[0].Verification.DeclaredAt
+
+	failObs := progress.VerificationObservation{
+		ReceiptID: "child-fail-1", Objective: obj, Method: "child_exit",
+		Selector: "full", Observed: "255", Executed: true,
+	}
+	failedSnap, err := store.Apply(t.Context(), "sess-1", progress.Mutation{}, progress.ApplyOptions{
+		CurrentArtifact: obj.Artifact, Observation: &failObs,
+	})
+	testutil.FailErr(t, "record initial failure", err)
+	if failedSnap.Snapshot.Rows[0].Verification.Decision.Status != "failed" {
+		t.Fatalf("expected failed decision, got %+v", failedSnap.Snapshot.Rows[0].Verification.Decision)
+	}
+
+	// A later exact attempt whose current source identity is unavailable evaluates to
+	// unverified; progress preserves the earlier failed decision for child-fail-1, so
+	// this attempt's settlement must record an empty ObjectiveDecision.
+	seedMatchedChildForTest(t, storeDB, declared, checkerSrc, "prog-unverified", "rec-unverified", "call-unverified", "child-unverified")
+	settler := Settler{Recorder: recorder, ProgressStore: store}
+	binding := invocation.ProgramObjectiveBinding{
+		ProgramID: "prog-unverified", SessionID: "sess-1", RootSessionID: "sess-1",
+		ToolCallID: "call-unverified", ToolName: "command",
+		RunDisposition: "exact", Objective: obj, DeclaredAt: declared,
+	}
+	var tc tools.ToolContext
+	tc.Identity.SessionID = "sess-1"
+	tc.Identity.ToolCallID = "call-unverified"
+	tc.Turn.UserIntentID = "turn-1"
+	tc.Effects.Out = &tools.ToolInvocationOut{
+		SourceRun: &tools.SourceRunCapture{
+			CheckID: "call-unverified", ProgramID: "prog-unverified", IsCheck: true,
+			Command: checkerSrc, ExitCode: 0, Verdict: api.SourceVerdictPassed,
+			SourceRevision: "rev-1", SourceRootDigest: "root-digest", UserIntentID: "turn-1",
+		},
+	}
+	_, err = settler.SettleProgram(t.Context(), &binding, tc, TerminalOutcome{ProgramID: "prog-unverified", State: "completed", Check: passedCheck(checkerSrc)})
+	testutil.FailErr(t, "settle unverified attempt", err)
+
+	reloaded, err := store.Snapshot(t.Context(), "sess-1")
+	testutil.FailErr(t, "reload progress", err)
+	if reloaded.Rows[0].Verification.Decision.Status != "failed" || reloaded.Rows[0].Verification.Decision.ReceiptID != "child-fail-1" {
+		t.Fatalf("expected earlier failed decision preserved for child-fail-1, got %+v", reloaded.Rows[0].Verification.Decision)
+	}
+	settlements, err := bindings.ListVerificationSettlements(t.Context(), "sess-1")
+	testutil.FailErr(t, "list settlements", err)
+	if len(settlements) != 1 || settlements[0].ChildReceiptID != "child-unverified" || settlements[0].ObjectiveDecision != "" {
+		t.Fatalf("expected settlement for child-unverified with empty objective decision, got %+v", settlements)
 	}
 }
 
@@ -182,10 +223,6 @@ func TestSettlementScreensSecretsBeforePersistence(t *testing.T) {
 	obj := added.Snapshot.Rows[0].Verification.Objective
 
 	settler := Settler{Recorder: recorder, ProgressStore: store}
-	binding := invocation.ProgramObjectiveBinding{
-		SessionID: "sess-1", RootSessionID: "sess-1", ToolCallID: "call-secret-refused", ToolName: "command",
-		RunDisposition: "related", Objective: obj, DeclaredAt: time.Now().UTC(),
-	}
 	var tc tools.ToolContext
 	tc.Identity.SessionID = "sess-1"
 	tc.Identity.RootSessionID = "sess-1"
@@ -195,7 +232,8 @@ func TestSettlementScreensSecretsBeforePersistence(t *testing.T) {
 	const rawSecret = "ghp_1234567890abcdef1234567890abcdef1234"
 	const rawURLPass = "topsecretpass"
 	cmd := "curl -H 'Authorization: Bearer " + rawSecret + "' https://user:" + rawURLPass + "@example.com/test"
-	testutil.FailErr(t, "record refused command", settler.RecordPreSpawnRefusal(t.Context(), binding, cmd, tc, "CAPABILITY_REFUSED"))
+	binding := BindAdmission(t.Context(), ResolvedObjective{Objective: obj, DeclaredAt: time.Now().UTC(), RootSessionID: "sess-1"}, tc, "command", cmd)
+	testutil.FailErr(t, "record refused command", settler.RecordPreSpawnRefusal(t.Context(), *binding, tc, "CAPABILITY_REFUSED"))
 
 	settlements, err := bindings.ListVerificationSettlements(t.Context(), "sess-1")
 	testutil.FailErr(t, "list settlements", err)
@@ -205,6 +243,11 @@ func TestSettlementScreensSecretsBeforePersistence(t *testing.T) {
 	if strings.Contains(settlements[0].DisplayName, rawSecret) || strings.Contains(settlements[0].DisplayName, rawURLPass) {
 		t.Fatalf("unscreened secret persisted in display_name: %q", settlements[0].DisplayName)
 	}
+}
+
+// passedCheck is a submitted program that is the check itself, and passed.
+func passedCheck(source string) CheckRun {
+	return CheckRun{Text: source, SourceUnitID: "submitted", UnitText: source, Verdict: api.SourceVerdictPassed}
 }
 
 func seedMatchedChildForTest(
@@ -262,42 +305,7 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 	store := progress.NewSQLStore(storeDB)
 	recorder := invocation.NewSQLRecorder(storeDB)
 	bindings := recorder.VerificationBindings()
-
-	mutation, err := progress.PrepareMutation(map[string]any{
-		"add": []any{map[string]any{"label": "Run full gate"}},
-		"objective": map[string]any{
-			"artifact":  map[string]any{"kind": "source_tree", "identity": "root-digest", "version": "rev-1"},
-			"predicate": map[string]any{"kind": "exit_status", "checker": "tox -e full", "selector": "full", "expected": "0"},
-		},
-	})
-	testutil.FailErr(t, "prepare mutation", err)
-	added, err := store.Apply(t.Context(), "sess-1", mutation, progress.ApplyOptions{TurnID: "turn-1"})
-	testutil.FailErr(t, "apply mutation", err)
-	obj := added.Snapshot.Rows[0].Verification.Objective
-
 	settler := Settler{Recorder: recorder, ProgressStore: store}
-	binding := invocation.ProgramObjectiveBinding{
-		ProgramID: "prog-cross", SessionID: "sess-1", RootSessionID: "sess-1",
-		ToolCallID: "call-cross", ToolName: "command",
-		RunDisposition: "exact", Objective: obj, DeclaredAt: time.Now().UTC(),
-	}
-	var crossTC tools.ToolContext
-	crossTC.Identity.SessionID = "sess-1"
-	crossTC.Identity.ToolCallID = "call-cross"
-	crossTC.Turn.UserIntentID = "turn-other"
-	crossTC.Effects.Out = &tools.ToolInvocationOut{
-		SourceRun: &tools.SourceRunCapture{
-			CheckID: "call-cross", ProgramID: "prog-cross", IsCheck: true,
-			Command: "tox -e full", ExitCode: 0, Verdict: api.SourceVerdictPassed,
-			SourceRevision: "rev-1", SourceRootDigest: "root-digest", UserIntentID: "turn-other",
-		},
-	}
-	testutil.FailErr(t, "settle cross-intent run", settler.SettleProgram(t.Context(), &binding, "tox -e full", crossTC, TerminalOutcome{ProgramID: "prog-cross", State: "completed", Status: 0}))
-	snap, err := store.Snapshot(t.Context(), "sess-1")
-	testutil.FailErr(t, "reload progress after cross-intent", err)
-	if snap.Rows[0].Verification.Decision.Status != "unverified" || len(snap.Rows[0].Verification.History) != 0 {
-		t.Fatalf("cross-intent delivery mutated target objective: %+v", snap.Rows[0].Verification)
-	}
 
 	workspace := t.TempDir()
 	ledger := sourceledger.New(storeDB, t.TempDir(), sourceledger.Timing{})
@@ -308,54 +316,35 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 	}
 
 	const checkerSrc = "tox -e full"
-	mut2, err := progress.PrepareMutation(map[string]any{
-		"add": []any{map[string]any{"label": "Run live full gate"}},
-		"objective": map[string]any{
-			"artifact":  map[string]any{"kind": "source_tree", "identity": liveRoot, "version": liveRev},
-			"predicate": map[string]any{"kind": "exit_status", "checker": checkerSrc, "selector": "full", "expected": "0"},
-		},
-	})
-	testutil.FailErr(t, "prepare live objective", err)
-	added2, err := store.Apply(t.Context(), "sess-1", mut2, progress.ApplyOptions{TurnID: "turn-1"})
-	testutil.FailErr(t, "apply live objective", err)
-	liveObj := added2.Snapshot.Rows[1].Verification.Objective
-	liveDeclared := added2.Snapshot.Rows[1].Verification.DeclaredAt
-
-	// (a) Fail closed when current source identity is unavailable (tc.Source.Observations == nil).
-	seedMatchedChildForTest(t, storeDB, liveDeclared, checkerSrc, "prog-failclosed", "rec-fc", "call-fc", "child-fc")
-	fcBinding := invocation.ProgramObjectiveBinding{
-		ProgramID: "prog-failclosed", SessionID: "sess-1", RootSessionID: "sess-1",
-		ToolCallID: "call-fc", ToolName: "command",
-		RunDisposition: "exact", Objective: liveObj, DeclaredAt: liveDeclared,
-	}
-	var fcTC tools.ToolContext
-	fcTC.Identity.SessionID = "sess-1"
-	fcTC.Identity.ToolCallID = "call-fc"
-	fcTC.Turn.UserIntentID = "turn-1"
-	fcTC.Source.WorkerBranchRoot = workspace
-	fcTC.Effects.Out = &tools.ToolInvocationOut{
-		SourceRun: &tools.SourceRunCapture{
-			CheckID: "call-fc", ProgramID: "prog-failclosed", IsCheck: true,
-			Command: checkerSrc, ExitCode: 0, Verdict: api.SourceVerdictPassed,
-			SourceRevision: liveRev, SourceRootDigest: liveRoot, UserIntentID: "turn-1",
-		},
-	}
-	testutil.FailErr(t, "settle fail-closed run", settler.SettleProgram(t.Context(), &fcBinding, checkerSrc, fcTC, TerminalOutcome{ProgramID: "prog-failclosed", State: "completed", Status: 0}))
-	snapFC, err := store.Snapshot(t.Context(), "sess-1")
-	testutil.FailErr(t, "reload progress after fail-closed", err)
-	if snapFC.Rows[1].Verification.Decision.Status != "unverified" || snapFC.Rows[1].Verification.Decision.Reason != "unavailable_or_stale_subject" {
-		t.Fatalf("missing current source identity did not fail closed: %+v", snapFC.Rows[1].Verification.Decision)
+	addLiveObjective := func(label string) (progress.VerificationObjective, time.Time, int) {
+		t.Helper()
+		mut, err := progress.PrepareMutation(map[string]any{
+			"add": []any{map[string]any{"label": label}},
+			"objective": map[string]any{
+				"artifact":  map[string]any{"kind": "source_tree", "identity": liveRoot, "version": liveRev},
+				"predicate": map[string]any{"kind": "exit_status", "checker": checkerSrc, "selector": "full", "expected": "0"},
+			},
+		})
+		testutil.FailErr(t, "prepare live objective "+label, err)
+		added, err := store.Apply(t.Context(), "sess-1", mut, progress.ApplyOptions{TurnID: "turn-1"})
+		testutil.FailErr(t, "apply live objective "+label, err)
+		idx := len(added.Snapshot.Rows) - 1
+		return added.Snapshot.Rows[idx].Verification.Objective, added.Snapshot.Rows[idx].Verification.DeclaredAt, idx
 	}
 
-	// (b) Positive control: live matching source identity certifies verified.
-	seedMatchedChildForTest(t, storeDB, liveDeclared, checkerSrc, "prog-pos", "rec-pos", "call-pos", "child-pos")
+	// (a) Positive control: live matching source identity and matching intent certifies verified.
+	posObj, posDeclared, posIdx := addLiveObjective("Run live positive gate")
+	seedMatchedChildForTest(t, storeDB, posDeclared, checkerSrc, "prog-pos", "rec-pos", "call-pos", "child-pos")
 	posBinding := invocation.ProgramObjectiveBinding{
 		ProgramID: "prog-pos", SessionID: "sess-1", RootSessionID: "sess-1",
 		ToolCallID: "call-pos", ToolName: "command",
-		RunDisposition: "exact", Objective: liveObj, DeclaredAt: liveDeclared,
+		RunDisposition: "exact", Objective: posObj, DeclaredAt: posDeclared,
 	}
-	posTC := fcTC
+	var posTC tools.ToolContext
+	posTC.Identity.SessionID = "sess-1"
 	posTC.Identity.ToolCallID = "call-pos"
+	posTC.Turn.UserIntentID = "turn-1"
+	posTC.Source.WorkerBranchRoot = workspace
 	posTC.Source.Observations = ledger.Inventory
 	posTC.Effects.Out = &tools.ToolInvocationOut{
 		SourceRun: &tools.SourceRunCapture{
@@ -364,22 +353,84 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 			SourceRevision: liveRev, SourceRootDigest: liveRoot, UserIntentID: "turn-1",
 		},
 	}
-	testutil.FailErr(t, "settle positive control run", settler.SettleProgram(t.Context(), &posBinding, checkerSrc, posTC, TerminalOutcome{ProgramID: "prog-pos", State: "completed", Status: 0}))
+	_, err := settler.SettleProgram(t.Context(), &posBinding, posTC, TerminalOutcome{ProgramID: "prog-pos", State: "completed", Check: passedCheck(checkerSrc)})
+	testutil.FailErr(t, "settle positive control run", err)
 	snapPos, err := store.Snapshot(t.Context(), "sess-1")
 	testutil.FailErr(t, "reload progress after positive control", err)
-	if snapPos.Rows[1].Verification.Decision.Status != "verified" || snapPos.Rows[1].Verification.Decision.ReceiptID != "child-pos" {
-		t.Fatalf("positive control failed to certify verified: %+v", snapPos.Rows[1].Verification.Decision)
+	if snapPos.Rows[posIdx].Verification.Decision.Status != "verified" || snapPos.Rows[posIdx].Verification.Decision.ReceiptID != "child-pos" {
+		t.Fatalf("positive control failed to certify verified: %+v", snapPos.Rows[posIdx].Verification.Decision)
 	}
+
+	// (b) Cross-intent: independent copy of the live positive fixture varying only sourceRun.UserIntentID.
+	crossObj, crossDeclared, crossIdx := addLiveObjective("Run live cross-intent gate")
+	seedMatchedChildForTest(t, storeDB, crossDeclared, checkerSrc, "prog-cross", "rec-cross", "call-cross", "child-cross")
+	crossBinding := invocation.ProgramObjectiveBinding{
+		ProgramID: "prog-cross", SessionID: "sess-1", RootSessionID: "sess-1",
+		ToolCallID: "call-cross", ToolName: "command",
+		RunDisposition: "exact", Objective: crossObj, DeclaredAt: crossDeclared,
+	}
+	crossTC := posTC
+	crossTC.Identity.ToolCallID = "call-cross"
+	crossTC.Effects.Out = &tools.ToolInvocationOut{
+		SourceRun: &tools.SourceRunCapture{
+			CheckID: "call-cross", ProgramID: "prog-cross", IsCheck: true,
+			Command: checkerSrc, ExitCode: 0, Verdict: api.SourceVerdictPassed,
+			SourceRevision: liveRev, SourceRootDigest: liveRoot, UserIntentID: "turn-other",
+		},
+	}
+	_, err = settler.SettleProgram(t.Context(), &crossBinding, crossTC, TerminalOutcome{ProgramID: "prog-cross", State: "completed", Check: passedCheck(checkerSrc)})
+	testutil.FailErr(t, "settle cross-intent run", err)
+	snapCross, err := store.Snapshot(t.Context(), "sess-1")
+	testutil.FailErr(t, "reload progress after cross-intent", err)
+	if snapCross.Rows[crossIdx].Verification.Decision.Status != "unverified" || len(snapCross.Rows[crossIdx].Verification.History) != 0 {
+		t.Fatalf("cross-intent delivery mutated target objective: %+v", snapCross.Rows[crossIdx].Verification)
+	}
+
+	// (c) Fail closed when current source identity is unavailable (tc.Source.Observations == nil).
+	fcObj, fcDeclared, fcIdx := addLiveObjective("Run live fail-closed gate")
+	seedMatchedChildForTest(t, storeDB, fcDeclared, checkerSrc, "prog-failclosed", "rec-fc", "call-fc", "child-fc")
+	fcBinding := invocation.ProgramObjectiveBinding{
+		ProgramID: "prog-failclosed", SessionID: "sess-1", RootSessionID: "sess-1",
+		ToolCallID: "call-fc", ToolName: "command",
+		RunDisposition: "exact", Objective: fcObj, DeclaredAt: fcDeclared,
+	}
+	fcTC := posTC
+	fcTC.Identity.ToolCallID = "call-fc"
+	fcTC.Source.Observations = nil
+	fcTC.Effects.Out = &tools.ToolInvocationOut{
+		SourceRun: &tools.SourceRunCapture{
+			CheckID: "call-fc", ProgramID: "prog-failclosed", IsCheck: true,
+			Command: checkerSrc, ExitCode: 0, Verdict: api.SourceVerdictPassed,
+			SourceRevision: liveRev, SourceRootDigest: liveRoot, UserIntentID: "turn-1",
+		},
+	}
+	_, err = settler.SettleProgram(t.Context(), &fcBinding, fcTC, TerminalOutcome{ProgramID: "prog-failclosed", State: "completed", Check: passedCheck(checkerSrc)})
+	testutil.FailErr(t, "settle fail-closed run", err)
+	snapFC, err := store.Snapshot(t.Context(), "sess-1")
+	testutil.FailErr(t, "reload progress after fail-closed", err)
+	if snapFC.Rows[fcIdx].Verification.Decision.Status != "unverified" || snapFC.Rows[fcIdx].Verification.Decision.Reason != "unavailable_or_stale_subject" {
+		t.Fatalf("missing current source identity did not fail closed: %+v", snapFC.Rows[fcIdx].Verification.Decision)
+	}
+
 	settlements, err := bindings.ListVerificationSettlements(t.Context(), "sess-1")
-	testutil.FailErr(t, "list settlements after positive control", err)
-	var foundPos bool
+	testutil.FailErr(t, "list settlements", err)
+	var foundPos, foundCross bool
 	for _, s := range settlements {
-		if s.ProgramID == "prog-pos" && s.ChildReceiptID == "child-pos" && s.AssertionSatisfied != nil && *s.AssertionSatisfied && s.ObjectiveDecision == "verified" {
+		if s.ProgramID == "prog-pos" && s.TurnID == "turn-1" && s.ChildReceiptID == "child-pos" && s.AssertionSatisfied != nil && *s.AssertionSatisfied && s.ObjectiveDecision == "verified" {
 			foundPos = true
+		}
+		if s.ProgramID == "prog-cross" {
+			if s.TurnID != "turn-other" || s.ChildReceiptID != "" || s.AssertionSatisfied != nil || s.ObjectiveDecision != "" {
+				t.Fatalf("cross-intent settlement must attribute originating turn without certifying objective: %+v", s)
+			}
+			foundCross = true
 		}
 	}
 	if !foundPos {
 		t.Fatalf("positive control settlement missing expected child_receipt_id/assertion_satisfied: %+v", settlements)
+	}
+	if !foundCross {
+		t.Fatalf("cross-intent settlement missing: %+v", settlements)
 	}
 }
 
@@ -449,7 +500,8 @@ func TestSettlementProvisionalAndAuthoritativeOrdering(t *testing.T) {
 			SourceRevision: liveRev, SourceRootDigest: liveRoot, UserIntentID: "turn-1",
 		},
 	}
-	testutil.FailErr(t, "authoritative settle after gap", settler.SettleProgram(t.Context(), &interleaveBinding, checkerSrc, interleaveTC, TerminalOutcome{ProgramID: "prog-interleave", State: "completed", Status: 0}))
+	_, err = settler.SettleProgram(t.Context(), &interleaveBinding, interleaveTC, TerminalOutcome{ProgramID: "prog-interleave", State: "completed", Check: passedCheck(checkerSrc)})
+	testutil.FailErr(t, "authoritative settle after gap", err)
 
 	afterSettlements, err := bindings.ListVerificationSettlements(t.Context(), "sess-1")
 	testutil.FailErr(t, "list settlements after authoritative", err)
@@ -583,7 +635,7 @@ func TestSettlementStorageFailureConvergesOnReplay(t *testing.T) {
 	tc.Identity.ToolCallID = "call-flaky-1"
 	tc.Turn.UserIntentID = "turn-1"
 
-	if err := settler.RecordPreSpawnRefusal(t.Context(), binding, "tox -e full", tc, "CAPABILITY_REFUSED"); err == nil {
+	if err := settler.RecordPreSpawnRefusal(t.Context(), binding, tc, "CAPABILITY_REFUSED"); err == nil {
 		t.Fatal("expected injected progress store failure")
 	}
 	settlements, err := bindings.ListVerificationSettlements(t.Context(), "sess-1")
@@ -592,8 +644,8 @@ func TestSettlementStorageFailureConvergesOnReplay(t *testing.T) {
 		t.Fatalf("settlement row written despite progress failure: %+v", settlements)
 	}
 
-	testutil.FailErr(t, "replay settlement", settler.RecordPreSpawnRefusal(t.Context(), binding, "tox -e full", tc, "CAPABILITY_REFUSED"))
-	testutil.FailErr(t, "idempotent second replay", settler.RecordPreSpawnRefusal(t.Context(), binding, "tox -e full", tc, "CAPABILITY_REFUSED"))
+	testutil.FailErr(t, "replay settlement", settler.RecordPreSpawnRefusal(t.Context(), binding, tc, "CAPABILITY_REFUSED"))
+	testutil.FailErr(t, "idempotent second replay", settler.RecordPreSpawnRefusal(t.Context(), binding, tc, "CAPABILITY_REFUSED"))
 
 	snap, err := baseStore.Snapshot(t.Context(), "sess-1")
 	testutil.FailErr(t, "reload progress", err)
@@ -718,7 +770,7 @@ func TestPreExecutionRefusalWithAdmittedActivityAndZeroChildrenIsUnstarted(t *te
 	settler := Settler{Recorder: recorder, ProgressStore: pstore}
 	// Even when NonzeroCount and UncertainEffects reflect the refused
 	// prepared row, durable owner_invoked=0 keeps it unstarted.
-	err = settler.SettleProgram(t.Context(), &binding, refusedChecker, tc, TerminalOutcome{
+	_, err = settler.SettleProgram(t.Context(), &binding, tc, TerminalOutcome{
 		ProgramID: "prog-denied-1", State: "rejected", Status: 126,
 		HasAdmittedActivity: true, CompletedEffects: 0, UncertainEffects: 1, NonzeroCount: 1, RefusalCode: "SURVEY_PATH_ESCAPE",
 	})
@@ -753,7 +805,7 @@ func TestPreExecutionRefusalWithAdmittedActivityAndZeroChildrenIsUnstarted(t *te
 	}
 
 	tc.Identity.ToolCallID = "call-post-child-refusal"
-	err = settler.SettleProgram(t.Context(), &postChildBinding, "echo ok && "+refusedChecker, tc, TerminalOutcome{
+	_, err = settler.SettleProgram(t.Context(), &postChildBinding, tc, TerminalOutcome{
 		ProgramID: "prog-post-child-refusal", State: "rejected", Status: 126,
 		HasAdmittedActivity: true, CompletedEffects: 0, UncertainEffects: 0, NonzeroCount: 0, RefusalCode: "SURVEY_PATH_ESCAPE",
 	})

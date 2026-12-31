@@ -213,9 +213,16 @@ var repositoryChanges = []repositoryChange{
 	operation("pop stash", stashed, OperationRequest{Kind: "stash", Action: "pop", Ref: "stash@{0}", ReinstateIndex: true}),
 	operation("drop stash", stashed, OperationRequest{Kind: "stash", Action: "drop", Ref: "stash@{0}"}),
 	operation("add", dirty, OperationRequest{Kind: "add", Paths: []string{"kept.txt", "new.txt"}}),
-	operation("stage", dirty, OperationRequest{Kind: "stage", Entries: []IndexEntry{
-		{Path: "shared.txt", Mode: "100644", Content: []byte("chosen\n")}, {Path: "kept.txt", Remove: true},
-	}}),
+	{name: "operation: stage", prepare: dirty, kind: "stage", run: func(ctx context.Context, s changeScene) error {
+		expected, err := ReadStageScope(ctx, s.repo, "shared.txt", "kept.txt")
+		if err != nil {
+			return err
+		}
+		_, err = s.mgr.Operate(ctx, s.repo, OperationRequest{Kind: "stage", Entries: []IndexEntry{
+			{Path: "shared.txt", Mode: "100644", Content: []byte("chosen\n")}, {Path: "kept.txt", Remove: true},
+		}, ExpectedEntries: expected})
+		return err
+	}},
 	operation("reset", dirty, OperationRequest{Kind: "reset", Mode: "hard", Ref: "HEAD~1"}),
 	operation("reset files", dirty, OperationRequest{Kind: "reset", Paths: []string{"shared.txt"}}),
 	operation("clean", dirty, OperationRequest{Kind: "clean"}),

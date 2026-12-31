@@ -81,6 +81,15 @@ func TestNotifyBlueprintPathWrittenAdvancesExpand(t *testing.T) {
 	if run.CurrentPhase == "expand" {
 		t.Fatal("bound write must advance past expand")
 	}
+	msgs, err := sessStore.Transcript.GetMessages(ctx, sessionID)
+	testutil.FailErr(t, "GetMessages after notify", err)
+	card, ok := findBlueprintTranscriptMessage(msgs, run.BlueprintPath)
+	if !ok || card.Blueprint == nil {
+		t.Fatal("expected blueprint transcript card after notify")
+	}
+	if card.Blueprint.Phase == api.BlueprintCardPhaseDrafting {
+		t.Fatalf("blueprint card after committed advance still shows pre-advance phase: %+v", card.Blueprint)
+	}
 }
 
 func TestNotifyRetargetsProvisionalPathOnce(t *testing.T) {

@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/stream"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
-	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -464,10 +463,6 @@ func (*fakePromptRunner) PromptWorkerResume(context.Context, string, string, str
 
 func (*fakePromptRunner) Register(string, string, string) error {
 	return errors.New("unexpected graceful cancellation")
-}
-
-func (*fakePromptRunner) Append(context.Context, string, workeroutcomes.CancellationInput) error {
-	return errors.New("unexpected cancellation publication")
 }
 
 func (*fakePromptRunner) Terminal(context.Context, string, string) {}

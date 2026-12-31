@@ -161,8 +161,8 @@ func TestBoundaryDirectIPSeparationMatrix(t *testing.T) {
 
 	deny := confine.Confinement{Roots: []string{proj}, Network: confine.NetworkDeny}
 	if remoteURL != "" {
-		if code := confinedExit(t, self, deny, "/usr/bin/curl", "-s", "--max-time", "2", remoteURL); code == 0 {
-			t.Fatal("default deny must block remote IP")
+		if code, out := confinedRun(t, self, deny, "/usr/bin/curl", "-sS", "--max-time", "2", remoteURL); code == 0 || strings.Contains(out, "probe-body") {
+			t.Fatalf("default deny must block remote IP: exit=%d out=%q", code, out)
 		}
 	}
 	if code := unixConnectExit(t, self, deny, aPath); code == 0 {
@@ -172,16 +172,16 @@ func TestBoundaryDirectIPSeparationMatrix(t *testing.T) {
 	direct := confine.Confinement{Roots: []string{proj}, Network: confine.NetworkDirectIP}
 
 	if remoteURL != "" {
-		if code := confinedExit(t, self, direct, "/usr/bin/curl", "-s", "--max-time", "2", remoteURL); code != 0 {
-			// Transport failures are distinct from boundary denials.
-			if code, out := confinedRun(t, self, direct, "/usr/bin/curl", "-s", "--max-time", "2", remoteURL); strings.Contains(strings.ToLower(out), "operation not permitted") || strings.Contains(out, "EPERM") {
-				t.Fatalf("direct IP must not be boundary-denied: exit=%d out=%s", code, out)
-			}
+		code, out := confinedRun(t, self, direct, "/usr/bin/curl", "-sS", "--max-time", "2", remoteURL)
+		if code != 0 || !strings.Contains(out, "probe-body") {
+			t.Fatalf("direct IP must complete request against non-loopback responder: exit=%d out=%q", code, out)
 		}
-	} else if code, out := confinedRun(t, self, direct, requirePython(t), "-c",
-		"import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(1); s.connect(('192.0.2.1', 9)); print('ok')"); code != 0 &&
-		(strings.Contains(strings.ToLower(out), "operation not permitted") || strings.Contains(out, "EPERM")) {
-		t.Fatalf("direct IP UDP TEST-NET must not be boundary-denied: exit=%d out=%s", code, out)
+	} else {
+		code, out := confinedRun(t, self, direct, requirePython(t), "-c",
+			"import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(1); s.connect(('192.0.2.1', 9)); print('udp-ok')")
+		if code != 0 || !strings.Contains(out, "udp-ok") {
+			t.Fatalf("direct IP UDP TEST-NET failed: exit=%d out=%q", code, out)
+		}
 	}
 
 	if code := unixConnectExit(t, self, direct, aPath); code == 0 {
@@ -342,7 +342,7 @@ func nonLoopbackProbe(t *testing.T) (url string, cleanup func()) {
 			if err != nil {
 				return
 			}
-			_, _ = conn.Write([]byte("ok"))
+			_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nprobe-body"))
 			_ = conn.Close()
 		}
 	}()

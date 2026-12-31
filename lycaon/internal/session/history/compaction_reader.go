@@ -102,6 +102,13 @@ func (r compactionReader) loadPage(ctx context.Context, sess *api.Session, cfg c
 		}
 	}
 	bounds := canonicalTailBounds(cfg)
+	var suffixClockBefore int64
+	if r.compaction != nil {
+		suffixClockBefore, err = r.compaction.TranscriptSeq(ctx, sess.ID)
+		if err != nil {
+			return nil, 0, "", 0, false, err
+		}
+	}
 	suffix, hasMore, err := r.readBoundedSuffix(ctx, sess.ID, coveredThroughOrd, bounds)
 	if err != nil {
 		return nil, 0, "", 0, false, err
@@ -117,6 +124,12 @@ func (r compactionReader) loadPage(ctx context.Context, sess *api.Session, cfg c
 		coveredThroughOrd = repairOrd
 		coveredThroughID = ""
 		repaired = true
+		if r.compaction != nil {
+			suffixClockBefore, err = r.compaction.TranscriptSeq(ctx, sess.ID)
+			if err != nil {
+				return nil, 0, "", 0, false, err
+			}
+		}
 		suffix, hasMore, err = r.readBoundedSuffix(ctx, sess.ID, coveredThroughOrd, bounds)
 		if err != nil {
 			return nil, 0, "", 0, false, err
@@ -139,13 +152,26 @@ func (r compactionReader) loadPage(ctx context.Context, sess *api.Session, cfg c
 		}
 	}
 	if missing := firstGroupUnansweredCalls(suffix); len(missing) > 0 {
+		var lastEarlier api.Message
 		var stillInFlight bool
-		suffix, hasMore, stillInFlight, err = completeFirstToolGroup(ctx, r.transcript, sess.ID, suffix, missing, hasMore, bounds)
+		suffix, lastEarlier, hasMore, stillInFlight, err = completeFirstToolGroup(ctx, r.transcript, sess.ID, suffix, missing, hasMore, bounds)
 		if err != nil {
 			return nil, 0, "", 0, false, err
 		}
 		if stillInFlight {
 			return nil, 0, "", 0, false, nil
+		}
+		if r.compaction != nil && lastEarlier.Ord > 0 {
+			// Recheck every row read before the final page so edits made
+			// while reading forward to close the first tool group cannot mix
+			// two transcript states into one compaction page.
+			stable, err := r.compaction.CompactionPrefixStable(ctx, sess.ID, lastEarlier.Ord, lastEarlier.ID, suffixClockBefore)
+			if err != nil {
+				return nil, 0, "", 0, false, err
+			}
+			if !stable {
+				return nil, 0, "", 0, false, fmt.Errorf("compaction source changed while reading history")
+			}
 		}
 	}
 	if len(suffix) == 0 && len(base) > 0 {

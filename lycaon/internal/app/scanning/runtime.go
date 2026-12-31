@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
@@ -198,6 +199,46 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	obligation.Triggers = triggers
 	obligation.Full = cadence
 
+	wireTerminalHandlers(runner, cadence, deps)
+
+	scanProvider := scan.NewGuidanceProvider(coord, gatesCfg.Gates.AgentBudget)
+	scanProvider.SetInjectRenderer(deps.InjectRenderer)
+	guidance := &scan.SessionGuidanceAdapter{
+		Provider: scanProvider,
+	}
+
+	return &Runtime{
+		Store:       store,
+		Coordinator: coord,
+		Cadence:     cadence,
+		Closeout:    closeout,
+		Obligation:  obligation,
+		Guidance:    guidance,
+		Registry:    scannerReg,
+		Runner:      runner,
+		Triggers:    triggers,
+		GatesCfg:    gatesCfg,
+		Scopes:      scopes,
+	}, nil
+}
+
+const defaultReconcileBindTimeout = 10 * time.Second
+
+func bindRetryContext(parent context.Context, remaining int) (context.Context, context.CancelFunc) {
+	budget := defaultReconcileBindTimeout
+	if deadline, ok := parent.Deadline(); ok {
+		avail := time.Until(deadline)
+		if avail > 0 && remaining > 0 {
+			slice := avail / time.Duration(remaining+1)
+			if slice > 0 && slice < budget {
+				budget = slice
+			}
+		}
+	}
+	return context.WithTimeout(parent, budget)
+}
+
+func wireTerminalHandlers(runner *scanexecution.Runner, cadence *scancadence.Service, deps Dependencies) {
 	var pendingBindMu sync.Mutex
 	var bindRetryMu sync.Mutex
 	// pendingBinds is in-memory only; failed bind retries are lost on restart.
@@ -223,10 +264,14 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 			}
 		}
 		if deps.WorkflowTerminals != nil {
-			_ = deps.WorkflowTerminals(c, completed.ID)
+			if err := deps.WorkflowTerminals(c, completed.ID); err != nil {
+				slog.WarnContext(c, "scan workflow terminal hook failed", "scan_id", completed.ID, "error", err)
+			}
 		}
 		if deps.OnScanCloseout != nil {
-			_ = deps.OnScanCloseout(c, completed)
+			if err := deps.OnScanCloseout(c, completed); err != nil {
+				slog.WarnContext(c, "scan closeout hook failed", "scan_id", completed.ID, "error", err)
+			}
 		}
 	}
 	runner.ReconcileTerminal = func(c context.Context) error {
@@ -242,8 +287,11 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 			}
 			pendingBindMu.Unlock()
 			sort.Strings(ids)
-			for _, id := range ids {
-				if err := deps.BindMovedFiles(c, snapshot[id]); err != nil {
+			for i, id := range ids {
+				itemCtx, cancel := bindRetryContext(c, len(ids)-i)
+				err := deps.BindMovedFiles(itemCtx, snapshot[id])
+				cancel()
+				if err != nil {
 					errs = append(errs, err)
 					continue
 				}
@@ -260,26 +308,6 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		}
 		return errors.Join(errs...)
 	}
-
-	scanProvider := scan.NewGuidanceProvider(coord, gatesCfg.Gates.AgentBudget)
-	scanProvider.SetInjectRenderer(deps.InjectRenderer)
-	guidance := &scan.SessionGuidanceAdapter{
-		Provider: scanProvider,
-	}
-
-	return &Runtime{
-		Store:       store,
-		Coordinator: coord,
-		Cadence:     cadence,
-		Closeout:    closeout,
-		Obligation:  obligation,
-		Guidance:    guidance,
-		Registry:    scannerReg,
-		Runner:      runner,
-		Triggers:    triggers,
-		GatesCfg:    gatesCfg,
-		Scopes:      scopes,
-	}, nil
 }
 
 func attachedProjectRoots(projects project.Registry) func(context.Context) ([]string, error) {

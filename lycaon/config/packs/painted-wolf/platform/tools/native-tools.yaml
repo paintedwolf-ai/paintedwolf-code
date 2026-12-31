@@ -7,7 +7,6 @@ native:
     - summarize
     - survey_repo
     - request_tools
-    - verify
     - skills_read
     - complete_leg
     - recall
@@ -41,7 +40,6 @@ native:
 grant_target_scope:
   command: command
   python: command
-  verify: command
   terminal_open: command
   restore_version: path
   code_rewrite: path
@@ -60,7 +58,6 @@ multi_root:
   command:
     - command
     - python
-    - verify
     - terminal_open
   none:
     - command_output
@@ -133,7 +130,6 @@ requires_worker_branch:
   - restore_version
   - command
   - python
-  - verify
   - terminal_open
   - code_rewrite
 
@@ -155,7 +151,7 @@ mutates_content:
 # sensitive location declared `mode: write` matches) and to run the
 # protected-sink deny. A tool absent here declares reads only.
 #
-# Narrower than requires_worker_branch, which also lists command / verify /
+# Narrower than requires_worker_branch, which also lists command /
 # terminal_open: those reach the tree through a subprocess and declare no path.
 # Codegen: ./task codegen:native-tool-contracts
 mutates_path:
@@ -188,7 +184,6 @@ file_changes:
 # Codegen: ./task codegen:native-tool-contracts
 secret_reference_surface:
   command: command
-  verify: command
   terminal_open: terminal
   terminal_send: terminal
 
@@ -197,7 +192,6 @@ secret_reference_surface:
 # Codegen: ./task codegen:native-tool-contracts
 spawns_process:
   - command
-  - verify
   - terminal_open
   - scan_pack
   - render_view
@@ -235,18 +229,6 @@ execution_capabilities:
     - local_listen
     - loopback_connect
     - terminal_capture
-    - write_root
-    - read_path
-    - package_execution
-  verify:
-    - host_resource
-    - socket
-    - direct_ip
-    - process_control
-    - credential_store
-    - host_execution
-    - local_listen
-    - loopback_connect
     - write_root
     - read_path
     - package_execution
@@ -381,11 +363,9 @@ tool_classes:
   # Runs project code as a host program (OAR tool_is_program).
   program_execution:
     - command
-    - verify
   # A call the coordinator's execution state lists as an execution row.
   execution_receipt:
     - command
-    - verify
     - terminal_open
     - command_output
     - terminal_read
@@ -448,7 +428,6 @@ tool_classes:
   # Accepts a command-surface argv/stream/operand invocation.
   command_surface:
     - command
-    - verify
     - terminal_open
   # Command-surface tool pruned to read-only fields when running in Ask mode.
   ask_read_only_surface:
@@ -514,17 +493,13 @@ keystroke_arg:
 display_only_args:
   python: [purpose]
 
-# Non-default command-program result schema version emitted by a tool.
-# Codegen: ./task codegen:native-tool-contracts
-program_result_version:
-  verify: 2
-
 # Classes a retired tool held when a published build shipped it. Replayed
 # transcript rows read them; the retirement catalog still refuses new calls,
 # and no class member list or offer includes these tools.
 # Codegen: ./task codegen:native-tool-contracts
 retired_tool_classes:
   delegate_dispatch: [starts_worker_round]
+  verify: [command_surface, execution_receipt, program_execution]
 
 # In-process tools execute synchronously within the caller's context deadline.
 # Codegen: ./task codegen:native-tool-contracts
@@ -621,7 +596,6 @@ approval_reversibility:
   terminal_send: recoverable
   terminal_snapshot: recoverable
   update_progress: reversible
-  verify: reversible
   view_image: reversible
   view_video: reversible
   wait: reversible
@@ -696,7 +670,6 @@ owner:
   terminal_send: terminals
   terminal_snapshot: terminals
   update_progress: progress
-  verify: processes
   view_image: visual
   view_video: visual
   wait: loop_wake
@@ -771,7 +744,6 @@ batch_policy:
   terminal_send: serial
   terminal_snapshot: serial
   update_progress: serial
-  verify: serial
   view_image: shared
   view_video: shared
   wait: serial
@@ -868,7 +840,6 @@ lifecycle:
   terminal_send: ephemeral_control
   terminal_snapshot: ephemeral_control
   update_progress: db_transaction
-  verify: effect_attempt
   view_image: read_only
   view_video: read_only
   wait: db_transaction

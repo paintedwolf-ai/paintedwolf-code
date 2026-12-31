@@ -21,7 +21,7 @@ import (
 func StageCopyEviction(t testing.TB, mgr *workspace.Manager, root string) {
 	t.Helper()
 	ctx := t.Context()
-	testutil.FailErr(t, "disconnect copy", mgr.SettleBranchRuntime(ctx, root, nil))
+	testutil.FailErr(t, "disconnect copy", mgr.SettleBranchRuntime(ctx, root, nil).Report())
 	dir := enginepaths.MetaDirForBranchRoot(root)
 	meta, err := workspace.LoadJobMeta(dir)
 	testutil.FailErr(t, "read preparation", err)

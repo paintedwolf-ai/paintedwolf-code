@@ -236,6 +236,7 @@ import type {
   SourceCaptureState,
   SourceChangeOp,
   SourceChangeOrigin,
+  SourceCheckoutTarget,
   SourceCommandWindowState,
   SourceComparisonDisplayMode,
   SourceComparisonLineSide,
@@ -303,10 +304,10 @@ import type {
   WorkerDependencyState,
   WorkerInstructOutcome,
   WorkerMergeStatus,
+  WorkerMessageBlockReason,
   WorkerMessageReadState,
   WorkerMessageSenderRole,
   WorkerPromoteConflictTier,
-  WorkerPromoteOrderKind,
   WorkerPromotePathOutcome,
   WorkerPromoteResolutionAction,
   WorkerReplyState,
@@ -817,6 +818,8 @@ export const API_ERROR_CODE = {
   EXTENSION_PROFILE_NOT_FOUND: "extension_profile_not_found",
   EXTENSION_SUGGESTION_NOT_FOUND: "extension_suggestion_not_found",
   PROJECT_REMOVAL_NOT_FOUND: "project_removal_not_found",
+  PROJECT_REMOVAL_FAILED: "project_removal_failed",
+  PROJECT_REMOVAL_CANCELED: "project_removal_canceled",
   CHAT_CONTENT_NOT_FOUND: "chat_content_not_found",
   MANUAL_LLM_REQUEST_NOT_FOUND: "manual_llm_request_not_found",
   PREPARATION_RECEIPT_NOT_FOUND: "preparation_receipt_not_found",
@@ -2589,6 +2592,10 @@ export const SOURCE_CHANGE_ORIGIN = {
   EXTERNAL: "external",
 } as const satisfies Record<string, SourceChangeOrigin>;
 
+export const SOURCE_CHECKOUT_TARGET = {
+  PROJECT: "project",
+} as const satisfies Record<string, SourceCheckoutTarget>;
+
 export const SOURCE_COMMAND_WINDOW_STATE = {
   RUNNING: "running",
   ENDED: "ended",
@@ -3146,9 +3153,14 @@ export const WORKER_MERGE_STATUS = {
   ABORTED: "aborted",
 } as const satisfies Record<string, WorkerMergeStatus>;
 
+export const WORKER_MESSAGE_BLOCK_REASON = {
+  SCREENED: "screened",
+} as const satisfies Record<string, WorkerMessageBlockReason>;
+
 export const WORKER_MESSAGE_READ_STATE = {
   READ: "read",
   UNREAD: "unread",
+  BLOCKED: "blocked",
 } as const satisfies Record<string, WorkerMessageReadState>;
 
 export const WORKER_MESSAGE_SENDER_ROLE = {
@@ -3163,13 +3175,6 @@ export const WORKER_PROMOTE_CONFLICT_TIER = {
   OVERLAPPING_EDIT: "overlapping_edit",
   ARTIFACT: "artifact",
 } as const satisfies Record<string, WorkerPromoteConflictTier>;
-
-export const WORKER_PROMOTE_ORDER_KIND = {
-  INDEPENDENT: "independent",
-  SEQUENTIAL: "sequential",
-  CLEAN_IF_FIRST: "clean_if_first",
-  CLEAN_AFTER: "clean_after",
-} as const satisfies Record<string, WorkerPromoteOrderKind>;
 
 export const WORKER_PROMOTE_PATH_OUTCOME = {
   CLEAN: "clean",
@@ -3196,6 +3201,7 @@ export const WORKER_RESULT_DISPOSITION = {
   ACCOUNTED: "accounted",
   OPEN: "open",
   LANDED: "landed",
+  UNDONE: "undone",
   REJECTED: "rejected",
   SHELVED: "shelved",
 } as const satisfies Record<string, WorkerResultDisposition>;

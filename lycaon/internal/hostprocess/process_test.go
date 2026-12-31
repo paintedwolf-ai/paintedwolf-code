@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/lineage"
@@ -14,7 +15,7 @@ import (
 
 // startSleep starts a real child; a non-nil lineage makes it that lineage's
 // descendant the way a confined launch does.
-func startSleep(t *testing.T, line *lineage.Lineage) (*exec.Cmd, chan struct{}) {
+func startSleep(t *testing.T, line *lineage.Lineage) (*exec.Cmd, chan struct{}, *error) {
 	t.Helper()
 	child := exec.Command("/bin/sleep", "60")
 	if line != nil {
@@ -27,9 +28,13 @@ func startSleep(t *testing.T, line *lineage.Lineage) (*exec.Cmd, chan struct{}) 
 		line.Started()
 	}
 	done := make(chan struct{})
-	go func() { _ = child.Wait(); close(done) }()
+	var waitErr error
+	go func() {
+		waitErr = child.Wait()
+		close(done)
+	}()
 	t.Cleanup(func() { _ = child.Process.Kill(); <-done })
-	return child, done
+	return child, done, &waitErr
 }
 
 // Only the session that started a process signals it, and only while the
@@ -39,7 +44,7 @@ func TestSignalReachesOnlyTheSessionsOwnInstance(t *testing.T) {
 	line, err := lineage.Open("command:call_1", "task")
 	testutil.FailErr(t, "open lineage", err)
 	t.Cleanup(func() { _ = line.Close() })
-	child, done := startSleep(t, line)
+	child, done, waitErr := startSleep(t, line)
 	target, err := Observe(child.Process.Pid)
 	testutil.FailErr(t, "observe child", err)
 	forged := target
@@ -56,6 +61,13 @@ func TestSignalReachesOnlyTheSessionsOwnInstance(t *testing.T) {
 	case <-t.Context().Done():
 		t.Fatal("owned child did not exit")
 	}
+	if *waitErr == nil || child.ProcessState == nil {
+		t.Fatalf("owned child exited without signal error: err=%v state=%v", *waitErr, child.ProcessState)
+	}
+	ws, ok := child.ProcessState.Sys().(syscall.WaitStatus)
+	if !ok || !ws.Signaled() || ws.Signal() != syscall.SIGTERM {
+		t.Fatalf("owned child exit status = %v (signaled=%v sig=%v), want SIGTERM", child.ProcessState, ok && ws.Signaled(), ws.Signal())
+	}
 	if err := service.Signal(t.Context(), "task", target, "TERM"); err == nil {
 		t.Fatal("an exited process was signaled")
 	}
@@ -69,13 +81,13 @@ func TestSignalRefusesAProcessTheSessionDidNotStart(t *testing.T) {
 	t.Cleanup(func() { _ = other.Close() })
 	for name, line := range map[string]*lineage.Lineage{"host": nil, "other session": other} {
 		t.Run(name, func(t *testing.T) {
-			child, _ := startSleep(t, line)
+			child, _, _ := startSleep(t, line)
 			observed, err := Observe(child.Process.Pid)
 			testutil.FailErr(t, "observe child", err)
 			if err := New().Signal(t.Context(), "task", observed, "KILL"); !errors.Is(err, ErrNotOwned) {
 				t.Fatalf("unowned process signaled: %v", err)
 			}
-			if !IsCurrent(observed) {
+			if current, err := Observe(child.Process.Pid); err != nil || !sameInstance(current, observed) {
 				t.Fatal("the refused signal reached the process")
 			}
 		})

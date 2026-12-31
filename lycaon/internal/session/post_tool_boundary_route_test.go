@@ -77,7 +77,7 @@ func TestUnsandboxedRefusalRoutesToHostExecution(t *testing.T) {
 	boundary := confine.BoundaryOf(&confine.Confinement{Roots: []string{t.TempDir()}})
 	socket := "/Users/person/.colima/_lima/_networks/user-v2/user-v2_fd.sock"
 	obs := confine.StampRefusal("command", "sess-host", boundary, confine.RefusalContext{
-		Running: true,
+		Running: true, RunningHandle: "command-1",
 		Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{{
 			Operation: "network-bind", Target: socket, Process: "limactl", Count: 3,
 			Recovery: confine.RecoverHostExecution,
@@ -85,7 +85,7 @@ func TestUnsandboxedRefusalRoutesToHostExecution(t *testing.T) {
 	}).Observation
 	mgr := newPostToolGuidanceManager(t)
 	out, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "kill" })), &api.Session{ID: "sess-host"}, "command",
-		map[string]any{"command": "colima start"}, `{"running":true}`, 1, guidance.ToolResultFacts{Confine: obs, RunningCommand: "command-1"})
+		map[string]any{"command": "colima start"}, `{"running":true}`, 1, guidance.ToolResultFacts{Confine: obs})
 	out += facts.HostNote
 	assertJobControls(t, facts, false, true)
 	for _, want := range []string{"Code: " + policycode.SandboxTryHostExecution.String(), socket, "capability_request.host_execution"} {
@@ -138,7 +138,7 @@ func TestWorktreeBehindIndexRoutesToNativeTools(t *testing.T) {
 
 func TestUnsuccessfulCommandWithoutRefusalAddsNoSandboxGuidance(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
-	for _, tool := range []string{"command", "verify", "command_output"} {
+	for _, tool := range []string{"command", "command_output"} {
 		for _, reason := range []string{"timed_out", "stopped", "stopped_by_user", "exited", "", "future_reason"} {
 			t.Run(tool+"/"+reason, func(t *testing.T) {
 				for _, running := range []bool{false, true} {

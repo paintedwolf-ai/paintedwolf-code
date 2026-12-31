@@ -119,7 +119,12 @@ func TestAdvanceToolMatchesHTTPGateShape(t *testing.T) {
 	if toolResult.Phase != gateErr.Phase {
 		t.Fatalf("tool phase %q http phase %q", toolResult.Phase, gateErr.Phase)
 	}
-	if len(toolResult.FailedLeaves) != len(gateErr.FailedLeaves) {
-		t.Fatalf("tool leaves %v http leaves %v", toolResult.FailedLeaves, gateErr.FailedLeaves)
+	if len(toolResult.FailedLeaves) == 0 || len(toolResult.FailedLeaves) != len(gateErr.FailedLeaves) {
+		t.Fatalf("tool leaves %v http leaves %v (must be non-empty and match)", toolResult.FailedLeaves, gateErr.FailedLeaves)
+	}
+	for i := range gateErr.FailedLeaves {
+		if toolResult.FailedLeaves[i] != gateErr.FailedLeaves[i] {
+			t.Fatalf("failed leaf[%d] mismatch: tool=%+v http=%+v", i, toolResult.FailedLeaves[i], gateErr.FailedLeaves[i])
+		}
 	}
 }

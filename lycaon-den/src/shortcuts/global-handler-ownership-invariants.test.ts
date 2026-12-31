@@ -219,6 +219,8 @@ type KeyListenerFinding = { site: string; holder: RegistrationHolder };
 function keyListenerFindings(): KeyListenerFinding[] {
   const out: KeyListenerFinding[] = [];
   for (const file of corpus.files) {
+    // The central shortcut dispatcher itself owns the single ref-counted window listener.
+    if (file.rel === "shortcuts/dispatcher.ts") continue;
     const visit = (node: ts.Node) => {
       if (isGlobalKeyListener(node)) {
         for (const holder of lifetimes.holders({ file, call: node })) {

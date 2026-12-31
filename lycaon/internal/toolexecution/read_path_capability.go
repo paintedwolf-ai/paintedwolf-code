@@ -127,23 +127,15 @@ func (e *Boundary) decideRedirect(ctx context.Context, tc *tools.ToolContext, ex
 	if !target.Write {
 		action.Invocation.OnlyReads = !use.MaySend
 	}
-	args, tool := action.Invocation.Args, action.Invocation.Tool
-	approved, _ := ctx.Value(preInvokeToolPolicyApprovedKey{}).([]preInvokeToolPolicyApproved)
-	for _, part := range approved {
-		if !hitl.CheckpointAuthorizes(part.final) || part.approval == nil {
-			continue
-		}
-		tc.Files.ApprovedFileAccess = append(slices.Clone(tc.Files.ApprovedFileAccess), part.accessFor(tool, *tc)...)
-		action = e.outsideFileAction(ctx, *tc, executionID, operator, target)
-		if !target.Write {
-			action.Invocation.OnlyReads = !use.MaySend
-		}
-		confReq := e.actionConfineRequest(ctx, *tc)
-		tc.RecordCurrentActionReview(args, confReq, action, part.shownToRedirect(tool, *tc))
-		if review := tc.CurrentActionReview(args, confReq); review != nil {
-			review.ActionID = executionID
-			action.Invocation.CurrentActionReview = review
-		}
+	args := action.Invocation.Args
+	confReq := e.actionConfineRequest(ctx, *tc)
+	call, _ := ctx.Value(callApprovalsKey{}).(*callApprovals)
+	for _, approval := range call.redirectApprovals() {
+		tc.RecordCurrentActionReview(args, confReq, action, approval)
+	}
+	if review := tc.CurrentActionReview(args, confReq); review != nil {
+		review.ActionID = executionID
+		action.Invocation.CurrentActionReview = review
 	}
 	result, err := e.evaluateFileRead(ctx, *tc, action)
 	if err != nil || result == nil {

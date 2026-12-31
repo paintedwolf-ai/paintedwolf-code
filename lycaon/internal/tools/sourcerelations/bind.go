@@ -99,7 +99,8 @@ func VersionPath(outputDir, version, label, rel string) string {
 
 // StoredVersionRel recognizes an operand that names a version file, by its
 // absolute path or its @output address, and returns its path in the output
-// folder. Every way to open a version asks here.
+// folder. The versions folder itself counts, because nothing may read the files
+// earlier calls left there. Every way to open a version asks here.
 func StoredVersionRel(outputDir, operand string) (string, bool) {
 	area, rel, ok := projectroot.SessionAddress(operand)
 	if outputDir = strings.TrimSpace(outputDir); !ok && outputDir != "" && filepath.IsAbs(operand) {
@@ -112,7 +113,7 @@ func StoredVersionRel(outputDir, operand string) (string, bool) {
 		return "", false
 	}
 	rel = strings.TrimPrefix(path.Clean("/"+rel), "/")
-	return rel, strings.HasPrefix(rel, "versions/")
+	return rel, rel == "versions" || strings.HasPrefix(rel, "versions/")
 }
 
 // VersionRef is a parsed versions/<version>/<label>/<path> reference.

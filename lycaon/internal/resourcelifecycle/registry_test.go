@@ -52,34 +52,84 @@ func TestRegistryReleaseAndDispose(t *testing.T) {
 func TestRegistrySerializesOneScope(t *testing.T) {
 	registry := New()
 	scope := SessionScope("s1")
-	started := make(chan struct{}, 1)
-	resume := make(chan struct{})
+	started1 := make(chan struct{}, 1)
+	started2 := make(chan struct{}, 1)
+	release1 := make(chan struct{})
+	release2 := make(chan struct{})
+	var close1, close2 sync.Once
+	t.Cleanup(func() {
+		close1.Do(func() { close(release1) })
+		close2.Do(func() { close(release2) })
+	})
+
 	var mu sync.Mutex
+	calls := 0
 	active := 0
 	maxActive := 0
+	var events []string
 	testutil.FailErr(t, "register cleanup", registry.Register(ScopeSession, "session", 1, func(context.Context, Scope) error {
 		mu.Lock()
+		calls++
+		callNum := calls
 		active++
 		if active > maxActive {
 			maxActive = active
 		}
+		events = append(events, fmt.Sprintf("start-%d", callNum))
 		mu.Unlock()
-		started <- struct{}{}
-		<-resume
+		switch callNum {
+		case 1:
+			started1 <- struct{}{}
+			<-release1
+		case 2:
+			started2 <- struct{}{}
+			<-release2
+		}
 		mu.Lock()
 		active--
+		events = append(events, fmt.Sprintf("end-%d", callNum))
 		mu.Unlock()
 		return nil
 	}))
-	done := make(chan error, 2)
-	go func() { done <- registry.Release(t.Context(), scope) }()
-	<-started
-	go func() { done <- registry.Release(t.Context(), scope) }()
-	close(resume)
-	testutil.FailErr(t, "first release", <-done)
-	testutil.FailErr(t, "second release", <-done)
+
+	done1 := make(chan error, 1)
+	done2 := make(chan error, 1)
+	go func() { done1 <- registry.Release(t.Context(), scope) }()
+	testutil.Receive(t, "first cleanup started", started1)
+
+	go func() { done2 <- registry.Release(t.Context(), scope) }()
+	testutil.WaitFor(t, "second release waiting on scope gate", func() bool {
+		registry.mu.Lock()
+		defer registry.mu.Unlock()
+		state := registry.scopes[scope]
+		return state != nil && state.refs == 2
+	})
+	select {
+	case <-started2:
+		t.Fatal("second release entered cleanup while first release was active")
+	case err := <-done2:
+		t.Fatalf("second release returned before first release finished: %v", err)
+	default:
+	}
+
+	close1.Do(func() { close(release1) })
+	testutil.FailErr(t, "first release", testutil.Receive(t, "first release", done1))
+
+	testutil.Receive(t, "second cleanup started", started2)
+	close2.Do(func() { close(release2) })
+	testutil.FailErr(t, "second release", testutil.Receive(t, "second release", done2))
+
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 2 {
+		t.Fatalf("cleanup calls = %d, want 2", calls)
+	}
 	if maxActive != 1 {
-		t.Fatalf("max active cleanup = %d", maxActive)
+		t.Fatalf("max active cleanup = %d, want 1", maxActive)
+	}
+	wantEvents := []string{"start-1", "end-1", "start-2", "end-2"}
+	if !reflect.DeepEqual(events, wantEvents) {
+		t.Fatalf("cleanup events = %v, want %v", events, wantEvents)
 	}
 }
 

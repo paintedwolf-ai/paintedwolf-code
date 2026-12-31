@@ -371,7 +371,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 		return err
 	}
 	b.events.Agents.SetAnchors(presenceAnchors{service: editorDocuments})
-	drafts := presenceDrafts{projects: b.storage.Projects, documents: editorDocuments}
+	drafts := presenceDrafts{projects: b.storage.Projects, documents: editorDocuments, binding: b.sessions.Manager.Workspace.SessionBinding}
 	if b.workerRuntime != nil && b.workerRuntime.Tasks != nil {
 		drafts.readTask = b.workerRuntime.Tasks.ReadTask
 	}
@@ -399,6 +399,9 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 	// A file the person has open is the document, for reads and writes alike.
 	b.sessions.Manager.ToolContext.SetEditorDocuments(NewEditorDocumentsAdapter(editorDocuments))
 	b.wireRecordReaders()
+	if b.sessions.Manager.Coordinator.Workers != nil {
+		b.sessions.Manager.Coordinator.Workers.EventsDB = b.storage.Database
+	}
 	projectViews := viewstate.New(nil)
 	deps.Source.ProjectViews = projectViews
 	b.sessions.Manager.ViewContexts.SetSources(projectViews, visibleEditorsAdapter{service: editorDocuments})
@@ -413,13 +416,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 				}
 				return findings.SessionNamesPath(ctx, b.boards.Findings, sessionID, path)
 			},
-			DocumentRevision: func(ctx context.Context, projectID, rootID, path string) (int64, bool, error) {
-				p, err := b.storage.Projects.Get(ctx, projectID)
-				if err != nil || p == nil {
-					return 0, false, err
-				}
-				return editorDocuments.CurrentRevision(ctx, p, rootID, path)
-			},
+			DocumentRevision: editorDocuments.CurrentRevision,
 		},
 	}
 	return nil
@@ -470,7 +467,7 @@ func (b *serveBuilder) blockedPrerequisites() *worker.BlockedPrerequisites {
 			rows, err := queries.ListBlockedWorkerPrerequisites(ctx)
 			out := make([]worker.BlockedPrerequisite, 0, len(rows))
 			for _, r := range rows {
-				out = append(out, worker.BlockedPrerequisite{ConsumerJobID: r.ConsumerID, ProducerJobID: r.ProducerJobID, Reason: r.Reason})
+				out = append(out, worker.BlockedPrerequisite{ConsumerJobID: r.ConsumerID, ProducerJobID: r.ProducerJobID, BlockingJobID: r.BlockingJobID, Reason: r.Reason})
 			}
 			return out, err
 		},

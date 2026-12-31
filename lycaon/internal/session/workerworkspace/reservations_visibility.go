@@ -36,6 +36,7 @@ func (m *Service) Reservations(ctx context.Context, sessionID string) ([]api.Boa
 			continue
 		}
 		out = append(out, api.BoardReservationEntry{
+			RootID:   row.RootID,
 			Path:     path,
 			JobID:    jobID,
 			LegLabel: m.legLabel(jobID),
@@ -82,28 +83,12 @@ func (m *Service) PeerReservations(ctx context.Context, childSessionID string) (
 		if ownWorker != "" && worker == ownWorker {
 			continue
 		}
-		folder, err := m.taskRoot(ctx, hold.JobID)
-		if err != nil {
-			return nil, fmt.Errorf("folder of the holding task: %w", err)
-		}
-		if !projectroot.WorkerPathInReach(roots, attached, folder, hold.Path) {
+		if !attached[hold.RootID] {
 			continue
 		}
 		out = append(out, inject.ReservedPath{Path: hold.Path, Worker: worker, LegLabel: hold.LegLabel})
 	}
 	return out, nil
-}
-
-// taskRoot names the folder of a task, and is empty when none is recorded.
-func (m *Service) taskRoot(ctx context.Context, jobID string) (string, error) {
-	if m.tasks == nil {
-		return "", nil
-	}
-	task, found, err := m.tasks.ReadTask(ctx, jobID)
-	if err != nil || !found || task == nil {
-		return "", err
-	}
-	return task.WorkspaceRootID, nil
 }
 
 func (m *Service) legLabel(jobID string) string {

@@ -91,8 +91,6 @@ type ProgressFacts struct {
 	TaskEnvelopeEcho             bool
 	VerifyRequired               bool
 	VerifierPass                 bool
-	VerifyHasCommand             bool
-	VerifyDeclared               bool
 }
 
 type WorkflowFacts struct {
@@ -153,6 +151,7 @@ type GroundingFacts struct {
 
 type ExecutionFacts struct {
 	ConfineApplied                bool
+	CheckUnverifiable             bool
 	NetworkMode                   string
 	DenialSubject                 string
 	ConfineSignals                []string

@@ -72,7 +72,7 @@ class InstalledProviderOnboardingTests(unittest.TestCase):
             (101, 'keyed', 'second-project', 'first-session', False),
         ]:
             with self.subTest(pid=pid, selected=selected, project=project, session=session), ExitStack() as stack:
-                app = MagicMock(observations={'engine_identity': {'pid': pid}})
+                app = MagicMock(observations={'engine_identity': {'pid': pid}, 'capture_complete': True, 'output_limit': False})
                 stack.enter_context(patch.object(driver, 'InstalledApp')).return_value.__enter__.return_value = app
                 stack.enter_context(patch.object(driver, 'interactive_window', return_value={'visible': True}))
                 stack.enter_context(patch.object(driver, 'credential_turn', return_value={

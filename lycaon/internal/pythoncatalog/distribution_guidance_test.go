@@ -57,7 +57,7 @@ func TestDistributionGuidanceRefusesInvalidDeclarations(t *testing.T) {
 		pages += ", " + name + ": {message: a, suggestion: a}"
 	}
 	for _, name := range []string{
-		"empty_name", "omitted", "pip_usage", "pip_unsupported", "database_limit",
+		"empty_name", "omitted", "pip_usage", "pip_unsupported", "database_limit", "database_reply_limit", "changes_not_saved",
 		"script_unadvertised", "script_unreadable", "script_repeated", "script_invalid", "script_absent",
 	} {
 		pages += ", " + name + ": a"

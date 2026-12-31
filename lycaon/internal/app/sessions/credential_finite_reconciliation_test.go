@@ -125,8 +125,17 @@ func TestCredentialAdmissionSettlesWhileFilesKeepChanging(t *testing.T) {
 	for range 3 {
 		testutil.FailErr(t, "admit during changes", awaitCredentials(t.Context(), files))
 	}
+	if added.Load() == 0 {
+		t.Fatal("expected live churn writes during walk, got 0")
+	}
+	if _, err := os.Stat(filepath.Join(root, "churn-1.txt")); err != nil {
+		t.Fatalf("churn file missing on disk: %v", err)
+	}
 	if got := rootCounters(files, "proj-1", "r1"); got.Passes != 1 || got.TotalCandidateOpens != 3 {
 		t.Fatalf("unrelated changes caused %+v, want one pass and three files read", got)
+	}
+	if len(activeCredentialSecrets(files, "proj-1")) < 3 {
+		t.Fatalf("expected all 3 fixture secrets active after churn admission, got %v", activeCredentialSecrets(files, "proj-1"))
 	}
 }
 
@@ -370,23 +379,41 @@ func TestCredentialMultiRootRecheckAndRootReplacement(t *testing.T) {
 
 	// A rotation of root A during root B's scan must be read before Await returns.
 	repochangetest.Settle(t, rootA)
+	var rotated atomic.Bool
 	var rotatedOnce sync.Once
 	files.index.onScan = func(rootPath, _ string) {
 		if filepath.Clean(rootPath) == filepath.Clean(rootB) {
 			rotatedOnce.Do(func() {
-				_ = os.WriteFile(filepath.Join(rootA, ".env"), []byte("TOKEN=root-a-v2-3333\n"), 0o600)
+				testutil.WaitFor(t, "first value of root A is read", func() bool {
+					for _, v := range files.harvest.FileValues("proj-1") {
+						if v.Secret() == "root-a-v1-1111" {
+							return true
+						}
+					}
+					return false
+				})
+				if err := os.WriteFile(filepath.Join(rootA, ".env"), []byte("TOKEN=root-a-v2-3333\n"), 0o600); err != nil {
+					t.Errorf("rotate root A .env: %v", err)
+				}
+				rotated.Store(true)
 			})
 		}
 	}
 	testutil.FailErr(t, "await both roots", awaitCredentials(t.Context(), files))
-	foundV2 := false
+	if !rotated.Load() {
+		t.Fatal("root B scan did not trigger root A rotation")
+	}
+	var foundV2, foundB bool
 	for _, v := range files.harvest.FileValues("proj-1") {
 		if v.Secret() == "root-a-v2-3333" && !v.Retired {
 			foundV2 = true
 		}
+		if v.Secret() == "root-b-v1-2222" && !v.Retired {
+			foundB = true
+		}
 	}
-	if !foundV2 {
-		t.Fatal("Await did not recheck root A after waiting on root B")
+	if !foundV2 || !foundB {
+		t.Fatalf("Await did not recheck root A and retain root B: foundV2=%v foundB=%v", foundV2, foundB)
 	}
 }
 
@@ -662,6 +689,9 @@ func TestCredentialRootIdentityRevalidationAndConcurrentRootAddition(t *testing.
 		testutil.FailErr(t, "seed root B", os.WriteFile(filepath.Join(rootB, ".env"), []byte("TOKEN=root-b-2222\n"), 0o600))
 		t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 
+		// A folder written in the current clock tick is read once more.
+		repochangetest.Settle(t, rootA)
+		repochangetest.Settle(t, rootB)
 		testutil.FailErr(t, "admit root A", awaitCredentials(t.Context(), files))
 
 		testutil.FailErr(t, "attach root B", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
@@ -683,6 +713,21 @@ func TestCredentialRootIdentityRevalidationAndConcurrentRootAddition(t *testing.
 		}
 		if !sawB {
 			t.Fatal("Await returned without harvesting newly added root B")
+		}
+
+		// Reverse membership check: detaching root B while root A remains stable
+		// must make Current report false until Await reconciles the removal.
+		testutil.FailErr(t, "detach root B", files.queries.DeleteProjectRoot(t.Context(), db.DeleteProjectRootParams{ID: "r2", ProjectID: "proj-1"}))
+		curAfterDetach, err := files.Current(t.Context(), "proj-1")
+		testutil.FailErr(t, "current after detaching root B", err)
+		if curAfterDetach {
+			t.Fatal("Current returned true after admitted root B was detached from database")
+		}
+		testutil.FailErr(t, "await after detaching root B", awaitCredentials(t.Context(), files))
+		curSettled, err := files.Current(t.Context(), "proj-1")
+		testutil.FailErr(t, "current after reconciling root B detach", err)
+		if !curSettled {
+			t.Fatal("Current returned false after Await reconciled root B detach")
 		}
 	})
 

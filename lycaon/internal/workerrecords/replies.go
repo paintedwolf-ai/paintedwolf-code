@@ -3,17 +3,10 @@ package workerrecords
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/db"
-)
-
-// ReplyState is the lifecycle state of a message's reply request.
-type ReplyState string
-
-const (
-	ReplyStateWaiting  ReplyState = "waiting"
-	ReplyStateAnswered ReplyState = "answered"
-	ReplyStateEnded    ReplyState = "ended"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // normalizeReplyTargets rejects non-positive sequence numbers and deduplicates
@@ -139,15 +132,13 @@ func attachReplyMetadata(ctx context.Context, q *db.Queries, workerID string, ms
 	if err != nil {
 		return err
 	}
-	stateBySeq := make(map[int64]ReplyState, len(reqRows))
+	stateBySeq := make(map[int64]api.WorkerReplyState, len(reqRows))
 	for _, r := range reqRows {
-		st := ReplyState(r.State)
-		switch st {
-		case ReplyStateWaiting, ReplyStateAnswered, ReplyStateEnded:
-			stateBySeq[r.Seq] = st
-		default:
+		st := api.WorkerReplyState(r.State)
+		if !slices.Contains(api.AllWorkerReplyStateValues(), st) {
 			return fmt.Errorf("workerrecords: damaged reply request state %q on worker %s seq %d", r.State, workerID, r.Seq)
 		}
+		stateBySeq[r.Seq] = st
 	}
 	for i := range msgs {
 		if targets := repliesByMsg[msgs[i].Seq]; len(targets) > 0 {

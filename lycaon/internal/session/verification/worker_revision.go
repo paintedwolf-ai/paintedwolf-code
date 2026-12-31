@@ -32,7 +32,7 @@ func (m *Service) WorkerJobChecks(ctx context.Context, task *api.WorkerTask) (wo
 	if err != nil {
 		return empty, err
 	}
-	proof := workercompletion.BuildWorkerCompletionProof(messages, workercompletion.SourceRevision{})
+	proof := workercompletion.BuildWorkerCompletionProof(ctx, messages, workercompletion.SourceRevision{})
 	command := m.SourceVerifyCommand(ctx, task.WorkspacePath)
 	proof.DeclaredCommand = &command
 	return proof.WithJobSourceRuns(task.ID, messages, runs), nil

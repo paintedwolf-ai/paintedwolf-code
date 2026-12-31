@@ -77,6 +77,7 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 	},
 	{
 		Name:    "symbolsearch-incomplete-follows-gaps",
+		Claim:   "A search result derives whether it is incomplete from its coverage gaps, so a partial result always names what was not covered.",
 		Anchors: []invariants.Anchor{invariants.Decl(symbolSearchDir, "Result.Incomplete")},
 		Check:   symbolsearchIncompleteFollowsGaps,
 	},

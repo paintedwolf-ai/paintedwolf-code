@@ -52,6 +52,7 @@ const sharedComposerBehavior = vi.hoisted(() => ({
   nextMutation: undefined as Promise<void> | undefined,
   nextLeaseClaim: undefined as Promise<void> | undefined,
   nextProtectSelection: undefined as Promise<void> | undefined,
+  onEnterProtectSelection: undefined as (() => void) | undefined,
   nextClear: undefined as Promise<void> | undefined,
   onPublishDraft: undefined as
     | ((destination: { projectId: string; sessionId: string }, draft: string) => void | Promise<void>)
@@ -88,6 +89,9 @@ vi.mock("./shared-composer-document.ts", async (importOriginal) => {
     protectSharedComposerSelection: async (
       ...args: Parameters<typeof actual.protectSharedComposerSelection>
     ) => {
+      const onEnter = sharedComposerBehavior.onEnterProtectSelection;
+      sharedComposerBehavior.onEnterProtectSelection = undefined;
+      onEnter?.();
       const wait = sharedComposerBehavior.nextProtectSelection;
       sharedComposerBehavior.nextProtectSelection = undefined;
       if (wait) {
@@ -685,14 +689,16 @@ describe("shared composer mutation boundary", () => {
     sharedComposerBehavior.nextProtectSelection = new Promise<void>((resolve) => {
       releaseProtect = resolve;
     });
+    const enteredProtect = new Promise<void>((resolve) => {
+      sharedComposerBehavior.onEnterProtectSelection = resolve;
+    });
     const pendingProtect = protectComposerSelection(
       gone,
       { draft: "use secret456", sharedDraft: "use secret456" },
       "use ",
       secretAttachment("sec-gone"),
     );
-    await Promise.resolve();
-    await Promise.resolve();
+    await enteredProtect;
 
     retireComposerDocumentForSession(gone);
     releaseProtect();

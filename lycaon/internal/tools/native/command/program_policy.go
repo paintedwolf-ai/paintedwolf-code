@@ -191,3 +191,8 @@ func reviewableInputs(ctx context.Context, paths *projectpaths.ProgramPaths, con
 	}
 	return written, absolute
 }
+
+var _ commandprogram.DirectoryFrame = (*ProgramDispatcher)(nil)
+
+// Directory is this frame's absolute working directory, which PWD holds.
+func (d *ProgramDispatcher) Directory() string { return d.paths.Directory() }

@@ -78,6 +78,10 @@ func (s *ReviewStore) layersLocked(scope llm.SettingsScope, projectDir string) (
 func (s *ReviewStore) Snapshot(scope llm.SettingsScope, projectDir string) (ReviewSnapshot, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.snapshotLocked(scope, projectDir)
+}
+
+func (s *ReviewStore) snapshotLocked(scope llm.SettingsScope, projectDir string) (ReviewSnapshot, error) {
 	snap, err := s.layersLocked(scope, projectDir)
 	if err != nil {
 		return ReviewSnapshot{}, err
@@ -90,42 +94,45 @@ func (s *ReviewStore) Snapshot(scope llm.SettingsScope, projectDir string) (Revi
 	return snap, nil
 }
 
-// PutScoped writes cfg to the requested scope under s.mu.Lock(). When
-// expectedRevision is non-empty, it verifies the live owned layer still matches
-// expectedRevision before writing, returning ErrReviewRevisionConflict if a
-// concurrent sibling save modified the layer.
-func (s *ReviewStore) PutScoped(scope llm.SettingsScope, projectDir string, cfg ReviewConfig, expectedRevision string) error {
+// PutScoped writes cfg to the requested scope and returns the resulting snapshot,
+// both under s.mu.Lock(). When expectedRevision is non-empty, it verifies the live
+// owned layer still matches expectedRevision before writing, returning
+// ErrReviewRevisionConflict if a concurrent sibling save modified the layer.
+func (s *ReviewStore) PutScoped(scope llm.SettingsScope, projectDir string, cfg ReviewConfig, expectedRevision string) (ReviewSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if scope == llm.SettingsScopeProject && strings.TrimSpace(projectDir) == "" {
-		return fmt.Errorf("project directory is required")
+		return ReviewSnapshot{}, fmt.Errorf("project directory is required")
 	}
 	snap, err := s.layersLocked(scope, projectDir)
 	if len(snap.Rejected) > 0 {
-		return ErrProjectSettingsNeedRepair
+		return ReviewSnapshot{}, ErrProjectSettingsNeedRepair
 	}
 	if err != nil {
-		return err
+		return ReviewSnapshot{}, err
 	}
 	if expected := strings.TrimSpace(expectedRevision); expected != "" {
 		currentRev, err := reviewLayerRevision(snap.Owned)
 		if err != nil {
-			return err
+			return ReviewSnapshot{}, err
 		}
 		if currentRev != expected {
-			return ErrReviewRevisionConflict
+			return ReviewSnapshot{}, ErrReviewRevisionConflict
 		}
 	}
 
 	next := normalizeReviewConfig(cfg)
 	data, err := yaml.Marshal(next)
 	if err != nil {
-		return err
+		return ReviewSnapshot{}, err
 	}
 	path := s.globalPath
 	if scope == llm.SettingsScopeProject {
 		path = projectReviewPath(projectDir)
 	}
-	return writeSettingsFile(path, data)
+	if err := writeSettingsFile(path, data); err != nil {
+		return ReviewSnapshot{}, err
+	}
+	return s.snapshotLocked(scope, projectDir)
 }

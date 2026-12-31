@@ -281,6 +281,9 @@ func TestPoolNewPageUnderBrowserConfinement(t *testing.T) {
 func TestConfinedBrowserCannotReadDeniedFiles(t *testing.T) {
 	requireBrowserBoundary(t)
 	admissiontest.Enable(t)
+	allowed := t.TempDir()
+	allowedFile := filepath.Join(allowed, "allowed.html")
+	testutil.FailErr(t, "write allowed", os.WriteFile(allowedFile, []byte(`<!doctype html><title>ALLOWED-CONTENT</title><body>ALLOWED-CONTENT</body>`), 0o600))
 	denied := t.TempDir()
 	secret := filepath.Join(denied, "secret.html")
 	testutil.FailErr(t, "write secret", os.WriteFile(secret, []byte(`<!doctype html><title>SECRET-CONTENT</title>`), 0o600))
@@ -293,9 +296,20 @@ func TestConfinedBrowserCannotReadDeniedFiles(t *testing.T) {
 	page, err := b.Page(proto.TargetCreateTarget{URL: "about:blank"})
 	testutil.FailErr(t, "NewPage", err)
 	defer func() { _ = page.Close() }()
-	_ = page.Navigate("file://" + secret)
-	_ = page.WaitLoad()
-	html, _ := page.HTML()
+
+	testutil.FailErr(t, "navigate allowed file", page.Navigate("file://"+allowedFile))
+	testutil.FailErr(t, "wait allowed load", page.WaitLoad())
+	allowedHTML, err := page.HTML()
+	testutil.FailErr(t, "read allowed HTML", err)
+	if !strings.Contains(allowedHTML, "ALLOWED-CONTENT") {
+		t.Fatalf("confined browser failed to read allowed file: %s", allowedHTML)
+	}
+
+	if navErr := page.Navigate("file://" + secret); navErr == nil {
+		testutil.FailErr(t, "wait denied load", page.WaitLoad())
+	}
+	html, err := page.HTML()
+	testutil.FailErr(t, "read denied HTML", err)
 	if strings.Contains(html, "SECRET-CONTENT") {
 		t.Fatalf("confined browser read a denied file: %s", html)
 	}

@@ -1,6 +1,9 @@
 package contract
 
 import (
+	"bytes"
+	"context"
+	"encoding/base64"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -9,57 +12,96 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-// Every evidence source emits card-ready matches.
-func assertEveryMatchCarriesAGenericShape(t *testing.T, root string) {
+// Every evidence source emits card-ready matches with a non-empty GenericShape
+// that compile into a valid secret approval card.
+func assertEveryMatchCarriesAGenericShape(t *testing.T, _ string) {
 	t.Helper()
-	scanned := 0
-	for _, file := range []string{
-		"lycaon/internal/secretmatch/secretmatch.go",
-		"lycaon/internal/secretmatch/needle_cursor.go",
-	} {
-		src := contractcheck.ReadRepoFile(t, root, file)
-		for _, literal := range matchCompositeLiterals(src) {
-			scanned++
-			if !strings.Contains(literal, "GenericShape:") {
-				t.Fatalf("%s builds a Match with no GenericShape; no approval card can be compiled from it:\n%s", file, literal)
-			}
-		}
-	}
-	// Require both evidence sources.
-	if scanned < 2 {
-		t.Fatalf("found %d populated Match literals across both evidence sources, want at least one each", scanned)
-	}
-}
+	matcher, err := secretmatch.BuildMatcher()
+	testutil.FailErr(t, "secretmatch.BuildMatcher", err)
+	fingerprinter, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("k", 32)))
+	testutil.FailErr(t, "secretmatch.NewFingerprinter", err)
+	matcher.SetFingerprinter(fingerprinter)
 
-// matchCompositeLiterals returns populated Match literal bodies.
-func matchCompositeLiterals(src string) []string {
-	var out []string
-	for idx := 0; ; {
-		at := strings.Index(src[idx:], "Match{")
-		if at < 0 {
-			return out
+	const (
+		catalogSecret   = "AKIAQYJK5TXV4NZR7SGB"
+		harvestedSecret = "orchard-protected-value-7731"
+	)
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{
+			Name:           "TEST_TOKEN",
+			Container:      ".env",
+			Secret:         harvestedSecret,
+			RuleID:         secretmatch.ManagedRuleID,
+			Title:          secretmatch.ManagedRuleTitle,
+			Fingerprint:    "sf1_0123456789abcdef",
+			Reference:      "pwref:v1:01234567-89ab-4cde-8f01-23456789abcd",
+			NonDisclosable: true,
+		}}
+	})
+
+	checkMatches := func(source string, matches []secretmatch.Match) {
+		t.Helper()
+		if len(matches) == 0 {
+			t.Fatalf("%s produced 0 matches for planted secret", source)
 		}
-		start := idx + at + len("Match{")
-		depth := 1
-		end := start
-		for end < len(src) && depth > 0 {
-			switch src[end] {
-			case '{':
-				depth++
-			case '}':
-				depth--
+		for _, match := range matches {
+			if strings.TrimSpace(match.GenericShape) == "" {
+				t.Fatalf("%s produced match %q with empty GenericShape", source, match.RuleID)
 			}
-			end++
+			screen := &hitl.SecretScreen{
+				Surface: string(secretmatch.SurfaceHTTPRequest), SurfaceLabel: "HTTP request",
+				CanRedact: true, CanTrack: true,
+				DestinationID: "https://api.example.com", DestinationLabel: "api.example.com",
+				DestinationKind: secretmatch.DestinationService,
+				RuleID:          match.RuleID, RuleTitle: match.Title,
+				GenericShape: match.GenericShape, Occurrences: 1,
+				SourceKind: "tool_argument", SourcePath: "body", OriginKind: secretmatch.OriginField,
+			}
+			action := hitl.ProposedAction{
+				Invocation:   hitl.ActionInvocation{Tool: "command"},
+				Presentation: hitl.ActionPresentation{Command: "curl https://api.example.com"},
+				Scope:        hitl.ActionScope{SessionID: "chat-1", RootSessionID: "chat-1", ProjectID: "proj", ProjectDir: "/tmp/proj"},
+			}
+			decision := &gate.Decision{
+				Primary: api.GateSecretOutbound, Posture: gate.PostureBalanced,
+				Cited: []gate.Fact{{Gate: api.GateSecretOutbound, Key: "secret.rule", Value: match.Title, Source: "payload_lens"}},
+			}
+			if _, err := hitl.CompileCheckpointApprovalPlan(hitl.CheckpointRequest{
+				ProposedAction: &action, Decision: decision, Payload: screen, Title: "Fixture",
+			}); err != nil {
+				t.Fatalf("%s match %q (shape=%q) failed approval card compilation: %v", source, match.RuleID, match.GenericShape, err)
+			}
 		}
-		body := src[start:end]
-		if strings.Contains(body, ":") {
-			out = append(out, body)
-		}
-		idx = end
+	}
+
+	// 1. Catalog detector (secretmatch.go)
+	checkMatches("catalog", matcher.Screen("key="+catalogSecret))
+	// 2. Harvested needle cursor (needle_cursor.go)
+	checkMatches("needle_cursor", matcher.Screen("token="+harvestedSecret))
+	// 3. Managed value (managed.go)
+	managedMatch, err := matcher.ManagedValue(harvestedSecret, "TEST_TOKEN", "pwref:v1:01234567-89ab-4cde-8f01-23456789abcd")
+	testutil.FailErr(t, "ManagedValue", err)
+	checkMatches("managed", []secretmatch.Match{managedMatch})
+	// 4. OCR confusion (ocr_confusion.go)
+	checkMatches("ocr_confusion", matcher.ScreenOCR("token="+harvestedSecret))
+	// 5. Stream encoded echo (stream_echo.go)
+	encoded := base64.StdEncoding.EncodeToString([]byte(harvestedSecret))
+	var streamOut bytes.Buffer
+	res, err := matcher.ScreenBytes(t.Context(), strings.NewReader("payload="+encoded), &streamOut, "stream",
+		secretmatch.StreamPolicy{ManagedEchoes: true},
+		secretmatch.StreamBounds{InputBytes: 1 << 20, OutputBytes: 1 << 20, MemoryBytes: 32 << 20, DetectorWork: 1 << 36},
+		nil, nil, nil)
+	testutil.FailErr(t, "ScreenBytes managed echo", err)
+	if !res.Redacted || strings.Contains(streamOut.String(), encoded) {
+		t.Fatalf("stream_echo failed to redact encoded managed secret: redacted=%v out=%q", res.Redacted, streamOut.String())
 	}
 }
 

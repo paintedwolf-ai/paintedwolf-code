@@ -20,12 +20,14 @@ import (
 )
 
 type stubWorkerSource struct {
+	stops        map[string]*workerrecords.JobStop
 	workers      []api.BoardWorker
 	tasks        []api.WorkerTask
 	records      []workerrecords.Worker
 	rounds       map[string][]workerrecords.Round
 	messages     map[string][]workerrecords.Message
 	touches      *workerworkspace.TouchLedger
+	states       map[string]map[int64]workerrecords.MessageState
 	reservations []api.BoardReservationEntry
 }
 
@@ -35,6 +37,10 @@ func (s *stubWorkerSource) BoardWorkers(_ context.Context, _ string) ([]api.Boar
 func (s *stubWorkerSource) WorkerTasks(_ context.Context, _ string) ([]api.WorkerTask, error) {
 	return s.tasks, nil
 }
+func (s *stubWorkerSource) JobStop(ctx context.Context, jobID string) (*workerrecords.JobStop, error) {
+	return s.stops[jobID], nil
+}
+
 func (s *stubWorkerSource) WorkerRecords(_ context.Context, _ string) ([]workerrecords.Worker, error) {
 	return s.records, nil
 }
@@ -47,6 +53,9 @@ func (s *stubWorkerSource) WorkerTouchedPaths(_ context.Context, jobID string) (
 	}
 	paths, complete := s.touches.Lookup(jobID)
 	return paths, complete, nil
+}
+func (s *stubWorkerSource) MessageStates(_ context.Context, workerID string) (map[int64]workerrecords.MessageState, error) {
+	return s.states[workerID], nil
 }
 func (s *stubWorkerSource) Reservations(_ context.Context, _ string) ([]api.BoardReservationEntry, error) {
 	return s.reservations, nil
@@ -79,21 +88,34 @@ type noBudget struct{}
 
 func (noBudget) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }
 
-// Reference roster model helpers (matching workerroster.Source.rows order:
-// attention_rank ASC, updated_at DESC, name ASC).
-func refSortWorkersAttention(rows []recordrelations.WorkersRow) []recordrelations.WorkersRow {
-	out := slices.Clone(rows)
+// Independent roster priority order (matching workerroster.Source.rows:
+// attention priority ASC, updated_at DESC, name ASC). Computed directly from
+// raw BoardWorker fixtures rather than readers.Workers output.
+var rosterStatePriority = map[api.WorkerState]int{
+	api.WorkerStateAsking:     0,
+	api.WorkerStateRecovering: 1,
+	api.WorkerStateFailed:     2,
+	api.WorkerStateDelivered:  3,
+	api.WorkerStateClosed:     4,
+	api.WorkerStateWorking:    5,
+	api.WorkerStateWaiting:    6,
+	api.WorkerStatePlanned:    7,
+	api.WorkerStateIdle:       8,
+}
+
+func refSortWorkersAttention(workers []api.BoardWorker) []api.BoardWorker {
+	out := slices.Clone(workers)
 	sort.Slice(out, func(i, j int) bool {
-		ai, aj := out[i].AttentionRank, out[j].AttentionRank
-		if (ai == nil) != (aj == nil) {
-			return ai != nil
+		pi, oki := rosterStatePriority[out[i].State]
+		pj, okj := rosterStatePriority[out[j].State]
+		if oki != okj {
+			return oki
 		}
-		if ai != nil && *ai != *aj {
-			return *ai < *aj
+		if oki && pi != pj {
+			return pi < pj
 		}
-		ui, uj := derefStr(out[i].UpdatedAt), derefStr(out[j].UpdatedAt)
-		if ui != uj {
-			return ui > uj
+		if out[i].UpdatedAt != out[j].UpdatedAt {
+			return out[i].UpdatedAt > out[j].UpdatedAt
 		}
 		return out[i].Name < out[j].Name
 	})
@@ -333,23 +355,34 @@ func TestEachWorkerOnceSQLKeysetAndAttentionOrder(t *testing.T) {
 		}
 	}
 
-	// 2. Actual SQL attention query matches the board's real roster order
-	// (no nulls-last workaround; listed closed workers rank before working ones).
+	// 2. Actual SQL attention query matches the independent roster order
+	// (including equal UpdatedAt tie-breaking by Name ASC, and listed closed
+	// workers ranking before working ones).
+	src.workers[0].UpdatedAt = "2026-12-22T00:59:00Z"
+	src.workers[9].UpdatedAt = "2026-12-22T00:59:00Z"
+	src.workers[0].Name = "worker-zeta"
+	src.workers[9].Name = "worker-alpha"
 	sqlAttention := queryIDs(
 		"SELECT worker_id FROM workers ORDER BY attention_rank, updated_at DESC, name LIMIT 30",
 		shell.Parameters{},
 	)
-	rawRows, _, err := readers.Workers(t.Context(), recordrelations.Request{})
-	if err != nil {
-		t.Fatalf("read workers for oracle: %v", err)
-	}
-	refOrdered := refSortWorkersAttention(rawRows)[:30]
+	refOrdered := refSortWorkersAttention(src.workers)[:30]
 	for i, want := range refOrdered {
-		if sqlAttention[i] != want.WorkerId {
-			t.Fatalf("SQL attention[%d]=%q, oracle=%q", i, sqlAttention[i], want.WorkerId)
+		if sqlAttention[i] != want.WorkerID {
+			t.Fatalf("SQL attention[%d]=%q, independent roster=%q", i, sqlAttention[i], want.WorkerID)
 		}
 	}
+	if sqlAttention[0] != src.workers[9].WorkerID || sqlAttention[1] != src.workers[0].WorkerID {
+		t.Fatalf("equal-timestamp tie-break got [%q, %q], want [%q (%s), %q (%s)]",
+			sqlAttention[0], sqlAttention[1],
+			src.workers[9].WorkerID, src.workers[9].Name,
+			src.workers[0].WorkerID, src.workers[0].Name)
+	}
 	// Listed closed workers must rank ahead of working workers (matching workerroster.priority).
+	rawRows, _, err := readers.Workers(t.Context(), recordrelations.Request{})
+	if err != nil {
+		t.Fatalf("read workers for rank check: %v", err)
+	}
 	var closedRank, workingRank *int64
 	for _, r := range rawRows {
 		if r.State == api.WorkerStateClosed && closedRank == nil {
@@ -546,13 +579,6 @@ func (s testOverlayGapSource) OverlayPaths(_ context.Context, _, _, _ string) ([
 	return s.entries, nil, nil
 }
 
-func derefStr(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
-}
-
 func TestRecordReadersReportGapsAndUseNullForUnknownFields(t *testing.T) {
 	// 1. Workers: missing CreatedAt/UpdatedAt/ClosedAt stay NULL (never guessed),
 	// unknown state gets NULL attention_rank (never idle's rank), and unnamed-ID
@@ -646,5 +672,56 @@ func TestRecordReadersReportGapsAndUseNullForUnknownFields(t *testing.T) {
 	}
 	if len(oRows) != 1 || len(oGaps) != 1 || oGaps[0].Reason != recordrelations.ReasonUnreadable {
 		t.Fatalf("OverlayPaths = (%d rows, gaps=%+v), want 1 row and 1 unreadable gap", len(oRows), oGaps)
+	}
+}
+
+func TestWorkerAssignmentUsesTheLastRound(t *testing.T) {
+	src := &stubWorkerSource{
+		workers: []api.BoardWorker{{WorkerID: "worker"}},
+		records: []workerrecords.Worker{{ID: "worker", Files: []string{"plan.go"}}},
+	}
+	d := Deps{Workers: src}
+	check := func(want string) {
+		t.Helper()
+		rows, _, err := d.readWorkers(t.Context(), recordrelations.Request{})
+		if err != nil || len(rows) != 1 || rows[0].Files == nil || *rows[0].Files != want {
+			t.Fatalf("read %+v, %v, want files %s", rows, err, want)
+		}
+	}
+	check(`["plan.go"]`)
+	src.workers[0].LatestJobID = "last"
+	if rows, _, err := d.readWorkers(t.Context(), recordrelations.Request{}); err == nil || len(rows) != 0 {
+		t.Errorf("missing job supplied a worker assignment: %+v, %v", rows, err)
+	}
+	src.tasks = []api.WorkerTask{{ID: "last", Files: []string{"chosen.go"}}}
+	check(`["chosen.go"]`)
+	src.tasks[0].Files = []string{}
+	check(`[]`)
+	src.tasks[0].Files = nil
+	check(`[]`)
+}
+
+func TestStoppedJobCannotReadSuccessorInstructions(t *testing.T) {
+	src := build45WorkerFixture()
+	const wid = "w-01"
+	src.stops = map[string]*workerrecords.JobStop{"old": {MessageSeq: 1}}
+	src.rounds[wid] = []workerrecords.Round{{Ordinal: 1}}
+	src.messages[wid] = []workerrecords.Message{
+		{Seq: 1, RoundOrdinal: 1, RecipientRole: workerrecords.RoleWorker, Body: "first"},
+		{Seq: 2, RoundOrdinal: 1, RecipientRole: workerrecords.RoleWorker, Body: "second"},
+	}
+	src.states = map[string]map[int64]workerrecords.MessageState{wid: {1: {Read: api.WorkerMessageReadStateUnread}, 2: {Read: api.WorkerMessageReadStateUnread}}}
+	for _, tc := range []struct {
+		job  string
+		want int
+	}{{"old", 1}, {"new", 2}} {
+		d := Deps{SessionID: "child", RootSessionID: "root", Workers: src, IsWorker: true, WorkerID: wid, WorkerJobID: tc.job}
+		rows, _, err := d.readWorkerRounds(t.Context(), recordrelations.Request{})
+		testutil.FailErr(t, "rounds", err)
+		count, err := d.unreadForReader(t.Context(), wid)
+		testutil.FailErr(t, "unread", err)
+		if count != int64(tc.want) || len(rows) != tc.want || *rows[tc.want-1].Seq != int64(tc.want) {
+			t.Fatalf("%s saw unread=%d rows=%+v", tc.job, count, rows)
+		}
 	}
 }

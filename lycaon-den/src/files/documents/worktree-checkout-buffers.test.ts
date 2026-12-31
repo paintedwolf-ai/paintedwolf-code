@@ -3,7 +3,7 @@ import "../../test/document-outbox-fixture.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_APP_STATE_V1 } from "../../../shared/app-state-types.ts";
 import type { SourceWorkspace, SubmitEditorDocumentUpdateRequest, SyncEditorDocumentRequest } from "../../api/types.ts";
-import { LycaonApiError } from "../../api/http.ts";
+import { type CheckoutWriteTarget, LycaonApiError } from "../../api/http.ts";
 import { DocumentFixture } from "../../test/document-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { getAppStateSnapshot, resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
@@ -140,12 +140,12 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
     });
 
     let activeWorkspaceId = "ws-primary";
-    const openEditorDocument = vi.fn(async (_pid: string, req: { document_id?: string; path?: string }, _sid?: string, wt?: string | readonly string[]) => {
+    const openEditorDocument = vi.fn(async (_pid: string, req: { document_id?: string; path?: string }, _sid?: string, target?: CheckoutWriteTarget) => {
       if (req.document_id === primaryHost.wire.id) return primaryHost.snapshot();
       if (req.document_id === siblingHost.wire.id) return siblingHost.snapshot();
-      const targetWt = Array.isArray(wt) ? wt[0] : wt;
-      if (targetWt === siblingWorktreeId) return siblingHost.snapshot();
-      return primaryHost.snapshot();
+      if (target?.worktreeId === siblingWorktreeId) return siblingHost.snapshot();
+      if (target?.worktreeId === primaryWorktreeId) return primaryHost.snapshot();
+      throw new Error("Unexpected document checkout");
     });
 
     const client = stubClient({
@@ -383,7 +383,7 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
         content: "export const orphan = 'unsaved work';\n",
       }),
       undefined,
-      primaryWorktreeId,
+      { worktreeId: primaryWorktreeId },
     );
   });
 
@@ -528,14 +528,14 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
       projectId,
       { path: "src/shared.ts", root_id: "root-repo", base_sha256: siblingSha },
       "sess-1",
-      siblingWorktreeId,
+      { worktreeId: siblingWorktreeId },
     );
     expect(makeProjectSourceEditable).toHaveBeenNthCalledWith(
       2,
       projectId,
       { path: "src/shared.ts", root_id: "root-repo", base_sha256: primarySha },
       "sess-1",
-      primaryWorktreeId,
+      { worktreeId: primaryWorktreeId },
     );
   });
 

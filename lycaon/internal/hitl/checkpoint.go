@@ -123,6 +123,7 @@ type CheckpointManager interface {
 	ResolveCheckpoint(ctx context.Context, sessionID, checkpointID string, kind api.CheckpointKind, toolResult *DecisionResult, contentResult *ContentApplyResolve) (*CheckpointResponse, error)
 	ListPendingForParent(ctx context.Context, sessionID string, kind *api.CheckpointKind) ([]api.CheckpointEvent, error)
 	ListPending(ctx context.Context, sessionID string, kind *api.CheckpointKind) ([]api.CheckpointEvent, error)
+	HasPending(ctx context.Context, sessionID string, kind api.CheckpointKind) (bool, error)
 	// OldestPendingCheckpoints reports each session scope’s oldest live checkpoint,
 	// including worker children, for the cross-project attention view.
 	OldestPendingCheckpoints(ctx context.Context) (map[string]time.Time, error)

@@ -223,7 +223,12 @@ export class SourceViewSession<K extends Kind> {
     const first = this.active++ === 0;
     if (!this.mutating) this.frames.attach();
     if (first && this.leaseLapsed()) this.dirty = true;
-    void (first && this.dirty ? this.refresh() : this.open()).catch(error => this.report(error));
+    if (first && this.dirty) {
+      if (Date.now() < this.retryNotBefore) this.scheduleRefresh();
+      else void this.refresh().catch(error => this.report(error));
+    } else {
+      void this.open().catch(error => this.report(error));
+    }
     if (first && this.value && !this.dirty) this.scheduleRefresh();
     let attached = true;
     return () => {

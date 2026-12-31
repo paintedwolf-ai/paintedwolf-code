@@ -31,11 +31,13 @@ flowchart TD
     decision -->|"reject, stop, or expiry"| reject
 ```
 
-**One card per tool call.** Pre-run gates combine into one plan and ask once; a command program's declarations are reviewed once per call, not per step. Only paths or hosts discovered while running ask later. Every card a call opens is answered before the agent sees that call's result; a background job whose call already returned settles without waiting.
+**One card per tool call.** Pre-run gates combine into one plan and ask once; a command program's declarations are reviewed once per call, not per step. Every card a call opens is answered before the agent sees that call's result; a background job whose call already returned settles without waiting.
 
 Before opening a card, the host records every reason, matched rule, and file (physical path, action, and current content). Later checks compare against that record, never against live state. The answer holds for the call, including prepared-change review. For mutating actions, a file repointed, rewritten, or replaced while the card is open asks again. Read-only actions allow a place, so a growing log or content written by the approved command itself does not ask again; content written by another program in the same call does.
 
-Before a program runs, only literal path operands are known. Variables, globs, or `~` ask when resolved, so separate commands matching a *files* or *command* rule ask in turn; a *tool* rule is answered once for the whole program. Multi-file removals or metadata changes ask for all operands together.
+Before a program runs, only literal path operands are known. What only the running call can decide, such as an unseen host, a stage built from a variable, a glob or `~`, the directory `cd "$D"` leads to or the program `kill %%` names, asks when it is reached. That answer also covers the program's further stages the same rule asks about in this command, except stops and file changes, which are reviewed one by one. Multi-file removals or metadata changes ask for all operands together.
+
+**One card per commit of host records.** A row that starts or stops a worker is judged by the rules for `task` or `worker_cancel`, whichever it stands for, so writing SQL neither widens nor avoids them. A commit whose rows need an answer shows them all on one card and changes nothing until it is given. What changes while the card is open, such as a rule, the profile, the folders or the plan, is decided again before the commit is applied, and also after a wait for another commit. An answer still counts, so the person is asked again only about what became a question since. The call keeps the mode it started in.
 
 **Coalescing and suppression.** An open card joins only actions with the same opaque grant key and held subject, and its answer covers exactly the actions it held when the person answered. A rejection stops the held action and suppresses another ask for the same operation under the same user intent. New visible user input, including direction attached to a rejection, ends that suppression. Direction never installs authority.
 

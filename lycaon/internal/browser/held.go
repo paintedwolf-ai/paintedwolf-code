@@ -299,7 +299,11 @@ func (h *HeldPage) Act(ctx context.Context, actions []CaptureAction, onAction fu
 	if err != nil {
 		return ActReport{}, err
 	}
-	results, err = projectActionResults(ctx, h.Projector, h.CaptureScope, results)
+	return h.actReport(ctx, results, mark)
+}
+
+func (h *HeldPage) actReport(ctx context.Context, results []json.RawMessage, mark evidenceMark) (ActReport, error) {
+	projected, err := projectActionResults(ctx, h.Projector, h.CaptureScope, results)
 	if err != nil {
 		return ActReport{}, err
 	}
@@ -307,7 +311,7 @@ func (h *HeldPage) Act(ctx context.Context, actions []CaptureAction, onAction fu
 	if err != nil {
 		return ActReport{}, err
 	}
-	return ActReport{Results: results, Evidence: evidence, RoutesActive: h.drive.routes.len()}, nil
+	return ActReport{Results: projected, Evidence: evidence, RoutesActive: h.drive.routes.len()}, nil
 }
 
 // Snapshot returns the universal {state, snapshot, log, artifact} without closing the page.
@@ -480,9 +484,7 @@ func (h *HeldPage) captureDrive(ctx context.Context, req CaptureRequest) (Captur
 	defer finishDriving()
 	report, err := h.Act(ctx, req.Actions, onAction)
 	if err != nil {
-		return CaptureResult{
-			ActionLog: report.Results,
-		}, err
+		return CaptureResult{}, err
 	}
 	out, err := h.Snapshot(ctx, SnapshotOpts{Selector: req.Selector, Caption: req.Caption})
 	if err != nil {

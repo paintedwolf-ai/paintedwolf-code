@@ -5,11 +5,14 @@ package pathnotice
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
 )
@@ -126,40 +129,110 @@ func TestFollowFollowsWhateverHasTheNameNow(t *testing.T) {
 	}
 }
 
+type silentWatcher struct {
+	nextID int
+	done   chan struct{}
+	once   sync.Once
+}
+
+func newSilentWatcher() (watcher, error) {
+	return &silentWatcher{done: make(chan struct{})}, nil
+}
+
+func (w *silentWatcher) add(path string) (int, fs.FileInfo, *descriptors.Lease, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	w.nextID++
+	return w.nextID, info, nil, nil
+}
+
+func (*silentWatcher) remove(int, *descriptors.Lease) {}
+
+func (w *silentWatcher) stop() {
+	w.once.Do(func() { close(w.done) })
+}
+
+func (w *silentWatcher) run(func(int, bool)) {
+	<-w.done
+}
+
 // When another set arms a replaced path, the stale set's notify runs after the
 // hub lock is released so calling back into the set cannot deadlock.
 func TestReplacementNotifiesOtherSetAfterUnlock(t *testing.T) {
-	root := t.TempDir()
-	path, next := filepath.Join(root, "file"), filepath.Join(root, "next")
-	testutil.FailErr(t, "write file", os.WriteFile(path, []byte("one"), 0o600))
-	testutil.FailErr(t, "keep the old file", os.Link(path, filepath.Join(root, "old")))
+	t.Run("without kernel events", func(t *testing.T) {
+		root := t.TempDir()
+		path, next := filepath.Join(root, "file"), filepath.Join(root, "next")
+		testutil.FailErr(t, "write file", os.WriteFile(path, []byte("one"), 0o600))
+		testutil.FailErr(t, "keep the old file", os.Link(path, filepath.Join(root, "old")))
 
-	h := &hub{entries: make(map[string]*entry), byID: make(map[int]map[*entry]struct{})}
-	var notified bool
-	var first *Set
-	first = &Set{
-		hub: h,
-		notify: func(p string) {
-			if p != path {
-				return
-			}
-			notified = true
-			// Re-entering the hub from notify would deadlock if h.mu were still held.
-			first.Close()
-		},
-		paths: make(map[string]struct{}),
-	}
-	second := &Set{hub: h, notify: func(string) {}, paths: make(map[string]struct{})}
-	t.Cleanup(first.Close)
-	t.Cleanup(second.Close)
+		h := &hub{
+			newWatcher: newSilentWatcher,
+			entries:    make(map[string]*entry),
+			byID:       make(map[int]map[*entry]struct{}),
+		}
+		var notified atomic.Bool
+		var first *Set
+		first = &Set{
+			hub: h,
+			notify: func(p string) {
+				if p != path {
+					return
+				}
+				notified.Store(true)
+				// Re-entering the hub from notify would deadlock if h.mu were still held.
+				first.Close()
+			},
+			paths: make(map[string]struct{}),
+		}
+		second := &Set{hub: h, notify: func(string) {}, paths: make(map[string]struct{})}
+		t.Cleanup(first.Close)
+		t.Cleanup(second.Close)
 
-	follow(t, first, path, true)
-	testutil.FailErr(t, "write replacement", os.WriteFile(next, []byte("two"), 0o600))
-	testutil.FailErr(t, "replace file", os.Rename(next, path))
-	follow(t, second, path, true)
-	if !notified {
-		t.Fatal("stale set was not notified when another set armed the replacement")
-	}
+		follow(t, first, path, true)
+		testutil.FailErr(t, "write replacement", os.WriteFile(next, []byte("two"), 0o600))
+		testutil.FailErr(t, "replace file", os.Rename(next, path))
+		if notified.Load() {
+			t.Fatal("silent watcher should not have notified before the replacement was armed")
+		}
+		follow(t, second, path, true)
+		if !notified.Load() {
+			t.Fatal("stale set was not notified when another set armed the replacement")
+		}
+	})
+
+	t.Run("with real kernel events", func(t *testing.T) {
+		root := t.TempDir()
+		path, next := filepath.Join(root, "file"), filepath.Join(root, "next")
+		testutil.FailErr(t, "write file", os.WriteFile(path, []byte("one"), 0o600))
+		testutil.FailErr(t, "keep the old file", os.Link(path, filepath.Join(root, "old")))
+
+		h := &hub{entries: make(map[string]*entry), byID: make(map[int]map[*entry]struct{})}
+		var notified atomic.Bool
+		var first *Set
+		first = &Set{
+			hub: h,
+			notify: func(p string) {
+				if p != path {
+					return
+				}
+				notified.Store(true)
+				// Re-entering the hub from notify would deadlock if h.mu were still held.
+				first.Close()
+			},
+			paths: make(map[string]struct{}),
+		}
+		second := &Set{hub: h, notify: func(string) {}, paths: make(map[string]struct{})}
+		t.Cleanup(first.Close)
+		t.Cleanup(second.Close)
+
+		follow(t, first, path, true)
+		testutil.FailErr(t, "write replacement", os.WriteFile(next, []byte("two"), 0o600))
+		testutil.FailErr(t, "replace file", os.Rename(next, path))
+		follow(t, second, path, true)
+		testutil.WaitFor(t, "stale set notified on replacement", notified.Load)
+	})
 }
 
 // Sets share what they follow: closing one keeps the path for the other, a

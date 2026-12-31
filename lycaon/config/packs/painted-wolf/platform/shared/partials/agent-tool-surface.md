@@ -26,7 +26,7 @@ Schemas define arguments, capabilities and limits.
 On `Code: WRITE_SCOPE_DENIED`, choose a path matching a glob above.
 {% endif %}
 
-{% if profile_has_write_tools and (profile_has_verify or profile_has_command or profile_can_request.verify or profile_can_request.command) %}
+{% if profile_has_write_tools and (profile_has_command or profile_can_request.command) %}
 {% include "partials/worker-write-leg-verify.md" %}
 {% endif %}
 

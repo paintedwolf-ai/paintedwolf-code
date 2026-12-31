@@ -1,0 +1,163 @@
+{
+  "cases": [
+    {
+      "name": "single_pending_is_active",
+      "runs": [
+        {
+          "run_id": "00000000-0000-4000-8000-000000000201",
+          "status": "pending",
+          "scheduled_at": "2026-12-01T12:00:00Z",
+          "created_at": "2026-12-01T12:00:00Z"
+        }
+      ],
+      "expected_active_run_id": "00000000-0000-4000-8000-000000000201"
+    },
+    {
+      "name": "single_completed_has_no_active_run",
+      "runs": [
+        {
+          "run_id": "00000000-0000-4000-8000-000000000202",
+          "status": "completed",
+          "scheduled_at": "2026-12-01T12:00:00Z",
+          "created_at": "2026-12-01T12:00:00Z",
+          "ended_at": "2026-12-01T12:01:00Z"
+        }
+      ],
+      "expected_active_run_id": null
+    },
+    {
+      "name": "older_waiting_for_owner_beats_newer_queued_pending_and_final",
+      "runs": [
+        {
+          "run_id": "00000000-0000-4000-8000-000000000210",
+          "status": "waiting_for_owner",
+          "scheduled_at": "2026-12-01T11:00:00Z",
+          "created_at": "2026-12-01T11:00:00Z"
+        },
+        {
+          "run_id": "00000000-0000-4000-8000-000000000212",
+          "status": "queued",
+          "scheduled_at": "2026-12-01T11:20:00Z",
+          "created_at": "2026-12-01T11:20:00Z"
+        },
+        {
+          "run_id": "00000000-0000-4000-8000-000000000213",
+          "status": "pending",
+          "scheduled_at": "2026-12-01T11:30:00Z",
+          "created_at": "2026-12-01T11:30:00Z"
+        },
+        {
+          "run_id": "00000000-0000-4000-8000-000000000214",
+          "status": "failed",
+          "scheduled_at": "2026-12-01T11:40:00Z",
+          "created_at": "2026-12-01T11:40:00Z",
+          "ended_at": "2026-12-01T11:45:00Z"
+        }
+      ],
+      "expected_active_run_id": "00000000-0000-4000-8000-000000000210"
+    },
+    {
+      "name": "older_running_beats_newer_queued_and_pending",
+      "runs": [
+        {
+          "run_id": "00000000-0000-4000-8000-000000000220",
+          "status": "running",
+          "scheduled_at": "2026-12-01T11:00:00Z",
+          "created_at": "2026-12-01T11:00:00Z"
+        },
+        {
+          "run_id": "00000000-0000-4000-8000-000000000221",
+          "status": "queued",
+          "scheduled_at": "2026-12-01T11:15:00Z",
+          "created_at": "2026-12-01T11:15:00Z"
+        },
+        {
+          "run_id": "00000000-0000-4000-8000-000000000222",
+          "status": "pending",
+          "scheduled_at": "2026-12-01T11:30:00Z",
+          "created_at": "2026-12-01T11:30:00Z"
+        }
+      ],
+      "expected_active_run_id": "00000000-0000-4000-8000-000000000220"
+    },
+    {
+      "name": "older_queued_beats_newer_pending_and_final",
+      "runs": [
+        {
+          "run_id": "00000000-0000-4000-8000-000000000230",
+          "status": "queued",
+          "scheduled_at": "2026-12-01T11:00:00Z",
+          "created_at": "2026-12-01T11:00:00Z"
+        },
+        {
+          "run_id": "00000000-0000-4000-8000-000000000231",
+          "status": "pending",
+          "scheduled_at": "2026-12-01T11:20:00Z",
+          "created_at": "2026-12-01T11:20:00Z"
+        },
+        {
+          "run_id": "00000000-0000-4000-8000-000000000232",
+          "status": "completed",
+          "scheduled_at": "2026-12-01T11:40:00Z",
+          "created_at": "2026-12-01T11:40:00Z",
+          "ended_at": "2026-12-01T11:41:00Z"
+        }
+      ],
+      "expected_active_run_id": "00000000-0000-4000-8000-000000000230"
+    },
+    {
+      "name": "same_priority_prefers_newer_scheduled_at",
+      "runs": [
+        {
+          "run_id": "00000000-0000-4000-8000-000000000249",
+          "status": "pending",
+          "scheduled_at": "2026-12-01T11:00:00Z",
+          "created_at": "2026-12-01T11:05:00Z"
+        },
+        {
+          "run_id": "00000000-0000-4000-8000-000000000241",
+          "status": "pending",
+          "scheduled_at": "2026-12-01T11:02:00Z",
+          "created_at": "2026-12-01T11:02:00Z"
+        }
+      ],
+      "expected_active_run_id": "00000000-0000-4000-8000-000000000241"
+    },
+    {
+      "name": "same_priority_and_scheduled_at_prefers_newer_created_at_over_larger_run_id",
+      "runs": [
+        {
+          "run_id": "00000000-0000-4000-8000-000000000259",
+          "status": "pending",
+          "scheduled_at": "2026-12-01T11:00:00Z",
+          "created_at": "2026-12-01T11:00:01Z"
+        },
+        {
+          "run_id": "00000000-0000-4000-8000-000000000251",
+          "status": "pending",
+          "scheduled_at": "2026-12-01T11:00:00Z",
+          "created_at": "2026-12-01T11:00:02Z"
+        }
+      ],
+      "expected_active_run_id": "00000000-0000-4000-8000-000000000251"
+    },
+    {
+      "name": "same_priority_scheduled_at_and_created_at_prefers_larger_run_id",
+      "runs": [
+        {
+          "run_id": "00000000-0000-4000-8000-000000000261",
+          "status": "pending",
+          "scheduled_at": "2026-12-01T11:00:00Z",
+          "created_at": "2026-12-01T11:00:00Z"
+        },
+        {
+          "run_id": "00000000-0000-4000-8000-000000000269",
+          "status": "pending",
+          "scheduled_at": "2026-12-01T11:00:00Z",
+          "created_at": "2026-12-01T11:00:00Z"
+        }
+      ],
+      "expected_active_run_id": "00000000-0000-4000-8000-000000000269"
+    }
+  ]
+}

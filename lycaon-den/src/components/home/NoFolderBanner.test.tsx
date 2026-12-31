@@ -13,8 +13,11 @@ describe("NoFolderBanner", () => {
     expect(getByTestId("nofolder-banner")).toBeTruthy();
 
     fireEvent.click(getByTestId("nofolder-add"));
-    fireEvent.click(getByTestId("nofolder-dismiss"));
     expect(onAddFolder).toHaveBeenCalledTimes(1);
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    fireEvent.click(getByTestId("nofolder-dismiss"));
     expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onAddFolder).toHaveBeenCalledTimes(1);
   });
 });

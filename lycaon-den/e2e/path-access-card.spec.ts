@@ -30,7 +30,20 @@ type MatrixRow = {
   widenClicks?: number;
   openMenu?: boolean;
   reuseCeiling?: string;
+  chooseOptionId?: string;
 };
+
+function canonicalPathSegments(canonical: string): string[] {
+  const trimmed = canonical.trim();
+  if (!trimmed || trimmed === "/") return ["/"];
+  return ["/", ...trimmed.replace(/^\/+/, "").split("/").filter(Boolean)];
+}
+
+function canonicalPathAtRung(canonical: string, rung: number): string {
+  const segments = canonicalPathSegments(canonical);
+  const pickIndex = Math.max(0, segments.length - 1 - rung);
+  return pickIndex <= 0 ? "/" : "/" + segments.slice(1, pickIndex + 1).join("/");
+}
 
 const RENDER_MATRIX: MatrixRow[] = [
   {
@@ -56,6 +69,7 @@ const RENDER_MATRIX: MatrixRow[] = [
     subjects: [{ path: "/harness/pw-ua/notes.txt", access: "write", folder: false }],
     widenClicks: 1,
     openMenu: true,
+    chooseOptionId: "path_access_day",
   },
   {
     id: "04-write-file-rung2-once",
@@ -63,6 +77,7 @@ const RENDER_MATRIX: MatrixRow[] = [
     subjects: [{ path: "/harness/pw-ua/notes.txt", access: "write", folder: false }],
     widenClicks: 2,
     reuseCeiling: "none",
+    chooseOptionId: "path_access_once",
   },
   {
     id: "05-write-folder-create-rung0-chat",
@@ -100,6 +115,7 @@ const RENDER_MATRIX: MatrixRow[] = [
         exact: true,
       },
     ],
+    chooseOptionId: "path_access_chat",
   },
   {
     id: "08-write-folder-exact-rung0-chat",
@@ -131,12 +147,14 @@ const RENDER_MATRIX: MatrixRow[] = [
     subjects: [{ path: "/harness/pw-ua/secret.conf", access: "read", folder: false }],
     widenClicks: 1,
     openMenu: true,
+    chooseOptionId: "path_access_project",
   },
   {
     id: "11-read-folder-rung0-device",
     command: "ls /harness/pw-ua/secrets",
     subjects: [{ path: "/harness/pw-ua/secrets", access: "read", folder: true }],
     openMenu: true,
+    chooseOptionId: "path_access_device",
   },
   {
     id: "12-multi-subject-read-write",
@@ -145,6 +163,7 @@ const RENDER_MATRIX: MatrixRow[] = [
       { path: "/harness/pw-ua/out.cfg", access: "write", folder: false },
       { path: "/harness/pw-ua/in.cfg", access: "read", folder: false },
     ],
+    chooseOptionId: "path_access_chat",
   },
 ];
 
@@ -256,21 +275,27 @@ webE2e.describe("path access card layout and render matrix", () => {
         [{ path: DEPTH_40, access: "write", folder: false }],
         `> ${DEPTH_40}`,
       );
+      const chosenButton = (card: ReturnType<typeof page.locator>) =>
+        card.getByTestId("approval-path-ladder-0").locator("button[aria-pressed='true']");
       const chosenRung = async (card: ReturnType<typeof page.locator>) =>
-        card.getByTestId("approval-path-ladder-0").locator("button[aria-pressed='true']").getAttribute("data-rung");
+        chosenButton(card).getAttribute("data-rung");
       await expectChosenInView(h40_380.card, "depth40-380px mount/resize");
       const initialRung = Number(await chosenRung(h40_380.card));
+      expect(initialRung).toBe(0);
+      await expect(chosenButton(h40_380.card)).toHaveAttribute("aria-label", DEPTH_40);
       for (let i = 0; i < 15; i++) {
         await h40_380.card.getByTestId("approval-path-wider-0").click();
       }
       await expectChosenInView(h40_380.card, "depth40-380px after Wider");
       const widenedRung = Number(await chosenRung(h40_380.card));
-      expect(widenedRung).toBeGreaterThan(initialRung);
+      expect(widenedRung).toBe(15);
+      await expect(chosenButton(h40_380.card)).toHaveAttribute("aria-label", canonicalPathAtRung(DEPTH_40, 15));
       for (let i = 0; i < 15; i++) {
         await h40_380.card.getByTestId("approval-path-narrower-0").click();
       }
       await expectChosenInView(h40_380.card, "depth40-380px after Narrower");
       expect(Number(await chosenRung(h40_380.card))).toBe(initialRung);
+      await expect(chosenButton(h40_380.card)).toHaveAttribute("aria-label", DEPTH_40);
 
       const h2_1280 = await injectAndMeasure(
         "depth2-1280px",
@@ -293,10 +318,14 @@ webE2e.describe("path access card layout and render matrix", () => {
         await h40_1280.card.getByTestId("approval-path-wider-0").click();
       }
       await expectChosenInView(h40_1280.card, "depth40-1280px after Wider");
+      expect(Number(await chosenRung(h40_1280.card))).toBe(15);
+      await expect(chosenButton(h40_1280.card)).toHaveAttribute("aria-label", canonicalPathAtRung(DEPTH_40, 15));
       for (let i = 0; i < 15; i++) {
         await h40_1280.card.getByTestId("approval-path-narrower-0").click();
       }
       await expectChosenInView(h40_1280.card, "depth40-1280px after Narrower");
+      expect(Number(await chosenRung(h40_1280.card))).toBe(0);
+      await expect(chosenButton(h40_1280.card)).toHaveAttribute("aria-label", DEPTH_40);
 
       console.log(`UA05_HEIGHTS_JSON=${JSON.stringify(heights)}`);
       writeFileSync(testInfo.outputPath("heights.json"), JSON.stringify(heights, null, 2));
@@ -323,6 +352,7 @@ webE2e.describe("path access card layout and render matrix", () => {
           },
         });
         expect(inject.ok(), await inject.text()).toBeTruthy();
+        const injected = (await inject.json()) as { checkpoint_id: string };
 
         const stage = liveChatStage(page);
         const card = stage.getByTestId("tool-approval-card");
@@ -331,12 +361,114 @@ webE2e.describe("path access card layout and render matrix", () => {
         for (let i = 0; i < (row.widenClicks ?? 0); i++) {
           await card.getByTestId("approval-path-wider-0").click();
         }
+
+        const expectedRungs: number[] = [];
+        await expect(card.locator("[data-testid^='approval-path-subject-']")).toHaveCount(row.subjects.length);
+        for (let idx = 0; idx < row.subjects.length; idx++) {
+          const subject = row.subjects[idx]!;
+          const expectedRung = idx === 0 ? (subject.exact ? 0 : (row.widenClicks ?? 0)) : 0;
+          expectedRungs.push(expectedRung);
+          const segments = canonicalPathSegments(subject.path);
+          const expectedPath = canonicalPathAtRung(subject.path, expectedRung);
+
+          const subjectRow = card.getByTestId(`approval-path-subject-${idx}`);
+          if (row.subjects.length > 1) {
+            await expect(subjectRow.locator(".den-approval-path-access")).toHaveText(
+              subject.access === "read" ? "Read" : "Write",
+            );
+          } else {
+            await expect(subjectRow.locator(".den-approval-path-access")).toHaveCount(0);
+          }
+
+          if (subject.requested && subject.requested !== subject.path) {
+            await expect(card.getByTestId(`approval-path-requested-${idx}`)).toContainText(subject.requested);
+          } else {
+            await expect(card.getByTestId(`approval-path-requested-${idx}`)).toHaveCount(0);
+          }
+
+          const ladder = card.getByTestId(`approval-path-ladder-${idx}`);
+          const chosen = ladder.locator("button[aria-pressed='true']");
+          await expect(chosen).toHaveCount(1);
+          await expect(chosen).toHaveAttribute("data-rung", String(expectedRung));
+          await expect(chosen).toHaveAttribute("aria-label", expectedPath);
+
+          if (subject.exact) {
+            await expect(card.getByTestId(`approval-path-wider-${idx}`)).toHaveCount(0);
+            await expect(card.getByTestId(`approval-path-narrower-${idx}`)).toHaveCount(0);
+            await expect(card.getByTestId(`approval-path-exact-note-${idx}`)).toBeVisible();
+            for (let seg = 0; seg < segments.length - 1; seg++) {
+              await expect(ladder.locator(`button[data-seg="${seg}"]`)).toBeDisabled();
+            }
+            await expect(ladder.locator(`button[data-seg="${segments.length - 1}"]`)).toBeEnabled();
+          } else {
+            await expect(card.getByTestId(`approval-path-exact-note-${idx}`)).toHaveCount(0);
+            await expect(card.getByTestId(`approval-path-wider-${idx}`)).toBeVisible();
+            await expect(card.getByTestId(`approval-path-narrower-${idx}`)).toBeVisible();
+            if (segments.length > 1) {
+              await expect(ladder.locator(`button[data-seg="${segments.length - 2}"]`)).toBeEnabled();
+            }
+          }
+        }
+
+        const primary = card.getByTestId("approval-approve-primary");
+        await expect(primary).toBeEnabled();
+
         if (row.openMenu) {
           await card.getByTestId("approval-grant-face").click();
-          await expect(page.getByRole("menu")).toBeVisible();
+          const menu = page.getByTestId("approval-grant-menu");
+          await expect(menu).toBeVisible();
+          for (const offerId of [
+            "path_access_once",
+            "path_access_day",
+            "path_access_project",
+            "path_access_device",
+          ]) {
+            await expect(menu.locator(`[data-offer-id="${offerId}"]`)).toBeEnabled();
+          }
           await savePng(stage, `${row.id}.png`);
         } else {
           await savePng(card, `${row.id}.png`);
+          if (row.reuseCeiling === "none") {
+            await card.getByTestId("approval-grant-face").click();
+            const menu = page.getByTestId("approval-grant-menu");
+            await expect(menu).toBeVisible();
+            for (const offerId of [
+              "path_access_day",
+              "path_access_chat",
+              "path_access_project",
+              "path_access_device",
+            ]) {
+              await expect(menu.locator(`[data-offer-id="${offerId}"]`)).toBeDisabled();
+            }
+            await page.keyboard.press("Escape");
+            await expect(menu).toHaveCount(0);
+          }
+        }
+
+        if (row.chooseOptionId) {
+          const resolvePath = `/v1/sessions/${sessionId}/checkpoints/${injected.checkpoint_id}`;
+          const resolvedResponse = page.waitForResponse(
+            (response) =>
+              response.request().method() === "POST" &&
+              new URL(response.url()).pathname === resolvePath,
+            { timeout: 15_000 },
+          );
+          if (row.openMenu) {
+            await page
+              .getByTestId("approval-grant-menu")
+              .locator(`[data-offer-id="${row.chooseOptionId}"]`)
+              .click();
+          } else {
+            await primary.click();
+          }
+          const response = await resolvedResponse;
+          expect(response.ok(), await response.text()).toBeTruthy();
+          expect(response.request().postDataJSON()).toMatchObject({
+            kind: "tool_approval",
+            action: "approve",
+            option_id: row.chooseOptionId,
+            path_rungs: expectedRungs,
+          });
         }
       }
     },

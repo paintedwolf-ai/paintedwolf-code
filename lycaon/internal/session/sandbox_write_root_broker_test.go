@@ -413,6 +413,10 @@ func (*cannedWriteRootCheckpoints) ResolveCheckpoint(context.Context, string, st
 	return nil, nil
 }
 
+func (*cannedWriteRootCheckpoints) HasPending(context.Context, string, api.CheckpointKind) (bool, error) {
+	return false, nil
+}
+
 func (*cannedWriteRootCheckpoints) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }
@@ -444,6 +448,10 @@ func (unusedWriteRootCheckpoints) PollCheckpoint(context.Context, string) (*hitl
 func (unusedWriteRootCheckpoints) ResolveCheckpoint(context.Context, string, string, api.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
 	return nil, nil
 }
+func (unusedWriteRootCheckpoints) HasPending(context.Context, string, api.CheckpointKind) (bool, error) {
+	return false, nil
+}
+
 func (unusedWriteRootCheckpoints) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }

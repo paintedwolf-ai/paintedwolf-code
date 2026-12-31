@@ -11,9 +11,9 @@ import time
 from scripts.artifact_paths import artifact_root
 
 from . import installed_evidence as evidence
+from .installed_cases.records import AUXILIARY_CASE_JOURNALS
 from .installed_evidence import STATUSES, coverage
-from .support_matrix import CATALOG, expand
-
+from .support_matrix import CATALOG, expand, variants as planned_variants_for
 
 
 def outcome(value: object) -> str:
@@ -22,10 +22,86 @@ def outcome(value: object) -> str:
     return value
 
 
-def case_results(raw: object, required: list[str], root: Path) -> list[str]:
+def _read_target_variant(path: Path, filename: str) -> tuple[str | None, str | None]:
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, "is unreadable"
+    if not isinstance(doc, dict):
+        return None, "must be a JSON object"
+    if filename == "variant.json":
+        variant = doc.get("variant")
+        variant_id = variant.get("id") if isinstance(variant, dict) else None
+    else:
+        variant_id = doc.get("variant_id")
+    if not isinstance(variant_id, str) or not variant_id:
+        return None, "is missing a valid variant_id"
+    return variant_id, None
+
+
+def _validate_case_journal(
+    path: Path,
+    *,
+    source_commit: str,
+    artifact: dict,
+    environment_id: str,
+    planned_variants: set[str],
+    capability: str,
+    case_id: str,
+    case_status: str,
+    require_binding: bool = True,
+) -> tuple[list[str], str | None, bool]:
+    errors: list[str] = []
+    try:
+        journal = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ["execution.json is unreadable"], None, False
+    if not isinstance(journal, dict):
+        return ["execution.json must be a JSON object"], None, False
+    if journal.get("source_commit") != source_commit:
+        errors.append("execution.json source_commit differs from campaign")
+    if journal.get("artifact") != artifact:
+        errors.append("execution.json artifact record/checksum differs from final artifact")
+    if journal.get("capability") != capability or journal.get("case") != case_id:
+        errors.append("execution.json case identity differs from case")
+    rec_variant: str | None = None
+    if require_binding:
+        rec_env = journal.get("environment_id")
+        if rec_env != environment_id:
+            errors.append("execution.json environment_id differs from row environment")
+        raw_variant = journal.get("variant_id")
+        if not isinstance(raw_variant, str) or raw_variant not in planned_variants:
+            errors.append("execution.json variant_id is missing or not planned for row")
+        else:
+            rec_variant = raw_variant
+    raw_status = journal.get("status")
+    record_failed = False
+    if not isinstance(raw_status, str) or raw_status not in STATUSES:
+        errors.append("execution.json status is invalid")
+    else:
+        if raw_status == "failed":
+            record_failed = True
+        if case_status == "passed" and raw_status != "passed":
+            errors.append(f"execution.json status {raw_status} differs from passed case status")
+        elif case_status != "failed" and raw_status == "failed":
+            errors.append("execution.json status failed conflicts with non-failed case status")
+    return errors, rec_variant, record_failed
+
+
+def case_results(
+    raw: object,
+    required: list[str],
+    root: Path,
+    *,
+    source_commit: str,
+    artifact: dict,
+    environment_id: str,
+    planned_variants: set[str],
+    capability: str,
+) -> tuple[list[str], bool]:
     if not isinstance(raw, list):
         raise ValueError("cases must be a list")
-    seen, errors = set(), []
+    seen, errors, any_record_failed = set(), [], False
     for value in raw:
         case = evidence.object_fields(value, evidence.CaseResult.__required_keys__)
         key = case["id"]
@@ -39,13 +115,84 @@ def case_results(raw: object, required: list[str], root: Path) -> list[str]:
         if not isinstance(records, list) or status == "passed" and not records:
             raise ValueError(f"case {key} has no retained evidence")
         paths = set()
+        bound_variants: set[str] = set()
+        target_variants: dict[str, str] = {}
+        journals: list[tuple[Path, str | None, str, bool, bool]] = []
         for record in records:
-            evidence.retained_file(record, root)
+            resolved = evidence.retained_file(record, root)
             if record["path"] in paths:
                 raise ValueError(f"case {key} repeats an evidence file")
             paths.add(record["path"])
+            parts = Path(record["path"]).parts
+            if len(parts) == 2 and parts[1] in {"execution.json", "variant.json", "execution-request.json"}:
+                target_id = parts[0]
+                t_variant, t_err = _read_target_variant(resolved, parts[1])
+                if t_err is not None:
+                    errors.append(f"case {key}: target {target_id} {parts[1]} {t_err}")
+                elif target_id in target_variants and target_variants[target_id] != t_variant:
+                    errors.append(f"case {key}: target {target_id} declares conflicting variants")
+                elif t_variant is not None:
+                    target_variants[target_id] = t_variant
+                continue
+            if parts and parts[-1] == "execution.json":
+                aux_journals = AUXILIARY_CASE_JOURNALS.get((capability, key), {})
+                if len(parts) == 3 and parts == (capability, key, "execution.json"):
+                    journals.append((resolved, None, key, True, True))
+                elif len(parts) == 4 and parts[1:] == (capability, key, "execution.json"):
+                    journals.append((resolved, parts[0], key, True, True))
+                elif len(parts) in {3, 4} and (parts[-3], parts[-2]) in aux_journals:
+                    target_id = parts[0] if len(parts) == 4 else None
+                    aux_key = (parts[-3], parts[-2])
+                    journals.append((resolved, target_id, aux_key[1], False, aux_journals[aux_key]))
+                else:
+                    errors.append(f"case {key}: execution.json path does not belong to {capability}/{key}")
+        target_journal_variants: dict[str, str] = {}
+        for resolved, target_id, expected_case, is_primary, require_binding in journals:
+            rec_errors, rec_variant, rec_failed = _validate_case_journal(
+                resolved,
+                source_commit=source_commit,
+                artifact=artifact,
+                environment_id=environment_id,
+                planned_variants=planned_variants,
+                capability=capability,
+                case_id=expected_case,
+                case_status=status,
+                require_binding=require_binding,
+            )
+            if target_id is not None and require_binding:
+                if target_id not in target_variants:
+                    rec_errors.append(
+                        f"execution.json under target {target_id} is missing its target execution/variant record"
+                    )
+                elif rec_variant != target_variants[target_id]:
+                    rec_errors.append(
+                        f"execution.json under target {target_id} names variant {rec_variant!r} "
+                        f"instead of target variant {target_variants[target_id]!r}"
+                    )
+                if rec_variant is not None:
+                    prior = target_journal_variants.get(target_id)
+                    if prior is not None and prior != rec_variant:
+                        rec_errors.append(
+                            f"execution.json under target {target_id} conflicts with prior variant {prior!r}"
+                        )
+                    else:
+                        target_journal_variants[target_id] = rec_variant
+            if rec_failed:
+                any_record_failed = True
+            errors.extend(f"case {key}: {err}" for err in rec_errors)
+            if is_primary and not rec_errors and rec_variant is not None:
+                bound_variants.add(rec_variant)
+        if status == "passed":
+            if not planned_variants:
+                errors.append(f"case {key}: empty planned variants for row")
+            else:
+                missing_variants = sorted(planned_variants - bound_variants)
+                if missing_variants:
+                    errors.append(
+                        f"case {key}: missing bound execution.json evidence for planned variants {', '.join(missing_variants)}"
+                    )
     errors.extend(f"case {key}: missing" for key in sorted(set(required) - seen))
-    return errors
+    return errors, any_record_failed
 
 
 def row_errors(item: dict, row: dict, artifact: dict, source_commit: str,
@@ -70,9 +217,22 @@ def row_errors(item: dict, row: dict, artifact: dict, source_commit: str,
         raise ValueError("environment facts must contain exactly the catalog's recorded fields")
     if any(not isinstance(value, str) or not value.strip() for value in actual.values()):
         raise ValueError("environment facts must contain nonempty recorded values")
-    errors.extend(case_results(item["cases"], row["cases"], root))
+    planned_variants = {v["id"] for v in planned_variants_for(environment, row["capability"], capabilities)}
+    if not planned_variants:
+        errors.append("row has no planned qualification variants")
+    c_errors, record_failed = case_results(
+        item["cases"],
+        row["cases"],
+        root,
+        source_commit=source_commit,
+        artifact=artifact,
+        environment_id=row["environment"],
+        planned_variants=planned_variants,
+        capability=row["capability"],
+    )
+    errors.extend(c_errors)
     variant_errors, variant_failed = coverage(item["variants"], environment, row["capability"], capabilities)
-    return errors + variant_errors, variant_failed
+    return errors + variant_errors, variant_failed or record_failed
 
 
 def admit(catalog: dict, campaign: object, final_artifacts: object,

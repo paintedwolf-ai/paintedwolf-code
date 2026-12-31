@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -106,34 +107,34 @@ func TestWorkflowVerifyGateStateRequiresExplicitWorkflowEvidence(t *testing.T) {
 
 func TestVerifyGateState_undeclaredReadOnlyHasNothingToVerify(t *testing.T) {
 	mgr, sess, history, _ := verifyGateHarness(t, "")
-	if p, r, u, _ := mgr.Verification.GateState(context.Background(), sess, history); p || r || u {
-		t.Fatalf("no command, no work = (pass %v, repair %v, unverified %v) want all false", p, r, u)
+	if p, r, u, err := mgr.Verification.GateState(context.Background(), sess, history); err != nil || p || r || u {
+		t.Fatalf("no command, no work = (pass %v, repair %v, unverified %v, err %v) want all false and nil err", p, r, u, err)
 	}
 	// An undeclared project can still provide explicit proof through verify.
 	recordVerify(t, mgr, sess, "go test ./...", 0)
-	if p, _, _, _ := mgr.Verification.GateState(context.Background(), sess, history); !p {
-		t.Fatal("undeclared: explicit passing verify should cover the current revision")
+	if p, _, _, err := mgr.Verification.GateState(context.Background(), sess, history); err != nil || !p {
+		t.Fatalf("undeclared: explicit passing verify should cover the current revision: pass=%v err=%v", p, err)
 	}
 }
 
 func TestVerifyGateState_undeclaredWithWorkIsUnverified(t *testing.T) {
 	mgr, sess, history, _ := verifyGateHarness(t, "")
 	history = workSince(history)
-	if p, r, u, _ := mgr.Verification.GateState(context.Background(), sess, history); p || r || u {
-		t.Fatalf("work, no attempt = (pass %v, repair %v, unverified %v) want all false", p, r, u)
+	if p, r, u, err := mgr.Verification.GateState(context.Background(), sess, history); err != nil || p || r || u {
+		t.Fatalf("work, no attempt = (pass %v, repair %v, unverified %v, err %v) want all false and nil err", p, r, u, err)
 	}
 	recordVerify(t, mgr, sess, "go test ./...", 0)
-	if p, _, u, _ := mgr.Verification.GateState(context.Background(), sess, history); !p || u {
-		t.Fatalf("undeclared explicit pass = (pass %v, unverified %v) want (true,false)", p, u)
+	if p, _, u, err := mgr.Verification.GateState(context.Background(), sess, history); err != nil || !p || u {
+		t.Fatalf("undeclared explicit pass = (pass %v, unverified %v, err %v) want (true,false,nil)", p, u, err)
 	}
 }
 
 func TestVerifyGateState_failingExitIsRepair(t *testing.T) {
 	mgr, sess, history, _ := verifyGateHarness(t, "go test ./...")
 	recordVerify(t, mgr, sess, "go test ./...", 1)
-	p, r, u, _ := mgr.Verification.GateState(context.Background(), sess, history)
-	if p || !r || u {
-		t.Fatalf("one failing exit = (pass %v, repair %v, unverified %v) want (false,true,false)", p, r, u)
+	p, r, u, err := mgr.Verification.GateState(context.Background(), sess, history)
+	if err != nil || p || !r || u {
+		t.Fatalf("one failing exit = (pass %v, repair %v, unverified %v, err %v) want (false,true,false,nil)", p, r, u, err)
 	}
 }
 
@@ -384,27 +385,31 @@ func TestVerifyGateRejectsIncompleteSourceEvidence(t *testing.T) {
 }
 
 func TestProgramVerificationEvidenceRetainsVerdictScope(t *testing.T) {
-	for _, program := range []string{"", "019af176-8bc7-7000-8000-000000000001"} {
-		t.Run(program, func(t *testing.T) {
+	const program = "019af176-8bc7-7000-8000-000000000001"
+	for _, tc := range []struct {
+		program string
+		isCheck bool
+		scope   any
+	}{
+		{program: "", isCheck: true, scope: nil},
+		{program: program, isCheck: true, scope: "check"},
+		{program: program, isCheck: false, scope: "program"},
+	} {
+		t.Run(fmt.Sprintf("%s check %v", tc.program, tc.isCheck), func(t *testing.T) {
 			mgr, sess, _, _ := verifyGateHarness(t, "")
 			evidenceStore := inspector.NewJSONLStore(inspector.DefaultEvidenceDir)
 			mgr.Verification.SetEvidenceStore(evidenceStore)
 			run := statedRun("false; printf reported", 0)
-			run.ProgramID = program
+			run.ProgramID, run.IsCheck = tc.program, tc.isCheck
 			mgr.Verification.RecordSourceRunEvidence(t.Context(), sess.ID, sess, verification.ProducerCommand, run)
 			records, err := evidenceStore.ReadAll(t.Context(), mgr.Workspace.HostDataDir(sess.ProjectID), sess.ID, verification.VerifySlot, evidence.GateTypeVerify)
 			testutil.FailErr(t, "read scoped verdict", err)
 			if len(records) != 1 || records[0].TypedGateVerdict() != evidence.GateVerdictPassed {
 				t.Fatalf("verification records = %+v", records)
 			}
-			id, idPresent := records[0].Artifacts["program_id"]
-			scope, scopePresent := records[0].Artifacts["verdict_scope"]
-			if program == "" {
-				if idPresent || scopePresent {
-					t.Fatal("non-program evidence acquired program scope")
-				}
-			} else if id != program || scope != "program" {
-				t.Fatalf("program binding = %v scope = %v", id, scope)
+			id, named := records[0].Artifacts["program_id"]
+			if scope := records[0].Artifacts["verdict_scope"]; named != (tc.program != "") || named && id != tc.program || scope != tc.scope {
+				t.Fatalf("program = %v, scope = %v, want %q, %v", id, scope, tc.program, tc.scope)
 			}
 		})
 	}

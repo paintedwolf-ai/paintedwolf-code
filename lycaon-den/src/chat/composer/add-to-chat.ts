@@ -46,6 +46,7 @@ import {
   isAbsolutePath,
   normalizePathForJail,
   pathIsUnderProjectRoots,
+  slashPath,
 } from "../../platform/files/reveal-in-file-manager.ts";
 import { tauriPlatform } from "../../platform/runtime.ts";
 import {
@@ -225,10 +226,8 @@ function resolveLiteralRootFile(
   relPath: string,
   platform = tauriPlatform(),
 ): { absolutePath: string; relPath: string } | null {
-  if (relPath.trim() === "" || isAbsolutePath(relPath, platform) || relPath.startsWith("/") || relPath.startsWith("\\")) {
-    return null;
-  }
-  const normalizedRel = relPath.replace(/\\/g, "/");
+  const normalizedRel = slashPath(relPath, platform);
+  if (relPath.trim() === "" || isAbsolutePath(relPath, platform) || normalizedRel.startsWith("/")) return null;
   if (normalizedRel.split("/").includes("..")) return null;
   const rootN = normalizePathForJail(rootPath, platform);
   if (!rootN || !isAbsolutePath(rootN, platform)) return null;

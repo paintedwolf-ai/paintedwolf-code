@@ -160,7 +160,7 @@ func promotedSourceFacts(
 	if projectID == "" {
 		return promotionSourceFacts{documents: documents}, nil
 	}
-	ordered, err := orderAppliedByFirstWrite(ctx, history, projectID, task.ID, applied)
+	ordered, err := orderAppliedByFirstWrite(ctx, history, projectID, task.ID, targets, applied)
 	if err != nil {
 		return promotionSourceFacts{}, err
 	}
@@ -328,6 +328,7 @@ func orderAppliedByFirstWrite(
 	ctx context.Context,
 	ledger sourceledger.JobHistory,
 	projectID, jobID string,
+	targets map[string]promoteTarget,
 	applied []string,
 ) ([]string, error) {
 	if len(applied) == 0 {
@@ -335,6 +336,7 @@ func orderAppliedByFirstWrite(
 	}
 	pending := make([]string, 0, len(applied))
 	seen := make(map[string]struct{}, len(applied))
+	byKey := make(map[sourceledger.JobPath]string, len(applied))
 	for _, p := range applied {
 		if p == "" {
 			continue
@@ -344,6 +346,9 @@ func orderAppliedByFirstWrite(
 		}
 		seen[p] = struct{}{}
 		pending = append(pending, p)
+		if target, ok := targets[p]; ok {
+			byKey[sourceledger.JobPath{RootID: target.rootID, Path: target.relPath}] = p
+		}
 	}
 	if ledger == nil || strings.TrimSpace(projectID) == "" || strings.TrimSpace(jobID) == "" {
 		return pending, nil
@@ -357,15 +362,16 @@ func orderAppliedByFirstWrite(
 	}
 	out := make([]string, 0, len(pending))
 	claimed := make(map[string]struct{}, len(pending))
-	for _, p := range firstWrite {
-		if _, ok := seen[p]; !ok {
+	for _, written := range firstWrite {
+		raw, ok := byKey[written]
+		if !ok {
 			continue
 		}
-		if _, ok := claimed[p]; ok {
+		if _, ok := claimed[raw]; ok {
 			continue
 		}
-		claimed[p] = struct{}{}
-		out = append(out, p)
+		claimed[raw] = struct{}{}
+		out = append(out, raw)
 	}
 	for _, p := range pending {
 		if _, ok := claimed[p]; ok {

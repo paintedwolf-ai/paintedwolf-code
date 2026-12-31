@@ -152,10 +152,16 @@ func TestProtectedLaunchCoverageOverlayReachesExecutableCalls(t *testing.T) {
 	goBuild(t, binary, "github.com/lycaon/lycaon/cmd/pw-launch", linked,
 		"-cover", "-covermode="+nativeCoverageMode(), "-coverpkg=github.com/lycaon/lycaon/internal/launchguard,github.com/lycaon/lycaon/cmd/pw-launch",
 		"-overlay="+overlay, launchCoverageTool(t, overlay))
-	output, err := exec.Command(binary).CombinedOutput()
+	cmd := exec.Command(binary)
+	output, err := cmd.CombinedOutput()
 	var status *exec.ExitError
 	if !errors.As(err, &status) || status.ExitCode() != 23 || len(output) != 0 {
 		t.Fatalf("covered real executable did not use overlay: error=%v output=%q", err, output)
+	}
+	firstCounters, err := filepath.Glob(filepath.Join(directory, "coverage", fmt.Sprintf("covcounters.*.%d.*", cmd.Process.Pid)))
+	testutil.FailErr(t, "locate first executable counters", err)
+	if len(firstCounters) == 0 {
+		t.Fatalf("covered real executable PID %d emitted no coverage counters", cmd.Process.Pid)
 	}
 	requireManagedNativeCoverageMerge(t, build, directory, overlay, linked)
 	metadata, err := filepath.Glob(filepath.Join(directory, "coverage", "covmeta.*"))

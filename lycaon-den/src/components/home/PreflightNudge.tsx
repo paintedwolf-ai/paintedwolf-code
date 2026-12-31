@@ -29,7 +29,8 @@ function firstNonCatastrophicProbe(
       probe.status !== "ok" &&
       probe.tier === NOTICE_TIER.NON_CATASTROPHIC &&
       probe.scope !== NOTICE_SCOPE.PROJECT &&
-      !stated.includes(probe.code ?? ""),
+      !stated.includes(probe.code ?? "") &&
+      !isPreflightDismissed(probe.id, probe.code ?? ""),
   );
 }
 
@@ -41,14 +42,12 @@ export function PreflightNudge(props: Props): JSX.Element {
   const report = preflightReport;
 
   const visible = (): PreflightProbe | undefined => {
-    const probe = firstNonCatastrophicProbe(
+    // Read the signal so a dismissal re-evaluates.
+    dismissedTick();
+    return firstNonCatastrophicProbe(
       report(),
       props.statedElsewhere ?? [],
     );
-    if (!probe) return undefined;
-    // Read the signal so a dismissal re-evaluates.
-    dismissedTick();
-    return isPreflightDismissed(probe.id, probe.code ?? "") ? undefined : probe;
   };
 
   return (

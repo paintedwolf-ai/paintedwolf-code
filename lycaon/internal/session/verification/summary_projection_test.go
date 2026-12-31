@@ -506,10 +506,20 @@ func TestBuildVerificationSummaryThreeStoreDedupAndRunningProgram(t *testing.T) 
 		IntentBoundary:    base,
 		CurrentTurnID:     "turn-1",
 	})
+	if len(noToolCallSummary.Attempts) == 0 {
+		t.Fatal("expected program-only settlement to remain visible in summary attempts")
+	}
+	foundProgramOnly := false
 	for _, a := range noToolCallSummary.Attempts {
 		if a.ToolCallID != "" {
 			t.Fatalf("expected empty tool_call_id when only program_id/child_receipt_id exists, got %+v", a)
 		}
+		if a.DisplayName == "pytest tests/a.py" {
+			foundProgramOnly = true
+		}
+	}
+	if !foundProgramOnly {
+		t.Fatalf("program-only settlement missing from attempts: %+v", noToolCallSummary.Attempts)
 	}
 }
 

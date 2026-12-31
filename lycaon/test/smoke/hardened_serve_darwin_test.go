@@ -56,7 +56,7 @@ func TestHardenedEngineEditsADocument(t *testing.T) {
 		t.Fatalf("project roots = %d, want 1", len(project.Roots))
 	}
 	var opened api.EditorDocument
-	hardenedCall(t, baseURL, token, http.MethodPost, "/v1/projects/"+project.ID+"/editor-documents", api.OpenEditorDocumentRequest{
+	hardenedCall(t, baseURL, token, http.MethodPost, "/v1/projects/"+project.ID+"/editor-documents?checkout_target=project", api.OpenEditorDocumentRequest{
 		Path: "notes.txt", RootID: project.Roots[0].ID, ClientID: "window:hardened-smoke",
 	}, http.StatusCreated, &opened)
 	var edited api.EditorDocument

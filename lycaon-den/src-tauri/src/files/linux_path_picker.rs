@@ -8,14 +8,15 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
 use super::linux_portal_picker::{self, PortalManyOutcome, PortalOutcome};
-use super::pick_path::{valid_selection, PathPickError, PickFilter, PickOptions, PickTarget, PortalNotice};
-type Selection = Option<PathBuf>;
+use super::pick_path::{observe_selection, valid_selection, PathPickError, PickFilter, PickOptions, PickTarget, PortalNotice};
+use super::picked_file::{observe_choice, SaveTarget};
+type Selection = Option<SaveTarget>;
 
 /// Runs the desktop-owned portal chooser first; falls back to in-process GTK3
 /// only when outside `pw-launch`'s Landlock domain and no portal is available.
 pub(super) fn pick(window: &tauri::WebviewWindow, options: PickOptions) -> Result<Selection, PathPickError> {
     match linux_portal_picker::pick(window, &options) {
-        PortalOutcome::Selected(path) => return Ok(path),
+        PortalOutcome::Selected(path) => return Ok(observe_selection(path)?),
         PortalOutcome::Error(message) | PortalOutcome::Disconnected(message) => {
             return Err(message.into())
         }
@@ -255,7 +256,18 @@ fn show(
             let Some(path) = selected.filename().filter(|path| valid_selection(path, mode)) else {
                 return;
             };
-            if is_save && std::fs::symlink_metadata(&path).is_ok() {
+            // One look decides both whether to ask and what the answer covers.
+            let choice = match observe_choice(&path) {
+                Ok(choice) => choice,
+                Err(message) => {
+                    let _ = reply.send(Err(message));
+                    unsafe {
+                        dialog.destroy();
+                    }
+                    return;
+                }
+            };
+            if is_save && choice.is_occupied() {
                 confirming.set(true);
                 let name = path
                     .file_name()
@@ -281,7 +293,7 @@ fn show(
                         confirm.destroy();
                     }
                     if confirm_response == ResponseType::Accept {
-                        let _ = reply_confirm.send(Ok(Some(path.clone())));
+                        let _ = reply_confirm.send(Ok(Some(choice.clone())));
                         if let Some(parent_dialog) = weak_parent.upgrade() {
                             unsafe {
                                 parent_dialog.destroy();
@@ -296,7 +308,7 @@ fn show(
                 confirm.show_all();
                 return;
             }
-            let _ = reply.send(Ok(Some(path)));
+            let _ = reply.send(Ok(Some(choice)));
         } else {
             let _ = reply.send(Ok(None));
         }

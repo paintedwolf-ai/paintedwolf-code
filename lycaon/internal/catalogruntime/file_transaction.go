@@ -48,6 +48,7 @@ var catalogFileLocks = struct {
 }{entries: map[string]*fileLockEntry{}}
 
 // UpdateFile applies and publishes one serialized catalog generation.
+// The transaction lock covers our own writers only.
 func UpdateFile(ctx context.Context, update FileUpdate) error {
 	if ctx == nil {
 		return fmt.Errorf("catalog transaction context is required")
@@ -75,7 +76,7 @@ func UpdateFile(ctx context.Context, update FileUpdate) error {
 		if errors.Is(err, ErrSimulatedCrash) {
 			return err
 		}
-		fileRollbackErr := restoreCatalogFile(update.Target, before, existed, update.Mode, update.DirMode)
+		fileRollbackErr := verifyUnwrittenCatalogFile(update.Target, before, existed)
 		var sideRollbackErr error
 		if fileRollbackErr == nil && update.Rollback != nil {
 			sideRollbackErr = update.Rollback()
@@ -92,12 +93,16 @@ func UpdateFile(ctx context.Context, update FileUpdate) error {
 		}
 		return err
 	}
+	after, afterExisted, err := readCatalogFile(update.Target)
+	if err != nil {
+		return fmt.Errorf("catalog transaction post-apply snapshot: %w", err)
+	}
 	if update.Publish != nil {
 		if err := update.Publish(); err != nil {
 			if errors.Is(err, ErrSimulatedCrash) {
 				return err
 			}
-			return rollbackPublishedUpdate(err, update, before, existed)
+			return rollbackPublishedUpdate(err, update, before, existed, after, afterExisted)
 		}
 	}
 	if update.Validate != nil {
@@ -108,14 +113,14 @@ func UpdateFile(ctx context.Context, update FileUpdate) error {
 			if update.Committed != nil && update.Committed() {
 				return err
 			}
-			return rollbackPublishedUpdate(err, update, before, existed)
+			return rollbackPublishedUpdate(err, update, before, existed, after, afterExisted)
 		}
 	}
 	return nil
 }
 
-func rollbackPublishedUpdate(cause error, update FileUpdate, before []byte, existed bool) error {
-	fileRollbackErr := restoreCatalogFile(update.Target, before, existed, update.Mode, update.DirMode)
+func rollbackPublishedUpdate(cause error, update FileUpdate, before []byte, existed bool, after []byte, afterExisted bool) error {
+	fileRollbackErr := restoreCatalogFile(update.Target, before, existed, after, afterExisted, update.Mode, update.DirMode)
 	var sideRollbackErr error
 	if fileRollbackErr == nil && update.Rollback != nil {
 		sideRollbackErr = update.Rollback()
@@ -267,19 +272,53 @@ func readCatalogFile(target fseffect.Location) ([]byte, bool, error) {
 	return body, err == nil, err
 }
 
-func restoreCatalogFile(target fseffect.Location, before []byte, existed bool, mode, dirMode os.FileMode) error {
+func verifyUnwrittenCatalogFile(target fseffect.Location, before []byte, existed bool) error {
+	current, currentExisted, err := readCatalogFile(target)
+	if err != nil {
+		return err
+	}
+	if currentExisted != existed || !bytes.Equal(current, before) {
+		return fseffect.ErrPredicateChanged
+	}
+	return nil
+}
+
+func restoreCatalogFile(target fseffect.Location, before []byte, existed bool, after []byte, afterExisted bool, mode, dirMode os.FileMode) error {
+	if afterExisted == existed && bytes.Equal(after, before) {
+		return verifyUnwrittenCatalogFile(target, before, existed)
+	}
 	if !existed {
-		err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: target})
+		_, err := fseffect.Remove(fseffect.RemoveRequest{
+			Kind:         fseffect.RemoveFile,
+			Location:     target,
+			BeforeCommit: fseffect.RequireTargetContent(after),
+		})
 		if errors.Is(err, os.ErrNotExist) {
-			return nil
+			return fseffect.ErrPredicateChanged
 		}
 		return err
 	}
+	if !afterExisted {
+		_, err := fseffect.CreateExclusive(fseffect.ReplaceRequest{
+			Location: target,
+			Source:   bytes.NewReader(before),
+			Mode:     mode,
+			DirMode:  dirMode,
+		})
+		if errors.Is(err, os.ErrExist) {
+			return errors.Join(fseffect.ErrPredicateChanged, err)
+		}
+		return err
+	}
+	requireAfter := fseffect.RequireTargetContent(after)
 	_, err := fseffect.Replace(fseffect.ReplaceRequest{
 		Location: target,
 		Source:   bytes.NewReader(before),
 		Mode:     mode,
 		DirMode:  dirMode,
+		BeforeCommit: func(t fseffect.Target, _ fseffect.Result) error {
+			return requireAfter(t)
+		},
 	})
 	return err
 }

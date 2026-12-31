@@ -24,18 +24,17 @@ var ErrPathOutsideRoot = errors.New("path escapes project boundary")
 
 // ResolvedAgentsMD is one discovered AGENTS.md file under a workspace root.
 type ResolvedAgentsMD struct {
-	Path    string // repo-relative POSIX path, e.g. "lycaon/AGENTS.md"
-	Content string // empty when loaded index-only
+	Path string // repo-relative POSIX path, e.g. "lycaon/AGENTS.md"
 }
 
 // ResolveChainMetadata returns the runtime chain paths without reading bodies.
 func ResolveChainMetadata(absRoot string, relPath string) ([]ResolvedAgentsMD, error) {
-	chain, err := resolveChainWithinRoot(absRoot, relPath, false, DefaultAgentsMDInjectMaxBodyBytes)
+	chain, err := resolveChainWithinRoot(absRoot, relPath)
 	if err != nil {
 		return nil, err
 	}
 	overlayRel := settingsoverlay.Rel(protectedpath.AgentsMDFileName)
-	overlay, err := loadAgentsMDIfPresent(absRoot, overlayRel, false, DefaultAgentsMDInjectMaxBodyBytes)
+	overlay, err := findAgentsMD(absRoot, overlayRel)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +115,7 @@ func ListIndex(ctx context.Context, absRoot string) ([]ResolvedAgentsMD, error) 
 }
 
 // resolveChainWithinRoot collects ancestor AGENTS.md files for relPath under absRoot.
-func resolveChainWithinRoot(absRoot string, relPath string, loadContent bool, maxBodyBytes int) ([]ResolvedAgentsMD, error) {
+func resolveChainWithinRoot(absRoot string, relPath string) ([]ResolvedAgentsMD, error) {
 	root, err := canonicalRoot(absRoot)
 	if err != nil {
 		return nil, err
@@ -133,7 +132,7 @@ func resolveChainWithinRoot(absRoot string, relPath string, loadContent bool, ma
 
 	var chain []ResolvedAgentsMD
 	rootAgents := protectedpath.AgentsMDFileName
-	if resolved, loadErr := loadAgentsMDIfPresent(root, rootAgents, loadContent, maxBodyBytes); loadErr != nil {
+	if resolved, loadErr := findAgentsMD(root, rootAgents); loadErr != nil {
 		return nil, loadErr
 	} else if resolved != nil {
 		chain = append(chain, *resolved)
@@ -152,7 +151,7 @@ func resolveChainWithinRoot(absRoot string, relPath string, loadContent bool, ma
 				prefix = prefix + "/" + part
 			}
 			agentsRel := filepath.ToSlash(filepath.Join(prefix, protectedpath.AgentsMDFileName))
-			resolved, loadErr := loadAgentsMDIfPresent(root, agentsRel, loadContent, maxBodyBytes)
+			resolved, loadErr := findAgentsMD(root, agentsRel)
 			if loadErr != nil {
 				return nil, loadErr
 			}
@@ -179,7 +178,8 @@ func chainDirectory(root string, relSlash string) string {
 	return dirRel
 }
 
-func loadAgentsMDIfPresent(absRoot string, relSlash string, loadContent bool, maxBodyBytes int) (*ResolvedAgentsMD, error) {
+// findAgentsMD returns the regular file at relSlash, or nil when there is none.
+func findAgentsMD(absRoot string, relSlash string) (*ResolvedAgentsMD, error) {
 	absRoot, err := canonicalRoot(absRoot)
 	if err != nil {
 		return nil, err
@@ -202,20 +202,7 @@ func loadAgentsMDIfPresent(absRoot string, relSlash string, loadContent bool, ma
 	if !info.Mode().IsRegular() {
 		return nil, nil
 	}
-	resolved := ResolvedAgentsMD{Path: relSlash}
-	if loadContent {
-		content, readErr := readAgentsMDBody(absRoot, relSlash, maxBodyBytes)
-		if readErr != nil {
-			return nil, readErr
-		}
-		resolved.Content = content
-	}
-	return &resolved, nil
-}
-
-func readAgentsMDBody(absRoot string, relSlash string, maxBodyBytes int) (string, error) {
-	content, _, err := readAgentsMDBodyAndDigest(absRoot, relSlash, maxBodyBytes)
-	return content, err
+	return &ResolvedAgentsMD{Path: relSlash}, nil
 }
 
 func readAgentsMDBodyAndDigest(absRoot string, relSlash string, maxBodyBytes int) (string, string, error) {

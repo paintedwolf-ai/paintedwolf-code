@@ -9,9 +9,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// PendingApprovals lists the checkpoints pending in a session.
+// PendingApprovals reports whether a session has a pending checkpoint of a kind.
 type PendingApprovals interface {
-	ListPending(ctx context.Context, sessionID string, kind *api.CheckpointKind) ([]api.CheckpointEvent, error)
+	HasPending(ctx context.Context, sessionID string, kind api.CheckpointKind) (bool, error)
 }
 
 // NewReader reads workers with every fact their state derives from: records,
@@ -19,7 +19,6 @@ type PendingApprovals interface {
 // approvals may be nil when no checkpoint store is configured.
 func NewReader(records *workerrecords.Store, jobs Jobs, decisions Decisions, landings Landings, approvals PendingApprovals) Reader {
 	lanes := workerlane.NewM14State(jobs)
-	toolApproval := api.CheckpointKindToolApproval
 	return Reader{
 		Records:   records,
 		Jobs:      jobs,
@@ -48,8 +47,7 @@ func NewReader(records *workerrecords.Store, jobs Jobs, decisions Decisions, lan
 			if approvals == nil {
 				return false, nil
 			}
-			pending, err := approvals.ListPending(ctx, childSessionID, &toolApproval)
-			return len(pending) > 0, err
+			return approvals.HasPending(ctx, childSessionID, api.CheckpointKindToolApproval)
 		},
 	}
 }

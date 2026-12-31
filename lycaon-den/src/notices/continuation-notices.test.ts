@@ -292,6 +292,8 @@ it("invalidates in-flight fetches on boot/host switch and clears current and res
     staleInFlight,
   );
   staleInFlight.finish();
+  expect(currentContinuationId("s-host")).toBe("c-host-a");
+  expect(selectSessionNotices(store.index(), "s-host").some((n) => n.id.includes("c-after"))).toBe(false);
 
   // Switching hosts without manually calling resetContinuationNotices clears BOTH current and restarted.
   noteContinuationHostBoot("host-b", "boot-b1");

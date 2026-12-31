@@ -65,6 +65,10 @@ type evaluation struct {
 	procSubstFDs map[int]bool
 	// cpuUnmeasured is set when a time report counted native operations.
 	cpuUnmeasured atomic.Bool
+	// pristine is the root frame as the program found it, which a check's own
+	// command text starts from.
+	pristineMu sync.Mutex
+	pristine   *frame
 }
 
 // charge counts one unit of a cumulative program ceiling before the work it
@@ -94,11 +98,12 @@ func (e *evaluation) release(limit string, n int64) {
 // producer is false for executions (redirections) that never stand in for a
 // pipeline stage's producer result.
 type childRun struct {
-	frame    *frame
-	inv      toolcontract.OperationInvocation
-	record   ChildRecord
-	settled  bool
-	producer bool
+	frame       *frame
+	inv         toolcontract.OperationInvocation
+	record      ChildRecord
+	displayName string
+	settled     bool
+	producer    bool
 	// recorded executions settle their receipt through ports.Executions.
 	recorded bool
 	ctx      context.Context
@@ -118,6 +123,7 @@ func (f *frame) beginRecorded(ctx context.Context, loc commandsurface.SyntaxLoca
 		return child, err
 	}
 	if err := f.e.ports.Executions.BeginExecution(ctx, child.inv, command); err != nil {
+		f.state.latch.recordingFailed(child.inv.Identity.ExecutionID, err)
 		child.close(ctx)
 		return nil, err
 	}

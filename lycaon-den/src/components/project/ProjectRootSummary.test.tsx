@@ -159,6 +159,8 @@ describe("ProjectRootSummary", () => {
     render(() => <ProjectRootSummary projectId="p1" root={ROOT} roots={[ROOT]} client={client}
       onOpenFile={vi.fn()} onOpenChanges={vi.fn()} />);
     await waitFor(() => expect(screen.getAllByText("Checking…").length).toBeGreaterThan(0));
+    expect(screen.queryByText("Clean")).toBeNull();
+    expect(screen.queryByText("Detached HEAD")).toBeNull();
   });
   beforeEach(() => {
     resetFileInventoryForTests();

@@ -148,7 +148,7 @@ func (s *storedFacts) read(ctx context.Context, v *DatabaseView, q graph.FactQue
 		res, err := v.Catalog.Trees.ReadFacts(ctx, query, facts, answer)
 		if progress == nil {
 			if res.Retry {
-				s.fill(ctx, v)
+				s.fill(ctx, v, false)
 			}
 			return err
 		}
@@ -157,14 +157,14 @@ func (s *storedFacts) read(ctx context.Context, v *DatabaseView, q graph.FactQue
 		}
 		var waiting *relation.Filling
 		if !errors.As(err, &waiting) {
-			s.fill(ctx, v)
+			s.fill(ctx, v, true)
 			return err
 		}
 		if started {
 			return graph.ErrRevoked
 		}
 		var fill *declindex.Fill
-		fill, started = s.fill(ctx, v)
+		fill, started = s.fill(ctx, v, true)
 		if fill == nil {
 			if ctx.Err() != nil {
 				return errors.Join(progress, ctx.Err())
@@ -196,11 +196,14 @@ func (*storedFacts) query(v *DatabaseView) (sourcecatalog.DeclarationQuery, decl
 	}
 }
 
-// fill outlives the question, so it has a view of its own.
-func (s *storedFacts) fill(ctx context.Context, v *DatabaseView) (*declindex.Fill, bool) {
+// fill outlives the question, so it has a view of its own. When the question
+// found files missing from what is stored, the fill must check every file too:
+// the watch may still hold what is stored for complete.
+func (s *storedFacts) fill(ctx context.Context, v *DatabaseView, missing bool) (*declindex.Fill, bool) {
 	background := &DatabaseView{Root: v.Root, Tools: v.Tools, Scope: v.Scope}
 	background.ensureScope()
 	query, facts := s.query(background)
+	facts.Unwatched = missing
 	return v.Catalog.Trees.FillFacts(ctx, query, facts)
 }
 

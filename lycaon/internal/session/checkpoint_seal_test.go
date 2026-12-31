@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -391,7 +390,7 @@ func TestCloseoutPushCoversEveryReachableProseSurface(t *testing.T) {
 		t.Fatal("a terminal plan with all other gates satisfied must reach the synthesis surface")
 	}
 
-	assertUniverseCoversRuntimeImplementSurfaces(t)
+	proseFinishSurfaces := loadDeclaredProseFinishSurfaces(t)
 
 	var fired []string
 	for _, surfaceID := range implementSurfaceUniverse {
@@ -403,15 +402,27 @@ func TestCloseoutPushCoversEveryReachableProseSurface(t *testing.T) {
 
 		_, block := rejectCloseout(t, mgr, sess, surfaceID)
 
-		reachableWhileOpen := guard.SurfaceFinishesWithUserProse(surfaceID) &&
+		reachableWhileOpen := proseFinishSurfaces[surfaceID] &&
 			surfaceID != spawn.SurfaceImplementSynthesis
 		if block != reachableWhileOpen {
-			t.Fatalf("surface %q: closeout push fired=%v, want %v (prose-closeout=%v, synthesis-excluded=%v)",
+			t.Fatalf("surface %q (open plan): closeout push fired=%v, want %v (declared prose_finish=%v, synthesis-excluded=%v)",
 				surfaceID, block, reachableWhileOpen,
-				guard.SurfaceFinishesWithUserProse(surfaceID), surfaceID == spawn.SurfaceImplementSynthesis)
+				proseFinishSurfaces[surfaceID], surfaceID == spawn.SurfaceImplementSynthesis)
 		}
 		if block {
 			fired = append(fired, surfaceID)
+		}
+
+		// With all progress rows terminal, the open-plan closeout push must not fire.
+		mgrDone, sessDone, _ := newSynthesisDelayManager(t)
+		seeded := progresstest.SeedRows(t, mgrDone.RewindRuntime.Progress, sessDone.ID,
+			progress.RowSpec{Label: "survey", State: "done"},
+			progress.RowSpec{Label: "review"},
+		)
+		progresstest.UpdateRows(t, mgrDone.RewindRuntime.Progress, sessDone.ID,
+			progress.UpdateRowSpec{ID: seeded.Rows[1].ID, State: progresstest.State("done")})
+		if _, terminalBlock := rejectCloseout(t, mgrDone, sessDone, surfaceID); terminalBlock {
+			t.Fatalf("surface %q (terminal plan): closeout push fired unexpectedly", surfaceID)
 		}
 	}
 
@@ -420,26 +431,33 @@ func TestCloseoutPushCoversEveryReachableProseSurface(t *testing.T) {
 	}
 }
 
-// assertUniverseCoversRuntimeImplementSurfaces keeps the fixture aligned with runtime surfaces.
-func assertUniverseCoversRuntimeImplementSurfaces(t *testing.T) {
+// loadDeclaredProseFinishSurfaces keeps the fixture aligned with runtime surfaces
+// and returns the declared prose_finish flag for each implement surface directly
+// from coordinator-surfaces.yaml without reusing the production guard helper.
+func loadDeclaredProseFinishSurfaces(t *testing.T) map[string]bool {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "host", "coordinator-surfaces.yaml"))
 	testutil.FailErr(t, "read coordinator-surfaces.yaml", err)
-	var doc map[string]any
+	var doc map[string]struct {
+		ProseFinish bool `yaml:"prose_finish"`
+	}
 	testutil.FailErr(t, "parse coordinator-surfaces.yaml", yaml.Unmarshal(data, &doc))
 
 	known := make(map[string]struct{}, len(implementSurfaceUniverse))
 	for _, s := range implementSurfaceUniverse {
 		known[s] = struct{}{}
 	}
-	for key := range doc {
+	proseFinish := make(map[string]bool, len(implementSurfaceUniverse))
+	for key, spec := range doc {
 		if !strings.HasPrefix(key, "implement_") {
 			continue
 		}
 		if _, ok := known[key]; !ok {
 			t.Fatalf("coordinator-surfaces.yaml defines implement surface %q not in implementSurfaceUniverse — add it so the closeout-push contract covers it", key)
 		}
+		proseFinish[key] = spec.ProseFinish
 	}
+	return proseFinish
 }
 
 type cancelableCompactionSummary struct{ started chan struct{} }

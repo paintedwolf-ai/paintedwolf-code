@@ -15,7 +15,7 @@ func ObservedKind(called []string) string {
 		return KindDelegate
 	case set["write"] || set["edit"] || set["replace_lines"] || set["code_rewrite"] || set["jq_edit"] || set["delete"] || set["move"] || set["copy"]:
 		return KindChange
-	case set["command"] || set["verify"] || set["terminal_open"]:
+	case set["command"] || set["terminal_open"]:
 		return KindRun
 	default:
 		return KindInspect

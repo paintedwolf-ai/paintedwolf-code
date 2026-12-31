@@ -42,6 +42,9 @@ func (m *Service) BindReportDelivery(sessions store.SessionRepository, checks Re
 				}
 				current := checks.CheckReportEligibility(checkCtx, sess, history, report.SurfaceID, admitted.TurnTools)
 				if current == nil || current.Status == promptresult.EligibilityStatusUnknown {
+					if current != nil && current.Unread != nil {
+						return false, current.Unread
+					}
 					return false, errors.New("report eligibility unavailable")
 				}
 				if m.workflows != nil {

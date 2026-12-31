@@ -18,15 +18,18 @@ import (
 
 // PolicyContext is input for unified pre-tool policy evaluation.
 type PolicyContext struct {
-	NativeInputs    *hitl.NativeActionInputs
-	NativeOperation *toolcontract.BoundOperation
-	BoundStages     []toolcontract.ExecutionStage
-	EntryTool       string
-	ProfileID       string
-	ToolAccess      sandbox.ToolAccess
-	ToolName        string
-	ToolArgs        map[string]any
-	PathArguments   []string
+	// RecordWriteOperation identifies a row evaluated under a released tool's
+	// approval rules. Direct tool calls leave it empty.
+	RecordWriteOperation string
+	NativeInputs         *hitl.NativeActionInputs
+	NativeOperation      *toolcontract.BoundOperation
+	BoundStages          []toolcontract.ExecutionStage
+	EntryTool            string
+	ProfileID            string
+	ToolAccess           sandbox.ToolAccess
+	ToolName             string
+	ToolArgs             map[string]any
+	PathArguments        []string
 	// ResolvedFiles holds physical path identities for the invocation.
 	ResolvedFiles []string
 	// Places tells where each file the arguments name lies, and Folders names the

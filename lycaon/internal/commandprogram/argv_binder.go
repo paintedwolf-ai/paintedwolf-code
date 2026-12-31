@@ -112,6 +112,9 @@ type ArgvReview struct {
 	PathTargets []PathTarget     `json:"path_targets,omitempty"`
 	// Inputs are the files the command's own "<" redirects open for it.
 	Inputs []string `json:"inputs,omitempty"`
+	// StopTargets are the running programs a stop names; nil for any other
+	// form.
+	StopTargets []StopTarget `json:"stop_targets,omitempty"`
 	// ValueSinks maps an option to the named argument that carries its last value,
 	// where the host screens and resolves managed-secret references.
 	ValueSinks map[string]string `json:"-"`
@@ -189,6 +192,7 @@ func (r ArgvReview) Arguments() map[string]any {
 			result[key] = value
 		}
 	}
+	putStopTargets(result, r.StopTargets)
 	if r.PathTargets != nil || len(r.Inputs) > 0 {
 		// Grouped by direction, each target is one captured value, so a command
 		// at the operand limit stays within the input capture's node bound.

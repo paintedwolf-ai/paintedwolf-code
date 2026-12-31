@@ -169,7 +169,16 @@ mod tests {
         ] {
             assert!(session_address_from(Some(address), None, 42).is_err());
         }
-        assert!(session_address_from(Some(&"x".repeat((64 << 10) + 1)), None, 42).is_err());
+        let prefix = "unix:path=/";
+        let at_limit = format!("{prefix}{}", "a".repeat((64 << 10) - prefix.len()));
+        assert_eq!(at_limit.len(), 64 << 10);
+        assert_eq!(
+            session_address_from(Some(&at_limit), None, 42).unwrap(),
+            at_limit
+        );
+        let over_limit = format!("{at_limit}a");
+        assert_eq!(over_limit.len(), (64 << 10) + 1);
+        assert!(session_address_from(Some(&over_limit), None, 42).is_err());
         assert!(session_address_from(Some(&vec!["unix:path=/a"; 17].join(";")), None, 42).is_err());
         for runtime in ["relative", "/a\0b", "/a\rb"] {
             assert!(session_address_from(None, Some(runtime), 42).is_err());

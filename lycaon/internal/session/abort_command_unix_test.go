@@ -138,7 +138,7 @@ func waitForJobPID(t *testing.T, sessionID, path string, turnDone <-chan command
 		}
 		return false
 	})
-	if members, err := lineage.SessionMembers(sessionID); err == nil && len(members) > 0 {
+	if members, err := lineage.SessionLaunches(sessionID); err == nil && len(members) > 0 {
 		if _, ok := members[pid]; !ok {
 			for member := range members {
 				if member > pid {
@@ -147,6 +147,14 @@ func waitForJobPID(t *testing.T, sessionID, path string, turnDone <-chan command
 			}
 		}
 	}
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	t.Cleanup(func() {
+		members, err := lineage.SessionLaunches(sessionID)
+		if err != nil {
+			return
+		}
+		if _, ok := members[pid]; ok {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
 	return pid
 }

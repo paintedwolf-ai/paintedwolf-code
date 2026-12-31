@@ -16,8 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/projectsource"
-	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/repomap"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 	"github.com/lycaon/lycaon/internal/workcount"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -32,7 +32,7 @@ type definitionLanguageFixture struct {
 // fixtureProject is a project with one root at this path.
 type fixtureProject string
 
-func (fixtureProject) SourceID() string    { return "project" }
+func (fixtureProject) SourceID() string                     { return "project" }
 func (fixtureProject) WorkspaceID() string                  { return "workspace" }
 func (fixtureProject) BranchForRoot(string) sourcebranch.ID { return sourcebranch.Trunk }
 func (p fixtureProject) SourceRoots() []projectroot.RootRef {

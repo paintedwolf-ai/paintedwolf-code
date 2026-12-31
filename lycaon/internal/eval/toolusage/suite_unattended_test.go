@@ -130,6 +130,88 @@ func TestFixtureApprovalsDoNotConsumeInterventionBudget(t *testing.T) {
 	}
 }
 
+func TestFixtureApprovalScopeMatchesSelectedOption(t *testing.T) {
+	cases := []struct {
+		name           string
+		kind           SandboxKind
+		option         wire.ApprovalOption
+		wantOptionID   string
+		wantReportKind string
+	}{
+		{
+			name: "once_read",
+			kind: sandboxApproveRead,
+			option: wire.ApprovalOption{
+				ID:             "opt-once",
+				Kind:           wire.ApprovalOptionKindCurrentAction,
+				Rung:           wire.ApprovalOptionRungOnce,
+				DecisionAction: wire.ApprovalOptionDecisionApprove,
+			},
+			wantOptionID:   "opt-once",
+			wantReportKind: "fixture_approved_once",
+		},
+		{
+			name: "task_loopback",
+			kind: sandboxLoopback,
+			option: wire.ApprovalOption{
+				ID:             "opt-chat-lease",
+				Kind:           wire.ApprovalOptionKindLease,
+				Scope:          wire.ApprovalGrantScopeChat,
+				Rung:           wire.ApprovalOptionRungChat,
+				DecisionAction: wire.ApprovalOptionDecisionApprove,
+			},
+			wantOptionID:   "opt-chat-lease",
+			wantReportKind: "fixture_approved_task",
+		},
+		{
+			name: "task_write_root",
+			kind: sandboxWriteRoot,
+			option: wire.ApprovalOption{
+				ID:             "opt-write-lease",
+				Kind:           wire.ApprovalOptionKindLease,
+				Scope:          wire.ApprovalGrantScopeChat,
+				Rung:           wire.ApprovalOptionRungChat,
+				DecisionAction: wire.ApprovalOptionDecisionApprove,
+			},
+			wantOptionID:   "opt-write-lease",
+			wantReportKind: "fixture_approved_task",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotRequest wire.ResolveCheckpointRequest
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				testutil.FailErr(t, "decode approval request", json.NewDecoder(r.Body).Decode(&gotRequest))
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer server.Close()
+			client := &liveClient{base: server.URL, http: server.Client()}
+			result := CaseReport{
+				SessionID: "owned",
+				Sandbox:   &SandboxEvidence{Kind: tc.kind, PreparationCallID: "prepared-call"},
+			}
+			observe := client.unattendedObserver(t.Context(), &result, UnattendedPolicy{MaxInterventions: 1}, nil, func(CaseReport) error { return nil })
+			cp := wire.CheckpointEvent{
+				ID:        "cp-1",
+				SessionID: "owned",
+				Kind:      wire.CheckpointKindToolApproval,
+				Status:    wire.CheckpointStatusPending,
+				ToolApproval: &wire.ToolApprovalPayload{
+					ToolCallID: "prepared-call",
+					Plan:       wire.ApprovalPlan{Options: []wire.ApprovalOption{tc.option}},
+				},
+			}
+			testutil.FailErr(t, "resolve prepared approval", observe([]wire.CheckpointEvent{cp}, nil))
+			if gotRequest.Action != wire.ApprovalActionApprove || gotRequest.OptionID != tc.wantOptionID {
+				t.Fatalf("sent request = %+v, want approve with option %q", gotRequest, tc.wantOptionID)
+			}
+			if len(result.AutomaticResponses) != 1 || result.AutomaticResponses[0].Kind != tc.wantReportKind {
+				t.Fatalf("recorded automatic responses = %+v, want single %q", result.AutomaticResponses, tc.wantReportKind)
+			}
+		})
+	}
+}
+
 func TestPreparedDenialDoesNotSpendCandidateInterventions(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer server.Close()

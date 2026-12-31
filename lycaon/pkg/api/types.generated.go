@@ -296,8 +296,10 @@ type AgentActivity struct {
 	Tool     string `json:"tool"`
 	RootID   string `json:"root_id"`
 	// Root-relative path.
-	Path string            `json:"path"`
-	Kind AgentActivityKind `json:"kind"`
+	Path string `json:"path"`
+	// Source branch identity of the checkout this activity targets; empty or omitted for the project folder trunk.
+	BranchID string            `json:"branch_id,omitempty"`
+	Kind     AgentActivityKind `json:"kind"`
 }
 
 // AgentContextInstruction
@@ -328,6 +330,8 @@ type AgentIntent struct {
 	RootID       string `json:"root_id"`
 	// Root-relative target path.
 	Path string `json:"path"`
+	// Source branch identity of the checkout this intent targets; empty or omitted for the project folder trunk.
+	BranchID string `json:"branch_id,omitempty"`
 	// Root-relative destination for move and copy.
 	ToPath     string              `json:"to_path,omitempty"`
 	DocumentID string              `json:"document_id,omitempty"`
@@ -384,6 +388,8 @@ type AgentRead struct {
 	RootID     string `json:"root_id"`
 	// Root-relative path.
 	Path string `json:"path"`
+	// Source branch identity of the checkout this read came from; empty or omitted for the project folder trunk.
+	BranchID string `json:"branch_id,omitempty"`
 	// Editor document the text came from; omitted when no document served the read.
 	DocumentID string `json:"document_id,omitempty"`
 	// Document epoch the anchors belong to.
@@ -526,7 +532,9 @@ type AgentWorkerDraft struct {
 	State    AgentWorkerDraftState `json:"state"`
 	RootID   string                `json:"root_id"`
 	// Root-relative path.
-	Path       string              `json:"path"`
+	Path string `json:"path"`
+	// Source branch identity of the checkout this read came from; empty or omitted for the project folder trunk.
+	BranchID   string              `json:"branch_id,omitempty"`
 	DocumentID string              `json:"document_id,omitempty"`
 	Epoch      int64               `json:"epoch,omitempty"`
 	Insertions *int                `json:"insertions,omitempty"`
@@ -1284,12 +1292,20 @@ type Blueprint struct {
 	ProjectID      string `json:"project_id"`
 	Title          string `json:"title"`
 	// Project-relative path under the overlay blueprints/ directory
-	Path                string          `json:"path"`
-	SourceWorkflowID    string          `json:"source_workflow_id,omitempty"`
-	Content             string          `json:"content"`
-	Status              BlueprintStatus `json:"status"`
-	Version             int             `json:"version"`
-	CompatibleWorkflows []string        `json:"compatible_workflows,omitempty"`
+	Path             string `json:"path"`
+	SourceWorkflowID string `json:"source_workflow_id,omitempty"`
+	Content          string `json:"content"`
+	// Blueprint content with the server-read tasks block removed for preview rendering.
+	DisplayContent *string `json:"display_content,omitempty"`
+	// SHA-256 hex digest of content, matching the digest approval binds to.
+	ContentDigest string `json:"content_digest,omitempty"`
+	// Parsed and validated task list from content. Omitted when task parsing was refused.
+	Tasks []BlueprintTask `json:"tasks,omitempty"`
+	// Reason the server refused the task block in content.
+	TasksError          *BlueprintTasksError `json:"tasks_error,omitempty"`
+	Status              BlueprintStatus      `json:"status"`
+	Version             int                  `json:"version"`
+	CompatibleWorkflows []string             `json:"compatible_workflows,omitempty"`
 	// When the blueprint file was last written. A file carries no creation time.
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -1348,6 +1364,25 @@ type BlueprintSummary struct {
 	Version             int             `json:"version"`
 	CompatibleWorkflows []string        `json:"compatible_workflows,omitempty"`
 	UpdatedAt           time.Time       `json:"updated_at"`
+}
+
+// BlueprintTask
+type BlueprintTask struct {
+	ID        string   `json:"id"`
+	Title     string   `json:"title"`
+	Files     []string `json:"files,omitempty"`
+	DependsOn []string `json:"depends_on,omitempty"`
+	Verify    []string `json:"verify,omitempty"`
+	// True when synthesized because the blueprint declared no explicit task list.
+	Default bool `json:"default"`
+}
+
+// BlueprintTasksError
+type BlueprintTasksError struct {
+	Reason    string `json:"reason"`
+	Task      string `json:"task,omitempty"`
+	OtherTask string `json:"other_task,omitempty"`
+	Message   string `json:"message"`
 }
 
 // BoardEvent
@@ -1485,22 +1520,21 @@ type BoardView struct {
 	// Open workers in the session, needing the coordinator and most recent first.
 	Workers []BoardWorker `json:"workers,omitempty"`
 	// Opaque cursor for the next page of workers when workers_has_more is true.
-	WorkersNextCursor string                       `json:"workers_next_cursor,omitempty"`
-	WorkersHasMore    bool                         `json:"workers_has_more,omitempty"`
-	WorkersOmitted    int                          `json:"workers_omitted,omitempty"`
-	PromotePaths      []WorkerPromoteJobPathStatus `json:"promote_paths,omitempty"`
-	OverlayMergePlan  *OverlayMergePlan            `json:"overlay_merge_plan,omitempty"`
-	ActiveWorkflowRun *WorkflowRun                 `json:"active_workflow_run,omitempty"`
-	ForensicWorkers   *BoardForensicWorkers        `json:"forensic_workers,omitempty"`
-	Cost              *CostSummary                 `json:"cost"`
-	PackContentHash   string                       `json:"pack_content_hash"`
-	DetailLevel       BoardDetailLevel             `json:"detail_level"`
-	Board             string                       `json:"board"`
-	BoardChars        int                          `json:"board_chars"`
-	Truncated         bool                         `json:"truncated"`
-	TruncatedSections []string                     `json:"truncated_sections,omitempty"`
-	GeneratedAt       string                       `json:"generated_at"`
-	NowLine           string                       `json:"now_line"`
+	WorkersNextCursor string                `json:"workers_next_cursor,omitempty"`
+	WorkersHasMore    bool                  `json:"workers_has_more,omitempty"`
+	WorkersOmitted    int                   `json:"workers_omitted,omitempty"`
+	OverlayMergePlan  *OverlayMergePlan     `json:"overlay_merge_plan,omitempty"`
+	ActiveWorkflowRun *WorkflowRun          `json:"active_workflow_run,omitempty"`
+	ForensicWorkers   *BoardForensicWorkers `json:"forensic_workers,omitempty"`
+	Cost              *CostSummary          `json:"cost"`
+	PackContentHash   string                `json:"pack_content_hash"`
+	DetailLevel       BoardDetailLevel      `json:"detail_level"`
+	Board             string                `json:"board"`
+	BoardChars        int                   `json:"board_chars"`
+	Truncated         bool                  `json:"truncated"`
+	TruncatedSections []string              `json:"truncated_sections,omitempty"`
+	GeneratedAt       string                `json:"generated_at"`
+	NowLine           string                `json:"now_line"`
 }
 
 // BoardWorker One worker as its coordinator sees it, with the state admission reads.
@@ -1550,7 +1584,7 @@ type BoardWorker struct {
 	ReadOmitted    int      `json:"read_omitted,omitempty"`
 	ChangedPaths   []string `json:"changed_paths,omitempty"`
 	ChangedOmitted int      `json:"changed_omitted,omitempty"`
-	// Repo-relative paths the worker's live round holds with handoff_reserve.
+	// Repo-relative paths held in path_reservations by the worker's live round.
 	Reservations []string `json:"reservations,omitempty"`
 }
 
@@ -2141,8 +2175,10 @@ type CommandActivity struct {
 	// All executions represented by this activity.
 	ExecutionCount int `json:"execution_count,omitempty"`
 	// Executions reporting failure, refusal or interruption, independent of the enclosing outcome.
-	FailedCount      int                   `json:"failed_count,omitempty"`
-	WaitingCount     int                   `json:"waiting_count,omitempty"`
+	FailedCount  int `json:"failed_count,omitempty"`
+	WaitingCount int `json:"waiting_count,omitempty"`
+	// What one complete read of records found. Absent when the read was partial or repeated.
+	Found            *ActionFact           `json:"found,omitempty"`
 	UncertainEffects int                   `json:"uncertain_effects,omitempty"`
 	CompletedEffects int                   `json:"completed_effects,omitempty"`
 	Steps            []CommandActivityStep `json:"steps,omitempty"`
@@ -2185,6 +2221,46 @@ type CommandActivityStep struct {
 	Interrupted int                  `json:"interrupted"`
 	State       CommandActivityState `json:"state"`
 	Outcome     string               `json:"outcome"`
+}
+
+// CommandDatabaseReads What each completed statement of a sqlite3 execution read. Absent when it was not recorded; empty when no statement completed.
+type CommandDatabaseReads struct {
+	Statements []CommandDatabaseStatement `json:"statements"`
+	// Later statements left out at the receipt's size ceiling.
+	Omitted int `json:"omitted,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CommandDatabaseReads) MarshalJSON() ([]byte, error) {
+	type wire CommandDatabaseReads
+	value := wire(v)
+	if value.Statements == nil {
+		value.Statements = []CommandDatabaseStatement{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// CommandDatabaseStatement
+type CommandDatabaseStatement struct {
+	Index int `json:"index"`
+	// Host record relations the statement read, in name order.
+	Relations []string `json:"relations,omitempty"`
+	// The statement also read a table that is not a record relation.
+	OtherTables bool `json:"other_tables,omitempty"`
+	// The rows are not the rows of one relation read once, as in an aggregate, a DISTINCT, a compound query or a join.
+	Reshaped bool `json:"reshaped,omitempty"`
+	// The query has a LIMIT on the rows it delivers.
+	Limited bool `json:"limited,omitempty"`
+	// Relations that can be cited but whose rows earned no credit here.
+	Uncredited []CommandRelationGap `json:"uncredited,omitempty"`
+	// Evidence the statement could not read. Its rows are then not all there are.
+	Missing []CommandRelationGap `json:"missing,omitempty"`
+	// The output limit left out rows.
+	OutputCut bool `json:"output_cut,omitempty"`
+	// Rows delivered.
+	Rows int `json:"rows"`
+	// Sums of a counting relation by its level. Absent unless every row counts its whole scope.
+	Totals map[string]int64 `json:"totals,omitempty"`
 }
 
 // CommandExecutionOutput
@@ -2253,6 +2329,7 @@ type CommandExecutionReceipt struct {
 	Outputs          []CommandExecutionOutput   `json:"outputs,omitempty"`
 	RevisionConflict *CommandRevisionConflict   `json:"revision_conflict,omitempty"`
 	Transport        *CommandExecutionTransport `json:"transport,omitempty"`
+	DatabaseReads    *CommandDatabaseReads      `json:"database_reads,omitempty"`
 }
 
 // CommandExecutionTransport Host-evidenced transport mediation summary and verified per-attempt outcomes for a network Git execution.
@@ -2333,6 +2410,33 @@ type CommandInvokeResponse struct {
 	// Tool result text for completed MCP tool calls.
 	Output string              `json:"output,omitempty"`
 	Error  *CommandInvokeError `json:"error,omitempty"`
+}
+
+// CommandMessageRead
+type CommandMessageRead struct {
+	WorkerID string `json:"worker_id"`
+	Seq      int64  `json:"seq"`
+	// Whether the message body arrived whole, was cut, or had text replaced by a screening notice.
+	State string `json:"state"`
+	// Command that reads this one message whole. Present when the body was cut and fits one result.
+	ReadCommand string `json:"read_command,omitempty"`
+}
+
+// CommandMessageReads Unread worker messages in the delivered stdout. A message counts as read once a model answers a request that still carries this stdout unchanged.
+type CommandMessageReads struct {
+	// SHA-256 of the stdout text delivered with this result.
+	StdoutDigest string               `json:"stdout_digest"`
+	Messages     []CommandMessageRead `json:"messages"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CommandMessageReads) MarshalJSON() ([]byte, error) {
+	type wire CommandMessageReads
+	value := wire(v)
+	if value.Messages == nil {
+		value.Messages = []CommandMessageRead{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // CommandObservationStatus
@@ -2428,7 +2532,8 @@ type CommandProgramReceipt struct {
 	// Monotonic receipt trace revision for live snapshot reconciliation.
 	ActivityRevision int64 `json:"activity_revision,omitempty"`
 	// Model delivery windows and full retained stream references. Window positions refer to the screened stream; omitted bytes are not delivered evidence.
-	Outputs []CommandProgramOutputWindow `json:"outputs,omitempty"`
+	Outputs      []CommandProgramOutputWindow `json:"outputs,omitempty"`
+	MessageReads *CommandMessageReads         `json:"message_reads,omitempty"`
 }
 
 // CommandProgramReceiptPage
@@ -2495,7 +2600,7 @@ type CommandReceiptMatch struct {
 // CommandReceiptRow
 type CommandReceiptRow struct {
 	Index int `json:"index"`
-	// One JSON record without its line break. type is program, execution or node. A program record holds program, progress when recorded, activity for an activity scope, execution_count and node_count. An execution record holds program_id, activity_id for an activity scope, and execution. A node record holds program_id and node.
+	// One JSON record without its line break. type is program, execution, node or credited. A program record holds program, progress when recorded, activity for an activity scope, execution_count, node_count and credited_count. An execution record holds program_id, activity_id for an activity scope, and execution. A node record holds program_id and node. A credited record holds program_id and one credited range.
 	Text string `json:"text"`
 }
 
@@ -2514,6 +2619,14 @@ func (v CommandReceiptSearchPage) MarshalJSON() ([]byte, error) {
 		value.Matches = []CommandReceiptMatch{}
 	}
 	return literaljson.Marshal(value)
+}
+
+// CommandRelationGap
+type CommandRelationGap struct {
+	Relation string `json:"relation"`
+	Reason   string `json:"reason"`
+	// How much is missing; absent when the source does not know.
+	Count int64 `json:"count,omitempty"`
 }
 
 // CommandRevisionConflict Typed stale-destination fact from the destination owner. A conflict requires fresh preparation; it is never refreshed or replayed.
@@ -6322,7 +6435,7 @@ type ManagedSecret struct {
 	// True when the owning chat was deleted. The capability stays active for people to reveal, replace, promote, or revoke; no agent can spend it, because no chat can see it.
 	ChatDeleted bool   `json:"chat_deleted,omitempty"`
 	Name        string `json:"name"`
-	// Shell variable name bound in `command` and `verify` programs for this secret. Absent for cookie and token jars.
+	// Shell variable name bound in `command` programs for this secret. Absent for cookie and token jars.
 	Variable string `json:"variable,omitempty"`
 	Purpose  string `json:"purpose,omitempty"`
 	Scope    string `json:"scope"`
@@ -6870,13 +6983,13 @@ type OverlappingStandingWatch struct {
 
 // OverlayMergePlan
 type OverlayMergePlan struct {
-	PendingCount int `json:"pending_count"`
-	// Result handles in landing order.
-	PromoteSequence []string                 `json:"promote_sequence,omitempty"`
-	SharedPaths     []OverlayMergeSharedPath `json:"shared_paths,omitempty"`
-	// True when one or more entries have unread files, so overlaps with them are unknown.
-	OverlapsUnknown bool                    `json:"overlaps_unknown,omitempty"`
-	Entries         []OverlayMergePlanEntry `json:"entries,omitempty"`
+	// Reason the pending results are unavailable. No counts or paths accompany it.
+	Unreadable string `json:"unreadable,omitempty"`
+	// Names of workers whose pending results could not be read. The counts and paths cover the others.
+	UnreadableWorkers []string                 `json:"unreadable_workers,omitempty"`
+	PendingCount      int                      `json:"pending_count,omitempty"`
+	SharedPaths       []OverlayMergeSharedPath `json:"shared_paths,omitempty"`
+	Entries           []OverlayMergePlanEntry  `json:"entries,omitempty"`
 }
 
 // OverlayMergePlanEntry One worker's latest pending result.
@@ -6884,19 +6997,9 @@ type OverlayMergePlanEntry struct {
 	// Handle of the result.
 	OverlayID string `json:"overlay_id"`
 	// Name of the worker that delivered it.
-	Worker        string                 `json:"worker"`
-	AgentType     string                 `json:"agent_type,omitempty"`
-	ChangedPaths  []string               `json:"changed_paths,omitempty"`
-	CleanPaths    []string               `json:"clean_paths,omitempty"`
-	ConflictPaths []string               `json:"conflict_paths,omitempty"`
-	PromoteOrder  WorkerPromoteOrderKind `json:"promote_order,omitempty"`
-	// Handles of results that must land before this one is clean.
-	PromoteAfter []string `json:"promote_after,omitempty"`
-	// Handles of results this one must land before.
-	BlockedBy    []string `json:"blocked_by,omitempty"`
-	PreviewStale bool     `json:"preview_stale,omitempty"`
-	// True when this result's changed files could not be read; overlaps with it are unknown and it is omitted from promote_sequence.
-	FilesUnread bool `json:"files_unread,omitempty"`
+	Worker       string   `json:"worker"`
+	AgentType    string   `json:"agent_type,omitempty"`
+	ChangedPaths []string `json:"changed_paths,omitempty"`
 }
 
 // OverlayMergeSharedPath
@@ -7452,6 +7555,8 @@ type ProjectRemovalAssessment struct {
 	Extensions        []ProjectRemovalExtension `json:"extensions"`
 	// Active background commands running in this project that removing the project will terminate.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
+	// Whether the running background commands could be read. When unknown, background_processes is absent and commands may still be running.
+	BackgroundProcessesState ProjectRemovalCheckState `json:"background_processes_state,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -7513,6 +7618,8 @@ type ProjectRemovalRequest struct {
 	AssessmentToken  string   `json:"assessment_token"`
 	RemoveExtensions []string `json:"remove_extensions"`
 	Force            bool     `json:"force"`
+	// Canonical digest of reviewed in-flight dependents from a prior root_busy result; required when force=true and dependents are present.
+	DependentsDigest string `json:"dependents_digest,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -7541,8 +7648,14 @@ type ProjectRemovalResult struct {
 	Sessions          int                       `json:"sessions"`
 	Workers           int                       `json:"workers"`
 	Overlays          int                       `json:"overlays"`
+	// Paths or identifiers of open or unsaved documents that blocked an unforced removal.
+	DocumentPaths []string `json:"document_paths,omitempty"`
+	// Titles or identifiers of active or preparing chats that blocked an unforced removal.
+	SessionTitles []string `json:"session_titles,omitempty"`
 	// Running background commands in this project that blocked an unforced removal.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
+	// Canonical digest of the enumerated in-flight dependents when failure_code is root_busy.
+	DependentsDigest string `json:"dependents_digest,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -8661,6 +8774,8 @@ type ScanQueryResponse struct {
 	TotalMatch int                   `json:"total_match"`
 	Truncated  bool                  `json:"truncated,omitempty"`
 	NextCursor string                `json:"next_cursor,omitempty"`
+	// True when finding details for the scan were removed by retention or are otherwise unavailable, so an empty match list does not mean zero findings.
+	DetailsUnavailable bool `json:"details_unavailable,omitempty"`
 	// Findings fixed since the requested time, as they were last observed.
 	FixedFindings []SecurityFinding `json:"fixed_findings,omitempty"`
 }
@@ -11983,18 +12098,18 @@ type SyncEditorDocumentRequest struct {
 
 // TaskScope Job metadata describing one worker dispatch. Paths are optional focus
 // guidance and never an access, mutation, or promotion boundary.
-// BaseOverlayID, when set, declares this dispatch as a stacked overlay
-// based on another pending write overlay rather than primary. Stacked
-// overlays rebase when their parent is promoted, and are orphaned when
-// their parent is rejected.
+// A stacked overlay starts from another worker's pending changes.
+// It rebases when its parent lands and becomes orphaned when its
+// parent is rejected.
 type TaskScope struct {
 	Mode TaskScopeMode `json:"mode,omitempty"`
 	// Optional repo-relative focus globs
 	Paths []string `json:"paths,omitempty"`
-	// Optional. Names the parent write overlay this dispatch stacks on.
-	// Empty means "based on primary." Must be a non-terminal overlay
-	// (pending, applying, rebasing) on the same parent session, else
-	// spawn rejects with OVERLAY_BASE_MISSING or OVERLAY_BASE_NOT_PENDING.
+	// On a stored task, the job ID of the parent write overlay.
+	// An empty value selects the primary workspace. To stack a new task,
+	// pass the parent round's result_handle in the task tool's scope.
+	// The result must belong to this session and its merge must still
+	// be in flight.
 	BaseOverlayID string `json:"base_overlay_id,omitempty"`
 }
 
@@ -13209,6 +13324,8 @@ type WorkerCoverageGap struct {
 
 // WorkerDecisionRequest
 type WorkerDecisionRequest struct {
+	// Host-assigned durable identifier for this worker decision request
+	DecisionID     string             `json:"decision_id,omitempty"`
 	WorkerID       string             `json:"worker_id"`
 	ChildSessionID string             `json:"child_session_id"`
 	Question       string             `json:"question"`
@@ -13348,8 +13465,10 @@ type WorkerHistoryMessage struct {
 	Read      bool                   `json:"read"`
 	ReadState WorkerMessageReadState `json:"read_state"`
 	// When the recipient's model read the complete body; absent until read.
-	ReadAt    string `json:"read_at,omitempty"`
-	CreatedAt string `json:"created_at"`
+	ReadAt string `json:"read_at,omitempty"`
+	// Why the message could not be shown whole when read_state is blocked.
+	BlockedReason WorkerMessageBlockReason `json:"blocked_reason,omitempty"`
+	CreatedAt     string                   `json:"created_at"`
 }
 
 // WorkerHistoryResponse
@@ -13478,25 +13597,15 @@ func (v WorkerPolicyFeedback) MarshalJSON() ([]byte, error) {
 	return literaljson.Marshal(value)
 }
 
-// WorkerPromoteJobPathStatus
-type WorkerPromoteJobPathStatus struct {
-	WorkerID string                    `json:"worker_id"`
-	Paths    []WorkerPromotePathStatus `json:"paths,omitempty"`
-}
-
 // WorkerPromotePathStatus
 type WorkerPromotePathStatus struct {
-	Path         string                   `json:"path"`
-	Status       WorkerPromotePathOutcome `json:"status"`
-	Reason       string                   `json:"reason,omitempty"`
-	HunkCount    int                      `json:"hunk_count,omitempty"`
-	PromoteOrder WorkerPromoteOrderKind   `json:"promote_order,omitempty"`
-	// Handles of results that must land before this path is clean.
-	PromoteAfter []string `json:"promote_after,omitempty"`
-	// Handles of results this path must land before.
-	BlockedBy        []string                  `json:"blocked_by,omitempty"`
-	PromoteOrderNote string                    `json:"promote_order_note,omitempty"`
-	ConflictTier     WorkerPromoteConflictTier `json:"conflict_tier,omitempty"`
+	Path      string                   `json:"path"`
+	Status    WorkerPromotePathOutcome `json:"status"`
+	Reason    string                   `json:"reason,omitempty"`
+	HunkCount int                      `json:"hunk_count,omitempty"`
+	// Handles of pending results that also change this path or a containing or contained entry.
+	OverlapOverlayIDs []string                  `json:"overlap_overlay_ids,omitempty"`
+	ConflictTier      WorkerPromoteConflictTier `json:"conflict_tier,omitempty"`
 }
 
 // WorkerReportAcceptance Host-accepted worker report retained with its successful submitting invocation.
@@ -13533,16 +13642,6 @@ type WorkerResultBriefingTarget struct {
 	ResultHandle string `json:"result_handle"`
 }
 
-// WorkerSiblingsUnread Pending results whose changes or handles could not be read for ordering.
-type WorkerSiblingsUnread struct {
-	// Known result handles with incomplete information.
-	Results []string `json:"results,omitempty"`
-	// Number left unnamed, including results whose handles could not be read.
-	Omitted int `json:"omitted,omitempty"`
-	// True when the pending list itself was unavailable. No count is given.
-	ListUnread bool `json:"list_unread,omitempty"`
-}
-
 // WorkerSummaryMeta
 type WorkerSummaryMeta struct {
 	SourceContext  *SourceContext `json:"source_context,omitempty"`
@@ -13566,6 +13665,17 @@ type WorkerSummaryMeta struct {
 	DecisionRequest *WorkerDecisionRequest `json:"decision_request,omitempty"`
 	// Structured worker completion block.
 	Envelope string `json:"envelope"`
+}
+
+// WorkerUnknownOverlap Pending results whose changes or handles could not be determined.
+type WorkerUnknownOverlap struct {
+	// The pending results could not be listed. No count is available.
+	ListUnread bool     `json:"list_unread,omitempty"`
+	Workers    []string `json:"workers,omitempty"`
+	// Worker names in the full result that were left out of this summary.
+	WorkersOmitted int `json:"workers_omitted,omitempty"`
+	// Results without an available name or handle.
+	UnnamedCount int `json:"unnamed_count,omitempty"`
 }
 
 // WorkerWorkspaceChangeSummary Summary of changed and deleted files in a disclosed worker workspace.

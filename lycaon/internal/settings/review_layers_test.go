@@ -58,7 +58,7 @@ func TestReviewStoreLayeredSnapshotAndRevisionReconciliation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Snapshot before edit: %v", err)
 		}
-		if err := store.PutScoped(llm.SettingsScopeProject, proj, ReviewConfig{ReviewPaths: nextPaths}, cur.Revision); err != nil {
+		if _, err := store.PutScoped(llm.SettingsScopeProject, proj, ReviewConfig{ReviewPaths: nextPaths}, cur.Revision); err != nil {
 			t.Fatalf("PutScoped: %v", err)
 		}
 	}
@@ -87,7 +87,7 @@ func TestReviewStoreLayeredSnapshotAndRevisionReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read after concurrent PutScoped: %v", err)
 	}
-	err = store.PutScoped(
+	_, err = store.PutScoped(
 		llm.SettingsScopeProject,
 		proj,
 		ReviewConfig{ReviewPaths: []ContentReviewRule{{Tool: "write", Path: "src/a.ts"}}},

@@ -69,4 +69,20 @@ describe("agent presence store", () => {
     expect(agentPresenceFor(PROJECT).size).toBe(0);
     expect(agentPresenceFor("project-2").size).toBe(1);
   });
+
+  it("drops a late resync answer for a project removed while the request was in flight", async () => {
+    let resolveSnapshot!: (snapshot: AgentPresenceSnapshot) => void;
+    const client = stubClient({
+      getAgentPresence: () => new Promise<AgentPresenceSnapshot>((resolve) => { resolveSnapshot = resolve; }),
+    });
+    const pending = resyncAgentPresence(client, PROJECT);
+    retainAgentPresenceProject("project-2");
+    resolveSnapshot({
+      project_id: PROJECT,
+      revision: 3,
+      sessions: [presence("s1", "stale-project.ts")],
+    });
+    await pending;
+    expect(agentPresenceFor(PROJECT).size).toBe(0);
+  });
 });

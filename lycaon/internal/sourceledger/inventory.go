@@ -248,15 +248,11 @@ func (s *Inventory) inventoryStateReusable(state InventoryState, roots []RootSpe
 	if sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots)) {
 		return true
 	}
-	if state.CompletedAt.IsZero() {
-		return false
-	}
 	now := time.Now()
 	if s.inventoryNow != nil {
 		now = s.inventoryNow()
 	}
-	age := now.UTC().Sub(state.CompletedAt.UTC())
-	return age >= 0 && age < repochange.CoverageRevalidationInterval
+	return !repochange.WatchCoverage{}.RevalidationDue(state.CompletedAt, now)
 }
 
 // settleInventoryJob retires the job once the pass that just ran was for the

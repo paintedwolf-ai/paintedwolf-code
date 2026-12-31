@@ -135,6 +135,7 @@ CONTROLLER_INPUTS = (
     "packaging/release-platforms.json",
     "Taskfile.yml",
     "scripts/verification-plan.json",
+    "lycaon/internal/scan/installed/fixtures.go",
 )
 
 
@@ -224,6 +225,8 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
         raise ValueError("fresh native installation failed; retained transaction requires recovery review")
     binding = bind(final, source, artifact_id, file_root, install_root, nix_program)
     binding['execution_nonce'] = execution_nonce
+    binding['environment_id'] = environment_id
+    binding['variant_id'] = variant_id
     execution = evidence.ExecutionBinding(
         format_version=1,
         execution_nonce=execution_nonce,
@@ -243,9 +246,13 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
         binding["case_inputs"] = case_inputs
     if transaction is not None:
         binding["installation_transaction"] = transaction
+    if transaction is not None or (artifact.get("identity") or {}).get("kind") == "nix-closure":
         binding["execution_nonce"] = execution_nonce
-        from ..installed_cases.desktop import prepare_first_launch
-        binding["first_launch_transaction"] = prepare_first_launch(binding, retained)
+        from ..installed_cases.desktop import ExistingProfilePrecludesFirstLaunch, prepare_first_launch
+        try:
+            binding["first_launch_transaction"] = prepare_first_launch(binding, retained)
+        except ExistingProfilePrecludesFirstLaunch as error:
+            binding["first_launch_unavailable_reason"] = str(error)
     facts, observations = collect(environments[environment_id], binding, guest, variant["display"]["protocol"])
     if facts.keys() != set(catalog["recorded_environment_facts"]):
         raise ValueError("installed environment collector differs from the selected catalog")

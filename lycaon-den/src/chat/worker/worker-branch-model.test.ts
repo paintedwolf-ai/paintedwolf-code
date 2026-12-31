@@ -55,6 +55,8 @@ describe("worker-branch-model", () => {
       merge_status: "merged",
     };
     expect(workerShowsAcceptedBranchEdits(merged)).toBe(true);
+    // A rewind takes the files back but leaves the merge on record.
+    expect(workerShowsAcceptedBranchEdits({ ...merged, result_disposition: "undone" })).toBe(false);
     expect(workerOverlayOpen(merged)).toBe(false);
   });
 

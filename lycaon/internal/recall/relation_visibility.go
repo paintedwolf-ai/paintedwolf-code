@@ -15,12 +15,14 @@ type endpoint struct{ path, rootID string }
 func (o observation) endpoints() []endpoint {
 	places := []endpoint{{o.path, o.rootID}}
 	add := func(path string) {
-		root, other := o.details.PathRoots[path]
-		if !other {
-			root = o.rootID
+		roots := o.details.PathRoots[path]
+		if len(roots) == 0 {
+			roots = []string{o.rootID}
 		}
-		if place := (endpoint{path, root}); !slices.Contains(places, place) {
-			places = append(places, place)
+		for _, root := range roots {
+			if place := (endpoint{path, root}); !slices.Contains(places, place) {
+				places = append(places, place)
+			}
 		}
 	}
 	for _, path := range o.details.PathsTouched {

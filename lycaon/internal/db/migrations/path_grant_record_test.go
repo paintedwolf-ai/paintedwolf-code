@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db/migrations"
+	"github.com/lycaon/lycaon/internal/db/migrations/grantrewrite"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -265,7 +267,7 @@ func TestI7DBRowRewritePreservesExactCoverage(t *testing.T) {
 		testutil.FailErr(t, "rel home", err)
 		out := []spellingCase{
 			{label: "canonical", raw: p},
-			{label: "dotdot", raw: filepath.Join(dotdotPivot, "..", relHome)},
+			{label: "dotdot", raw: dotdotPivot + string(filepath.Separator) + ".." + string(filepath.Separator) + relHome},
 			{label: "tilde", raw: "~/" + filepath.ToSlash(relHome)},
 		}
 		if isDir {
@@ -310,8 +312,12 @@ func TestI7DBRowRewritePreservesExactCoverage(t *testing.T) {
 				t.Run(spec.name+"/"+filepath.Base(anchor)+"/"+sp.label, func(t *testing.T) {
 					db := openPathGrantMigrationFixtureDB(t)
 					grantID := fmt.Sprintf("grant_%d_%d_%d", si, ai, spi)
+					seedJSON := spec.buildJSON(grantID, sp.raw)
+					if sp.label == "dotdot" && !strings.Contains(seedJSON, "..") {
+						t.Fatalf("dotdot spelling lost parent segment before insert: %s", seedJSON)
+					}
 					_, err := db.Exec(`INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at) VALUES ('chat-1', ?, 'cp-1', ?, '2026-10-01T00:00:00Z')`,
-						grantID, spec.buildJSON(grantID, sp.raw))
+						grantID, seedJSON)
 					testutil.FailErr(t, "insert old chat_grant", err)
 
 					tx, err := db.BeginTx(t.Context(), nil)
@@ -427,9 +433,12 @@ func TestPathGrantRecordMigrationDeduplicatesRewritesNativeBodyAndEnforcesCheck(
 	if strings.Contains(newOpOption, "read_path_chat") || !strings.Contains(newOpOption, `"access":"read"`) {
 		t.Fatalf("approval_operation option_json not rewritten: %s", newOpOption)
 	}
+	if strings.Contains(newOpBody, "write_root_chat") || !strings.Contains(newOpBody, `"access"`) {
+		t.Fatalf("approval_operation authority_body not rewritten: %s", newOpBody)
+	}
 	wantOpSum := sha256.Sum256([]byte(newOpBody))
-	if newOpDigest != hex.EncodeToString(wantOpSum[:]) {
-		t.Fatalf("approval_operation authority_digest mismatch: got %s, want %x", newOpDigest, wantOpSum)
+	if newOpDigest != hex.EncodeToString(wantOpSum[:]) || newOpDigest == oldDigest {
+		t.Fatalf("approval_operation authority_digest mismatch: got %s, want %x (changed from %s)", newOpDigest, wantOpSum, oldDigest)
 	}
 
 	testutil.FailErr(t, "read display-only approval operation", db.QueryRow(`SELECT option_json, authority_digest, authority_body FROM approval_operations WHERE checkpoint_id = 'cp-display-only'`).Scan(&newOpOption, &newOpDigest, &newOpBody))
@@ -454,4 +463,103 @@ func TestPathGrantRecordMigrationDeduplicatesRewritesNativeBodyAndEnforcesCheck(
 		hitl.AuthorityTrustDestination: true,
 	}
 	requireAuthorityVocabularyCoverage(t, covered)
+}
+
+func TestPathGrantRecordDeduplicatesExpandedPathsAcrossSameCheckpoint(t *testing.T) {
+	type grantRow struct {
+		chat, cp, id, kind, path, access string
+	}
+	readRows := func(t *testing.T, db *sql.DB) []grantRow {
+		t.Helper()
+		rows, err := db.Query(`SELECT chat_session_id, checkpoint_id, id, delta_json FROM chat_grants ORDER BY chat_session_id, checkpoint_id, id`)
+		testutil.FailErr(t, "query chat_grants", err)
+		defer func() { _ = rows.Close() }()
+		var out []grantRow
+		for rows.Next() {
+			var chat, cp, id, deltaJSON string
+			testutil.FailErr(t, "scan chat_grant", rows.Scan(&chat, &cp, &id, &deltaJSON))
+			var d struct {
+				Kind  string `json:"kind"`
+				Grant struct {
+					Predicate struct {
+						Path struct {
+							Path   string `json:"path"`
+							Access string `json:"access"`
+						} `json:"path"`
+					} `json:"predicate"`
+				} `json:"grant"`
+			}
+			testutil.FailErr(t, "decode delta_json", json.Unmarshal([]byte(deltaJSON), &d))
+			out = append(out, grantRow{
+				chat: chat, cp: cp, id: id, kind: d.Kind,
+				path: d.Grant.Predicate.Path.Path, access: d.Grant.Predicate.Path.Access,
+			})
+		}
+		testutil.FailErr(t, "iter chat_grants", rows.Err())
+		return out
+	}
+
+	for _, tc := range []struct {
+		name            string
+		multiID, soloID string
+		soloGeneric     bool
+		wantWinnerB     string
+	}{
+		{"multi_before_solo", "grant_1", "grant_2", false, grantrewrite.DerivedExtraGrantID("grant_1", 1)},
+		{"solo_before_multi", "grant_2", "grant_1", false, "grant_1"},
+		{"multi_with_generic_solo", "grant_1", "grant_2", true, "grant_2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := openPathGrantMigrationFixtureDB(t)
+			root := pathgrant.Canonical(t.TempDir())
+			pathA := filepath.Join(root, "a.txt")
+			pathB := filepath.Join(root, "b.txt")
+
+			multiDelta := fmt.Sprintf(`{"kind":"read_path_chat","chat_session_id":"chat-1","read_paths":[%q,%q],"grant":{"id":%q,"scope":"chat","predicate":{"category":"read_path","pattern":%q}}}`, pathA, pathB, tc.multiID, pathA)
+			var soloDelta string
+			if tc.soloGeneric {
+				soloDelta = fmt.Sprintf(`{"kind":"generic_grant","grant":{"id":%q,"scope":"chat","chat_session_id":"chat-1","predicate":{"category":"path","pattern":%q,"path":{"path":%q,"access":"read","tree":false}}}}`, tc.soloID, pathB, pathB)
+			} else {
+				soloDelta = fmt.Sprintf(`{"kind":"read_path_chat","chat_session_id":"chat-1","read_paths":[%q],"grant":{"id":%q,"scope":"chat","predicate":{"category":"read_path","pattern":%q}}}`, pathB, tc.soloID, pathB)
+			}
+			otherCPDelta := fmt.Sprintf(`{"kind":"read_path_chat","chat_session_id":"chat-1","read_paths":[%q],"grant":{"id":"grant_other_cp","scope":"chat","predicate":{"category":"read_path","pattern":%q}}}`, pathB, pathB)
+			otherChatDelta := fmt.Sprintf(`{"kind":"read_path_chat","chat_session_id":"chat-2","read_paths":[%q],"grant":{"id":"grant_other_chat","scope":"chat","predicate":{"category":"read_path","pattern":%q}}}`, pathB, pathB)
+
+			for _, seed := range []struct{ chat, id, cp, delta string }{
+				{"chat-1", tc.multiID, "cp-same", multiDelta},
+				{"chat-1", tc.soloID, "cp-same", soloDelta},
+				{"chat-1", "grant_other_cp", "cp-other", otherCPDelta},
+				{"chat-2", "grant_other_chat", "cp-same", otherChatDelta},
+			} {
+				_, err := db.Exec(`INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at) VALUES (?, ?, ?, ?, '2026-10-01T00:00:00Z')`,
+					seed.chat, seed.id, seed.cp, seed.delta)
+				testutil.FailErr(t, "seed "+seed.id, err)
+			}
+
+			tx, err := db.BeginTx(t.Context(), nil)
+			testutil.FailErr(t, "begin", err)
+			testutil.FailErr(t, "apply PathGrantRecord", migrations.PathGrantRecord().Apply(t.Context(), tx))
+			testutil.FailErr(t, "commit", tx.Commit())
+
+			got := readRows(t, db)
+			want := []grantRow{
+				{chat: "chat-1", cp: "cp-other", id: "grant_other_cp", kind: "generic_grant", path: pathB, access: "read"},
+				{chat: "chat-1", cp: "cp-same", id: tc.multiID, kind: "generic_grant", path: pathA, access: "read"},
+				{chat: "chat-1", cp: "cp-same", id: tc.wantWinnerB, kind: "generic_grant", path: pathB, access: "read"},
+				{chat: "chat-2", cp: "cp-same", id: "grant_other_chat", kind: "generic_grant", path: pathB, access: "read"},
+			}
+			slices.SortFunc(want, func(a, b grantRow) int {
+				if a.chat != b.chat {
+					return strings.Compare(a.chat, b.chat)
+				}
+				if a.cp != b.cp {
+					return strings.Compare(a.cp, b.cp)
+				}
+				return strings.Compare(a.id, b.id)
+			})
+			if !slices.Equal(got, want) {
+				t.Fatalf("remaining rows =\n  %+v\nwant =\n  %+v", got, want)
+			}
+		})
+	}
 }

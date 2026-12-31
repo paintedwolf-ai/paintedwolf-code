@@ -611,4 +611,12 @@ func TestApprovalNativeTargetOrigin(t *testing.T) {
 	if got := capture.Invocation.NativePathTargets; !slices.Equal(got, []hitl.NativePathTarget{{Path: "site"}, {Path: "site/index.html"}, {Path: "downloads", Write: true}}) {
 		t.Fatalf("page authority changed: %+v", got)
 	}
+	emptyEval := boundary.preInvokePolicyContext("capture_page", "fixture", map[string]any{"url": "https://example.invalid"}, tc, confine.Request{})
+	if emptyEval.NativePathTargets == nil || len(emptyEval.NativePathTargets) != 0 {
+		t.Fatalf("declared empty policy targets = %#v, want non-nil empty slice", emptyEval.NativePathTargets)
+	}
+	emptyCapture := proposedActionFromPolicy(emptyEval)
+	if emptyCapture.Invocation.NativePathTargets == nil || len(emptyCapture.Invocation.NativePathTargets) != 0 {
+		t.Fatalf("declared empty action targets = %#v, want non-nil empty slice", emptyCapture.Invocation.NativePathTargets)
+	}
 }

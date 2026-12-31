@@ -30,8 +30,7 @@ import (
 // directory frame and returns the reviewed form; it runs nothing.
 type NativeOperation struct {
 	Tool string
-	// ClosedForms keeps unsupported owner forms as typed refusals instead of launching externally.
-	ClosedForms bool
+	// DisallowGap refuses argv that policy bars from its installed program.
 	DisallowGap func(commandprogram.Fields) bool
 	// SecretSlots are the review argument slots where this command form
 	// carries managed-secret references to its owner; elsewhere they refuse.
@@ -73,6 +72,9 @@ type NativePrepared struct {
 	// Release frees any admitted resources retained by the prepared invocation
 	// across start/approval refusals and owner completion.
 	Release func()
+	// BoundOnce marks a form bound to running programs. Binding its words
+	// again after an approval could name others than the card did.
+	BoundOnce bool
 	// LaunchesConfined marks a form whose owner starts a confined process; it
 	// is admitted with the call's launch capabilities, as an external launch is.
 	LaunchesConfined bool
@@ -88,6 +90,10 @@ type ProgramOwners struct {
 	BindFileIO      BindFileIO
 	Builtins        func(BuiltinPorts) (builtins map[string]commandprogram.OperationDispatcher, release func(), err error)
 	DeclareLaunch   func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
+	// SettleInvocation runs once at outer invocation end (after program
+	// evaluation and supervised jobs finish) so deferred request effects
+	// surface outcomes and errors through the command result.
+	SettleInvocation func(context.Context) error
 }
 
 // BuiltinPorts are one program's resources for in-process utility owners.
@@ -351,11 +357,12 @@ func (d *ProgramDispatcher) invokeBuiltin(ctx context.Context, spec toolcontract
 // the literal argv and directory it will run with, then launches it once.
 func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	external := toolcontract.ExternalLaunchForm()
+	// A refusal names the command as written, which may reach here without the launch form.
+	command := external
+	if len(request.Argv) > 0 && request.Argv[0].Value != "" {
+		command = request.Argv[0].Value
+	}
 	if d.run.tc.Source.AskMode {
-		command := external
-		if len(request.Argv) > 0 && request.Argv[0].Value != "" {
-			command = request.Argv[0].Value
-		}
 		reject := tools.AskModeReject("command")
 		reject.Data["command"] = command
 		reject.Data["reason"] = "external_exec"
@@ -377,7 +384,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	}
 	spec := d.run.commands[external]
 	if reader, only := d.run.recordsOnly(ctx); only {
-		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(external, reader), streams))
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(command, reader), streams))
 	}
 	argv := externalArgv(request.Argv.Values())
 	if len(argv) == 0 {
@@ -464,7 +471,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 // refuseUnimplemented runs a catalogued name with no host owner here as its
 // installed program, recorded as a native gap; without one it refuses.
 func (d *ProgramDispatcher) refuseUnimplemented(ctx context.Context, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
-	if d.GapLaunchable(request) {
+	if d.installedLaunchable(request) {
 		request.Gap = &toolcontract.NativeGap{Command: spec.Name, Code: policycode.CommandNativeFormUnsupported.String()}
 		return d.invokeExternal(ctx, request, streams)
 	}
@@ -571,11 +578,17 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	inputs := d.run.nativeArguments(review.Arguments(), operationDef.Facts().Contract, autoLoopback)
 	expectedMode := prepared.Mode
 	var disclosed *NativePrepared
+	var ownedReleases []func()
 	defer func() {
-		if disclosed != nil && disclosed.Release != nil {
-			disclosed.Release()
+		for i := len(ownedReleases) - 1; i >= 0; i-- {
+			ownedReleases[i]()
 		}
 	}()
+	ownRelease := func(rel func()) {
+		if rel != nil {
+			ownedReleases = append(ownedReleases, sync.OnceFunc(rel))
+		}
+	}
 	stage := d.stage(request, operationDef.Facts().Identity, request.Argv.Values())
 	stage.DatabaseBatch = prepared.DatabaseBatch
 	effect := toolexecution.NativeEffect{
@@ -596,15 +609,16 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 			var actual NativePrepared
 			if disclosed != nil {
 				actual = *disclosed
+			} else if prepared.BoundOnce {
+				actual = prepared
+				actual.Review = review
 			} else {
 				actual, err = operation.Prepare(ctx, frame, d, prepareReq)
 				if err != nil {
 					return toolexecution.PreparedNativeEffect{}, err
 				}
+				ownRelease(actual.Release)
 				if err := checkPhysicalTargets(frame, actual.Review.PathTargets); err != nil {
-					if actual.Release != nil {
-						actual.Release()
-					}
 					return toolexecution.PreparedNativeEffect{}, err
 				}
 				actual.Review.OperationID = operationDef.Facts().Identity
@@ -616,52 +630,31 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 				actualMode = mode
 			}
 			if err := d.checkPreparedPolicy(ctx, admitted, spec, actualMode, request, frame.Cwd(), actual.Review); err != nil {
-				if disclosed == nil && actual.Release != nil {
-					actual.Release()
-				}
 				return toolexecution.PreparedNativeEffect{}, err
 			}
 			if actual.DatabaseBatch != prepared.DatabaseBatch {
-				if disclosed == nil && actual.Release != nil {
-					actual.Release()
-				}
 				return toolexecution.PreparedNativeEffect{}, fmt.Errorf("native database batch changed after approval")
 			}
 			if prepared.DeferredSource && disclosed == nil && !reflect.DeepEqual(actual.Review.PathTargets, review.PathTargets) {
 				prior := actual.Review
 				prior.PathTargets = review.PathTargets
 				if !reflect.DeepEqual(prior, review) || !slices.Equal(actual.LoopbackPorts, prepared.LoopbackPorts) || actual.Tool != prepared.Tool || actual.Command != prepared.Command {
-					if actual.Release != nil {
-						actual.Release()
-					}
 					return toolexecution.PreparedNativeEffect{}, fmt.Errorf("native source binding changed after approval")
 				}
 				for _, target := range review.PathTargets {
 					if !slices.Contains(actual.Review.PathTargets, target) {
-						if actual.Release != nil {
-							actual.Release()
-						}
 						return toolexecution.PreparedNativeEffect{}, fmt.Errorf("native source removed an approved path target")
 					}
 				}
 				newMode := selectEffectMode(spec, actual.Mode)
 				newBound, bindErr := d.bindOperation(ctx, operationDef, spec, newMode, request)
 				if bindErr != nil {
-					if actual.Release != nil {
-						actual.Release()
-					}
 					return toolexecution.PreparedNativeEffect{}, bindErr
 				}
 				if actual.RecordSourceRead == nil {
-					if actual.Release != nil {
-						actual.Release()
-					}
 					return toolexecution.PreparedNativeEffect{}, fmt.Errorf("deferred native source has no revision recorder")
 				}
 				if err := actual.RecordSourceRead(ctx); err != nil {
-					if actual.Release != nil {
-						actual.Release()
-					}
 					return toolexecution.PreparedNativeEffect{}, err
 				}
 				disclosed = &actual
@@ -674,9 +667,6 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 				return toolexecution.PreparedNativeEffect{}, fmt.Errorf("native binding changed after approval")
 			}
 			return toolexecution.PreparedNativeEffect{Operation: bound, CheckAdmission: actual.CheckAdmission, InvokeOwner: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-				if disclosed == nil && actual.Release != nil {
-					defer actual.Release()
-				}
 				if err := d.checkPreparedPolicy(ctx, tc, spec, actualMode, request, frame.Cwd(), actual.Review); err != nil {
 					return ownerFailure(err), err
 				}
@@ -755,6 +745,9 @@ func (d *ProgramDispatcher) prepareChildFailure(streams commandprogram.Streams, 
 		}
 		d.writeStatementRefusal(streams, command, cause)
 		return refusedResult(reject.Code), cause
+	}
+	if errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}, cause
 	}
 	return refusedResult(policycode.CommandOperandInvalid), cause
 }

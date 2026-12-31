@@ -1,9 +1,11 @@
 package inject
 
 import (
+	"context"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 
@@ -55,7 +57,7 @@ type executionStateProjection struct {
 
 // projectExecutionState is a pure read of a canonical window, so ages depend
 // only on durable rows and never on what the prompt history retained.
-func projectExecutionState(window []api.Message, declared string) executionStateProjection {
+func projectExecutionState(ctx context.Context, window []api.Message, declared string) executionStateProjection {
 	messages := window[api.UserIntentBoundary(window):]
 	ages := executionBatchAges(messages)
 	var operations, executions []executionStateRow
@@ -67,7 +69,7 @@ func projectExecutionState(window []api.Message, declared string) executionState
 		if message.Role != api.MessageRoleTool || !pairedExecutionReceipt(result) {
 			continue
 		}
-		row := newExecutionStateRow(result, ages[executionBatchID(result)], declared)
+		row := newExecutionStateRow(ctx, result, ages[executionBatchID(result)], declared)
 		row.lastFileChangeSettledAt = latestFileChangeSettledAt
 		row.missingFileChangeTime = missingFileChangeTime
 		if row.completed && row.Invoked {
@@ -121,7 +123,7 @@ func projectExecutionState(window []api.Message, declared string) executionState
 	return projection
 }
 
-func newExecutionStateRow(result *api.ToolResult, age int, declared string) executionStateRow {
+func newExecutionStateRow(ctx context.Context, result *api.ToolResult, age int, declared string) executionStateRow {
 	receipt := result.Invocation
 	row := executionStateRow{
 		Tool: receipt.Tool, CallID: receipt.ToolCallID, Status: string(receipt.Status),
@@ -151,11 +153,8 @@ func newExecutionStateRow(result *api.ToolResult, age int, declared string) exec
 	if row.Command == "" && result.CommandProgram != nil {
 		row.Command = quotedExecutionValue(commandProgramSubject(result.CommandProgram))
 	}
-	requested, _ := result.ToolArgs["verification"].(bool)
-	row.check = receipt.Tool == toolcontract.ToolVerify || requested
-	if receipt.Tool == toolcontract.ToolVerify && row.rawCommand == "" && result.ToolArgs["pipeline"] == nil {
-		// An empty verify command runs the declared project check.
-		row.rawCommand = declared
+	if text, stated := commandprogram.RecordedCheck(ctx, receipt.Tool, result.ToolArgs, declared); stated {
+		row.rawCommand, row.check = text, true
 	}
 	for _, feedback := range result.Feedback {
 		if feedback.Code == policycode.CommandNotFound.String() {

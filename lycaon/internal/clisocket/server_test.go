@@ -48,14 +48,16 @@ func newServer(projects []project.Project) (*Server, *fakePublisher) {
 	return &Server{projects: fakeProjects{projects: projects}, publish: pub}, pub
 }
 
-// shortConfigDir stays within the socket path limit.
+// shortConfigDir isolates host storage and stays within the socket path limit.
 func shortConfigDir(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "cs") //nolint:usetesting // Short socket path.
 	testutil.FailErr(t, "temp config dir", err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	t.Setenv(configdir.EnvConfigDir, dir)
-	return dir
+	testutil.UseHome(t, dir)
+	config, err := configdir.UserConfigDir()
+	testutil.FailErr(t, "create config dir", err)
+	return config
 }
 
 func TestHandleListSortsMostRecentFirst(t *testing.T) {

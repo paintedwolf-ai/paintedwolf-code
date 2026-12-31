@@ -125,7 +125,7 @@ def list_descendant_pids(root_pids: set[int]) -> set[int]:
         return set()
     sys_name = platform.system()
     cmd = ["ps", "-eo", "pid,ppid"] if sys_name == "Linux" else ["ps", "-Ao", "pid,ppid"]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=True)
     children: dict[int, list[int]] = {}
     for line in proc.stdout.splitlines()[1:]:
         parts = line.split()
@@ -146,7 +146,7 @@ def list_descendant_pids(root_pids: set[int]) -> set[int]:
 def scan_competing_processes(ignore_pids: set[int]) -> list[dict]:
     sys_name = platform.system()
     cmd = ["ps", "-eo", "pid,pcpu,user,args"] if sys_name == "Linux" else ["ps", "-Ao", "pid,pcpu,user,args"]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=True)
     ignored = list_descendant_pids(ignore_pids | {os.getpid(), os.getppid()})
     found = []
     for line in proc.stdout.splitlines()[1:]:

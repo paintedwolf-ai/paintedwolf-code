@@ -45,8 +45,8 @@ type commandProgramSession struct {
 	dir     string
 	project string
 	session string
-	// job is the worker job behind the session, when it is a worker's.
-	job string
+	// jobID is the worker job behind the session, when it is a worker's.
+	jobID string
 }
 
 // newProgramHost builds the host, optionally with an approval posture.
@@ -89,9 +89,14 @@ func (p *programHost) programWithoutProgress(t *testing.T, program, approvals st
 
 // programModel answers "run the program" with one command call.
 func programModel(args map[string]any) modelcall.LLMClient {
+	return programModelCall("program-1", args)
+}
+
+// programModelCall is programModel for a call with that ID.
+func programModelCall(id string, args map[string]any) modelcall.LLMClient {
 	return llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
 		Pattern:      "run the program",
-		ToolCalls:    []llm.MockToolCall{{ID: "program-1", Name: "command", Args: args}},
+		ToolCalls:    []llm.MockToolCall{{ID: id, Name: "command", Args: args}},
 		FollowUpText: "Program finished.",
 	}}})
 }
@@ -137,10 +142,13 @@ func (p *programHost) withClientIn(t *testing.T, folders []string, open string, 
 	wiring.AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 	run, err := h.Workflows.Manager.Store.Runs.ActiveBySession(t.Context(), sess.ID)
 	testutil.FailErr(t, "active run", err)
-	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
-	testutil.FailErr(t, "get scaffold vars", err)
-	delete(vars, "content_review")
-	testutil.FailErr(t, "clear root content_review", h.Workflows.Manager.Store.State.UpdateVars(t.Context(), run, open, vars))
+	// An Ask session binds no workflow run.
+	if run != nil {
+		vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
+		testutil.FailErr(t, "get scaffold vars", err)
+		delete(vars, "content_review")
+		testutil.FailErr(t, "clear root content_review", h.Workflows.Manager.Store.State.UpdateVars(t.Context(), run, open, vars))
+	}
 	h.Server.Admin.Capabilities.Access.Gate.PutAskQuiet(hitl.AskQuiet{
 		ChatSessionID: sess.ID,
 		Key:           string(wire.GateUnobservedChannel) + ":unconfined",
@@ -150,8 +158,8 @@ func (p *programHost) withClientIn(t *testing.T, folders []string, open string, 
 }
 
 func (s *commandProgramSession) prompt(ctx context.Context) error {
-	if s.job != "" {
-		ctx = workercontext.WithJob(ctx, s.job)
+	if s.jobID != "" {
+		ctx = workercontext.WithJob(ctx, s.jobID)
 	}
 	_, err := s.h.Sessions.Manager.Submissions.Prompt(ctx, s.session, "run the program")
 	return err
@@ -161,6 +169,24 @@ func (s *commandProgramSession) prompt(ctx context.Context) error {
 // approval the host announces for this session, with the prompt's result.
 func (s *commandProgramSession) promptUntilApproval(t *testing.T) (wire.CheckpointEvent, <-chan error) {
 	t.Helper()
+	checkpoint, done := s.promptOrApproval(t)
+	if checkpoint.ID == "" {
+		err := <-done
+		msgs, readErr := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
+		testutil.FailErr(t, "read transcript", readErr)
+		var results []string
+		for _, msg := range msgs {
+			if msg.ToolResult != nil {
+				results = append(results, msg.ToolResult.Content)
+			}
+		}
+		t.Fatalf("prompt ended before an approval was announced: %v; results: %q", err, results)
+	}
+	return checkpoint, done
+}
+
+func (s *commandProgramSession) promptOrApproval(t *testing.T) (wire.CheckpointEvent, <-chan error) {
+	t.Helper()
 	stream, unsubscribe, err := s.h.Events.Subscribe(t.Context(), events.Subscription{Project: s.project, Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe to checkpoints", err)
 	defer unsubscribe()
@@ -169,7 +195,8 @@ func (s *commandProgramSession) promptUntilApproval(t *testing.T) (wire.Checkpoi
 	for {
 		select {
 		case err := <-done:
-			t.Fatalf("prompt ended before an approval was announced: %v", err)
+			done <- err
+			return wire.CheckpointEvent{}, done
 		case env := <-stream:
 			if env.Topic != wire.EventTopicCheckpoint {
 				continue

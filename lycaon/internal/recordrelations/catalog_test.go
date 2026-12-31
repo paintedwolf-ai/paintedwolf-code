@@ -121,7 +121,7 @@ func compiledTables() map[Name]Table {
 }
 
 func compiledVocabulary() Vocabulary {
-	v := Vocabulary{Owners: map[string]bool{}, Tools: map[string]bool{}, EvidenceKinds: map[string]bool{}}
+	v := Vocabulary{Owners: map[string]bool{}, Tools: map[string]bool{}, HasCard: func(string) bool { return true }, EvidenceKinds: map[string]bool{}}
 	for _, r := range compiled {
 		v.Owners[r.Owner] = true
 		v.Tools[r.RequiresTool] = true
@@ -270,5 +270,23 @@ func TestGrantsRowValidatesStateOnRead(t *testing.T) {
 	}
 	if _, _, err := invalid.ReadRows(t.Context(), Grants, Request{}); err == nil {
 		t.Fatal("unlisted grant state was accepted")
+	}
+}
+
+func TestRelationExamplePutsEachRequiredValueInItsOwnColumn(t *testing.T) {
+	rel := Relation{
+		Name: "multi_req",
+		Requires: []Require{
+			{Column: "target_a", From: Source{Relation: "src_one", Column: "col_a", Order: "seq"}},
+			{Column: "target_b", From: Source{Relation: "src_one", Column: "col_b", Order: "seq"}},
+			{Column: "target_c", From: Source{Relation: "src_two", Column: "col_c", Order: "ts"}},
+		},
+	}
+	want := "SELECT r.* FROM " +
+		"(SELECT col_a AS v0, col_b AS v1 FROM src_one WHERE col_a IS NOT NULL AND col_b IS NOT NULL ORDER BY seq DESC LIMIT 1) AS s0 CROSS JOIN " +
+		"(SELECT col_c AS v2 FROM src_two WHERE col_c IS NOT NULL ORDER BY ts DESC LIMIT 1) AS s1 CROSS JOIN " +
+		"multi_req AS r WHERE r.target_a = s0.v0 AND r.target_b = s0.v1 AND r.target_c = s1.v2 LIMIT 20"
+	if got := rel.Example(); got != want {
+		t.Fatalf("Example() =\n%s\nwant:\n%s", got, want)
 	}
 }

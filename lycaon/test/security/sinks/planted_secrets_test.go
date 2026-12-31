@@ -140,15 +140,22 @@ func TestPlantedSecretsReachNoSink(t *testing.T) {
 	t.Setenv("LYCAON_LOG_LEVEL", "debug")
 	t.Setenv("LYCAON_LLM_DEBUG", "1")
 	plants := catalogPlants(t)
+	if len(plants) == 0 {
+		t.Fatal("detector catalog yielded no recognised examples to plant")
+	}
 	managed := "pw-canary-managed-7f3c19e2b84d5a60"
 	plants = append(plants, plant{rule: "managed secret", text: managed, value: managed})
 
 	project := t.TempDir()
 	calls := plantFiles(t, project, plants)
 	calls = append(calls, llm.MockToolCall{ID: "child-env", Name: "command", Args: map[string]any{"command": "sh -c 'env > child-env.txt'"}})
-	script := &llm.MockConfig{Responses: []llm.MockResponseEntry{{
-		Pattern: "read the planted files", ToolCalls: calls, FollowUpText: "Read them.",
-	}}}
+	// The first turn reads one file of each placement, small enough that the
+	// model receives the output itself. The rest come in one large turn, whose
+	// output reaches the model as a reference to the history.
+	script := &llm.MockConfig{Responses: []llm.MockResponseEntry{
+		{Pattern: "read one file of each kind", ToolCalls: calls[:len(placementWitnesses)], FollowUpText: "Read them."},
+		{Pattern: "read the other planted files", ToolCalls: calls[len(placementWitnesses):], FollowUpText: "Read them."},
+	}}
 	hostDir := t.TempDir()
 	h := wiring.BuildForTestAt(t, hostDir, wiring.WithRecordedScript(script))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, project)
@@ -158,7 +165,10 @@ func TestPlantedSecretsReachNoSink(t *testing.T) {
 	h.SeedProgress(t, t.Context(), sess.ID)
 	storeManagedSecret(t, h, sess.ProjectID, managed)
 
-	envelopes := promptAnsweringCards(t, h, sess, "read the planted files")
+	var envelopes []envelope
+	for _, prompt := range []string{"read one file of each kind", "read the other planted files"} {
+		envelopes = append(envelopes, promptAnsweringCards(t, h, sess, prompt)...)
+	}
 
 	var values []string
 	owner := map[string]string{}
@@ -175,10 +185,22 @@ func TestPlantedSecretsReachNoSink(t *testing.T) {
 			leaks[sink] = append(leaks[sink], owner[value])
 		}
 	}
+	seenWitness := map[string]bool{}
 	for i, req := range h.Recording.AllRequests() {
 		raw, err := json.Marshal(req)
 		testutil.FailErr(t, "encode request", err)
-		note(fmt.Sprintf("model request %d", i), scanner.Found(string(raw)))
+		body := string(raw)
+		for _, w := range placementWitnesses {
+			if strings.Contains(body, w) {
+				seenWitness[w] = true
+			}
+		}
+		note(fmt.Sprintf("model request %d", i), scanner.Found(body))
+	}
+	for _, w := range placementWitnesses {
+		if !seenWitness[w] {
+			t.Errorf("harmless witness %q never reached model requests", w)
+		}
 	}
 	for i, env := range envelopes {
 		note(fmt.Sprintf("event %d (%s)", i, env.Topic), scanner.Found(env.raw))
@@ -233,12 +255,22 @@ func TestPlantedSecretsReachNoSink(t *testing.T) {
 // plantChunk bounds how many values one file or command carries.
 const plantChunk = 50
 
+// placementWitnesses are harmless tokens planted once per placement (env file,
+// source file, script) so the test proves all three placements ran and reached
+// model requests even if secrets are redacted.
+var placementWitnesses = [3]string{
+	"planted-sink-witness-env",
+	"planted-sink-witness-source",
+	"planted-sink-witness-script",
+}
+
 // plantFiles writes the plants in chunks, rotating each chunk through an env
 // file, a source file and a script that prints it, and returns the calls that
 // read them all. Each value is screened once; every placement is exercised.
 func plantFiles(t *testing.T, project string, plants []plant) []llm.MockToolCall {
 	t.Helper()
 	var calls []llm.MockToolCall
+	var placed [3]bool
 	for start := 0; start < len(plants); start += plantChunk {
 		chunk := plants[start:min(start+plantChunk, len(plants))]
 		n := start / plantChunk
@@ -247,11 +279,24 @@ func plantFiles(t *testing.T, project string, plants []plant) []llm.MockToolCall
 		switch n % 3 {
 		case 0:
 			name, command = fmt.Sprintf(".env.%02d", n), fmt.Sprintf("cat .env.%02d", n)
+			if !placed[0] {
+				// The host treats every value of an env file as a secret.
+				fmt.Fprintf(&body, "# %s\n", placementWitnesses[0])
+				placed[0] = true
+			}
 		case 1:
 			name, command = fmt.Sprintf("config_%02d.py", n), fmt.Sprintf("cat config_%02d.py", n)
+			if !placed[1] {
+				fmt.Fprintf(&body, "# %s\n", placementWitnesses[1])
+				placed[1] = true
+			}
 		default:
 			name, command = fmt.Sprintf("emit_%02d.sh", n), fmt.Sprintf("sh emit_%02d.sh", n)
 			body.WriteString("#!/bin/sh\n")
+			if !placed[2] {
+				fmt.Fprintf(&body, "printf '%%s\\n' %s\n", shellQuote(placementWitnesses[2]))
+				placed[2] = true
+			}
 		}
 		for i, p := range chunk {
 			// Each rule sees its whole example: some need the words around the secret.
@@ -266,6 +311,9 @@ func plantFiles(t *testing.T, project string, plants []plant) []llm.MockToolCall
 		}
 		testutil.FailErr(t, "plant "+name, os.WriteFile(filepath.Join(project, name), []byte(body.String()), 0o644))
 		calls = append(calls, llm.MockToolCall{ID: fmt.Sprintf("read-%02d", n), Name: "command", Args: map[string]any{"command": command}})
+	}
+	if !placed[0] || !placed[1] || !placed[2] {
+		t.Fatalf("expected all three placements (env, source, script) to be exercised, got %v", placed)
 	}
 	return calls
 }
@@ -293,12 +341,27 @@ func promptAnsweringCards(t *testing.T, h *wiring.Harness, sess *wire.Session, p
 	}()
 	var out []envelope
 	answered := map[string]bool{}
+	endEventID := uuid.NewString()
+	draining := false
 	for {
 		select {
 		case err := <-done:
 			testutil.FailErr(t, "prompt", err)
-			return out
-		case env := <-stream:
+			done = nil
+			draining = true
+			testutil.FailErr(t, "publish end sentinel", h.Events.Publish(t.Context(), wire.EventTopicActivity, events.PublishKey{
+				Project: sess.ProjectID,
+				Session: sess.ID,
+				EventID: endEventID,
+				Facet:   endEventID,
+			}, map[string]string{"marker": endEventID}))
+		case env, ok := <-stream:
+			if !ok {
+				t.Fatal("event stream closed before end sentinel arrived")
+			}
+			if draining && env.EventID == endEventID {
+				return out
+			}
 			raw, err := json.Marshal(env)
 			testutil.FailErr(t, "encode event", err)
 			out = append(out, envelope{Topic: env.Topic, raw: string(raw)})

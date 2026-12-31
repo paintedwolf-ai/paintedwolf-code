@@ -1,7 +1,10 @@
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "../../test/document-outbox-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
+import { DocumentFixture } from "../../test/document-fixture.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import type { EditorDocument } from "../../api/types.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { createFileMutationCommands } from "../commands/file-mutation-commands.ts";
 import { renameSourcePath } from "../commands/project-files-lifecycle.ts";
@@ -9,8 +12,11 @@ import { retargetOpenFilesUnderPath } from "../commands/project-files-retarget.t
 import { createFileDocumentCommands } from "./file-document-commands.ts";
 import {
   configureEditorDocuments,
+  editorReplica,
   observeEditorDocument,
   resetEditorDocumentsForTests,
+  resolveEditorDocument,
+  retainEditorDocument,
 } from "./editor-document.ts";
 import {
   filesBufferText,
@@ -224,54 +230,59 @@ describe("checkout scope and stale completion guards", () => {
     expect(projectFilesState("proj-b").order).toEqual([]);
   });
 
-  it("aborts saveToActiveCheckout when session, client, or live destination checkout switches during lookup", async () => {
-    let activeSession = "sess-a";
-    let saveError: string | null = null;
-    const lookup = deferred<{ sha256: string; encoding: "utf-8" }>();
-    const replaceProjectSource = vi.fn(async () => ({ path: "src/a.ts", size_bytes: 5, sha256: "s2" }));
-    let activeClient: ReturnType<typeof stubClient> = stubClient({
-      getProjectSource: vi.fn(() => lookup.promise),
-      createProjectSourceEntry: vi.fn(),
-      replaceProjectSource,
-    });
+  it.each(["session", "client", "checkout"] as const)(
+    "aborts saveToActiveCheckout when %s switches alone during lookup",
+    async (changed) => {
+      let activeSession = "sess-a";
+      let saveError: string | null = null;
+      const lookup = deferred<{ sha256: string; encoding: "utf-8" }>();
+      const replaceProjectSource = vi.fn(async () => ({ path: "src/a.ts", size_bytes: 5, sha256: "s2" }));
+      let activeClient: ReturnType<typeof stubClient> = stubClient({
+        getProjectSource: vi.fn(() => lookup.promise),
+        createProjectSourceEntry: vi.fn(),
+        replaceProjectSource,
+      });
 
-    const key = openFilesBuffer("proj-a", {
-      rootId: "r1",
-      rootLabel: "repo",
-      path: "src/a.ts",
-      worktreeId: "wt-old",
-      intent: "permanent",
-    });
-    setFilesStore("proj-a", (state) => {
-      state.rootCheckouts.r1 = { path: "/repo-wt-1", worktreeId: "wt-1", branchId: "worktree:wt-1" };
-    });
-    applyFilesBufferLoad("proj-a", key, loadedSource("src/a.ts", "draft-v1"));
-    applyFilesBufferDraft("proj-a", key, "draft-v1");
+      const key = openFilesBuffer("proj-a", {
+        rootId: "r1",
+        rootLabel: "repo",
+        path: "src/a.ts",
+        worktreeId: "wt-old",
+        intent: "permanent",
+      });
+      setFilesStore("proj-a", (state) => {
+        state.rootCheckouts.r1 = { path: "/repo-wt-1", worktreeId: "wt-1", branchId: "worktree:wt-1" };
+      });
+      applyFilesBufferLoad("proj-a", key, loadedSource("src/a.ts", "draft-v1"));
+      applyFilesBufferDraft("proj-a", key, "draft-v1");
 
-    const commands = createFileDocumentCommands({
-      projectId: () => "proj-a",
-      client: () => activeClient,
-      sourceSessionId: () => activeSession,
-      state: () => projectFilesState("proj-a"),
-      versionForBuffer: () => null,
-      refreshScopeMarks: async () => undefined,
-      setSaveError: (msg) => {
-        saveError = msg;
-      },
-    });
+      const commands = createFileDocumentCommands({
+        projectId: () => "proj-a",
+        client: () => activeClient,
+        sourceSessionId: () => activeSession,
+        state: () => projectFilesState("proj-a"),
+        versionForBuffer: () => null,
+        refreshScopeMarks: async () => undefined,
+        setSaveError: (msg) => {
+          saveError = msg;
+        },
+      });
 
-    const pending = commands.saveToActiveCheckout(key);
-    activeSession = "sess-b";
-    activeClient = stubClient();
-    setFilesStore("proj-a", (state) => {
-      state.rootCheckouts.r1 = { path: "/repo-wt-2", worktreeId: "wt-2", branchId: "worktree:wt-2" };
-    });
-    lookup.resolve({ sha256: "s1", encoding: "utf-8" });
+      const pending = commands.saveToActiveCheckout(key);
+      if (changed === "session") activeSession = "sess-b";
+      if (changed === "client") activeClient = stubClient();
+      if (changed === "checkout") {
+        setFilesStore("proj-a", (state) => {
+          state.rootCheckouts.r1 = { path: "/repo-wt-2", worktreeId: "wt-2", branchId: "worktree:wt-2" };
+        });
+      }
+      lookup.resolve({ sha256: "s1", encoding: "utf-8" });
 
-    expect(await pending).toBeNull();
-    expect(replaceProjectSource).not.toHaveBeenCalled();
-    expect(saveError).toBeNull();
-  });
+      expect(await pending).toBeNull();
+      expect(replaceProjectSource).not.toHaveBeenCalled();
+      expect(saveError).toBeNull();
+    },
+  );
 
   it("scopes renameSourcePath retargeting to the root checkout, leaves siblings untouched on primary rename, and never relocates siblings on unknown-checkout retry", async () => {
     openFilesBuffer("p1", {
@@ -476,11 +487,21 @@ describe("checkout scope and stale completion guards", () => {
   });
 
   it("drops late observeEditorDocument result when same key was closed and reopened", async () => {
+    const host = new DocumentFixture("base", {
+      id: "doc-1", project_id: "p1", workspace_id: "ws-1", root_id: "r1", path: "src/app.ts", file_id: "",
+    });
+    const observe = deferred<EditorDocument>();
+    const observeSpy = vi.fn(() => observe.promise);
     const cleanup = configureEditorDocuments(
       "p1",
       () =>
         stubClient({
-          observeEditorDocument: vi.fn(async () => undefined),
+          observeEditorDocument: observeSpy,
+          createEditorDocumentSnapshot: async () => host.snapshot(),
+          syncEditorDocument: host.sync,
+          submitEditorDocumentUpdate: host.submit,
+          publishEditorDocumentPresence: async () => undefined,
+          leaveEditorDocument: async () => undefined,
         }),
       () => undefined,
       {
@@ -497,8 +518,14 @@ describe("checkout scope and stale completion guards", () => {
         documentId: "doc-1",
         intent: "permanent",
       });
+      applyFilesBufferLoad("p1", key, loadedSource("src/app.ts", "base"));
       const firstOpening = { ...projectFilesState("p1").byKey[key]! };
-      void closeFilesBuffer("p1", key);
+      expect(await resolveEditorDocument("p1", firstOpening)).not.toBeNull();
+      const pending = observeEditorDocument("p1", firstOpening);
+      expect(observeSpy).toHaveBeenCalledOnce();
+      const closing = closeFilesBuffer("p1", key);
+      // Another view still holds the first document, so only the reopened tab makes the result stale.
+      retainEditorDocument(firstOpening);
       openFilesBuffer("p1", {
         rootId: "r1",
         rootLabel: "repo",
@@ -506,7 +533,11 @@ describe("checkout scope and stale completion guards", () => {
         documentId: "doc-2",
         intent: "permanent",
       });
-      expect(await observeEditorDocument("p1", firstOpening)).toBeNull();
+      expect(await closing).toBe("superseded");
+      observe.resolve(host.snapshot());
+      expect(await pending).toBeNull();
+      expect(editorReplica("doc-1")).toBeDefined();
+      expect(projectFilesState("p1").byKey[key]?.documentId).toBe("doc-2");
     } finally {
       cleanup();
     }

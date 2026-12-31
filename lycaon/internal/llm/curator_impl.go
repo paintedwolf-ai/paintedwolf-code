@@ -247,6 +247,7 @@ func resolveSelections(projectDir string, snapshot evidence.Ledger, triples []ev
 			continue
 		}
 		lines := evidence.Materialize(snapshot, evidence.Span{
+			Handle:     res.Handle,
 			Path:       res.Path,
 			LineRanges: []evidence.LineRange{{Start: res.Line, End: res.Line}},
 		})

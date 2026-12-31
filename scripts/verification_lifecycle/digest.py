@@ -175,8 +175,16 @@ def record_event(records, event):
     record = records.get(event.get("Package"))
     if record is None:
         return
-    if action == "fail" and isinstance(test, str):
+    head_limit = TEST_OUTPUT_LINES // 2
+    if action == "run" and isinstance(test, str):
+        record["tests"][test] = {"head": [], "tail": deque(maxlen=TEST_OUTPUT_LINES - head_limit)}
+    elif action == "fail" and isinstance(test, str):
         record["failed"].append(test)
+        bucket = record["tests"].get(test)
+        if isinstance(bucket, dict):
+            captured = (*bucket["head"], *bucket["tail"])
+            if captured:
+                record.setdefault("failed_tests", {})[test] = captured
     elif action == "output":
         output = str(event.get("Output", ""))
         if output.startswith(WAIT_ADVISORY):
@@ -185,7 +193,6 @@ def record_event(records, event):
         if output.startswith(PENDING_WAIT):
             record["pending"].append(output[len(PENDING_WAIT):].strip())
         elif isinstance(test, str):
-            head_limit = TEST_OUTPUT_LINES // 2
             bucket = record["tests"].setdefault(
                 test, {"head": [], "tail": deque(maxlen=TEST_OUTPUT_LINES - head_limit)}
             )
@@ -213,8 +220,11 @@ def go_diagnostics(record):
         lead.append("Tests: " + ", ".join(leaves[:MAX_TEST_NAMES]) + (f" (+{more} more)" if more > 0 else ""))
     pending = list(dict.fromkeys(record["pending"]))
     lead.extend("Waiting: " + wait for wait in pending[:MAX_TEST_NAMES])
+    failed_tests = record.get("failed_tests", {})
     for test in leaves:
-        captured = record["tests"].get(test, ())
+        captured = failed_tests.get(test)
+        if not captured:
+            captured = record["tests"].get(test, ())
         if isinstance(captured, dict):
             captured = (*captured["head"], *captured["tail"])
         lines.extend(line for line in shown(captured) if not line.lstrip().startswith("--- FAIL"))

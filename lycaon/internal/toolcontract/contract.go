@@ -266,8 +266,6 @@ type Contract struct {
 	KeystrokeArg string
 	// DisplayOnlyArgs names arguments omitted from invocation argument digests.
 	DisplayOnlyArgs []string
-	// ProgramResultVersion names a non-default command-program result version emitted by a tool.
-	ProgramResultVersion int
 }
 
 // SessionScope restricts tool availability within profiles shared across session types.

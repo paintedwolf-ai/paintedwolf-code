@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"os"
 	"path/filepath"
 	"slices"
@@ -475,7 +476,7 @@ func (h *landingHistory) Prepare(ctx context.Context, records []sourceledger.Rec
 	h.records = append(h.records, records...)
 	return h.Store.Prepare(ctx, records)
 }
-func (h *landingHistory) JobPathFirstWriteOrder(context.Context, string, string) ([]string, error) {
+func (h *landingHistory) JobPathFirstWriteOrder(context.Context, string, string) ([]sourceledger.JobPath, error) {
 	return nil, h.orderErr
 }
 func (h *landingHistory) JobVersionForPath(context.Context, string, string, string, string) (sourceledger.JobVersion, bool, error) {
@@ -763,6 +764,12 @@ func (h promoteCaptureHook) RecordPromotedPrimaryPaths(context.Context, string, 
 	}
 }
 
+type promoteSessionHook struct{}
+
+func (promoteSessionHook) OpenResults(context.Context, string, string, string) ([]overlayplan.LatestResult, error) {
+	return nil, nil
+}
+
 func TestLiveNoopAndDropObservedAcrossLanding(t *testing.T) {
 	type scenario struct {
 		name        string
@@ -825,7 +832,7 @@ func TestLiveNoopAndDropObservedAcrossLanding(t *testing.T) {
 			if tc.mutateAt == "before_first" {
 				svc.Captures = promoteCaptureHook(mutate)
 			} else {
-				svc.beforeSettle = mutate
+				svc.beforeSettle = func(context.Context) { mutate() }
 			}
 			var in api.PromoteOverlayInput
 			if tc.action != "" {
@@ -875,13 +882,12 @@ func TestLiveDropSpecialAndOversizedEntries(t *testing.T) {
 					testutil.FailErr(t, "write huge file", os.WriteFile(filepath.Join(w.root, dropPath), big, 0o644))
 				}
 				f.completeUnsealed(t, task)
-				origMain, err := os.ReadFile(filepath.Join(f.source, "main.go"))
-				testutil.FailErr(t, "read orig main", err)
+				beforeSource := snapshotProjectEntries(t, f.source)
 
 				svc := newMergeServiceForFixture(t, f)
 				if mutateDuring {
 					mutated := false
-					svc.beforeSettle = func() {
+					svc.beforeSettle = func(context.Context) {
 						if mutated {
 							return
 						}
@@ -921,7 +927,10 @@ func TestLiveDropSpecialAndOversizedEntries(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), dropPath) {
 					t.Fatalf("PromoteOverlay err = %v, want path %q", err, dropPath)
 				}
-				assertFileHolds(t, filepath.Join(f.source, "main.go"), string(origMain))
+				afterSource := snapshotProjectEntries(t, f.source)
+				if !slices.Equal(beforeSource, afterSource) {
+					t.Fatalf("refused change modified project entries:\nbefore=%v\nafter =%v", beforeSource, afterSource)
+				}
 				gotTask, ok := f.queue.reads.Get(task.ID)
 				if !ok || gotTask.MergeStatus != api.WorkerMergeStatusPending {
 					t.Fatalf("task status = %v (ok=%v), want pending", gotTask, ok)
@@ -929,6 +938,47 @@ func TestLiveDropSpecialAndOversizedEntries(t *testing.T) {
 			})
 		}
 	}
+}
+
+func snapshotProjectEntries(t *testing.T, root string) []string {
+	t.Helper()
+	var entries []string
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		info, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		switch {
+		case info.Mode()&os.ModeSymlink != 0:
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			entries = append(entries, fmt.Sprintf("L:%s->%s", filepath.ToSlash(rel), target))
+		case info.IsDir():
+			entries = append(entries, fmt.Sprintf("D:%s", filepath.ToSlash(rel)))
+		default:
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			entries = append(entries, fmt.Sprintf("F:%s:%s", filepath.ToSlash(rel), string(raw)))
+		}
+		return nil
+	})
+	testutil.FailErr(t, "snapshot project entries", err)
+	slices.Sort(entries)
+	return entries
 }
 
 func TestLiveDropUnreadableEntryFailsClosedAndNamesPath(t *testing.T) {

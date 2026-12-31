@@ -172,7 +172,7 @@ func FinalizeWorkerSummaryForCanceled(
 	}
 	return WorkerSummaryOutcome{
 		Status:     string(api.WorkerSummaryStatusFailed),
-		Report:     workercompletion.WorkerCompletionReport{RemainingRisk: AppendRemainingRisk(nil, cancelReason)},
+		Report:     workercompletion.WorkerCompletionReport{RemainingRisk: appendRemainingRisk(nil, cancelReason)},
 		Provenance: api.WorkerResultProvenanceStopped,
 	}, nil
 }
@@ -185,7 +185,7 @@ func canceledWorkerOutcome(outcome WorkerSummaryOutcome, reason string) WorkerSu
 	if outcome.Report.LegStatus == "" || outcome.Report.LegStatus == workercompletion.LegStatusComplete {
 		outcome.Report.LegStatus = workercompletion.LegStatusPartial
 	}
-	outcome.Report.RemainingRisk = AppendRemainingRisk(outcome.Report.RemainingRisk, reason)
+	outcome.Report.RemainingRisk = appendRemainingRisk(outcome.Report.RemainingRisk, reason)
 	return outcome
 }
 
@@ -197,7 +197,7 @@ func scopeWorkerFinalizeLedger(resolver WorkerSummaryResolver, opts WorkerSummar
 	return opts
 }
 
-func AppendRemainingRisk(list []string, value string) []string {
+func appendRemainingRisk(list []string, value string) []string {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return list

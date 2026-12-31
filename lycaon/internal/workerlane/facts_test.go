@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -31,7 +33,10 @@ func (s fakeState) Readiness(context.Context, string) (bool, error) {
 }
 
 func (s fakeState) Origin(context.Context, string) (workspace.BranchOrigin, error) {
-	return workspace.BranchOrigin{Lost: s.lost}, nil
+	if s.lost {
+		return workspace.BranchLost, nil
+	}
+	return workspace.BranchPresent, nil
 }
 
 func (s fakeState) Holds(context.Context, string, workspace.SettledCheckpoint) ([]string, error) {
@@ -173,6 +178,12 @@ func TestALostLaneIsPreparedAgain(t *testing.T) {
 	if replayed.Root != again.Root || replayed.Generation != again.Generation {
 		t.Fatalf("a replay prepared another lane: %+v, want %+v", replayed, again)
 	}
+	lostAgain := f.facts(t, fakeState{lost: true, holds: "cp-base"}, lineage)
+	next, err := f.lanes.Admit(t.Context(), workerlane.Request{Actor: f.actor, Op: workerrecords.Op{ID: "lost-again"}, WorkerID: f.workerID, Facts: lostAgain})
+	testutil.FailErr(t, "replace lost generation for the same result", err)
+	if next.Generation != again.Generation+1 || next.Root == again.Root {
+		t.Fatalf("lost generation was replayed: %+v, want replacement for %+v", next, again)
+	}
 }
 
 // An idle refresh leaves a lane alone that a running round uses.
@@ -192,5 +203,89 @@ func TestIdleRefreshLeavesARunningRoundsLane(t *testing.T) {
 	f.settleRound(t, "job-2", "result-2", "")
 	if !refresh("while idle") {
 		t.Fatal("an idle lane was not refreshed after its landing")
+	}
+}
+
+// A rewind takes a landed change back from the project. A lane prepared before
+// that still shows it, so the next round gets one prepared since, once.
+func TestALaneFromBeforeAnUndoneLandingIsRefreshed(t *testing.T) {
+	f := newRoundFixture(t)
+	_, err := f.db.ExecContext(t.Context(), `INSERT INTO landed_changes (id, worker_job_id, canonical_path, created_at, undone_at)
+		VALUES ('landed-1', 'job-1', '/repo', ?1, ?1)`, timelayout.Format(time.Now().UTC()))
+	testutil.FailErr(t, "insert the undone landing", err)
+	_, err = f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "land"}, "result-1", workerrecords.Change{
+		State: workerrecords.ChangeLanded, LandedChangeID: "landed-1",
+	})
+	testutil.FailErr(t, "land the result", err)
+
+	merged := f.lineage(api.WorkerMergeStatusMerged, api.WorkerMergeStatusMerged)
+	stale := f.facts(t, fakeState{}, merged)
+	if got := workerlane.Select(stale); got.Action != workerlane.ActionRefresh {
+		t.Fatalf("lane from before the rewind = %+v, want a refresh (facts %+v)", got, stale)
+	}
+	refreshed, err := f.lanes.Admit(t.Context(), workerlane.Request{Actor: f.actor, Op: workerrecords.Op{ID: "after-undo"}, WorkerID: f.workerID, Facts: stale})
+	testutil.FailErr(t, "refresh the lane", err)
+	if refreshed.Generation != stale.Generation+1 {
+		t.Fatalf("refreshed lane = %+v, want generation %d", refreshed, stale.Generation+1)
+	}
+	if got := workerlane.Select(f.facts(t, fakeState{}, merged)); got.Action != workerlane.ActionKeep {
+		t.Fatalf("lane prepared since the rewind = %+v, want it kept", got)
+	}
+}
+
+func TestMigratedLandingHoldsTheLaneUntilItSettles(t *testing.T) {
+	for _, newer := range []bool{false, true} {
+		f := newAdmittedFixture(t)
+		_, err := f.db.ExecContext(t.Context(), "INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('result-1','job-1','complete','2026-11-12T00:00:00Z')")
+		testutil.FailErr(t, "insert migrated result", err)
+		_, err = f.db.ExecContext(t.Context(), "UPDATE worker_rounds SET settled_at=created_at, legacy_folder_holders=1 WHERE job_id='job-1'")
+		testutil.FailErr(t, "migrate result without sealed checkpoint", err)
+		if newer {
+			f.round(t, "job-2", "result-2", "cp-job-2")
+		}
+		for _, status := range []api.WorkerMergeStatus{api.WorkerMergeStatusApplying, api.WorkerMergeStatusPending} {
+			_, err := f.db.ExecContext(t.Context(), "UPDATE worker_jobs SET merge_status = ? WHERE id = 'job-1'", status)
+			testutil.FailErr(t, "update landing", err)
+			facts := f.facts(t, fakeState{unsettled: map[string]bool{"job-1": status == api.WorkerMergeStatusApplying}}, f.lineage(status, api.WorkerMergeStatusPending))
+			choice := workerlane.Select(facts)
+			if status == api.WorkerMergeStatusApplying && choice.Hold != workerlane.HoldPromotion ||
+				status == api.WorkerMergeStatusPending && choice.Action != workerlane.ActionKeep {
+				t.Fatalf("migrated %s, newer=%t: %+v from %+v", status, newer, choice, facts)
+			}
+		}
+	}
+}
+
+func TestFailedLaneReadCannotBeUsedToKeepOrReplaceAFolder(t *testing.T) {
+	f := newRoundFixture(t)
+	state := workerlane.NewM14State(jobLookup{})
+	lineage := f.lineage(api.WorkerMergeStatusPending, api.WorkerMergeStatusPending)
+	ctx := t.Context()
+	read := func() (workerlane.Facts, error) {
+		return f.lanes.FactsFor(ctx, state, lineage, nil, f.actor, f.workerID, workerlane.Assignment{Write: true})
+	}
+	unread := errors.New("folder unavailable")
+	state.BranchOrigin = func(string) (workspace.BranchOrigin, error) { return workspace.BranchLost, unread }
+	if facts, err := read(); !errors.Is(err, unread) || facts.LaneLost {
+		t.Fatalf("failed origin read: %+v, %v", facts, err)
+	}
+	state.BranchOrigin = func(string) (workspace.BranchOrigin, error) { return workspace.BranchUnknown, nil }
+	if facts, err := read(); err == nil || facts.LaneLost {
+		t.Fatalf("unknown origin: %+v, %v", facts, err)
+	}
+
+	f.ws.failRead = unread
+	if facts, err := read(); !errors.Is(err, unread) || facts.LaneLost {
+		t.Fatalf("failed volume check: %+v, %v", facts, err)
+	}
+	for _, facts := range []workerlane.Facts{
+		{Write: true, HasLane: true},
+		{Write: true, HasLane: true, LaneLanded: true, Generation: 1},
+		{Write: true},
+	} {
+		binding, err := f.lanes.Admit(ctx, workerlane.Request{Actor: f.actor, WorkerID: f.workerID, Facts: facts})
+		if !errors.Is(err, unread) || binding.Root != "" || len(f.ws.created) != 1 {
+			t.Fatalf("admission %+v after failed read: %+v, %v, created %v", facts, binding, err, f.ws.created)
+		}
 	}
 }

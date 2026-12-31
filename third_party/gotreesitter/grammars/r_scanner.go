@@ -250,6 +250,10 @@ func rScanElse(lexer *gotreesitter.ExternalLexer) bool {
 		return false
 	}
 	lexer.Advance(false)
+	next := lexer.Lookahead()
+	if unicode.IsLetter(next) || unicode.IsDigit(next) || next == '_' || next == '.' {
+		return false
+	}
 	lexer.MarkEnd()
 	lexer.SetResultSymbol(rSymElse)
 

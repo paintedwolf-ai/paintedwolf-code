@@ -9,6 +9,34 @@ import { type CrossbarMode } from "../../search/crossbar-modes.ts";
 
 export const SEARCH_DEBOUNCE_MS = 280;
 
+export type CrossbarHitsPage = {
+  key: string;
+  hits: SearchHit[];
+  failed: boolean;
+};
+
+export const EMPTY_HITS_PAGE: CrossbarHitsPage = { key: "", hits: [], failed: false };
+
+export function crossbarHitsRequestKey(
+  query: string,
+  mode: CrossbarMode,
+  projectId: string | null | undefined,
+  sessionId: string | null | undefined,
+  prefs: SearchMatchPrefs,
+): string {
+  return JSON.stringify({
+    query: query.trim(),
+    mode,
+    projectId: projectId?.trim() ?? "",
+    sessionId: sessionId?.trim() ?? "",
+    regex: prefs.regex,
+    caseSensitive: prefs.caseSensitive,
+    wholeWord: prefs.wholeWord,
+    include: prefs.include,
+    exclude: prefs.exclude,
+  });
+}
+
 export type CrossbarRequestOptions = {
   open: () => boolean;
   originProjectId: () => string | null;
@@ -17,14 +45,15 @@ export type CrossbarRequestOptions = {
   hasLocalFileArm: () => boolean;
   activeSource: () => unknown;
   matchPrefs: () => SearchMatchPrefs;
-  setHits: (hits: SearchHit[]) => void;
+  setHitsPage: (page: CrossbarHitsPage) => void;
   setSearchCoverage: (coverage: Pick<SearchResponse, "issues" | "exhaustive"> | null) => void;
+  setSymbolRefreshStopped: (stopped: boolean) => void;
   setSearchErrorNote: (message: string) => void;
   setSearching: (busy: boolean) => void;
 };
 
 export function createCrossbarRequests({ open, originProjectId, originSessionId, mode, hasLocalFileArm,
-  activeSource, matchPrefs, setHits, setSearchCoverage, setSearchErrorNote, setSearching,
+  activeSource, matchPrefs, setHitsPage, setSearchCoverage, setSymbolRefreshStopped, setSearchErrorNote, setSearching,
 }: CrossbarRequestOptions) {
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
   let searchGeneration = 0;
@@ -40,14 +69,20 @@ export function createCrossbarRequests({ open, originProjectId, originSessionId,
     searchController = controller;
     const generation = ++searchGeneration;
     const trimmed = q.trim();
+    const currentMode = mode();
+    const prefs = matchPrefs();
+    const pid = originProjectId() ?? undefined;
+    const sessionId = originSessionId?.()?.trim() || undefined;
+    const requestKey = crossbarHitsRequestKey(trimmed, currentMode, pid, sessionId, prefs);
     if (activeSource()) {
       // The active source lane supplies both results and loading state.
-      setHits([]);
+      setHitsPage(EMPTY_HITS_PAGE);
       setSearchCoverage(null);
+      setSearching(false);
       return;
     }
-    if (!shouldRunCrossbarServerSearch(trimmed, mode(), hasLocalFileArm())) {
-      setHits([]);
+    if (!shouldRunCrossbarServerSearch(trimmed, currentMode, hasLocalFileArm())) {
+      setHitsPage({ key: requestKey, hits: [], failed: false });
       setSearchCoverage(null);
       setSearchErrorNote("");
       setSearching(false);
@@ -55,18 +90,16 @@ export function createCrossbarRequests({ open, originProjectId, originSessionId,
     }
     const client = getLycaonClient();
     if (!client) {
-      setHits([]);
+      setHitsPage({ key: requestKey, hits: [], failed: true });
       setSearchCoverage(null);
       setSearching(false);
       return;
     }
     if (presentation === "foreground") setSearching(true);
     try {
-      const prefs = matchPrefs();
-      const sessionId = originSessionId?.()?.trim() || undefined;
       const result = await client.search(
-        crossbarServerQuery(trimmed, mode()),
-        originProjectId() ?? undefined,
+        crossbarServerQuery(trimmed, currentMode),
+        pid,
         {
           regex: prefs.regex,
           caseSensitive: prefs.caseSensitive,
@@ -79,12 +112,13 @@ export function createCrossbarRequests({ open, originProjectId, originSessionId,
         controller.signal,
       );
       if (generation !== searchGeneration) return;
-      setHits(result.hits ?? []);
+      setHitsPage({ key: requestKey, hits: result.hits ?? [], failed: false });
       searchRefresh.schedule(result, () => {
         if (open() && generation === searchGeneration) {
           void runSearch(trimmed, "background");
         }
       });
+      setSymbolRefreshStopped(searchRefresh.symbolExhausted());
       setSearchErrorNote("");
       setSearchCoverage(result);
     } catch (err) {
@@ -94,7 +128,7 @@ export function createCrossbarRequests({ open, originProjectId, originSessionId,
         setSearchErrorNote("Results could not refresh. Type to search again.");
         return;
       }
-      setHits([]);
+      setHitsPage({ key: requestKey, hits: [], failed: true });
       // Keep rejected queries distinct from empty results.
       setSearchErrorNote(
         err instanceof LycaonApiError && isApiErrorCodeSearchQueryLint(err.code)
@@ -111,6 +145,7 @@ export function createCrossbarRequests({ open, originProjectId, originSessionId,
   const scheduleSearch = (q: string) => {
     searchController?.abort();
     searchRefresh.reset();
+    setSymbolRefreshStopped(false);
     if (debounceTimer) clearTimeout(debounceTimer);
     searchGeneration++;
     setSearchErrorNote("");

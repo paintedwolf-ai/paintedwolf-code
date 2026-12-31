@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
@@ -197,6 +198,20 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		}
 		witnesses.record(t, string(status), err, code, decision, source)
 	}
+
+	t.Run("direct_ip with networking turned off", func(t *testing.T) {
+		admissiontest.Enable(t)
+		t.Setenv("LYCAON_SANDBOX", "")
+		t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
+		exec := newBatch7Executor(t)
+		exec.Approvals.SetCheckpointManager(ctx, batch7StubCheckpointManager{},
+			batch7StubApprovalGate{result: &hitl.ApprovalResult{}})
+		t.Cleanup(func() { _ = exec.Approvals.ReleaseEgressResolver(context.Background()) })
+		_, err := exec.Invoke(ctx, "command", directIPArgs, baseTC)
+		witnesses.record(t, "networking turned off", err, policycode.SandboxDirectIpDenied.String(),
+			"field github.com/lycaon/lycaon/internal/hitl.Contained.Egress",
+			rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "awaitDirectIPCapability"), Target: rejectCarrier})
+	})
 
 	sockDir, mkErr := os.MkdirTemp("/tmp", "b7-") //nolint:usetesting // Kernel Unix socket addresses are bounded.
 	if mkErr != nil {

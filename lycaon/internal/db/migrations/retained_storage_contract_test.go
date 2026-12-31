@@ -52,6 +52,11 @@ func TestRetainedStorageFallsBackForChangedRoute(t *testing.T) {
 		plan.steps[0].ID += "-changed"
 		assertRetainedStorageFallback(t, plan)
 	})
+	t.Run("changed step source", func(t *testing.T) {
+		plan := retainedStorageContractPlan(t)
+		plan.steps[0].Source = append(append([]byte(nil), plan.steps[0].Source...), []byte("\n-- changed\n")...)
+		assertRetainedStorageFallback(t, plan)
+	})
 }
 
 func assertRetainedStorageFallback(t *testing.T, plan Plan) {
@@ -190,5 +195,19 @@ func TestRetainedStorageCoversNoteCarrierRoute(t *testing.T) {
 	plan := retainedStorageContractPlan(t)
 	if !plan.reviewedRetainedRoute() || !bytes.Contains(plan.steps[0].Source, NoteCarrier().Source) {
 		t.Fatal("released revision 4 must reach note carrier storage through the measured revision 5 step")
+	}
+	store, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "note-carrier.db"))
+	testutil.FailErr(t, "open note carrier fixture", err)
+	defer func() { _ = store.Close() }()
+	_, err = store.ExecContext(t.Context(), `CREATE TABLE messages (id TEXT PRIMARY KEY, role TEXT NOT NULL, kind TEXT NOT NULL DEFAULT '', content TEXT NOT NULL DEFAULT '', tool_calls_json TEXT) STRICT`)
+	testutil.FailErr(t, "create messages", err)
+	before, err := NoteCarrier().Writes(t.Context(), store, 0)
+	testutil.FailErr(t, "measure empty messages", err)
+	_, err = store.ExecContext(t.Context(), `INSERT INTO messages (id, role, kind, content, tool_calls_json) VALUES ('m1', 'assistant', 'agent_note', printf('%.*c', 65536, 'x'), NULL)`)
+	testutil.FailErr(t, "store a note", err)
+	after, err := NoteCarrier().Writes(t.Context(), store, 0)
+	testutil.FailErr(t, "measure populated messages", err)
+	if after <= before {
+		t.Fatalf("NoteCarrier write estimate did not grow with the stored notes: %d <= %d", after, before)
 	}
 }

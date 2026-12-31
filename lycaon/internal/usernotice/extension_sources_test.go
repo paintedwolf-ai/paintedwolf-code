@@ -1,11 +1,12 @@
 package usernotice
 
 import (
-	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/exposure"
 )
 
 func TestExtensionSourceFailuresHaveActionableBoundedNotices(t *testing.T) {
@@ -27,7 +28,8 @@ func TestExtensionSourceFailuresHaveActionableBoundedNotices(t *testing.T) {
 			if copy.Title == "" || copy.Message == "" || copy.SuggestedAction == "" || copy.Message == cfg.Defaults.Message {
 				t.Fatalf("extension failure lost actionable context: %+v", copy)
 			}
-			exposure.Absent(t, copy.Message+copy.SuggestedAction, providerPayload)
+			rendered := strings.Join(append([]string{copy.Title, copy.Message, copy.SuggestedAction}, copy.Actions...), "\n")
+			exposure.Absent(t, rendered, providerPayload)
 			if catalog.Retryable(code) {
 				t.Fatal("extension failure should require an explicit reviewed retry")
 			}

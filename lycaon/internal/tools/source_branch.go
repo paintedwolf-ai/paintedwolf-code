@@ -19,12 +19,21 @@ func (tc ToolContext) SourceBranch(rootID string) (sourcebranch.ID, error) {
 	}
 	branch, err := sourcebranch.FromKindAndJob(tc.Source.SourceWorkspaceKind, tc.Identity.WorkerJobID)
 	if err == nil && !branch.IsWorker() {
-		if branch, ok := tc.Source.ProjectRootBranches[rootID]; ok {
-			return branch, nil
-		}
-		return tc.Source.ProjectSourceBranch, nil
+		return tc.ProjectBranch(rootID), nil
 	}
 	return branch, err
+}
+
+// ProjectBranch names the project checkout the chat works in for one root. A
+// worker's own copy lands in that checkout, so its activity is shown there.
+func (tc ToolContext) ProjectBranch(rootID string) sourcebranch.ID {
+	if rootID != "" && rootID == tc.Source.OutsideRoot.ID {
+		return sourcebranch.Trunk
+	}
+	if branch, ok := tc.Source.ProjectRootBranches[rootID]; ok {
+		return branch
+	}
+	return tc.Source.ProjectSourceBranch
 }
 
 // SourceLocation maps a touched path to the project root and root-relative path

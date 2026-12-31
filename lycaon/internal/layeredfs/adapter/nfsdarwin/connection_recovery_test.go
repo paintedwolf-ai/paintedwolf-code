@@ -184,10 +184,16 @@ func TestMountHelperThatAttachedAndThenFailedLeavesNoMount(t *testing.T) {
 	tmp := t.TempDir()
 	trunk, helper := filepath.Join(tmp, "trunk"), filepath.Join(tmp, "attach-then-fail")
 	testutil.FailErr(t, "create trunk", os.MkdirAll(trunk, 0o755))
-	script := "#!/bin/sh\n" + nfsdarwin.DefaultMountNFSBin + " \"$@\"\nexit 1\n"
-	testutil.FailErr(t, "write helper", os.WriteFile(helper, []byte(script), 0o755))
 	runtimeDir := filepath.Join(tmp, "runtime")
 	mountPath := filepath.Join(runtimeDir, "view-attached", "mounts", "primary")
+	attached := filepath.Join(tmp, "attached")
+	script := "#!/bin/sh\n" +
+		nfsdarwin.DefaultMountNFSBin + " \"$@\"\n" +
+		"if /sbin/mount | grep -F \" on " + mountPath + " (\" >/dev/null 2>&1; then\n" +
+		"  : > \"" + attached + "\"\n" +
+		"fi\n" +
+		"exit 1\n"
+	testutil.FailErr(t, "write helper", os.WriteFile(helper, []byte(script), 0o755))
 	t.Cleanup(func() { _ = exec.Command(nfsdarwin.DefaultUmountBin, "-f", mountPath).Run() })
 
 	_, err := nfsdarwin.New(nfsdarwin.Config{MountNFSBin: helper}).Prepare(t.Context(), adapter.PrepareRequest{
@@ -196,6 +202,13 @@ func TestMountHelperThatAttachedAndThenFailedLeavesNoMount(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected Prepare to report the failed helper")
+	}
+	// Prove the helper actually attached the mount before failing, and rollback detached it.
+	if _, statErr := os.Stat(attached); statErr != nil {
+		t.Fatalf("mount helper never attached %s before failing: %v", mountPath, statErr)
+	}
+	if mountedAt(t, mountPath) {
+		t.Fatalf("mount %s remains active after failed prepare", mountPath)
 	}
 	// Rollback keeps the records while anything is still mounted below the view.
 	recorded, err := adapter.LoadRecordedConnections(filepath.Join(runtimeDir, "view-attached"))

@@ -10,7 +10,8 @@ import (
 
 // WorkflowAdvisoryInventory supplies run-bound scanner data independently of
 // coordinator-selected claims. The query cursor exposes the rest of a large set.
-func WorkflowAdvisoryInventory(ctx context.Context, ledger WorkflowRunScanLister, runID string) (string, error) {
+// passes names the folder of each group.
+func WorkflowAdvisoryInventory(ctx context.Context, ledger WorkflowRunScanLister, passes *FullPassStore, runID string) (string, error) {
 	if ledger == nil {
 		return "", fmt.Errorf("scan inventory unavailable")
 	}
@@ -19,17 +20,23 @@ func WorkflowAdvisoryInventory(ctx context.Context, ledger WorkflowRunScanLister
 		return "", err
 	}
 	var ids []string
-	var findings []api.SecurityFinding
-	for _, s := range scans {
+	var complete []api.CodeScan
+	var records []*api.CodeScan
+	for i, s := range scans {
 		if s.Status != api.CodeScanStatusComplete {
 			continue
 		}
 		ids = append(ids, s.ID)
-		for _, f := range s.Findings {
-			if scanfindings.FindingKind(f) == api.FindingKindSCA {
-				findings = append(findings, f)
-			}
-		}
+		complete = append(complete, s)
+		records = append(records, &scans[i])
+	}
+	findings := scanfindings.InventoryFindings(complete)
+	for i, folder := range findings {
+		findings[i].Findings = FilterFindings(folder.Findings, QueryRequest{Kind: string(api.FindingKindSCA)})
+	}
+	rootIDs, err := ScanFolderRootIDs(ctx, passes, records)
+	if err != nil {
+		return "", err
 	}
 	groups := scanfindings.GroupFindings(findings, 3)
 	total := len(groups)
@@ -38,6 +45,9 @@ func WorkflowAdvisoryInventory(ctx context.Context, ledger WorkflowRunScanLister
 		offset := 50
 		next = &offset
 		groups = groups[:50]
+	}
+	for i := range groups {
+		groups[i].RootID = rootIDs.For(groups[i].Folder)
 	}
 	data, err := literaljson.Marshal(struct {
 		ScanIDs     []string                    `json:"scan_ids"`

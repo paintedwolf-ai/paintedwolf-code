@@ -13,11 +13,19 @@ import (
 //go:embed note_carrier.sql
 var noteCarrierSQL []byte
 
+//go:embed note_carrier.go
+var noteCarrierImplementation []byte
+
 // NoteCarrier records each agent note's carrier, the assistant message whose
 // tool calls it reads above. A note's id was derived from its carrier's id, so
 // the backfill recovers every carrier still stored.
 func NoteCarrier() Part {
-	return Part{Source: noteCarrierSQL, Apply: migrateNoteCarrier, Validate: validateNoteCarrier, Writes: noteCarrierWrites}
+	return Part{
+		Source:   append(append([]byte(nil), noteCarrierSQL...), noteCarrierImplementation...),
+		Apply:    migrateNoteCarrier,
+		Validate: validateNoteCarrier,
+		Writes:   noteCarrierWrites,
+	}
 }
 
 // noteCarrierNames freezes the shipped note-id derivations: the carrier's own

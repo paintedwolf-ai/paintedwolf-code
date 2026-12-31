@@ -27,6 +27,19 @@ describe("watchWindowExitForAppState", () => {
 
     expect(flushComposerDocumentsToDisk).toHaveBeenCalledOnce();
     expect(resolveFlush).toBeTypeOf("function");
+
+    const beforeUnload = new Event("beforeunload");
+    window.dispatchEvent(beforeUnload);
+    // While the first flush is still in flight, a second exit event shares it.
+    expect(flushComposerDocumentsToDisk).toHaveBeenCalledOnce();
+
+    resolveFlush?.();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+
+    // Once the first flush completes, a subsequent exit starts a new flush.
+    window.dispatchEvent(new Event("beforeunload"));
+    expect(flushComposerDocumentsToDisk).toHaveBeenCalledTimes(2);
+
     resolveFlush?.();
     await Promise.resolve();
     dispose();

@@ -259,6 +259,15 @@ func TestOllamaDiscoveryToThinkingWireAndOverrideAdmission(t *testing.T) {
 	t.Cleanup(server.Close)
 	discovered, err := discovery.OllamaModels(t.Context(), server.URL+"/v1", "", server.Client())
 	testutil.FailErr(t, "discover local Ollama models", err)
+	wantModels := []string{"devstral-small-2:latest", "gemma4:e2b", "gpt-oss:20b"}
+	if len(discovered) != len(wantModels) {
+		t.Fatalf("discovered models = %+v, want %v", discovered, wantModels)
+	}
+	for i, wantID := range wantModels {
+		if discovered[i].ID != wantID {
+			t.Fatalf("discovered[%d].ID = %q, want %q", i, discovered[i].ID, wantID)
+		}
+	}
 	merged := mergeAssignableModels("ollama", nil, discovered, nil, nil, "", false)
 	entry := CatalogEntry{ID: "ollama-1", Kind: "ollama", BaseURL: server.URL + "/v1"}
 	p, err := newProviderForEntry(t.Context(), entry, "", providerretry.ProviderHTTPRetry{}, nil)

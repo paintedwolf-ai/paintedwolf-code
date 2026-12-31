@@ -105,6 +105,11 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 		}
 		l.verify = true
 		return nil
+	case cur.Unreadable:
+		conflict := newConflict(entry, cur, ConflictUnreadableTarget, "the project's permissions do not let this user read what is there")
+		conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget}
+		l.conflicts = append(l.conflicts, *conflict)
+		return nil
 	}
 
 	raw := entry
