@@ -274,38 +274,67 @@ func (s staticBoardSource) BuildView(_ context.Context, _, _, _ string, _ api.Bo
 	return api.BoardView{Summary: s.summary}, nil
 }
 
-// A delayed board build cannot replace a newer published revision.
+// A delayed board build cannot replace a newer published revision, even when
+// the newer snapshot already flushed before the stale build finishes.
 func TestPublisherPublishBoardOrdersConcurrentBuildsByCallNotFinish(t *testing.T) {
 	hub := NewMemoryHub()
 	slow := &blockingBoardSource{release: make(chan struct{}), entered: make(chan struct{})}
 	pub := &Publisher{Hub: hub, Board: slow}
 	ctx := context.Background()
+	const project = "84a676a3-ccd2-5967-97ed-fd384c0b9003"
 
-	ch, unsub, err := hub.Subscribe(ctx, Subscription{Project: "84a676a3-ccd2-5967-97ed-fd384c0b9003", Viewer: testutil.HostOwner()})
+	ch, unsub, err := hub.Subscribe(ctx, Subscription{Project: project, Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "hub.Subscribe failed", err)
 	defer unsub()
 
-	// The slow build is called first (lower revision) and blocks mid-build.
+	// The slow build is called first (revision 1) and blocks mid-build.
 	done := make(chan struct{})
 	go func() {
-		pub.PublishBoard(ctx, "84a676a3-ccd2-5967-97ed-fd384c0b9003", "sess-1")
+		pub.PublishBoard(ctx, project, "sess-1")
 		close(done)
 	}()
 	<-slow.entered
 
-	// The fast build is called second (higher revision) and finishes first.
+	// The fast build is called second (revision 2) and finishes and flushes first.
 	pub.Board = staticBoardSource{summary: "fresh"}
-	pub.PublishBoard(ctx, "84a676a3-ccd2-5967-97ed-fd384c0b9003", "sess-1")
-
-	// Release the stale build after the fresh revision publishes.
-	close(slow.release)
-	<-done
+	pub.PublishBoard(ctx, project, "sess-1")
 
 	envelope := expectTopicAfterFlush(t, hub, ch, api.EventTopicBoard)
 	var ev api.BoardEvent
-	testutil.FailErr(t, "unmarshal board event", json.Unmarshal(envelope.Data, &ev))
-	if ev.Snapshot.Summary != "fresh" {
-		t.Fatalf("summary = %q, want %q (stale late build must not win)", ev.Snapshot.Summary, "fresh")
+	testutil.FailErr(t, "unmarshal fresh board event", json.Unmarshal(envelope.Data, &ev))
+	if ev.Snapshot.Summary != "fresh" || envelope.EntityRevision != 2 {
+		t.Fatalf("first board event = summary %q rev %d, want fresh rev 2", ev.Snapshot.Summary, envelope.EntityRevision)
+	}
+
+	// Release the stale build after revision 2 already flushed and flush again:
+	// no stale snapshot may be published on the stream.
+	close(slow.release)
+	<-done
+	hub.FlushDebounced()
+
+	select {
+	case stale := <-ch:
+		t.Fatalf("stale board build published after newer snapshot flushed: %+v", stale)
+	default:
+	}
+
+	// Another session facet and a newer revision on sess-1 still publish normally.
+	pub.Board = staticBoardSource{summary: "other-session"}
+	pub.PublishBoard(ctx, project, "sess-2")
+	otherEnv := expectTopicAfterFlush(t, hub, ch, api.EventTopicBoard)
+	var otherEv api.BoardEvent
+	testutil.FailErr(t, "unmarshal other session board event", json.Unmarshal(otherEnv.Data, &otherEv))
+	if otherEv.SessionID != "sess-2" || otherEv.Snapshot.Summary != "other-session" {
+		t.Fatalf("other session board event = %+v", otherEv)
+	}
+
+	pub.Board = staticBoardSource{summary: "newest"}
+	pub.PublishBoard(ctx, project, "sess-1")
+	newestEnv := expectTopicAfterFlush(t, hub, ch, api.EventTopicBoard)
+	var newestEv api.BoardEvent
+	testutil.FailErr(t, "unmarshal newest board event", json.Unmarshal(newestEnv.Data, &newestEv))
+	if newestEv.Snapshot.Summary != "newest" || newestEnv.EntityRevision <= envelope.EntityRevision {
+		t.Fatalf("newest board event = summary %q rev %d, want newest rev > %d", newestEv.Snapshot.Summary, newestEnv.EntityRevision, envelope.EntityRevision)
 	}
 }
 
