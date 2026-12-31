@@ -44,11 +44,20 @@ func TestWorkerCopyInterpolationSensitivity(t *testing.T) {
 
 	r1 := inject.RenderWorkerRoundBlock(context.Background(), renderer, "c1", inject.WorkerRoundFrame{
 		Ordinal: 2, Charter: api.WorkerTaskCharter{Goal: "brief-one"}, Workspace: "refreshed", EarlierResults: []string{"res-old-1"},
+		Instructions: []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "latest"}},
 	})
 	r2 := inject.RenderWorkerRoundBlock(context.Background(), renderer, "c2", inject.WorkerRoundFrame{
 		Ordinal: 5, Charter: api.WorkerTaskCharter{Goal: "brief-two"}, Workspace: "reset", EarlierResults: []string{"res-old-9"},
+		Instructions:        []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "latest"}},
+		InstructionsOmitted: 2,
 	})
 	if r1.Header == r2.Header || !strings.Contains(r1.Header, "res-old-1") || strings.Contains(r1.Header, "res-old-9") {
 		t.Fatalf("worker-round interpolation failed:\nr1=%+v\nr2=%+v", r1, r2)
+	}
+	if strings.Contains(r1.Header, "omitted") || strings.Contains(r1.Messages, "omitted") {
+		t.Fatalf("zero omitted instructions must not mention omission:\nr1=%+v", r1)
+	}
+	if !strings.Contains(r2.Header, "2 earlier instructions were omitted") || strings.Contains(r2.Messages, "omitted") {
+		t.Fatalf("omitted instructions note must render in host header, not coordinator messages:\nr2=%+v", r2)
 	}
 }

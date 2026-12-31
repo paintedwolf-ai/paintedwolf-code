@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -277,5 +278,147 @@ func TestPendingCoordinatorMessageWorkersOrdersByOldestUnreadAndBoundsBytes(t *t
 	}
 	if _, err := f.store.DeliveredThrough(t.Context(), f.coord, "wkr-missing", f.coord.SessionID); err == nil {
 		t.Fatal("expected unknown worker error on DeliveredThrough")
+	}
+}
+
+func TestRoundFrameInstructionsRespectSixteenKiBLimitAndRecordOmissions(t *testing.T) {
+	f := newFixture(t)
+	child := f.childActor(t, "child-cap")
+	w := f.createWorker(t, "create-cap", workerrecords.WorkerSpec{
+		Name:           "cap-runner",
+		ChildSessionID: "child-cap",
+		Charter:        api.WorkerTaskCharter{Goal: "Stay within instruction byte budget"},
+	})
+	f.insertJob(t, "job-cap", coordSession, "child-cap", "running")
+	firstBody := strings.Repeat("A", 9000)
+	secondBody := strings.Repeat("B", 9000)
+	_, err := f.store.StartRound(t.Context(), f.coord, op("start-cap"), w.WorkerID, workerrecords.RoundStart{
+		JobID: "job-cap", ExecutionTarget: "local", Instruction: firstBody,
+	})
+	testutil.FailErr(t, "start cap round", err)
+	_, err = f.store.AppendMessage(t.Context(), f.coord, op("steer-cap"), w.WorkerID, workerrecords.MessageSpec{Body: secondBody})
+	testutil.FailErr(t, "append second 9000-byte instruction", err)
+
+	frame, ok, err := f.store.RoundFrame(t.Context(), child)
+	testutil.FailErr(t, "read capped round frame", err)
+	if !ok {
+		t.Fatal("expected running round frame")
+	}
+	totalBytes := 0
+	for _, m := range frame.Instructions {
+		totalBytes += len(m.Body) + len(m.ArtifactRef)
+	}
+	if totalBytes > workerrecords.MaxFrameInstructionBytes {
+		t.Fatalf("round frame instruction bytes = %d, exceeds limit %d", totalBytes, workerrecords.MaxFrameInstructionBytes)
+	}
+	if len(frame.Instructions) != 2 {
+		t.Fatalf("expected newest whole and first cut, got len=%d", len(frame.Instructions))
+	}
+	if frame.Instructions[1].Body != secondBody {
+		t.Fatalf("newest instruction was not kept whole: len=%d", len(frame.Instructions[1].Body))
+	}
+	if !strings.HasPrefix(frame.Instructions[0].Body, "AAAA") || !strings.Contains(frame.Instructions[0].Body, "bytes omitted") {
+		t.Fatalf("first instruction was not cut with omitted-byte notice: %q", frame.Instructions[0].Body[max(0, len(frame.Instructions[0].Body)-60):])
+	}
+	if !utf8.ValidString(frame.Instructions[0].Body) {
+		t.Fatal("cut first instruction is not valid UTF-8")
+	}
+	if frame.InstructionsOmitted != 0 {
+		t.Fatalf("InstructionsOmitted = %d, want 0", frame.InstructionsOmitted)
+	}
+
+	// Single 20,000-byte instruction must be cut (not dropped) and stay within 16 KiB.
+	childSingle := f.childActor(t, "child-single")
+	wSingle := f.createWorker(t, "create-single", workerrecords.WorkerSpec{
+		Name:           "single-runner",
+		ChildSessionID: "child-single",
+		Charter:        api.WorkerTaskCharter{Goal: "Cut single oversized instruction"},
+	})
+	f.insertJob(t, "job-single", coordSession, "child-single", "running")
+	_, err = f.store.StartRound(t.Context(), f.coord, op("start-single"), wSingle.WorkerID, workerrecords.RoundStart{
+		JobID: "job-single", ExecutionTarget: "local", Instruction: strings.Repeat("Z", 20000),
+	})
+	testutil.FailErr(t, "start single oversized round", err)
+
+	singleFrame, ok, err := f.store.RoundFrame(t.Context(), childSingle)
+	testutil.FailErr(t, "read single oversized round frame", err)
+	if !ok {
+		t.Fatal("expected running single oversized round frame")
+	}
+	if len(singleFrame.Instructions) != 1 || singleFrame.Instructions[0].Body == "" {
+		t.Fatalf("expected 1 non-empty cut instruction, got %+v", singleFrame.Instructions)
+	}
+	if got := len(singleFrame.Instructions[0].Body) + len(singleFrame.Instructions[0].ArtifactRef); got > workerrecords.MaxFrameInstructionBytes {
+		t.Fatalf("single oversized instruction bytes = %d, exceeds limit %d", got, workerrecords.MaxFrameInstructionBytes)
+	}
+	if !strings.Contains(singleFrame.Instructions[0].Body, "bytes omitted") {
+		t.Fatalf("single oversized instruction missing omitted-byte notice")
+	}
+
+	// Multi-byte UTF-8 characters at the cut boundary must stay valid UTF-8.
+	childUTF8 := f.childActor(t, "child-utf8")
+	wUTF8 := f.createWorker(t, "create-utf8", workerrecords.WorkerSpec{
+		Name:           "utf8-runner",
+		ChildSessionID: "child-utf8",
+		Charter:        api.WorkerTaskCharter{Goal: "Preserve UTF-8 rune boundaries"},
+	})
+	f.insertJob(t, "job-utf8", coordSession, "child-utf8", "running")
+	// Prefix 1 ASCII byte so 4-byte runes straddle the 16 KiB cut boundary.
+	utf8Body := "x" + strings.Repeat("🔥", 5000)
+	_, err = f.store.StartRound(t.Context(), f.coord, op("start-utf8"), wUTF8.WorkerID, workerrecords.RoundStart{
+		JobID: "job-utf8", ExecutionTarget: "local", Instruction: utf8Body,
+	})
+	testutil.FailErr(t, "start utf8 round", err)
+	utf8Frame, ok, err := f.store.RoundFrame(t.Context(), childUTF8)
+	testutil.FailErr(t, "read utf8 round frame", err)
+	if !ok || len(utf8Frame.Instructions) != 1 {
+		t.Fatalf("expected 1 cut UTF-8 instruction, ok=%v len=%d", ok, len(utf8Frame.Instructions))
+	}
+	cutUTF8 := utf8Frame.Instructions[0].Body
+	if len(cutUTF8) > workerrecords.MaxFrameInstructionBytes {
+		t.Fatalf("utf8 cut bytes = %d, exceeds limit %d", len(cutUTF8), workerrecords.MaxFrameInstructionBytes)
+	}
+	if !utf8.ValidString(cutUTF8) {
+		t.Fatal("utf8 cut split a multi-byte character")
+	}
+	if !strings.Contains(cutUTF8, "bytes omitted") {
+		t.Fatal("utf8 cut missing omitted-byte notice")
+	}
+
+	// When newest + first fill the budget, middle instructions are omitted and counted.
+	childMid := f.childActor(t, "child-mid")
+	wMid := f.createWorker(t, "create-mid", workerrecords.WorkerSpec{
+		Name:           "mid-runner",
+		ChildSessionID: "child-mid",
+		Charter:        api.WorkerTaskCharter{Goal: "Count omitted middle instructions"},
+	})
+	f.insertJob(t, "job-mid", coordSession, "child-mid", "running")
+	_, err = f.store.StartRound(t.Context(), f.coord, op("start-mid"), wMid.WorkerID, workerrecords.RoundStart{
+		JobID: "job-mid", ExecutionTarget: "local", Instruction: strings.Repeat("F", 9000),
+	})
+	testutil.FailErr(t, "start mid round", err)
+	_, err = f.store.AppendMessage(t.Context(), f.coord, op("mid-1"), wMid.WorkerID, workerrecords.MessageSpec{Body: strings.Repeat("M", 5000)})
+	testutil.FailErr(t, "append middle instruction", err)
+	newestMid := strings.Repeat("N", 9000)
+	_, err = f.store.AppendMessage(t.Context(), f.coord, op("mid-2"), wMid.WorkerID, workerrecords.MessageSpec{Body: newestMid})
+	testutil.FailErr(t, "append newest instruction", err)
+
+	midFrame, ok, err := f.store.RoundFrame(t.Context(), childMid)
+	testutil.FailErr(t, "read mid round frame", err)
+	if !ok {
+		t.Fatal("expected running mid round frame")
+	}
+	midBytes := 0
+	for _, m := range midFrame.Instructions {
+		midBytes += len(m.Body) + len(m.ArtifactRef)
+	}
+	if midBytes > workerrecords.MaxFrameInstructionBytes {
+		t.Fatalf("mid round frame bytes = %d, exceeds limit %d", midBytes, workerrecords.MaxFrameInstructionBytes)
+	}
+	if len(midFrame.Instructions) != 2 || midFrame.Instructions[1].Body != newestMid {
+		t.Fatalf("expected [cut_first, whole_newest], got len=%d", len(midFrame.Instructions))
+	}
+	if midFrame.InstructionsOmitted != 1 {
+		t.Fatalf("InstructionsOmitted = %d, want 1", midFrame.InstructionsOmitted)
 	}
 }

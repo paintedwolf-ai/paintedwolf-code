@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
 const (
@@ -230,50 +231,99 @@ func singlePathOverlap(a, b string) bool {
 	if isUniversalGlob(a) || isUniversalGlob(b) || a == b {
 		return true
 	}
-	baseA, globA := literalPrefix(a)
-	baseB, globB := literalPrefix(b)
-	if baseA == "" || baseB == "" {
-		if matched, err := path.Match(a, b); err == nil && matched {
-			return true
-		}
-		if matched, err := path.Match(b, a); err == nil && matched {
-			return true
-		}
-		return baseA == "" && baseB == ""
+	globA := hasGlobMeta(a)
+	globB := hasGlobMeta(b)
+	switch {
+	case !globA && !globB:
+		return pathglob.Covers(a, b) || pathglob.Covers(b, a)
+	case globA && !globB:
+		return globOverlapsLiteral(a, b)
+	case !globA && globB:
+		return globOverlapsLiteral(b, a)
 	}
-	if baseA == baseB {
+	segsA := strings.Split(a, "/")
+	segsB := strings.Split(b, "/")
+	minLen := min(len(segsA), len(segsB))
+	for i := 0; i < minLen; i++ {
+		if segsA[i] == "**" || segsB[i] == "**" {
+			return true
+		}
+		if segmentsDisjoint(segsA[i], segsB[i]) {
+			return false
+		}
+	}
+	return len(segsA) == len(segsB)
+}
+
+func globOverlapsLiteral(pattern, literal string) bool {
+	if pathglob.Covers(pattern, literal) {
 		return true
 	}
-	if strings.HasPrefix(baseA, baseB+"/") {
+	normLit := pathglob.NormalizeRel(literal)
+	if normLit == "" {
+		return false
+	}
+	return globMatchesUnderDir(strings.Split(pattern, "/"), strings.Split(normLit, "/"))
+}
+
+func globMatchesUnderDir(patSegs, dirSegs []string) bool {
+	if len(dirSegs) == 0 {
+		return len(patSegs) > 0
+	}
+	if len(patSegs) == 0 {
+		return false
+	}
+	if patSegs[0] == "**" {
 		return true
 	}
-	if strings.HasPrefix(baseB, baseA+"/") {
-		return true
+	if !pathglob.Match(patSegs[0], dirSegs[0]) {
+		return false
 	}
-	if globA {
-		if matched, err := path.Match(a, b); err == nil && matched {
+	return globMatchesUnderDir(patSegs[1:], dirSegs[1:])
+}
+
+func hasGlobMeta(s string) bool {
+	return strings.ContainsAny(s, "*?[")
+}
+
+// segmentsDisjoint reports whether two single-segment path patterns can be
+// proven to have an empty intersection. When in doubt, it returns false so
+// callers conservatively treat the patterns as overlapping.
+func segmentsDisjoint(a, b string) bool {
+	globA := hasGlobMeta(a)
+	globB := hasGlobMeta(b)
+	switch {
+	case !globA && !globB:
+		return a != b
+	case globA && !globB:
+		return !pathglob.Match(a, b)
+	case !globA && globB:
+		return !pathglob.Match(b, a)
+	default:
+		preA := a[:strings.IndexAny(a, "*?[")]
+		preB := b[:strings.IndexAny(b, "*?[")]
+		if n := min(len(preA), len(preB)); preA[:n] != preB[:n] {
 			return true
 		}
-	}
-	if globB {
-		if matched, err := path.Match(b, a); err == nil && matched {
+		sufA := literalGlobSuffix(a)
+		sufB := literalGlobSuffix(b)
+		if n := min(len(sufA), len(sufB)); sufA[len(sufA)-n:] != sufB[len(sufB)-n:] {
 			return true
 		}
+		return false
 	}
-	return false
+}
+
+func literalGlobSuffix(p string) string {
+	idx := strings.LastIndexAny(p, "*?[]")
+	if idx < 0 {
+		return p
+	}
+	return p[idx+1:]
 }
 
 func isUniversalGlob(p string) bool {
 	return p == "." || p == "*" || p == "**" || p == "**/*"
-}
-
-func literalPrefix(p string) (string, bool) {
-	idx := strings.IndexAny(p, "*?[")
-	if idx < 0 {
-		return strings.TrimSuffix(p, "/"), false
-	}
-	prefix := strings.TrimSuffix(p[:idx], "/")
-	return prefix, true
 }
 
 func cleanPaths(in []string) []string {

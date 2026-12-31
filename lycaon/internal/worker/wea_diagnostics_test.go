@@ -98,3 +98,52 @@ func TestObserveCommittedPromotionWEAParityAndBounds(t *testing.T) {
 		t.Fatalf("unlisted landed path must emit contradiction, got %+v (all=%+v)", f, findings)
 	}
 }
+
+func TestObserveCommittedPromotionWEADoesNotUseRequestedFilesAsProof(t *testing.T) {
+	capture := debugretentiontest.NewCapture[cmddiag.Finding](t, debugpaths.KindCommandDiagnostics, cmddiag.Close)
+	capture.Enable()
+
+	base := promoteFinishInput{
+		sessionID: "11111111-2222-3333-4444-555555555555",
+		jobID:     "job-req-only",
+		task: &api.WorkerTask{
+			ID:              "job-req-only",
+			ParentSessionID: "11111111-2222-3333-4444-555555555555",
+			ProjectID:       "proj-1",
+			WorkerName:      "worker-req",
+			Files:           []string{"internal/requested.go"},
+		},
+	}
+
+	// Landed differs from requested Files, with no settled TouchedPaths: must be incomplete, never a false contradiction.
+	diffCase := base
+	diffTask := *base.task
+	diffTask.ResultHandle = "res-req-diff"
+	diffCase.task = &diffTask
+	diffCase.landed = []string{"internal/actual.go"}
+	if !observeCommittedPromotionWEA(diffCase) {
+		t.Fatal("expected diffCase to enqueue")
+	}
+
+	// Landed matches requested Files with no settled TouchedPaths: must still
+	// be incomplete because requested scope is not proof.
+	sameCase := base
+	sameTask := *base.task
+	sameTask.ResultHandle = "res-req-same"
+	sameCase.task = &sameTask
+	sameCase.landed = []string{"internal/requested.go"}
+	if !observeCommittedPromotionWEA(sameCase) {
+		t.Fatal("expected sameCase to enqueue")
+	}
+
+	byHandle := map[string]cmddiag.Finding{}
+	for _, f := range capture.Read() {
+		byHandle[f.ProgramID] = f
+	}
+	for _, handle := range []string{"res-req-diff", "res-req-same"} {
+		f, ok := byHandle[handle]
+		if !ok || f.RuleID != cmddiag.RuleWEALandedPathMismatch || f.Disposition != cmddiag.DispositionIncomplete {
+			t.Fatalf("%s: got finding %+v (found=%v), want incomplete", handle, f, ok)
+		}
+	}
+}

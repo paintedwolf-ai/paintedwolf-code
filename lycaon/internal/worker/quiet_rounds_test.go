@@ -233,3 +233,40 @@ func TestQuietRoundsSkipRoundsWaitingOnAPrerequisite(t *testing.T) {
 		t.Fatalf("a waiting round raised %d quiet notices", len(h.notices))
 	}
 }
+
+// When latest progress cannot be read, a busy worker is not falsely reported
+// quiet, and an actually quiet worker still triggers once progress is readable.
+func TestQuietRoundsSkipsUnreadableProgressAndKeepsWindowOpen(t *testing.T) {
+	start := time.Date(2026, 11, 12, 9, 0, 0, 0, time.UTC)
+	after := 10 * time.Minute
+	h := newQuietHarness(start, after)
+	h.jobs = []api.WorkerTask{
+		runningJob("job-busy", "child-busy", start),
+		runningJob("job-quiet", "child-quiet", start),
+		runningJob("job-healthy", "child-healthy", start),
+	}
+	failRead := map[string]bool{"child-busy": true, "child-quiet": true}
+	h.rounds.Progress = func(_ context.Context, child string) (time.Time, error) {
+		if failRead[child] {
+			return time.Time{}, context.DeadlineExceeded
+		}
+		return h.progress[child], nil
+	}
+	h.rounds.Check(t.Context())
+
+	// Cross the threshold while progress reads fail for busy and quiet jobs.
+	h.advance(t, after+time.Minute)
+	if len(h.notices) != 1 || h.notices[0].JobID != "job-healthy" {
+		t.Fatalf("after failed progress read notices = %+v, want only job-healthy", h.notices)
+	}
+
+	// Progress reads recover: job-busy progressed recently (no false notice),
+	// while job-quiet stayed idle since start (window stayed open -> notice fires).
+	h.progress["child-busy"] = h.now.Add(-time.Minute)
+	failRead["child-busy"] = false
+	failRead["child-quiet"] = false
+	h.advance(t, time.Minute)
+	if len(h.notices) != 2 || h.notices[1].JobID != "job-quiet" {
+		t.Fatalf("after recovery notices = %+v, want job-healthy then job-quiet", h.notices)
+	}
+}

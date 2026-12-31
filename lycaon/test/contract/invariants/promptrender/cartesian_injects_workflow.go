@@ -306,8 +306,9 @@ func renderStructuralInjectVariants(
 		{"synthesis-evidence", map[string]any{}},
 		{"worker-messages", map[string]any{"recipient": "coordinator", "message_count": 2, "has_needs_reply": true, "more": 1, "messages": []map[string]any{{"from": "w1", "body": "Ready."}}}},
 		{"worker-messages", map[string]any{"recipient": "worker", "message_count": 1, "has_needs_reply": false, "more": 0}},
-		{"worker-round", map[string]any{"has_brief": true, "instruction_count": 2, "workspace": "refreshed", "prior_change": "shelved", "earlier_results": []string{"r1", "r2"}}},
-		{"worker-round", map[string]any{"has_brief": true, "instruction_count": 0, "workspace": "reset", "prior_change": "open"}},
+		{"worker-round", map[string]any{"has_brief": true, "instruction_count": 2, "instructions_omitted": 0, "workspace": "refreshed", "prior_change": "shelved", "earlier_results": []string{"r1", "r2"}}},
+		{"worker-round", map[string]any{"has_brief": true, "instruction_count": 2, "instructions_omitted": 2, "workspace": "retained", "prior_change": "open"}},
+		{"worker-round", map[string]any{"has_brief": true, "instruction_count": 0, "instructions_omitted": 0, "workspace": "reset", "prior_change": "open"}},
 		{"worker-round", map[string]any{"has_brief": false, "workspace": "retained", "prior_change": "none"}},
 		{"worker-round", map[string]any{"has_brief": false, "workspace": "fresh", "prior_change": "none"}},
 	}
