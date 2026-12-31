@@ -192,7 +192,8 @@ func (p *Publisher) executeBatch(ctx context.Context, batch []*pendingPublish) (
 }
 
 // captureHeldView flushes the view, then stops new mutations, flushes client data through the adapter
-// barrier and reads the view. It releases the barrier on every path. What was read counts only if the barrier held throughout.
+// barrier and reads the view. It releases the barrier on every path. What was read counts only if the
+// barrier held throughout.
 func (p *Publisher) captureHeldView(ctx context.Context, req PublishRequest, inject func(FaultStage) error) (capturedView, error) {
 	var (
 		token   layeredfs.BarrierToken
