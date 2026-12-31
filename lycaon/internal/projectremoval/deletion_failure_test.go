@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestFailedDeletionReportsObservedProjectState(t *testing.T) {
@@ -41,7 +42,7 @@ func TestFailedDeletionReportsObservedProjectState(t *testing.T) {
 func TestRefusedDeletionNamesWhatItWouldLose(t *testing.T) {
 	o, _, id := fixture(t)
 	req := review(t, o, id)
-	o.Delete = func(context.Context, string, bool, string, func(wire.ProjectRemovalProgress)) error {
+	o.Delete = func(context.Context, Removal) error {
 		return &Failure{Code: wire.ApiErrorCodeRootBusy, Overlays: 1, UnreadableWorkers: []string{"fixer"}, DependentsDigest: "digest"}
 	}
 	result, err := o.Remove(t.Context(), id, req)

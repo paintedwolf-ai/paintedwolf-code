@@ -41,6 +41,7 @@ export const APP_STATE_SCOPE = {
   gitWorktreeTargetVersions: "keyed",
   gitWorktreeEpoch: "window",
   queueDraft: "chat",
+  queueDrafts: "keyed",
   latestCodeScan: "project",
   activeWorkflowRun: "chat",
   workflowRuns: "chat",

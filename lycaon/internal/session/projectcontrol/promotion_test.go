@@ -41,8 +41,6 @@ func (*promotionFixture) LeftByInterruptedMerge(context.Context, string) ([]stri
 	return nil, nil
 }
 
-func (*promotionFixture) DiscardUnreadable(context.Context, string, string) error { return nil }
-
 func TestRejectionRecordsAHostEvent(t *testing.T) {
 	f := &promotionFixture{}
 	s := New(promotionSessions{}, nil, nil, f, f, f, f)
