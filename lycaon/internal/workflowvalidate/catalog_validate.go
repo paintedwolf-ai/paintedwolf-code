@@ -7,9 +7,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/configlayout"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/rules"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/internal/workflowdiag"
@@ -31,6 +31,9 @@ type CatalogValidateOptions struct {
 	ProjectDir string   // optional; loads {project}/<overlay>/workflows
 	Paths      []string // optional explicit yaml paths (author files)
 	Mode       CatalogValidateMode
+
+	// surfacePlans replaces the bundled surface catalog in tests. Nil reads the shipped one.
+	surfacePlans func(rootCount int) (map[string]toolsurface.Plan, error)
 }
 
 // ValidateCatalog runs the full host-runnable catalog gate.
@@ -176,14 +179,11 @@ func ValidateCatalog(ctx context.Context, opts CatalogValidateOptions) ([]api.Co
 
 	if opts.Mode == ModeBundled {
 		// Surface progress checks the bundled surface catalog, so report it only when validating the bundled catalog.
-		out = append(out, checkSurfaceProgress()...)
+		out = append(out, checkSurfaceProgress(opts)...)
 		out = append(out, validateBundledExtras(opts, condReg, reg)...)
 	}
 	return out, nil
 }
-
-// compileSurfacePlans allows internal tests to give the bundled surface catalog a fault.
-var compileSurfacePlans = surface.CompileToolPlans
 
 func validateOne(
 	opts CatalogValidateOptions,

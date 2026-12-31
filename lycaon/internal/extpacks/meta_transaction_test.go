@@ -135,10 +135,9 @@ func TestMetaRootTransactionSecondRollbackPreservesRestoredSuite(t *testing.T) {
 	t.Run("failed-dir-removal-then-second-rollback-preserves-restored-suite", func(t *testing.T) {
 		transaction, target, _, _ := prepareMetaTransactionFixture(t, true)
 		origSync := syncMetaTransactionDir
-		origRemove := removeMetaTransactionDir
 		t.Cleanup(func() {
 			syncMetaTransactionDir = origSync
-			removeMetaTransactionDir = origRemove
+			testHookBeforeMetaDirRemoval = nil
 		})
 
 		syncCalls := 0
@@ -150,12 +149,12 @@ func TestMetaRootTransactionSecondRollbackPreservesRestoredSuite(t *testing.T) {
 			return origSync(dir)
 		}
 		removeCalls := 0
-		removeMetaTransactionDir = func(path string) error {
+		testHookBeforeMetaDirRemoval = func() error {
 			removeCalls++
 			if removeCalls == 1 {
 				return errors.New("injected transaction dir removal failure")
 			}
-			return origRemove(path)
+			return nil
 		}
 
 		if err := transaction.publish(t.Context()); err == nil {
@@ -187,10 +186,9 @@ func TestMetaRootTransactionSecondRollbackPreservesRestoredSuite(t *testing.T) {
 	t.Run("failed-dir-removal-then-recover-preserves-restored-suite", func(t *testing.T) {
 		transaction, target, _, _ := prepareMetaTransactionFixture(t, true)
 		origSync := syncMetaTransactionDir
-		origRemove := removeMetaTransactionDir
 		t.Cleanup(func() {
 			syncMetaTransactionDir = origSync
-			removeMetaTransactionDir = origRemove
+			testHookBeforeMetaDirRemoval = nil
 		})
 
 		syncCalls := 0
@@ -202,12 +200,12 @@ func TestMetaRootTransactionSecondRollbackPreservesRestoredSuite(t *testing.T) {
 			return origSync(dir)
 		}
 		removeCalls := 0
-		removeMetaTransactionDir = func(path string) error {
+		testHookBeforeMetaDirRemoval = func() error {
 			removeCalls++
 			if removeCalls == 1 {
 				return errors.New("injected transaction dir removal failure")
 			}
-			return origRemove(path)
+			return nil
 		}
 
 		if err := transaction.publish(t.Context()); err == nil {

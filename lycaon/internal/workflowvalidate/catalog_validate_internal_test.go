@@ -12,14 +12,12 @@ import (
 )
 
 func TestModePathsDoesNotAppendBundledSurfaceCatalogErrors(t *testing.T) {
-	orig := compileSurfacePlans
-	compileSurfacePlans = func(int) (map[string]toolsurface.Plan, error) {
+	plans := func(int) (map[string]toolsurface.Plan, error) {
 		return map[string]toolsurface.Plan{
 			"synthetic-surface": toolsurface.Compile([]string{"edit", "read"}, nil),
 			"paired-surface":    toolsurface.Compile([]string{"edit", "update_progress"}, nil),
 		}, nil
 	}
-	t.Cleanup(func() { compileSurfacePlans = orig })
 
 	root := configlayout.FindModuleRootFrom(".")
 	userWorkflow := filepath.Join(t.TempDir(), "custom.yaml")
@@ -54,9 +52,10 @@ phases:
 	testutil.FailErr(t, "write user workflow", os.WriteFile(userWorkflow, []byte(body), 0o600))
 
 	pathDiags, err := ValidateCatalog(t.Context(), CatalogValidateOptions{
-		ConfigRoot: root,
-		Mode:       ModePaths,
-		Paths:      []string{userWorkflow},
+		ConfigRoot:   root,
+		Mode:         ModePaths,
+		Paths:        []string{userWorkflow},
+		surfacePlans: plans,
 	})
 	testutil.FailErr(t, "ValidateCatalog ModePaths", err)
 	if len(pathDiags) != 0 {
@@ -64,8 +63,9 @@ phases:
 	}
 
 	bundledDiags, err := ValidateCatalog(t.Context(), CatalogValidateOptions{
-		ConfigRoot: root,
-		Mode:       ModeBundled,
+		ConfigRoot:   root,
+		Mode:         ModeBundled,
+		surfacePlans: plans,
 	})
 	testutil.FailErr(t, "ValidateCatalog ModeBundled", err)
 	var faults []string

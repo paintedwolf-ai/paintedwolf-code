@@ -75,7 +75,8 @@ func (s step) unexpected(view fseffect.StepView) error {
 var (
 	testHookBetweenWrites      func()
 	testHookBeforeRemoveCommit func() error
-	renameEntry                = fseffect.ReplaceByRelocateGuarded
+	testHookBeforeRename       func()
+	testHookAfterRename        func() error
 )
 
 func betweenWrites() {
@@ -213,7 +214,13 @@ func (s step) rename(from sourceledger.RestorableVersion, to string) (fseffect.P
 	if err != nil {
 		return fseffect.PublicationNotCommitted, s.unexpected(fseffect.StepView{Reason: err})
 	}
-	err = renameEntry(source.Location, fseffect.Location{Root: source.Root, Rel: filepath.FromSlash(to)}, identity)
+	if testHookBeforeRename != nil {
+		testHookBeforeRename()
+	}
+	err = fseffect.ReplaceByRelocateGuarded(source.Location, fseffect.Location{Root: source.Root, Rel: filepath.FromSlash(to)}, identity)
+	if err == nil && testHookAfterRename != nil {
+		err = testHookAfterRename()
+	}
 	var published *fseffect.PublicationError
 	if errors.As(err, &published) {
 		return published.Publication, err

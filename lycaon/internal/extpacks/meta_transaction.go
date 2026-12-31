@@ -36,10 +36,10 @@ type metaRootTransaction struct {
 	bound bool
 }
 
-var (
-	removeMetaTransactionDir = os.RemoveAll
-	syncMetaTransactionDir   = syncExtensionDirectory
-)
+var syncMetaTransactionDir = syncExtensionDirectory
+
+// testHookBeforeMetaDirRemoval lets tests fail the removal that ends a rollback.
+var testHookBeforeMetaDirRemoval func() error
 
 func (t *metaRootTransaction) bind(desiredPath, lockPath string, desired, lock []byte) error {
 	if t == nil {
@@ -165,7 +165,12 @@ func restoreMetaRoot(t *metaRootTransaction) error {
 		_ = t.writeMarker()
 	}
 
-	if err := removeMetaTransactionDir(t.Directory); err != nil {
+	if testHookBeforeMetaDirRemoval != nil {
+		if err := testHookBeforeMetaDirRemoval(); err != nil {
+			return err
+		}
+	}
+	if err := os.RemoveAll(t.Directory); err != nil {
 		return err
 	}
 	return syncMetaTransactionDir(filepath.Dir(t.Target))
