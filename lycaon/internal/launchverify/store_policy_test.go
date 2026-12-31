@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/pkgmanifest"
@@ -33,10 +34,24 @@ func TestStorePolicyRequiresAnExplicitImmutableClosure(t *testing.T) {
 		return value, nil
 	}
 	testutil.FailErr(t, "verify selected library", policy.verifyMapping(stat, mapping{inode: 17, path: image}))
+	// Each refused path is as clean as the selected library, so only the
+	// closure can refuse it.
+	for _, dir := range []string{store + "/unselected", output + "-other", "/usr", "/usr/lib"} {
+		facts[dir] = fileFacts{mode: fs.ModeDir | 0o555}
+	}
+	for _, path := range []string{store + "/unselected/lib.so", "/usr/lib/libc.so", output + "-other/lib.so", output + "/../generation/lib.so"} {
+		facts[path] = facts[image]
+	}
 	for _, path := range []string{store, store + "/unselected/lib.so", "/usr/lib/libc.so", output + "-other/lib.so", output + "/../generation/lib.so"} {
-		if policy.verifyMapping(stat, mapping{inode: 17, path: path}) == nil {
-			t.Fatalf("accepted %s", path)
+		err := policy.verifyMapping(stat, mapping{inode: 17, path: path})
+		if err == nil || !strings.Contains(err.Error(), "outside the administrator-selected closure") {
+			t.Fatalf("mapping %s: %v, want refusal as outside the closure", path, err)
 		}
+	}
+	widened, err := NewStorePolicy(store, []string{output, output + "-other", store + "/unselected"})
+	testutil.FailErr(t, "select further outputs", err)
+	for _, path := range []string{store + "/unselected/lib.so", output + "-other/lib.so"} {
+		testutil.FailErr(t, "verify "+path+" once selected", widened.verifyMapping(stat, mapping{inode: 17, path: path}))
 	}
 	for _, changed := range []struct {
 		path  string
