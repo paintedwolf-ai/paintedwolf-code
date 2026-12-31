@@ -163,10 +163,15 @@ func TestGraphLimitsAcrossGrammars(t *testing.T) {
 }
 
 func subset(rows, of []string) bool {
+	counts := make(map[string]int, len(of))
+	for _, row := range of {
+		counts[row]++
+	}
 	for _, row := range rows {
-		if !slices.Contains(of, row) {
+		if counts[row] == 0 {
 			return false
 		}
+		counts[row]--
 	}
 	return true
 }
