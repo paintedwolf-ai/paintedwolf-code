@@ -177,6 +177,7 @@ type ObservationEvent struct {
 	Dev              uint64
 	WatchEpochBootID string
 	WatchEpochValue  uint64
+	HasWatchEpoch    bool
 }
 
 type ObservationSink interface {

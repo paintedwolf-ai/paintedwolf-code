@@ -34,9 +34,14 @@ func (e *Engine) LookupPath(_ context.Context, qpath layeredfs.QualifiedPath) (I
 		return InventoryEntry{}, err
 	}
 	if e.core != nil {
+		var startBoot string
+		var startVal uint64
+		if e.tracker != nil {
+			startBoot, startVal = e.tracker.WatchEpochForRoot(nq.RootID)
+		}
 		attr, err := e.core.LstatAttrs(nq)
 		if e.tracker != nil {
-			e.tracker.ObserveLookupResult(nq, attr, err)
+			e.tracker.ObserveLookupResultWithEpoch(nq, attr, err, startBoot, startVal, true)
 		}
 		if err != nil {
 			return InventoryEntry{}, err
@@ -46,6 +51,11 @@ func (e *Engine) LookupPath(_ context.Context, qpath layeredfs.QualifiedPath) (I
 	absPath, err := e.ResolveMountedPath(nq)
 	if err != nil {
 		return InventoryEntry{}, err
+	}
+	var startBoot string
+	var startVal uint64
+	if e.tracker != nil {
+		startBoot, startVal = e.tracker.WatchEpochForRoot(nq.RootID)
 	}
 	info, err := os.Lstat(absPath)
 	if err != nil {
@@ -63,7 +73,7 @@ func (e *Engine) LookupPath(_ context.Context, qpath layeredfs.QualifiedPath) (I
 		Mode: info.Mode(), Size: info.Size(), ModTime: info.ModTime(),
 	}
 	if e.tracker != nil {
-		e.tracker.ObserveLookupResult(nq, attr, nil)
+		e.tracker.ObserveLookupResultWithEpoch(nq, attr, nil, startBoot, startVal, true)
 	}
 	return e.attrToInventoryEntry(nq, attr), nil
 }
@@ -102,7 +112,7 @@ func (e *Engine) ReadEvidence(_ context.Context, qpath layeredfs.QualifiedPath) 
 		obs = e.tracker.RecordServerFSObservation(layeredfs.ObservationEvent{
 			ViewID: e.viewID, Path: nq, Layer: layer, Kind: layeredfs.ObserveRead,
 			Size: int64(len(data)), ModTimeNS: modTime, SHA256: digest, Ino: ino, Dev: dev,
-			WatchEpochBootID: startEpochBoot, WatchEpochValue: startEpochVal,
+			WatchEpochBootID: startEpochBoot, WatchEpochValue: startEpochVal, HasWatchEpoch: true,
 		})
 	}
 	return EvidenceReadResult{

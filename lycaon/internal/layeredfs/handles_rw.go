@@ -29,6 +29,7 @@ func readHandleAdmitted(c *Core, hid HandleID, p []byte, offset int64) (int, err
 	file := h.file
 	roReader := h.roReader
 	qpath := h.qpath
+	openEpochBoot, openEpochVal, hasOpenEpoch := h.openEpochBoot, h.openEpochVal, h.hasOpenEpoch
 	layer := LayerPrivate
 	nodeID, gen := h.nodeID, h.gen
 	if node != nil {
@@ -44,10 +45,10 @@ func readHandleAdmitted(c *Core, hid HandleID, p []byte, offset int64) (int, err
 	var opened *openedObject
 	var startEpochBoot string
 	var startEpochVal uint64
+	var hasEpoch bool
 	if layer == LayerTrunk && c.cfg.ObservationSink != nil {
-		if snap, ok := c.cfg.ObservationSink.(WatchEpochSnapshotting); ok {
-			startEpochBoot, startEpochVal = snap.WatchEpochForRoot(qpath.RootID)
-		}
+		readBoot, readVal, hasReadEpoch := snapshotWatchEpoch(c, qpath.RootID)
+		startEpochBoot, startEpochVal, hasEpoch = olderWatchEpoch(openEpochBoot, openEpochVal, hasOpenEpoch, readBoot, readVal, hasReadEpoch)
 		opened = statOpenedObject(roReader)
 	}
 	var n int
@@ -71,6 +72,7 @@ func readHandleAdmitted(c *Core, hid HandleID, p []byte, offset int64) (int, err
 			Size:             int64(n),
 			WatchEpochBootID: startEpochBoot,
 			WatchEpochValue:  startEpochVal,
+			HasWatchEpoch:    hasEpoch,
 		}
 		opened.describe(&ev)
 		emitObservation(c, ev)
