@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostresources"
-	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func sortedHostResourceIDs(states map[string]hostresources.State) []string {
