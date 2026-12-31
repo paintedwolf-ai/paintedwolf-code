@@ -177,7 +177,7 @@ func (r *jqRun) evaluate(input any, positioned bool) (bool, error) {
 	remaining := max(time.Duration(0), maximum-r.elapsed)
 	clock := r.inv.owners.Clock
 	if clock == nil {
-		clock = commandprogram.RealClock{}
+		clock = commandprogram.SystemClock()
 	}
 	started := clock.Now()
 	ctx, cancel := context.WithCancelCause(r.inv.ctx)

@@ -48,10 +48,12 @@ func Watch(t testing.TB, root string) {
 }
 
 // RebindableWatch watches a temporary root and returns a callback that closes
-// and re-establishes the root watch with a new continuity incarnation.
+// and re-establishes the root watch with a new continuity incarnation without
+// advancing the root's change epoch.
 func RebindableWatch(t testing.TB) (string, func()) {
 	t.Helper()
 	root := t.TempDir()
+	ControlStream(t, root, repochange.SettleQuiet)
 	Watch(t, root)
 	return root, func() {
 		t.Helper()
