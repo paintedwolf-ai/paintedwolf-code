@@ -32,9 +32,22 @@ describe("scrollbar visual contract", () => {
     expect(viewport).toMatch(/padding:\s*0/);
     // Chrome paints above everything the viewport stacks, sticky headers included.
     expect(rule("[data-den-scrollport] > .os-scrollbar")).toMatch(/z-index:\s*1/);
-    for (const axis of ["y", "x", "both"]) {
-      expect(rule(`[data-den-scrollport="${axis}"] > .den-scrollport__viewport`)).toMatch(/overflow/);
-    }
+
+    const yAxis = rule(`[data-den-scrollport="y"] > .den-scrollport__viewport`);
+    expect(yAxis).toMatch(/overflow-x:\s*hidden/);
+    expect(yAxis).toMatch(/overflow-y:\s*auto/);
+    expect(yAxis).toMatch(/overscroll-behavior-x:\s*auto/);
+    expect(yAxis).toMatch(/overscroll-behavior-y:\s*none/);
+
+    const xAxis = rule(`[data-den-scrollport="x"] > .den-scrollport__viewport`);
+    expect(xAxis).toMatch(/overflow-x:\s*auto/);
+    expect(xAxis).toMatch(/overflow-y:\s*hidden/);
+    expect(xAxis).toMatch(/overscroll-behavior-x:\s*none/);
+    expect(xAxis).toMatch(/overscroll-behavior-y:\s*auto/);
+
+    const bothAxes = rule(`[data-den-scrollport="both"] > .den-scrollport__viewport`);
+    expect(bothAxes).toMatch(/overflow:\s*auto/);
+    expect(bothAxes).toMatch(/overscroll-behavior:\s*none/);
   });
 
   it("fades an idle scrollbar through the library transition", () => {
@@ -99,6 +112,7 @@ describe("resident surface layout contract", () => {
     // Layout loss clamps descendant scroll offsets.
     // WebKit never resumes compositor animations inside revealed skipped content.
     expect(idle).not.toContain("content-visibility");
+    expect(idle).not.toMatch(/display\s*:\s*none/);
   });
 
   it("never makes native smooth scrolling a stylesheet default", () => {
