@@ -69,6 +69,10 @@ type evaluation struct {
 	procSubstFDs map[int]bool
 	// cpuUnmeasured is set when a time report counted native operations.
 	cpuUnmeasured atomic.Bool
+	// pristine is the root frame as the program found it, which a check's own
+	// command text starts from.
+	pristineMu sync.Mutex
+	pristine   *frame
 }
 
 // charge counts one unit of a cumulative program ceiling before the work it

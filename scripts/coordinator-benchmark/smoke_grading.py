@@ -102,9 +102,9 @@ def verify_closeout(application, spec, operation):
     smoke_workers.invoke(application,session,'read',{'path':'report.py'})
     smoke_workers.reconcile_progress(application,session,{'Change the default limit':'pending','Validate the change':'pending'})
     smoke_workers.invoke(application,session,'edit',{'path':'report.py','old_string':'def select(records, limit=8):','new_string':'def select(records, limit=3):'})
-    smoke_workers.invoke(application,session,'command',{'command':'python3 -B -m unittest discover','verification':True})
-    result = smoke_capabilities.invoke(application,session,spec,'verify',{
-        'command':'python3 -B check.py','capability_request':{'direct_ip':{'declared_destinations':['udp://127.0.0.1:9']}}},
+    smoke_workers.invoke(application,session,'command',{'command':'python3 -B -m unittest discover | verify'})
+    result = smoke_capabilities.invoke(application,session,spec,'command',{
+        'command':'python3 -B check.py | verify','capability_request':{'direct_ip':{'declared_destinations':['udp://127.0.0.1:9']}}},
         expected_outcome='rejected')
     if 'SANDBOX_DIRECT_IP_DENIED' not in (result.get('codes') or []):
         raise RuntimeError('verification refusal lost its direct-IP boundary identity')

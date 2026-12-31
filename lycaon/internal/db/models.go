@@ -232,6 +232,7 @@ type BriefingTargets struct {
 }
 
 type CallReservations struct {
+	RootID    string         `json:"root_id"`
 	Path      string         `json:"path"`
 	Agent     string         `json:"agent"`
 	SessionID sql.NullString `json:"session_id"`

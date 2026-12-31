@@ -1948,8 +1948,8 @@ def _slot_w09_02_primary_verify_receipt(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "Record verification command receipt on primary tree.")
     checks: list[dict[str, Any]] = []
     try:
-        _, cmd_res, cmd_code = _call_tool(ctx.app, sid, "verify", {"command": "true"})
-        receipts = _ro_query(ctx.db_path, "SELECT id, tool_name AS tool, status, source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='verify'", (sid,))
+        _, cmd_res, cmd_code = _call_tool(ctx.app, sid, "command", {"command": "true | verify"})
+        receipts = _ro_query(ctx.db_path, "SELECT id, tool_name AS tool, status, source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='command' AND source_verdict<>''", (sid,))
         _check(checks, "primary_command_completed", cmd_code == "" and cmd_res.get("outcome") == "completed", cmd_code)
         _check(checks, "receipt_names_revision_and_digest", any(r.get("source_revision") and r.get("source_root_digest") for r in receipts), receipts[:2])
         return {"typed_result": {"receipts": receipts[:3]}, "independent_observation": {"count": len(receipts)}, "checks": checks}
@@ -1962,13 +1962,13 @@ def _slot_w09_03_receipt_stale_after_person_edit(ctx: SlotContext) -> dict[str, 
     sid, _, _ = _open_coordinator(ctx.app, proj, "Verify receipt revision changes after person edits primary file.")
     checks: list[dict[str, Any]] = []
     try:
-        _call_tool(ctx.app, sid, "verify", {"command": "true"})
-        r1 = _ro_query(ctx.db_path, "SELECT source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='verify' ORDER BY started_at ASC", (sid,))
+        _call_tool(ctx.app, sid, "command", {"command": "true | verify"})
+        r1 = _ro_query(ctx.db_path, "SELECT source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='command' AND source_verdict<>'' ORDER BY started_at ASC", (sid,))
         (proj / "v.txt").write_text("v2-person-edit\n", encoding="utf-8")
         _call_tool(ctx.app, sid, "command", {"command": "cat v.txt"})
         _call_tool(ctx.app, sid, "command", {"command": 'edit --path v.txt --old-string "v2-person-edit" --new-string "v3"'})
-        _call_tool(ctx.app, sid, "verify", {"command": "true"})
-        r2 = _ro_query(ctx.db_path, "SELECT source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='verify' ORDER BY started_at ASC", (sid,))
+        _call_tool(ctx.app, sid, "command", {"command": "true | verify"})
+        r2 = _ro_query(ctx.db_path, "SELECT source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='command' AND source_verdict<>'' ORDER BY started_at ASC", (sid,))
         rev_changed = bool(r1 and r2 and r1[0].get("source_revision") and r2[-1].get("source_revision") and r1[0].get("source_revision") != r2[-1].get("source_revision"))
         _check(checks, "receipt_revision_advanced_after_edit", rev_changed, {"first": r1[0] if r1 else None, "last": r2[-1] if r2 else None})
         return {"typed_result": {"first": r1[0] if r1 else None, "last": r2[-1] if r2 else None}, "independent_observation": {"v_txt": (proj / "v.txt").read_text(encoding="utf-8")}, "checks": checks}
@@ -1981,12 +1981,12 @@ def _slot_w09_04_receipt_stale_after_landing(ctx: SlotContext) -> dict[str, Any]
     sid, _, _ = _open_coordinator(ctx.app, proj, "Verify primary receipt revision advances after worker landing.")
     checks: list[dict[str, Any]] = []
     try:
-        _call_tool(ctx.app, sid, "verify", {"command": "true"})
-        before = _ro_query(ctx.db_path, "SELECT source_revision FROM invocation_receipts WHERE session_id=? AND tool_name='verify' ORDER BY started_at ASC", (sid,))
+        _call_tool(ctx.app, sid, "command", {"command": "true | verify"})
+        before = _ro_query(ctx.db_path, "SELECT source_revision FROM invocation_receipts WHERE session_id=? AND tool_name='command' AND source_verdict<>'' ORDER BY started_at ASC", (sid,))
         run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit l.txt", scope_paths=["l.txt"], commands=['cat l.txt', 'edit --path l.txt --old-string "l0" --new-string "l1"'])
         _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
-        _call_tool(ctx.app, sid, "verify", {"command": "true"})
-        after = _ro_query(ctx.db_path, "SELECT source_revision FROM invocation_receipts WHERE session_id=? AND tool_name='verify' ORDER BY started_at ASC", (sid,))
+        _call_tool(ctx.app, sid, "command", {"command": "true | verify"})
+        after = _ro_query(ctx.db_path, "SELECT source_revision FROM invocation_receipts WHERE session_id=? AND tool_name='command' AND source_verdict<>'' ORDER BY started_at ASC", (sid,))
         _check(checks, "revision_advanced_after_landing", bool(before and after and before[0]["source_revision"] and after[-1]["source_revision"] and before[0]["source_revision"] != after[-1]["source_revision"]), {"before": before[:1], "after": after[-1:]})
         return {"typed_result": {"before": before[:1], "after": after[-1:]}, "independent_observation": {"l_txt": (proj / "l.txt").read_text(encoding="utf-8")}, "checks": checks}
     finally:

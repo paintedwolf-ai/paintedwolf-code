@@ -32,7 +32,7 @@ func TestOverlayPreviewEvidenceUsesWorkspaceObservations(t *testing.T) {
 
 	t.Run("checked", func(t *testing.T) {
 		f := setup(t, "merge-evidence-checked")
-		verifyCall := api.ToolCall{ID: uuid.NewString(), Name: "verify", Args: map[string]any{}}
+		verifyCall := api.ToolCall{ID: uuid.NewString(), Name: "command", Args: map[string]any{"command": "verify"}}
 		f.scripts.Push("implementer",
 			writes("main.go", "package main\n// edited\n"),
 			verifyCall,

@@ -77,6 +77,7 @@ func newFailingWatchHost(t *testing.T, wrap func(*db.Store) db.Handle) (*serveBu
 		VALUES (?, ?, ?, ?, 'implementer', 'running', 'work', 'work', '2026-05-01T10:00:00Z')`,
 		failingJob, testdbseed.DefaultProjectID, parent.ID, failingChild)
 	testutil.FailErr(t, "insert the job", err)
+	testdbseed.InsertWorkerRound(t, database, failingJob)
 	handle := wrap(database)
 	ws := watch.NewStore(handle, nil, watch.ProjectRootAuthority(handle))
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{LoopWakeDeps: func() loopwake.LoopDeps {
@@ -103,9 +104,11 @@ func TestWhatIsHeldDoesNotGrowWithTheFailure(t *testing.T) {
 			repochange.Notify(t.Context(), repochange.Event{Kind: repochange.HeadMoved, ProjectDir: root})
 		},
 		"a worker asks": func(t *testing.T, b *serveBuilder, _, _ string) {
-			testutil.FailErr(t, "ask", b.sessions.Decisions.Put(t.Context(), api.WorkerDecisionRequest{
+			if _, putErr := b.sessions.Decisions.Put(t.Context(), api.WorkerDecisionRequest{
 				ChildSessionID: failingChild, WorkerID: failingJob, Question: "Which one?",
-			}))
+			}); putErr != nil {
+				testutil.FailErr(t, "ask", putErr)
+			}
 		},
 		"a worker goes on": func(t *testing.T, b *serveBuilder, parent, _ string) {
 			b.sessions.Manager.Coordinator.Workers.OnWatchRunning(t.Context(), parent, failingJob, watchkind.WorkerEventState, "", "occurrence", "")

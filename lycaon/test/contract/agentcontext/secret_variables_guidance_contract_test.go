@@ -57,15 +57,15 @@ func TestSecretUsageForTurnRespectsOfferedTools_Card05(t *testing.T) {
 	if !strings.Contains(usage, `"$GRAFANA_PASS"`) || !strings.Contains(usage, "command") {
 		t.Fatalf("command-only usage should mention command and $GRAFANA_PASS: %q", usage)
 	}
-	if strings.Contains(usage, "verify") || strings.Contains(usage, "terminal") || strings.Contains(usage, "argument tools") {
+	if strings.Contains(usage, "terminal") || strings.Contains(usage, "argument tools") {
 		t.Fatalf("command-only usage must not name unoffered tools: %q", usage)
 	}
 
 	var tcEditOnly tools.ToolContext
 	tcEditOnly.Turn.TurnOfferedToolNames = []string{"edit", "write", "secret_generate"}
 	usageEdit := native.SecretUsageForTurn(tcEditOnly, "GRAFANA_PASS")
-	if strings.Contains(usageEdit, "command") || strings.Contains(usageEdit, "verify") || strings.Contains(usageEdit, "terminal") {
-		t.Fatalf("edit-only usage must not name unoffered command/verify/terminal: %q", usageEdit)
+	if strings.Contains(usageEdit, "command") || strings.Contains(usageEdit, "terminal") {
+		t.Fatalf("edit-only usage must not name unoffered command/terminal: %q", usageEdit)
 	}
 	if !strings.Contains(usageEdit, "reference token") {
 		t.Fatalf("edit-only usage should mention reference token: %q", usageEdit)
@@ -85,10 +85,10 @@ func TestSecretGuidanceProfileMatrix_Card05(t *testing.T) {
 		byID[p.ID] = p
 	}
 
-	// Assert projected secret_use.services descriptions across all four tools retain
+	// Assert projected secret_use.services descriptions across the process tools retain
 	// a concrete HTTP origin example (Card 05 / Decision 037), and terminal_open.env
 	// preserves the reference-vs-$NAME distinction.
-	for _, toolName := range []string{"command", "verify", "terminal_open", "terminal_send"} {
+	for _, toolName := range []string{"command", "terminal_open", "terminal_send"} {
 		sc, ok := schemas.Tools[toolName]
 		if !ok {
 			t.Fatalf("schema %q missing from catalog", toolName)
@@ -129,24 +129,24 @@ func TestSecretGuidanceProfileMatrix_Card05(t *testing.T) {
 		vars := reader.Facts()
 		rendered, err := engine.Render(context.Background(), "units/managed-secret-tools", vars)
 		contractcheck.FailErr(t, "render managed-secret-tools for "+profile.ID, err)
-		if strings.Contains(rendered, "command.env") || strings.Contains(rendered, "verify.env") {
+		if strings.Contains(rendered, "command.env") {
 			t.Errorf("profile %q rendered forbidden env field: %q", profile.ID, rendered)
 		}
 		if strings.Contains(rendered, `services: ["{{paintedwolf-secret:`) {
 			t.Errorf("profile %q rendered reference token inside secret_use example", profile.ID)
 		}
-		hasVarTool := profile.ToolAllowed("command") || profile.ToolAllowed("verify")
+		hasVarTool := profile.ToolAllowed("command")
 		if hasVarTool && !strings.Contains(rendered, `"$NAME"`) {
-			t.Errorf("profile %q with command/verify must render variable form \"$NAME\": %q", profile.ID, rendered)
+			t.Errorf("profile %q with command must render variable form \"$NAME\": %q", profile.ID, rendered)
 		}
 		if !hasVarTool && strings.Contains(rendered, `"$NAME"`) {
-			t.Errorf("profile %q without command/verify must not render variable form: %q", profile.ID, rendered)
+			t.Errorf("profile %q without command must not render variable form: %q", profile.ID, rendered)
 		}
 	}
 
 	// Explicit synthetic matrices required by Card 05 / Decision 009:
 	// 1. command + ask_user with external exec -> positive variable, secret.variable, KEY="$NAME"
-	// 2. ask_user only (no command/verify) -> negative variable form, no KEY="$NAME"
+	// 2. ask_user only (no command) -> negative variable form, no KEY="$NAME"
 	// 3. command with restricted external execution -> positive "$NAME", negative KEY="$NAME"
 	// 4. variable-feature-absent build -> negative "$NAME", negative secret.variable, negative KEY="$NAME"
 	cases := []struct {

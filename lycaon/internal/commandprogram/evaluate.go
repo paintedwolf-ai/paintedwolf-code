@@ -59,6 +59,9 @@ type EvaluationPorts struct {
 	Cwd string
 	// Clock times time reports; nil is the system clock.
 	Clock Clock
+	// Checks are the program's verify commands, read before it began; nil when
+	// it has none.
+	Checks *Checks
 	// ResourceLimits is the host's resource-limit owner; nil provides none.
 	ResourceLimits ResourceLimits
 }
@@ -174,6 +177,14 @@ func Evaluate(ctx context.Context, plan commandsurface.ProgramSnapshot, ports Ev
 		return failedEntry(ports.Invocation, err), err
 	}
 	defer release()
+	if len(ports.Checks.All()) > 0 {
+		pristine, releasePristine, err := root.isolate(ctx, nil)
+		if err != nil {
+			return failedEntry(ports.Invocation, err), err
+		}
+		defer releasePristine()
+		e.pristine = pristine
+	}
 	e.waits.cancel = func(cause error) {
 		_ = root.state.latch.Record(root.parent.Identity.ExecutionID, ownerResult(cause), true)
 		cancelWait(cause)
@@ -201,6 +212,13 @@ func Evaluate(ctx context.Context, plan commandsurface.ProgramSnapshot, ports Ev
 		outcome.Status, outcome.Stop = failure.Status, failure.Stop
 	}
 	return outcome, root.state.latch.withRecordingError(err)
+}
+
+// sourced are the ports of a source unit the program brings in, which holds no
+// verify command: what a program checks is settled before it runs.
+func (p EvaluationPorts) sourced() EvaluationPorts {
+	p.Checks = nil
+	return p
 }
 
 func (p EvaluationPorts) validate(plan commandsurface.ProgramSnapshot) error {

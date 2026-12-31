@@ -9,31 +9,9 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// ResultStanding is what a finished worker result asks of its coordinator.
-type ResultStanding string
-
-const (
-	// StandingContinues is a part whose worker carries on into a further round.
-	StandingContinues ResultStanding = "continues"
-	// StandingNeedsCoordinator is a result whose worker cannot go on without its coordinator.
-	StandingNeedsCoordinator ResultStanding = "needs_coordinator"
-	// StandingComplete is a result that finished the assignment.
-	StandingComplete ResultStanding = "complete"
-	// StandingStopped is a round that was stopped before it finished.
-	StandingStopped ResultStanding = "stopped"
-)
-
-// CarriesOn reports whether the worker works on by itself, so nothing waits on this result.
-func (s ResultStanding) CarriesOn() bool { return s == StandingContinues }
-
-// StartsCoordinatorTurn reports whether the result starts a coordinator turn. A stop starts none:
-// whoever stopped the worker decided it.
-func (s ResultStanding) StartsCoordinatorTurn() bool {
-	return s == StandingNeedsCoordinator || s == StandingComplete
-}
 
 // ErrResultStandingUnknown reports a job whose records do not establish its result's standing.
 var ErrResultStandingUnknown = errors.New("worker result standing unknown")
@@ -95,19 +73,19 @@ func (f resultFacts) hostEnded() bool {
 
 // standing is the one derivation every reader of a finished result uses. Whatever does not
 // prove that the worker carries on, was stopped or finished goes to the coordinator.
-func (f resultFacts) standing() ResultStanding {
+func (f resultFacts) standing() workerstate.ResultStanding {
 	awaitsDecision := f.status == api.WorkerSummaryStatusNeedsDecision || f.status == api.WorkerSummaryStatusHeld
 	switch {
 	case awaitsDecision && f.jobStatus != api.WorkerStatusCanceled:
-		return StandingNeedsCoordinator
+		return workerstate.StandingNeedsCoordinator
 	case api.WorkerCarriesOn(f.nextRound, f.nextRefused):
-		return StandingContinues
+		return workerstate.StandingContinues
 	case f.jobStatus == api.WorkerStatusCanceled || (f.jobStatus != api.WorkerStatusFailed && f.status == api.WorkerSummaryStatusCanceled):
-		return StandingStopped
+		return workerstate.StandingStopped
 	case f.finishedAssignment():
-		return StandingComplete
+		return workerstate.StandingComplete
 	}
-	return StandingNeedsCoordinator
+	return workerstate.StandingNeedsCoordinator
 }
 
 func (f resultFacts) finishedAssignment() bool {
@@ -125,15 +103,15 @@ func (f resultFacts) finishedAssignment() bool {
 }
 
 // TaskResultStanding derives the standing of a settled worker job.
-func TaskResultStanding(task *api.WorkerTask) ResultStanding {
+func TaskResultStanding(task *api.WorkerTask) workerstate.ResultStanding {
 	if task == nil {
-		return StandingNeedsCoordinator
+		return workerstate.StandingNeedsCoordinator
 	}
 	return factsFromResult(task.Status, task.Result).standing()
 }
 
 // Standing derives the standing of a projected worker outcome.
-func (in SummaryInput) Standing(projectedStatus string) ResultStanding {
+func (in SummaryInput) Standing(projectedStatus string) workerstate.ResultStanding {
 	status := strings.TrimSpace(projectedStatus)
 	if status == "" {
 		status = strings.TrimSpace(in.Status)
@@ -160,7 +138,7 @@ const (
 // JobStanding is the per-job outcome of reading worker result standings.
 type JobStanding struct {
 	Kind     StandingKind
-	Standing ResultStanding
+	Standing workerstate.ResultStanding
 	Err      error
 }
 

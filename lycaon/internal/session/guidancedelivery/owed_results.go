@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -41,7 +42,7 @@ type OwedNotice struct {
 type OwedEntry struct {
 	owedresults.Row
 	// Standing was read with the row; empty for a row that is no worker result.
-	Standing workeroutcomes.ResultStanding
+	Standing workerstate.ResultStanding
 	// EarlierRounds are the worker's rounds the same notice accounts for.
 	EarlierRounds []int
 	// Covers lists every row the message accounts for, this one included.

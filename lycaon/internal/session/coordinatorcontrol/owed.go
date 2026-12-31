@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -115,7 +116,7 @@ func (o *Owed) questionStands(ctx context.Context, sessionID string, row owedres
 
 // workerStands reads what a finished result does from its standing. A job that
 // runs again has none yet; its next finish asks.
-func (o *Owed) workerStands(ctx context.Context, sessionID string, row owedresults.Row, standing workeroutcomes.ResultStanding) (loopwake.OwedResult, error) {
+func (o *Owed) workerStands(ctx context.Context, sessionID string, row owedresults.Row, standing workerstate.ResultStanding) (loopwake.OwedResult, error) {
 	task, err := o.task(ctx, row.SourceID)
 	if err != nil {
 		return loopwake.OwedResult{}, err
@@ -170,15 +171,18 @@ func (o *Owed) presentWorker(ctx context.Context, sessionID string, entry guidan
 		return guidancedelivery.OwedNotice{}, err
 	}
 	leg := workerLeg(task)
-	finished := seen.Notice
-	if finished == nil && leg {
+	var finished map[string]any
+	switch {
+	case seen.Notice != nil:
+		finished = seen.Notice.Vars()
+	case leg:
 		finished = legWithoutRound(task)
 	}
 	notice := guidancedelivery.OwedNotice{Anchor: anchor.WorkerTaskFinished}
 	if finished != nil {
 		standing := entry.Standing
 		if entry.Kind == owedresults.KindWorkerQuestion {
-			standing = workeroutcomes.StandingNeedsCoordinator
+			standing = workerstate.StandingNeedsCoordinator
 		}
 		if standing != "" {
 			finished["standing"] = string(standing)
@@ -313,8 +317,7 @@ func workerActionGroup(seen workeroutcomes.CompletionObservation) string {
 	if seen.Notice == nil {
 		return "overlay:"
 	}
-	handle, _ := seen.Notice["result_handle"].(string)
-	return "overlay:" + handle
+	return "overlay:" + seen.Notice.ResultHandle
 }
 
 // legWithoutRound describes the leg of a job that runs no worker round.

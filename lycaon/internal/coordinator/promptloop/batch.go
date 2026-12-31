@@ -498,7 +498,6 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 		return true, err
 	}
 	ends := out.breakToolLoop || loopwake.ParkedCompletionEndsCycle(out.completion) ||
-		loopwake.AskUserEndsCycle(out.toolName, out.toolMsg.Content, true) ||
 		native.WorkerToolEndsCycle(out.toolName, out.toolMsg.ToolResult)
 	if !ends {
 		if ends, err = l.Control.hostHITLParked(ctx, sessionID, startHolds); err != nil {
@@ -797,6 +796,7 @@ func (l *toolBatch) executeOneToolCall(
 		toolMsg:           toolMsg,
 		presentation:      run.presentation(toolOrigin, tc.Name),
 		completion:        run.captures.completion,
+		breakToolLoop:     tc.Name == toolcontract.ToolAskUser && run.succeeded(),
 		taskCommitted:     taskSpawnCommitted(tc.Name, toolMsg.ToolResult, run.succeeded()),
 		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),
 		deliveries:        run.captures.sourceDeliveries,

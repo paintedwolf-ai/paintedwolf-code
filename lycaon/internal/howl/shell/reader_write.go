@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
@@ -71,7 +72,7 @@ func (r *Reader) BeginImplicitMode(text, mode string) error {
 		return fail(Admission, "reader unavailable")
 	}
 	if len(text) > sqlconn.MaxSQL {
-		return fail(BudgetExceeded, "oversized SQL")
+		return reached(hardening.BoundStatement, sqlconn.MaxSQL)
 	}
 	if _, err := beginClause(mode); err != nil {
 		return err
@@ -130,7 +131,7 @@ func (r *Reader) openManyLocked(text string) (*ManyStmt, error) {
 		return nil, fail(Admission, "reader unavailable")
 	}
 	if len(text) > sqlconn.MaxSQL {
-		return nil, fail(BudgetExceeded, "oversized SQL")
+		return nil, reached(hardening.BoundStatement, sqlconn.MaxSQL)
 	}
 	text = strings.TrimRight(text, " \t\n\f\r")
 	toks, _, err := sqlconn.Lex(r.s.store.c, text)
@@ -149,7 +150,7 @@ func (r *Reader) openManyLocked(text string) (*ManyStmt, error) {
 	s := r.s
 	s.statements++
 	if s.statements > MaxStatements {
-		return nil, fail(BudgetExceeded, "statement count exceeded")
+		return nil, reached(hardening.BoundStatements, MaxStatements)
 	}
 	if err := s.store.leases["main"].Validate(r.ctx); err != nil {
 		return nil, &diagnostic{err}

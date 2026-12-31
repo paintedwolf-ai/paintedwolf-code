@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -152,6 +153,12 @@ func (s *SQLStore) CompleteJob(ctx context.Context, delivery resultDelivery, id 
 		if mergeStatus != api.WorkerMergeStatusPending {
 			checkpointID = ""
 		}
+		if err := endJobTx(ctx, tx, q, questionledgers.WorkerFinish{
+			JobID: id, ResultID: resultID, JobStatus: api.WorkerStatusComplete, ResultStatus: result.Status,
+			HasOverlay: overlayPath != "", MergeStatus: mergeStatus,
+		}); err != nil {
+			return JobCompletion{}, err
+		}
 		next, err = s.settleWorkerRoundTx(ctx, tx, q, id, result, mergeStatus, overlayPath, checkpointID, completedAt)
 		if err != nil {
 			return JobCompletion{}, err
@@ -160,9 +167,6 @@ func (s *SQLStore) CompleteJob(ctx context.Context, delivery resultDelivery, id 
 			if err := disposeWorkerRound(ctx, q, id, api.WorkerMergeStatusOrphaned, ""); err != nil {
 				return JobCompletion{}, err
 			}
-		}
-		if err := owedresults.WithdrawQuestionTx(ctx, tx, id); err != nil {
-			return JobCompletion{}, err
 		}
 		if !next.coordinatorKnows {
 			if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerResult, id); err != nil {
@@ -283,6 +287,11 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 	if kept.checkpointID != "" {
 		mergeStatus = api.WorkerMergeStatusPending
 	}
+	if err := endJobTx(ctx, tx, q, questionledgers.WorkerFinish{
+		JobID: claimed.ID, ResultID: resultID, JobStatus: api.WorkerStatusFailed, ResultStatus: partial.Status, MergeStatus: settledMergeStatus(kept.checkpointID, alreadyOrphaned),
+	}); err != nil {
+		return false, settlementOutcome{}, err
+	}
 	next, err := s.settleWorkerRoundTx(ctx, tx, q, claimed.ID, result, mergeStatus, "", kept.checkpointID, completedAt)
 	if err != nil {
 		return false, settlementOutcome{}, err
@@ -297,9 +306,6 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 			return false, settlementOutcome{}, err
 		}
 	}
-	if err := owedresults.WithdrawQuestionTx(ctx, tx, claimed.ID); err != nil {
-		return false, settlementOutcome{}, err
-	}
 	if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerResult, claimed.ID); err != nil {
 		return false, settlementOutcome{}, err
 	}
@@ -311,6 +317,29 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 	}
 	s.notify()
 	return true, next, nil
+}
+
+// endJobTx closes what a job that ends leaves open, its question and its waits,
+// and records how it finished. Every transition to a terminal status runs it in
+// the transaction that writes the status.
+func endJobTx(ctx context.Context, tx *sql.Tx, q *db.Queries, finish questionledgers.WorkerFinish) error {
+	now := time.Now().UTC()
+	if err := questionledgers.ClearDecisionsOfJobTx(ctx, tx, finish.JobID, now); err != nil {
+		return err
+	}
+	if err := q.DeleteWorkerDecisionByJob(ctx, finish.JobID); err != nil {
+		return err
+	}
+	if err := owedresults.WithdrawQuestionTx(ctx, tx, finish.JobID); err != nil {
+		return err
+	}
+	at := timelayout.Format(now)
+	if _, err := q.CancelWorkerWaitLeases(ctx, db.CancelWorkerWaitLeasesParams{
+		UpdatedAt: at, ResolvedAt: db.NullString(at), WorkerJobID: db.NullString(finish.JobID),
+	}); err != nil {
+		return err
+	}
+	return questionledgers.RecordWorkerFinishedTx(ctx, tx, finish)
 }
 
 // RetryJob closes one attempt and makes its semantic job ready again: pending,

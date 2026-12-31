@@ -642,7 +642,7 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		rootDigestA = "root-digest-a"
 		rootDigestB = "root-digest-b"
 	)
-	checkArgs := map[string]any{"command": "go test ./...", "cwd": ".", "verification": true}
+	checkArgs := map[string]any{"command": "go test ./... | verify", "cwd": "."}
 	anchorReg, err := anchor.LoadRegistryFromConfigRoot()
 	testutil.FailErr(t, "load anchor registry", err)
 	t.Cleanup(anchor.SetAnchorsFor(func(context.Context, string) *anchor.Registry { return anchorReg }))

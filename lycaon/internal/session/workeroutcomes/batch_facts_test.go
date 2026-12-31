@@ -1,6 +1,7 @@
 package workeroutcomes_test
 
 import (
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -70,7 +71,7 @@ func TestBatchReady_planMissingReadOnlyQA(t *testing.T) {
 // Changes waiting to land hold synthesis until the worker is closed.
 func TestPendingChangesOfAnOpenWorkerHoldSynthesis(t *testing.T) {
 	for _, closed := range []bool{false, true} {
-		reading := readingOf(workeroutcomes.CoordinatorNeed{Standing: workeroutcomes.StandingComplete})
+		reading := readingOf(workeroutcomes.CoordinatorNeed{Standing: workerstate.StandingComplete})
 		reading.Workers[0].Overlay = workeroutcomes.OverlayPending
 		reading.Workers[0].Closed = closed
 		if got := workeroutcomes.BatchReadyForSynthesis(idleBatchReadyState(), reading, allTerminalProgress(), false, false); got != closed {

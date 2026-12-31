@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/workerstate"
 )
 
 // An opening gives each worker one entry, for its latest round, gives all
@@ -28,7 +29,7 @@ func TestOwedEntriesCoverEveryRowOnce(t *testing.T) {
 				row.Kind, row.SourceID = owedresults.KindWorkerResult, fmt.Sprintf("job-%d", i)
 				row.WorkerID, row.Round = fmt.Sprintf("worker-%d", rng.IntN(3)), int64(i+1)
 				latest[row.WorkerID] = max(latest[row.WorkerID], row.Round)
-				row.StandingState = workeroutcomes.JobStanding{Kind: workeroutcomes.StandingKnown, Standing: workeroutcomes.ResultStanding(row.SourceID)}
+				row.StandingState = workeroutcomes.JobStanding{Kind: workeroutcomes.StandingKnown, Standing: workerstate.ResultStanding(row.SourceID)}
 			}
 			rows = append(rows, row)
 		}

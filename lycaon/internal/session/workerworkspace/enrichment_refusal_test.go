@@ -229,7 +229,7 @@ func (c *writeReservations) Reserve(_ context.Context, session string, paths []s
 	c.paths = append(c.paths, paths...)
 	return &call.ReservationResult{}, c.err
 }
-func TestWorkerWriteReservesNormalizedTouchAndRefusesReadScopedMutation(t *testing.T) {
+func TestWorkerWriteReservesThePathAsWrittenAndRefusesReadScopedMutation(t *testing.T) {
 	service := New(nil, nil, nil)
 	calls := &writeReservations{}
 	service.calls = calls
@@ -237,8 +237,8 @@ func TestWorkerWriteReservesNormalizedTouchAndRefusesReadScopedMutation(t *testi
 	service.SetTasks(jobs)
 	service.SetBranches(jobs)
 	ctx := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job", HandoffSessionID: "parent", HandoffAgentID: "job"}}
-	testutil.FailErr(t, "reserve write", service.BeforeWorkerWrite(t.Context(), ctx, "folder/../item.txt"))
-	if calls.session != "parent" || calls.agent != "job" || !reflect.DeepEqual(calls.paths, []string{"item.txt"}) || len(service.Touches.Paths("job")) != 0 {
+	testutil.FailErr(t, "reserve write", service.BeforeWorkerWrite(t.Context(), ctx, "./@item.txt"))
+	if calls.session != "parent" || calls.agent != "job" || !reflect.DeepEqual(calls.paths, []string{"./@item.txt"}) || len(service.Touches.Paths("job")) != 0 {
 		t.Fatalf("reservation=%+v touches=%v", calls, service.Touches.Paths("job"))
 	}
 	service.AfterWorkerWrite(t.Context(), ctx, tools.WorkerFileObservationFacts{RelPath: "item.txt"})
