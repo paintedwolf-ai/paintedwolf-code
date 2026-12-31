@@ -420,12 +420,9 @@ func matchedToolName(pattern string, invocation hitl.ActionInvocation) string {
 		}
 	}
 	for _, name := range []string{tool, invocation.NativeCommand, invocation.EntryTool} {
-		if name != "" && matchToolClass(pattern, name) {
+		if name != "" && pattern == ToolClassWrite && toolWritesFiles(name, invocation.Args) {
 			return name
 		}
-	}
-	if pattern == ToolClassWrite && toolWritesFiles(tool, invocation.Args) {
-		return tool
 	}
 	return ""
 }
