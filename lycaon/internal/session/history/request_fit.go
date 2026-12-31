@@ -321,6 +321,7 @@ func (m *Service) requestView(ctx context.Context, sess *api.Session) *store.Com
 // requestOmission is what later fitting needs to name an interval unchanged:
 // the coverage it starts after and any row a held cut already removed.
 type requestOmission struct {
+	source         []modelcall.HistoryOmissionInterval
 	view           *store.CompactionView
 	firstDropped   int64
 	throughDropped int64
@@ -329,7 +330,7 @@ type requestOmission struct {
 // applyFitCut replays a held fit cutoff, so requests after the one that chose it
 // render the same rows and notice without refitting.
 func (m *Service) applyFitCut(ctx context.Context, sess *api.Session, recall bool, key cutoffKey, view *store.CompactionView, rows []api.Message, cfg compaction.CompactionConfig, preview bool) ([]api.Message, requestOmission, cutoffMark, int64, error) {
-	omission := requestOmission{view: view}
+	omission := requestOmission{view: view, source: historySpans(rows, nil)}
 	if m == nil || sess == nil || len(rows) == 0 {
 		return rows, omission, cutoffMark{}, 0, nil
 	}
@@ -416,7 +417,7 @@ func withOmissionNotice(ctx context.Context, recall bool, kept []api.Message, om
 	if from > through {
 		return kept, nil
 	}
-	notices, err := omissionNoticesForRecallInRange(ctx, recall, from-1, through+1, kept)
+	notices, err := omissionNoticesForRecallInRange(ctx, recall, omission.source, from-1, through+1, kept)
 	if err != nil || len(notices) == 0 {
 		return kept, err
 	}
@@ -568,13 +569,13 @@ func fitWithOmissionNotice(
 		var notices []api.Message
 		if ivFrom > 0 && ivFrom <= ivThrough {
 			var err error
-			notices, err = omissionNoticesForRecallInRange(ctx, recall, ivFrom-1, ivThrough+1, keptAPI)
+			notices, err = omissionNoticesForRecallInRange(ctx, recall, omission.source, ivFrom-1, ivThrough+1, keptAPI)
 			if err != nil {
 				return nil, err
 			}
 		}
 		if len(notices) == 0 {
-			notice, err := omissionNoticeForRecall(ctx, recall, historyCoverageNoticeID, from, through)
+			notice, err := omissionFallbackNoticeForRecall(ctx, recall, historyCoverageNoticeID, 0)
 			if err != nil {
 				return nil, err
 			}
