@@ -48,10 +48,6 @@ func verifyDisposedTree(ctx context.Context, task *api.WorkerTask, proof *recove
 }
 
 func (s *SQLStore) releaseBranch(ctx context.Context, id string, empty bool, manager WorkerWorkspaceManager) (bool, error) {
-	return s.releaseBranchMode(ctx, id, empty, false, manager)
-}
-
-func (s *SQLStore) releaseBranchMode(ctx context.Context, id string, empty, allowRecovered bool, manager WorkerWorkspaceManager) (bool, error) {
 	row, err := s.queries.GetWorkerJob(ctx, id)
 	if err != nil || row.WorkspaceRelpath.String == "" {
 		return false, err
@@ -60,7 +56,7 @@ func (s *SQLStore) releaseBranchMode(ctx context.Context, id string, empty, allo
 	if !api.WorkerStatus(row.Status).IsTerminal() || !(disposedResult(status) || empty && (status == api.WorkerMergeStatusAborted || status == "")) {
 		return false, fmt.Errorf("worker %s has no bound final result", id)
 	}
-	return s.releaseFolder(ctx, manager, row, db.ListReferencedWorkerBranchesRow{Folder: row.WorkspaceRelpath.String}, allowRecovered)
+	return s.releaseFolder(ctx, manager, row, db.ListReferencedWorkerBranchesRow{Folder: row.WorkspaceRelpath.String})
 }
 
 // A successful read-only review has no write survey. For a writer,
@@ -90,9 +86,65 @@ func cleanRound(row db.WorkerJobs, review bool) (bool, error) {
 		len(r.DiffStat) == 0 && (r.Changed == nil || r.Changed.Empty()), nil
 }
 
+// closedWorkerOwner identifies a closed worker's unpublished workspace that must
+// be moved into the recovery folder under the exclusive removal lock.
+func (s *SQLStore) closedWorkerOwner(ctx context.Context, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow, task *api.WorkerTask, round workerrecords.Round, roundFound bool) (*api.WorkerTask, bool, error) {
+	if row.ID != "" {
+		if row.ResultJson == "" {
+			return nil, false, nil
+		}
+		var result api.WorkerResult
+		if err := db.UnmarshalJSON(row.ResultJson, &result); err != nil {
+			return nil, false, errors.Join(workspace.ErrBranchRetained, err)
+		}
+		if result.ChangeReport == nil || result.ChangeReport.ChangesInWorkspace == "" || !roundFound || round.WorkerID == "" {
+			return nil, false, nil
+		}
+		wRow, err := s.queries.GetWorker(ctx, round.WorkerID)
+		if err != nil {
+			return nil, false, errors.Join(workspace.ErrBranchRetained, err)
+		}
+		if !wRow.ClosedAt.Valid || wRow.ClosedAt.String == "" {
+			return nil, false, nil
+		}
+		return task, true, nil
+	}
+	if ref.Retired == 0 {
+		return nil, false, nil
+	}
+	wsJobs, err := s.queries.ListWorkerJobsWithChangesInWorkspace(ctx, filepath.Base(filepath.Clean(ref.Folder)))
+	if err != nil {
+		return nil, false, err
+	}
+	if len(wsJobs) == 0 {
+		return nil, false, nil
+	}
+	// All rounds on a lane share the same workspace root and project root; for
+	// baseline-backed folders pick the job that recorded the folder's baseline.
+	var owner *api.WorkerTask
+	for _, jobID := range wsJobs {
+		candidate, ok := s.getTask(ctx, jobID)
+		if !ok || candidate == nil {
+			continue
+		}
+		if owner == nil {
+			owner = candidate
+		}
+		if candidate.WorkspaceBaselinePath != "" {
+			owner = candidate
+			break
+		}
+	}
+	if owner == nil {
+		return nil, false, workspace.ErrBranchRetained
+	}
+	owner.WorkspaceRoot = ref.Folder
+	return owner, true, nil
+}
+
 // Only the final holder needs the disk. The transaction rechecks whether
 // another reference remains before committing either kind of release.
-func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceManager, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow, allowRecovered bool) (bool, error) {
+func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceManager, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow) (bool, error) {
 	refs, err := workerrecords.BranchReferences(ctx, s.queries)
 	if err != nil {
 		return false, err
@@ -114,134 +166,91 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 		}
 	}
 	empty := row.ID != "" && !disposedResult(api.WorkerMergeStatus(row.MergeStatus.String))
-	recoveredForRelease := false
-	var retainedRec *recovery.InterruptedWorkingRecord
-	var amendRemovedWorkspace bool
-	var reviewCheckpoint string
+	var round workerrecords.Round
+	var roundFound bool
 	if empty {
-		round, found, err := workerrecords.New(s.db).RoundByJob(ctx, row.ID)
+		round, roundFound, err = workerrecords.New(s.db).RoundByJob(ctx, row.ID)
 		if err != nil {
 			return false, err
 		}
-		var result api.WorkerResult
-		_ = db.UnmarshalJSON(row.ResultJson, &result)
-		inRecovery := result.ChangeReport != nil && result.ChangeReport.ChangesInRecoveryFolder
-		closedWorkspace := false
-		if result.ChangeReport != nil && result.ChangeReport.ChangesInWorkspace != "" && found && round.WorkerID != "" {
-			if wRow, wErr := s.queries.GetWorker(ctx, round.WorkerID); wErr == nil && wRow.ClosedAt.Valid && wRow.ClosedAt.String != "" {
-				closedWorkspace = true
-			}
-		}
-		if allowRecovered && (inRecovery || closedWorkspace) {
-			if holders == 1 && closedWorkspace && !inRecovery {
-				if retainer, ok := manager.(CanceledWorkRetainer); ok && task != nil && task.WorkspaceRoot != "" {
-					primary := projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true}
-					rec, rErr := retainer.RetainCanceledWork(ctx, row.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary)
-					if rErr != nil {
-						return false, rErr
-					}
-					retainedRec = rec
-				}
-			}
-			if holders > 1 || inRecovery || retainedRec != nil {
-				recoveredForRelease = true
-				amendRemovedWorkspace = closedWorkspace
-			} else if reader, ok := manager.(RecoveredWorkReader); ok {
-				if _, ok := reader.RecoveredWorkPaths(row.ID); ok {
-					recoveredForRelease = true
-					amendRemovedWorkspace = closedWorkspace
-				} else {
+	}
+	closedOwner, closedWorkspace, err := s.closedWorkerOwner(ctx, row, ref, task, round, roundFound)
+	if err != nil {
+		return false, err
+	}
+	var reviewCheckpoint string
+	if empty && !closedWorkspace {
+		if row.MergeStatus.String == "" {
+			// A review reads its sealed subject (no write survey). An isolated
+			// read-only job has no merge status and is released only after a
+			// lossless clean-round survey confirms no files changed.
+			switch workerrecords.WorkspaceKindOf(task) {
+			case api.WorkerWorkspaceKindReviewedState:
+				subject, review, err := round.Subject()
+				if err != nil || !review {
 					return false, workspace.ErrBranchRetained
 				}
-			} else {
-				return false, workspace.ErrBranchRetained
-			}
-		} else {
-			if row.MergeStatus.String == "" {
-				// A review reads its sealed subject (no write survey). An isolated
-				// read-only job has no merge status and is released only after a
-				// lossless clean-round survey confirms no files changed.
-				switch workerrecords.WorkspaceKindOf(task) {
-				case api.WorkerWorkspaceKindReviewedState:
-					subject, review, err := round.Subject()
-					if err != nil || !review {
-						return false, workspace.ErrBranchRetained
-					}
-					reviewCheckpoint = subject.CheckpointID
-				case api.WorkerWorkspaceKindOwnFolder:
-					if task.EffectiveScope().IsWrite() {
-						return false, workspace.ErrBranchRetained
-					}
-					ok, err := cleanRound(row, false)
-					if err != nil || !ok {
-						return false, errors.Join(workspace.ErrBranchRetained, err)
-					}
-				default:
+				reviewCheckpoint = subject.CheckpointID
+			case api.WorkerWorkspaceKindOwnFolder:
+				if task.EffectiveScope().IsWrite() {
 					return false, workspace.ErrBranchRetained
 				}
-			}
-			if holders > 1 || found {
-				ok, err := cleanRound(row, reviewCheckpoint != "")
+				ok, err := cleanRound(row, false)
 				if err != nil || !ok {
 					return false, errors.Join(workspace.ErrBranchRetained, err)
 				}
+			default:
+				return false, workspace.ErrBranchRetained
+			}
+		}
+		if holders > 1 || roundFound {
+			ok, err := cleanRound(row, reviewCheckpoint != "")
+			if err != nil || !ok {
+				return false, errors.Join(workspace.ErrBranchRetained, err)
 			}
 		}
 	}
-	if row.ID == "" && ref.Retired != 0 && holders == 1 {
-		// A closed worker's retired lane may still be named by an unpublished round's
-		// ChangeReport; preserve its bytes in the recovery folder before removing it.
-		wsJobs, wsErr := s.queries.ListWorkerJobsWithChangesInWorkspace(ctx, filepath.Base(filepath.Clean(ref.Folder)))
-		if wsErr != nil {
-			return false, wsErr
-		}
-		if len(wsJobs) > 0 {
-			ownerTask, ok := s.getTask(ctx, wsJobs[0])
-			if ok && ownerTask != nil {
-				ownerTask.WorkspaceRoot = ref.Folder
-				if retainer, ok := manager.(CanceledWorkRetainer); ok {
-					primary := projectroot.RootRef{ID: ownerTask.WorkspaceRootID, Path: ownerTask.WorkspacePath, IsPrimary: true}
-					rec, rErr := retainer.RetainCanceledWork(ctx, ownerTask.ID, ref.Folder, ownerTask.WorkspaceBaselinePath, primary)
-					if rErr != nil {
-						return false, rErr
-					}
-					retainedRec = rec
-				}
-				hasRecovery := retainedRec != nil
-				if !hasRecovery {
-					if reader, ok := manager.(RecoveredWorkReader); ok {
-						_, hasRecovery = reader.RecoveredWorkPaths(ownerTask.ID)
-					}
-				}
-				if !hasRecovery {
-					return false, workspace.ErrBranchRetained
-				}
-				task = ownerTask
-				recoveredForRelease = true
-				amendRemovedWorkspace = true
-			}
-		}
-	}
-	commit := func() (bool, error) {
-		return s.releaseVerifiedBranch(ctx, row, ref, holders == 1, amendRemovedWorkspace, retainedRec)
+	commit := func(amendRemoved bool, retainedRec *recovery.InterruptedWorkingRecord) (bool, error) {
+		return s.releaseVerifiedBranch(ctx, row, ref, holders == 1, amendRemoved, retainedRec)
 	}
 	if holders > 1 {
-		return commit()
+		return commit(false, nil)
 	}
 	stateRoot, err := s.jobs.DataDir()
 	if err != nil {
 		return false, err
 	}
 	if task == nil {
-		task = &api.WorkerTask{WorkerFolders: api.WorkerFolders{WorkspaceStateRoot: stateRoot, WorkspaceRoot: ref.Folder}}
+		if closedOwner != nil {
+			task = closedOwner
+		} else {
+			task = &api.WorkerTask{WorkerFolders: api.WorkerFolders{WorkspaceStateRoot: stateRoot, WorkspaceRoot: ref.Folder}}
+		}
 	}
 	if manager == nil {
 		return false, &workspace.SettlementError{Err: errors.New("worker workspace manager unavailable")}
 	}
 	root := task.WorkspaceRoot
-	release := func(proof *recovery.WorkingProof) (bool, error) {
-		if recoveredForRelease {
-			return commit()
+	binding := &workspace.Binding{
+		Root:                   root,
+		ID:                     task.ID,
+		SkipMaterializedSettle: closedWorkspace,
+	}
+	binding.ReleaseReference = func(proof *recovery.WorkingProof) (bool, error) {
+		if closedWorkspace {
+			retainer, ok := manager.(CanceledWorkRetainer)
+			if !ok {
+				return false, workspace.ErrBranchRetained
+			}
+			primary := projectroot.RootRef{ID: closedOwner.WorkspaceRootID, Path: closedOwner.WorkspacePath, IsPrimary: true}
+			rec, rErr := retainer.RetainCanceledWork(ctx, closedOwner.ID, root, closedOwner.WorkspaceBaselinePath, primary)
+			if rErr != nil {
+				return false, rErr
+			}
+			if rec != nil {
+				binding.RetainedInRecovery = true
+				return commit(true, rec)
+			}
 		}
 		if empty {
 			if projectDisconnected(root) {
@@ -253,11 +262,9 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 		} else if err := verifyDisposedTree(ctx, task, proof); err != nil {
 			return false, err
 		}
-		return commit()
+		return commit(closedWorkspace, nil)
 	}
-	err = manager.DestroyWorkerWorkspace(ctx, &workspace.Binding{
-		Root: root, ID: task.ID, ReleaseReference: release, RetainedInRecovery: recoveredForRelease,
-	})
+	err = manager.DestroyWorkerWorkspace(ctx, binding)
 	return err == nil, err
 }
 
@@ -342,7 +349,7 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) (int, error
 		if !empty && !disposedResult(status) {
 			continue
 		}
-		gone, err := b.store.releaseBranchMode(ctx, row.ID, empty, true, manager)
+		gone, err := b.store.releaseBranch(ctx, row.ID, empty, manager)
 		record(gone, err, row.ID)
 	}
 	for _, ref := range refs {
@@ -350,7 +357,7 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) (int, error
 			return removed, errors.Join(append(blocked, err)...)
 		}
 		if ref.Retired != 0 {
-			gone, err := b.store.releaseFolder(ctx, manager, db.WorkerJobs{}, ref, true)
+			gone, err := b.store.releaseFolder(ctx, manager, db.WorkerJobs{}, ref)
 			record(gone, err, ref.LaneWorker)
 		}
 	}

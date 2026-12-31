@@ -441,14 +441,15 @@ func TestARoundsChangesSurviveAFailedReadOfItsJob(t *testing.T) {
 					f.boot()
 					f.reconcile()
 					if got.MergeStatus == api.WorkerMergeStatusPending {
-						if report, err := branchretention.ReclaimSealed(t.Context(), f.engine.BranchRetentionDeps()); err != nil || (report.EvictedIdle+report.EvictedBudget != 1 && report.Skipped != 1) {
+						// Published materialized copies stay on disk under permitsCopyRemoval.
+						if report, err := branchretention.ReclaimSealed(t.Context(), f.engine.BranchRetentionDeps()); err != nil || report.Skipped != 1 || report.EvictedIdle+report.EvictedBudget != 0 {
 							t.Fatalf("reclaim: %+v, %v", report, err)
 						}
 						_, lease, _, err := f.engine.Queue.Branches.EnsureWorkerBranch(t.Context(), task.ID)
 						testutil.FailErr(t, "open the undecided result", err)
 						defer lease.Release()
-					} else if _, err := os.Lstat(task.WorkspaceRoot); err == nil {
-						t.Fatalf("the workspace of a round with merge status %q stays", got.MergeStatus)
+					} else if got.Result == nil || got.Result.ChangeReport == nil || !got.Result.ChangeReport.ChangesInRecoveryFolder {
+						t.Fatalf("round with merge status %q did not record changes in recovery folder: %+v", got.MergeStatus, got.Result)
 					}
 					if kept := f.keptChange(task, "app.txt"); kept != edit {
 						t.Fatalf("kept %q after the next start", kept)

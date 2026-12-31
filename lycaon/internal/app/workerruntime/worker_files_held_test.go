@@ -555,8 +555,16 @@ func TestLandingAndEvictionDoNotWaitForEachOther(t *testing.T) {
 			}
 			task, _ := w.engine.Tasks.Get(w.results[0])
 			w.step(decide)
-			if _, err := os.Lstat(task.WorkspaceRoot); contested != 2 || !errors.Is(err, fs.ErrNotExist) {
-				t.Fatalf("asked %d times, and the workspace: %v", contested, err)
+			_, statErr := os.Lstat(task.WorkspaceRoot)
+			if contested != 2 {
+				t.Fatalf("asked %d times, want 2 (workspace err: %v)", contested, statErr)
+			}
+			if kind.mounted {
+				if !errors.Is(statErr, fs.ErrNotExist) {
+					t.Fatalf("mounted workspace remained after %c: %v", decide, statErr)
+				}
+			} else if statErr != nil {
+				t.Fatalf("published copy vanished after %c: %v", decide, statErr)
 			}
 			})
 		}

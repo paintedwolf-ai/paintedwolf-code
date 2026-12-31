@@ -558,3 +558,39 @@ func TestEarlierCheckpointIsNotOfferedAsStoppedSecondRoundResult(t *testing.T) {
 		t.Fatalf("stopped second round did not report recovery folder for its own changes: %+v", got.Result)
 	}
 }
+
+// A file written into a closed worker's folder between the end of its round and
+// reconciliation is moved into the recovery folder in the same exclusive step
+// that removes the folder.
+func TestClosedWorkerFolderChangesWrittenBeforeReconcileMoveToRecovery(t *testing.T) {
+	f := newEngineFixture(t)
+	f.bindWorkspace(materializedSelector())
+	w := f.newLaneWorker()
+	root := w.startRound("job-1", "").WorkspaceRoot
+	writeTreeFile(t, root, "app.txt", "first round\n")
+	blockPublication(t, root)
+	w.stop("job-1")
+
+	_, err := w.database.ExecContext(t.Context(), `UPDATE workers SET closed_at = created_at, closed_reason = 'done'`)
+	testutil.FailErr(t, "close the worker", err)
+	writeTreeFile(t, root, "late.txt", "written before reconcile\n")
+	w.reconcile()
+
+	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("closed worker folder stayed after reconcile: %v", err)
+	}
+	records, err := f.engine.Recovery.ListInterruptedRecords("job-1")
+	testutil.FailErr(t, "list recovery records", err)
+	if len(records) == 0 {
+		t.Fatal("expected a recovery record for closed worker folder")
+	}
+	rec := records[len(records)-1]
+	raw, err := os.ReadFile(filepath.Join(rec.QuarantineDir, "whole-tree", "late.txt"))
+	if err != nil {
+		raw, err = os.ReadFile(filepath.Join(rec.QuarantineDir, "changed", fixtureRootID, "late.txt"))
+	}
+	testutil.FailErr(t, "read late file from recovery folder", err)
+	if string(raw) != "written before reconcile\n" {
+		t.Fatalf("recovered late.txt = %q, want %q", raw, "written before reconcile\n")
+	}
+}
