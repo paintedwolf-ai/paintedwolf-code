@@ -36,9 +36,7 @@ func TestGitManagerCloneCopiesRepo(t *testing.T) {
 	runGit(origin, "-c", "user.email=t@example.com", "-c", "user.name=Test", "commit", "-m", "readme")
 
 	dest := filepath.Join(t.TempDir(), "clone")
-	if err := mgr.Clone(context.Background(), origin, dest); err != nil {
-		t.Skipf("clone: %v", err)
-	}
+	testutil.FailErr(t, "clone local origin", mgr.Clone(context.Background(), origin, dest))
 	if got, err := os.ReadFile(filepath.Join(dest, "README.md")); err != nil || string(got) != "hi" {
 		t.Fatalf("cloned README.md = %q err=%v", got, err)
 	}

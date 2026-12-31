@@ -259,9 +259,14 @@ func TestLoopbackHTTPRejectsRedirectsAndFindsService(t *testing.T) {
 }
 
 func TestLoopbackDialRejectsNonLoopbackAddress(t *testing.T) {
-	dial := loopbackDialContext(100 * time.Millisecond)
-	if _, err := dial(context.Background(), "tcp", "192.0.2.1:80"); err == nil {
-		t.Fatal("expected non-loopback address rejection")
+	service := httptest.NewServer(http.NotFoundHandler())
+	defer service.Close()
+	dial := loopbackDialContext(10 * time.Second)
+	connection, err := dial(t.Context(), "tcp", service.Listener.Addr().String())
+	testutil.FailErr(t, "dial loopback service", err)
+	testutil.FailErr(t, "close loopback connection", connection.Close())
+	if _, err := dial(t.Context(), "tcp", "192.0.2.1:80"); err == nil || !strings.Contains(err.Error(), "resolved no loopback address") {
+		t.Fatalf("non-loopback dial = %v, want refusal before any connection", err)
 	}
 }
 

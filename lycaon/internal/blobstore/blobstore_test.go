@@ -123,6 +123,12 @@ func TestPutRefusesCorruptContentAddressedEntry(t *testing.T) {
 	store := newStore(t)
 	first, err := store.Put("a.txt", strings.NewReader("same"), bytebound.Materialization(10))
 	testutil.FailErr(t, "put first", err)
+	// A readable entry holding other content is refused by its digest.
+	_, err = store.PutAt(t.Context(), first.Rel, strings.NewReader("evil"), bytebound.Materialization(10))
+	testutil.FailErr(t, "replace body with other content", err)
+	if _, err := store.Put("a.txt", strings.NewReader("same"), bytebound.Materialization(10)); err == nil || !strings.Contains(err.Error(), "contains different bytes") {
+		t.Fatalf("put over other content = %v, want refusal of the different bytes", err)
+	}
 	testutil.FailErr(t, "corrupt body", os.WriteFile(filepath.Join(store.Root, filepath.FromSlash(first.Rel)), []byte("evil"), 0o600))
 	if _, err := store.Put("a.txt", strings.NewReader("same"), bytebound.Materialization(10)); err == nil {
 		t.Fatal("corrupt content-addressed entry was accepted as a deduplicated body")

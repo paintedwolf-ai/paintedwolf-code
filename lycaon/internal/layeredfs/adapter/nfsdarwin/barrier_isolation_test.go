@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -144,7 +143,10 @@ func TestBarrierDrainCancellationAndPerViewIsolationAndGateRetention(t *testing.
 	writeEntered := make(chan string, 4)
 	releaseHeldWrite := make(chan struct{})
 	fi := &nfsserver.FaultInjector{
-		OnWrite: func(viewID string, _ layeredfs.QualifiedPath, _ uint64, _ int, _ nfsserver.WriteStability) error {
+		OnWrite: func(viewID string, _ layeredfs.QualifiedPath, offset uint64, _ int, _ nfsserver.WriteStability) error {
+			if offset != 0 {
+				return nil
+			}
 			writeEntered <- viewID
 			<-releaseHeldWrite
 			return nil
@@ -177,6 +179,10 @@ func TestBarrierDrainCancellationAndPerViewIsolationAndGateRetention(t *testing.
 	defer func() { _ = connA.Close() }()
 	fileFHA := lookupTestNFSFile(t, connA, rootFHA, "shared.txt", uid, gid)
 
+	probeA, probeRootA := mountTestNFSConn(t, srv, extraTestExport(t, srv, viewA, uid, gid), uid, gid)
+	defer func() { _ = probeA.Close() }()
+	probeFHA := lookupTestNFSFile(t, probeA, probeRootA, "shared.txt", uid, gid)
+
 	writeDoneA := make(chan nfs.NFSStatus, 1)
 	go func() {
 		writeDoneA <- sendTestNFSWrite(t, connA, fileFHA, 0, []byte("held-on-A\n"), uint32(nfsserver.Unstable), uid, gid)
@@ -192,11 +198,26 @@ func TestBarrierDrainCancellationAndPerViewIsolationAndGateRetention(t *testing.
 		_, _, err := adp.CheckpointBarrier(cancelCtx, viewA)
 		barrierErrCh <- err
 	}()
-	// Confirm CheckpointBarrier is actively waiting for the held write to drain before canceling.
+	// A second write is turned away once the barrier has closed the view, and the
+	// barrier cannot pass while the held write is in flight.
+	for {
+		st := sendTestNFSWrite(t, probeA, probeFHA, 64, []byte("probe"), uint32(nfsserver.Unstable), uid, gid)
+		if st == nfs.NFSStatusJukebox {
+			break
+		}
+		if st != nfs.NFSStatusOk {
+			t.Fatalf("probe write on viewA = %v", st)
+		}
+		select {
+		case err := <-barrierErrCh:
+			t.Fatalf("CheckpointBarrier returned before cancel while write was held: %v", err)
+		default:
+		}
+	}
 	select {
 	case err := <-barrierErrCh:
 		t.Fatalf("CheckpointBarrier returned before cancel while write was held: %v", err)
-	case <-time.After(25 * time.Millisecond):
+	default:
 	}
 	cancel()
 	cancelErr := testutil.Receive(t, "canceled CheckpointBarrier result", barrierErrCh)

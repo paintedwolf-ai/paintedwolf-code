@@ -1,6 +1,7 @@
 package editoroutbox
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -92,7 +94,8 @@ func TestValidateRefusesCorruptionAndFutureFormatsWithoutChangingWork(t *testing
 			case "format":
 				h.Format++
 			case "body":
-				modifiedLog[len(modifiedLog)-2] ^= 1
+				// The record stays well-formed and as long as before.
+				modifiedLog = bytes.Replace(modifiedLog, []byte(`"update":"AAA="`), []byte(`"update":"BAA="`), 1)
 			case "identity":
 				h.Address.DocumentID = "other"
 			case "acknowledgement":
@@ -108,6 +111,8 @@ func TestValidateRefusesCorruptionAndFutureFormatsWithoutChangingWork(t *testing
 			testutil.FailErr(t, "seed incompatible records", os.WriteFile(envelope.log, modifiedLog, 0o600))
 			if err := Validate(t.Context(), root); err == nil {
 				t.Fatal("incompatible envelope accepted")
+			} else if change == "body" && !strings.Contains(err.Error(), "checksum mismatch") {
+				t.Fatalf("changed body = %v, want a checksum mismatch", err)
 			}
 			afterHeader, err := os.ReadFile(envelope.header)
 			testutil.FailErr(t, "read original header", err)
