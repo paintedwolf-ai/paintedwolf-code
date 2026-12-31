@@ -55,8 +55,8 @@ func (s *sqlSessions) CreateReserved(ctx context.Context, id string, req api.Cre
 
 var workerChatNamespace = uuid.MustParse("8f0d6a52-6c1b-4f0e-9a57-51e2b7c4d9a3")
 
-// workerChatID derives a worker chat's identity from the job that asks for it.
-func workerChatID(jobID string) string {
+// WorkerChatID derives a worker chat's identity from the job that asks for it.
+func WorkerChatID(jobID string) string {
 	return uuid.NewSHA1(workerChatNamespace, []byte(jobID)).String()
 }
 
@@ -72,7 +72,7 @@ func (s *sqlSessions) CreateChild(ctx context.Context, parent *api.Session, req 
 	}
 	childID, jobID := uuid.NewString(), strings.TrimSpace(req.WorkerJobID)
 	if jobID != "" {
-		childID = workerChatID(jobID)
+		childID = WorkerChatID(jobID)
 		existing, err := s.Get(ctx, childID)
 		if err == nil && existing.ParentSessionID != child.ParentSessionID {
 			return nil, fmt.Errorf("the chat of worker job %s belongs to another session", jobID)
