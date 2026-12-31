@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/submissionstate"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -57,6 +58,13 @@ func (m *Service) SetWatchStop(stop WatchStop) {
 	}
 }
 
+// SetStopEnded wires what waits for a stop to end, whatever its outcome.
+func (m *Service) SetStopEnded(ended func(context.Context)) {
+	if m != nil {
+		m.stopEnded = ended
+	}
+}
+
 // Abort stops a session tree and retains its queued turns.
 func (m *Service) Abort(ctx context.Context, id, reason string) error {
 	id = strings.TrimSpace(id)
@@ -67,10 +75,10 @@ func (m *Service) Abort(ctx context.Context, id, reason string) error {
 		return fmt.Errorf("session manager not configured")
 	}
 	stopCtx := context.WithoutCancel(ctx)
-	if _, err := m.sessionStore.Get(stopCtx, id); err != nil {
+	rootID, err := sessiontree.RootOf(stopCtx, m.sessionStore, id)
+	if err != nil {
 		return err
 	}
-	rootID := m.gate.RootID(stopCtx, id)
 	flight, leader := m.gate.Begin(rootID)
 	if !leader {
 		return flight.Wait(ctx)
@@ -96,6 +104,9 @@ func (m *Service) runSessionStopLeader(ctx context.Context, rootID string, fligh
 		m.gate.Finish(rootID, flight, err)
 		if m.stopped != nil {
 			m.stopped(ctx, rootID)
+		}
+		if m.stopEnded != nil {
+			m.stopEnded(ctx)
 		}
 	}()
 	err = m.stopSessionTree(ctx, rootID, reason, options)

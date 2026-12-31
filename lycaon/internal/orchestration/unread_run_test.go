@@ -68,9 +68,6 @@ func (s *flappingStore) DispatchUnit(ctx context.Context, batchID, unitID string
 	if err := s.read("dispatch"); err != nil {
 		return nil, &runstate.NotWrittenError{Cause: err}
 	}
-	if s.read("pause") != nil {
-		return nil, &runstate.NotRunnableError{RunID: "run", Status: api.WorkflowRunStatusPaused, Reason: "paused"}
-	}
 	if _, err := s.MemoryTopologyWorkers.DispatchUnit(ctx, batchID, unitID); err != nil {
 		return nil, err
 	}
@@ -103,19 +100,19 @@ func (s *flappingStore) RecordTopologyStages(context.Context, string, map[string
 	return nil
 }
 
-func (s *flappingStore) TryAutoAdvanceWithEntry(context.Context, string) (*api.WorkflowRun, int64, error) {
-	return nil, 0, nil
+func (s *flappingStore) TryAutoAdvanceWithEntry(_ context.Context, runID string) (*api.WorkflowRun, int64, error) {
+	return &api.WorkflowRun{ID: runID, Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"}, 0, nil
 }
 
-// A run keeps its place through failed reads and a pause, dispatches each worker
-// once and finishes; only an answer from the store can end it. While a read
-// fails the run says so, and it says so no longer once it finished.
+// A run keeps its place through failed reads, dispatches each worker once and
+// finishes; only an answer from the store can end it. While a read fails the
+// run says so, and it says so no longer once it finished.
 func TestTopologyRunOutlivesFailedReads(t *testing.T) {
 	stages := []PipelineStage{{Name: "first", AgentProfile: ProfileCodeReviewer}, {Name: "second", AgentProfile: ProfileCodeReviewer, InputFrom: []string{"first"}}}
 	fanOut := FanOutSpec{Subtasks: []string{"first", "second"}, ProfileID: ProfileCodeReviewer}
 	pack := PackSpec{Count: 2, ProfileID: ProfileCodeReviewer}
 	for _, pattern := range []TopologyPattern{TopologyPipeline, TopologyFanOut, TopologyPack} {
-		for _, failing := range []string{"batch", "units", "unit", "dispatch", "update", "pause", "mark", "runnable", "run"} {
+		for _, failing := range []string{"batch", "units", "unit", "dispatch", "update", "mark", "runnable", "run"} {
 			if (failing == "run" || failing == "runnable" || failing == "update") && pattern != TopologyPipeline {
 				continue
 			}
@@ -161,7 +158,7 @@ func TestTopologyRunOutlivesFailedReads(t *testing.T) {
 					t.Fatalf("the %s read was never made", failing)
 				}
 				waited := slices.ContainsFunc(shown, func(fact runstate.UnreadFact) bool { return fact != "" })
-				if waited != (failing != "pause") || waited && shown[len(shown)-1] != "" || waits.Of(wf.runID) != "" {
+				if !waited || shown[len(shown)-1] != "" || waits.Of(wf.runID) != "" {
 					t.Fatalf("the run said it waits for %q", shown)
 				}
 				if len(store.dispatched) != 2 {

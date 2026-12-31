@@ -547,13 +547,6 @@ func (o *OrchestratorImpl) ensurePipelineBatch(
 	if batchID == "" {
 		batchID, _ = req.Input["batch_id"].(string)
 		batchID = strings.TrimSpace(batchID)
-		if batchID == "" && state.workflowRunID != "" {
-			var err error
-			batchID, err = o.batchByWorkflowRun(ctx, state.workflowRunID)
-			if err != nil {
-				return "", err
-			}
-		}
 	}
 	if batchID == "" && state.workflowRunID == "" {
 		var err error

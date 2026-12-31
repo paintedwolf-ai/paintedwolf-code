@@ -258,7 +258,6 @@ type recordingWorkers struct {
 	barrierSet        map[string]bool
 	barrierReady      chan struct{}
 	barrierSeen       int
-	settled           chan struct{}
 }
 
 func (r *recordingWorkers) DispatchUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
@@ -303,12 +302,6 @@ func (r *recordingWorkers) DispatchUnit(ctx context.Context, batchID, unitID str
 		r.claimMu.Unlock()
 		if err != nil {
 			return nil, err
-		}
-		if r.settled != nil {
-			select {
-			case r.settled <- struct{}{}:
-			default:
-			}
 		}
 		return updated, nil
 	}

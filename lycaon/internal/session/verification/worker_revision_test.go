@@ -20,16 +20,20 @@ import (
 
 type workerCheckReads struct {
 	transcript.Transcript
-	history   []api.Message
-	jobErr    error
-	parentErr error
+	history []api.Message
+	jobErr  error
+	noChat  bool
 }
 
 func (r *workerCheckReads) Get(_ context.Context, id string) (*api.Session, error) {
 	if id == "child" {
-		return &api.Session{ID: id, ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID}, nil
+		child := &api.Session{ID: id, ParentSessionID: "intermediate", ProjectID: testdbseed.DefaultProjectID}
+		if !r.noChat {
+			child.RootSessionID = "parent"
+		}
+		return child, nil
 	}
-	return &api.Session{ID: id}, r.parentErr
+	return nil, errors.New("parent unavailable")
 }
 
 func (r *workerCheckReads) GetWorkerJobMessages(context.Context, string, string) ([]api.Message, error) {
@@ -72,22 +76,24 @@ func TestSettledChecksRequireReadableRecordsAndComparableChecks(t *testing.T) {
 	reads.jobErr = errors.New("job transcript offline")
 	unavailable("transcript error", true)
 	reads.jobErr = nil
-	reads.parentErr = errors.New("unavailable parent")
-	if _, err := m.WorkerSourceRuns(t.Context(), task.ChildSessionID); !errors.Is(err, reads.parentErr) {
-		t.Fatalf("ancestry error lost: %v", err)
+	reads.noChat = true
+	if _, err := m.WorkerSourceRuns(t.Context(), task.ChildSessionID); !errors.Is(err, errChatUnknown) {
+		t.Fatalf("missing chat lost: %v", err)
 	}
-	unavailable("ancestry error", true)
+	unavailable("missing chat", true)
 	child, err := reads.Get(t.Context(), task.ChildSessionID)
 	testutil.FailErr(t, "load child", err)
 	m.RecordSourceRunEvidence(t.Context(), child.ID, child, ProducerVerify, tools.SourceRunCapture{
 		CheckID: "misplaced", Command: "check", IsCheck: true, Verdict: api.SourceVerdictFailed,
 	})
-	records, err := ledger.ReadAll(t.Context(), m.EvidenceRootFor(child), child.ParentSessionID, VerifySlot, evidence.GateTypeVerify)
-	testutil.FailErr(t, "read unresolved ancestor", err)
-	if len(records) != 0 {
-		t.Fatal("stored a terminal check under an unverified ancestor")
+	for _, id := range []string{child.ID, child.ParentSessionID, "parent"} {
+		records, err := ledger.ReadAll(t.Context(), m.EvidenceRootFor(child), id, VerifySlot, evidence.GateTypeVerify)
+		testutil.FailErr(t, "read unverified chat", err)
+		if len(records) != 0 {
+			t.Fatalf("stored a terminal check under %q without a known chat", id)
+		}
 	}
-	reads.parentErr = nil
+	reads.noChat = false
 	invocation.SourceRevision = ""
 	unavailable("missing revision", false)
 	invocation.SourceRevision = "revision"
@@ -181,7 +187,7 @@ func TestUnreadableVerificationCannotOpenTheGateOrStartRepair(t *testing.T) {
 	m.SetWorkflow(phaseVerification{required: true})
 	check("readable evidence", true, true)
 
-	path := filepath.Join(m.EvidenceRootFor(child), inspector.EvidencePath(inspector.DefaultEvidenceDir, child.ParentSessionID, VerifySlot, evidence.GateTypeVerify))
+	path := filepath.Join(m.EvidenceRootFor(child), inspector.EvidencePath(inspector.DefaultEvidenceDir, child.RootSessionID, VerifySlot, evidence.GateTypeVerify))
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	testutil.FailErr(t, "open evidence", err)
 	_, err = f.WriteString("{")
@@ -230,25 +236,25 @@ func TestUnidentifiedSourceAndUnreadableRootKeepGateClosed(t *testing.T) {
 		t.Fatalf("unidentified source EvaluateSourceGate = %+v, %v", eval, evalErr)
 	}
 
-	// Unreadable parent chain must surface the ancestry error instead of falling back to a guessed session.
+	// A missing chat must not fall back to the worker or its immediate parent.
 	m.SetRevisionSource(func(context.Context, string) (string, string) { return "revision", "digest" })
-	reads.parentErr = errors.New("unavailable parent")
+	child.RootSessionID = ""
 	passed, repair, unverified, err = m.GateState(ctx, child, nil)
-	if !errors.Is(err, reads.parentErr) {
-		t.Fatalf("unreadable parent error = %v, want %v", err, reads.parentErr)
+	if !errors.Is(err, errChatUnknown) {
+		t.Fatalf("missing chat error = %v, want %v", err, errChatUnknown)
 	}
 	if passed || repair || unverified {
-		t.Fatalf("unreadable parent leaked gate flags: passed=%t repair=%t unverified=%t", passed, repair, unverified)
+		t.Fatalf("missing chat leaked gate flags: passed=%t repair=%t unverified=%t", passed, repair, unverified)
 	}
 	required, wfPassed, wfRepair, wfUnverified = m.WorkflowGateState(ctx, child, nil)
 	if !required || wfPassed || wfRepair || wfUnverified {
-		t.Fatalf("unreadable parent WorkflowGateState = required=%t passed=%t repair=%t unverified=%t", required, wfPassed, wfRepair, wfUnverified)
+		t.Fatalf("missing chat WorkflowGateState = required=%t passed=%t repair=%t unverified=%t", required, wfPassed, wfRepair, wfUnverified)
 	}
 	eval, evalErr = m.EvaluateSourceGate(ctx, child, nil)
-	if !errors.Is(evalErr, reads.parentErr) || !eval.Required || eval.Passed || eval.Repair || eval.Exhausted {
-		t.Fatalf("unreadable parent EvaluateSourceGate = %+v, %v", eval, evalErr)
+	if !errors.Is(evalErr, errChatUnknown) || !eval.Required || eval.Passed || eval.Repair || eval.Exhausted {
+		t.Fatalf("missing chat EvaluateSourceGate = %+v, %v", eval, evalErr)
 	}
-	reads.parentErr = nil
+	child.RootSessionID = "parent"
 
 	// Control: genuinely exhausted attempts against an identified source still set unverified=true with nil error.
 	exhaustedReads := &workerCheckReads{}

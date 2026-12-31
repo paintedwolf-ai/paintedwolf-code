@@ -262,6 +262,9 @@ func (m *Children) invokeChild(
 	if err != nil {
 		return nil, err
 	}
+	if childManifest.Controls.ContentReview != nil {
+		vars = runstate.ApplyPhaseContentReviewVars(vars, workflowdef.PhaseDef{ContentReview: childManifest.Controls.ContentReview})
+	}
 	if childManifest.Request != nil {
 		vars = m.initChildRequestVars(ctx, parent, parentVars, childManifest.Request, vars)
 	}
@@ -326,9 +329,11 @@ func (m *Children) finishChildStart(
 	phaseEnterDef *workflowdef.PhaseDef,
 ) (*api.WorkflowRun, error) {
 	var enterErr error
-	if def, err := childManifest.CurrentPhase(childRun); err != nil {
-		return nil, err
-	} else if !terminalSink {
+	if !terminalSink {
+		def, err := childManifest.CurrentPhase(childRun)
+		if err != nil {
+			return nil, err
+		}
 		childEntryID := runstate.PhaseWakeFromVars(vars, childRun).EntryID
 		if childEntryID <= 0 {
 			childEntryID = 1

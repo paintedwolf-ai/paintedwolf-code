@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerharness"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -39,6 +40,7 @@ type Workspace interface {
 }
 type Admission interface {
 	WithSessionTreeAdmission(context.Context, string, func() error) error
+	Know(sessionID, rootID string)
 }
 type Guidance interface {
 	EmitEager(context.Context, string, anchor.ID, map[string]string)
@@ -83,7 +85,11 @@ func New(sessionStore Sessions, evidenceStore Evidence, workspace Workspace, gat
 	return &Service{Workspaces: peers.Workspaces, Cancel: peers.Cancel, Cards: peers.Cards, Cancellations: peers.Cancellations, Delivery: peers.Delivery, Summaries: peers.Summaries, Results: peers.Results, Digests: peers.Digests, State: peers.State, Notes: peers.Notes, Rejections: peers.Rejections, sessionStore: sessionStore, evidenceStore: evidenceStore, workspace: workspace, gate: gate, guidance: guidance, limits: limits, router: router}
 }
 func (m *Service) SessionByID(ctx context.Context, id string) (*api.Session, error) {
-	return m.sessionStore.Get(ctx, id)
+	sess, err := m.sessionStore.Get(ctx, id)
+	if err == nil {
+		m.gate.Know(id, tree.Root(sess))
+	}
+	return sess, err
 }
 func (m *Service) SetPromptEngine(engine prompts.PromptTemplateEngine) { m.prompts = engine }
 

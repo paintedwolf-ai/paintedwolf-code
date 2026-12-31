@@ -43,6 +43,7 @@ func TestWaitsEndOnAnAnswerOrOnCancellation(t *testing.T) {
 	}
 	state := &runState{workflowRunID: "run", stagePhases: map[string]map[string]bool{"stage": {"work": true}}}
 	for _, answer := range []error{
+		&runstate.NotRunnableError{RunID: "run", Status: api.WorkflowRunStatusPaused, Reason: "paused"},
 		&runstate.NotRunnableError{RunID: "run", Status: api.WorkflowRunStatusCanceled, Reason: "canceled"},
 		&runstate.WorkflowVersionUnavailableError{WorkflowID: "workflow", Version: "1.0.0"},
 		fmt.Errorf("get run: %w", runstate.ErrNotFound),

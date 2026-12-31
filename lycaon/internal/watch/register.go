@@ -36,7 +36,9 @@ func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (Registe
 	if err := verifyAgentCapture(s, ctx, normalized); err != nil {
 		return RegisterReceipt{}, err
 	}
-	if isTreeStopping(s, normalized.Owner.SessionID) {
+	if stopping, err := isTreeStopping(ctx, s, normalized.Owner.SessionID); err != nil {
+		return RegisterReceipt{}, err
+	} else if stopping {
 		return RegisterReceipt{}, ErrSessionStopped
 	}
 	baseMatches, err := collectInitialProcessMatches(ctx, s, normalized)

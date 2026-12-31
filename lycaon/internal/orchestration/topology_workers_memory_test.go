@@ -217,26 +217,6 @@ func (m *MemoryTopologyWorkers) SettleUnit(batchID, unitID string, result api.Wo
 	return nil, fmt.Errorf("%w: unit %q in batch %q", ErrTopologyUnitNotFound, unitID, batchID)
 }
 
-func (m *MemoryTopologyWorkers) AbortBatch(_ context.Context, batchID, reason string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	b, ok := m.batches[strings.TrimSpace(batchID)]
-	if !ok {
-		return fmt.Errorf("%w: batch %q", ErrTopologyUnitNotFound, batchID)
-	}
-	if b.Status != TopologyBatchActive {
-		return nil
-	}
-	list := m.units[batchID]
-	for i := range list {
-		if !list[i].Status.IsTerminal() {
-			list[i].Status = api.LegStatusCanceled
-		}
-	}
-	b.Status = TopologyBatchFailed
-	return nil
-}
-
 func (m *MemoryTopologyWorkers) WorkflowWorkStatuses(
 	_ context.Context,
 	workflowRunID string,

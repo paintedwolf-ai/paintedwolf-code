@@ -53,7 +53,11 @@ func TestAbortEndsATurnBlockedInACommand(t *testing.T) {
 		lock := mgr.Runner.Execution.Prompt.Acquire(sess.ID)
 		lock.Lock()
 		defer lock.Unlock()
-		turnCtx := mgr.Runner.Execution.Attach(context.Background(), sess.ID)
+		turnCtx, err := mgr.Runner.Execution.Attach(context.Background(), sess.ID)
+		if err != nil {
+			turnDone <- commandTurnResult{err: err}
+			return
+		}
 		defer mgr.Runner.Execution.Cancel(sess.ID)
 		output, err := programs.Call(t, turnCtx, "sh serve.sh "+strconv.Quote(pidFile))
 		turnDone <- commandTurnResult{output: output, err: err}

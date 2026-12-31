@@ -33,6 +33,15 @@ func (m *Runs) publishedRun(ctx context.Context, run *api.WorkflowRun) *api.Work
 	return &projected
 }
 
+func (m *Runs) projectOf(ctx context.Context, run *api.WorkflowRun) string {
+	if run.ProjectID == "" {
+		if sess, err := m.Sessions.Get(ctx, run.SessionID); err == nil && sess != nil {
+			return sess.ProjectID
+		}
+	}
+	return run.ProjectID
+}
+
 func (m *Runs) mutationEventsOutboxed() bool {
 	return m != nil && m.Transactions != nil && m.Transactions.MutationEventsOutboxed()
 }
@@ -86,7 +95,7 @@ func (m *Runs) PublishProjection(ctx context.Context, run *api.WorkflowRun) erro
 	if err := m.Projector.AttachRunUI(ctx, &projected); err != nil {
 		return err
 	}
-	m.Events.PublishWorkflow(ctx, m.projectKey(ctx, run), run.SessionID, api.WorkflowEvent{
+	m.Events.PublishWorkflow(ctx, m.projectOf(ctx, run), run.SessionID, api.WorkflowEvent{
 		Event:         api.WorkflowEventKindRunUpdated,
 		WorkflowID:    run.WorkflowID,
 		WorkflowRunID: run.ID,
