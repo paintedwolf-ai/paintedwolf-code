@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -30,11 +31,15 @@ func TestProgramJobReportsItsWaitOnAPerson(t *testing.T) {
 	}
 	endFirst := registry.BeginPersonWait("session", handle)
 	endSecond := registry.BeginPersonWait("session", handle)
+	// Hold both waits open simultaneously so double-counting overlapping waits
+	// would make PersonWait exceed the total elapsed duration.
+	time.Sleep(20 * time.Millisecond)
 	endFirst()
 	endFirst()
 	if !awaiting() {
 		t.Fatal("overlapping wait closed by the other's end")
 	}
+	time.Sleep(10 * time.Millisecond)
 	endSecond()
 	if awaiting() {
 		t.Fatal("still awaiting after every wait ended")
@@ -42,7 +47,7 @@ func TestProgramJobReportsItsWaitOnAPerson(t *testing.T) {
 	registry.BeginPersonWait("session", "unknown")()
 	close(finish)
 	completion := testutil.Receive(t, "the completion is delivered", completed)
-	if completion.PersonWait < 0 || completion.PersonWait > completion.Elapsed() || completion.RunTime() != completion.Elapsed()-completion.PersonWait {
+	if completion.PersonWait <= 0 || completion.PersonWait > completion.Elapsed() || completion.RunTime() != completion.Elapsed()-completion.PersonWait {
 		t.Fatalf("person wait %v not part of elapsed %v (run %v)", completion.PersonWait, completion.Elapsed(), completion.RunTime())
 	}
 }
