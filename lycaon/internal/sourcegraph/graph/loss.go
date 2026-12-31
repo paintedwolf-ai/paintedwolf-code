@@ -26,15 +26,18 @@ type loss struct {
 // importWords begin the forms that bind names from elsewhere.
 const importWords = "import from use using include require load open source library alias extern export"
 
+func lossWordKey(word string) string { return fingerprint("loss", word) }
+
 func (l *loss) read(text string) {
 	for word := range strings.FieldsFuncSeq(text, func(r rune) bool { return !filefacts.WordRune(r) }) {
-		if l.words[word] {
+		key := lossWordKey(word)
+		if l.words[key] {
 			continue
 		}
 		if l.words == nil {
 			l.words = map[string]bool{}
 		}
-		l.words[strings.Clone(word)] = true
+		l.words[key] = true
 		l.imports = l.imports || has(importWords, strings.ToLower(strings.TrimLeft(word, "@")))
 	}
 }
@@ -62,7 +65,7 @@ func (l *loss) hides(name string) bool {
 	}
 	parts := strings.FieldsFunc(name, func(r rune) bool { return !filefacts.WordRune(r) })
 	for _, part := range parts {
-		if !l.words[part] {
+		if !l.words[lossWordKey(part)] {
 			return false
 		}
 	}

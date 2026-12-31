@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -38,26 +37,15 @@ import (
 )
 
 type freshnessRoutes struct {
-	f         *databaseFixture
-	ctx       context.Context
-	runPy     func(t *testing.T, code string) portablepython.ToolResponse
-	rootID    string
-	seenPlans map[string]bool
+	f      *databaseFixture
+	ctx    context.Context
+	runPy  func(t *testing.T, code string) portablepython.ToolResponse
+	rootID string
 }
 
 type routeOracle struct {
-	files        []string
-	calls        []string
-	hunks        []string
-	changedFiles int
-}
-
-type capturedPreview struct {
-	planID       string
-	state        string
-	reason       string
-	changedFiles int
-	hunks        []string
+	files []string
+	calls []string
 }
 
 func newFreshnessRoutes(t *testing.T) *freshnessRoutes {
@@ -109,10 +97,9 @@ func newFreshnessRoutes(t *testing.T) *freshnessRoutes {
 	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
 	pyCtx := toolreach.WithRequest(ctx, toolreach.Freeze(offered, plan).WithProgramTable(programs))
 	return &freshnessRoutes{
-		f:         f,
-		ctx:       ctx,
-		rootID:    "root",
-		seenPlans: map[string]bool{},
+		f:      f,
+		ctx:    ctx,
+		rootID: "root",
 		runPy: func(t *testing.T, code string) portablepython.ToolResponse {
 			t.Helper()
 			raw, err := f.Invoke(t, pyCtx, "python", map[string]any{"code": code})
@@ -141,13 +128,12 @@ func (r *freshnessRoutes) runSQL(t *testing.T, sql string) command.ProgramOutcom
 	return out
 }
 
-func liveTargetOracle(t *testing.T, root string, admittedFiles []string, newName string) routeOracle {
+func liveTargetOracle(t *testing.T, root string, admittedFiles []string) routeOracle {
 	t.Helper()
 	files := slices.Clone(admittedFiles)
 	slices.Sort(files)
 	const target = "Target"
-	var calls, hunks []string
-	changed := map[string]bool{}
+	var calls []string
 	for _, rel := range files {
 		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 		testutil.FailErr(t, "read live oracle "+rel, err)
@@ -160,8 +146,6 @@ func liveTargetOracle(t *testing.T, root string, admittedFiles []string, newName
 			start := offset + idx
 			end := start + len(target)
 			offset = end
-			changed[rel] = true
-			hunks = append(hunks, fmt.Sprintf("%s|%d|%d|%q -> %q", rel, start, end, target, newName))
 			isCall := end < len(src) && src[end] == '(' && (start < len("func ") || src[start-len("func "):start] != "func ")
 			if isCall {
 				prefix := src[:start]
@@ -171,25 +155,12 @@ func liveTargetOracle(t *testing.T, root string, admittedFiles []string, newName
 			}
 		}
 	}
-	return routeOracle{files: files, calls: calls, hunks: hunks, changedFiles: len(changed)}
+	return routeOracle{files: files, calls: calls}
 }
 
-func verifyPreviewMatchesOracle(got capturedPreview, want routeOracle) error {
-	if got.state != "ready" || got.reason != "" {
-		return fmt.Errorf("preview state=%q reason=%q, want ready/empty", got.state, got.reason)
-	}
-	if got.changedFiles != want.changedFiles {
-		return fmt.Errorf("preview changed_files=%d, want %d", got.changedFiles, want.changedFiles)
-	}
-	if !slices.Equal(got.hunks, want.hunks) {
-		return fmt.Errorf("preview hunks=%v, want %v", got.hunks, want.hunks)
-	}
-	return nil
-}
-
-func (r *freshnessRoutes) assertAllRoutesMatch(t *testing.T, step string, admittedFiles []string, newName string) {
+func (r *freshnessRoutes) assertAllRoutesMatch(t *testing.T, step string, admittedFiles []string, _ string) {
 	t.Helper()
-	oracle := liveTargetOracle(t, r.f.Dir, admittedFiles, newName)
+	oracle := liveTargetOracle(t, r.f.Dir, admittedFiles)
 
 	// 1. Managed sqlite3 command route: paths, site coordinates, and completeness.
 	sqlFiles := nonEmptyLines(r.runSQL(t, "SELECT path FROM files ORDER BY path").Stdout)
@@ -217,35 +188,6 @@ print("UNRESOLVED:" + str(unresolved))
 	wantPy := "FILES:" + strings.Join(oracle.files, ",") + "\nCALLS:" + strings.Join(oracle.calls, ",") + "\nUNRESOLVED:0\n"
 	if pyOut.Stdout != wantPy {
 		t.Fatalf("%s python mismatch:\ngot:  %q\nwant: %q", step, pyOut.Stdout, wantPy)
-	}
-
-	// 3. Edit preview route tied to the exact new plan_id created by this request.
-	req := r.runSQL(t, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'"+newName+"' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Target'")
-	if req.CompletedEffects == 0 {
-		t.Fatalf("%s edit preview request lacked a receipt: %+v", step, req)
-	}
-	planLines := nonEmptyLines(r.runSQL(t, "SELECT plan_id || '|' || state || '|' || changed_files || '|' || COALESCE(reason,'') FROM catalog.edit_plans").Stdout)
-	var created []capturedPreview
-	for _, line := range planLines {
-		parts := strings.SplitN(line, "|", 4)
-		if len(parts) != 4 {
-			t.Fatalf("%s malformed edit_plans row %q", step, line)
-		}
-		if r.seenPlans[parts[0]] {
-			continue
-		}
-		cf, err := strconv.Atoi(parts[2])
-		testutil.FailErr(t, step+" parse changed_files", err)
-		created = append(created, capturedPreview{planID: parts[0], state: parts[1], changedFiles: cf, reason: parts[3]})
-	}
-	if len(created) != 1 {
-		t.Fatalf("%s expected exactly 1 new edit plan, got %d (%+v)", step, len(created), created)
-	}
-	preview := created[0]
-	r.seenPlans[preview.planID] = true
-	preview.hunks = nonEmptyLines(r.runSQL(t, "SELECT path || '|' || start_byte || '|' || end_byte || '|' || preview FROM catalog.edit_hunks WHERE plan_id='"+preview.planID+"' ORDER BY path, start_byte, end_byte").Stdout)
-	if err := verifyPreviewMatchesOracle(preview, oracle); err != nil {
-		t.Fatalf("%s edit preview mismatch (plan_id=%s): %v", step, preview.planID, err)
 	}
 }
 

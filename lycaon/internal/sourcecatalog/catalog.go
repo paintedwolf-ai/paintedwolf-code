@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcescope"
@@ -264,7 +265,15 @@ func (c *Catalog) ObserveDependencyScope(ctx context.Context, root Root) (Snapsh
 	return buildSnapshot(ctx, roots, policy)
 }
 
-const declarationStoreDirName = "declarations-v1"
+const declarationStoreDirName = "declarations-v2"
+
+// SetSecretMatcher installs the host's secret matcher for declaration-store writes.
+func (c *Catalog) SetSecretMatcher(matcher *secretmatch.Matcher) {
+	if c == nil || c.Trees == nil {
+		return
+	}
+	c.Trees.declManager().SetSecretMatcher(matcher)
+}
 
 // FileRevisionKey returns the canonical revision key (size:mtime:ctime:mode:dev:ino)
 // for a live os.FileInfo so callers can verify cached declaration freshness.

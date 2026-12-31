@@ -49,6 +49,7 @@ type FactQuery struct {
 	MaxUnread int
 	read      func(FactSnapshot) error
 	unread    *filefacts.Unread
+	screen    func(string) string
 }
 
 // keepsFailures reports whether files that failed and have not changed stay
@@ -64,6 +65,7 @@ func (q Query) keepsFailures() bool {
 // asked for are read as well.
 func (m *Manager) ReadFacts(ctx context.Context, key string, req Query, facts FactQuery, read func(FactSnapshot) error) (DeclarationResult, error) {
 	facts.read = read
+	facts.screen = m.screenFunc(ctx)
 	req.facts, req.Boundary = facts, Boundary{}
 	if facts.Unwatched {
 		req.OpenCleanIndex, req.WatchState = nil, nil
@@ -96,7 +98,11 @@ func readFacts(ctx context.Context, db *sql.DB, q FactQuery, extractor Declarati
 		}
 	}
 	if len(drafts) > 0 {
-		added, err := putDrafts(ctx, tx, extractor, drafts)
+		screen := q.screen
+		if screen == nil {
+			screen = defaultScreenFunc(ctx)
+		}
+		added, err := putDrafts(ctx, tx, extractor, drafts, screen)
 		if err != nil {
 			return err
 		}
@@ -125,8 +131,9 @@ func listFactFiles(ctx context.Context, tx *sql.Tx, visit func(FactFile)) error 
 	return rows.Err()
 }
 
-func putDrafts(ctx context.Context, tx *sql.Tx, extractor DeclarationExtractor, drafts map[string][]byte) (files []FactFile, err error) {
+func putDrafts(ctx context.Context, tx *sql.Tx, extractor DeclarationExtractor, drafts map[string][]byte, screen func(string) string) (files []FactFile, err error) {
 	w := filefacts.NewWriter(ctx, tx)
+	w.SetScreen(screen)
 	defer func() { err = errors.Join(err, w.Close()) }()
 	for _, path := range slices.Sorted(maps.Keys(drafts)) {
 		ext := extractor.ExtractDeclarations(ctx, path, drafts[path])
