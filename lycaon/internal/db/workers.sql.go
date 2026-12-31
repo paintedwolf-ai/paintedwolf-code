@@ -1578,6 +1578,7 @@ func (q *Queries) LatestJobInWorkerPreparation(ctx context.Context, arg LatestJo
 	err := row.Scan(&job_id)
 	return job_id, err
 }
+
 const listOutstandingWorkerMessages = `-- name: ListOutstandingWorkerMessages :many
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
        m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at

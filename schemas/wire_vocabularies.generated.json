@@ -282,6 +282,7 @@
         "editor_root_detached",
         "source_presentation_effect_changed",
         "source_already_exists",
+        "source_has_unsaved_text",
         "source_cross_root",
         "source_not_empty",
         "source_inventory_pending",
@@ -515,6 +516,7 @@
           "source_write_conflict",
           "editor_revision_conflict",
           "source_already_exists",
+          "source_has_unsaved_text",
           "source_not_empty",
           "source_version_changed",
           "source_history_not_found",
@@ -2402,6 +2404,7 @@
         "host_secret_redaction_notice",
         "user_continuation",
         "worker_assignment",
+        "worker_continuation",
         "worker_decision_answer",
         "person_decision",
         "closeout_blocked",
@@ -2718,6 +2721,15 @@
           "policy"
         ]
       }
+    },
+    "ResultChange": {
+      "values": [
+        "none",
+        "open",
+        "landed",
+        "rejected",
+        "shelved"
+      ]
     },
     "ReviewedArgumentsRepresentation": {
       "values": [
@@ -3153,11 +3165,6 @@
           "prepared",
           "file_applied",
           "diverged"
-        ],
-        "holds_retarget": [
-          "prepared",
-          "file_applied",
-          "committed"
         ],
         "in_flight": [
           "prepared",
@@ -3864,6 +3871,10 @@
         "aborted"
       ],
       "groups": {
+        "available": [
+          "merged",
+          "aborted"
+        ],
         "in_flight": [
           "pending",
           "applying",
@@ -3876,11 +3887,6 @@
         "unclaimed": [
           "pending",
           "rebasing"
-        ],
-        "unlanded": [
-          "orphaned",
-          "rejected",
-          "aborted"
         ]
       }
     },
@@ -3902,6 +3908,16 @@
         "reset",
         "recovering",
         "unreadable"
+      ]
+    },
+    "WorkerRoundNextRefused": {
+      "values": [
+        "spend_limit",
+        "workflow_stopped",
+        "approval_withdrawn",
+        "results_waiting",
+        "result_unsealed",
+        "write_overlap"
       ]
     },
     "WorkerState": {
@@ -3988,13 +4004,6 @@
           "failed",
           "canceled",
           "open"
-        ],
-        "reactable": [
-          "complete",
-          "partial",
-          "failed",
-          "open",
-          "needs_decision"
         ],
         "resumable": [
           "held",
