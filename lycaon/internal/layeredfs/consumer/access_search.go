@@ -207,7 +207,8 @@ func (e *Engine) ReadCheckpointEntry(ctx context.Context, checkpointID string, q
 	if err != nil {
 		return EvidenceReadResult{}, err
 	}
-	m, err := e.ckptStore.LoadManifest(strings.TrimSpace(checkpointID))
+	// ReadBlob verifies the one file asked for. Damage to another must not hide it.
+	m, err := e.ckptStore.ReadManifest(strings.TrimSpace(checkpointID))
 	if err != nil {
 		return EvidenceReadResult{}, err
 	}
