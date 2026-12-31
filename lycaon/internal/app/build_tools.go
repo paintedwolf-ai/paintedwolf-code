@@ -242,6 +242,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		Lanes:   workerlane.New(b.workerRuntime.Workspace, b.boards.WorkerRecords),
 		Records: b.boards.WorkerRecords,
 		State:   workerlane.NewM14State(b.workerRuntime.Tasks),
+		Folders: worker.FolderOrigins{Projects: b.storage.Projects, DataDir: b.storage.Directory},
 	}
 	if b.workerRuntime.Recovery != nil {
 		lanes.Checkpoints = b.workerRuntime.Recovery

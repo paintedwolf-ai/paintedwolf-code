@@ -37,10 +37,10 @@ var (
 
 // WorkspaceMismatchError names the folder an unsettled lane belongs to when
 // admission requests a different workspace, or reports unreadable lane folder
-// metadata.
+// metadata. LaneRoot is empty when the request only adds RequestedPath to the
+// lane's folders.
 type WorkspaceMismatchError struct {
-	LanePath      string
-	LaneLabel     string
+	LaneRoot      projectroot.RootRef
 	RequestedPath string
 	BaseResultID  string
 	Err           error
@@ -51,15 +51,18 @@ func (e *WorkspaceMismatchError) Error() string {
 		if e.BaseResultID != "" {
 			return fmt.Sprintf("result %q workspace folders unknown or unreadable: %v", e.BaseResultID, e.Err)
 		}
-		return fmt.Sprintf("lane %q workspace metadata unreadable: %v", e.LanePath, e.Err)
+		return fmt.Sprintf("lane %q workspace metadata unreadable: %v", e.LaneRoot.Path, e.Err)
+	}
+	if e.LaneRoot.Path == "" {
+		return fmt.Sprintf("lane was prepared without %q", e.RequestedPath)
 	}
 	if e.BaseResultID != "" {
-		return fmt.Sprintf("lane belongs to %q (builds on unlanded base result %q), requested workspace is %q", e.LanePath, e.BaseResultID, e.RequestedPath)
+		return fmt.Sprintf("lane belongs to %q (builds on unlanded base result %q), requested workspace is %q", e.LaneRoot.Path, e.BaseResultID, e.RequestedPath)
 	}
 	if e.RequestedPath != "" {
-		return fmt.Sprintf("lane belongs to %q, requested workspace is %q", e.LanePath, e.RequestedPath)
+		return fmt.Sprintf("lane belongs to %q, requested workspace is %q", e.LaneRoot.Path, e.RequestedPath)
 	}
-	return fmt.Sprintf("lane belongs to %q", e.LanePath)
+	return fmt.Sprintf("lane belongs to %q", e.LaneRoot.Path)
 }
 
 func (e *WorkspaceMismatchError) Unwrap() error { return ErrWorkspaceMismatch }

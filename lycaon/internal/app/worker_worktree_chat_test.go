@@ -220,6 +220,7 @@ func TestWorktreeChatWorker_RealPath(t *testing.T) {
 	t.Run("result_of_a_removed_worktree_lands_in_the_next_one", testWorktreeChatResultOutlivesWorktree)
 	t.Run("pre_repair_unstarted_job_corrected_at_claim", testWorktreeChatPreRepairUnstarted)
 	t.Run("worktree_bound_after_finish_refuses", testWorktreeChatBoundAfterFinish)
+	t.Run("folder_added_after_finish_waits_for_the_landing", testWorktreeChatFolderAddedAfterFinish)
 	t.Run("two_folder_untouched_missing_lands", testWorktreeChatTwoFolderUntouchedMissingLands)
 	t.Run("two_folder_touched_missing_refuses_and_keeps", testWorktreeChatTwoFolderTouchedMissingRefuses)
 	t.Run("two_folder_untouched_moved_lands", testWorktreeChatTwoFolderUntouchedMovedLands)
@@ -689,6 +690,7 @@ func testWorktreeChatBoundAfterFinish(t *testing.T) {
 	if !ok || kept == nil || kept.MergeStatus != wire.WorkerMergeStatusPending {
 		t.Errorf("finished result was not kept pending: ok=%v task=%+v", ok, kept)
 	}
+	f.requireRoundFolder(t, "prerep-finished", handle, map[string]any{"path": f.repoDir, "requested_path": wt2, "project_folder": true})
 
 	testutil.FailErr(t, "return to the project folder", f.app.Sessions.Store.Sessions.RetireWorktreeBinding(t.Context(), sess2.ID))
 	_, _, err = f.runTool(t, "promote_overlay", "call-prerep-fin-back", map[string]any{"overlay_id": handle})
@@ -742,6 +744,7 @@ func testWorktreeChatResultOutlivesWorktree(t *testing.T) {
 	if fileExists(place) || fileExists(filepath.Join(f.repoDir, "outlive.txt")) {
 		t.Error("a refused landing wrote files")
 	}
+	f.requireRoundFolder(t, "outlive-writer", handle, map[string]any{"path": place, "requested_path": f.repoDir, "chat_worktree": true})
 
 	create("chat/second")
 	_, _, err = f.runTool(t, "promote_overlay", "call-outlive-again", map[string]any{"overlay_id": handle})
@@ -766,6 +769,53 @@ func branchPrimaryAndForeign(t *testing.T, branchRoot string) (primarySub, forei
 		t.Fatalf("expected primary and foreign branch subdirs, got %+v", branchRoots)
 	}
 	return primarySub, foreignSub
+}
+
+// requireRoundFolder expects both ways to go on from the worker's first result
+// to be refused, naming exactly the given folder facts.
+func (f *worktreeChatWorkerFixture) requireRoundFolder(t *testing.T, worker, handle string, want map[string]any) {
+	t.Helper()
+	_, instructErr := f.instructWorker(t, worker, 1, "call-next-"+worker, "continue")
+	_, _, buildErr := f.runTool(t, "task", "call-build-"+worker, map[string]any{
+		"agent_type": "implementer",
+		"name":       worker + "-child",
+		"scope":      map[string]any{"mode": "write", "base_overlay_id": handle},
+		"brief":      worktreeBrief("build on the result"),
+	})
+	for way, err := range map[string]error{"next round": instructErr, "build": buildErr} {
+		rej := requireWorktreeRejectCode(t, err, policycode.WorkerLaneWorkspaceMismatch)
+		for _, fact := range []string{"path", "requested_path", "project_folder", "chat_worktree"} {
+			got := rej.Data[fact]
+			if got == "" {
+				got = nil
+			}
+			if got != want[fact] {
+				t.Errorf("%s: %s = %v, want %v", way, fact, got, want[fact])
+			}
+		}
+	}
+}
+
+func testWorktreeChatFolderAddedAfterFinish(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, false)
+	_, eff, err := f.runTool(t, "task", "call-added", map[string]any{
+		"agent_type": "implementer",
+		"name":       "added-writer",
+		"scope":      map[string]any{"mode": "write"},
+		"brief":      worktreeBrief("write added.txt"),
+	})
+	testutil.FailErr(t, "spawn", err)
+	claimed := f.claimNextAndBranch(t, eff.Dispatch.WorkerID)
+	testutil.FailErr(t, "write added.txt", os.WriteFile(filepath.Join(claimed.WorkspaceRoot, "added.txt"), []byte("kept\n"), 0o644))
+	handle := f.completeAndHandle(t, claimed)
+
+	added := attachPlainForeignRoot(t, f)
+	f.requireRoundFolder(t, "added-writer", handle, map[string]any{"requested_path": added})
+
+	_, _, err = f.runTool(t, "promote_overlay", "call-added-land", map[string]any{"overlay_id": handle})
+	testutil.FailErr(t, "land with another folder attached", err)
+	_, err = f.instructWorker(t, "added-writer", 1, "call-added-continue", "continue")
+	testutil.FailErr(t, "continue after landing", err)
 }
 
 func attachPlainForeignRoot(t *testing.T, f *worktreeChatWorkerFixture) string {

@@ -1360,7 +1360,7 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 			t.Fatalf("empty session roots data = %+v", rej.Data)
 		}
 
-		if got, _ := workerlane.FirstNonOutsideRoot([]projectroot.RootRef{{ID: "out", Path: realDir, Outside: true}}); got != "" {
+		if got := workerlane.FirstNonOutsideRoot([]projectroot.RootRef{{ID: "out", Path: realDir, Outside: true}}); got != "" {
 			t.Fatalf("FirstNonOutsideRoot(outside only) = %q, want empty", got)
 		}
 		if got := workerlane.RootLabel(projectroot.RootRef{Path: realDir}); got != filepath.Base(realDir) {

@@ -93,7 +93,7 @@ func checkTaskBaseFolders(ctx context.Context, deps TaskToolDeps, tctx tools.Too
 		return errors.New("worker lanes unavailable")
 	}
 	if err := deps.Lanes.Lanes.CheckResultWorkspace(ctx, strings.TrimSpace(scope.BaseOverlayID), handle, tctx.Source.Roots); err != nil {
-		return ToolRejectFromError("task", "", "", err, handle)
+		return deps.Lanes.nameMismatch(ctx, tctx, err, ToolRejectFromError("task", "", "", err, handle))
 	}
 	return nil
 }

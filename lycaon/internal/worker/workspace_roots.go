@@ -16,6 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -131,32 +133,55 @@ func (s *MergeService) validatePromoteTargets(
 	return nil
 }
 
-// nameRefusedFolder adds the folder of a refused landing to data, and whether
-// it is the project's own or the place of the chat's worktree, which a new
-// worktree of the same chat takes again.
+// nameRefusedFolder adds the folder of a refused landing to data.
 func (s *MergeService) nameRefusedFolder(ctx context.Context, task *api.WorkerTask, root projectroot.RootRef, data map[string]any) map[string]any {
 	data["path"], data["root_label"] = filepath.Clean(root.Path), workerlane.RootLabel(root)
-	if s.Projects == nil || strings.TrimSpace(task.ProjectID) == "" {
-		return data
+	FolderOrigins{Projects: s.Projects, DataDir: s.DataDir}.describe(ctx, task.ProjectID, task.ParentSessionID, root, data)
+	return data
+}
+
+// FolderOrigins tells the project's own folders from the places of worktrees.
+type FolderOrigins struct {
+	Projects ProjectStore
+	DataDir  string
+}
+
+// describe adds to data whether root is the project's own folder or the place
+// of the chat's worktree, which a new worktree of the same chat takes again.
+func (o FolderOrigins) describe(ctx context.Context, projectID, chatID string, root projectroot.RootRef, data map[string]any) {
+	if o.Projects == nil || strings.TrimSpace(projectID) == "" {
+		return
 	}
-	p, err := s.Projects.Get(ctx, task.ProjectID)
+	p, err := o.Projects.Get(ctx, projectID)
 	if err != nil || p == nil {
-		slog.WarnContext(ctx, "read the project of a result", "job_id", task.ID, "err", err)
-		return data
+		slog.WarnContext(ctx, "read the project of a refused folder", "project_id", projectID, "session_id", chatID, "err", err)
+		return
 	}
 	if _, other, _ := workerlane.SameRootSet([]projectroot.RootRef{root}, project.RootRefsFrom(p)); root.ID != "" && other.ID == "" {
 		data["project_folder"] = true
-		return data
+		return
 	}
-	chat := strings.TrimSpace(task.ParentSessionID)
-	if chat == "" || strings.TrimSpace(s.DataDir) == "" {
-		return data
+	chat := strings.TrimSpace(chatID)
+	if chat == "" || strings.TrimSpace(o.DataDir) == "" {
+		return
 	}
-	dir := enginepaths.SessionWorktreeDir(enginepaths.SessionWorktreesRootUnder(s.DataDir), project.PrimaryRootPath(p), chat)
+	dir := enginepaths.SessionWorktreeDir(enginepaths.SessionWorktreesRootUnder(o.DataDir), project.PrimaryRootPath(p), chat)
 	if projectroot.PathWithinRoot(dir, root.Path) {
 		data["chat_worktree"] = true
 	}
-	return data
+}
+
+// nameMismatch describes the folder that cause names in reject, the refusal
+// made from it. Every other refusal stays as it is.
+func (l *WorkerLanes) nameMismatch(ctx context.Context, tctx tools.ToolContext, cause, reject error) error {
+	mismatch, ok := errors.AsType[*workerlane.WorkspaceMismatchError](cause)
+	if l == nil || !ok || mismatch.Err != nil || mismatch.LaneRoot.Path == "" {
+		return reject
+	}
+	if refusal, ok := errors.AsType[*toolrejection.ToolReject](reject); ok {
+		l.Folders.describe(ctx, tctx.Identity.ProjectID, tctx.Identity.SessionID, mismatch.LaneRoot, refusal.Data)
+	}
+	return reject
 }
 
 // goneTarget names a folder the result can no longer land in as the reason for

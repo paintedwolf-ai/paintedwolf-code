@@ -82,16 +82,16 @@ func RootLabel(r projectroot.RootRef) string {
 	return ""
 }
 
-// FirstNonOutsideRoot returns the cleaned path and label of the first
-// non-outside root with a non-empty path.
-func FirstNonOutsideRoot(roots []projectroot.RootRef) (path, label string) {
+// FirstNonOutsideRoot returns the cleaned path of the first non-outside root
+// with a non-empty path.
+func FirstNonOutsideRoot(roots []projectroot.RootRef) string {
 	for _, r := range roots {
 		if r.Outside || r.Path == "" {
 			continue
 		}
-		return filepath.Clean(r.Path), RootLabel(r)
+		return filepath.Clean(r.Path)
 	}
-	return "", ""
+	return ""
 }
 
 // canonicalRootPath cleans and symlink-resolves a root path when possible.
@@ -118,9 +118,9 @@ func workspaceMismatchForFacts(laneRoots, requested []projectroot.RootRef, facts
 }
 
 func workspaceMismatchForReadErr(branchRoot string, requested []projectroot.RootRef, err error) *WorkspaceMismatchError {
-	reqPath, _ := FirstNonOutsideRoot(requested)
+	reqPath := FirstNonOutsideRoot(requested)
 	return &WorkspaceMismatchError{
-		LanePath:      branchRoot,
+		LaneRoot:      projectroot.RootRef{Path: branchRoot},
 		RequestedPath: reqPath,
 		Err:           err,
 	}
@@ -128,25 +128,19 @@ func workspaceMismatchForReadErr(branchRoot string, requested []projectroot.Root
 
 func workspaceMismatchForCheckpoint(resultID string, cpRoots, requested []projectroot.RootRef) *WorkspaceMismatchError {
 	_, diffLane, diffReq := SameRootSet(cpRoots, requested)
-	lanePath, laneLabel := FirstNonOutsideRoot(cpRoots)
-	if diffLane.Path != "" {
-		lanePath = filepath.Clean(diffLane.Path)
-		laneLabel = RootLabel(diffLane)
-	}
-	reqPath, _ := FirstNonOutsideRoot(requested)
+	reqPath := FirstNonOutsideRoot(requested)
 	if diffReq.Path != "" {
 		reqPath = filepath.Clean(diffReq.Path)
 	}
 	return &WorkspaceMismatchError{
-		LanePath:      lanePath,
-		LaneLabel:     laneLabel,
+		LaneRoot:      diffLane,
 		RequestedPath: reqPath,
 		BaseResultID:  strings.TrimSpace(resultID),
 	}
 }
 
 func workspaceMismatchForCheckpointErr(resultID string, requested []projectroot.RootRef, err error) *WorkspaceMismatchError {
-	reqPath, _ := FirstNonOutsideRoot(requested)
+	reqPath := FirstNonOutsideRoot(requested)
 	return &WorkspaceMismatchError{
 		RequestedPath: reqPath,
 		BaseResultID:  strings.TrimSpace(resultID),

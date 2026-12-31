@@ -111,7 +111,7 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 			if errors.As(err, &tooLarge) {
 				return "", toolrejection.WorkerMessageTooLarge(InstructWorkerTool, "instructions", tooLarge.Bytes, tooLarge.Cap)
 			}
-			return "", ToolRejectFromError(InstructWorkerTool, in.Worker, in.AgentType, err)
+			return "", deps.Lanes.nameMismatch(ctx, tctx, err, ToolRejectFromError(InstructWorkerTool, in.Worker, in.AgentType, err))
 		}
 		if tctx.Effects.Out != nil {
 			tctx.Effects.Out.Instruction = &api.WorkerInstructReceipt{Outcome: receipt.Outcome, Round: receipt.Round, InstructionSeq: receipt.InstructionSeq}
@@ -454,8 +454,8 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 			Code: policycode.WorkerLaneWorkspaceMismatch, BeforeEffect: true,
 			Data: map[string]any{
 				"worker":          worker,
-				"root_label":      mismatch.LaneLabel,
-				"path":            mismatch.LanePath,
+				"root_label":      workerlane.RootLabel(mismatch.LaneRoot),
+				"path":            mismatch.LaneRoot.Path,
 				"requested_path":  mismatch.RequestedPath,
 				"base_overlay_id": mismatch.BaseResultID,
 				"root_status":     status,

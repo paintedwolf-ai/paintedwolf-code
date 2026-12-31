@@ -103,7 +103,7 @@ func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
 		if !errors.As(err, &mismatch) || !errors.Is(err, workerlane.ErrWorkspaceMismatch) {
 			t.Fatalf("Admit(unsettled mismatch) = %v, want WorkspaceMismatchError", err)
 		}
-		if mismatch.LanePath == "" || mismatch.RequestedPath == "" {
+		if mismatch.LaneRoot.Path == "" || mismatch.RequestedPath == "" {
 			t.Fatalf("mismatch paths incomplete: %+v", mismatch)
 		}
 	})
@@ -156,7 +156,7 @@ func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
 		if !errors.As(err, &mismatch) || !errors.Is(err, workerlane.ErrWorkspaceMismatch) {
 			t.Fatalf("Admit(second folder mismatch) = %v, want WorkspaceMismatchError", err)
 		}
-		if mismatch.LanePath != dirSecondA || mismatch.RequestedPath != dirSecondB || mismatch.LaneLabel != "secondary" {
+		if mismatch.LaneRoot.Path != dirSecondA || mismatch.RequestedPath != dirSecondB || mismatch.LaneRoot.Label != "secondary" {
 			t.Fatalf("mismatch = %+v, want lane=%q req=%q label=%q", mismatch, dirSecondA, dirSecondB, "secondary")
 		}
 	})
