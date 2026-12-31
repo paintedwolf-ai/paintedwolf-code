@@ -343,13 +343,11 @@ while True: time.sleep(1)
         self.await_ready()
         child.kill()
         child.wait()
-        # Must finish well before the 30s lifetime limit so cleanup proves the parent check fired.
-        deadline = time.monotonic() + 8.0
-        while self.state.exists() and time.monotonic() < deadline:
+        # The lifetime limit also removes the state, so the log tells which check stopped the stack.
+        while self.state.exists():
             time.sleep(0.1)
         self.log.flush()
         log_text = (self.root / "supervisor.log").read_text()
-        self.assertFalse(self.state.exists(), f"state still exists after launcher exit:\n{log_text}")
         self.assertIn("harness: launcher exited; stopping the stack", log_text)
         self.assertNotIn("lifetime limit", log_text)
         self.assert_stopped(child, -signal.SIGKILL)
