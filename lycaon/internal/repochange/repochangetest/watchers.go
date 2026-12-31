@@ -47,19 +47,42 @@ func Watch(t testing.TB, root string) {
 	repochange.SettleRootStatus(t.Context(), root, 5*time.Second)
 }
 
-// RebindableWatch watches a temporary root and returns a callback that closes
-// and re-establishes the root watch with a new continuity incarnation without
-// advancing the root's change epoch.
-func RebindableWatch(t testing.TB) (string, func()) {
+// RebindableWatch opens a workspace through an alias. Its replacement has a
+// different physical directory and registration, but the same initial epoch.
+func RebindableWatch(t testing.TB) (root string, replace func()) {
 	t.Helper()
-	root := t.TempDir()
-	ControlStream(t, root, repochange.SettleQuiet)
-	Watch(t, root)
+	dir := t.TempDir()
+	Watch(t, dir)
+	binding := filepath.Join(dir, "current")
+	root = filepath.Join(binding, "project")
+	bind := func(name string) {
+		t.Helper()
+		target := filepath.Join(dir, name)
+		testutil.FailErr(t, "create project", os.MkdirAll(filepath.Join(target, "project"), 0700))
+		testutil.FailErr(t, "bind workspace", os.Symlink(target, binding))
+		// Drain directory creation on the parent stream before observing the
+		// new workspace. Delayed setup events can otherwise look like edits.
+		SettleWatch(t, dir)
+		// Opening advances the physical epoch. Initialize both physical targets
+		// before that event, independent of concurrent observer lookups.
+		if current := repochange.CurrentEpoch(root); current.Value != 1 {
+			t.Fatalf("new physical root already used: %+v", current)
+		}
+		Watch(t, root)
+		SettleWatch(t, root)
+	}
+	bind("first")
+	epoch := repochange.CurrentEpoch(root)
+	watch := repochange.Coverage(root)
 	return root, func() {
 		t.Helper()
 		repochange.CloseRoot(root)
-		repochange.EnsureRoot(t.Context(), root)
-		t.Cleanup(func() { repochange.CloseRoot(root) })
+		testutil.FailErr(t, "detach workspace", os.Remove(binding))
+		bind("second")
+		after := repochange.Coverage(root)
+		if !after.Complete || after.Continuity() == 0 || watch.SameContinuity(after) || !repochange.EpochCurrent(root, epoch) {
+			t.Fatalf("replacement did not preserve epoch %v with a different stream: before=%+v after=%+v", epoch, watch, after)
+		}
 	}
 }
 
