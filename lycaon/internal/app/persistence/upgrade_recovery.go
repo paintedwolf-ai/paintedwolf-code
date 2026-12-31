@@ -51,7 +51,7 @@ func (b *Runtime) openUpgradeableStore(ctx context.Context, path string) (*db.St
 				return
 			}
 			if err := b.startup.Phase(stage); err != nil {
-				slog.Warn("report upgrade startup phase failed", "phase", stage, "error", err)
+				slog.WarnContext(ctx, "report upgrade startup phase failed", "phase", stage, "error", err)
 			}
 		},
 	}

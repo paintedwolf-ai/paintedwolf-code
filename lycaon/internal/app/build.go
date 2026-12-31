@@ -76,7 +76,7 @@ func Build(ctx context.Context, cfg configuration.Config) (*ServeApp, error) {
 	buildPerf := observability.StartPerformanceOperation("app.build", nil)
 	buildOutcome := "error"
 	defer func() { buildPerf.End(buildOutcome) }()
-	resources := newRuntimeResources()
+	resources := newRuntimeResources(ctx)
 	if cfg.TestChangeDebounce > 0 {
 		restore := repochange.UseDebounce(ctx, cfg.TestChangeDebounce)
 		resources.Track("change-debounce", 95, func(context.Context) error { restore(); return nil })

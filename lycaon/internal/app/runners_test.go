@@ -354,7 +354,7 @@ func TestWorkflowDeferredRecoveryRunnerStopsBeforeDatabaseClose(t *testing.T) {
 		Name: "workflow-open-runs", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
 		Run: mgr.Children.RecoverOpenRuns,
 	}))
-	resources := newRuntimeResources()
+	resources := newRuntimeResources(t.Context())
 	app := &ServeApp{resources: resources}
 	registerBackgroundRunners(b, app)
 

@@ -245,7 +245,7 @@ func newTestWatchProducerBuilder(
 	rt *coordinator.Runtime,
 ) *serveBuilder {
 	t.Helper()
-	res := newRuntimeResources()
+	res := newRuntimeResources(t.Context())
 	t.Cleanup(func() { _ = (&ServeApp{resources: res}).Close() })
 	return &serveBuilder{
 		startup: startupBootstrap{ctx: t.Context(), resources: res},
@@ -289,7 +289,7 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 	})
 	rt.CoordinatorLoop().Waits.Subscriptions.SetWatchStore(ws)
 
-	res := newRuntimeResources()
+	res := newRuntimeResources(t.Context())
 	b := &serveBuilder{
 		startup: startupBootstrap{ctx: t.Context(), resources: res},
 		storage: persistence.Runtime{Database: database, Sessions: repos},
@@ -513,7 +513,7 @@ func TestWatchProducersRetriesFailedRetireOwner(t *testing.T) {
 
 	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 13, 0, 0, 0, time.UTC))
 	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
-	res := newRuntimeResources()
+	res := newRuntimeResources(t.Context())
 	t.Cleanup(func() { _ = (&ServeApp{resources: res}).Close() })
 	b := &serveBuilder{
 		startup:       startupBootstrap{ctx: ctx, resources: res},
@@ -629,7 +629,7 @@ func newOutcomeBridgeFixture(t *testing.T, dbName, jobID string) (*db.Store, *te
 		},
 	})
 	rt.CoordinatorLoop().Waits.Subscriptions.SetWatchStore(ws)
-	res := newRuntimeResources()
+	res := newRuntimeResources(t.Context())
 	t.Cleanup(func() { _ = (&ServeApp{resources: res}).Close() })
 	b := &serveBuilder{
 		startup: startupBootstrap{ctx: ctx, resources: res},
@@ -802,7 +802,7 @@ func TestOutcomeBridgeFailedRecordRecoversAfterRestartAndWakesOnce(t *testing.T)
 }
 
 func TestRuntimeResourcesClosesResourceImmediatelyWhenTrackFails(t *testing.T) {
-	res := newRuntimeResources()
+	res := newRuntimeResources(t.Context())
 	testutil.FailErr(t, "dispose device scope", res.lifecycle.Dispose(t.Context(), resourcelifecycle.DeviceScope()))
 
 	closed := false
@@ -980,7 +980,7 @@ func TestServeRunRefusedHTTPServerClosesListenerWithoutPanic(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 
-	res := newRuntimeResources()
+	res := newRuntimeResources(t.Context())
 	testutil.FailErr(t, "dispose device scope", res.lifecycle.Dispose(t.Context(), resourcelifecycle.DeviceScope()))
 
 	app := &ServeApp{

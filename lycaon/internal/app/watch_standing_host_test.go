@@ -91,7 +91,7 @@ func TestStandingWatchHostChecksAndDefaults(t *testing.T) {
 		&submissionstate.Service{}, &promptstate.MutexRegistry{},
 		nil, nil, nil, nil,
 	)
-	res := newRuntimeResources()
+	res := newRuntimeResources(t.Context())
 	b := newTestStandingHostBuilder(t, database, repos, subs, rt, res)
 	wireStandingWatchHost(b, ws)
 	if b.watchStore() != ws {

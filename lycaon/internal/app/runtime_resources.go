@@ -20,8 +20,10 @@ import (
 
 type runtimeResources struct {
 	lifecycle *resourcelifecycle.Registry
-	mu        sync.Mutex
-	trackErr  error
+	// closeCtx closes a resource whose registration failed, even after startup is canceled.
+	closeCtx context.Context
+	mu       sync.Mutex
+	trackErr error
 
 	cliSocket     *clisocket.Server
 	httpServer    *http.Server
@@ -30,8 +32,8 @@ type runtimeResources struct {
 	db            *db.Store
 }
 
-func newRuntimeResources() *runtimeResources {
-	resources := &runtimeResources{lifecycle: resourcelifecycle.New()}
+func newRuntimeResources(ctx context.Context) *runtimeResources {
+	resources := &runtimeResources{lifecycle: resourcelifecycle.New(), closeCtx: context.WithoutCancel(ctx)}
 	releaseWatchers := repochange.AcquireWatcherLifetime()
 	resources.Track("source-watchers", 85, releaseWatchers)
 	resources.Track("debug-captures", 150, func(context.Context) error { observability.CloseDebugCaptures(); return nil })
@@ -50,7 +52,7 @@ func (r *runtimeResources) track(name string, order int, cleanup func(context.Co
 		return cleanup(ctx)
 	}); err != nil {
 		slog.Error("register runtime resource cleanup failed", "resource", name, "error", err)
-		if closeErr := cleanup(context.Background()); closeErr != nil {
+		if closeErr := cleanup(r.closeCtx); closeErr != nil {
 			slog.Error("close unregistered runtime resource failed", "resource", name, "error", closeErr)
 			err = errors.Join(err, closeErr)
 		}
