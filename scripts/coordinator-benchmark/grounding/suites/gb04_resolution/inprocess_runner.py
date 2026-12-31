@@ -878,7 +878,7 @@ def main(argv: list[str] | None = None) -> int:
         expected_tree=args.expected_tree or None,
     )
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0 if summary["go_returncode"] == 0 and int(summary.get("divergence_count") or 0) == 0 else 1
+    return 0 if summary["go_returncode"] == 0 and summary["total_divergences"] == 0 else 1
 
 
 if __name__ == "__main__":

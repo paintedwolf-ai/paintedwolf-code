@@ -1,4 +1,6 @@
+from contextlib import redirect_stdout
 from dataclasses import replace
+from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -119,6 +121,30 @@ class GB04RunnerReceiptTests(unittest.TestCase):
         self.assertEqual(by_case[arrivals[0]], "go_runner_error")
         self.assertEqual(by_case[arrivals[1]], "resolution_count_mismatch")
         self.assertEqual(json.loads((out / "gb04-inprocess-summary.json").read_text()), reply)
+
+    def test_in_process_exit_code_reports_a_single_divergence(self):
+        product = self.root / "product"
+        (product / "lycaon/internal/guidance").mkdir(parents=True)
+
+        def exit_code(name, answered):
+            def managed(plan, *, results_path, **_options):
+                case_source = next(iter(plan.input_files.values()))
+                cases = [json.loads(line) for line in case_source.read_text().splitlines()]
+                results_path.write_text("".join(json.dumps({"case_id": case["case_id"]}) + "\n" for case in cases[answered]))
+                return {"returncode": 0}
+
+            with (
+                patch.object(inprocess_runner, "run_inprocess_plan", side_effect=managed),
+                patch.object(inprocess_runner, "evaluate_resolve_result", return_value=[]),
+                redirect_stdout(StringIO()),
+            ):
+                return inprocess_runner.main([
+                    "--product-root", str(product), "--out-dir", str(self.root / name),
+                    "--platform", "linux", "--families", "R02",
+                ])
+
+        self.assertEqual(exit_code("complete", slice(None)), 0)
+        self.assertEqual(exit_code("one-missing", slice(1, None)), 1)
 
     def test_r05_marks_offers_unverifiable_even_if_rendered_feedback_contains_a_handle(self):
         plan = sidecar_runner.build_sidecar_slot_plan(families=("R05",), base_seed="20261127", platform="linux")
