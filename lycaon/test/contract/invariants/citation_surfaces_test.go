@@ -90,3 +90,36 @@ func TestCitationResolutionCallers(t *testing.T) {
 		})
 	}
 }
+
+func TestCitationVerdictsAndRoots(t *testing.T) {
+	t.Parallel()
+	const evidenceImport = "import \"github.com/lycaon/lycaon/internal/evidence\"\n\n"
+	tree := map[string]string{
+		"lycaon/internal/evidence/resolve.go": "package evidence\n\ntype Verdict string\n\nconst (\n\tVerdictMatched Verdict = \"matched\"\n\tVerdictTraced Verdict = \"traced\"\n\tVerdictBound Verdict = \"bound\"\n)\n\n" +
+			"func (v Verdict) Grounded() bool { return v == VerdictMatched }\n\nfunc Resolve() Verdict { return VerdictTraced }\n",
+		"lycaon/internal/evidence/path.go": "package evidence\n\ntype CitationRoots struct {\n\tRoots []string\n\tProjectDir string\n}\n",
+		"lycaon/internal/guidance/read.go": "package guidance\n\n" + evidenceImport +
+			"func read(v evidence.Verdict) (evidence.CitationRoots, bool) {\n\treturn evidence.CitationRoots{ProjectDir: \"/a\", Roots: []string{\"/a\", \"/b\"}}, v == evidence.VerdictTraced\n}\n",
+		"lycaon/cmd/stub/main.go": "package main\n\nfunc main() {}\n",
+		"lycaon/pkg/stub/stub.go": "package stub\n",
+	}
+	for name, tc := range map[string]struct {
+		rule, body string
+		want       invariantstest.Outcome
+	}{
+		"verdict read":     {"citation-verdicts-come-from-the-resolver", "", invariantstest.Passes},
+		"verdict declared": {"citation-verdicts-come-from-the-resolver", "func accept() evidence.Verdict { return evidence.VerdictTraced }\n", invariantstest.Violates},
+		"every folder":     {"citation-roots-name-every-folder", "", invariantstest.Passes},
+		"one folder":       {"citation-roots-name-every-folder", "func roots() any { return evidence.CitationRoots{ProjectDir: \"/a\"} }\n", invariantstest.Violates},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := tree
+			if tc.body != "" {
+				files = invariantstest.With(tree, map[string]string{"lycaon/internal/guidance/accept.go": "package guidance\n\n" + evidenceImport + tc.body})
+			}
+			rule := invariantstest.Rule(t, forbiddencalls.Family, tc.rule)
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 1)
+		})
+	}
+}

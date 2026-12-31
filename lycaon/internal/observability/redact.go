@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/credentialname"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/runeclamp"
@@ -40,12 +41,13 @@ func captureCredential(name string) bool {
 
 const lineSpan = `([1-9][0-9]{0,6})(?:-([1-9][0-9]{0,6}))?`
 
+// The patterns only find candidates. A candidate is a location when the function that
+// writes locations spells it the same way.
 var (
-	// citedLines is a host-written location: a path with its lines, in brackets, that
-	// names its record or holds a folder.
-	citedLines = regexp.MustCompile(`\[(?:` + hostmarker.EvidenceHandlePattern + ` [^\s\[\]:=]+|[^\s\[\]:=]+/[^\s\[\]:=]+):` + lineSpan + `\]`)
-	// linkedLines is the same location as a link. Its label and destination must agree.
-	linkedLines = regexp.MustCompile(`\[([^\s\[\]:=]+):` + lineSpan + `\]\(([^\s()#:=]+)#L([0-9]+)(?:-L([0-9]+))?\)`)
+	// citedLines names its record or holds a folder: a lone name with a number is a
+	// value as easily as a line.
+	citedLines  = regexp.MustCompile(`\[(?:` + hostmarker.EvidenceHandlePattern + ` ([^\s\[\]:=]+)|([^\s\[\]:=]+/[^\s\[\]:=]+)):` + lineSpan + `\]`)
+	linkedLines = regexp.MustCompile(`\[[^\s\[\]:=]+:` + lineSpan + `\]\(([^\s()#:=]+)#[L0-9-]+\)`)
 )
 
 // citedLineStarts finds where the line numbers of host-written locations begin, so a
@@ -59,25 +61,29 @@ func citedLineStarts(s string) map[int]bool {
 		return s[loc[2*n]:loc[2*n+1]]
 	}
 	for _, loc := range citedLines.FindAllStringSubmatchIndex(s, -1) {
-		if ascendingLines(group(loc, 1), group(loc, 2)) {
-			starts[loc[2]] = true
+		path := group(loc, 1) + group(loc, 2)
+		start, end := lineNumbers(group(loc, 3), group(loc, 4))
+		if strings.HasSuffix(s[loc[0]:loc[1]-1], hostmarker.FormatEvidenceCoverage(path, start, end)) && start <= end {
+			starts[loc[6]] = true
 		}
 	}
 	for _, loc := range linkedLines.FindAllStringSubmatchIndex(s, -1) {
-		start, end := group(loc, 2), group(loc, 3)
-		if ascendingLines(start, end) && start == group(loc, 5) && end == group(loc, 6) &&
-			strings.ReplaceAll(group(loc, 1), `\`, "") == group(loc, 4) {
-			starts[loc[4]] = true
+		start, end := lineNumbers(group(loc, 1), group(loc, 2))
+		if s[loc[0]:loc[1]] == citationmd.FileLink(group(loc, 3), start, end) {
+			starts[loc[2]] = true
 		}
 	}
 	return starts
 }
 
-// ascendingLines reports whether the numbers can be a line or a range of lines.
-func ascendingLines(start, end string) bool {
-	first, _ := strconv.Atoi(start)
-	last, _ := strconv.Atoi(end)
-	return end == "" || first < last
+// lineNumbers reads a span; one line ends where it starts.
+func lineNumbers(first, last string) (int, int) {
+	start, _ := strconv.Atoi(first)
+	if last == "" {
+		return start, start
+	}
+	end, _ := strconv.Atoi(last)
+	return start, end
 }
 
 // Scan names independently so a boolean switch cannot consume the next flag.
