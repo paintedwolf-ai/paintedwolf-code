@@ -1,6 +1,7 @@
 package hostcontracts
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,14 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+type stubBoardWorkflowRuns struct {
+	bySession map[string]*wire.WorkflowRun
+}
+
+func (s stubBoardWorkflowRuns) ActiveBySession(_ context.Context, sessionID string) (*wire.WorkflowRun, error) {
+	return s.bySession[sessionID], nil
+}
+
 func TestBoardRequiresProjectID(t *testing.T) {
 	sessionFixture := storetest.New(t)
 
@@ -36,8 +45,27 @@ func TestBoardRequiresProjectID(t *testing.T) {
 	sessionStore := sessionFixture
 	coord, err := sessionStore.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: p.ID, Posture: wire.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create coordinator session", err)
+	other, err := sessionStore.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: p.ID, Posture: wire.SessionPostureBuild}, p.ID)
+	testutil.FailErr(t, "create foreign coordinator session", err)
 	queue, tasks := workertest.OnDatabase(t, sessionFixture.DB(), 2)
-	snap := &board.SnapshotBuilder{Tasks: tasks, Repo: repotest.NewProvider(t)}
+	snap := &board.SnapshotBuilder{
+		Tasks: tasks,
+		Repo:  repotest.NewProvider(t),
+		NamedWorkers: func(_ context.Context, sessionID string) ([]wire.BoardWorker, error) {
+			if sessionID != coord.ID {
+				return nil, nil
+			}
+			return []wire.BoardWorker{{
+				Name:      "scout-1",
+				AgentType: "implementer",
+			}}, nil
+		},
+		Workflow: &board.WorkflowRunSource{
+			Runs: stubBoardWorkflowRuns{bySession: map[string]*wire.WorkflowRun{
+				coord.ID: {ID: "wf-board-1", SessionID: coord.ID, Status: wire.WorkflowRunStatusRunning},
+			}},
+		},
+	}
 	_, err = queue.Enqueue(t.Context(), wire.WorkerTask{
 		ID:              "w-board-1",
 		ParentSessionID: coord.ID,
@@ -49,13 +77,24 @@ func TestBoardRequiresProjectID(t *testing.T) {
 		Status:          wire.WorkerStatusRunning,
 	})
 	testutil.FailErr(t, "enqueue worker", err)
+	_, err = queue.Enqueue(t.Context(), wire.WorkerTask{
+		ID:              "w-board-foreign",
+		ParentSessionID: other.ID,
+		ProjectID:       p.ID,
+		WorkspacePath:   project.PrimaryRootPath(p),
+		AgentType:       "implementer",
+		Prompt:          "foreign feature",
+		Brief:           "foreign feature",
+		Status:          wire.WorkerStatusRunning,
+	})
+	testutil.FailErr(t, "enqueue foreign worker", err)
 
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
 		Store: sessionStore, Projects: reg}, Workflow: hostapi.WorkflowDependencies{
 		Workers: queue, Tasks: tasks, Board: snap}}), nil, hostapi.TestAPIToken)
 	contractfixture.StopBackgroundOnCleanup(t, srv)
 
-	req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/board?session_id="+coord.ID, nil)
+	req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/board?session_id="+coord.ID+"&detail_level=forensic", nil)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -65,6 +104,51 @@ func TestBoardRequiresProjectID(t *testing.T) {
 	testutil.FailErr(t, "decode board", json.Unmarshal(w.Body.Bytes(), &view))
 	if view.SessionID != coord.ID {
 		t.Fatalf("board is for session %q, want %q", view.SessionID, coord.ID)
+	}
+	if view.ForensicWorkers == nil || len(view.ForensicWorkers.Tasks) != 1 || view.ForensicWorkers.Tasks[0].ID != "w-board-1" {
+		t.Fatalf("forensic workers = %+v, want only w-board-1 (excluding foreign session worker)", view.ForensicWorkers)
+	}
+
+	for _, level := range wire.AllBoardDetailLevelValues() {
+		t.Run("detail_level="+string(level), func(t *testing.T) {
+			lReq := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/board?session_id="+coord.ID+"&detail_level="+string(level), nil)
+			lRec := httptest.NewRecorder()
+			srv.ServeHTTP(lRec, lReq)
+			if lRec.Code != http.StatusOK {
+				t.Fatalf("detail_level=%s status = %d body = %s", level, lRec.Code, lRec.Body.String())
+			}
+			var lv wire.BoardView
+			testutil.FailErr(t, "decode board", json.Unmarshal(lRec.Body.Bytes(), &lv))
+			if lv.DetailLevel != level {
+				t.Fatalf("detail_level = %q, want %q", lv.DetailLevel, level)
+			}
+			if level == wire.BoardDetailLevelStatus {
+				if len(lv.Workers) != 0 || lv.ActiveWorkflowRun != nil {
+					t.Fatalf("status level should omit workers and active workflow, got workers=%+v wf=%+v", lv.Workers, lv.ActiveWorkflowRun)
+				}
+			} else {
+				if len(lv.Workers) != 1 || lv.Workers[0].Name != "scout-1" {
+					t.Fatalf("%s level workers = %+v, want scout-1", level, lv.Workers)
+				}
+				if lv.ActiveWorkflowRun == nil || lv.ActiveWorkflowRun.ID != "wf-board-1" {
+					t.Fatalf("%s level active workflow = %+v, want wf-board-1", level, lv.ActiveWorkflowRun)
+				}
+			}
+			if level == wire.BoardDetailLevelForensic {
+				if lv.ForensicWorkers == nil || len(lv.ForensicWorkers.Tasks) != 1 {
+					t.Fatalf("forensic level missing forensic workers: %+v", lv.ForensicWorkers)
+				}
+			} else if lv.ForensicWorkers != nil {
+				t.Fatalf("%s level unexpectedly included forensic workers: %+v", level, lv.ForensicWorkers)
+			}
+		})
+	}
+
+	badReq := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/board?session_id="+coord.ID+"&detail_level=bogus", nil)
+	badRec := httptest.NewRecorder()
+	srv.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid detail_level status = %d, want 400: %s", badRec.Code, badRec.Body.String())
 	}
 }
 
