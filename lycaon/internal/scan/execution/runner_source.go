@@ -134,7 +134,7 @@ func (r *Runner) runScanner(ctx context.Context, job *api.CodeScan, req scanbase
 	return scanner.Run(ctx, req)
 }
 
-func (r *Runner) ingestScanResult(ctx context.Context, job *api.CodeScan, result *scanoutput.Result, contract scancatalog.ScannerContract) bool {
+func (r *Runner) ingestScanResult(ctx context.Context, job *api.CodeScan, worker *scanbase.WorkerSource, result *scanoutput.Result, contract scancatalog.ScannerContract) bool {
 	if err := r.ignores.SaveSecretIdentities(ctx, job.ID, result); err != nil {
 		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
 		return false
@@ -157,7 +157,7 @@ func (r *Runner) ingestScanResult(ctx context.Context, job *api.CodeScan, result
 		evidenceRoot = dir
 	}
 	rec, err := r.Ingester.Ingest(ctx, scanbase.ScanSourceRegistry, result, scanbase.IngestMeta{
-		WorkerSource:         job.WorkerSource,
+		WorkerSource:         worker,
 		ScanID:               job.ID,
 		ProjectDir:           job.CanonicalPath,
 		EvidenceRoot:         evidenceRoot,
@@ -180,7 +180,7 @@ func (r *Runner) ingestScanResult(ctx context.Context, job *api.CodeScan, result
 		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
 		return false
 	}
-	if job.WorkerSource != nil {
+	if worker != nil {
 		return true
 	}
 	if err := search.ProjectScanComplete(ctx, r.database, job.ID); err != nil {

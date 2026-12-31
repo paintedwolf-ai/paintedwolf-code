@@ -12,12 +12,11 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/workspace"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // A private scan belongs to one worker across its rounds. Reading it after
 // promotion still requires the original project folder and incarnation.
-func (s CallerScope) workerFolder(source *api.ScanWorkerSource) (AuthorizedFolder, bool) {
+func (s CallerScope) workerFolder(source *scanbase.WorkerSource) (AuthorizedFolder, bool) {
 	if !s.Enforced || source.ProjectID == "" || source.ProjectRoot == "" || source.ProjectID != s.ProjectID || source.ParentSessionID == "" ||
 		source.WorkerID == "" || source.JobID == "" || source.RootID == "" || source.Incarnation == "" {
 		return AuthorizedFolder{}, false
@@ -85,7 +84,7 @@ func (s CallerScope) resolveBranchTarget(tc tools.ToolContext, resolved projectp
 		if dir == folder.CanonicalPath {
 			return scanFolder{}, "", false, fmt.Errorf("worker scan requires an isolated folder")
 		}
-		owner := &api.ScanWorkerSource{
+		owner := &scanbase.WorkerSource{
 			WorkerID: s.workerID, JobID: tc.Identity.WorkerJobID, ParentSessionID: s.parentID,
 			ProjectID: s.ProjectID, RootID: root.ID, Incarnation: folder.Incarnation, ProjectRoot: folder.CanonicalPath,
 		}

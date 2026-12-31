@@ -295,11 +295,11 @@ func TestProjectPostureErrorsBlockCachedRulesUntilCorrected(t *testing.T) {
 		if err := overlay.WarmOverlays([]string{dir}); !conditions.IsUnknownCondition(err) {
 			t.Fatalf("loading %s returned %v, want unknown condition", expr, err)
 		}
-		if out, err := overlay.Evaluate(reg, eval); out != nil || !conditions.IsUnknownCondition(err) {
+		if out, err := overlay.Evaluate(t.Context(), reg, eval); out != nil || !conditions.IsUnknownCondition(err) {
 			t.Fatalf("invalid configuration yielded %+v, %v", out, err)
 		}
 		write("posture_is:spec")
-		out, err := overlay.Evaluate(reg, eval)
+		out, err := overlay.Evaluate(t.Context(), reg, eval)
 		testutil.FailErr(t, "reload corrected rules", err)
 		if out.Allowed || out.Code != declared {
 			t.Fatalf("corrected configuration yielded %+v, want project denial", out)
