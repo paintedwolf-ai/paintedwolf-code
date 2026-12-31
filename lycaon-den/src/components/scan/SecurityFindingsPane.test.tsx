@@ -679,45 +679,92 @@ describe("SecurityFindingsPane", () => {
   });
 
   it("arms live poll at the LIVE_REFRESH floor while scans run", async () => {
-    const runningScan: CodeScan = {
-      ...summaryScan,
-      status: "running",
-      findings_count: 0,
-      findings_stored: 0,
-      findings_by_level: undefined,
-    };
-    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
-    client = {
-      ...mockClient(),
-      listCodeScans: vi.fn(async () => ({ scans: [runningScan] })),
-      getCodeScan: vi.fn(async () => runningScan),
-      queryCodeScan: vi.fn(async () => ({
-        scan_id: "scan-1",
-        findings: [],
-        guidance: [],
-        total_match: 0,
-      })),
-    };
-
-    await renderPane({
-      liveScan: {
-        scan_id: "scan-1",
-        categories: ["sast"],
+    useScanPollClock();
+    try {
+      const runningScan: CodeScan = {
+        ...summaryScan,
         status: "running",
         findings_count: 0,
-        long_running: false,
-      },
-    });
+        findings_stored: 0,
+        findings_by_level: undefined,
+      };
+      const nextHistoryScan: CodeScan = {
+        ...summaryScan,
+        id: "scan-polled-2",
+        categories: ["sca"],
+        created_at: "2026-01-01T12:00:00Z",
+        findings_count: 4,
+      };
+      let listed: CodeScan[] = [runningScan];
+      let currentOverview: SecurityOverview = {
+        ...completeOverview,
+        running: {
+          assessment_id: "a-live",
+          requested_at: "2026-01-03T10:00:00Z",
+          started_at: "2026-01-03T10:00:00Z",
+          members: [{
+            scanner_id: "opengrep-sast",
+            phase: "started" as const,
+            scan: {
+              id: "scan-1",
+              categories: ["sast"],
+              scanner_id: "opengrep-sast",
+              status: "running" as const,
+              long_running: false,
+              findings_count: 0,
+              created_at: "2026-01-03T10:00:00Z",
+              progress: { chunks: 4, completed: 1, files: 100 },
+            },
+          }],
+        },
+      };
+      const listCodeScans = vi.fn(async () => ({ scans: listed }));
+      const getProjectSecurity = vi.fn(async () => currentOverview);
+      const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+      client = {
+        ...mockClient(),
+        listCodeScans,
+        getProjectSecurity,
+        getCodeScan: vi.fn(async () => listed[0] ?? runningScan),
+        queryCodeScan: vi.fn(async () => ({
+          scan_id: "scan-1",
+          findings: [],
+          guidance: [],
+          total_match: 0,
+        })),
+      };
 
-    await waitFor(() => {
+      await renderPane({
+        liveScan: {
+          scan_id: "scan-1",
+          categories: ["sast"],
+          status: "running",
+          findings_count: 0,
+          long_running: false,
+        },
+      });
+      await vi.advanceTimersByTimeAsync(0);
       expect(screen.getByTestId("scans-live-refresh")).toBeTruthy();
-    });
 
-    const livePoll = setTimeoutSpy.mock.calls.find(
-      (call) => call[1] === SCANS_LIVE_REFRESH_MS,
-    );
-    expect(livePoll).toBeTruthy();
-    setTimeoutSpy.mockRestore();
+      const livePoll = setTimeoutSpy.mock.calls.find(
+        (call) => call[1] === SCANS_LIVE_REFRESH_MS,
+      );
+      expect(livePoll).toBeTruthy();
+      const listCallsBefore = listCodeScans.mock.calls.length;
+      const overviewCallsBefore = getProjectSecurity.mock.calls.length;
+
+      // Without any SSE event, advancing the poll interval fetches distinct history & overview data.
+      listed = [summaryScan, nextHistoryScan];
+      currentOverview = completeOverview;
+      await vi.advanceTimersByTimeAsync(SCANS_LIVE_REFRESH_MS);
+      expect(listCodeScans.mock.calls.length).toBeGreaterThan(listCallsBefore);
+      expect(getProjectSecurity.mock.calls.length).toBeGreaterThan(overviewCallsBefore);
+      click(screen.getByTestId("scans-run-picker"));
+      expect(document.body.textContent).toContain("Supply chain");
+      setTimeoutSpy.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("refreshes history when a live scan completes via SSE", async () => {
@@ -728,6 +775,13 @@ describe("SecurityFindingsPane", () => {
       long_running: false,
       findings_stored: 0,
       findings_by_level: undefined,
+    };
+    const historyOnlyScan: CodeScan = {
+      ...summaryScan,
+      id: "scan-history-only",
+      categories: ["sca"],
+      created_at: "2026-01-01T09:00:00Z",
+      findings_count: 5,
     };
     // Keep the run active until the test explicitly completes it.
     let listed: CodeScan[] = [runningScan];
@@ -771,7 +825,7 @@ describe("SecurityFindingsPane", () => {
     });
     const callsBefore = listCodeScans.mock.calls.length;
 
-    listed = [summaryScan];
+    listed = [summaryScan, historyOnlyScan];
     setLiveScan({
       scan_id: "scan-1",
       categories: ["sast"],
@@ -782,8 +836,10 @@ describe("SecurityFindingsPane", () => {
 
     await waitFor(() => {
       expect(screen.queryByTestId("scans-live-refresh")).toBeNull();
+      expect(listCodeScans.mock.calls.length).toBeGreaterThan(callsBefore);
     });
-    expect(listCodeScans.mock.calls.length).toBeGreaterThanOrEqual(callsBefore);
+    click(screen.getByTestId("scans-run-picker"));
+    expect(document.body.textContent).toContain("Supply chain");
   });
 
   it("treats an empty completed findings query as loaded", async () => {
