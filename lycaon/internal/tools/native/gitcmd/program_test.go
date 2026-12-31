@@ -458,7 +458,7 @@ func TestProgramEntryBisectRunDispatchesItsCheck(t *testing.T) {
 	// project is refused like the same command run directly.
 	copyCheck := func(destination string) (string, string) {
 		t.Helper()
-		out, err := f.call(t, t.Context(), "git bisect reset -q; git bisect start HEAD HEAD~11 && git bisect run cp state "+destination)
+		out, err := f.call(t, t.Context(), "git bisect reset; git bisect start HEAD HEAD~11 && git bisect run cp state "+destination)
 		return out + fmt.Sprint(err), f.executions(t)["cp"]
 	}
 	out, copies := copyCheck("copied")

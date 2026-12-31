@@ -3,6 +3,7 @@
 package page_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -14,9 +15,23 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
+
+// jobHandoff hands every background job to the caller under its own handle.
+type jobHandoff struct{}
+
+func (jobHandoff) HandoffCommand(_ context.Context, _ tools.ToolContext, handle string, cursor int64) (command.DerivedCommandHandoff, bool, error) {
+	return command.DerivedCommandHandoff{Handle: handle, OutputCursor: cursor}, true, nil
+}
+
+func (jobHandoff) HandoffBound(handle string, cursor int64) command.DerivedCommandHandoff {
+	return command.DerivedCommandHandoff{Handle: handle, OutputCursor: cursor}
+}
+
+func (jobHandoff) ReconcileShellJoin(context.Context, tools.ToolContext, string) error { return nil }
 
 func TestDocumentedBackgroundCommandYieldsHandleAcceptedByCapturePage(t *testing.T) {
 	schemasDir := filepath.Join("..", "..", "..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas")
@@ -42,6 +57,7 @@ func TestDocumentedBackgroundCommandYieldsHandleAcceptedByCapturePage(t *testing
 	}
 
 	f := programtest.New(t, programtest.Options{})
+	f.Runtime.SetDerivedWatches(jobHandoff{})
 	raw, err := f.Call(t, t.Context(), bgCmd)
 	testutil.FailErr(t, "launch documented background command", err)
 	var outcome struct {
