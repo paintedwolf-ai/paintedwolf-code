@@ -459,7 +459,7 @@ func hasCommandEndBoundary(cmd, suffix string) bool {
 	if unicode.IsSpace(r) || strings.ContainsRune("`'\")]}>,;:!?", r) {
 		return true
 	}
-	if r == '.' && !strings.HasSuffix(cmd, ".") {
+	if last, _ := utf8.DecodeLastRuneInString(cmd); r == '.' && last != '.' {
 		rest := suffix[size:]
 		if rest == "" {
 			return true
