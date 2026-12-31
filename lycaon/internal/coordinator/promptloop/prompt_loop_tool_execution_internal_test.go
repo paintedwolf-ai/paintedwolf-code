@@ -172,7 +172,7 @@ func TestPromptLoop_ToolMessageContainsSpecProgress(t *testing.T) {
 						ChecklistHash:     "h1",
 					},
 				})
-				return enriched.Output, enriched.Facts
+				return enriched.Body, enriched.Facts
 			},
 		},
 		Projection: ProjectionDeps{

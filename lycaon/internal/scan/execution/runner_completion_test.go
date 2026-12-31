@@ -35,9 +35,9 @@ func TestRunnerCompletionSurvivesLeaseRetirementAfterCommit(t *testing.T) {
 	root := t.TempDir()
 	writeScanSource(t, root, "main.go", "package main\n")
 	testutil.FailErr(t, "insert scan", store.Runs.Insert(t.Context(), api.CodeScan{
-		ID: "complete-before-retirement", CanonicalPath: root, ScannerID: scanner.ID(),
+		ScanSource: api.ScanSource{SourceSnapshotID: publishTestSnapshot(t, runner.Snapshots, root)},
+		ID:         "complete-before-retirement", CanonicalPath: root, ScannerID: scanner.ID(),
 		Status: api.CodeScanStatusPending, Categories: scanner.Categories(),
-		SourceSnapshotID: publishTestSnapshot(t, runner.Snapshots, root),
 	}, nil, ""))
 	job, err := store.Runs.ClaimNext(t.Context())
 	testutil.FailErr(t, "claim scan", err)

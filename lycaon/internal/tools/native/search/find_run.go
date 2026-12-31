@@ -96,7 +96,7 @@ func runFind(inv *invocation) error {
 	for _, start := range starts {
 		e, err := r.walker.operand(start, r.followAll || r.followArgs)
 		if err != nil {
-			if reason, ok := ordinary(err); ok {
+			if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, start, err); ok {
 				inv.fail(false, "'%s': %s", start, reason)
 				continue
 			}
@@ -174,7 +174,7 @@ func (r *findRun) visit(e entry) error {
 		var err error
 		e, err = r.walker.inspect(e)
 		if err != nil {
-			if _, ok := ordinary(err); ok {
+			if _, ok := projectpaths.UtilityFailure(r.inv.tc.Effects.Out, e.display, err); ok {
 				return nil
 			}
 			return err
@@ -208,7 +208,7 @@ func (r *findRun) visit(e entry) error {
 		children, release, err := r.walker.children(e, r.followAll)
 		defer release()
 		if err != nil {
-			reason, ok := ordinary(err)
+			reason, ok := projectpaths.UtilityFailure(r.inv.tc.Effects.Out, e.display, err)
 			if !ok {
 				return err
 			}
@@ -376,7 +376,7 @@ func (r *findRun) remove(e entry) (bool, error) {
 		inv.effects = toolcontract.EffectCompleted
 		return true, nil
 	}
-	reason, ok := ordinary(err)
+	reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, e.display, err)
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		switch reject.Code {
 		case policycode.DeleteNotEmpty:

@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (ev *sqlEvidence) CommitProgramObservation(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string) (string, error) {
+func (ev *sqlEvidence) CommitProgramObservation(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string, check evidence.DeliveryCheck) (string, error) {
 	rec := evidence.BuildProgramObservation(tool, receipt, content)
 	if rec.Kind == "" {
 		return "", nil
@@ -35,6 +35,11 @@ func (ev *sqlEvidence) CommitProgramObservation(ctx context.Context, sessionID, 
 		return "", err
 	}
 	rec.Handle = evidence.FormatHandle(rec.Kind, ordinal)
+	if check != nil {
+		if err := check(rec.Handle, content); err != nil {
+			return "", err
+		}
+	}
 	if _, err := writeEvidenceRecord(ctx, q, s.dataDir, sessionID, projectID, rec); err != nil {
 		return "", err
 	}

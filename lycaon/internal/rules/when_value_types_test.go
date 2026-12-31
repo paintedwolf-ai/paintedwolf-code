@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/vocabulary"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // malformedWhenValues are values of every YAML type other than the declared
@@ -56,9 +57,6 @@ func TestShippedWhenValuesAreTypedAndMalformedValuesAreRefused(t *testing.T) {
 					t.Errorf("%s: shipped value %#v is not a boolean", where, val)
 				}
 				for _, bad := range malformedWhenValues {
-					if s, ok := bad.(string); ok && key == "posture_is" && s != "" {
-						continue
-					}
 					mutated := withWhenValue(cfg, i, key, bad)
 					if _, err := reparse(t, mutated); err == nil {
 						t.Errorf("%s: value %#v loaded", where, bad)
@@ -108,6 +106,35 @@ func TestHostOnlyConditionsAreRefusedAsWhenKeys(t *testing.T) {
 			if _, err := CanonicalWhenLeaves(map[string]any{key: val}); err == nil {
 				t.Errorf("host-only key %q with %v produced leaves", key, val)
 			}
+		}
+	}
+}
+
+func TestPostureRulesResolveOnlyDeclaredPostures(t *testing.T) {
+	reg := ruleTestRegistry(t)
+	for _, want := range api.AllSessionPostureValues() {
+		cfg, err := DecodeRulesConfig([]byte("rules:\n  - when: {posture_is: " + string(want) + "}\n    then: {deny: {code: EXAMPLE, message: stop}}\n"))
+		testutil.FailErr(t, "decode posture rule", err)
+		for _, current := range append(api.AllSessionPostureValues(), "") {
+			eval := EvalContext{EvalContext: conditions.EvalContext{SessionPosture: current}}
+			match, err := MatchWhen(reg, cfg.Rules[0].When, eval)
+			if err != nil || match != (current == want) {
+				t.Fatalf("posture %s under %s: match %v, err %v", want, current, match, err)
+			}
+			for _, expr := range []string{"posture_is:" + string(want), "posture_is_" + string(want)} {
+				got, err := MatchWhenExpr(reg, expr, eval)
+				if err != nil || got != match {
+					t.Fatalf("project condition %s under %s: got %v, want %v, err %v", expr, current, got, match, err)
+				}
+			}
+		}
+	}
+	for _, name := range []string{"posture_is:", "posture_is:unknown", "posture_is_unknown"} {
+		if err := validateProjectRule(reg, RuleDefinition{When: "not " + name, Code: "EXAMPLE"}); err == nil {
+			t.Errorf("project rule accepted %s", name)
+		}
+		if _, err := reg.Evaluate(name, conditions.EvalContext{}); !conditions.IsUnknownCondition(err) {
+			t.Errorf("evaluating %s: got %v, want unknown condition", name, err)
 		}
 	}
 }

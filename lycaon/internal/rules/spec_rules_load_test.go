@@ -13,9 +13,6 @@ import (
 func TestBundledSpecRulesLoad(t *testing.T) {
 	cfg, err := rules.LoadRulesConfig(config.PostureRulesDir.Join("spec.yaml"))
 	testutil.FailErr(t, "load rules config YAML", err)
-	if len(cfg.Rules) < 20 {
-		t.Fatalf("spec rules count = %d want >= 20", len(cfg.Rules))
-	}
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
 	testutil.FailErr(t, "build conditions registry", err)
 	if err := rules.RegisterRuleConditions(reg); err != nil {

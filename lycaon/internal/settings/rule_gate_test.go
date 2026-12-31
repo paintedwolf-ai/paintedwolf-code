@@ -505,10 +505,11 @@ func TestRuleApprovalGateSubstrateInvariant(t *testing.T) {
 
 	// A non-catalog outside write asks at Balanced rather than reaching the resolver ungranted.
 	t.Run("write non-catalog outside path", func(t *testing.T) {
+		outsideFile := filepath.Join(outsideScratchDir(t), "plans", "x.md")
 		action := hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{
 				Tool:  "write",
-				Files: []string{"/Users/me/plans/x.md"},
+				Files: []string{outsideFile},
 			},
 			Scope: hitl.ActionScope{
 				ProjectDir: proj,
@@ -524,14 +525,15 @@ func TestRuleApprovalGateSubstrateInvariant(t *testing.T) {
 		if res.Decision == nil || res.Decision.Primary != api.GateOutsideRootsWrite {
 			t.Fatalf("primary gate = %v, want outside_roots_write", res.Decision)
 		}
-		offers := approvalGate.GrantOffers(action, res)
+		offers, offerErr := approvalGate.GrantOffers(action, res)
+		testutil.FailErr(t, "build approval offers", offerErr)
 		if len(offers) == 0 {
 			t.Fatal("outside_roots_write ask must offer granted-path rungs")
 		}
 		foundPath := false
 		for _, offer := range offers {
 			gp := offer.Grant.Predicate.Path
-			if gp != nil && !gp.Tree && gp.Path == "/Users/me/plans/x.md" && gp.Access == pathgrant.AccessWrite {
+			if gp != nil && !gp.Tree && gp.Path == outsideFile && gp.Access == pathgrant.AccessWrite {
 				foundPath = true
 				break
 			}

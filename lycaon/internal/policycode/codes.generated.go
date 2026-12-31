@@ -495,6 +495,8 @@ var (
 	ScanPassNotFound                            = Code{"SCAN_PASS_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	ScanProjectDirHost                          = Code{"SCAN_PROJECT_DIR_HOST", api.ToolResultUiVisibilityBenign}
 	ScanQueryAccountingInactive                 = Code{"SCAN_QUERY_ACCOUNTING_INACTIVE", api.ToolResultUiVisibilityBenign}
+	ScanReceipt                                 = Code{"SCAN_RECEIPT", api.ToolResultUiVisibilityBenign}
+	ScanWorkerEvidence                          = Code{"SCAN_WORKER_EVIDENCE", api.ToolResultUiVisibilityBenign}
 	SecretGenerateInvalid                       = Code{"SECRET_GENERATE_INVALID", api.ToolResultUiVisibilityBenign}
 	SecretRedactedReceipt                       = Code{"SECRET_REDACTED_RECEIPT", api.ToolResultUiVisibilityBenign}
 	SecretReferenceAgentUseExpired              = Code{"SECRET_REFERENCE_AGENT_USE_EXPIRED", api.ToolResultUiVisibilityBenign}
@@ -540,7 +542,6 @@ var (
 	SourceVersionPathMismatch                   = Code{"SOURCE_VERSION_PATH_MISMATCH", api.ToolResultUiVisibilityBenign}
 	SourceVersionRequired                       = Code{"SOURCE_VERSION_REQUIRED", api.ToolResultUiVisibilityBenign}
 	SourceVersionUnavailable                    = Code{"SOURCE_VERSION_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
-	SpecPostureBreakingRequired                 = Code{"SPEC_POSTURE_BREAKING_REQUIRED", api.ToolResultUiVisibilityNormal}
 	SpecPostureDelegationForbidden              = Code{"SPEC_POSTURE_DELEGATION_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	SpecPostureHandoffForbidden                 = Code{"SPEC_POSTURE_HANDOFF_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	SpecPostureImplementForbidden               = Code{"SPEC_POSTURE_IMPLEMENT_FORBIDDEN", api.ToolResultUiVisibilityNormal}
@@ -548,8 +549,6 @@ var (
 	SpecPosturePhaseSkipped                     = Code{"SPEC_POSTURE_PHASE_SKIPPED", api.ToolResultUiVisibilityNormal}
 	SpecPostureProgress                         = Code{"SPEC_POSTURE_PROGRESS", api.ToolResultUiVisibilityBenign}
 	SpecPostureResearchRequired                 = Code{"SPEC_POSTURE_RESEARCH_REQUIRED", api.ToolResultUiVisibilityNormal}
-	SpecPostureReviewDepthRequired              = Code{"SPEC_POSTURE_REVIEW_DEPTH_REQUIRED", api.ToolResultUiVisibilityNormal}
-	SpecPostureScopeRequired                    = Code{"SPEC_POSTURE_SCOPE_REQUIRED", api.ToolResultUiVisibilityNormal}
 	SpecPostureStateForbidden                   = Code{"SPEC_POSTURE_STATE_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	SpecPostureStubRequired                     = Code{"SPEC_POSTURE_STUB_REQUIRED", api.ToolResultUiVisibilityNormal}
 	SpecPostureUnresolved                       = Code{"SPEC_POSTURE_UNRESOLVED", api.ToolResultUiVisibilityNormal}
@@ -591,6 +590,8 @@ var (
 	SynthHandleNotInLegs                        = Code{"SYNTH_HANDLE_NOT_IN_LEGS", api.ToolResultUiVisibilityBenign}
 	SynthNoNewEvidence                          = Code{"SYNTH_NO_NEW_EVIDENCE", api.ToolResultUiVisibilityBenign}
 	SynthUrlNotObserved                         = Code{"SYNTH_URL_NOT_OBSERVED", api.ToolResultUiVisibilityBenign}
+	SystemPathRefused                           = Code{"SYSTEM_PATH_REFUSED", api.ToolResultUiVisibilityBenign}
+	SystemPathUnavailable                       = Code{"SYSTEM_PATH_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	TaskReviewFreshWorkspaceRequired            = Code{"TASK_REVIEW_FRESH_WORKSPACE_REQUIRED", api.ToolResultUiVisibilityBenign}
 	TaskScopeProfileReadOnly                    = Code{"TASK_SCOPE_PROFILE_READ_ONLY", api.ToolResultUiVisibilityBenign}
 	TaskScopeReadMutationDenied                 = Code{"TASK_SCOPE_READ_MUTATION_DENIED", api.ToolResultUiVisibilityBenign}

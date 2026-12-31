@@ -25,7 +25,9 @@ func directoryAuthorityOptions(t *testing.T) []hitl.ApprovalOption {
 	_, decision := gate.Evaluate(gate.Facts{Stage: gate.StagePreSpawn, Ran: gate.ProducerFilePath, File: &target}, gate.PostureBalanced)
 	action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "list_dir", Files: []string{target.Path}}, Scope: hitl.ActionScope{SessionID: "session", ProjectID: "project", ProjectDir: t.TempDir()}}
 	options := []hitl.ApprovalOption{hitl.CurrentActionOption()}
-	for _, offer := range settings.GrantedPathOffers(action, target, decision, nil) {
+	offers, offerErr := settings.GrantedPathOffers(action, target, decision, nil)
+	testutil.FailErr(t, "build approval offers", offerErr)
+	for _, offer := range offers {
 		options = append(options, hitl.GrantOption(offer))
 	}
 	if len(options) < 5 {
@@ -79,7 +81,9 @@ func mintDirectoryApproval(t *testing.T, host nativeAuthorityHost, memory *toolc
 	testutil.FailErr(t, "freeze directory request", err)
 	action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "list_dir", Files: []string{target.Path}, Args: args, NativeInputs: native, ActionID: "call-directory"}, Scope: hitl.ActionScope{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ProjectDir: t.TempDir()}}
 	_, decision := gate.Evaluate(gate.Facts{Stage: gate.StagePreSpawn, Ran: gate.ProducerFilePath, File: &target}, gate.PostureBalanced)
-	response, err := requestExplicitApprovalCheckpoint(t, ctx, host.manager, hitl.CheckpointRequest{SessionID: sessionID, Kind: api.CheckpointKindToolApproval, ToolCallID: "call-directory", ProposedAction: &action, GrantOffers: settings.GrantedPathOffers(action, target, decision, nil)})
+	offers, offerErr := settings.GrantedPathOffers(action, target, decision, nil)
+	testutil.FailErr(t, "build approval offers", offerErr)
+	response, err := requestExplicitApprovalCheckpoint(t, ctx, host.manager, hitl.CheckpointRequest{SessionID: sessionID, Kind: api.CheckpointKindToolApproval, ToolCallID: "call-directory", ProposedAction: &action, GrantOffers: offers})
 	testutil.FailErr(t, "publish directory approval", err)
 	row, err := host.manager.Store.Get(ctx, response.CheckpointID)
 	testutil.FailErr(t, "read directory card", err)

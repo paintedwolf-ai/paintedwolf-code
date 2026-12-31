@@ -26,7 +26,7 @@ func TestPlatformPublicationPreservesHeldTargetAndAuthoritativeJournal(t *testin
 		},
 	})
 	testutil.FailErr(t, "publish through held parent", err)
-	if result.Publication != fseffect.PublicationVerified {
+	if result.Publication != fseffect.PublicationDurable || !result.Verified {
 		t.Fatalf("actual publication = %v", result.Publication)
 	}
 	before, err := io.ReadAll(old)

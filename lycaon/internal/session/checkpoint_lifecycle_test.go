@@ -297,6 +297,7 @@ func TestCredentialAdvisoriesDistinguishWeakAndOtherLiterals(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			output, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: tc.name}, tc.tool, tc.args, "completed", 1, guidance.ToolResultFacts{})
+			output += facts.HostNote
 			if !facts.Succeeded() {
 				t.Fatalf("advisory changed outcome: %#v", facts)
 			}
@@ -321,6 +322,7 @@ func TestCredentialRemediesUseOfferedToolSnapshot(t *testing.T) {
 		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).WithSchemas(askSchemas))
 		output, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "remedies"}, "command",
 			map[string]any{"command": "example --password=password"}, "completed", 1, guidance.ToolResultFacts{})
+		output += facts.HostNote
 		if !facts.HasCode(policycode.WeakCredentialLiteral) {
 			t.Fatalf("credential advisory missing: %s", output)
 		}
@@ -353,6 +355,7 @@ func TestCredentialRemediesDiscoverDeferredTools(t *testing.T) {
 			ctx := toolreach.WithRequest(t.Context(), toolreach.Freeze(names, toolsurface.Compile(names, []string{"secret_generate", "ask_user"})).WithSchemas(askSchemas))
 			output, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "deferred-remedies"}, "write",
 				map[string]any{"content": "password=" + value}, "written", 1, guidance.ToolResultFacts{})
+			output += facts.HostNote
 			if !facts.HasCode(policycode.WeakCredentialLiteral) && !facts.HasCode(policycode.CredentialLiteral) {
 				t.Fatalf("credential observation lost: %s", output)
 			}
@@ -393,6 +396,7 @@ func TestCredentialRecognitionReloadFeedsOAR(t *testing.T) {
 	} {
 		active = step.ins
 		output, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: step.name}, "external_tool", map[string]any{"ACCESS_VALUE": "password"}, "completed", 0, guidance.ToolResultFacts{}.WithOutcome(api.ToolResultOutcomeCompleted))
+		output += facts.HostNote
 		if facts.HasCode(policycode.WeakCredentialLiteral) != step.want || !facts.Succeeded() {
 			t.Fatalf("%s: unexpected OAR feedback: %#v", step.name, facts)
 		}

@@ -123,11 +123,11 @@ func (tb11ApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.Ap
 		},
 	}, nil
 }
-func (tb11ApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (tb11ApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
-func (tb11ApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (tb11ApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 func (tb11ApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)         { return false, nil }
 func (tb11ApprovalGate) GrantCovers(hitl.ProposedAction) bool                { return false }

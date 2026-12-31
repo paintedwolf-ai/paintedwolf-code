@@ -21,6 +21,11 @@ const refusalMarkPrefix = "pwc1-mark "
 // the rule message after a long target is lost with the rest.
 const truncatedReportSuffix = "<…>"
 
+// forbiddenSandboxReinitOp is the kernel operation reported on macOS when a
+// sandboxed process attempts to initialize a nested sandbox; the kernel emits
+// it without a rule message or action tag.
+const forbiddenSandboxReinitOp = "forbidden-sandbox-reinit"
+
 // These delimit the macOS Sandbox report grammar. parseStreamLine authenticates
 // the kernel sender before this grammar can produce a refusal fact.
 const (
@@ -97,6 +102,7 @@ func parseStreamLine(line []byte, selfPID int) (streamLine, bool) {
 func parseKernelRefusal(message string) (kernelRefusal, bool) {
 	out := kernelRefusal{Count: 1}
 	report, ruleMessage, found := strings.Cut(message, "\n")
+	requireReinit := false
 	switch {
 	case found:
 		rest, ok := strings.CutPrefix(strings.TrimSpace(ruleMessage), refusalTagPrefix)
@@ -117,6 +123,8 @@ func parseKernelRefusal(message string) (kernelRefusal, bool) {
 	case strings.HasSuffix(message, truncatedReportSuffix):
 		out.Truncated = true
 		report = strings.TrimSuffix(message, truncatedReportSuffix)
+	case strings.Contains(message, forbiddenSandboxReinitOp):
+		requireReinit = true
 	default:
 		return kernelRefusal{}, false
 	}
@@ -156,6 +164,9 @@ func parseKernelRefusal(message string) (kernelRefusal, bool) {
 	}
 	operation, target, _ := strings.Cut(strings.TrimSpace(rest), " ")
 	if operation == "" {
+		return kernelRefusal{}, false
+	}
+	if requireReinit && operation != forbiddenSandboxReinitOp {
 		return kernelRefusal{}, false
 	}
 	out.Operation = operation

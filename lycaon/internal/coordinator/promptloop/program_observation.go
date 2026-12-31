@@ -11,13 +11,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (l *toolBatch) tagProgramObservation(ctx context.Context, sessionID, tool string, msg *api.Message) error {
+func (l *toolBatch) tagProgramObservation(ctx context.Context, sessionID, tool string, msg *api.Message, check evidence.DeliveryCheck) error {
 	if l.Tools.Deps.CommitProgramObservation != nil {
 		content := msg.ToolResult.Content
 		if strings.TrimSpace(content) == "" {
 			content = msg.Content
 		}
-		handle, err := l.Tools.Deps.CommitProgramObservation(ctx, sessionID, tool, msg.ToolResult.CommandProgram, content)
+		handle, err := l.Tools.Deps.CommitProgramObservation(ctx, sessionID, tool, msg.ToolResult.CommandProgram, content, check)
 		if err != nil {
 			return fmt.Errorf("record %s program observation: %w", tool, err)
 		}
@@ -25,7 +25,8 @@ func (l *toolBatch) tagProgramObservation(ctx context.Context, sessionID, tool s
 			if msg.ToolResult.CommandProgram != nil {
 				evidence.BindUncreditedCommandHandle(sessionID, msg.ToolResult.CommandProgram.ID, handle)
 			}
-			msg.EvidenceHandles = append(msg.EvidenceHandles, handle)
+			toolPresentation{}.stamp(msg, handle, content)
+			return nil
 		}
 	}
 	msg.Content = prependEvidenceHandles(msg.Content, msg.EvidenceHandles)
