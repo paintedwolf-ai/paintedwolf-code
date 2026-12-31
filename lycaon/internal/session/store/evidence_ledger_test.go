@@ -357,11 +357,17 @@ func TestCommitEvidenceToolResult_reReadPreservesMutation(t *testing.T) {
 
 	ev, err := store.Evidence.LoadLedger(ctx, sess.ID)
 	testutil.FailErr(t, "LoadLedger", err)
-	if _, ok := evidence.ResolveHandle(ev, "write#1"); !ok {
-		t.Fatal("read of a written path must not supersede the write mutation handle")
+	writeRec, ok := evidence.ResolveHandle(ev, "write#1")
+	if !ok || writeRec.SupersededBy != "" {
+		t.Fatalf("read of a written path must keep write#1 live and unsuperseded: ok=%v rec=%+v", ok, writeRec)
 	}
-	if _, ok := evidence.ResolveHandle(ev, "read#1"); !ok {
-		t.Fatal("read#1 should remain live for content citations")
+	readRec, ok := evidence.ResolveHandle(ev, "read#1")
+	if !ok || readRec.SupersededBy != "" {
+		t.Fatalf("read#1 should remain live and unsuperseded for content citations: ok=%v rec=%+v", ok, readRec)
+	}
+	byPath := ev.ByPath["game.py"]
+	if !slices.Contains(byPath, "write#1") || !slices.Contains(byPath, "read#1") {
+		t.Fatalf("ByPath[game.py] = %v, want both write#1 and read#1", byPath)
 	}
 }
 
@@ -380,8 +386,12 @@ func TestStoreCommitEvidence_reReadPreservesMutation(t *testing.T) {
 
 	ev, err := store.Evidence.LoadLedger(ctx, sess.ID)
 	testutil.FailErr(t, "LoadLedger", err)
-	if _, ok := evidence.ResolveHandle(ev, "write#1"); !ok {
-		t.Fatal("read of a written path must not supersede the write mutation handle")
+	writeRec, ok := evidence.ResolveHandle(ev, "write#1")
+	if !ok || writeRec.SupersededBy != "" {
+		t.Fatalf("read of a written path must not supersede write#1: ok=%v rec=%+v", ok, writeRec)
+	}
+	if !slices.Contains(ev.ByPath["game.py"], "write#1") || !slices.Contains(ev.ByPath["game.py"], "read#1") {
+		t.Fatalf("ByPath[game.py] = %v, want both write#1 and read#1", ev.ByPath["game.py"])
 	}
 }
 
@@ -408,6 +418,15 @@ func TestCommitEvidenceToolResult_grepDoesNotRetireReadOnPartialOverlap(t *testi
 	_, _, err = store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "grep", map[string]any{"pattern": "Engine", "path": "."}, grepTouchREADME)
 	testutil.FailErr(t, "grep touch README", err)
 
+	evMid, err := store.Evidence.LoadLedger(ctx, sess.ID)
+	testutil.FailErr(t, "LoadLedger after first grep", err)
+	if rec, ok := evidence.ResolveHandle(evMid, "read#1"); !ok || rec.SupersededBy != "" {
+		t.Fatalf("read#1 superseded after first grep: ok=%v rec=%+v", ok, rec)
+	}
+	if !slices.Contains(evMid.ByPath["README.md"], "read#1") {
+		t.Fatalf("ByPath[README.md] after first grep = %v, want read#1", evMid.ByPath["README.md"])
+	}
+
 	grepTestsOnly := `{"matches":[{"path":"tests/a.py","line":1,"content":"def test_x():"}]}`
 	_, _, err = store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "grep", map[string]any{"pattern": "test_", "path": "tests"}, grepTestsOnly)
 	testutil.FailErr(t, "grep tests only", err)
@@ -415,8 +434,11 @@ func TestCommitEvidenceToolResult_grepDoesNotRetireReadOnPartialOverlap(t *testi
 	ev, err := store.Evidence.LoadLedger(ctx, sess.ID)
 	testutil.FailErr(t, "LoadLedger", err)
 	got, ok := evidence.ResolveHandle(ev, "read#1")
-	if !ok {
-		t.Fatal("read#1 must stay live after greps that touched then dropped README")
+	if !ok || got.SupersededBy != "" {
+		t.Fatalf("read#1 must stay live and unsuperseded after greps that touched then dropped README: ok=%v rec=%+v", ok, got)
+	}
+	if !slices.Contains(ev.ByPath["README.md"], "read#1") {
+		t.Fatalf("ByPath[README.md] after second grep = %v, want read#1", ev.ByPath["README.md"])
 	}
 	if !slices.Contains(evidence.ObservedPathsSorted(ev), "README.md") {
 		t.Fatalf("README.md missing from live paths: %v", evidence.ObservedPathsSorted(ev))
