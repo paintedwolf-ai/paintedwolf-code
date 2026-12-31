@@ -75,6 +75,18 @@ func TestCheckVerdictFollowsWhatItJudges(t *testing.T) {
 		{"echo a | verify; external dev fail 4 | verify; echo b | verify", failed, "echo a\nexternal dev fail 4\necho b", 4, 0, "a\nb\n"},
 		{"verify", passed, testDeclaredCheck, 0, 0, "declared\n"},
 		{"cd elsewhere; X=1; verify; pwd", passed, testDeclaredCheck, 0, 0, "declared\n/elsewhere\n"},
+		{"for p in 0 3 0; do external dev fail $p | verify; done", failed, "external dev fail $p", 3, 0, ""},
+		{"for p in 0 0; do external dev fail $p | verify; done", passed, "external dev fail $p", 0, 0, ""},
+		{"for p in; do echo $p | verify; done", unverifiable, "echo $p", 0, 0, ""},
+		{"while external dev fail 3 | verify; do echo never; done", failed, "external dev fail 3", 3, 0, ""},
+		{"if verify; then echo yes; fi", passed, testDeclaredCheck, 0, 0, "declared\nyes\n"},
+		{"case a in a) external dev fail 3 | verify;; esac", failed, "external dev fail 3", 3, 3, ""},
+		{"check() { external dev fail $1 | verify; }; check 0; check 3; check 0", failed, "external dev fail $1", 3, 0, ""},
+		{"check() { verify; }; check", passed, testDeclaredCheck, 0, 0, "declared\n"},
+		{"check() { echo a | verify; }; echo never called", unverifiable, "echo a", 0, 0, "never called\n"},
+		{"trap 'external dev fail 3 | verify' EXIT; echo first", failed, "external dev fail 3", 3, 0, "first\n"},
+		{"trap verify EXIT", passed, testDeclaredCheck, 0, 0, "declared\n"},
+		{"echo `external dev fail 3 | verify`", failed, "external dev fail 3", 3, 0, "\n"},
 	}
 	for _, c := range cases {
 		t.Run(c.program, func(t *testing.T) {
@@ -133,6 +145,12 @@ func TestCheckRunsStateHowTheyStarted(t *testing.T) {
 		{"{ cat | verify; } < input.txt", false, true},
 		{"{ echo ok | verify; } > out.txt", false, false},
 		{"ONLY=here verify", false, true},
+		{"for i in 1; do echo ok | verify; done", false, true},
+		{"for i in 1; do verify; done", false, false},
+		{"if true; then echo ok | verify; fi", false, false},
+		{"check() { echo ok | verify; }; check", false, true},
+		{"trap 'echo ok | verify' EXIT", false, false},
+		{"out=`echo ok | verify`", false, true},
 		{"echo ok | ONLY=here verify", false, false},
 	}
 	for _, c := range cases {
@@ -224,14 +242,7 @@ func TestCheckPlacementIsReadFromTheSubmittedSource(t *testing.T) {
 		program string
 		code    policycode.Code
 	}{
-		{"check() { echo a | verify; }; check", policycode.CommandSyntaxUnsupported},
-		{"check() { verify; }; check", policycode.CommandSyntaxUnsupported},
-		{"trap 'echo a | verify' EXIT", policycode.CommandSyntaxUnsupported},
-		{"trap verify EXIT", policycode.CommandSyntaxUnsupported},
-		{"for i in 1; do echo a | verify; done", policycode.CommandSyntaxUnsupported},
-		{"while verify; do echo a; done", policycode.CommandSyntaxUnsupported},
-		{"until echo a | verify; do echo b; done", policycode.CommandSyntaxUnsupported},
-		{"echo `echo a | verify`", policycode.CommandSyntaxUnsupported},
+		{"trap 'echo '\\''a'\\'' | verify' EXIT", policycode.CommandSyntaxUnsupported},
 		{"echo a | verify | verify", policycode.CommandSyntaxUnsupported},
 		{"verify < input.txt", policycode.CommandSyntaxUnsupported},
 		{"verify $row", policycode.CommandSyntaxUnsupported},
@@ -249,7 +260,7 @@ func TestCheckPlacementIsReadFromTheSubmittedSource(t *testing.T) {
 			}
 		})
 	}
-	for _, program := range []string{"eval 'echo a | verify'", "eval verify", "bash -c 'echo a | verify'", "bash -c verify", "run=verify; echo a | $run"} {
+	for _, program := range []string{"eval 'echo a | verify'", "eval verify", "bash -c 'echo a | verify'", "bash -c verify", "run=verify; echo a | $run", "check() { verify; }; echo a | check"} {
 		f := newEvalFixture(t)
 		if _, _, err := runChecked(t, f, program, testDeclaredCheck); err == nil {
 			t.Fatalf("%s judged a check the host never read", program)

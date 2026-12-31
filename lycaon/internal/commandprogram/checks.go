@@ -30,6 +30,9 @@ type Check struct {
 	// Piped checks judge the pipeline stages before them, which upstream spans.
 	Piped    bool
 	upstream toolcontract.SourceSpan
+	// quoted reports a place inside backquotes, where the source may spell the
+	// checked commands with further backslashes.
+	quoted bool
 	// Text is the checked command text. The host sets it for a check that
 	// reads no pipe and runs a command of its own.
 	Text string
@@ -54,12 +57,13 @@ type CheckObservation struct {
 type CheckVerdict struct {
 	// Text is the checked command text, one line for each different check.
 	Text string
-	// Directory is where the last check ran.
+	// Directory is where the checks ran.
 	Directory string
 	Status    int
 	Verdict   string
-	// Altered reports that a run started in another state than the program.
-	Altered bool
+	// Whole reports that only the whole program says what ran: a check started
+	// in another state than the program, or the checks ran in different folders.
+	Whole bool
 }
 
 // Checks holds the verify commands of one submitted program and their results.
@@ -83,7 +87,7 @@ type CheckRun struct {
 	// Moved reports another folder than the program started in.
 	Moved bool
 	// Altered reports other variables, functions, limits or input than the
-	// program started with.
+	// program started with, or a text that stands in backquotes.
 	Altered bool
 	Status  int
 	// Output is what the check's Output opened for this run.
@@ -178,11 +182,12 @@ func (c *Checks) Verdict() CheckVerdict {
 	ran := c.Ran()
 	out := CheckVerdict{Verdict: FoldVerdicts(ran)}
 	var texts []string
-	for _, run := range ran {
+	for i, run := range ran {
 		if !slices.Contains(texts, run.Check.Text) {
 			texts = append(texts, run.Check.Text)
 		}
-		out.Directory, out.Altered = run.Directory, out.Altered || run.Altered
+		out.Whole = out.Whole || run.Altered || i > 0 && run.Directory != out.Directory
+		out.Directory = run.Directory
 		if run.Verdict() == out.Verdict {
 			out.Status = run.Status
 		}
@@ -216,11 +221,12 @@ func FoldVerdicts(runs []CheckRun) string {
 const submittedUnit = "submitted"
 
 // checkPlace is a part of the source that decides what a verify inside it
-// reads: the stages before it, or nothing.
+// reads: the stages before it, or nothing. A function's body reads whatever
+// its caller pipes in, which the source does not state.
 type checkPlace struct {
 	span     toolcontract.SourceSpan
 	upstream toolcontract.SourceSpan
-	refusal  string
+	quoted   bool
 }
 
 func spanHolds(outer, inner toolcontract.SourceSpan) bool {
@@ -238,7 +244,6 @@ func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, 
 			refusal = &commandsurface.SyntaxDiagnostic{Code: policycode.CommandSyntaxUnsupported, Span: span, Expected: expected}
 		}
 	}
-	const outside = "verify outside functions, loops, traps and backquotes"
 	commandsurface.WalkPlan(statements, commandsurface.PlanVisitor{
 		Statement: func(s commandsurface.Statement) {
 			switch c := s.Command.(type) {
@@ -251,13 +256,7 @@ func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, 
 					places = append(places, checkPlace{span: stage.Span, upstream: joinSpans(stages[0].Span, stages[i].Span)})
 				}
 			case commandsurface.FunctionDeclaration:
-				places = append(places, checkPlace{span: c.Span, refusal: outside})
-			case commandsurface.TrapCommand:
-				places = append(places, checkPlace{span: c.Span, refusal: outside})
-			case commandsurface.ForLoop:
-				places = append(places, checkPlace{span: c.Span, refusal: outside})
-			case commandsurface.WhileLoop:
-				places = append(places, checkPlace{span: c.Span, refusal: outside})
+				places = append(places, checkPlace{span: c.Span})
 			case commandsurface.SimpleCommand:
 				if checkStatement(c) {
 					found = append(found, s)
@@ -266,11 +265,7 @@ func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, 
 		},
 		Part: func(node commandsurface.WordNode, _ commandsurface.Place) {
 			if part, ok := node.(commandsurface.SubstitutionPart); ok {
-				place := checkPlace{span: part.Span}
-				if part.Backquotes {
-					place.refusal = outside
-				}
-				places = append(places, place)
+				places = append(places, checkPlace{span: part.Span, quoted: part.Backquotes})
 			}
 		},
 	})
@@ -287,11 +282,13 @@ func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, 
 			continue
 		}
 		for _, place := range places {
-			if place.refusal != "" && spanHolds(place.span, s.Span) {
-				refuse(s.Span, place.refusal)
-			}
+			check.quoted = check.quoted || place.quoted && spanHolds(place.span, s.Span)
 		}
 		if place := innermost(places, s.Span); place != nil && place.upstream != (toolcontract.SourceSpan{}) {
+			// Every part of a trap's text that needs unquoting has the same span.
+			if place.upstream == place.span {
+				refuse(s.Span, "COMMAND | verify in a trap in plain single quotes")
+			}
 			check.Piped, check.upstream = true, place.upstream
 			if up := place.upstream; up.StartByte >= 0 && up.StartByte <= up.EndByte && up.EndByte <= len(source) {
 				check.Text = source[up.StartByte:up.EndByte]
