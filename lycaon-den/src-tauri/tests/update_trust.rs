@@ -61,23 +61,36 @@ impl Generation {
 /// A plain HTTP origin whose routes the test replaces between cases.
 struct Origin {
     url: String,
+    addr: std::net::SocketAddr,
     routes: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
 }
 impl Origin {
     fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
+        let addr = listener.local_addr().unwrap();
+        let url = format!("http://{addr}");
         let routes: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::default();
         let served = routes.clone();
-        std::thread::spawn(move || {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_server = stop.clone();
+        let handle = std::thread::spawn(move || {
             for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
+                if stop_server.load(std::sync::atomic::Ordering::Acquire) {
+                    break;
+                }
+                let Ok(mut stream) = stream else {
+                    break;
+                };
                 let mut request = String::new();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
-                reader.read_line(&mut request).unwrap();
+                if reader.read_line(&mut request).unwrap_or(0) == 0 {
+                    continue;
+                }
                 loop {
                     let mut header = String::new();
-                    if reader.read_line(&mut header).unwrap() == 0 || header == "\r\n" {
+                    if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
                         break;
                     }
                 }
@@ -91,31 +104,66 @@ impl Origin {
                 let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&body));
             }
         });
-        Self { url, routes }
+        Self {
+            url,
+            addr,
+            routes,
+            stop,
+            handle: Some(handle),
+        }
     }
     fn serve(&self, path: &str, body: impl Into<Vec<u8>>) {
         self.routes.lock().unwrap().insert(path.into(), body.into());
     }
 }
+impl Drop for Origin {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        let _ = std::net::TcpStream::connect(self.addr);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
 
-/// Every test shares one process-wide state root, so they run one at a time.
+/// Every test runs in its own fresh temporary directory while serialized on the
+/// process-wide `LYCAON_CONFIG_DIR` environment variable.
 struct World {
+    _guard: MutexGuard<'static, ()>,
     root: PathBuf,
 }
-fn world() -> MutexGuard<'static, World> {
-    static WORLD: OnceLock<Mutex<World>> = OnceLock::new();
-    let world = WORLD
-        .get_or_init(|| {
-            let root = std::env::temp_dir().join(format!("update-trust-{}", std::process::id()));
-            fs::create_dir_all(root.join("config")).unwrap();
-            std::env::set_var("LYCAON_CONFIG_DIR", root.join("config"));
-            Mutex::new(World { root })
-        })
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+fn world() -> World {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let guard = LOCK
+        .get_or_init(|| Mutex::new(()))
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    // Each test starts with no update records, whichever ran before it.
-    let _ = fs::remove_dir_all(world.root.join("config/updates"));
-    world
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let root = loop {
+        let candidate = std::env::temp_dir().join(format!(
+            "update-trust-{}-{}-{}",
+            std::process::id(),
+            stamp,
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        match fs::create_dir(&candidate) {
+            Ok(()) => break candidate,
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => panic!("create update-trust temp root: {err}"),
+        }
+    };
+    fs::create_dir_all(root.join("config")).unwrap();
+    std::env::set_var("LYCAON_CONFIG_DIR", root.join("config"));
+    World { _guard: guard, root }
 }
 
 struct Quiet;

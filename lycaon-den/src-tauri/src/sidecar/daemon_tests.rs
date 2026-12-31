@@ -9,11 +9,22 @@ use std::time::{Duration, Instant};
 
 #[test]
 fn poll_health_on_host_times_out_when_server_accepts_without_replying() {
+    use std::io::Read;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind stalling listener");
     let port = listener.local_addr().expect("listener addr").port();
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
+    let request_arrived = Arc::new(AtomicBool::new(false));
+    let arrived_server = Arc::clone(&request_arrived);
     let server = std::thread::spawn(move || {
-        if let Ok((_stream, _)) = listener.accept() {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 256];
+            if stream.read(&mut buf).is_ok_and(|n| n > 0) {
+                arrived_server.store(true, Ordering::Release);
+            }
             let _ = stop_rx.recv();
         }
     });
@@ -25,8 +36,16 @@ fn poll_health_on_host_times_out_when_server_accepts_without_replying() {
     let _ = server.join();
 
     assert!(
+        request_arrived.load(Ordering::Acquire),
+        "health poll must send a request to the stalling listener"
+    );
+    assert!(
         health_result.is_err(),
         "stalling server must fail health check, got {health_result:?}"
+    );
+    assert!(
+        elapsed >= Duration::from_secs(1),
+        "silent server must be given its full timeout budget, not fail immediately: {elapsed:?}"
     );
     assert!(
         elapsed < Duration::from_secs(4),
