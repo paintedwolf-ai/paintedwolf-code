@@ -245,10 +245,12 @@ func TestWorkerHistoryReadsRoundsAndMessages(t *testing.T) {
 		len(page.Messages) != 1 || page.Messages[0]["text"] != "look at the encoder" || page.Messages[0]["from"] != "coordinator" {
 		t.Fatalf("history = %s", out)
 	}
-	if changed, ok := page.Rounds[0]["changed"]; ok && changed != nil {
-		if list, isList := changed.([]any); !isList || len(list) != 0 {
-			t.Fatalf("round 1 changed = %#v, want empty", changed)
-		}
+	// Only a settled round can say whether it changed anything.
+	if changed := page.Rounds[0]["changed"]; changed != false {
+		t.Fatalf("round 1 changed = %#v, want false", changed)
+	}
+	if changed, ok := page.Rounds[1]["changed"]; ok {
+		t.Fatalf("running round 2 changed = %#v, want none", changed)
 	}
 }
 

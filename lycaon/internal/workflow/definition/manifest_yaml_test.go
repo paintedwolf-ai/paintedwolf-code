@@ -339,7 +339,7 @@ func TestLoadManifestsRawDuplicateFatal(t *testing.T) {
 	for _, spec := range []struct{ folder, id string }{{"one", "x"}, {"two", "y"}} {
 		d := filepath.Join(okDir, spec.folder)
 		testutil.FailErr(t, "mkdir "+spec.folder, os.MkdirAll(d, 0o755))
-		testutil.FailErr(t, "write "+spec.folder, os.WriteFile(filepath.Join(d, "workflow.yaml"), []byte("id: "+spec.id+"\nversion: 1.0.0\nphases:\n  - id: a\n"), 0o644))
+		testutil.FailErr(t, "write "+spec.folder, os.WriteFile(filepath.Join(d, "workflow.yaml"), []byte("id: "+spec.id+"\nversion: 1.0.0\nphases:\n  - id: a\n    activity_label: Working\n"), 0o644))
 	}
 	got, err := LoadManifestsRaw(okDir)
 	testutil.FailErr(t, "LoadManifestsRaw distinct keys", err)
@@ -348,7 +348,7 @@ func TestLoadManifestsRawDuplicateFatal(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	content := "id: x\nversion: 1.0.0\nphases:\n  - id: a\n"
+	content := "id: x\nversion: 1.0.0\nphases:\n  - id: a\n    activity_label: Working\n"
 	for _, feature := range []string{"dup", "dup2"} {
 		featureDir := filepath.Join(dir, feature)
 		if err := os.MkdirAll(featureDir, 0o755); err != nil {
