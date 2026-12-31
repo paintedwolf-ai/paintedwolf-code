@@ -14,6 +14,7 @@ import subprocess
 import sys
 from urllib.parse import quote
 import zipfile
+import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -201,7 +202,7 @@ def find(repository: str, commit: str, prepared: dict, *, fetch=None, run_id: in
             continue
         try:
             record = decode(fetch(row["id"]))
-        except (OSError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError):
+        except (OSError, ValueError, zipfile.BadZipFile, zlib.error, subprocess.SubprocessError):
             continue
         retained = list(pages(f"repos/{repository}/actions/runs/{run['id']}/artifacts", "artifacts"))
         if accepted(record, run, retained, repository, commit, tree, expected):
