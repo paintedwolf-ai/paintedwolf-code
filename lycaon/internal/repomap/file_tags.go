@@ -3,7 +3,6 @@ package repomap
 import (
 	"context"
 	"slices"
-	"strings"
 
 	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"

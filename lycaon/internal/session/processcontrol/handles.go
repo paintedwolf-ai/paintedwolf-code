@@ -1,8 +1,6 @@
 package processcontrol
 
 import (
-	"time"
-
 	"github.com/lycaon/lycaon/internal/bgprocess"
 )
 
@@ -16,14 +14,6 @@ func (m *Service) HandleState(sessionID, handle string) (known, running bool) {
 	}
 	_, complete := m.Report(sessionID, handle)
 	return complete, false
-}
-
-// HandleOutputActivity reports job or PTY output activity for wait(output_idle).
-func (m *Service) HandleOutputActivity(sessionID, handle string) (known, running, hasOutput bool, lastActivity time.Time) {
-	if m == nil || m.Background == nil {
-		return false, false, false, time.Time{}
-	}
-	return m.Background.OutputActivity(sessionID, handle)
 }
 
 // HandleSubject returns the command line behind a handle.

@@ -120,8 +120,6 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   handoff_release: ["paths"],
   handoff_release_all: [],
   handoff_reserve: ["paths"],
-  held_result: [],
-  held_stop: [],
   http_request: ["url", "response_path"],
   instruct_worker: ["worker"],
   jq: ["query", "path"],
@@ -400,8 +398,6 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   git_stash_list: "Listing stashes…",
   git_status: "Checking git status…",
   grep: "Searching…",
-  held_result: "Reading a held call…",
-  held_stop: "Stopping a held call…",
   http_request: "Sending HTTP request…",
   instruct_worker: "Instructing a worker…",
   jq: "Querying JSON…",
@@ -436,8 +432,6 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   source_history: "Loading file history…",
   stat: "Checking files…",
   submit_verdict: "Recording the verdict…",
-  summarize: "Summarizing…",
-  survey_repo: "Surveying…",
   task: "Spawning worker…",
   terminal_close: "Closing terminal…",
   terminal_open: "Opening terminal…",
@@ -475,8 +469,6 @@ export const LONG_RUNNING_COORDINATOR_TOOLS: readonly string[] = [
   "command",
   "instruct_worker",
   "python",
-  "summarize",
-  "survey_repo",
   "task",
   "verify",
   "wait",
@@ -560,7 +552,7 @@ export const TOOL_TITLE_FORMATS: Readonly<Record<string, ToolTitleFormat>> = {
   wait: "wait",
 };
 
-/** Retired tools absent from the live catalog, mapped to their first successor. */
+/** Retired tools their first successor presents, mapped to it. */
 export const TOOL_RETIREMENT_SUCCESSORS: Readonly<Record<string, string>> = {
   command_stop: "command",
   decline_worker_budget: "worker_cancel",

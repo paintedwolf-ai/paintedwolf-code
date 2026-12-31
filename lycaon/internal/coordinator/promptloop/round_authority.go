@@ -102,7 +102,7 @@ func (l *PromptLoop) appendAgentEnabledNudge(ctx context.Context, sess *api.Sess
 		}
 		vars := map[string]any{
 			"previous_mode": "Ask", "current_mode": "Agent",
-			"has_running_jobs": hasRunningJobs,
+			"has_running_jobs":   hasRunningJobs,
 			"has_active_workers": hasActiveWorkers,
 		}
 		if content, err = l.Closeout.Deps.RenderHostKick(ctx, reader, kickID, vars); err != nil {

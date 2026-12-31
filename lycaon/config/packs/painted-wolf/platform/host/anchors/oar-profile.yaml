@@ -1933,7 +1933,6 @@ host_facts:
  - name: paintedwolf.admitted_command_forms
    type: list<string>
    observation: Replacement command forms for paintedwolf.need admitted by the frozen request; empty when none are admitted or reach is unknown.
- - name: paintedwolf.bare_repo_scope
  - name: paintedwolf.blocked
    type: string
    diagnostic: true

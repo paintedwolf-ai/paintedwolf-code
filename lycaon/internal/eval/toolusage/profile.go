@@ -86,17 +86,17 @@ type TaskSuccess struct {
 
 // Aggregates holds multi-run statistics for scalar metrics.
 type Aggregates struct {
-	Runs                    int         `json:"runs"`
-	WholeFileRatio          StatSummary `json:"whole_file_ratio"`
-	ReReadRatio             StatSummary `json:"re_read_ratio"`
-	PromptTokens            StatSummary `json:"prompt_tokens"`
-	CompletionTokens        StatSummary `json:"completion_tokens"`
-	CacheHitRate            StatSummary `json:"cache_hit_rate"`
-	WorkersComplete         StatSummary `json:"workers_complete"`
-	SealedTerminalCalls     StatSummary `json:"sealed_terminal_calls"`
-	HeldSnapshotCalls       StatSummary `json:"held_snapshot_calls"`
-	HeldScreenCalls         StatSummary `json:"held_screen_calls"`
-	PageCaptureCalls        StatSummary `json:"page_capture_calls"`
+	Runs                int         `json:"runs"`
+	WholeFileRatio      StatSummary `json:"whole_file_ratio"`
+	ReReadRatio         StatSummary `json:"re_read_ratio"`
+	PromptTokens        StatSummary `json:"prompt_tokens"`
+	CompletionTokens    StatSummary `json:"completion_tokens"`
+	CacheHitRate        StatSummary `json:"cache_hit_rate"`
+	WorkersComplete     StatSummary `json:"workers_complete"`
+	SealedTerminalCalls StatSummary `json:"sealed_terminal_calls"`
+	HeldSnapshotCalls   StatSummary `json:"held_snapshot_calls"`
+	HeldScreenCalls     StatSummary `json:"held_screen_calls"`
+	PageCaptureCalls    StatSummary `json:"page_capture_calls"`
 }
 
 // StatSummary is aggregate stats for one metric across repeated runs.

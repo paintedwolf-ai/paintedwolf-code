@@ -3,17 +3,13 @@ package safecmd
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 )
 
@@ -44,13 +40,13 @@ func MCPCaps() Caps {
 
 // Tool-specific envelope limits.
 const (
-	JQMaxInputBytes     = 64 << 20
-	JQTimeout           = 5 * time.Second
-	JQMaxResults        = 2000
-	JQScanCap           = 20000
-	MCPTimeout          = 60 * time.Second
-	MCPMaxOutputBytes   = 256 << 10
-	MCPZoomBytes        = 64 << 10
+	JQMaxInputBytes   = 64 << 20
+	JQTimeout         = 5 * time.Second
+	JQMaxResults      = 2000
+	JQScanCap         = 20000
+	MCPTimeout        = 60 * time.Second
+	MCPMaxOutputBytes = 256 << 10
+	MCPZoomBytes      = 64 << 10
 )
 
 // Confine derives process confinement for an MCP server.

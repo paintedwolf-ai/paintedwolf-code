@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	catalogdb "github.com/lycaon/lycaon/internal/db"
+	"log/slog"
 	"net/url"
 	"path/filepath"
 	"strings"

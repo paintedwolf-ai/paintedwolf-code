@@ -403,7 +403,7 @@
       "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
       "cleanup": "Offered on no surface or profile. Command programs bind this operation contract; the name keeps its meaning in receipts and history.",
       "selected_disposition": "Implement comprehensive find command frontend",
-      "behavior_change_or_retention": "Implement full find predicate grammar (-name, -iname, -path, -regex, -type, -maxdepth, -mindepth, -size, -empty, -prune, -print0, -exec ... {} +/\\;, -delete via recoverable rm) over the source catalog; retain survey_repo as a Bialy-loadable domain tool",
+      "behavior_change_or_retention": "Implement full find predicate grammar (-name, -iname, -path, -regex, -type, -maxdepth, -mindepth, -size, -empty, -prune, -print0, -exec ... {} +/\\;, -delete via recoverable rm) over the source catalog",
       "existing_semantic_difference": "Bounded catalog discovery with paging/distribution; no general find action language",
       "implementing_issues": [
         "P05",

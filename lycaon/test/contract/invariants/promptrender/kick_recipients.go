@@ -28,9 +28,9 @@ func newCoordinatorRecipients(ctx context.Context, reps []coordRep) []*coordinat
 			})
 		}
 		out[i] = &coordinatorRecipient{
-			coordRep:        cr,
-			closeoutReader:  sync.OnceValues(func() (prompts.Reader, error) { return closeoutTurnReader(cr.state, false) }),
-			jobSettled:      settled(toolcontract.ResourcePresence{CommandJobs: true}),
+			coordRep:       cr,
+			closeoutReader: sync.OnceValues(func() (prompts.Reader, error) { return closeoutTurnReader(cr.state, false) }),
+			jobSettled:     settled(toolcontract.ResourcePresence{CommandJobs: true}),
 		}
 	}
 	return out

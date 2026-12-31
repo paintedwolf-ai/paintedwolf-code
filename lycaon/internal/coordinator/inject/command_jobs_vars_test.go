@@ -95,13 +95,13 @@ func TestCommandJobsFactsFollowEachLedgerState(t *testing.T) {
 				{
 					name: "coordinator",
 					render: func() string {
-						return RenderCommandJobsBlock(context.Background(), promptstest.InjectRenderer(t), coordReader, waitSchema, "session", tc.jobs, tc.held, now, "coordinator")
+						return RenderCommandJobsBlock(context.Background(), promptstest.InjectRenderer(t), coordReader, waitSchema, "session", tc.jobs, now, "coordinator")
 					},
 				},
 				{
 					name: "worker",
 					render: func() string {
-						return RenderCommandJobsBlock(context.Background(), promptstest.InjectRenderer(t), workerReader, waitSchema, "session", tc.jobs, tc.held, now, "worker")
+						return RenderCommandJobsBlock(context.Background(), promptstest.InjectRenderer(t), workerReader, waitSchema, "session", tc.jobs, now, "worker")
 					},
 				},
 			} {

@@ -3,7 +3,6 @@ package consumer
 import (
 	"context"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"

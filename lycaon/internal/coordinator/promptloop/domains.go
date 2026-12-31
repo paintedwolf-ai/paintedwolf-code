@@ -3,8 +3,6 @@ package promptloop
 import (
 	"context"
 
-	"time"
-
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/completioncue"

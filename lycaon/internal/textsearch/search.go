@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"iter"
 	"maps"
-	"regexp"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/litprefilter"

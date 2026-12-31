@@ -80,7 +80,7 @@ func TestRerankerRecordsOutcomesOnItsLedger(t *testing.T) {
 	enabled := Reranker{
 		Decider: ledgerTestDecider{engine: engine, score: 3.0},
 		Policies: Policies{
-			SiteWebPages:   {Enabled: true, Deadline: time.Second, MaxCandidates: 2, Chunk: 2, Weight: 0.5},
+			SiteWebPages:      {Enabled: true, Deadline: time.Second, MaxCandidates: 2, Chunk: 2, Weight: 0.5},
 			SiteProjectSearch: {Enabled: true, Deadline: time.Second, MaxCandidates: 3, Chunk: 2, Weight: 0.5},
 		},
 	}.WithLedger(enabledLedger)

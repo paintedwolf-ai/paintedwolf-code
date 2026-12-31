@@ -1,6 +1,6 @@
 # File briefing and historical summarize packs
 
-The `summarize` and `survey_repo` agent tools are retired; agents orient through `command` instead ([Compatibility](compatibility.md)). A deterministic briefing of one file remains for the Files stage, and persisted `summarize` packs, anchors, and citations stay readable.
+A deterministic briefing of one file serves the Files stage. Agents orient through `command`. Stored `summarize` packs, anchors, and citations stay readable ([Compatibility](compatibility.md)).
 
 **See also:** [Files stage](files-stage.md) · [Grounding](grounding.md) · [Prompt assembly](prompt-assembly.md) · [Source navigation](source-navigation.md) · [Compatibility](compatibility.md)
 

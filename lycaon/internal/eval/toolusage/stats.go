@@ -29,13 +29,13 @@ func AggregateProfiles(runs []Profile) Profile {
 	workersComplete := sampleFloats(runs, func(p Profile) float64 { return float64(p.TaskSuccess.WorkersComplete) })
 
 	base.Aggregates = &Aggregates{
-		Runs:                    len(runs),
-		WholeFileRatio:          summarize(wholeFile),
-		ReReadRatio:             summarize(reRead),
-		PromptTokens:            summarize(prompt),
-		CompletionTokens:        summarize(completion),
-		CacheHitRate:            summarize(cacheHit),
-		WorkersComplete:         summarize(workersComplete),
+		Runs:             len(runs),
+		WholeFileRatio:   summarize(wholeFile),
+		ReReadRatio:      summarize(reRead),
+		PromptTokens:     summarize(prompt),
+		CompletionTokens: summarize(completion),
+		CacheHitRate:     summarize(cacheHit),
+		WorkersComplete:  summarize(workersComplete),
 		SealedTerminalCalls: summarize(sampleFloats(runs, func(p Profile) float64 {
 			return float64(p.Visual.SealedTerminalCalls)
 		})),

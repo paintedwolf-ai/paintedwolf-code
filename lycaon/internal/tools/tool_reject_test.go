@@ -124,4 +124,3 @@ func TestFormatDecisionRejectDelete(t *testing.T) {
 		t.Fatalf("msg = %q", err.Error())
 	}
 }
-

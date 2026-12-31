@@ -3,6 +3,7 @@ package toolusage
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
@@ -114,7 +115,7 @@ func deliversContent(ctx context.Context, spec toolcontract.CommandSpecification
 	}
 	for _, effect := range spec.Effects {
 		if effect.Mode == resolved.Mode {
-			return effect.DeliversFileContent
+			return slices.Contains(effect.Requires, "read") && !slices.Contains(effect.Requires, "write")
 		}
 	}
 	return false

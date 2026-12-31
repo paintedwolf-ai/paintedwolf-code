@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/catalogview"
@@ -40,7 +39,7 @@ func renderJobGuidanceForRep(t *testing.T, s *promptrender.Stock, rep jobWaitAut
 		block := inject.RenderCommandJobsBlock(
 			t.Context(), prompts.NewInjectRenderer(s.Engine()),
 			rep.auth.Reader, rep.auth.Schemas["wait"],
-			"sess-worker-job", jobs, nil, jobClock, "worker:"+rep.workerState.AgentID,
+			"sess-worker-job", jobs, jobClock, "worker:"+rep.workerState.AgentID,
 		)
 		if strings.TrimSpace(block) == "" {
 			return nil
@@ -222,7 +221,7 @@ func TestCommandJobGuidanceFollowsOutputRouteAndWaitAdmission(t *testing.T) {
 		if rep.isWorker {
 			surface = "worker:" + rep.workerState.AgentID
 		}
-		runBlock := inject.RenderCommandJobsBlock(t.Context(), injR, rep.auth.Reader, rep.auth.Schemas["wait"], "sess-stop", fixedJobSnapshots(occRunning, jobClock), nil, jobClock, surface)
+		runBlock := inject.RenderCommandJobsBlock(t.Context(), injR, rep.auth.Reader, rep.auth.Schemas["wait"], "sess-stop", fixedJobSnapshots(occRunning, jobClock), jobClock, surface)
 		if got, want := strings.Contains(runBlock, "kill <handle>"), rep.auth.Reader.Facts()["token_session_owned_process_control"] == true; got != want {
 			t.Errorf("%s: stop call=%t, allowed=%t", rep.label, got, want)
 		}

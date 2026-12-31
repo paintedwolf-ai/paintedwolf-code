@@ -114,7 +114,7 @@ func IsProjectFileTool(name string) bool {
 		return false
 	}
 	switch contract.Owner {
-	case toolcontract.OwnerFilesystem, toolcontract.OwnerSourceLedger, toolcontract.OwnerSurvey:
+	case toolcontract.OwnerFilesystem, toolcontract.OwnerSourceLedger:
 		return true
 	default:
 		return false

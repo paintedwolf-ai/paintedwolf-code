@@ -72,19 +72,7 @@ func MutationSizeReject(tool, path string, size int64) error {
 
 // ReadContentWithStatCapped binds content and identity to the same opened descriptor.
 func ReadContentWithStatCapped(tool string, access Access, loc fseffect.Location, displayPath string, compressed bool, maxBytes int64) ([]byte, FileStatFacts, error) {
-	return readContentWithStatCappedFromRoot(tool, access, nil, loc, displayPath, compressed, maxBytes)
-}
-
-func readContentWithStatCappedFromRoot(tool string, access Access, root *fseffect.ReadRoot, loc fseffect.Location, displayPath string, compressed bool, maxBytes int64) ([]byte, FileStatFacts, error) {
-	var (
-		f   *os.File
-		err error
-	)
-	if root != nil {
-		f, err = root.Open(loc.Rel)
-	} else {
-		f, err = fseffect.OpenRead(loc)
-	}
+	f, err := fseffect.OpenRead(loc)
 	if err != nil {
 		return nil, FileStatFacts{}, err
 	}

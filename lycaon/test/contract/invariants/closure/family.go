@@ -24,9 +24,9 @@ import (
 var Family = invariants.Family{Name: "closure", Invariants: slices.Concat(planWalkRules, []invariants.Invariant{
 	{Name: "capture-scripts-name-only-catalog-files", Claim: "Capture scripts use the debug catalog names so redirects reach the intended files.", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
 	{Name: "evidence-producers-match-fingerprint-arms", Claim: "Every evidence producer has a matching fingerprint branch so its records can be identified.", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
-	{Name: "summarize-caps-are-read", Claim: "Production code reads each active summary cap so configured limits take effect.", Anchors: []invariants.Anchor{invariants.Decl("internal/summarize", "Caps")}, Exempt: []invariants.Exemption{
-		{Call: "check", Finding: "violation", Key: "Version", Reason: "the schema version LoadCaps checks"},
-	}, Check: summarizeCapsAreRead},
+	{Name: "briefing-settings-are-read", Claim: "Production code reads each file briefing setting so configured limits take effect.", Anchors: []invariants.Anchor{invariants.Decl("internal/filebriefing", "Config")}, Exempt: []invariants.Exemption{
+		{Call: "check", Finding: "violation", Key: "Version", Reason: "the schema version the loader checks"},
+	}, Check: briefingSettingsAreRead},
 	{Name: "event-topics-have-publish-sites", Claim: "Every event topic has a production publisher so subscribers do not wait for an impossible event.", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "EventTopic")}, Check: eventTopicsHavePublishSites},
 	{Name: "revisioned-event-topics-never-regress", Claim: "Each event with a revision publishes it under the key its subscribers use.", Anchors: []invariants.Anchor{
 		invariants.Decl("pkg/api", "EventTopic"),
@@ -112,16 +112,15 @@ func evidenceProducersMatchFingerprintArms(r *invariants.Run) {
 	r.ExactCoverage("agree_1", snib.Side{Name: "evidence producers", Items: producers}, snib.Side{Name: "fingerprint arms", Items: arms})
 }
 
-// Every summarize.yaml cap leaf is read by production code outside the
-// summarize package's cap loader.
-func summarizeCapsAreRead(r *invariants.Run) {
-	caps := r.TypedPackage("internal/summarize").Types.Scope().Lookup("Caps")
+// Every file-briefing.yaml leaf is read by production code outside its loader.
+func briefingSettingsAreRead(r *invariants.Run) {
+	settings := r.TypedPackage("internal/filebriefing").Types.Scope().Lookup("Config")
 	leaves := map[*types.Var]bool{}
-	collectCaps(caps.Type(), leaves)
-	r.Expect(len(leaves), "summarize cap fields")
+	collectSettings(settings.Type(), leaves)
+	r.Expect(len(leaves), "file briefing settings")
 	for _, pkg := range r.TypedPackages("internal") {
 		for _, file := range pkg.Files {
-			if file.Rel == "internal/summarize/caps.go" {
+			if file.Rel == "internal/filebriefing/config.go" {
 				continue
 			}
 			writes := map[ast.Expr]bool{}
@@ -153,12 +152,12 @@ func summarizeCapsAreRead(r *invariants.Run) {
 	}
 	slices.SortFunc(missing, func(a, b *types.Var) int { return int(a.Pos() - b.Pos()) })
 	for _, field := range missing {
-		r.ReportAt(field.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: field.Name()}, "summarize cap field %s is defined but never read", field.Name())
+		r.ReportAt(field.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: field.Name()}, "file briefing setting %s is defined but never read", field.Name())
 	}
 }
 
 // Track declarations, since different branches can have the same field name.
-func collectCaps(typ types.Type, leaves map[*types.Var]bool) {
+func collectSettings(typ types.Type, leaves map[*types.Var]bool) {
 	st, ok := typ.Underlying().(*types.Struct)
 	if !ok {
 		return
@@ -169,7 +168,7 @@ func collectCaps(typ types.Type, leaves map[*types.Var]bool) {
 			continue
 		}
 		if _, nested := field.Type().Underlying().(*types.Struct); nested {
-			collectCaps(field.Type(), leaves)
+			collectSettings(field.Type(), leaves)
 		} else {
 			leaves[field] = false
 		}

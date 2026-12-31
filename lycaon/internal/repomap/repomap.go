@@ -28,11 +28,11 @@ type Tag struct {
 
 // SkipStats counts why candidate files did not contribute tags during a parse.
 type SkipStats struct {
-	NoGrammar    int `json:"no_grammar,omitempty"`
-	NoTagger     int `json:"no_tagger,omitempty"`
-	NoTags       int `json:"no_tags,omitempty"`
-	Oversized    int `json:"oversized,omitempty"`
-	ParseFailed  int `json:"parse_failed,omitempty"`
+	NoGrammar   int `json:"no_grammar,omitempty"`
+	NoTagger    int `json:"no_tagger,omitempty"`
+	NoTags      int `json:"no_tags,omitempty"`
+	Oversized   int `json:"oversized,omitempty"`
+	ParseFailed int `json:"parse_failed,omitempty"`
 	// ParseIncomplete counts files omitted because parsing did not finish.
 	ParseIncomplete int `json:"parse_incomplete,omitempty"`
 }

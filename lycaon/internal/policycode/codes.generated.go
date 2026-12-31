@@ -234,9 +234,6 @@ var (
 	GrepRegexInvalid                            = Code{"GREP_REGEX_INVALID", api.ToolResultUiVisibilityBenign}
 	GrepRegexUnsupported                        = Code{"GREP_REGEX_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	GrepStoppedFiles                            = Code{"GREP_STOPPED_FILES", api.ToolResultUiVisibilityBenign}
-	HeldCallCapReached                          = Code{"HELD_CALL_CAP_REACHED", api.ToolResultUiVisibilityBenign}
-	HeldCallDuplicateRunning                    = Code{"HELD_CALL_DUPLICATE_RUNNING", api.ToolResultUiVisibilityBenign}
-	HeldCallNotFound                            = Code{"HELD_CALL_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	HostApprovalPlanInvalid                     = Code{"HOST_APPROVAL_PLAN_INVALID", api.ToolResultUiVisibilityBenign}
 	HostResourcePolicyDenied                    = Code{"HOST_RESOURCE_POLICY_DENIED", api.ToolResultUiVisibilityBenign}
 	HttpRequestCookieJarFailed                  = Code{"HTTP_REQUEST_COOKIE_JAR_FAILED", api.ToolResultUiVisibilityBenign}
@@ -429,8 +426,6 @@ var (
 	ReplaceLinesIndentMismatch                  = Code{"REPLACE_LINES_INDENT_MISMATCH", api.ToolResultUiVisibilityBenign}
 	ReplaceLinesInvalidRange                    = Code{"REPLACE_LINES_INVALID_RANGE", api.ToolResultUiVisibilityBenign}
 	RepoEmptyReadOnlyWorker                     = Code{"REPO_EMPTY_READ_ONLY_WORKER", api.ToolResultUiVisibilityBenign}
-	RepoMapEmpty                                = Code{"REPO_MAP_EMPTY", api.ToolResultUiVisibilityBenign}
-	RepoMapNoFiles                              = Code{"REPO_MAP_NO_FILES", api.ToolResultUiVisibilityBenign}
 	ReportClaimUnreported                       = Code{"REPORT_CLAIM_UNREPORTED", api.ToolResultUiVisibilityBenign}
 	ReportDocumentInvalid                       = Code{"REPORT_DOCUMENT_INVALID", api.ToolResultUiVisibilityBenign}
 	ReportFenceUnreadable                       = Code{"REPORT_FENCE_UNREADABLE", api.ToolResultUiVisibilityBenign}
@@ -542,7 +537,6 @@ var (
 	SkillTemplateInvalid                        = Code{"SKILL_TEMPLATE_INVALID", api.ToolResultUiVisibilityBenign}
 	SkillUnknown                                = Code{"SKILL_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	SnapshotFileNotProduced                     = Code{"SNAPSHOT_FILE_NOT_PRODUCED", api.ToolResultUiVisibilityBenign}
-	SourceAnalysisUnavailable                   = Code{"SOURCE_ANALYSIS_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SourceEvidenceUnmetBeforeCloseout           = Code{"SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	SourceHistoryModeInvalid                    = Code{"SOURCE_HISTORY_MODE_INVALID", api.ToolResultUiVisibilityBenign}
 	SourceHistoryUnavailable                    = Code{"SOURCE_HISTORY_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
@@ -586,16 +580,7 @@ var (
 	SubmitVerdictScanGroupUnknown               = Code{"SUBMIT_VERDICT_SCAN_GROUP_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	SubmitVerdictScansPending                   = Code{"SUBMIT_VERDICT_SCANS_PENDING", api.ToolResultUiVisibilityBenign}
 	SubmitVerdictUnavailable                    = Code{"SUBMIT_VERDICT_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
-	SummarizeContentTooLarge                    = Code{"SUMMARIZE_CONTENT_TOO_LARGE", api.ToolResultUiVisibilityBenign}
-	SummarizeCursorStale                        = Code{"SUMMARIZE_CURSOR_STALE", api.ToolResultUiVisibilityBenign}
-	SummarizeNoInput                            = Code{"SUMMARIZE_NO_INPUT", api.ToolResultUiVisibilityBenign}
-	SummarizeNoMaterial                         = Code{"SUMMARIZE_NO_MATERIAL", api.ToolResultUiVisibilityBenign}
-	SummarizePathsMissing                       = Code{"SUMMARIZE_PATHS_MISSING", api.ToolResultUiVisibilityBenign}
-	SummarizePatternNeedsPath                   = Code{"SUMMARIZE_PATTERN_NEEDS_PATH", api.ToolResultUiVisibilityBenign}
 	SurfaceClaimUngrounded                      = Code{"SURFACE_CLAIM_UNGROUNDED", api.ToolResultUiVisibilityBenign}
-	SurveyBundleRequired                        = Code{"SURVEY_BUNDLE_REQUIRED", api.ToolResultUiVisibilityBenign}
-	SurveyBundleUnknown                         = Code{"SURVEY_BUNDLE_UNKNOWN", api.ToolResultUiVisibilityBenign}
-	SurveyGlobInvalid                           = Code{"SURVEY_GLOB_INVALID", api.ToolResultUiVisibilityBenign}
 	SurveyPathEscape                            = Code{"SURVEY_PATH_ESCAPE", api.ToolResultUiVisibilityBenign}
 	SyntaxCheckOverridden                       = Code{"SYNTAX_CHECK_OVERRIDDEN", api.ToolResultUiVisibilityBenign}
 	SynthCitationUnverifiable                   = Code{"SYNTH_CITATION_UNVERIFIABLE", api.ToolResultUiVisibilityBenign}

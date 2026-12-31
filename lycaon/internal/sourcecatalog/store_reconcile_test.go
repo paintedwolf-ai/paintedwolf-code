@@ -56,7 +56,7 @@ func TestTreeStoreRetentionRemovesOnlyUnusedGenerations(t *testing.T) {
 	recentDB, err := openTreeDB(t.Context(), recent)
 	testutil.FailErr(t, "open recent generation", err)
 	testutil.FailErr(t, "close recent generation", recentDB.Close())
-	removed, err := c.Trees.ReconcileTreeStores(t.Context())
+	removed, err := c.Trees.ReconcileTreeStores(t.Context(), nil)
 	testutil.FailErr(t, "reconcile generations", err)
 	if removed != 1 {
 		t.Fatalf("removed %d generations, want the one stale orphan", removed)
@@ -222,8 +222,8 @@ func TestTreeStoreBudgetIncludesOpenStoreAndEvictsClosedLRU(t *testing.T) {
 	}
 	aged := time.Now().Add(-time.Hour)
 	testutil.FailErr(t, "age LRU fixture", os.Chtimes(old, aged, aged))
-	budget := treeStoreBytes(live.file) + treeStoreBytes(recent)
-	removed, err := c.Trees.reconcileTreeStores(t.Context(), treeStorePolicy{retention: 24 * time.Hour, maxBytes: budget, vacuumPages: 2048})
+	budget := mustTreeStoreBytes(t, live.file) + mustTreeStoreBytes(t, recent)
+	removed, err := c.Trees.reconcileTreeStores(t.Context(), nil, treeStorePolicy{retention: 24 * time.Hour, maxBytes: budget, vacuumPages: 2048})
 	testutil.FailErr(t, "reconcile shared budget", err)
 	if removed != 1 {
 		t.Fatalf("removed=%d, want only closed LRU", removed)
@@ -250,13 +250,13 @@ func TestRetainedTreeStoreReturnsFreePagesToFilesystem(t *testing.T) {
 	}
 	_, err = database.ExecContext(t.Context(), "CREATE TABLE fixture(body BLOB); INSERT INTO fixture VALUES(zeroblob(4194304)); PRAGMA wal_checkpoint(TRUNCATE)")
 	testutil.FailErr(t, "populate vacuum fixture", err)
-	before := treeStoreBytes(file)
+	before := mustTreeStoreBytes(t, file)
 	_, err = database.ExecContext(t.Context(), "DELETE FROM fixture; PRAGMA wal_checkpoint(TRUNCATE)")
 	testutil.FailErr(t, "free fixture pages", err)
 	testutil.FailErr(t, "close vacuum fixture", database.Close())
-	_, err = c.Trees.ReconcileTreeStores(t.Context())
+	_, err = c.Trees.ReconcileTreeStores(t.Context(), nil)
 	testutil.FailErr(t, "reclaim free pages", err)
-	if after := treeStoreBytes(file); after >= before {
+	if after := mustTreeStoreBytes(t, file); after >= before {
 		t.Fatalf("retained store did not shrink: before=%d after=%d", before, after)
 	}
 }

@@ -2,6 +2,7 @@ package repomap
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/syntaxhealth"

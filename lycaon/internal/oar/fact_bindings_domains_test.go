@@ -397,7 +397,7 @@ func TestAuthorityPrecedenceBlocksRawPublishedAndDiagnosticSpoofing(t *testing.T
 		"profile":               "diag_spoofed_profile",
 		"batch_phase":           "diag_spoofed_phase",
 		"socket_url_references": "diag_spoofed_socket",
-		"unpaginated_survey":       true,
+		"unpaginated_survey":    true,
 		"undeclared_extra_key":  "opaque_detail",
 	}
 

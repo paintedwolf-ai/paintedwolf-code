@@ -52,10 +52,10 @@ type highlightMinter struct {
 
 // highlightMinters are keyed by tool identity: each parses that tool's output.
 var highlightMinters = map[string]highlightMinter{
-	toolcontract.ToolRead:      {evidence.ReadHighlightRecords, evidence.PatchReadHighlightRecords},
-	toolcontract.ToolListDir:   {evidence.ListHighlightRecords, evidence.PatchReadHighlightRecords},
-	toolcontract.ToolGrep:      {evidence.GrepHighlightRecords, evidence.PatchReadHighlightRecords},
-	toolcontract.ToolFind:      {evidence.FindHighlightRecords, evidence.PatchReadHighlightRecords},
+	toolcontract.ToolRead:    {evidence.ReadHighlightRecords, evidence.PatchReadHighlightRecords},
+	toolcontract.ToolListDir: {evidence.ListHighlightRecords, evidence.PatchReadHighlightRecords},
+	toolcontract.ToolGrep:    {evidence.GrepHighlightRecords, evidence.PatchReadHighlightRecords},
+	toolcontract.ToolFind:    {evidence.FindHighlightRecords, evidence.PatchReadHighlightRecords},
 }
 
 func mintToolHighlightRecords(roots evidence.CitationRoots, toolName, content string, nextOrdinal func(kind string) int) (patched string, records []evidence.Record) {
