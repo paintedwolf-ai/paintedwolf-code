@@ -49,7 +49,7 @@ func (a *OverlayAdapter) followSymlinksLocked(ctx context.Context, target python
 					remaining := strings.Join(parts[i+1:], "/")
 					full = path.Join(full, remaining)
 				}
-				nextTarget, _, matched, matchErr := a.mounts.matchAbsoluteGuestPath(full)
+				nextTarget, matched, matchErr := a.mounts.matchAbsoluteGuestPath(full)
 				if !matched {
 					return pythonruntime.CanonicalTarget{}, pythonruntime.ErrnoEACCES
 				}
@@ -84,7 +84,7 @@ func (a *OverlayAdapter) followSymlinksLocked(ctx context.Context, target python
 			// so nested read-only outputs, restricted children, blocked paths,
 			// or shared temp directories cannot be bypassed via a parent root.
 			if fullGuest, hasGuest := a.mounts.guestPathForTarget(cur); hasGuest {
-				nextTarget, _, matched, matchErr := a.mounts.matchAbsoluteGuestPath(fullGuest)
+				nextTarget, matched, matchErr := a.mounts.matchAbsoluteGuestPath(fullGuest)
 				if !matched {
 					return pythonruntime.CanonicalTarget{}, pythonruntime.ErrnoEACCES
 				}

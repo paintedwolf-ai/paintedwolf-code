@@ -97,7 +97,7 @@ func (r *RootAdapter) Settle(ctx context.Context, cleanCompletion bool) (*python
 // overlay. Clean settlement publishes surviving explicit times through the
 // reviewed metadata door (set_times).
 func (a *OverlayAdapter) Utimens(ctx context.Context, rawPath string, atim, mtim int64, followSymlinks bool) pythonruntime.Errno {
-	target, _, errno := a.mounts.resolvePath(rawPath)
+	target, errno := a.mounts.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
 	}

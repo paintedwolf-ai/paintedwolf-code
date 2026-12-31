@@ -56,10 +56,11 @@ func summarizeScans(scans []wire.CodeScan) ([]report.ReportScanRow, []report.Rep
 		if len(rules) >= maxListedScanGroups {
 			break
 		}
-		rule := report.ReportScanRule{ID: g.RuleID, GroupID: g.ID, Scanner: g.Scanner, Description: ruleDescription(g.Message), Occurrences: g.Count, LocationCount: g.LocationCount}
+		folder := ""
 		if len(findings) > 1 {
-			rule.Folder = filepath.Base(g.Folder)
+			folder = filepath.Base(g.Folder)
 		}
+		rule := report.ReportScanRule{ID: g.RuleID, GroupID: g.ID, Scanner: g.Scanner, Folder: folder, Description: ruleDescription(g.Message), Occurrences: g.Count, LocationCount: g.LocationCount}
 		rule.Details = reportAdvisoryDetails(g.Advisory)
 		if g.Advisory != nil && g.Advisory.Package != nil {
 			p := g.Advisory.Package
