@@ -154,20 +154,16 @@ func (m *Service) SourceVerifyCommand(ctx context.Context, projectDir string) st
 	return strings.TrimSpace(m.verifyConfig.VerifyTestCommand(projectDir))
 }
 
-func (m *Service) SourceEvidenceRoot(ctx context.Context, sess *api.Session) string {
-	root, err := m.sourceEvidenceRoot(ctx, sess)
-	if err != nil {
-		return ""
-	}
-	return root
-}
-
 func (m *Service) sourceEvidenceRoot(ctx context.Context, sess *api.Session) (string, error) {
 	if m == nil || sess == nil {
 		return "", nil
 	}
 	if m.workerQueue != nil && sess.IsWorkerChild() {
-		if task, ok := m.workerQueue.Get(workercontext.Job(ctx)); ok && task != nil {
+		task, ok, err := m.workerQueue.ReadTask(ctx, workercontext.Job(ctx))
+		if err != nil {
+			return "", err
+		}
+		if ok && task != nil {
 			if root := strings.TrimSpace(task.WorkspaceRoot); root != "" {
 				return root, nil
 			}
@@ -185,6 +181,15 @@ func (m *Service) sourceEvidenceRoot(ctx context.Context, sess *api.Session) (st
 		root = sess.WorkspacePath
 	}
 	return strings.TrimSpace(root), nil
+}
+
+// SessionRevision leaves the revision unknown if the session's source cannot be established.
+func (m *Service) SessionRevision(ctx context.Context, sess *api.Session) (string, string) {
+	root, err := m.sourceEvidenceRoot(ctx, sess)
+	if err != nil {
+		return "", ""
+	}
+	return m.Revision(ctx, root)
 }
 
 // EvidenceRootFor returns the host data dir when the session has a project_id.
@@ -413,12 +418,14 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 			}
 		}
 		// Settle once, only when there is an eligible check to compare.
+		var root string
 		if attempts == 0 {
-			evidenceRoot, rootErr := m.sourceEvidenceRoot(ctx, sess)
+			var rootErr error
+			root, rootErr = m.sourceEvidenceRoot(ctx, sess)
 			if rootErr != nil {
 				return false, false, false, false, "", fmt.Errorf("resolve verification workspace root: %w", rootErr)
 			}
-			currentRevision, currentRootDigest = m.SettledRevision(ctx, evidenceRoot)
+			currentRevision, currentRootDigest = m.SettledRevision(ctx, root)
 		}
 		attempts++
 		revision, _ := rec.Artifacts["source_revision"].(string)
@@ -432,7 +439,14 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 		if currentRevision == "" || currentRootDigest == "" || revision != currentRevision || rootDigest != currentRootDigest {
 			continue
 		}
-		if checkStaleByObservation(m, ctx, sess, checkID) {
+		if root == "" {
+			var rootErr error
+			root, rootErr = m.sourceEvidenceRoot(ctx, sess)
+			if rootErr != nil {
+				continue
+			}
+		}
+		if m.checkStaleByObservation(ctx, sess, root, checkID) {
 			continue
 		}
 		latest[commandsurface.CheckKey(cmd, cwd)] = sourceGateOutcome{

@@ -725,6 +725,32 @@ func RunStateVariants(st CoordinatorState) ([]CoordinatorState, error) {
 	return out, nil
 }
 
+// WorkerProgressVariants returns st under each progress of its workers for which
+// the production selector keeps st's surface.
+func WorkerProgressVariants(st CoordinatorState) ([]CoordinatorState, error) {
+	table, err := surface.ShippedCoordinatorFlowTable()
+	if err != nil {
+		return nil, err
+	}
+	sess := &api.Session{Mode: st.SessionMode, Posture: st.Posture, WorkspaceRootID: st.ActiveRootID}
+	if activePath := activeRootPath(st.Roots, st.ActiveRootID); activePath != "" {
+		sess.WorkspacePath = activePath
+	}
+	var out []CoordinatorState
+	for _, progress := range []WorkflowState{WorkflowAmbientIdle, WorkflowWorkersInFlight, WorkflowPendingOverlays, WorkflowInFlightAndDelivered} {
+		v := st
+		_, v.ImplementState = coordinatorRunInputs(coordinatorSeed{wf: progress}, nil)
+		v.TurnProfile = surface.ResolveTurnProfile(v.RunContext, sess, v.History, v.ImplementState)
+		if v.TurnProfile.SurfaceID != st.TurnProfile.SurfaceID {
+			continue
+		}
+		v.DirectWorkReturns = surface.DirectWorkReturns(table, v.RunContext, v.History, v.ImplementState, sess)
+		v.ID = st.ID + "/workers=" + string(progress)
+		out = append(out, v)
+	}
+	return out, nil
+}
+
 func surfaceTemplatesLoadedInCatalog(overlay PackOverlay, tp surface.TurnProfile) bool {
 	if overlay.Catalog == nil {
 		return true

@@ -29,6 +29,33 @@ func (e *ValidationError) Error() string {
 	return strings.Join(messages, "; ")
 }
 
+// CitationDefect says what keeps a citation from naming one observation, or
+// nothing when the evidence ledger can judge it. An excerpt belongs to its handle
+// or path; a line counts within a file, so it needs the path.
+func CitationDefect(c api.CitationGroundingCitedEvidence) string {
+	switch {
+	case strings.TrimSpace(c.Handle) == "" && strings.TrimSpace(c.Path) == "":
+		return "requires a handle or a path"
+	case c.Line < 0:
+		return "line must be a positive integer"
+	case c.Line > 0 && strings.TrimSpace(c.Path) == "":
+		return "line requires a path"
+	}
+	return ""
+}
+
+// NeedsFacts reports whether a repair needs the assigned facts again: the revision
+// or the set of assessed facts is wrong, not one assessment's own members.
+func (e *ValidationError) NeedsFacts() bool {
+	return slices.ContainsFunc(e.Issues, func(issue Issue) bool {
+		switch issue.Kind {
+		case "stale_revision", "unknown_fact", "missing_assessment", "question_obligations":
+			return true
+		}
+		return false
+	})
+}
+
 // Validate collects independent defects against the complete current fact set.
 func Validate(f Facts, r api.CoverageReview) error {
 	var issues []Issue
@@ -75,8 +102,9 @@ func Validate(f Facts, r api.CoverageReview) error {
 			add("missing_evidence", path+".cited_evidence", a.ID, "", fmt.Sprintf("coverage assessment %q requires cited evidence", a.ID))
 		}
 		for j, c := range a.CitedEvidence {
-			if (c.Handle == "" && c.Path == "") || c.Line < 0 || (c.Path == "" && (c.Line != 0 || c.Excerpt != "")) {
-				add("invalid_citation", fmt.Sprintf("%s.cited_evidence[%d]", path, j), a.ID, "", fmt.Sprintf("coverage assessment %q has an invalid citation; cite an observed evidence handle, a path with an optional line and excerpt, or both naming one observation", a.ID))
+			if defect := CitationDefect(c); defect != "" {
+				at := fmt.Sprintf("cited_evidence[%d]", j)
+				add("invalid_citation", path+"."+at, a.ID, "", fmt.Sprintf("coverage assessment %q %s %s", a.ID, at, defect))
 			}
 		}
 		if !obligations[a.ID] && len(a.Obligations) == 0 {

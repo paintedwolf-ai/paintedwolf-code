@@ -179,9 +179,9 @@ func (b reservationBroker) Open(ctx context.Context, operand string, readonly bo
 	lease, err := b.Broker.Open(ctx, operand, readonly)
 	if err == nil && lease.Records {
 		if lease.RecordReaders != nil {
-			lease.RecordReaders.PathReservations = recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.PathReservationsRow, error) {
-				return nil, nil
-			})
+			lease.RecordReaders.PathReservations = func(context.Context, recordrelations.Request) ([]recordrelations.PathReservationsRow, []recordrelations.Incomplete, error) {
+				return nil, nil, nil
+			}
 		}
 		if lease.Reach != nil {
 			lease.Reach.Topology.IsWorker = true

@@ -52,16 +52,15 @@ func (s RootScope) inventory(ctx context.Context) (scanfindings.InventoryScope, 
 }
 
 // SessionSummaryScope authorizes session-level scan_status and scan_details reads
-// independently of whether project roots are mounted in the session. Summary
-// rows expose only aggregate pass status and open/reopened counts by closed
-// severity, never finding details, paths, or rules, and never serve as
-// recipient workflow gate proofs.
+// even when the session has no folder. Summary rows expose only aggregate pass
+// status and open/reopened counts by closed severity, never finding details,
+// paths, or rules, and never serve as recipient workflow gate proofs.
 type SessionSummaryScope struct {
 	ProjectID  string
 	SessionID  string
 	Authorized bool
-	// Folders are the project's folders, each with what the reader may see of
-	// it. Findings of any other folder are withheld from the counts.
+	// Folders are the folders whose files the reader may read, each with its
+	// path rules. Findings of any other folder are withheld from the counts.
 	Folders []scanfindings.InventoryScope
 }
 
@@ -315,19 +314,26 @@ func (p *Provider) BindSession(readers *recordrelations.Readers, readScope func(
 	if readers == nil || p == nil || readScope == nil {
 		return
 	}
-	readers.ScanStatus = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanStatusRow, []recordrelations.Incomplete, error) {
+	readers.ScanStatus = admitted(readScope, recordrelations.ScanStatus, p.readScanStatus)
+	readers.ScanDetails = admitted(readScope, recordrelations.ScanDetails, p.readScanDetails)
+}
+
+// admitted runs a session-level reader only for a session that may read the
+// summary. Any other answer is withheld, because no rows would mean no scans.
+func admitted[R any](
+	readScope func(context.Context) (SessionSummaryScope, error),
+	rel recordrelations.Name,
+	read func(context.Context, SessionSummaryScope, recordrelations.Request) ([]R, []recordrelations.Incomplete, error),
+) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+	return func(ctx context.Context, req recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
 		scope, err := readScope(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
-		return p.readScanStatus(ctx, scope, req)
-	}
-	readers.ScanDetails = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanDetailsRow, []recordrelations.Incomplete, error) {
-		scope, err := readScope(ctx)
-		if err != nil {
-			return nil, nil, err
+		if !scope.Authorized || scope.ProjectID == "" {
+			return nil, withheldGap(string(rel), true), nil
 		}
-		return p.readScanDetails(ctx, scope, req)
+		return read(ctx, scope, req)
 	}
 }
 

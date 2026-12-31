@@ -32,6 +32,14 @@ const (
 	WriteModeAsk    WriteMode = "ask"
 )
 
+// WriteModeFor is the write mode of a session that is, or is not, in Ask mode.
+func WriteModeFor(ask bool) WriteMode {
+	if ask {
+		return WriteModeAsk
+	}
+	return WriteModeNormal
+}
+
 // admits reports whether op may be asked for at all in mode m.
 func (m WriteMode) admits(op WriteOperation) bool {
 	switch m {

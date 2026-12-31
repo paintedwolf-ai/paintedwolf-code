@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/contextio"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourceobservation"
 )
@@ -40,6 +41,14 @@ type observation struct {
 	Size       int64
 	Mode       uint32
 	ModifiedNS int64
+	// settled is set when an equal native observation proves the digests.
+	settled fspath.FileObservation
+}
+
+// proves reports whether the file system rules out a change since the digests
+// were read. A restored size and modification time do not satisfy it.
+func (o observation) proves(info os.FileInfo) bool {
+	return o.SHA256 != "" && o.settled.Known && o.matches(info) && fspath.ObserveFile(info) == o.settled
 }
 
 func (o observation) matches(info os.FileInfo) bool {
@@ -92,7 +101,7 @@ func (o *observed) prior(ctx context.Context, rel string) (observation, bool) {
 	if err != nil {
 		return observation{}, false
 	}
-	return observation{SHA256: row.SHA256, GitOID: row.GitOID, Size: row.Size, Mode: mode, ModifiedNS: row.ModifiedNS}, true
+	return observation{SHA256: row.SHA256, GitOID: row.GitOID, Size: row.Size, Mode: mode, ModifiedNS: row.ModifiedNS, settled: row.Settled}, true
 }
 
 func (o *observed) record(rel string, obs observation) {
@@ -107,7 +116,7 @@ func (o *observed) flush(ctx context.Context, s *Store) error {
 	for rel, obs := range o.pending {
 		files = append(files, sourceobservation.File{
 			Path: rel, SHA256: obs.SHA256, GitOID: obs.GitOID, Size: obs.Size,
-			Mode: int64(obs.Mode), ModifiedNS: obs.ModifiedNS,
+			Mode: int64(obs.Mode), ModifiedNS: obs.ModifiedNS, Settled: obs.settled,
 		})
 	}
 	if err := s.observations.Put(ctx, o.rootPath, files); err != nil {
@@ -162,7 +171,7 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 	if !info.Mode().IsRegular() {
 		return Entry{}, errSkipped
 	}
-	if verify != VerifyContent {
+	if !verify.checksContent() {
 		if oid, ok := ids.lookup(ctx, ref.Path); ok {
 			base.hits++
 			s.deltas.diag.statReuses.Add(1)
@@ -176,6 +185,10 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 			s.deltas.diag.statReuses.Add(1)
 			return prior.entry(base.rootPath, ref.Path), nil
 		}
+	} else if prior, ok := base.prior(ctx, ref.Path); ok && verify != VerifyReread && prior.proves(info) {
+		base.hits++
+		s.deltas.diag.statReuses.Add(1)
+		return prior.entry(base.rootPath, ref.Path), nil
 	}
 	if info.Size() > maxHashBytes {
 		return Entry{
@@ -269,6 +282,13 @@ func hashFile(ctx context.Context, rootPath, rel string, before os.FileInfo) (ob
 		return observation{}, err
 	}
 	defer func() { _ = file.Close() }()
+	// The floor precedes the observation, and the observation the read.
+	floor := fspath.FileChangeFloor(file)
+	opened, err := file.Stat()
+	if err != nil {
+		return observation{}, err
+	}
+	seen := fspath.ObserveFile(opened)
 	digest := sha256.New()
 	// The blob header includes the expected byte count.
 	gitSHA1 := sourceblob.GitBlobSHA1(before.Size())
@@ -284,9 +304,14 @@ func hashFile(ctx context.Context, rootPath, rel string, before os.FileInfo) (ob
 	if copied != before.Size() || !sameFileVersion(before, after) {
 		return observation{}, errChanged
 	}
+	var settled fspath.FileObservation
+	if floor.Settles(seen) && fspath.ObserveFile(after) == seen {
+		settled = seen
+	}
 	return observation{
 		SHA256: hex.EncodeToString(digest.Sum(nil)), GitOID: hex.EncodeToString(gitSHA1.Sum(nil)),
 		Size: after.Size(), Mode: uint32(after.Mode()), ModifiedNS: after.ModTime().UnixNano(),
+		settled: settled,
 	}, nil
 }
 

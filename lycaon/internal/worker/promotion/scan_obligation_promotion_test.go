@@ -35,10 +35,9 @@ func TestPromoteOverlayDoesNotScanKeepOursResolution(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ID: "job-keep-ours", ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: dir, WorkerFolders: testbaseline.Folders(t, branch), MergeStatus: api.WorkerMergeStatusPending,
+		WorkspacePath: dir, WorkerFolders: testbaseline.BranchWithBaseline(t, branch, testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"conflict.go": {Content: "original\n"}})), MergeStatus: api.WorkerMergeStatusPending,
 		AgentType: "implementer", Status: api.WorkerStatusComplete,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"conflict.go"}},
-		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"conflict.go": {Content: "original\n"}}),
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"conflict.go"}},
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	hook := &landingPathsHook{}

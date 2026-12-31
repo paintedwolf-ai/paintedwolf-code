@@ -107,6 +107,19 @@ JOIN session_scan_bindings AS binding ON binding.scan_id = scan.id
 WHERE binding.session_id = ?
 ORDER BY scan.created_at DESC, scan.rowid DESC;
 
+-- name: ListSessionScanStates :many
+-- The scans that a session asked for, oldest first. A scan that another one
+-- replaced is no longer bound to the session, but keeps the bounds recorded for
+-- it.
+SELECT id, status, started_at
+FROM code_scans
+WHERE id IN (
+    SELECT binding.scan_id FROM session_scan_bindings AS binding WHERE binding.session_id = sqlc.arg(session_id)
+    UNION
+    SELECT mark.task_id FROM task_event_watermarks AS mark WHERE mark.session_id = sqlc.arg(session_id) AND mark.task_kind = 'scan'
+)
+ORDER BY created_at, id;
+
 -- name: ListAssessmentScanBindings :many
 SELECT assessment_id, scan_id
 FROM assessment_scan_bindings

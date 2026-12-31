@@ -95,28 +95,37 @@ func (sum *CartesianSummary) addDatabaseRedirectCall(exec DatabaseRedirectExecut
 func runDatabaseRedirects(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {
 	widest := databaseRecoveryFacts(toolrejection.DatabaseVisibleCap+3, true, true, true)
 	classes := map[string]bool{}
-	for _, cell := range cells {
+	crossed := make([]bool, len(cells))
+	for i, cell := range cells {
 		key := databaseRecoveryClass(ctx, cell, widest)
-		crossed := !classes[key]
+		crossed[i] = !classes[key]
 		classes[key] = true
-		for _, redirect := range databaseRedirects() {
-			if !crossed {
-				if err := observeDatabaseRedirect(ctx, s, h, cell, redirect, widest, toolrejection.DatabaseVisibleCap+3, sum); err != nil {
-					return err
-				}
-				continue
+	}
+	return runCellSweeps(ctx, cells, sum, func(ctx context.Context, i int, cell oarproducers.AuthCell, part *CartesianSummary) error {
+		return observeDatabaseRedirects(ctx, s, h, cell, crossed[i], widest, part)
+	})
+}
+
+// observeDatabaseRedirects delivers every redirect to one recipient, with
+// every combination of recovery facts when crossed.
+func observeDatabaseRedirects(ctx context.Context, s *Stock, h *oarproducers.Harness, cell oarproducers.AuthCell, crossed bool, widest toolrejection.DatabaseRecovery, sum *CartesianSummary) error {
+	for _, redirect := range databaseRedirects() {
+		if !crossed {
+			if err := observeDatabaseRedirect(ctx, s, h, cell, redirect, widest, toolrejection.DatabaseVisibleCap+3, sum); err != nil {
+				return err
 			}
-			for _, save := range []bool{false, true} {
-				for _, writable := range []bool{false, true} {
-					for _, count := range databaseVisibleCounts {
-						pythons := []bool{false}
-						if redirect.tool == "python" || redirect.access == projectpaths.DatabaseRawRead {
-							pythons = append(pythons, true)
-						}
-						for _, python := range pythons {
-							if err := observeDatabaseRedirect(ctx, s, h, cell, redirect, databaseRecoveryFacts(count, save, writable, python), count, sum); err != nil {
-								return err
-							}
+			continue
+		}
+		for _, save := range []bool{false, true} {
+			for _, writable := range []bool{false, true} {
+				for _, count := range databaseVisibleCounts {
+					pythons := []bool{false}
+					if redirect.tool == "python" || redirect.access == projectpaths.DatabaseRawRead {
+						pythons = append(pythons, true)
+					}
+					for _, python := range pythons {
+						if err := observeDatabaseRedirect(ctx, s, h, cell, redirect, databaseRecoveryFacts(count, save, writable, python), count, sum); err != nil {
+							return err
 						}
 					}
 				}

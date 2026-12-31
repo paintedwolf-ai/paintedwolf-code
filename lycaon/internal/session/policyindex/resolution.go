@@ -71,11 +71,7 @@ func (m *Service) Resolve(ctx context.Context, sess *api.Session, scopes []agent
 			return Delivery{}, fmt.Errorf("policy renderer unavailable")
 		}
 		root, _ := projectroot.RootRefByID(roots, file.Revision.RootID)
-		label := root.Label
-		if label == "" {
-			label = root.ID
-		}
-		block, renderErr := governance.BuildScopedInject(ctx, prompts.NewInjectRenderer(m.renderer), sess.ID, label, file)
+		block, renderErr := governance.BuildScopedInject(ctx, prompts.NewInjectRenderer(m.renderer), sess.ID, root, file)
 		if renderErr != nil {
 			return Delivery{}, renderErr
 		}
@@ -153,6 +149,8 @@ func defaultScopes(roots []projectroot.RootRef, activeRootID string, scopes []ag
 func (m *Service) resolveFiles(ctx context.Context, roots []projectroot.RootRef, scopes []agentpolicy.Scope) ([]governance.ScopedAgentsMD, error) {
 	var valid []agentpolicy.Scope
 	var failures []error
+	type binding struct{ bound, supplied string }
+	matched := map[binding]error{}
 	for _, scope := range scopes {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -162,7 +160,13 @@ func (m *Service) resolveFiles(ctx context.Context, roots []projectroot.RootRef,
 			failures = append(failures, &agentpolicy.ScopeError{Scope: scope, Cause: fmt.Errorf("policy root %q is not attached", scope.RootID)})
 			continue
 		}
-		if err := sameWorkspace(root.Path, scope.RootPath); err != nil {
+		pair := binding{bound: root.Path, supplied: scope.RootPath}
+		err, checked := matched[pair]
+		if !checked {
+			err = sameWorkspace(root.Path, scope.RootPath)
+			matched[pair] = err
+		}
+		if err != nil {
 			failures = append(failures, &agentpolicy.ScopeError{Scope: scope, Cause: err})
 			continue
 		}

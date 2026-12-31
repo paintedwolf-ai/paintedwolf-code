@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 	"modernc.org/sqlite"
 )
 
@@ -237,7 +238,7 @@ func (b *Bench) Readers() *recordrelations.Readers {
 			return nil, nil, nil
 		},
 		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
-			return []recordrelations.MessagesRow{{MessageId: "m-1", Ord: 1, Role: "user", CreatedAt: "2026-12-22T00:00:00Z", SourceSeq: 1, Body: "a message"}}, nil, nil
+			return []recordrelations.MessagesRow{{MessageId: "m-1", Ord: 1, Role: api.MessageRoleUser, CreatedAt: "2026-12-22T00:00:00Z", SourceSeq: 1, Body: "a message"}}, nil, nil
 		},
 	}
 }

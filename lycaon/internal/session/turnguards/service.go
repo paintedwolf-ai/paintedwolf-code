@@ -5,7 +5,6 @@ import (
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/platform"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -81,7 +80,6 @@ type PlanCloseoutChecker interface {
 }
 
 type Service struct {
-	PythonSource        func(context.Context, *api.Session) toolcontract.PythonSource
 	RecordTopology      func(context.Context, *api.Session) (recordrelations.Topology, error)
 	store               Sessions
 	progress            Progress
@@ -160,6 +158,7 @@ func (m *Service) ProgramTable(ctx context.Context, profileID, surfaceID string)
 			return nil
 		}
 		filter.ProjectID = sess.ProjectID
+		filter.RecordWriteMode = recordrelations.WriteModeFor(sess.Mode == api.SessionModeAsk)
 		if filter.ProjectDir, err = m.Workspace.ActivePath(ctx, sess); err != nil {
 			return nil
 		}

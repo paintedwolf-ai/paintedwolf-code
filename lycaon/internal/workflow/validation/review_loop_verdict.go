@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -101,17 +102,9 @@ func ParseVerdictClaims(def workflowdef.ReviewLoopDef, verdict map[string]string
 			seen[id] = struct{}{}
 			claims[i].ID = id
 			for j, ce := range c.CitedEvidence {
-				if strings.TrimSpace(ce.Handle) == "" && strings.TrimSpace(ce.Path) == "" {
-					return nil, fmt.Errorf("%s: verdict field %q claim %q cited_evidence[%d] requires handle or path",
-						policycode.SubmitVerdictInvalid, field, c.ID, j)
-				}
-				if ce.Line < 0 || (ce.Line > 0 && strings.TrimSpace(ce.Path) == "") {
-					return nil, fmt.Errorf("%s: verdict field %q claim %q cited_evidence[%d] line requires a path",
-						policycode.SubmitVerdictInvalid, field, c.ID, j)
-				}
-				if strings.TrimSpace(ce.Excerpt) != "" && strings.TrimSpace(ce.Path) == "" {
-					return nil, fmt.Errorf("%s: verdict field %q claim %q cited_evidence[%d] excerpt requires a path",
-						policycode.SubmitVerdictInvalid, field, c.ID, j)
+				if defect := reviewcoverage.CitationDefect(ce); defect != "" {
+					return nil, fmt.Errorf("%s: verdict field %q claim %q cited_evidence[%d] %s",
+						policycode.SubmitVerdictInvalid, field, c.ID, j, defect)
 				}
 			}
 		}

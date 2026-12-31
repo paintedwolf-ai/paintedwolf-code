@@ -9,26 +9,54 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
+// filteredChildBound ends a child whose call nobody answers; its test binary
+// prints every goroutine first.
+const filteredChildBound = 20 * time.Second
+
+// runFilteredChild runs the calling test again in a child that filters itself.
+func runFilteredChild(t *testing.T, env ...string) []byte {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*filteredChildBound)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.v", "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.timeout="+filteredChildBound.String())
+	cmd.Env = append(os.Environ(), env...)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("filtered child: %v (its bound: %v)\n%s", err, ctx.Err(), output)
+	}
+	return output
+}
+
+// filterOwnProcess applies the production filter to this process, which then
+// answers its own notified calls. Call answered once it has answered the last:
+// closing the listener makes the kernel refuse later ones, such as the files a
+// coverage build writes at exit, instead of leaving them waiting. A test that
+// fails closes it too, before the process ends.
+func filterOwnProcess(t *testing.T) (listener int, answered func()) {
+	t.Helper()
+	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+		t.Fatalf("no new privileges: %v", err)
+	}
+	listener, err := applySeccomp()
+	if err != nil {
+		t.Fatalf("apply production filter: %v", err)
+	}
+	answered = sync.OnceFunc(func() { _ = unix.Close(listener) })
+	t.Cleanup(answered)
+	return listener, answered
+}
+
 func TestAppliedSocketCreationFloor(t *testing.T) {
 	if os.Getenv("PW_TEST_APPLIED_SOCKET_FILTER") != "1" {
 		ackPath := filepath.Join(t.TempDir(), "applied-socket-ack")
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+regexp.QuoteMeta(t.Name())+"$")
-		cmd.Env = append(os.Environ(),
-			"PW_TEST_APPLIED_SOCKET_FILTER=1",
-			"PW_TEST_APPLIED_SOCKET_ACK="+ackPath,
-		)
-		output, err := cmd.CombinedOutput()
-		cancel()
-		if err != nil {
-			t.Fatalf("applied filter subprocess: %v\n%s", err, output)
-		}
+		output := runFilteredChild(t, "PW_TEST_APPLIED_SOCKET_FILTER=1", "PW_TEST_APPLIED_SOCKET_ACK="+ackPath)
 		ack, readErr := os.ReadFile(ackPath)
 		if readErr != nil || string(ack) != "completed" {
 			t.Fatalf("applied filter subprocess did not record completion ack: err=%v ack=%q\n%s", readErr, string(ack), output)
@@ -41,13 +69,7 @@ func TestAppliedSocketCreationFloor(t *testing.T) {
 		t.Fatalf("open completion ack: %v", err)
 	}
 	// This child owns its filter; no restriction touches the test runner.
-	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
-		t.Fatalf("no new privileges: %v", err)
-	}
-	listener, err := applySeccomp()
-	if err != nil {
-		t.Fatalf("apply production filter: %v", err)
-	}
+	_, answered := filterOwnProcess(t)
 	for _, flags := range []int{0, unix.SOCK_CLOEXEC, unix.SOCK_NONBLOCK, unix.SOCK_CLOEXEC | unix.SOCK_NONBLOCK} {
 		for _, kind := range []int{unix.SOCK_DGRAM, unix.SOCK_RAW} {
 			fd, err := unix.Socket(unix.AF_UNIX, kind|flags, 0)
@@ -96,7 +118,7 @@ func TestAppliedSocketCreationFloor(t *testing.T) {
 		_ = unix.Close(pair[0])
 		_ = unix.Close(pair[1])
 	}
-	_ = unix.Close(listener)
+	answered()
 	if _, err := ack.WriteString("completed"); err != nil {
 		t.Fatalf("write completion ack: %v", err)
 	}

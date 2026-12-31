@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -68,6 +69,9 @@ func loadPromotionSiblings(s *MergeService, ctx context.Context, projectID, sess
 }
 
 func readSiblingChanges(s *MergeService, ctx context.Context, task *api.WorkerTask, add func(layeredfs.QualifiedPath)) error {
+	if task.WorkspaceKind == api.WorkerWorkspaceKindUnreadable {
+		return jobstate.ErrUnreadableAssignment
+	}
 	result, err := OpenPromoteResult(ctx, task, s.taskRootRefs(ctx, task))
 	if err != nil {
 		return err

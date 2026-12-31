@@ -108,6 +108,9 @@ func (s *Service) plannedWorkers(ctx context.Context, actor workerrecords.Actor)
 	}
 	var planned []workerrecords.Worker
 	for _, w := range workers {
+		if w.ClosedAt == "" && w.Damage != nil {
+			return nil, w.Damage
+		}
 		if w.ClosedAt == "" && (w.BlueprintPath != "" || len(w.Criteria) > 0) {
 			planned = append(planned, w)
 		}
@@ -232,6 +235,9 @@ func (s *Service) SessionWorkIDs(ctx context.Context, sessionID string) ([]strin
 	}
 	var out []string
 	for _, w := range workers {
+		if w.ClosedAt == "" && w.Damage != nil {
+			return nil, w.Damage
+		}
 		if w.ClosedAt != "" || (w.BlueprintPath == "" && len(w.Criteria) == 0 && w.WorkflowWorkID == "") {
 			continue
 		}

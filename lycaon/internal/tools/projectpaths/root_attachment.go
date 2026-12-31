@@ -44,6 +44,19 @@ func declinedRootReject(tctx tools.ToolContext, modelPath string, cause error) e
 	return nil
 }
 
+// staleVariableReject refuses a $name/path whose folder was removed or renamed.
+func staleVariableReject(tctx tools.ToolContext, modelPath string) error {
+	name, _, ok := projectroot.ParseVariablePrefix(modelPath)
+	if !ok {
+		return nil
+	}
+	retired, stale := tctx.Source.RootHistory.StaleVariable(tctx.Source.Roots, name)
+	if !stale {
+		return nil
+	}
+	return tools.RootNotAttachedReject(tctx, modelPath, retired)
+}
+
 // rootResolveErr maps a root resolution failure: retired and unknown labels
 // through declinedRootReject, everything else through mapResolveErr.
 func rootResolveErr(tctx tools.ToolContext, err error, modelPath string) error {

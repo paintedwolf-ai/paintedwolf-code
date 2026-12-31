@@ -91,7 +91,8 @@ func (s *GroundingService) evaluateFinding(ctx context.Context, sessionID, summa
 	if err != nil {
 		return guidance.FindingGroundingEval{}, ev, err
 	}
-	return guidance.EvaluateFindingSummary(tctx.ActiveRootPath(), summary, ref, ev), ev, nil
+	roots := evidence.CitationRoots{ProjectDir: tctx.ActiveRootPath(), Roots: tctx.Source.Roots, ActiveRootID: tctx.Source.ActiveRootID}
+	return guidance.EvaluateFindingSummary(roots, summary, ref, ev), ev, nil
 }
 
 func (s *GroundingService) escalated(sessionID string) bool {

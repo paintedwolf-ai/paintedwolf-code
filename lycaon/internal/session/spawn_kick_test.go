@@ -127,8 +127,8 @@ func TestSpawnChildInjectsWorkerKick(t *testing.T) {
 	if engine.kickName != "worker-task-started" {
 		t.Fatalf("recorded kick name = %q want worker-task-started", engine.kickName)
 	}
-	if engine.kickData["agent_type"] != orchestration.ProfileImplementer || engine.kickData["leg_id"] != "leg-99" || engine.kickData["phase_id"] != "implement" {
-		t.Fatalf("worker kick data = %+v, want agent_type=%q leg_id=leg-99 phase_id=implement", engine.kickData, orchestration.ProfileImplementer)
+	if engine.kickData["agent_type"] != orchestration.ProfileImplementer {
+		t.Fatalf("worker kick data = %+v, want agent_type=%q", engine.kickData, orchestration.ProfileImplementer)
 	}
 }
 
@@ -168,8 +168,8 @@ func TestSpawnChildInjectsImplementModeWorkerKick(t *testing.T) {
 	if strings.Contains(kickText, "CompletionCriteria") || strings.Contains(kickText, "leg ``") {
 		t.Fatalf("implement-mode kick must not reference workflow leg metadata: %q", kickText)
 	}
-	if engine.kickData["agent_type"] != orchestration.ProfilePathExplorer || engine.kickData["leg_id"] != "" || engine.kickData["phase_id"] != "" {
-		t.Fatalf("no-builder worker kick data = %+v, want agent_type=%q with empty leg_id/phase_id", engine.kickData, orchestration.ProfilePathExplorer)
+	if engine.kickData["agent_type"] != orchestration.ProfilePathExplorer {
+		t.Fatalf("no-builder worker kick data = %+v, want agent_type=%q", engine.kickData, orchestration.ProfilePathExplorer)
 	}
 }
 

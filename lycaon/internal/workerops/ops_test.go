@@ -174,7 +174,7 @@ func (f *fixture) instruct(t *testing.T, opID string, in workerops.Instruction, 
 	if in.RoundCheck == workerops.RoundCheckUnreadable {
 		rounds := f.observedRounds
 		if rounds == nil {
-			aff, err := f.svc.Reader.SessionAffordances(t.Context(), f.coord, workerops.AffordanceScope{})
+			aff, err := f.svc.Reader.SessionAffordances(t.Context(), f.coord, time.Time{})
 			testutil.FailErr(t, "observe worker roster", err)
 			rounds = aff.ObservedRounds
 		}
@@ -195,7 +195,7 @@ func op(id string) workerrecords.Op { return workerrecords.Op{ID: id} }
 func TestInstructStartsARoundAndAccountsForTheResult(t *testing.T) {
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
-	if v := f.state(t); v.State != workerstate.Delivered || v.Reason != workerstate.ReasonUnaccounted {
+	if v := f.state(t); v.State != api.WorkerStateDelivered || v.Reason != workerstate.ReasonUnaccounted {
 		t.Fatalf("before = %+v", v)
 	}
 	receipt, err := f.instruct(t, "instruct-1", workerops.Instruction{
@@ -213,7 +213,7 @@ func TestInstructStartsARoundAndAccountsForTheResult(t *testing.T) {
 	if w.AgentType != "implementer" || w.ScopeMode != "write" || w.Charter.Goal != "Fix the parser" || w.ChildSessionID != "child" {
 		t.Fatalf("worker = %+v", w)
 	}
-	if v := f.state(t); v.State != workerstate.Working || v.Reason != workerstate.ReasonQueued {
+	if v := f.state(t); v.State != api.WorkerStateWorking || v.Reason != workerstate.ReasonQueued {
 		t.Fatalf("after = %+v", v)
 	}
 }
@@ -260,23 +260,23 @@ func TestInstructRefusalsFollowState(t *testing.T) {
 	cases := []struct {
 		name  string
 		setup func(*testing.T, *fixture)
-		state workerstate.State
+		state api.WorkerState
 	}{
 		{"asking", func(t *testing.T, f *fixture) {
 			f.job(t, "job-1", api.WorkerStatusRunning, "")
 			_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 			testutil.FailErr(t, "admit", err)
 			f.dec["child"] = api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: "job-1", Question: "which?"}
-		}, workerstate.Asking},
+		}, api.WorkerStateAsking},
 		{"waiting", func(t *testing.T, f *fixture) {
 			f.waitingJob(t, "job-1")
 			_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 			testutil.FailErr(t, "admit", err)
-		}, workerstate.Waiting},
+		}, api.WorkerStateWaiting},
 		{"closed", func(t *testing.T, f *fixture) {
 			_, err := f.records.Close(t.Context(), f.coord, op("close"), f.workerID, "withdrawn")
 			testutil.FailErr(t, "close", err)
-		}, workerstate.Closed},
+		}, api.WorkerStateClosed},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -284,7 +284,7 @@ func TestInstructRefusalsFollowState(t *testing.T) {
 			tc.setup(t, f)
 			_, err := f.instruct(t, "instruct", workerops.Instruction{Worker: "surveyor", Instructions: "go"}, f.enqueue("job-x"))
 			var refusal *workerops.Refusal
-			if tc.state == workerstate.Closed {
+			if tc.state == api.WorkerStateClosed {
 				// A closed worker no longer resolves by name for new work.
 				if refusal == nil && err == nil {
 					t.Fatal("closed worker instructed")
@@ -311,7 +311,7 @@ func TestAgentChangeRefusedWithOpenChanges(t *testing.T) {
 	if d.ChangeState != workerrecords.ChangeShelved || d.AccountedAt == "" {
 		t.Fatalf("disposition = %+v", d)
 	}
-	if v := f.state(t); v.State != workerstate.Idle || !v.Admits(workerstate.OpPromote) || v.Admits(workerstate.OpShelve) {
+	if v := f.state(t); v.State != api.WorkerStateIdle || !v.Admits(workerstate.OpPromote) || v.Admits(workerstate.OpShelve) {
 		t.Fatalf("after shelving = %+v", v)
 	}
 	_, err = f.instruct(t, "to-read", workerops.Instruction{Worker: "surveyor", Instructions: "survey", AgentType: "repo-researcher"}, f.enqueue("job-3"))
@@ -328,7 +328,7 @@ func TestShelveNeedsChanges(t *testing.T) {
 	f.round(t, "job-1", "complete", "")
 	_, err := f.svc.Shelve(t.Context(), f.coord, op("shelve-none"), "result-job-1", "later")
 	var refusal *workerops.Refusal
-	if !errors.As(err, &refusal) || refusal.View.State != workerstate.Delivered {
+	if !errors.As(err, &refusal) || refusal.View.State != api.WorkerStateDelivered {
 		t.Fatalf("shelving with nothing open: err = %v", err)
 	}
 	_, err = f.instruct(t, "to-write", workerops.Instruction{Worker: "surveyor", Instructions: "implement", AgentType: "implementer"}, f.enqueue("job-2"))
@@ -411,7 +411,7 @@ func TestLatestResultJobAndDeliveredCount(t *testing.T) {
 	if _, ok, err := f.svc.Reader.LatestResultJob(t.Context(), f.coord, "surveyor"); ok || err != nil {
 		t.Fatalf("before any result: ok=%v err=%v", ok, err)
 	}
-	if n, err := f.svc.Reader.CountState(t.Context(), f.coord, workerstate.Delivered); n != 0 || err != nil {
+	if n, err := f.svc.Reader.CountState(t.Context(), f.coord, api.WorkerStateDelivered); n != 0 || err != nil {
 		t.Fatalf("delivered before any result = %d, %v", n, err)
 	}
 	f.round(t, "job-1", "complete", "")
@@ -419,7 +419,7 @@ func TestLatestResultJobAndDeliveredCount(t *testing.T) {
 	if !ok || err != nil || job != "job-1" {
 		t.Fatalf("latest result job = %q ok=%v err=%v", job, ok, err)
 	}
-	if n, err := f.svc.Reader.CountState(t.Context(), f.coord, workerstate.Delivered); n != 1 || err != nil {
+	if n, err := f.svc.Reader.CountState(t.Context(), f.coord, api.WorkerStateDelivered); n != 1 || err != nil {
 		t.Fatalf("delivered = %d, %v", n, err)
 	}
 	if _, ok, err := f.svc.Reader.LatestResultJob(t.Context(), f.coord, "nobody"); ok || err != nil {
@@ -431,11 +431,11 @@ func TestLatestResultJobAndDeliveredCount(t *testing.T) {
 // question, or nothing more once its round is recorded.
 func TestHeldRoundSaysWhatItWaitsFor(t *testing.T) {
 	for reason, want := range map[workerstate.HoldReason]struct {
-		state  workerstate.State
+		state  api.WorkerState
 		reason workerstate.Reason
 	}{
-		workerstate.HeldByPause:     {workerstate.Waiting, workerstate.ReasonRunPaused},
-		workerstate.HeldForDecision: {workerstate.Asking, workerstate.ReasonNone},
+		workerstate.HeldByPause:     {api.WorkerStateWaiting, workerstate.ReasonRunPaused},
+		workerstate.HeldForDecision: {api.WorkerStateAsking, workerstate.ReasonNone},
 	} {
 		t.Run(string(reason), func(t *testing.T) {
 			f := newFixture(t)
@@ -458,8 +458,19 @@ func TestLostChildSessionMakesTheWorkerUnusable(t *testing.T) {
 		t.Fatalf("a worker with its session was unusable: %+v", v)
 	}
 	f.deleteChat(t)
-	if v := f.state(t); v.State != workerstate.Closed || v.Reason != workerstate.ReasonSessionUnusable {
+	if v := f.state(t); v.State != api.WorkerStateClosed || v.Reason != workerstate.ReasonSessionUnusable {
 		t.Fatalf("after losing the child session: %+v", v)
+	}
+}
+
+// A round can end before its chat exists. Its worker cannot be instructed.
+func TestASettledRoundWithoutAChatMakesTheWorkerUnusable(t *testing.T) {
+	f := newFixture(t)
+	f.round(t, "job-1", "complete", "")
+	_, err := f.db.ExecContext(t.Context(), `UPDATE workers SET child_session_id = NULL WHERE id = ?`, f.workerID)
+	testutil.FailErr(t, "remove the chat", err)
+	if v := f.state(t); v.State != api.WorkerStateClosed || v.Reason != workerstate.ReasonSessionUnusable {
+		t.Fatalf("worker without a chat = %+v", v)
 	}
 }
 
@@ -488,20 +499,19 @@ func (f *fixture) settleStop(t *testing.T, jobID string) {
 // the waiting worker cancels that round first, so the worker can close.
 func TestWaitingOnAPrerequisiteAndWithdrawal(t *testing.T) {
 	f := newFixture(t)
-	f.job(t, "producer-job", api.WorkerStatusRunning, "")
 	f.job(t, "job-1", api.WorkerStatusPending, "")
 	f.jobs["job-1"].AfterWorkers = []string{"producer-job"}
+	f.jobs["job-1"].Dependencies = []api.WorkerDependency{{WorkerID: "producer-job", State: api.WorkerDependencyStateWaiting}}
 	_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit", err)
-	if v := f.state(t); v.State != workerstate.Waiting {
+	if v := f.state(t); v.State != api.WorkerStateWaiting {
 		t.Fatalf("before the producer delivers: %+v", v)
 	}
-	f.jobs["producer-job"].Status = api.WorkerStatusComplete
-	f.jobs["producer-job"].Result = &api.WorkerResult{Status: "complete"}
-	if v := f.state(t); v.State != workerstate.Working || v.Reason != workerstate.ReasonQueued {
+	f.jobs["job-1"].Dependencies[0].State = api.WorkerDependencyStateReady
+	if v := f.state(t); v.State != api.WorkerStateWorking || v.Reason != workerstate.ReasonQueued {
 		t.Fatalf("once the producer delivered: %+v", v)
 	}
-	f.jobs["producer-job"].Status = api.WorkerStatusRunning
+	f.jobs["job-1"].Dependencies[0].State = api.WorkerDependencyStateUnreadable
 	var cancelled []string
 	stop, err := f.svc.Stop(t.Context(), f.coord, op("withdraw"), "surveyor", "", func(_ context.Context, jobID string) error {
 		cancelled = append(cancelled, jobID)
@@ -512,8 +522,58 @@ func TestWaitingOnAPrerequisiteAndWithdrawal(t *testing.T) {
 	if !stop.Withdrawn || len(cancelled) != 1 || cancelled[0] != "job-1" {
 		t.Fatalf("stop = %+v cancelled = %v", stop, cancelled)
 	}
-	if v := f.state(t); v.State != workerstate.Closed {
+	if v := f.state(t); v.State != api.WorkerStateClosed {
 		t.Fatalf("after withdrawal: %+v", v)
+	}
+}
+
+// unreadJob is a store in which one job cannot be read.
+type unreadJob struct {
+	jobs
+	id string
+}
+
+func (j unreadJob) Get(id string) (*api.WorkerTask, bool) {
+	if id == j.id {
+		return nil, false
+	}
+	return j.jobs.Get(id)
+}
+
+func (j unreadJob) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+	if id == j.id {
+		return nil, false, errors.New("job unreadable")
+	}
+	return j.jobs.ReadTask(ctx, id)
+}
+
+// Reading the dependent captures its prerequisites. Another lookup could
+// observe a different producer round.
+func TestRoundUsesOnlyTheDependentObservation(t *testing.T) {
+	f := newFixture(t)
+	f.job(t, "job-1", api.WorkerStatusPending, "")
+	f.jobs["job-1"].AfterWorkers = []string{"producer-job"}
+	f.jobs["job-1"].Dependencies = []api.WorkerDependency{{WorkerID: "producer-job", State: api.WorkerDependencyStateReady}}
+	_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
+	testutil.FailErr(t, "admit", err)
+	w, err := f.records.Worker(t.Context(), f.coord, f.workerID)
+	testutil.FailErr(t, "worker", err)
+	reader := f.svc.Reader
+	reader.Jobs = unreadJob{jobs: f.jobs, id: "job-1"}
+	if snap, err := reader.Read(t.Context(), f.coord, w); err == nil {
+		t.Fatalf("with dependent unread the worker is %+v", snap.View)
+	}
+	reader.Jobs = unreadJob{jobs: f.jobs, id: "producer-job"}
+	snap, err := reader.Read(t.Context(), f.coord, w)
+	testutil.FailErr(t, "read observed dependency", err)
+	if v := snap.View; v.State != api.WorkerStateWorking || v.Reason != workerstate.ReasonQueued {
+		t.Fatalf("with an observed ready producer: %+v", v)
+	}
+	f.jobs["job-1"].Dependencies[0].State = api.WorkerDependencyStateUnreadable
+	snap, err = reader.Read(t.Context(), f.coord, w)
+	testutil.FailErr(t, "read damaged dependency", err)
+	if v := snap.View; v.State != api.WorkerStateWaiting || v.Reason != workerstate.ReasonPrerequisite {
+		t.Fatalf("with a damaged producer: %+v", v)
 	}
 }
 
@@ -619,7 +679,7 @@ func TestReadBoundedParityAndHistoryPagedBounds(t *testing.T) {
 	if gotJob, ok, err := f.svc.Reader.LatestResultJob(t.Context(), f.coord, "surveyor"); err != nil || !ok || gotJob != "job-44" {
 		t.Fatalf("LatestResultJob = %q ok=%v err=%v", gotJob, ok, err)
 	}
-	if n, err := f.svc.Reader.CountState(t.Context(), f.coord, workerstate.Delivered); err != nil || n != 1 {
+	if n, err := f.svc.Reader.CountState(t.Context(), f.coord, api.WorkerStateDelivered); err != nil || n != 1 {
 		t.Fatalf("CountState delivered = %d err=%v", n, err)
 	}
 

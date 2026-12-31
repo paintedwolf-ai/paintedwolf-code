@@ -21,7 +21,6 @@ var declaredReaderFactScalarNames = []string{
 	"can_request_git_commit",
 	"can_request_git_read",
 	"can_spawn_implementer",
-	"can_spawn_web_research",
 	"can_spawn_workers",
 	"caps.vision",
 	"card_may_dispatch",
@@ -125,7 +124,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"can_request_git_commit":              {Name: "can_request_git_commit", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and Git staging and commit forms are loadable via request_tools."},
 	"can_request_git_read":                {Name: "can_request_git_read", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and Git inspection forms are loadable via request_tools."},
 	"can_spawn_implementer":               {Name: "can_spawn_implementer", Type: "bool", States: "The active spawn roster includes at least one mutation-capable worker."},
-	"can_spawn_web_research":              {Name: "can_spawn_web_research", Type: "bool", States: "The active spawn roster includes at least one external web-research worker."},
 	"can_spawn_workers":                   {Name: "can_spawn_workers", Type: "bool", States: "At least one worker agent is spawnable in the active roster."},
 	"caps.vision":                         {Name: "caps.vision", Type: "bool", States: "The active model accepts image inputs."},
 	"card_may_dispatch":                   {Name: "card_may_dispatch", Type: "bool", States: "The surface card can dispatch worker tasks."},
@@ -260,7 +258,6 @@ var (
 	ReaderFactCanRequestGitCommit             = ReaderScalarKey[bool]{Name: "can_request_git_commit", Type: "bool"}
 	ReaderFactCanRequestGitRead               = ReaderScalarKey[bool]{Name: "can_request_git_read", Type: "bool"}
 	ReaderFactCanSpawnImplementer             = ReaderScalarKey[bool]{Name: "can_spawn_implementer", Type: "bool"}
-	ReaderFactCanSpawnWebResearch             = ReaderScalarKey[bool]{Name: "can_spawn_web_research", Type: "bool"}
 	ReaderFactCanSpawnWorkers                 = ReaderScalarKey[bool]{Name: "can_spawn_workers", Type: "bool"}
 	ReaderFactCapsVision                      = ReaderScalarKey[bool]{Name: "caps.vision", Type: "bool"}
 	ReaderFactCardMayDispatch                 = ReaderScalarKey[bool]{Name: "card_may_dispatch", Type: "bool"}

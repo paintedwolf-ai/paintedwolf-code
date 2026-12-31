@@ -1,10 +1,14 @@
 package policyindex
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
@@ -18,10 +22,58 @@ import (
 const maxObservedScopes = 64
 
 type scopeMemory struct {
+	// settling serializes the turning of reached paths into scopes.
+	settling sync.Mutex
 	mu       sync.Mutex
 	intentID string
-	scopes   []agentpolicy.Scope
-	limit    *scopeLimitError
+	// reached holds paths that were only read. Their policies matter to the
+	// next request or mutation, which resolves them together.
+	reached map[agentpolicy.Scope]struct{}
+	scopes  []agentpolicy.Scope
+	limit   *scopeLimitError
+}
+
+func (m *Service) scopeMemory(sessionID string) *scopeMemory {
+	state, _ := m.observed.LoadOrStore(sessionID, &scopeMemory{})
+	return state
+}
+
+// noteReached records read paths without resolving their policies.
+func (m *Service) noteReached(sessionID string, scopes []agentpolicy.Scope) {
+	state := m.scopeMemory(sessionID)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.reached == nil {
+		state.reached = map[agentpolicy.Scope]struct{}{}
+	}
+	for _, scope := range scopes {
+		state.reached[scope] = struct{}{}
+	}
+}
+
+// settleReached resolves every noted path in one batch. Paths stay noted when
+// the batch is canceled or the session's folders cannot be determined.
+func (m *Service) settleReached(ctx context.Context, sess *api.Session) error {
+	state := m.scopeMemory(sess.ID)
+	state.settling.Lock()
+	defer state.settling.Unlock()
+	state.mu.Lock()
+	reached := state.reached
+	state.reached = nil
+	state.mu.Unlock()
+	if len(reached) == 0 {
+		return nil
+	}
+	scopes := slices.SortedFunc(maps.Keys(reached), func(a, b agentpolicy.Scope) int {
+		return cmp.Or(strings.Compare(a.RootID, b.RootID), strings.Compare(a.RootPath, b.RootPath), strings.Compare(a.Path, b.Path))
+	})
+	manifest, status, err := m.Current(ctx, sess, scopes)
+	if ctx.Err() != nil || status == "" {
+		m.noteReached(sess.ID, scopes)
+		return ctx.Err()
+	}
+	m.rememberScopes(sess.ID, jurisdictions(manifest, err))
+	return nil
 }
 
 // ObserveScopes resolves one reached batch and retains its policy jurisdictions.
@@ -36,10 +88,24 @@ func (m *Service) ObserveScopes(ctx context.Context, sessionID string, scopes []
 	if sess == nil {
 		return agentpolicy.Manifest{}, "", fmt.Errorf("policy observation session unavailable")
 	}
+	// Earlier reads settle first, so this batch keeps the higher priority.
+	if err := m.settleReached(ctx, sess); err != nil {
+		return agentpolicy.Manifest{}, "", err
+	}
 	manifest, status, err := m.Current(ctx, sess, scopes)
 	if ctx.Err() != nil {
 		return manifest, status, ctx.Err()
 	}
+	if limit := m.rememberScopes(sessionID, jurisdictions(manifest, err)); limit != nil {
+		status = StatusScopeLimit
+		err = errors.Join(err, limit)
+	}
+	return manifest, status, err
+}
+
+// jurisdictions names the folder of each applicable policy and each scope whose
+// policy could not be read.
+func jurisdictions(manifest agentpolicy.Manifest, err error) []agentpolicy.Scope {
 	var remembered []agentpolicy.Scope
 	for _, file := range manifest.Files {
 		path := filepath.ToSlash(filepath.Dir(file.Path))
@@ -53,15 +119,11 @@ func (m *Service) ObserveScopes(ctx context.Context, sessionID string, scopes []
 			remembered = append(remembered, failure.Scope)
 		}
 	}
-	if limit := m.rememberScopes(sessionID, uniqueScopes(remembered)); limit != nil {
-		status = StatusScopeLimit
-		err = errors.Join(err, limit)
-	}
-	return manifest, status, err
+	return uniqueScopes(remembered)
 }
 
 func (m *Service) rememberScopes(sessionID string, fresh []agentpolicy.Scope) *scopeLimitError {
-	state, _ := m.observed.LoadOrStore(sessionID, &scopeMemory{})
+	state := m.scopeMemory(sessionID)
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	state.limit = nil
@@ -94,6 +156,10 @@ func (m *Service) ResolveCurrent(ctx context.Context, sess *api.Session, history
 		return Delivery{}, err
 	}
 	if !applies {
+		state := m.scopeMemory(sess.ID)
+		state.mu.Lock()
+		state.reached = nil
+		state.mu.Unlock()
 		return Delivery{Status: StatusDisabled}, nil
 	}
 	roots, err := m.sessionRoots(ctx, sess)
@@ -108,13 +174,18 @@ func (m *Service) ResolveCurrent(ctx context.Context, sess *api.Session, history
 		return m.unavailable(ctx, sess, err)
 	}
 	var scopes []agentpolicy.Scope
-	state, _ := m.observed.LoadOrStore(sess.ID, &scopeMemory{})
+	state := m.scopeMemory(sess.ID)
 	intent, _ := api.LastUserIntentMessage(history)
 	state.mu.Lock()
 	if state.intentID != intent.ID {
-		state.intentID, state.scopes = intent.ID, nil
+		state.intentID, state.scopes, state.reached = intent.ID, nil, nil
 		state.limit = nil
 	}
+	state.mu.Unlock()
+	if err := m.settleReached(ctx, sess); err != nil {
+		return Delivery{}, err
+	}
+	state.mu.Lock()
 	scopes = append(scopes, state.scopes...)
 	limit := state.limit
 	state.mu.Unlock()

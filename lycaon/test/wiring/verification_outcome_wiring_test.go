@@ -227,7 +227,7 @@ func TestVerificationMixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 				},
 			},
 			{
-				// Uncited mid-turn note alongside the 2-file variant triggers note repair.
+				// The host attaches the failed gate's receipt to this uncited note.
 				text: func(modelcall.CompletionRequest) string { return "Full gate failed; running two-file variant." },
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
@@ -237,22 +237,6 @@ func TestVerificationMixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 							"command": "TMPDIR=./tmp sh two_file_variant.sh | verify p2",
 						},
 					}}
-				},
-			},
-			{
-				// Citation-only repair using pre-dispatch handle named in MID_TURN_NOTE_UNGROUNDED.
-				text: func(req modelcall.CompletionRequest) string {
-					tok := extractRepairToken(req)
-					var preHandle string
-					for i := len(req.Messages) - 1; i >= 0; i-- {
-						if strings.Contains(req.Messages[i].Content, "MID_TURN_NOTE_UNGROUNDED") {
-							if m := observedHandlesRE.FindStringSubmatch(req.Messages[i].Content); len(m) == 2 {
-								preHandle = strings.TrimRight(m[1], ",.")
-							}
-							break
-						}
-					}
-					return "[repair-note: " + tok + "]\nFull gate failed [" + preHandle + "]; running two-file variant."
 				},
 			},
 			{
@@ -309,7 +293,7 @@ func TestVerificationMixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 		msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 		testutil.FailErr(t, "get messages", err)
 		if notes := countAgentNotes(msgs); notes != 1 {
-			t.Fatalf("combined mid-turn repair expected 1 published note, got %d", notes)
+			t.Fatalf("expected 1 published note, got %d", notes)
 		}
 		closeout := lastAssistantCloseout(msgs)
 		if closeout == nil || closeout.CompletionReport == nil || closeout.CompletionReport.VerificationSummary == nil {

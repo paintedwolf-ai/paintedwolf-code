@@ -62,10 +62,10 @@ func TestBindResolverTakesNoNarrative(t *testing.T) {
 	testutil.FailErr(t, "parse host_bind_citation.go", err)
 
 	allowed := map[string]struct{}{
-		"string":              {},
-		"WorkerFindingInput":  {},
-		"evidence.Ledger":     {},
-		"evidence.Resolution": {},
+		"evidence.CitationRoots": {},
+		"WorkerFindingInput":     {},
+		"evidence.Ledger":        {},
+		"evidence.Resolution":    {},
 	}
 	targets := map[string]bool{"bindLooseCitation": true, "ledgerRecordsMatching": true}
 	seen := map[string]bool{}

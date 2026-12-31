@@ -69,6 +69,7 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 			writes.Preparers[name] = w.preparer
 		}
 	}
+	b.execution.Host.Executor.Metadata.SetRecordServices(b.sessions.Records.Serves)
 	b.execution.Host.Executor.Records.SetWrites(writes)
 	return nil
 }

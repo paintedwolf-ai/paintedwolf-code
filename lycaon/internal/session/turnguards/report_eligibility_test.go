@@ -27,7 +27,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -132,7 +131,7 @@ func TestCheckReportEligibility_AssignmentAdoptionUsesStructuredFacts(t *testing
 		reading: workeroutcomes.ParentReading{
 			Known: true,
 			Workers: []workeroutcomes.WorkerReading{
-				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", Ordinal: 1, JobID: "j1"}, State: workerstate.Delivered, OutcomeStatus: "partial", Unaccounted: true},
+				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", Ordinal: 1, JobID: "j1"}, State: api.WorkerStateDelivered, OutcomeStatus: "partial", Unaccounted: true},
 			},
 		},
 	}
@@ -425,7 +424,7 @@ func TestCheckReportEligibility_WorkflowReportPhaseAccounting(t *testing.T) {
 			Workers: []workeroutcomes.WorkerReading{
 				{
 					Key:           workeroutcomes.WorkerRoundKey{WorkerID: "w-survey", Ordinal: 1, JobID: "job-survey-1"},
-					State:         workerstate.Idle,
+					State:         api.WorkerStateIdle,
 					OutcomeStatus: "complete",
 					Accounted:     true,
 				},
@@ -445,7 +444,7 @@ func TestCheckReportEligibility_WorkflowReportPhaseAccounting(t *testing.T) {
 			Workers: []workeroutcomes.WorkerReading{
 				{
 					Key:             workeroutcomes.WorkerRoundKey{WorkerID: "w-late", Ordinal: 1, JobID: "job-late-1"},
-					State:           workerstate.Delivered,
+					State:           api.WorkerStateDelivered,
 					OutcomeStatus:   "complete",
 					Unaccounted:     true,
 					UnaccountedJobs: []string{"job-late-1"},
@@ -623,9 +622,9 @@ func TestRefusedBlockedReportNamesTheWorkThatHoldsIt(t *testing.T) {
 	seen := map[string]string{}
 	for name, reading := range map[string]workeroutcomes.ParentReading{
 		"undecided changes":   {PendingOverlayJobs: []string{"j1"}},
-		"a worker's question": {Workers: []workeroutcomes.WorkerReading{{Key: key, State: workerstate.Asking}}},
-		"a running worker":    {Workers: []workeroutcomes.WorkerReading{{Key: key, State: workerstate.Working}}},
-		"an unread result":    {Workers: []workeroutcomes.WorkerReading{{Key: key, State: workerstate.Delivered, Unaccounted: true}}},
+		"a worker's question": {Workers: []workeroutcomes.WorkerReading{{Key: key, State: api.WorkerStateAsking}}},
+		"a running worker":    {Workers: []workeroutcomes.WorkerReading{{Key: key, State: api.WorkerStateWorking}}},
+		"an unread result":    {Workers: []workeroutcomes.WorkerReading{{Key: key, State: api.WorkerStateDelivered, Unaccounted: true}}},
 	} {
 		reading.Known, reading.Generation = true, 1
 		svc, sess, _ := newEligibilityTestService(t, stubParentState{reading: reading}, progress.Snapshot{}.WithDocumentVersion(1))

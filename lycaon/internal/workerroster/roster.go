@@ -36,7 +36,7 @@ type Row struct {
 	Agent                  string
 	ScopeMode              string
 	WorkspaceState         api.WorkerRosterWorkspaceState
-	State                  workerstate.State
+	State                  api.WorkerState
 	Reason                 workerstate.Reason
 	StateLabel             string
 	DispositionLabel       string
@@ -94,8 +94,9 @@ type Touches interface {
 
 // Source gathers rows for a coordinator session.
 type Source struct {
-	Reader  workerops.Reader
-	Touches Touches
+	Reader      workerops.Reader
+	Touches     Touches
+	Preparation func(jobID string) *api.WorkspacePreparation
 	// Shown records the questions each request frame shows.
 	Shown          *ShownQuestions
 	ChangedSummary func(jobID string) (*api.ChangedPathSummary, bool)
@@ -155,7 +156,7 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 // every open worker, plus any closed worker whose derived view still admits a
 // change decision (open or shelved changes).
 func listedOnRoster(view workerstate.View) bool {
-	if view.State != workerstate.Closed {
+	if view.State != api.WorkerStateClosed {
 		return true
 	}
 	return view.Admits(workerstate.OpPromote) || view.Admits(workerstate.OpReject) || view.Admits(workerstate.OpShelve)
@@ -259,20 +260,20 @@ func unreadableRow(w workerrecords.Worker) Row {
 
 // attentionRanks orders the states by how much they need the coordinator, the
 // most urgent first.
-var attentionRanks = map[workerstate.State]int{
-	workerstate.Asking: 0, workerstate.Recovering: 1, workerstate.Failed: 2, workerstate.Delivered: 3, workerstate.Closed: 4,
-	workerstate.Working: 5, workerstate.Waiting: 6, workerstate.Planned: 7, workerstate.Idle: 8,
+var attentionRanks = map[api.WorkerState]int{
+	api.WorkerStateAsking: 0, api.WorkerStateRecovering: 1, api.WorkerStateFailed: 2, api.WorkerStateDelivered: 3, api.WorkerStateClosed: 4,
+	api.WorkerStateWorking: 5, api.WorkerStateWaiting: 6, api.WorkerStatePlanned: 7, api.WorkerStateIdle: 8,
 }
 
 // AttentionRank returns the roster's attention rank for a listed worker state,
 // or (0, false) when state is not in the roster order.
-func AttentionRank(s workerstate.State) (int, bool) {
+func AttentionRank(s api.WorkerState) (int, bool) {
 	rank, ok := attentionRanks[s]
 	return rank, ok
 }
 
 // priority orders states by how much they need the coordinator.
-func priority(s workerstate.State) int {
+func priority(s api.WorkerState) int {
 	if rank, ok := AttentionRank(s); ok {
 		return rank
 	}
@@ -281,18 +282,8 @@ func priority(s workerstate.State) int {
 
 func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot) (Row, error) {
 	w := snap.Worker
-	var latestJob *api.WorkerTask
 	latest, hasLatest := snap.Latest()
-	if hasLatest && s.Reader.Jobs != nil {
-		job, found, readErr := s.Reader.Jobs.ReadTask(ctx, latest.JobID)
-		if readErr != nil {
-			return Row{}, readErr
-		}
-		if found {
-			latestJob = job
-		}
-	}
-	wsState, err := s.workspaceState(ctx, actor, snap, latestJob)
+	wsState, err := s.workspaceState(ctx, actor, snap)
 	if err != nil {
 		return Row{}, err
 	}
@@ -309,9 +300,9 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 	if hasLatest {
 		row.LatestJobID = latest.JobID
 		row.Round = int(latest.Ordinal)
-		if latestJob != nil {
-			row.ParkedReason = latestJob.ParkedReason
-			row.ParkedUntilAt = latestJob.ParkedUntilAt
+		if job := snap.LatestJob; job != nil {
+			row.ParkedReason = job.ParkedReason
+			row.ParkedUntilAt = job.ParkedUntilAt
 		}
 	}
 	unread, err := s.Reader.Records.Messages.UnreadCoordinatorCount(ctx, actor, w.ID)
@@ -334,7 +325,7 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 		return Row{}, err
 	}
 	row.About = about
-	if row.State == workerstate.Asking && s.Reader.Decisions != nil && w.ChildSessionID != "" {
+	if row.State == api.WorkerStateAsking && s.Reader.Decisions != nil && w.ChildSessionID != "" {
 		req, ok, err := s.Reader.Decisions.Get(ctx, w.ChildSessionID)
 		if err != nil {
 			return Row{}, err
@@ -359,10 +350,8 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 		d := snap.Dispositions[round.ResultID]
 		disp := workerrecords.ResultDisposition(d.Current(), round.FileResult, d.AccountedAt)
 		status := ""
-		if s.Reader.Jobs != nil {
-			if job, found := s.Reader.Jobs.Get(round.JobID); found && job != nil {
-				status = string(api.WorkerTaskLegStatus(*job))
-			}
+		if job := snap.LatestResultJob; job != nil {
+			status = string(api.WorkerTaskLegStatus(*job))
 		}
 		row.Result = &Result{Handle: round.ResultID, Status: status, Disposition: disp}
 		row.DispositionLabel = dispositionLabel(disp)
@@ -383,20 +372,25 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 		if s.Touches != nil {
 			read = append(read, s.Touches.Paths(round.JobID)...)
 		}
-		changed = append(changed, s.changedPaths(round.JobID)...)
+		paths, err := s.changedPaths(ctx, snap, round.JobID)
+		if err != nil {
+			return Row{}, err
+		}
+		changed = append(changed, paths...)
 	}
 	row.Read, row.Changed = bound(read), bound(changed)
 	return row, nil
 }
 
-func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot, latestJob *api.WorkerTask) (api.WorkerRosterWorkspaceState, error) {
-	if snap.Facts.Recovery != workerstate.NoRecovery || snap.View.State == workerstate.Recovering {
+func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot) (api.WorkerRosterWorkspaceState, error) {
+	if snap.Facts.Recovery != workerstate.NoRecovery {
 		return api.WorkerRosterWorkspaceStateRecovering, nil
 	}
 	prep, hadPrep, err := s.Reader.Records.LatestPreparation(ctx, actor, snap.Worker.ID)
 	if err != nil {
 		return "", err
 	}
+	latestJob := snap.LatestJob
 	latest, hasLatest := snap.Latest()
 	if hasLatest {
 		switch workerrecords.WorkspaceKindOf(latestJob) {
@@ -458,7 +452,7 @@ func latestActivityAt(snap workerops.Snapshot) string {
 	return best
 }
 
-func stateLabel(state workerstate.State, reason workerstate.Reason) string {
+func stateLabel(state api.WorkerState, reason workerstate.Reason) string {
 	base := strings.ReplaceAll(string(state), "_", " ")
 	if reason == "" {
 		return base
@@ -522,15 +516,30 @@ func (s Source) about(ctx context.Context, actor workerrecords.Actor, snap worke
 	return clip(snap.Worker.Charter.Goal), nil
 }
 
-func (s Source) changedPaths(jobID string) []string {
+func (s Source) changedPaths(ctx context.Context, snap workerops.Snapshot, jobID string) ([]string, error) {
 	if s.Reader.Jobs == nil {
-		return nil
+		return nil, nil
 	}
-	job, ok := s.Reader.Jobs.Get(jobID)
-	if !ok || job == nil || job.Result == nil || job.Result.ChangeReport == nil {
-		return nil
+	var job *api.WorkerTask
+	switch {
+	case snap.LatestJob != nil && snap.LatestJob.ID == jobID:
+		job = snap.LatestJob
+	case snap.LatestResultJob != nil && snap.LatestResultJob.ID == jobID:
+		job = snap.LatestResultJob
+	default:
+		earlier, ok, err := s.Reader.Jobs.ReadTask(ctx, jobID)
+		if ctx.Err() == nil && db.IsDamaged(err) {
+			return nil, nil
+		}
+		if err != nil || !ok {
+			return nil, err
+		}
+		job = earlier
 	}
-	return job.Result.ChangeReport.ChangedPaths
+	if job == nil || job.Result == nil || job.Result.ChangeReport == nil {
+		return nil, nil
+	}
+	return job.Result.ChangeReport.ChangedPaths, nil
 }
 
 // bound dedupes paths in first-seen order and keeps MaxPaths of them.

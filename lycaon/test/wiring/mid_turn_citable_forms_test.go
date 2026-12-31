@@ -14,15 +14,16 @@ import (
 
 var observedHandlesRE = regexp.MustCompile(`Observed handles: ([^\s,.]+)`)
 
-// Every command prints a handle, so text after one needs a citation, and what the
-// notice names resolves. A new request starts with nothing to cite again, even when an
-// earlier turn left evidence in the ledger.
+// Text after a command publishes with the host's reference to it. Text with no new
+// result is withheld, and what the notice names resolves. A new request starts with
+// nothing to cite again, even when an earlier turn left evidence in the ledger.
 func TestMidTurnRequirementFollowsWhatTheModelCanCite(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	var observed string
 	script := &CitableScriptLLM{Steps: []CitableStep{
 		{Command: "cat -n notes.txt"},
-		{Text: func(modelcall.CompletionRequest) string { return "Uncited after a file was delivered." }, Command: "echo one"},
+		{Text: func(modelcall.CompletionRequest) string { return "Uncited after a file was delivered." }, Tool: "recall"},
+		{Text: func(modelcall.CompletionRequest) string { return "Uncited with nothing new." }, Command: "echo one"},
 		{Text: func(req modelcall.CompletionRequest) string {
 			for _, msg := range req.Messages {
 				if match := observedHandlesRE.FindStringSubmatch(msg.Content); match != nil && strings.Contains(msg.Content, "MID_TURN_NOTE_UNGROUNDED") {
@@ -48,24 +49,27 @@ func TestMidTurnRequirementFollowsWhatTheModelCanCite(t *testing.T) {
 
 	msgs, err := h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "read messages", err)
-	var notes []string
+	var notes []wire.Message
 	var last wire.Message
 	for _, msg := range msgs {
 		if wire.IsAgentNoteMessage(msg) {
-			notes = append(notes, msg.Content)
+			notes = append(notes, msg)
 		}
 		if msg.Role == wire.MessageRoleAssistant && len(msg.ToolCalls) == 0 && !wire.IsAgentNoteMessage(msg) {
 			last = msg
 		}
 	}
 	if observed == "" {
-		t.Fatalf("the withheld notice named no handle; notes = %q", notes)
+		t.Fatalf("the withheld notice named no handle; notes = %+v", notes)
 	}
-	if len(notes) != 1 {
-		t.Fatalf("notes = %q, want the cited note", notes)
+	if len(notes) != 2 || notes[0].Content != "Uncited after a file was delivered." || !strings.Contains(notes[1].Content, "notes.txt#L2") {
+		t.Fatalf("notes = %+v, want the one after the file and the cited one", notes)
 	}
-	if strings.Contains(notes[0], "Uncited") || !strings.Contains(notes[0], "notes.txt#L2") {
-		t.Fatalf("cited note = %q", notes[0])
+	if g := notes[0].Grounding; g == nil || g.Traced || !g.HostAssembled || len(g.CitedEvidence) != 1 || g.CitedEvidence[0].Path != "notes.txt" {
+		t.Fatalf("attached grounding = %+v", g)
+	}
+	if g := notes[1].Grounding; g == nil || !g.Traced || g.HostAssembled {
+		t.Fatalf("cited grounding = %+v", g)
 	}
 	if last.Content != "Nothing here to cite yet." || last.Grounding == nil || !last.Grounding.EvidenceOptional || last.Grounding.HostAssembled {
 		t.Fatalf("closeout with nothing to cite = %q grounding %+v", last.Content, last.Grounding)

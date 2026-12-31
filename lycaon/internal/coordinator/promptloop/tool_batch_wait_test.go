@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 
@@ -289,6 +290,12 @@ func midTurnState(t *testing.T, surfaceID string) *promptLoopTurnState {
 	return st
 }
 
+// spokenBefore is earlier model text, so a following uncited text has only what
+// arrived after it to stand on.
+func spokenBefore() api.Message {
+	return api.Message{ID: "spoken", Role: api.MessageRoleAssistant, Content: "Said before."}
+}
+
 func midTurnUser() api.Message {
 	return api.Message{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "go"}
 }
@@ -334,9 +341,14 @@ func TestWaitAfterDispatchCannotLoop(t *testing.T) {
 			if _, ok := noteFor(history, "c0"); !ok {
 				t.Fatal("pre-evidence update did not publish")
 			}
-			history, parked := h.respond(t, history, publishingSurface, "c1", "Worker started, waiting.", "wait")
+			// The recall answers nothing citable, so the next text has no new result.
+			history, _ = h.respond(t, history, publishingSurface, "c1", "Worker started.", "recall")
+			if _, ok := noteFor(history, "c1"); !ok {
+				t.Fatal("the update after the dispatch did not publish")
+			}
+			history, parked := h.respond(t, history, publishingSurface, "c2", "Worker started, waiting.", "wait")
 			if parked {
-				t.Fatal("uncited update after a dispatch must not pass silently")
+				t.Fatal("an update with nothing behind it must not pass silently")
 			}
 			if len(h.notices) != 1 || h.notices[0] != strings.ToLower(policycode.MidTurnNoteUngrounded.String()) {
 				t.Fatalf("notices = %v", h.notices)
@@ -428,7 +440,7 @@ func TestPublicationPrecedesToolsAndToolsAlwaysRun(t *testing.T) {
 		friction int
 	}{
 		{name: "AC-MID-03 cited update commits before the tool", text: "Found it in [read#3:42].", observed: true, note: true},
-		{name: "AC-MID-04 uncited withholds and the tool runs", text: "Still looking.", observed: true, notice: policycode.MidTurnNoteUngrounded.String()},
+		{name: "AC-MID-04 uncited after a result commits before the tool", text: "Still looking.", observed: true, note: true},
 		{name: "AC-MID-05 invalid withholds and the tool runs", text: "See [read#9:1].", observed: true, notice: policycode.MidTurnNoteHandleUnground.String(), friction: 1},
 		{name: "AC-MID-13 parroted header is no text", text: "⟦D:model:internal_step_note⟧\n"},
 		{name: "AC-MID-13 empty step is ordinary", text: " \n"},
@@ -475,7 +487,7 @@ func TestNoteIsStoredBeforeItsCarrierShows(t *testing.T) {
 		want []string
 	}{
 		{name: "published text", text: "Found it in [read#3:42].", want: []string{"note", "carrier", "recall"}},
-		{name: "withheld text", text: "Still looking.", want: []string{"carrier", "recall"}},
+		{name: "withheld text", text: "See [read#9:1].", want: []string{"carrier", "recall"}},
 		{name: "no text", text: "", want: []string{"carrier", "recall"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -667,7 +679,7 @@ func TestUnreadableLedgerNeverPublishesAsExempt(t *testing.T) {
 func TestExhaustedRepairWithoutFactsPermitsSilentWait(t *testing.T) {
 	h := newMidTurnHarness(t, publishingSurface)
 	h.ledger.records = []evidence.Record{{Handle: "read#3", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "a.go", LineRanges: []evidence.LineRange{{Start: 1, End: 2}}}}
-	history := []api.Message{midTurnUser(), {ID: "t0", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#3"}, ToolResult: &api.ToolResult{Tool: "read"}}}
+	history := []api.Message{midTurnUser(), {ID: "t0", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#3"}, ToolResult: &api.ToolResult{Tool: "read"}}, spokenBefore()}
 	parked := false
 	for step := 0; !parked; step++ {
 		if step > limits.DefaultWaitVisibilityRepairs+1 {
@@ -696,11 +708,11 @@ func TestMidTurnAuditParsesTheScreenedRevision(t *testing.T) {
 	}
 	cases := []struct {
 		name, secret, text, want string
-		published                bool
+		traced                   bool
 	}{
-		{name: "redaction shifts the citation's span", secret: "s3cret", text: "The key s3cret lives at [read#1:2].", want: "The key [redacted] lives at [a.go:2](a.go#L2).", published: true},
-		{name: "screened command citation in running prose", secret: "s3cret", text: "The key s3cret was reported by [command#23].", want: "The key [redacted] was reported by.", published: true},
-		{name: "redaction removes the citation", secret: "read#1:2", text: "The key lives at [read#1:2]."},
+		{name: "redaction shifts the citation's span", secret: "s3cret", text: "The key s3cret lives at [read#1:2].", want: "The key [redacted] lives at [a.go:2](a.go#L2).", traced: true},
+		{name: "screened command citation in running prose", secret: "s3cret", text: "The key s3cret was reported by [command#23].", want: "The key [redacted] was reported by.", traced: true},
+		{name: "redaction removes the citation", secret: "read#1:2", text: "The key lives at [read#1:2].", want: "The key lives at [[redacted]]."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -718,11 +730,12 @@ func TestMidTurnAuditParsesTheScreenedRevision(t *testing.T) {
 			}
 			history, _ := h.respond(t, observed, publishingSurface, "c1", tc.text, "recall")
 			note, ok := noteFor(history, "c1")
-			if ok != tc.published {
-				t.Fatalf("published = %v, want %v: %+v", ok, tc.published, note)
+			if !ok || note.Content != tc.want || note.Grounding == nil {
+				t.Fatalf("note = %q grounding %+v, want %q", note.Content, note.Grounding, tc.want)
 			}
-			if tc.published && (note.Content != tc.want || note.Grounding == nil || !note.Grounding.Traced) {
-				t.Fatalf("note = %q grounding %+v, want %q traced", note.Content, note.Grounding, tc.want)
+			// Without its citation the text stands on the host's references.
+			if note.Grounding.Traced != tc.traced || note.Grounding.HostAssembled == tc.traced {
+				t.Fatalf("grounding = %+v, want traced %v", note.Grounding, tc.traced)
 			}
 		})
 	}
@@ -732,6 +745,7 @@ func TestMidTurnAuditParsesTheScreenedRevision(t *testing.T) {
 func TestHostProgressNoteProjectsAsHostData(t *testing.T) {
 	h := newMidTurnHarness(t, publishingSurface)
 	history, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c0", "Dispatching.", "task")
+	history = append(history, spokenBefore())
 	history, _ = h.respond(t, history, publishingSurface, "c1", "Uncited.", "wait")
 	history, parked := h.respond(t, history, publishingSurface, "c2", "Still uncited.", "wait")
 	if !parked {
@@ -779,7 +793,7 @@ func TestMidTurnTextAgainstTheCloseoutRepairBudget(t *testing.T) {
 			h := newMidTurnHarness(t, publishingSurface)
 			h.budget = closeouts.New(rootSessionStub{})
 			h.ledger.records = []evidence.Record{{Handle: "read#3", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "a.go", LineRanges: []evidence.LineRange{{Start: 1, End: 9}}}}
-			history := []api.Message{midTurnUser(), observed}
+			history := []api.Message{midTurnUser(), observed, spokenBefore()}
 			for step := range tc.steps {
 				history, _ = h.respond(t, history, publishingSurface, "c"+strconv.Itoa(step), tc.text, "recall")
 			}
@@ -814,7 +828,7 @@ func countNotices(h *midTurnHarness, code string) int {
 func TestWaitWorkspaceNoticeFiresOncePerDebt(t *testing.T) {
 	h := newMidTurnHarness(t, publishingSurface)
 	h.ledger.records = []evidence.Record{{Handle: "read#3", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "a.go", LineRanges: []evidence.LineRange{{Start: 1, End: 9}}}}
-	history := []api.Message{midTurnUser(), {ID: "t0", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#3"}, ToolResult: &api.ToolResult{Tool: "read"}}}
+	history := []api.Message{midTurnUser(), {ID: "t0", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#3"}, ToolResult: &api.ToolResult{Tool: "read"}}, spokenBefore()}
 	step := func(id, text string, wantParked bool, wantFallbacks int) {
 		t.Helper()
 		var parked bool
@@ -861,7 +875,7 @@ func TestHostProgressNoteAtMostOncePerIntent(t *testing.T) {
 	}
 	for cycle := range 6 {
 		history = append(history, api.Message{ID: "w" + strconv.Itoa(cycle), Role: api.MessageRoleUser, Visibility: api.MessageVisibilityInternal,
-			WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "w" + strconv.Itoa(cycle), AgentType: "explore", Status: "completed"}})
+			WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "w" + strconv.Itoa(cycle), AgentType: "explore", Status: "completed"}}, spokenBefore())
 		history, _ = h.respond(t, history, publishingSurface, "a"+strconv.Itoa(cycle), "Uncited, attempt "+strconv.Itoa(cycle), "wait")
 		history, _ = h.respond(t, history, publishingSurface, "b"+strconv.Itoa(cycle), "Uncited again "+strconv.Itoa(cycle), "wait")
 	}
@@ -871,9 +885,36 @@ func TestHostProgressNoteAtMostOncePerIntent(t *testing.T) {
 	// A new request is a new conversation with the person.
 	history = append(history, api.Message{ID: "u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "again"})
 	history, _ = h.respond(t, history, publishingSurface, "d0", "Dispatching.", "task")
+	history = append(history, spokenBefore())
 	history, _ = h.respond(t, history, publishingSurface, "d1", "Uncited.", "wait")
 	history, _ = h.respond(t, history, publishingSurface, "d2", "Uncited.", "wait")
 	if got := hostNotes(); got != 2 {
 		t.Fatalf("host notes after a new intent = %d", got)
+	}
+}
+
+// A note binds a mentioned path in its own session's areas and no other's.
+func TestMidTurnNoteBindsItsOwnSessionAreas(t *testing.T) {
+	h := newMidTurnHarness(t, publishingSurface)
+	h.loop.Model.Deps.SessionAreasFor = func(_ context.Context, id string) projectroot.SessionAreas {
+		if id == h.sess.ID {
+			return projectroot.SessionAreas{Scratch: "/tmp/pw-test/scratch/alpha"}
+		}
+		return projectroot.SessionAreas{}
+	}
+	mentioned := api.NavigationTarget{ProjectID: "p1", RootID: "outside", Path: "tmp/pw-test/scratch/alpha/report.json", EntryKind: api.NavigationEntryKindFile, FileID: "f1"}
+	other := mentioned
+	other.Path, other.FileID = "tmp/pw-test/scratch/alpha/unmentioned.json", "f2"
+	st := &promptLoopTurnState{output: modelOutputState{sourceContext: &api.SourceContext{Locations: []api.NavigationTarget{mentioned, other}}}}
+	for id, want := range map[string]int{h.sess.ID: 1, "another-session": 0} {
+		got := h.loop.Closeout.midTurnNoteSourceContext(t.Context(), id, "Checked $scratch/report.json.", st)
+		if got != nil {
+			n := len(got.Locations)
+			if n != want || n == 1 && got.Locations[0] != mentioned {
+				t.Fatalf("%s: locations = %+v, want %d", id, got.Locations, want)
+			}
+		} else if want != 0 {
+			t.Fatalf("%s: nothing bound", id)
+		}
 	}
 }

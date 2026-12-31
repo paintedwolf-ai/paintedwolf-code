@@ -41,7 +41,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -496,7 +495,7 @@ func (h *overlayDispositionHarness) runTool(t *testing.T, toolName, callID strin
 	var roster tools.TurnWorkerRoster
 	if toolName == InstructWorkerTool && h.ops != nil {
 		actor := workerrecords.Actor{SessionID: h.parent, Role: workerrecords.RoleCoordinator, PrincipalID: h.parent}
-		aff, err := h.ops.Reader.SessionAffordances(t.Context(), actor, workerops.AffordanceScope{})
+		aff, err := h.ops.Reader.SessionAffordances(t.Context(), actor, time.Time{})
 		testutil.FailErr(t, "observe worker roster", err)
 		roster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
 	}
@@ -1167,7 +1166,7 @@ func verifySupersededRosterAndDecision(t *testing.T, h *overlayDispositionHarnes
 	testutil.FailErr(t, "build roster", err)
 	foundOnRoster := false
 	for _, row := range roster.Rows {
-		if row.Name == "builder" && row.State == workerstate.Closed && row.Result != nil && row.Result.Handle == handle {
+		if row.Name == "builder" && row.State == api.WorkerStateClosed && row.Result != nil && row.Result.Handle == handle {
 			foundOnRoster = true
 		}
 	}

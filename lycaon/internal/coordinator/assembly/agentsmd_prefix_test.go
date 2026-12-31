@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/requestframe"
@@ -169,7 +170,7 @@ func TestProjectPolicyPrefixRequiresTrustedWholeMessage(t *testing.T) {
 	} {
 		msg := base
 		change(&msg)
-		if _, _, ok := projectPolicyLocation(msg); ok {
+		if _, _, ok := messageview.ProjectGuidanceFile(msg); ok {
 			t.Errorf("ineligible policy entered pre-history prefix: %+v", msg)
 		}
 	}

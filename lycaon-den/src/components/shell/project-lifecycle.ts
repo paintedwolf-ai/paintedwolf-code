@@ -2,7 +2,7 @@ import { withdrawNotice } from "../../notices/notice-store.ts";
 import { CLIENT_NOTICES } from "../../notices/client-notices.generated.ts";
 import { type ShellProps } from "./shell-scope.ts";
 import { createProjectRemovalReview } from "./ProjectRemovalDialog.tsx";
-import { createProjectRemoval } from "./project-removal.ts";
+import { createProjectRemoval, unreadableResultLabel } from "./project-removal.ts";
 import { createSignal } from "solid-js";
 import { invalidateContributionFrame } from "../../contributions/contribution-store.ts";
 import { forgetProjectThumbnail } from "../../home/thumbnail-store.ts";
@@ -98,11 +98,13 @@ export function formatForcedLifecycleMessage(
       : undefined,
   );
   const overlays = extractDependentLabels(record, "overlays", (item) =>
-    typeof item.overlay_id === "string" && item.overlay_id.trim()
-      ? item.overlay_id.trim()
-      : typeof item.job_id === "string" && item.job_id.trim()
-        ? item.job_id.trim()
-        : undefined,
+    item.unreadable === true && typeof item.worker === "string"
+      ? unreadableResultLabel(item.worker)
+      : typeof item.overlay_id === "string" && item.overlay_id.trim()
+        ? item.overlay_id.trim()
+        : typeof item.job_id === "string" && item.job_id.trim()
+          ? item.job_id.trim()
+          : undefined,
   );
   const parts = [
     [count("documents"), "open or unsaved file"],

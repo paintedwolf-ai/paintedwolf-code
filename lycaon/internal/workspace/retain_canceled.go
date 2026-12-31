@@ -66,11 +66,11 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 	var rec *recovery.InterruptedWorkingRecord
 	switch {
 	case err == nil:
-		rec, err = coord.PreserveChangedWorkingFiles(jobID, viewID, "changed paths of a canceled worker", changed)
+		rec, err = coord.PreserveChangedWorkingFiles(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID), viewID, "changed paths of a canceled worker", changed)
 	case ctx.Err() != nil:
 		// The caller gave up; this says nothing about the baseline.
 	default:
-		rec, err = coord.PreserveWholeWorkingTree(jobID, viewID, fmt.Sprintf("changes of a canceled worker could not be listed: %v", err), root)
+		rec, err = coord.PreserveWholeWorkingTree(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID), viewID, fmt.Sprintf("changes of a canceled worker could not be listed: %v", err), root)
 	}
 	if err != nil {
 		return nil, unresolvedRetention(jobID, viewID, root, err)
@@ -104,7 +104,7 @@ func (m *Manager) RecordUnkeptSpecials(ctx context.Context, jobID, root string) 
 	if err != nil {
 		return err
 	}
-	return m.recovery.RecordUnkeptSpecials(jobID, cmp.Or(strings.TrimSpace(meta.ViewID), jobID), meta.LastPublishedCheckpointID, specials)
+	return m.recovery.RecordUnkeptSpecials(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID), cmp.Or(strings.TrimSpace(meta.ViewID), jobID), meta.LastPublishedCheckpointID, specials)
 }
 
 // ReleaseSpaceReserve frees the room set aside for finishing a cancel on a full volume.
@@ -112,13 +112,13 @@ func (m *Manager) ReleaseSpaceReserve() bool {
 	return m.recovery != nil && m.recovery.ReleaseSpaceReserve()
 }
 
-// RecoveredWorkPaths returns any changed relative paths already preserved in
-// the recovery folder for jobID (for example, by startup view recovery).
-func (m *Manager) RecoveredWorkPaths(jobID string) ([]string, bool) {
+// RecoveredWorkPaths returns any changed relative paths of a round already preserved in
+// the recovery folder (for example, by startup view recovery).
+func (m *Manager) RecoveredWorkPaths(root, jobID string) ([]string, bool) {
 	if m == nil || m.recovery == nil || strings.TrimSpace(jobID) == "" {
 		return nil, false
 	}
-	records, err := m.recovery.ListInterruptedRecords(jobID)
+	records, err := m.recovery.ListInterruptedRecordsForRound(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID))
 	if err != nil || len(records) == 0 {
 		return nil, false
 	}

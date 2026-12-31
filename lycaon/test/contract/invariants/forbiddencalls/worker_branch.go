@@ -102,11 +102,11 @@ var workerBranchReferences = []invariants.Invariant{{
 		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_inspection.go:accountBranchFiles:VerifyDisposal", Reason: "checks every materialized file before release"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_inspection.go:InspectBranch:viewChanges", Reason: "selects the evidence for this use of the folder"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_inspection.go:InspectBranch:accountBranchFiles", Reason: "selects the evidence for this use of the folder"},
-		{Call: "check", Finding: "violation", Key: "internal/worker/branch_disposal.go:(*SQLStore).releaseFolder:releaseVerifiedBranch", Reason: "settles the last holder through workspace destruction under exclusive use"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/branch_disposal.go:branchDisposal.releaseFolder:releaseVerifiedBranch", Reason: "settles the last holder through workspace destruction under exclusive use"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_storage.go:(*Manager).PrepareFolderRelease:settleBranchRuntime", Reason: "closes the recorded runtime before the release transaction"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/reconcile_views.go:(*Manager).SettleBranchRuntime:settleBranchRuntime", Reason: "uses the same settlement for cancellation and sweeps"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/reconcile_views.go:(*Manager).settleBranchRuntime:releaseBranchRuntime", Reason: "settles the live adapter under the recorded view"},
-		{Call: "check", Finding: "violation", Key: "internal/worker/branch_disposal.go:(*SQLStore).releaseVerifiedBranch:ReleaseBranchReference", Reason: "withdraws only the checked reference and verifies the remaining holders in one transaction"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/branch_disposal.go:branchDisposal.releaseVerifiedBranch:ReleaseBranchReference", Reason: "withdraws only the checked reference and verifies the remaining holders in one transaction"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/evict.go:evictTree:removeVerifiedTree", Reason: "verifies the saved files under exclusive use"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/reconcile.go:reconcileStaleSandboxCandidate:sweepFolder", Reason: "rechecks references and settles the live project branch"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/reconcile_roots.go:removeUnownedBranch:sweepFolder", Reason: "rechecks references and settles the detached project branch"},
@@ -169,7 +169,7 @@ func checkBranchReferences(r *invariants.Run) {
 		{Pkg: workspace, Recv: "JobMeta", Name: "permitsCopyRemoval"},
 		{Pkg: internalPath + "layeredfs/adapter", Name: "RemoveAllForceWritable"},
 		{Pkg: records, Name: "ReleaseBranchReference"},
-		{Pkg: internalPath + "worker", Recv: "SQLStore", Name: "releaseVerifiedBranch"},
+		{Pkg: internalPath + "worker", Recv: "branchDisposal", Name: "releaseVerifiedBranch"},
 		{Pkg: workspace, Recv: "Manager", Name: "settleBranchRuntime"},
 		{Pkg: workspace, Recv: "Manager", Name: "releaseBranchRuntime"},
 		{Pkg: workspace, Name: "stageWorkerRemoval"},
@@ -321,7 +321,7 @@ func checkWorkerChangeProof(r *invariants.Run) {
 
 				case inspect:
 					if caller == round || caller == (invariants.Identity{Pkg: worker, Name: "verifyDisposedTree"}) ||
-						caller == (invariants.Identity{Pkg: worker, Recv: "SQLStore", Name: "releaseFolder"}) {
+						caller == (invariants.Identity{Pkg: worker, Recv: "branchDisposal", Name: "releaseFolder"}) {
 						return
 					}
 				case round:

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -471,6 +472,14 @@ func TestListingDecidesTombstones(t *testing.T) {
 func TestListingDecidesTombstonesCaseAndNarrowRights(t *testing.T) {
 	ctx := t.Context()
 
+	t.Run("file_case_rename", func(t *testing.T) {
+		mgr, rootDir, q := seedWatchedSubdir(t, "sub")
+		testutil.FailErr(t, "rename keep.go", os.Rename(filepath.Join(rootDir, "keep.go"), filepath.Join(rootDir, "Keep.go")))
+		mgr.Invalidate(func(string) ([]string, bool) { return []string{"keep.go", "Keep.go"}, true })
+
+		assertTwoCompleteReads(t, mgr, q, map[string]string{"Keep.go": "KeepSym", "sub/a.go": "SubSym"})
+	})
+
 	t.Run("parent_case_rename_on_case_insensitive_volume", func(t *testing.T) {
 		probeDir := t.TempDir()
 		testutil.FailErr(t, "write probe", os.WriteFile(filepath.Join(probeDir, "caseprobe"), []byte("x"), 0o600))
@@ -500,13 +509,15 @@ func TestListingDecidesTombstonesCaseAndNarrowRights(t *testing.T) {
 		assertTwoCompleteReads(t, mgr, q, map[string]string{"keep.go": "KeepSym", "Src/a.go": "SubSym"})
 	})
 
+	// A walk leaves out a refused folder without an error, so the files below it
+	// must count as refused too, whatever the rules say of the files themselves.
 	t.Run("narrow_rights_caller_does_not_tombstone_hidden_files", func(t *testing.T) {
-		mgr, _, broadQ := seedWatchedSubdir(t, "secret")
-		mgr.Invalidate(func(string) ([]string, bool) { return []string{"keep.go"}, true })
+		mgr, _, broadQ := seedWatchedSubdir(t, "secret/deep")
 
 		for _, tc := range []struct {
 			name   string
 			narrow func(Query) Query
+			want   []string
 		}{
 			{
 				name: "admits_dir",
@@ -514,13 +525,23 @@ func TestListingDecidesTombstonesCaseAndNarrowRights(t *testing.T) {
 					q.AdmitsDir = func(rel string) bool { return rel != "secret" }
 					return q
 				},
+				want: []string{"keep.go"},
+			},
+			{
+				name: "admits_dir_of_the_start_folder",
+				narrow: func(q Query) Query {
+					q.SubtreePrefix = "secret/deep"
+					q.AdmitsDir = func(rel string) bool { return rel != "secret" }
+					return q
+				},
 			},
 			{
 				name: "admits_file",
 				narrow: func(q Query) Query {
-					q.Admits = func(rel string) bool { return rel != "secret/a.go" }
+					q.Admits = func(rel string) bool { return rel != "secret/deep/a.go" }
 					return q
 				},
+				want: []string{"keep.go"},
 			},
 			{
 				name: "boundary",
@@ -528,7 +549,7 @@ func TestListingDecidesTombstonesCaseAndNarrowRights(t *testing.T) {
 					q.Boundary = Boundary{
 						Identity: "boundary-hide-secret",
 						Path: func(rel string) string {
-							if rel == "secret" || rel == "secret/a.go" {
+							if rel == "secret" {
 								return "denied"
 							}
 							return ""
@@ -536,21 +557,25 @@ func TestListingDecidesTombstonesCaseAndNarrowRights(t *testing.T) {
 					}
 					return q
 				},
+				want: []string{"keep.go"},
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				// Without a change the read would use the last broad one and not walk.
+				mgr.Invalidate(func(string) ([]string, bool) { return []string{"keep.go"}, true })
 				nq := tc.narrow(broadQ)
-				res1, err := mgr.Enumerate(ctx, "k", nq)
-				testutil.FailErr(t, "narrow read 1", err)
-				if res1.Incomplete || len(res1.Rows) != 1 || res1.Rows[0].Path != "keep.go" {
-					t.Fatalf("narrow read 1 = incomplete:%v rows:%+v, want [keep.go]", res1.Incomplete, res1.Rows)
+				for read := range 2 {
+					res, err := mgr.Enumerate(ctx, "k", nq)
+					testutil.FailErr(t, "narrow read", err)
+					var got []string
+					for _, row := range res.Rows {
+						got = append(got, row.Path)
+					}
+					if res.Incomplete || !slices.Equal(got, tc.want) || read == 0 && res.TreeWalks != 1 {
+						t.Fatalf("narrow read = incomplete:%v walks:%d rows:%v, want %v", res.Incomplete, res.TreeWalks, got, tc.want)
+					}
 				}
-				res2, err := mgr.Enumerate(ctx, "k", nq)
-				testutil.FailErr(t, "narrow read 2", err)
-				if res2.Incomplete || len(res2.Rows) != 1 || res2.Rows[0].Path != "keep.go" {
-					t.Fatalf("narrow read 2 = incomplete:%v rows:%+v, want [keep.go]", res2.Incomplete, res2.Rows)
-				}
-				// Broad caller must still see secret/a.go without having to re-parse it.
+				// Broad caller must still see secret/deep/a.go without having to re-parse it.
 				broadRes, err := mgr.Enumerate(ctx, "k", broadQ)
 				testutil.FailErr(t, "broad read after narrow", err)
 				if broadRes.Incomplete || len(broadRes.Rows) != 2 || broadRes.FilesScanned != 0 {

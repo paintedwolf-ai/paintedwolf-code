@@ -85,23 +85,11 @@ const (
 	OverlayShelved  OverlayDisposition = "shelved"
 )
 
-// ProducerDisposition describes one prerequisite producer of a held worker.
-type ProducerDisposition struct {
-	WorkerID   string
-	WorkerName string
-	JobID      string
-	State      workerstate.State
-	JobStatus  api.WorkerStatus
-	Ready      bool
-	Active     bool
-	Blocked    bool
-}
-
 // PrerequisiteState captures why a worker is held on prerequisites and whether
 // any producer still owns forward progress.
 type PrerequisiteState struct {
 	Held              bool
-	Producers         []ProducerDisposition
+	Unreadable        bool
 	HasActiveProducer bool
 	ActionableFailure bool
 }
@@ -115,7 +103,7 @@ type WorkerReading struct {
 	ScopeMode           api.TaskScopeMode
 	Isolated            bool
 	Role                workerstate.Role
-	State               workerstate.State
+	State               api.WorkerState
 	Reason              workerstate.Reason
 	Ops                 []workerstate.Operation
 	JobStatus           api.WorkerStatus
@@ -136,10 +124,12 @@ type WorkerReading struct {
 	ApprovalWait        bool
 	Parked              bool
 	Queued              bool
-	RecoveryRequired    bool
-	Reusable            bool
-	Closed              bool
-	Planned             bool
+	// RoundOpen says that the latest round has not settled.
+	RoundOpen        bool
+	RecoveryRequired bool
+	Reusable         bool
+	Closed           bool
+	Planned          bool
 	// Need is what the latest round asks of the coordinator.
 	Need CoordinatorNeed
 	// job is retained internally for capacity projection compatibility.

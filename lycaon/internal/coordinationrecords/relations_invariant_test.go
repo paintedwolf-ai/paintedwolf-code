@@ -265,6 +265,22 @@ func TestAPathSharedByTasksIsHiddenByOneFolderOutOfReach(t *testing.T) {
 	}
 }
 
+// A damaged job still shows the paths that could be read, and the reader is told
+// that there may be others.
+func TestADamagedJobsPathsAreNamedAsIncomplete(t *testing.T) {
+	readers := &recordrelations.Readers{}
+	Bind(readers, Deps{SessionID: "sess-coord", Workers: &stubWorkerSource{tasks: []api.WorkerTask{
+		{ID: "whole", Files: []string{"a.go"}},
+		{ID: "damaged", Files: []string{"b.go"}, WorkspaceKind: api.WorkerWorkspaceKindUnreadable},
+	}}})
+	rows, gaps, err := readers.WorkerPaths(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "read worker paths", err)
+	want := []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnreadable, Subject: "damaged", Count: 1}}
+	if len(rows) != 2 || !slices.Equal(gaps, want) {
+		t.Errorf("rows %+v, gaps %+v, want both jobs' paths and %+v", rows, gaps, want)
+	}
+}
+
 // A path in no folder is withheld from a reader limited to some folders, and
 // shown without a folder to every other.
 func TestAWorkersPathInNoFolderIsWithheldNotLost(t *testing.T) {
