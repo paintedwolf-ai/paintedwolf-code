@@ -1187,7 +1187,7 @@ type countingCustodyStore struct {
 
 func (c *countingCustodyStore) ExternalCustody(_ context.Context, _, _, _ string) (evidence.RecordedOrigins, error) {
 	c.loads++
-	return evidence.NewRecordedOrigins(nil, 1), nil
+	return fakeOrigins{store: &fakeProvenanceStore{}, session: "sess-1", seq: 1}, nil
 }
 
 func (c *countingCustodyStore) EvidenceVersion(_ context.Context, _, excludeWrite string) (evidence.CustodyVersion, error) {
@@ -1219,7 +1219,7 @@ func TestRepeatedWritesToOneFileMakeOneRecordAndOneLoad(t *testing.T) {
 	store := &countingCustodyStore{}
 	dir := t.TempDir()
 	run := &programRun{
-		tc:      tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1", RootSessionID: "sess-1", ProjectDir: dir}},
+		tc:      tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1", RootSessionID: "sess-1"}, Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: dir, IsPrimary: true}}, ActiveRootID: "r1"}},
 		custody: store,
 		provenance: programProvenanceState{
 			fallback:      store,

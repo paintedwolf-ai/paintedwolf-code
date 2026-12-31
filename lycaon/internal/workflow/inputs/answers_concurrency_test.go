@@ -2,18 +2,16 @@ package inputs
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type blockingRunsForAnswers struct {
-	persistence.Store
+	runstate.RunsRepository
 	blockSession string
 	entered      chan struct{}
 	release      chan struct{}
@@ -21,16 +19,16 @@ type blockingRunsForAnswers struct {
 	vars         map[string]map[string]any
 }
 
-func (b *blockingRunsForAnswers) ListPageBySession(ctx context.Context, sessionID string, _ int, _ []api.WorkflowRunStatus, _ string) (persistence.RunPage, error) {
+func (b *blockingRunsForAnswers) ListPageBySession(ctx context.Context, sessionID string, _ int, _ []string, _ string) (api.WorkflowRunPage, error) {
 	if sessionID == b.blockSession {
 		close(b.entered)
 		select {
 		case <-b.release:
 		case <-ctx.Done():
-			return persistence.RunPage{}, ctx.Err()
+			return api.WorkflowRunPage{}, ctx.Err()
 		}
 	}
-	return persistence.RunPage{Runs: b.runs[sessionID]}, nil
+	return api.WorkflowRunPage{Runs: b.runs[sessionID]}, nil
 }
 
 func (b *blockingRunsForAnswers) GetScaffoldVars(_ context.Context, runID string) (map[string]any, error) {
@@ -38,7 +36,7 @@ func (b *blockingRunsForAnswers) GetScaffoldVars(_ context.Context, runID string
 }
 
 type stubTranscriptForAnswers struct {
-	TranscriptStore
+	Transcript
 	cards map[string]bool
 }
 
@@ -50,26 +48,7 @@ func (s *stubTranscriptForAnswers) GetMessage(_ context.Context, sessionID, mess
 }
 
 func TestUndeliveredAnswersLocksPerChat(t *testing.T) {
-	now := time.Now().UTC()
-	ask := runstate.CoordinatorAsk{
-		ID:            "ask-1",
-		RunID:         "run-b",
-		CardMessageID: "card-b",
-		Prompt:        "Proceed?",
-		Response:      "yes",
-		Status:        runstate.CoordinatorAskAnswered,
-		CreatedAt:     now,
-		AnsweredAt:    &now,
-	}
-	raw, err := json.Marshal([]runstate.CoordinatorAsk{ask})
-	if err != nil {
-		t.Fatalf("marshal ask: %v", err)
-	}
-	var asksAny []any
-	if err := json.Unmarshal(raw, &asksAny); err != nil {
-		t.Fatalf("unmarshal asks: %v", err)
-	}
-
+	now := time.Now().UTC().Format(time.RFC3339Nano)
 	runs := &blockingRunsForAnswers{
 		blockSession: "chat-a",
 		entered:      make(chan struct{}),
@@ -79,7 +58,18 @@ func TestUndeliveredAnswersLocksPerChat(t *testing.T) {
 			"chat-b": {{ID: "run-b", SessionID: "chat-b"}},
 		},
 		vars: map[string]map[string]any{
-			"run-b": {runstate.CoordinatorAsksVarKey: asksAny},
+			"run-b": {
+				runstate.CoordinatorAskVar: map[string]any{
+					"id":              "ask-1",
+					"run_id":          "run-b",
+					"card_message_id": "card-b",
+					"prompt":          "Proceed?",
+					"response":        "yes",
+					"state":           string(runstate.CoordinatorAskAnswered),
+					"created_at":      now,
+					"answered_at":     now,
+				},
+			},
 		},
 	}
 	asks := &Asks{
