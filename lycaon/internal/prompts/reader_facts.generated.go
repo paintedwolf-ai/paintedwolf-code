@@ -21,7 +21,6 @@ var declaredReaderFactScalarNames = []string{
 	"can_request_git_commit",
 	"can_request_git_read",
 	"can_spawn_implementer",
-	"can_spawn_web_research",
 	"can_spawn_workers",
 	"caps.vision",
 	"card_may_dispatch",
@@ -65,6 +64,7 @@ var declaredReaderFactScalarNames = []string{
 	"progress_ungated_lifecycle_tools",
 	"python_resolves_secrets",
 	"read_globs",
+	"read_scope_set",
 	"recall_may_widen",
 	"reject_codes",
 	"requestable_capabilities",
@@ -104,6 +104,7 @@ var declaredReaderFactScalarNames = []string{
 	"web_search_enabled",
 	"worker_check_ins",
 	"write_globs",
+	"write_scope_set",
 }
 
 var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
@@ -123,7 +124,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"can_request_git_commit":              {Name: "can_request_git_commit", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and Git staging and commit forms are loadable via request_tools."},
 	"can_request_git_read":                {Name: "can_request_git_read", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and Git inspection forms are loadable via request_tools."},
 	"can_spawn_implementer":               {Name: "can_spawn_implementer", Type: "bool", States: "The active spawn roster includes at least one mutation-capable worker."},
-	"can_spawn_web_research":              {Name: "can_spawn_web_research", Type: "bool", States: "The active spawn roster includes at least one external web-research worker."},
 	"can_spawn_workers":                   {Name: "can_spawn_workers", Type: "bool", States: "At least one worker agent is spawnable in the active roster."},
 	"caps.vision":                         {Name: "caps.vision", Type: "bool", States: "The active model accepts image inputs."},
 	"card_may_dispatch":                   {Name: "card_may_dispatch", Type: "bool", States: "The surface card can dispatch worker tasks."},
@@ -167,6 +167,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"progress_ungated_lifecycle_tools":    {Name: "progress_ungated_lifecycle_tools", Type: "[]string", States: "Offered worker-lifecycle tools that run without an active progress checklist item."},
 	"python_resolves_secrets":             {Name: "python_resolves_secrets", Type: "bool", States: "Python is offered in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch."},
 	"read_globs":                          {Name: "read_globs", Type: "[]string", States: "Readable path globs for this coordinator surface."},
+	"read_scope_set":                      {Name: "read_scope_set", Type: "bool", States: "The profile limits the project paths it can read. Without a limit it can read every project path."},
 	"recall_may_widen":                    {Name: "recall_may_widen", Type: "bool", States: "Recall supports widening beyond the current leg."},
 	"reject_codes":                        {Name: "reject_codes", Type: "[]map[string]any", States: "Recoverable rejection codes reachable by this reader's tools."},
 	"requestable_capabilities":            {Name: "requestable_capabilities", Type: "[]string", States: "Capability group labels for tools loadable via request_tools."},
@@ -206,6 +207,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"web_search_enabled":                  {Name: "web_search_enabled", Type: "bool", States: "Web search and fetch are enabled for this session."},
 	"worker_check_ins":                    {Name: "worker_check_ins", Type: "[]map[string]any", States: "Worker tools, offered or loadable, that reach the coordinator, each with the chat item its presentation catalog entry declares (note or question); empty for coordinators."},
 	"write_globs":                         {Name: "write_globs", Type: "[]string", States: "Writable path globs for this reader scope."},
+	"write_scope_set":                     {Name: "write_scope_set", Type: "bool", States: "The profile or surface limits the project paths that can be written. Without a limit no project path is outside the write scope."},
 }
 
 var readerFactFamilies = []readerfactspec.Family{
@@ -256,7 +258,6 @@ var (
 	ReaderFactCanRequestGitCommit             = ReaderScalarKey[bool]{Name: "can_request_git_commit", Type: "bool"}
 	ReaderFactCanRequestGitRead               = ReaderScalarKey[bool]{Name: "can_request_git_read", Type: "bool"}
 	ReaderFactCanSpawnImplementer             = ReaderScalarKey[bool]{Name: "can_spawn_implementer", Type: "bool"}
-	ReaderFactCanSpawnWebResearch             = ReaderScalarKey[bool]{Name: "can_spawn_web_research", Type: "bool"}
 	ReaderFactCanSpawnWorkers                 = ReaderScalarKey[bool]{Name: "can_spawn_workers", Type: "bool"}
 	ReaderFactCapsVision                      = ReaderScalarKey[bool]{Name: "caps.vision", Type: "bool"}
 	ReaderFactCardMayDispatch                 = ReaderScalarKey[bool]{Name: "card_may_dispatch", Type: "bool"}
@@ -300,6 +301,7 @@ var (
 	ReaderFactProgressUngatedLifecycleTools   = ReaderScalarKey[[]string]{Name: "progress_ungated_lifecycle_tools", Type: "[]string"}
 	ReaderFactPythonResolvesSecrets           = ReaderScalarKey[bool]{Name: "python_resolves_secrets", Type: "bool"}
 	ReaderFactReadGlobs                       = ReaderScalarKey[[]string]{Name: "read_globs", Type: "[]string"}
+	ReaderFactReadScopeSet                    = ReaderScalarKey[bool]{Name: "read_scope_set", Type: "bool"}
 	ReaderFactRecallMayWiden                  = ReaderScalarKey[bool]{Name: "recall_may_widen", Type: "bool"}
 	ReaderFactRejectCodes                     = ReaderScalarKey[[]map[string]any]{Name: "reject_codes", Type: "[]map[string]any"}
 	ReaderFactRequestableCapabilities         = ReaderScalarKey[[]string]{Name: "requestable_capabilities", Type: "[]string"}
@@ -339,6 +341,7 @@ var (
 	ReaderFactWebSearchEnabled                = ReaderScalarKey[bool]{Name: "web_search_enabled", Type: "bool"}
 	ReaderFactWorkerCheckIns                  = ReaderScalarKey[[]map[string]any]{Name: "worker_check_ins", Type: "[]map[string]any"}
 	ReaderFactWriteGlobs                      = ReaderScalarKey[[]string]{Name: "write_globs", Type: "[]string"}
+	ReaderFactWriteScopeSet                   = ReaderScalarKey[bool]{Name: "write_scope_set", Type: "bool"}
 )
 
 // Typed family member accessors generated from platform/host/reader-facts.yaml.

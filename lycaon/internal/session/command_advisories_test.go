@@ -63,11 +63,27 @@ func TestAWorkerInANewChatWarnsOnItsInstruction(t *testing.T) {
 	const output = `{"worker":"scout","outcome":"started"}`
 	args := map[string]any{"worker": "scout", "instructions": "Map the lexer"}
 	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.WorkerStartedInNewChat, map[string]any{"worker": "scout", "unseen_rounds": int64(1)}, nil)
-	if out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "instruct_worker", args, output, 1, raised); !facts.HasCode(policycode.WorkerStartedInNewChat) || out == output {
+	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "instruct_worker", args, output, 1, raised)
+	out += facts.HostNote
+	if !facts.HasCode(policycode.WorkerStartedInNewChat) || out == output {
 		t.Fatalf("facts = %+v, out = %q", facts, out)
 	}
-	if out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "instruct_worker", args, output, 1, guidance.ToolResultFacts{}); facts.HasCode(policycode.WorkerStartedInNewChat) || out != output {
-		t.Fatalf("a worker that kept its chat: facts = %+v, out = %q", facts, out)
+	cleanOut, cleanFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "instruct_worker", args, output, 1, guidance.ToolResultFacts{})
+	cleanOut += cleanFacts.HostNote
+	if cleanFacts.HasCode(policycode.WorkerStartedInNewChat) || cleanOut != output {
+		t.Fatalf("a worker that kept its chat: facts = %+v, out = %q", cleanFacts, cleanOut)
+	}
+}
+
+func TestARelatedCheckNamesTheRowItDidNotDecide(t *testing.T) {
+	mgr := newPostToolGuidanceManager(t)
+	sess := &api.Session{ID: "sess-related-check"}
+	const output = `{"status":0}`
+	args := map[string]any{"command": "cd pkg && go test ./... | verify p1"}
+	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.VerifyRunRelated, map[string]any{"check_row": "p1"}, nil)
+	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command", args, output, 1, raised)
+	if out += facts.HostNote; !facts.HasCode(policycode.VerifyRunRelated) || out == output {
+		t.Fatalf("facts = %+v, out = %q", facts, out)
 	}
 }
 

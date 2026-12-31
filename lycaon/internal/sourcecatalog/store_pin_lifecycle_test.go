@@ -3,6 +3,7 @@ package sourcecatalog
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -94,8 +95,8 @@ func testTreeStoresOverLimitEvictsOnRelease(t *testing.T) {
 
 	rootA := setupSeededRoot(t, "a.txt")
 	rootB := setupSeededRoot(t, "b.txt")
-	settleIndexRoot(t, c, "pA", rootA)
 
+	// Nothing has read A, so no background work keeps it open besides the pin.
 	sA, releaseA, err := c.Trees.acquireIndexStore(t.Context(), "pA", rootA)
 	testutil.FailErr(t, "acquire index A", err)
 
@@ -122,6 +123,70 @@ func testTreeStoresOverLimitEvictsOnRelease(t *testing.T) {
 	sA.mu.Unlock()
 	if residentAfterRelease != 1 || !retiredA {
 		t.Fatalf("after releasing over-limit A: resident=%d retiredA=%t, want (1, true)", residentAfterRelease, retiredA)
+	}
+}
+
+// A store that background work or an overlay kept past the limit goes when that
+// ends, without another open.
+func TestTreeStoreOverLimitGoesWhenItsWorkEnds(t *testing.T) {
+	for name, use := range map[string]func(t *testing.T, c *Catalog, s *indexStore) (end func()){
+		"checkpoint": func(t *testing.T, _ *Catalog, s *indexStore) func() {
+			held := make(chan struct{})
+			s.checkpoint.Schedule(t.Context(), func(context.Context) (bool, error) {
+				<-held
+				return false, nil
+			})
+			return func() { close(held) }
+		},
+		"literal preparation": func(t *testing.T, c *Catalog, s *indexStore) func() {
+			// The read below publishes the index, whose checkpoint would keep it open too.
+			s.checkpoint.Drain()
+			settleIndexRoot(t, c, s.projectID, s.root)
+			reader, _, err := c.Trees.OpenIndex(t.Context(), s.projectID, s.root, 5*time.Second)
+			testutil.FailErr(t, "open index reader", err)
+			started, held := make(chan struct{}), make(chan struct{})
+			query := LiteralQuery{IncludeKey: "test", Open: func(entry Entry) (io.ReadCloser, error) {
+				close(started)
+				<-held
+				return literalTestOpener(s.root.Path)(entry)
+			}}
+			if !c.Literals.prepareIndexLiterals(t.Context(), reader, query) {
+				t.Fatal("no literal preparation started")
+			}
+			testutil.FailErr(t, "close index reader", reader.Close())
+			<-started
+			return func() { close(held) }
+		},
+		"overlay": func(t *testing.T, _ *Catalog, s *indexStore) func() {
+			overlay, err := newTreeOverlay(t.Context(), s)
+			testutil.FailErr(t, "open overlay", err)
+			return overlay.Close
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := New()
+			c.Trees.treeDir = t.TempDir()
+			c.Trees.limit = 1
+			t.Cleanup(func() { _ = c.Drain(context.Background()) })
+			rootA, rootB := setupSeededRoot(t, "a.txt"), setupSeededRoot(t, "b.txt")
+			sA, releaseA, err := c.Trees.acquireIndexStore(t.Context(), "pA", rootA)
+			testutil.FailErr(t, "acquire index A", err)
+			end := use(t, c, sA)
+			_, releaseB, err := c.Trees.acquireIndexStore(t.Context(), "pB", rootB)
+			testutil.FailErr(t, "acquire index B", err)
+			defer releaseB()
+			releaseA()
+			retired := func() bool {
+				sA.mu.Lock()
+				defer sA.mu.Unlock()
+				return sA.retired
+			}
+			if retired() {
+				t.Fatal("store A was retired in use")
+			}
+			end()
+			testutil.WaitFor(t, "store A retired", retired)
+		})
 	}
 }
 

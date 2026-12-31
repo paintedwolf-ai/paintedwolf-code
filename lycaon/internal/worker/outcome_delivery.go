@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -190,7 +191,7 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 			task.LegID,
 			task.Round,
 			resultID,
-			standing == workeroutcomes.StandingComplete,
+			standing == workerstate.StandingComplete,
 		)
 		return
 	}
@@ -281,7 +282,7 @@ func (d *OutcomeDelivery) leaveOutDamaged(ctx context.Context, err error) error 
 	var unanswered []error
 	for _, outcome := range unread {
 		if !db.IsDamaged(outcome.cause) {
-			unanswered = append(unanswered, outcome)
+			unanswered = append(unanswered, outcome.cause)
 			continue
 		}
 		d.damaged.LeaveOut(ctx, outcome.jobID, "a worker's result cannot be read and is left out until its job is repaired",

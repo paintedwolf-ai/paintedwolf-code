@@ -74,7 +74,7 @@ func runKicksAndInjectsMatrix(
 	if err != nil {
 		return err
 	}
-	mergeInjectSummaries(sum, parts)
+	mergeSummaries(sum, parts)
 	return nil
 }
 
@@ -188,17 +188,17 @@ func runCoordinatorInjectRenders(
 				Workers: workerroster.Roster{Rows: []workerroster.Row{
 					{
 						Name: "w-deliv", Agent: "implementer", ScopeMode: "write", WorkspaceState: "overlay",
-						State: workerstate.Delivered, About: "Fix bug",
+						State: api.WorkerStateDelivered, About: "Fix bug",
 						Result:       &workerroster.Result{Handle: "res-1", Status: "complete", Disposition: "pending"},
 						ShelveReason: "superseded",
 						Changed:      workerroster.Paths{Shown: []string{"a.go", "b.go"}, Omitted: 1},
 						Read:         workerroster.Paths{Shown: []string{"a.go", "c.go"}, Omitted: 1},
 					},
-					{Name: "w-ask", Agent: "repo-researcher", State: workerstate.Asking, Question: "Use v2?"},
-					{Name: "w-fail", Agent: "implementer", State: workerstate.Failed, Reason: workerstate.ReasonNoReport},
-					{Name: "w-parked-sub", Agent: "implementer", State: workerstate.Working, Reason: workerstate.ReasonParked, ParkedReason: "awaiting input"},
-					{Name: "w-parked", Agent: "implementer", State: workerstate.Working, Reason: workerstate.ReasonParked},
-					{Name: "w-idle", Agent: "implementer", State: workerstate.Idle},
+					{Name: "w-ask", Agent: "repo-researcher", State: api.WorkerStateAsking, Question: "Use v2?"},
+					{Name: "w-fail", Agent: "implementer", State: api.WorkerStateFailed, Reason: workerstate.ReasonNoReport},
+					{Name: "w-parked-sub", Agent: "implementer", State: api.WorkerStateWorking, Reason: workerstate.ReasonParked, ParkedReason: "awaiting input"},
+					{Name: "w-parked", Agent: "implementer", State: api.WorkerStateWorking, Reason: workerstate.ReasonParked},
+					{Name: "w-idle", Agent: "implementer", State: api.WorkerStateIdle},
 				}}.Vars(),
 			},
 			{
@@ -207,12 +207,12 @@ func runCoordinatorInjectRenders(
 			},
 			{
 				Reader: cr.auth.Reader, WorkersOmitted: 0,
-				Workers: workerroster.Roster{Rows: []workerroster.Row{{Name: "w-only", Agent: "implementer", State: workerstate.Working}}}.Vars(),
+				Workers: workerroster.Roster{Rows: []workerroster.Row{{Name: "w-only", Agent: "implementer", State: api.WorkerStateWorking}}}.Vars(),
 			},
 			{
 				Reader: cr.auth.Reader, WorkersOmitted: 1,
 				Workers: workerroster.Roster{Rows: []workerroster.Row{{
-					Name: "w-solo", Agent: "implementer", State: workerstate.Working, About: "Second round",
+					Name: "w-solo", Agent: "implementer", State: api.WorkerStateWorking, About: "Second round",
 					Result:                 &workerroster.Result{Handle: "res-2", Disposition: "open"},
 					ResultOps:              workerstate.DeriveResult(workerstate.Facts{Latest: &workerstate.Round{}}, workerstate.ResultFacts{Settled: true, Change: workerstate.ResultChangeOpen, Reviewable: true}),
 					EarlierUnresolvedCount: 1,
@@ -431,7 +431,6 @@ func renderRemainingCoordInjectsForRep(
 			ExecutionModeEntered:  tr.ExecutionModeEntered,
 			ExecutionModeLeft:     tr.ExecutionModeLeft,
 			DirectWorkReturns:     cr.state.DirectWorkReturns,
-			SiblingsInFlight:      cr.state.ImplementState.WorkersInFlight,
 		}, "", occ); err != nil {
 			return err
 		}

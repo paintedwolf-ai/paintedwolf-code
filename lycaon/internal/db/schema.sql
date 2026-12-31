@@ -2145,6 +2145,8 @@ CREATE TABLE IF NOT EXISTS invocation_program_executions (
     -- A native name launched as its installed program: the command and the
     -- unsupported form, counted so native coverage gaps stay visible.
     native_gap_json TEXT NOT NULL DEFAULT '' CHECK (native_gap_json = '' OR json_valid(native_gap_json)),
+    -- What each statement of a sqlite3 execution read and what was missing.
+    statements_json TEXT NOT NULL DEFAULT '' CHECK (statements_json = '' OR json_valid(statements_json)),
     CHECK (id != parent_execution_id),
     CHECK ((conflict_path = '') = (conflict_expected_revision = '') AND (conflict_path = '') = (conflict_observed_revision = '')),
     UNIQUE (program_id, id),
@@ -5789,21 +5791,23 @@ CREATE TABLE worker_rounds (
     checkpoint_id TEXT,
     -- Null is unknown. An empty ID means the prepared base itself.
     start_checkpoint_id TEXT,
+    preparation_generation INTEGER NOT NULL DEFAULT 0 CHECK (preparation_generation >= 0),
     -- Capture sole use at upgrade, before a second job can release its reference.
     legacy_folder_holders INTEGER CHECK (legacy_folder_holders >= 0),
     -- The worker's standing brief when the round was admitted, after any change the admission made.
     brief TEXT NOT NULL DEFAULT '',
     -- What caused this round to start: dispatch, instruction, or continuation.
     started_by TEXT NOT NULL DEFAULT 'dispatch' CHECK (started_by IN (
-        -- values:pkg/api.WorkerRoundStartedBy
+        -- codegen:WorkerRoundStartedBy:start
         'dispatch', 'instruction', 'continuation'
+        -- codegen:WorkerRoundStartedBy:end
     )),
     -- The round ordinal admitted in this round's settlement; NULL when none was admitted.
     next_round INTEGER,
     -- Why a next round called for at settlement was not admitted; '' when none was refused.
     next_refused TEXT NOT NULL DEFAULT '' CHECK (next_refused IN ('',
         -- codegen:WorkerRoundNextRefused:start
-        'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap'
+        'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'instructions_unreadable'
         -- codegen:WorkerRoundNextRefused:end
     )),
     PRIMARY KEY (worker_id, ordinal),
@@ -5831,6 +5835,7 @@ BEGIN SELECT RAISE(ABORT, 'a round starts only at folder binding'); END;
 CREATE TRIGGER worker_rounds_settled_once BEFORE UPDATE ON worker_rounds
 WHEN OLD.settled_at IS NOT NULL OR NEW.worker_id IS NOT OLD.worker_id OR NEW.ordinal IS NOT OLD.ordinal
     OR NEW.job_id IS NOT OLD.job_id OR NEW.operation_id IS NOT OLD.operation_id
+    OR (OLD.preparation_generation != 0 AND NEW.preparation_generation != OLD.preparation_generation)
 BEGIN SELECT RAISE(ABORT, 'a settled round is immutable'); END;
 
 -- Messages are immutable; a correction is another message. Sender and
@@ -5882,8 +5887,9 @@ CREATE TABLE worker_reply_requests (
     worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
     seq INTEGER NOT NULL CHECK (seq > 0),
     state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN (
-        -- values:pkg/api.WorkerReplyState
+        -- codegen:WorkerReplyState:start
         'waiting', 'answered', 'ended'
+        -- codegen:WorkerReplyState:end
     )),
     closed_by TEXT NOT NULL DEFAULT '',
     closed_at TEXT,
@@ -6115,6 +6121,8 @@ CREATE TABLE worker_workspace_preparations (
     created_at TEXT NOT NULL,
     -- The workspace lacks the result the worker was started on, because a rejection took it out.
     start_left_out INTEGER NOT NULL DEFAULT 0 CHECK (start_left_out IN (0, 1)),
+    lost_round_job_id TEXT NOT NULL DEFAULT '',
+    lost_lane_ref TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (worker_id, generation)
 ) STRICT, WITHOUT ROWID;
 
@@ -6967,34 +6975,6 @@ CREATE INDEX idx_verification_settlements_root
 
 CREATE INDEX idx_verification_settlements_objective
     ON verification_settlements(root_session_id, objective_id, settled_at);
-
-CREATE TABLE IF NOT EXISTS mid_turn_note_repairs (
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    carrier_id TEXT NOT NULL CHECK (carrier_id != ''),
-    draft_revision INTEGER NOT NULL CHECK (draft_revision >= 1),
-    intent_id TEXT NOT NULL DEFAULT '',
-    token TEXT NOT NULL CHECK (token != ''),
-    surface_id TEXT NOT NULL DEFAULT '',
-    screened_draft_ref TEXT NOT NULL DEFAULT '',
-    screened_draft_text TEXT NOT NULL DEFAULT '',
-    evidence_boundary_json TEXT NOT NULL CHECK (json_valid(evidence_boundary_json)),
-    status TEXT NOT NULL CHECK (status IN (
-        -- values:internal/session/store.MidTurnNoteRepairStatus
-        'pending', 'published', 'exhausted', 'retired'
-    )),
-    published_note_id TEXT NOT NULL DEFAULT '',
-    published_content_sha256 TEXT NOT NULL DEFAULT '',
-    accepted_body_sha256 TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (session_id, carrier_id, draft_revision)
-) STRICT, WITHOUT ROWID;
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_mid_turn_note_repairs_session_token
-    ON mid_turn_note_repairs(session_id, token);
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_mid_turn_note_repairs_pending
-    ON mid_turn_note_repairs(session_id) WHERE status = 'pending';
 
 -- Only the originating transcript row can present a staged notice.
 CREATE TABLE worker_result_notices (

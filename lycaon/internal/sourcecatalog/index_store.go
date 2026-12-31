@@ -279,6 +279,7 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 		instance: pageCacheSerial.Add(1), projectID: projectID, stores: c, treeKey: key, root: root, file: file,
 		full: true, holders: holders, lastUsed: time.Now(), policy: policy,
 	}}
+	s.checkpoint.ended = func() { c.reapStore(key, s) }
 	s.invalidateObservationsLocked(nil)
 	s.invalidation.initial = s.invalidation.full
 	c.trees[key] = s

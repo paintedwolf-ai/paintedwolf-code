@@ -18,6 +18,7 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 		body   string
 		effect recordrelations.EffectClass
 		want   invariantstest.Outcome
+		routes int // ways to reach the fault, when more than one
 	}{
 		"host_state_clean": {
 			body:   "package fx\n\nfunc Apply() error { return nil }\n",
@@ -104,6 +105,22 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 			effect: recordrelations.EffectHostState,
 			want:   invariantstest.Violates,
 		},
+		"host_state_follows_a_variable_captured_by_a_field_literal": {
+			body:   "package fx\n\ntype hooks struct { insert func() error }\nfunc open() hooks { record := func() error { return nil }; return hooks{insert: func() error { return record() }} }\nfunc Apply() error { return open().insert() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Passes,
+		},
+		"host_state_reaches_workspace_via_variable_captured_by_a_field_literal": {
+			body:   "package fx\n\nimport \"os\"\n\ntype hooks struct { insert func() error }\nfunc open(write bool) hooks { record := func() error { return nil }; if write { record = func() error { return os.WriteFile(\"x\", nil, 0o600) } }; return hooks{insert: func() error { return record() }} }\nfunc Apply() error { return open(true).insert() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+			routes: 3,
+		},
+		"host_state_rejects_a_parameter_captured_by_a_field_literal": {
+			body:   "package fx\n\ntype hooks struct { insert func() error }\nfunc open(record func() error) hooks { if record == nil { record = func() error { return nil } }; return hooks{insert: func() error { return record() }} }\nfunc Apply() error { return open(nil).insert() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
 		"host_state_permits_absent_callback_and_context_cancel": {
 			body:   "package fx\n\nimport \"context\"\n\nfunc run(done func()) { if done != nil { done() } }\nfunc Apply() error { _, cancel := context.WithCancel(context.Background()); defer cancel(); run(nil); return nil }\n",
 			effect: recordrelations.EffectHostState,
@@ -134,6 +151,7 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 			}
 			rule := invariants.Invariant{
 				Name:    "fixture-record-write-effect",
+				Claim:   "The service stays within the declared effect class.",
 				Anchors: []invariants.Anchor{invariants.Package("internal/fx")},
 				Check: func(r *invariants.Run) {
 					forbiddencalls.CheckServiceEffectClass(r, r.Types(), "fixture_rel", svcPath, tc.effect)
@@ -141,9 +159,22 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 			}
 			wantCount := 0
 			if tc.want == invariantstest.Violates {
-				wantCount = 1
+				wantCount = max(1, tc.routes)
 			}
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, wantCount)
 		})
 	}
+}
+
+// A service of the shipped catalog that writes a file is reported where it writes.
+func TestRecordWriteServicesStayWithinTheirDeclaredEffect(t *testing.T) {
+	t.Parallel()
+	const rows = "lycaon/internal/worker/worker_rows.go"
+	res := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+		"lycaon/internal/recordrelations/catalog.go": "package recordrelations\n\nfunc All() {}\n",
+		rows: "package worker\n\nimport \"os\"\n\ntype WorkerRows struct{}\n\nfunc (*WorkerRows) Apply() error { return os.WriteFile(\"x\", nil, 0o600) }\n",
+	}), invariantstest.Rule(t, forbiddencalls.Family, "record-write-services-stay-within-effect-class"))
+	const service = "github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply"
+	invariantstest.Expect(t, res, invariantstest.Violates, 0)
+	invariantstest.ExpectSite(t, res.Violations, rows, 7, 43, invariants.ID{Call: "check", Finding: "violation", Key: "workers.workers.insert:" + service + ":" + service})
 }

@@ -50,7 +50,7 @@ func (o *stagedRedirect) finish(ctx context.Context, publish bool) error {
 	if err != nil {
 		result := ownerResult(err)
 		if report := o.frame.e.ports.Refusals; report != nil {
-			report(o.errorStream, RefusalReport{Operation: o.operator, Operand: o.target, Code: result.StopCode, Span: o.run.inv.Span, Cause: err})
+			report(ctx, o.errorStream, RefusalReport{Operation: o.operator, Operand: o.target, Code: result.StopCode, Span: o.run.inv.Span, Cause: err})
 		}
 		return o.frame.settle(ctx, o.run, CallOutcome{Producer: result}, err)
 	}
@@ -127,7 +127,7 @@ func (s *descriptorScope) bind(ctx context.Context, g *frame, r commandsurface.P
 	}
 	if staged == nil {
 		var openErr error
-		staged, openErr = s.output.Open(ctx, OutputDestination{Invocation: child.inv, Redirect: r, Target: field})
+		staged, openErr = s.output.Open(ctx, OutputDestination{Invocation: child.inv, Redirect: r, Target: field, Check: g.judged})
 		if openErr != nil {
 			if stop := g.redirectFailure(ctx, child, r.Operator, field.Value, openErr); stop != nil {
 				return nil, true, stop
@@ -163,7 +163,7 @@ func redirectDescriptor(r commandsurface.ProgramRedirect) int {
 func (g *frame) redirectFailure(ctx context.Context, child *childRun, operator, target string, err error) error {
 	result := ownerResult(err)
 	if report := g.e.ports.Refusals; report != nil {
-		report(g.io.streams.Error, RefusalReport{Operation: operator, Operand: target, Code: result.StopCode, Span: child.inv.Span, Cause: err})
+		report(ctx, g.io.streams.Error, RefusalReport{Operation: operator, Operand: target, Code: result.StopCode, Span: child.inv.Span, Cause: err})
 	}
 	if settleErr := g.settle(ctx, child, CallOutcome{Producer: result}, err); settleErr != nil {
 		return settleErr

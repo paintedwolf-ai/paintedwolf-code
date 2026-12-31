@@ -19,12 +19,12 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -90,6 +90,8 @@ type overlayFixture struct {
 	sqlDB  *db.Store
 	tasks  *worker.TaskReads
 	opened []string
+	// unreadable names the workers whose results the merge plan could not read.
+	unreadable []string
 }
 
 func newOverlayFixture(t *testing.T) *overlayFixture {
@@ -147,8 +149,8 @@ func (f *overlayFixture) overlayPaths(t *testing.T, asWorker bool, req recordrel
 		tasks:     f.tasks,
 		records:   f.records,
 		paths:     f.readPaths,
-		mergePlan: func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error) {
-			return &api.OverlayMergePlan{PendingCount: len(plan), Entries: plan}, nil
+		mergePlan: func(context.Context, string, []api.WorkerTask) (overlayplan.Plan, error) {
+			return overlayplan.Plan{OverlayMergePlan: api.OverlayMergePlan{PendingCount: len(plan), Entries: plan, UnreadableWorkers: f.unreadable}}, nil
 		},
 	}
 	deps := coordinationrecords.Deps{SessionID: "sess-coord", VisibleRoots: map[string]bool{"root-vis": true}}
@@ -197,50 +199,67 @@ func TestOverlayPathsKeepReadableRowsAndNameOnlyRequestedGaps(t *testing.T) {
 	}
 }
 
+// A worker whose results cannot be read is a gap by name for a reader that may see it, and leaves
+// the rows of the others alone.
+func TestOverlayPathsNameAnUnreadableWorkerBesideTheOthers(t *testing.T) {
+	f := newOverlayFixture(t)
+	f.unreadable = []string{"builder-b"}
+	named := recordrelations.Incomplete{Reason: recordrelations.ReasonUnreadable, Subject: "builder-b", Count: 1}
+	for name, tc := range map[string]struct {
+		worker bool
+		equal  map[string]any
+		rows   int
+		gap    bool
+	}{
+		"coordinator":    {rows: 3, gap: true},
+		"peer":           {worker: true, rows: 3},
+		"that worker":    {equal: map[string]any{"worker_id": f.second}, gap: true},
+		"another worker": {equal: map[string]any{"worker_id": f.first}, rows: 3},
+		"another result": {equal: map[string]any{"overlay_id": "res-1"}, rows: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rows, gaps, err := f.overlayPaths(t, tc.worker, recordrelations.Request{Equal: tc.equal}, api.OverlayMergePlanEntry{OverlayID: "res-1"})
+			testutil.FailErr(t, "read overlay paths", err)
+			if len(rows) != tc.rows || slices.Contains(gaps, named) != tc.gap {
+				t.Fatalf("%d rows, gaps %v; want %d rows and the gap %v", len(rows), gaps, tc.rows, tc.gap)
+			}
+		})
+	}
+}
+
 // A peer's unreadable overlays never disturb a worker's own rows, which name
 // the recorded worker rather than the plan's display name.
 func TestWorkerOverlayPathsCoverOnlyItsOwnVisibleChanges(t *testing.T) {
 	f := newOverlayFixture(t)
-	for _, tc := range []struct {
-		name         string
-		stale        bool
-		wantComplete int64
-	}{
-		{"fresh preview", false, 1},
-		{"stale preview", true, 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rows, gaps, err := f.overlayPaths(t, true, recordrelations.Request{},
-				api.OverlayMergePlanEntry{OverlayID: "res-1", Worker: "wrong-display-name", PreviewStale: tc.stale, ChangedPaths: []string{"main.go"}},
-				api.OverlayMergePlanEntry{OverlayID: "res-2", Worker: "builder-b", ChangedPaths: []string{"phantom.go"}},
-				api.OverlayMergePlanEntry{OverlayID: "res-2-missing", Worker: "builder-b", ChangedPaths: []string{"lost.go"}},
-			)
-			if err != nil {
-				t.Fatalf("worker OverlayPaths failed due to denied peer: %v", err)
-			}
-			if len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonWithheld {
-				t.Fatalf("worker gaps = %v", gaps)
-			}
-			if len(rows) != 3 {
-				t.Fatalf("got %d overlay_paths rows, want 3: %+v", len(rows), rows)
-			}
-			gotKinds := map[string]string{}
-			for _, r := range rows {
-				if r.WorkerId != f.first {
-					t.Fatalf("row %s WorkerId = %q, want durable %q", r.Path, r.WorkerId, f.first)
-				}
-				if r.RootId != "root-vis" {
-					t.Fatalf("row %s leaked RootId %q, want only root-vis", r.Path, r.RootId)
-				}
-				if r.Complete != tc.wantComplete {
-					t.Fatalf("row %s Complete = %d, want %d", r.Path, r.Complete, tc.wantComplete)
-				}
-				gotKinds[r.Path] = r.ChangeKind
-			}
-			if gotKinds["main.go"] != "added" || gotKinds[" main.go"] != "modified" || gotKinds[" "] != "deleted" {
-				t.Fatalf("wrong change kinds for literal names: %q", gotKinds)
-			}
-		})
+	rows, gaps, err := f.overlayPaths(t, true, recordrelations.Request{},
+		api.OverlayMergePlanEntry{OverlayID: "res-1", Worker: "wrong-display-name", ChangedPaths: []string{"main.go"}},
+		api.OverlayMergePlanEntry{OverlayID: "res-2", Worker: "builder-b", ChangedPaths: []string{"phantom.go"}},
+		api.OverlayMergePlanEntry{OverlayID: "res-2-missing", Worker: "builder-b", ChangedPaths: []string{"lost.go"}},
+	)
+	if err != nil {
+		t.Fatalf("worker OverlayPaths failed due to denied peer: %v", err)
+	}
+	if len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonWithheld {
+		t.Fatalf("worker gaps = %v", gaps)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("got %d overlay_paths rows, want 3: %+v", len(rows), rows)
+	}
+	gotKinds := map[string]string{}
+	for _, r := range rows {
+		if r.WorkerId != f.first {
+			t.Fatalf("row %s WorkerId = %q, want durable %q", r.Path, r.WorkerId, f.first)
+		}
+		if r.RootId != "root-vis" {
+			t.Fatalf("row %s leaked RootId %q, want only root-vis", r.Path, r.RootId)
+		}
+		if r.Complete != 1 {
+			t.Fatalf("row %s Complete = %d, want %d", r.Path, r.Complete, 1)
+		}
+		gotKinds[r.Path] = r.ChangeKind
+	}
+	if gotKinds["main.go"] != "added" || gotKinds[" main.go"] != "modified" || gotKinds[" "] != "deleted" {
+		t.Fatalf("wrong change kinds for literal names: %q", gotKinds)
 	}
 }
 
@@ -676,14 +695,12 @@ func TestOverlayPathsPropagatesPromotionMergePlanReadError(t *testing.T) {
 		recStore := workerrecords.New(sqlDB)
 		tasks := worker.NewSQLServices(sqlDB, 2).Tasks
 		roster := workerroster.Source{Reader: workerops.NewReader(recStore, tasks, nil, nil, nil)}
-		promo := promotionstate.New()
-		promo.SetLatestResults(roster.LatestResults)
 
 		source := appOverlaySource{
 			projectID: testdbseed.DefaultProjectID,
 			tasks:     tasks,
 			records:   recStore,
-			mergePlan: promo.MergePlan(),
+			mergePlan: roster.MergePlan,
 		}
 		deps := coordinationrecords.Deps{
 			SessionID:    "sess-empty",
@@ -705,15 +722,13 @@ func TestOverlayPathsPropagatesPromotionMergePlanReadError(t *testing.T) {
 		closedDB := testdbfixture.Open(t, "overlay-roster-closed.db")
 		testutil.FailErr(t, "close roster db", closedDB.Close())
 		roster := workerroster.Source{Reader: workerops.NewReader(workerrecords.New(closedDB), f.tasks, nil, nil, nil)}
-		promo := promotionstate.New()
-		promo.SetLatestResults(roster.LatestResults)
 
 		source := appOverlaySource{
 			projectID: testdbseed.DefaultProjectID,
 			tasks:     f.tasks,
 			records:   f.records,
 			paths:     f.readPaths,
-			mergePlan: promo.MergePlan(),
+			mergePlan: roster.MergePlan,
 		}
 		deps := coordinationrecords.Deps{
 			SessionID:    "sess-coord",
@@ -730,7 +745,7 @@ func TestOverlayPathsPropagatesPromotionMergePlanReadError(t *testing.T) {
 		}
 	})
 
-	t.Run("unwired_merge_plan_and_unwired_latest_results_return_error", func(t *testing.T) {
+	t.Run("unwired_sources_return_error", func(t *testing.T) {
 		f := newOverlayFixture(t)
 		for _, tc := range []struct {
 			name   string
@@ -741,7 +756,6 @@ func TestOverlayPathsPropagatesPromotionMergePlanReadError(t *testing.T) {
 				source: appOverlaySource{
 					projectID: testdbseed.DefaultProjectID,
 					records:   f.records,
-					mergePlan: promotionstate.New().MergePlan(),
 				},
 			},
 			{
@@ -749,7 +763,6 @@ func TestOverlayPathsPropagatesPromotionMergePlanReadError(t *testing.T) {
 				source: appOverlaySource{
 					projectID: testdbseed.DefaultProjectID,
 					tasks:     f.tasks,
-					mergePlan: promotionstate.New().MergePlan(),
 				},
 			},
 			{
@@ -759,15 +772,6 @@ func TestOverlayPathsPropagatesPromotionMergePlanReadError(t *testing.T) {
 					tasks:     f.tasks,
 					records:   f.records,
 					mergePlan: nil,
-				},
-			},
-			{
-				name: "unwired_latest_results",
-				source: appOverlaySource{
-					projectID: testdbseed.DefaultProjectID,
-					tasks:     f.tasks,
-					records:   f.records,
-					mergePlan: promotionstate.New().MergePlan(),
 				},
 			},
 		} {

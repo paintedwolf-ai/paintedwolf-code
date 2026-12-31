@@ -37,13 +37,19 @@ type ProposedAction struct {
 	Egress       ActionEgress
 }
 
+// ActionEntry is how a program reached an action.
+type ActionEntry struct {
+	EntryTool string // the program entry, such as command; tool rules match it too
+	Check     bool   // a verify judges the action; rules saved for the verify tool match it
+}
+
 // ActionInvocation captures tool invocation facts.
 type ActionInvocation struct {
 	NativeInputs  *NativeActionInputs `json:"-"`
 	BoundStages   []toolcontract.ExecutionStage
 	Tool          string
 	NativeCommand string // The bound form of Tool, independent of display arguments.
-	EntryTool     string // the program entry that reached Tool; tool rules match either
+	ActionEntry
 	Args          map[string]any
 	Files         []string
 	ResolvedFiles []string
@@ -212,7 +218,10 @@ type ActionMutations struct {
 type ActionPresentation struct {
 	Command string
 	// Jobs are the command lines of the session's jobs the action stops.
-	Jobs             []string
+	Jobs []string
+	// FurtherStages names the program whose further stages in this call the
+	// answer covers too.
+	FurtherStages    string
 	PresentationTool string
 	EstimatedImpact  string
 }

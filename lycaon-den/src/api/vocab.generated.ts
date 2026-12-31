@@ -307,7 +307,6 @@ import type {
   WorkerMessageReadState,
   WorkerMessageSenderRole,
   WorkerPromoteConflictTier,
-  WorkerPromoteOrderKind,
   WorkerPromotePathOutcome,
   WorkerPromoteResolutionAction,
   WorkerReplyState,
@@ -3131,6 +3130,7 @@ export const WORKER_DEPENDENCY_STATE = {
   READY: "ready",
   WAITING: "waiting",
   BLOCKED: "blocked",
+  UNREADABLE: "unreadable",
 } as const satisfies Record<string, WorkerDependencyState>;
 
 export const WORKER_INSTRUCT_OUTCOME = {
@@ -3170,13 +3170,6 @@ export const WORKER_PROMOTE_CONFLICT_TIER = {
   OVERLAPPING_EDIT: "overlapping_edit",
   ARTIFACT: "artifact",
 } as const satisfies Record<string, WorkerPromoteConflictTier>;
-
-export const WORKER_PROMOTE_ORDER_KIND = {
-  INDEPENDENT: "independent",
-  SEQUENTIAL: "sequential",
-  CLEAN_IF_FIRST: "clean_if_first",
-  CLEAN_AFTER: "clean_after",
-} as const satisfies Record<string, WorkerPromoteOrderKind>;
 
 export const WORKER_PROMOTE_PATH_OUTCOME = {
   CLEAN: "clean",
@@ -3234,6 +3227,7 @@ export const WORKER_ROUND_NEXT_REFUSED = {
   RESULTS_WAITING: "results_waiting",
   RESULT_UNSEALED: "result_unsealed",
   WRITE_OVERLAP: "write_overlap",
+  INSTRUCTIONS_UNREADABLE: "instructions_unreadable",
 } as const satisfies Record<string, WorkerRoundNextRefused>;
 
 export const WORKER_ROUND_STARTED_BY = {
@@ -3264,6 +3258,7 @@ export const WORKER_STATE_REASON = {
   CHANGES_UNRESOLVED: "changes_unresolved",
   NO_REPORT: "no_report",
   RECOVERY_REQUIRED: "recovery_required",
+  INSTRUCTIONS_UNREADABLE: "instructions_unreadable",
   WITHDRAWN: "withdrawn",
   SESSION_UNUSABLE: "session_unusable",
 } as const satisfies Record<string, WorkerStateReason>;

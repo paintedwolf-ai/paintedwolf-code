@@ -174,19 +174,15 @@ const (
 	WorkerPromoteReasonSharedTarget       = "shared_target"
 )
 
-// WorkerPromoteOrderKind classifies how a clean overlay path relates to pending siblings.
-type WorkerPromoteOrderKind string
-
-const (
-	// WorkerPromoteOrderIndependent — 3-way clean; sibling order does not change outcome.
-	WorkerPromoteOrderIndependent WorkerPromoteOrderKind = "independent"
-	// WorkerPromoteOrderSequential shares paths with siblings.
-	WorkerPromoteOrderSequential WorkerPromoteOrderKind = "sequential"
-	// WorkerPromoteOrderCleanIfFirst conflicts after listed siblings land.
-	WorkerPromoteOrderCleanIfFirst WorkerPromoteOrderKind = "clean_if_first"
-	// WorkerPromoteOrderCleanAfter becomes clean after listed siblings land.
-	WorkerPromoteOrderCleanAfter WorkerPromoteOrderKind = "clean_after"
-)
+// Clone gives the recipient its own list of worker names.
+func (u *WorkerUnknownOverlap) Clone() *WorkerUnknownOverlap {
+	if u == nil {
+		return nil
+	}
+	out := *u
+	out.Workers = slices.Clone(u.Workers)
+	return &out
+}
 
 // WorkerPromoteConflictTier classifies why a path conflicts (language-agnostic).
 type WorkerPromoteConflictTier string
@@ -257,15 +253,9 @@ type WorkerMergeResult struct {
 	CleanPaths   []string                  `json:"clean_paths,omitempty"`
 	Applied      []string                  `json:"applied,omitempty"`
 	PathStatus   []WorkerPromotePathStatus `json:"path_status,omitempty"`
-	// OverlapJobIDs are the sibling jobs whose pending changes share paths.
-	OverlapJobIDs       []string              `json:"-"`
-	UnreadSiblingJobIDs []string              `json:"-"`
-	SiblingsUnread      *WorkerSiblingsUnread `json:"siblings_unread,omitempty"`
-	// OverlapOverlayIDs are the result handles of those siblings.
+	// OverlapOverlayIDs are the result handles of pending siblings that share paths.
 	OverlapOverlayIDs []string                      `json:"overlap_overlay_ids,omitempty"`
-	PromoteOrder      WorkerPromoteOrderKind        `json:"promote_order,omitempty"`
-	PromoteAfter      []string                      `json:"promote_after,omitempty"`
-	BlockedBy         []string                      `json:"blocked_by,omitempty"`
+	UnknownOverlap    *WorkerUnknownOverlap         `json:"unknown_overlap,omitempty"`
 	ConflictDigest    []WorkerPromoteConflictDigest `json:"conflict_digest,omitempty"`
 	Conflicts         []WorkerMergeConflict         `json:"conflicts,omitempty"`
 	OverlayIntent     *WorkerOverlayIntent          `json:"overlay_intent,omitempty"`
@@ -335,12 +325,16 @@ type WorkerSourceCall struct {
 	ArgsDigest string `json:"-"`
 }
 
-// WorkerFolders pairs the physical branch with the installation that holds
-// its records and whether an isolated folder was requested at admission.
+// WorkerFolders is where the host keeps a worker's branch: its folder, the installation that
+// holds its records, and the records themselves. IsolatedWorkspace is the request at admission.
 type WorkerFolders struct {
 	WorkspaceStateRoot string `json:"-"`
 	WorkspaceRoot      string `json:"-"`
 	IsolatedWorkspace  bool   `json:"-"`
+	// WorkspaceBaselinePath is the project as the branch began. WorkspaceOverlayPath is the
+	// sealed record of a completed write worker's changes; together they rebuild the branch tree.
+	WorkspaceBaselinePath string `json:"-"`
+	WorkspaceOverlayPath  string `json:"-"`
 }
 
 type WorkerTask struct {
@@ -389,15 +383,15 @@ type WorkerTask struct {
 	Files []string   `json:"files,omitempty"`
 
 	WorkerFolders `json:"-"`
+	// KeptWorkspace is the folder that still holds a failed or stopped round's changes.
+	KeptWorkspace string `json:"kept_workspace,omitempty"`
 
-	MergeStatus           WorkerMergeStatus `json:"merge_status,omitempty"`
-	Result                *WorkerResult     `json:"result,omitempty"`
-	Failure               *WorkerFailure    `json:"failure,omitempty"`
-	Error                 string            `json:"error,omitempty"`
-	WorkspaceBaselinePath string            `json:"-"`
-	// WorkspaceOverlayPath is the sealed record of a completed write worker's
-	// changes; with the baseline it rebuilds the branch tree on demand.
-	WorkspaceOverlayPath string `json:"-"`
+	MergeStatus WorkerMergeStatus `json:"merge_status,omitempty"`
+	// MergeStatusUnreadable is set when a stored merge status is not a known one. MergeStatus is then empty.
+	MergeStatusUnreadable bool           `json:"-"`
+	Result                *WorkerResult  `json:"result,omitempty"`
+	Failure               *WorkerFailure `json:"failure,omitempty"`
+	Error                 string         `json:"error,omitempty"`
 	// OverlayID identifies a write overlay and its stacked children.
 	OverlayID     string `json:"overlay_id,omitempty"`
 	ToolLoopsUsed int    `json:"tool_loops_used,omitempty"`
@@ -478,6 +472,14 @@ func (t WorkerTask) HasLandableOverlay() bool {
 		t.MergeStatus == WorkerMergeStatusPending
 }
 
+// HasUnreadableChange reports an ended job that cannot be read in full and whose
+// changes are not known to be decided.
+func (t WorkerTask) HasUnreadableChange() bool {
+	return t.Status.IsTerminal() &&
+		t.WorkspaceKind == WorkerWorkspaceKindUnreadable &&
+		(t.MergeStatusUnreadable || t.MergeStatus.IsUnclaimed())
+}
+
 // WorkerTaskOverlayOpen reports ended write workers whose branch changes are
 // not yet decided on primary, however the round ended.
 func WorkerTaskOverlayOpen(task *WorkerTask) bool {
@@ -505,17 +507,17 @@ type OverlayRebaseOutcome struct {
 }
 
 type WorkerMergeConflict struct {
-	Path             string                    `json:"path"`
-	Reason           string                    `json:"reason"`
-	Base             string                    `json:"base,omitempty"`
-	Primary          string                    `json:"primary,omitempty"`
-	Branch           string                    `json:"branch,omitempty"`
-	BranchDelta      string                    `json:"branch_delta,omitempty"`
-	BaseDelta        string                    `json:"base_delta,omitempty"`
-	Summary          []string                  `json:"summary,omitempty"`
-	Hunks            []WorkerMergeHunk         `json:"hunks,omitempty"`
-	OverlapWorkerIDs []string                  `json:"overlap_worker_ids,omitempty"`
-	ConflictTier     WorkerPromoteConflictTier `json:"conflict_tier,omitempty"`
+	Path              string                    `json:"path"`
+	Reason            string                    `json:"reason"`
+	Base              string                    `json:"base,omitempty"`
+	Primary           string                    `json:"primary,omitempty"`
+	Branch            string                    `json:"branch,omitempty"`
+	BranchDelta       string                    `json:"branch_delta,omitempty"`
+	BaseDelta         string                    `json:"base_delta,omitempty"`
+	Summary           []string                  `json:"summary,omitempty"`
+	Hunks             []WorkerMergeHunk         `json:"hunks,omitempty"`
+	OverlapOverlayIDs []string                  `json:"overlap_overlay_ids,omitempty"`
+	ConflictTier      WorkerPromoteConflictTier `json:"conflict_tier,omitempty"`
 }
 
 type WorkerMergeHunk struct {
@@ -680,7 +682,8 @@ func WorkerLegOutcomes() []string {
 	return append(out, WorkerLegUnreported)
 }
 
-// WorkerReviewSucceeded requires a completed review and its accepted full closeout.
+// WorkerReviewSucceeded requires a completed review and its accepted full closeout,
+// read from an undamaged job.
 func WorkerReviewSucceeded(task WorkerTask) bool {
-	return WorkerTaskLegStatus(task) == string(CompletionLegStatusComplete) && !WorkerTaskOverlayOpen(&task)
+	return task.WorkspaceKind != WorkerWorkspaceKindUnreadable && WorkerTaskLegStatus(task) == string(CompletionLegStatusComplete) && !WorkerTaskOverlayOpen(&task)
 }

@@ -284,9 +284,8 @@ func TestOverlayChangedPathsFeedWorkerProof(t *testing.T) {
 	task := &api.WorkerTask{
 		AgentType: "implementer",
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir,
-		WorkerFolders:         testbaseline.Folders(t, dir), // claimed branch (test uses same tree)
-		Scope:                 &scope,
-		WorkspaceBaselinePath: baseline,
+		WorkerFolders: testbaseline.BranchWithBaseline(t, dir, baseline), // claimed branch (test uses same tree)
+		Scope:         &scope,
 	}
 	changed, err := session.InspectOverlayChangedEntries(t.Context(), task, nil, "")
 	testutil.FailErr(t, "inspect worker entries", err)

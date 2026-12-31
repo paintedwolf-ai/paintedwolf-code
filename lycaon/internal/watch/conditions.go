@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/url"
@@ -74,7 +75,7 @@ func invalidDraft(msg string, fields ...string) error {
 	return &ValidationError{Code: policycode.WatchDraftInvalid, Field: primary, Fields: fields, Message: msg}
 }
 
-func parseConditionsArg(raw any, now, effectiveExpiry time.Time, deps ToolDeps, profileID, sessionID string, roots []projectroot.RootRef) ([]awaitstore.Condition, error) {
+func parseConditionsArg(ctx context.Context, raw any, now, effectiveExpiry time.Time, deps ToolDeps, profileID, sessionID string, roots []projectroot.RootRef) ([]awaitstore.Condition, error) {
 	items, ok := raw.([]any)
 	if !ok || len(items) < api.AgentWatchConditionsMinItems || len(items) > api.AgentWatchConditionsMaxItems {
 		return nil, invalidField("conditions", fmt.Sprintf("conditions must be an array of %d to %d objects", api.AgentWatchConditionsMinItems, api.AgentWatchConditionsMaxItems))
@@ -98,7 +99,7 @@ func parseConditionsArg(raw any, now, effectiveExpiry time.Time, deps ToolDeps, 
 		if allowed != nil && !allowed[kind] {
 			return nil, notAllowedReject(kind, profileID, allowed)
 		}
-		cond, err := parseSingleWatchCondition(prefix, kind, obj, now, effectiveExpiry, deps, sessionID)
+		cond, err := parseSingleWatchCondition(ctx, prefix, kind, obj, now, effectiveExpiry, deps, sessionID)
 		if err != nil {
 			return nil, err
 		}
@@ -125,7 +126,7 @@ func allowedConditionsForCall(profiles map[string]map[string]bool, profileID str
 	return out
 }
 
-func parseSingleWatchCondition(prefix, kind string, obj map[string]any, now, effectiveExpiry time.Time, deps ToolDeps, sessionID string) (awaitstore.Condition, error) {
+func parseSingleWatchCondition(ctx context.Context, prefix, kind string, obj map[string]any, now, effectiveExpiry time.Time, deps ToolDeps, sessionID string) (awaitstore.Condition, error) {
 	if err := checkAllowedConditionKeys(prefix, kind, obj); err != nil {
 		return awaitstore.Condition{}, err
 	}
@@ -139,7 +140,11 @@ func parseSingleWatchCondition(prefix, kind string, obj map[string]any, now, eff
 		}
 		if deps.WorkerKnown != nil {
 			for _, h := range handles {
-				if !deps.WorkerKnown(sessionID, h) {
+				known, err := deps.WorkerKnown(ctx, sessionID, h)
+				if err != nil {
+					return awaitstore.Condition{}, err
+				}
+				if !known {
 					return awaitstore.Condition{}, invalidField(prefix+".handles", fmt.Sprintf("unknown worker %q", h))
 				}
 			}
@@ -219,7 +224,7 @@ func parseProcessOutputCondition(prefix string, obj map[string]any, deps ToolDep
 	}
 	cond := awaitstore.Condition{Kind: "process_output", Handle: handle}
 	if rawCursor, present := obj["cursor"]; present {
-		cursor, ok := strictInt64(rawCursor)
+		cursor, ok := awaitstore.ConditionInteger(rawCursor)
 		if !ok || cursor < 0 {
 			return awaitstore.Condition{}, invalidField(prefix+".cursor", "cursor must be a non-negative integer")
 		}
@@ -238,7 +243,7 @@ func parseHTTPWatchCondition(prefix string, obj map[string]any) (awaitstore.Cond
 		return awaitstore.Condition{}, invalidField(prefix+".url", "http_ready url is invalid or contains a fragment")
 	}
 	if portRaw, present := obj["port"]; present {
-		portVal, ok := strictInt64(portRaw)
+		portVal, ok := awaitstore.ConditionInteger(portRaw)
 		if !ok || portVal <= 0 || portVal > 65535 {
 			return awaitstore.Condition{}, invalidField(prefix+".port", "http_ready port must be within 1..65535")
 		}
@@ -283,7 +288,7 @@ func optionalStatusBound(field string, obj map[string]any, key string, fallback 
 	if !present {
 		return fallback, nil
 	}
-	val, ok := strictInt64(raw)
+	val, ok := awaitstore.ConditionInteger(raw)
 	if !ok || val < 100 || val > 599 {
 		return 0, invalidField(field, key+" must be an integer in 100..599")
 	}
@@ -300,7 +305,7 @@ func parsePortWatchCondition(prefix string, obj map[string]any) (awaitstore.Cond
 		}
 		host = h
 	}
-	portVal, ok := strictInt64(obj["port"])
+	portVal, ok := awaitstore.ConditionInteger(obj["port"])
 	if !ok || portVal < 1 || portVal > 65535 {
 		return awaitstore.Condition{}, invalidField(prefix+".port", "port_ready requires a port in 1..65535")
 	}
@@ -365,7 +370,7 @@ func parseTimerCondition(prefix string, obj map[string]any, now, effectiveExpiry
 		if _, hasTZ := obj["time_zone"]; hasTZ {
 			return awaitstore.Condition{}, invalidField(prefix+".time_zone", "time_zone is not accepted with delay_ms")
 		}
-		delay, ok := strictInt64(obj["delay_ms"])
+		delay, ok := awaitstore.ConditionInteger(obj["delay_ms"])
 		maxDelay := effectiveExpiry.Sub(now).Milliseconds()
 		if !ok || delay < 1000 || delay > maxDelay || time.Duration(delay)*time.Millisecond >= effectiveExpiry.Sub(now) {
 			return awaitstore.Condition{}, invalidField(prefix+".delay_ms", "delay_ms must be at least 1000 and fire before expires_at")
@@ -577,20 +582,4 @@ func cleanRelativeWatchPath(field string, raw any, allowDot bool) (string, error
 		return "", invalidField(field, "path must stay within the declared root")
 	}
 	return cleaned, nil
-}
-
-func strictInt64(raw any) (int64, bool) {
-	switch v := raw.(type) {
-	case int:
-		return int64(v), true
-	case int64:
-		return v, true
-	case float64:
-		if float64(int64(v)) != v {
-			return 0, false
-		}
-		return int64(v), true
-	default:
-		return 0, false
-	}
 }

@@ -285,6 +285,49 @@ func (v *PassReadView) ScanByID(ctx context.Context, scanID string) (*api.CodeSc
 	return hydrateStoredScan(ctx, qtx, codeScanFromRow(row), true)
 }
 
+// SessionScans loads the scans that a session asked for, oldest first, or only
+// the one that scanID names, from the pinned snapshot. A scan has its stored
+// counts, and its findings, without their history, if withFindings names its
+// folder.
+func (v *PassReadView) SessionScans(ctx context.Context, sessionID, scanID string, withFindings func(canonicalPath string) bool) ([]api.CodeScan, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	scanID = strings.TrimSpace(scanID)
+	if v == nil || sessionID == "" {
+		return nil, nil
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	qtx, err := v.queries()
+	if err != nil {
+		return nil, err
+	}
+	states, err := qtx.ListSessionScanStates(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.CodeScan, 0, len(states))
+	for _, state := range states {
+		if scanID != "" && state.ID != scanID {
+			continue
+		}
+		row, err := qtx.GetCodeScan(ctx, state.ID)
+		if err != nil {
+			return nil, err
+		}
+		scan, err := hydrateStoredScan(ctx, qtx, codeScanFromRow(row), false)
+		if err != nil {
+			return nil, err
+		}
+		if scan.DetailPrunedAt == "" && scan.FindingSetID != "" && withFindings(scan.CanonicalPath) {
+			if scan.Findings, err = loadFindingEntries(ctx, qtx, scan.FindingSetID); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, *scan)
+	}
+	return out, nil
+}
+
 // ResolveScanPass resolves the newest authorized pass binding scanID on the
 // pinned snapshot without loading findings.
 func (v *PassReadView) ResolveScanPass(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error) {

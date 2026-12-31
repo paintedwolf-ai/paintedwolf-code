@@ -46,7 +46,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/internal/workerroster"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
@@ -1197,7 +1196,7 @@ func runCoordinatorInjectTwoTurnFuzzCheck(
 					ProgressSnapshot: "- [ ] inspect",
 					VerifyRequired:   st.Posture == api.SessionPostureBuild,
 					Workers: workerroster.Roster{Rows: []workerroster.Row{
-						{Name: "w1", Agent: "implementer", State: workerstate.Working},
+						{Name: "w1", Agent: "implementer", State: api.WorkerStateWorking},
 					}}.Vars(),
 				})
 			case "board-orientation":

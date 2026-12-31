@@ -70,12 +70,7 @@ func resolvedFindingsWire(projectDir string, roots []projectroot.RootRef, active
 	resolved := guidance.ResolveFindingsForWire(citationRoots, ev, inputs, notes)
 	out := make([]api.CitationGroundingFinding, 0, len(resolved))
 	for _, item := range resolved {
-		var openable *bool
-		if len(roots) > 0 {
-			openable = evidence.IsOpenablePath(citationRoots, item.Path)
-		} else {
-			openable = evidence.IsOpenablePath(evidence.CitationRoots{ProjectDir: projectDir}, item.Path)
-		}
+		openable := evidence.IsOpenablePath(citationRoots, item.Path)
 		out = append(out, api.CitationGroundingFinding{
 			Handle:   item.Handle,
 			Path:     item.Path,

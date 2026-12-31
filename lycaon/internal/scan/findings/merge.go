@@ -254,16 +254,17 @@ func uniqueLocations(lists ...[]api.SecurityFindingLocation) []api.SecurityFindi
 func preferSCALocation(candidate, current api.SecurityFinding) bool {
 	cURI := PrimaryURI(candidate)
 	curURI := PrimaryURI(current)
-	if isLockfileURI(cURI) && !isLockfileURI(curURI) {
+	if IsLockfileURI(cURI) && !IsLockfileURI(curURI) {
 		return true
 	}
-	if FindingKind(candidate) == api.FindingKindContainer && FindingKind(current) != api.FindingKindContainer && !isLockfileURI(curURI) {
+	if FindingKind(candidate) == api.FindingKindContainer && FindingKind(current) != api.FindingKindContainer && !IsLockfileURI(curURI) {
 		return true
 	}
 	return false
 }
 
-func isLockfileURI(uri string) bool {
+// IsLockfileURI reports whether uri names a declared dependency resolution file.
+func IsLockfileURI(uri string) bool {
 	uri = strings.ToLower(strings.TrimSpace(uri))
 	if uri == "" {
 		return false

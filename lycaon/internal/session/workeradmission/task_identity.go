@@ -7,7 +7,10 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -22,11 +25,14 @@ type TaskIdentity struct {
 	AfterWorkers    []string
 	Name            string
 	ReviewOf        string
+	base            *api.WorkerTask
 }
 
-// TaskIdentityResolver resolves the identity a workflow leg supplies.
+// TaskIdentityResolver reads the plan and result named by a task call.
 type TaskIdentityResolver struct {
 	WorkflowWork func(context.Context, string, string) (spawn.WorkflowWork, bool, error)
+	Result       func(context.Context, workerrecords.Actor, string) (workerrecords.ResultRef, error)
+	ReadTask     func(context.Context, string) (*api.WorkerTask, bool, error)
 }
 
 func (r TaskIdentityResolver) Resolve(ctx context.Context, sessionID string, args map[string]any) (TaskIdentity, error) {
@@ -59,7 +65,11 @@ func (r TaskIdentityResolver) Resolve(ctx context.Context, sessionID string, arg
 	if id.AgentType == "" {
 		return id, &toolrejection.ToolReject{
 			Code: policycode.ToolArgsInvalid,
-			Data: map[string]any{"reason": "missing_agent_type", "field": "agent_type", "tool": "task"},
+			Data: map[string]any{
+				"reason": "missing_agent_type", "field": "agent_type", "tool": toolcontract.ToolTask,
+				"argument_schema_tool": toolcontract.ToolTask, "missing_required_paths": []string{"agent_type"},
+				"workflow_allowed_agents": toolreach.FromContext(ctx).EnumValues(toolcontract.ToolTask, "agent_type"),
+			},
 		}
 	}
 	capable, known := prompts.AgentMutationCapable(id.AgentType)
@@ -98,6 +108,14 @@ func (r TaskIdentityResolver) Resolve(ctx context.Context, sessionID string, arg
 		case id.WorkflowWorkID != "":
 			return id, InvalidTaskArgument("review_of", "review_excludes_workflow_work_id")
 		}
+	}
+	id.base, err = r.stackedBase(ctx, sessionID, id.Scope.BaseOverlayID)
+	if err != nil {
+		return id, err
+	}
+	// Invalid arguments belong to the caller. Only the base's state belongs to the overlay policies.
+	if _, reject := id.JobScope(sessionID); reject != nil && reject.Code == policycode.ToolArgsInvalid {
+		return id, reject
 	}
 	return id, nil
 }

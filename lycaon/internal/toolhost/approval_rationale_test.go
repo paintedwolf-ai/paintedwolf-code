@@ -107,6 +107,10 @@ func (p *patchCapture) PollCheckpoint(context.Context, string) (*hitl.Checkpoint
 func (p *patchCapture) ResolveCheckpoint(context.Context, string, string, api.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
 	return nil, nil
 }
+func (p *patchCapture) HasPending(context.Context, string, api.CheckpointKind) (bool, error) {
+	return false, nil
+}
+
 func (p *patchCapture) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }

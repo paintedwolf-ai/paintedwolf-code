@@ -403,7 +403,7 @@ func TestProgramVerificationEvidenceRetainsVerdictScope(t *testing.T) {
 				if idPresent || scopePresent {
 					t.Fatal("non-program evidence acquired program scope")
 				}
-			} else if id != program || scope != "program" {
+			} else if id != program || scope != "check" {
 				t.Fatalf("program binding = %v scope = %v", id, scope)
 			}
 		})

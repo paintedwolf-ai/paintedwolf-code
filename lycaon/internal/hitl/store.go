@@ -61,6 +61,7 @@ type Store interface {
 	Get(ctx context.Context, checkpointID string) (*StoredCheckpoint, error)
 	resolveCheckpoint(ctx context.Context, row StoredCheckpoint, status api.CheckpointStatus, result *DecisionResult, contentResult *ContentApplyResolve, resolvedAt time.Time, resolution Resolution, seal func(*sql.Tx, StoredCheckpoint) error) (bool, error)
 	ListBySession(ctx context.Context, sessionID string, status api.CheckpointStatus, kind *api.CheckpointKind) ([]StoredCheckpoint, error)
+	HasPending(ctx context.Context, sessionID string, kind api.CheckpointKind) (bool, error)
 	ListPendingForParent(ctx context.Context, sessionID string, kind *api.CheckpointKind) ([]StoredCheckpoint, error)
 	// ListPending returns every live checkpoint across sessions so restart can
 	// restore expiry and coalescing before serving new actions.

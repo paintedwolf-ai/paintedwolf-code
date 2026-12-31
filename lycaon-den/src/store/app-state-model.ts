@@ -142,6 +142,8 @@ export interface AppState {
   turnClock?: TurnClock;
   /** Foreground repository status; only a loaded result can offer initialization. */
   gitStatus: LoadState<GitWorkspaceStatus>;
+  /** Project that the project fields of `APP_STATE_SCOPE` describe. */
+  stateProjectId?: string;
   /** Project repository set for the Git tab (session state; not persisted). */
   gitRepos?: GitRepoEntry[];
   /** Active repository id from the most recent repos fetch. */
@@ -270,10 +272,10 @@ export type AppStoreActions = {
   setSessionStopping: (sessionId: string, stopping: boolean) => void;
   /** Drop one session's activity — the local stop path; other sessions keep running. */
   clearSessionActivity: (sessionId: string) => void;
-  /** Clear chat state and optionally lock hydration events. */
-  clearChatForSessionSwitch: (hydrationLock?: ChatHydrationLock) => void;
-  /** Lock hydration for an in-place resume. Companion slices stay. */
-  beginSessionResumeSwitch: (hydrationLock?: ChatHydrationLock) => void;
+  /** Clear chat state, enter the project that opens, and optionally lock hydration events. */
+  clearChatForSessionSwitch: (hydrationLock?: ChatHydrationLock, projectId?: string) => void;
+  /** Lock hydration for an in-place resume. Companion slices stay; project state stays within its project. */
+  beginSessionResumeSwitch: (hydrationLock?: ChatHydrationLock, projectId?: string) => void;
   completeChatSessionHydration: () => void;
   resetChatForSessionSwitch: () => void;
   setPendingCheckpoints: (
@@ -303,7 +305,7 @@ export type AppStoreActions = {
   setGitStatus: (status: GitWorkspaceStatus) => void;
   /** Records a failed status read without discarding the last shown status. */
   setGitStatusLoadFailed: (err: unknown) => void;
-  setGitRepos: (repos: GitRepoEntry[], activeRepoId: string) => void;
+  setGitRepos: (repos: GitRepoEntry[], activeRepoId: string, projectId?: string) => void;
   setGitScopePin: (pin: GitScope | null) => void;
   clearGitScopePin: () => void;
   setGitWorktreeTarget: (projectId: string, chatId: string, repoId: string, worktreeId: string | null) => void;

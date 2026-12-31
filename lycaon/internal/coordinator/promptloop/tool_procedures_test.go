@@ -55,7 +55,7 @@ func TestProviderRequestProceduresUseActualToolSet(t *testing.T) {
 	var delivered []string
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Policy:      registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "terminal_open", Deferred: true}}},
+			Policy:      registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "terminal_send", Deferred: true}}},
 			LoadedTools: func(string) map[string]bool { return active },
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
@@ -64,7 +64,7 @@ func TestProviderRequestProceduresUseActualToolSet(t *testing.T) {
 				ToolProcedures: func(_ context.Context, _ *api.Session, reader prompts.Reader) (string, error) {
 					offered := reader.Offered()
 					delivered = slices.Clone(offered)
-					if slices.Contains(offered, "terminal_open") {
+					if slices.Contains(offered, "terminal_send") {
 						return "runner procedure", nil
 					}
 					return "", nil
@@ -77,7 +77,7 @@ func TestProviderRequestProceduresUseActualToolSet(t *testing.T) {
 	for _, activated := range []bool{false, true, false, true} {
 		active = map[string]bool{}
 		if activated {
-			active["terminal_open"] = true
+			active["terminal_send"] = true
 		}
 		turn, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, history, prompts.CoordinatorProfileID, 0, 20, false, &promptLoopTurnState{})
 		testutil.FailErr(t, "build provider request", err)
@@ -400,22 +400,25 @@ func TestCitationRepairQuestionCannotParkOrConsumeRetainedAnswer(t *testing.T) {
 	req, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, h, prompts.CoordinatorProfileID, 0, 20, false, state)
 	testutil.FailErr(t, "build repair request", err)
 	names := offeredToolNames(req.Req.Tools)
-	if slices.Contains(names, "ask_user") || !req.ToolPlan.Addressable("recall") || req.ToolPlan.Addressable("ask_user") {
-		t.Fatalf("citation repair reach %+v plan %+v", names, req.ToolPlan.AddressableNames())
-	}
 	call := api.ToolCall{ID: "ask", Name: "ask_user", Args: map[string]any{"prompt": "?"}}
 	settle := loop.Closeout.keepRetainedForObservers(t.Context(), sess.ID, state, []api.ToolCall{call})
-	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}, Turn: tools.InvocationTurn{TurnOfferedToolNames: names, TurnToolPlan: req.ToolPlan, TurnSurfaceID: req.SurfaceID}}
+	state.turnToolPlan = req.ToolPlan
+	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}
+	applyTurnStateToToolContext(t.Context(), &tc, h, req.SurfaceID, state)
 	result := loop.Tools.executeToolCall(t.Context(), sess, sess.ID, "", h, call, tc, nil, 0, "", api.CoordinatorRunContext{})
 	settle(h, "assistant")
-	if result.reject == nil || result.invoked || asks != 0 || !retained.Active || retained.Revision != 2 || retained.Draft.Parsed.Source != report {
+	if result.reject == nil || result.reject.Code() != policycode.AskUserDuringCitationRepair || result.invoked || asks != 0 || !retained.Active || retained.Revision != 2 || retained.Draft.Parsed.Source != report {
 		t.Fatalf("question count %d, retained %+v, result %+v", asks, retained, result.reject)
 	}
 	loop.Closeout.resumeWork(t.Context(), sess.ID, state)
 	req, err = loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, h, prompts.CoordinatorProfileID, 1, 20, false, state)
 	testutil.FailErr(t, "build resumed request", err)
-	if !req.ToolPlan.Addressable("ask_user") {
-		t.Fatal("resumed question unavailable")
+	if resumed := offeredToolNames(req.Req.Tools); !slices.Equal(names, resumed) || !slices.Contains(names, "ask_user") {
+		t.Fatalf("tool list changed with the repair: %v, then %v", names, resumed)
+	}
+	applyTurnStateToToolContext(t.Context(), &tc, h, req.SurfaceID, state)
+	if denied := turnDenialCode(sess, &tc, "ask_user"); !denied.IsZero() {
+		t.Fatalf("question refused after the repair: %v", denied)
 	}
 }
 

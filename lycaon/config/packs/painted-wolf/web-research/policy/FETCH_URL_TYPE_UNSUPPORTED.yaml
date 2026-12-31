@@ -5,20 +5,34 @@ on: tool.rejected
 selector:
   tools:
     - fetch_url
-requires_facts: [paintedwolf.content_type, paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.content_type, paintedwolf.next_steps, paintedwolf.reason_cause, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "FETCH_URL_TYPE_UNSUPPORTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:fetch_url
 message: fetch_url cannot read this content type
-what: fetch_url cannot read Content-Type {{ paintedwolf.content_type }} ({{ paintedwolf.rejection_reason }}).
-cause: The source is neither readable text nor a supported image.
+what: 'fetch_url cannot read Content-Type {{ paintedwolf.content_type }}.'
+cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}The source is neither readable text nor a supported image.{% endif %}'
 why: Fetch produces research evidence without writing project files.
 fix: 'Choose a readable source for the claim, or report the format limitation. {{ paintedwolf.next_steps }}'
 instead: Use supported evidence or report the gap.
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [binary_sniff, content_type, extension, octet_stream, unknown]
+  words:
+    binary_sniff:
+      cause: The response body contains binary data rather than readable text.
+    content_type:
+      cause: The declared media type is neither readable text nor a supported image.
+    extension:
+      cause: The URL extension names an unsupported binary or archive format.
+    octet_stream:
+      cause: The response was served as raw binary data (application/octet-stream).
+    unknown:
+      cause: The response format is not recognized as readable text or a supported image.
 x-paintedwolf-scenarios:
   - id: default
     vars:
       content_type: application/zip
-      reason: archive
+      reason: content_type
       tool: fetch_url

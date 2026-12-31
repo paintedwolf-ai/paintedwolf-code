@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -166,7 +167,7 @@ func TestRosterRowsCarryStateResultQuestionAndPaths(t *testing.T) {
 	testutil.FailErr(t, "build roster", err)
 
 	b := rowByName(t, roster, "builder")
-	if b.State != workerstate.Delivered || b.Result == nil || b.Result.Handle != "result-job-b1" || b.Result.Disposition != "open" {
+	if b.State != api.WorkerStateDelivered || b.Result == nil || b.Result.Handle != "result-job-b1" || b.Result.Disposition != "open" {
 		t.Fatalf("builder row = %+v", b)
 	}
 	if !slices.Equal(b.Changed.Shown, []string{"src/a.go"}) || !slices.Equal(b.Read.Shown, []string{"src/a.go", "src/b.go"}) {
@@ -176,7 +177,7 @@ func TestRosterRowsCarryStateResultQuestionAndPaths(t *testing.T) {
 		t.Fatalf("builder about = %q", b.About)
 	}
 	a := rowByName(t, roster, "asker")
-	if a.State != workerstate.Asking || a.Question != "Which parser?" {
+	if a.State != api.WorkerStateAsking || a.Question != "Which parser?" {
 		t.Fatalf("asker row = %+v", a)
 	}
 	if roster.Rows[0].Name != "asker" {
@@ -243,10 +244,10 @@ func TestResultNoticeDescribesTheSettledRound(t *testing.T) {
 
 	notice, _, err := f.source.ResultNotice(t.Context(), "job-f1")
 	testutil.FailErr(t, "result notice", err)
-	if notice == nil || notice["worker"] != "fixer" || notice["result_handle"] != "result-job-f1" || notice["leg_status"] != "complete" {
+	if notice == nil || notice.Worker != "fixer" || notice.ResultHandle != "result-job-f1" || notice.LegStatus != "complete" {
 		t.Fatalf("notice = %+v", notice)
 	}
-	if !slices.Equal(notice["changed"].([]string), []string{"src/enc.go"}) {
+	if !slices.Equal(notice.Changed, []string{"src/enc.go"}) {
 		t.Fatalf("notice paths = %+v", notice)
 	}
 	if got, _, err := f.source.ResultNotice(t.Context(), "job-unknown"); got != nil || err != nil {
@@ -455,10 +456,56 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 	if len(tmplRows) != workerroster.MaxRows || omitted != 50-workerroster.MaxRows {
 		t.Fatalf("template rows=%d omitted=%d", len(tmplRows), omitted)
 	}
-	latestMap, err := f.source.LatestResults(t.Context(), "coord")
-	testutil.FailErr(t, "latest results", err)
-	if latestMap["job-lh-45"].Worker != "long-history" {
-		t.Fatalf("latest results missing long-history: %+v", latestMap)
+	var tasks []api.WorkerTask
+	for _, job := range f.jobs {
+		tasks = append(tasks, *job)
+	}
+	plan, err := f.source.MergePlan(t.Context(), "coord", tasks)
+	testutil.FailErr(t, "open results", err)
+	for _, e := range plan.Entries {
+		if e.Worker == "long-history" {
+			t.Fatalf("no-change history appeared as pending: %+v", e)
+		}
+	}
+}
+
+// Closing a worker decides nothing about its changes. Setting them aside or rejecting them does.
+func TestOpenResultsKeepEveryUndecidedChange(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change string
+		closed bool
+		listed bool
+	}{
+		"open":             {listed: true},
+		"shelved":          {change: workerrecords.ChangeShelved},
+		"closed":           {closed: true, listed: true},
+		"shelved, closed":  {change: workerrecords.ChangeShelved, closed: true},
+		"rejected":         {change: workerrecords.ChangeRejected},
+		"rejected, closed": {change: workerrecords.ChangeRejected, closed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			workerID := f.worker(t, "writer", "implementer")
+			f.admit(t, workerID, "job", api.WorkerStatusRunning)
+			f.settle(t, workerID, "job", "checkpoint", []string{"a.go"})
+			if tc.change != "" {
+				change := workerrecords.Change{State: tc.change}
+				if tc.change == workerrecords.ChangeShelved {
+					change.ShelveReason = "later"
+				}
+				_, err := f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "change"}, "result-job", change)
+				testutil.FailErr(t, "set change", err)
+			}
+			if tc.closed {
+				_, err := f.records.Close(t.Context(), f.coord, workerrecords.Op{ID: "close"}, workerID, workerrecords.CloseWithdrawn)
+				testutil.FailErr(t, "close", err)
+			}
+			results, err := f.source.LatestResults(t.Context(), "coord", []api.WorkerTask{*f.jobs["job"]}, "")
+			testutil.FailErr(t, "open results", err)
+			if listed := len(results) == 1 && results[0].Handle == "result-job"; listed != tc.listed || len(results) > 1 {
+				t.Fatalf("open results = %+v, want listed %t", results, tc.listed)
+			}
+		})
 	}
 }
 
@@ -592,13 +639,139 @@ func TestRosterWorkspaceStateDistinguishesReadOnlyIsolatedAndUnreadable(t *testi
 	}
 }
 
-type failingJobs struct {
-	err error
+func TestDamagedWorkerAndPeerShareBoard(t *testing.T) {
+	f := newFixture(t)
+	workerID := f.worker(t, "surveyor", "implementer")
+	peer := f.worker(t, "other", "implementer")
+	f.admit(t, workerID, "active", api.WorkerStatusRunning)
+	_, err := f.db.ExecContext(t.Context(), "UPDATE workers SET files_json='[null]' WHERE id=?", workerID)
+	testutil.FailErr(t, "damage file list", err)
+	rows, err := f.source.Board(t.Context(), "coord")
+	testutil.FailErr(t, "read board", err)
+	states := make(map[string]api.BoardWorker)
+	for _, row := range rows {
+		states[row.WorkerID] = row
+	}
+	damaged := states[workerID]
+	if damaged.State != api.WorkerStateWorking || damaged.Reason != api.WorkerStateReasonInstructionsUnreadable || damaged.LatestJobID != "active" || states[peer].State != api.WorkerStateIdle {
+		t.Fatalf("board = %+v", rows)
+	}
 }
 
-func (f failingJobs) Get(string) (*api.WorkerTask, bool) { return nil, false }
-func (f failingJobs) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
-	return nil, false, f.err
+// damagedJobs answers for the listed jobs as the store does for a stored value it cannot use.
+type damagedJobs struct {
+	jobs
+	damaged map[string]bool
+}
+
+func (j damagedJobs) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found, err := j.jobs.ReadTask(ctx, id)
+	if !j.damaged[id] {
+		return task, found, err
+	}
+	readable := *task
+	readable.WorkspaceKind = api.WorkerWorkspaceKindUnreadable
+	return nil, false, &jobstate.DamagedError{Task: &readable, Err: errors.New("unknown merge status")}
+}
+
+// A damaged job says so on its own worker, and leaves every other worker listed and usable.
+func TestADamagedJobLeavesOtherWorkersListed(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		settled bool
+		earlier bool
+		want    workerstate.View
+	}{
+		{name: "running", want: workerstate.View{State: api.WorkerStateWorking, Reason: workerstate.ReasonUnreadable}},
+		{name: "settled", settled: true, want: workerstate.View{State: api.WorkerStateRecovering, Reason: workerstate.ReasonUnreadable}},
+		{name: "earlier round", settled: true, earlier: true, want: workerstate.View{State: api.WorkerStateWorking}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			for _, name := range []string{"first", "second", "third"} {
+				id, job := f.worker(t, name, "implementer"), "job-"+name
+				f.admit(t, id, job, api.WorkerStatusRunning)
+				if name != "second" || tc.settled {
+					f.settle(t, id, job, "checkpoint-"+name, []string{name + ".go"})
+				}
+				if name == "second" && tc.earlier {
+					f.admit(t, id, "job-second-next", api.WorkerStatusRunning)
+				}
+			}
+			f.source.Reader.Jobs = damagedJobs{jobs: f.jobs, damaged: map[string]bool{"job-second": true}}
+
+			roster, err := f.source.Build(t.Context(), "coord")
+			testutil.FailErr(t, "build roster", err)
+			if got := rowByName(t, roster, "second"); got.State != tc.want.State || got.Reason != tc.want.Reason {
+				t.Errorf("damaged worker = %s (%s), want %s (%s)", got.State, got.Reason, tc.want.State, tc.want.Reason)
+			}
+			for _, name := range []string{"first", "third"} {
+				if got := rowByName(t, roster, name); got.State != api.WorkerStateDelivered || !slices.Equal(got.Changed.Shown, []string{name + ".go"}) || len(got.ResultOps) == 0 {
+					t.Errorf("worker beside a damaged one = %+v", got)
+				}
+			}
+			board, err := f.source.Board(t.Context(), "coord")
+			testutil.FailErr(t, "read board", err)
+			if len(board) != 3 {
+				t.Errorf("board lists %d workers, want 3", len(board))
+			}
+			tools, err := f.source.Reader.SessionAffordances(t.Context(), f.coord, time.Time{})
+			testutil.FailErr(t, "read the coordinator's worker tools", err)
+			if !tools.InstructWorker || !tools.WorkerCancel || len(tools.ObservedRounds) != 3 {
+				t.Errorf("worker tools = %+v", tools)
+			}
+		})
+	}
+}
+
+func TestWorkspaceRecoveryIsIndependentOfInstructions(t *testing.T) {
+	for _, tc := range []struct {
+		name, scope                string
+		started, damaged, recovery bool
+		want                       api.WorkerRosterWorkspaceState
+	}{
+		{"read", "read", true, true, false, api.WorkerRosterWorkspaceStateShared},
+		{"planned", "write", false, true, false, api.WorkerRosterWorkspaceStatePreparing},
+		{"retained", "write", true, true, false, api.WorkerRosterWorkspaceStateRetained},
+		{"both", "write", true, true, true, api.WorkerRosterWorkspaceStateRecovering},
+		{"workspace", "write", true, false, true, api.WorkerRosterWorkspaceStateRecovering},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			id := f.worker(t, "reader", "implementer")
+			_, err := f.db.ExecContext(t.Context(), "UPDATE workers SET scope_mode=? WHERE id=?", tc.scope, id)
+			testutil.FailErr(t, "set scope", err)
+			if tc.started {
+				f.admit(t, id, "active", api.WorkerStatusRunning)
+			}
+			if tc.damaged {
+				_, err = f.db.ExecContext(t.Context(), "UPDATE workers SET files_json='[null]' WHERE id=?", id)
+				testutil.FailErr(t, "damage files", err)
+			}
+			f.source.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (workerstate.RecoveryCause, error) {
+				if tc.recovery {
+					return workerstate.RecoveryNeeded, nil
+				}
+				return workerstate.NoRecovery, nil
+			}
+			board, err := f.source.Board(t.Context(), "coord")
+			testutil.FailErr(t, "board", err)
+			reason := api.WorkerStateReasonRecoveryRequired
+			if tc.damaged {
+				reason = api.WorkerStateReasonInstructionsUnreadable
+			}
+			if len(board) != 1 || board[0].Reason != reason || board[0].WorkspaceState != tc.want {
+				t.Fatalf("board=%+v want workspace=%s reason=%s", board, tc.want, reason)
+			}
+			w, err := f.records.WorkerIdentity(t.Context(), f.coord, id)
+			testutil.FailErr(t, "worker", err)
+			snap, err := f.source.Reader.Read(t.Context(), f.coord, w)
+			testutil.FailErr(t, "facts", err)
+			if (snap.Facts.Recovery != workerstate.NoRecovery) != tc.recovery {
+				t.Fatalf("workspace recovery=%v", snap.Facts.Recovery)
+			}
+		})
+	}
 }
 
 func TestRosterWorkspaceStateReadFailureAndReleasedIsolatedReader(t *testing.T) {
@@ -623,17 +796,21 @@ func TestRosterWorkspaceStateReadFailureAndReleasedIsolatedReader(t *testing.T) 
 			Name: "iso-done", AgentType: "explorer", ScopeMode: workerrecords.ScopeRead, Charter: api.WorkerTaskCharter{Goal: "inspect"}, ChildSessionID: child,
 		})
 		testutil.FailErr(t, "create worker", err)
-		_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-			VALUES ('job-iso-done', ?, 'coord', ?, 'explorer', 'complete', 'p', 'b', ?)`, testdbseed.DefaultProjectID, child, now())
-		testutil.FailErr(t, "insert job", err)
-		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-iso-done"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-iso-done", ExecutionTarget: "local"})
+		svcs := worker.NewSQLServices(f.db, 1)
+		f.source.Reader.Jobs = svcs.Tasks
+		jobID, err := svcs.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+			ParentSessionID: "coord", ChildSessionID: child, AgentType: "explorer", Prompt: "inspect", Brief: "inspect",
+			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkerFolders: api.WorkerFolders{IsolatedWorkspace: true},
+		})
+		testutil.FailErr(t, "enqueue job", err)
+		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-iso-done"}, w.WorkerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
 		testutil.FailErr(t, "admit round", err)
-		f.settle(t, w.WorkerID, "job-iso-done", "", nil)
-		f.jobs["job-iso-done"] = &api.WorkerTask{
-			ID: "job-iso-done", ParentSessionID: "coord", Status: api.WorkerStatusComplete,
-			Scope:         &api.TaskScope{Mode: api.TaskScopeModeRead},
-			WorkerFolders: api.WorkerFolders{IsolatedWorkspace: true, WorkspaceRoot: ""},
-			WorkspaceKind: api.WorkerWorkspaceKindOwnFolder,
+		claimed, err := svcs.Queue.ClaimNext(t.Context(), worker.ClaimRequest{ClaimedBy: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
+		testutil.FailErr(t, "claim job", err)
+		won, err := svcs.Queue.Complete(t.Context(), claimed, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete), Summary: "done"})
+		testutil.FailErr(t, "complete job", err)
+		if !won {
+			t.Fatal("the job did not complete")
 		}
 		board, err := f.source.Board(t.Context(), "coord")
 		testutil.FailErr(t, "board", err)

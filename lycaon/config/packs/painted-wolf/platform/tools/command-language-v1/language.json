@@ -1126,6 +1126,7 @@
     "git fetch",
     "git log",
     "git ls-files",
+    "git check-ignore",
     "git grep",
     "git describe",
     "git reflog",

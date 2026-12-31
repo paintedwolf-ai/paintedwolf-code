@@ -36,7 +36,7 @@ func TestWorkerTouchFollowsCommitAndKeepsItsRoot(t *testing.T) {
 				}},
 			}
 			path := layeredfs.QualifiedPath{RootID: "two", Rel: "src/foo.go"}
-			testutil.FailErr(t, "reserve worker write", mgr.BeforeWorkerWrite(t.Context(), tc, path.Rel))
+			testutil.FailErr(t, "reserve worker write", mgr.BeforeWorkerWrite(t.Context(), tc, tools.WorkerWriteTarget{RootID: path.RootID, Path: path.Rel}))
 			if len(mgr.Touches.Paths("job")) != 0 || resolveObservationLayer(mgr, nil, "job", path, "") != layeredfs.LayerTrunk {
 				t.Fatal("reservation marked the file private")
 			}
@@ -103,11 +103,11 @@ func (f overlapFixture) write(t *testing.T, w overlapWriter, path string, told b
 	if told {
 		tctx.Effects.Out = &tools.ToolInvocationOut{}
 	}
-	if err := f.service.BeforeWorkerWrite(t.Context(), tctx, path); err != nil {
+	rootID, rel := projectroot.BindWorkerPath(f.roots, tctx.Source.ActiveRootID, path)
+	if err := f.service.BeforeWorkerWrite(t.Context(), tctx, tools.WorkerWriteTarget{RootID: rootID, Path: path}); err != nil {
 		t.Errorf("reserve %s for %s: %v", path, w.job, err)
 		return nil
 	}
-	rootID, rel := projectroot.BindWorkerPath(f.roots, tctx.Source.ActiveRootID, path)
 	f.service.AfterWorkerWrite(t.Context(), tctx, tools.WorkerFileObservationFacts{RootID: rootID, RelPath: rel})
 	if !told {
 		return nil

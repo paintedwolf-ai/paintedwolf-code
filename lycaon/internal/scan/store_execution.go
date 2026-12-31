@@ -223,10 +223,7 @@ func (s *RunStore) MarkPendingSuperseded(ctx context.Context, id, replacementSca
 		if err != nil || changed != 1 {
 			return err
 		}
-		if err := qtx.SetScanRunFailure(ctx, db.SetScanRunFailureParams{
-			CoverageStatus: string(api.ScanCoverageUnavailable),
-			FailureCode:    "SCAN_SUPERSEDED", ScanID: id,
-		}); err != nil {
+		if err := recordNoResult(ctx, qtx, id, api.CodeScanStatusSuperseded, "SCAN_SUPERSEDED", scanSupersededMessage); err != nil {
 			return err
 		}
 		if err := qtx.TransferWorkflowScanBindings(ctx, db.TransferWorkflowScanBindingsParams{
@@ -234,9 +231,17 @@ func (s *RunStore) MarkPendingSuperseded(ctx context.Context, id, replacementSca
 		}); err != nil {
 			return err
 		}
+		// The replaced scan ends for the sessions that asked for it before they
+		// move to the replacement.
+		if err := recordScanTaskTx(ctx, qtx, tx, id, api.CodeScanStatusSuperseded); err != nil {
+			return err
+		}
 		if err := qtx.TransferSessionScanBindings(ctx, db.TransferSessionScanBindingsParams{
 			ReplacementID: replacementScanID, SourceID: id,
 		}); err != nil {
+			return err
+		}
+		if err := attachTransferredScanAudienceTx(ctx, qtx, tx, replacementScanID); err != nil {
 			return err
 		}
 		if err := qtx.TransferAssessmentScanBindings(ctx, db.TransferAssessmentScanBindingsParams{

@@ -2,7 +2,6 @@ package toolhost
 
 import (
 	"errors"
-	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
@@ -20,7 +19,7 @@ import (
 
 // refusedPythonFileChange returns the refusal of a file change that ended the
 // program's settlement before anything was saved.
-func refusedPythonFileChange(resp *portablepython.ToolResponse) *toolrejection.ToolReject {
+func refusedPythonFileChange(resp *portablepython.ToolResponse, tool string) *toolrejection.ToolReject {
 	if resp.Settlement == nil || (programChanges{databases: resp.Databases, files: resp.Settlement}).saved() > 0 {
 		return nil
 	}
@@ -32,13 +31,9 @@ func refusedPythonFileChange(resp *portablepython.ToolResponse) *toolrejection.T
 	if reject == nil {
 		return nil
 	}
-	out := *reject
-	out.Data = maps.Clone(reject.Data)
-	if out.Data == nil {
-		out.Data = map[string]any{}
-	}
-	out.Data["tool"] = "python"
-	return &out
+	out := reject.Clone()
+	out.Data["tool"], out.Data["program_effects_final"] = tool, true
+	return out
 }
 
 // pythonTerminalRejectionForTurn answers for a program that did not end well,
@@ -71,7 +66,8 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 func pythonEffects(resp *portablepython.ToolResponse) (completed, uncertain int) {
 	changes := programChanges{databases: resp.Databases, files: resp.Settlement}
 	completed, uncertain = int(changes.saved()+changes.held()), int(changes.unresolved())
-	if settlement := resp.Settlement; settlement != nil && settlement.PartialFailure != nil && len(settlement.Conflicts) == 0 && uncertain == 0 {
+	// A settlement that discarded its changes ended before it made any.
+	if settlement := resp.Settlement; settlement != nil && settlement.PartialFailure != nil && len(settlement.Conflicts) == 0 && len(settlement.Discarded) == 0 && uncertain == 0 {
 		uncertain++
 	}
 	if resp.AdmissionEvidence != nil {
@@ -93,7 +89,7 @@ func pythonEffects(resp *portablepython.ToolResponse) (completed, uncertain int)
 // without interpreting the guest's output or exit status.
 func pythonRunRejection(resp *portablepython.ToolResponse, tc tools.ToolContext) *toolrejection.ToolReject {
 	if resp.Stop == nil {
-		if refusal := refusedPythonFileChange(resp); refusal != nil {
+		if refusal := refusedPythonFileChange(resp, toolcontract.ToolPython); refusal != nil {
 			return refusal
 		}
 		return PythonChangesStop(resp.Databases, resp.Settlement)

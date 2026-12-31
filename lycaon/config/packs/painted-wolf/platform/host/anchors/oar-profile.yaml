@@ -324,6 +324,9 @@ host_facts:
  - name: paintedwolf.refused_socket_host_resources
    type: list<string>
    observation: Available host resource ids whose local service is one of the refused sockets and whose launch points a client at it; empty when none.
+ - name: paintedwolf.approved_socket_paths
+   type: list<string>
+   observation: Refused socket paths that a saved approval for this chat, project or device still covers; empty when none.
  - name: paintedwolf.refused_connect_ports
    type: list<string>
    observation: Ports of TCP or UDP connections the kernel refused the invocation's processes; the kernel does not name the peer address. Empty when none.
@@ -1048,6 +1051,10 @@ host_facts:
  - name: paintedwolf.syntax_override_reason
    type: string
    diagnostic: true
+ - name: paintedwolf.read_worker_with_base
+   type: bool
+   observation: A task requested a write base for a read worker.
+   diagnostic: true
  - name: paintedwolf.rejection_reason
    type: string
    diagnostic: true
@@ -1294,6 +1301,9 @@ host_facts:
  - name: paintedwolf.unset_variable
    type: string
    diagnostic: true
+ - name: paintedwolf.pipe_started
+   type: bool
+   diagnostic: true
  - name: paintedwolf.prefix_assignment_unseen
    type: bool
    diagnostic: true
@@ -1456,6 +1466,10 @@ host_facts:
  - name: paintedwolf.grep_stopped_count
    type: int
    observation: Inputs a completed multi-file grep stopped on a record budget.
+   diagnostic: true
+ - name: paintedwolf.check_row
+   type: string
+   observation: The progress row that a check named and did not decide.
    diagnostic: true
  - name: paintedwolf.grep_stopped_inputs
    type: list<string>
@@ -2319,12 +2333,6 @@ host_facts:
  - name: paintedwolf.observed_handles_sample
    type: string
    diagnostic: true
- - name: paintedwolf.mid_turn_repair_token
-   type: string
-   diagnostic: true
- - name: paintedwolf.mid_turn_repair_reason
-   type: string
-   diagnostic: true
  - name: paintedwolf.remaining_overlay_paths
    type: list<string>
    diagnostic: true
@@ -2498,9 +2506,6 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.project_dir
-   type: string
-   diagnostic: true
- - name: paintedwolf.promote_order
    type: string
    diagnostic: true
  - name: paintedwolf.provider

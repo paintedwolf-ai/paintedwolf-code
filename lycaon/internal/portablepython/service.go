@@ -521,38 +521,37 @@ type TempLayoutConfig struct {
 
 // ToolResponse carries the complete trusted host outcome of ExecuteTool.
 type ToolResponse struct {
-	Workspace                WorkspaceUsage                           `json:"workspace"`
-	Databases                *DatabaseSettlement                      `json:"databases,omitempty"`
-	Untrusted                bool                                     `json:"untrusted,omitempty"`
-	CopyRefused              *shell.CopyRefusedError                  `json:"-"`
-	UnlistedValues           []shell.UnlistedValue                    `json:"-"`
-	UnresolvedPlaces         []pythonruntime.ReferencePlace           `json:"-"`
-	OutsidePaths             *pythonruntime.OutsidePathSummary        `json:"-"`
-	ExecutionID              string                                   `json:"execution_id"`
-	Backend                  pythonruntime.BackendKind                `json:"backend,omitempty"`
-	EngineTag                string                                   `json:"engine_tag,omitempty"`
-	ExitCode                 int                                      `json:"exit_code"`
-	CleanCompletion          bool                                     `json:"clean_completion"`
-	Stdout                   string                                   `json:"stdout,omitempty"`
-	Stderr                   string                                   `json:"stderr,omitempty"`
-	InlineBudgetBytes        int                                      `json:"inline_budget_bytes,omitempty"`
-	StdoutTruncated          bool                                     `json:"stdout_truncated,omitempty"`
-	StderrTruncated          bool                                     `json:"stderr_truncated,omitempty"`
-	RetainedStdoutArtifactID string                                   `json:"retained_stdout_artifact_id,omitempty"`
-	RetainedStderrArtifactID string                                   `json:"retained_stderr_artifact_id,omitempty"`
-	RedactedCount            int                                      `json:"redacted_count,omitempty"`
-	Stop                     *pythonruntime.TerminalStop              `json:"stop,omitempty"`
-	Settlement               *pythonruntime.SettlementReport          `json:"settlement,omitempty"`
-	SharedTempChanged        bool                                     `json:"-"`
-	PreviewRecord            *pythonadmission.PreviewListenerRecord   `json:"preview,omitempty"`
-	Diagnostic               *pythoncatalog.Diagnostic                `json:"diagnostic,omitempty"`
-	RuntimeDiagnostics       []string                                 `json:"runtime_diagnostics,omitempty"`
-	Usage                    pythonruntime.ResourceUsage              `json:"usage"`
-	EvidenceSummary          *pythonevidence.PythonActivityProjection `json:"evidence_summary,omitempty"`
-	ReceiptID                string                                   `json:"-"`
-	Preview                  *pythonadmission.PreviewListener         `json:"-"`
-	AdmissionEvidence        *pythonadmission.MemoryEvidenceStore     `json:"-"`
-	DocumentEvidence         *pythondocuments.EvidenceLog             `json:"-"`
+	Workspace                WorkspaceUsage                         `json:"workspace"`
+	Databases                *DatabaseSettlement                    `json:"databases,omitempty"`
+	Untrusted                bool                                   `json:"untrusted,omitempty"`
+	CopyRefused              *shell.CopyRefusedError                `json:"-"`
+	UnlistedValues           []shell.UnlistedValue                  `json:"-"`
+	UnresolvedPlaces         []pythonruntime.ReferencePlace         `json:"-"`
+	OutsidePaths             *pythonruntime.OutsidePathSummary      `json:"-"`
+	ExecutionID              string                                 `json:"execution_id"`
+	Backend                  pythonruntime.BackendKind              `json:"backend,omitempty"`
+	EngineTag                string                                 `json:"engine_tag,omitempty"`
+	ExitCode                 int                                    `json:"exit_code"`
+	CleanCompletion          bool                                   `json:"clean_completion"`
+	Stdout                   string                                 `json:"stdout,omitempty"`
+	Stderr                   string                                 `json:"stderr,omitempty"`
+	InlineBudgetBytes        int                                    `json:"inline_budget_bytes,omitempty"`
+	StdoutTruncated          bool                                   `json:"stdout_truncated,omitempty"`
+	StderrTruncated          bool                                   `json:"stderr_truncated,omitempty"`
+	RetainedStdoutArtifactID string                                 `json:"retained_stdout_artifact_id,omitempty"`
+	RetainedStderrArtifactID string                                 `json:"retained_stderr_artifact_id,omitempty"`
+	RedactedCount            int                                    `json:"redacted_count,omitempty"`
+	Stop                     *pythonruntime.TerminalStop            `json:"stop,omitempty"`
+	Settlement               *pythonruntime.SettlementReport        `json:"settlement,omitempty"`
+	SharedTempChanged        bool                                   `json:"-"`
+	PreviewRecord            *pythonadmission.PreviewListenerRecord `json:"preview,omitempty"`
+	Diagnostic               *pythoncatalog.Diagnostic              `json:"diagnostic,omitempty"`
+	RuntimeDiagnostics       []string                               `json:"runtime_diagnostics,omitempty"`
+	Usage                    pythonruntime.ResourceUsage            `json:"usage"`
+	ReceiptID                string                                 `json:"-"`
+	Preview                  *pythonadmission.PreviewListener       `json:"-"`
+	AdmissionEvidence        *pythonadmission.MemoryEvidenceStore   `json:"-"`
+	DocumentEvidence         *pythondocuments.EvidenceLog           `json:"-"`
 }
 
 func (s *Service) packageHelp(ctx context.Context, req ToolRequest, execID string) (string, error) {
@@ -892,10 +891,12 @@ func stateUnsavedChanges(resp *ToolResponse, workspace *workspaceDevice, roots [
 	if resp.Stop != nil || resp.ExitCode != 0 || report == nil {
 		return
 	}
-	unsaved, reason := report.Discarded, ""
+	unsaved, reason := missingChanges(report), ""
 	switch {
+	case len(unsaved) == 0 && resp.Databases != nil && resp.Databases.Outcome == DatabaseRefused:
+		return // no file was at stake; the database gives its own answer
 	case report.PartialFailure != nil:
-		unsaved, reason = report.Unsaved, report.PartialFailure.Error()
+		reason = report.PartialFailure.Error()
 		// The operating system's own words, without the host's file steps.
 		var errno syscall.Errno
 		if errors.As(report.PartialFailure, &errno) {
@@ -913,6 +914,26 @@ func stateUnsavedChanges(resp *ToolResponse, workspace *workspaceDevice, roots [
 		resp.Stderr += "\n"
 	}
 	resp.Stderr += pythoncatalog.ChangesNotSaved(changedNames(unsaved, roots), changedNames(saved, roots), reason) + "\n"
+}
+
+// missingChanges names every change that is not on disk now: dropped with the
+// whole settlement, not reached, failed, or still owed. A change that a stop
+// left open is not among them.
+func missingChanges(report *pythonruntime.SettlementReport) []pythonruntime.CanonicalTarget {
+	missing := slices.Concat(report.Discarded, report.Unsaved)
+	for _, failed := range report.Failed {
+		if failed.Reason == pythonruntime.FileChangeUnresolved {
+			continue
+		}
+		// A move can write its destination and then fail to remove its source.
+		written := failed.Operation == pythonruntime.WorkspaceMove && slices.ContainsFunc(report.Published, func(change pythonruntime.PublishedChange) bool {
+			return change.Target == failed.Target
+		})
+		if !written {
+			missing = append(missing, failed.Target)
+		}
+	}
+	return append(missing, report.Waiting...)
 }
 
 // changedNames lists changed files as the program can open them: relative in

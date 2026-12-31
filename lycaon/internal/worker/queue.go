@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -99,7 +100,7 @@ type WorkerTasks interface {
 	// An accepted report leaves only settling, which has a budget of its own:
 	// reported says so, and only later attempts count.
 	AttemptsSpent(ctx context.Context, jobID string) (spent int, reported bool, err error)
-	GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool)
+	GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool, error)
 	GetPendingOutcome(ctx context.Context, jobID string) (PendingOutcome, bool, error)
 	ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error)
 }
@@ -167,7 +168,8 @@ func ExecuteFailureCode(err error) string {
 		return "worker_workspace_unavailable"
 	}
 	var unreadable *workspace.BranchUnreadableError
-	if _, missing := errors.AsType[*workspace.MissingRepositoryError](err); missing || errors.As(err, &unreadable) || errors.Is(err, ErrWorkerBranchClaimFailed) || errors.Is(err, workerworkspace.ErrTaskUnavailable) {
+	if _, missing := errors.AsType[*workspace.MissingRepositoryError](err); missing || errors.As(err, &unreadable) || errors.Is(err, ErrWorkerBranchClaimFailed) ||
+		errors.Is(err, ErrWorkerBranchUnread) || errors.Is(err, errRoundStartUnread) || errors.Is(err, workerworkspace.ErrTaskUnavailable) || errors.Is(err, workerworkspace.ErrTaskUnread) {
 		return "worker_workspace_unavailable"
 	}
 	if errors.Is(err, promptloop.ErrOwnerUnsettled) {
@@ -260,7 +262,8 @@ func settleFailedClaim(ctx context.Context, queue WorkerQueue, tasks WorkerTasks
 	if err != nil {
 		return false, false, err
 	}
-	if spent < maxWorkerExecutionAttempts && (reported || executionErrorRetryable(runErr)) {
+	_, damaged := errors.AsType[*workerrecords.InstructionDamage](runErr)
+	if !damaged && spent < maxWorkerExecutionAttempts && (reported || executionErrorRetryable(runErr)) {
 		won, err = queue.Retry(ctx, claimed, runErr)
 		return won, true, err
 	}
@@ -305,7 +308,10 @@ func executionErrorRetryable(err error) bool {
 
 // WorkersConfig configures the local worker poller and executor instance.
 type WorkersConfig struct {
-	Poller struct {
+	Wait              workeroutcomes.WaitReports `yaml:"wait"`
+	UnreadableChanges string                     `yaml:"unreadable_changes"`
+	OverlapGuidance   string                     `yaml:"overlap_guidance"`
+	Poller            struct {
 		MaxConcurrency        int `yaml:"max_concurrency"`
 		MaintenanceIntervalMs int `yaml:"maintenance_interval_ms"`
 	} `yaml:"poller"`
@@ -358,6 +364,18 @@ func LoadWorkersConfig() (WorkersConfig, error) {
 	var cfg WorkersConfig
 	if err := config.DecodeYAML(data, &cfg); err != nil {
 		return WorkersConfig{}, fmt.Errorf("parse workers config: %w", err)
+	}
+	wait := cfg.Wait
+	for _, report := range []string{wait.InstructionsUnreadable, wait.AllIdle, wait.DispatchedFinished, wait.DecisionPending, wait.PrerequisiteAction, wait.RecoveryRequired} {
+		if strings.TrimSpace(report) == "" {
+			return WorkersConfig{}, fmt.Errorf("workers config requires all wait reports")
+		}
+	}
+	if strings.TrimSpace(cfg.UnreadableChanges) == "" {
+		return WorkersConfig{}, fmt.Errorf("missing unreadable_changes in workers config")
+	}
+	if strings.TrimSpace(cfg.OverlapGuidance) == "" {
+		return WorkersConfig{}, fmt.Errorf("missing overlap_guidance in workers config")
 	}
 	if cfg.Poller.MaxConcurrency <= 0 {
 		cfg.Poller.MaxConcurrency = spawn.MaxInFlightTaskWorkers

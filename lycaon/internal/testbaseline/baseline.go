@@ -24,6 +24,14 @@ func Folders(t testing.TB, branch string) api.WorkerFolders {
 	return api.WorkerFolders{WorkspaceStateRoot: t.TempDir(), WorkspaceRoot: branch}
 }
 
+// BranchWithBaseline is Folders for a branch that began from a recorded baseline.
+func BranchWithBaseline(t testing.TB, branch, baseline string) api.WorkerFolders {
+	t.Helper()
+	folders := Folders(t, branch)
+	folders.WorkspaceBaselinePath = baseline
+	return folders
+}
+
 func Capture(t testing.TB, rootID, dir string) string {
 	t.Helper()
 	return CaptureRoots(t, dir, []projectroot.RootRef{{ID: rootID, Path: dir, IsPrimary: true}})

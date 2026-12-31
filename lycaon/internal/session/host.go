@@ -197,9 +197,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Profiles = profiles.New(store.Sessions, &m.Catalog, m.Workspace)
 	m.ToolPolicy = policyfacts.New(m.Profiles)
 	m.Coordinator.Feedback = policyfeedback.New()
-	workerState := workeroutcomes.NewState(workeroutcomes.StatePorts{SessionStore: store.Sessions, TranscriptStore: store.Transcript, Verification: m.Verification, Workspace: m.Workspace, OverlayChanges: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]string, error) {
-		return InspectOverlayChanges(ctx, task, roots, "")
-	}})
+	workerState := workeroutcomes.NewState(workeroutcomes.StatePorts{SessionStore: store.Sessions, TranscriptStore: store.Transcript, Verification: m.Verification, Workspace: m.Workspace})
 	m.Coordinator.Loading = loading.New(store.Sessions, store.Compaction, store.Turns, m.Workspace, router, models, tracker, nil, m.Profiles.EffectiveSkillsForProfile, workerState.ForSession)
 	m.Coordinator.Loading.SetTextScreen(turnTranscript.ScreenSessionText)
 	m.ToolPolicy.SetSources(store.Sessions, store.Evidence, m.Workspace, m.Coordinator.Feedback, m.Coordinator.Loading.Ledger)
@@ -274,7 +272,6 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Profiles.SetExternalObserver(m.ProjectControl.ObserveSessionCommandExternal)
 	m.Coordinator.Guards = turnguards.New(store.Sessions, m.ToolPolicy, m.Verification, m.Coordinator.Feedback, workerState, m.Workers, m.Workspace, m.Coordinator.Batch, m.Coordinator.ProgressClosure, turnCloseouts, m.Profiles, m.Limits)
 	turnSettlement.BindReportDelivery(store.Sessions, m.Coordinator.Guards)
-	m.Coordinator.Guards.PythonSource = m.Workers.Workspaces.PythonSource
 	m.Coordinator.Guards.RecordTopology = m.Workers.Workspaces.RecordTopology
 	m.Coordinator.Loading.SetPolicy(m.Coordinator.Guards.Policy)
 	m.Resources.State.Settlement = turnSettlement

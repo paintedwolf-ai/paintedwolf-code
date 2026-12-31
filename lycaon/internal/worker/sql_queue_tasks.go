@@ -3,12 +3,15 @@ package worker
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/overlayplan"
+	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,10 +23,16 @@ type TaskReads struct {
 	branches *BranchService
 }
 
+// NewTaskReads reads the jobs of database without a queue that runs them, so no
+// job shows the preparation of its workspace.
+func NewTaskReads(database db.Handle) *TaskReads {
+	return &TaskReads{store: NewSQLStore(database)}
+}
+
 // GetLatestByChildSessionID returns the newest run for a child session.
-func (r *TaskReads) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool) {
+func (r *TaskReads) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool, error) {
 	if r == nil || r.store == nil {
-		return nil, false
+		return nil, false, errors.New("worker queue not configured")
 	}
 	return r.store.GetLatestByChildSessionID(ctx, childSessionID)
 }
@@ -84,29 +93,15 @@ func (r *TaskReads) ListCancellationRequestsByRunID(ctx context.Context, runID s
 	return r.store.ListCancellationRequestsByRunID(ctx, runID)
 }
 
-// ListPendingOverlayPromote returns write workers with undecided changes on
-// record, however their round ended. Backed directly by undecided_worker_overlays,
-// so shelved and otherwise decided changes are not listed.
-func (r *TaskReads) ListPendingOverlayPromote(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		return nil, nil
-	}
-	ids, err := r.store.queries.ListUndecidedWorkerOverlayIDsBySession(ctx, db.NullString(sessionID))
+// OpenResults reads the pending peers of the worker being previewed. A peer with
+// a job that cannot be read is returned without a handle.
+func (r *TaskReads) OpenResults(ctx context.Context, projectID, sessionID, previewJob string) ([]overlayplan.LatestResult, error) {
+	tasks, err := r.ListBySession(ctx, projectID, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]api.WorkerTask, 0, len(ids))
-	for _, id := range ids {
-		task, found, err := r.store.readTask(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		if found && task != nil {
-			out = append(out, *task)
-		}
-	}
-	return out, nil
+	source := workerroster.Source{Reader: workerops.Reader{Records: workerrecords.New(r.store.db)}}
+	return source.LatestResults(ctx, sessionID, tasks, previewJob)
 }
 
 // Get returns a task within a bounded lookup for callers without a context.
@@ -182,14 +177,16 @@ func latestAcceptedReport(ctx context.Context, q *db.Queries, jobID string) (*ap
 	if err != nil {
 		return nil, "", err
 	}
-	var acceptance api.WorkerReportAcceptance
-	if err := json.Unmarshal([]byte(row.Acceptance), &acceptance); err != nil {
-		return nil, "", err
+	var result api.ToolResult
+	if err := db.UnmarshalJSON(row.ToolResultJson, &result); err != nil {
+		return nil, "", fmt.Errorf("%w: worker %s report: %w", db.ErrDamaged, jobID, err)
 	}
-	if acceptance.WorkerID != jobID || acceptance.Report == nil || acceptance.Grounding == nil {
-		return nil, "", nil
+	acceptance := result.WorkerReport
+	if result.Tool != "complete_leg" || result.Outcome != api.ToolResultOutcomeCompleted ||
+		acceptance == nil || acceptance.WorkerID != jobID || acceptance.Report == nil || acceptance.Grounding == nil {
+		return nil, "", fmt.Errorf("%w: incomplete report for worker %s", db.ErrDamaged, jobID)
 	}
-	return &acceptance, row.AcceptedAt, nil
+	return acceptance, row.AcceptedAt, nil
 }
 
 // failedAttemptResult reads only findings committed to this job's root worklog

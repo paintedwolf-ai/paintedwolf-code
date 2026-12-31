@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -82,6 +83,60 @@ func TestSQLStoreFailureJSONRoundtrip(t *testing.T) {
 	}
 	if got.Failure.Code != failure.Code || got.Failure.Message != failure.Message {
 		t.Fatalf("Failure = %+v want %+v", got.Failure, failure)
+	}
+}
+
+// A start that stops between storing a worker's chat and binding it leaves the chat to its job,
+// however the job then ends.
+func TestEndedJobTakesTheChatOfItsInterruptedStart(t *testing.T) {
+	for name, end := range map[string]func(*testing.T, *SQLQueue, *api.WorkerTask){
+		"complete": func(t *testing.T, q *SQLQueue, task *api.WorkerTask) {
+			won, err := q.Complete(t.Context(), task, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete), Summary: "done"})
+			if err != nil || !won {
+				t.Fatalf("complete = %v, %v", won, err)
+			}
+		},
+		"failed": func(t *testing.T, q *SQLQueue, task *api.WorkerTask) {
+			won, _, err := q.store.FailJob(t.Context(), task, "the host stopped", nil, keptChanges{}, "")
+			if err != nil || !won {
+				t.Fatalf("fail = %v, %v", won, err)
+			}
+		},
+		"stopped": func(t *testing.T, q *SQLQueue, task *api.WorkerTask) {
+			won, err := q.store.CancelJob(t.Context(), task.ID, nil, keptChanges{})
+			if err != nil || !won {
+				t.Fatalf("cancel = %v, %v", won, err)
+			}
+		},
+	} {
+		for _, stored := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, chat stored %v", name, stored), func(t *testing.T) {
+				repos := storetest.New(t, testdbseed.DefaultProjectID)
+				parent, err := repos.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+				testutil.FailErr(t, "create parent", err)
+				q := NewSQLServices(repos.DB(), 1).Queue
+				id, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{Prompt: "review", Brief: "review", ParentSessionID: parent.ID, AgentType: "reviewer", ExecutionTarget: api.ExecutionTargetLocal})
+				testutil.FailErr(t, "enqueue", err)
+				testdbseed.InsertWorkerRound(t, repos.DB(), id)
+				claimed, err := q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+				testutil.FailErr(t, "claim", err)
+				var want string
+				if stored {
+					chat, err := repos.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{WorkerJobID: id, AgentType: "reviewer", Prompt: "review"})
+					testutil.FailErr(t, "store chat", err)
+					want = chat.ID
+				}
+				end(t, q, claimed)
+				var job, worker string
+				testutil.FailErr(t, "read chat of the job and its worker", repos.DB().QueryRowContext(t.Context(), `
+					SELECT COALESCE(j.child_session_id, ''), COALESCE(w.child_session_id, '')
+					FROM worker_jobs j JOIN worker_rounds r ON r.job_id = j.id JOIN workers w ON w.id = r.worker_id
+					WHERE j.id = ?`, id).Scan(&job, &worker))
+				if job != want || worker != want {
+					t.Fatalf("job has chat %q, its worker %q, want %q", job, worker, want)
+				}
+			})
+		}
 	}
 }
 

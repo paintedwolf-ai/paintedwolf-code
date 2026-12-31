@@ -36,6 +36,8 @@ func timedOut() Result {
 	for name, tc := range map[string]struct {
 		override string
 		want     invariantstest.Outcome
+		line     int
+		key      string
 	}{
 		"derived from coverage gaps": {want: invariantstest.Passes},
 		"stored Incomplete bool field on Result": {
@@ -69,7 +71,7 @@ func timedOut() Result {
 	}
 }
 `,
-			want: invariantstest.Violates,
+			want: invariantstest.Violates, line: 13, key: "Result.PartialWithoutCoverage",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -80,6 +82,9 @@ func timedOut() Result {
 			}
 			res := invariants.Evaluate(invariantstest.Fixture(t, tree), rule)
 			invariantstest.Expect(t, res, tc.want, 1)
+			if tc.key != "" {
+				invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/symbolsearch/search.go", tc.line, 9, invariants.ID{Call: "check", Finding: "violation", Key: tc.key})
+			}
 		})
 	}
 }

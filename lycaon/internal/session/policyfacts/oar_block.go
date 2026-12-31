@@ -221,7 +221,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 		oar.ObserveMCPStructuralPost(gc, tool, m.MCP, raised.Succeeded(), raised.ProviderErrorCode, output)
 	}
 	gc.Execution.CheckUnverifiable = raised.HasCode(policycode.VerifyUnverifiable)
-	ObserveConfine(gc, raised.RunningCommand, raised.Confine)
+	ObserveConfine(gc, raised.Confine)
 	if ref := raised.SystemRefusal; ref != nil {
 		gc.PutRejectData(policycode.SystemPathRefused.String(), ref.Facts())
 	}
@@ -235,10 +235,12 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 		}()
 	}
 	m.observeSocketResources(ctx, gc, sess.ProjectID)
+	m.observeApprovedSockets(gc, sess)
 	RegisterWorktreeFacts(ctx, gc, raised.IndexWatch)
 	ObserveEditorConfigMismatch(gc, raised)
 	ObserveGitNoRepositoryOnWriteLeg(gc, raised)
 	ObserveGrepStoppedFiles(gc, raised)
+	ObserveRelatedCheck(gc, raised)
 	ObserveDatabaseLimitedFiles(gc, raised)
 	ObserveWorkerStartedInNewChat(gc, raised)
 	ObserveGitStashUnfinished(gc, raised)

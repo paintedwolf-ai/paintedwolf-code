@@ -325,11 +325,13 @@ func TestAppendWorkerSummaryCarriesStructuredDecisionRequest(t *testing.T) {
 		},
 	))
 
-	testutil.FailErr(t, "store decision", decisions.Put(ctx, api.WorkerDecisionRequest{
+	if _, putErr := decisions.Put(ctx, api.WorkerDecisionRequest{
 		ChildSessionID: child.ID, WorkerID: "job-dec", Question: "Fix host cache lifecycle or use project scratch?",
 		Options:      []string{"ask user to chown cache", "retry under .paintedwolf/scratch/"},
 		BlockerClass: api.WorkerBlockerSandbox,
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "store decision", putErr)
+	}
 
 	testdbseed.InsertWorkerJob(t, store.DB(), "job-dec", child.ID)
 	status, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
@@ -478,7 +480,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	depPath := observeWorkerDependencies(t, workerCtx, mgr, jobID, tctx)
 
 	// Perform a worker write on dirty_upper.py so it is pinned in LayerPrivate.
-	testutil.FailErr(t, "BeforeWorkerWrite", mgr.Workers.Workspaces.BeforeWorkerWrite(workerCtx, tctx, "dirty_upper.py"))
+	testutil.FailErr(t, "BeforeWorkerWrite", mgr.Workers.Workspaces.BeforeWorkerWrite(workerCtx, tctx, tools.WorkerWriteTarget{RootID: tctx.Source.ActiveRootID, Path: "dirty_upper.py"}))
 	mgr.Workers.Workspaces.AfterWorkerWrite(workerCtx, tctx, tools.WorkerFileObservationFacts{RelPath: "dirty_upper.py"})
 
 	// Record passing verification evidence on the host's Verification service.
@@ -571,7 +573,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	}
 
 	// A genuine private overwrite pins the new dependency in the worker view.
-	testutil.FailErr(t, "before private dependency write", mgr.Workers.Workspaces.BeforeWorkerWrite(workerCtx, tctx, "pkg/dep.py"))
+	testutil.FailErr(t, "before private dependency write", mgr.Workers.Workspaces.BeforeWorkerWrite(workerCtx, tctx, tools.WorkerWriteTarget{RootID: tctx.Source.ActiveRootID, Path: "pkg/dep.py"}))
 	testutil.FailErr(t, "write private dependency", os.WriteFile(filepath.Join(overlay, "pkg", "dep.py"), []byte("dep = 3\n"), 0o644))
 	mgr.Workers.Workspaces.AfterWorkerWrite(workerCtx, tctx, tools.WorkerFileObservationFacts{RelPath: "pkg/dep.py"})
 	repochange.Notify(workerCtx, repochange.Event{
@@ -963,7 +965,7 @@ func TestWorkerValidationTracksEachCheckAcrossSourceGenerations(t *testing.T) {
 		if dirty {
 			testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(root, "edit.go"), []byte("edit"), 0o600))
 		}
-		task := &api.WorkerTask{ID: "job", ChildSessionID: "child", WorkerFolders: testbaseline.Folders(t, root), WorkspaceBaselinePath: baseline,
+		task := &api.WorkerTask{ID: "job", ChildSessionID: "child", WorkerFolders: testbaseline.BranchWithBaseline(t, root, baseline),
 			Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
 		workspaces := workerworkspace.New(nil, nil, nil)
 		t.Cleanup(workspaces.Close)
@@ -1012,11 +1014,10 @@ func TestOverlaySourceProofRefusesUnreadableBaselineWithMatchingReceipt(t *testi
 	corruptBaseline := filepath.Join(dir, "corrupt-baseline.db")
 	testutil.FailErr(t, "write corrupt baseline", os.WriteFile(corruptBaseline, []byte("not-a-baseline"), 0o600))
 	task := &api.WorkerTask{
-		ID:                    "job-corrupt",
-		ChildSessionID:        "child-corrupt",
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, dir),
-		WorkspaceBaselinePath: corruptBaseline,
+		ID:             "job-corrupt",
+		ChildSessionID: "child-corrupt",
+		WorkspacePath:  dir,
+		WorkerFolders:  testbaseline.BranchWithBaseline(t, dir, corruptBaseline),
 	}
 	runs := []workercompletion.WorkerInvocationReceipt{{
 		ID:               "receipt-1",

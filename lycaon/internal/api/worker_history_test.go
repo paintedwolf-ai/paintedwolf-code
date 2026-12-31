@@ -178,16 +178,20 @@ func TestGetWorkerHistoryValidatesQueryAndScope(t *testing.T) {
 	}
 }
 
+func completeHistoryResult(private wire.WorkerChangeReport) *wire.WorkerResult {
+	return &wire.WorkerResult{
+		Status:           "complete",
+		ChangeReport:     &private,
+		CompletionReport: &wire.WorkerCompletionReport{LegStatus: "complete"},
+	}
+}
+
 func (e *workerHistoryTestEnv) enqueueHistoryJob(t *testing.T, jobID string, status wire.WorkerStatus, private wire.WorkerChangeReport) {
 	ctx := t.Context()
 	t.Helper()
 	var res *wire.WorkerResult
 	if status == wire.WorkerStatusComplete {
-		res = &wire.WorkerResult{
-			Status:           "complete",
-			ChangeReport:     &private,
-			CompletionReport: &wire.WorkerCompletionReport{LegStatus: "complete"},
-		}
+		res = completeHistoryResult(private)
 	}
 	_, err := e.queue.Enqueue(ctx, wire.WorkerTask{
 		ID:              jobID,
@@ -204,12 +208,16 @@ func (e *workerHistoryTestEnv) enqueueHistoryJob(t *testing.T, jobID string, sta
 	testutil.FailErr(t, "enqueue "+jobID, err)
 }
 
-func (e *workerHistoryTestEnv) settleHistoryRound(t *testing.T, jobID, resultID, checkpointID string) {
+func (e *workerHistoryTestEnv) settleHistoryRound(t *testing.T, jobID, resultID, checkpointID string, private wire.WorkerChangeReport) {
 	ctx := t.Context()
 	t.Helper()
 	now := timelayout.Format(time.Now().UTC())
 	_, err := e.sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resultID, jobID, now)
 	testutil.FailErr(t, "insert result "+resultID, err)
+	raw, err := json.Marshal(completeHistoryResult(private))
+	testutil.FailErr(t, "encode result "+resultID, err)
+	_, err = e.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', result_json = ? WHERE id = ?`, string(raw), jobID)
+	testutil.FailErr(t, "complete "+jobID, err)
 	_, err = db.New(e.sqlDB).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
 		SettledAt:    db.NullString(now),
 		CheckpointID: checkpointID,
@@ -343,7 +351,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit round 1", err)
-	env.settleHistoryRound(t, job1, res1, "cp-1")
+	env.settleHistoryRound(t, job1, res1, "cp-1", private)
 	_, err = env.records.SetChange(ctx, coord, workerrecords.Op{ID: "shelve-1"}, res1, workerrecords.Change{
 		State:        workerrecords.ChangeShelved,
 		ShelveReason: "defer until API freeze",
@@ -363,7 +371,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 	env.settleMessages(t, child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: started2.InstructionSeq}}}, "resp-r2")
 	notApplied, err := env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "msg-late"}, created.WorkerID, workerrecords.MessageSpec{Body: "Late note arriving as round 2 settled"})
 	testutil.FailErr(t, "append late instruction", err)
-	env.settleHistoryRound(t, job2, res2, "")
+	env.settleHistoryRound(t, job2, res2, "", private)
 
 	job3 := uuid.NewString()
 	env.enqueueHistoryJob(t, job3, wire.WorkerStatusRunning, private)
@@ -903,9 +911,9 @@ func assertWorkerHistoryWireMatchesStore(t *testing.T, env *workerHistoryTestEnv
 	testutil.FailErr(t, step+" round openings", err)
 	replyReqs, err := db.New(env.sqlDB).ListWorkerReplyRequestsRange(ctx, db.ListWorkerReplyRequestsRangeParams{WorkerID: workerID, MaxSeq: math.MaxInt64})
 	testutil.FailErr(t, step+" reply requests", err)
-	replyBySeq := make(map[int64]workerrecords.ReplyState, len(replyReqs))
+	replyBySeq := make(map[int64]wire.WorkerReplyState, len(replyReqs))
 	for _, r := range replyReqs {
-		replyBySeq[r.Seq] = workerrecords.ReplyState(r.State)
+		replyBySeq[r.Seq] = wire.WorkerReplyState(r.State)
 	}
 	for _, m := range hist.Messages {
 		seq := int64(m.Seq)
@@ -938,9 +946,29 @@ func assertWorkerHistoryWireMatchesStore(t *testing.T, env *workerHistoryTestEnv
 		if m.OpenedRound != wantOpened {
 			t.Fatalf("%s: seq %d opened_round=%d, want %d", step, m.Seq, m.OpenedRound, wantOpened)
 		}
-		wantReply := wire.WorkerReplyState(replyBySeq[seq])
+		wantReply := replyBySeq[seq]
 		if m.ReplyState != wantReply {
 			t.Fatalf("%s: seq %d reply_state=%q, want %q", step, m.Seq, m.ReplyState, wantReply)
+		}
+	}
+}
+
+func TestWorkerHistoryPreservesDamagedRecordIdentity(t *testing.T) {
+	ctx := t.Context()
+	env := newWorkerHistoryTestEnv(t)
+	actor := workerrecords.Actor{SessionID: env.sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: env.sessionID}
+	w, err := env.records.CreateWorker(ctx, actor, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
+		Name: "scout", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: env.childID,
+	})
+	testutil.FailErr(t, "create worker", err)
+	_, err = env.sqlDB.ExecContext(ctx, "UPDATE workers SET charter_json='[]' WHERE id=?", w.WorkerID)
+	testutil.FailErr(t, "damage charter", err)
+	for _, id := range []string{env.childID, w.WorkerID} {
+		rec, page := env.getHistory(t, url.Values{
+			"project_id": {env.projectID}, "session_id": {env.sessionID}, "worker": {id},
+		})
+		if rec.Code != http.StatusOK || page.WorkerID != w.WorkerID || page.State != wire.WorkerStateRecovering || page.Reason != wire.WorkerStateReasonInstructionsUnreadable {
+			t.Fatalf("history by %s: HTTP %d %+v", id, rec.Code, page)
 		}
 	}
 }

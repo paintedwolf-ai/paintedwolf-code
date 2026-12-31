@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
 // profileRow is what one tool profile grants, keeps eager, keeps deferred and
@@ -91,9 +92,7 @@ func TestToolProfilePermissions(t *testing.T) {
 				t.Error("retired stop offered directly")
 			}
 			control, err := toolcontract.NewCommandTokens(toolcontract.TokenSessionProcessControl)
-			if err != nil {
-				t.Fatal(err)
-			}
+			contractcheck.FailErr(t, "toolcontract.NewCommandTokens failed", err)
 			if p.CommandEffects.Allows(control) != p.ToolAllowed("command") {
 				t.Errorf("job control does not match command access for %s", row.ID)
 			}

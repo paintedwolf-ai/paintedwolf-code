@@ -60,7 +60,12 @@ func TestProgramOwnersRecordTargetAcceptance(t *testing.T) {
 				if outcome == secretcap.DeliveryHandedOff {
 					testutil.FailErr(t, "run inert external target", err)
 				}
-				if len(drafts.Calls()) != 1 {
+				// A check saves the drafts before it reads the source.
+				saves := 1
+				if check != "" {
+					saves = 2
+				}
+				if len(drafts.Calls()) != saves {
 					t.Fatalf("draft gate calls=%d, err=%v", len(drafts.Calls()), err)
 				}
 				checkProcessHistory(t, service, ref, outcome)

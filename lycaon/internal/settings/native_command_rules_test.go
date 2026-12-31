@@ -1,9 +1,13 @@
 package settings_test
 
 import (
+	"cmp"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -46,8 +50,139 @@ func TestNativeCommandRulesFollowReachedArgv(t *testing.T) {
 	}
 }
 
-// A tool rule naming a program entry judges every native child that entry reaches.
-func TestToolRulesJudgeTheProgramEntry(t *testing.T) {
+// A rule on a command holds for the installed program of that name too, for
+// every command of the catalog and under every name the command answers to.
+func TestToolRulesHoldForTheInstalledProgram(t *testing.T) {
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "load the command catalog", err)
+	for _, spec := range catalog.Commands {
+		if toolcontract.IsExternalLaunchForm(spec.Name) {
+			continue
+		}
+		tool, err := commandprogram.StageTool(spec.Name)
+		testutil.FailErr(t, "stage tool of "+spec.Name, err)
+		tool = cmp.Or(tool, spec.Name)
+		words := strings.Fields(spec.Name)
+		installed := hitl.ActionInvocation{Tool: "command", NativeCommand: toolcontract.ExternalLaunchForm(), ActionEntry: hitl.ActionEntry{EntryTool: "command"}}
+		installed.BoundStages = []toolcontract.ExecutionStage{{Argv: append([]string{"/opt/tools/" + words[0]}, words[1:]...)}}
+		for _, pattern := range []string{spec.Name, tool} {
+			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
+			testutil.FailErr(t, "create approval store", err)
+			testutil.FailErr(t, "save the rule", store.PutGlobal(settings.ApprovalConfig{Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: pattern, Effect: settings.ApprovalEffectDeny}}}))
+			approval := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+			for form, invocation := range map[string]hitl.ActionInvocation{
+				"native": {Tool: tool, NativeCommand: spec.Name, ActionEntry: hitl.ActionEntry{EntryTool: "command"}}, "installed": installed,
+			} {
+				result, err := approval.Evaluate(t.Context(), hitl.ProposedAction{Invocation: invocation})
+				testutil.FailErr(t, "evaluate "+spec.Name, err)
+				if !result.Denied {
+					t.Errorf("a rule on %s missed the %s %s", pattern, form, spec.Name)
+				}
+			}
+		}
+	}
+}
+
+// installedProgramDenied reports whether a deny rule on tool stops an installed
+// program run with argv.
+func installedProgramDenied(t *testing.T, tool string, argv ...string) bool {
+	t.Helper()
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
+	testutil.FailErr(t, "create approval store", err)
+	testutil.FailErr(t, "save the rule", store.PutGlobal(settings.ApprovalConfig{Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: tool, Effect: settings.ApprovalEffectDeny}}}))
+	result, err := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).Evaluate(t.Context(), hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+		Tool: "command", NativeCommand: toolcontract.ExternalLaunchForm(), ActionEntry: hitl.ActionEntry{EntryTool: "command"},
+		BoundStages: []toolcontract.ExecutionStage{{Argv: argv}},
+	}})
+	testutil.FailErr(t, "evaluate the installed program", err)
+	return result.Denied
+}
+
+// A rule on a subcommand holds behind every option the installed program takes
+// before it, and for no other subcommand.
+func TestSubcommandRulesHoldBehindTheInstalledProgramsOptions(t *testing.T) {
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "load the command catalog", err)
+	for _, spec := range catalog.Commands {
+		program := spec.InstalledProgram
+		if program == nil {
+			continue
+		}
+		leads := [][]string{nil}
+		for _, option := range program.Options {
+			leads = append(leads, []string{option})
+		}
+		for _, option := range program.ValueOptions {
+			leads = append(leads, []string{option + "=status"})
+			if !slices.Contains(program.AnsweringOptions, option) {
+				leads = append(leads, []string{option, "status"})
+			}
+		}
+		for _, other := range catalog.Commands {
+			words := strings.Fields(other.Name)
+			if len(words) < 2 || words[0] != spec.Name {
+				continue
+			}
+			for _, lead := range leads {
+				argv := slices.Concat([]string{"/opt/tools/" + spec.Name}, lead, words[1:])
+				if !installedProgramDenied(t, other.Name, argv...) {
+					t.Errorf("a rule on %s missed %q", other.Name, argv)
+				}
+				if argv = slices.Concat([]string{spec.Name}, lead, []string{"gc"}); installedProgramDenied(t, other.Name, argv...) {
+					t.Errorf("a rule on %s stopped %q", other.Name, argv)
+				}
+			}
+		}
+	}
+}
+
+func TestSubcommandRulesFollowWhatTheInstalledGitRuns(t *testing.T) {
+	for _, tc := range []struct {
+		rule   string
+		argv   []string
+		denied bool
+	}{
+		{"git push", []string{"git", "-P", "--git-dir", ".git", "-c", "a.b=c", "push"}, true},
+		{"git push", []string{"git", "--git-dir", "push", "status"}, false},
+		{"git push", []string{"git", "commit", "-m", "push"}, false},
+		{"git push", []string{"/usr/lib/git-core/git-push"}, true},
+		{"git push", []string{"git-shell"}, false},
+		{"git add", []string{"git", "stage", "a.txt"}, true},
+		{"git stash list", []string{"git", "-P", "stash", "list"}, true},
+		{"git stash list", []string{"git", "-P", "stash", "drop"}, false},
+		// An alias or an option not known here may run any subcommand.
+		{"git push", []string{"git", "-c", "alias.x=push", "x"}, true},
+		{"git push", []string{"git", "--new-option", "status"}, true},
+		{"rm", []string{"git", "x"}, false},
+		{"git push", []string{"git", "--help", "push"}, false},
+		{"git push", []string{"git", "help", "push"}, false},
+		{"git push", []string{"git"}, false},
+	} {
+		if denied := installedProgramDenied(t, tc.rule, tc.argv...); denied != tc.denied {
+			t.Errorf("a rule on %s for %q: denied %v, want %v", tc.rule, tc.argv, denied, tc.denied)
+		}
+	}
+}
+
+// A program that is no host command is not the host tool its name spells.
+func TestToolRulesLeaveOtherProgramsOfTheirName(t *testing.T) {
+	for _, tool := range []string{"task", "watch", "write", "fetch", "search"} {
+		for _, rule := range []string{tool, tool[:3] + "*"} {
+			for _, program := range []string{"./" + tool, "/usr/bin/" + tool} {
+				if installedProgramDenied(t, rule, program, "x") {
+					t.Errorf("a rule on %s stopped %s", rule, program)
+				}
+			}
+		}
+		if !installedProgramDenied(t, "command", "./"+tool) {
+			t.Errorf("a rule on command missed ./%s", tool)
+		}
+	}
+}
+
+// A rule saved for the verify tool judges the commands of a check, and no other
+// command of the same program.
+func TestRulesForVerifyJudgeTheCommandsOfACheck(t *testing.T) {
 	for _, effect := range []settings.ApprovalEffect{settings.ApprovalEffectAsk, settings.ApprovalEffectDeny} {
 		t.Run(string(effect), func(t *testing.T) {
 			stageBundledApprovals(t, []settings.ApprovalRule{{
@@ -57,19 +192,19 @@ func TestToolRulesJudgeTheProgramEntry(t *testing.T) {
 			testutil.FailErr(t, "create approval store", err)
 			approval := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 			child := hitl.ProposedAction{Invocation: hitl.ActionInvocation{
-				Tool: "go", EntryTool: "verify",
+				Tool: "go", ActionEntry: hitl.ActionEntry{EntryTool: "command", Check: true},
 				BoundStages: []toolcontract.ExecutionStage{{Argv: []string{"go", "mod", "init", "example.com/x"}}},
 			}}
 			result, err := approval.Evaluate(t.Context(), child)
-			testutil.FailErr(t, "evaluate entry child", err)
+			testutil.FailErr(t, "evaluate check command", err)
 			if result.Denied != (effect == settings.ApprovalEffectDeny) || !result.Denied && !result.Required() {
-				t.Fatalf("entry %s rule was missed: %+v", effect, result)
+				t.Fatalf("verify %s rule was missed: %+v", effect, result)
 			}
-			child.Invocation.EntryTool = "command"
+			child.Invocation.Check = false
 			result, err = approval.Evaluate(t.Context(), child)
-			testutil.FailErr(t, "evaluate other entry", err)
+			testutil.FailErr(t, "evaluate other command", err)
 			if result.Denied || len(result.MatchedRules) != 0 {
-				t.Fatalf("a verify rule judged a command child: %+v", result)
+				t.Fatalf("a verify rule judged a command outside the check: %+v", result)
 			}
 		})
 	}
@@ -114,7 +249,7 @@ func TestNativeRuleSpecificityFollowsTheBoundForm(t *testing.T) {
 			approval := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 			for _, form := range []string{"kill", "pkill"} {
 				action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{
-					Tool: "process_signal", NativeCommand: form, EntryTool: "command",
+					Tool: "process_signal", NativeCommand: form, ActionEntry: hitl.ActionEntry{EntryTool: "command"},
 				}}
 				result, err := approval.Evaluate(t.Context(), action)
 				testutil.FailErr(t, "evaluate process rule", err)
@@ -125,6 +260,27 @@ func TestNativeRuleSpecificityFollowsTheBoundForm(t *testing.T) {
 				if !result.Required() || len(result.MatchedRules) != 1 || result.MatchedRules[0].Pattern != want {
 					t.Errorf("%s under %+v matched %+v, want %s", form, rules, result.MatchedRules, want)
 				}
+			}
+		}
+	}
+}
+
+// A rule about a program's stage is cited over one that also covers the
+// command that ran it, however either is written.
+func TestStageRuleOutranksARuleAboutItsEntry(t *testing.T) {
+	action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "delete", NativeCommand: "rm", ActionEntry: hitl.ActionEntry{EntryTool: "command"}}}
+	for _, stage := range []string{"rm", "delete", "del*"} {
+		for _, entry := range []string{"command", "comm*", "*"} {
+			stageBundledApprovals(t, []settings.ApprovalRule{
+				{Category: settings.ApprovalCategoryTool, Pattern: entry, Effect: settings.ApprovalEffectAsk},
+				{Category: settings.ApprovalCategoryTool, Pattern: stage, Effect: settings.ApprovalEffectAsk},
+			})
+			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
+			testutil.FailErr(t, "create approval store", err)
+			result, err := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).Evaluate(t.Context(), action)
+			testutil.FailErr(t, "evaluate stage", err)
+			if len(result.MatchedRules) != 1 || result.MatchedRules[0].Pattern != stage {
+				t.Errorf("%s and %s matched %+v", stage, entry, result.MatchedRules)
 			}
 		}
 	}

@@ -682,5 +682,14 @@ func TestEveryScanRelationAnswersInEveryState(t *testing.T) {
 		canceled: {SQL: status, Rows: 1, First: "settled|1", Lacks: noResult}, pruned: {SQL: status, Rows: 1, First: "settled|1", Lacks: gone},
 		hidden: {SQL: status, Rows: 1, First: "settled|0", Lacks: withheld},
 	}
+	// These are the scans that the session asked for. Their count is NULL until
+	// a scan completes, and again when its findings are no longer kept.
+	const details = "SELECT id, finding_count IS NULL FROM scan_details"
+	table[recordrelations.ScanDetails] = map[string]recordtest.Answer{
+		nothing: {SQL: details}, waiting: {SQL: details}, never: {SQL: details},
+		running: {SQL: details, Rows: 1, First: "scan-1|1"}, failed: {SQL: details, Rows: 1, First: "scan-1|1"},
+		canceled: {SQL: details, Rows: 1, First: "scan-1|1"}, pruned: {SQL: details, Rows: 1, First: "scan-1|1", Lacks: gone},
+		hidden: {SQL: details, Rows: 1, First: "scan-1|0", Lacks: withheld},
+	}
 	recordtest.CheckEveryState(t, []string{"scans"}, []string{nothing, waiting, never, running, failed, canceled, pruned, hidden}, table, readers)
 }

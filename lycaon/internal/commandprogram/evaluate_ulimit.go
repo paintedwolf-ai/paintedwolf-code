@@ -144,7 +144,7 @@ func runUlimit(ctx context.Context, f *frame, s commandsurface.Statement, fields
 	bound, err := f.e.ports.Binder.Bind(spec, fields)
 	var argv *ArgvError
 	if errors.As(err, &argv) {
-		return ulimitRefusal(f, s, spec, argv)
+		return ulimitRefusal(ctx, f, s, spec, argv)
 	} else if err != nil {
 		return err
 	}
@@ -162,7 +162,7 @@ func runUlimit(ctx context.Context, f *frame, s commandsurface.Statement, fields
 	softFlag := len(bound.Options("-S")) > 0
 	selected, unsupported := ulimitSelection(spec, bound, all, owner)
 	if unsupported != nil {
-		return ulimitRefusal(f, s, spec, unsupported)
+		return ulimitRefusal(ctx, f, s, spec, unsupported)
 	}
 	// As in bash, a LIMIT sets the last named resource and the others print;
 	// with -a, or past the first, operands are ignored.
@@ -172,9 +172,9 @@ func runUlimit(ctx context.Context, f *frame, s commandsurface.Statement, fields
 		capability := owner.Capability(selected[len(selected)-1].resource)
 		switch {
 		case setHard && capability&LimitSetHard == 0 && capability&LimitSetSoft != 0:
-			return ulimitRefusal(f, s, spec, &ArgvError{Code: policycode.CommandOptionUnsupported, Command: spec.Name, Word: "-H", Expected: "ulimit [-S] -n LIMIT, which lowers the soft limit or raises it up to the hard limit", Span: hardOption.Span})
+			return ulimitRefusal(ctx, f, s, spec, &ArgvError{Code: policycode.CommandOptionUnsupported, Command: spec.Name, Word: "-H", Expected: "ulimit [-S] -n LIMIT, which lowers the soft limit or raises it up to the hard limit", Span: hardOption.Span})
 		case (setHard && capability&LimitSetHard == 0) || (setSoft && capability&LimitSetSoft == 0):
-			return ulimitRefusal(f, s, spec, &ArgvError{Code: policycode.CommandPlatformUnavailable, Command: spec.Name, Word: value, Expected: "a platform that sets this resource limit for launched programs", Span: operands[0].Span})
+			return ulimitRefusal(ctx, f, s, spec, &ArgvError{Code: policycode.CommandPlatformUnavailable, Command: spec.Name, Word: value, Expected: "a platform that sets this resource limit for launched programs", Span: operands[0].Span})
 		}
 	}
 	readHard := hardFlag && !softFlag
@@ -293,8 +293,8 @@ func ulimitValue(limit ResourceLimit, hard bool, factor uint64) string {
 	return strconv.FormatUint(value/factor, 10)
 }
 
-func ulimitRefusal(f *frame, s commandsurface.Statement, spec toolcontract.CommandSpecification, argv *ArgvError) error {
-	f.hostRefusal(spec.Name, argv.Word, argv.Expected, argv.Code)
+func ulimitRefusal(ctx context.Context, f *frame, s commandsurface.Statement, spec toolcontract.CommandSpecification, argv *ArgvError) error {
+	f.hostRefusal(ctx, spec.Name, argv.Word, argv.Expected, argv.Code)
 	loc := s.SyntaxLocation
 	if argv.Span != (toolcontract.SourceSpan{}) {
 		loc.Span = argv.Span

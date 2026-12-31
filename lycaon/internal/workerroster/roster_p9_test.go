@@ -21,7 +21,7 @@ func TestRosterTracksEarlierUnresolvedCountAndPerResultOps(t *testing.T) {
 	roster, err := f.source.Build(t.Context(), "coord")
 	testutil.FailErr(t, "build roster", err)
 	row := rowByName(t, roster, "builder")
-	if row.State != workerstate.Working {
+	if row.State != api.WorkerStateWorking {
 		t.Fatalf("state = %s, want working", row.State)
 	}
 	if row.EarlierUnresolvedCount != 1 {

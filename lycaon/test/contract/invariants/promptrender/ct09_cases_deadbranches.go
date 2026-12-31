@@ -28,6 +28,9 @@ func deadBranchCases() []hoststate.CustomizationCase {
 		// Restores files and dispatches without a mutating command: a
 		// surface card that may edit and dispatch without running commands.
 		ownCoordinatorProfile("coordinator-edit-and-dispatch", investigateAllLoadedSeed()),
+		// Restores files and runs a mutating command without dispatch: a
+		// surface card that may edit and run commands.
+		ownCoordinatorProfile("coordinator-edit-and-run", investigateAllLoadedSeed()),
 		// Holds scan_pack without scan_summary on a vet surface: witnesses
 		// coordinator-surface-vet's else arm with scan_pack offered.
 		ownCoordinatorProfile("coordinator-scan-pack-only", vetAllLoadedSeed()),
@@ -50,6 +53,14 @@ func deadBranchCases() []hoststate.CustomizationCase {
 		{
 			ID: "own-explore-readonly-no-tools", Packs: []string{deadBranchFixture("packs", "explore-readonly-no-tools")},
 			Own:          map[string]string{"tools/profiles/explore_readonly": "fixture/explore-readonly-no-tools"},
+			WorkerAgents: []string{"code-reviewer"},
+			Workers:      []hoststate.WorkerSeed{overrideWorkerSeed(hoststate.WorkerLoadingStickyOnly, false)},
+		},
+		{
+			// Runs checks without tools that change files: the completion
+			// procedure of a worker that has no source edits to validate.
+			ID: "own-explore-readonly-with-checks", Packs: []string{deadBranchFixture("packs", "explore-readonly-with-checks")},
+			Own:          map[string]string{"tools/profiles/explore_readonly": "fixture/explore-readonly-with-checks"},
 			WorkerAgents: []string{"code-reviewer"},
 			Workers:      []hoststate.WorkerSeed{overrideWorkerSeed(hoststate.WorkerLoadingStickyOnly, false)},
 		},

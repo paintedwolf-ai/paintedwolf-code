@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"sort"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -9,6 +10,7 @@ import (
 )
 
 // SaveLaunchDrafts publishes person-authored drafts and reports any left unsaved.
+// It is the one way to save drafts for a launch, and Ask mode saves nothing.
 func SaveLaunchDrafts(ctx context.Context, tc ToolContext) (toolcontract.LaunchDrafts, error) {
 	program, inProgram := ProgramDraftsFrom(ctx)
 	if inProgram {
@@ -18,10 +20,10 @@ func SaveLaunchDrafts(ctx context.Context, tc ToolContext) (toolcontract.LaunchD
 	var saved EditorLaunchSave
 	var err error
 	if documents, ok := ProjectDocuments(tc); ok {
+		if tc.Source.AskMode {
+			return toolcontract.LaunchDrafts{}, AskModeReject(DraftSaveCall(ctx, tc).ToolName)
+		}
 		saved, err = documents.SaveForAgentLaunch(ctx, tc.Identity.ProjectID, tc.Source.ProjectSourceBranch, DraftSaveCall(ctx, tc), program.Pinned)
-	}
-	if inProgram && program.observeLaunch != nil && (err == nil || saved.Published) {
-		program.observeLaunch(ctx, saved.Published)
 	}
 	if err != nil {
 		return toolcontract.LaunchDrafts{}, err
@@ -37,6 +39,21 @@ func SaveLaunchDrafts(ctx context.Context, tc ToolContext) (toolcontract.LaunchD
 		program.launchSaved(unsaved)
 	}
 	return boundLaunchDrafts(unsaved), nil
+}
+
+// OpenDrafts reports whether text that the person has not saved is open. Agent
+// reads serve that text in place of the file.
+func OpenDrafts(ctx context.Context, tc ToolContext) (bool, error) {
+	documents, ok := ProjectDocuments(tc)
+	if !ok {
+		return false, nil
+	}
+	open := errors.New("a draft is open")
+	err := documents.VisitUnsavedDocuments(ctx, tc.Identity.ProjectID, tc.Source.ProjectSourceBranch, "", "", true, func(EditorDocumentState) error { return open })
+	if errors.Is(err, open) {
+		return true, nil
+	}
+	return false, err
 }
 
 // DraftSaveCall attributes a save inside a program to its invoking tool.

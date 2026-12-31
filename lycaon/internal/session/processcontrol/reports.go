@@ -73,6 +73,19 @@ func (m *Service) ProcessCompletion(ctx context.Context, sessionID, handle strin
 	return fact, err == nil, err
 }
 
+// EndedSince reads the first of a session's handles that ended since a time.
+func (m *Service) EndedSince(ctx context.Context, sessionID string, since time.Time) (handle, report string, ended bool, err error) {
+	err = m.database.QueryRowContext(ctx, `
+		SELECT handle, digest FROM command_completions
+		WHERE session_id = ? AND finished_at >= ?
+		ORDER BY finished_at, handle LIMIT 1
+	`, sessionID, timelayout.Format(since)).Scan(&handle, &report)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, nil
+	}
+	return handle, report, err == nil, err
+}
+
 // Report reads the screened digest a handle published.
 func (m *Service) Report(sessionID, handle string) (string, bool) {
 	if m == nil || m.database == nil {

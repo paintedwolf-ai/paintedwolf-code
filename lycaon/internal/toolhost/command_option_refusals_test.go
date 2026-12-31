@@ -11,10 +11,11 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-func TestCommandLiteralReadersRefuseUnsupportedOptionsWithoutExternalFallback(t *testing.T) {
+func TestClosedCommandsRefuseUnsupportedOptionsWithoutExternalFallback(t *testing.T) {
 	f := newComposedProgramFixture(t)
 	testutil.FailErr(t, "write input.txt", os.WriteFile(filepath.Join(f.Dir, "input.txt"), []byte("alpha\n"), 0o644))
 
@@ -34,6 +35,8 @@ func TestCommandLiteralReadersRefuseUnsupportedOptionsWithoutExternalFallback(t 
 		{name: "head unsupported option", source: "head --not-a-version-1-option ./input.txt", word: "--not-a-version-1-option"},
 		{name: "tail unsupported follow", source: "tail -f ./input.txt", word: "-f"},
 		{name: "nl unsupported option", source: "nl --not-a-version-1-option ./input.txt", word: "--not-a-version-1-option"},
+		{name: "kill unsupported option", source: "kill --not-a-version-1-option 1", word: "--not-a-version-1-option"},
+		{name: "pkill unsupported option", source: "pkill --not-a-version-1-option sleep", word: "--not-a-version-1-option"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := &tools.ToolInvocationOut{}
@@ -116,6 +119,13 @@ func TestOptionErrorsCarryTheParsersWords(t *testing.T) {
 			checked++
 			program := strings.Join(words, " ")
 			out, err := env.Call(t, t.Context(), program)
+			if spec.Name == commandprogram.CheckCommand {
+				// The host reads a check before it starts the program.
+				if reject := toolrejection.AsToolReject(err); out != "" || reject == nil || reject.Data["reason"] != argvErr.Expected {
+					t.Errorf("%s = %s (%v), want a refusal saying %q", program, out, err, argvErr.Expected)
+				}
+				break
+			}
 			res := decodePipeOutcome(t, out)
 			if res.Refusal == nil && res.Status != 0 && strings.Contains(res.Stderr, form.Spellings[0]) {
 				// The program reports the error itself, as sqlite3 does.

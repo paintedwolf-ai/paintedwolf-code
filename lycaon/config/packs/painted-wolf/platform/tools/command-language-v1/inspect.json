@@ -683,7 +683,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -828,7 +828,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -963,7 +963,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -1086,7 +1086,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -1185,7 +1185,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -1283,7 +1283,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -1381,7 +1381,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -1479,7 +1479,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -1603,7 +1603,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -1826,7 +1826,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"
@@ -2006,7 +2006,7 @@
       },
       "unsupported": {
         "code": "COMMAND_OPTION_UNSUPPORTED",
-        "fallback": false,
+        "fallback": true,
         "kind": "option-fragment",
         "words": [
           "--not-a-version-1-option"

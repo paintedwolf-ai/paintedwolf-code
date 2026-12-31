@@ -74,6 +74,14 @@ func Resolve(
 		out.Verdict = VerdictUnverifiable
 		return out
 	}
+	if line <= 0 && excerpt == "" {
+		out.Handle = observationOfPath(ev, path)
+		out.Verdict = VerdictUnverifiable
+		if out.Handle != "" {
+			out.Verdict = VerdictTraced
+		}
+		return out
+	}
 
 	matchedHandle, ambiguous := matchedHandleForPath(ev, path, line, excerpt, handleHint)
 	if ambiguous {
@@ -87,8 +95,7 @@ func Resolve(
 		if excerpt == "" {
 			out.Verdict = VerdictTraced
 		}
-		// A path-only observation cannot prove that a stale hint binds to a claim.
-		if hint := strings.TrimSpace(handleHint); (line > 0 || excerpt != "") && hint != "" && hint != matchedHandle {
+		if hint := strings.TrimSpace(handleHint); hint != "" && hint != matchedHandle {
 			out.Verdict = VerdictBound
 		}
 		return out
@@ -132,6 +139,29 @@ func Resolve(
 	}
 	out.Verdict = VerdictTraced
 	return out
+}
+
+// observationOfPath is the record behind a citation that names a file and nothing in
+// it: the newest current record of the file, one that observed its content before one
+// that only listed it. Records of different parts of a file do not compete, because no
+// line says which one is meant. A check that names the file observed nothing in it.
+func observationOfPath(ev Ledger, path string) string {
+	handles := ev.byPathOrder[path]
+	if len(handles) == 0 {
+		handles = ev.ByPath[path]
+	}
+	listed := ""
+	for i := len(handles) - 1; i >= 0; i-- {
+		rec, ok := ev.Handles[handles[i]]
+		switch {
+		case !ok || rec.IsGate():
+		case !rec.Survey:
+			return handles[i]
+		case listed == "":
+			listed = handles[i]
+		}
+	}
+	return listed
 }
 
 // NormalizeResolvePath spells a citation path token as the ledger writer keys

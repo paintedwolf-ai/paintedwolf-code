@@ -3,8 +3,8 @@
 
 Product read/write on the project tree.
 
-- **Read:** `{{ read_globs|join:"`, `" }}`
-- **Write:** `{{ write_globs|join:"`, `" }}`
+{% include "partials/coordinator-read-scope.md" %}
+{% include "partials/coordinator-write-scope.md" %}
 - Project instruction, skill, prompt, rule, workflow, and settings files are writable under approval; they ask before they change.
 
 ### Rules
@@ -13,8 +13,8 @@ Product read/write on the project tree.
 
 {% endif %}{{ units.orientation }}
 
-{% elif can_spawn_web_research %}
+{% elif not has_workspace_roots %}
 ## Investigate (no folder)
 
-No project folder is attached{% if profile_has_task %} — use `task(agent_type="web-researcher", …)` for external research{% endif %}. Attach a folder to enable inline edits and codebase scouts.
+No project folder is attached. Attach a folder to read and edit project files.
 {% endif %}

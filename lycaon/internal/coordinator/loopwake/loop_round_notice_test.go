@@ -105,19 +105,23 @@ func TestRoundNoticeKickCarriesMeasurementsWhileBusy(t *testing.T) {
 func TestRoundNoticeDeferralIsJobScoped(t *testing.T) {
 	engine := NewLoopEngine()
 	q := engine.Nudges.sessionPendingQueue("s1")
-	q.deferWorker(pendingLoopWake{wake: anchor.WorkerRoundNotice, inform: anchor.WorkerRoundNotice, legID: "job-1"})
-	q.deferWorker(pendingLoopWake{wake: anchor.WorkerRoundNotice, inform: anchor.WorkerRoundNotice, legID: "job-2"})
+	for _, wake := range []anchor.ID{anchor.WorkerRoundNotice, anchor.WorkerMessageReceived, anchor.WorkerPrerequisiteBlocked} {
+		for _, job := range []string{"job-1", "job-2", "job-2"} {
+			key := buildWakeDedupKey("s1", "", wake, job, "", "", anchor.Envelope{})
+			q.deferWorker(pendingLoopWake{wake: wake, legID: job, dedupKey: key})
+		}
+	}
 	q.deferWorker(pendingLoopWake{wake: anchor.LegFinished, inform: anchor.LegFinished, legID: "leg-1"})
 
 	engine.Nudges.dropDeferredRunningWorkerWakes("s1", "job-1")
 
 	remaining, _ := q.release(&q.deferred, nil)
-	if len(remaining) != 2 {
-		t.Fatalf("remaining = %d want 2 (job-2 notice + leg-finished kept)", len(remaining))
+	if len(remaining) != 4 {
+		t.Fatalf("remaining = %d want one of each notice for job-2 and the leg", len(remaining))
 	}
 	for _, d := range remaining {
-		if d.wake == anchor.WorkerRoundNotice && d.legID == "job-1" {
-			t.Fatal("job-1 round notice should have been evicted")
+		if d.legID == "job-1" {
+			t.Fatalf("terminal job retained %s", d.wake)
 		}
 	}
 }

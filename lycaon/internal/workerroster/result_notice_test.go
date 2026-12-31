@@ -1,9 +1,12 @@
 package workerroster_test
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -21,6 +24,19 @@ func TestResultNoticeIncludesLiveDispositionAndAcknowledged(t *testing.T) {
 	if notice, _, err := f.source.ResultNotice(t.Context(), "job-1"); err == nil || notice != nil {
 		t.Fatal("known round lost its worker job without a retryable error")
 	}
+	if _, _, ok, err := f.source.ResultFacts(t.Context(), "job-1"); err == nil || ok {
+		t.Fatal("ResultFacts hid missing worker job for known round without an error")
+	}
+	readErr := errors.New("worker job read failed")
+	origJobs := f.source.Reader.Jobs
+	f.source.Reader.Jobs = failingJobs{Jobs: origJobs, err: readErr}
+	if _, _, ok, err := f.source.ResultFacts(t.Context(), "job-1"); !errors.Is(err, readErr) || ok {
+		t.Fatalf("ResultFacts on read error = (ok=%v, err=%v), want ok=false err=%v", ok, err, readErr)
+	}
+	if notice, _, err := f.source.ResultNotice(t.Context(), "job-1"); !errors.Is(err, readErr) || notice != nil {
+		t.Fatalf("ResultNotice on read error = (notice=%v, err=%v), want nil err=%v", notice, err, readErr)
+	}
+	f.source.Reader.Jobs = origJobs
 	task.Attempt = 3
 	f.jobs["job-1"] = task
 	notice, attempt, err := f.source.ResultNotice(t.Context(), "job-1")
@@ -28,7 +44,7 @@ func TestResultNoticeIncludesLiveDispositionAndAcknowledged(t *testing.T) {
 	if notice == nil || attempt != task.Attempt {
 		t.Fatalf("result notice attempt=%d, want %d", attempt, task.Attempt)
 	}
-	if notice["disposition"] != "pending" || notice["acknowledged"] != false {
+	if notice.Disposition != "pending" || notice.Acknowledged {
 		t.Fatalf("pending notice = %#v, want disposition=pending acknowledged=false", notice)
 	}
 	if disp, ack, ok, err := f.source.ResultFacts(t.Context(), "job-1"); err != nil || !ok || disp != "pending" || ack {
@@ -44,7 +60,7 @@ func TestResultNoticeIncludesLiveDispositionAndAcknowledged(t *testing.T) {
 	testutil.FailErr(t, "SetChange landed", err)
 	notice, _, err = f.source.ResultNotice(t.Context(), "job-1")
 	testutil.FailErr(t, "ResultNotice landed", err)
-	if notice == nil || notice["disposition"] != "landed" || notice["acknowledged"] != false {
+	if notice == nil || notice.Disposition != "landed" || notice.Acknowledged {
 		t.Fatalf("landed notice = %#v, want disposition=landed acknowledged=false", notice)
 	}
 	if disp, ack, ok, err := f.source.ResultFacts(t.Context(), "job-1"); err != nil || !ok || disp != "landed" || ack {
@@ -56,7 +72,7 @@ func TestResultNoticeIncludesLiveDispositionAndAcknowledged(t *testing.T) {
 	testutil.FailErr(t, "AccountResult", err)
 	notice, _, err = f.source.ResultNotice(t.Context(), "job-1")
 	testutil.FailErr(t, "ResultNotice landed+ack", err)
-	if notice == nil || notice["disposition"] != "landed" || notice["acknowledged"] != true {
+	if notice == nil || notice.Disposition != "landed" || !notice.Acknowledged {
 		t.Fatalf("landed+ack notice = %#v, want disposition=landed acknowledged=true", notice)
 	}
 	if disp, ack, ok, err := f.source.ResultFacts(t.Context(), "job-1"); err != nil || !ok || disp != "landed" || !ack {
@@ -70,10 +86,19 @@ func TestResultNoticeIncludesLiveDispositionAndAcknowledged(t *testing.T) {
 
 	notice, _, err = f.source.ResultNotice(t.Context(), "job-2")
 	testutil.FailErr(t, "ResultNotice none", err)
-	if notice == nil || notice["disposition"] != "none" || notice["acknowledged"] != false {
+	if notice == nil || notice.Disposition != "none" || notice.Acknowledged {
 		t.Fatalf("none notice = %#v, want disposition=none acknowledged=false", notice)
 	}
 	if disp, ack, ok, err := f.source.ResultFacts(t.Context(), "job-2"); err != nil || !ok || disp != "none" || ack {
 		t.Fatalf("none ResultFacts = (%q, %v, %v, %v)", disp, ack, ok, err)
 	}
+}
+
+type failingJobs struct {
+	workerops.Jobs
+	err error
+}
+
+func (f failingJobs) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
+	return nil, false, f.err
 }

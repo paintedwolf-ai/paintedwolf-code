@@ -52,6 +52,7 @@ var workerBranchReferences = []invariants.Invariant{{
 		{Call: "check", Finding: "violation", Key: "internal/workspace/job_meta.go:hasLayeredV2Fields:ParentCheckpointIDs", Reason: "identifies the record format"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/stacked_parent.go:JobMeta.checkedParents:ParentCheckpointIDs", Reason: "checks the record against the retained preparation"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/stacked_parent.go:JobMeta.surveyParents:ParentCheckpointIDs", Reason: "locates the store for read-only inspection and checks its claim"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/round_start.go:BranchStartsFrom:ParentCheckpointIDs", Reason: "names a settled round's base for its lineage and opens no files; a preparation from that base takes and verifies its own claim"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/stacked.go:(*Coordinator).stackedParents:OpenCheckpointChainLayers", Reason: "opens the preparation in its original order"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/stacked_promote.go:resolveStackedPromotionPlan:OpenCheckpointChainLayers", Reason: "plans promotion from the selected publication"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/stacked_parent.go:(*Manager).PublishSealedOverlayCheckpoint:OpenCheckpointChainLayers", Reason: "publishes a named overlay and its explicit base"},
@@ -101,11 +102,11 @@ var workerBranchReferences = []invariants.Invariant{{
 		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_inspection.go:accountBranchFiles:VerifyDisposal", Reason: "checks every materialized file before release"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_inspection.go:InspectBranch:viewChanges", Reason: "selects the evidence for this use of the folder"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_inspection.go:InspectBranch:accountBranchFiles", Reason: "selects the evidence for this use of the folder"},
-		{Call: "check", Finding: "violation", Key: "internal/worker/branch_disposal.go:(*SQLStore).releaseFolder:releaseVerifiedBranch", Reason: "settles the last holder through workspace destruction under exclusive use"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/branch_disposal.go:branchDisposal.releaseFolder:releaseVerifiedBranch", Reason: "settles the last holder through workspace destruction under exclusive use"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_storage.go:(*Manager).PrepareFolderRelease:settleBranchRuntime", Reason: "closes the recorded runtime before the release transaction"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/reconcile_views.go:(*Manager).SettleBranchRuntime:settleBranchRuntime", Reason: "uses the same settlement for cancellation and sweeps"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/reconcile_views.go:(*Manager).settleBranchRuntime:releaseBranchRuntime", Reason: "settles the live adapter under the recorded view"},
-		{Call: "check", Finding: "violation", Key: "internal/worker/branch_disposal.go:(*SQLStore).releaseVerifiedBranch:ReleaseBranchReference", Reason: "withdraws only the checked reference and verifies the remaining holders in one transaction"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/branch_disposal.go:branchDisposal.releaseVerifiedBranch:ReleaseBranchReference", Reason: "withdraws only the checked reference and verifies the remaining holders in one transaction"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/evict.go:evictTree:removeVerifiedTree", Reason: "verifies the saved files under exclusive use"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/reconcile.go:reconcileStaleSandboxCandidate:sweepFolder", Reason: "rechecks references and settles the live project branch"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/reconcile_roots.go:removeUnownedBranch:sweepFolder", Reason: "rechecks references and settles the detached project branch"},
@@ -113,7 +114,7 @@ var workerBranchReferences = []invariants.Invariant{{
 	Check: checkBranchReferences,
 }, {
 	Name:  "worker-settled-change-proof",
-	Claim: "Round settlement uses the logical checkpoint changes. Only inventory, journal snapshots and mount flushes inspect physical names. Only a worker paused for a decision can use live entries and a live source revision to build the parent proof.",
+	Claim: "Round settlement uses the logical checkpoint changes. Only inventory, journal snapshots and the flushes of mounts and working copies inspect physical names. Only a worker paused for a decision can use live entries and a live source revision to build the parent proof.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/workspace", "InspectBranch"),
 		invariants.Func("internal/worker", "BranchService.inspectRound"),
@@ -168,7 +169,7 @@ func checkBranchReferences(r *invariants.Run) {
 		{Pkg: workspace, Recv: "JobMeta", Name: "permitsCopyRemoval"},
 		{Pkg: internalPath + "layeredfs/adapter", Name: "RemoveAllForceWritable"},
 		{Pkg: records, Name: "ReleaseBranchReference"},
-		{Pkg: internalPath + "worker", Recv: "SQLStore", Name: "releaseVerifiedBranch"},
+		{Pkg: internalPath + "worker", Recv: "branchDisposal", Name: "releaseVerifiedBranch"},
 		{Pkg: workspace, Recv: "Manager", Name: "settleBranchRuntime"},
 		{Pkg: workspace, Recv: "Manager", Name: "releaseBranchRuntime"},
 		{Pkg: workspace, Name: "stageWorkerRemoval"},
@@ -303,6 +304,7 @@ func checkWorkerChangeProof(r *invariants.Run) {
 					switch caller {
 					case inventory,
 						(invariants.Identity{Pkg: layer, Name: "snapshotJournal"}),
+						(invariants.Identity{Pkg: layer + "/adapter", Recv: "statCapture", Name: "reconcileCoreEntries"}),
 						(invariants.Identity{Pkg: layer + "/adapter/fuselinux", Name: "collectBoundedFlushPaths"}),
 						(invariants.Identity{Pkg: layer + "/adapter/nfsdarwin", Recv: "Adapter", Name: "syncMountedRootFiles"}):
 						return
@@ -319,7 +321,7 @@ func checkWorkerChangeProof(r *invariants.Run) {
 
 				case inspect:
 					if caller == round || caller == (invariants.Identity{Pkg: worker, Name: "verifyDisposedTree"}) ||
-						caller == (invariants.Identity{Pkg: worker, Recv: "SQLStore", Name: "releaseFolder"}) {
+						caller == (invariants.Identity{Pkg: worker, Recv: "branchDisposal", Name: "releaseFolder"}) {
 						return
 					}
 				case round:

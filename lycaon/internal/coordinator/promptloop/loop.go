@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"strings"
 
@@ -136,11 +137,6 @@ loop:
 		if err != nil {
 			return nil, err
 		}
-		if sentBeforeCall {
-			if err := l.retirePendingMidTurnNoteRepair(ctx, id, st); err != nil {
-				return nil, err
-			}
-		}
 		modeUpgraded := l.Context.observeModeUpgrade(sess, id, previous, authority.Mode, st.history)
 		if sentBeforeCall || !firstModelTurn || previous != authority.Mode || modeUpgraded {
 			err = l.Context.refreshCoordinatorSurface(ctx, sess, id, profileID, st)
@@ -240,7 +236,7 @@ loop:
 				usage = l.Nudges.workerContextUsage(turnCtx, sess, completion.ContextInputTokens())
 			}
 			l.Nudges.publishWorkerProgress(turnCtx, sess, st.workerJobID, st.progress().CompleteRound(completed, usage), true)
-			l.Nudges.maybeConsumptionNotice(turnCtx, sess, st.workerJobID, completed)
+			st.consumptionTold = l.Nudges.maybeConsumptionNotice(turnCtx, sess, st.workerJobID, st.consumptionTold, completed)
 		}
 		if sent, sendErr := l.handleInterveningUserSend(turnCtx, id, st, &userPrompt, assistantMsg.Content, true); sendErr != nil {
 			return nil, sendErr
@@ -290,9 +286,6 @@ func (l *PromptLoop) handleInterveningUserSend(
 	sent, err := l.Inbox.takeUserSend(ctx, sessionID, st, userPrompt)
 	if err != nil || !sent {
 		return sent, err
-	}
-	if err := l.retirePendingMidTurnNoteRepair(ctx, sessionID, st); err != nil {
-		return false, err
 	}
 	if withdrawDraft {
 		if err := l.Nudges.withdrawCoordinatorDraft(context.WithoutCancel(ctx), sessionID, st, draftContent); err != nil {
@@ -382,9 +375,6 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 		return nil, err
 	}
 	setup.state.markCarried(in.History)
-	if err := l.reconcileMidTurnNoteRepairOnStart(ctx, setup.sess, setup.sessionID, setup.state); err != nil {
-		return nil, err
-	}
 	if guard.IsCoordinatorProfile(setup.profileID) && l.Closeout.Deps.CloseoutStallState != nil {
 		retained := l.Closeout.Deps.CloseoutStallState(ctx, setup.sessionID)
 		setup.state.closeoutRetry = closeoutRetryState{
@@ -528,16 +518,25 @@ func (l *turnNudges) toollessResponseBound() int {
 }
 
 // maybeConsumptionNotice tells the coordinator when a worker round's model
-// calls reach the configured threshold or one of its doublings.
-func (l *turnNudges) maybeConsumptionNotice(ctx context.Context, sess *api.Session, workerJobID string, modelCalls int) {
+// calls reach the configured threshold or one of its doublings. told is the
+// last threshold this run knows to be told, and the result is the new one: a
+// notice that failed leaves it, so its threshold stays due. A run that resumes
+// a round knows of none, and the recorded notice keeps it from telling twice.
+func (l *turnNudges) maybeConsumptionNotice(ctx context.Context, sess *api.Session, workerJobID string, told int64, modelCalls int) int64 {
 	if l.Deps.WorkerRoundConsumption == nil || strings.TrimSpace(workerJobID) == "" {
-		return
+		return told
 	}
 	base := l.Deps.WorkerRounds.ConsumptionNoticeModelCalls
 	if base <= 0 {
 		base = spawn.DefaultRoundPolicy().ConsumptionNoticeModelCalls
 	}
-	if spawn.ThresholdCrossed(int64(modelCalls-1), int64(modelCalls), int64(base)) {
-		l.Deps.WorkerRoundConsumption(ctx, sess, workerJobID, modelCalls)
+	threshold := spawn.ReachedThreshold(int64(modelCalls), int64(base))
+	if threshold <= told {
+		return told
 	}
+	if err := l.Deps.WorkerRoundConsumption(ctx, sess, workerJobID, modelCalls, threshold); err != nil {
+		slog.WarnContext(ctx, "raise worker consumption notice", "worker_job_id", workerJobID, "error", err)
+		return told
+	}
+	return threshold
 }

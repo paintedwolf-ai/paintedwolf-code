@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/briefingstore"
 	"github.com/lycaon/lycaon/internal/browser"
@@ -33,10 +34,9 @@ import (
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workermessaging"
-	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
-	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // WireGroundingAndFindings wires grounding coordinators, progress, visual, and decision tools.
@@ -265,6 +265,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.deps.Sessions.Manager.SetSessionWorkerAbort(r.deps.Workers.Cancel)
 	roster := workerroster.Source{
 		Reader:         r.WorkerReader(),
+		Preparation:    r.deps.Workers.Queue.Branches.WorkspacePreparation,
 		Touches:        r.deps.Sessions.Manager.Workers.Workspaces.Touches,
 		Shown:          shown,
 		ChangedSummary: r.deps.Sessions.Manager.Workers.Digests.ChangedSummary,
@@ -272,10 +273,9 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		ResultUnreadable: session.ResultUnreadable,
 	}
 	r.deps.Sessions.Manager.SetWorkerRoster(roster.Template)
-	r.deps.Sessions.Manager.Promotion.SetLatestResults(roster.LatestResults)
-	r.deps.Sessions.Manager.Promotion.SetPrerequisiteResolver(roster.ResolvePrerequisite)
 	if r.Snapshot != nil {
 		r.Snapshot.NamedWorkers = roster.Board
+		r.Snapshot.OverlayMergePlan = roster.MergePlan
 	}
 	r.deps.Sessions.Manager.SetWorkerResultNotices(roster.ResultNotice)
 	r.deps.Sessions.Manager.SetWorkerResultFacts(roster.ResultFacts)
@@ -301,19 +301,13 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		ApprovalWait: reader.ApprovalWait,
 	})
 	r.deps.Sessions.Manager.SetDeliveredWorkers(func(ctx context.Context, sessionID string) (int, error) {
-		return roster.Reader.CountState(ctx, coordinator(sessionID), workerstate.Delivered)
+		return roster.Reader.CountState(ctx, coordinator(sessionID), api.WorkerStateDelivered)
 	})
 	r.deps.Sessions.Manager.SetDeliveredWorkerIDs(func(ctx context.Context, sessionID string) ([]string, error) {
-		return roster.Reader.StateResultJobIDs(ctx, coordinator(sessionID), workerstate.Delivered)
+		return roster.Reader.StateResultJobIDs(ctx, coordinator(sessionID), api.WorkerStateDelivered)
 	})
-	r.deps.Sessions.Manager.SetWorkerAffordances(func(ctx context.Context, sessionID string, scope workeroutcomes.AffordanceScope) (workeroutcomes.AffordanceSnapshot, error) {
-		aff, err := roster.Reader.SessionAffordances(ctx, coordinator(sessionID), workerops.AffordanceScope{
-			ActiveIntentSince:  scope.ActiveIntentSince,
-			ActiveIntentJobIDs: scope.ActiveIntentJobIDs,
-			HasPlan:            scope.HasPlan,
-			HasPendingPlan:     scope.HasPendingPlan,
-			ResumedAssignment:  scope.ResumedAssignment,
-		})
+	r.deps.Sessions.Manager.SetWorkerAffordances(func(ctx context.Context, sessionID string, requestedAt time.Time) (workeroutcomes.AffordanceSnapshot, error) {
+		aff, err := roster.Reader.SessionAffordances(ctx, coordinator(sessionID), requestedAt)
 		if err != nil {
 			return workeroutcomes.AffordanceSnapshot{}, err
 		}

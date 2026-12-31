@@ -108,7 +108,8 @@ type BackgroundRunner interface {
 // Branches leases either a job binding or a preparation that has no job.
 type Branches interface {
 	worker.WorkerBranches
-	LeasePreparedBranch(ctx context.Context, workerID string, generation int64, restore bool) (*worker.BranchLease, bool, error)
+	LeasePreparedBranch(ctx context.Context, workerID string, generation int64) (*worker.BranchLease, error)
+	RestorePreparedBranch(ctx context.Context, workerID string, generation int64) (*worker.BranchLease, bool, error)
 }
 
 // Dependencies supplies the stores and services used by Service.
@@ -136,6 +137,7 @@ type Service struct {
 	incarnations   *branchgen.Registry
 	changeProducer ChangeProducer
 	background     BackgroundRunner
+	damaged        db.DamagedRows
 
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -327,9 +329,14 @@ func (s *Service) familyBindings(ctx context.Context, person people.Person, proj
 		tasks = make([]wire.WorkerTask, 0, len(jobIDs))
 		for _, jobID := range jobIDs {
 			task, ok, err := s.tasks.ReadTask(ctx, jobID)
+			if db.IsDamaged(err) {
+				s.damaged.LeaveOut(ctx, jobID, "a worker job cannot be read and its workspace is left out until it is repaired", "job_id", jobID, "error", err)
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
+			s.damaged.Read(jobID)
 			if ok && task != nil {
 				tasks = append(tasks, *task)
 			}
@@ -470,9 +477,13 @@ func (s *Service) buildLaneBinding(
 	state, incarnation := StateVolumeUnavailable, ""
 	var roots []Root
 	if err := workspace.BranchVolumeAvailable(s.dataDir, branchRoot); err == nil {
-		state, incarnation, err = s.classifyLaneState(&latest, bindingTask, branchRoot, laneGen)
-		if err != nil {
-			return laneBinding{}, err
+		if bindingTask == nil && branchRoot != "" {
+			state, incarnation = s.preparedState(branchRoot, laneGen)
+		} else {
+			state, incarnation, err = s.classifyLaneState(&latest, bindingTask, branchRoot, laneGen)
+			if err != nil {
+				return laneBinding{}, err
+			}
 		}
 		roots = s.descriptorRoots(ctx, bindingTask, branchRoot)
 	} else if !errors.Is(err, workspace.ErrBranchVolumeUnavailable) {
@@ -497,6 +508,28 @@ func (s *Service) buildLaneBinding(
 		desc.BindingJobID = bindingTask.ID
 	}
 	return laneBinding{descriptor: desc, bindingTask: bindingTask, members: members}, nil
+}
+
+func (s *Service) preparedState(root string, generation int64) (State, string) {
+	origin, err := workspace.ReadBranchOrigin(root)
+	if err != nil {
+		return StateRecovering, ""
+	}
+	snap, ok := workspace.BranchWorkspaceState(root)
+	if !ok || snap.Readiness == claim.StateRecoveryRequired || snap.Readiness == claim.StateFailedPreparation {
+		return StateRecovering, ""
+	}
+	switch origin {
+	case workspace.BranchPresent:
+		return StateReady, s.incarnations.TokenForLane(root, generation)
+	case workspace.BranchRecoverable:
+		return StateCleared, ""
+	case workspace.BranchLost:
+		return StateGone, ""
+	case workspace.BranchUnknown:
+		return StateRecovering, ""
+	}
+	return StateRecovering, ""
 }
 
 func (s *Service) classifyLaneState(

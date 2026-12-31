@@ -23,12 +23,12 @@ type PolicyContext struct {
 	NativeInputs         *hitl.NativeActionInputs
 	NativeOperation      *toolcontract.BoundOperation
 	BoundStages          []toolcontract.ExecutionStage
-	EntryTool            string
-	ProfileID            string
-	ToolAccess           sandbox.ToolAccess
-	ToolName             string
-	ToolArgs             map[string]any
-	PathArguments        []string
+	hitl.ActionEntry
+	ProfileID     string
+	ToolAccess    sandbox.ToolAccess
+	ToolName      string
+	ToolArgs      map[string]any
+	PathArguments []string
 	// ResolvedFiles holds physical path identities for the invocation.
 	ResolvedFiles      []string
 	NativePathTargets  []hitl.NativePathTarget
@@ -129,4 +129,7 @@ type ToolFilter struct {
 	// RecordTopology is the turn's session position, which decides the record
 	// relations it can have rows of.
 	RecordTopology recordrelations.Topology
+	// RecordWriteMode is the session mode for the turn's record writes, or empty
+	// for a turn that states none.
+	RecordWriteMode recordrelations.WriteMode
 }

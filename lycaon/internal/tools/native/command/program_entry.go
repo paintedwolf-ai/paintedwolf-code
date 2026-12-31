@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools/native/command/messagereads"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -223,7 +224,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		}
 	}()
 
-	checks, err := r.bindProgramChecks(ctx, tool, source, snapshot.Plan.Statements, tc)
+	checks, err := checkBinder{tool: tool, tc: tc, rows: r.ProgressStore, observer: r.CheckObserver, project: r.DeclaredCommand}.bind(ctx, source, snapshot.Plan.Statements)
 	if err != nil {
 		return "", err
 	}
@@ -252,7 +253,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
 		return "", toolrejection.RejectInvalidArguments(policycode.SessionOutputUnavailable, map[string]any{"path": "$output"})
 	}
-	ctx, owners, failureAttempt, verification, err := bindProgramRunOwners(ctx, r, run, tc, args, paths, memory)
+	ctx, owners, failureAttempt, err := bindProgramRunOwners(ctx, r, run, tc, args, paths, memory)
 	if err != nil {
 		return "", err
 	}
@@ -305,13 +306,14 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	run.isolateEvaluationEffects()
 	park := call.park
 	ports.Waits = park
+	sources := checks.readSources(tc)
 	ports.Checks = checks.stated
 	untilComplete, _ := args["until_complete"].(bool)
 	handedOff = true
 	return r.attend(callCtx, &programEvaluation{
 		ctx: ctx, run: run, call: call, park: park, untilComplete: untilComplete, plan: snapshot.Plan, ports: ports, dispatcher: dispatcher,
 		stdout: stdout, stderr: stderr, outputs: outputs, scope: scope,
-		paths: paths, verification: verification, objectiveBinding: pendingBinding, checks: checks, failureAttempt: failureAttempt, settleInvocation: owners.SettleInvocation, release: release, callTC: callTC,
+		paths: paths, sources: sources, objectiveBinding: pendingBinding, checks: checks, failureAttempt: failureAttempt, settleInvocation: owners.SettleInvocation, release: release, callTC: callTC,
 	})
 }
 
@@ -551,6 +553,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		natives[name] = native
 	}
 	dispatcher := newProgramDispatcher(run, builtins, natives, paths, owners)
+	toolexecution.StartProgramIn(ctx, paths.Directory())
 	if owners.Builtins != nil {
 		utilities, releaseUtilities, err := owners.Builtins(BuiltinPorts{Bindings: dispatcher, ToolContext: tc, Memory: memory, Admission: r.sessionResources(tc.Identity.SessionID)})
 		releaseSurface = releaseUtilities
@@ -635,7 +638,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	}
 	surface, err := r.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{
 		ProfileID: tc.ProfileID(), SurfaceID: tc.Turn.TurnSurfaceID, ProjectID: tc.Identity.ProjectID, ProjectDir: tc.ActiveRootPath(),
-		RecordsDatabase: tc.Host.Databases.RecordsOperand(), RecordTopology: recordaccess.Topology(tc),
+		RecordsDatabase: tc.Host.Databases.RecordsOperand(), RecordTopology: recordaccess.Topology(tc), RecordWriteMode: recordrelations.WriteModeFor(tc.Source.AskMode),
 	}, active)
 	if err != nil {
 		return nil, nil, err

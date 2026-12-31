@@ -90,6 +90,9 @@ type CommandSpecification struct {
 	// its selected operation mode declares otherwise.
 	ReadsWorktree *bool         `json:"reads_worktree,omitempty"`
 	Child         *ChildCommand `json:"child,omitempty"`
+	// InstalledProgram describes the command line of the installed program of
+	// this name; a command family of more than one word declares it.
+	InstalledProgram *InstalledProgram `json:"installed_program,omitempty"`
 	// PathFrame marks a command that runs on the frame's directory state.
 	PathFrame string `json:"path_frame,omitempty"`
 	// OptionGrammar names a host option grammar replacing the catalog default.
@@ -108,12 +111,30 @@ type CommandSpecification struct {
 	Activity []nativemanifest.ActivityEntry `json:"activity,omitempty"`
 }
 
+// InstalledProgram is the grammar before an installed program's subcommand. It
+// covers what the program accepts, beyond the forms the native command binds.
+type InstalledProgram struct {
+	Options []string `json:"options"`
+	// ValueOptions take the next word or an attached =VALUE.
+	ValueOptions []string `json:"value_options"`
+	// AnsweringOptions make the program answer without running a subcommand.
+	AnsweringOptions []string `json:"answering_options"`
+	// Subcommands are the program's own; it runs them before any alias a
+	// person configured.
+	Subcommands []string `json:"subcommands"`
+	// Synonyms map a subcommand to the one it runs as.
+	Synonyms map[string]string `json:"synonyms"`
+}
+
 // RejectionFixture specifies a real refused operand/form, rather than treating all dash words as flags.
 type RejectionFixture struct {
-	Kind     string   `json:"kind"`
-	Words    []string `json:"words"`
-	Code     string   `json:"code"`
-	Fallback bool     `json:"fallback"`
+	Kind  string   `json:"kind"`
+	Words []string `json:"words"`
+	Code  string   `json:"code"`
+	// Fallback runs the installed program for a form the native command does
+	// not support. False refuses it: the host's evidence, records or shell
+	// state decide what the command may do, or no such program exists.
+	Fallback bool `json:"fallback"`
 }
 
 // OptionForm freezes spelling and consumption: -1 optional, -2 a value list
@@ -353,6 +374,15 @@ func cloneCommandSpecification(c CommandSpecification) CommandSpecification {
 		c.OperationModes = modes
 	}
 	c.Child = clonePointer(c.Child)
+	if c.InstalledProgram != nil {
+		program := *c.InstalledProgram
+		program.Options = cloneStringSlice(program.Options)
+		program.ValueOptions = cloneStringSlice(program.ValueOptions)
+		program.AnsweringOptions = cloneStringSlice(program.AnsweringOptions)
+		program.Subcommands = cloneStringSlice(program.Subcommands)
+		program.Synonyms = cloneStringMap(program.Synonyms)
+		c.InstalledProgram = &program
+	}
 	c.ReadsWorktree = clonePointer(c.ReadsWorktree)
 	c.PlatformCapabilities = cloneStringSlice(c.PlatformCapabilities)
 	c.CapabilityGroups = cloneStringSlice(c.CapabilityGroups)

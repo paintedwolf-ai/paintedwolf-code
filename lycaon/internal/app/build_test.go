@@ -29,7 +29,6 @@ import (
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/app/server"
 	"github.com/lycaon/lycaon/internal/app/sessions"
-	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/app/workflows"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -380,7 +379,7 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	}
 	quiet := quietBuilder.quietRounds()
 	blocked := quietBuilder.blockedPrerequisites()
-	blockedList, err := blocked.List(t.Context())
+	blockedList, err := blocked.List(t.Context(), "")
 	testutil.FailErr(t, "list blocked prerequisites", err)
 	if len(blockedList) != 0 {
 		t.Fatalf("blocked prerequisites = %+v, want empty", blockedList)
@@ -391,7 +390,7 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	if len(jobs) != 1 || jobs[0].ID != jobID {
 		t.Fatalf("quiet jobs = %+v, want %s", jobs, jobID)
 	}
-	if quiet.Waiting(t.Context(), &jobs[0]) {
+	if !wire.PrerequisitesReady(&jobs[0]) {
 		t.Fatal("expected unblocked job not to report waiting")
 	}
 	if !quiet.PauseEnded(t.Context(), "run-none").IsZero() {
@@ -453,8 +452,9 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	var notifiedParents []string
 	quiet.Now = func() time.Time { return now }
 	quiet.After = 2 * time.Minute
-	quiet.Notify = func(_ context.Context, parentID string, _ kick.WorkerRoundNoticeFacts) {
+	quiet.Notify = func(_ context.Context, parentID string, _ kick.WorkerRoundNoticeFacts) error {
 		notifiedParents = append(notifiedParents, parentID)
+		return nil
 	}
 	quiet.Check(t.Context()) // prime start window
 	now = now.Add(3 * time.Minute)
@@ -511,12 +511,6 @@ func TestAWorkerWhosePrerequisiteCannotBeReadCountsAsWaiting(t *testing.T) {
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	services := worker.NewSQLServices(database, 0)
 	queue := services.Queue
-	b := &serveBuilder{
-		storage:       persistence.Runtime{Database: store},
-		workerRuntime: &workerruntime.Runtime{Queue: queue, Tasks: services.Tasks},
-		sessions:      &sessions.Runtime{Manager: session.NewHost(sessionstore.NewSQL(store), session.Models{Limits: settings.DefaultSessionLimits()}, nil)},
-		worker:        workerCoordination{cfg: worker.DefaultWorkersConfig()},
-	}
 	job := wire.WorkerTask{
 		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, AgentType: "path-explorer",
 		Prompt: "fixture", Brief: "fixture", Scope: &wire.TaskScope{Mode: wire.TaskScopeModeRead},
@@ -526,25 +520,37 @@ func TestAWorkerWhosePrerequisiteCannotBeReadCountsAsWaiting(t *testing.T) {
 	consumer := job
 	consumer.AfterWorkers = []string{producer}
 
-	waiting := b.quietRounds().Waiting
-	if !waiting(t.Context(), &consumer) {
+	id, err := queue.Enqueue(t.Context(), consumer)
+	testutil.FailErr(t, "enqueue consumer", err)
+	waiting := func(task *wire.WorkerTask) bool { return !wire.PrerequisitesReady(task) }
+	read := func() *wire.WorkerTask {
+		task, found, err := services.Tasks.ReadTask(t.Context(), id)
+		if err != nil || !found {
+			t.Fatalf("consumer found=%v error=%v", found, err)
+		}
+		return task
+	}
+	initial := read()
+	if !waiting(initial) {
 		t.Fatal("a worker whose producer has not finished is not waiting")
 	}
 	claimed, err := queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: wire.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim the producer", err)
 	_, err = queue.Complete(t.Context(), claimed, wire.WorkerResult{Status: "complete", Summary: "done"})
 	testutil.FailErr(t, "finish the producer", err)
-	if waiting(t.Context(), &consumer) {
-		t.Fatal("a worker whose producer has finished is waiting")
+	if !waiting(initial) || waiting(read()) {
+		t.Fatal("waiting must follow the observed producer round")
+	}
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json='[]' WHERE id=?`, producer)
+	testutil.FailErr(t, "damage producer", err)
+	if !waiting(read()) {
+		t.Fatal("a damaged producer was treated as ready")
 	}
 	database.During("FROM worker_jobs", 1, func() {
-		if !waiting(t.Context(), &consumer) {
-			t.Fatal("a worker is called quiet although its producer could not be read")
+		if _, _, err := services.Tasks.ReadTask(t.Context(), id); !testdbfixture.IsArmedFailure(err) {
+			t.Fatalf("failed consumer lookup = %v", err)
 		}
 	})
-	if !database.Fired() {
-		t.Fatal("the producer was not read")
-	}
 }
 
 func TestWireSecretCapabilitiesChecksVariableAvailability(t *testing.T) {

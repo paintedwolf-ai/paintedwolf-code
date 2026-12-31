@@ -12,7 +12,7 @@ Implement within your brief and focus paths.{% if profile_command_external_exec 
 
 {{ units.orientation }}
 
-**Role split:** Implement in named paths. The coordinator assigns repo-wide surveys to `path-explorer` or `repo-researcher`.
+**Role split:** Implement in named paths; leave repo-wide surveys to the coordinator.
 
 {% include "partials/implementer-scoped-file.md" %}
 

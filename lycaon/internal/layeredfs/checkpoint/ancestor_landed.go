@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -24,9 +23,10 @@ type UndonePathSuffix struct {
 
 // ObserveUndonePathHistory evaluates each path's ordered landed, non-dropped ancestor
 // contributions (oldest to newest) against the live target. If the newest result still stands
-// (including when the chain cancels out), nothing is returned for that path. Otherwise it finds
-// the latest matching earlier base using the changed fields and returns the composed suffix
-// taken back after that state, plus exact target observations for preview revalidation.
+// (including when the chain cancels out), or the target cannot be read to tell, nothing is
+// returned for that path. Otherwise it finds the latest matching earlier base using the changed
+// fields and returns the composed suffix taken back after that state, plus exact target
+// observations for preview revalidation.
 func (pr *Promoter) ObserveUndonePathHistory(histories [][]ManifestEntry) (map[layeredfs.QualifiedPath]UndonePathSuffix, map[string]TargetObservation, error) {
 	pr.targets.holdRoots()
 	defer pr.targets.releaseRoots()
@@ -48,6 +48,9 @@ func (pr *Promoter) ObserveUndonePathHistory(histories [][]ManifestEntry) (map[l
 		cur, err := pr.targets.observeExactChain(newest.Path, observations)
 		if err != nil {
 			return nil, nil, err
+		}
+		if cur.Unreadable {
+			continue
 		}
 		if targetMatchesChangedBase(cur, finalAsBaseCapture(newest), unionParentEntryDiffs(contribs)) {
 			continue
@@ -133,6 +136,14 @@ func (tree *promotionTargets) observeExactChain(qpath layeredfs.QualifiedPath, o
 		}
 	}()
 
+	hidden := func() TargetObservation {
+		obs := hiddenTarget(qpath)
+		obs.ExactName = true
+		if out != nil {
+			out[exactObsKey(qpath)] = obs
+		}
+		return obs
+	}
 	curRel := "."
 	for i, part := range parts {
 		dirPath := layeredfs.QualifiedPath{RootID: qpath.RootID, Rel: curRel}
@@ -159,6 +170,9 @@ func (tree *promotionTargets) observeExactChain(qpath layeredfs.QualifiedPath, o
 				}
 				return absent, nil
 			}
+			if errors.Is(err, fs.ErrPermission) {
+				return hidden(), nil
+			}
 			return TargetObservation{}, fmt.Errorf("observe %s: %w", qpath.Rel, err)
 		}
 		stepRel := part
@@ -169,10 +183,11 @@ func (tree *promotionTargets) observeExactChain(qpath layeredfs.QualifiedPath, o
 		if i < len(parts)-1 {
 			if !info.IsDir() {
 				// Intermediate component is a symlink or file: never follow; record blocker and report entry absent.
-				blocker, err := observeHeldLeaf(dir, part, info, stepPath)
+				blocker, err := observeEntry(dir, part, info, stepPath)
 				if err != nil {
 					return TargetObservation{}, fmt.Errorf("observe %s: %w", qpath.Rel, err)
 				}
+				blocker.ExactName = true
 				if out != nil {
 					out[exactObsKey(stepPath)] = blocker
 					absent := TargetObservation{Path: qpath, target: qpath, Kind: layeredfs.EntryAbsent, ExactName: true}
@@ -182,6 +197,9 @@ func (tree *promotionTargets) observeExactChain(qpath layeredfs.QualifiedPath, o
 				return TargetObservation{Path: qpath, target: qpath, Kind: layeredfs.EntryAbsent, ExactName: true}, nil
 			}
 			child, err := fspath.OpenDirectory(dir, part, info)
+			if errors.Is(err, fs.ErrPermission) {
+				return hidden(), nil
+			}
 			if err != nil {
 				return TargetObservation{}, fmt.Errorf("observe %s: %w", qpath.Rel, err)
 			}
@@ -190,10 +208,11 @@ func (tree *promotionTargets) observeExactChain(qpath layeredfs.QualifiedPath, o
 			curRel = stepRel
 			continue
 		}
-		leaf, err := observeHeldLeaf(dir, part, info, qpath)
+		leaf, err := observeEntry(dir, part, info, qpath)
 		if err != nil {
 			return TargetObservation{}, fmt.Errorf("observe %s: %w", qpath.Rel, err)
 		}
+		leaf.ExactName = true
 		if out != nil {
 			out[exactObsKey(qpath)] = leaf
 		}
@@ -248,69 +267,6 @@ func observeHeldDir(dir *os.Root, qpath layeredfs.QualifiedPath) (TargetObservat
 		ExactName:       true,
 	}
 	return obs, names, nil
-}
-
-func observeHeldLeaf(dir *os.Root, name string, info fs.FileInfo, qpath layeredfs.QualifiedPath) (TargetObservation, error) {
-	obs := TargetObservation{
-		Path:      qpath,
-		target:    qpath,
-		Mode:      info.Mode(),
-		Size:      info.Size(),
-		ModTime:   info.ModTime(),
-		ExactName: true,
-	}
-	if info.Mode()&fs.ModeSymlink != 0 {
-		obs.Kind = layeredfs.EntrySymlink
-		var err error
-		obs.LinkTarget, err = dir.Readlink(name)
-		return obs, err
-	}
-	if !info.Mode().IsRegular() && !info.IsDir() {
-		return TargetObservation{}, fmt.Errorf("checkpoint: unsupported target entry type %s", info.Mode())
-	}
-	file, err := dir.Open(name)
-	if err != nil {
-		return TargetObservation{}, err
-	}
-	defer func() { _ = file.Close() }()
-	held, err := file.Stat()
-	if err != nil {
-		return TargetObservation{}, err
-	}
-	if !os.SameFile(info, held) {
-		return TargetObservation{}, ErrStalePreviewTargetChanged
-	}
-	obs.Mode, obs.Size, obs.ModTime = held.Mode(), held.Size(), held.ModTime()
-	obs.Xattrs, err = layeredfs.FileXattrs(file)
-	if err != nil {
-		return TargetObservation{}, err
-	}
-	if held.IsDir() {
-		obs.Kind = layeredfs.EntryDirectory
-		entries, err := file.ReadDir(-1)
-		if err != nil {
-			return TargetObservation{}, err
-		}
-		listing := make([]string, 0, len(entries))
-		for _, entry := range entries {
-			listing = append(listing, entry.Name()+"\x00"+entry.Type().String())
-		}
-		slices.Sort(listing)
-		raw, err := json.Marshal(listing)
-		if err != nil {
-			return TargetObservation{}, err
-		}
-		obs.DirectorySHA256 = sha256Hex(raw)
-		obs.DirEmpty = len(entries) == 0
-		return obs, nil
-	}
-	obs.Kind = layeredfs.EntryRegular
-	body, err := io.ReadAll(file)
-	if err != nil {
-		return TargetObservation{}, err
-	}
-	obs.SHA256 = sha256Hex(body)
-	return obs, nil
 }
 
 type parentEntryDiff struct {

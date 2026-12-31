@@ -147,8 +147,8 @@ func TestRoundChangeParityAcrossAllReaders(t *testing.T) {
 			}
 			notice, _, err := rosterSrc.ResultNotice(ctx, "job-1")
 			testutil.FailErr(t, "ResultNotice", err)
-			if got, _ := notice["disposition"].(string); got != tc.wantNoticeDisp {
-				t.Fatalf("ResultNotice disposition = %q, want %q", got, tc.wantNoticeDisp)
+			if notice == nil || notice.Disposition != tc.wantNoticeDisp {
+				t.Fatalf("ResultNotice = %+v, want disposition %q", notice, tc.wantNoticeDisp)
 			}
 
 			// 4. coordinationrecords WorkerRounds.Changed.
@@ -215,8 +215,10 @@ func TestRoundChangeReadersPropagateDamagedJobErrors(t *testing.T) {
 	reader := workerops.NewReader(records, services.Tasks, nil, nil, nil)
 	w, err := records.Worker(ctx, coord, created.WorkerID)
 	testutil.FailErr(t, "Worker", err)
-	if _, err := reader.ReadBounded(ctx, coord, w, 10); err == nil {
-		t.Fatal("ReadBounded succeeded on damaged job")
+	snap, err := reader.ReadBounded(ctx, coord, w, 10)
+	testutil.FailErr(t, "read the worker of a damaged job", err)
+	if snap.View.State != api.WorkerStateRecovering || snap.View.Reason != workerstate.ReasonUnreadable {
+		t.Fatalf("worker of a damaged job = %+v", snap.View)
 	}
 	rosterSrc := workerroster.Source{Reader: reader, Shown: workerroster.NewShownQuestions()}
 	if _, _, _, err := rosterSrc.ResultFacts(ctx, "job-1"); err == nil {

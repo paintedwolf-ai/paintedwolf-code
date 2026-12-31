@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 type workspaceNoticeDrainer interface {
@@ -122,10 +123,12 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, id string, in pr
 			trunkNotice = notice
 			notices = append(notices, formatted)
 			history = append(history, api.Message{
-				Role:       api.MessageRoleSystem,
-				Origin:     api.MessageOriginHost,
-				Visibility: api.MessageVisibilityInternal,
-				Content:    formatted,
+				ID:              "host-trunk-changed",
+				RequestAssembly: requestframe.State{Role: requestframe.RequestNotice},
+				Role:            api.MessageRoleSystem,
+				Origin:          api.MessageOriginHost,
+				Visibility:      api.MessageVisibilityInternal,
+				Content:         formatted,
 			})
 		}
 	}

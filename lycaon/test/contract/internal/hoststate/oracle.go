@@ -73,6 +73,7 @@ type programTableKey struct {
 	profileID string
 	surfaceID string
 	rootCount int
+	writeMode recordrelations.WriteMode
 }
 
 type executorBundle struct {
@@ -309,6 +310,11 @@ func executorBundleForOverlayWithStore(
 	exec := toolexecution.NewExecutor(policy, reg, toolprofiles.DefaultToolProfileID)
 	exec.Metadata.SetToolSchemas(overlay.Schemas)
 	exec.Metadata.SetCommandExternalHidden(externalHidden)
+	services, err := recordServices()
+	if err != nil {
+		return executorBundle{}, nil, err
+	}
+	exec.Metadata.SetRecordServices(func(service string) bool { return slices.Contains(services, service) })
 
 	bundle := executorBundle{
 		exec:     exec,
@@ -324,7 +330,7 @@ func executorBundleForOverlayWithStore(
 }
 
 func (b executorBundle) programReach(ctx context.Context, filter platform.ToolFilter) (toolreach.Programs, error) {
-	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount}
+	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount, writeMode: filter.RecordWriteMode}
 	b.tablesMu.Lock()
 	if cached, ok := b.reaches[key]; ok {
 		b.tablesMu.Unlock()
@@ -342,7 +348,7 @@ func (b executorBundle) programReach(ctx context.Context, filter platform.ToolFi
 }
 
 func (b executorBundle) programTable(ctx context.Context, filter platform.ToolFilter) (*toolreach.ProgramTable, error) {
-	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount}
+	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount, writeMode: filter.RecordWriteMode}
 	b.tablesMu.Lock()
 	if cached, ok := b.tables[key]; ok {
 		b.tablesMu.Unlock()
@@ -546,6 +552,7 @@ func FreezeTurnAuthorityWithResources(
 			SurfaceID:        resolvedSurfaceID,
 			ProjectRootCount: state.RootCount,
 			RecordsDatabase:  recordsOperand,
+			RecordWriteMode:  recordrelations.WriteModeFor(state.SessionMode == api.SessionModeAsk),
 		}
 		progReach, rErr := bundle.programReach(ctx, filter)
 		if rErr != nil {
@@ -713,6 +720,19 @@ func toolMetaNames(metas []tools.ToolMeta) []string {
 // session records.
 var recordsOperand = recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
 
+// recordServices names the services the host binds for writes to its records.
+func recordServices() ([]string, error) {
+	var out []string
+	for _, relation := range []recordrelations.Name{recordrelations.Workers, recordrelations.PathReservations} {
+		service, err := recordrelations.WriteService(relation)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, service)
+	}
+	return out, nil
+}
+
 // CoordinatorHostFacts derives state's host facts through the production
 // derivation from the observation the generated state describes.
 func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile, schemas *toolschema.Config) (prompts.HostFacts, error) {
@@ -721,9 +741,14 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 	if len(roots) == 0 && state.RootCount > 0 {
 		roots = synthesizedRoots(state.RootCount, state.HasGit, state.HasAnyGitRoot)
 	}
+	services, err := recordServices()
+	if err != nil {
+		return prompts.HostFacts{}, err
+	}
 	host, err := readerfacts.Derive(readerfacts.Observation{
 		Session:               sess,
 		RecordsDatabase:       recordsOperand,
+		RecordServices:        services,
 		FolderDatabase:        state.RootCount > 0,
 		PythonServices:        state.PythonHost.Services,
 		PythonSource:          state.PythonHost.Source,

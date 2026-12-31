@@ -2,11 +2,15 @@ package promotion
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -20,15 +24,14 @@ func promoteTask(t *testing.T, primary, branch string, baseline map[string]testb
 	raw := testbaseline.FromFiles(t, "root", baseline)
 	testbaseline.RecordBranch(t, "root", primary, branch)
 	return &api.WorkerTask{
-		ID:                    "job-1",
-		ParentSessionID:       "sess-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         primary,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: paths},
-		WorkspaceBaselinePath: raw,
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-1",
+		ParentSessionID: "sess-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   primary,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, raw),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: paths},
+		Status:          api.WorkerStatusComplete,
 	}
 }
 
@@ -200,37 +203,47 @@ type overlapSessionLister struct {
 	tasks []api.WorkerTask
 }
 
-func (s overlapSessionLister) ListPendingOverlayPromote(context.Context, string) ([]api.WorkerTask, error) {
-	return append([]api.WorkerTask(nil), s.tasks...), nil
+func (s overlapSessionLister) OpenResults(_ context.Context, _, _, skip string) ([]overlayplan.LatestResult, error) {
+	var results []overlayplan.LatestResult
+	for _, job := range s.tasks {
+		if job.ID != skip {
+			results = append(results, overlayplan.LatestResult{Handle: "result", Jobs: []api.WorkerTask{job}})
+		}
+	}
+	return results, nil
 }
 
-func TestAssessPromotePaths3WaySiblingOverlapOnCleanPath(t *testing.T) {
-	primary := t.TempDir()
-	branchA := filepath.Join(primary, settingsoverlay.DirName(), "overlays", "job-a")
-	branchB := filepath.Join(primary, settingsoverlay.DirName(), "overlays", "job-b")
-	testutil.FailErr(t, "MkdirAll", os.MkdirAll(branchA, 0o755))
-	testutil.FailErr(t, "MkdirAll", os.MkdirAll(branchB, 0o755))
-	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(primary, "shared.go"), []byte("v1\n"), 0o644))
-	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(branchA, "shared.go"), []byte("v2\n"), 0o644))
-	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(branchB, "shared.go"), []byte("v3\n"), 0o644))
-
-	baseline := map[string]testbaseline.File{
-		"shared.go": {Content: "v1\n"},
+func TestPromotionOverlapReadsQualifiedSecondaryRoot(t *testing.T) {
+	primary, secondary := t.TempDir(), t.TempDir()
+	roots := []projectroot.RootRef{{ID: "primary", Label: "app", Path: primary, IsPrimary: true}, {ID: "secondary", Label: "library", Path: secondary}}
+	testutil.FailErr(t, "write current primary", os.WriteFile(filepath.Join(secondary, "shared.txt"), []byte("current\n"), 0600))
+	makeTask := func(id, before, after string, roots []projectroot.RootRef) api.WorkerTask {
+		branch := t.TempDir()
+		testbaseline.RecordRoots(t, branch, roots)
+		for _, root := range roots {
+			dir, err := projectroot.BranchDirForID(root.ID)
+			testutil.FailErr(t, "resolve branch root", err)
+			testutil.FailErr(t, "create branch root", os.MkdirAll(filepath.Join(branch, dir), 0700))
+		}
+		dir, err := projectroot.BranchDirForID("secondary")
+		testutil.FailErr(t, "resolve edited root", err)
+		file := filepath.Join(branch, dir, "shared.txt")
+		testutil.FailErr(t, "write baseline", os.WriteFile(file, []byte(before), 0600))
+		data := t.TempDir()
+		baselines := workspacebaseline.New(nil, sourceblob.New(filepath.Join(data, "source-content")), filepath.Join(data, "baselines"))
+		baseline, err := baselines.Capture(t.Context(), id, workspacebaseline.Branch(roots, branch))
+		testutil.FailErr(t, "capture baseline", err)
+		testutil.FailErr(t, "write branch change", os.WriteFile(file, []byte(after), 0600))
+		return api.WorkerTask{ID: id, ParentSessionID: "parent", WorkspaceRootID: "secondary", WorkspacePath: primary, WorkerFolders: testbaseline.BranchWithBaseline(t, branch, baseline), Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"shared.txt"}}}
 	}
-	taskA := promoteTask(t, primary, branchA, baseline, []string{"shared.go"})
-	taskA.ID = "job-a"
-	sibling := promoteTask(t, primary, branchB, baseline, []string{"shared.go"})
-	sibling.ID = "job-b"
-
-	svc := &worker.MergeService{
-		Sessions: overlapSessionLister{tasks: []api.WorkerTask{*taskA, *sibling}},
-	}
-	got, err := worker.AssessPromotePaths3Way(context.Background(), svc, worker.ChatResults{SessionID: "sess-1"}, taskA, []string{"shared.go"})
-	testutil.FailErr(t, "AssessPromotePaths3Way", err)
-	if len(got.Conflicts) != 0 {
-		t.Fatalf("conflicts=%v want none", got.Conflicts)
-	}
-	if len(got.OverlapJobIDs) != 1 || got.OverlapJobIDs[0] != "job-b" {
-		t.Fatalf("overlap_job_ids=%v want [job-b]", got.OverlapJobIDs)
+	task := makeTask("job", "base\n", "worker\n", roots)
+	other := append([]projectroot.RootRef(nil), roots...)
+	other[1].Label = "earlier"
+	sibling := makeTask("sibling", "current\n", "base\n", other)
+	svc := &worker.MergeService{Names: mergeNamesStub{"sibling": {Handle: "result"}}, Sessions: overlapSessionLister{tasks: []api.WorkerTask{task, sibling}}}
+	got, err := worker.AssessPromotePaths3Way(t.Context(), svc, worker.ChatResults{SessionID: "parent"}, &task, []string{"@library/shared.txt"})
+	testutil.FailErr(t, "assess qualified path", err)
+	if len(got.Conflicts) != 1 || len(got.Conflicts[0].OverlapOverlayIDs) != 1 || got.Conflicts[0].OverlapOverlayIDs[0] != "result" {
+		t.Fatalf("wrong secondary result %+v", got.Conflicts)
 	}
 }

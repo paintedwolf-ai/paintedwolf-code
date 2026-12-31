@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -30,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 	"github.com/lycaon/lycaon/internal/zstdcodec"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type pipeSemanticsEnv struct {
@@ -95,6 +97,34 @@ func decodePipeOutcome(t *testing.T, out string) command.ProgramOutcome {
 	var outcome command.ProgramOutcome
 	testutil.FailErr(t, "decode program outcome", json.Unmarshal([]byte(out), &outcome))
 	return outcome
+}
+
+// A check obeys the rule for the commands it runs. In Ask mode a reading check
+// has its verdict, and one that starts a program is refused.
+func TestCheckInAskModeRunsWhatAskModeRuns(t *testing.T) {
+	env := newPipeSemanticsEnv(t)
+	env.Configure = func(tc *tools.ToolContext) { tc.Source.AskMode, tc.Source.ReadOnly = true, true }
+	declared := ""
+	env.Runtime.DeclaredCommand = func(string) string { return declared }
+	testutil.FailErr(t, "write notes", os.WriteFile(filepath.Join(env.Dir, "notes.txt"), []byte("beta\n"), 0o600))
+	for _, c := range []struct{ source, declared, verdict string }{
+		{"echo ok | verify", "", api.SourceVerdictPassed},
+		{"printf ok | verify; ls", "", api.SourceVerdictPassed},
+		{"cat notes.txt | grep beta | verify", "", api.SourceVerdictPassed},
+		{"grep absent notes.txt | verify", "", api.SourceVerdictFailed},
+		{"/bin/echo ok | verify", "", api.SourceVerdictUnverifiable},
+		{"verify", "cat notes.txt", api.SourceVerdictPassed},
+		{"verify", "/bin/echo declared", api.SourceVerdictUnverifiable},
+	} {
+		declared = c.declared
+		raw, err := env.Call(t, t.Context(), c.source)
+		testutil.FailErr(t, "run "+c.source, err)
+		out := decodePipeOutcome(t, raw)
+		admitted := out.Refusal == nil || out.Refusal.Code != policycode.SessionAskModeActive.String()
+		if out.Outcome != c.verdict || admitted != (c.verdict != api.SourceVerdictUnverifiable) {
+			t.Errorf("%s (declared %q) = %q, refused %+v", c.source, c.declared, out.Outcome, out.Refusal)
+		}
+	}
 }
 
 // A native name answers as native even with an installed program of the same

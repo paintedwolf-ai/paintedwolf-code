@@ -227,6 +227,13 @@ func resolveEntry(ctx context.Context, langName, filename string, src []byte) *g
 	}).Grammar
 }
 
+// SameLanguage reports whether two files are read as one language, so that the
+// faults of the one can be weighed against those of the other.
+func SameLanguage(ctx context.Context, oldName string, old []byte, newName string, src []byte) bool {
+	before, after := resolveEntry(ctx, "", oldName, old), resolveEntry(ctx, "", newName, src)
+	return before != nil && after != nil && before.Name == after.Name
+}
+
 func supported(name string) bool {
 	if name == "css" {
 		return true

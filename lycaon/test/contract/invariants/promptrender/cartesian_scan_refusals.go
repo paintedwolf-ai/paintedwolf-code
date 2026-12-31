@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -58,42 +59,64 @@ func namesScanRelation(text string) bool {
 }
 
 // runScanRefusals delivers each code by every way that raises it. The refusal
-// speaks of the way that was used, never of the other one. The error names the
-// first fault of each code and way.
+// speaks of the way that was used, never of the other one. Cells run in
+// parallel; the error names the first cell's fault of each code and way.
 func runScanRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {
-	reached := map[string]bool{}
-	var faults []error
+	type way struct {
+		refusal scanRefusal
+		tool    string
+	}
+	var ways []way
 	for _, refusal := range scanRefusals() {
 		for _, tool := range append([]string{"command"}, refusal.tools...) {
-			queried := tool == "command"
-			for _, cell := range cells {
-				if cell.Reach.Status(tool) != toolreach.Callable {
-					continue
-				}
-				reached[tool] = true
-				rejection := &toolrejection.ToolReject{Code: refusal.code, Data: refusal.data}
-				if queried {
-					cause := &scan.DrilldownReject{Code: refusal.code, Data: refusal.data}
-					rejection = projectpaths.DatabaseStop(shell.RecordsCoded, &shell.StatementError{Index: 1, Err: cause}, shell.Result{Status: 1})
-				}
-				obs := h.ObserveRejectedTool(ctx, cell, tool, nil, rejection)
-				label := fmt.Sprintf("scan/%s/%s/%s", refusal.code, tool, cell.Label)
-				if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != refusal.code.String() || obs.Historical == "" {
-					faults = append(faults, fmt.Errorf("%s: the refusal lost its text: %+v", label, obs))
-					break
-				}
-				if queried && scanToolNames.MatchString(obs.Body) || !queried && namesScanRelation(obs.Body) {
-					faults = append(faults, fmt.Errorf("%s: the refusal speaks of the other way: %s", label, obs.Body))
-					break
-				}
-				sum.Violations = append(sum.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
+			ways = append(ways, way{refusal: refusal, tool: tool})
+		}
+	}
+	faultsOf := make([][]error, len(cells))
+	err := runCellSweeps(ctx, cells, sum, func(ctx context.Context, i int, cell oarproducers.AuthCell, part *CartesianSummary) error {
+		faultsOf[i] = make([]error, len(ways))
+		for w, way := range ways {
+			if cell.Reach.Status(way.tool) == toolreach.Callable {
+				faultsOf[i][w] = deliverScanRefusal(ctx, s, h, cell, way.refusal, way.tool, part)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	var faults []error
+	for w := range ways {
+		for i := range cells {
+			if faultsOf[i][w] != nil {
+				faults = append(faults, faultsOf[i][w])
+				break
 			}
 		}
 	}
 	for _, tool := range []string{"command", "scan_compare", "scan_pack", "scan_query", "scan_summary"} {
-		if !reached[tool] {
+		if !slices.ContainsFunc(cells, func(cell oarproducers.AuthCell) bool { return cell.Reach.Status(tool) == toolreach.Callable }) {
 			faults = append(faults, fmt.Errorf("no cell can call %s", tool))
 		}
 	}
 	return errors.Join(faults...)
+}
+
+func deliverScanRefusal(ctx context.Context, s *Stock, h *oarproducers.Harness, cell oarproducers.AuthCell, refusal scanRefusal, tool string, sum *CartesianSummary) error {
+	queried := tool == "command"
+	rejection := &toolrejection.ToolReject{Code: refusal.code, Data: refusal.data}
+	if queried {
+		cause := &scan.DrilldownReject{Code: refusal.code, Data: refusal.data}
+		rejection = projectpaths.DatabaseStop(shell.RecordsCoded, &shell.StatementError{Index: 1, Err: cause}, shell.Result{Status: 1})
+	}
+	obs := h.ObserveRejectedTool(ctx, cell, tool, nil, rejection)
+	label := fmt.Sprintf("scan/%s/%s/%s", refusal.code, tool, cell.Label)
+	if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != refusal.code.String() || obs.Historical == "" {
+		return fmt.Errorf("%s: the refusal lost its text: %+v", label, obs)
+	}
+	if queried && scanToolNames.MatchString(obs.Body) || !queried && namesScanRelation(obs.Body) {
+		return fmt.Errorf("%s: the refusal speaks of the other way: %s", label, obs.Body)
+	}
+	sum.Violations = append(sum.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
+	return nil
 }

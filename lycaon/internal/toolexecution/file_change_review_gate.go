@@ -53,14 +53,17 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 				// Command and entry-tool rules judge the stage that made these changes.
 				BoundStages:        toolcontract.CloneExecutionStages(tc.Invocation.NativeStages),
 				Tool:               tool,
-				EntryTool:          tc.Invocation.EntryTool,
+				ActionEntry:        tc.Invocation.ActionEntry,
 				Args:               args,
 				ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 				ActionID:           tc.EffectActionID(),
 			},
-			Scope: tc.ApprovalScope(confReq.GrantedWriteRoots...),
+			Scope:   tc.ApprovalScope(confReq.GrantedWriteRoots...),
+			Sockets: callSockets(tc),
+			Egress:  callEgress(tc),
 			Execution: hitl.ActionExecution{
-				Contained: hitl.ContainedForRequest(confReq),
+				Contained:                       hitl.ContainedForRequest(confReq),
+				AuthorizedExecutionCapabilities: tc.AuthorizedExecutionCapabilities(args, confReq),
 			},
 		}
 		files, policies := map[string]bool{}, map[string]bool{}
@@ -83,6 +86,11 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 			}
 			action.Mutations.FileChanges = append(action.Mutations.FileChanges, change.Preview)
 		}
+		if op := tc.Invocation.NativeOperation; op != nil {
+			action.Invocation.NativeCommand = op.Command()
+		}
+		call, _ := ctx.Value(callApprovalsKey{}).(*callApprovals)
+		action.Invocation.CurrentActionReview = call.wholeCallReview(action)
 		result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
 		if err != nil {
 			return err

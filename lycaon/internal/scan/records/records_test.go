@@ -198,6 +198,18 @@ func (r *stubPassReadSession) ScanByID(_ context.Context, scanID string) (*api.C
 	return nil, nil
 }
 
+func (r *stubPassReadSession) SessionScans(_ context.Context, _, scanID string, _ func(string) bool) ([]api.CodeScan, error) {
+	var out []api.CodeScan
+	for _, pass := range r.store.passes {
+		for _, sc := range r.store.passScans[pass.PassID] {
+			if scanID == "" || sc.ID == scanID {
+				out = append(out, sc)
+			}
+		}
+	}
+	return out, nil
+}
+
 func (r *stubPassReadSession) ResolveScanPass(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error) {
 	return r.store.ResolveScanPassForScope(ctx, projectID, rootID, incarnation, canonicalPath, scanID)
 }
@@ -578,7 +590,7 @@ func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
 		t.Errorf("scan_status of an unread session = %q, want an error", out)
 	}
 
-	// (b) Denied controls: unauthorized session or empty project returns zero rows.
+	// (b) A reader who is not admitted gets no rows, and hears that they are withheld.
 	for _, tc := range []struct {
 		name  string
 		scope scanrecords.SessionSummaryScope
@@ -588,10 +600,18 @@ func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
 	} {
 		deniedReaders := &recordrelations.Readers{}
 		prov.BindSession(deniedReaders, sessionScope(tc.scope))
-		deniedOut, err := runSQL(t.Context(), deniedReaders, true, "SELECT pass_id, severity, open_count FROM scan_status")
+		status, statusGaps, err := deniedReaders.ScanStatus(t.Context(), recordrelations.Request{})
 		testutil.FailErr(t, "scan_status "+tc.name, err)
-		if deniedOut != "" {
-			t.Fatalf("scan_status %s leaked rows:\n%s", tc.name, deniedOut)
+		details, detailGaps, err := deniedReaders.ScanDetails(t.Context(), recordrelations.Request{})
+		testutil.FailErr(t, "scan_details "+tc.name, err)
+		if len(status) != 0 || len(details) != 0 {
+			t.Fatalf("%s leaked rows: status %+v, details %+v", tc.name, status, details)
+		}
+		withheld := func(rel recordrelations.Name) []recordrelations.Incomplete {
+			return []recordrelations.Incomplete{{Reason: recordrelations.ReasonWithheld, Subject: string(rel), Count: 1}}
+		}
+		if !slices.Equal(statusGaps, withheld(recordrelations.ScanStatus)) || !slices.Equal(detailGaps, withheld(recordrelations.ScanDetails)) {
+			t.Errorf("%s: status gaps %+v, detail gaps %+v, want one withheld gap each", tc.name, statusGaps, detailGaps)
 		}
 	}
 }

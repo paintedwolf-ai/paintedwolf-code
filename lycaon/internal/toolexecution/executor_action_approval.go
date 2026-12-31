@@ -6,6 +6,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -36,7 +37,7 @@ func (e *Approvals) awaitApproval(
 			NativeInputs:       tc.Invocation.NativeInputs,
 			BoundStages:        toolcontract.CloneExecutionStages(tc.Invocation.NativeStages),
 			Tool:               tool,
-			EntryTool:          tc.Invocation.EntryTool,
+			ActionEntry:        tc.Invocation.ActionEntry,
 			Args:               args,
 			Files:              append(filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation), policyWritePaths(confReq)...),
 			ResolvedFiles:      append(ResolvedApprovalFiles(tool, args, tc), policyWritePaths(confReq)...),
@@ -48,18 +49,9 @@ func (e *Approvals) awaitApproval(
 			HostResources:        append([]string(nil), tc.Host.HostResources...),
 			HostResourceFamilies: append([]string(nil), tc.Host.HostResourceFamilies...),
 		},
-		Scope: tc.ApprovalScope(confReq.GrantedWriteRoots...),
-		Sockets: hitl.ActionSockets{
-			SocketGrants:            append([]confine.SocketGrant(nil), tc.Socket.SocketGrants...),
-			SocketScopes:            maps.Clone(tc.Socket.SocketScopes),
-			AuthorizedSocketDigests: append([]string(nil), tc.Socket.AuthorizedSocketDigests...),
-		},
-		Egress: hitl.ActionEgress{
-			AuthorizedDirectIP:   tc.Direct.DirectIPAuthorized,
-			DirectIPRequested:    tc.Direct.DirectIPRequested,
-			Visibility:           directIPVisibility(tc.Direct.DirectIPRequested),
-			DeclaredDestinations: append([]string(nil), tc.Direct.DirectIPDeclared...),
-		},
+		Scope:   tc.ApprovalScope(confReq.GrantedWriteRoots...),
+		Sockets: callSockets(tc),
+		Egress:  callEgress(tc),
 		Execution: hitl.ActionExecution{
 			Contained: hitl.ContainedForRequest(confReq),
 			ExecutionBoundaryDigest: executionBoundaryDigestForPolicy(
@@ -100,26 +92,35 @@ func (e *Approvals) awaitApproval(
 	}
 	if op := tc.Invocation.NativeOperation; op != nil {
 		action.Invocation.NativeCommand = op.Command()
-		if e.stoppedJobs != nil && op.Command() == "kill" {
-			action.Presentation.Jobs = e.stoppedJobs(tc.Identity.SessionID, stopOperands(args))
-		}
+		action.Presentation.Jobs, _ = commandprogram.StopTargetLines(args)
+	}
+	if capture, ok := ctx.Value(preInvokeToolPolicyCaptureKey{}).(*toolPolicyCapture); ok {
+		action.Presentation.Command = capture.command
+	}
+	if approvalResult != nil {
+		action.Presentation.FurtherStages = approvalResult.FurtherStages
 	}
 	return e.awaitActionApproval(ctx, action, args, tc, approvalResult)
 }
 
-// The binder supplies the same reviewed operands at preflight and execution.
-// A signal option or another stage's arguments do not name a stop target.
-func stopOperands(args map[string]any) []string {
-	operands, _ := args["operands"].([]any)
-	words := make([]string, 0, len(operands))
-	for _, operand := range operands {
-		word, ok := operand.(string)
-		if !ok || word == "" {
-			return nil
-		}
-		words = append(words, word)
+// callSockets lists a call's sockets and those already approved for it. Every
+// review of the call reads them here, so an answered socket is not asked again.
+func callSockets(tc tools.ToolContext) hitl.ActionSockets {
+	return hitl.ActionSockets{
+		SocketGrants:            append([]confine.SocketGrant(nil), tc.Socket.SocketGrants...),
+		SocketScopes:            maps.Clone(tc.Socket.SocketScopes),
+		AuthorizedSocketDigests: append([]string(nil), tc.Socket.AuthorizedSocketDigests...),
 	}
-	return words
+}
+
+// callEgress is a call's direct network request and its approval.
+func callEgress(tc tools.ToolContext) hitl.ActionEgress {
+	return hitl.ActionEgress{
+		AuthorizedDirectIP:   tc.Direct.DirectIPAuthorized,
+		DirectIPRequested:    tc.Direct.DirectIPRequested,
+		Visibility:           directIPVisibility(tc.Direct.DirectIPRequested),
+		DeclaredDestinations: append([]string(nil), tc.Direct.DirectIPDeclared...),
+	}
 }
 
 func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) (map[string]any, error) {
@@ -185,6 +186,10 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 	}
 	if hitl.CheckpointAuthorizes(final) {
 		approveSecretPermission(tc.Effects.Secrets, permission)
+		if permission != nil && approvalResult != nil {
+			// The card was about this stage's secret too.
+			approvalResult.FurtherStages = ""
+		}
 		recordAuthorizedCheckpoint(ctx, action, final)
 		return args, nil
 	}

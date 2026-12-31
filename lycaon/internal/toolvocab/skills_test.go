@@ -796,7 +796,7 @@ func TestProjectSkillAdmissionFollowsDeclaredNeeds(t *testing.T) {
 	dir := t.TempDir()
 	declared := map[string]string{
 		"about-tables":    "  paintedwolf.any_of_relations: messages\n",
-		"about-tools":     "  paintedwolf.any_of_tools: capture_page, verify\n",
+		"about-tools":     "  paintedwolf.any_of_tools: capture_page, terminal_open\n",
 		"about-resources": "  host_resources: docker\n",
 		"about-nothing":   "  author: someone\n",
 	}

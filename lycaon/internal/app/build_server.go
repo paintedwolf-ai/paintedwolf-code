@@ -46,8 +46,6 @@ import (
 	"github.com/lycaon/lycaon/internal/viewstate"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workernotice"
-	"github.com/lycaon/lycaon/internal/workerops"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -398,6 +396,9 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 	// A file the person has open is the document, for reads and writes alike.
 	b.sessions.Manager.ToolContext.SetEditorDocuments(NewEditorDocumentsAdapter(editorDocuments))
 	b.wireRecordReaders()
+	if b.sessions.Manager.Coordinator.Workers != nil {
+		b.sessions.Manager.Coordinator.Workers.EventsDB = b.storage.Database
+	}
 	projectViews := viewstate.New(nil)
 	deps.Source.ProjectViews = projectViews
 	b.sessions.Manager.ViewContexts.SetSources(projectViews, visibleEditorsAdapter{service: editorDocuments})
@@ -459,15 +460,7 @@ func (b *serveBuilder) wireOrchestrator() error {
 func (b *serveBuilder) blockedPrerequisites() *worker.BlockedPrerequisites {
 	queries := db.New(b.storage.Database)
 	return &worker.BlockedPrerequisites{
-		List: func(ctx context.Context) ([]worker.BlockedPrerequisite, error) {
-			rows, err := queries.ListBlockedWorkerPrerequisites(ctx)
-			out := make([]worker.BlockedPrerequisite, 0, len(rows))
-			for _, r := range rows {
-				out = append(out, worker.BlockedPrerequisite{ConsumerJobID: r.ConsumerID, ProducerJobID: r.ProducerJobID, Reason: r.Reason})
-			}
-			return out, err
-		},
-		Jobs:   b.workerRuntime.Tasks,
+		List:   queries.WorkerPrerequisiteStates,
 		Notify: b.sessions.Manager.Coordinator.Workers.PrerequisiteBlocked,
 	}
 }
@@ -499,13 +492,6 @@ func (b *serveBuilder) quietRounds() *worker.QuietRounds {
 		},
 		Notify: b.sessions.Manager.Coordinator.Workers.RoundNotice,
 		After:  b.worker.cfg.RoundPolicy().QuietNoticeAfter,
-		Waiting: func(ctx context.Context, task *wire.WorkerTask) bool {
-			pending, err := workerops.PrerequisitePending(ctx, func(ctx context.Context, id string) (workerrecords.ProducerState, error) {
-				return workerrecords.ProducerStateFromQueries(ctx, queries, id)
-			}, b.workerRuntime.Tasks.ReadTask, *task)
-			// A quiet notice for a worker that may be waiting would mislead, so an unread prerequisite counts as waiting.
-			return err != nil || pending
-		},
 	}
 	if checkpoints, ok := b.sessions.Checkpoints.(*hitl.Checkpoints); ok {
 		quiet.AwaitingApproval = func(ctx context.Context, childSessionID string) bool {

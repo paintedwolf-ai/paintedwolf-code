@@ -199,7 +199,6 @@ func TestAskExecutorAdmitsOnlyRegisteredReadTools(t *testing.T) {
 	}{
 		{name: "command", registered: true, allowed: true},
 		{name: "command_output", registered: true, allowed: true},
-		{name: "verify", registered: true},
 		{name: "write", registered: true},
 		{name: "mcp_fixture_read", registered: true, mcpRead: true, allowed: true},
 		{name: "mcp_fixture_mutation", registered: true},
@@ -252,7 +251,7 @@ type askWorkerCoordSpy struct {
 	ensured int
 }
 
-func (s *askWorkerCoordSpy) BeforeWorkerWrite(context.Context, tools.ToolContext, string) error {
+func (s *askWorkerCoordSpy) BeforeWorkerWrite(context.Context, tools.ToolContext, tools.WorkerWriteTarget) error {
 	return nil
 }
 

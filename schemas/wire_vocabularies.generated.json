@@ -3868,7 +3868,8 @@
       "values": [
         "ready",
         "waiting",
-        "blocked"
+        "blocked",
+        "unreadable"
       ]
     },
     "WorkerInstructOutcome": {
@@ -3907,6 +3908,13 @@
         ]
       }
     },
+    "WorkerMessageReadState": {
+      "values": [
+        "read",
+        "unread",
+        "blocked"
+      ]
+    },
     "WorkerPathKind": {
       "values": [
         "scope",
@@ -3914,6 +3922,13 @@
         "read",
         "touched",
         "reported"
+      ]
+    },
+    "WorkerReplyState": {
+      "values": [
+        "waiting",
+        "answered",
+        "ended"
       ]
     },
     "WorkerRosterWorkspaceState": {
@@ -3934,7 +3949,15 @@
         "approval_withdrawn",
         "results_waiting",
         "result_unsealed",
-        "write_overlap"
+        "write_overlap",
+        "instructions_unreadable"
+      ]
+    },
+    "WorkerRoundStartedBy": {
+      "values": [
+        "dispatch",
+        "instruction",
+        "continuation"
       ]
     },
     "WorkerState": {

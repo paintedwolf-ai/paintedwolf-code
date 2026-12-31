@@ -109,8 +109,7 @@ type turnBatchState struct {
 	deliveryCoverage       map[string]string
 	// deliveredRequest holds the messages of the last answered request until
 	// their deliveries commit.
-	deliveredRequest     []api.Message
-	midTurnRepairPending bool
+	deliveredRequest []api.Message
 }
 
 type turnCloseoutState struct {
@@ -137,6 +136,9 @@ type turnProvenanceState struct {
 	// workerProgress tracks durable rounds and the active batch.
 	workerProgress *workerprogress.Tracker
 	workerJobID    string
+	// consumptionTold is the last consumption threshold this run knows the
+	// coordinator was told of.
+	consumptionTold int64
 	// secretStorageOverlays retain raw fields until their approval decision.
 	secretStorageOverlays map[string]secretStorageOverlay
 	// secretWithheldRetries bounds repeated credential approval requests.
@@ -256,12 +258,6 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 	st.lastAssistantID = assistantMsg.ID
 	st.lastAssistantContent = assistantMsg.Content
 	st.history = append(st.history, assistantMsg)
-
-	if handled, repairOut, err := l.handleMidTurnNoteRepair(ctx, sess, sessionID, surfaceID, st, assistantMsg, completion); err != nil {
-		return out, err
-	} else if handled {
-		return repairOut, nil
-	}
 
 	if completion != nil && len(completion.ToolCalls) > 0 && st.proseTurn(sess, step, maxIter) {
 		offered := workerProseOfferedTools(sess)
@@ -564,11 +560,6 @@ func (l *PromptLoop) finalizePromptLoopRun(
 	}
 	if err := l.Inbox.takePolicyFeedback(ctx, sessionID, st); err != nil {
 		return nil, err
-	}
-	if loopExit != loopExitToolBoundary {
-		if err := l.retirePendingMidTurnNoteRepair(ctx, sessionID, st); err != nil {
-			return nil, err
-		}
 	}
 	if st.lastAssistantID == "" && !st.turnEndedGuidanceReject && loopExit != loopExitSecretWithheld && loopExit != loopExitOutputTruncated && l.Closeout.canCloseWithoutAnswer(sess) {
 		if _, err := l.Closeout.endWithClosing(ctx, sess, sessionID, st.turnSurfaceID, st); err != nil {

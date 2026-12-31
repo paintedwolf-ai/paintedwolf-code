@@ -253,8 +253,7 @@ func (s *Store) AdmitRound(ctx context.Context, actor Actor, op Op, workerID str
 	})
 }
 
-// AdmitRoundTx records a new round inside a caller-owned transaction. It is
-// shared by coordinator dispatch, instruct_worker, and host settlement.
+// AdmitRoundTx records the next round in the transaction that settles the last.
 func (s *Store) AdmitRoundTx(ctx context.Context, tx *sql.Tx, actor Actor, opID, workerID string, spec RoundSpec) (RoundReceipt, error) {
 	if err := actor.check(); err != nil {
 		return RoundReceipt{}, err
@@ -279,6 +278,9 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	}
 	w, err := coordinatorWorker(ctx, q, actor, workerID)
 	if err != nil {
+		return RoundReceipt{}, err
+	}
+	if _, err := workerFromRow(w); err != nil {
 		return RoundReceipt{}, err
 	}
 	if err := checkObservedRound(ctx, q, w.ID, spec.Observed); err != nil {
@@ -316,7 +318,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		return RoundReceipt{}, ErrInvalidRound
 	}
 	now := s.stamp()
-	charterJSON, err := applyRoundProfileChange(ctx, q, w, spec, now)
+	charter, err := applyRoundProfileChange(ctx, q, w, spec, now)
 	if err != nil {
 		return RoundReceipt{}, err
 	}
@@ -353,7 +355,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID,
 		InstructionFirstSeq: nullInt(firstSeq), InstructionLastSeq: nullInt(lastSeq),
 		ExecutionTarget: spec.ExecutionTarget, ReviewSubjectJson: string(spec.ReviewSubject),
-		OperationID: opID, CreatedAt: now, Brief: decodeCharter(charterJSON).Goal,
+		OperationID: opID, CreatedAt: now, Brief: charter.Goal,
 		StartedBy: string(spec.StartedBy),
 	}); err != nil {
 		return RoundReceipt{}, err
@@ -419,42 +421,47 @@ func jobEnded(job db.WorkerJobs) bool {
 	return job.CancelRequestedAt.Valid
 }
 
-func applyRoundProfileChange(ctx context.Context, q *db.Queries, w db.Workers, spec RoundSpec, now string) (string, error) {
-	charterJSON := w.CharterJson
+func applyRoundProfileChange(ctx context.Context, q *db.Queries, w db.Workers, spec RoundSpec, now string) (api.WorkerTaskCharter, error) {
+	worker := identityFromRow(w)
+	// A new goal replaces a goal that cannot be read.
+	if worker.Damage != nil && (worker.Damage.Field != "charter" || spec.Goal == "") {
+		return worker.Charter, worker.Damage
+	}
+	charter := worker.Charter
 	if spec.Goal == "" && spec.AgentType == "" {
-		return charterJSON, nil
+		return charter, nil
 	}
 	agent, mode := w.AgentType, w.ScopeMode
 	if spec.AgentType != "" {
 		agent, mode = spec.AgentType, spec.ScopeMode
 	}
 	if spec.Goal != "" {
-		var err error
-		charterJSON, err = encodeCharter(api.WorkerTaskCharter{Goal: spec.Goal})
-		if err != nil {
-			return "", err
-		}
+		charter = api.WorkerTaskCharter{Goal: spec.Goal}
+	}
+	charterJSON, err := encodeCharter(charter)
+	if err != nil {
+		return charter, err
 	}
 	if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{
 		AgentType: agent, ScopeMode: mode, CharterJson: charterJSON, UpdatedAt: now, ID: w.ID,
 	}); err != nil {
-		return "", err
+		return charter, err
 	}
 	if spec.AgentType != "" && spec.AgentType != w.AgentType {
 		if !w.ChildSessionID.Valid {
-			return "", ErrJobBinding
+			return charter, ErrJobBinding
 		}
 		n, err := q.UpdateWorkerChildSessionAgent(ctx, db.UpdateWorkerChildSessionAgentParams{
 			AgentType: nullString(agent), UpdatedAt: now, ID: w.ChildSessionID.String, ParentSessionID: nullString(w.SessionID),
 		})
 		if err != nil {
-			return "", err
+			return charter, err
 		}
 		if n != 1 {
-			return "", ErrJobBinding
+			return charter, ErrJobBinding
 		}
 	}
-	return charterJSON, nil
+	return charter, nil
 }
 
 // StartWorkerRequest describes one atomic worker+job+round start.
@@ -489,12 +496,19 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 		return StartWorkerResult{}, ErrJobBinding
 	}
 	if req.ExistingWorkerID == "" {
-		req.WorkerSpec = normalizeSpec(req.WorkerSpec)
+		var err error
+		req.WorkerSpec, err = normalizeSpec(req.WorkerSpec)
+		if err != nil {
+			return StartWorkerResult{}, err
+		}
 		if err := validateSpec(req.WorkerSpec); err != nil {
 			return StartWorkerResult{}, err
 		}
 	} else if req.Charter != nil {
-		norm := normalizeCharter(*req.Charter)
+		norm, err := normalizeCharter(*req.Charter)
+		if err != nil {
+			return StartWorkerResult{}, err
+		}
 		if norm.Goal == "" {
 			return StartWorkerResult{}, ErrInvalidProfile
 		}
@@ -525,7 +539,11 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 		if err != nil {
 			return StartWorkerResult{}, err
 		}
-		if req.Charter != nil && !reflect.DeepEqual(*req.Charter, decodeCharter(w.CharterJson)) {
+		record, err := workerFromRow(w)
+		if err != nil {
+			return StartWorkerResult{}, err
+		}
+		if req.Charter != nil && !reflect.DeepEqual(*req.Charter, record.Charter) {
 			if _, err := runInTx(ctx, q, now, req.Actor, req.BriefOp, "set_charter", []any{w.ID, *req.Charter}, tx, func(q *db.Queries, _ *sql.Tx) (Worker, error) {
 				return setCharterRow(ctx, q, now, req.Actor, w.ID, *req.Charter)
 			}); err != nil {
@@ -650,48 +668,6 @@ func (s *Store) SettlementRoundStartedBy(ctx context.Context, jobID string) (api
 		return "", false, err
 	}
 	return round.StartedBy, true, nil
-}
-
-// ProducerState describes the assignment facts of the worker that ran a
-// prerequisite job: its latest round job, whether that round is unsettled,
-// whether any settled result still has changes open or shelved, and the change
-// state of its latest settled result that changed anything.
-type ProducerState struct {
-	LatestJobID          string
-	LatestRoundUnsettled bool
-	HasUnlandedChanges   bool
-	LatestChangedState   string
-}
-
-// Facts combines the state with its latest round job, which is what decides
-// whether the assignment is ready for dependents.
-func (p ProducerState) Facts(latest *api.WorkerTask) api.WorkerAssignmentFacts {
-	return api.WorkerAssignmentFacts{
-		LatestJob:            latest,
-		LatestRoundUnsettled: p.LatestRoundUnsettled,
-		HasUnlandedChanges:   p.HasUnlandedChanges,
-		LatestChangedState:   p.LatestChangedState,
-	}
-}
-
-// ProducerStateForJob reads the assignment state of the worker that ran jobID,
-// or jobID itself with empty/false flags when it ran no worker round.
-func (s *Store) ProducerStateForJob(ctx context.Context, jobID string) (ProducerState, error) {
-	return ProducerStateFromQueries(ctx, s.q, jobID)
-}
-
-// ProducerStateFromQueries reads ProducerState directly through db.Queries.
-func ProducerStateFromQueries(ctx context.Context, q *db.Queries, jobID string) (ProducerState, error) {
-	row, err := q.ProducerAssignmentStateForJob(ctx, strings.TrimSpace(jobID))
-	if err != nil {
-		return ProducerState{}, err
-	}
-	return ProducerState{
-		LatestJobID:          row.LatestJobID,
-		LatestRoundUnsettled: row.LatestRoundUnsettled != 0,
-		HasUnlandedChanges:   row.HasUnlandedChanges != 0,
-		LatestChangedState:   row.LatestChangedState,
-	}, nil
 }
 
 // JobNames are what a coordinator calls a job: its worker and, once its round

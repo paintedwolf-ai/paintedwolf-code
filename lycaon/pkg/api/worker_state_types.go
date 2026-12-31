@@ -4,17 +4,18 @@ package api
 type WorkerStateReason string
 
 const (
-	WorkerStateReasonQueued            WorkerStateReason = "queued"
-	WorkerStateReasonParked            WorkerStateReason = "parked"
-	WorkerStateReasonApprovalWait      WorkerStateReason = "approval_wait"
-	WorkerStateReasonPrerequisite      WorkerStateReason = "prerequisite"
-	WorkerStateReasonRunPaused         WorkerStateReason = "run_paused"
-	WorkerStateReasonResultUnaccounted WorkerStateReason = "result_unaccounted"
-	WorkerStateReasonChangesUnresolved WorkerStateReason = "changes_unresolved"
-	WorkerStateReasonNoReport          WorkerStateReason = "no_report"
-	WorkerStateReasonRecoveryRequired  WorkerStateReason = "recovery_required"
-	WorkerStateReasonWithdrawn         WorkerStateReason = "withdrawn"
-	WorkerStateReasonSessionUnusable   WorkerStateReason = "session_unusable"
+	WorkerStateReasonRunPaused              WorkerStateReason = "run_paused"
+	WorkerStateReasonQueued                 WorkerStateReason = "queued"
+	WorkerStateReasonParked                 WorkerStateReason = "parked"
+	WorkerStateReasonApprovalWait           WorkerStateReason = "approval_wait"
+	WorkerStateReasonPrerequisite           WorkerStateReason = "prerequisite"
+	WorkerStateReasonResultUnaccounted      WorkerStateReason = "result_unaccounted"
+	WorkerStateReasonChangesUnresolved      WorkerStateReason = "changes_unresolved"
+	WorkerStateReasonNoReport               WorkerStateReason = "no_report"
+	WorkerStateReasonRecoveryRequired       WorkerStateReason = "recovery_required"
+	WorkerStateReasonInstructionsUnreadable WorkerStateReason = "instructions_unreadable"
+	WorkerStateReasonWithdrawn              WorkerStateReason = "withdrawn"
+	WorkerStateReasonSessionUnusable        WorkerStateReason = "session_unusable"
 )
 
 // WorkerResultDisposition is what became of a worker's latest result.
@@ -40,38 +41,11 @@ const (
 	WorkerMessageSenderHost        WorkerMessageSenderRole = "host"
 )
 
-// WorkerMessageReadState describes whether a message's complete body reached its recipient's model.
-type WorkerMessageReadState string
-
-const (
-	WorkerMessageReadStateRead    WorkerMessageReadState = "read"
-	WorkerMessageReadStateUnread  WorkerMessageReadState = "unread"
-	WorkerMessageReadStateBlocked WorkerMessageReadState = "blocked"
-)
-
 // WorkerMessageBlockReason describes why a message could not be shown whole to its recipient.
 type WorkerMessageBlockReason string
 
 const (
 	WorkerMessageBlockReasonScreened WorkerMessageBlockReason = "screened"
-)
-
-// WorkerReplyState describes the lifecycle state of a message's reply request.
-type WorkerReplyState string
-
-const (
-	WorkerReplyStateWaiting  WorkerReplyState = "waiting"
-	WorkerReplyStateAnswered WorkerReplyState = "answered"
-	WorkerReplyStateEnded    WorkerReplyState = "ended"
-)
-
-// WorkerRoundStartedBy names what caused a worker round to start.
-type WorkerRoundStartedBy string
-
-const (
-	WorkerRoundStartedByDispatch     WorkerRoundStartedBy = "dispatch"
-	WorkerRoundStartedByInstruction  WorkerRoundStartedBy = "instruction"
-	WorkerRoundStartedByContinuation WorkerRoundStartedBy = "continuation"
 )
 
 // WorkerResultProvenance names the host-recorded origin of a worker result.
@@ -85,3 +59,16 @@ const (
 	WorkerResultProvenanceReportMissing     WorkerResultProvenance = "report_missing"
 	WorkerResultProvenanceSpendLimit        WorkerResultProvenance = "spend_limit"
 )
+
+// PrerequisitesReady requires a positive observation of every declared input.
+func PrerequisitesReady(task *WorkerTask) bool {
+	if task == nil || len(task.AfterWorkers) != len(task.Dependencies) {
+		return false
+	}
+	for i, dep := range task.Dependencies {
+		if dep.WorkerID != task.AfterWorkers[i] || dep.State != WorkerDependencyStateReady {
+			return false
+		}
+	}
+	return true
+}

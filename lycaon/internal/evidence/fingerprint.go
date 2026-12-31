@@ -204,7 +204,7 @@ func buildEvidenceRecord(roots CitationRoots, toolName string, args map[string]a
 		// Skill paths are relative to the skill directory.
 		rec.Fidelity = FidelityStructured
 		captureRecordBody(&rec, content)
-	case "command_output", "command_stop", "task", "instruct_worker", "shelve_overlay", "render_view", "preview_overlay", "promote_overlay", "reject_overlay", "secret_generate", "secret_list", "secret_revoke":
+	case "command_output", "task", "instruct_worker", "shelve_overlay", "render_view", "verify", "preview_overlay", "promote_overlay", "reject_overlay", "secret_generate", "secret_list", "secret_revoke":
 		// Result receipts do not establish observations of referenced file contents.
 		rec.Fidelity = FidelityStructured
 		captureRecordBody(&rec, content)
@@ -311,6 +311,12 @@ func HandlesNewestFirst(ev Ledger) []string {
 		out[i] = ev.observationOrder[len(ev.observationOrder)-1-i]
 	}
 	return out
+}
+
+// SetObservationOrder records the order handles were received in, oldest first,
+// where the caller knows it. Stored records keep only the order within a kind.
+func (ev *Ledger) SetObservationOrder(handles []string) {
+	ev.observationOrder = append([]string(nil), handles...)
 }
 
 func ParseHandleOrdinal(handle string) (kind string, ordinal int) {

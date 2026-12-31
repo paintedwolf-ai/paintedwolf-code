@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretspan"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -82,6 +83,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 		Store: waitStore, Watches: watchStore, ProfileConditions: waitConditions,
 		SecretMatcher: b.security.Matcher, RuntimeContext: b.startup.ctx,
 		WorkerKnown: workerKnownFn,
+		WaitReports: b.worker.cfg.Wait,
 	}); err != nil {
 		return fmt.Errorf("wait tool: %w", err)
 	}
@@ -89,9 +91,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 		Store:             watchStore,
 		ProfileConditions: watchConditions,
 		SecretMatcher:     b.security.Matcher,
-		WorkerKnown: func(sessionID, handle string) bool {
-			return workerKnownFn == nil || workerKnownFn(b.startup.ctx, sessionID, handle)
-		},
+		WorkerKnown:       workerKnownFn,
 		ProcessKnown: func(sessionID, handle string) bool {
 			if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Processes == nil || b.sessions.Manager.Processes.Background == nil {
 				return true
@@ -257,7 +257,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}); err != nil {
 		return fmt.Errorf("worker tools: %w", err)
 	}
-	b.execution.Host.Boundary.SetMergeReconcileAllowlister(b.sessions.Manager.Promotion)
+	b.execution.Host.Boundary.SetMergeReconcileAllowlister(promotionstate.ConflictWrites{Previews: b.sessions.Manager.Promotion, ReadTask: b.workerRuntime.Tasks.ReadTask})
 	lanes := &worker.WorkerLanes{
 		Lanes:   workerlane.New(b.workerRuntime.Workspace, b.boards.WorkerRecords),
 		Records: b.boards.WorkerRecords,
@@ -288,7 +288,6 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		},
 	}
 	b.worker.merge = workerMergeSvc
-	b.sessions.Manager.Promotion.SetResultFiles(workerMergeSvc.ResultFiles)
 	if err := b.registerRecovery(bootrecovery.Entry{
 		// Reconcile database and worktree state under the lease after graph wiring.
 		Name: "worker-merge-applies", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
@@ -337,6 +336,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 func taskToolDeps(b *serveBuilder) worker.TaskToolDeps {
 	return worker.TaskToolDeps{
 		Queue:         b.workerRuntime.Queue,
+		Tasks:         b.workerRuntime.Tasks,
 		Agents:        b.agents.Registry,
 		Workers:       b.worker.cfg,
 		Workflow:      b.workflows.Manager.Fanout,

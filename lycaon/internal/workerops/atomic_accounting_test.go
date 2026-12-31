@@ -2,9 +2,9 @@ package workerops_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -43,12 +43,11 @@ func TestInstructChecklistFollowsCommitAndNotRollback(t *testing.T) {
 		_, err := f.svc.Instruct(ctx, f.coord, operation, in, f.enqueue(jobID))
 		return err
 	}
-	rollback := errors.New("refused commit")
-	broken := op("rollback")
-	broken.Hook = func(context.Context, *sql.Tx, any) error { return rollback }
-	if err := start(broken, "abandoned"); !errors.Is(err, rollback) {
+	accept := f.refuseReceipts(t)
+	if err := start(op("rollback"), "abandoned"); err == nil || !strings.Contains(err.Error(), receiptFault) {
 		t.Fatalf("rolled back instruction = %v", err)
 	}
+	accept()
 	if _, armed := checklist.Baseline(f.coord.SessionID); !armed {
 		t.Fatal("rollback released the checklist")
 	}
@@ -171,8 +170,6 @@ func TestReplayingInstructionsKeepsTheRecordedWorkerAndProfile(t *testing.T) {
 }
 
 func TestShelveAccountsAtomicallyAcrossInterruptions(t *testing.T) {
-	errBreak := errors.New("broken before shelve commit")
-
 	for _, repeat := range []bool{false, true} {
 		name := "broken_before_commit_not_repeated"
 		if repeat {
@@ -180,15 +177,12 @@ func TestShelveAccountsAtomicallyAcrossInterruptions(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			f, signaled := newShelveFixture(t)
-			_, err := f.svc.Shelve(t.Context(), f.coord, workerrecords.Op{
-				ID: "shelve-before",
-				Hook: func(context.Context, *sql.Tx, any) error {
-					return errBreak
-				},
-			}, "result-job-1", "hold for later")
-			if !errors.Is(err, errBreak) {
-				t.Fatalf("Shelve err = %v, want %v", err, errBreak)
+			accept := f.refuseReceipts(t)
+			_, err := f.svc.Shelve(t.Context(), f.coord, op("shelve-before"), "result-job-1", "hold for later")
+			if err == nil || !strings.Contains(err.Error(), receiptFault) {
+				t.Fatalf("Shelve with a refused receipt = %v", err)
 			}
+			accept()
 			if len(*signaled) != 0 {
 				t.Fatalf("signaled before commit = %v, want empty", *signaled)
 			}
@@ -263,15 +257,10 @@ func TestShelveAccountsAtomicallyAcrossInterruptions(t *testing.T) {
 		testutil.FailErr(t, "admit round 2", err)
 		f.settle(t, "job-2", string(api.CompletionLegStatusComplete), "cp-2")
 
-		errBreak := errors.New("interrupted on target result")
-		_, err = f.svc.Shelve(t.Context(), f.coord, workerrecords.Op{
-			ID: "shelve-carried",
-			Hook: func(context.Context, *sql.Tx, any) error {
-				return errBreak
-			},
-		}, "result-job-2", "hold both for later")
-		if !errors.Is(err, errBreak) {
-			t.Fatalf("Shelve err = %v, want %v", err, errBreak)
+		f.refuseReceipts(t)
+		_, err = f.svc.Shelve(t.Context(), f.coord, op("shelve-carried"), "result-job-2", "hold both for later")
+		if err == nil || !strings.Contains(err.Error(), receiptFault) {
+			t.Fatalf("Shelve with a refused receipt = %v", err)
 		}
 		if len(*signaled) != 0 {
 			t.Fatalf("signaled after carried rollback = %v, want empty", *signaled)
@@ -335,6 +324,21 @@ func newShelveFixture(t *testing.T) (*fixture, *[]string) {
 		signaled = append(signaled, jobIDs...)
 	}
 	return f, &signaled
+}
+
+const receiptFault = "injected receipt fault"
+
+// refuseReceipts fails every operation at its last write until the returned
+// function is called.
+func (f *fixture) refuseReceipts(t *testing.T) func() {
+	t.Helper()
+	_, err := f.db.ExecContext(t.Context(), `CREATE TRIGGER refuse_receipts AFTER INSERT ON worker_operations
+		BEGIN SELECT RAISE(ABORT, '`+receiptFault+`'); END`)
+	testutil.FailErr(t, "refuse receipts", err)
+	return func() {
+		_, err := f.db.ExecContext(t.Context(), `DROP TRIGGER refuse_receipts`)
+		testutil.FailErr(t, "accept receipts", err)
+	}
 }
 
 func (f *fixture) unaccounted(t *testing.T) []string {

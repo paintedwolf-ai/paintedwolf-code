@@ -77,7 +77,7 @@ func TestUnsandboxedRefusalRoutesToHostExecution(t *testing.T) {
 	boundary := confine.BoundaryOf(&confine.Confinement{Roots: []string{t.TempDir()}})
 	socket := "/Users/person/.colima/_lima/_networks/user-v2/user-v2_fd.sock"
 	obs := confine.StampRefusal("command", "sess-host", boundary, confine.RefusalContext{
-		Running: true,
+		Running: true, RunningHandle: "command-1",
 		Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{{
 			Operation: "network-bind", Target: socket, Process: "limactl", Count: 3,
 			Recovery: confine.RecoverHostExecution,
@@ -85,7 +85,7 @@ func TestUnsandboxedRefusalRoutesToHostExecution(t *testing.T) {
 	}).Observation
 	mgr := newPostToolGuidanceManager(t)
 	out, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "kill" })), &api.Session{ID: "sess-host"}, "command",
-		map[string]any{"command": "colima start"}, `{"running":true}`, 1, guidance.ToolResultFacts{Confine: obs, RunningCommand: "command-1"})
+		map[string]any{"command": "colima start"}, `{"running":true}`, 1, guidance.ToolResultFacts{Confine: obs})
 	out += facts.HostNote
 	assertJobControls(t, facts, false, true)
 	for _, want := range []string{"Code: " + policycode.SandboxTryHostExecution.String(), socket, "capability_request.host_execution"} {
@@ -252,22 +252,22 @@ func TestWorkerDecisionUsesBoundJobInsteadOfRenderedPreamble(t *testing.T) {
 	mgr.SetWorkerQueue(decisionWorkerJobs{job: job}, nil, nil)
 	history := []api.Message{{ID: "opening", WorkerID: job.ID, Content: strings.Repeat("host instructions ", 200)}}
 	for _, jobID := range []string{job.ID, ""} {
-		text, ok := mgr.Coordinator.Loading.WorkerRequest(worker, jobID, "opening", history)
-		if !ok || text != job.Brief {
+		text, ok, err := mgr.Coordinator.Loading.WorkerRequest(t.Context(), worker, jobID, "opening", history)
+		if err != nil || !ok || text != job.Brief {
 			t.Fatalf("worker request = %q, %v", text, ok)
 		}
 	}
 	job.LegID = "leg"
 	job.Prompt = "Add a Dockerfile and run the container"
-	if text, ok := mgr.Coordinator.Loading.WorkerRequest(worker, job.ID, "opening", history); !ok || text != job.Prompt {
+	if text, ok, err := mgr.Coordinator.Loading.WorkerRequest(t.Context(), worker, job.ID, "opening", history); err != nil || !ok || text != job.Prompt {
 		t.Fatalf("delegation request = %q, %v", text, ok)
 	}
 	job.ChildSessionID = "another child"
-	if text, ok := mgr.Coordinator.Loading.WorkerRequest(worker, job.ID, "opening", history); ok || text != "" {
+	if text, ok, err := mgr.Coordinator.Loading.WorkerRequest(t.Context(), worker, job.ID, "opening", history); err != nil || ok || text != "" {
 		t.Fatalf("mismatched job supplied request = %q, %v", text, ok)
 	}
 	mgr.Coordinator.Loading.SetWorkers(nil)
-	if _, ok := mgr.Coordinator.Loading.WorkerRequest(worker, job.ID, "opening", history); ok {
+	if _, ok, err := mgr.Coordinator.Loading.WorkerRequest(t.Context(), worker, job.ID, "opening", history); err != nil || ok {
 		t.Fatal("missing job ledger supplied a request")
 	}
 }

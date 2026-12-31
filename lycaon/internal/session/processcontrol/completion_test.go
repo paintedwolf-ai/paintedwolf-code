@@ -69,14 +69,15 @@ func (f *completionFixture) DropSubject(_ string, _ anchor.ID, subject string) b
 	}
 	return dropped
 }
-func (f *completionFixture) SessionSleepingOnProcess(_, handle string) bool {
-	return f.waiting && handle == "handle"
+func (f *completionFixture) SessionSleepingOnRefusal(_, handle string) bool {
+	return f.waiting && (handle == "handle" || handle == f.watched)
 }
-func (f *completionFixture) SessionSleepingOnRefusal(sessionID, handle string) bool {
-	return f.SessionSleepingOnProcess(sessionID, handle) || (f.waiting && handle == f.watched)
-}
-func (f *completionFixture) NudgeProcessFinished(context.Context, string, string, anchor.Envelope) {
+func (f *completionFixture) EndProcessWait(_ context.Context, _, handle string, _ anchor.Envelope) (bool, error) {
+	if !f.waiting || handle != "handle" {
+		return false, nil
+	}
 	f.wakes = append(f.wakes, anchor.ProcessFinished)
+	return true, nil
 }
 func (f *completionFixture) NudgeProcessRefused(context.Context, string, string, anchor.Envelope) {
 	f.wakes = append(f.wakes, anchor.ProcessRefused)

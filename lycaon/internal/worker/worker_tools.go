@@ -313,20 +313,20 @@ type workerHistoryRound struct {
 }
 
 type workerHistoryMessage struct {
-	Seq        int64                    `json:"seq"`
-	From       string                   `json:"from"`
-	Round      int64                    `json:"round"`
-	Text       string                   `json:"text"`
-	NeedsReply bool                     `json:"needs_reply,omitempty"`
-	ReplyState workerrecords.ReplyState `json:"reply_state,omitempty"`
-	ReplyTo    []int64                  `json:"reply_to,omitempty"`
+	Seq        int64                `json:"seq"`
+	From       string               `json:"from"`
+	Round      int64                `json:"round"`
+	Text       string               `json:"text"`
+	NeedsReply bool                 `json:"needs_reply,omitempty"`
+	ReplyState api.WorkerReplyState `json:"reply_state,omitempty"`
+	ReplyTo    []int64              `json:"reply_to,omitempty"`
 }
 
 type workerHistoryResult struct {
 	Worker      string                 `json:"worker"`
 	AgentType   string                 `json:"agent_type"`
 	ScopeMode   string                 `json:"scope_mode"`
-	State       workerstate.State      `json:"state"`
+	State       api.WorkerState        `json:"state"`
 	Reason      workerstate.Reason     `json:"reason,omitempty"`
 	Brief       string                 `json:"brief"`
 	Rounds      []workerHistoryRound   `json:"rounds"`
@@ -363,9 +363,8 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 		for _, r := range page.Rounds {
 			row := workerHistoryRound{Round: r.Ordinal, Settled: r.SettledAt != ""}
 			if r.ResultID != "" {
-				changed := page.ResultChanges[r.ResultID] != workerstate.ResultChangeNone
 				row.OverlayID = r.ResultID
-				row.Changed = &changed
+				row.Changed = r.Changed()
 				row.Operations = admittedOps(page.ResultOps[r.ResultID])
 			}
 			rounds = append(rounds, row)
@@ -403,13 +402,22 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 	}
 }
 
-// instructRefusalCodes name each state an instruction cannot reach.
-var instructRefusalCodes = map[workerstate.State]policycode.Code{
-	workerstate.Asking:     policycode.InstructWorkerAsking,
-	workerstate.Waiting:    policycode.InstructWorkerWaiting,
-	workerstate.Planned:    policycode.InstructWorkerPlanned,
-	workerstate.Recovering: policycode.InstructWorkerRecovering,
-	workerstate.Closed:     policycode.InstructWorkerClosed,
+// instructRefusalCode names the state an instruction cannot reach.
+func instructRefusalCode(state api.WorkerState) (policycode.Code, bool) {
+	switch state {
+	case api.WorkerStateAsking:
+		return policycode.InstructWorkerAsking, true
+	case api.WorkerStateWaiting:
+		return policycode.InstructWorkerWaiting, true
+	case api.WorkerStatePlanned:
+		return policycode.InstructWorkerPlanned, true
+	case api.WorkerStateRecovering:
+		return policycode.InstructWorkerRecovering, true
+	case api.WorkerStateClosed:
+		return policycode.InstructWorkerClosed, true
+	case api.WorkerStateWorking, api.WorkerStateDelivered, api.WorkerStateIdle, api.WorkerStateFailed:
+	}
+	return policycode.Code{}, false
 }
 
 var agentChangeCodes = map[workerstate.AgentChange]policycode.Code{
@@ -455,10 +463,10 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 		if refusal.View.Reason != workerstate.ReasonNone {
 			data["reason"] = string(refusal.View.Reason)
 		}
-		if refusal.View.State == workerstate.Waiting {
+		if refusal.View.State == api.WorkerStateWaiting {
 			data["worker_run_paused"] = refusal.View.Reason == workerstate.ReasonRunPaused
 		}
-		if refusal.View.State == workerstate.Recovering {
+		if refusal.View.State == api.WorkerStateRecovering {
 			data["worker_workspace_unreadable"] = refusal.Recovery == workerstate.RecordUnavailable
 		}
 		switch refusal.Op {
@@ -473,7 +481,7 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 		if code, ok := agentChangeCodes[refusal.AgentChange]; ok {
 			return &toolrejection.ToolReject{Code: code, Data: data}
 		}
-		if code, ok := instructRefusalCodes[refusal.View.State]; ok {
+		if code, ok := instructRefusalCode(refusal.View.State); ok {
 			return &toolrejection.ToolReject{Code: code, Data: data}
 		}
 	}

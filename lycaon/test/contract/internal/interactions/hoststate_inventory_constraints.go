@@ -14,8 +14,8 @@ const (
 	srcEditLimit            = "internal/tools/readcaps/caps.go:MaxMutationBytes"
 	srcRunnerTimings        = "internal/toolcontract:ProgramInlineWait and ProgramParkThreshold"
 	srcPlanFields           = "internal/conditions:PlanStubHeadings and PlanBlueprintField over the bundled plan fields"
-	srcCoordinatorScopes    = "internal/prompts:CoordinatorPathScopesFromProfiles over the coordinator profile globs"
 	srcCadence              = "internal/prompts/reader_facts.go:fillCoordinatorReaderFacts sets visual_review_cadence on_request"
+	srcWorkerReadScope      = "config/packs/painted-wolf/*/tools/profiles: no worker profile sets read_scope"
 	srcAskUser              = "config/packs/painted-wolf/*/tools/profiles: no worker profile admits ask_user"
 	srcRejectCodes          = "internal/prompts/reader_facts.go:fillWorkerReaderFacts recoverableRejectCodes over the shipped hint catalog"
 )
@@ -32,7 +32,6 @@ var readerFactConstraints = map[string]map[string]string{
 		"on_worker_branch":                   srcBranchView,
 		"plan_research_depths":               srcPlanFields,
 		"plan_stub_headings":                 srcPlanFields,
-		"read_globs":                         srcCoordinatorScopes,
 		"recall_may_widen":                   srcCoordinatorRole,
 		"reject_codes":                       srcWorkerOnlyFacts,
 		"runner_inline_wait_seconds":         srcRunnerTimings,
@@ -41,12 +40,10 @@ var readerFactConstraints = map[string]map[string]string{
 		"visual_review_cadence":              srcCadence,
 		"visual_show_terminal_needs_request": srcTerminalOpenSticky,
 		"worker_check_ins":                   srcWorkerOnlyFacts,
-		"write_globs":                        srcCoordinatorScopes,
 	},
 	RecipientWorker: {
 		"can_ask_user_secret":        srcAskUser,
 		"can_spawn_implementer":      srcSpawnRoster,
-		"can_spawn_web_research":     srcSpawnRoster,
 		"can_spawn_workers":          srcSpawnRoster,
 		"card_may_dispatch":          srcCoordinatorOnlyFacts,
 		"card_may_edit":              srcCoordinatorOnlyFacts,
@@ -59,6 +56,7 @@ var readerFactConstraints = map[string]map[string]string{
 		"plan_research_depths":       srcPlanFields,
 		"plan_stub_headings":         srcPlanFields,
 		"read_globs":                 srcCoordinatorOnlyFacts,
+		"read_scope_set":             srcWorkerReadScope,
 		"recall_may_widen":           srcWorkerRole,
 		"reject_codes":               srcRejectCodes,
 		"runner_inline_wait_seconds": srcRunnerTimings,

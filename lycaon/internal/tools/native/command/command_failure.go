@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceledger"
-	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -71,47 +70,10 @@ type commandSourceIdentity struct {
 func (s commandSourceIdentity) known() bool { return s.Revision != "" && s.Root != "" }
 
 func commandSourceReader(ctx context.Context, tctx tools.ToolContext, root string) func() commandSourceIdentity {
-	return failureReader(func() (sourcesnapshot.Snapshot, error) {
-		return sourceledger.FailureSourceSnapshot(ctx, tctx.Source.Observations, root)
-	}, nil)
-}
-
-func failureReader(capture func() (sourcesnapshot.Snapshot, error), share func(commandSourceIdentity)) func() commandSourceIdentity {
 	return sync.OnceValue(func() commandSourceIdentity {
-		snapshot, err := capture()
-		revision, digest := sourceledger.VerificationIdentity(snapshot, err)
-		source := commandSourceIdentity{Revision: revision, Root: digest}
-		if share != nil && !snapshot.ComparisonOnly {
-			share(source)
-		}
-		return source
+		revision, digest := sourceledger.VerificationIdentity(sourceledger.FailureSourceSnapshot(ctx, tctx.Source.Observations, root))
+		return commandSourceIdentity{Revision: revision, Root: digest}
 	})
-}
-
-// commandSourceReaders shares a settled failure capture with a same-root receipt.
-// A direct comparison during watcher lag cannot supply verification evidence.
-func commandSourceReaders(ctx context.Context, tctx tools.ToolContext, cwd string) (failure, verification func() commandSourceIdentity) {
-	root := commandFailureSourceRoot(tctx, cwd)
-	receiptRoot := tools.HostWriteRoot(tctx)
-	var receipt sync.Once
-	var identity commandSourceIdentity
-	failure = failureReader(func() (sourcesnapshot.Snapshot, error) {
-		return sourceledger.FailureSourceSnapshot(ctx, tctx.Source.Observations, root)
-	}, func(source commandSourceIdentity) {
-		if root == receiptRoot {
-			receipt.Do(func() { identity = source })
-		}
-	})
-	verification = func() commandSourceIdentity {
-		receipt.Do(func() { identity = readCommandSource(ctx, tctx, receiptRoot) })
-		return identity
-	}
-	return failure, verification
-}
-
-func readCommandSource(ctx context.Context, tc tools.ToolContext, root string) commandSourceIdentity {
-	revision, digest := sourceledger.VerificationState(ctx, tc.Source.Observations, root)
-	return commandSourceIdentity{Revision: revision, Root: digest}
 }
 
 // commandFailureSourceRoot excludes scratch and preserves worker isolation.

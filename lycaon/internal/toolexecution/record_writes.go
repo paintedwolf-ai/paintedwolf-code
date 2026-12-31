@@ -80,10 +80,7 @@ func attachOutcomeNotices(tc tools.ToolContext, res recordcommits.CallOutcomeNot
 // writeMode is the mode for record writes. A read scope is about files. A worker
 // that has one still writes its records.
 func writeMode(tc tools.ToolContext) recordrelations.WriteMode {
-	if tc.Source.AskMode {
-		return recordrelations.WriteModeAsk
-	}
-	return recordrelations.WriteModeNormal
+	return recordrelations.WriteModeFor(tc.Source.AskMode)
 }
 
 // recordCommit decides one commit of record writes. It keeps the folders that
@@ -139,6 +136,13 @@ func (c *recordCommit) approve(ctx context.Context, requests []recordrelations.W
 		if err := c.actsOf(requests); err != nil {
 			return err
 		}
+		call, _ := ctx.Value(callApprovalsKey{}).(*callApprovals)
+		for _, approval := range call.wholeCallApprovals() {
+			for _, act := range c.acts {
+				act.answered = act.tc.Invocation.EntryTool
+				r.Boundary.recordApproval(act, approval)
+			}
+		}
 	}
 	for _, act := range c.acts {
 		if err := r.Boundary.judge(ctx, act); err != nil {
@@ -178,8 +182,8 @@ func (c *recordCommit) actsOf(requests []recordrelations.WriteRequest) error {
 // requestContext is the tool call's context without what belongs to the command
 // that ran the SQL.
 func requestContext(tc tools.ToolContext, tool string) tools.ToolContext {
-	entry := tc.Invocation.EntryTool
-	tc.Invocation, tc.Execution = tools.Invocation{EntryTool: entry}, tools.InvocationExecution{}
+	entry := tools.Invocation{ActionEntry: tc.Invocation.ActionEntry}
+	tc.Invocation, tc.Execution = entry, tools.InvocationExecution{}
 	if contract, ok := toolcontract.Lookup(tool); ok {
 		tc.Invocation.Contract = contract
 	}

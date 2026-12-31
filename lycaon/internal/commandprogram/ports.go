@@ -191,7 +191,7 @@ type RefusalReport struct {
 	Cause     error
 }
 
-type RefusalWriter func(io.Writer, RefusalReport)
+type RefusalWriter func(context.Context, io.Writer, RefusalReport)
 
 // OperationRequest is one reached simple command after expansion and before
 // per-child admission. Statement is the typed plan node; its span is the
@@ -225,6 +225,8 @@ type OperationRequest struct {
 	Gap *toolcontract.NativeGap
 	// Process is what an external launch for this request starts with.
 	Process ChildProcess
+	// Check reports that a verify judges the command.
+	Check bool
 }
 
 // CheckOutputAdmission checks inherited output prerequisites without opening streams.
@@ -336,6 +338,8 @@ type OutputDestination struct {
 	Invocation          toolcontract.OperationInvocation
 	Redirect            commandsurface.ProgramRedirect
 	Target              Field
+	// Check reports that a verify judges the command that writes there.
+	Check bool
 }
 
 // OutputPublication opens a redirect destination through its owner. Bytes are

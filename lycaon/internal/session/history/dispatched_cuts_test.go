@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 type dispatchedHookBudgets struct {
@@ -865,5 +867,39 @@ func TestShortenedRowReceiptsTable(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A skill's text stands after the tool results that loaded it. When a cut takes
+// those away it moves, and the record names the cut; without one it does not.
+func TestSkillTextMovedByACutIsRecorded(t *testing.T) {
+	skill := func(text string) api.Message {
+		return api.Message{ID: "host-skill-procedure", Role: api.MessageRoleSystem, Content: text,
+			RequestAssembly: requestframe.State{Role: requestframe.SkillProcedure}}
+	}
+	row := func(ord int64) api.Message {
+		return api.Message{ID: fmt.Sprintf("row-%d", ord), Ord: ord, Role: api.MessageRoleAssistant, Content: "text"}
+	}
+	key := cutoffKey{provider: "mock", model: "mock", window: 131072}
+	all := []api.Message{row(1), row(2), row(3), row(4)}
+	before := buildHistoryCutState(requestBuild{key: key, canonicalSource: all},
+		all, []api.Message{all[0], all[1], skill("steps"), all[2], all[3]}, false)
+	for name, tc := range map[string]struct {
+		work int64
+		sent []api.Message
+		want bool
+	}{
+		"cut away its results": {work: 2, sent: []api.Message{all[2], skill("steps"), all[3]}, want: true},
+		"taken out by the cut": {work: 2, sent: []api.Message{all[2], all[3]}, want: true},
+		"other text":           {work: 2, sent: []api.Message{all[2], skill("other steps"), all[3]}},
+		"moved without a cut":  {sent: []api.Message{all[0], all[1], all[2], skill("steps"), all[3]}},
+	} {
+		after := buildHistoryCutState(requestBuild{key: key, work: cutoffMark{ord: tc.work}, canonicalSource: all}, all, tc.sent, false)
+		entry := modelcall.PromptSourceEntry{SourceID: "history:host-skill-procedure", Tier: modelcall.PromptSourceTierHistory, RowKind: "system", Revision: "gen:0"}
+		_, receipts := after.Transition(before, true)
+		got := slices.ContainsFunc(receipts, func(r modelcall.PromptChangeReceipt) bool { return r.CoversReorder(entry) })
+		if got != tc.want {
+			t.Errorf("%s: recorded = %v, want %v: %+v", name, got, tc.want, receipts)
+		}
 	}
 }

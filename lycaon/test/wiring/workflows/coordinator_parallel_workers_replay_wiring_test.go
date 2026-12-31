@@ -34,7 +34,7 @@ func TestCoordinatorParallelWorkersReplaySiblingNotes(t *testing.T) {
 	_, err := h.ToolRegistry.Run(ctx, "record_finding", map[string]any{
 		"summary": fix.NoteSummary,
 		"ref":     fix.NoteRef,
-	}, wiring.WiringToolContext(childA.ID, overlayA, fix.WorkerA.JobID))
+	}, wiring.WiringWorkerToolContext(childA, overlayA, fix.WorkerA.JobID))
 	testutil.FailErr(t, "record_finding", err)
 
 	notes, _, err := h.Sessions.Manager.Workers.Notes.RecentSiblingNotes(workercontext.WithJob(ctx, fix.WorkerB.JobID), childB.ID, 0, 5)
@@ -50,7 +50,7 @@ func TestCoordinatorParallelWorkersReplayRootSessionKeyParity(t *testing.T) {
 	_, err := h.ToolRegistry.Run(ctx, "record_finding", map[string]any{
 		"summary": "root session parity",
 		"ref":     "pkg/foo.go",
-	}, wiring.WiringToolContext(childA.ID, overlayA, fix.WorkerA.JobID))
+	}, wiring.WiringWorkerToolContext(childA, overlayA, fix.WorkerA.JobID))
 	testutil.FailErr(t, "record_finding", err)
 
 	root := childA.ParentSessionID
@@ -94,12 +94,11 @@ func TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection(t *testing.T) 
 		ID:              jobID,
 		ParentSessionID: "parent-replay",
 		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           wire.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"safe.go", "shifted.py"}},
-		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"shifted.py": {Content: base}}),
-		Status:                wire.WorkerStatusComplete,
+		WorkerFolders: testbaseline.BranchWithBaseline(t, branch, testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"shifted.py": {Content: base}})),
+		MergeStatus:   wire.WorkerMergeStatusPending,
+		AgentType:     "implementer",
+		Scope:         &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"safe.go", "shifted.py"}},
+		Status:        wire.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", dir, branch)
 	svc := &worker.MergeService{
@@ -152,7 +151,7 @@ func TestCoordinatorParallelWorkersReplayPriorRunFindingsExcluded(t *testing.T) 
 	_, err = h.ToolRegistry.Run(ctx, "record_finding", map[string]any{
 		"summary": "fresh batch note",
 		"ref":     "pkg/new.go",
-	}, wiring.WiringToolContext(childA.ID, overlayA, fix.WorkerA.JobID))
+	}, wiring.WiringWorkerToolContext(childA, overlayA, fix.WorkerA.JobID))
 	testutil.FailErr(t, "record_finding fresh", err)
 
 	notes2, _, err := h.Sessions.Manager.Workers.Notes.RecentSiblingNotes(workerBCtx, childB.ID, 0, 5)

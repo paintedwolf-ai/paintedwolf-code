@@ -72,14 +72,14 @@ func assertNeedAgrees(t *testing.T, workerID string, reading workeroutcomes.Pare
 	t.Helper()
 	worker := reading.Workers[slices.IndexFunc(reading.Workers, func(w workeroutcomes.WorkerReading) bool { return w.Key.WorkerID == workerID })]
 
-	open := slices.Contains([]workerstate.State{workerstate.Working, workerstate.Asking, workerstate.Waiting}, worker.State)
+	open := slices.Contains([]api.WorkerState{api.WorkerStateWorking, api.WorkerStateAsking, api.WorkerStateWaiting}, worker.State)
 	if (worker.Need == workeroutcomes.CoordinatorNeed{}) != open {
 		t.Errorf("need = %+v, reading state = %s", worker.Need, worker.State)
 	}
 	if worker.Need.NeedsCoordinator && !slices.Contains(worker.UnaccountedJobs, worker.Key.JobID) {
 		t.Errorf("%s needs the coordinator but does not hold the report: %v", worker.Key.JobID, worker.UnaccountedJobs)
 	}
-	if finished := !open && worker.OutcomeStatus == "complete"; (worker.Need.Standing == workeroutcomes.StandingComplete) != finished {
+	if finished := !open && worker.OutcomeStatus == "complete"; (worker.Need.Standing == workerstate.StandingComplete) != finished {
 		t.Errorf("standing = %q, reading %s with outcome %q", worker.Need.Standing, worker.State, worker.OutcomeStatus)
 	}
 	settled := slices.ContainsFunc(reading.SettledWorkers(), func(s workeroutcomes.SettledWorker) bool {

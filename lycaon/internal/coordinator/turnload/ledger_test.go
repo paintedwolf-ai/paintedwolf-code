@@ -397,3 +397,15 @@ func TestRestoreOfferOrderPreservesRecordedAndAdoptsPresentWhenUnrecorded(t *tes
 		}
 	})
 }
+
+// A turn's receipt is stored before its requests, so the next turn in the same
+// process keeps the order those requests sent, not the one in the receipt.
+func TestNextTurnKeepsTheOrderLastOffered(t *testing.T) {
+	l := NewLedger()
+	receipt := l.Standing("s1")
+	sent := l.OfferOrder("s1", []string{"zeta", "alpha"})
+	l.Restore("s1", receipt, nil)
+	if got := l.OfferOrder("s1", []string{"alpha", "beta", "zeta"}); !slices.Equal(got, append(sent, "beta")) {
+		t.Fatalf("next turn's order = %v, want %v and then beta", got, sent)
+	}
+}

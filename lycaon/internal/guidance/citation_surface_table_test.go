@@ -3,11 +3,15 @@ package guidance_test
 import (
 	"fmt"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/evidence/evidencetest"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type surfaceCitation struct {
@@ -112,8 +116,22 @@ func TestCitationSurfacesAgreeInvariant(t *testing.T) {
 		Body:       []string{"status_code: 1", "FAIL: unit_x"},
 	}})
 
+	numberedPart := func(handle string, start int) evidence.Record {
+		return evidencetest.NumberedDelivery(t, handle, "src/parts.go", start, "part starts", "part ends", "")
+	}
+	partsLedger := evidence.AssembleLedger([]evidence.Record{numberedPart("read#1", 1), numberedPart("read#2", 121)})
+
+	first, second := t.TempDir(), t.TempDir()
+	testutil.FailErr(t, "write a file of the second folder", os.WriteFile(filepath.Join(second, "guide.md"), []byte("# guide\n"), 0o600))
+	attached := evidence.CitationRoots{ActiveRootID: "first", ProjectDir: first, Roots: []projectroot.RootRef{
+		{ID: "first", Label: "first", Path: first, IsPrimary: true}, {ID: "second", Label: "second", Path: second},
+	}}
+	guide := evidence.Record{Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "guide.md", RootID: "second"}
+	evidence.StampDisplayKeys(attached, &guide)
+
 	type agreementCase struct {
 		name         string
+		roots        evidence.CitationRoots
 		ev           evidence.Ledger
 		cite         surfaceCitation
 		wantGrounded bool
@@ -174,6 +192,28 @@ func TestCitationSurfacesAgreeInvariant(t *testing.T) {
 		},
 	}
 
+	// A path alone names a file: having observed any of it suffices, and nothing less.
+	for name, tc := range map[string]struct {
+		path string
+		want bool
+	}{
+		"path_read_in_parts":    {"src/parts.go", true},
+		"path_never_read":       {"src/never_read.go", false},
+		"folder_of_a_read_path": {"src", false},
+	} {
+		cases = append(cases, agreementCase{name: name, ev: partsLedger, cite: surfaceCitation{Path: tc.path}, wantGrounded: tc.want})
+	}
+
+	for name, tc := range map[string]struct {
+		path string
+		want bool
+	}{
+		"path_of_an_attached_folder":     {"guide.md", true},
+		"unread_path_of_attached_folder": {"other.md", false},
+	} {
+		cases = append(cases, agreementCase{name: name, roots: attached, ev: evidence.AssembleLedger([]evidence.Record{guide}), cite: surfaceCitation{Path: tc.path}, wantGrounded: tc.want})
+	}
+
 	// Deterministic generated cases over varied paths, lines, and excerpts.
 	rng := rand.New(rand.NewPCG(20261127, 0x11))
 	for i := range 10 {
@@ -208,9 +248,13 @@ func TestCitationSurfacesAgreeInvariant(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			caseRoots := roots
+			if len(tc.roots.Roots) > 0 {
+				caseRoots = tc.roots
+			}
 			results := make(map[string]surfaceVerdict, len(surfaces))
 			for _, surface := range surfaces {
-				v := surface.EvalCitation(roots, tc.ev, tc.cite)
+				v := surface.EvalCitation(caseRoots, tc.ev, tc.cite)
 				if !v.Applicable {
 					continue
 				}

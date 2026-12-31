@@ -220,27 +220,32 @@ func taskIDOrBlank(task *api.WorkerTask) string {
 	return task.ID
 }
 
-// LeasePreparedBranch opens a preparation before any job has used it.
-// Its own checkpoint is the only possible restore source.
-func (b *BranchService) LeasePreparedBranch(ctx context.Context, workerID string, generation int64, restore bool) (*BranchLease, bool, error) {
-	prep, err := b.store.queries.GetLatestWorkerWorkspacePreparation(ctx, workerID)
+// LeasePreparedBranch opens a preparation before any job has used it, and never
+// rebuilds one.
+func (b *BranchService) LeasePreparedBranch(ctx context.Context, workerID string, generation int64) (*BranchLease, error) {
+	lease, err := b.holdPreparedBranch(ctx, workerID, generation)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkPreparedTree(lease.Root); err != nil {
+		lease.Release()
+		return nil, err
+	}
+	return lease, nil
+}
+
+// RestorePreparedBranch opens a preparation, and rebuilds a cleared one from its
+// own checkpoint. It reports whether it rebuilt the tree.
+func (b *BranchService) RestorePreparedBranch(ctx context.Context, workerID string, generation int64) (*BranchLease, bool, error) {
+	lease, err := b.holdPreparedBranch(ctx, workerID, generation)
 	if err != nil {
 		return nil, false, err
 	}
-	if prep.Generation != generation {
-		return nil, false, errors.New("worker preparation changed")
+	rebuilt := false
+	err = checkPreparedTree(lease.Root)
+	if errors.Is(err, ErrWorkerBranchCleared) {
+		rebuilt, err = b.rebuildPreparedTree(ctx, lease.Root)
 	}
-	root := prep.PreparationRef
-	stateRoot, err := b.store.jobs.DataDir()
-	if err != nil {
-		return nil, false, err
-	}
-	release, err := workspace.AcquireBranchUse(ctx, stateRoot, root)
-	if err != nil {
-		return nil, false, err
-	}
-	lease := &BranchLease{Root: root, release: release}
-	rebuilt, err := b.openPreparedTree(ctx, root, restore)
 	if err != nil {
 		lease.Release()
 		return nil, false, err
@@ -248,22 +253,54 @@ func (b *BranchService) LeasePreparedBranch(ctx context.Context, workerID string
 	return lease, rebuilt, nil
 }
 
-func (b *BranchService) openPreparedTree(ctx context.Context, root string, restore bool) (bool, error) {
-	if snap, ok := workspace.BranchWorkspaceState(root); ok && snap.Readiness == claim.StateRecoveryRequired {
-		return false, ErrWorkerBranchUnread
-	}
-	present, err := workspace.BranchTreePresent(root)
+func (b *BranchService) holdPreparedBranch(ctx context.Context, workerID string, generation int64) (*BranchLease, error) {
+	prep, err := b.store.queries.GetLatestWorkerWorkspacePreparation(ctx, workerID)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	if present {
-		return false, nil
+	if prep.Generation != generation {
+		return nil, errors.New("worker preparation changed")
 	}
-	if !restore {
-		return false, ErrWorkerBranchCleared
+	root := prep.PreparationRef
+	stateRoot, err := b.store.jobs.DataDir()
+	if err != nil {
+		return nil, err
 	}
-	ws := b.workspaces()
-	rebuilder, ok := ws.(CheckpointBranchRebuilder)
+	release, err := workspace.AcquireBranchUse(ctx, stateRoot, root)
+	if err != nil {
+		return nil, err
+	}
+	return &BranchLease{Root: root, release: release}, nil
+}
+
+func checkPreparedTree(root string) error {
+	origin, err := workspace.ReadBranchOrigin(root)
+	if err != nil {
+		return errors.Join(ErrWorkerBranchUnread, err)
+	}
+	snap, ok := workspace.BranchWorkspaceState(root)
+	if !ok || snap.Readiness == claim.StateRecoveryRequired || snap.Readiness == claim.StateFailedPreparation {
+		return ErrWorkerBranchUnread
+	}
+	switch origin {
+	case workspace.BranchUnknown:
+		return ErrWorkerBranchUnread
+	case workspace.BranchLost:
+		return ErrWorkerBranchGone
+	case workspace.BranchRecoverable:
+		return ErrWorkerBranchCleared
+	case workspace.BranchPresent:
+		if _, err := workspace.LoadBranchLayout(root); err != nil {
+			return errors.Join(ErrWorkerBranchUnread, err)
+		}
+		return nil
+	default:
+		return ErrWorkerBranchUnread
+	}
+}
+
+func (b *BranchService) rebuildPreparedTree(ctx context.Context, root string) (bool, error) {
+	rebuilder, ok := b.workspaces().(CheckpointBranchRebuilder)
 	if !ok {
 		return false, ErrWorkerBranchUnread
 	}
@@ -366,7 +403,7 @@ func (s *MergeService) RecoverOrphanedMergeApplies(ctx context.Context) error {
 			if !ok || task == nil || task.MergeStatus != api.WorkerMergeStatusApplying {
 				continue
 			}
-			lock, lockErr := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
+			lock, lockErr := s.lockPromotion(ctx, task)
 			if lockErr != nil {
 				return lockErr
 			}

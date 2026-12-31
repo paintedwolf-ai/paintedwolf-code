@@ -153,7 +153,6 @@ type CloseoutDeps struct {
 	VerificationSummary    func(ctx context.Context, sess *api.Session, history []api.Message) *api.CompletionReportVerificationSummary
 	EvidenceLedger         guidance.CloseoutEvidenceReader
 	ProgressSnapshot       func(ctx context.Context, sessionID string) (progress.Snapshot, error)
-	MidTurnNoteRepairs     store.MidTurnNoteRepairRepository
 	CloseoutStallState     func(ctx context.Context, sessionID string) guidance.RetainedCloseout
 	CloseoutTrackingDeps
 }
@@ -209,9 +208,10 @@ type NudgesDeps struct {
 	WorkerJob             func(ctx context.Context, workerJobID string) (*api.WorkerTask, bool)
 	// WorkerRounds bounds tool-less worker responses and sets round notice thresholds.
 	WorkerRounds spawn.RoundPolicy
-	// WorkerRoundConsumption tells the worker's coordinator its round crossed a
-	// consumption threshold at modelCalls.
-	WorkerRoundConsumption func(ctx context.Context, sess *api.Session, workerJobID string, modelCalls int)
+	// WorkerRoundConsumption tells the worker's coordinator, once per round and
+	// threshold, that the round reached threshold and stands at modelCalls. An
+	// error means that it was not told.
+	WorkerRoundConsumption func(ctx context.Context, sess *api.Session, workerJobID string, modelCalls int, threshold int64) error
 }
 
 type ControlDeps struct {

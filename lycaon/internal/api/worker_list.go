@@ -263,7 +263,7 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 		AgentType:      page.Worker.AgentType,
 		Brief:          page.Worker.Charter.Goal,
 		ChildSessionID: page.Worker.ChildSessionID,
-		State:          wire.WorkerState(page.State.State),
+		State:          page.State.State,
 		Reason:         wire.WorkerStateReason(page.State.Reason),
 		Rounds:         rounds,
 		Messages:       messages,
@@ -302,6 +302,7 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 		if ok && task != nil {
 			job = *task
 			out.Status = task.Status
+			out.KeptWorkspace = task.KeptWorkspace
 			out.Result = workerresults.PublicResult(task.Result)
 			out.Failure = task.Failure
 			if strings.TrimSpace(task.ParentSessionID) != "" {
@@ -408,7 +409,7 @@ func projectHistoryMessage(
 		ArtifactRef:  m.ArtifactRef,
 		NeedsReply:   m.NeedsReply,
 		ReplyTo:      replyTo,
-		ReplyState:   wire.WorkerReplyState(m.ReplyState),
+		ReplyState:   m.ReplyState,
 		CreatedAt:    m.CreatedAt,
 	}
 	reads := coordReads
