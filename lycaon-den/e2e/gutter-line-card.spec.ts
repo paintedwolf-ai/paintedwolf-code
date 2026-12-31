@@ -20,7 +20,7 @@ test("line facts show a hint on rest and open the card only on activation", asyn
     applyAgentPresenceSnapshot({ project_id: projectId, revision: 100000, sessions: [
       { session_id: "reader", title: "Inspect config", turn: 1, activities: [], intents: [], worker_drafts: [], reads: [read("whole", 1, true), read("range", 2)] },
       { session_id: "editor", title: "Config defaults", turn: 2, activities: [], reads: [read("earlier", 1)], worker_drafts: [],
-        intents: [{ ...target, id: "pending", tool_call_id: "pending", tool: "replace_lines", operation: "edit", state: "awaiting_approval", extent: "range", ranges: [{ start_line: 4, end_line: 5 }] }] },
+        intents: [{ ...target, id: "pending", tool_call_id: "pending", tool: "write", operation: "edit", state: "awaiting_approval", extent: "range", ranges: [{ start_line: 4, end_line: 5 }] }] },
     ] });
   }, { projectId: project.id, rootId: project.roots[0]!.id });
 
