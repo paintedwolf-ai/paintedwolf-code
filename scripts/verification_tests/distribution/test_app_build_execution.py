@@ -86,6 +86,7 @@ profile = "debug" if "--debug" in sys.argv else "release"
 
                 # Exercise without --open and without --no-devtools independently (debug profile enables devtools).
                 open_log.unlink(missing_ok=True)
+                shutil.rmtree(expected)
                 no_open_args = ["bash", str(scripts / "den-build-app.sh")]
                 if profile == "debug":
                     no_open_args.append("--debug")

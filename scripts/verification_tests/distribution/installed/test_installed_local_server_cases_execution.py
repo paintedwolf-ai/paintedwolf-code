@@ -60,7 +60,7 @@ def checkpoint(options=None):
 
 
 class ApprovalTests(unittest.TestCase):
-    ARGS = {'url': 'http://127.0.0.1:12345/qualification', 'capability_request': {'loopback_connect': {'ports': [12345]}}}
+    ARGS = {'url': 'http://127.0.0.1:54321/qualification', 'capability_request': {'loopback_connect': {'ports': [54321]}}}
 
     def api(self, pending, messages=None, resolved=None):
         calls = []

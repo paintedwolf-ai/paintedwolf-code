@@ -275,6 +275,20 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
         win = {"visible": window_ok, "defunct": not window_ok, "sensitive": window_ok}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            initial_trigger_events = list(bus._events)
+            bus._events.clear()
+            restore_trigger_events = list(bus._on_restore_events)
+            bus._on_restore_events.clear()
+
+            def _fake_trigger(_app, *, open_settings: bool = True):
+                if open_settings:
+                    bus._events.extend(initial_trigger_events)
+                    initial_trigger_events.clear()
+                elif bus.restored:
+                    bus._events.extend(restore_trigger_events)
+                    restore_trigger_events.clear()
+                return {"opened_settings": open_settings, "opened_notifications_tab": open_settings, "clicked_send_test": True}
+
             with (
                 mock.patch.object(ne, "InstalledApp", return_value=app) as app_cls,
                 mock.patch.object(ne, "_IsolatedNotificationsBus", return_value=bus),
@@ -284,7 +298,7 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
                 mock.patch.object(
                     ne,
                     "_open_notifications_settings_and_trigger",
-                    return_value={"opened_settings": True, "opened_notifications_tab": True, "clicked_send_test": True},
+                    side_effect=_fake_trigger,
                 ),
                 mock.patch.object(
                     ne,

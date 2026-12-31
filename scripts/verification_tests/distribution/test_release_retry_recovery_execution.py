@@ -837,11 +837,12 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
                         )
                         self.assertEqual(s_next["version"], "1.2.4")
                     else:
-                        _, raw_next = pacman_repository_fixtures.generation(
-                            "pacman-0.0.3-x86_64", self.work / f"eu-next-pacman-{step_index}-raw"
-                        )
                         r_next, d_next = self._resign_pacman_fixture(
-                            raw_next, self.work / f"eu-next-pacman-{step_index}"
+                            d2,
+                            self.work / f"eu-next-pacman-{step_index}",
+                            version="0.0.3",
+                            keep_package_sig=True,
+                            gzip_mtime=1700000000 + step_index + 1,
                         )
                         next_db = next(d_next.rglob("*.db")).read_bytes()
                         halted_db = next(d2.rglob("*.db")).read_bytes()
@@ -927,8 +928,17 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "retained generation|pending activation"):
             repository_withdrawal.prepare(plan, base_url=ORIGIN, transport=origin, **options)
 
-    def _resign_pacman_fixture(self, source_dir: Path, dest_dir: Path) -> tuple[dict, Path]:
+    def _resign_pacman_fixture(
+        self,
+        source_dir: Path,
+        dest_dir: Path,
+        *,
+        version: str | None = None,
+        keep_package_sig: bool = False,
+        gzip_mtime: int | None = None,
+    ) -> tuple[dict, Path]:
         import base64
+        import gzip
         import io
         import tarfile
         from scripts.linux_release.openpgp import selection
@@ -937,19 +947,27 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
 
         shutil.copytree(source_dir, dest_dir)
         receipt = json.loads((dest_dir / "generation.json").read_text())
+        if version is not None:
+            receipt["version"] = version
         signer, _ = selection(self.catalog, True)
         repo = receipt["repository"]
 
         pkg_name = receipt["packages"][0]["file"]
         pkg_path = dest_dir / pkg_name
         pkg_sig_path = dest_dir / (pkg_name + ".sig")
-        pacman_repository.binary_signature(pkg_path, pkg_sig_path, self.catalog, self.private, True)
+        if not keep_package_sig:
+            pacman_repository.binary_signature(pkg_path, pkg_sig_path, self.catalog, self.private, True)
         new_pgpsig = base64.b64encode(pkg_sig_path.read_bytes()).decode("ascii")
 
         for suffix in ("db", "files"):
             archive_path = dest_dir / f"{repo}.{suffix}.tar.gz"
             buf = io.BytesIO()
-            with tarfile.open(archive_path, "r:gz") as zin, tarfile.open(fileobj=buf, mode="w:gz") as zout:
+            gz_kwargs = {"filename": "", "mode": "wb", "fileobj": buf}
+            if gzip_mtime is not None:
+                gz_kwargs["mtime"] = gzip_mtime
+            with tarfile.open(archive_path, "r:gz") as zin, \
+                 gzip.GzipFile(**gz_kwargs) as gzout, \
+                 tarfile.open(fileobj=gzout, mode="w") as zout:
                 for member in zin.getmembers():
                     data = zin.extractfile(member).read() if member.isfile() else None
                     if data is not None and member.name.endswith("/desc"):

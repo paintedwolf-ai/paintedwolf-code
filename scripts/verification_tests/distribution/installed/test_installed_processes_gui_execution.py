@@ -108,10 +108,13 @@ class _FakeSleeper:
         self._alive = False
 
 
+_REAL_TERMINAL_PROVIDER = dpg.TerminalProvider
+
+
 class _FakeTerminalProvider(_FakeProvider):
     def __init__(self, command: str):
         super().__init__([])
-        self._real = dpg.TerminalProvider(command)
+        self._real = _REAL_TERMINAL_PROVIDER(command)
 
     def step(self, results: dict[str, str]):
         return self._real.step(results)
