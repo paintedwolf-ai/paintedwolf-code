@@ -206,9 +206,35 @@ func TestRecordDeliveryCreditAndCitationGrounding(t *testing.T) {
 		{"scan_findings", `sqlite3 -readonly "$db/root.db" "SELECT scan_id, fingerprint, rule_id, summary FROM scan_findings"`, "scan", "record:scan_findings/scan-1/fp-1", "G101"},
 	}
 	for _, tc := range cases {
-		_, del := runRecordsCommand(t, f, tc.sql)
+		out, del := runRecordsCommand(t, f, tc.sql)
+		if !strings.Contains(out.Stdout, tc.wantBody) {
+			t.Fatalf("%s: stdout %q missing expected body %q", tc.name, out.Stdout, tc.wantBody)
+		}
 		if len(del) != 1 || del[0].Kind != tc.wantKind || del[0].SourceDelivery == nil || del[0].SourceDelivery.Source.SourceID != tc.wantSource {
 			t.Fatalf("%s: deliveries=%+v want 1 %s/%s", tc.name, del, tc.wantKind, tc.wantSource)
+		}
+		if tc.name == "messages_multiline" {
+			sd := del[0].SourceDelivery
+			if sd.Source.EndLine <= sd.Source.StartLine {
+				t.Fatalf("multiline delivery span %d..%d lost second line", sd.Source.StartLine, sd.Source.EndLine)
+			}
+			reloaded, err := sessions.Evidence.LoadLedger(ctx, f.Session)
+			testutil.FailErr(t, "reload ledger for multiline record", err)
+			var matched *evidence.Record
+			for _, rec := range reloaded.Handles {
+				if rec.SourceDelivery != nil && rec.SourceDelivery.Source.SourceID == sd.Source.SourceID && rec.SourceDelivery.DeliveryID == sd.DeliveryID {
+					copyRec := rec
+					matched = &copyRec
+					break
+				}
+			}
+			if matched == nil {
+				t.Fatalf("reloaded ledger missing delivery %s/%s", sd.Source.SourceID, sd.DeliveryID)
+			}
+			joined := strings.Join(matched.Lines, "\n")
+			if !strings.Contains(joined, "first line") || !strings.Contains(joined, "second line") {
+				t.Fatalf("reloaded multiline record lines = %q, want both lines", joined)
+			}
 		}
 	}
 

@@ -133,8 +133,8 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 			t.Fatalf("allowed records-scope %q: status=%d stdout=%q stderr=%q refusal=%+v", tc.script, got.Status, got.Stdout, got.Stderr, got.Refusal)
 		}
 	}
-	if got := callComposedProgram(t, f, `sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM scan_runs'`); got.Refusal != nil && got.Refusal.Code == policycode.CommandRecordsNotAvailable.String() {
-		t.Fatalf("allowed root_relations scan_runs query withheld: status=%d refusal=%+v", got.Status, got.Refusal)
+	if got := callComposedProgram(t, f, `sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM scan_runs'`); got.Status != 0 || got.Refusal != nil || strings.TrimSpace(got.Stdout) != "0" {
+		t.Fatalf("allowed root_relations scan_runs query failed: status=%d stdout=%q stderr=%q refusal=%+v", got.Status, got.Stdout, got.Stderr, got.Refusal)
 	}
 
 	// Refused forms: ordinary attached root bearing the "skills" label (including input redirect),
