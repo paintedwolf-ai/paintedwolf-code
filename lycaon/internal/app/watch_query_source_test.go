@@ -115,6 +115,10 @@ func newWatchReadFixture(t *testing.T, bind func(rowIdentity) *recordrelations.R
 	return f
 }
 
+func everyRecordKind() []recordrelations.Kind {
+	return slices.Sorted(maps.Keys(recordrelations.AllKinds()))
+}
+
 // boundaryReading lets the coordinator read records of these kinds.
 func boundaryReading(kinds ...recordrelations.Kind) *sandbox.Boundary {
 	return sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{
@@ -304,7 +308,7 @@ func fillRow(row reflect.Value, identity rowIdentity, untrusted bool) {
 // A watch and an ordinary managed query of the same statement return the same
 // rows for every relation the catalog lets a session subscribe to.
 func TestWatchAndManagedReadsReturnTheSameRows(t *testing.T) {
-	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds()...)
+	f := newWatchReadFixture(t, oneRowReaders(false, nil), everyRecordKind()...)
 	for _, relation := range snapshotRelations() {
 		t.Run(string(relation.Name), func(t *testing.T) {
 			database, statement := f.operand(relation), f.rowsOf(relation, "*")
@@ -331,7 +335,7 @@ func TestWatchAndManagedReadsReturnTheSameRows(t *testing.T) {
 // A relation whose owner is not bound is refused when a watch is created, so
 // it cannot be mistaken for an empty relation.
 func TestWatchRefusesRelationsWithoutAnOwner(t *testing.T) {
-	f := newWatchReadFixture(t, noReaders, recordrelations.Kinds()...)
+	f := newWatchReadFixture(t, noReaders, everyRecordKind()...)
 	for _, relation := range subscribableRelations() {
 		if _, builtin := map[recordrelations.Name]bool{"git_refs": true, "git_status": true}[relation.Name]; builtin {
 			continue
@@ -346,7 +350,7 @@ func TestWatchRefusesRelationsWithoutAnOwner(t *testing.T) {
 // A profile's records reach limits its watches exactly as it limits queries.
 func TestWatchKeepsRecordKindsWithheld(t *testing.T) {
 	for _, relation := range subscribableRelations() {
-		kinds := slices.DeleteFunc(recordrelations.Kinds(), func(kind recordrelations.Kind) bool { return kind == relation.Kind })
+		kinds := slices.DeleteFunc(everyRecordKind(), func(kind recordrelations.Kind) bool { return kind == relation.Kind })
 		if relation.Database != recordrelations.RecordsDatabase || relation.Kind == recordrelations.RootKind {
 			continue
 		}
@@ -372,7 +376,7 @@ func TestWatchNeverTreatsAFailedOrPartialReadAsComplete(t *testing.T) {
 		"failed":  func(context.Context) ([]recordrelations.Incomplete, error) { return nil, failure },
 		"partial": func(context.Context) ([]recordrelations.Incomplete, error) { return oneGap(), nil },
 	} {
-		f := newWatchReadFixture(t, oneRowReaders(false, during), recordrelations.Kinds()...)
+		f := newWatchReadFixture(t, oneRowReaders(false, during), everyRecordKind()...)
 		for _, relation := range snapshotRelations() {
 			if relation.Name == "git_refs" || relation.Name == "git_status" {
 				continue
@@ -397,7 +401,7 @@ func TestWatchReadsTheCompleteBranchesOfAUnion(t *testing.T) {
 		readers := oneRowReaders(false, nil)(identity)
 		readers.ScanFindings = oneRowReaders(false, func(context.Context) ([]recordrelations.Incomplete, error) { return oneGap(), nil })(identity).ScanFindings
 		return readers
-	}, recordrelations.Kinds()...)
+	}, everyRecordKind()...)
 	const incomplete = "SELECT 'findings' AS which, count(*) AS n FROM scan_findings HAVING count(*) < ?"
 	for name, tc := range map[string]struct {
 		statement string
@@ -429,7 +433,7 @@ func TestWatchReadsTheCompleteBranchesOfAUnion(t *testing.T) {
 // A repository that cannot be read has no known answer. A root without one has
 // no refs.
 func TestWatchReportsAFailedRootRead(t *testing.T) {
-	f := newWatchReadFixture(t, noReaders, recordrelations.Kinds()...)
+	f := newWatchReadFixture(t, noReaders, everyRecordKind()...)
 	root := f.tools.Source.Roots[0]
 	f.tools.Host.RootRecordReaders = func(string, string) *recordrelations.Readers {
 		readers := &recordrelations.Readers{}
@@ -447,7 +451,7 @@ func TestWatchReportsAFailedRootRead(t *testing.T) {
 
 // Untrusted rows stay marked through the watch.
 func TestWatchRowsKeepTheirTrust(t *testing.T) {
-	f := newWatchReadFixture(t, oneRowReaders(true, nil), recordrelations.Kinds()...)
+	f := newWatchReadFixture(t, oneRowReaders(true, nil), everyRecordKind()...)
 	for _, relation := range snapshotRelations() {
 		if len(relation.Untrusted) == 0 {
 			continue
@@ -463,7 +467,7 @@ func TestWatchRowsKeepTheirTrust(t *testing.T) {
 
 // A result that can change without a revision cannot be watched.
 func TestWatchRefusesFunctionsOutsideTheRevisions(t *testing.T) {
-	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds()...)
+	f := newWatchReadFixture(t, oneRowReaders(false, nil), everyRecordKind()...)
 	for _, call := range []string{"random()", "hex(randomblob(4))"} {
 		if _, refusal := f.admit(t, f.request("$db/records.db", "SELECT "+call+" FROM shared_findings")); refusal == nil {
 			t.Errorf("%s was admitted", call)
@@ -475,7 +479,7 @@ func TestWatchRefusesFunctionsOutsideTheRevisions(t *testing.T) {
 // replaced database invalidates its read.
 func TestWatchBasisCoversRevisionsAndDatabases(t *testing.T) {
 	ctx := t.Context()
-	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds()...)
+	f := newWatchReadFixture(t, oneRowReaders(false, nil), everyRecordKind()...)
 	advances := int64(0)
 	for _, relation := range snapshotRelations() {
 		sub := f.subscription(t, f.request(f.operand(relation), f.rowsOf(relation, "*")))
@@ -522,7 +526,7 @@ func TestWatchBasisCoversRevisionsAndDatabases(t *testing.T) {
 func TestAWriteDuringALook(t *testing.T) {
 	var f *watchReadFixture
 	var write func(context.Context)
-	f = newWatchReadFixture(t, oneRowReaders(false, func(ctx context.Context) ([]recordrelations.Incomplete, error) { write(ctx); return nil, nil }), recordrelations.Kinds()...)
+	f = newWatchReadFixture(t, oneRowReaders(false, func(ctx context.Context) ([]recordrelations.Incomplete, error) { write(ctx); return nil, nil }), everyRecordKind()...)
 	advances := int64(0)
 	for _, relation := range snapshotRelations() {
 		if relation.Name == recordrelations.GitRefs || relation.Name == recordrelations.GitStatus {
@@ -631,7 +635,7 @@ func occurrenceNumbers(snap queryengine.EvalSnapshot) (out []int64) {
 // neither an empty log nor a loss.
 func TestABoundThatCannotBeReadIsNotKnown(t *testing.T) {
 	log := &keptEvents{epoch: "e1", oldest: 1, latest: 3}
-	f := newWatchReadFixture(t, log.bind, recordrelations.Kinds()...)
+	f := newWatchReadFixture(t, log.bind, everyRecordKind()...)
 	req := f.request("$db/records.db", "SELECT seq, epoch FROM events WHERE kind = 'worker_finished'")
 	req.Mode = sqlshape.ModeOccurrence
 	sub := f.subscription(t, req)
@@ -653,7 +657,7 @@ func TestABoundThatCannotBeReadIsNotKnown(t *testing.T) {
 // condition.
 func TestAnOccurrenceBacklogIsReadInPages(t *testing.T) {
 	const last = 2*queryengine.OccurrencePageSize + 10
-	f := newWatchReadFixture(t, (&keptEvents{epoch: "e1", oldest: 1, latest: last}).bind, recordrelations.Kinds()...)
+	f := newWatchReadFixture(t, (&keptEvents{epoch: "e1", oldest: 1, latest: last}).bind, everyRecordKind()...)
 	req := f.request("$db/records.db", "SELECT seq, epoch FROM events WHERE kind = 'worker_finished' AND seq <> ?; ")
 	req.Mode, req.Params = sqlshape.ModeOccurrence, []sqlshape.ParamValue{sqlshape.IntParam(15)}
 	sub := f.subscription(t, req)
@@ -691,7 +695,7 @@ func TestAnOccurrenceBacklogIsReadInPages(t *testing.T) {
 func TestAWakeReadsOnlyNewEvents(t *testing.T) {
 	const examined = 40
 	log := &keptEvents{epoch: "e1", oldest: 1, latest: examined + 2}
-	f := newWatchReadFixture(t, log.bind, recordrelations.Kinds()...)
+	f := newWatchReadFixture(t, log.bind, everyRecordKind()...)
 	req := f.request("$db/records.db", "SELECT seq, epoch FROM events WHERE kind = 'worker_finished'")
 	req.Mode = sqlshape.ModeOccurrence
 	sub := f.subscription(t, req)
@@ -733,7 +737,7 @@ func TestWatchKeySeparatesRoundMessagesAndRejectsDuplicateRows(t *testing.T) {
 		return &recordrelations.Readers{WorkerRounds: func(context.Context, recordrelations.Request) ([]recordrelations.WorkerRoundsRow, []recordrelations.Incomplete, error) {
 			return rows, nil, nil
 		}}
-	}, recordrelations.Kinds()...)
+	}, everyRecordKind()...)
 	engine := queryengine.NewEngine(queryengine.Config{
 		Clock: f.clock, Catalog: f.catalog, Evaluator: f.evaluator, KeyProvider: &watchKeys{directory: t.TempDir()},
 	})
@@ -757,7 +761,7 @@ func TestWatchKeySeparatesRoundMessagesAndRejectsDuplicateRows(t *testing.T) {
 }
 
 func TestReadinessWithoutAReaderCannotSatisfyAnAbsence(t *testing.T) {
-	f := newWatchReadFixture(t, noReaders, recordrelations.Kinds()...)
+	f := newWatchReadFixture(t, noReaders, everyRecordKind()...)
 	e := queryengine.NewEngine(queryengine.Config{Clock: f.clock, Catalog: f.catalog, Evaluator: f.evaluator})
 	req := f.request("$db/records.db", "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM endpoint_readiness WHERE target = ? AND ready = 0)")
 	req.Params = []sqlshape.ParamValue{sqlshape.TextParam("http://localhost:8010/")}

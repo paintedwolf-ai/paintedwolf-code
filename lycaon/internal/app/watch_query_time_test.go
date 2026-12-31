@@ -28,9 +28,9 @@ type watchEngineFixture struct {
 
 func newWatchEngineFixture(t *testing.T) *watchEngineFixture {
 	t.Helper()
-	f := &watchEngineFixture{watchReadFixture: newWatchReadFixture(t, noReaders, recordrelations.Kinds()...)}
+	f := &watchEngineFixture{watchReadFixture: newWatchReadFixture(t, noReaders, everyRecordKind()...)}
 	kinds := map[recordrelations.Kind]bool{}
-	for _, kind := range recordrelations.Kinds() {
+	for _, kind := range everyRecordKind() {
 		kinds[kind] = true
 	}
 	newQuestionReadersBinder(f.store)(&recordrelations.Reach{
