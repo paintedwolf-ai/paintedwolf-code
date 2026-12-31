@@ -282,6 +282,7 @@ func TestTheLatestAttemptsReplyIsShownWhole(t *testing.T) {
 			for _, laterFirst := range []bool{false, true} {
 				b := newTestBroker()
 				b.tokens["tok"] = EgressCommand{SessionID: "s1"}
+				b.resolver = func(context.Context, EgressCommand, egressproxy.Endpoint, *EgressDetectionCitation) bool { return true }
 				earlier, later := request, request
 				earlier.Attempt = b.decideEndpointDecision(t.Context(), "tok", request).Attempt
 				later.Attempt = b.decideEndpointDecision(t.Context(), "tok", request).Attempt
