@@ -24,8 +24,8 @@ type faultyStore struct {
 	failCancel     error
 }
 
-func (f *faultyStore) RegisterAtomic(ctx context.Context, sub *Subscription, owed []DeliveryEnvelope) error {
-	return f.inner.RegisterAtomic(ctx, sub, owed)
+func (f *faultyStore) RegisterAtomic(ctx context.Context, sub *Subscription, owed []DeliveryEnvelope, ended func() error) error {
+	return f.inner.RegisterAtomic(ctx, sub, owed, ended)
 }
 
 func (f *faultyStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope, settles EvaluationSettles) error {
@@ -103,6 +103,10 @@ func (f *faultyStore) FiresUnderOtherVisibility(ctx context.Context, watchID, fi
 
 func (f *faultyStore) ReplaceFireWithNotice(ctx context.Context, notice DeliveryEnvelope) error {
 	return f.inner.ReplaceFireWithNotice(ctx, notice)
+}
+
+func (f *faultyStore) TakeBackPaused(ctx context.Context, sub *Subscription, notice DeliveryEnvelope, takenBack []string) error {
+	return f.inner.TakeBackPaused(ctx, sub, notice, takenBack)
 }
 
 func (f *faultyStore) Retained() RetainedBodyStore {

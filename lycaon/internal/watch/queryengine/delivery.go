@@ -207,6 +207,39 @@ func (d *deliveries) stale(ctx context.Context, watchID, fingerprint string) (fi
 	}, nil
 }
 
+// takeBackPaused puts one notice in the place of the fires that the reader of a
+// paused subscription may no longer see as they are. What they told is owed
+// again, for the first look after the pause. The caller has the turn of sub.
+func (d *deliveries) takeBackPaused(ctx context.Context, sub *Subscription, reader RouteContext) error {
+	fires, release, err := d.stale(ctx, sub.WatchID, reader.VisibilityFingerprint)
+	defer release()
+	if err != nil || len(fires) == 0 {
+		return err
+	}
+	d.live.mu.Lock()
+	cand := sub.cloneForCandidate()
+	d.live.mu.Unlock()
+	takenBack, _, err := d.takeBack(ctx, cand, fires)
+	if err != nil {
+		return err
+	}
+	notice := basisChangedInPlace(fires[0], reader)
+	err = d.store.TakeBackPaused(ctx, cand, notice, takenBack[1:])
+	switch {
+	case errors.Is(err, ErrFireShown), errors.Is(err, ErrSubscriptionGone), d.live.adoptStoredEnd(sub, err):
+		// The next reader finds what became of the fires.
+		return nil
+	case err != nil:
+		return err
+	}
+	d.live.mu.Lock()
+	sub.Armed, sub.Occurrences = cand.Armed, cand.Occurrences
+	d.live.mu.Unlock()
+	d.offer(ctx, sub, notice)
+	d.live.collectAgain(sub.Route.SessionID)
+	return nil
+}
+
 // takeBack undoes on cand what these fires had settled. It returns the
 // fires to delete and the bytes of their rows.
 func (d *deliveries) takeBack(ctx context.Context, cand *Subscription, fires []DeliveryEnvelope) (takenBack []string, freed int64, err error) {
@@ -255,6 +288,7 @@ func (d *deliveries) storeEnd(ctx context.Context, sub *Subscription, reason Ter
 		d.live.mu.Unlock()
 		return nil, nil
 	}
+	d.live.endRegistrationLocked(sub, reason)
 	notice := d.fires.terminalNotice(sub, reason)
 	d.live.mu.Unlock()
 

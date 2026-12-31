@@ -335,7 +335,8 @@ type ChangeDescription struct {
 	RemovedKeys    [][]sqlshape.ParamValue `json:"removed_keys,omitempty"` // populated only for KeyDisclosureRetained
 }
 
-// OverflowNotice reports unexamined source rows evicted before evaluation.
+// OverflowNotice reports source rows evicted before they were told. The gap
+// spans the lost ones; some of the others in it may have been told.
 type OverflowNotice struct {
 	Epoch        string `json:"epoch"`
 	GapFirstSeq  int64  `json:"gap_first_seq"`

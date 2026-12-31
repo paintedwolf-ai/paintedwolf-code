@@ -168,21 +168,11 @@ func (b fireBuilder) occurrences(sub *Subscription, snap EvalSnapshot, unread in
 		sub.Occurrences.Epoch = snap.OccurrenceEpoch
 	}
 
-	if snap.OldestRetainedSeq > 0 && snap.OldestRetainedSeq > sub.Occurrences.ExaminedThrough+1 {
-		gapFirst := sub.Occurrences.ExaminedThrough + 1
-		gapLast := snap.OldestRetainedSeq - 1
-		sub.Occurrences.ExaminedThrough = gapLast
-		if snap.LatestOccurrenceSeq > gapLast || hasUnexaminedOccRows(snap.Rows, gapLast) {
+	if lost := sub.Occurrences.dropLost(snap.OldestRetainedSeq); lost != nil {
+		if len(sub.Occurrences.Owed) > 0 || snap.LatestOccurrenceSeq > sub.Occurrences.ExaminedThrough || hasUnexaminedOccRows(snap.Rows, sub.Occurrences.ExaminedThrough) {
 			sub.Pending.Eval = true
 		}
-		overflow := &OverflowNotice{
-			Epoch:        sub.Occurrences.Epoch,
-			GapFirstSeq:  gapFirst,
-			GapLastSeq:   gapLast,
-			EligibleLost: "unknown",
-		}
-		env := b.fire(sub, snap, DeliveryOverflow, nil, nil, overflow)
-		return []DeliveryEnvelope{env}
+		return []DeliveryEnvelope{b.fire(sub, snap, DeliveryOverflow, nil, nil, lost)}
 	}
 
 	var newRows []Row

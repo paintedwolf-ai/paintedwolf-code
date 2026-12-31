@@ -70,6 +70,7 @@ type journey struct {
 	// view.
 	withheld int
 	rows     int   // durable rows of the source, numbered from 1
+	evicted  int   // the first of them that the source no longer keeps
 	counter  int64 // revision of the source
 	boots    int
 	clock    *manualClock
@@ -208,7 +209,7 @@ func (e steppedEvaluator) OpenWatermark(context.Context, RouteContext, sqlshape.
 }
 
 func (e steppedEvaluator) Read(context.Context) (PositionVector, OccurrenceWatermark, error) {
-	return e.j.position(), OccurrenceWatermark{Epoch: "epoch", LatestSeq: int64(e.j.rows), OldestRetainedSeq: 1}, nil
+	return e.j.position(), OccurrenceWatermark{Epoch: "epoch", LatestSeq: int64(e.j.rows), OldestRetainedSeq: int64(e.j.evicted) + 1}, nil
 }
 
 func (steppedEvaluator) Close() error { return nil }
@@ -234,7 +235,7 @@ func (e steppedEvaluator) Evaluate(_ context.Context, route RouteContext, sub *S
 	case e.j.incomplete:
 		snap.Gaps = []Gap{{Relation: "source", Reason: recordrelations.ReasonShallowHistory}}
 	}
-	for id := 1; id <= rows && !e.j.hidden; id++ {
+	for id := e.j.evicted + 1; id <= rows && !e.j.hidden; id++ {
 		row := Row{Values: []sqlshape.ParamValue{sqlshape.IntParam(int64(id))}, Persistable: !e.j.unstorable}
 		if e.j.wide > 0 {
 			row.Values = append(row.Values, sqlshape.TextParam(strings.Repeat("x", e.j.wide)))
@@ -257,7 +258,7 @@ func (e steppedEvaluator) Evaluate(_ context.Context, route RouteContext, sub *S
 	snap.Stands = e.j.oneState
 	if e.j.mode == sqlshape.ModeOccurrence {
 		snap.Stands = true
-		snap.OccurrenceEpoch, snap.OldestRetainedSeq, snap.LatestOccurrenceSeq = "epoch", 1, latest
+		snap.OccurrenceEpoch, snap.OldestRetainedSeq, snap.LatestOccurrenceSeq = "epoch", int64(e.j.evicted)+1, latest
 	}
 	return snap, e.j.failure("read the rows")
 }
@@ -284,9 +285,9 @@ func (j *journey) compare(sub *Subscription, err error) {
 	}
 }
 
-func (s steppedStore) RegisterAtomic(ctx context.Context, sub *Subscription, owed []DeliveryEnvelope) error {
+func (s steppedStore) RegisterAtomic(ctx context.Context, sub *Subscription, owed []DeliveryEnvelope, ended func() error) error {
 	s.j.at("save the registration")
-	err := s.SQLStore.RegisterAtomic(ctx, sub, owed)
+	err := s.SQLStore.RegisterAtomic(ctx, sub, owed, ended)
 	s.j.compare(sub, err)
 	s.j.at("publish the registration")
 	return err
@@ -307,6 +308,11 @@ func (s steppedStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscript
 func (s steppedStore) ReplaceFireWithNotice(ctx context.Context, notice DeliveryEnvelope) error {
 	s.j.at("replace the fire")
 	return s.SQLStore.ReplaceFireWithNotice(ctx, notice)
+}
+
+func (s steppedStore) TakeBackPaused(ctx context.Context, sub *Subscription, notice DeliveryEnvelope, takenBack []string) error {
+	s.j.at("take back the fires")
+	return s.SQLStore.TakeBackPaused(ctx, sub, notice, takenBack)
 }
 
 func (s steppedStore) Unread(ctx context.Context, sessionID, watchID string) (int64, bool, error) {

@@ -43,7 +43,10 @@ type Subscription struct {
 	Retry         Retry
 	exceededLimit string // the budget that ends the subscription
 	Registering   bool   // the first evaluation runs, outside the turns
-	Pending       PendingWork
+	// withdrawn is why the subscription ended while it was being registered. The
+	// first evaluation still settles its state, so the end is kept apart from it.
+	withdrawn TerminalReason
+	Pending   PendingWork
 
 	// Unreadable says why the stored state did not decode.
 	Unreadable error
@@ -66,6 +69,32 @@ type OccurrenceProgress struct {
 	ExaminedThrough  int64
 	DeliveredThrough int64
 	Owed             []Row // examined and not delivered
+}
+
+// dropLost gives up the occurrences that the source no longer keeps and that were
+// never told, and names them. oldest is zero for a source that keeps everything.
+func (p *OccurrenceProgress) dropLost(oldest int64) *OverflowNotice {
+	var first, last int64
+	if oldest > p.ExaminedThrough+1 {
+		first, last = p.ExaminedThrough+1, oldest-1
+		p.ExaminedThrough = last
+	}
+	var kept []Row
+	for _, owed := range p.Owed {
+		if owed.OccurrenceSeq >= oldest {
+			kept = append(kept, owed)
+			continue
+		}
+		if first == 0 || owed.OccurrenceSeq < first {
+			first = owed.OccurrenceSeq
+		}
+		last = max(last, owed.OccurrenceSeq)
+	}
+	p.Owed = kept
+	if last == 0 {
+		return nil
+	}
+	return &OverflowNotice{Epoch: p.Epoch, GapFirstSeq: first, GapLastSeq: last, EligibleLost: "unknown"}
 }
 
 // Retry counts what went wrong since the last evaluation that succeeded.

@@ -29,6 +29,18 @@ type roster struct {
 	order        []string          // live subscriptions in the order they take turns
 	nextTurn     int
 	evaluating   map[string]*Subscription // those that have their turn now
+	registering  map[string]*registration // by session+invocation
+}
+
+// registration is one that runs for an invocation. Its answer is set before done
+// closes.
+type registration struct {
+	done    chan struct{}
+	result  RegisterResult
+	refusal *sqlshape.Refusal
+	err     error
+	// givenUp says that its own caller went away, which answers nobody else.
+	givenUp bool
 }
 
 func newRoster(clock watch.Clock, deadlines *watch.DeadlineHeap, scheduled func(), lookAgain func(string)) *roster {
@@ -36,6 +48,7 @@ func newRoster(clock watch.Clock, deadlines *watch.DeadlineHeap, scheduled func(
 		clock: clock, deadlines: deadlines, scheduled: scheduled, lookAgain: lookAgain,
 		byID: map[string]*Subscription{}, byHandle: map[string]*Subscription{},
 		byInvocation: map[string]string{}, evaluating: map[string]*Subscription{},
+		registering: map[string]*registration{},
 	}
 }
 
@@ -53,6 +66,47 @@ func (r *roster) addLocked(sub *Subscription) {
 
 func invocationKey(sessionID, invocationID string) string {
 	return sessionID + "\x00" + invocationID
+}
+
+// claim starts the registration of an invocation, or returns the one that runs
+// or the subscription that it left.
+func (r *roster) claim(key string) (own, running *registration, left *RegisterResult) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if running = r.registering[key]; running != nil {
+		return nil, running, nil
+	}
+	if sub := r.byID[r.byInvocation[key]]; sub != nil {
+		res := sub.registration()
+		return nil, nil, &res
+	}
+	own = &registration{done: make(chan struct{})}
+	r.registering[key] = own
+	return own, nil, nil
+}
+
+func (r *roster) registered(key string, own *registration) {
+	r.mu.Lock()
+	delete(r.registering, key)
+	r.mu.Unlock()
+	close(own.done)
+}
+
+// endRegistrationLocked keeps a registration that still runs from being stored.
+func (r *roster) endRegistrationLocked(sub *Subscription, reason TerminalReason) {
+	if sub.Registering && sub.withdrawn == "" {
+		sub.withdrawn = reason
+	}
+}
+
+// withdrawn returns the end of a subscription that ended while it registered.
+func (r *roster) withdrawn(sub *Subscription) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if sub.withdrawn == "" {
+		return nil
+	}
+	return &endedError{reason: sub.withdrawn}
 }
 
 // byWatch returns the subscription with an ID.
@@ -85,6 +139,7 @@ func (r *roster) forget(sub *Subscription) {
 }
 
 func (r *roster) forgetLocked(sub *Subscription) {
+	r.endRegistrationLocked(sub, TerminalCanceled)
 	sub.end(TerminalCanceled)
 	sub.Undelivered = nil
 	r.unscheduleLocked(sub.WatchID)
@@ -286,11 +341,27 @@ func (r *roster) takeTurns() []*Subscription {
 	return picked
 }
 
-// endTurn follows the evaluation of a subscription that takeTurns picked.
+// takePausedTurn gives a paused subscription its turn, for its fires to be taken
+// back without an evaluation. It returns false while one still runs.
+func (r *roster) takePausedTurn(sub *Subscription) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !sub.Paused || sub.Registering || sub.State == StateTerminal || r.evaluating[sub.WatchID] != nil {
+		return false
+	}
+	r.evaluating[sub.WatchID] = sub
+	return true
+}
+
+// endTurn follows takeTurns and takePausedTurn. No look comes after the turn of
+// a paused subscription, so its waits ask again.
 func (r *roster) endTurn(sub *Subscription) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.evaluating, sub.WatchID)
+	if sub.Paused {
+		r.lookAgain(sub.Handle)
+	}
 }
 
 // nextStep returns when the engine next has work, or false when only an advance,

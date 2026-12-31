@@ -132,24 +132,42 @@ func (e *Engine) Now() time.Time { return e.clock.Now() }
 
 // Register admits, takes the atomic watermark + retention pin (plus observed
 // handshake) and looks once. A look that gives no answer leaves the subscription
-// registered; a later one gives it.
+// registered; a later one gives it. A second call for an invocation gets the
+// answer of the first.
 func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult, *sqlshape.Refusal, error) {
+	if in.InvocationID == "" {
+		return e.register(ctx, in)
+	}
+	key := invocationKey(in.Route.SessionID, in.InvocationID)
+	for {
+		own, running, left := e.live.claim(key)
+		if left != nil {
+			left.Replayed = true
+			return *left, nil, nil
+		}
+		if own != nil {
+			own.givenUp = true
+			defer e.live.registered(key, own)
+			own.result, own.refusal, own.err = e.register(ctx, in)
+			own.givenUp = own.err != nil && ctx.Err() != nil
+			return own.result, own.refusal, own.err
+		}
+		select {
+		case <-ctx.Done():
+			return RegisterResult{}, nil, ctx.Err()
+		case <-running.done:
+		}
+		if !running.givenUp {
+			res := running.result
+			res.Replayed, res.Fires = running.err == nil && running.refusal == nil, nil
+			return res, running.refusal, running.err
+		}
+	}
+}
+
+func (e *Engine) register(ctx context.Context, in RegisterInput) (RegisterResult, *sqlshape.Refusal, error) {
 	if e.authority.evaluator == nil {
 		return RegisterResult{}, nil, errors.New("source evaluator is nil")
-	}
-
-	// Idempotent retry on same invocation identity.
-	if in.InvocationID != "" {
-		e.live.mu.Lock()
-		if existingID, ok := e.live.byInvocation[invocationKey(in.Route.SessionID, in.InvocationID)]; ok {
-			if sub, exists := e.live.byID[existingID]; exists {
-				res := sub.registration()
-				res.Replayed = true
-				e.live.mu.Unlock()
-				return res, nil, nil
-			}
-		}
-		e.live.mu.Unlock()
 	}
 
 	// Admission (three separate judgments).
@@ -219,11 +237,15 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 
 	// The subscription is first stored with its first answer, so whatever ends the
 	// registration before leaves nothing that a restart could bring back.
+	ended := func() error { return e.live.withdrawn(sub) }
 	if e.store != nil {
-		if err := e.store.RegisterAtomic(ctx, sub, fires); err != nil {
-			e.live.forget(sub)
-			return RegisterResult{}, nil, err
-		}
+		err = e.store.RegisterAtomic(ctx, sub, fires, ended)
+	} else {
+		err = ended()
+	}
+	if err != nil {
+		e.live.forget(sub)
+		return RegisterResult{}, nil, err
 	}
 	e.live.mu.Lock()
 	sub.Registering = false
@@ -255,6 +277,7 @@ func (e *Engine) Cancel(ctx context.Context, watchID string) error {
 		e.live.mu.Unlock()
 		return nil
 	}
+	e.live.endRegistrationLocked(sub, TerminalCanceled)
 	e.live.mu.Unlock()
 
 	if e.store != nil {
@@ -482,12 +505,17 @@ func (e *Engine) EndUnreadable(ctx context.Context, caller RouteContext, handle 
 }
 
 // ReconsiderFires replaces the waiting fires of handle that its reader may no
-// longer see as they are: a live subscription evaluates again, and one that has
-// ended says that its basis changed.
+// longer see as they are: a live subscription evaluates again, and one that is
+// paused or has ended says that its basis changed.
 func (e *Engine) ReconsiderFires(ctx context.Context, reader RouteContext, handle string) error {
 	sub, err := e.AuthorizeHandle(ctx, reader, handle)
 	if err != nil {
 		return err
+	}
+	if e.store != nil && e.live.takePausedTurn(sub) {
+		defer e.live.scheduled()
+		defer e.live.endTurn(sub)
+		return e.deliveries.takeBackPaused(ctx, sub, reader)
 	}
 	if e.live.reconsider(sub) || e.store == nil {
 		return nil
@@ -601,6 +629,9 @@ func (e *Engine) setPaused(ctx context.Context, sub *Subscription, paused bool) 
 	sub.Paused = paused
 	if !paused {
 		sub.Pending.Eval = true
+	} else {
+		// A wait may count on the next look to replace a fire of another view.
+		e.live.lookAgain(sub.Handle)
 	}
 	return nil
 }

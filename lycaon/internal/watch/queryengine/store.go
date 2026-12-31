@@ -67,8 +67,10 @@ type EvaluationSettles struct {
 type DurableStore interface {
 	// RegisterAtomic inserts a subscription as its first evaluation left it, with
 	// the fire of that evaluation, unless its session was stopped or holds
-	// MaxLiveSubscriptions already.
-	RegisterAtomic(ctx context.Context, sub *Subscription, owed []DeliveryEnvelope) error
+	// MaxLiveSubscriptions already. ended is asked after the insert and before the
+	// commit: when it returns an error nothing is stored, and an end that comes
+	// later finds the row.
+	RegisterAtomic(ctx context.Context, sub *Subscription, owed []DeliveryEnvelope, ended func() error) error
 	// CommitEvaluationAtomic persists the updated cursor, baseline and pending
 	// delivery envelopes in one transaction, unless the watch ended or paused.
 	// It deletes the taken-back fires with them, and returns ErrFireShown when a
@@ -87,6 +89,10 @@ type DurableStore interface {
 	// ReplaceFireWithNotice puts a notice without rows in the place of a fire that
 	// no message has shown, and deletes the rows of the fire.
 	ReplaceFireWithNotice(ctx context.Context, notice DeliveryEnvelope) error
+	// TakeBackPaused stores what the paused sub owes again, puts notice in the place
+	// of one fire and deletes the taken-back ones, in one transaction. It returns
+	// ErrFireShown when a message has shown one of them meanwhile.
+	TakeBackPaused(ctx context.Context, sub *Subscription, notice DeliveryEnvelope, takenBack []string) error
 	// CommitPresentation drops the delivery of presentationID, which the engine is
 	// done with, unless it was offered to its reader.
 	CommitPresentation(ctx context.Context, presentationID string) error
@@ -142,7 +148,7 @@ func (s *SQLStore) Retained() RetainedBodyStore {
 	return s.retained
 }
 
-func (s *SQLStore) RegisterAtomic(ctx context.Context, sub *Subscription, owed []DeliveryEnvelope) error {
+func (s *SQLStore) RegisterAtomic(ctx context.Context, sub *Subscription, owed []DeliveryEnvelope, ended func() error) error {
 	if s == nil || s.db == nil {
 		return nil
 	}
@@ -164,7 +170,10 @@ SELECT count(*) FROM watch_query_subscriptions WHERE session_id = ?1 AND state !
 				return ErrTooManySubscriptions
 			}
 		}
-		return insertSubscriptionTx(ctx, tx, sub)
+		if err := insertSubscriptionTx(ctx, tx, sub); err != nil {
+			return err
+		}
+		return ended()
 	})
 }
 
@@ -453,24 +462,64 @@ func (s *SQLStore) ReplaceFireWithNotice(ctx context.Context, notice DeliveryEnv
 	if s == nil || s.db == nil {
 		return nil
 	}
+	return db.InTx(ctx, s.db, db.New(s.db), nil, func(_ *db.Queries, tx *sql.Tx) error {
+		_, err := replaceFireTx(ctx, tx, notice)
+		return err
+	})
+}
+
+func (s *SQLStore) TakeBackPaused(ctx context.Context, sub *Subscription, notice DeliveryEnvelope, takenBack []string) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	f, err := serializeSubFields(sub)
+	if err != nil {
+		return err
+	}
+	return db.InTx(ctx, s.db, db.New(s.db), nil, func(_ *db.Queries, tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `
+UPDATE watch_query_subscriptions SET armed = ?1, pending_occ_json = ?2, updated_at = ?3
+WHERE watch_id = ?4 AND state != 'terminal'`, boolToInt(sub.Armed), f.pendingJSON, f.now, sub.WatchID)
+		if err != nil {
+			return err
+		}
+		if live, err := res.RowsAffected(); err != nil {
+			return err
+		} else if live == 0 {
+			return notLiveError(ctx, tx, sub.WatchID)
+		}
+		if replaced, err := replaceFireTx(ctx, tx, notice); err != nil {
+			return err
+		} else if !replaced {
+			return ErrFireShown
+		}
+		for _, id := range takenBack {
+			if err := withdrawFireTx(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// replaceFireTx puts notice in the place of a fire. It returns false when a
+// message has shown the fire.
+func replaceFireTx(ctx context.Context, tx *sql.Tx, notice DeliveryEnvelope) (bool, error) {
 	envelope, err := json.Marshal(notice)
 	if err != nil {
-		return err
+		return false, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
 	if err := dropFireRowsTx(ctx, tx, notice.PresentationID); err != nil {
-		return err
+		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `
+	res, err := tx.ExecContext(ctx, `
 UPDATE watch_query_deliveries SET envelope_json = ?1, row_bytes = 0, visibility_fingerprint = ?2
-WHERE presentation_id = ?3 AND shown_at IS NULL`, string(envelope), notice.VisibilityFingerprint, notice.PresentationID); err != nil {
-		return err
+WHERE presentation_id = ?3 AND shown_at IS NULL`, string(envelope), notice.VisibilityFingerprint, notice.PresentationID)
+	if err != nil {
+		return false, err
 	}
-	return tx.Commit()
+	replaced, err := res.RowsAffected()
+	return replaced > 0, err
 }
 
 // dropFireRowsTx deletes the rows kept for a fire that no message has shown.
