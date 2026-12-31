@@ -31,6 +31,9 @@ var turnContinuationHandoffSQL []byte
 //go:embed full_pass_workflow_entry.sql
 var fullPassWorkflowEntrySQL []byte
 
+//go:embed landing_undone.sql
+var landingUndoneSQL []byte
+
 var dropSessionTitleIndexesSQL = []byte(`
 DROP INDEX IF EXISTS idx_sessions_active_title;
 DROP INDEX IF EXISTS idx_sessions_archived_title;
@@ -45,7 +48,7 @@ func Revision5() Step {
 		DeclaredVocabularyLists(), DraftStepVisibility(), WorkerChangeSummary(), ScanFindingLedgerView(), JournalDiscriminators(),
 		VerificationBindings(), MidTurnNoteRepairs(), WorkerParentGenerations(), PendingCompactionEnrichment(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes),
 		PromotionRecoveryState(), ScanPassRequiredRoots(), SourceHistoryEpoch(), ProcessRuns(), WorkerHoldReasons(), WorkerIsolatedWorkspace(), WorkflowPausedChildID(),
-		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0), sqlPart(fullPassWorkflowEntrySQL, 0), sqlPart(dropSessionTitleIndexesSQL, 0))
+		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0), sqlPart(fullPassWorkflowEntrySQL, 0), sqlPart(dropSessionTitleIndexesSQL, 0), sqlPart(landingUndoneSQL, 0))
 }
 
 func composeStep(step Step, parts ...Part) Step {
