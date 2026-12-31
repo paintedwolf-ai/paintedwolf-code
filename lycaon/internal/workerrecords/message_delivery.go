@@ -375,7 +375,7 @@ func (m *Messages) NotRead(ctx context.Context, actor Actor, refs []MessageRef) 
 			sides[item.WorkerID] = sd
 		}
 		state, known := states[item.WorkerID][item.Seq]
-		if known && state.Recipient == sides[item.WorkerID].recipient() && state.Read != ReadStateRead {
+		if known && state.Recipient == sides[item.WorkerID].recipient() && state.Read != api.WorkerMessageReadStateRead {
 			out = append(out, item)
 		}
 	}
