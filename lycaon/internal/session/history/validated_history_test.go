@@ -1324,26 +1324,26 @@ func TestWideToolExchange30CallsPreservedOrLawfullyOmittedAtWireBoundary(t *test
 	testutil.FailErr(t, "create tight-budget session", err)
 	heavyMsgs := make([]api.Message, 0, numCalls+4)
 	heavyMsgs = append(heavyMsgs,
-		api.Message{ID: "wide-u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "inspect 30 large files"},
-		api.Message{ID: "wide-call-opener", Role: api.MessageRoleAssistant, Content: "reading 30 large files", ToolCalls: calls},
+		api.Message{ID: "tight-u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "inspect 30 large files"},
+		api.Message{ID: "tight-call-opener", Role: api.MessageRoleAssistant, Content: "reading 30 large files", ToolCalls: calls},
 	)
 	largeBody := strings.Repeat("file observation line ", 40)
 	for i := range numCalls {
 		heavyMsgs = append(heavyMsgs, api.Message{
-			ID:      fmt.Sprintf("wide-res-%02d", i+1),
+			ID:      fmt.Sprintf("tight-res-%02d", i+1),
 			Role:    api.MessageRoleTool,
 			Content: fmt.Sprintf("result %02d %s", i+1, largeBody),
 			ToolResult: &api.ToolResult{
 				Tool:               "read",
 				ToolCallID:         calls[i].ID,
-				AssistantMessageID: "wide-call-opener",
+				AssistantMessageID: "tight-call-opener",
 				Content:            fmt.Sprintf("result %02d %s", i+1, largeBody),
 			},
 		})
 	}
 	heavyMsgs = append(heavyMsgs,
-		api.Message{ID: "wide-u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "summarize findings"},
-		api.Message{ID: "wide-a2", Role: api.MessageRoleAssistant, Content: "summarizing 30 files"},
+		api.Message{ID: "tight-u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "summarize findings"},
+		api.Message{ID: "tight-a2", Role: api.MessageRoleAssistant, Content: "summarizing 30 files"},
 	)
 	appendAndReload(t, st, sessTight.ID, heavyMsgs...)
 

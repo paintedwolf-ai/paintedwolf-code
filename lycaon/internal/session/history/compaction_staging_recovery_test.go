@@ -30,6 +30,7 @@ import (
 type countingFixtureSummarizer struct {
 	mu      sync.Mutex
 	synth   int
+	page    int // Continues across a reopen: facts with equal text are merged.
 	chunk   int
 	inner   llmtest.Summarizer
 	onSynth func(call int) error
@@ -48,7 +49,8 @@ func (s *countingFixtureSummarizer) Summarize(ctx context.Context, system, conte
 	if compaction.SummaryFormatRequested(ctx) {
 		s.mu.Lock()
 		s.synth++
-		call := s.synth
+		s.page++
+		call, page := s.synth, s.page
 		hook := s.onSynth
 		s.mu.Unlock()
 		if hook != nil {
@@ -56,7 +58,7 @@ func (s *countingFixtureSummarizer) Summarize(ctx context.Context, system, conte
 				return "", err
 			}
 		}
-		return llmtest.SummaryJSON(fmt.Sprintf("%s page %d.", s.inner.Text, call))
+		return llmtest.SummaryJSON(fmt.Sprintf("%s page %d.", s.inner.Text, page))
 	}
 	s.mu.Lock()
 	s.chunk++
@@ -146,7 +148,9 @@ func (h *durableHistoryHarness) close(t *testing.T) {
 func (h *durableHistoryHarness) reopen(t *testing.T) *durableHistoryHarness {
 	t.Helper()
 	h.close(t)
-	return openDurableHistoryHarness(t, h.dataDir, h.dbPath, h.projectDir, h.cfg, false)
+	next := openDurableHistoryHarness(t, h.dataDir, h.dbPath, h.projectDir, h.cfg, false)
+	next.summarizer.page = h.summarizer.page
+	return next
 }
 
 func seedMultiPassCompactionSession(t *testing.T, h *durableHistoryHarness, pairCount int) (*api.Session, []api.Message) {
