@@ -25,6 +25,8 @@ type CaptureStats struct {
 	StatCandidates   int64 `json:"stat_candidates"`
 	Removed          int64 `json:"removed"`
 	ContentBytesRead int64 `json:"content_bytes_read"`
+	// Specials names the sockets and pipes the walk met. No capture or change list holds them.
+	Specials []layeredfs.QualifiedPath `json:"specials,omitempty"`
 }
 
 // statCapture holds a materialized view's capture state. manifest is immutable; current follows what
@@ -205,6 +207,7 @@ func (s *statCapture) walkRoot(ctx context.Context, rootID, workDir string) ([]s
 			return fmt.Errorf("unsupported file type %v at %s", info.Mode(), p)
 		}
 		if kind.IsSpecial() {
+			s.stats.Specials = append(s.stats.Specials, qp)
 			return nil
 		}
 		if info.IsDir() {

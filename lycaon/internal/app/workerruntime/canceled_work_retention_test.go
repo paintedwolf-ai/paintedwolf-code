@@ -303,6 +303,46 @@ func TestCancelWithNoUsableBaseRetainsTheWholeTreeWithUnknownScope(t *testing.T)
 	}
 }
 
+// A worker can leave a pipe where the project already had a folder, so no change implies it.
+func TestCancelNamesAPipeInAFolderThatAlreadyExisted(t *testing.T) {
+	f := newEngineFixture(t)
+	writeTreeFile(t, f.project, "old/inner.txt", "unchanged\n")
+	task := f.claimMaterializedWorker()
+	testutil.FailErr(t, "make pipe", syscall.Mkfifo(filepath.Join(task.WorkspaceRoot, "old", "pipe"), 0o600))
+
+	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+
+	record := onlyRecord(t, f.engine, task.ID)
+	want := []layeredfs.QualifiedPath{{RootID: fixtureRootID, Rel: "old/pipe"}}
+	if !slices.Equal(record.UnkeptPaths, want) || !slices.Equal(record.AffectedPaths, want) || len(record.LinkedPaths) != 0 {
+		t.Fatalf("record %+v, want only %+v", record, want)
+	}
+}
+
+func TestCancelNamesTheLinkedFilesOfATreeKeptWhole(t *testing.T) {
+	f := newEngineFixture(t)
+	task := f.claimMaterializedWorker()
+	unreadable := filepath.Join(task.WorkspaceRoot, "sub", "unreadable.txt")
+	writeTreeFile(t, task.WorkspaceRoot, "sub/unreadable.txt", "worker removed its read bit\n")
+	testutil.FailErr(t, "chmod", os.Chmod(unreadable, 0))
+	testutil.FailErr(t, "make pipe", syscall.Mkfifo(filepath.Join(task.WorkspaceRoot, "pipe"), 0o600))
+	testutil.FailErr(t, "remove pristine tree", os.RemoveAll(enginepaths.PristineTreeForBranchRoot(task.WorkspaceRoot)))
+	before, err := os.Lstat(unreadable)
+	testutil.FailErr(t, "stat unreadable", err)
+
+	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+
+	record := onlyRecord(t, f.engine, task.ID)
+	kept, err := os.Lstat(filepath.Join(record.QuarantineDir, "tree", "sub", "unreadable.txt"))
+	testutil.FailErr(t, "stat retained", err)
+	if !record.UnknownScope || !os.SameFile(before, kept) {
+		t.Fatalf("the unreadable file of a tree kept whole was not linked: %+v", record)
+	}
+	if !slices.Equal(record.LinkedPaths, []layeredfs.QualifiedPath{{Rel: "sub/unreadable.txt"}}) || !slices.Equal(record.UnkeptPaths, []layeredfs.QualifiedPath{{Rel: "pipe"}}) {
+		t.Fatalf("linked %+v, unkept %+v", record.LinkedPaths, record.UnkeptPaths)
+	}
+}
+
 func TestCancelDuringPreparationRetainsThePartialTree(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMaterializedWorker()
