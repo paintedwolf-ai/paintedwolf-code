@@ -7,11 +7,8 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
-	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -159,40 +156,25 @@ func (e *Metadata) ProgramTable(ctx context.Context, filter platform.ToolFilter)
 	if err != nil {
 		return nil, err
 	}
-	records, err := e.turnRecords(frozen, filter)
-	if err != nil {
-		return nil, err
+	table := toolreach.NewProgramTable(reachable, modes).WithRedirectPublication(redirectAllowed)
+	if authorizer := recordRelationAuthorizer(frozen, e.policy, filter); authorizer != nil {
+		table = table.WithRecordRelations(authorizer)
 	}
-	return toolreach.NewProgramTable(reachable, modes).
-		WithRedirectPublication(redirectAllowed).
-		WithRecordsDatabase(filter.RecordsDatabase).
-		WithRecordRelations(records.relation).
-		WithDatabaseCommands(records.command), nil
+	return table, nil
 }
 
-// turnRecords freezes what one turn may read of the host records.
-type turnRecords struct{ reach recordrelations.Reach }
-
-func (e *Metadata) turnRecords(ctx context.Context, filter platform.ToolFilter) (turnRecords, error) {
-	policy, ok := e.policy.(interface {
-		ProfileRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool)
+func recordRelationAuthorizer(ctx context.Context, policy any, filter platform.ToolFilter) toolreach.RecordRelations {
+	checker, ok := policy.(interface {
+		RecordRelationReachable(ctx context.Context, profileID, relation, rootID string) (bool, error)
 	})
 	if !ok {
-		return turnRecords{}, fmt.Errorf("host records authority required")
+		return nil
 	}
-	reach, ok := policy.ProfileRecordsReach(ctx, sandbox.SessionIDFromContext(ctx), filter.ProfileID, filter.RecordTopology)
-	if !ok {
-		reach = recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}
+	profileID := filter.ProfileID
+	return func(relation, rootID string) bool {
+		allowed, err := checker.RecordRelationReachable(ctx, profileID, relation, rootID)
+		return err == nil && allowed
 	}
-	return turnRecords{reach: reach}, nil
-}
-
-func (r turnRecords) relation(name, _ string) bool {
-	return r.reach.CanRead(recordrelations.Name(name))
-}
-
-func (r turnRecords) command(ctx context.Context, words []string) bool {
-	return shell.CanRun(ctx, words, r.reach)
 }
 
 func (e *Metadata) catalogProgramAdmission(ctx context.Context, filter platform.ToolFilter) (map[string]bool, map[string]map[string]bool, bool, error) {
