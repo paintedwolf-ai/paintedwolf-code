@@ -69,25 +69,55 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 	testutil.FailErr(t, "load tool profiles", err)
 
 	for _, tc := range []struct {
-		name        string
-		profileID   string
-		surfaceID   string
-		offered     []string
-		requestable []string
+		name            string
+		profileID       string
+		surfaceID       string
+		offered         []string
+		requestable     []string
+		wantRequestable []string
+		wantHeld        map[string]bool
+		wantReachable   map[string]bool
 	}{
 		{
-			name:        "coordinator investigate with command offered",
-			profileID:   prompts.CoordinatorProfileID,
-			surfaceID:   "implement_investigate",
-			offered:     []string{"command", "recall"},
-			requestable: []string{"fetch_url"},
+			name:            "coordinator investigate with command offered",
+			profileID:       prompts.CoordinatorProfileID,
+			surfaceID:       "implement_investigate",
+			offered:         []string{"command", "recall"},
+			requestable:     []string{"fetch_url"},
+			wantRequestable: []string{"fetch_url"},
+			wantHeld: map[string]bool{
+				"command":                             true,
+				"recall":                              true,
+				toolcontract.ReachCommandMutation:     true,
+				toolcontract.ReachCommandExternalExec: true,
+				toolcontract.ReachCommandExternalExecSelector: true,
+				toolcontract.ReachCommandNetworkEgress:        true,
+			},
+			wantReachable: map[string]bool{
+				"command":                             true,
+				"recall":                              true,
+				"fetch_url":                           true,
+				toolcontract.ReachCommandMutation:     true,
+				toolcontract.ReachCommandExternalExec: true,
+				toolcontract.ReachCommandExternalExecSelector: true,
+				toolcontract.ReachCommandNetworkEgress:        true,
+			},
 		},
 		{
-			name:        "coordinator decision adjudicate with command requestable",
-			profileID:   prompts.CoordinatorProfileID,
-			surfaceID:   "decision_adjudicate",
-			offered:     []string{"recall"},
-			requestable: []string{"command"},
+			name:            "coordinator decision adjudicate with command requestable",
+			profileID:       prompts.CoordinatorProfileID,
+			surfaceID:       "decision_adjudicate",
+			offered:         []string{"recall"},
+			requestable:     []string{"command"},
+			wantRequestable: []string{"command"},
+			wantHeld: map[string]bool{
+				"recall": true,
+			},
+			wantReachable: map[string]bool{
+				"recall":                          true,
+				"command":                         true,
+				toolcontract.ReachCommandMutation: true,
+			},
 		},
 		{
 			name:        "coordinator routing without command",
@@ -95,27 +125,68 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 			surfaceID:   "implement_routing",
 			offered:     []string{"recall", "task"},
 			requestable: nil,
+			wantHeld: map[string]bool{
+				"recall": true,
+				"task":   true,
+			},
+			wantReachable: map[string]bool{
+				"recall": true,
+				"task":   true,
+			},
 		},
 		{
-			name:        "worker explore_readonly with command offered",
-			profileID:   "explore_readonly",
-			offered:     []string{"command"},
-			requestable: []string{"source_history"},
+			name:            "worker explore_readonly with command offered",
+			profileID:       "explore_readonly",
+			offered:         []string{"command"},
+			requestable:     []string{"source_history"},
+			wantRequestable: []string{"source_history"},
+			wantHeld: map[string]bool{
+				"command": true,
+			},
+			wantReachable: map[string]bool{
+				"command":        true,
+				"source_history": true,
+			},
 		},
 		{
-			name:        "worker implement with command requestable",
-			profileID:   "implement",
-			offered:     []string{"recall", "request_tools"},
-			requestable: []string{"command"},
+			name:            "worker implement with command requestable",
+			profileID:       "implement",
+			offered:         []string{"recall", "request_tools"},
+			requestable:     []string{"command"},
+			wantRequestable: []string{"command"},
+			wantHeld: map[string]bool{
+				"recall":        true,
+				"request_tools": true,
+			},
+			wantReachable: map[string]bool{
+				"recall":                              true,
+				"request_tools":                       true,
+				"command":                             true,
+				toolcontract.ReachCommandMutation:     true,
+				toolcontract.ReachCommandExternalExec: true,
+				toolcontract.ReachCommandExternalExecSelector: true,
+				toolcontract.ReachCommandNetworkEgress:        true,
+			},
 		},
 		{
-			name:        "worker explore_readonly with command requestable",
-			profileID:   "explore_readonly",
-			offered:     []string{"recall", "request_tools"},
-			requestable: []string{"command"},
+			name:            "worker explore_readonly with command requestable",
+			profileID:       "explore_readonly",
+			offered:         []string{"recall", "request_tools"},
+			requestable:     []string{"command"},
+			wantRequestable: []string{"command"},
+			wantHeld: map[string]bool{
+				"recall":        true,
+				"request_tools": true,
+			},
+			wantReachable: map[string]bool{
+				"recall":        true,
+				"request_tools": true,
+				"command":       true,
+			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			plan := toolsurface.Compile(tc.offered, tc.requestable)
 			reader, err := prompts.NewReader(prompts.HostFacts{
 				Profiles:  profiles,
 				RootCount: 1,
@@ -123,32 +194,19 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 			}, prompts.TurnProjection{
 				ProfileID: tc.profileID,
 				SurfaceID: tc.surfaceID,
-				Plan:      toolsurface.Compile(tc.offered, tc.requestable),
-				Offered:   (toolsurface.Compile(tc.offered, tc.requestable)).ImmediateNames(),
+				Plan:      plan,
+				Offered:   plan.ImmediateNames(),
 			})
 			testutil.FailErr(t, "NewReader", err)
 
-			want := map[string]bool{}
-			for _, name := range tc.offered {
-				want[name] = true
+			if got := reader.Requestable(); !slices.Equal(got, tc.wantRequestable) {
+				t.Fatalf("Requestable() = %v, want %v", got, tc.wantRequestable)
 			}
-			maps.Copy(want, toolcontract.ReachMarks(want["command"], reader.Effects()))
-
-			if got := reader.Held(); !reflect.DeepEqual(got, want) {
-				t.Fatalf("Held() = %v, want %v", got, want)
+			if got := reader.Held(); !reflect.DeepEqual(got, tc.wantHeld) {
+				t.Fatalf("Held() = %v, want %v", got, tc.wantHeld)
 			}
-
-			wantReachable := map[string]bool{}
-			for _, name := range tc.offered {
-				wantReachable[name] = true
-			}
-			for _, name := range reader.Requestable() {
-				wantReachable[name] = true
-			}
-			maps.Copy(wantReachable, toolcontract.ReachMarks(wantReachable["command"], reader.Effects()))
-
-			if got := reader.Reachable(); !reflect.DeepEqual(got, wantReachable) {
-				t.Fatalf("Reachable() = %v, want %v", got, wantReachable)
+			if got := reader.Reachable(); !reflect.DeepEqual(got, tc.wantReachable) {
+				t.Fatalf("Reachable() = %v, want %v", got, tc.wantReachable)
 			}
 		})
 	}
