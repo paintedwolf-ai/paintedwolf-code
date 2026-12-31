@@ -767,12 +767,13 @@ func rbyScanWhitespace(s *rbyScannerState, lexer *gotreesitter.ExternalLexer, va
 
 func rbyScanHeredocContent(s *rbyScannerState, lexer *gotreesitter.ExternalLexer) bool {
 	heredoc := &s.openHeredocs[0]
+	wordRunes := []rune(heredoc.word)
 	positionInWord := 0
 	lookForHeredocEnd := true
 	hasContent := false
 
 	for {
-		if positionInWord == len(heredoc.word) {
+		if positionInWord == len(wordRunes) {
 			if !hasContent {
 				lexer.MarkEnd()
 			}
@@ -803,7 +804,7 @@ func rbyScanHeredocContent(s *rbyScannerState, lexer *gotreesitter.ExternalLexer
 			return true
 		}
 
-		if lookForHeredocEnd && lexer.Lookahead() == rune(heredoc.word[positionInWord]) {
+		if lookForHeredocEnd && lexer.Lookahead() == wordRunes[positionInWord] {
 			rbyAdvance(lexer)
 			positionInWord++
 		} else {

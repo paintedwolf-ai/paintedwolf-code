@@ -94,16 +94,19 @@ func (NushellExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 	if nushellValid(validSymbols, nushellTokRawStringContent) && s.level != 0 {
 		for lexer.Lookahead() != 0 {
 			lexer.MarkEnd()
+			ch := lexer.Lookahead()
 			lexer.Advance(false)
-			// Count consecutive '#' after current char
-			var hashCount uint8
-			for lexer.Lookahead() == '#' && lexer.Lookahead() != 0 {
-				lexer.Advance(false)
-				hashCount++
-			}
-			if hashCount == s.level {
-				lexer.SetResultSymbol(nushellSymRawStringContent)
-				return true
+			if ch == '\'' {
+				// Count consecutive '#' after the closing quote.
+				var hashCount uint8
+				for lexer.Lookahead() == '#' && lexer.Lookahead() != 0 {
+					lexer.Advance(false)
+					hashCount++
+				}
+				if hashCount == s.level {
+					lexer.SetResultSymbol(nushellSymRawStringContent)
+					return true
+				}
 			}
 		}
 		return false

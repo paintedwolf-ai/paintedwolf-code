@@ -53,7 +53,12 @@ func (KconfigExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 		lexer.MarkEnd()
 		nextCol := uint32(0)
 		for unicode.IsSpace(lexer.Lookahead()) {
-			nextCol = kconfigScannerIndentColumn(nextCol, lexer.Lookahead())
+			ch := lexer.Lookahead()
+			if ch == '\n' || ch == '\r' {
+				nextCol = 0
+			} else {
+				nextCol = kconfigScannerIndentColumn(nextCol, ch)
+			}
 			lexer.Advance(false)
 		}
 
