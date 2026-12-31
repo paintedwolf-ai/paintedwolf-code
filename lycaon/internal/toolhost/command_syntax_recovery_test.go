@@ -234,7 +234,7 @@ func TestThePythonWriteCheckComparesAnOpenFileWithItsUnsavedText(t *testing.T) {
 			dir := t.TempDir()
 			testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(dir, "a.py"), []byte(texts.disk), 0o600))
 			docs := newPythonEditorDocsStub()
-			docs.docs["r1/a.py"] = &tools.EditorDocumentText{ID: "doc", RootID: "r1", Path: "a.py", Revision: 3, Text: texts.draft, Dirty: true}
+			docs.docs["r1/a.py"] = &tools.EditorDocumentText{ID: "doc", RootID: "r1", Path: "a.py", Revision: 3, Text: texts.draft}
 			tc := tools.ToolContext{
 				Identity: tools.InvocationIdentity{ProjectID: "project", SessionID: "session", ToolCallID: "call"},
 				Source: tools.InvocationSource{

@@ -36,7 +36,7 @@ func TestFromRowRejectsMalformedWorkspaceRootsJSON(t *testing.T) {
 			t.Fatalf("invalid folders %s allowed a fallback task: %+v, %v", raw, task, err)
 		}
 		task, err := reader.FromRow(ctx, sqlDB, job)
-		stop, damaged, err := ReadableForStop(task, err)
+		stop, damaged, err := ReadableTask(task, err)
 		if err != nil || !damaged || stop == nil || stop.ID != job.ID || stop.ParentSessionID != "parent-chat" {
 			t.Fatalf("job with invalid folders %s cannot be stopped: %+v, %v", raw, stop, err)
 		}
