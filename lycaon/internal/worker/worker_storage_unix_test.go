@@ -889,8 +889,7 @@ func TestLiveDropSpecialAndOversizedEntries(t *testing.T) {
 					testutil.FailErr(t, "write huge file", os.WriteFile(filepath.Join(w.root, dropPath), big, 0o644))
 				}
 				f.completeUnsealed(t, task)
-				origMain, err := os.ReadFile(filepath.Join(f.source, "main.go"))
-				testutil.FailErr(t, "read orig main", err)
+				beforeSource := snapshotProjectEntries(t, f.source)
 
 				svc := newMergeServiceForFixture(t, f)
 				if mutateDuring {
@@ -935,7 +934,10 @@ func TestLiveDropSpecialAndOversizedEntries(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), dropPath) {
 					t.Fatalf("PromoteOverlay err = %v, want path %q", err, dropPath)
 				}
-				assertFileHolds(t, filepath.Join(f.source, "main.go"), string(origMain))
+				afterSource := snapshotProjectEntries(t, f.source)
+				if !slices.Equal(beforeSource, afterSource) {
+					t.Fatalf("refused change modified project entries:\nbefore=%v\nafter =%v", beforeSource, afterSource)
+				}
 				gotTask, ok := f.queue.reads.Get(task.ID)
 				if !ok || gotTask.MergeStatus != api.WorkerMergeStatusPending {
 					t.Fatalf("task status = %v (ok=%v), want pending", gotTask, ok)
@@ -943,6 +945,47 @@ func TestLiveDropSpecialAndOversizedEntries(t *testing.T) {
 			})
 		}
 	}
+}
+
+func snapshotProjectEntries(t *testing.T, root string) []string {
+	t.Helper()
+	var entries []string
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		info, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		switch {
+		case info.Mode()&os.ModeSymlink != 0:
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			entries = append(entries, fmt.Sprintf("L:%s->%s", filepath.ToSlash(rel), target))
+		case info.IsDir():
+			entries = append(entries, fmt.Sprintf("D:%s", filepath.ToSlash(rel)))
+		default:
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			entries = append(entries, fmt.Sprintf("F:%s:%s", filepath.ToSlash(rel), string(raw)))
+		}
+		return nil
+	})
+	testutil.FailErr(t, "snapshot project entries", err)
+	slices.Sort(entries)
+	return entries
 }
 
 func TestLiveDropUnreadableEntryFailsClosedAndNamesPath(t *testing.T) {

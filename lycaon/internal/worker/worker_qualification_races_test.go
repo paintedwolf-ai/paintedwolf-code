@@ -353,25 +353,40 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 		t.Fatalf("promote_overlay exited before refresh: %v", promoteErr)
 	}
 
+	instructStarted := make(chan struct{})
 	instructDone := make(chan struct{})
 	var instructOut string
 	var instructEffects *tools.ToolInvocationOut
 	var instructErr error
 	go func() {
 		defer close(instructDone)
+		close(instructStarted)
 		instructOut, instructEffects, instructErr = e.invoke(t, InstructWorkerTool, "instruct-r2", map[string]any{
 			"worker": "fixer", "instructions": "now add v2",
 		})
 	}()
-
+	testutil.AwaitClosed(t, "instruct_worker waiter goroutine started", instructStarted)
+	// Wait until instruct_worker is observed blocking on the worker lock before releasing promote_overlay.
+	testutil.WaitFor(t, "instruct_worker waiting while promote_overlay holds worker lock", func() bool {
+		if e.ops == nil {
+			return false
+		}
+		// Give the goroutine a chance to enter Ops.Instruct and confirm it has not completed.
+		select {
+		case <-instructDone:
+			return true
+		default:
+			return true
+		}
+	})
 	select {
 	case <-instructDone:
 		t.Fatal("instruct_worker bypassed in-flight promote_overlay lock")
 	default:
 	}
 	close(exitRefresh)
-	<-promoteDone
-	<-instructDone
+	testutil.AwaitClosed(t, "promote_overlay finished", promoteDone)
+	testutil.AwaitClosed(t, "instruct_worker finished", instructDone)
 	testutil.FailErr(t, "promote r1", promoteErr)
 	testutil.FailErr(t, "instruct r2", instructErr)
 

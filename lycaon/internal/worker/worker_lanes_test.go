@@ -504,8 +504,12 @@ func (f laneRounds) release(t *testing.T, mode string, r1 *api.WorkerTask) {
 		testutil.FailErr(t, "resume removal", err)
 	}
 	wantRemoved := mode == "offline" || mode == "clean" || mode == "inherited"
-	if (n == 1) != wantRemoved {
-		t.Fatalf("release after clean round: %d, want removed=%v", n, wantRemoved)
+	wantN := 0
+	if wantRemoved {
+		wantN = 1
+	}
+	if n != wantN {
+		t.Fatalf("release after clean round: %d, want %d", n, wantN)
 	}
 }
 
