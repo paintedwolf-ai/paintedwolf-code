@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -364,16 +365,38 @@ func (j *SessionJobs) resolveStarted(reference string) (string, bool) {
 			}
 		}
 	} else if pid, err := strconv.Atoi(reference); err == nil && pid > 0 {
+		var ended *shellJob
 		for _, job := range j.started {
 			if job.publicID != pid {
 				continue
 			}
-			if job.process.PID == 0 || hostprocess.IsCurrent(job.process.Identity) || !hostprocess.ProcessExists(pid) {
+			// Another process can have the number only after the job's end.
+			if job.outcome == nil {
 				return job.handle, true
 			}
+			ended = job
+		}
+		if ended != nil && (ended.process.PID == 0 || !hostprocess.ProcessExists(pid)) {
+			return ended.handle, true
 		}
 	}
 	return "", false
+}
+
+// ResolveChild is Resolve for a program that waits: the number of a job the
+// program started names that job, whichever process has the number now.
+func (j *SessionJobs) ResolveChild(ctx context.Context, reference string) (string, error) {
+	if own, ok := ctx.Value(programJobsKey{}).(*programJobs); ok {
+		j.mu.Lock()
+		for _, job := range slices.Backward(own.launches) {
+			if job.publicID != 0 && strconv.Itoa(job.publicID) == reference {
+				j.mu.Unlock()
+				return job.handle, nil
+			}
+		}
+		j.mu.Unlock()
+	}
+	return j.Resolve(reference)
 }
 
 // unknownReference refuses a reference no job of this session answers to. A

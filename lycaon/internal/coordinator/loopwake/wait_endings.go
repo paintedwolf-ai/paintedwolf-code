@@ -95,10 +95,35 @@ func (e *waitEndings) takeOver(leaseID string) (awaitstore.Condition, bool) {
 func (e *waitEndings) overtaken(lease awaitstore.Lease) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.overtakenLocked(lease)
+}
+
+func (e *waitEndings) overtakenLocked(lease awaitstore.Lease) bool {
 	return slices.ContainsFunc(e.held, func(ending *waitEnding) bool {
 		return ending.lease.SessionID == lease.SessionID && (ending.lease.ID == lease.ID || ending.lease.ID == "") &&
 			(ending.status == "interrupted" || ending.status == "canceled")
 	})
+}
+
+// sessionWait is the wait that holds a session: armed, and no turn has gone on
+// without it.
+func (l *WaitSubscriptions) sessionWait(ctx context.Context, sessionID string) (awaitstore.Lease, bool, error) {
+	lease, armed, err := l.durableWaitStore().ForSession(ctx, sessionID)
+	if err != nil || !armed || l.endings.overtaken(lease) {
+		return awaitstore.Lease{}, false, err
+	}
+	return lease, true, nil
+}
+
+// endFor ends a wait for an event whose holder asks again after an error, so
+// the ending is not held here as well.
+func (l *WaitSubscriptions) endFor(ctx context.Context, lease awaitstore.Lease, winner awaitstore.Condition) (won bool, err error) {
+	l.endings.mu.Lock()
+	defer l.endings.mu.Unlock()
+	if l.endings.overtakenLocked(lease) {
+		return false, nil
+	}
+	return l.durableWaitStore().SettleLease(ctx, lease.ID, "resolved", winner)
 }
 
 // answeredEnding is an ending the store has answered.

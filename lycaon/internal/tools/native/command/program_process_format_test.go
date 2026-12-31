@@ -40,7 +40,7 @@ func TestNumericJobReferenceRefusesReusedKernelInstance(t *testing.T) {
 	}
 	process.Instance += "-stale"
 	jobs := &SessionJobs{started: map[string]*shellJob{
-		"owned": {handle: "owned", number: 1, publicID: process.PID, process: jobProcess{Identity: process, PID: process.PID}},
+		"owned": {handle: "owned", number: 1, publicID: process.PID, process: jobProcess{Identity: process, PID: process.PID}, outcome: &jobOutcome{}},
 	}}
 	if handle, err := jobs.Resolve(strconv.Itoa(process.PID)); err == nil {
 		t.Fatalf("stale PID resolved to %q", handle)
