@@ -577,14 +577,12 @@ describe("ScrollportMotion native input stopping at the range end", () => {
       touchFix.motion.tail.setTailPin(() => true);
       touchFix.motion.input.noteNativeInput("touch");
       vi.advanceTimersByTime(300);
-      touchFix.setScrollHeight(2400);
-      touchFix.motion.tail.onContentGrowth();
+      touchFix.setNaturalScrollHeight(2400, { notify: true });
       frames.flush(4, performance.now());
       expect(touchFix.viewport.scrollTop).toBe(1325);
 
       vi.advanceTimersByTime(350);
-      touchFix.setScrollHeight(2600);
-      touchFix.motion.tail.onContentGrowth();
+      touchFix.setNaturalScrollHeight(2600, { notify: true });
       frames.flush(4, performance.now());
       expect(touchFix.viewport.scrollTop).toBeGreaterThan(1325);
       unbindScrollportMotion(touchFix.host);
@@ -593,8 +591,7 @@ describe("ScrollportMotion native input stopping at the range end", () => {
       wheelFix.motion.tail.setTailPin(() => true);
       wheelFix.motion.input.noteNativeInput("wheel");
       vi.advanceTimersByTime(300);
-      wheelFix.setScrollHeight(2400);
-      wheelFix.motion.tail.onContentGrowth();
+      wheelFix.setNaturalScrollHeight(2400, { notify: true });
       frames.flush(4, performance.now());
       expect(wheelFix.viewport.scrollTop).toBeGreaterThan(1325);
       unbindScrollportMotion(wheelFix.host);
