@@ -4,7 +4,7 @@ import { LycaonApiError, lycaonFetch, lycaonJson, requireSuccessfulResponse } fr
 import { observeSourceOperationCompletion } from "./source-operation-completion.ts";
 import type { SourceOperationStatus } from "./types.ts";
 import type { VocabGroupMembers } from "./vocab-group.ts";
-import { type SOURCE_OPERATION_STATE_GROUPS, isSourceOperationStateStopped } from "./vocab-groups.generated.ts";
+import { type SOURCE_OPERATION_STATE_GROUPS, isSourceOperationStateRecoverable, isSourceOperationStateStopped } from "./vocab-groups.generated.ts";
 
 type StoppedState = VocabGroupMembers<typeof SOURCE_OPERATION_STATE_GROUPS, "stopped">;
 
@@ -42,7 +42,8 @@ export async function sourceOperationResult<T>(state: SourceOperationStatus): Pr
       },
     );
   }
-  if (state.state === "failed") {
+  // A finished operation that is neither stopped nor completed has failed.
+  if (isSourceOperationStateRecoverable(state.state)) {
     throw new LycaonApiError("The file operation failed.", undefined, "internal_error");
   }
   return state.result as T;
