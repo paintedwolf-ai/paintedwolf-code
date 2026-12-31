@@ -42,7 +42,8 @@ def route(source: dict, candidate: dict, registry: dict, feeds: dict, channel: s
     return [*steps, candidate]
 
 
-def plan(candidate: dict, registry: dict, snapshots: list[dict], anchors: list[dict] | None = None) -> dict:
+def plan(candidate: dict, registry: dict, snapshots: list[dict], anchors: list[dict] | None = None,
+         *, published: bool = False) -> dict:
     validate_binding(registry, candidate)
     anchors = anchors or []
     target = parse(candidate["version"])
@@ -56,11 +57,20 @@ def plan(candidate: dict, registry: dict, snapshots: list[dict], anchors: list[d
         if channel not in publication_channels(parse(source["version"]).channel):
             raise ValueError("stable feed contains a prerelease")
         feeds[channel, number] = snapshot
-    channels = [target.channel]
-    for secondary in release_channels()[target.channel]["also_publishes"]:
-        existing = feeds.get((secondary, candidate["update_keys"]["signing_generation"]))
-        if existing is None or compare(parse(existing["manifest"]["version"]), target) <= 0:
-            channels.append(secondary)
+    candidate_generation = candidate["update_keys"]["signing_generation"]
+    if published:
+        # Published rehearsals have no signing keys: use only channels already serving this version.
+        channels = [
+            channel for channel in [target.channel, *release_channels()[target.channel]["also_publishes"]]
+            if (existing := feeds.get((channel, candidate_generation))) is not None
+            and existing["manifest"]["version"] == candidate["version"]
+        ]
+    else:
+        channels = [target.channel]
+        for secondary in release_channels()[target.channel]["also_publishes"]:
+            existing = feeds.get((secondary, candidate_generation))
+            if existing is None or compare(parse(existing["manifest"]["version"]), target) <= 0:
+                channels.append(secondary)
     cases = {}
     excluded = []
     sources = [("automatic_baseline", None, snapshot) for snapshot in anchors]
