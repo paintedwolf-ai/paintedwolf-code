@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -77,32 +78,39 @@ func parseHTTPWaitPort(target *url.URL) (uint16, error) {
 	}
 }
 
-func validateConditionAuthority(conditions []awaitstore.Condition, tctx tools.ToolContext) error {
+// The lease records only the local ports named by its probes. A grant without
+// a port restriction covers each of them, but an empty lease grants nothing.
+func validatedProbePorts(conditions []awaitstore.Condition, tctx tools.ToolContext) ([]uint16, error) {
+	var ports []uint16
 	for _, condition := range conditions {
+		var port uint16
 		switch WaitTrigger(condition.Kind) {
 		case WaitTriggerTimer, WaitTriggerNextWorkerDone, WaitTriggerAllWorkersIdle, WaitTriggerOverlayPromote, WaitTriggerScanDone, WaitTriggerProcessDone, WaitTriggerWatchMatch, WaitTriggerProgramDone:
 			continue
 		case WaitTriggerPortReady:
-			if condition.Port == 0 {
-				return waitRequestReject(fmt.Errorf("port_ready requires a port from 1 to 65535"))
-			}
-			if !tctx.Local.LoopbackConnectGranted || !portCovered(tctx.Local.LoopbackConnectPorts, condition.Port) {
-				return &toolrejection.ToolReject{Code: policycode.SandboxTryLoopbackConnect, Data: map[string]any{"port": condition.Port}}
+			port = condition.Port
+			if port == 0 {
+				return nil, waitRequestReject(fmt.Errorf("port_ready requires a port from 1 to 65535"))
 			}
 		case WaitTriggerHTTPReady:
-			target, port, err := parseHTTPWaitTarget(condition.URL)
+			target, targetPort, err := parseHTTPWaitTarget(condition.URL)
 			if err != nil {
-				return waitRequestReject(err)
+				return nil, waitRequestReject(err)
 			}
 			if !egress.SyntacticLoopback(target.Hostname()) {
 				continue
 			}
-			if !tctx.Local.LoopbackConnectGranted || !portCovered(tctx.Local.LoopbackConnectPorts, port) {
-				return &toolrejection.ToolReject{Code: policycode.SandboxTryLoopbackConnect, Data: map[string]any{"port": port}}
-			}
+			port = targetPort
+		}
+		allowed := tctx.Local.LoopbackConnectPorts
+		if !tctx.Local.LoopbackConnectGranted || (len(allowed) > 0 && !slices.Contains(allowed, port)) {
+			return nil, &toolrejection.ToolReject{Code: policycode.SandboxTryLoopbackConnect, Data: map[string]any{"port": port}}
+		}
+		if !slices.Contains(ports, port) {
+			ports = append(ports, port)
 		}
 	}
-	return nil
+	return ports, nil
 }
 
 func rootSessionID(tctx tools.ToolContext) string {

@@ -1,0 +1,145 @@
+// Package questionrelations computes, when they are read, the question relations
+// (tasks, events, requirements), their detail relations and the time relations
+// (elapsed, calendar). Their vocabularies belong to questionledgers.
+package questionrelations
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/recordrelations"
+)
+
+// ErrGuardUnavailable is returned when an authoritative host guard fact
+// (such as WorkerCycleIsIdle or pending user input) is unavailable. A missing
+// authority never fabricates a met requirement.
+var ErrGuardUnavailable = errors.New("questionrelations: authoritative guard fact unavailable")
+
+// ErrGuardUndecided is returned by a guard whose records are readable but do not
+// settle the answer. The requirement then reads as unknown.
+var ErrGuardUndecided = errors.New("questionrelations: the host cannot tell yet")
+
+// GuardFacts provides the transaction-aware host guard predicates that
+// requirement readers evaluate inside the read snapshot.
+type GuardFacts struct {
+	// WorkerCycleIsIdle applies the coordinator's wake rule inside tx, including
+	// outcomes not delivered yet. Required for workers_idle; nil returns
+	// ErrGuardUnavailable.
+	WorkerCycleIsIdle func(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error)
+	// ResultCarriesOn reports, inside tx, whether the worker of each finished
+	// job works on by itself, so nothing waits on that result. A job absent
+	// from the answer has not finished, or its records cannot say. Required for
+	// worker tasks; nil returns ErrGuardUnavailable.
+	ResultCarriesOn func(ctx context.Context, tx *sql.Tx, jobIDs []string) (map[string]bool, error)
+	// HasPendingUserInput reports whether user input is waiting to be handled
+	// in sessionID, as tx sees it. Required for user_input; nil returns
+	// ErrGuardUnavailable.
+	HasPendingUserInput func(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error)
+}
+
+// ReaderContext holds the pinned authority, clock, and read transaction for
+// one statement evaluation. Every kind reader runs inside Tx so rows and
+// revisions come from one snapshot.
+type ReaderContext struct {
+	Tx     *sql.Tx
+	Reach  recordrelations.Reach
+	Guards GuardFacts
+	Now    func() time.Time
+	// DefaultZone is the host's IANA zone name, for calendar reads that name no
+	// zone. Empty means that the host does not say which zone it uses.
+	DefaultZone string
+}
+
+func (rc ReaderContext) nowUTC() time.Time {
+	if rc.Now != nil {
+		return rc.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (rc ReaderContext) sessionID() string {
+	return strings.TrimSpace(rc.Reach.Topology.SessionID)
+}
+
+func (rc ReaderContext) isWorker() bool {
+	return rc.Reach.Topology.IsWorker
+}
+
+type readScope func(context.Context, func(ReaderContext) error) error
+
+// BindReaders runs each relation inside the statement's read scope.
+func BindReaders(readers *recordrelations.Readers, within readScope) {
+	if readers == nil || within == nil {
+		return
+	}
+	readers.Tasks = bindReader(within, ReadTasks)
+	readers.Events = bindReader(within, ReadEvents)
+	readers.Requirements = bindReader(within, ReadRequirements)
+	readers.WorkerDetails = bindReader(within, complete(ReadWorkerDetails))
+	readers.ScanDetails = bindReader(within, complete(ReadScanDetails))
+	readers.DecisionDetails = bindReader(within, complete(ReadDecisionDetails))
+	readers.Elapsed = bindReader(within, complete(func(context.Context, ReaderContext, recordrelations.Request) ([]recordrelations.ElapsedRow, error) {
+		return ReadElapsed(), nil
+	}))
+	readers.Calendar = bindReader(within, complete(func(_ context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.CalendarRow, error) {
+		return ReadCalendar(rc, req)
+	}))
+}
+
+type relationReader[R any] func(context.Context, ReaderContext, recordrelations.Request) ([]R, []recordrelations.Incomplete, error)
+
+// complete adapts a reader that returns every row in scope or fails.
+func complete[R any](read func(context.Context, ReaderContext, recordrelations.Request) ([]R, error)) relationReader[R] {
+	return func(ctx context.Context, rc ReaderContext, req recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+		rows, err := read(ctx, rc, req)
+		return rows, nil, err
+	}
+}
+
+func bindReader[R any](
+	within readScope, read relationReader[R],
+) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+	return func(ctx context.Context, req recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+		var rows []R
+		var gaps []recordrelations.Incomplete
+		err := within(ctx, func(rc ReaderContext) error {
+			var err error
+			rows, gaps, err = read(ctx, rc, req)
+			return err
+		})
+		return rows, gaps, err
+	}
+}
+
+func stringFilter(req recordrelations.Request, col string) string {
+	if req.Equal == nil {
+		return ""
+	}
+	v, ok := req.Equal[col]
+	if !ok || v == nil {
+		return ""
+	}
+	s, ok := v.(string)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(s)
+}
+
+func optString[T ~string](s T) *T {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func nullStrPtr(ns sql.NullString) *string {
+	if !ns.Valid {
+		return nil
+	}
+	v := ns.String
+	return &v
+}

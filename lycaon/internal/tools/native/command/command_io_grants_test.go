@@ -13,9 +13,9 @@ func TestCommandIORedirectUsesReviewedWriteRoots(t *testing.T) {
 	// A nonexistent root exercises resolution without external filesystem writes.
 	root := filepath.Join(filepath.VolumeName(os.TempDir())+string(filepath.Separator), "approved-command-output", t.Name())
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{
-		{ID: "implement", Tools: map[string]bool{"write": true, "command": true, "verify": true}},
+		{ID: "implement", Tools: map[string]bool{"write": true, "command": true}},
 	})
-	for _, tool := range []string{"command", "verify"} {
+	for _, tool := range []string{"command"} {
 		for _, field := range []string{"stdout_to", "stderr_to"} {
 			t.Run(tool+"/"+field, func(t *testing.T) {
 				tc := testToolContext(t.TempDir())

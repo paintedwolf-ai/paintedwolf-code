@@ -36,11 +36,11 @@ x-paintedwolf-scenarios:
       patterns_list: '- `${overlay_dir}/blueprints/**`'
       profile: plan_writer
       tool: command
-  - id: verify_redirect
+  - id: piped_redirect
     vars:
       detail: bad args
       kind: redirect
       path: out.log
       patterns_list: '- `${overlay_dir}/blueprints/**`'
       profile: plan_writer
-      tool: verify
+      tool: command

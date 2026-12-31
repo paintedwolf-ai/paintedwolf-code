@@ -309,7 +309,7 @@ describe("tool-part-model", () => {
     );
     expect(shouldOmitToolPartFromTranscript(undefined, "task", chat)).toBe(false);
     expect(shouldOmitToolPartFromTranscript(undefined, "instruct_worker", chat)).toBe(false);
-    for (const name of ["summarize", "command", "verify"]) {
+    for (const name of ["summarize", "command"]) {
       expect(shouldOmitToolPartFromTranscript(undefined, name, chat)).toBe(true);
       expect(shouldOmitToolPartFromTranscript(undefined, name, { ...chat, shownInFlight: true })).toBe(false);
     }

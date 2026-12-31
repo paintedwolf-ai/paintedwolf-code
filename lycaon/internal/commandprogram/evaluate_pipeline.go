@@ -117,6 +117,7 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 	}
 	defer unblock()
 	results := make([]stageResult, len(stages))
+	ended := f.judgeStages(frames, pipes, results)
 	var wg sync.WaitGroup
 	for i := range stages {
 		wg.Add(1)
@@ -130,6 +131,9 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 			if stageInputs[i] != nil {
 				_ = stageInputs[i].closeScope()
 			}
+			if ended != nil {
+				close(ended[i])
+			}
 		}(i)
 	}
 	wg.Wait()
@@ -137,9 +141,32 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 	return f.settlePipeline(ctx, run, pipes, results)
 }
 
-func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*BytePipe, results []stageResult) error {
-	outcomes := make([]PipelineStageOutcome, len(results))
-	var stageErr error
+// judgeStages gives each stage of a program with checks its own record of
+// unhandled failures and the stages before it. The channels it returns close as
+// the stages end; it returns nil for a program without checks.
+func (f *frame) judgeStages(frames []*frame, pipes []*BytePipe, results []stageResult) []chan struct{} {
+	if len(f.e.ports.Checks.All()) == 0 {
+		return nil
+	}
+	enclosing := f.check
+	if f.failureHandled {
+		enclosing = nil
+	}
+	ended, scopes := make([]chan struct{}, len(frames)), make([]*checkScope, len(frames))
+	for i, stage := range frames {
+		ended[i], scopes[i] = make(chan struct{}), &checkScope{parent: enclosing}
+		stage.check, stage.failureHandled = scopes[i], false
+		if i > 0 {
+			stage.upstream = &upstreamStages{pipes: pipes[:i], results: results[:i], scopes: scopes[:i], ended: ended[:i]}
+		}
+	}
+	return ended
+}
+
+// stageOutcomes states what consecutive stages of a pipeline produced and the
+// first error among them. The last of them has no reader here to close it.
+func stageOutcomes(pipes []*BytePipe, results []stageResult) (outcomes []PipelineStageOutcome, stageErr error) {
+	outcomes = make([]PipelineStageOutcome, len(results))
 	for i, r := range results {
 		outcomes[i] = PipelineStageOutcome{ExecutionID: r.executionID, Result: r.result, RequiredInputComplete: true}
 		if i > 0 {
@@ -149,15 +176,20 @@ func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*Byte
 		// The native byte-endpoint exception never applies to an external
 		// producer; only the executor's own SIGPIPE classification may.
 		var executor ExecutorClosure
-		if i < len(pipes) && errors.As(r.cause, &executor) {
+		if i+1 < len(results) && errors.As(r.cause, &executor) {
 			outcomes[i].Closure = ExternalConsumerClosure(executor, r.executionID, results[i+1].executionID)
-		} else if i < len(pipes) && !r.external {
+		} else if i+1 < len(results) && !r.external {
 			outcomes[i].Closure = NativeConsumerClosure(pipes[i], r.cause, r.executionID, results[i+1].executionID)
 		}
 		if stageErr == nil && r.err != nil {
 			stageErr = r.err
 		}
 	}
+	return outcomes, stageErr
+}
+
+func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*BytePipe, results []stageResult) error {
+	outcomes, stageErr := stageOutcomes(pipes, results)
 	out, settleErr := SettlePipeline(run.inv.Identity.ExecutionID, outcomes, f.state.latch)
 	if ctx.Err() != nil && stageErr == nil {
 		stageErr = f.interrupt(ctx)

@@ -150,7 +150,7 @@ func newPipelineApprovalFixtureWith(t *testing.T, rules []settings.ApprovalRule,
 	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 
 	allowedTools := map[string]bool{
-		"command": true, "verify": true, "read": true, "write": true, "http_request": true,
+		"command": true, "read": true, "write": true, "http_request": true,
 	}
 	for _, tool := range extraTools {
 		allowedTools[tool] = true

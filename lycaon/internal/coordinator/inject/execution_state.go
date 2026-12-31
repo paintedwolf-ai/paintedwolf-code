@@ -22,7 +22,7 @@ func RenderExecutionStateMessage(ctx context.Context, renderer *prompts.InjectRe
 	if renderer == nil {
 		return api.Message{}
 	}
-	vars := executionStateVars(window, declared)
+	vars := executionStateVars(ctx, window, declared)
 	if vars == nil {
 		return api.Message{}
 	}
@@ -46,8 +46,8 @@ func RenderExecutionStateMessage(ctx context.Context, renderer *prompts.InjectRe
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted, ContentParts: parts}
 }
 
-func executionStateVars(window []api.Message, declared string) map[string]any {
-	projection := projectExecutionState(window, declared)
+func executionStateVars(ctx context.Context, window []api.Message, declared string) map[string]any {
+	projection := projectExecutionState(ctx, window, declared)
 	if len(projection.Operations) == 0 && !projection.Recovery {
 		return nil
 	}

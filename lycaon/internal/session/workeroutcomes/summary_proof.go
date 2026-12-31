@@ -18,7 +18,7 @@ func (m *Summaries) LiveProof(ctx context.Context, task *api.WorkerTask, message
 	if m.inspectEntries != nil {
 		entries, err = m.inspectEntries(ctx, task, nil)
 	}
-	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(messages, entries, workercompletion.SuggestedPaths(task), workercompletion.SourceRevision{})
+	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(ctx, messages, entries, workercompletion.SuggestedPaths(task), workercompletion.SourceRevision{})
 	if err = errors.Join(err, summaryErr); err != nil {
 		proof.WorkspaceDirty = true
 	}
@@ -32,7 +32,7 @@ func (m *Summaries) LiveProof(ctx context.Context, task *api.WorkerTask, message
 // A terminal worker's folder may already belong to a later round. Only
 // the committed observations can tie its receipts to the version checked.
 func (m *Summaries) committedProof(ctx context.Context, task *api.WorkerTask, messages []api.Message, projectDir string, report *api.WorkerChangeReport) (workercompletion.WorkerCompletionProof, workercompletion.WorkspaceChangeObservation) {
-	proof := workercompletion.BuildWorkerCompletionProof(messages, workercompletion.SourceRevision{})
+	proof := workercompletion.BuildWorkerCompletionProof(ctx, messages, workercompletion.SourceRevision{})
 	var err error
 	if report == nil {
 		err = workercompletion.ErrNoSettledObservation

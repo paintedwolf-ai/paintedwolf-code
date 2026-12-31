@@ -127,7 +127,7 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 	// Round 2 edits app.go and runs echo blueprint-ok in the same child conversation.
 	scripts.Push("implementer",
 		api.ToolCall{ID: "r2-write", Name: "command", Args: map[string]any{"command": "printf 'package app\\nvar Ready = true\\n' > app.go"}},
-		api.ToolCall{ID: "r2-test", Name: "command", Args: map[string]any{"command": "echo blueprint-ok", "verification": true}},
+		api.ToolCall{ID: "r2-test", Name: "command", Args: map[string]any{"command": "echo blueprint-ok | verify"}},
 		api.ToolCall{ID: "r2-done", Name: "complete_leg", Args: map[string]any{
 			"leg_status":     "complete",
 			"brief":          "Updated app.go and verified.",

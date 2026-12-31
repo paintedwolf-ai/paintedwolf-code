@@ -47,7 +47,7 @@ sizes:
         worker_tool_surfaces:
             implement:
                 cap: 44000
-                reason: Implementer carries sticky edit, command, verify, terminal, wait, and watch tools for concurrent job and readiness observation; scan, browser, secret, and watch_control schemas remain deferred or resource-implied.
+                reason: Implementer carries sticky edit, command, terminal, wait, and watch tools for concurrent job and readiness observation; scan, browser, secret, and watch_control schemas remain deferred or resource-implied.
         worker_personas:
             implementer:
                 cap: 36500

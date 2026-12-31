@@ -20,7 +20,3 @@ x-paintedwolf-scenarios:
   - id: default
     vars:
       tool: command
-  - id: verify_forms
-    tool: verify
-    vars:
-      tool: verify

@@ -45,7 +45,7 @@ func TestPackageBoundaryRejectsAuthorityThatWouldEscapeFirstRun(t *testing.T) {
 }
 
 func TestPackageReadAccessRequiresSuccessfulExplicitPreflight(t *testing.T) {
-	for _, tool := range []string{"command", "verify", "terminal_open", "catalog_tool"} {
+	for _, tool := range []string{"command", "terminal_open", "catalog_tool"} {
 		for _, approved := range []bool{false, true} {
 			t.Run(tool+"/approved="+fmt.Sprint(approved), func(t *testing.T) {
 				path := filepath.Join(t.TempDir(), "cacert.pem")
