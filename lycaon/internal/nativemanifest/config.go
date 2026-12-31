@@ -16,7 +16,6 @@ const (
 	BatchShared       = "shared"
 	BatchSameTool     = "same_tool"
 	TurnOrderNormal   = "normal"
-	TurnOrderLate     = "late"
 	TurnOrderTerminal = "terminal"
 )
 
@@ -38,7 +37,6 @@ const (
 	ResourceFactCommandJobs = "command_jobs"
 	ResourceFactTerminals   = "terminals"
 	ResourceFactPages       = "pages"
-	ResourceFactHeldCalls   = "held_calls"
 	ResourceFactWatches     = "watches"
 )
 
@@ -70,8 +68,6 @@ type Config struct {
 	// RetiredToolClasses declares the classes a retired tool held when a
 	// published build shipped it, so replayed rows keep their meaning.
 	RetiredToolClasses map[string][]string `yaml:"retired_tool_classes"`
-	// DetachAfterBudget names read-only tools whose call may outlive its foreground wait.
-	DetachAfterBudget []string `yaml:"detach_after_budget"`
 	// MutatesPath names tools that write a path their own arguments declare.
 	MutatesPath []string `yaml:"mutates_path"`
 	// MutatesContent names tools whose arguments carry authored file content.
@@ -318,7 +314,7 @@ func (c Config) ValidateApprovalReversibility() error {
 
 func validResourceFact(value string) bool {
 	switch value {
-	case ResourceFactCommandJobs, ResourceFactTerminals, ResourceFactPages, ResourceFactHeldCalls, ResourceFactWatches:
+	case ResourceFactCommandJobs, ResourceFactTerminals, ResourceFactPages, ResourceFactWatches:
 		return true
 	default:
 		return false
@@ -460,7 +456,7 @@ func validExecutionCapability(value string) bool {
 
 func validTurnOrder(value string) bool {
 	switch value {
-	case TurnOrderNormal, TurnOrderLate, TurnOrderTerminal:
+	case TurnOrderNormal, TurnOrderTerminal:
 		return true
 	default:
 		return false
@@ -619,26 +615,6 @@ func (c Config) ValidateSurveyNeutral(known func(string) bool) error {
 // ValidateBoundedInProcess checks known tool names and uniqueness.
 func (c Config) ValidateBoundedInProcess(known func(string) bool) error {
 	return validateToolList("bounded_in_process", c.BoundedInProcess, known)
-}
-
-// ValidateDetachAfterBudget checks known tool names and that each is read-only:
-// an attempted or journaled effect cannot outlive the turn that records it.
-func (c Config) ValidateDetachAfterBudget(known func(string) bool) error {
-	if err := validateToolList("detach_after_budget", c.DetachAfterBudget, known); err != nil {
-		return err
-	}
-	var bad []string
-	for _, tool := range c.DetachAfterBudget {
-		tool = strings.TrimSpace(tool)
-		if c.Lifecycle[tool] != LifecycleReadOnly {
-			bad = append(bad, tool)
-		}
-	}
-	if len(bad) > 0 {
-		sort.Strings(bad)
-		return fmt.Errorf("detach_after_budget entries must be read_only: %s", strings.Join(bad, ", "))
-	}
-	return nil
 }
 
 func validateToolArg(field string, entries map[string]string, known func(string) bool) error {

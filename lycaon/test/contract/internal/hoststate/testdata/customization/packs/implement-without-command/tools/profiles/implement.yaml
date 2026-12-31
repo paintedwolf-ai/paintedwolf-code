@@ -40,8 +40,6 @@ tools:
   terminal_read: true
   terminal_snapshot: true
   terminal_close: sticky
-  held_result: true
-  held_stop: true
   wait: sticky
 deny_tools:
   - plan_from_blueprint

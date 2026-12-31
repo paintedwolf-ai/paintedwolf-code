@@ -33,7 +33,7 @@ func TestAcquiredResourcesDisposeWhenSessionBindingFails(t *testing.T) {
 	if runtime.Processes == nil || runtime.Calls == nil || runtime.Pages == nil || runtime.Preview == nil {
 		t.Fatal("expected acquired interaction resources")
 	}
-	for _, want := range []string{"background-processes", "held-calls", "browser-pages", "preview"} {
+	for _, want := range []string{"background-processes", "browser-pages", "preview"} {
 		if !lifetime.tracked[want] {
 			t.Fatalf("resource %q was not registered for disposal (tracked=%v)", want, lifetime.tracked)
 		}

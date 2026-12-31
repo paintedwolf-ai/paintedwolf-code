@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -45,7 +44,6 @@ type Nudges interface {
 }
 type Service struct {
 	Background   *bgprocess.Registry
-	Held         *heldcall.Registry
 	Verification Verification
 	ToolPolicy   ToolPolicy
 	Guidance     Guidance
@@ -143,11 +141,4 @@ func (s *Service) HasActionableWatches(ctx context.Context, sessionID string) bo
 	}
 	ok, _ := watch.HasActionableWatches(ctx, s.watches, watch.SessionOwner(sessionID))
 	return ok
-}
-func (s *Service) Run(ctx context.Context, spec heldcall.Spec, fn heldcall.Func) (heldcall.Outcome, error) {
-	if s.Held == nil {
-		settled := fn(ctx)
-		return heldcall.Outcome{Settled: &settled}, nil
-	}
-	return s.Held.Run(ctx, spec, fn)
 }

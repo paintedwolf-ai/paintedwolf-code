@@ -94,6 +94,15 @@ fallback_title_keys:
   - refs
 
 retired_tools:
+  held_result:
+    label: "Read held result"
+    title_fallback: "Held tool call"
+    activity: {headline: "reading files", salience: incidental, role: investigation}
+    noun: path
+  held_stop:
+    label: "Held call"
+    title_fallback: "Held tool call"
+    activity: {headline: "reading files", salience: incidental, role: investigation}
   parse_evaluation:
     label: "Parse evaluation"
     activity: {headline: "analyzing output", salience: supporting, role: investigation}
@@ -184,19 +193,6 @@ tools:
     title_keys: [brief]
     running_label: "Reporting round outcome…"
     activity: {headline: "delegating work", salience: primary, role: coordination}
-  held_result:
-    label: "Read held result"
-    title_keys: []
-    running_label: "Reading a held call…"
-    activity: {headline: "reading files", salience: incidental, role: investigation}
-    title_fallback: "Held tool call"
-    noun: path
-  held_stop:
-    label: "Held call"
-    title_keys: []
-    running_label: "Stopping a held call…"
-    activity: {headline: "reading files", salience: incidental, role: investigation}
-    title_fallback: "Held tool call"
   capture_page:
     label: "Capture page"
     title_keys: [caption, url, project_dir]

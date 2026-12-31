@@ -161,8 +161,6 @@ func contains(items []string, item string) bool {
 var schemaOnlyTools = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "command", Reason: "host shell; registered at serve boot, not native manifest"},
 	{Call: "check", Finding: "violation", Key: "command_output", Reason: "background command companion; registered at serve boot"},
-	{Call: "check", Finding: "violation", Key: "held_result", Reason: "held call companion; registered at serve boot"},
-	{Call: "check", Finding: "violation", Key: "held_stop", Reason: "held call companion; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "fetch_url", Reason: "web research; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "request_decision", Reason: "worker decision escalation; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "message_coordinator", Reason: "worker note to its coordinator; registered at serve boot"},

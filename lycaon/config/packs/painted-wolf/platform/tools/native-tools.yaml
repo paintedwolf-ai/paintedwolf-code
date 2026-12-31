@@ -852,5 +852,6 @@ ask_allowed:
   - workflow_catalog_summaries
   - workflow_transition
 
+# Tools whose arguments can be cut into several complete calls.
 chunkable_payload:
   - code_rewrite

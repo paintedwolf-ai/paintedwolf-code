@@ -161,7 +161,6 @@ func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]to
 		cfg.ValidateToolClasses,
 		cfg.ValidateBoundedInProcess,
 		cfg.ValidateChunkablePayload,
-		cfg.ValidateDetachAfterBudget,
 		cfg.ValidateSessionScope,
 		cfg.ValidateSocketArg,
 		cfg.ValidateCommandActivity,
@@ -289,9 +288,6 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 	}
 	if row.SurveyNeutral {
 		b.WriteString(", SurveyNeutral: true")
-	}
-	if row.DetachAfterBudget {
-		b.WriteString(", DetachAfterBudget: true")
 	}
 	if row.SessionScope != "" {
 		scope, err := sessionScopeConstant(row.SessionScope)
@@ -519,8 +515,6 @@ func turnOrderConstant(value string) (string, error) {
 	switch value {
 	case "", nativemanifest.TurnOrderNormal:
 		return "TurnOrderNormal", nil
-	case nativemanifest.TurnOrderLate:
-		return "TurnOrderLate", nil
 	case nativemanifest.TurnOrderTerminal:
 		return "TurnOrderTerminal", nil
 	default:

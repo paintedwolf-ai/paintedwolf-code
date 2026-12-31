@@ -393,30 +393,21 @@ func seedAgentUpgradeNoticeSessions(t *testing.T, ctx context.Context, dir, dbPa
 	return ctx, sess.ID, ordinary.ID
 }
 
-func TestAgentEnabledNudgeSeparatesHeldCallsFromRunningCommands(t *testing.T) {
+func TestAgentEnabledNudgeStatesRunningCommands(t *testing.T) {
 	cases := []struct {
 		name            string
 		presence        toolcontract.ResourcePresence
 		wantRunningJobs bool
-		wantHeldCalls   bool
 	}{
 		{
-			name:            "held_calls_only",
-			presence:        toolcontract.ResourcePresence{HeldCalls: true},
+			name:            "nothing_running",
+			presence:        toolcontract.ResourcePresence{},
 			wantRunningJobs: false,
-			wantHeldCalls:   true,
 		},
 		{
 			name:            "running_commands_only",
 			presence:        toolcontract.ResourcePresence{CommandJobs: true},
 			wantRunningJobs: true,
-			wantHeldCalls:   false,
-		},
-		{
-			name:            "both",
-			presence:        toolcontract.ResourcePresence{CommandJobs: true, HeldCalls: true},
-			wantRunningJobs: true,
-			wantHeldCalls:   true,
 		},
 	}
 
@@ -443,10 +434,6 @@ func TestAgentEnabledNudgeSeparatesHeldCallsFromRunningCommands(t *testing.T) {
 
 			if got, _ := gotVars["has_running_jobs"].(bool); got != tc.wantRunningJobs {
 				t.Fatalf("has_running_jobs = %v, want %v (vars=%+v)", got, tc.wantRunningJobs, gotVars)
-			}
-			gotHeld, hasKey := gotVars["has_held_calls"].(bool)
-			if !hasKey || gotHeld != tc.wantHeldCalls {
-				t.Fatalf("has_held_calls = (%v, present=%v), want %v (vars=%+v)", gotHeld, hasKey, tc.wantHeldCalls, gotVars)
 			}
 		})
 	}

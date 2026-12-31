@@ -54,7 +54,7 @@ import (
 func (b *serveBuilder) wireRuntimeServices() error {
 	b.events.Publisher.Board = b.boards.Snapshot
 	b.interactions = *interactions.New(b.events.Publisher, b.startup.resources)
-	if err := b.interactions.Build(b.sessions.Manager.Processes.HandleCommandCompletion, b.sessions.Manager.Processes.HandleCommandRefusal, b.sessions.Manager.Processes.HandleHeldCallSettled, b.sessions.Manager.Processes.Runs, b.sessions.Manager.Resources.RegisterCleanup); err != nil {
+	if err := b.interactions.Build(b.sessions.Manager.Processes.HandleCommandCompletion, b.sessions.Manager.Processes.HandleCommandRefusal, b.sessions.Manager.Processes.Runs, b.sessions.Manager.Resources.RegisterCleanup); err != nil {
 		return err
 	}
 	b.execution.Host.Commands.SetBackgroundRegistry(b.interactions.Processes)
@@ -63,7 +63,6 @@ func (b *serveBuilder) wireRuntimeServices() error {
 	}
 	b.sessions.Manager.SetBackgroundRegistry(b.interactions.Processes)
 	wireProcessOutputWatchProducer(b, b.watchStore())
-	b.sessions.Manager.SetHeldCalls(b.interactions.Calls)
 	b.sessions.Manager.SetPageRegistry(b.interactions.Pages)
 	if err := b.interactions.RegisterTools(b.execution.Host.Registry, b.boards.BrowserPool, b.boards.Progress); err != nil {
 		return err

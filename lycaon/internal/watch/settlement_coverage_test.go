@@ -35,7 +35,7 @@ func TestArmedLeaseWakeTimeoutRecoveryAndErrorFormatting(t *testing.T) {
 		t.Fatalf("job destination = %q, want job", jobOwner.Destination())
 	}
 
-	// 1. Armed lease resolved when RecordProcessDone matches selected watch.
+	// 1. Armed lease resolved when RecordProcessCompletion matches selected watch.
 	w1, err := store.Register(t.Context(), watch.RegisterRequest{
 		Owner:        owner,
 		InvocationID: "inv-w1",
@@ -60,7 +60,7 @@ func TestArmedLeaseWakeTimeoutRecoveryAndErrorFormatting(t *testing.T) {
 	if !park1.Parked {
 		t.Fatal("expected lease-1 to park")
 	}
-	_, err = store.RecordProcessDone(t.Context(), "sess-1", watch.ProcessCompletionFact{
+	_, err = store.RecordProcessCompletion(t.Context(), "sess-1", watch.ProcessCompletionFact{
 		OccurrenceID: "occ-cmd-1",
 		Handle:       "cmd-1",
 		Outcome:      "satisfied",
