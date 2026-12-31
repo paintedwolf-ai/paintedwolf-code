@@ -10,6 +10,34 @@ import (
 	"database/sql"
 )
 
+const deleteWorkerPresentationsFromSessionOrd = `-- name: DeleteWorkerPresentationsFromSessionOrd :exec
+DELETE FROM worker_result_presentations
+WHERE result_id IN (
+    SELECT p.result_id
+    FROM worker_jobs j
+    JOIN worker_results r ON r.worker_job_id = j.id
+    JOIN worker_result_presentations p ON p.result_id = r.id
+    JOIN messages m ON m.session_id = j.parent_session_id
+    WHERE j.parent_session_id = ?1 AND m.ord >= ?2
+    GROUP BY p.result_id
+    HAVING MAX(m.id = p.notice_id
+            OR (p.lease_id != '' AND m.worker_job_id = j.id AND m.worker_summary_json != '')) = 1
+       AND COALESCE(MAX(json_extract(NULLIF(m.tool_result_json, ''), '$.dispatch.worker_id') = j.id), 0) = 0
+)
+`
+
+type DeleteWorkerPresentationsFromSessionOrdParams struct {
+	ParentSessionID sql.NullString `json:"parent_session_id"`
+	Ord             int64          `json:"ord"`
+}
+
+// A rewound message showed nothing: its result is owed again. A result whose
+// worker was dispatched in the removed range stays settled with that work.
+func (q *Queries) DeleteWorkerPresentationsFromSessionOrd(ctx context.Context, arg DeleteWorkerPresentationsFromSessionOrdParams) error {
+	_, err := q.db.ExecContext(ctx, deleteWorkerPresentationsFromSessionOrd, arg.ParentSessionID, arg.Ord)
+	return err
+}
+
 const insertWorkerResultPresentation = `-- name: InsertWorkerResultPresentation :exec
 INSERT INTO worker_result_presentations(result_id, output_id, notice_id, lease_id)
 VALUES (?1, ?2, ?3, ?4)
