@@ -761,3 +761,87 @@ func TestScalarVsAggregateMinMaxRecordCredit(t *testing.T) {
 		})
 	}
 }
+
+func multilineRecordFixture(t *testing.T) *programtest.Fixture {
+	t.Helper()
+	return wireRecordsSQLiteFixture(t, &recordrelations.Readers{
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
+			return []recordrelations.MessagesRow{
+				{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "first line\nsecond line"},
+			}, nil, nil
+		},
+	})
+}
+
+const multilineRecordQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
+const multilineRecordOutput = "m1|first line\nsecond line\n"
+
+func TestRepeatedRecordRedirectPreservesCutAcrossPipeOrder(t *testing.T) {
+	const pipe = multilineRecordQuery + " | wc -l"
+	const redirect = multilineRecordQuery + " > saved.txt"
+	for _, tc := range []struct {
+		name, script string
+		credited     bool
+	}{
+		{"pipe first", pipe + "; " + redirect, false},
+		{"redirect first", redirect + "; " + pipe, false},
+		{"also shown", pipe + "; " + redirect + "; " + multilineRecordQuery, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := multilineRecordFixture(t)
+			out, delivered := runRecordsCommand(t, f, tc.script)
+			saved, err := os.ReadFile(filepath.Join(f.Dir, "saved.txt"))
+			testutil.FailErr(t, "read redirected record", err)
+			if string(saved) != multilineRecordOutput || strings.TrimSpace(strings.TrimSuffix(out.Stdout, multilineRecordOutput)) != "2" {
+				t.Fatalf("redirected bytes %q, pipeline stdout %q", saved, out.Stdout)
+			}
+			reason, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string, string) bool { return true })
+			if tc.credited {
+				if ok || len(delivered) != 1 || delivered[0].SourceDelivery == nil || delivered[0].SourceDelivery.Source.SourceID != "record:messages/m1" || !strings.HasSuffix(out.Stdout, multilineRecordOutput) {
+					t.Fatalf("stdout %q deliveries %+v, uncredited %+v (%v)", out.Stdout, delivered, reason, ok)
+				}
+			} else if len(delivered) != 0 || !ok || reason.Reason != "cut" {
+				t.Fatalf("deliveries %+v, uncredited %+v (%v), want cut", delivered, reason, ok)
+			}
+		})
+	}
+}
+
+func TestDeliveredRecordReceiptFailureDoesNotReportCut(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		failReceipt bool
+		wantLinks   int
+	}{
+		{"linked", false, 1},
+		{"owner committed before receipt fault", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := multilineRecordFixture(t)
+			sessions := store.NewSQL(f.Database)
+			sessions.SetDataDir(t.TempDir())
+			f.Runtime.SourceObserver = sessions.Evidence
+			if tc.failReceipt {
+				_, err := f.Database.ExecContext(t.Context(), `CREATE TRIGGER reject_delivery BEFORE INSERT ON invocation_program_deliveries
+					BEGIN SELECT RAISE(ABORT, 'delivery receipt fault'); END`)
+				testutil.FailErr(t, "install receipt fault", err)
+			}
+			out, _ := runRecordsCommand(t, f, multilineRecordQuery)
+			ledger, err := sessions.Evidence.LoadLedger(t.Context(), f.Session)
+			testutil.FailErr(t, "reload owner evidence", err)
+			fact := ledger.Handles["recall#1"].SourceDelivery
+			if out.Stdout != multilineRecordOutput || fact == nil || fact.Source.SourceID != "record:messages/m1" {
+				t.Fatalf("stdout %q, durable evidence %+v", out.Stdout, ledger.Handles)
+			}
+			var links int
+			err = f.Database.QueryRowContext(t.Context(), `SELECT count(*) FROM invocation_program_deliveries WHERE source_owner_ref = ?`, "recall#1").Scan(&links)
+			testutil.FailErr(t, "read delivery receipts", err)
+			if links != tc.wantLinks {
+				t.Fatalf("owner receipt count %d, want %d", links, tc.wantLinks)
+			}
+			if reason, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string, string) bool { return true }); ok {
+				t.Fatalf("fully delivered record marked uncredited %+v", reason)
+			}
+		})
+	}
+}
