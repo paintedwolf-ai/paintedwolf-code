@@ -293,7 +293,7 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 
 // assertScopedListStaysCompact lists a scan whose one readable finding carries
 // guidance and target paths; the list shows none of them.
-func assertScopedListStaysCompact(t *testing.T, sqlStore *scanbase.SQLStore, views ResultViews, tctx tools.ToolContext, coord *scanbase.Coordinator, root string, findings []api.SecurityFinding, at time.Time) {
+func assertScopedListStaysCompact(t *testing.T, sqlStore *scanbase.SQLStore, views ResultViews, tctx tools.ToolContext, coord *scanbase.CoordinatorImpl, root string, findings []api.SecurityFinding, at time.Time) {
 	t.Helper()
 	ctx := t.Context()
 	testutil.FailErr(t, "insert compact scan", sqlStore.Runs.Insert(ctx, api.CodeScan{
