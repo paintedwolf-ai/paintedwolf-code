@@ -99,6 +99,7 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 	plan := plantest.New(t, plantest.Deps(records))
 	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{
 		Queue:         services.Queue,
+		Tasks:         services.Queue.reads,
 		Agents:        orchestrationtest.Registry(t),
 		Workers:       DefaultWorkersConfig(),
 		WorkerRecords: records,

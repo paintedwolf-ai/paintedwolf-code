@@ -84,7 +84,7 @@ func requireCatalogDecision(t *testing.T, anchor string, gc *oar.GuardContext, c
 
 func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 	sess := &api.Session{ID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), AgentType: "coordinator", Posture: api.SessionPostureBuild}
-	deps := workeradmission.WorkerCycleGuardDeps{Workers: workertest.NewQueue(t, 8, sess.ProjectID, sess.ID)}
+	deps := workeradmission.WorkerCycleGuardDeps{Workers: workertest.NewTasks(t, 8, sess.ProjectID, sess.ID)}
 	unreadable := errors.New("unreadable")
 	for _, tc := range []struct {
 		name        string

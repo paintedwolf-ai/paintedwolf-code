@@ -29,6 +29,7 @@ import (
 // TaskToolDeps wires the native task spawn tool.
 type TaskToolDeps struct {
 	Queue            WorkerQueue
+	Tasks            *TaskReads
 	Agents           orchestration.AgentRegistry
 	Workers          WorkersConfig
 	ComposePrompt    func(ctx context.Context, tctx tools.ToolContext, agentType string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error)
@@ -57,11 +58,11 @@ type ReviewBinder interface {
 
 // IdentityResolver reads the same sources at admission and again at execution.
 func (d TaskToolDeps) IdentityResolver() workeradmission.TaskIdentityResolver {
-	return workeradmission.TaskIdentityResolver{
-		WorkflowWork: d.resolveWorkflowWork,
-		Result:       d.WorkerRecords.Result,
-		ReadTask:     d.Queue.ReadTask,
+	r := workeradmission.TaskIdentityResolver{WorkflowWork: d.resolveWorkflowWork}
+	if d.WorkerRecords != nil && d.Tasks != nil {
+		r.Result, r.ReadTask = d.WorkerRecords.Result, d.Tasks.ReadTask
 	}
+	return r
 }
 
 func (d TaskToolDeps) resolveWorkflowWork(ctx context.Context, sessionID, workID string) (spawn.WorkflowWork, bool, error) {
