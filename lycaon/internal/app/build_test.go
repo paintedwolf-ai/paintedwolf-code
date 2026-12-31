@@ -453,8 +453,9 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	var notifiedParents []string
 	quiet.Now = func() time.Time { return now }
 	quiet.After = 2 * time.Minute
-	quiet.Notify = func(_ context.Context, parentID string, _ kick.WorkerRoundNoticeFacts) {
+	quiet.Notify = func(_ context.Context, parentID string, _ kick.WorkerRoundNoticeFacts) error {
 		notifiedParents = append(notifiedParents, parentID)
+		return nil
 	}
 	quiet.Check(t.Context()) // prime start window
 	now = now.Add(3 * time.Minute)

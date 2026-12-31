@@ -17,9 +17,9 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -1177,7 +1177,7 @@ func checkWW04WorkerDecisionAndFailureRetry(t *testing.T, base time.Time) {
 
 	// Close worker decision: Inspect reflects closed status without losing pending match evidence.
 	child := owner.SessionID + ":scout"
-	testutil.FailErr(t, "answer worker decision", sessiondecisions.NewSQL(store.db).Clear(t.Context(), child))
+	testutil.FailErr(t, "answer worker decision", db.New(store.db).DeleteWorkerDecision(t.Context(), child))
 	testutil.FailErr(t, "tell the watches", store.RecordWorkerDecisions(t.Context(), child))
 	closedView, err := store.Inspect(t.Context(), owner, decWatch.Handle)
 	testutil.FailErr(t, "inspect closed decision", err)
