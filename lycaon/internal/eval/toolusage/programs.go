@@ -58,7 +58,11 @@ func programStages(ctx context.Context, rawArgs json.RawMessage) []programStage 
 	}
 	defer func() { _ = snapshot.Close() }()
 	var out []programStage
-	commandsurface.WalkSimpleCommands(snapshot.Plan.Statements, func(command commandsurface.SimpleCommand) {
+	commandsurface.WalkPlan(snapshot.Plan.Statements, commandsurface.PlanVisitor{Command: func(node commandsurface.CommandNode) {
+		command, ok := node.(commandsurface.SimpleCommand)
+		if !ok {
+			return
+		}
 		fields := make(commandprogram.Fields, len(command.Words))
 		for i, word := range command.Words {
 			fields[i].Value = writtenWord(args.Command, word)
@@ -66,7 +70,7 @@ func programStages(ctx context.Context, rawArgs json.RawMessage) []programStage 
 		if stage, ok := bindStage(ctx, fields); ok {
 			out = append(out, stage)
 		}
-	})
+	}})
 	return out
 }
 

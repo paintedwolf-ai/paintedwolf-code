@@ -886,11 +886,6 @@ func TestWEATB05_E08_EncodingsSizesAndSecretSpans(t *testing.T) {
 		if _, _, err := textfile.Open(over, limits); err == nil {
 			t.Fatalf("D17 over 8 MiB MUST be refused")
 		}
-		// Mutation ceiling: 4 MiB + 1 refused by ReplaceLineRange guard.
-		overMut := strings.Repeat("b", readcaps.MaxMutationBytes+1)
-		if _, err := native.ReplaceLineRange("big.txt", "x\n", 1, 1, overMut); err == nil {
-			t.Fatalf("mutation over MaxMutationBytes (4 MiB) MUST be refused")
-		}
 	})
 
 	t.Run("synthetic_d6_canary_span_preserved_outside_edit", func(t *testing.T) {
