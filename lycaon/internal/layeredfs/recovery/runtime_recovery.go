@@ -206,7 +206,7 @@ func (c *Coordinator) RecoverWorkerRuntime(ctx context.Context, workerID string)
 		if ident.ViewID == j.ViewID && ident.BackingDir != "" {
 			backing = ident.BackingDir
 		}
-		if _, _, sErr := settleRecordedIdentity(ctx, c, ident); sErr != nil {
+		if _, _, sErr := settleRecordedIdentity(ctx, c, ident, j.ViewID); sErr != nil {
 			report.Disposition, report.Reason, report.Err = RuntimeUnresolved, ReasonUnresolvedSettlement, sErr
 			return report
 		}

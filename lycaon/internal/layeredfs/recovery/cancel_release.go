@@ -81,9 +81,9 @@ func cancelAndRelease(ctx context.Context, c *Coordinator, req CancelReleaseRequ
 		return nil, err
 	}
 
-	receipt, err := settleMountAndAdapterRelease(ctx, c, req, viewID, backingDir, hasIdent, ident)
-	if err != nil {
-		return nil, err
+	receipt, releaseErr := releaseAndForgetView(ctx, c, req, viewID, backingDir, hasIdent, ident, "claim-view-"+viewID)
+	if !receipt.Settled {
+		return nil, releaseErr
 	}
 	result := &CancelReleaseResult{
 		WorkerID:              req.WorkerID,
@@ -95,16 +95,8 @@ func cancelAndRelease(ctx context.Context, c *Coordinator, req CancelReleaseRequ
 		SettledProcesses:      procRec,
 	}
 
-	if c.cfg.GitManager != nil {
-		if err := c.cfg.GitManager.ReleaseView(viewID); err != nil {
-			return nil, err
-		}
-	}
-	if err := c.ReleaseClaim("claim-view-" + viewID); err != nil {
-		return result, err
-	}
-	if err := forgetSettledView(c, req.WorkerID, viewID); err != nil {
-		return result, err
+	if releaseErr != nil {
+		return result, releaseErr
 	}
 
 	if err := c.RecordTransition(req.WorkerID, viewID, PhaseRelease, StateCommitted, j.LastPublishedCheckpointID, "cancel_and_release", nil, false); err != nil {
@@ -189,6 +181,35 @@ func captureOrPreserveBeforeRelease(
 		return nil, rec, nil
 	}
 	return nil, nil, nil
+}
+
+// releaseAndForgetView releases a view this process may still serve, then its private Git, and only
+// then drops claims and the view's records. A step that fails keeps the identity a retry needs. The
+// receipt is settled once the view itself is gone, also when a later step failed.
+func releaseAndForgetView(
+	ctx context.Context,
+	c *Coordinator,
+	req CancelReleaseRequest,
+	viewID, backingDir string,
+	hasIdent bool,
+	ident MountIdentityRecord,
+	claims ...string,
+) (adapter.ReleaseReceipt, error) {
+	receipt, err := settleMountAndAdapterRelease(ctx, c, req, viewID, backingDir, hasIdent, ident)
+	if err != nil {
+		return receipt, err
+	}
+	if c.cfg.GitManager != nil {
+		if err := c.cfg.GitManager.ReleaseView(viewID); err != nil {
+			return receipt, err
+		}
+	}
+	for _, claim := range claims {
+		if err := c.ReleaseClaim(claim); err != nil {
+			return receipt, err
+		}
+	}
+	return receipt, forgetSettledView(c, req.WorkerID, viewID)
 }
 
 // settleMountAndAdapterRelease releases a view this process serves through its adapter. A view
