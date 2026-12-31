@@ -137,7 +137,7 @@ export function DetectionsPanel(props: Props) {
       onSuccess: (updated) => {
         setPacks((prev) => prev.map((p) => (p.id === pack.id ? updated : p)));
       },
-      onError: () => {
+      rollback: () => {
         setPacks((prev) => prev.map((p) => (p.id === pack.id ? pack : p)));
       },
       onFinally: () => {

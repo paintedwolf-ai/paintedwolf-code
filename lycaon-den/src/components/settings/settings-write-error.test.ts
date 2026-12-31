@@ -341,6 +341,33 @@ describe("createSettingsWriter", () => {
     expect(reloadClosed).toHaveBeenCalledTimes(1);
   });
 
+  it("rolls host data back only on the connection the failed write used, but always tells the caller", async () => {
+    registerNoticePublisher(createNoticeStore());
+    let currentClient = { id: "conn-1" };
+    let reject!: (err: Error) => void;
+    const calls: string[] = [];
+
+    await createRoot(async (dispose) => {
+      const writer = createSettingsWriter({ client: () => currentClient, showInline: vi.fn() });
+      const start = (name: string) => writer.run({
+        setting: "Review settings",
+        write: () => new Promise((_, rej) => { reject = rej; }),
+        onError: () => { calls.push(`${name} error`); },
+        rollback: () => { calls.push(`${name} rollback`); },
+      });
+      const same = start("same");
+      reject(new Error("refused"));
+      await same;
+      const replaced = start("replaced");
+      currentClient = { id: "conn-2" };
+      reject(new Error("refused"));
+      await replaced;
+      dispose();
+    });
+
+    expect(calls).toEqual(["same error", "same rollback", "replaced error"]);
+  });
+
   it("reports reload failures with the reload error detail instead of the write formatter", async () => {
     const notices = createNoticeStore();
     registerNoticePublisher(notices);

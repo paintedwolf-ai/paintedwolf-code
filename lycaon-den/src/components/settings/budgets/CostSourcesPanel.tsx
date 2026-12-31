@@ -126,7 +126,7 @@ export function CostSourcesPanel(props: Props) {
             clearOwnError(saveState, "lastError");
           }
         },
-        onError: () => {
+        rollback: () => {
           if (token.isCurrent() && saveState.confirmed) {
             props.settingsStore.actions.setPricing(saveState.confirmed);
           }
