@@ -685,6 +685,33 @@ func TestAnActionNamesItsProjectWithTheFolder(t *testing.T) {
 	}
 }
 
+func TestACommandNamesTheFolderItWorksIn(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "a-command-names-the-folder-it-works-in")
+	for literal, want := range map[string]invariantstest.Outcome{
+		`hostcmd.Request{ProjectDir: "/p", RootID: "r"}`: invariantstest.Passes,
+		`hostcmd.Request{}`:                 invariantstest.Passes,
+		`hostcmd.Request{ProjectDir: "/p"}`: invariantstest.Violates,
+		`bgprocess.ProgramJobSpec{SessionID: "s", Folder: bgprocess.Folder{}}`: invariantstest.Passes,
+		`bgprocess.ProgramJobSpec{SessionID: "s"}`:                             invariantstest.Violates,
+	} {
+		t.Run(literal, func(t *testing.T) {
+			t.Parallel()
+			pkg := literal[:strings.Index(literal, ".")]
+			result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+				"lycaon/internal/hostcmd/runner.go":        "package hostcmd\n\ntype Request struct {\n\tProjectDir string\n\tRootID string\n}\n",
+				"lycaon/internal/bgprocess/program_job.go": "package bgprocess\n\ntype Folder struct{}\n\ntype ProgramJobSpec struct {\n\tSessionID string\n\tFolder Folder\n}\n",
+				"lycaon/internal/tools/start.go":           "package tools\n\nimport \"github.com/lycaon/lycaon/internal/" + pkg + "\"\n\nvar started = " + literal + "\n",
+			}), rule)
+			if want == invariantstest.Violates {
+				invariantstest.Expect(t, result, want, 1)
+				return
+			}
+			invariantstest.Expect(t, result, want, 0)
+		})
+	}
+}
+
 func TestCatalogSQLiteAdmissionInvariant(t *testing.T) {
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "catalog-sqlite-opens-use-admission")
 	for _, tc := range []struct {

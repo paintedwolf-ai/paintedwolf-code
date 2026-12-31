@@ -75,6 +75,26 @@ var projectRoots = []invariants.Invariant{{
 		}
 	},
 }, {
+	// The rule reads literals under internal that name their type and their
+	// fields. It does not see a request that is filled after its literal, nor
+	// whether the folder is the right one.
+	Name:  "a-command-names-the-folder-it-works-in",
+	Claim: "A folder can move while a command runs in it, so whoever starts a command names the attached folder and not only the directory; the removal of the folder finds its commands by that name.",
+	Anchors: []invariants.Anchor{
+		invariants.Decl("internal/hostcmd", "Request.RootID"),
+		invariants.Decl("internal/bgprocess", "ProgramJobSpec.Folder"),
+	},
+	Check: func(r *invariants.Run) {
+		reportFieldWithoutItsPair(r, fieldPair{
+			dir: "internal/hostcmd", typeName: "Request", with: "ProjectDir", needs: "RootID",
+			message: "starts a command without the attached folder it works in; take it from ToolContext.FolderID",
+		})
+		reportFieldWithoutItsPair(r, fieldPair{
+			dir: "internal/bgprocess", typeName: "ProgramJobSpec", with: "SessionID", needs: "Folder",
+			message: "starts a program without the attached folder it works in",
+		})
+	},
+}, {
 	Name:  "lane-base-from-worker-dependencies",
 	Claim: "The base of a worker's lane is the one in worker_dependencies; only the checks of a start request read base_overlay_id.",
 	Anchors: []invariants.Anchor{
