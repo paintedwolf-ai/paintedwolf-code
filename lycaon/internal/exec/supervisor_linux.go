@@ -38,6 +38,13 @@ type supervisorLaunchResult struct {
 	PID   int `json:"pid,omitempty"`
 }
 
+// supervisorLastReport is one report made after launch. The supervisor and its
+// relay write to one pipe, so each report names its kind.
+type supervisorLastReport struct {
+	End      *supervisorEndResult `json:"end,omitempty"`
+	Delivery *brokerExitReceipt   `json:"delivery,omitempty"`
+}
+
 // supervisorEndResult is a supervisor's last report. Left says what it could not
 // end of its command, Programs who that is.
 type supervisorEndResult struct {
@@ -101,7 +108,7 @@ func (o supervisorEndOutcome) err(state *os.ProcessState) error {
 // that it names before the supervisor may go, so that somebody always knows them.
 func (s supervisorStart) takeEnd(cmd *exec.Cmd, reports *json.Decoder) supervisorEndOutcome {
 	defer s.close()
-	left := supervisorLeft(reports)
+	last, left := supervisorLeft(reports)
 	if left != nil {
 		if cmd.Process != nil {
 			trackReaperMembers(cmd.Process.Pid, leftPrograms(left))
@@ -110,7 +117,13 @@ func (s supervisorStart) takeEnd(cmd *exec.Cmd, reports *json.Decoder) superviso
 	}
 	outcome := supervisorEndOutcome{left: left, relayed: relayedCommand(cmd)}
 	if outcome.relayed {
-		_ = reports.Decode(&outcome.receipt)
+		if last.Delivery == nil {
+			last = supervisorLastReport{}
+			_ = reports.Decode(&last)
+		}
+		if last.Delivery != nil {
+			outcome.receipt = *last.Delivery
+		}
 	}
 	return outcome
 }
@@ -121,15 +134,21 @@ func (s supervisorStart) close() {
 	}
 }
 
-func supervisorLeft(reports *json.Decoder) error {
-	var result supervisorEndResult
-	if err := reports.Decode(&result); err != nil {
-		return fmt.Errorf("the command supervisor ended without a report: %w", err)
+// supervisorLeft reads the next report and what it says that the supervisor left.
+// A report by the relay in its place says that the supervisor made none.
+func supervisorLeft(reports *json.Decoder) (supervisorLastReport, error) {
+	var last supervisorLastReport
+	if err := reports.Decode(&last); err != nil {
+		return supervisorLastReport{}, fmt.Errorf("the command supervisor ended without a report: %w", err)
 	}
-	if result.Left != "" {
-		return &unended{cause: errors.New(result.Left), programs: result.Programs}
+	switch {
+	case last.End == nil:
+		return last, errors.New("the command supervisor ended without a report")
+	case last.End.Left != "":
+		return last, &unended{cause: errors.New(last.End.Left), programs: last.End.Programs}
+	default:
+		return last, nil
 	}
-	return nil
 }
 
 func init() {
@@ -298,7 +317,7 @@ func reportEnd(reports *json.Encoder, left error) {
 	if left != nil {
 		result.Left, result.Programs = left.Error(), leftPrograms(left)
 	}
-	_ = reports.Encode(result) //nolint:errchkjson // An engine still there takes a missing report as an incomplete stop.
+	_ = reports.Encode(supervisorLastReport{End: &result}) //nolint:errchkjson // An engine still there takes a missing report as an incomplete stop.
 }
 
 // watchEngine closes taken once the engine says that it has the last report, and
