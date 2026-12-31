@@ -69,7 +69,7 @@ func RetryDelay(failures int) time.Duration {
 }
 
 func (s *Store) retryDeadline(ctx context.Context, entry DeadlineEntry, err error) error {
-	delay := RetryDelay(entry.failures)
+	delay := RetryDelay(int(entry.failures))
 	entry.failures = min(entry.failures+1, 6)
 	entry.DueAt = s.clock.Now().UTC().Add(delay)
 	s.heap.scheduleIfAbsent(entry)

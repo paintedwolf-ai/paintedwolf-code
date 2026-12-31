@@ -2,6 +2,7 @@ package sqlshape
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
