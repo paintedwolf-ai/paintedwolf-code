@@ -7,6 +7,8 @@ import (
 	"os"
 	"syscall"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/lineage"
 )
 
 func TestAcceptedSignalsHaveNativeDelivery(t *testing.T) {
@@ -34,9 +36,10 @@ func TestServiceRefusesUnsupportedSignalForCurrentInstance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inspect current instance: %v", err)
 	}
-	service := &Service{members: func(string) (map[int]struct{}, error) {
-		return map[int]struct{}{process.PID: {}}, nil
-	}}
+	service := New()
+	service.launches = func(string) (map[int]lineage.ID, error) {
+		return map[int]lineage.ID{process.PID: "launch"}, nil
+	}
 	if err := service.Signal(t.Context(), "task", process, "SIGTERM"); err == nil || errors.Is(err, ErrStale) || errors.Is(err, ErrNotOwned) {
 		t.Fatalf("unsupported signal was not refused after identity verification: %v", err)
 	}

@@ -24,9 +24,9 @@ func (m *Service) ProgressSnapshot(ctx context.Context, sessionID string) (progr
 	if m == nil || m.progress == nil {
 		return progress.Snapshot{}, nil
 	}
-	root := sessiontree.RootID(ctx, m.sessionStore, sessionID)
-	if strings.TrimSpace(root) == "" {
-		return progress.Snapshot{}, nil
+	root, err := sessiontree.RootOf(ctx, m.sessionStore, sessionID)
+	if err != nil {
+		return progress.Snapshot{}, err
 	}
 	return m.progress.Snapshot(ctx, root)
 }
@@ -48,8 +48,7 @@ func (m *Service) executionObservations(ctx context.Context, sessionID string) (
 	}
 	var snapshot *progress.Snapshot
 	if m.progress != nil {
-		root := sessiontree.RootID(ctx, m.sessionStore, sessionID)
-		if loaded, err := m.progress.Snapshot(ctx, root); err == nil {
+		if loaded, err := m.ProgressSnapshot(ctx, sessionID); err == nil {
 			snapshot = &loaded
 		}
 	}

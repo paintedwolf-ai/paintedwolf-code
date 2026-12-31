@@ -21,12 +21,9 @@ type FindingGroundingGate interface {
 // RecordFindingGates screens evidence before storage.
 type RecordFindingGates struct{ Grounding FindingGroundingGate }
 
-// FindingsScopeKey resolves the root session for a finding.
-type FindingsScopeKey func(ctx context.Context, sessionID string) string
-
-func FindingsHandler(gates RecordFindingGates, store findings.Store, scopeKey FindingsScopeKey) tools.ToolHandler {
+func FindingsHandler(gates RecordFindingGates, store findings.Store) tools.ToolHandler {
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		rootSession := strings.TrimSpace(scopeKey(ctx, tctx.Identity.SessionID))
+		rootSession := tctx.ChatSessionID()
 		if rootSession == "" {
 			return "", fmt.Errorf("session required")
 		}

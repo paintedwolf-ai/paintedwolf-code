@@ -133,7 +133,9 @@ func TestBoardOrientationRefreshesAtomicTurnFrameBeforeRender(t *testing.T) {
 	eng := &AssemblyEngine{}
 	eng.SetDeps(withListedTurnReader(AssemblyDeps{
 		Prompts: pe, Injects: prompts.NewInjectRenderer(pe),
-		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: source,
 		Board:            advancingBoard{},
 		BoardOrientReady: advancingOrientRecorder{source: source},
@@ -190,7 +192,9 @@ func TestBoardOrientationRecordsInjectForRefreshedRun(t *testing.T) {
 	eng := &AssemblyEngine{}
 	eng.SetDeps(withListedTurnReader(AssemblyDeps{
 		Prompts: pe, Injects: prompts.NewInjectRenderer(pe),
-		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: source,
 		Board:            advancingBoard{},
 		BoardOrientReady: recorder,
@@ -221,8 +225,10 @@ func TestWorkerPackBoardFollowsHistory(t *testing.T) {
 	eng.SetDeps(withTestTurnReader(AssemblyDeps{
 		Prompts: pe,
 		Injects: inj,
-		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-		Board:   boardEng,
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
+		Board: boardEng,
 	}))
 	sess := &api.Session{
 		ID: "worker-board-tail", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
@@ -314,7 +320,6 @@ func configureCoordinatorTestProfiles(base []sandbox.ToolProfile, waitConds []st
 				clonedTools[k] = v
 			}
 			delete(clonedTools, "command_output")
-			delete(clonedTools, "command_stop")
 			profiles[i].Tools = clonedTools
 		}
 	}
@@ -342,9 +347,6 @@ func assertCommandJobsInjectMatchesTarget(
 	if strings.Contains(liveBlock, "command_output(handle=") != slices.Contains(targetOffered, "command_output") ||
 		strings.Contains(liveBlock, "command_output(handle=") != wantPromoted {
 		t.Fatalf("rendered command_output mismatch vs targetOffered=%v:\n%s", targetOffered, liveBlock)
-	}
-	if strings.Contains(liveBlock, "command_stop(handle=") != slices.Contains(targetOffered, "command_stop") {
-		t.Fatalf("rendered command_stop mismatch vs targetOffered=%v:\n%s", targetOffered, liveBlock)
 	}
 	wantWaitLine := slices.Contains(targetOffered, "wait") && inject.WaitSchemaAllowsProcessDone(targetWaitSchema)
 	if strings.Contains(liveBlock, `"kind":"process_done"`) != wantWaitLine {
@@ -422,10 +424,10 @@ func projectCommandJobsTarget(
 	pDeps := promptloop.ContextDeps{
 		Policy: toolpolicy.NewEngine(toolpolicy.EngineDeps{
 			ToolLister:       fixtureToolLister{sess: sess, list: promptLister},
-			ProjectRootCount: func(context.Context, *api.Session) int { return rootCount },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return rootCount, nil },
 		}),
 		ImplementSessionState: implState,
-		ProjectRootCount:      func(context.Context, *api.Session) int { return rootCount },
+		ProjectRootCount:      func(context.Context, *api.Session) (int, error) { return rootCount, nil },
 		LiveResources: func(context.Context, string) toolcontract.ResourcePresence {
 			return toolcontract.ResourcePresence{CommandJobs: true}
 		},
@@ -584,9 +586,11 @@ func runCommandJobsAxisCase(
 
 	eng := &AssemblyEngine{}
 	eng.SetDeps(withListedTurnReader(AssemblyDeps{
-		Prompts:               pe,
-		Injects:               prompts.NewInjectRenderer(pe),
-		Limits:                func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Prompts: pe,
+		Injects: prompts.NewInjectRenderer(pe),
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		ImplementSessionState: implState,
 		WebSearchEnabled:      func() bool { return tc.webSearch },
 		CommandJobs:           func(string) []bgprocess.JobSnapshot { return liveJobs },
@@ -609,6 +613,9 @@ func runCommandJobsAxisCase(
 	testutil.FailErr(t, "commandJobsReader", err)
 	if !slices.Equal(gotReader.Offered(), targetOffered) {
 		t.Fatalf("commandJobsReader offered = %v, want target request %v", gotReader.Offered(), targetOffered)
+	}
+	if gotReader.Facts()["token_session_owned_process_control"] != gotReader.CanReachProgram("kill") {
+		t.Fatalf("job control differs from the executable programs on %v", targetOffered)
 	}
 	if gotReader.Facts()["has_git"] != false || gotReader.WebSearch() != tc.webSearch {
 		t.Fatalf("reader host facts mismatch: has_git=%v web_search=%v", gotReader.Facts()["has_git"], gotReader.WebSearch())

@@ -10,14 +10,12 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 // prepareRequestHistory restores the active instruction before reserving its tokens.
 func prepareRequestHistory(ctx context.Context, service *Service, sess *api.Session, history []api.Message, req modelcall.CompletionRequest) ([]api.Message, modelcall.CompletionRequest, error) {
-	recall := toolreach.FromContext(ctx).Status("recall") == toolreach.Callable
 	var omission requestOmission
 	if service != nil && (service.sessionStore != nil && service.transcriptStore != nil && service.compactionStore != nil) && sess != nil {
 		readCtx, readSpan := observability.BeginBlockingPhase(ctx, observability.PhaseHistoryRead, observability.PhaseOwner{}, nil)
@@ -45,7 +43,7 @@ func prepareRequestHistory(ctx context.Context, service *Service, sess *api.Sess
 		}
 		omission.source = historySpans(snap.Canonical, snap.Earlier)
 	}
-	rows, err := restoreRequestOmissions(ctx, omission, history, rows, recall)
+	rows, err := restoreRequestOmissions(ctx, omission, history, rows)
 	if err != nil {
 		return nil, req, err
 	}
@@ -70,7 +68,7 @@ func isRequestCoverage(row api.Message) bool {
 	return row.RequestAssembly.Role == requestframe.HistoryCoverage || messageview.IsHistoryCoverageNotice(row)
 }
 
-func restoreRequestOmissions(ctx context.Context, omission requestOmission, source, rows []api.Message, recall bool) ([]api.Message, error) {
+func restoreRequestOmissions(ctx context.Context, omission requestOmission, source, rows []api.Message) ([]api.Message, error) {
 	var cuts []modelcall.HistoryOmissionInterval
 	var carrier, fallback *api.Message
 	var kept []api.Message
@@ -108,7 +106,7 @@ func restoreRequestOmissions(ctx context.Context, omission requestOmission, sour
 		omission.source = historySpans(source, nil)
 	}
 	intervals := omittedFromSource(omission.source, modelcall.MergeOmissionIntervals(cuts))
-	notices, err := renderOmissionNoticesForIntervals(ctx, recall, intervals, fallback != nil)
+	notices, err := renderOmissionNoticesForIntervals(ctx, intervals, fallback != nil)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +115,7 @@ func restoreRequestOmissions(ctx context.Context, omission requestOmission, sour
 		if omission.view != nil {
 			covered = omission.view.CoveredThroughOrd
 		}
-		notice, err := omissionFallbackNoticeForRecall(ctx, recall, fallback.ID, covered)
+		notice, err := omissionFallbackNotice(ctx, fallback.ID, covered)
 		if err != nil {
 			return nil, err
 		}

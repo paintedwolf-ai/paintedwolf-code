@@ -25,7 +25,7 @@ import (
 
 func TestAskFinalPlanClampsLoadedAndImpliedCalls(t *testing.T) {
 	metas := []tools.ToolMeta{
-		{Name: "command"}, {Name: "command_output"}, {Name: "command_stop"}, {Name: "request_tools"},
+		{Name: "command"}, {Name: "command_output"}, {Name: "request_tools"},
 		{Name: "verify"}, {Name: "code_rewrite"}, {Name: "promote_overlay"},
 		{Name: "mcp_doc_lookup", Source: tools.ToolSourceMCP, SourceID: "docs", ReadOnlyHint: true},
 		{Name: "mcp_doc_update", Source: tools.ToolSourceMCP, SourceID: "docs"},
@@ -48,7 +48,7 @@ func TestAskFinalPlanClampsLoadedAndImpliedCalls(t *testing.T) {
 		sess := &api.Session{ID: "session", Mode: api.SessionModeAsk, Posture: posture, WorkspacePath: "/project", AgentType: "coordinator"}
 		frame := inject.CoordinatorTurnFrame{RunContext: api.CoordinatorRunContext{AdvanceWhenGateMet: "coordinator"}}
 		meta, plan := mustCoordinatorToolsForTurn(t, loop, sess, frame)
-		for _, name := range []string{"command", "command_output", "command_stop", "mcp_doc_lookup", "request_tools", "workflow_advance"} {
+		for _, name := range []string{"command", "command_output", "mcp_doc_lookup", "request_tools", "workflow_advance"} {
 			if !containsMeta(meta, name) {
 				t.Errorf("%s: missing %s", posture, name)
 			}
@@ -202,11 +202,13 @@ func TestBetweenTurnUpgradeNoticeSurvivesSQLReopenAndFailedAppendRetry(t *testin
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
 			ResolveEffectiveMode: st2.Sessions.ResolveEffectiveMode,
-			Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return append([]api.Message(nil), history...), nil
 			},
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 		},
 		Model: ModelDeps{
 			LLM: &askModeTestLLMClient{requests: &requests},
@@ -298,10 +300,11 @@ func TestBetweenTurnUpgradeNoticeSurvivesSQLReopenAndFailedAppendRetry(t *testin
 	// 6. After context compaction removes the delivered signal from the model window,
 	// another eligible round (including after another reopen) must not duplicate it.
 	turnState := &promptLoopTurnState{history: append([]api.Message(nil), historyAfterSecond...)}
-	compactedWindow := loop.Model.recoverFromContextOverflow(
+	compactedWindow, err := loop.Model.recoverFromContextOverflow(
 		ctx, reopenedSess, reopenedSess.ID, turnState.history, turnState, "", "test-provider", "test-model", 1000,
 		&failure.ProviderContextTooSmallError{MaxContext: 100000},
 	)
+	testutil.FailErr(t, "recover from context overflow", err)
 	if got := countAgentEnabledSignals(compactedWindow); got != 0 || countAgentEnabledSignals(turnState.history) != 0 {
 		t.Fatalf("compacted window still contains notice: %d", got)
 	}

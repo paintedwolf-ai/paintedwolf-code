@@ -403,7 +403,8 @@ func TestTerminalWorkerPublicationRetiresPinnedCloseoutBeforeWake(t *testing.T) 
 				for _, id := range []string{parent.ID, other.ID} {
 					recovery.NoteCloseoutGroundingReject(t.Context(), id, policycode.InvestHandleNotObserved.String(), "old", guidance.ParseCloseoutDraft("stale body", citationmd.Options{}), nil)
 				}
-				before := recovery.RecordGroundingFriction(t.Context(), parent.ID)
+				before, err := recovery.RecordGroundingFriction(t.Context(), parent.ID)
+				testutil.FailErr(t, "record friction before", err)
 				writer := checkedTerminalWriter{memoryTranscript: memoryTranscript{messages}, before: func() {
 					if state := recovery.CloseoutStallState(t.Context(), parent.ID); state.Active || state.Draft.Synthesis != "" || state.Attempt != 1 {
 						t.Fatalf("publication retained old conclusion or reset budgets: %+v", state)
@@ -424,7 +425,7 @@ func TestTerminalWorkerPublicationRetiresPinnedCloseoutBeforeWake(t *testing.T) 
 				if (err != nil) != fails {
 					t.Fatalf("publication err=%v want failure=%v", err, fails)
 				}
-				if got := recovery.RecordGroundingFriction(t.Context(), parent.ID); got.Remaining != before.Remaining-1 {
+				if got, err := recovery.RecordGroundingFriction(t.Context(), parent.ID); err != nil || got.Remaining != before.Remaining-1 {
 					t.Fatalf("publication reset friction: before=%+v after=%+v", before, got)
 				}
 				if state := recovery.CloseoutStallState(t.Context(), other.ID); !state.Active || state.Draft.Synthesis != "stale body" {

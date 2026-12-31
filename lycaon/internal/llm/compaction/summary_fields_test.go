@@ -37,7 +37,7 @@ func TestCompactionRefusesRemovedSummaryFieldsAndKeepsBaseline(t *testing.T) {
 				api.Message{ID: "plain-3", Ord: 3, Role: api.MessageRoleAssistant, Content: "Checked inventory."},
 				api.Message{ID: "current", Ord: 4, Role: api.MessageRoleUser, Content: "Continue.", ContextPinned: true},
 			)
-			_, report, err := c.Compact(recallTestCtx(t), SessionInfo{ID: "s-refuse-" + name, RecallAvailable: true}, ContextMessagesFromAPI(rows), 1)
+			_, report, err := c.Compact(recordsTestCtx(t), SessionInfo{ID: "s-refuse-" + name}, ContextMessagesFromAPI(rows), 1)
 			testutil.FailErr(t, "compact with rejected reply", err)
 			if !report.SessionCompacted || report.Continuation == nil {
 				t.Fatalf("expected baseline compaction, got %+v", report)
@@ -92,10 +92,9 @@ func TestCompactionPreservesPinnedInstructionAuthorityAndThreeSummaryArrays(t *t
 		{ID: "tail", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "Ready."},
 	}
 
-	out, report, err := c.Compact(recallTestCtx(t), SessionInfo{
+	out, report, err := c.Compact(recordsTestCtx(t), SessionInfo{
 		ID:                  "s-authority",
 		LatestUserRequestID: "pinned-req",
-		RecallAvailable:     true,
 	}, messages, 100)
 	testutil.FailErr(t, "compact pinned instruction session", err)
 	if !report.SessionCompacted || report.Continuation == nil || report.Continuation.Reason != "summarized" {
@@ -180,10 +179,9 @@ func TestCompactionAcceptsParaphrasedRequestInFactsAsUntrustedData(t *testing.T)
 		{ID: "tail", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "Standing by."},
 	}
 
-	out, report, err := c.Compact(recallTestCtx(t), SessionInfo{
+	out, report, err := c.Compact(recordsTestCtx(t), SessionInfo{
 		ID:                  "s-paraphrase",
 		LatestUserRequestID: "pinned-req",
-		RecallAvailable:     true,
 	}, messages, 100)
 	testutil.FailErr(t, "compact with paraphrased fact", err)
 	if !report.SessionCompacted || report.Continuation == nil || report.Continuation.Reason != "summarized" {
@@ -238,7 +236,7 @@ func TestCompactionRevisionChangesAndResummarizesUnchangedPageOnce(t *testing.T)
 	prompt, err := guidance.RenderCompactionSystemPrompt(t.Context(), guidance.CompactionSessionSummarySystemRef)
 	testutil.FailErr(t, "render system prompt", err)
 	revItems := []messageview.ContinuationSummaryItem{{Text: "revision"}}
-	record, err := renderContinuation(t.Context(), compactionSummary{Facts: revItems, Completed: revItems, Reacquire: revItems}, compactedSources(messages[:1], nil), info.RecallAvailable, 0)
+	record, err := renderContinuation(t.Context(), compactionSummary{Facts: revItems, Completed: revItems, Reacquire: revItems}, compactedSources(messages[:1], nil), 0)
 	testutil.FailErr(t, "render revision record", err)
 	modelRev, err := c.summaryRevision(t.Context())
 	testutil.FailErr(t, "summary revision", err)

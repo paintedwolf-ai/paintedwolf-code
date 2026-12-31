@@ -84,7 +84,6 @@ func TestSummaryNewestCoverageSurvivesPersistedGenerationsAndReopen(t *testing.T
 	out1, report1, err := c1.Compact(t.Context(), compaction.SessionInfo{
 		ID:                  sess.ID,
 		LatestUserRequestID: "g1-tail",
-		RecallAvailable:     true,
 	}, compaction.ContextMessagesFromAPI(rows1), 1)
 	testutil.FailErr(t, "compact generation 1", err)
 	if !report1.SessionCompacted || report1.Continuation == nil || model1.calls != 2 {
@@ -131,7 +130,6 @@ func TestSummaryNewestCoverageSurvivesPersistedGenerationsAndReopen(t *testing.T
 		ID:                  sess.ID,
 		PriorContinuation:   view1.Continuation,
 		LatestUserRequestID: "g2-tail",
-		RecallAvailable:     true,
 	}, compaction.ContextMessagesFromAPI(gen2Input), 1)
 	testutil.FailErr(t, "compact generation 2", err)
 	if !report2.SessionCompacted || report2.Continuation == nil || model2.calls != 1 {
@@ -221,7 +219,6 @@ func compactPersistAndReopenView(
 		ID:                  step.sessID,
 		PriorContinuation:   step.prior,
 		LatestUserRequestID: step.latestReqID,
-		RecallAvailable:     true,
 	}, compaction.ContextMessagesFromAPI(step.input), 1)
 	testutil.FailErr(t, fmt.Sprintf("compact gen%d", step.generation), err)
 	if !report.SessionCompacted || report.Continuation == nil || model.calls != len(step.replies) {

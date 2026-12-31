@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -130,6 +131,11 @@ func TestLayoutInventoryStateSeparatesUnfinishedFromFailed(t *testing.T) {
 		{name: "first build stopped", snapshot: sourcecatalog.Snapshot{State: sourcecatalog.StateWarming}, err: unresolved, want: "warming"},
 		{name: "first build still running", snapshot: sourcecatalog.Snapshot{State: sourcecatalog.StateWarming, Refreshing: true}, err: context.DeadlineExceeded, want: "warming"},
 		{name: "first build failed", snapshot: sourcecatalog.Snapshot{State: sourcecatalog.StateFailed}, err: failed, wantErr: failed},
+		{name: "failed, next build still running", snapshot: sourcecatalog.Snapshot{State: sourcecatalog.StateFailed, Refreshing: true}, err: context.DeadlineExceeded, want: "failed"},
+		{name: "failed, wait ended before the next build", snapshot: sourcecatalog.Snapshot{State: sourcecatalog.StateFailed}, err: context.DeadlineExceeded, want: "failed"},
+		{name: "failed, next build stopped", snapshot: sourcecatalog.Snapshot{State: sourcecatalog.StateFailed}, err: unresolved, want: "failed"},
+		{name: "first build not begun, wait ended", snapshot: sourcecatalog.Snapshot{State: sourcecatalog.StateWarming}, err: context.DeadlineExceeded, want: "warming"},
+		{name: "older snapshot, wait ended", snapshot: sourcecatalog.Snapshot{State: sourcecatalog.StateReady, Refreshing: true, Moving: true}, want: "warming"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := layoutInventoryState(tc.snapshot, tc.settled, tc.err)
@@ -137,6 +143,18 @@ func TestLayoutInventoryStateSeparatesUnfinishedFromFailed(t *testing.T) {
 				t.Fatalf("state = (%q, %v), want (%q, %v)", got, err, tc.want, tc.wantErr)
 			}
 		})
+	}
+}
+
+// The reason a list failed reaches the reader beside the state, and only then.
+func TestAFailedInventorySaysWhy(t *testing.T) {
+	for _, reason := range []string{"", "walk permission denied"} {
+		coverage := ProbeCoverage{Altitude: "root", Resolution: "immediate_children", InventoryState: "failed", InventoryError: reason}
+		digest := buildDigest(Bundle{ID: "layout"}, ".", nil, evidence.Ledger{}, coverage)
+		response := buildRepoResponse(&RunResult{Coverage: coverage, Digest: digest})
+		if response.InventoryError != reason || strings.Contains(digest, "inventory_error=") != (reason != "") || !strings.Contains(response.Digest, reason) {
+			t.Errorf("reason %q: response %+v", reason, response)
+		}
 	}
 }
 

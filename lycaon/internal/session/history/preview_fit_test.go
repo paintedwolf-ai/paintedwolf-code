@@ -68,14 +68,14 @@ func TestPreviewFitRequestLeavesCutoffsAndSessionUntouched(t *testing.T) {
 		transcriptStore: sessionStore.Transcript,
 		compactionStore: sessionStore.Compaction,
 		Compactor:       compaction.NewSimpleCompactor(cfg, nil),
-		recallAvailable: func(context.Context, *api.Session) bool { return true },
+		recordsReadable: func(context.Context, *api.Session) bool { return true },
 	}
 
 	tightBudgets := fixedWindowBudgets{window: 1200, output: 512, headroom: 128}
 	if err := svc.PreviewFitRequest(t.Context(), sess, rows, req, tightBudgets); err != nil {
 		t.Fatalf("PreviewFitRequest(tight) = %v, want nil", err)
 	}
-	key := svc.cutoffKey(t.Context(), sess, svc.compactionConfig(t.Context(), sess), svc.requestView(t.Context(), sess))
+	key := svc.cutoffKey(t.Context(), sess, requireHistoryBudget(t, svc, sess), svc.requestView(t.Context(), sess))
 	if held, bodies := svc.cutoffs.peekHeldFitMark(key, sess.ID, rows); held.ord != 0 || bodies != 0 {
 		t.Fatalf("PreviewFitRequest recorded fit cut: held=%d bodies=%d, want 0/0", held.ord, bodies)
 	}

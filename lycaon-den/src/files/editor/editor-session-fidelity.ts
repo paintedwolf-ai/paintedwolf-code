@@ -157,8 +157,9 @@ export function rekeySessionFidelityUnderPath(
   fromPath: string,
   toPath: string,
   toRootId = rootId,
+  staying: readonly string[] = [],
 ): void {
-  viewStates.rekeyUnderPath(rootId, fromPath, toPath, toRootId);
+  viewStates.rekeyUnderPath(rootId, fromPath, toPath, toRootId, staying);
   scheduleSessionFidelityPersist();
 }
 

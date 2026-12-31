@@ -78,11 +78,13 @@ var (
 	CodeRewritePatternTooBroad                  = Code{"CODE_REWRITE_PATTERN_TOO_BROAD", api.ToolResultUiVisibilityBenign}
 	CommandArgvConflict                         = Code{"COMMAND_ARGV_CONFLICT", api.ToolResultUiVisibilityBenign}
 	CommandArgvRequired                         = Code{"COMMAND_ARGV_REQUIRED", api.ToolResultUiVisibilityBenign}
+	CommandChangesIncomplete                    = Code{"COMMAND_CHANGES_INCOMPLETE", api.ToolResultUiVisibilityBenign}
 	CommandConcurrencyCapReached                = Code{"COMMAND_CONCURRENCY_CAP_REACHED", api.ToolResultUiVisibilityBenign}
 	CommandDatabaseLimitedFiles                 = Code{"COMMAND_DATABASE_LIMITED_FILES", api.ToolResultUiVisibilityBenign}
 	CommandDatabaseNameUnknown                  = Code{"COMMAND_DATABASE_NAME_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	CommandDatabaseOperandProtected             = Code{"COMMAND_DATABASE_OPERAND_PROTECTED", api.ToolResultUiVisibilityBenign}
 	CommandDatabasePrivatePath                  = Code{"COMMAND_DATABASE_PRIVATE_PATH", api.ToolResultUiVisibilityBenign}
+	CommandDatabaseShapeUnsupported             = Code{"COMMAND_DATABASE_SHAPE_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	CommandDatabaseStateUnverified              = Code{"COMMAND_DATABASE_STATE_UNVERIFIED", api.ToolResultUiVisibilityNormal}
 	CommandDatabaseStopped                      = Code{"COMMAND_DATABASE_STOPPED", api.ToolResultUiVisibilityBenign}
 	CommandDuplicateRunning                     = Code{"COMMAND_DUPLICATE_RUNNING", api.ToolResultUiVisibilityBenign}
@@ -401,6 +403,7 @@ var (
 	RecallQueryInvalid                          = Code{"RECALL_QUERY_INVALID", api.ToolResultUiVisibilityBenign}
 	RecallScopeNotPermitted                     = Code{"RECALL_SCOPE_NOT_PERMITTED", api.ToolResultUiVisibilityBenign}
 	RecallUnavailable                           = Code{"RECALL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
+	RecordsValueUnknown                         = Code{"RECORDS_VALUE_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	RemotePackageExecutionCapabilityDenied      = Code{"REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED", api.ToolResultUiVisibilityBenign}
 	RemotePackageExecutionDestinationDenied     = Code{"REMOTE_PACKAGE_EXECUTION_DESTINATION_DENIED", api.ToolResultUiVisibilityBenign}
 	RemotePackageExecutionRequiresFreshBoundary = Code{"REMOTE_PACKAGE_EXECUTION_REQUIRES_FRESH_BOUNDARY", api.ToolResultUiVisibilityBenign}
@@ -634,6 +637,7 @@ var (
 	VerifyCommandUndeclared                     = Code{"VERIFY_COMMAND_UNDECLARED", api.ToolResultUiVisibilityBenign}
 	VerifyDeclaredCommandOverride               = Code{"VERIFY_DECLARED_COMMAND_OVERRIDE", api.ToolResultUiVisibilityBenign}
 	VerifyUnverifiable                          = Code{"VERIFY_UNVERIFIABLE", api.ToolResultUiVisibilityBenign}
+	VersionFileNotRetained                      = Code{"VERSION_FILE_NOT_RETAINED", api.ToolResultUiVisibilityBenign}
 	VetPostureDelegationForbidden               = Code{"VET_POSTURE_DELEGATION_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	VideoBytesExceeded                          = Code{"VIDEO_BYTES_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	VideoFormatUnsupported                      = Code{"VIDEO_FORMAT_UNSUPPORTED", api.ToolResultUiVisibilityBenign}

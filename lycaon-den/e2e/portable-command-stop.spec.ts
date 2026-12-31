@@ -20,7 +20,7 @@ interface BackgroundProcessItem {
 
 webE2e.describe("portable command stop live qualification", () => {
   webE2e(
-    "rendered Project Running Stop ends continued program and held job while sibling survives for live command_stop",
+    "rendered Project Running Stop ends continued program and held job while the sibling remains available to kill",
     async ({ page, request }) => {
       webE2e.setTimeout(120_000);
       const project = await bootstrapChatSession(page, request);
@@ -170,19 +170,10 @@ webE2e.describe("portable command stop live qualification", () => {
           }),
         );
 
-        // 4. Exercise the live model command_stop tool on the surviving sibling handle.
-        await driver.loadTools("command_stop");
-        const modelStopCallId = await driver.invoke("command_stop", { handle: siblingHandle });
+        const modelStopCallId = await driver.invoke("command", { command: `kill ${siblingHandle}` });
         const modelStopContent = await driver.completed(modelStopCallId);
-        const modelStopResult = parseToolJSON<{
-          handle: string;
-          stop_requested: boolean;
-          running: boolean;
-          termination_reason?: string;
-        }>(modelStopContent);
-        expect(modelStopResult.handle).toBe(siblingHandle);
-        expect(modelStopResult.stop_requested).toBe(true);
-        expect(modelStopResult.termination_reason).toBe("stopped_by_agent");
+        const modelStopResult = parseToolJSON<{ status: number }>(modelStopContent);
+        expect(modelStopResult.status).toBe(0);
 
         let finalSnapshot: BackgroundProcessItem[] = [];
         await expect
@@ -197,9 +188,9 @@ webE2e.describe("portable command stop live qualification", () => {
           .toBe(true);
 
         console.log(
-          "LIVE_MODEL_COMMAND_STOP",
+          "SESSION_JOB_STOP",
           JSON.stringify({
-            tool: "command_stop",
+            tool: "command",
             target_handle: siblingHandle,
             tool_result: modelStopResult,
             settled: finalSnapshot.find((p) => p.process_id === siblingHandle),

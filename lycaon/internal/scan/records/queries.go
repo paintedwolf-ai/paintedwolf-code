@@ -194,8 +194,8 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, req record
 			Scanner:              s.ScannerID,
 			RootId:               stringPtr(scope.RootID),
 			CanonicalPath:        stringPtr(s.CanonicalPath),
-			State:                string(s.Status),
-			CoverageState:        string(s.CoverageStatus),
+			State:                s.Status,
+			CoverageState:        stringPtr(s.CoverageStatus),
 			FingerprintScheme:    s.FingerprintScheme,
 			TargetKind:           stringPtr(string(s.TargetKind)),
 			TargetPaths:          marshalJSONPtr(targets),
@@ -343,7 +343,7 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req re
 			}
 			sev := normalizeSeverity(f.Level)
 			state := "open"
-			kind := string(scanfindings.FindingKind(f))
+			kind := scanfindings.FindingKind(f)
 			var code, advisoryID string
 			var pkg api.AdvisoryPackageRef
 			if f.Properties != nil && f.Properties.Lycaon != nil {
@@ -470,7 +470,7 @@ func (p *Provider) readScanGroups(ctx context.Context, scope RootScope, sessionI
 				GroupId:           g.ID,
 				ScanId:            s.ID,
 				RuleId:            g.RuleID,
-				Kind:              stringPtr(string(g.Kind)),
+				Kind:              stringPtr(g.Kind),
 				Scanner:           stringPtr(g.Scanner),
 				Level:             stringPtr(string(g.Level)),
 				Message:           stringPtr(g.Message),

@@ -17,7 +17,11 @@ func (m *Service) NoteCloseoutGroundingReject(ctx context.Context, sessionID, co
 	if m == nil {
 		return 0, ""
 	}
-	return m.noteGroundingReject(sessiontree.RootID(ctx, m.store, sessionID), code, offenderKey, draft, unread)
+	root, err := sessiontree.RootOf(ctx, m.store, sessionID)
+	if err != nil {
+		return 0, ""
+	}
+	return m.noteGroundingReject(root, code, offenderKey, draft, unread)
 }
 
 func (c *Service) noteGroundingReject(rootID, code, offenderKey string, draft guidance.CloseoutDraft, unread []jsonshape.Issue) (attempt int, prevKey string) {
@@ -53,7 +57,11 @@ func (m *Service) ResumeWork(ctx context.Context, sessionID string) {
 	if m == nil {
 		return
 	}
-	m.resumeWork(sessiontree.RootID(ctx, m.store, sessionID))
+	root, err := sessiontree.RootOf(ctx, m.store, sessionID)
+	if err != nil {
+		return
+	}
+	m.resumeWork(root)
 }
 
 func (c *Service) resumeWork(rootID string) {
@@ -75,7 +83,11 @@ func (m *Service) CloseoutStallState(ctx context.Context, sessionID string) guid
 	if m == nil {
 		return guidance.RetainedCloseout{}
 	}
-	return m.stallState(sessiontree.RootID(ctx, m.store, sessionID))
+	root, err := sessiontree.RootOf(ctx, m.store, sessionID)
+	if err != nil {
+		return guidance.RetainedCloseout{}
+	}
+	return m.stallState(root)
 }
 
 func (c *Service) stallState(rootID string) guidance.RetainedCloseout {
@@ -94,7 +106,11 @@ func (m *Service) ClearCloseoutStall(ctx context.Context, sessionID string) {
 	if m == nil {
 		return
 	}
-	m.clearStall(sessiontree.RootID(ctx, m.store, sessionID))
+	root, err := sessiontree.RootOf(ctx, m.store, sessionID)
+	if err != nil {
+		return
+	}
+	m.clearStall(root)
 }
 
 func (c *Service) clearStall(rootID string) {

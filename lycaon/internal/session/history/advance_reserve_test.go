@@ -74,7 +74,7 @@ func runAdvanceWorkload(t *testing.T, window int, cfg compaction.CompactionConfi
 		appendedSince += addedTokens
 		maxExchange = max(maxExchange, addedTokens)
 
-		fitted, err := svc.FitRequest(t.Context(), sess, canonical, requestForWithRecall(t, sess, frame, canonical), budgets, nil)
+		fitted, err := svc.FitRequest(recordsReachCtx(t), sess, canonical, requestForWithRecords(t, sess, frame, canonical), budgets, nil)
 		testutil.FailErr(t, "fit request", err)
 		if input := modelcall.EstimateRequestInput(fitted); input > cfg.HardCeilingTokens {
 			t.Fatalf("step %d: input %d over the hard ceiling %d", step, input, cfg.HardCeilingTokens)

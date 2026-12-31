@@ -190,8 +190,8 @@ func TestRecordsReachPushdownNeverWidens(t *testing.T) {
 		Broker: broker,
 		Budget: unlimitedBudget{},
 	})
-	if err != nil || res.Status != 0 || strings.TrimSpace(out.String()) != "" {
-		t.Fatalf("pushed handle_id leaked row: status=%d err=%v out=%q", res.Status, err, out.String())
+	if err != nil || res.Status != 3 || !withheldIn(res.Coverage) || strings.TrimSpace(out.String()) != "" {
+		t.Fatalf("another leg's handle_id: status=%d coverage=%+v err=%v out=%q, want no row and a gap that says withheld", res.Status, res.Coverage, err, out.String())
 	}
 
 	// Worker requesting scope = 'project' must be refused with RecordsNotAvailable.
@@ -402,7 +402,7 @@ func TestRecordsReachNoExistenceLeak(t *testing.T) {
 	}
 
 	kEmpty, dEmpty, mEmpty := probe(nil)
-	kFull, dFull, mFull := probe([]recordrelations.ProcessesRow{{Pid: 42, Ppid: 1, Name: "secret-proc", State: "running", Owned: 1, StartedAt: strPtr("2026-12-20T00:00:00Z")}})
+	kFull, dFull, mFull := probe([]recordrelations.ProcessesRow{{Pid: 42, Ppid: 1, Name: "secret-proc", State: strPtr("running"), Owned: new(int64(1)), StartedAt: strPtr("2026-12-20T00:00:00Z")}})
 	if kEmpty != shell.RecordsNotAvailable || kEmpty != kFull {
 		t.Fatalf("existence leaked via ErrorKind: empty=%q full=%q", kEmpty, kFull)
 	}
@@ -581,10 +581,20 @@ func TestRecordsReachCartesianSweep(t *testing.T) {
 			LoopbackProbe:    true,
 			Topology:         recordrelations.Topology{IsWorker: true},
 		}},
+		{"reviewing_worker", recordrelations.Reach{
+			Kinds:            recordrelations.AllKinds(),
+			CommandExecution: true,
+			LoopbackProbe:    true,
+			Topology:         recordrelations.Topology{IsWorker: true, ReviewAssignments: map[string]bool{"assignment": true}},
+		}},
 	}
 
-	// Independent oracle derived directly from the five record-kind rules + catalog metadata.
+	// Independent oracle derived directly from the record-kind rules + catalog metadata.
 	oracleAllows := func(cell recordrelations.Reach, rel recordrelations.Relation, isRootDB bool) bool {
+		if cell.Topology.IsWorker && (rel.WorkerRows == recordrelations.WorkerRowsNone ||
+			rel.WorkerRows == recordrelations.WorkerRowsReviewAssignment && len(cell.Topology.ReviewAssignments) == 0) {
+			return false
+		}
 		if rel.ExecutionCapability == recordrelations.ExecutionCommand {
 			return cell.CommandExecution && cell.CommandScope != recordrelations.CommandScopeRecords
 		}

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -47,6 +48,7 @@ type Store struct {
 	recordMu       sync.Mutex
 	outsideRoots   sync.Map
 	mutationScopes MutationScopeProvider
+	documentsMoved atomic.Pointer[func(context.Context, []db.MovedEditorDocument)]
 	Content        *sourceblob.Store
 	Baselines      *workspacebaseline.Store
 	Snapshots      *sourcesnapshot.Store

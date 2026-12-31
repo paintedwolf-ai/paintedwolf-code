@@ -171,12 +171,11 @@ func (m *RunManager) publishUnreadWait(ctx context.Context, ref runstate.RunRef)
 }
 
 // SetVisualArtifacts sets the session-tree artifact store.
-func (m *RunManager) SetVisualArtifacts(store visual.Store, rootSessionID func(ctx context.Context, sessionID string) string) {
+func (m *RunManager) SetVisualArtifacts(store visual.Store) {
 	if m == nil {
 		return
 	}
 	m.Asks.Artifacts = store
-	m.Asks.RootSessionID = rootSessionID
 }
 
 func (m *RunManager) SetEvidenceProjectDir(resolve func(context.Context, string) (string, error)) {

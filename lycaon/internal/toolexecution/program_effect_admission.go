@@ -7,8 +7,11 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -25,8 +28,10 @@ type ProgramSurface struct {
 	table     *frozenProgramTable
 }
 
-func (s ProgramSurface) effectNotAllowedCode() policycode.Code {
-	if s.profile == toolcontract.CoordinatorProfileID && surfacecatalog.ExecutionMode(s.surfaceID) == surfacecatalog.ExecutionModeOrchestrate {
+// effectNotAllowedCode names a refusal of effects: a coordinating surface's own
+// code when it withholds an effect class, not when the profile lacks a token.
+func (s ProgramSurface) effectNotAllowedCode(effects toolcontract.CommandEffects) policycode.Code {
+	if len((effects&^s.allowed).Classes()) > 0 && s.profile == toolcontract.CoordinatorProfileID && surfacecatalog.ExecutionMode(s.surfaceID) == surfacecatalog.ExecutionModeOrchestrate {
 		return policycode.CoordinatorOrchestrateWriteDenied
 	}
 	return policycode.CommandEffectNotAllowed
@@ -37,10 +42,11 @@ func (s ProgramSurface) Effects() toolcontract.CommandEffects {
 	return s.allowed
 }
 
-// ReadOnly retains the subset of the surface permitted to inspect sources.
+// ReadOnly retains the subset of the surface permitted to inspect sources and
+// use the profile's tokens.
 func (s ProgramSurface) ReadOnly() ProgramSurface {
 	read, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-	s.allowed &= read
+	s.allowed = s.allowed.RestrictClasses(read)
 	return s
 }
 
@@ -85,7 +91,7 @@ func (s ProgramSurface) ValidateOperation(bound toolcontract.BoundOperation) err
 		return s.boundEffectReject(policycode.CommandOperationNotAllowed, facts, invocation, bound)
 	}
 	if !s.allowed.Allows(bound.Effects()) {
-		return s.boundEffectReject(s.effectNotAllowedCode(), facts, invocation, bound)
+		return s.boundEffectReject(s.effectNotAllowedCode(bound.Effects()), facts, invocation, bound)
 	}
 	return nil
 }
@@ -153,25 +159,41 @@ func (e *Metadata) ProgramTable(ctx context.Context, filter platform.ToolFilter)
 	if err != nil {
 		return nil, err
 	}
-	table := toolreach.NewProgramTable(reachable, modes).WithRedirectPublication(redirectAllowed)
-	if authorizer := recordRelationAuthorizer(frozen, e.policy, filter); authorizer != nil {
-		table = table.WithRecordRelations(authorizer)
+	records, err := e.turnRecords(frozen, filter)
+	if err != nil {
+		return nil, err
 	}
-	return table, nil
+	return toolreach.NewProgramTable(reachable, modes).
+		WithRedirectPublication(redirectAllowed).
+		WithRecordsDatabase(filter.RecordsDatabase).
+		WithRecordRelations(records.relation).
+		WithDatabaseCommands(records.command), nil
 }
 
-func recordRelationAuthorizer(ctx context.Context, policy any, filter platform.ToolFilter) toolreach.RecordRelations {
-	checker, ok := policy.(interface {
-		RecordRelationReachable(ctx context.Context, profileID, relation, rootID string) (bool, error)
+// turnRecords freezes what one turn may read of the host records.
+type turnRecords struct{ reach recordrelations.Reach }
+
+func (e *Metadata) turnRecords(ctx context.Context, filter platform.ToolFilter) (turnRecords, error) {
+	sessionID := sandbox.SessionIDFromContext(ctx)
+	policy, ok := e.policy.(interface {
+		PinnedRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool)
 	})
 	if !ok {
-		return nil
+		return turnRecords{}, fmt.Errorf("host records authority required")
 	}
-	profileID := filter.ProfileID
-	return func(relation, rootID string) bool {
-		allowed, err := checker.RecordRelationReachable(ctx, profileID, relation, rootID)
-		return err == nil && allowed
+	reach, ok := policy.PinnedRecordsReach(ctx, sessionID, filter.ProfileID, filter.RecordTopology)
+	if !ok {
+		reach = recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}
 	}
+	return turnRecords{reach: reach}, nil
+}
+
+func (r turnRecords) relation(name, _ string) bool {
+	return r.reach.CanRead(recordrelations.Name(name))
+}
+
+func (r turnRecords) command(ctx context.Context, words []string) bool {
+	return shell.CanRun(ctx, words, r.reach)
 }
 
 func (e *Metadata) catalogProgramAdmission(ctx context.Context, filter platform.ToolFilter) (map[string]bool, map[string]map[string]bool, bool, error) {
@@ -302,7 +324,7 @@ func (s ProgramSurface) ValidateBound(definition toolcontract.OperationDefinitio
 	if s.allowed.Allows(bound.Effects()) {
 		return nil
 	}
-	return s.boundEffectReject(s.effectNotAllowedCode(), facts, invocation, bound)
+	return s.boundEffectReject(s.effectNotAllowedCode(bound.Effects()), facts, invocation, bound)
 }
 
 func (s ProgramSurface) boundEffectReject(code policycode.Code, facts toolcontract.OperationFacts, invocation toolcontract.OperationInvocation, bound toolcontract.BoundOperation) *toolrejection.ToolReject {
@@ -322,11 +344,7 @@ func (s ProgramSurface) boundEffectReject(code policycode.Code, facts toolcontra
 		rejected.Data["mode"] = mode
 	}
 	denied := bound.Effects() &^ s.allowed
-	if classes := denied.Classes(); len(classes) > 0 {
-		names := make([]string, len(classes))
-		for i, c := range classes {
-			names[i] = string(c)
-		}
+	if names := denied.Names(); len(names) > 0 {
 		rejected.Data["class"] = strings.Join(names, ", ")
 	}
 	if bound.Publication() == toolcontract.RedirectPublication {

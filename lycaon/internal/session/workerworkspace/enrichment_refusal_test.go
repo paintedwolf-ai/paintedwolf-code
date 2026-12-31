@@ -3,6 +3,7 @@ package workerworkspace
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"reflect"
 	"testing"
@@ -51,7 +52,7 @@ func TestReadWorkerEnrichmentKeepsProjectSourcesAndContextIdentity(t *testing.T)
 	service.SetTasks(jobs)
 	service.SetBranches(jobs)
 	input := tools.ToolContext{Identity: tools.InvocationIdentity{RootSessionID: "retained-root"}}
-	child := &api.Session{ID: "child", ParentSessionID: " parent "}
+	child := &api.Session{ID: "child", ParentSessionID: " parent ", RootSessionID: "chat"}
 	out, err := service.Enrich(workercontext.WithJob(t.Context(), "read-job"), child, input)
 	testutil.FailErr(t, "enrich read worker", err)
 	if out.Identity.WorkerJobID != "read-job" || out.Identity.ParentSessionID != "parent" || out.Identity.HandoffSessionID != "parent" || out.Identity.HandoffAgentID != "read-job" || out.Identity.RootSessionID != "retained-root" || out.Source.SourceWorkspaceKind != api.SourceWorkspaceKindProject || !out.Source.ReadOnly || out.Source.WorkerCoord != service || jobs.claims != 0 {
@@ -60,8 +61,8 @@ func TestReadWorkerEnrichmentKeepsProjectSourcesAndContextIdentity(t *testing.T)
 	input.Identity.RootSessionID = ""
 	out, err = service.Enrich(workercontext.WithJob(t.Context(), "read-job"), child, input)
 	testutil.FailErr(t, "enrich without root repository", err)
-	if out.Identity.RootSessionID != "parent" {
-		t.Fatalf("fallback root=%q", out.Identity.RootSessionID)
+	if out.Identity.RootSessionID != "chat" {
+		t.Fatalf("stored chat=%q, want chat", out.Identity.RootSessionID)
 	}
 	_, err = service.Enrich(t.Context(), child, input)
 	if err == nil {
@@ -369,6 +370,11 @@ func TestWorkerEnrichBindsAuthoritativeRecordsTopology(t *testing.T) {
 		Identity: tools.InvocationIdentity{WorkerJobID: "rev-job-1"},
 	})
 	testutil.FailErr(t, "enrich worker 1 topology", err)
+	turn, err := service.RecordTopology(workercontext.WithJob(t.Context(), "rev-job-1"), &api.Session{ID: "sess-rev-1", ParentSessionID: "sess-root"})
+	testutil.FailErr(t, "topology of the turn", err)
+	if !turn.IsWorker || !maps.Equal(turn.ReviewAssignments, out1.Host.ReviewAssignments) {
+		t.Fatalf("turn topology %+v differs from the call's review assignments %v", turn, out1.Host.ReviewAssignments)
+	}
 	if out1.Identity.WorkerJobID != "rev-job-1" || out1.Identity.WorkerRecordID != "worker-1" || out1.Identity.WorkerLegID != "leg-review-1" || out1.Host.SandboxID != "" || !out1.Host.ReviewAssignments["assign-1"] || len(out1.Host.ReviewAssignments) != 1 {
 		t.Fatalf("authoritative worker 1 bindings = id:%+v host:%+v", out1.Identity, out1.Host)
 	}
@@ -400,5 +406,8 @@ func TestWorkerEnrichBindsAuthoritativeRecordsTopology(t *testing.T) {
 		Identity: tools.InvocationIdentity{WorkerJobID: "rev-job-1"},
 	}); err == nil {
 		t.Fatal("review assignment lookup error must fail closed")
+	}
+	if _, err := service.RecordTopology(workercontext.WithJob(t.Context(), "rev-job-1"), &api.Session{ID: "sess-rev-1", ParentSessionID: "sess-root"}); err == nil {
+		t.Fatal("a turn must not lose its review assignment lookup error")
 	}
 }

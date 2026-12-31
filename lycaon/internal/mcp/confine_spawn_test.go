@@ -183,7 +183,7 @@ func TestConnectStdioFakeServerSeesRoots(t *testing.T) {
 
 	res, err := sess.CallTool(context.Background(), "list_roots", nil)
 	testutil.FailErr(t, "list_roots", err)
-	text := ExtractToolResultText(res)
+	text := RenderToolResult(res).Body
 	want := fileRootURI(mustAbs(t, root))
 	if !strings.Contains(text, want) {
 		t.Fatalf("result %q missing root %s", text, want)

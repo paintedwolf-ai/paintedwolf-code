@@ -387,6 +387,9 @@ CREATE TABLE IF NOT EXISTS editor_documents (
     -- The path has no file on disk; the draft and saved base stay.
     absent INTEGER NOT NULL DEFAULT 0 CHECK (absent IN (0, 1)),
     outside_parent_binding TEXT NOT NULL DEFAULT '',
+    -- The file system entry the document was last read from or saved to. It
+    -- finds the file again when a program outside the application moves it.
+    entry_identity TEXT NOT NULL DEFAULT '',
     -- One document per branch path; file_id rebinds when the path is recreated.
     UNIQUE(project_id, branch_id, root_id, path)
 ) STRICT;
@@ -792,21 +795,6 @@ CREATE INDEX IF NOT EXISTS idx_source_file_requests_recovery ON source_file_requ
     -- codegen:SourceFileRequestState.recoverable:end
 );
 CREATE INDEX IF NOT EXISTS idx_source_file_requests_person ON source_file_requests(person_id);
-
--- Rename intents spanning filesystem and document paths.
-CREATE TABLE IF NOT EXISTS editor_retargets (
-    branch_id TEXT NOT NULL,
-    id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    root_id TEXT NOT NULL REFERENCES project_roots(id) ON DELETE CASCADE,
-    source_operation_id TEXT NOT NULL,
-    from_path TEXT NOT NULL,
-    to_path TEXT NOT NULL,
-    created_at TEXT NOT NULL
-) STRICT;
-
-CREATE INDEX IF NOT EXISTS idx_editor_retargets_recovery
-    ON editor_retargets(created_at);
 
 -- Chat/workflow sessions bound to project_id (+ optional workspace_root_id).
 CREATE TABLE IF NOT EXISTS sessions (
@@ -5191,8 +5179,6 @@ CREATE INDEX IF NOT EXISTS idx_editor_mutations_document_fk ON editor_mutations(
 CREATE INDEX IF NOT EXISTS idx_editor_mutations_project_fk ON editor_mutations(project_id);
 CREATE INDEX IF NOT EXISTS idx_editor_mutations_root_fk ON editor_mutations(root_id);
 CREATE INDEX IF NOT EXISTS idx_editor_mutations_file_fk ON editor_mutations(file_id);
-CREATE INDEX IF NOT EXISTS idx_editor_retargets_project_fk ON editor_retargets(project_id);
-CREATE INDEX IF NOT EXISTS idx_editor_retargets_root_fk ON editor_retargets(root_id);
 CREATE INDEX IF NOT EXISTS idx_extension_operations_project_fk ON extension_operations(project_id);
 CREATE INDEX IF NOT EXISTS idx_invocation_receipts_assistant_message_fk ON invocation_receipts(assistant_message_id);
 CREATE INDEX IF NOT EXISTS idx_invocation_receipts_project_fk ON invocation_receipts(project_id);
@@ -6605,6 +6591,36 @@ CREATE TABLE IF NOT EXISTS python_receipts (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_python_receipts_session_id ON python_receipts(session_id);
+
+CREATE TABLE IF NOT EXISTS python_settlements (
+    execution_id TEXT NOT NULL PRIMARY KEY CHECK (execution_id != ''),
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    -- The tool call that ran the program, or empty.
+    tool_call_id TEXT NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN (
+        -- values:internal/portablepython.DatabaseOutcome
+        'decided', 'published', 'incomplete', 'refused', 'discarded'
+    )),
+    record_json TEXT NOT NULL CHECK (json_valid(record_json))
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS python_settlement_steps (
+    id INTEGER PRIMARY KEY,
+    execution_id TEXT NOT NULL REFERENCES python_settlements(execution_id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK (position >= 0),
+    change_json TEXT NOT NULL CHECK (json_valid(change_json)),
+    content BLOB,
+    operations_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(operations_json)),
+    expected_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(expected_json)),
+    published_json TEXT CHECK (published_json IS NULL OR json_valid(published_json)),
+    failure_json TEXT CHECK (failure_json IS NULL OR json_valid(failure_json)),
+    finished INTEGER NOT NULL DEFAULT 0 CHECK (finished IN (0, 1)),
+    CHECK (finished = 0 OR (content IS NULL AND (published_json IS NOT NULL OR failure_json IS NOT NULL))),
+    UNIQUE (execution_id, position)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_python_settlements_call ON python_settlements(session_id, tool_call_id);
+CREATE INDEX IF NOT EXISTS idx_python_settlements_decided ON python_settlements(outcome) WHERE outcome = 'decided';
 
 CREATE TABLE invocation_program_objectives (
     program_id TEXT PRIMARY KEY REFERENCES invocation_programs(id) ON DELETE CASCADE,

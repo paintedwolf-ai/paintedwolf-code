@@ -22,11 +22,15 @@ type policyRoots struct {
 	err      error
 }
 
-func (r *policyRoots) Applies(context.Context, string, *api.Session) bool { return !r.disabled }
+func (r *policyRoots) Applies(context.Context, string, *api.Session) (bool, error) {
+	return !r.disabled, nil
+}
 func (r *policyRoots) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 	return r.roots, r.err
 }
-func (r *policyRoots) ProjectRoots(context.Context, string) []projectroot.RootRef { return r.roots }
+func (r *policyRoots) ProjectRoots(context.Context, string) ([]projectroot.RootRef, error) {
+	return r.roots, nil
+}
 func (r *policyRoots) ActivePath(_ context.Context, sess *api.Session) (string, error) {
 	root, err := projectroot.ActiveRoot(r.roots, sess.WorkspaceRootID)
 	return root.Path, err

@@ -41,6 +41,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/objective"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 )
 
 // ProgramRuntime holds the host services every command program composes.
@@ -53,7 +54,6 @@ type ProgramRuntime struct {
 	Projector     *captureprojection.Projector
 	Progress      toolexecution.ProgramProgressFacts
 	ProgressStore progress.Store
-	RootSession   func(context.Context, string) string
 	Supervisor    *ProgramSupervisor
 	// Evaluate is the statement scheduler, commandprogram.Evaluate in production.
 	Evaluate func(context.Context, commandsurface.ProgramSnapshot, commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error)
@@ -272,7 +272,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		return "", err
 	}
 	if run.progressOutcome, err = applyProgramProgress(ctx, r, run, preparedProgress, progressStore, progressReconciler); err != nil {
-		return "", r.endUnstartedProgram(ctx, run, err, true)
+		return "", endUnstartedProgram(ctx, r, run, err, true)
 	}
 	ctx = observeProgramActivities(ctx, r.Recorder, tc)
 	stdout, stderr := r.newProgramStreams(ctx, run)
@@ -287,7 +287,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 	run.launch.environment, err = programEnvironment(tc)
 	if err != nil {
-		return "", r.endUnstartedProgram(ctx, run, err, false)
+		return "", endUnstartedProgram(ctx, r, run, err, false)
 	}
 	secretBindings, secretBindingLoader := resolveSecretBindings(ctx, r.Executor, tc)
 	ports := buildProgramEvaluationPorts(r.Supervisor, r.clock(), run, paths, dispatcher, memory, secretBindings, secretBindingLoader, tc, stdout, stderr)
@@ -514,14 +514,24 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		}
 	}()
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
-	listeners := listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports, review: tc.Execution.ProcessReview}
+	listeners := listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports}
 	builtins := make(map[string]commandprogram.OperationDispatcher, len(sessionBuiltins)+32)
 	for name, bind := range sessionBuiltins {
 		builtins[name] = bind(jobs, run.commands[name], r.clock())
 	}
 	natives := make(map[string]NativeOperation, len(sessionNatives)+len(owners.Natives))
 	for name, bind := range sessionNatives {
-		natives[name] = bind(run, listeners, run.commands[name])
+		native := bind(run, listeners, run.commands[name])
+		// Bind catalog operations under the same identity as preflight so
+		// the reached stage keeps both the decision and its reviewed inputs.
+		tool, err := commandprogram.StageTool(name)
+		if err != nil {
+			return nil, nil, err
+		}
+		if native.Tool == "" && tool != "" {
+			native.Tool = r.Registry.ProgramStageTool(tool, name)
+		}
+		natives[name] = native
 	}
 	for name, native := range owners.Natives {
 		if _, taken := natives[name]; taken || builtins[name] != nil {
@@ -612,7 +622,10 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	for _, name := range hostCommands {
 		active = append(active, definitions[name])
 	}
-	surface, err := r.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{ProfileID: tc.ProfileID(), SurfaceID: tc.Turn.TurnSurfaceID}, active)
+	surface, err := r.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{
+		ProfileID: tc.ProfileID(), SurfaceID: tc.Turn.TurnSurfaceID, ProjectID: tc.Identity.ProjectID, ProjectDir: tc.ActiveRootPath(),
+		RecordsDatabase: tc.Host.Databases.RecordsOperand(), RecordTopology: recordaccess.Topology(tc),
+	}, active)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -650,7 +663,7 @@ func admitProgramCall(
 	args map[string]any,
 	tc tools.ToolContext,
 ) (context.Context, map[string]any, tools.ToolContext, []string, *invocation.ProgramObjectiveBinding, *toolexecution.ProgramProgressUpdate, error) {
-	pendingBinding, err := objective.BindAdmission(ctx, r.ProgressStore, r.RootSession, tc, tool, source, args)
+	pendingBinding, err := objective.BindAdmission(ctx, r.ProgressStore, tc, tool, source, args)
 	if err != nil {
 		return ctx, args, tc, nil, nil, nil, err
 	}
@@ -686,24 +699,24 @@ func beginProgramWithObjective(
 		return err
 	}
 	if err := (objective.Settler{Recorder: r.Recorder}).RecordBinding(ctx, binding); err != nil {
-		return r.endUnstartedProgram(ctx, run, err, false)
+		return endUnstartedProgram(ctx, r, run, err, false)
 	}
 	return nil
 }
 
 // endUnstartedProgram settles an already-recorded program row and abandons its
 // publication when startup fails before evaluation begins.
-func (r *ProgramRuntime) endUnstartedProgram(ctx context.Context, run *programRun, cause error, programAlreadySettled bool) error {
+func endUnstartedProgram(ctx context.Context, r *ProgramRuntime, run *programRun, cause error, programAlreadySettled bool) error {
 	cleanCtx := context.WithoutCancel(ctx)
 	var interruptErr error
 	if !programAlreadySettled && r != nil && r.Recorder != nil && run != nil {
 		detailRef := invocation.ProgramSourceReference(run.root.Identity.ProgramID)
 		interruptErr = r.Recorder.InterruptProgram(cleanCtx, run.tc.Identity.SessionID, run.root.Identity.ProgramID, detailRef)
 	}
-	return errors.Join(cause, interruptErr, r.abandonProgramPublication(cleanCtx, run))
+	return errors.Join(cause, interruptErr, abandonProgramPublication(cleanCtx, r, run))
 }
 
-func (r *ProgramRuntime) abandonProgramPublication(ctx context.Context, run *programRun) error {
+func abandonProgramPublication(ctx context.Context, r *ProgramRuntime, run *programRun) error {
 	if r == nil || r.Provenance == nil || run == nil {
 		return nil
 	}
@@ -730,7 +743,7 @@ func (r *ProgramRuntime) beginProgram(ctx context.Context, run *programRun, outp
 		return err
 	}
 	if err := r.Provenance.BeginProgramPublication(ctx, run.tc.Identity.SessionID, run.root.Identity.ProgramID); err != nil {
-		return r.endUnstartedProgram(ctx, run, err, false)
+		return endUnstartedProgram(ctx, r, run, err, false)
 	}
 	return nil
 }

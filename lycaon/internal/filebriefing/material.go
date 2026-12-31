@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/summarize"
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 // Input is one host-resolved file presentation.
@@ -87,7 +88,7 @@ func BuildMaterial(ctx context.Context, input Input, cfg Config) (Material, erro
 		return Material{}, err
 	}
 	facts := fileFacts{
-		Path: input.Path, Language: outline.Language, PhysicalLines: physicalLineCount(input.Source),
+		Path: input.Path, Language: outline.Language, PhysicalLines: textfile.CountLines(input.Source),
 		Bytes: len(input.Source), DeclarationsTotal: len(outline.Symbols), OutlineSource: outline.Source,
 	}
 	preview := Preview{Language: outline.Language, LineCount: facts.PhysicalLines}
@@ -99,17 +100,6 @@ func BuildMaterial(ctx context.Context, input Input, cfg Config) (Material, erro
 		Prompt:    prompt,
 		Manifest:  materialManifest(input, facts, coverage, prompt, cfg),
 	}, nil
-}
-
-func physicalLineCount(source string) int {
-	if source == "" {
-		return 0
-	}
-	count := strings.Count(source, "\n") + 1
-	if strings.HasSuffix(source, "\n") {
-		count--
-	}
-	return count
 }
 
 func sampleOutlineSymbols(symbols []fileoutline.Symbol, limit int) []fileoutline.Symbol {

@@ -14,7 +14,8 @@ import (
 
 func (s *Conversation) handleSessionProgress(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	if _, err := s.sessionStore.Get(r.Context(), id); err != nil {
+	sess, err := s.sessionStore.Get(r.Context(), id)
+	if err != nil {
 		if errors.Is(err, store.ErrSessionNotFound) {
 			s.responses.Fail(w, wire.ApiErrorCodeSessionNotFound, "session not found")
 			return
@@ -22,7 +23,11 @@ func (s *Conversation) handleSessionProgress(w http.ResponseWriter, r *http.Requ
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	root := sessiontree.RootID(r.Context(), s.sessionStore, id)
+	root, err := sessiontree.RequireRoot(sess)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	var snapshot progress.Snapshot
 	if s.progressStore != nil {
 		var err error

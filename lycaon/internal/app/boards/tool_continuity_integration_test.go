@@ -458,8 +458,8 @@ func TestProductionInstructWorkerOneResponseBatchIntegration(t *testing.T) {
 
 	loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Limits: func(context.Context, *api.Session) settings.SessionLimits {
-				return settings.SessionLimits{MaxIterations: 4}
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.SessionLimits{MaxIterations: 4}, nil
 			},
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
@@ -469,7 +469,7 @@ func TestProductionInstructWorkerOneResponseBatchIntegration(t *testing.T) {
 			BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return h, nil
 			},
-			HostFacts: func(context.Context, *api.Session) (prompts.HostFacts, error) {
+			HostFacts: func(context.Context, *api.Session, string) (prompts.HostFacts, error) {
 				return prompts.HostFacts{Profiles: f.profiles, RootCount: 1, WebSearch: true}, nil
 			},
 			WorkerAffordances: func(ctx context.Context, s *api.Session, h []api.Message) promptloop.WorkerToolAffordances {
@@ -596,8 +596,8 @@ func verifyFailedAffordanceReadBlocksStandingInstruct(t *testing.T, ctx context.
 	}
 	unreadableLoop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Limits: func(context.Context, *api.Session) settings.SessionLimits {
-				return settings.SessionLimits{MaxIterations: 4}
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.SessionLimits{MaxIterations: 4}, nil
 			},
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
@@ -608,7 +608,7 @@ func verifyFailedAffordanceReadBlocksStandingInstruct(t *testing.T, ctx context.
 			BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return h, nil
 			},
-			HostFacts: func(context.Context, *api.Session) (prompts.HostFacts, error) {
+			HostFacts: func(context.Context, *api.Session, string) (prompts.HostFacts, error) {
 				return prompts.HostFacts{Profiles: f.profiles, RootCount: 1, WebSearch: true}, nil
 			},
 			WorkerAffordances: func(ctx context.Context, s *api.Session, h []api.Message) promptloop.WorkerToolAffordances {

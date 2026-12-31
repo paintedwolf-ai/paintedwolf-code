@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/curationctx"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/isolation"
@@ -66,6 +67,7 @@ type toolCaptures struct {
 	completion               *api.ToolCompletion
 	// retrievedFrom is the handler-observed retrieval host.
 	retrievedFrom string
+	mcpEvidence   *evidence.MCPContent
 	// sourceReads is the project text the handler returned.
 	sourceReads []agentpresence.Read
 }
@@ -123,6 +125,7 @@ func (t toolInvocation) refusedBy(reject *guidance.Refusal) toolInvocation {
 		return t
 	}
 	t.content = reject.Body
+	t.captures.mcpEvidence = nil
 	t.facts.HostNote = ""
 	// The final refusal selects the card; earlier observations remain attached.
 	t.facts = reject.Facts.Merge(t.facts)
@@ -375,6 +378,9 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 			if l.Deps.EnrichToolOutput != nil {
 				content, facts := l.Deps.EnrichToolOutput(ctx, sess, run.call.Name, run.call.Args,
 					result.content, result.facts, captures.completion, run.doomPreCount+1)
+				if content != result.content {
+					result.captures.mcpEvidence = nil
+				}
 				result.content, result.facts = content, facts
 			}
 			if result.facts.ContentReplaced {
@@ -456,7 +462,8 @@ func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
 		sourceRun:        out.SourceRun, dispatch: out.Dispatch, instruction: out.Instruction, completion: out.Completion,
 		listener:      out.Listener,
 		cardFacts:     append([]api.ActionFact(nil), out.CardFacts...),
-		retrievedFrom: out.RetrievedFrom,
+		retrievedFrom: out.Retrieval.Source,
+		mcpEvidence:   out.Retrieval.MCP,
 		sourceReads:   out.SourceReads,
 	}
 }

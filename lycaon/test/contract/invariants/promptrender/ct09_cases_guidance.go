@@ -441,6 +441,7 @@ const (
 	srcAbsentMember  = "a member of an absent template value resolves empty, so a test on the member holds only when the value is present"
 	srcScanOnlyKind  = "internal/app/build_workflows.go registers only the scan obligation kind, and internal/workflow/obligation.go stamps obligations.<kind> only for a registered kind"
 	srcRecallFields  = "config/packs/painted-wolf/platform/tools/schemas/recall.yaml declares query beside history, no projection drops history, and prompts.GuidanceRenderer.RenderWithReach derives both facts from the one recall reach"
+	srcReadsHistory  = "toolreach.Request.ReadsHistory is true for every request whose RecordsDatabase(messages) is set, and prompts.GuidanceRenderer.RenderWithReach derives both facts from that request"
 	srcNonBlockLevel = "a warn or nudge effect is not block"
 )
 
@@ -453,28 +454,9 @@ var guidanceConditionConstraints = []interactions.AtomConstraint{
 	{Atom: "obligations.scan", Implies: "obligations", Recipient: interactions.RecipientCoordinator, Source: srcAbsentMember},
 	{Atom: "obligations", Implies: "obligations.scan", Recipient: interactions.RecipientCoordinator, Source: srcScanOnlyKind},
 	{Atom: "can_recall_query", Implies: "can_recall_history", Recipient: unscopedRecipient, Source: srcRecallFields},
+	{Atom: "session_records", Implies: "can_read_history", Recipient: unscopedRecipient, Source: srcReadsHistory},
 	{Atom: `effect == "warn"`, Implies: `effect != "block"`, Recipient: unscopedRecipient, Source: srcNonBlockLevel},
 	{Atom: `effect == "nudge"`, Implies: `effect != "block"`, Recipient: unscopedRecipient, Source: srcNonBlockLevel},
-}
-
-// guidanceSiteFixed are atoms one guard site holds constant because of
-// where its producer renders it.
-var guidanceSiteFixed = map[string][]independence.Fixed{
-	// Inside the references level's source loop, after a source without handles.
-	"guidance/compaction/continuation-record@L3:C802:elif": {{
-		Atom: "through_ord", Value: independence.True,
-		Source: "only compaction.continuationDisplayFor renders the references level; its through_ord is the continuation's ThroughOrd, at least every compacted row's ord (session_reduction.go:continuationFor), and session_entries.ord > 0 (internal/db/schema.sql)",
-	}},
-}
-
-// guidanceDerived returns the constraints a guidance site's producer fixes
-// on recipient.
-func guidanceDerived(site interactions.ConditionSite, recipient string) independence.Constraints {
-	var c independence.Constraints
-	if recipient == unscopedRecipient {
-		c.Fixed = append(c.Fixed, guidanceSiteFixed[site.ID]...)
-	}
-	return c
 }
 
 // registerGuidanceExpectedZeroBranches records the guidance arms the host's

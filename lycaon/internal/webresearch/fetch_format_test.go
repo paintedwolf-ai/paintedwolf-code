@@ -173,8 +173,8 @@ func TestFetchURLToolCacheHitPreservesResponseMetadata(t *testing.T) {
 		t.Fatal("cache hit must not report a live fetch")
 	}
 	// Cached fetches retain the final response URL for retrieval attribution.
-	if invocation.RetrievedFrom != "final.example" {
-		t.Fatalf("cache hit reported provenance %q, want final.example", invocation.RetrievedFrom)
+	if invocation.Retrieval.Source != "final.example" {
+		t.Fatalf("cache hit reported provenance %q, want final.example", invocation.Retrieval.Source)
 	}
 	if len(invocation.CardFacts) != 1 || invocation.CardFacts[0].HTTPStatus == nil || *invocation.CardFacts[0].HTTPStatus != 404 {
 		t.Fatalf("card facts %+v, want the cached 404", invocation.CardFacts)

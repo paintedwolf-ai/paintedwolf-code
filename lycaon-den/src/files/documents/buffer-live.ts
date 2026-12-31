@@ -146,15 +146,15 @@ export function applyBufferSourceChanged(
   if (workspaceKind === SOURCE_WORKSPACE_KIND.WORKER && event.op !== SOURCE_CHANGE_OP.WRITE && event.op !== SOURCE_CHANGE_OP.CREATE) return;
 
   if (event.op === SOURCE_CHANGE_OP.RENAME && event.from_path) {
-    const from = event.from_path.trim();
-    const to = event.path?.trim() || "";
+    const from = event.from_path;
+    const to = event.path || "";
     if (from && to && workspaceKind === SOURCE_WORKSPACE_KIND.PROJECT) {
       const matched = underPath(pid, fromRootId, from, workspaceKind, jobId, wsId);
       if (matched.length > 0) {
         const checkouts = new Set(matched.map((buf) => linkedCheckoutWorktreeId(buf)));
         if (checkouts.size === 1) {
           const [worktreeId] = checkouts;
-          retargetOpenFilesUnderPath(pid, fromRootId, from, to, rootId, worktreeId);
+          retargetOpenFilesUnderPath(pid, fromRootId, from, to, rootId, worktreeId, event.staying_documents);
         } else {
           applyBufferSourceResync(pid);
         }
@@ -163,7 +163,7 @@ export function applyBufferSourceChanged(
       if (!wsId) {
         const rootCheckout = resolveRootRenameCheckout(pid, fromRootId);
         if (rootCheckout.known) {
-          retargetOpenFilesUnderPath(pid, fromRootId, from, to, rootId, rootCheckout.worktreeId);
+          retargetOpenFilesUnderPath(pid, fromRootId, from, to, rootId, rootCheckout.worktreeId, event.staying_documents);
         } else {
           applyBufferSourceResync(pid);
         }
@@ -173,7 +173,7 @@ export function applyBufferSourceChanged(
   }
 
   if (event.op === SOURCE_CHANGE_OP.DELETE) {
-    const path = event.path?.trim() || "";
+    const path = event.path || "";
     if (!path) return;
     const bufs = underPath(pid, rootId, path, workspaceKind, jobId, wsId);
     const dirty = bufs.filter((b) => b.dirty);
@@ -186,7 +186,7 @@ export function applyBufferSourceChanged(
   }
 
   if (event.op !== SOURCE_CHANGE_OP.WRITE && event.op !== SOURCE_CHANGE_OP.CREATE) return;
-  const path = event.path?.trim() || "";
+  const path = event.path || "";
   if (!path) return;
 
   for (const buf of underPath(pid, rootId, path, workspaceKind, jobId, wsId)) {

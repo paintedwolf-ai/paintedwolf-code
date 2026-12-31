@@ -42,22 +42,6 @@ func SourceMutationStatusHoldsProjectValues() []SourceMutationStatus {
 	return []SourceMutationStatus{SourceMutationPrepared, SourceMutationFileApplied, SourceMutationDiverged}
 }
 
-// IsHoldsRetarget reports whether the value is in the holds_retarget group: An
-// editor retarget waits on the mutation, so the document keeps its source
-// reserved.
-func (v SourceMutationStatus) IsHoldsRetarget() bool {
-	switch v {
-	case SourceMutationPrepared, SourceMutationFileApplied, SourceMutationCommitted:
-		return true
-	}
-	return false
-}
-
-// SourceMutationStatusHoldsRetargetValues returns the holds_retarget group in vocab order.
-func SourceMutationStatusHoldsRetargetValues() []SourceMutationStatus {
-	return []SourceMutationStatus{SourceMutationPrepared, SourceMutationFileApplied, SourceMutationCommitted}
-}
-
 // IsInFlight reports whether the value is in the in_flight group: The mutation
 // may still reach disk, so recovery finishes it.
 func (v SourceMutationStatus) IsInFlight() bool {
