@@ -66,7 +66,7 @@ func TestUndeliveredAnswersLocksPerChat(t *testing.T) {
 					"prompt":          "Proceed?",
 					"response":        "yes",
 					"state":           string(runstate.CoordinatorAskAnswered),
-					"answer_type":     string(api.FeedbackResponseTypeText),
+					"answer_type":     string(api.AllFeedbackResponseTypeValues()[0]),
 					"created_at":      now,
 					"answered_at":     now,
 				},

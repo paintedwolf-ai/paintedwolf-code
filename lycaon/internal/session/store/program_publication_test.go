@@ -713,7 +713,7 @@ func TestRecoverDirectWritesSkipsDamagedRecordAndRecoversLaterChat(t *testing.T)
 	_, err = st.DB().ExecContext(ctx,
 		`INSERT INTO invocation_program_publication_fallbacks (write_id, portion_index, session_id, chat_session_id, fallback_json, fallback_digest)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
-		"01-damaged-direct", 0, chatDamaged.ID, "", "{not valid json", "bad-digest",
+		"01-damaged-direct", 0, chatDamaged.ID, "", "{}", "bad-digest",
 	)
 	testutil.FailErr(t, "seed damaged direct write", err)
 
