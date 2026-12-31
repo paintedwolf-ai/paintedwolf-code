@@ -78,3 +78,74 @@ webE2e("wheel reaches the scrollport past clipped descendants and newly publishe
     });
   }
 });
+
+webE2e("scrollports scroll only their allowed axes and parked resident surfaces retain scroll position", async ({ page }) => {
+  await gotoShell(page);
+
+  for (const axis of ["y", "x", "both"] as const) {
+    await webE2e.step(`scrollport axis ${axis} scrolls only its allowed direction`, async () => {
+      await page.evaluate((axis) => {
+        const frame = document.createElement("section");
+        frame.className = "den-scrollport";
+        frame.setAttribute("data-den-scrollport", axis);
+        frame.style.cssText = "position:fixed;inset:40px auto auto 40px;width:240px;height:180px;z-index:99999;background:white";
+        frame.innerHTML = '<div class="den-scrollport__viewport" data-testid="axis-scrollport-viewport"><div style="width:1200px;height:1200px">overflow</div></div>';
+        document.body.append(frame);
+      }, axis);
+
+      const viewport = page.getByTestId("axis-scrollport-viewport");
+      try {
+        await viewport.hover();
+        await page.mouse.wheel(0, 300);
+        await page.mouse.wheel(300, 0);
+
+        if (axis === "y" || axis === "both") {
+          await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+        } else {
+          expect(await viewport.evaluate((el) => el.scrollTop)).toBe(0);
+        }
+        if (axis === "x" || axis === "both") {
+          await expect.poll(() => viewport.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+        } else {
+          expect(await viewport.evaluate((el) => el.scrollLeft)).toBe(0);
+        }
+      } finally {
+        await viewport.evaluate((el) => el.closest("[data-den-scrollport]")?.remove());
+      }
+      await expect(viewport).toHaveCount(0);
+    });
+  }
+
+  await webE2e.step("parked resident surface keeps its scrollTop across idle parking", async () => {
+    await page.evaluate(() => {
+      const surface = document.createElement("div");
+      surface.className = "den-resident-surface";
+      surface.dataset.testid = "parked-resident-surface";
+      surface.style.cssText = "position:fixed;inset:40px auto auto 40px;width:260px;height:180px;z-index:99999;background:white";
+      surface.innerHTML = '<section class="den-scrollport" data-den-scrollport="y" style="width:100%;height:100%"><div class="den-scrollport__viewport" data-testid="parked-resident-viewport"><div style="width:100%;height:1200px">tall</div></div></section>';
+      document.body.append(surface);
+    });
+
+    const surface = page.getByTestId("parked-resident-surface");
+    const viewport = page.getByTestId("parked-resident-viewport");
+    try {
+      await viewport.evaluate((el) => { el.scrollTop = 260; });
+      expect(await viewport.evaluate((el) => el.scrollTop)).toBe(260);
+
+      await surface.evaluate((el) => {
+        el.classList.add("den-resident-surface--idle");
+      });
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      expect(await surface.evaluate((el) => getComputedStyle(el).visibility)).toBe("hidden");
+
+      await surface.evaluate((el) => {
+        el.classList.remove("den-resident-surface--idle");
+      });
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      expect(await viewport.evaluate((el) => el.scrollTop)).toBe(260);
+    } finally {
+      await surface.evaluate((el) => el.remove());
+    }
+    await expect(surface).toHaveCount(0);
+  });
+});
