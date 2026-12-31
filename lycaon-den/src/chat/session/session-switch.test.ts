@@ -14,7 +14,7 @@ import { createShellStore } from "../../store/shell-store.ts";
 
 const sessionOf = (id: string, projectId: string): Session => ({
   root_session_id: id, id, owner_person_id: "person-1", project_id: projectId,
-  status: "idle", posture: "build", workspace_path: `/${projectId}`,
+  mode: "agent", started: true, status: "idle", posture: "build", workspace_path: `/${projectId}`,
   created_at: "t", activity_at: "t", updated_at: "t",
 });
 
@@ -55,7 +55,7 @@ describe("runResumeSession", () => {
     { target: "p1", keepsGit: true },
   ])("opens a chat of $target from Home with only that project's Git state", async ({ target, keepsGit }) => {
     const appStore = createAppStore();
-    const shell = createShellStore();
+    const shell = createShellStore("connected");
     appStore.actions.setCurrentSession(sessionOf("s1", "p1"));
     appStore.actions.setGitRepos([repoOf("repo-1")], "repo-1", "p1");
     appStore.actions.setGitScopePin({ kind: "repo", repoId: "repo-1" });
