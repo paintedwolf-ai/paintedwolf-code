@@ -243,26 +243,7 @@ func (p *handlerErrorProgram) resolveKeysInto(out *keySet, v ssa.Value, fn *ssa.
 				}
 				out.keys[constant.StringVal(key.Value)] = true
 			case ssa.CallInstruction:
-				common := r.Common()
-				targets := p.targets(common)
-				for idx, arg := range common.Args {
-					if arg != value {
-						continue
-					}
-					if len(targets) == 0 {
-						out.unresolved[p.site(r.(ssa.Value), fn)] = true
-						continue
-					}
-					for _, target := range targets {
-						paramIdx := idx
-						if target.Signature.Recv() != nil {
-							paramIdx++
-						}
-						if paramIdx >= 0 && paramIdx < len(target.Params) {
-							p.collectParamMapKeys(out, target.Params[paramIdx], target, seen)
-						}
-					}
-				}
+				p.collectHelperKeys(out, r.Common(), value, fn, seen)
 			}
 		}
 	case *ssa.Phi:
@@ -313,6 +294,32 @@ func (p *handlerErrorProgram) resolveKeyReturns(out *keySet, common *ssa.CallCom
 	}
 }
 
+// collectHelperKeys tracks keys every target of a call writes into the details map passed to it.
+func (p *handlerErrorProgram) collectHelperKeys(out *keySet, common *ssa.CallCommon, details ssa.Value, fn *ssa.Function, seen map[ssa.Value]bool) {
+	if _, builtin := common.Value.(*ssa.Builtin); builtin {
+		return // len, delete and clear add no key.
+	}
+	targets := p.targets(common)
+	for i, arg := range common.Args {
+		if arg != details {
+			continue
+		}
+		if len(targets) == 0 {
+			out.unresolved[p.site(common.Value, fn)] = true
+			continue
+		}
+		// Only an interface call keeps the receiver outside Args; see callArg.
+		if common.IsInvoke() {
+			i++
+		}
+		for _, target := range targets {
+			if i < len(target.Params) {
+				p.collectParamMapKeys(out, target.Params[i], target, seen)
+			}
+		}
+	}
+}
+
 // collectParamMapKeys tracks keys written into a map parameter inside a helper
 // function (including nested helper calls), reporting unresolved writes when
 // the helper is bodyless or uses a non-constant key.
@@ -342,26 +349,7 @@ func (p *handlerErrorProgram) collectParamMapKeys(out *keySet, param *ssa.Parame
 			}
 			out.keys[constant.StringVal(key.Value)] = true
 		case ssa.CallInstruction:
-			common := r.Common()
-			targets := p.targets(common)
-			for idx, arg := range common.Args {
-				if arg != param {
-					continue
-				}
-				if len(targets) == 0 {
-					out.unresolved[p.site(r.(ssa.Value), fn)] = true
-					continue
-				}
-				for _, target := range targets {
-					paramIdx := idx
-					if target.Signature.Recv() != nil {
-						paramIdx++
-					}
-					if paramIdx >= 0 && paramIdx < len(target.Params) {
-						p.collectParamMapKeys(out, target.Params[paramIdx], target, seen)
-					}
-				}
-			}
+			p.collectHelperKeys(out, r.Common(), param, fn, seen)
 		}
 	}
 }
