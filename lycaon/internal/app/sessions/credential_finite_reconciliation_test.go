@@ -687,6 +687,9 @@ func TestCredentialRootIdentityRevalidationAndConcurrentRootAddition(t *testing.
 		testutil.FailErr(t, "seed root B", os.WriteFile(filepath.Join(rootB, ".env"), []byte("TOKEN=root-b-2222\n"), 0o600))
 		t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 
+		// A folder written in the current clock tick is read once more.
+		repochangetest.Settle(t, rootA)
+		repochangetest.Settle(t, rootB)
 		testutil.FailErr(t, "admit root A", awaitCredentials(t.Context(), files))
 
 		testutil.FailErr(t, "attach root B", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
