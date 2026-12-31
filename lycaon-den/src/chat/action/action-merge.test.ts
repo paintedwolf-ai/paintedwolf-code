@@ -98,13 +98,12 @@ describe("mergeActions", () => {
         { kind: "loaded_by" },
         { kind: "budget" },
         { kind: "took" },
-        { kind: "found" },
         { kind: "changed" },
         { kind: "result" },
       ],
     });
     const merged = mergeActions([a, b])!;
-    expect(merged.facts.map((fact) => fact.kind)).toEqual(["result", "changed", "found", "took"]);
+    expect(merged.facts.map((fact) => fact.kind)).toEqual(["result", "changed", "took", "steps"]);
   });
 });
 
