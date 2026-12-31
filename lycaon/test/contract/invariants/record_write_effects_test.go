@@ -149,6 +149,7 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 			}
 			rule := invariants.Invariant{
 				Name:    "fixture-record-write-effect",
+				Claim:   "The service stays within the declared effect class.",
 				Anchors: []invariants.Anchor{invariants.Package("internal/fx")},
 				Check: func(r *invariants.Run) {
 					forbiddencalls.CheckServiceEffectClass(r, r.Types(), "fixture_rel", svcPath, tc.effect)
@@ -161,4 +162,17 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, wantCount)
 		})
 	}
+}
+
+// A service of the shipped catalog that writes a file is reported where it writes.
+func TestRecordWriteServicesStayWithinTheirDeclaredEffect(t *testing.T) {
+	t.Parallel()
+	const rows = "lycaon/internal/worker/worker_rows.go"
+	res := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+		"lycaon/internal/recordrelations/catalog.go": "package recordrelations\n\nfunc All() {}\n",
+		rows: "package worker\n\nimport \"os\"\n\ntype WorkerRows struct{}\n\nfunc (*WorkerRows) Apply() error { return os.WriteFile(\"x\", nil, 0o600) }\n",
+	}), invariantstest.Rule(t, forbiddencalls.Family, "record-write-services-stay-within-effect-class"))
+	const service = "github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply"
+	invariantstest.Expect(t, res, invariantstest.Violates, 0)
+	invariantstest.ExpectSite(t, res.Violations, rows, 7, 43, invariants.ID{Call: "check", Finding: "violation", Key: "workers.workers.insert:" + service + ":" + service})
 }

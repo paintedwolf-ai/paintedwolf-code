@@ -170,8 +170,8 @@ func workerAssignment(row *recordrelations.WorkersRow, rec workerrecords.Worker,
 	}
 }
 
-// readerRole is the side of a worker's messages this invocation reads as.
-func (d Deps) readerRole() workerrecords.Role {
+// messageRole is the side of a worker's messages this invocation reads as.
+func (d Deps) messageRole() workerrecords.Role {
 	if d.IsWorker {
 		return workerrecords.RoleWorker
 	}
@@ -180,7 +180,7 @@ func (d Deps) readerRole() workerrecords.Role {
 
 // unreadBy reports whether m is outstanding for this invocation's reader.
 func (d Deps) unreadBy(m workerrecords.Message, state workerrecords.MessageState) bool {
-	return m.RecipientRole == d.readerRole() && state.Read == workerrecords.ReadStateUnread
+	return m.RecipientRole == d.messageRole() && state.Read == workerrecords.ReadStateUnread
 }
 
 func (d Deps) unreadForReader(ctx context.Context, workerID string) (int64, error) {
