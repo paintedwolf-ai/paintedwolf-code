@@ -254,4 +254,7 @@ type DecisionResult struct {
 	GrantIDs   []string
 	GrantScope ApprovalGrantScope
 	GrantTitle string
+	// PathRungs records the chosen path_rungs for a path_access plan so
+	// replayed approvals only succeed when the folder scope also matches.
+	PathRungs []int `json:",omitempty"`
 }
