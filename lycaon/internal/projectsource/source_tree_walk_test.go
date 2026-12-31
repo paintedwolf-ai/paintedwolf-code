@@ -138,7 +138,7 @@ func TestOlderFolderRecordStaysRestorable(t *testing.T) {
 		},
 		sourceMutationRecovery: sourceMutationRecovery{
 			RecoveryID:    "older",
-			RecoveryCount: len(entries),
+			RecoveryCount: int64(len(entries)),
 			TreeSHA:       olderTreeSHA,
 		},
 	}
