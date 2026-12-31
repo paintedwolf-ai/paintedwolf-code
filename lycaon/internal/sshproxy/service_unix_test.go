@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -369,30 +368,142 @@ func TestServiceClosureDuringSetupAndActiveStream(t *testing.T) {
 	self, err := os.Executable()
 	testutil.FailErr(t, "resolve test binary", err)
 
-	dialEntered := make(chan struct{})
-	dialCanceled := make(chan struct{})
-	service, err := Serve(t.Context(), ServeOptions{
-		GitBinary: self,
-		Dial: func(ctx context.Context, _ egressproxy.Endpoint) (DialResult, error) {
-			close(dialEntered)
-			<-ctx.Done()
-			close(dialCanceled)
-			return DialResult{Reply: ReplyLeaseEnded}, ctx.Err()
-		},
-	})
-	testutil.FailErr(t, "serve", err)
-	testutil.FailErr(t, "bind", service.Bind(os.Getpid()))
+	t.Run("during setup", func(t *testing.T) {
+		dialEntered := make(chan struct{})
+		dialCanceled := make(chan struct{})
+		service, err := Serve(t.Context(), ServeOptions{
+			GitBinary: self,
+			Dial: func(ctx context.Context, _ egressproxy.Endpoint) (DialResult, error) {
+				close(dialEntered)
+				<-ctx.Done()
+				close(dialCanceled)
+				return DialResult{Reply: ReplyLeaseEnded}, ctx.Err()
+			},
+		})
+		testutil.FailErr(t, "serve", err)
+		t.Cleanup(func() { _ = service.Close() })
+		testutil.FailErr(t, "bind", service.Bind(os.Getpid()))
 
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		_, _ = runHelperChild(t, self, service.Path(), "connect", "github.com", "22", "")
-	}()
-	<-dialEntered
-	testutil.FailErr(t, "close while dial pending", service.Close())
-	<-dialCanceled
-	wg.Wait()
+		childDone := make(chan struct{})
+		go func() {
+			defer close(childDone)
+			_, _ = runHelperChild(t, self, service.Path(), "connect", "github.com", "22", "")
+		}()
+		testutil.AwaitClosed(t, "dial entered", dialEntered)
+
+		closeDone := make(chan error, 1)
+		go func() { closeDone <- service.Close() }()
+		testutil.FailErr(t, "close while dial pending", testutil.Receive(t, "service.Close while dial pending", closeDone))
+		testutil.AwaitClosed(t, "dial canceled", dialCanceled)
+		testutil.AwaitClosed(t, "setup child exit", childDone)
+	})
+
+	t.Run("during active stream", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		testutil.FailErr(t, "listen upstream", err)
+		t.Cleanup(func() { _ = ln.Close() })
+
+		upstreamClosed := make(chan struct{})
+		upstreamErr := make(chan error, 1)
+		go func() {
+			defer close(upstreamClosed)
+			server, err := ln.Accept()
+			if err != nil {
+				upstreamErr <- err
+				return
+			}
+			defer func() { _ = server.Close() }()
+			var req [5]byte
+			if _, err := io.ReadFull(server, req[:]); err != nil {
+				upstreamErr <- fmt.Errorf("read client ping: %w", err)
+				return
+			}
+			if string(req[:]) != "ping\n" {
+				upstreamErr <- fmt.Errorf("client ping = %q, want %q", string(req[:]), "ping\n")
+				return
+			}
+			if _, err := io.WriteString(server, "pong\n"); err != nil {
+				upstreamErr <- fmt.Errorf("write server pong: %w", err)
+				return
+			}
+			var tail [1]byte
+			_, _ = server.Read(tail[:])
+		}()
+
+		service, err := Serve(t.Context(), ServeOptions{
+			GitBinary: self,
+			Dial: func(ctx context.Context, _ egressproxy.Endpoint) (DialResult, error) {
+				var d net.Dialer
+				conn, err := d.DialContext(ctx, "tcp", ln.Addr().String())
+				if err != nil {
+					return DialResult{Reply: ReplyDialFailed}, err
+				}
+				return DialResult{
+					Conn:    conn,
+					Reply:   ReplySuccess,
+					Stage:   StageDial,
+					Outcome: confine.GitTransportCauseEstablished,
+				}, nil
+			},
+		})
+		testutil.FailErr(t, "serve", err)
+		t.Cleanup(func() { _ = service.Close() })
+		testutil.FailErr(t, "bind", service.Bind(os.Getpid()))
+
+		cmd := exec.Command(self, "-test.run", "^TestSSHHelperChildProcess$")
+		cmd.Env = append(os.Environ(),
+			"PW_SSH_HELPER_CHILD=1",
+			"PW_SSH_HELPER_MODE=bidi-stream",
+			"PW_SSH_HOST=github.com",
+			"PW_SSH_PORT=22",
+			githelper.SSHSocketEnv+"="+service.Path(),
+		)
+		stdout, err := cmd.StdoutPipe()
+		testutil.FailErr(t, "stdout pipe", err)
+		testutil.FailErr(t, "start bidi-stream child", cmd.Start())
+		t.Cleanup(func() {
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+		})
+
+		replyReady := make(chan string, 1)
+		replyErr := make(chan error, 1)
+		go func() {
+			var reply [5]byte
+			if _, err := io.ReadFull(stdout, reply[:]); err != nil {
+				replyErr <- err
+				return
+			}
+			replyReady <- string(reply[:])
+		}()
+		select {
+		case got := <-replyReady:
+			if got != "pong\n" {
+				t.Fatalf("stream reply = %q, want %q", got, "pong\n")
+			}
+		case err := <-replyErr:
+			t.Fatalf("read stream reply: %v", err)
+		case err := <-upstreamErr:
+			t.Fatalf("upstream handshake: %v", err)
+		case <-t.Context().Done():
+			t.Fatal("test ended before active stream handshake completed")
+		}
+
+		closeDone := make(chan error, 1)
+		go func() { closeDone <- service.Close() }()
+		testutil.FailErr(t, "close while stream active", testutil.Receive(t, "service.Close while stream active", closeDone))
+		testutil.AwaitClosed(t, "upstream stream closed", upstreamClosed)
+
+		childDone := make(chan error, 1)
+		go func() { childDone <- cmd.Wait() }()
+		testutil.FailErr(t, "bidi-stream child exit", testutil.Receive(t, "bidi-stream child exit", childDone))
+		select {
+		case err := <-upstreamErr:
+			testutil.FailErr(t, "upstream error", err)
+		default:
+		}
+	})
 }
 
 func TestSSHHelperChildProcess(t *testing.T) {
@@ -432,6 +543,28 @@ func runSSHHelperChild() int {
 		for _, c := range conns[1:] {
 			_ = c.Close()
 		}
+		return 0
+	}
+
+	if mode == "bidi-stream" {
+		conn, code, err := Connect(context.Background(), socket, host, portStr)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "code=%d err=%v\n", code, err)
+			return 1
+		}
+		defer func() { _ = conn.Close() }()
+		if _, err := io.WriteString(conn, "ping\n"); err != nil {
+			fmt.Fprintf(os.Stderr, "write: %v\n", err)
+			return 1
+		}
+		var reply [5]byte
+		if _, err := io.ReadFull(conn, reply[:]); err != nil {
+			fmt.Fprintf(os.Stderr, "read reply: %v\n", err)
+			return 1
+		}
+		_, _ = os.Stdout.Write(reply[:])
+		var tail [1]byte
+		_, _ = conn.Read(tail[:])
 		return 0
 	}
 
