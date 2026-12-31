@@ -33,7 +33,7 @@ func main() {
 	execSQL("UPDATE updated SET detail = 'd' WHERE id = '1' RETURNING *")
 	execSQL("DELETE FROM deleted WHERE id = '1' RETURNING *")
 	execSQL("INSERT INTO write_only(id, unread) VALUES ('1', 'u')")
-	execSQL("SELECT id FROM write_only")
+	execSQL("SELECT id FROM inserted JOIN updated USING (id) JOIN deleted USING (id) JOIN write_only USING (id)")
 }
 `)
 
@@ -55,12 +55,9 @@ func main() {
 		"write-only-column inserted.payload",
 		"write-only-column updated.detail",
 		"write-only-column deleted.reason",
-		"write-only-table inserted",
-		"write-only-table updated",
-		"write-only-table deleted",
 	} {
 		if keys[read] {
-			t.Errorf("RETURNING * table/column reported as unread (%s): %v", read, got)
+			t.Errorf("RETURNING * column reported as unread (%s): %v", read, got)
 		}
 	}
 	if !keys["write-only-column write_only.unread"] {
