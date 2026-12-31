@@ -340,7 +340,7 @@ func TestTaskEnqueueOutputWorkspaceKindMatrix(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			raw, err := taskEnqueueOutput(tools.ToolContext{}, scope, tc.task, "worker-1")
+			raw, err := taskEnqueueOutput(tools.ToolContext{}, scope, tc.task, "worker-1", api.ResultWorkerState{})
 			testutil.FailErr(t, "taskEnqueueOutput", err)
 			var receipt map[string]any
 			testutil.FailErr(t, "unmarshal receipt", json.Unmarshal([]byte(raw), &receipt))
@@ -385,7 +385,7 @@ func testDamagedRound(t *testing.T, damage string) {
 					t.Fatal("completed with invalid scope")
 				}
 			case "report":
-				result := hostCancellationResult(t.Context(), *task, ChangeReportDeps{})
+				result := hostCancellationResult(t.Context(), *task, "", ChangeReportDeps{})
 				requireUnknownRound(t, result.ChangeReport)
 			case "retention":
 				kept := q.Branches.keepChanges(t.Context(), task, true)

@@ -73,8 +73,10 @@ func psBuiltin(jobs *SessionJobs, spec toolcontract.CommandSpecification) comman
 			for _, target := range targets {
 				if handle, resolveErr := jobs.Resolve(target); resolveErr == nil {
 					wantedHandles[handle] = true
-					if pid := jobs.pid(handle); pid > 0 {
-						wantedPIDs[pid] = true
+					for pid, job := range ownedByPID {
+						if job.Handle == handle {
+							wantedPIDs[pid] = true
+						}
 					}
 					continue
 				}
@@ -126,7 +128,7 @@ func psBuiltin(jobs *SessionJobs, spec toolcontract.CommandSpecification) comman
 			return readResult(1), nil
 		}
 		var out strings.Builder
-		writePsCustomFormat(ctx, &out, parsed, visible, statuses, ownedByPID, jobs)
+		writePsCustomFormat(ctx, &out, parsed, visible, statuses, ownedByPID)
 		if _, err := fmt.Fprint(nonNilWriter(streams.Output), out.String()); err != nil {
 			return readFailure(err), err
 		}
@@ -248,7 +250,7 @@ func matchProcessCandidates(ctx context.Context, jobs *SessionJobs, re *regexp.R
 		}
 	}
 	for _, job := range statuses {
-		if seenHandles[job.Handle] || job.PID > 0 {
+		if seenHandles[job.Handle] || job.PID > 0 || job.PublicID == 0 {
 			continue
 		}
 		comm := job.Name

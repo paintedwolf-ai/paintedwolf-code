@@ -91,9 +91,9 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 	})
 	decisions := sessiondecisions.NewSQL(database)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
-		Agents:     prompts.AgentMutationCapable,
-		WakeParked: func(context.Context, string) error { return nil },
+		Reader:           workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
+		Agents:           prompts.AgentMutationCapable,
+		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
 	reg := tools.NewDefaultRegistry()
 	plan := plantest.New(t, plantest.Deps(records))
@@ -104,13 +104,15 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 		WorkerRecords: records,
 		Reviews:       ops,
 		Plan:          plan,
+		ComposePrompt: testComposePrompt,
 	}))
 	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{
-		Ops:     ops,
-		Queue:   services.Queue,
-		Tasks:   services.Queue.reads,
-		Workers: DefaultWorkersConfig(),
-		Plan:    plan,
+		Ops:           ops,
+		Queue:         services.Queue,
+		Tasks:         services.Queue.reads,
+		Workers:       DefaultWorkersConfig(),
+		Plan:          plan,
+		ComposePrompt: testComposePrompt,
 	}))
 	testutil.FailErr(t, "register worker_cancel", RegisterWorkerCancelTool(reg, CancelToolDeps{
 		Cancel:  &CancelService{Queue: services.Queue, Tasks: services.Queue.reads},
@@ -217,7 +219,7 @@ func (f *roundsRoundsFixture) settleJobWithCheckpoint(t *testing.T, jobID, check
 	})
 	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`, string(report), now, jobID)
 	testutil.FailErr(t, "complete job", err)
-	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resultID, jobID, now)
+	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at, delivered_at) VALUES (?, ?, 'complete', ?, ?)`, resultID, jobID, now, now)
 	testutil.FailErr(t, "insert result", err)
 	if checkpointID != "" {
 		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'pending' WHERE id = ?`, jobID)
@@ -434,6 +436,7 @@ func TestMultiRoundReuseSequencingAndHistory(t *testing.T) {
 	if !won {
 		t.Fatal("round 1 completion did not commit")
 	}
+	testutil.FailErr(t, "mark round 1 delivered", f.queue.MarkOutcomeDelivered(t.Context(), job1ID))
 
 	// Start round 2 on the SAME worker via instruct_worker, upgrading agent_type to implementer.
 	r2Args := map[string]any{
@@ -598,7 +601,9 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 		})
 		testutil.FailErr(t, "admit rec round", err)
 		f.settleJobWithCheckpoint(t, "job-rec", "cp-rec")
-		f.ops.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (bool, error) { return true, nil }
+		f.ops.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (workerstate.RecoveryCause, error) {
+			return workerstate.RecoveryNeeded, nil
+		}
 		_, _, err = f.runTool(t, InstructWorkerTool, "ref-rec", map[string]any{"worker": "recovering-w", "instructions": "go"}, false)
 		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_RECOVERING")
 	})
@@ -989,7 +994,7 @@ func roundsNewOutcomeBridgeHarness(q *SQLQueue) *roundsOutcomeBridgeHarness {
 	}
 }
 
-func (h *roundsOutcomeBridgeHarness) ReadTask(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
+func (h *roundsOutcomeBridgeHarness) TaskByID(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
 	task, ok, err := h.queue.reads.ReadTask(ctx, jobID)
 	if err != nil || !ok || task == nil {
 		return workeroutcomes.SummaryInput{}, false, err
@@ -1051,7 +1056,8 @@ func (h *roundsOutcomeBridgeHarness) Terminal(_ context.Context, _ string, jobID
 	h.terminals[jobID]++
 }
 
-func (h *roundsOutcomeBridgeHarness) NudgeLegFinished(context.Context, string, time.Time, string) {}
+func (h *roundsOutcomeBridgeHarness) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {
+}
 
 func (h *roundsOutcomeBridgeHarness) Arm(_ context.Context, _ string, jobID string) {
 	h.mu.Lock()
@@ -1113,16 +1119,16 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 	}
 	harness.mu.Unlock()
 
-	// Retry delivery via deliverPendingOutcomes: job 0 now succeeds and wakes parent exactly once.
-	testutil.FailErr(t, "deliverPendingOutcomes retry", poller.deliverPendingOutcomes(t.Context()))
+	// Retry delivery via DeliverPending: job 0 now succeeds and wakes parent exactly once.
+	testutil.FailErr(t, "DeliverPending retry", poller.Outcomes.DeliverPending(t.Context()))
 	pending, err = q.reads.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "list pending after retry", err)
 	if len(pending) != 0 {
 		t.Fatalf("pending outcomes after retry = %d, want 0", len(pending))
 	}
 
-	// Re-running deliverPendingOutcomes is strictly idempotent (0 extra wakes/projections/proofs).
-	testutil.FailErr(t, "deliverPendingOutcomes idempotent pass", poller.deliverPendingOutcomes(t.Context()))
+	// Re-running DeliverPending is strictly idempotent (0 extra wakes/projections/proofs).
+	testutil.FailErr(t, "DeliverPending idempotent pass", poller.Outcomes.DeliverPending(t.Context()))
 
 	harness.mu.Lock()
 	defer harness.mu.Unlock()
@@ -1347,6 +1353,7 @@ func TestWorkflowWorkerReplacementRefusedOrBrokenLeavesExactBeforeOrAfter(t *tes
 		WorkerRecords: f.records,
 		Reviews:       f.ops,
 		Plan:          plan,
+		ComposePrompt: testComposePrompt,
 		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-replace", "implement", workID
 			return nil
@@ -1458,6 +1465,7 @@ func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.
 		WorkerRecords: f.records,
 		Reviews:       f.ops,
 		Plan:          plan,
+		ComposePrompt: testComposePrompt,
 		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-planned", "implement", workID
 			return nil
@@ -1518,8 +1526,8 @@ func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.
 	testutil.FailErr(t, "settle after plan_forbid_job_update", f.queue.SettleLeftHeldJobs(ctx))
 	w, err = f.records.Worker(ctx, f.coord, planned.WorkerID)
 	testutil.FailErr(t, "read planned worker after committed start", err)
-	if !strings.Contains(w.Charter.SharedContext, "committed updated goal") {
-		t.Fatalf("planned worker charter after committed start = %q, want substring %q", w.Charter.SharedContext, "committed updated goal")
+	if w.Charter.Supplement == nil || !strings.Contains(w.Charter.Supplement.Goal, "committed updated goal") {
+		t.Fatalf("planned worker charter after committed start = %+v, want supplement goal containing %q", w.Charter, "committed updated goal")
 	}
 	rounds, err = f.records.Rounds(ctx, f.coord, planned.WorkerID)
 	testutil.FailErr(t, "read planned worker rounds after commit", err)

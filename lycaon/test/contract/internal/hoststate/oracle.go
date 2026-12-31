@@ -218,7 +218,7 @@ func NarrowProfilesForPosture(
 	}
 	out := slices.Clone(profiles)
 	for i := range out {
-		out[i].CommandEffects &= allowed
+		out[i].CommandEffects = out[i].CommandEffects.RestrictClasses(allowed)
 	}
 	return out, nil
 }
@@ -734,9 +734,9 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
 
-		SessionScratchDir:     state.SessionScratchDir,
-		AllowedAgents:         state.RunContext.AllowedAgents,
-		IsRepo:                rootRepoProbe(roots),
+		SessionScratchDir: state.SessionScratchDir,
+		AllowedAgents:     state.RunContext.AllowedAgents,
+		IsRepo:            rootRepoProbe(roots),
 	})
 	if err != nil {
 		return prompts.HostFacts{}, err

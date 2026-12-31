@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -353,4 +354,96 @@ func TestBashDerivedWatchesQuotaBypassCancelCoalescingContinuationAndWorkerColle
 		t.Fatalf("expected explicit output_cursor:0 in JSON: %s", rawPromoted)
 	}
 	_, _, _ = f.Background.Lifecycle.Wait(t.Context(), f.Session, promotedRes.Handle)
+}
+
+// A call continued past its budget is a job of the session like any other: a
+// later program waits for it by handle and gets its exit status, and a bare
+// wait still joins only the jobs its own programs started.
+func TestLaterProgramJoinsAContinuedCall(t *testing.T) {
+	f, store, _, env, _ := newDerivedWatchProgramHarness(t)
+	f.Context = func(_ string, tc *tools.ToolContext) {
+		tc.Turn.TurnOfferedToolNames = []string{"command"}
+		tc.Turn.TurnPrograms = toolreach.TableFromPrograms(func(name string) bool { return name == "wait" })
+	}
+	clock := programtest.NewManualClock()
+	f.Runtime.Clock = clock
+	started := make(chan callResult, 1)
+	go func() {
+		content, err := f.Call(t, t.Context(), "sleep 300; exit 7")
+		started <- callResult{content, err}
+	}()
+	testutil.WaitFor(t, "program sleeping", func() bool { return len(clock.TimersDue()) >= 2 })
+	clock.Advance(toolcontract.ProgramInlineWait)
+	got := testutil.Receive(t, "continued call", started)
+	testutil.FailErr(t, "continue call", got.err)
+	var running command.RunningProgramResult
+	testutil.FailErr(t, "decode continuation", json.Unmarshal([]byte(got.content), &running))
+
+	if len(running.NextCalls) != 1 || running.NextCalls[0].Program != "wait" {
+		t.Fatalf("continued controls = %+v", running.NextCalls)
+	}
+	wait := running.NextCalls[0].Args["command"].(string)
+	listed, err := f.Call(t, t.Context(), "jobs "+running.Handle)
+	testutil.FailErr(t, "list continued call", err)
+	if fields := strings.Fields(decodeOutcome(t, listed).Stdout); len(fields) == 0 || fields[0] != running.Handle {
+		t.Errorf("continued job missing its usable handle: %s", listed)
+	}
+	raw, err := f.Call(t, t.Context(), "wait; echo bare=$?")
+	testutil.FailErr(t, "bare wait", err)
+	if out := decodeOutcome(t, raw); out.Stdout != "bare=0\n" {
+		t.Fatalf("bare wait outcome = %+v", out)
+	}
+	if !f.Background.HasRunning(f.Session) {
+		t.Fatal("the continued call ended before it was joined")
+	}
+
+	joined := make(chan callResult, 1)
+	go func() {
+		content, err := f.Call(t, t.Context(), wait+"; echo joined=$?")
+		joined <- callResult{content, err}
+	}()
+	testutil.WaitFor(t, "sleep timer armed", func() bool { return len(clock.TimersDue()) >= 1 })
+	clock.Advance(300 * time.Second)
+	got = testutil.Receive(t, "joined call", joined)
+	testutil.FailErr(t, "join continued call", got.err)
+	if !strings.Contains(got.content, "joined=7") {
+		t.Fatalf("join lost the exit status: %s", got.content)
+	}
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: f.Session}
+	_, has, err := watch.ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:joined:1"})
+	testutil.FailErr(t, "collect after explicit join", err)
+	if has || len(env.activeKicks()) != 0 {
+		t.Fatalf("joined call delivered again: batch=%v kicks=%v", has, env.activeKicks())
+	}
+}
+
+func TestStartControlsActOnTheOfferedJob(t *testing.T) {
+	f, _, _, _, _ := newDerivedWatchProgramHarness(t)
+	f.Runtime.Clock = programtest.NewManualClock()
+	f.Context = func(_ string, tc *tools.ToolContext) {
+		tc.Turn.TurnOfferedToolNames = []string{"command"}
+		tc.Turn.TurnPrograms = toolreach.TableFromPrograms(func(name string) bool { return name == "kill" || name == "wait" })
+	}
+	raw, err := f.Call(t, t.Context(), "sleep 60 & sleep 90 &")
+	testutil.FailErr(t, "start jobs", err)
+	jobs := decodeOutcome(t, raw).BackgroundJobs
+	if len(jobs) != 2 {
+		t.Fatalf("background jobs: %+v", jobs)
+	}
+	for i, job := range jobs {
+		calls := job.NextCalls
+		if len(calls) != 2 || calls[0].Program != "wait" || calls[1].Program != "kill" {
+			t.Fatalf("missing controls for %s: %+v", job.Handle, calls)
+		}
+		for _, call := range []toolreach.Call{calls[1], calls[0]} {
+			raw, err = f.CallArgs(t, t.Context(), call.Args)
+			testutil.FailErr(t, "invoke job control", err)
+			if out := decodeOutcome(t, raw); out.Refusal != nil || (call.Program == "kill" && out.Status != 0) || (call.Program == "wait" && out.Status == 0) {
+				t.Fatalf("control %+v: %+v", call, out)
+			}
+		}
+		if _, running := f.Background.State(f.Session, job.Handle); running || f.Background.HasRunning(f.Session) != (i == 0) {
+			t.Fatalf("wrong target after stopping %s", job.Handle)
+		}
+	}
 }

@@ -196,8 +196,8 @@ func WorkerHostFacts(state WorkerState, profiles []sandbox.ToolProfile, schemas 
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
 
-		SessionScratchDir:     state.SessionScratchDir,
-		IsRepo:                func(path string) bool { return repos[path] },
+		SessionScratchDir: state.SessionScratchDir,
+		IsRepo:            func(path string) bool { return repos[path] },
 	}
 	if state.BranchView == BranchIsolatedWorker {
 		obs.BranchRoot, obs.OnWorkerBranch = workerFixtureBranch, true
@@ -255,13 +255,13 @@ func WorkerReaderForSession(ctx context.Context, sessionState CoordinatorState, 
 		Vision:                sessionState.Vision,
 		CommandExternalHidden: sessionState.CommandExternalHidden,
 
-		ApprovalPosture:       sessionState.ApprovalPosture,
-		MutationCapable:       mutCapable,
-		HasGit:                sessionState.HasGit,
-		HasAnyGitRoot:         sessionState.HasAnyGitRoot,
-		OnWorkerBranch:        bv == BranchIsolatedWorker,
-		Loaded:                map[string]bool{},
-		Overlay:               overlay,
+		ApprovalPosture: sessionState.ApprovalPosture,
+		MutationCapable: mutCapable,
+		HasGit:          sessionState.HasGit,
+		HasAnyGitRoot:   sessionState.HasAnyGitRoot,
+		OnWorkerBranch:  bv == BranchIsolatedWorker,
+		Loaded:          map[string]bool{},
+		Overlay:         overlay,
 	}
 	auth, err := FreezeWorkerAuthority(ctx, ws)
 	if err != nil {

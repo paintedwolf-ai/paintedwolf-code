@@ -17,7 +17,7 @@ func TestProcessFormattingDoesNotFabricateStatisticsOrOwnership(t *testing.T) {
 		t.Fatalf("parse columns: %v", err)
 	}
 	writePsCustomFormat(t.Context(), &out, cols, []hostprocess.VisibleProcess{p}, nil,
-		map[int]jobStatus{41: {Handle: "stale", Process: hostprocess.Process{PID: 41, Instance: "reused"}}}, &SessionJobs{})
+		map[int]jobStatus{41: {Handle: "stale", Process: hostprocess.Process{PID: 41, Instance: "reused"}}})
 	if got, want := out.String(), "41 9 12 - - - - - - worker input\n"; got != want {
 		t.Fatalf("snapshot row = %q; want %q", got, want)
 	}
@@ -39,7 +39,9 @@ func TestNumericJobReferenceRefusesReusedKernelInstance(t *testing.T) {
 		t.Fatalf("observe current process: %v", err)
 	}
 	process.Instance += "-stale"
-	jobs := &SessionJobs{processes: map[string]jobProcess{"owned": {Identity: process}}, order: []string{"owned"}, numbers: map[string]int{"owned": 1}}
+	jobs := &SessionJobs{started: map[string]*shellJob{
+		"owned": {handle: "owned", number: 1, publicID: process.PID, process: jobProcess{Identity: process, PID: process.PID}},
+	}}
 	if handle, err := jobs.Resolve(strconv.Itoa(process.PID)); err == nil {
 		t.Fatalf("stale PID resolved to %q", handle)
 	}

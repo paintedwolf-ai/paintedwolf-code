@@ -172,7 +172,7 @@ func (h *workerKickReplayHarness) seedSettledRound(spec settledWorkerRoundSpec) 
 	testutil.FailErr(h.t, "create worker", err)
 
 	_, err = h.db.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-		VALUES (?, ?, ?, ?, 'implementer', 'complete', 'inspect', 'brief', ?)`,
+		VALUES (?, ?, ?, ?, 'implementer', 'running', 'inspect', 'brief', ?)`,
 		spec.jobID, testdbseed.DefaultProjectID, h.sess.ID, childID, now)
 	testutil.FailErr(h.t, "insert worker job", err)
 
@@ -191,6 +191,8 @@ func (h *workerKickReplayHarness) seedSettledRound(spec settledWorkerRoundSpec) 
 		ExecutionTarget: "local",
 	})
 	testutil.FailErr(h.t, "admit worker round", err)
+	_, err = h.db.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, spec.jobID)
+	testutil.FailErr(h.t, "complete worker job", err)
 
 	if spec.resultID != "" {
 		_, err = h.db.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, worker_attempt_id, status, created_at)

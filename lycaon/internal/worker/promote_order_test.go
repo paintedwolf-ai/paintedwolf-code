@@ -54,7 +54,7 @@ func TestAssessPromotePaths3WayCleanIfFirstWhenSiblingWouldConflict(t *testing.T
 	svc := &worker.MergeService{
 		Sessions: overlapSessionLister{tasks: []api.WorkerTask{*taskA, taskB}},
 	}
-	got, err := worker.AssessPromotePaths3Way(context.Background(), svc, "sess-1", taskA, []string{"shared.go"})
+	got, err := worker.AssessPromotePaths3Way(context.Background(), svc, worker.ChatResults{SessionID: "sess-1"}, taskA, []string{"shared.go"})
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
 	if len(got.Conflicts) != 0 {
 		t.Fatalf("conflicts=%v want none", got.Conflicts)
@@ -111,7 +111,7 @@ func TestAssessPromotePaths3WayIndependentWhenLineDistant(t *testing.T) {
 	svc := &worker.MergeService{
 		Sessions: overlapSessionLister{tasks: []api.WorkerTask{*taskA, taskB}},
 	}
-	got, err := worker.AssessPromotePaths3Way(context.Background(), svc, "sess-1", taskA, []string{"shared.go"})
+	got, err := worker.AssessPromotePaths3Way(context.Background(), svc, worker.ChatResults{SessionID: "sess-1"}, taskA, []string{"shared.go"})
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
 	for _, row := range got.PathOrders {
 		if row.Path == "shared.go" && row.Order == api.WorkerPromoteOrderCleanIfFirst {
@@ -146,7 +146,7 @@ func TestPromotionOrderReadsQualifiedSecondaryRoot(t *testing.T) {
 	task := makeTask("job", "base\n", "worker\n")
 	sibling := makeTask("sibling", "current\n", "base\n")
 	svc := &worker.MergeService{Sessions: overlapSessionLister{tasks: []api.WorkerTask{task, sibling}}}
-	got, err := worker.AssessPromotePaths3Way(t.Context(), svc, "parent", &task, []string{"@library/shared.txt"})
+	got, err := worker.AssessPromotePaths3Way(t.Context(), svc, worker.ChatResults{SessionID: "parent"}, &task, []string{"@library/shared.txt"})
 	testutil.FailErr(t, "assess qualified path", err)
 	if len(got.PathOrders) != 1 || got.PathOrders[0].Order != api.WorkerPromoteOrderCleanAfter || len(got.PathOrders[0].PromoteAfter) != 1 || got.PathOrders[0].PromoteAfter[0] != "sibling" {
 		t.Fatalf("promotion order = %+v", got.PathOrders)
@@ -154,7 +154,7 @@ func TestPromotionOrderReadsQualifiedSecondaryRoot(t *testing.T) {
 	for _, id := range []string{"before", "z-after"} {
 		other := makeTask(id, "current\n", "other\n")
 		svc.Sessions = overlapSessionLister{tasks: []api.WorkerTask{task, sibling, other}}
-		got, err := worker.AssessPromotePaths3Way(t.Context(), svc, "parent", &task, []string{"@library/shared.txt"})
+		got, err := worker.AssessPromotePaths3Way(t.Context(), svc, worker.ChatResults{SessionID: "parent"}, &task, []string{"@library/shared.txt"})
 		testutil.FailErr(t, "assess competing siblings", err)
 		if len(got.PathOrders) != 1 || got.PathOrders[0].Order != api.WorkerPromoteOrderSequential || len(got.PathOrders[0].PromoteAfter) != 0 || len(got.PathOrders[0].BlockedBy) != 0 {
 			t.Errorf("with sibling %q, unproven order = %+v", id, got.PathOrders)

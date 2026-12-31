@@ -37,7 +37,6 @@ type CommandServices struct {
 	commandTool       *command.CommandTool
 	verifyTool        *native.VerifyTool
 	commandOutputTool *command.CommandOutputTool
-	commandStopTool   *command.CommandStopTool
 	pythonRunner      *portablePythonRunner
 	reviews           *toolexecution.Approvals
 	paths             *toolexecution.Boundary
@@ -123,14 +122,11 @@ func (r *CommandServices) SetBackgroundRegistry(reg *bgprocess.Registry) {
 	if r.commandOutputTool != nil {
 		r.commandOutputTool.Registry = reg
 	}
-	if r.commandStopTool != nil {
-		r.commandStopTool.Registry = reg
-	}
 	if programs := r.programs(); programs != nil {
 		programs.Supervisor.Background = reg
-	}
-	if r.reviews != nil {
-		r.reviews.SetBackgroundCommandResolver(r.backgroundCommandLine)
+		if r.reviews != nil {
+			r.reviews.SetStoppedJobsResolver(programs.Supervisor.NamedJobs)
+		}
 	}
 }
 
@@ -223,17 +219,6 @@ func (r *CommandServices) SetVerifyDeclaredCommand(resolve command.DeclaredVerif
 	if r.commandTool != nil {
 		r.commandTool.DeclaredCommand = resolve
 	}
-}
-
-func (r *CommandServices) backgroundCommandLine(sessionID, handle string) string {
-	if r == nil || r.bgRegistry == nil {
-		return ""
-	}
-	command, err := r.bgRegistry.CommandLine(sessionID, handle)
-	if err != nil {
-		return ""
-	}
-	return command
 }
 
 // ProgramServices are the host owners the command program entry composes.
@@ -330,10 +315,10 @@ func (r *CommandServices) SetProgramPostTool(fn func(context.Context, *api.Sessi
 
 // ProgramReceiptResult reports a program the host no longer runs from its
 // durable receipts.
-func (r *CommandServices) ProgramReceiptResult(ctx context.Context, sessionID, programID string) (string, error) {
+func (r *CommandServices) ProgramReceiptResult(ctx context.Context, sessionID, programID string) (tools.ProgramReceipt, error) {
 	programs := r.programs()
 	if programs == nil {
-		return "", fmt.Errorf("command program runtime is not configured")
+		return tools.ProgramReceipt{}, fmt.Errorf("%w: command program runtime is not configured", tools.ErrProgramUnreported)
 	}
 	return programs.ReceiptResult(ctx, sessionID, programID)
 }

@@ -55,6 +55,9 @@ type Options struct {
 	Context     func(dir string, tc *tools.ToolContext)
 	Owners      func(OwnerPorts) func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error)
 	Tools       []string
+	// Effects are the profile's command effects and tokens; zero allows every
+	// token and every class but network egress.
+	Effects toolcontract.CommandEffects
 }
 
 // OwnerPorts are the fixture's shared dependencies for composed owners.
@@ -177,7 +180,11 @@ func New(t testing.TB, options Options) *Fixture {
 	for _, name := range options.Tools {
 		profileTools[name] = true
 	}
-	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "fixture", Tools: profileTools, WaitConditions: []string{"process_done"}, CommandEffects: classes}})
+	effects := options.Effects
+	if effects == 0 {
+		effects = classes | toolcontract.AllCommandTokens()
+	}
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "fixture", Tools: profileTools, WaitConditions: []string{"process_done"}, CommandEffects: effects}})
 	executor := toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(boundary), registry, "fixture")
 	owner := progress.NewSQLStore(database)
 	_, err = owner.Apply(context.Background(), session, progress.Mutation{

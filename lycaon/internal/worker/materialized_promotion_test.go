@@ -370,7 +370,7 @@ func TestRecoverPromoteTransactionOnRegisteredLinkedWorktree(t *testing.T) {
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(f.task, f.roots),
 	})
 	testutil.FailErr(t, "beginPromoteTransactionWith", err)
-	bound, ok, err := f.service.buildBoundCheckpointPlan(ctx, f.task, f.roots, "", nil)
+	bound, ok, err := f.service.buildBoundCheckpointPlan(ctx, ChatResults{}, f.task, f.roots, "", nil)
 	testutil.FailErr(t, "buildBoundCheckpointPlan", err)
 	if !ok {
 		t.Fatal("expected checkpoint plan")
@@ -424,7 +424,7 @@ func TestRecoverPromoteTransactionRefusesChangedGitMetadataAcrossRestart(t *test
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(f.task, f.roots),
 	})
 	testutil.FailErr(t, "beginPromoteTransactionWith", err)
-	bound, ok, err := f.service.buildBoundCheckpointPlan(ctx, f.task, f.roots, "", nil)
+	bound, ok, err := f.service.buildBoundCheckpointPlan(ctx, ChatResults{}, f.task, f.roots, "", nil)
 	testutil.FailErr(t, "buildBoundCheckpointPlan", err)
 	if !ok {
 		t.Fatal("expected checkpoint plan")
@@ -751,7 +751,7 @@ func openPromotedSiblings(t *testing.T, database db.Handle, svc *MergeService, r
 	mutations := projectsource.NewSourceMutationService(database, ledger)
 	t.Cleanup(func() { testutil.FailErr(t, "close source mutations", mutations.Close()) })
 	docs := editordoc.New(store, ledger, ledger.History, svc.Projects, documentcore.New)
-	docs.SetSourcePaths(mutations.Paths)
+	docs.SetSourceMutations(mutations)
 	t.Cleanup(func() { testutil.FailErr(t, "close editor", docs.Close(context.Background())) })
 	svc.Documents = docs
 	project, err := svc.Projects.Get(t.Context(), testdbseed.DefaultProjectID)

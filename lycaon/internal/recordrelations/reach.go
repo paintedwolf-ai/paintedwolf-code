@@ -232,6 +232,7 @@ func (r Reach) CanRead(name Name) bool {
 	allowed, _ := r.CanReadObject(string(name), rel.Database == RootDatabase)
 	return allowed
 }
+
 // Width is how far a read of session records goes.
 type Width int
 

@@ -3,7 +3,6 @@ package turnguards
 import (
 	"context"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 
@@ -70,7 +69,8 @@ func (m *Service) evaluateFinishEligibility(
 	}
 	intentID := currentIntentID(history)
 
-	progressVersion, _ := progressVersionInt64(snap.DocumentVersion())
+	// The evaluation judges a version that cannot be read.
+	progressVersion, _ := snap.StoredVersion()
 
 	var inputs workeroutcomes.EligibilityInputs
 	if m.state == nil {
@@ -159,13 +159,6 @@ func (m *Service) evaluateFinishEligibility(
 		}
 	}
 	return decision, implState, sourceEval, sourceEvalErr
-}
-
-func progressVersionInt64(v uint64) (int64, bool) {
-	if v > math.MaxInt64 {
-		return 0, false
-	}
-	return int64(v), true
 }
 
 func currentIntentID(history []api.Message) string {

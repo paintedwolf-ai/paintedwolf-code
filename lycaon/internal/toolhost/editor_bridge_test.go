@@ -543,10 +543,10 @@ func TestEditorBridgePinnedIDAndClosedDocumentInterval(t *testing.T) {
 
 // TestEditorBridgeCreateConflictAndBinaryToText verifies through the real
 // HostDocumentStore + editorDocumentsBridge + PythonMutationDoor that:
-// 1) creating a new file in Python fails with a conflict if a person saves
-//    their own file at that path before settlement (leaving the person's file intact);
-// 2) a file that started as binary on disk and became an open text file saved
-//    by a person before settlement also fails with a conflict.
+//  1. creating a new file in Python fails with a conflict if a person saves
+//     their own file at that path before settlement (leaving the person's file intact);
+//  2. a file that started as binary on disk and became an open text file saved
+//     by a person before settlement also fails with a conflict.
 func TestEditorBridgeCreateConflictAndBinaryToText(t *testing.T) {
 	runCase := func(t *testing.T, relPath string, initialBytes []byte) {
 		t.Helper()

@@ -456,7 +456,7 @@ func TestCommitEvidenceToolResult_externalFileCustodyAndModelIngestion(t *testin
 		dir,
 		"http_request",
 		map[string]any{"url": "https://api.external.example/v1/payload.txt", "response_path": "saved.txt"},
-		evidence.ToolOutput{Body: `{"status":200,"url":"https://api.external.example/v1/payload.txt","response_path":"`+filepath.ToSlash(filepath.Join(dir, "saved.txt"))+`"}`}, "", nil,
+		evidence.ToolOutput{Body: `{"status":200,"url":"https://api.external.example/v1/payload.txt","response_path":"` + filepath.ToSlash(filepath.Join(dir, "saved.txt")) + `"}`}, "", nil,
 	)
 	testutil.FailErr(t, "http_request response_path", err)
 

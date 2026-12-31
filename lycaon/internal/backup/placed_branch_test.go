@@ -113,7 +113,7 @@ func TestBackupCarriesAPlacedUnsealedTreeToItsLogicalAddress(t *testing.T) {
 	if target, err := os.Readlink(filepath.Join(tree, "pkg", "alias.go")); err != nil || target != "edit.go" {
 		t.Fatalf("restored link = %q, %v", target, err)
 	}
-	if !workspace.BranchTreePresent(tree) {
+	if present, err := workspace.BranchTreePresent(tree); err != nil || !present {
 		t.Fatal("the real layout record did not travel with the tree")
 	}
 	var baselineID string

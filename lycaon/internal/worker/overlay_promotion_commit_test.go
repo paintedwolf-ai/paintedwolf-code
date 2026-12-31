@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -380,6 +381,85 @@ func TestAtomicPromotionCommitAndLeaseBoundary(t *testing.T) {
 	overlayRequireRejectCode(t, err, policycode.OverlayPromoteNotPending.String())
 }
 
+// refusingPromotion answers a commit with an error, whether or not it was made, and can stop the
+// job from being read from then on.
+type refusingPromotion struct {
+	MergeStore
+	MergeQueue
+	refused            error
+	commit, unreadable bool
+	answered           bool
+}
+
+func (r *refusingPromotion) CommitPromotion(ctx context.Context, jobID, token string, commit PromotionCommit) error {
+	if r.answered {
+		return r.MergeStore.CommitPromotion(ctx, jobID, token, commit)
+	}
+	r.answered = true
+	if r.commit {
+		return errors.Join(r.refused, r.MergeStore.CommitPromotion(ctx, jobID, token, commit))
+	}
+	return r.refused
+}
+
+func (r *refusingPromotion) Get(jobID string) (*api.WorkerTask, bool) {
+	if r.answered && r.unreadable {
+		return nil, false
+	}
+	return r.MergeQueue.Get(jobID)
+}
+
+// The job row alone says whether a landing is committed. Whatever the commit answered, the project
+// holds the worker's files exactly when the row says merged, at once if the row can be read and
+// after the next start if it cannot.
+func TestProjectFilesFollowTheCommittedLanding(t *testing.T) {
+	ctx := t.Context()
+	for _, committed := range []bool{true, false} {
+		for _, unreadable := range []bool{false, true} {
+			t.Run(fmt.Sprintf("committed %t, row unreadable %t", committed, unreadable), func(t *testing.T) {
+				f := overlayNewSQLFixture(t, map[string][]byte{"edit.go": []byte("package p\nvar v = 1\n"), "delete.go": []byte("package p\n")})
+				f.seedPendingWorker(t, "job", []string{"edit.go", "create.go", "delete.go"}, map[string][]byte{
+					"edit.go": []byte("package p\nvar v = 2\n"), "create.go": []byte("package p\nvar created = 1\n"),
+				}, []string{"delete.go"})
+				landed := t.TempDir()
+				overlayWriteFiles(t, landed, map[string][]byte{"edit.go": []byte("package p\nvar v = 2\n"), "create.go": []byte("package p\nvar created = 1\n")})
+				want, status := overlayHashTree(t, f.primary), api.WorkerMergeStatusPending
+				if committed {
+					want, status = overlayHashTree(t, landed), api.WorkerMergeStatusMerged
+				}
+				check := func(when string) {
+					t.Helper()
+					task, ok := f.svcs.Tasks.Get("job")
+					if !ok || task.MergeStatus != status {
+						t.Errorf("%s: job = %+v, want %s", when, task, status)
+					}
+					if got := overlayHashTree(t, f.primary); got != want {
+						t.Errorf("%s: the project does not hold the files of a %s landing", when, status)
+					}
+				}
+				refusing := &refusingPromotion{MergeStore: f.merge.Store, MergeQueue: f.merge.Queue,
+					refused: errors.New("the database refused the call"), commit: committed, unreadable: unreadable}
+				f.merge.Store, f.merge.Queue = refusing, refusing
+
+				_, err := f.merge.PromoteOverlay(ctx, f.parent, "job", api.PromoteOverlayInput{})
+				if reported := err == nil; reported != (committed && !unreadable) {
+					t.Errorf("the landing returned %v", err)
+				}
+				if !unreadable {
+					check("returned")
+				}
+				_, err = f.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ? AND merge_claim_token IS NOT NULL`, "job")
+				testutil.FailErr(t, "let the lease expire", err)
+				for _, start := range []string{"first start", "second start"} {
+					f.reopen(t)
+					testutil.FailErr(t, start, f.merge.RecoverOrphanedMergeApplies(ctx))
+					check(start)
+				}
+			})
+		}
+	}
+}
+
 // Concurrent promotion conflict — two overlapping workers race behind a barrier;
 // winner lands cleanly, loser fails with OVERLAY_PROMOTE_CONFLICT (worker bytes never silently win,
 // clean files of loser do not partially land), invalid resolution returns OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED,
@@ -707,7 +787,7 @@ type overlayOutcomeTracker struct {
 	onProject   func()
 }
 
-func (o *overlayOutcomeTracker) ReadTask(ctx context.Context, id string) (workeroutcomes.SummaryInput, bool, error) {
+func (o *overlayOutcomeTracker) TaskByID(ctx context.Context, id string) (workeroutcomes.SummaryInput, bool, error) {
 	task, ok, err := o.queue.reads.ReadTask(ctx, id)
 	if err != nil || !ok || task == nil {
 		return workeroutcomes.SummaryInput{}, false, err
@@ -755,7 +835,8 @@ func (o *overlayOutcomeTracker) Terminal(context.Context, string, string) {
 }
 
 func (o *overlayOutcomeTracker) AfterTerminal(context.Context, string, string, anchor.Envelope) {}
-func (o *overlayOutcomeTracker) NudgeLegFinished(context.Context, string, time.Time, string)    {}
+func (o *overlayOutcomeTracker) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {
+}
 func (o *overlayOutcomeTracker) ShouldNudge(context.Context, string, string, string) bool {
 	return false
 }
@@ -766,11 +847,11 @@ type overlayFailAckQueue struct {
 	failAck atomic.Bool
 }
 
-func (q *overlayFailAckQueue) MarkOutcomeDelivered(ctx context.Context, id string) error {
+func (q *overlayFailAckQueue) MarkOutcomeDeliveredFor(ctx context.Context, id string, kind OutcomeKind, outcomeID string) (bool, error) {
 	if q.failAck.Load() {
-		return errors.New("crash before outcome acknowledgement")
+		return false, errors.New("crash before outcome acknowledgement")
 	}
-	return q.SQLQueue.MarkOutcomeDelivered(ctx, id)
+	return q.SQLQueue.MarkOutcomeDeliveredFor(ctx, id, kind, outcomeID)
 }
 
 type overlayPoisonReportHost struct{}
@@ -1191,7 +1272,7 @@ func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 	tracker1 := &overlayOutcomeTracker{queue: f.svcs.Queue, projectErr: errors.New("crash during parent projection")}
 	bridge1 := &SessionOutcomeBridge{Workers: tracker1, Loop: tracker1, Results: tracker1, State: tracker1, Closure: tracker1}
 	poller1 := NewLocalWorkerPoller(f.svcs.Queue, f.svcs.Tasks, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge1)
-	if err := poller1.deliverPendingOutcomes(ctx); err == nil {
+	if err := poller1.Outcomes.DeliverPending(ctx); err == nil {
 		t.Fatal("expected projection failure")
 	}
 	if tracker1.delivered != 0 {
@@ -1215,7 +1296,7 @@ func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 	tracker2 := &overlayOutcomeTracker{queue: f.svcs.Queue}
 	bridge2 := &SessionOutcomeBridge{Workers: tracker2, Loop: tracker2, Results: tracker2, State: tracker2, Closure: tracker2}
 	poller2 := NewLocalWorkerPoller(failAckQ, failAckQ.reads, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge2)
-	if err := poller2.deliverPendingOutcomes(ctx); err == nil {
+	if err := poller2.Outcomes.DeliverPending(ctx); err == nil {
 		t.Fatal("expected ack failure")
 	}
 	if tracker2.projections != 1 || tracker2.proofs != 1 || tracker2.delivered != 0 {
@@ -1227,7 +1308,7 @@ func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 	tracker3 := &overlayOutcomeTracker{queue: f.svcs.Queue}
 	bridge3 := &SessionOutcomeBridge{Workers: tracker3, Loop: tracker3, Results: tracker3, State: tracker3, Closure: tracker3}
 	poller3 := NewLocalWorkerPoller(f.svcs.Queue, f.svcs.Tasks, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge3)
-	testutil.FailErr(t, "deliverPendingOutcomes after restart 2", poller3.deliverPendingOutcomes(ctx))
+	testutil.FailErr(t, "deliverPendingOutcomes after restart 2", poller3.Outcomes.DeliverPending(ctx))
 	if tracker3.projections != 1 || tracker3.proofs != 1 || tracker3.delivered != 1 {
 		t.Fatalf("post-restart counts: projections=%d proofs=%d delivered=%d", tracker3.projections, tracker3.proofs, tracker3.delivered)
 	}

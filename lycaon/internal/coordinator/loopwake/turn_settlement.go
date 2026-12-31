@@ -3,11 +3,11 @@ package loopwake
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 )
 
@@ -59,18 +59,19 @@ type SleepRecord struct {
 // TurnSettlementFacts carries typed ownership, eligibility, and
 // outstanding-work facts from turn settlement into OnTurnComplete.
 type TurnSettlementFacts struct {
-	Origin                      TurnOrigin
-	TurnID                      string
-	RunID                       string
-	IntentID                    string
-	CloseoutID                  string
-	OrdinarySettled             *bool
-	ReportedBlocker             bool
-	SideReply                   bool
-	ForcedCloseout              bool
-	HasLiveDependency           bool
-	OpenRequiredProgress        bool
-	ProgressReadUnknown         bool
+	Origin               TurnOrigin
+	TurnID               string
+	RunID                string
+	IntentID             string
+	CloseoutID           string
+	OrdinarySettled      *bool
+	ReportedBlocker      bool
+	SideReply            bool
+	ForcedCloseout       bool
+	HasLiveDependency    bool
+	OpenRequiredProgress bool
+	// ProgressUnread is why progress could not be read.
+	ProgressUnread              error
 	CloseoutBlocked             bool
 	ExplicitStop                bool
 	ObservedWorkerGeneration    int64
@@ -150,48 +151,53 @@ func (l *Waits) hasActiveGenuineHold(ctx context.Context, sessionID string) bool
 }
 
 // activeGenuineHoldKind returns the active genuine hold kind, if any.
-func (l *Waits) activeGenuineHoldKind(ctx context.Context, sessionID string) SleepHoldKind {
+func (l *Waits) activeGenuineHoldKind(ctx context.Context, sessionID string) (SleepHoldKind, error) {
 	if l == nil || l.Facts == nil {
-		return SleepHoldNone
+		return SleepHoldNone, nil
 	}
-	if l.Facts.sessionHasPendingUserInput(ctx, sessionID) {
-		return SleepHoldPendingAsk
+	source := l.Facts.loopDeps().WorkflowSource
+	if source == nil {
+		return SleepHoldNone, nil
 	}
-	if l.Facts.sessionHumanApprovalAwaiting(ctx, sessionID) {
-		return SleepHoldHumanApproval
+	if _, vars, err := l.Facts.activeRunAndVarsStrict(ctx, sessionID); err != nil {
+		return SleepHoldNone, err
+	} else if vars != nil && scaffoldvars.HasPendingUserInput(vars) {
+		return SleepHoldPendingAsk, nil
 	}
-	if l.Facts.sessionHostObligationHeld(ctx, sessionID) {
-		return SleepHoldHostObligation
+	if awaiting, err := source.Approvals.HumanApprovalAwaiting(ctx, sessionID); err != nil {
+		return SleepHoldNone, err
+	} else if awaiting {
+		return SleepHoldHumanApproval, nil
 	}
-	return SleepHoldNone
+	if held, err := source.Obligations.HostObligationHeld(ctx, sessionID); err != nil {
+		return SleepHoldNone, err
+	} else if held {
+		return SleepHoldHostObligation, nil
+	}
+	return SleepHoldNone, nil
 }
 
 // isStaleIdleAfterHostSleep reports whether the session's currently armed sleep
 // is an idle-after-host user sleep with no active durable wait lease and no
 // genuine ask, approval, or host obligation hold.
-func (l *Waits) isStaleIdleAfterHostSleep(ctx context.Context, sessionID string) bool {
+func (l *Waits) isStaleIdleAfterHostSleep(ctx context.Context, sessionID string) (bool, error) {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
-		return false
+		return false, nil
 	}
 	if l.hasActiveGenuineHold(ctx, sessionID) {
-		return false
+		return false, nil
 	}
-	if store := l.Subscriptions.durableWaitStore(); store != nil {
-		if lease, active, err := store.ForSession(ctx, sessionID); err != nil || (active && strings.TrimSpace(lease.WorkerJobID) == "") {
-			return false
-		}
+	if active, err := l.hasActiveCoordinatorLease(ctx, sessionID); err != nil || active {
+		return false, err
 	}
 	value, ok := l.sleep.Load(sessionID)
 	if !ok {
-		return false
+		return false, nil
 	}
 	st := value.(*sessionSleep)
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if !sleepArmedLocked(st, l.nowUTC()) {
-		return false
-	}
-	return st.holdKind == SleepHoldIdleAfterHost
+	return sleepArmedLocked(st, l.nowUTC()) && st.holdKind == SleepHoldIdleAfterHost, nil
 }
 
 // clearStaleGenuineHoldSleep breaks an armed genuine-hold sleep when its
@@ -325,7 +331,7 @@ func (l *Waits) hasActiveCoordinatorLease(ctx context.Context, sessionID string)
 	if err != nil {
 		return false, err
 	}
-	return found && strings.TrimSpace(lease.WorkerJobID) == "", nil
+	return found && strings.TrimSpace(lease.WorkerJobID) == "" && !l.Subscriptions.endings.overtaken(lease), nil
 }
 
 // OnTurnComplete decides whether the completed turn settles or continues based
@@ -365,7 +371,7 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 			turnID:  facts.TurnID,
 			reason:  "durable wait lease unreadable",
 		})
-		return UserTurnContinues
+		return l.Nudges.holdSettlement(sessionID, facts, leaseErr)
 	} else if activeLease {
 		loopLogSleepDecision(sessionID, "turn_complete_preserve_lease", sleepLogFields{
 			origin:  facts.Origin,
@@ -386,8 +392,14 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 	cycleIdle := readErr == nil && elig.Known && elig.WholeSet.Known && elig.WholeSet.Satisfied
 
 	// Unmet phase obligations re-arm a workflow wake instead of the awaiting-user park.
-	if cycleIdle && l.Facts.workflowObligationsOpen(ctx, sessionID) {
-		overlayPromoteDue := l.Subscriptions.overlayPromoteDue(ctx, sessionID)
+	obligationsOpen := false
+	if cycleIdle {
+		if obligationsOpen, readErr = l.Facts.workflowObligationsOpen(ctx, sessionID); readErr != nil {
+			return l.Nudges.holdSettlement(sessionID, facts, readErr)
+		}
+	}
+	if obligationsOpen {
+		overlayPromoteDue := l.Subscriptions.overlayMayBeDue(ctx, sessionID)
 		l.enterSleep(ctx, sessionID, sleepArm{
 			until:          l.nowUTC().Add(defaultWorkflowObligationInterval),
 			reason:         "workflow obligations open",
@@ -413,7 +425,7 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 		!facts.SideReply &&
 		!facts.HasLiveDependency &&
 		!facts.OpenRequiredProgress &&
-		!facts.ProgressReadUnknown &&
+		facts.ProgressUnread == nil &&
 		(facts.OrdinarySettled == nil || *facts.OrdinarySettled)
 	hasPendingLoopWakes := l.Nudges != nil && l.Nudges.HasPendingLoopWakes(sessionID)
 	ordinaryEligible := otherwiseEligible && !hasPendingLoopWakes
@@ -422,7 +434,7 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 		return UserTurnSettleOnQuiescence
 	}
 	if facts.ReportedBlocker && facts.HasProgressVersion && workerEligible && facts.HasObservedWorkerGeneration && hasGen &&
-		!facts.HasLiveDependency && !facts.ProgressReadUnknown && !hasPendingLoopWakes {
+		!facts.HasLiveDependency && facts.ProgressUnread == nil && !hasPendingLoopWakes {
 		return UserTurnReportDelivered
 	}
 	if facts.Origin == TurnOriginHost && ordinaryEligible {
@@ -470,27 +482,23 @@ func (l *Waits) resolveIneligibleTurnComplete(
 			reason:  "host turn ineligible for idle settlement",
 		})
 	}
-	// Transient or persistent read failure: schedule bounded infrastructure
-	// recovery instead of fabricating idle or silently stalling.
-	if readErr != nil || !elig.Known || facts.ProgressReadUnknown {
+	// An unread state is neither idle nor busy: the settlement is held until the
+	// store answers, and reported if only a repair can make it readable.
+	if readErr != nil || !elig.Known || facts.ProgressUnread != nil {
+		cause := errors.Join(readErr, facts.ProgressUnread)
+		if elig.Unknown != nil {
+			cause = errors.Join(cause, elig.Unknown)
+		}
+		if cause == nil {
+			cause = errors.New("settlement state read unknown")
+		}
+		if NeedsRepair(cause) {
+			return UserTurnReadFailed
+		}
 		if l.Nudges != nil && l.Nudges.HasPendingLoopWakes(sessionID) {
 			return UserTurnSettleOnQuiescence
 		}
-		if l.Nudges != nil && (l.Nudges.Turns.loopDeps().RunPrompt != nil || l.Nudges.loopDeps().OnReadRecoveryExhausted != nil) {
-			cause := readErr
-			if cause == nil && elig.Unknown != nil {
-				cause = elig.Unknown
-			}
-			if cause == nil {
-				cause = fmt.Errorf("settlement state read unknown")
-			}
-			if facts.ReportedBlocker {
-				return l.Nudges.RetrySettlementCheck(ctx, sessionID, cause)
-			}
-			pending := newSettlementWake(facts.RunID)
-			return l.Nudges.retrySettlementRead(ctx, sessionID, &pending, cause)
-		}
-		return UserTurnContinues
+		return l.Nudges.holdSettlement(sessionID, facts, cause)
 	}
 	// Only schedule work that has no other wake owner.
 	if l.Nudges != nil && !hasLiveWorkerDependency(elig) && !facts.HasLiveDependency &&
@@ -519,12 +527,12 @@ func (l *Waits) installIdleAfterHostSleep(
 	if store != nil && (guard.CheckWorkerGen || guard.CheckProgressVersion) {
 		if err := store.VerifyIdleSettlement(ctx, guard); err != nil {
 			if !idleVersionChanged(err) {
-				return l.retryIdleSettlementRead(ctx, sessionID, facts, err)
+				return l.retryIdleSettlementRead(sessionID, facts, err)
 			}
 			return l.drainAfterIdleRace(ctx, sessionID, facts, elig, "pre_register_version_changed")
 		}
 	}
-	overlayPromoteDue := l.Subscriptions.overlayPromoteDue(ctx, sessionID)
+	overlayPromoteDue := l.Subscriptions.overlayMayBeDue(ctx, sessionID)
 	l.enterSleep(ctx, sessionID, sleepArm{
 		until:          l.nowUTC().Add(l.Facts.sessionLimits(ctx, sessionID).CoordinatorMaxSleep()),
 		reason:         idleAfterHostReason,
@@ -550,7 +558,7 @@ func (l *Waits) installIdleAfterHostSleep(
 	obsolete, readErr := l.idleProjectionBecameObsolete(ctx, sessionID, store, guard, hasGen, elig.WorkerGeneration)
 	if readErr != nil {
 		l.cancelIdleAfterHostSleep(ctx, sessionID, "idle_state_unreadable")
-		return l.retryIdleSettlementRead(ctx, sessionID, facts, readErr)
+		return l.retryIdleSettlementRead(sessionID, facts, readErr)
 	}
 	if obsolete {
 		l.cancelIdleAfterHostSleep(ctx, sessionID, "idle_version_changed")
@@ -597,20 +605,16 @@ func idleVersionChanged(err error) bool {
 	return errors.Is(err, awaitstore.ErrGenerationMismatch) || errors.Is(err, awaitstore.ErrProgressVersionMismatch)
 }
 
-// retryIdleSettlementRead sends a failed idle settlement read to the bounded
-// read recovery every other unreadable settlement takes.
-func (l *Waits) retryIdleSettlementRead(ctx context.Context, sessionID string, facts TurnSettlementFacts, cause error) UserTurnContinuation {
+// retryIdleSettlementRead holds an idle settlement whose state could not be
+// read, like every other unreadable settlement.
+func (l *Waits) retryIdleSettlementRead(sessionID string, facts TurnSettlementFacts, cause error) UserTurnContinuation {
 	loopLogSleepDecision(sessionID, "idle_settlement_unreadable", sleepLogFields{
 		origin:  facts.Origin,
 		trigger: "turn_settlement",
 		turnID:  facts.TurnID,
 		reason:  "idle settlement state unreadable",
 	})
-	if l.Nudges == nil || (l.Nudges.Turns.loopDeps().RunPrompt == nil && l.Nudges.loopDeps().OnReadRecoveryExhausted == nil) {
-		return UserTurnContinues
-	}
-	pending := newSettlementWake(facts.RunID)
-	return l.Nudges.retrySettlementRead(ctx, sessionID, &pending, cause)
+	return l.Nudges.holdSettlement(sessionID, facts, cause)
 }
 
 func (l *Waits) drainAfterIdleRace(ctx context.Context, sessionID string, facts TurnSettlementFacts, elig workeroutcomes.EligibilityInputs, reason string) UserTurnContinuation {

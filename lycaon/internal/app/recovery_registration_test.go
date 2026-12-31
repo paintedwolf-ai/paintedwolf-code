@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/worker"
 )
 
 func TestCoordinatorWiringPreservesExistingOrderedRecovery(t *testing.T) {
@@ -24,7 +25,7 @@ func TestCoordinatorWiringPreservesExistingOrderedRecovery(t *testing.T) {
 	b := &serveBuilder{
 		startup:  startupBootstrap{ctx: t.Context(), recovery: bootrecovery.New()},
 		sessions: &sessions.Runtime{Manager: session.NewHost(store.NewSQL(db), session.Models{Limits: settings.DefaultSessionLimits()}, nil)},
-		security: &security.Runtime{}, boards: &boards.Runtime{}, workerRuntime: &workerruntime.Runtime{},
+		security: &security.Runtime{}, boards: &boards.Runtime{}, workerRuntime: &workerruntime.Runtime{Queue: worker.NewSQLServices(db, 1).Queue},
 	}
 	b.execution.Host = &toolhost.Runtime{Registry: tools.NewDefaultRegistry(), Commands: &toolhost.CommandServices{}}
 	order := []string{"tool-invocations", "command-output-publications", "agent-wait-leases"}

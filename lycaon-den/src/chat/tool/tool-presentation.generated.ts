@@ -57,7 +57,6 @@ export const FALLBACK_CHICKLET_TITLE_KEYS: readonly string[] = [
 export const TOOL_TITLE_FALLBACKS: Readonly<Record<string, string>> = {
   answer_decision: "Worker decision",
   command_output: "Output from a command",
-  command_stop: "Command process",
   held_result: "Held tool call",
   held_stop: "Held tool call",
   preview_overlay: "Worker changes",
@@ -94,7 +93,6 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   code_rewrite: ["pattern", "paths", "path"],
   command: ["command"],
   command_output: [],
-  command_stop: [],
   complete_leg: ["brief"],
   copy: ["copies"],
   delete: ["paths"],
@@ -260,7 +258,6 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   code_rewrite: "Rewrite code",
   command: "Run command",
   command_output: "Read command output",
-  command_stop: "Stop command",
   complete_leg: "Complete leg",
   copy: "Copy",
   delete: "Delete",
@@ -381,7 +378,6 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   code_rewrite: "Rewriting code…",
   command: "Running command…",
   command_output: "Reading output…",
-  command_stop: "Stopping process…",
   complete_leg: "Reporting round outcome…",
   delete: "Deleting files…",
   diff: "Comparing files…",
@@ -566,6 +562,7 @@ export const TOOL_TITLE_FORMATS: Readonly<Record<string, ToolTitleFormat>> = {
 
 /** Retired tools absent from the live catalog, mapped to their first successor. */
 export const TOOL_RETIREMENT_SUCCESSORS: Readonly<Record<string, string>> = {
+  command_stop: "command",
   decline_worker_budget: "worker_cancel",
   delegate_decompose: "plan_from_blueprint",
   delegate_dispatch: "task",
@@ -641,7 +638,6 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   code_rewrite: { headline: "editing files", weight: 6, role: "mutation" },
   command: { headline: "running commands", weight: 3, role: "command" },
   command_output: { headline: "running commands", weight: 3, role: "command" },
-  command_stop: { headline: "running commands", weight: 3, role: "command" },
   complete_leg: { headline: "delegating work", weight: 3, role: "coordination" },
   copy: { headline: "managing files", weight: 6, role: "mutation" },
   delete: { headline: "managing files", weight: 6, role: "mutation" },

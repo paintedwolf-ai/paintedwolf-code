@@ -57,8 +57,8 @@ func TestProgramPublicationRecoversRetainedOutputWithoutReexecution(t *testing.T
 	if len(before.Program.Outputs) != 0 || len(f.Delivered()) != 0 {
 		t.Fatal("unsettled program reports delivery")
 	}
-	if recovered, err := f.Runtime.ReceiptResult(ctx, f.Session, programID); err == nil || recovered != "" {
-		t.Fatalf("unsettled program reports a completed result: %q, %v", recovered, err)
+	if recovered, err := f.Runtime.ReceiptResult(ctx, f.Session, programID); err != nil || recovered.State != "completed" || recovered.Result != "" {
+		t.Fatalf("unsettled program reports a completed result: %+v, %v", recovered, err)
 	}
 
 	_, err = f.Database.ExecContext(ctx, `DROP TRIGGER reject_program_publication`)
@@ -1108,9 +1108,9 @@ func assertAbandonedOutputWithOrigin(t *testing.T, ctx context.Context, f *progr
 	if len(pubFiles) != 0 {
 		t.Fatalf("ProgramOutputPublicationFiles = %+v, want none", pubFiles)
 	}
-	if recovered, recErr := f.Runtime.ReceiptResult(ctx, f.Session, progID); recErr == nil {
+	if recovered, recErr := f.Runtime.ReceiptResult(ctx, f.Session, progID); recErr == nil && recovered.Result != "" {
 		var outcome command.ProgramOutcome
-		testutil.FailErr(t, "decode ReceiptResult", json.Unmarshal([]byte(recovered), &outcome))
+		testutil.FailErr(t, "decode ReceiptResult", json.Unmarshal([]byte(recovered.Result), &outcome))
 		if len(outcome.Outputs) != 0 || outcome.Stdout != "" || outcome.Stderr != "" {
 			t.Fatalf("ReceiptResult(%s) exposed outputs: %+v", progID, outcome)
 		}

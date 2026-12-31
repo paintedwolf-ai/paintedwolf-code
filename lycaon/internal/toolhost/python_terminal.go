@@ -149,7 +149,6 @@ func pythonRunRejection(resp *portablepython.ToolResponse, tc tools.ToolContext)
 	return &toolrejection.ToolReject{Code: code, Data: data}
 }
 
-
 func stoppedPythonAdmission(resp *portablepython.ToolResponse) pythonadmission.AdmissionRecord {
 	if resp.AdmissionEvidence != nil && resp.Stop != nil {
 		for _, admission := range resp.AdmissionEvidence.Admissions() {

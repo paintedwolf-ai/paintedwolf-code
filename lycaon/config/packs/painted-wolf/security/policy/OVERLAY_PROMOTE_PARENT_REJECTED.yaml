@@ -1,0 +1,28 @@
+spec_version: "1.0"
+id: OVERLAY_PROMOTE_PARENT_REJECTED
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: overlay_promote}
+requires_facts: [paintedwolf.base_overlay_id, paintedwolf.overlay_id, paintedwolf.rejection_code, paintedwolf.worker]
+when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_PARENT_REJECTED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:coordinator
+message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} cannot land: it builds on {% if paintedwolf.base_overlay_id %}result `{{ paintedwolf.base_overlay_id }}`, whose changes were rejected{% else %}changes that were rejected{% endif %}'
+what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} builds on {% if paintedwolf.base_overlay_id %}result `{{ paintedwolf.base_overlay_id }}`, whose changes were rejected{% else %}changes that were rejected{% endif %}.'
+cause: Its files were written on top of the rejected changes.
+why: Landing it would bring the rejected changes back into the project.
+fix: Keep any useful findings from this result. If its own changes are still wanted, start a worker from the current project files, or from a result that was not rejected, with the scope that is still needed.
+instead: Do not retry landing this result
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      base_overlay_id: result-grep-impl
+      overlay_id: result-grep-followup
+      worker: grep-followup
+  - id: unnamed_base
+    vars:
+      overlay_id: result-grep-followup
+      worker: grep-followup

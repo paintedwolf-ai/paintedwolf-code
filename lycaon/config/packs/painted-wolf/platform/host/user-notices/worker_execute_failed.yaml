@@ -1,14 +1,73 @@
 surfaces:
   - worker_failure
 notification: { tier: non_catastrophic, scope: session }
-title: Worker round could not finish
+title: >-
+  {% if next_refused == "spend_limit" or next_refused == "workflow_stopped" or next_refused == "approval_withdrawn" or next_refused == "results_waiting" or next_refused == "result_unsealed" or next_refused == "write_overlap" -%}
+  Worker round did not start
+  {%- else -%}
+  Worker round could not finish
+  {%- endif %}
 message: >-
+  {% if next_refused == "spend_limit" -%}
+  This round did not start because the session spend limit was reached.
+  {%- elif next_refused == "workflow_stopped" -%}
+  This round did not start because the workflow is no longer running.
+  {%- elif next_refused == "approval_withdrawn" -%}
+  This round did not start because blueprint approval was withdrawn.
+  {%- elif next_refused == "results_waiting" -%}
+  This round did not start because earlier results are waiting for the
+  coordinator.
+  {%- elif next_refused == "result_unsealed" -%}
+  This round did not start because the previous round's changes could not
+  be sealed as a result.
+  {%- elif next_refused == "write_overlap" -%}
+  This round did not start because another worker now holds overlapping
+  write paths.
+  {%- else -%}
   This round stopped before returning a report to the coordinator. Work saved
   in the worker's workspace is kept, and the coordinator can instruct the
   worker again.
+  {%- endif %}
 suggested_action: >-
+  {% if next_refused == "spend_limit" -%}
+  Raise or clear the session spend limit in Settings, then instruct the worker
+  to continue.
+  {%- elif next_refused == "workflow_stopped" -%}
+  Resume the workflow or start a new task outside it before instructing the
+  worker.
+  {%- elif next_refused == "approval_withdrawn" -%}
+  Review and approve the blueprint again, then instruct the worker to continue.
+  {%- elif next_refused == "results_waiting" -%}
+  Review, land, or reject the worker's waiting results, then instruct the
+  worker to continue.
+  {%- elif next_refused == "result_unsealed" -%}
+  Review the unsealed changes in the worker's workspace and resolve them before
+  instructing the worker again.
+  {%- elif next_refused == "write_overlap" -%}
+  Wait for the overlapping worker to finish or narrow the write paths, then
+  instruct the worker again.
+  {%- else -%}
   Open the worker to see where this round stopped, or ask in chat to continue
   from its current state.
+  {%- endif %}
 scenarios:
   - id: generic
     vars: {}
+  - id: next_refused_spend_limit
+    vars:
+      next_refused: spend_limit
+  - id: next_refused_workflow_stopped
+    vars:
+      next_refused: workflow_stopped
+  - id: next_refused_approval_withdrawn
+    vars:
+      next_refused: approval_withdrawn
+  - id: next_refused_results_waiting
+    vars:
+      next_refused: results_waiting
+  - id: next_refused_result_unsealed
+    vars:
+      next_refused: result_unsealed
+  - id: next_refused_write_overlap
+    vars:
+      next_refused: write_overlap

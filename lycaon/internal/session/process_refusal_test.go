@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -21,8 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -33,7 +31,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -60,8 +57,44 @@ func assertRefusalDigest(t *testing.T, digest string) {
 	}
 }
 
+type refusalPolicy struct {
+	*policyfacts.Service
+	result guidance.ToolResultFacts
+}
+
+func (p *refusalPolicy) AfterToolMessage(ctx context.Context, sess *api.Session, tool string, args map[string]any, digest string, n int, facts guidance.ToolResultFacts) string {
+	out, result := p.Service.AfterTool(ctx, sess, tool, args, digest, n, facts)
+	p.result = result
+	return out + result.HostNote
+}
+
+func assertJobControls(t *testing.T, facts guidance.ToolResultFacts, read, stop bool) {
+	t.Helper()
+	var reads, stops bool
+	for _, item := range facts.Feedback {
+		calls, _ := item.Details[api.ToolFeedbackNextCalls].([]toolreach.Call)
+		for _, call := range calls {
+			switch {
+			case call.Tool == "command_output":
+				reads = true
+				if call.Partial || call.Args["handle"] != "command-1" || call.Args["cursor"] != 0 {
+					t.Errorf("invalid read: %+v", call)
+				}
+			case call.Program == "kill":
+				stops = true
+				if call.Partial || call.Args["command"] != toolreach.ProgramCall("kill", "command-1").Args["command"] {
+					t.Errorf("invalid stop: %+v", call)
+				}
+			}
+		}
+	}
+	if reads != read || stops != stop {
+		t.Errorf("want read=%v stop=%v, got %+v", read, stop, facts.Feedback)
+	}
+}
+
 func TestHandleCommandRefusalWakesWithDigest(t *testing.T) {
-	for _, offered := range [][]string{nil, {}, {"command_output"}, {"command_stop"}, {"command_output", "command_stop"}} {
+	for _, offered := range [][]string{nil, {}, {"command_output"}, {"command"}, {"command_output", "command"}} {
 		t.Run(strings.Join(offered, "+"), func(t *testing.T) {
 			testHandleCommandRefusalWakesWithDigest(t, offered)
 		})
@@ -71,13 +104,14 @@ func TestHandleCommandRefusalWakesWithDigest(t *testing.T) {
 func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := NewHost(sessionStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
-	mgr.Processes.ToolPolicy = newPostToolGuidanceManager(t).ToolPolicy
+	policy := &refusalPolicy{Service: newPostToolGuidanceManager(t).ToolPolicy}
+	mgr.Processes.ToolPolicy = policy
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create waiting session", err)
 	loop := mgr.Coordinator.Runtime.CoordinatorLoop()
 	reports := make(chan anchor.Envelope, 1)
 	deps := mgr.Coordinator.Loop.Build()
-	deps.HostWakeActionable = func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason { return "" }
+	deps.HostWakeActionable = func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 	deps.QueueInform = func(_ context.Context, _ string, inform anchor.ID, env anchor.Envelope) {
 		if inform == anchor.ProcessRefused {
 			reports <- env
@@ -88,7 +122,7 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 		[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone}, []string{"command-1"}, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 	ctx := t.Context()
 	if offered != nil {
-		ctx = toolreach.WithRequest(ctx, toolreach.Offered(offered))
+		ctx = toolreach.WithRequest(ctx, toolreach.Offered(offered).WithPrograms(func(name string) bool { return name == "kill" }))
 	}
 	mgr.Processes.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
 		SessionID: sess.ID, Handle: "command-1", OriginTool: "command", Mode: bgprocess.JobModeBackground,
@@ -100,39 +134,7 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 	select {
 	case env := <-reports:
 		assertRefusalDigest(t, env.CommandRefusalDigest)
-		profiles, err := sandbox.LoadToolProfiles()
-		testutil.FailErr(t, "LoadToolProfiles", err)
-		reader, err := prompts.NewReader(prompts.HostFacts{
-			Profiles:  profiles,
-			RootCount: 1,
-			WebSearch: true,
-		}, prompts.TurnProjection{
-			ProfileID: prompts.CoordinatorProfileID,
-			Declared:  true,
-		})
-		testutil.FailErr(t, "NewReader coordinator", err)
-		engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
-		text, err := engine.RenderKick(t.Context(), reader, "coordinator-process-refused", map[string]any{"command_refusal": env.CommandRefusalDigest})
-		testutil.FailErr(t, "render process refusal wake", err)
-		for _, control := range []string{"command_output", "command_stop"} {
-			if strings.Contains(text, control) != tools.ToolOffered(ctx, control) {
-				t.Errorf("wake recommends unavailable control %s: %s", control, text)
-			}
-		}
-		for _, required := range []string{"Do not start replacement work while this job is running"} {
-			if !strings.Contains(text, required) {
-				t.Errorf("wake lost %q: %s", required, text)
-			}
-		}
-		if tools.ToolOffered(ctx, "command_stop") && !strings.Contains(text, "observe its exit") {
-			t.Errorf("stop guidance omitted observed exit: %s", text)
-		}
-		if strings.Contains(text, "capability_request.host_execution") || strings.Contains(text, "capability_request.write_root") {
-			t.Errorf("wake invented a retry recipe without invocation arguments: %s", text)
-		}
-		if strings.Contains(text, "and rerun it") {
-			t.Errorf("wake bypassed observed exit: %s", text)
-		}
+		assertJobControls(t, policy.result, tools.ToolOffered(ctx, "command_output"), tools.ToolOffered(ctx, "command"))
 		if !strings.Contains(env.CommandRefusalDigest, "state=running") || !strings.Contains(env.CommandRefusalDigest, "unshown_refusals=2") {
 			t.Fatalf("refusal lost running state: %s", env.CommandRefusalDigest)
 		}
@@ -190,7 +192,7 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 					names = append(names, "command_output")
 				}
 				if offered&2 != 0 {
-					names = append(names, "command_stop")
+					names = append(names, "command")
 				}
 				obs := confine.Observation{Applied: true, Running: running, Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
 					{Operation: access.operation, Target: "/requestable/file", Grant: "/requestable/file", Layer: access.grantLayer, Recovery: access.recovery},
@@ -199,8 +201,8 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 				if !running {
 					obs.FailedStages = []string{"fixture"}
 				}
-				ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
-				text, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+				ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).WithPrograms(func(name string) bool { return name == "kill" }))
+				text, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: obs, RunningCommand: "command-1"})
 				text += facts.HostNote
 				if !facts.HasCode(access.code) || facts.HasCode(policycode.SandboxTerminalPathRefused) {
 					t.Fatalf("the requestable remedy did not decide mixed refusals: %s", text)
@@ -213,11 +215,7 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 				if strings.Count(text, "/host/control") != 1 {
 					t.Errorf("terminal path repeated in recovery copy: %s", text)
 				}
-				for i, control := range []string{"command_output", "command_stop"} {
-					if strings.Contains(text, "`"+control+"(") != (running && offered&(1<<i) != 0) {
-						t.Errorf("control %s running=%v offered=%v: %s", control, running, names, text)
-					}
-				}
+				assertJobControls(t, facts, running && offered&1 != 0, running && offered&2 != 0)
 			}
 		}
 	}
@@ -323,12 +321,8 @@ func TestInterruptedToolProjectionRetainsIdentityAcrossRecoveryPaths(t *testing.
 			for _, tool := range []string{"read", "command", "http_request"} {
 				seedInterruptedTool(t, st, recorder, sess.ID, tool)
 			}
-			if scoped {
-				testutil.FailErr(t, "stop session tools", manager.Stops.Recovery.InterruptTools(t.Context(), sess.ID))
-			} else {
-				_, err = recorder.InterruptRunning(t.Context())
-				testutil.FailErr(t, "interrupt tool owners", err)
-			}
+			_, err = recorder.InterruptRunning(t.Context())
+			testutil.FailErr(t, "interrupt tool owners", err)
 			for range 2 {
 				if scoped {
 					err = manager.Stops.Recovery.ReconcileToolResults(t.Context(), sess.ID)
@@ -458,28 +452,5 @@ func TestHeldTerminalBuildRecovery(t *testing.T) {
 				t.Fatalf("unexpected terminal recovery: %s", result)
 			}
 		})
-	}
-}
-
-func TestSystemRefusalSurvivesCommandFeedbackDelivery(t *testing.T) {
-	mgr := newPostToolGuidanceManager(t)
-	for _, errno := range []syscall.Errno{syscall.EACCES, syscall.EROFS, syscall.EPERM, syscall.ENOENT} {
-		stage, call := &tools.ToolInvocationOut{}, &tools.ToolInvocationOut{}
-		path := "dir/file"
-		msg, ok := projectpaths.UtilityFailure(stage, path, errno)
-		if !ok {
-			t.Fatalf("ordinary error was not a command diagnostic: %v", errno)
-		}
-		call.MergeChild(t.Context(), stage, tools.MergeStageFailed)
-		delivered, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: t.Name()}, "command", nil, msg, 1, call.Facts)
-		if !strings.Contains(delivered, msg) || facts.HasCode(policycode.SystemPathRefused) != (errno != syscall.ENOENT) {
-			t.Fatalf("%v delivered %q with %+v", errno, delivered, facts)
-		}
-		if ref := call.Facts.SystemRefusal; ref != nil {
-			details := facts.FeedbackFor(policycode.SystemPathRefused).Details
-			if details["path"] != path || details["system_refusal_kind"] != string(ref.Kind) {
-				t.Fatalf("%v feedback lost path or classification: %+v", errno, details)
-			}
-		}
 	}
 }

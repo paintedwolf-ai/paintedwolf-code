@@ -220,7 +220,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	if ingestion.IsMCPToolName(tool) && m.MCP != nil {
 		oar.ObserveMCPStructuralPost(gc, tool, m.MCP, raised.Succeeded(), raised.ProviderErrorCode, output)
 	}
-	ObserveConfine(gc, raised.Confine)
+	ObserveConfine(gc, raised.RunningCommand, raised.Confine)
 	if ref := raised.SystemRefusal; ref != nil {
 		gc.PutRejectData(policycode.SystemPathRefused.String(), ref.Facts())
 	}
@@ -239,6 +239,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveGitNoRepositoryOnWriteLeg(gc, raised)
 	ObserveGrepStoppedFiles(gc, raised)
 	ObserveDatabaseLimitedFiles(gc, raised)
+	ObserveWorkerStartedInNewChat(gc, raised)
 	ObserveGitStashUnfinished(gc, raised)
 	ObserveUnlistedValue(gc, raised)
 	var publication pythonPublication

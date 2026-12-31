@@ -31,6 +31,11 @@ func ResultUnreadable(jobID string) bool {
 	return unreadable
 }
 
+// ObserveResult records what opening a job's own result showed and names the damage.
+func ObserveResult(task *api.WorkerTask, err error) error {
+	return observeResult(task, err)
+}
+
 // observeResult records what opening a job's own result showed and names the damage.
 func observeResult(task *api.WorkerTask, err error) error {
 	for _, damage := range []error{checkpoint.ErrCheckpointNotFound, checkpoint.ErrInvalidManifest, checkpoint.ErrMissingBaseBlob, checkpoint.ErrCorruptBlob} {

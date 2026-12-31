@@ -2,8 +2,10 @@ package command
 
 import (
 	"context"
+	"log/slog"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -34,37 +36,44 @@ func (r *ProgramRuntime) SetDerivedWatches(registrar DerivedWatchRegistrar) {
 	}
 }
 
-func handoffBackgroundJobs(ctx context.Context, supervisor *ProgramSupervisor, registrar DerivedWatchRegistrar, e *programEvaluation, outcome *ProgramOutcome) {
-	if e == nil || outcome == nil || supervisor == nil {
-		return
+// handoffBackgroundJobs names the jobs the program did not wait for. With watched
+// set, each has the watch that tells of its end. A job whose watch cannot be
+// registered is still named.
+func handoffBackgroundJobs(ctx context.Context, supervisor *ProgramSupervisor, registrar DerivedWatchRegistrar, e *programEvaluation, watched bool) []ProgramBackgroundJob {
+	if e == nil || supervisor == nil || registrar == nil {
+		return nil
 	}
 	jobs := supervisor.Jobs(e.callTC.Identity.SessionID, e.callTC.Identity.ProjectID)
-	unjoined := jobs.UnjoinedFromCall(e.ctx) //nolint:contextcheck // Identifies the evaluated call's bare-wait set.
-	if len(unjoined) == 0 || registrar == nil {
-		return
-	}
-	handoffs := make([]ProgramBackgroundJob, 0, len(unjoined))
-	for _, handle := range unjoined {
-		h, ok, err := registrar.HandoffCommand(context.WithoutCancel(ctx), e.callTC, handle, 0)
-		if err != nil || !ok {
+	var handoffs []ProgramBackgroundJob
+	for _, handle := range jobs.UnjoinedFromCall(e.ctx) { //nolint:contextcheck // Identifies the evaluated call's bare-wait set.
+		if !watched {
+			handoffs = append(handoffs, ProgramBackgroundJob{Handle: handle})
 			continue
 		}
-		handoffs = append(handoffs, backgroundJob(handle, h))
+		h, ok, err := registrar.HandoffCommand(context.WithoutCancel(ctx), e.callTC, handle, 0)
+		if err != nil || !ok {
+			slog.WarnContext(ctx, "a background job is named without a watch", "handle", handle, "error", err)
+			handoffs = append(handoffs, ProgramBackgroundJob{Handle: handle})
+			continue
+		}
+		job := backgroundJob(handle, h)
+		job.NextCalls = jobControls(ctx, supervisor, e.callTC, handle)
+		handoffs = append(handoffs, job)
 	}
-	if len(handoffs) > 0 {
-		outcome.BackgroundJobs = handoffs
-	}
+	return handoffs
 }
 
 // reserveBackgroundJobs is the widest background_jobs handoffBackgroundJobs
 // can state for the call's unjoined jobs, for the receipt fit.
-func reserveBackgroundJobs(supervisor *ProgramSupervisor, registrar DerivedWatchRegistrar, e *programEvaluation) []ProgramBackgroundJob {
+func reserveBackgroundJobs(ctx context.Context, supervisor *ProgramSupervisor, registrar DerivedWatchRegistrar, e *programEvaluation) []ProgramBackgroundJob {
 	if e == nil || supervisor == nil || registrar == nil {
 		return nil
 	}
 	var reserved []ProgramBackgroundJob
 	for _, handle := range supervisor.Jobs(e.callTC.Identity.SessionID, e.callTC.Identity.ProjectID).UnjoinedFromCall(e.ctx) {
-		reserved = append(reserved, backgroundJob(handle, registrar.HandoffBound(handle, 0)))
+		job := backgroundJob(handle, registrar.HandoffBound(handle, 0))
+		job.NextCalls = jobControls(ctx, supervisor, e.callTC, handle)
+		reserved = append(reserved, job)
 	}
 	return reserved
 }
@@ -72,4 +81,22 @@ func reserveBackgroundJobs(supervisor *ProgramSupervisor, registrar DerivedWatch
 func backgroundJob(handle string, h DerivedCommandHandoff) ProgramBackgroundJob {
 	wc := h.WaitCondition
 	return ProgramBackgroundJob{Handle: handle, WatchHandle: h.WatchHandle, WaitCondition: &wc, OutputCursor: h.OutputCursor}
+}
+
+func jobControls(ctx context.Context, supervisor *ProgramSupervisor, tc tools.ToolContext, handle string) []toolreach.Call {
+	known, running := supervisor.Background.State(tc.Identity.SessionID, handle)
+	if !known {
+		return nil
+	}
+	reach := tools.TurnReach(tc)
+	var calls []toolreach.Call
+	for _, program := range []string{"wait", "kill"} {
+		if program == "kill" && !running {
+			continue
+		}
+		if reach.ProgramInvocation(ctx, program, handle) {
+			calls = append(calls, toolreach.ProgramCall(program, handle))
+		}
+	}
+	return calls
 }
