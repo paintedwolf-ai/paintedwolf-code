@@ -220,6 +220,18 @@ func TestStartChildAnnouncesBothRunsBeforeItsRows(t *testing.T) {
 	}))
 
 	assertRunEventsPrecedeTheirRows(t, h.db, 1)
+	parentSeen := false
+	for _, row := range readOutbox(t, h.db) {
+		if row.topic == string(api.EventTopicWorkflow) && row.facet == parent.ID && row.revision == 2 {
+			parentSeen = true
+		}
+		if row.topic == string(api.EventTopicMessage) && !parentSeen {
+			t.Fatalf("outbox row %d shows the child before the parent's new revision", row.id)
+		}
+	}
+	if !parentSeen {
+		t.Fatal("the parent's new revision was not announced")
+	}
 }
 
 func TestCancelActiveTreeAnnouncesCancellationBeforeItsBoundaries(t *testing.T) {

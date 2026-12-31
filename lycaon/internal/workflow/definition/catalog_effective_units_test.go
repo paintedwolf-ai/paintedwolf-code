@@ -1,6 +1,7 @@
 package definition_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -77,30 +78,19 @@ func TestSealedWorkflowArchivesMatchExactExpectedSet(t *testing.T) {
 			archived = append(archived, key)
 		}
 	}
-	if len(archived) == 0 {
-		t.Fatal("expected sealed archived workflow manifests in stock catalog")
+	// A sealed version stays forever: runs that started on it resume on it.
+	want := []string{
+		workflowdef.ManifestKey("bugbash", "1.0.0"),
+		workflowdef.ManifestKey("bugbash", "1.1.0"),
+		workflowdef.ManifestKey("options", "1.0.0"),
+		workflowdef.ManifestKey("plan", "1.0.0"),
+		workflowdef.ManifestKey("recon-pack", "1.0.0"),
+		workflowdef.ManifestKey("security-survey", "1.0.0"),
+		workflowdef.ManifestKey("security-survey", "2.0.0"),
 	}
-	// Verify every archived unit in the stock catalog is accounted for 1-to-1.
-	want := map[string]bool{}
-	for _, unitID := range stock.LoadedUnitIDs() {
-		archiveKey, rest, ok := extpacks.SplitArchiveUnitID(unitID)
-		if !ok || rest != "workflow" {
-			continue
-		}
-		data, _, ok := stock.UnitContent(unitID)
-		if !ok {
-			continue
-		}
-		m, err := workflowdef.ParseManifestYAML(data)
-		testutil.FailErr(t, "ParseManifestYAML "+archiveKey, err)
-		want[workflowdef.ManifestKey(m.ID, m.Version)] = true
-	}
-	if len(archived) != len(want) {
-		t.Fatalf("archived manifests = %v (count %d), want exact set of %d archived catalog units", archived, len(archived), len(want))
-	}
-	for _, key := range archived {
-		if !want[key] {
-			t.Fatalf("unexpected archived manifest %s not in catalog archive units", key)
-		}
+	slices.Sort(archived)
+	slices.Sort(want)
+	if !slices.Equal(archived, want) {
+		t.Fatalf("sealed workflow versions = %v, want %v", archived, want)
 	}
 }

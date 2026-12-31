@@ -400,8 +400,11 @@ func TestInvokeOnPhaseEnterConcurrentStartChildRevisionConflictSettlesCleanly(t 
 	}()
 
 	// Wait until StartHuman has read parent+vars and is about to call StartChild.
-	<-barrier.entered
-
+	select {
+	case <-barrier.entered:
+	case err := <-startErr:
+		t.Fatalf("StartHuman returned before it started the child: %v", err)
+	}
 	active, err := f.wfStore.Runs.ActiveBySession(ctx, f.sess.ID)
 	testutil.FailErr(t, "find active parent", err)
 	if active == nil {
