@@ -113,11 +113,9 @@ type ArgvReview struct {
 	// StopTargets are the running programs a stop names; nil for any other
 	// form.
 	StopTargets []StopTarget `json:"stop_targets,omitempty"`
-	// ValueSinks maps an option to the named argument that carries its last value,
-	// where the host screens and resolves managed-secret references.
-	ValueSinks map[string]string `json:"-"`
 	// PairSinks maps a name-value option to the named object that carries its
-	// pairs; the first definition of a name wins.
+	// pairs, where the host screens and resolves managed-secret references; the
+	// first definition of a name wins.
 	PairSinks map[string]string `json:"-"`
 	// Record is an owner's own argument record for the Represented options,
 	// which leave Options; its keys join the review arguments.
@@ -154,7 +152,7 @@ func (b BoundArgv) Review(operationID string) ArgvReview {
 // Arguments is the review record as the native review/approval input value.
 func (r ArgvReview) Arguments() map[string]any {
 	options := make([]any, 0, len(r.Options))
-	sunk := make(map[string]any, len(r.ValueSinks))
+	sunk := make(map[string]any, len(r.PairSinks))
 	for i := len(r.Options) - 1; i >= 0; i-- {
 		option := r.Options[i]
 		if r.Represented[option.Option] {
@@ -168,12 +166,6 @@ func (r ArgvReview) Arguments() map[string]any {
 			}
 			pairs[option.Values[0]] = option.Values[1]
 			continue
-		}
-		if slot, ok := r.ValueSinks[option.Option]; ok && len(option.Values) == 1 {
-			if _, taken := sunk[slot]; !taken {
-				sunk[slot] = option.Values[0]
-				continue
-			}
 		}
 		options = slices.Insert(options, 0, any(reviewedOptionArgument(option)))
 	}

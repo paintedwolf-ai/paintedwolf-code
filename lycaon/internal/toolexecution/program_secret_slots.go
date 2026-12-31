@@ -145,9 +145,6 @@ func isCatalogSinkOption(facts toolcontract.OperationFacts, option string) bool 
 func nativeSecretSinkOptions(facts toolcontract.OperationFacts, argv *commandprogram.ArgvReview) []string {
 	var opts []string
 	if argv != nil {
-		for opt := range argv.ValueSinks {
-			opts = append(opts, opt)
-		}
 		for opt := range argv.PairSinks {
 			opts = append(opts, opt)
 		}

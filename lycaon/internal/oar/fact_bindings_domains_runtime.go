@@ -177,8 +177,6 @@ func rejectionAndResponseDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) (bool, bool) { return true, gc.Rejection.ModeDenied }),
 		bindScalar(KeyPathEscape, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Rejection.PathEscape }),
-		bindScalar(KeyBeyondEof, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Rejection.BeyondEOF }),
 		bindScalar(KeyNotRunning, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Rejection.NotRunning }),
 		bindScalar(KeyUnsupported, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,

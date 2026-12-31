@@ -86,7 +86,6 @@ func turnCapabilityReaderRegistrations() []ReaderBindingRegistration {
 	return []ReaderBindingRegistration{
 		NewReaderScalarBinding(ReaderFactToolProfile, catalogSrc, allRoles, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
 		NewReaderScalarBinding(ReaderFactSurfaceID, catalogSrc, allRoles, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
-		NewReaderScalarBinding(ReaderFactNativeEditLimitMiB, catalogSrc, allRoles, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
 		NewReaderScalarBinding(ReaderFactRunnerInlineWaitSeconds, catalogSrc, allRoles, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
 		NewReaderScalarBinding(ReaderFactRunnerParkSeconds, catalogSrc, allRoles, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
 		NewReaderScalarBinding(ReaderFactPlanStubHeadings, catalogSrc, allRoles, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),

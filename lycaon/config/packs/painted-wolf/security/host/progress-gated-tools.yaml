@@ -5,5 +5,4 @@ tools:
   - instruct_worker
   - plan_from_blueprint
   - write
-  - replace_lines
   - jq_edit

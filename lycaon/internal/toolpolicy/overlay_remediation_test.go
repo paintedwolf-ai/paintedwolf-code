@@ -30,10 +30,8 @@ func (s stubPathArgsLister) PathArguments(_ context.Context, _ string, tool stri
 func overlayTestToolLister() tools.ToolProfileLister {
 	return stubPathArgsLister{
 		pathArgs: map[string][]string{
-			toolcontract.ToolWrite:        {"path"},
-			toolcontract.ToolEdit:         {"path"},
-			toolcontract.ToolReplaceLines: {"path"},
-			toolcontract.ToolJqEdit:       {"path", "dest"},
+			toolcontract.ToolWrite:  {"path"},
+			toolcontract.ToolJqEdit: {"path", "dest"},
 		},
 	}
 }

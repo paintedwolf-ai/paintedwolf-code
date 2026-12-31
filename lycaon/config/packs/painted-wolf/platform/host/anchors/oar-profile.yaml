@@ -497,8 +497,6 @@ host_facts:
    type: bool
  - name: paintedwolf.path_escape
    type: bool
- - name: paintedwolf.beyond_eof
-   type: bool
  - name: paintedwolf.not_running
    type: bool
  - name: paintedwolf.unsupported
@@ -2079,9 +2077,6 @@ host_facts:
  - name: paintedwolf.editorconfig_rules
    type: list<string>
    diagnostic: true
- - name: paintedwolf.end_line
-   type: string
-   diagnostic: true
  - name: paintedwolf.engines
    type: string
    diagnostic: true
@@ -2594,9 +2589,6 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.spill_path
-   type: string
-   diagnostic: true
- - name: paintedwolf.start_line
    type: string
    diagnostic: true
  - name: paintedwolf.state

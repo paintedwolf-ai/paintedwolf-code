@@ -116,14 +116,12 @@ func registerWriteAndArchiveFormRecoveryFacts(
 	oar.RegisterRecoveryProvider(gc, oar.KeyArchiveFormsLoadableWithoutSchema, func(*oar.GuardContext) bool { return loaderOnly(unzipStream, tarList, tarExtract) })
 
 	sedMut := []string{"sed", "-i", "s/OLD/NEW/", "FILE"}
-	replaceMut := []string{"replace-lines", "--path", "FILE", "--start", "1", "--end", "1", "--content", "NEW"}
-	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedMutationForms, func(*oar.GuardContext) []string { return admittedCalls(sedMut, replaceMut) })
-	oar.RegisterRecoveryProvider(gc, oar.KeyMutationFormsLoadableWithoutSchema, func(*oar.GuardContext) bool { return loaderOnly(sedMut, replaceMut) })
+	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedMutationForms, func(*oar.GuardContext) []string { return admittedCalls(sedMut) })
+	oar.RegisterRecoveryProvider(gc, oar.KeyMutationFormsLoadableWithoutSchema, func(*oar.GuardContext) bool { return loaderOnly(sedMut) })
 
 	sedSecret := []string{"sed", "-i", "s/OLD/KEY=<reference>/", "FILE"}
-	replaceSecret := []string{"replace-lines", "--path", "FILE", "--start", "1", "--end", "1", "--content", "KEY=<reference>"}
 	jqSecret := []string{"jq-edit", "--path", "FILE", "--query", ".key = $value", "--arg", "value", "<reference>"}
-	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedSecretConfigForms, func(*oar.GuardContext) []string { return admittedCalls(sedSecret, replaceSecret) })
+	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedSecretConfigForms, func(*oar.GuardContext) []string { return admittedCalls(sedSecret) })
 	oar.RegisterRecoveryProvider(gc, oar.KeySecretJqEditCall, func(*oar.GuardContext) string { return admittedCall(jqSecret...) })
 	oar.RegisterRecoveryProvider(gc, oar.KeySecretExternalCommandAdmitted, func(*oar.GuardContext) bool {
 		return cmdFieldAdmitted && request.ProgramMode("external", "dispatch")
@@ -132,7 +130,7 @@ func registerWriteAndArchiveFormRecoveryFacts(
 		return cmdFieldAdmitted
 	})
 	oar.RegisterRecoveryProvider(gc, oar.KeySecretFormsLoadableWithoutSchema, func(*oar.GuardContext) bool {
-		return loaderOnly(sedSecret, replaceSecret, jqSecret) || (cmdLoaderOnly && request.ProgramMode("external", "dispatch"))
+		return loaderOnly(sedSecret, jqSecret) || (cmdLoaderOnly && request.ProgramMode("external", "dispatch"))
 	})
 }
 

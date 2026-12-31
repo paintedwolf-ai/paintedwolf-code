@@ -95,6 +95,13 @@ fallback_title_keys:
   - refs
 
 retired_tools:
+  replace_lines:
+    label: "Replace lines"
+    running_label: "Editing lines…"
+    title_keys: [path]
+    path_entry: file
+    activity: {headline: "editing files", salience: defining, role: mutation}
+    noun: path
   edit:
     label: "Edit file"
     running_label: "Editing…"
@@ -488,13 +495,6 @@ tools:
     running_label: "Rendering view…"
     activity: {headline: "creating visuals", salience: defining, role: inspection}
     title_fallback: "Visual artifact"
-  replace_lines:
-    label: "Replace lines"
-    running_label: "Editing lines…"
-    title_keys: [path]
-    path_entry: file
-    activity: {headline: "editing files", salience: defining, role: mutation}
-    noun: path
   restore_version:
     label: "Restore version"
     running_label: "Restoring file…"

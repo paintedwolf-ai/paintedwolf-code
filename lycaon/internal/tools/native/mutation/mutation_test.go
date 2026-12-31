@@ -380,14 +380,8 @@ func TestTeeDestinationsAfterARedirectInOneExecution(t *testing.T) {
 	}
 }
 
-func TestReplaceLinesAndSourceCapture(t *testing.T) {
-	h := newHarness(t, map[string]string{
-		"file.txt":  "alpha\nBETA\ngamma\n",
-		"script.sh": "echo ok\n",
-	})
-	if r := h.run("", "replace-lines", "--path", "file.txt", "--start", "2", "--end", "3", "--content", "two\nthree"); r.err != nil || r.result.Status != 0 || h.read("file.txt") != "alpha\ntwo\nthree\n" {
-		t.Fatalf("replace-lines: %+v %v %q", r.result, r.err, h.read("file.txt"))
-	}
+func TestSourceCaptureReadsTheScriptBytes(t *testing.T) {
+	h := newHarness(t, map[string]string{"script.sh": "echo ok\n"})
 	inv := h.invocation()
 	captured, err := h.publication().Capture(t.Context(), inv, commandprogram.SourceCaptureRequest{
 		Path:           commandprogram.Field{Value: "script.sh"},

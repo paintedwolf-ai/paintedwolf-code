@@ -144,7 +144,7 @@ func TestOverlayRemediationRealCatalogAndSessionWiring(t *testing.T) {
 		rel := settingsoverlay.Rel(name)
 		absPrimary := settingsoverlay.ProjectOverlayPath(primary, name)
 		absSecondary := settingsoverlay.ProjectOverlayPath(secondary, name)
-		for _, tool := range []string{toolcontract.ToolWrite, toolcontract.ToolEdit, toolcontract.ToolReplaceLines, toolcontract.ToolJqEdit} {
+		for _, tool := range []string{toolcontract.ToolWrite, toolcontract.ToolJqEdit} {
 			for _, target := range []string{rel, "./" + rel, absPrimary, absSecondary} {
 				if err := eng.EvaluateInvoke(t.Context(), sess, tool, map[string]any{"path": target}); err != nil {
 					t.Fatalf("real wiring denied legitimate %s repair of %s: %v", tool, target, err)

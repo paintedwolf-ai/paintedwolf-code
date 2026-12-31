@@ -107,8 +107,3 @@ func TestGuardMutationContent(t *testing.T) {
 	}
 	requireSizeReject(t, guardMutationContent("write", "big.txt", strings.Repeat("x", readcaps.MaxMutationBytes+1)), readcaps.MaxMutationBytes+1)
 }
-
-func TestSourceTransformsRejectGrowthPastTheBudget(t *testing.T) {
-	_, err := ReplaceLineRange("a.txt", "small\n", 1, 1, strings.Repeat("x", readcaps.MaxMutationBytes+1))
-	requireSizeReject(t, err, readcaps.MaxMutationBytes+1)
-}

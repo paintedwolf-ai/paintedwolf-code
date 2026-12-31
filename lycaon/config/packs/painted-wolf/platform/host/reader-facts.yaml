@@ -101,9 +101,6 @@ facts:
   - name: multi_root
     type: bool
     states: More than one workspace root is attached to the session.
-  - name: native_edit_limit_mib
-    type: int
-    states: Maximum file size in MiB accepted by native file edit tools.
   - name: on_worker_branch
     type: bool
     states: The workspace is on an isolated worker branch.

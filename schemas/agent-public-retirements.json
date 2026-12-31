@@ -340,6 +340,18 @@
     "paintedwolf.replacement_line": {
       "version": 1,
       "summary": "Host fact of type int; no observation was declared."
+    },
+    "paintedwolf.start_line": {
+      "version": 1,
+      "summary": "Host fact of type string; no observation was declared."
+    },
+    "paintedwolf.end_line": {
+      "version": 1,
+      "summary": "Host fact of type string; no observation was declared."
+    },
+    "paintedwolf.beyond_eof": {
+      "version": 1,
+      "summary": "Host fact of type bool; no observation was declared."
     }
   },
   "vocabularies": {
@@ -777,6 +789,18 @@
       },
       "paintedwolf.replacement_line": {
         "content_contract": "paintedwolf.replacement_line",
+        "version": 1
+      },
+      "paintedwolf.start_line": {
+        "content_contract": "paintedwolf.start_line",
+        "version": 1
+      },
+      "paintedwolf.end_line": {
+        "content_contract": "paintedwolf.end_line",
+        "version": 1
+      },
+      "paintedwolf.beyond_eof": {
+        "content_contract": "paintedwolf.beyond_eof",
         "version": 1
       }
     },

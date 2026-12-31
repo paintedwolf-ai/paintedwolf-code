@@ -1190,7 +1190,6 @@
     "readlink",
     "readtags",
     "realpath",
-    "replace-lines",
     "return",
     "rev",
     "rg",

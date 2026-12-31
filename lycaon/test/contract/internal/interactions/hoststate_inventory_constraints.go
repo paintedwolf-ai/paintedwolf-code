@@ -11,7 +11,6 @@ const (
 	srcWorkerOnlyFacts      = "internal/prompts/reader_facts.go:fillWorkerReaderFacts runs for workers only"
 	srcSpawnRoster          = "internal/session/readerfacts/resolver.go:Derive gives worker children no spawn roster"
 	srcBranchView           = "internal/session/workerworkspace:OnWorkerBranch holds for worker children only"
-	srcEditLimit            = "internal/tools/readcaps/caps.go:MaxMutationBytes"
 	srcRunnerTimings        = "internal/toolcontract:ProgramInlineWait and ProgramParkThreshold"
 	srcPlanFields           = "internal/conditions:PlanStubHeadings and PlanBlueprintField over the bundled plan fields"
 	srcCadence              = "internal/prompts/reader_facts.go:fillCoordinatorReaderFacts sets visual_review_cadence on_request"
@@ -28,7 +27,6 @@ var readerFactConstraints = map[string]map[string]string{
 		"can_request_git_commit":             srcCommandSticky,
 		"can_request_git_read":               srcCommandSticky,
 		"is_coordinator":                     srcCoordinatorRole,
-		"native_edit_limit_mib":              srcEditLimit,
 		"on_worker_branch":                   srcBranchView,
 		"plan_research_depths":               srcPlanFields,
 		"plan_stub_headings":                 srcPlanFields,
@@ -52,7 +50,6 @@ var readerFactConstraints = map[string]map[string]string{
 		"execution_mode":             srcCoordinatorOnlyFacts,
 		"is_coordinator":             srcWorkerRole,
 		"lane_s_sync_tools":          srcCoordinatorOnlyFacts,
-		"native_edit_limit_mib":      srcEditLimit,
 		"plan_research_depths":       srcPlanFields,
 		"plan_stub_headings":         srcPlanFields,
 		"read_globs":                 srcCoordinatorOnlyFacts,

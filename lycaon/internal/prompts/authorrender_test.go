@@ -375,7 +375,7 @@ func TestCheckSkillRender_UnreachableTool(t *testing.T) {
 	if len(violations) != 1 || violations[0] != "unreachable_tool:task" {
 		t.Fatalf("violations = %v, want [unreachable_tool:task]", violations)
 	}
-	held := skills.Skill{Name: "calls-command", Body: "Inspect with `command`, `grep`, and `replace-lines`.\n"}
+	held := skills.Skill{Name: "calls-command", Body: "Inspect with `command`, `grep`, and `sed -i s/OLD/NEW/ FILE`.\n"}
 	check, err = checkSkillRender(held, "", held.Body, held.Body, true, reader.Held())
 	if err != nil {
 		t.Fatalf("checkSkillRender: %v", err)
@@ -392,14 +392,14 @@ func TestCheckSkillRender_UnreachableTool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("skillPreviewReader(path-explorer): %v", err)
 	}
-	mutatingOnScout := skills.Skill{Name: "calls-replace-lines", Body: "Edit with `replace-lines`.\n"}
+	mutatingOnScout := skills.Skill{Name: "calls-sed", Body: "Edit with `sed -i s/OLD/NEW/ FILE`.\n"}
 	check, err = checkSkillRender(mutatingOnScout, "", mutatingOnScout.Body, mutatingOnScout.Body, true, readOnlyReader.Held())
 	if err != nil {
 		t.Fatalf("checkSkillRender(path-explorer): %v", err)
 	}
 	violations = check.Violations
-	if len(violations) != 1 || violations[0] != "unreachable_tool:replace-lines" {
-		t.Fatalf("path-explorer violations = %v, want [unreachable_tool:replace-lines]", violations)
+	if len(violations) != 1 || violations[0] != "unreachable_tool:sed" {
+		t.Fatalf("path-explorer violations = %v, want [unreachable_tool:sed]", violations)
 	}
 	user := skills.Skill{Name: "user-calls", Body: "Start a leg with `task`.\n", UserProvided: true}
 	check, err = checkSkillRender(user, "", user.Body, user.Body, true, reader.Held())

@@ -29,7 +29,6 @@ import (
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -38,7 +37,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
@@ -840,20 +838,6 @@ func TestWEATB05_E08_EncodingsSizesAndSecretSpans(t *testing.T) {
 		}
 	})
 
-	t.Run("mixed_eol_replace_lines_preserves_outside_line_terminators", func(t *testing.T) {
-		mixed := "line1_crlf\r\nline2_target\nline3_lf\n"
-		replaced, err := native.ReplaceLineRange("mixed.txt", mixed, 2, 2, "line2_REPLACED")
-		if err != nil {
-			t.Fatalf("ReplaceLineRange mixed: %v", err)
-		}
-		if !strings.HasPrefix(replaced, "line1_crlf\r\n") {
-			t.Fatalf("outside CRLF line terminator altered: %q", replaced)
-		}
-		if !strings.HasSuffix(replaced, "line3_lf\n") {
-			t.Fatalf("outside LF line terminator altered: %q", replaced)
-		}
-	})
-
 	t.Run("binary_and_invalid_utf8_refused_without_disk_mutation", func(t *testing.T) {
 		binRaw := []byte{0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02, 0x03}
 		badUTF8 := []byte("valid\n\xff\xfeinvalid\n")
@@ -864,11 +848,6 @@ func TestWEATB05_E08_EncodingsSizesAndSecretSpans(t *testing.T) {
 		}
 		if doc, ok, err := h.service.OpenText(ctx, h.projectID, sourcebranch.Trunk, h.rootID, "bad.txt"); err != nil || ok || doc != nil {
 			t.Fatalf("invalid UTF-8 file should not open as editable text: doc=%v ok=%v err=%v", doc, ok, err)
-		}
-		if _, err := native.ReplaceLineRange("bin.txt", "ok\n", 1, 1, "bad\x00nul"); err == nil {
-			t.Fatalf("expected WRITE_BINARY_DENIED on NUL byte")
-		} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.WriteBinaryDenied {
-			t.Fatalf("unexpected error code for NUL byte: %v", err)
 		}
 		if h.diskSHA("bin.dat") != sha256Hex(binRaw) || h.diskSHA("bad.txt") != sha256Hex(badUTF8) {
 			t.Fatalf("binary/invalid-UTF-8 refusal mutated disk")

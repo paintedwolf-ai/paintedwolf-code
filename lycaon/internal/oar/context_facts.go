@@ -282,7 +282,6 @@ type RejectionFacts struct {
 	BinaryDenied      bool
 	ModeDenied        bool
 	PathEscape        bool
-	BeyondEOF         bool
 	NotRunning        bool
 	Unsupported       bool
 	ResourceLimit     bool

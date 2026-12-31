@@ -4,7 +4,6 @@ operations:
   filesystem:
     - read
     - write
-    - replace_lines
     - grep
     - find
     - jq
@@ -43,14 +42,12 @@ operations:
 
 grant_target_scope:
   write: path
-  replace_lines: path
   jq_edit: path
 
 multi_root:
   path:
     - read
     - write
-    - replace_lines
     - stat
     - wc
     - delete
@@ -88,7 +85,6 @@ multi_root:
 
 requires_worker_branch:
   - write
-  - replace_lines
   - jq_edit
   - delete
   - mkdir
@@ -105,12 +101,10 @@ requires_worker_branch:
 
 mutates_content:
   - write
-  - replace_lines
   - jq_edit
 
 mutates_path:
   - write
-  - replace_lines
   - jq_edit
   - delete
   - copy
@@ -132,21 +126,16 @@ socket_arg:
 secret_reference_surface:
   http_request: http_request
   write: file
-  replace_lines: file
   jq_edit: file
 
 secret_reference_args:
   write:
     - content
-  replace_lines:
-    - new_content
-    - "operations.[].new_content"
   jq_edit:
     - vars
 
 execution_capabilities:
   write: [file_change]
-  replace_lines: [file_change]
   jq_edit: [file_change]
   copy: [file_change]
   move: [file_change]
@@ -182,12 +171,10 @@ grant_identity_neutral_args:
 
 chunkable_payload:
   - write
-  - replace_lines
 
 bounded_in_process:
   - read
   - write
-  - replace_lines
   - grep
   - find
   - jq
@@ -255,7 +242,6 @@ approval_reversibility:
   mkdir: recoverable
   move: recoverable
   read: reversible
-  replace_lines: reversible
   stat: reversible
   wc: reversible
   write: reversible
@@ -292,7 +278,6 @@ owner:
   mkdir: filesystem
   move: filesystem
   read: filesystem
-  replace_lines: filesystem
   stat: filesystem
   wc: filesystem
   write: filesystem
@@ -329,7 +314,6 @@ batch_policy:
   mkdir: serial
   move: serial
   read: shared
-  replace_lines: serial
   stat: shared
   wc: shared
   write: serial
@@ -366,7 +350,6 @@ lifecycle:
   mkdir: effect_attempt
   move: effect_attempt
   read: read_only
-  replace_lines: effect_attempt
   stat: read_only
   wc: read_only
   write: effect_attempt
@@ -423,8 +406,6 @@ command_activity:
       - {when: always, group: "Inspecting Git", headline_tier: 1, label: "List Git refs", phase: inspect}
     jq_edit:
       - {when: mutation, group: "Editing files", headline_tier: 1, label: "Update data file", phase: mutate}
-    replace_lines:
-      - {when: mutation, group: "Editing files", headline_tier: 1, label: "Edit file", phase: mutate}
     write:
       - {when: mutation, group: "Editing files", headline_tier: 1, label: "Write file", phase: mutate}
     extract_archive:
@@ -447,6 +428,10 @@ command_activity:
   # Stored executions of forms nothing can run any more keep the row they had.
   retired:
     operations:
+      replace_lines:
+        owner: filesystem
+        entries:
+          - {when: mutation, group: "Editing files", headline_tier: 1, label: "Edit file", phase: mutate}
       edit:
         owner: filesystem
         entries:
@@ -460,6 +445,8 @@ command_activity:
         entries:
           - {when: always, group: "Mapping codebase", headline_tier: 2, label: "Map repository", phase: inspect, subject: bundle}
     commands:
+      replace-lines:
+        - {when: mutation, group: "Editing files", headline_tier: 1, label: "Edit file", phase: mutate}
       edit:
         - {when: mutation, group: "Editing files", headline_tier: 1, label: "Edit file", phase: mutate}
       code-rewrite:

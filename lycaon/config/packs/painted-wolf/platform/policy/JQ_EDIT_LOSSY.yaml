@@ -17,7 +17,7 @@ instead: Branch on Code; edit the text directly
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      admitted_mutation_forms: [sed -i s/OLD/NEW/ FILE, replace-lines --path FILE --start 1 --end 1 --content NEW]
+      admitted_mutation_forms: [sed -i s/OLD/NEW/ FILE]
       format: toml
       kind: comment
       line: '3'

@@ -391,8 +391,6 @@ func callHasResolvingSecretReference(call *syntax.CallExpr, source string, catal
 		}
 	}
 	switch cmd {
-	case "replace-lines":
-		sinkOptions["--content"] = true
 	case "jq-edit":
 		sinkOptions["--arg"] = true
 	}

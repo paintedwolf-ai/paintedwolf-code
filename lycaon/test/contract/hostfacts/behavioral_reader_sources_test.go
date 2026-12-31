@@ -84,7 +84,6 @@ var readerScalarBehavioralFamily = map[string]string{
 	// Catalog, profile, runner, and tool-check scalars.
 	"tool_profile":                     "catalog_and_runner",
 	"surface_id":                       "catalog_and_runner",
-	"native_edit_limit_mib":            "catalog_and_runner",
 	"runner_inline_wait_seconds":       "catalog_and_runner",
 	"runner_park_seconds":              "catalog_and_runner",
 	"plan_research_depths":             "catalog_and_runner",
@@ -319,9 +318,6 @@ func TestReaderBehavioralCoverageReconcilesAllDeclaredScalarsAndFamilies(t *test
 		{ProfileID: "explore_readonly", Declared: true},
 	} {
 		assertRecordFactsFollowTheirKind(t, hostFacts, role)
-	}
-	if v, ok := prompts.ReaderFactNativeEditLimitMiB.Read(coordVars); !ok || v <= 0 {
-		t.Errorf("native_edit_limit_mib = %d (ok=%v), want > 0", v, ok)
 	}
 	if v, ok := prompts.ReaderFactRunnerInlineWaitSeconds.Read(coordVars); !ok || v <= 0 {
 		t.Errorf("runner_inline_wait_seconds = %d (ok=%v), want > 0", v, ok)
