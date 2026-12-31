@@ -207,7 +207,19 @@ fn resolve_and_apply_app_state_patch_at(
         } else if key == "display" {
             let merged = merge_object_slice(dir, key, value)?;
             write_app_state_slice(dir, key, &merged)?;
-            applied.insert(key.clone(), merged);
+            // Preserve explicit null tombstones from the incoming patch so peer windows
+            // remove keys that were cleared while still converging on the merged state.
+            let mut peer_value = merged;
+            if let (Some(incoming_map), Some(peer_map)) =
+                (value.as_object(), peer_value.as_object_mut())
+            {
+                for (k, v) in incoming_map {
+                    if v.is_null() {
+                        peer_map.insert(k.clone(), serde_json::Value::Null);
+                    }
+                }
+            }
+            applied.insert(key.clone(), peer_value);
         } else if key == "unfinishedRewinds" {
             let merged = merge_object_slice(dir, key, value)?;
             if merged.as_object().is_some_and(|map| map.is_empty()) {
@@ -262,7 +274,8 @@ pub(crate) async fn patch_app_state(
 ) -> Result<(), String> {
     let dir = config_dir::host_config_dir().ok().ok_or_else(|| "no home dir".to_string())?;
     let label = window.label().to_string();
-    let echo = tauri::async_runtime::spawn_blocking(move || {
+    let app_for_emit = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
         let _writer = APP_STATE_WRITER
             .lock()
             .map_err(|_| "app_state_lock_poisoned".to_string())?;
@@ -283,15 +296,16 @@ pub(crate) async fn patch_app_state(
             let merged = views::merge_window_intents(current, requested, &label)?;
             patch.insert("filesTreeIntent".to_string(), merged);
         }
-        resolve_and_apply_app_state_patch_at(&dir, &patch)
+        let echo = resolve_and_apply_app_state_patch_at(&dir, &patch)?;
+        // Emit while holding the writer lock so peer windows observe patches in write order.
+        let _ = app_for_emit.emit(
+            "app-state-changed",
+            serde_json::json!({ "originLabel": label, "patch": echo }),
+        );
+        Ok::<(), String>(())
     })
     .await
     .map_err(|e| format!("app_state_write_did_not_complete: {e}"))??;
-    // Peers receive only changed slices.
-    let _ = app.emit(
-        "app-state-changed",
-        serde_json::json!({ "originLabel": window.label(), "patch": echo }),
-    );
     Ok(())
 }
 

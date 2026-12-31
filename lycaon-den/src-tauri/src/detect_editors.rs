@@ -24,6 +24,9 @@ pub struct FoundEditor {
 pub trait EditorProbe {
     fn path_exists(&self, path: &str) -> bool;
     fn cli_on_path(&self, cli: &str) -> bool;
+    fn path_runnable(&self, path: &str) -> bool {
+        self.path_exists(path)
+    }
 }
 
 pub(crate) struct SystemProbe;
@@ -34,6 +37,10 @@ impl EditorProbe for SystemProbe {
     }
     fn cli_on_path(&self, cli: &str) -> bool {
         which(cli).is_ok()
+    }
+    #[cfg(target_os = "linux")]
+    fn path_runnable(&self, path: &str) -> bool {
+        linux_desktop::program_runnable(path)
     }
 }
 
@@ -148,7 +155,7 @@ impl EditorCatalogEntry {
             }
             let runnable = |program: &str| {
                 if program.contains('/') {
-                    probe.path_exists(program)
+                    probe.path_runnable(program)
                 } else {
                     probe.cli_on_path(program)
                 }
