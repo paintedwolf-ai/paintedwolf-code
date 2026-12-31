@@ -120,12 +120,9 @@ func TestExecuteToolCallsInTurnRunsFullSerialTaskBatch(t *testing.T) {
 	// Mutate original input args (including nested scope) to prove persisted snapshots are independent.
 	for _, tc := range history[0].ToolCalls[:3] {
 		tc.Args["prompt"] = "mutated"
-		if scope, ok := tc.Args["scope"].(map[string]any); ok {
-			if paths, ok := scope["paths"].([]string); ok && len(paths) > 0 {
-				paths[0] = "mutated/**"
-			}
-			scope["paths"] = []string{"mutated/**"}
-		}
+		scope := tc.Args["scope"].(map[string]any)
+		scope["paths"].([]any)[0] = "mutated/**"
+		scope["paths"] = []any{"mutated/**"}
 	}
 	wantByCall := map[string]string{
 		"tc1": "src/a/**",
@@ -149,8 +146,8 @@ func TestExecuteToolCallsInTurnRunsFullSerialTaskBatch(t *testing.T) {
 		}
 		seenCalls[msg.ToolResult.ToolCallID] = true
 		scope, _ := msg.ToolResult.ToolArgs["scope"].(map[string]any)
-		paths, _ := scope["paths"].([]string)
-		if !slices.Equal(paths, []string{wantPath}) {
+		paths, _ := scope["paths"].([]any)
+		if !slices.Equal(paths, []any{wantPath}) {
 			t.Fatalf("task %q persisted scope.paths = %v, want [%q]", msg.ToolResult.ToolCallID, paths, wantPath)
 		}
 	}
