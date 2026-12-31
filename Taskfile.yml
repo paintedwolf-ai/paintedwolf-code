@@ -1295,7 +1295,7 @@ tasks:
       - go run ./cmd/codegen-toolchain-catalog --root . --check
 
   codegen:guidance-registry:
-    desc: Regenerate schemas/guidance_registry.json, typed fact bindings, and docs/generated/host-facts.md from stock pack catalogs (never rewrites hint YAML)
+    desc: Regenerate schemas/guidance_registry.json, typed fact bindings, docs/generated/host-facts.md, and the fact lists in two skill references from stock pack catalogs (never rewrites hint YAML)
     dir: '{{.GO_DIR}}'
     generates:
       - ../schemas/guidance_registry.json
@@ -1305,6 +1305,8 @@ tasks:
       - internal/oar/fact_keys.generated.go
       - ../docs/generated/host-facts.md
       - internal/prompts/reader_free_templates.generated.go
+      - config/packs/painted-wolf/platform/skills/write-a-skill/references/FORMAT.md
+      - config/packs/painted-wolf/platform/skills/write-prompt-override/references/prompt-layering.md
       - internal/policycode/codes.generated.go
       - internal/policycode/stock.generated.go
     cmds:
@@ -1313,7 +1315,7 @@ tasks:
       - go run ./cmd/codegen-policy-codes --root .
 
   codegen:guidance-registry:check:
-    desc: Fail if guidance_registry.json, generated fact bindings, or docs/generated/host-facts.md is stale
+    desc: Fail if guidance_registry.json, generated fact bindings, docs/generated/host-facts.md, or a fact list in a skill reference is stale
     dir: '{{.GO_DIR}}'
     cmds:
       - go run ./cmd/codegen-reader-facts --root . --check
