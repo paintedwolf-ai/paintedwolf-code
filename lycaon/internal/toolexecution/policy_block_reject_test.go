@@ -252,7 +252,7 @@ type askWorkerCoordSpy struct {
 	ensured int
 }
 
-func (s *askWorkerCoordSpy) BeforeWorkerWrite(context.Context, tools.ToolContext, string) error {
+func (s *askWorkerCoordSpy) BeforeWorkerWrite(context.Context, tools.ToolContext, tools.WorkerWriteTarget) error {
 	return nil
 }
 

@@ -202,11 +202,11 @@ func (m *Service) OnWorkerBranch(ctx context.Context, sess *api.Session) (string
 }
 
 // BeforeWorkerWrite checks scope and reserves the target for this worker.
-func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext, relPath string) error {
+func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext, target tools.WorkerWriteTarget) error {
 	if m == nil || strings.TrimSpace(tctx.Identity.WorkerJobID) == "" {
 		return nil
 	}
-	if relPath == "" {
+	if target.Path == "" {
 		return nil
 	}
 	if m.tasks != nil {
@@ -219,7 +219,7 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 				return &toolrejection.ToolReject{
 					Code: policycode.TaskScopeReadMutationDenied,
 					Data: map[string]any{
-						"path":       relPath,
+						"path":       target.Path,
 						"agent_type": strings.TrimSpace(task.AgentType),
 						"scope_mode": string(scope.Mode),
 					},
@@ -229,10 +229,10 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 	}
 	sessionID := strings.TrimSpace(tctx.Identity.HandoffSessionID)
 	agent := strings.TrimSpace(tctx.Identity.HandoffAgentID)
-	if sessionID == "" || agent == "" || m.calls == nil {
+	if target.RootID == "" || sessionID == "" || agent == "" || m.calls == nil {
 		return nil
 	}
-	res, err := m.calls.Reserve(ctx, sessionID, []string{relPath}, agent)
+	res, err := m.calls.Reserve(ctx, sessionID, []string{target.Path}, agent)
 	if err != nil {
 		return err
 	}
