@@ -91,6 +91,13 @@ def activation_plan(record, expected, storage_prefix, base_url, phase, active, p
         raise ValueError("repository pending activation differs from the protected origin")
     if pending["state"] == "pending":
         if previous != plan:
+            if (active is not None
+                    and active.get("generation") == record["generation"]
+                    and expected == record["generation"]
+                    and hashlib.sha256(encoded(active)).hexdigest() == previous["activation_sha256"]
+                    and ("previous" not in active or active["previous"] == previous["expected"])
+                    and previous == {**plan, "expected": previous["expected"]}):
+                return previous
             raise ValueError("repository pending activation requires exact operation recovery")
     elif active is None or hashlib.sha256(encoded(active)).hexdigest() != previous["activation_sha256"]:
         raise ValueError("completed repository activation differs from the active authority state")

@@ -18,6 +18,23 @@ class PendingActivationTests(unittest.TestCase):
         self.assertEqual(activation_plan(**{**self.arguments, "active": self.record,
                          "pending": marker(self.plan, "completed")}), self.plan)
 
+    def test_pending_retry_after_active_upload_preserves_predecessor_plan(self):
+        previous_generation = "0" * 64
+        record = {**self.record, "previous": previous_generation}
+        stored_plan = activation_plan(**{**self.arguments, "record": record, "expected": previous_generation})
+        recovered = activation_plan(**{**self.arguments, "record": record, "expected": record["generation"],
+                                       "active": record, "pending": marker(stored_plan, "pending")})
+        self.assertEqual(recovered, stored_plan)
+        self.assertEqual(recovered["expected"], previous_generation)
+        # Active state matching the generation must still refuse unrelated expected or altered fields.
+        for changed in [{"expected": "b" * 64}, {"phase": "stage"},
+                        {"record": {**record, "operation": "recover"}},
+                        {"active": {**record, "version": "0.9.0"}},
+                        {"active": None}]:
+            with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, "requires exact operation recovery"):
+                activation_plan(**{**self.arguments, "record": record, "expected": record["generation"],
+                                   "active": record, "pending": marker(stored_plan, "pending"), **changed})
+
     def test_pending_cannot_be_repurposed_or_expired(self):
         for changed in [{"record": {**self.record, "generation": "b" * 64}},
                         {"expected": "b" * 64}, {"phase": "stage"},
