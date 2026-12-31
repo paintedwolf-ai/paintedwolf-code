@@ -37,7 +37,7 @@ func refusedPythonFileChange(resp *portablepython.ToolResponse, tool string) *to
 	if out.Data == nil {
 		out.Data = map[string]any{}
 	}
-	out.Data["tool"] = tool
+	out.Data["tool"], out.Data["program_effects_final"] = tool, true
 	return &out
 }
 
