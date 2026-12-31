@@ -514,8 +514,40 @@ class AdmissionTests(unittest.TestCase):
             pin.write_text(json.dumps({'coverage': 'complete', 'tree_sha256': module.tree_digest(db)}))
             with patch.object(module, 'VENDOR', db), patch.object(module, 'PROVENANCE', pin):
                 self.assertEqual(module.check(), 0)
+                # Byte drift without updating pin fails.
                 (db / 'index/modules.json').write_text('[]')
                 self.assertEqual(module.check(), 1)
+                # Each distribution module is independently required even with a freshly matching tree digest.
+                for surviving in ([{'path': 'stdlib'}], [{'path': 'toolchain'}], []):
+                    (db / 'index/modules.json').write_text(json.dumps(surviving))
+                    pin.write_text(json.dumps({'coverage': 'complete', 'tree_sha256': module.tree_digest(db)}))
+                    self.assertEqual(module.check(), 1, surviving)
+
+    def test_require_nix_bun_checks_lock_expression_and_generator_revision(self):
+        from ci_policy import admission_metadata
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'lycaon-den').mkdir()
+            (root / 'packaging/nix').mkdir(parents=True)
+            lock_bytes = b'bun-lock-content\n'
+            expr_bytes = b'{ packages = {}; }\n'
+            (root / 'lycaon-den/bun.lock').write_bytes(lock_bytes)
+            (root / 'packaging/nix/bun.nix').write_bytes(expr_bytes)
+            (root / 'flake.lock').write_text(json.dumps({'nodes': {'bun2nix': {'locked': {'rev': 'rev1'}}}}))
+            import hashlib
+            valid = {
+                'source_sha256': hashlib.sha256(lock_bytes).hexdigest(),
+                'expression_sha256': hashlib.sha256(expr_bytes).hexdigest(),
+                'generator_revision': 'rev1',
+            }
+            (root / 'packaging/nix/bun-lock.json').write_text(json.dumps(valid))
+            admission_metadata.require_nix_bun(root)
+            for field in ('source_sha256', 'expression_sha256', 'generator_revision'):
+                with self.subTest(field=field):
+                    bad = {**valid, field: 'stale'}
+                    (root / 'packaging/nix/bun-lock.json').write_text(json.dumps(bad))
+                    with self.assertRaisesRegex(ValueError, field):
+                        admission_metadata.require_nix_bun(root)
 
     def test_vendor_vulndb_reuses_unchanged_entries_and_refetches_modified(self):
         import importlib.util

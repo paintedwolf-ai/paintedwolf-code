@@ -160,8 +160,27 @@ class CertificationLaws(unittest.TestCase):
 
 class CacheAndActionLaws(unittest.TestCase):
     def test_cache_writes_happen_only_on_trusted_main(self):
-        branch = event("pull_request", **{"github.ref": "refs/heads/feature"})
+        base_inputs = {
+            "save": "true",
+            "save-caches": "true",
+            "lookup-only": "false",
+            "nix": "true",
+            "playwright": "true",
+            "go": "true",
+            "rust": "true",
+            "bun": "true",
+        }
+        # Set every save/enable input to true and cache-hit to false so github.ref alone decides saving.
+        steps_ctx = {
+            step.raw["id"]: {"outputs": {"cache-hit": "false"}}
+            for name in actions()
+            for step in action(name)
+            if step.raw.get("id")
+        }
+        branch = {**event("pull_request", **{"github.ref": "refs/heads/feature"}), "inputs": base_inputs, "steps": steps_ctx}
+        main_ref = {**event("push", **{"github.ref": "refs/heads/main"}), "inputs": base_inputs, "steps": steps_ctx}
         writes = 0
+        main_writes = 0
         for name in actions():
             for step in action(name):
                 guard = None
@@ -171,8 +190,11 @@ class CacheAndActionLaws(unittest.TestCase):
                     guard = step.inputs.get("save-if", "true")
                 if guard is not None:
                     writes += 1
-                    self.assertFalse(truthy(evaluate(guard, branch)), f"{name}: {step.uses}")
+                    self.assertFalse(truthy(evaluate(guard, branch)), f"{name}: {step.uses} allowed save on feature branch")
+                    if truthy(evaluate(guard, main_ref)):
+                        main_writes += 1
         self.assertTrue(writes)
+        self.assertEqual(main_writes, writes, "every cache save guard must permit saving on refs/heads/main")
 
     def test_release_and_qualification_consumers_disable_setup_caches_and_prefix_fallback(self):
         # Workflows that qualify a bound source or reach a deployment environment restore only exact keys.
