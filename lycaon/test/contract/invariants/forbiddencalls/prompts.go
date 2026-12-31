@@ -49,11 +49,13 @@ var prompts = []invariants.Invariant{{
 	Name:    "retrieval-marker-has-one-implementation",
 	Claim:   "The retrieval delimiter has one implementation; a second would be a second boundary for the model to learn.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/datamark", "Frame")},
-	Exempt: []invariants.Exemption{
-		{Call: "check", Finding: "violation", Key: "internal/datamark/datamark.go:Frame", Reason: "constructs the shared retrieval frame"},
-	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
+			// This package is the one implementation: it frames, recognizes and
+			// strips the delimiter.
+			if f.Dir == "internal/datamark" {
+				continue
+			}
 			reported := map[token.Pos]bool{}
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if strings.ContainsAny(value, "⟪⟫") {
@@ -215,7 +217,7 @@ var workflowVersion = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/workflow/definition"), invariants.Package("internal/coordinator/anchor")},
 	Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "internal/eval/toolusage/generate.go:(*liveClient).startWorkflowRequest", Reason: "checks that the harness started the requested workflow"},
-		{Call: "check", Finding: "violation", Key: "internal/eval/toolusage/suite_workflow_execution.go:(*liveClient).runWorkflowScenario", Reason: "checks that the scenario ran the requested workflow"},
+		{Call: "check", Finding: "violation", Key: "internal/eval/toolusage/suite_workflow_execution.go:boundTo", Reason: "checks that a scenario ran the requested workflow"},
 		{Call: "check", Finding: "violation", Key: "internal/releasecontract/pack_versions.go:checkPackFactFloor", Reason: "validates release version floors"},
 		{Call: "check", Finding: "violation", Key: "internal/releasecontract/release_check.go:checkReleasedWorkflow", Reason: "validates changes to released workflow manifests"},
 		{Call: "check", Finding: "violation", Key: "internal/timelinearchive/timelinearchivetest/archive.go:Unpack", Reason: "validates a timeline archive format version"},
