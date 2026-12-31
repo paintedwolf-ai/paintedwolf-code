@@ -54,24 +54,6 @@ func prepareProcessGroup(cmd *exec.Cmd) (*ProcessGroup, error) {
 	if err != nil {
 		return nil, err
 	}
-	return guardProcessGroup(cmd, cleanup)
-}
-
-// StartHostGroup starts a program of the host's own tools in a group that ends
-// every program it leaves behind. cmd runs as it is, without a supervisor, so that
-// the caller can measure exactly its processes.
-func StartHostGroup(cmd *exec.Cmd) (*ProcessGroup, error) {
-	group, err := guardProcessGroup(cmd, func() {})
-	if err != nil {
-		return nil, err
-	}
-	if err := group.start(); err != nil {
-		return nil, err
-	}
-	return group, nil
-}
-
-func guardProcessGroup(cmd *exec.Cmd, cleanup func()) (*ProcessGroup, error) {
 	guard, err := newRunGuard(ProcessPriorityNormal)
 	if err != nil {
 		cleanup()
