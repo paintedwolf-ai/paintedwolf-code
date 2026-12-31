@@ -306,8 +306,7 @@ func (cs *CopyState) staysWithOwner(relation string, sources []string) bool {
 			return false
 		}
 	}
-	_, refused := cs.Refused()
-	return !refused && !slices.ContainsFunc(sources, leaves)
+	return cs.refusal == nil && !slices.ContainsFunc(sources, leaves)
 }
 
 // CheckHostRequest enforces the saved-copy rule for a write to a host relation.
