@@ -11,11 +11,11 @@ import (
 func TestWatchKeysIdentifySiblingRows(t *testing.T) {
 	siblings := map[Name][]row{
 		"worker_rounds": {
-			WorkerRoundsRow{WorkerId: "w", Round: 1, Seq: 1},
-			WorkerRoundsRow{WorkerId: "w", Round: 1, Seq: 2},
-			WorkerRoundsRow{WorkerId: "w", Round: 2},
-			WorkerRoundsRow{WorkerId: "w", Round: 3},
-			WorkerRoundsRow{WorkerId: "other", Round: 1, Seq: 1},
+			WorkerRoundsRow{WorkerId: "w", Round: new(int64(1)), Seq: new(int64(1))},
+			WorkerRoundsRow{WorkerId: "w", Round: new(int64(1)), Seq: new(int64(2))},
+			WorkerRoundsRow{WorkerId: "w", Round: new(int64(2))},
+			WorkerRoundsRow{WorkerId: "w", Round: new(int64(3))},
+			WorkerRoundsRow{WorkerId: "other", Round: new(int64(1)), Seq: new(int64(1))},
 		},
 		"git_refs":           {GitRefsRow{Name: "1"}, GitRefsRow{Name: "2"}},
 		"git_status":         {GitStatusRow{Path: "1"}, GitStatusRow{Path: "2"}},
