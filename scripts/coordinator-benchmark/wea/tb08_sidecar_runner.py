@@ -1112,7 +1112,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "elapsed_seconds": manifest["elapsed_seconds"],
         "manifest_path": str(args.out.resolve() / "manifest.json"),
     }, indent=2, sort_keys=True))
-    return 0 if manifest["counts_by_verdict"].get("fail", 0) == 0 else 1
+    verdicts = manifest["counts_by_verdict"]
+    return 0 if manifest["total_slots"] and not verdicts.get("fail") and not verdicts.get("unknown") else 1
 
 
 if __name__ == "__main__":

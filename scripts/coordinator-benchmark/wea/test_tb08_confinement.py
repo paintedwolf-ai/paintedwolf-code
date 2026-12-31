@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import pathlib
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import urllib.request
 from collections import Counter
 
@@ -31,6 +34,27 @@ from wea.tb08_confinement import (
     verify_a08_legible_denials,
     verify_a09_unavailable_boundary,
 )
+
+
+class TestTB08CommandLine(unittest.TestCase):
+    def test_exit_status_needs_a_selected_slot_and_no_failed_or_unknown_one(self) -> None:
+        from wea import tb08_sidecar_runner
+        from wea.tb08_sidecar_cli import build_tb08_manifest
+
+        cases = ((["pass"], 0), (["pass", "blocked"], 0), (["pass", "unknown"], 1), (["pass", "fail"], 1), ([], 1))
+        for verdicts, status in cases:
+            with self.subTest(verdicts=verdicts), tempfile.TemporaryDirectory() as tmp:
+                manifest = build_tb08_manifest(
+                    run_id="run", catalog_titles={}, host={}, provenance={}, elapsed_seconds=1.0,
+                    receipts=[{"slot_id": f"A05-0{n}", "family": "A05", "name": "slot", "verdict": verdict, "typed_result": {}}
+                              for n, verdict in enumerate(verdicts, 1)],
+                )
+                with unittest.mock.patch.object(tb08_sidecar_runner, "run_tb08_sidecar_slots", return_value=manifest) as run, \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    actual = tb08_sidecar_runner.main(["--out", tmp, "--families", "A05, A06", "--slots", "A05-01"])
+                self.assertEqual(actual, status)
+                self.assertEqual(run.call_args.kwargs["families"], ["A05", "A06"])
+                self.assertEqual(run.call_args.kwargs["slot_ids"], ["A05-01"])
 
 
 class TestTB08InventoryAndD13Platforms(unittest.TestCase):
