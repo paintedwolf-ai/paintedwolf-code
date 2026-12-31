@@ -8,7 +8,7 @@ import (
 )
 
 func scanAt(id, scanner string, at time.Time, status api.CodeScanStatus, coverage api.ScanCoverageStatus, warnings ...api.ScanWarning) api.CodeScan {
-	return api.CodeScan{ID: id, ScannerID: scanner, CreatedAt: at, Status: status, CoverageStatus: coverage, ScanDetails: api.ScanDetails{Warnings: warnings}}
+	return api.CodeScan{ID: id, ScannerID: scanner, CreatedAt: at, Status: status, CoverageStatus: coverage, Warnings: warnings}
 }
 
 // A file that changed mid-scan is a gap until a later complete scan by the

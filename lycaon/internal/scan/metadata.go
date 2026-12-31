@@ -35,10 +35,8 @@ func scanMetadata(row db.ScanMetadataRow) (api.CodeScan, error) {
 		Status: api.CodeScanStatus(row.Status), HeadSHA: row.HeadSha, SourceSnapshotID: row.SourceSnapshotID,
 		Trigger: api.ScanTrigger(row.Trigger), Error: db.StringFromNull(row.Error),
 		AssessmentID: row.AssessmentID, CoverageStatus: api.ScanCoverageStatus(row.CoverageStatus),
-		FindingSetID: row.FindingSetID, ScanExecutionEvidence: api.ScanExecutionEvidence{
-			ExecutionFingerprint: row.ExecutionFingerprint,
-			FingerprintScheme:    row.FingerprintScheme,
-		}, FailureCode: row.FailureCode,
+		FindingSetID: row.FindingSetID, ExecutionFingerprint: row.ExecutionFingerprint,
+		FingerprintScheme: row.FingerprintScheme, FailureCode: row.FailureCode,
 	}
 	s.CreatedAt, _ = db.ParseTime(row.CreatedAt)
 	if row.StartedAt.Valid {

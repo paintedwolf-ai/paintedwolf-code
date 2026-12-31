@@ -146,8 +146,8 @@ func TestWorkflowObligationStatus(t *testing.T) {
 		{
 			name: "pending",
 			scans: []api.CodeScan{
-				{ScannerID: "sast", Status: api.CodeScanStatusRunning, ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 2}},
-				{ScannerID: "secrets", Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete, ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 1}},
+				{ScannerID: "sast", Status: api.CodeScanStatusRunning, FindingsCount: 2},
+				{ScannerID: "secrets", Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete, FindingsCount: 1},
 			},
 			wantStatus: api.ObligationStatusPending,
 			findings:   3,
@@ -156,23 +156,23 @@ func TestWorkflowObligationStatus(t *testing.T) {
 		{
 			name: "unrecognized status counts as terminal while peers run",
 			scans: []api.CodeScan{
-				{ID: "new", Status: "future", CoverageStatus: api.ScanCoverageComplete, ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 3}},
-				{ID: "active", Status: api.CodeScanStatusRunning, ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 1}},
+				{ID: "new", Status: "future", CoverageStatus: api.ScanCoverageComplete, FindingsCount: 3},
+				{ID: "active", Status: api.CodeScanStatusRunning, FindingsCount: 1},
 			},
 			wantStatus: api.ObligationStatusPending, findings: 4, terminal: 1,
 		},
 		{
 			name: "successful peers cannot authorize unrecognized status",
 			scans: []api.CodeScan{
-				{ID: "done", Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete, ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 1}},
-				{ID: "new", Status: "future", CoverageStatus: api.ScanCoverageComplete, ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 3}},
+				{ID: "done", Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete, FindingsCount: 1},
+				{ID: "new", Status: "future", CoverageStatus: api.ScanCoverageComplete, FindingsCount: 3},
 			},
 			wantStatus: api.ObligationStatusFailed, wantError: `unknown code scan status "future" for new`, findings: 4, terminal: 2,
 		},
 		{
 			name: "failed",
 			scans: []api.CodeScan{
-				{Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete, ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 2}},
+				{Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete, FindingsCount: 2},
 				{Status: api.CodeScanStatusFailed, Error: "scanner unavailable"},
 			},
 			wantStatus: api.ObligationStatusFailed,
@@ -182,7 +182,7 @@ func TestWorkflowObligationStatus(t *testing.T) {
 		},
 		{
 			name:       "complete",
-			scans:      []api.CodeScan{{Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete, ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 4}}},
+			scans:      []api.CodeScan{{Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete, FindingsCount: 4}},
 			wantStatus: api.ObligationStatusComplete,
 			findings:   4,
 			terminal:   1,
@@ -228,7 +228,7 @@ func TestWorkflowObligationStatus(t *testing.T) {
 
 func TestWorkflowEvidenceDigest(t *testing.T) {
 	digest := WorkflowEvidenceDigest(stubWorkflowScanLedger{scans: []api.CodeScan{{
-		ID: "scan-1", Status: api.CodeScanStatusFailed, ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 2}, Error: "scanner unavailable",
+		ID: "scan-1", Status: api.CodeScanStatusFailed, FindingsCount: 2, Error: "scanner unavailable",
 	}}})(context.Background(), "run-1")
 	want := "## Scan ledger\n- `scan-1` failed · 2 finding(s) · scanner unavailable"
 	if digest != want {
@@ -238,7 +238,7 @@ func TestWorkflowEvidenceDigest(t *testing.T) {
 
 func TestWorkflowWorkerScanDigestCarriesExactBoundSet(t *testing.T) {
 	digest, err := WorkflowWorkerScanDigest(context.Background(), stubWorkflowScanLedger{scans: []api.CodeScan{
-		{ID: "scan-run-sast", ScannerID: "sast", Status: api.CodeScanStatusComplete, ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 2}},
+		{ID: "scan-run-sast", ScannerID: "sast", Status: api.CodeScanStatusComplete, FindingsCount: 2},
 		{ID: "scan-run-secret", ScannerID: "secret", Status: api.CodeScanStatusFailed, Error: "unavailable"},
 	}}, "run-1")
 	testutil.FailErr(t, "workflow worker scan digest", err)
@@ -426,7 +426,7 @@ func TestWorkflowObligationExplainFullPassNamesNewestPass(t *testing.T) {
 }
 
 func TestWorkflowWorkerDigestSeparatesExecutionFromCoverage(t *testing.T) {
-	digest, err := WorkflowWorkerScanDigest(t.Context(), stubWorkflowScanLedger{scans: []api.CodeScan{{ID: "sast", Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoveragePartial, ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 226}}}}, "run")
+	digest, err := WorkflowWorkerScanDigest(t.Context(), stubWorkflowScanLedger{scans: []api.CodeScan{{ID: "sast", Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoveragePartial, FindingsCount: 226}}}, "run")
 	testutil.FailErr(t, "read run scan digest", err)
 	joined := strings.Join(digest, "\n")
 	for _, fact := range []string{"execution_status=complete", "coverage_status=partial", "result_available=true", "findings_count=226"} {
@@ -536,7 +536,7 @@ func TestWorkflowObligationEntryStatusUsesSelectedMemberAndIsolatesMismatchedPha
 	}
 	replacement := api.CodeScan{
 		ID: "scan-new-complete", ScannerID: "lycaon-sast", Status: api.CodeScanStatusComplete,
-		CoverageStatus: api.ScanCoverageComplete, ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 2},
+		CoverageStatus: api.ScanCoverageComplete, FindingsCount: 2,
 	}
 	pass := FullPass{
 		ID: "pass-entry-3",

@@ -134,37 +134,56 @@ type CodeScan struct {
 	CanonicalPath      string         `json:"canonical_path,omitempty"`
 	Categories         []ScanCategory `json:"categories"`
 	ScannerID          string         `json:"scanner_id,omitempty"`
-	ScanClaim
-	Runtime  *ScanRuntimePolicy `json:"runtime,omitempty"`
-	Progress *ScanProgress      `json:"progress,omitempty"`
+	ScanClaim          `json:"-"`
+	Runtime            *ScanRuntimePolicy `json:"runtime,omitempty"`
+	Progress           *ScanProgress      `json:"progress,omitempty"`
 	// Delta is present on a path-scoped scan that compared each changed file
 	// with the version its scanner last covered.
-	Delta *ScanDelta `json:"delta,omitempty"`
-	ScanRunClock
-	Status CodeScanStatus `json:"status"`
+	Delta         *ScanDelta     `json:"delta,omitempty"`
+	StartedAt     *time.Time     `json:"started_at,omitempty"`
+	LongRunningAt *time.Time     `json:"long_running_at,omitempty"`
+	LongRunning   bool           `json:"long_running"`
+	Status        CodeScanStatus `json:"status"`
 	// Context IDs identify the selected binding projection.
-	AssessmentID   string             `json:"assessment_id,omitempty"`
-	FindingSetID   string             `json:"finding_set_id,omitempty"`
-	TargetKind     ScanTargetKind     `json:"target_kind,omitempty"`
-	TargetPaths    []string           `json:"target_paths,omitempty"`
-	DeletedPaths   []string           `json:"deleted_paths,omitempty"`
-	CoverageStatus ScanCoverageStatus `json:"coverage_status,omitempty"`
-	FailureCode    string             `json:"failure_code,omitempty"`
-	ScanExecutionEvidence
-	ScanFindingCounts
-	AgentBudget *ScanAgentBudget `json:"agent_budget,omitempty"`
-	ScanScope   string           `json:"scan_scope,omitempty"`
-	ScanDetails
-	CreatedAt         time.Time   `json:"created_at"`
-	CompletedAt       *time.Time  `json:"completed_at,omitempty"`
-	DelegationID      string      `json:"delegation_id,omitempty"`
-	WorkflowRunID     string      `json:"workflow_run_id,omitempty"`
-	SessionID         string      `json:"session_id,omitempty"`
-	HeadSHA           string      `json:"head_sha,omitempty"`
-	SourceSnapshotID  string      `json:"source_snapshot_id,omitempty"`
-	ReplacementScanID string      `json:"replacement_scan_id,omitempty"`
-	Trigger           ScanTrigger `json:"trigger,omitempty"`
-	Error             string      `json:"error,omitempty"`
+	AssessmentID         string                 `json:"assessment_id,omitempty"`
+	FindingSetID         string                 `json:"finding_set_id,omitempty"`
+	TargetKind           ScanTargetKind         `json:"target_kind,omitempty"`
+	TargetPaths          []string               `json:"target_paths,omitempty"`
+	DeletedPaths         []string               `json:"deleted_paths,omitempty"`
+	CoverageStatus       ScanCoverageStatus     `json:"coverage_status,omitempty"`
+	FailureCode          string                 `json:"failure_code,omitempty"`
+	ExecutionFingerprint string                 `json:"execution_fingerprint,omitempty"`
+	FingerprintScheme    string                 `json:"fingerprint_scheme,omitempty"`
+	ExecutionManifest    *ScanExecutionManifest `json:"execution_manifest,omitempty"`
+	SourceCaptureQuality string                 `json:"source_capture_quality,omitempty"`
+	SourceAdmissionMode  string                 `json:"source_admission_mode,omitempty"`
+	FindingsCount        int                    `json:"findings_count"`
+	FindingsStored       *int                   `json:"findings_stored,omitempty"`
+	// FindingsMerged counts rows folded into shared advisories.
+	FindingsMerged        int                    `json:"findings_merged,omitempty"`
+	FindingsByLevel       map[string]int         `json:"findings_by_level,omitempty"`
+	FindingsByKind        map[string]int         `json:"findings_by_kind,omitempty"`
+	UnmappedCount         int                    `json:"unmapped_count,omitempty"`
+	TopLocations          []BoardScanTopLocation `json:"top_locations,omitempty"`
+	AgentBudget           *ScanAgentBudget       `json:"agent_budget,omitempty"`
+	ScanScope             string                 `json:"scan_scope,omitempty"`
+	SupportedQueryFilters []string               `json:"supported_query_filters,omitempty"`
+	Guidance              []ScanGuidanceSummary  `json:"guidance,omitempty"`
+	Findings              []SecurityFinding      `json:"findings,omitempty"`
+	Ignored               []ScanIgnoredFinding   `json:"ignored,omitempty"`
+	Warnings              []ScanWarning          `json:"warnings,omitempty"`
+	WarningSummary        []ScanWarningSummary   `json:"warning_summary,omitempty"`
+	Result                json.RawMessage        `json:"result,omitempty"`
+	CreatedAt             time.Time              `json:"created_at"`
+	CompletedAt           *time.Time             `json:"completed_at,omitempty"`
+	DelegationID          string                 `json:"delegation_id,omitempty"`
+	WorkflowRunID         string                 `json:"workflow_run_id,omitempty"`
+	SessionID             string                 `json:"session_id,omitempty"`
+	HeadSHA               string                 `json:"head_sha,omitempty"`
+	SourceSnapshotID      string                 `json:"source_snapshot_id,omitempty"`
+	ReplacementScanID     string                 `json:"replacement_scan_id,omitempty"`
+	Trigger               ScanTrigger            `json:"trigger,omitempty"`
+	Error                 string                 `json:"error,omitempty"`
 }
 
 // ScanClaim is the lease of the scanner that works on a scan. It never leaves the server.
@@ -174,43 +193,4 @@ type ScanClaim struct {
 	Attempt        int        `json:"-"`
 	HeartbeatAt    *time.Time `json:"-"`
 	LeaseExpiresAt *time.Time `json:"-"`
-}
-
-// ScanRunClock says since when a scan runs, and since when that is unusually long.
-type ScanRunClock struct {
-	StartedAt     *time.Time `json:"started_at,omitempty"`
-	LongRunningAt *time.Time `json:"long_running_at,omitempty"`
-	LongRunning   bool       `json:"long_running"`
-}
-
-// ScanExecutionEvidence identifies the tools, settings and source a scan ran with.
-type ScanExecutionEvidence struct {
-	ExecutionFingerprint string                 `json:"execution_fingerprint,omitempty"`
-	FingerprintScheme    string                 `json:"fingerprint_scheme,omitempty"`
-	ExecutionManifest    *ScanExecutionManifest `json:"execution_manifest,omitempty"`
-	SourceCaptureQuality string                 `json:"source_capture_quality,omitempty"`
-	SourceAdmissionMode  string                 `json:"source_admission_mode,omitempty"`
-}
-
-// ScanFindingCounts sums up the findings of a scan without listing them.
-type ScanFindingCounts struct {
-	FindingsCount  int  `json:"findings_count"`
-	FindingsStored *int `json:"findings_stored,omitempty"`
-	// FindingsMerged counts rows folded into shared advisories.
-	FindingsMerged  int                    `json:"findings_merged,omitempty"`
-	FindingsByLevel map[string]int         `json:"findings_by_level,omitempty"`
-	FindingsByKind  map[string]int         `json:"findings_by_kind,omitempty"`
-	UnmappedCount   int                    `json:"unmapped_count,omitempty"`
-	TopLocations    []BoardScanTopLocation `json:"top_locations,omitempty"`
-}
-
-// ScanDetails lists what a scan reported, and how to query it.
-type ScanDetails struct {
-	SupportedQueryFilters []string              `json:"supported_query_filters,omitempty"`
-	Guidance              []ScanGuidanceSummary `json:"guidance,omitempty"`
-	Findings              []SecurityFinding     `json:"findings,omitempty"`
-	Ignored               []ScanIgnoredFinding  `json:"ignored,omitempty"`
-	Warnings              []ScanWarning         `json:"warnings,omitempty"`
-	WarningSummary        []ScanWarningSummary  `json:"warning_summary,omitempty"`
-	Result                json.RawMessage       `json:"result,omitempty"`
 }

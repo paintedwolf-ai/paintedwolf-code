@@ -541,7 +541,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 func workflowEvidenceDigest(ctx context.Context) string {
 	return scan.WorkflowEvidenceDigest(runScanStub{scans: []api.CodeScan{{
 		ID: "0b9e4c1a-5d2f-4e8a-9c3b-7f6d1e2a4b58", Status: api.CodeScanStatusComplete,
-		CoverageStatus: api.ScanCoverageComplete, ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 2},
+		CoverageStatus: api.ScanCoverageComplete, FindingsCount: 2,
 	}}})(ctx, "run-1")
 }
 

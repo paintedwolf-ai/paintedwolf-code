@@ -65,7 +65,7 @@ func TestVerdictScanGroupsIncludeSetAsideIDs(t *testing.T) {
 func TestEmptySetAsidesNameSelectorsThatMatchNothing(t *testing.T) {
 	inv := fakeInventory{run: []api.CodeScan{{
 		ID: "s1", ScannerID: "lycaon-secrets", Status: api.CodeScanStatusComplete,
-		ScanDetails: api.ScanDetails{Findings: []api.SecurityFinding{secretFinding("internal/x_test.go")}},
+		Findings: []api.SecurityFinding{secretFinding("internal/x_test.go")},
 	}}}
 	empty, err := EmptySetAsides(t.Context(), inv, "run-1", []guidance.CoordinatorSetAside{
 		{Scanner: "lycaon-secrets", Paths: []string{"**/*_test.go"}, Reason: "test fixtures"},

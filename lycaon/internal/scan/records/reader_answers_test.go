@@ -28,7 +28,7 @@ func answerScan(id, passID, scanner string, findings ...api.SecurityFinding) api
 	return api.CodeScan{
 		ID: id, AssessmentID: passID, CanonicalPath: answerRoot, ScannerID: scanner,
 		Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete, SourceSnapshotID: "snap",
-		ScanFindingCounts: api.ScanFindingCounts{FindingsCount: len(findings), FindingsStored: new(len(findings)), FindingsByLevel: scanfindings.CountFindingsByLevel(findings)}, ScanDetails: api.ScanDetails{Findings: findings},
+		FindingsCount: len(findings), FindingsStored: new(len(findings)), FindingsByLevel: scanfindings.CountFindingsByLevel(findings), Findings: findings,
 		CreatedAt: time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC),
 	}
 }
@@ -341,22 +341,20 @@ func TestScanTotalsForPassWithoutFrozenRootStaysIncomplete(t *testing.T) {
 
 	finding := findingstest.Finding("r.high", api.FindingLevelHigh, "high finding", "a.go", 1)
 	testutil.FailErr(t, "insert scan", store.Runs.Insert(ctx, api.CodeScan{
-		ID:               "scan-unrooted",
-		CanonicalPath:    rootDir,
-		Categories:       []api.ScanCategory{api.ScanCategorySAST},
-		ScannerID:        "opengrep",
-		AssessmentID:     "pass-unrooted",
-		TargetKind:       api.ScanTargetFull,
-		SourceSnapshotID: "snap-1",
-		ScanExecutionEvidence: api.ScanExecutionEvidence{
-			SourceCaptureQuality: "exact",
-			SourceAdmissionMode:  "scope",
-			FingerprintScheme:    api.ScanFingerprintScheme,
-			ExecutionFingerprint: "exec-1",
-		},
-		Status:    api.CodeScanStatusPending,
-		CreatedAt: t0.Add(2 * time.Second),
-		Trigger:   api.ScanTriggerManual,
+		ID:                   "scan-unrooted",
+		CanonicalPath:        rootDir,
+		Categories:           []api.ScanCategory{api.ScanCategorySAST},
+		ScannerID:            "opengrep",
+		AssessmentID:         "pass-unrooted",
+		TargetKind:           api.ScanTargetFull,
+		SourceSnapshotID:     "snap-1",
+		SourceCaptureQuality: "exact",
+		SourceAdmissionMode:  "scope",
+		FingerprintScheme:    api.ScanFingerprintScheme,
+		ExecutionFingerprint: "exec-1",
+		Status:               api.CodeScanStatusPending,
+		CreatedAt:            t0.Add(2 * time.Second),
+		Trigger:              api.ScanTriggerManual,
 	}, nil, ""))
 	claimed, err := store.Runs.ClaimNext(ctx)
 	testutil.FailErr(t, "claim scan", err)

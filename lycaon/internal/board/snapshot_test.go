@@ -301,12 +301,12 @@ func testSecurityScannersStore(t *testing.T, enabled bool) *settings.SecuritySca
 func TestSnapshotBuilderLoadScansRespectsSecurityScannersEnabled(t *testing.T) {
 	now := time.Date(2026, 6, 11, 12, 0, 0, 0, time.UTC)
 	scan := api.CodeScan{
-		ID:                "scan-clean",
-		Status:            api.CodeScanStatusComplete,
-		Categories:        []api.ScanCategory{api.ScanCategorySecurity},
-		ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 0},
-		CreatedAt:         now,
-		CompletedAt:       &now,
+		ID:            "scan-clean",
+		Status:        api.CodeScanStatusComplete,
+		Categories:    []api.ScanCategory{api.ScanCategorySecurity},
+		FindingsCount: 0,
+		CreatedAt:     now,
+		CompletedAt:   &now,
 	}
 	src := &stubScanSource{scans: []api.CodeScan{scan}}
 	ctx := context.Background()
@@ -353,12 +353,12 @@ func (s *stubScanComparer) BoardComparison(_ context.Context, _, _ api.CodeScan)
 func TestSnapshotBuilderLoadScansAttachesCompareSlice(t *testing.T) {
 	now := time.Date(2026, 7, 13, 12, 0, 0, 0, time.UTC)
 	latest := api.CodeScan{
-		ID:                "scan-new",
-		Status:            api.CodeScanStatusComplete,
-		Categories:        []api.ScanCategory{api.ScanCategorySecurity},
-		ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 5},
-		CreatedAt:         now,
-		CompletedAt:       &now,
+		ID:            "scan-new",
+		Status:        api.CodeScanStatusComplete,
+		Categories:    []api.ScanCategory{api.ScanCategorySecurity},
+		FindingsCount: 5,
+		CreatedAt:     now,
+		CompletedAt:   &now,
 	}
 	builder := &SnapshotBuilder{
 		Repo: repotest.NewProvider(t),

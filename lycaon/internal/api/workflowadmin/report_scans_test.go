@@ -13,24 +13,19 @@ import (
 func TestSummarizeScans_RulesAndCoverage(t *testing.T) {
 	scans := []wire.CodeScan{{
 		ScannerID: "opengrep", HeadSHA: "a1b2c3d",
-		ScanFindingCounts: wire.ScanFindingCounts{
-			FindingsCount:   60,
-			FindingsMerged:  13,
-			FindingsByLevel: map[string]int{"medium": 10, "info": 37},
-		},
-		ScanDetails: wire.ScanDetails{
-			Ignored: []wire.ScanIgnoredFinding{{RuleID: "r", Reason: "accepted"}},
-			Findings: []wire.SecurityFinding{
-				{RuleID: "shell.missing-pipefail", Level: wire.FindingLevelMedium, Message: "no pipefail",
-					Tool:      wire.ToolDescriptor{DriverID: "opengrep"},
-					Locations: []wire.SecurityFindingLocation{{URI: "scripts/a.sh", StartLine: 12}}},
-				{RuleID: "shell.missing-pipefail", Level: wire.FindingLevelMedium, Message: "no pipefail",
-					Tool:      wire.ToolDescriptor{DriverID: "opengrep"},
-					Locations: []wire.SecurityFindingLocation{{URI: "scripts/b.sh", StartLine: 3}}},
-				{RuleID: "generic.bad-words", Level: wire.FindingLevelInfo, Message: "TODO here",
-					Tool:      wire.ToolDescriptor{DriverID: "opengrep"},
-					Locations: []wire.SecurityFindingLocation{{URI: "README.md", StartLine: 4}}},
-			},
+		FindingsCount: 60, FindingsMerged: 13,
+		Ignored:         []wire.ScanIgnoredFinding{{RuleID: "r", Reason: "accepted"}},
+		FindingsByLevel: map[string]int{"medium": 10, "info": 37},
+		Findings: []wire.SecurityFinding{
+			{RuleID: "shell.missing-pipefail", Level: wire.FindingLevelMedium, Message: "no pipefail",
+				Tool:      wire.ToolDescriptor{DriverID: "opengrep"},
+				Locations: []wire.SecurityFindingLocation{{URI: "scripts/a.sh", StartLine: 12}}},
+			{RuleID: "shell.missing-pipefail", Level: wire.FindingLevelMedium, Message: "no pipefail",
+				Tool:      wire.ToolDescriptor{DriverID: "opengrep"},
+				Locations: []wire.SecurityFindingLocation{{URI: "scripts/b.sh", StartLine: 3}}},
+			{RuleID: "generic.bad-words", Level: wire.FindingLevelInfo, Message: "TODO here",
+				Tool:      wire.ToolDescriptor{DriverID: "opengrep"},
+				Locations: []wire.SecurityFindingLocation{{URI: "README.md", StartLine: 4}}},
 		},
 	}}
 
@@ -72,12 +67,12 @@ func TestSummarizeScans_BudgetTakesTheMostSevereAcrossScans(t *testing.T) {
 		bulk = append(bulk, medium(fmt.Sprintf("bulk-%d", i)))
 	}
 	scans := []wire.CodeScan{
-		{ScannerID: "first", ScanFindingCounts: wire.ScanFindingCounts{FindingsCount: len(bulk)}, ScanDetails: wire.ScanDetails{Findings: bulk}},
-		{ScannerID: "second", ScanFindingCounts: wire.ScanFindingCounts{FindingsCount: 1}, ScanDetails: wire.ScanDetails{Findings: []wire.SecurityFinding{{
+		{ScannerID: "first", FindingsCount: len(bulk), Findings: bulk},
+		{ScannerID: "second", FindingsCount: 1, Findings: []wire.SecurityFinding{{
 			RuleID: "late.critical", Level: wire.FindingLevelCritical, Message: "c",
 			Tool:      wire.ToolDescriptor{DriverID: "second"},
 			Locations: []wire.SecurityFindingLocation{{URI: "late.go", StartLine: 9}},
-		}}}},
+		}}},
 	}
 
 	rows, rules, scan, _ := summarizeScans(scans)
@@ -105,13 +100,13 @@ func TestSummarizeScans_BudgetTakesTheMostSevereAcrossScans(t *testing.T) {
 // render as missing glyphs. The rule states its first sentence, on one line.
 func TestSummarizeScans_RuleDescriptionIsOneSentenceOnOneLine(t *testing.T) {
 	_, rules, _, _ := summarizeScans([]wire.CodeScan{{
-		ScannerID: "opengrep", ScanFindingCounts: wire.ScanFindingCounts{FindingsCount: 1},
-		ScanDetails: wire.ScanDetails{Findings: []wire.SecurityFinding{{
+		ScannerID: "opengrep", FindingsCount: 1,
+		Findings: []wire.SecurityFinding{{
 			RuleID: "ssrf", Level: wire.FindingLevelMedium,
 			Message: "Server-Side Request Forgery exploits backend systems.\nEnsure user input is not used directly.\n" +
 				"```\nfunc SafeTransport() {}\n```",
 			Locations: []wire.SecurityFindingLocation{{URI: "a.go", StartLine: 1}},
-		}}},
+		}},
 	}})
 	if len(rules) != 1 {
 		t.Fatalf("rules = %+v, want one", rules)
@@ -129,13 +124,13 @@ func TestSummarizeScans_RuleDescriptionIsOneSentenceOnOneLine(t *testing.T) {
 // keeps its own rather than one standing for all.
 func TestSummarizeScans_NoSharedDescriptionWhenMessagesDiffer(t *testing.T) {
 	_, rules, _, _ := summarizeScans([]wire.CodeScan{{
-		ScannerID: "osv", ScanFindingCounts: wire.ScanFindingCounts{FindingsCount: 2},
-		ScanDetails: wire.ScanDetails{Findings: []wire.SecurityFinding{
+		ScannerID: "osv", FindingsCount: 2,
+		Findings: []wire.SecurityFinding{
 			{RuleID: "sca.advisory", Level: wire.FindingLevelHigh, Message: "CVE-2026-1 in libfoo",
 				Locations: []wire.SecurityFindingLocation{{URI: "go.mod", StartLine: 3}}},
 			{RuleID: "sca.advisory", Level: wire.FindingLevelHigh, Message: "CVE-2026-2 in libbar",
 				Locations: []wire.SecurityFindingLocation{{URI: "go.mod", StartLine: 9}}},
-		}},
+		},
 	}})
 	if len(rules) != 1 || rules[0].Description != "" {
 		t.Fatalf("rules = %+v, want no shared description when the rows differ", rules)
@@ -150,8 +145,8 @@ func TestSummarizeScans_NamesTheFolderOfEachRule(t *testing.T) {
 	finding := wire.SecurityFinding{RuleID: "rule", Level: wire.FindingLevelHigh,
 		Locations: []wire.SecurityFindingLocation{{URI: "main.go", StartLine: 1}}}
 	_, rules, _, _ := summarizeScans([]wire.CodeScan{
-		{ScannerID: "opengrep", CanonicalPath: "/work/api", ScanDetails: wire.ScanDetails{Findings: []wire.SecurityFinding{finding}}},
-		{ScannerID: "opengrep", CanonicalPath: "/work/web", ScanDetails: wire.ScanDetails{Findings: []wire.SecurityFinding{finding}}},
+		{ScannerID: "opengrep", CanonicalPath: "/work/api", Findings: []wire.SecurityFinding{finding}},
+		{ScannerID: "opengrep", CanonicalPath: "/work/web", Findings: []wire.SecurityFinding{finding}},
 	})
 	if len(rules) != 2 {
 		t.Fatalf("rules = %+v, want one per folder", rules)

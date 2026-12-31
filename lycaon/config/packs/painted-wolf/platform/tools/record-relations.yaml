@@ -480,22 +480,22 @@ relations:
       - { field: api.CodeScan.runtime, drop: derived }
       - { field: api.CodeScan.progress, drop: derived }
       - { field: api.CodeScan.delta, drop: derived }
-      - { field: api.ScanRunClock.long_running, drop: derived }
+      - { field: api.CodeScan.long_running, drop: derived }
       - { field: api.CodeScan.status, column: state }
       - { field: api.CodeScan.assessment_id, column: pass_id }
       - { field: api.CodeScan.coverage_status, column: coverage_state }
-      - { field: api.ScanExecutionEvidence.execution_manifest, drop: derived }
-      - { field: api.ScanFindingCounts.findings_by_kind, drop: derived }
-      - { field: api.ScanFindingCounts.unmapped_count, drop: derived }
-      - { field: api.ScanFindingCounts.top_locations, drop: derived }
+      - { field: api.CodeScan.execution_manifest, drop: derived }
+      - { field: api.CodeScan.findings_by_kind, drop: derived }
+      - { field: api.CodeScan.unmapped_count, drop: derived }
+      - { field: api.CodeScan.top_locations, drop: derived }
       - { field: api.CodeScan.agent_budget, drop: paging }
-      - { field: api.ScanDetails.supported_query_filters, drop: prose }
-      - { field: api.ScanDetails.guidance, drop: prose }
-      - { field: api.ScanDetails.findings, drop: related }
-      - { field: api.ScanDetails.ignored, drop: related }
-      - { field: api.ScanDetails.warnings, drop: related }
-      - { field: api.ScanDetails.warning_summary, drop: derived }
-      - { field: api.ScanDetails.result, drop: related }
+      - { field: api.CodeScan.supported_query_filters, drop: prose }
+      - { field: api.CodeScan.guidance, drop: prose }
+      - { field: api.CodeScan.findings, drop: related }
+      - { field: api.CodeScan.ignored, drop: related }
+      - { field: api.CodeScan.warnings, drop: related }
+      - { field: api.CodeScan.warning_summary, drop: derived }
+      - { field: api.CodeScan.result, drop: related }
       - { field: api.CodeScan.details_unavailable, drop: derived }
       - { field: toolapi.ScanPackPerScan.coverage_status, column: coverage_state }
       - { field: toolapi.ScanPackPerScan.error, column: error }
@@ -611,8 +611,8 @@ relations:
     requires:
       - { column: scan_id, from: { relation: scan_runs, column: scan_id, order: created_at } }
     fields:
-      - { field: api.ScanFindingCounts.findings_count, column: finding_count }
-      - { field: api.ScanFindingCounts.findings_by_level, column: severity }
+      - { field: api.CodeScan.findings_count, column: finding_count }
+      - { field: api.CodeScan.findings_by_level, column: severity }
       - { field: toolapi.ScanPackPerScan.scanner_id, column: scanner }
       - { field: toolapi.ScanPackPerScan.root_id, drop: related }
       - { field: toolapi.ScanPackPerScan.categories, drop: related }
