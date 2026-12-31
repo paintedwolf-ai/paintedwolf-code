@@ -76,7 +76,8 @@ func TestReaderProjectsEachCommandEffect(t *testing.T) {
 					t.Errorf("%s = %v, want %v", name, vars[name], want)
 				}
 			}
-			facts := prompts.ExtractCommandGuidanceFacts(vars)
+			facts, err := prompts.ExtractCommandGuidanceFacts(vars)
+			testutil.FailErr(t, "extract facts", err)
 			for _, name := range []string{"profile_command_mutation", "profile_command_external_exec", "profile_command_network_egress"} {
 				if facts[name] != vars[name] {
 					t.Errorf("recorded fact %s = %v, variable %v", name, facts[name], vars[name])

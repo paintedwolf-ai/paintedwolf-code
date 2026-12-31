@@ -2,6 +2,7 @@ package prompts_test
 
 import (
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -43,7 +44,9 @@ func TestCommandGuidanceSnapshotFollowsOfferedCommand(t *testing.T) {
 			t.Fatalf("templates = %v, want %s", templates, want)
 		}
 	}
-	for _, key := range prompts.CommandGuidanceFactKeys() {
+	keys, err := prompts.CommandGuidanceFactKeys()
+	testutil.FailErr(t, "fact keys", err)
+	for _, key := range keys {
 		if key == "workspace_roots" {
 			continue
 		}
@@ -60,6 +63,48 @@ func TestCommandGuidanceSnapshotFollowsOfferedCommand(t *testing.T) {
 	}
 	if without["profile_has_command"] != false {
 		t.Fatalf("profile_has_command = %#v without command", without["profile_has_command"])
+	}
+}
+
+// A fact that a template starts to refer to is recorded without a second list to
+// extend: read directly, through an include, or as a member of a family. Names
+// that the template binds itself are not facts.
+func TestCommandGuidanceFactsFollowTheTemplates(t *testing.T) {
+	const partial = "partials/temporary-storage.md"
+	eff, err := extpacks.CatalogForConsumers()
+	testutil.FailErr(t, "catalog", err)
+	id, unit, ok := prompts.ResolveCatalogTemplateUnit(eff, partial)
+	if !ok {
+		t.Fatalf("%s is not in the stock catalog", partial)
+	}
+	changed := *eff
+	changed.Revision += "-with-more-facts"
+	changed.Loaded = maps.Clone(eff.Loaded)
+	unit.Content = []byte(`{% for row in fact_listed %}{{ row }}{% if fact_in_loop %}x{% endif %}{% endfor %}{% if can_run.example %}x{% elif fact_other %}y{% endif %}`)
+	changed.Loaded[id] = unit
+	previous := extpacks.Active()
+	t.Cleanup(func() { extpacks.SetActive(previous) })
+	extpacks.SetActive(&changed)
+
+	facts, err := prompts.ExtractCommandGuidanceFacts(map[string]any{
+		"fact_listed":  []string{"a"},
+		"fact_in_loop": true,
+		"fact_other":   false,
+		"fact_unused":  true,
+		"row":          "not a fact",
+		"can_run":      map[string]bool{"example": true, "unused": true},
+	})
+	testutil.FailErr(t, "extract facts", err)
+	want := map[string]any{"fact_listed": []string{"a"}, "fact_in_loop": true, "fact_other": false, "can_run.example": true}
+	for key, value := range want {
+		if !reflect.DeepEqual(facts[key], value) {
+			t.Errorf("fact %s = %#v, want %#v", key, facts[key], value)
+		}
+	}
+	for _, key := range []string{"fact_unused", "row", "can_run", "can_run.unused"} {
+		if value, recorded := facts[key]; recorded {
+			t.Errorf("recorded %s = %#v, which no template refers to", key, value)
+		}
 	}
 }
 
