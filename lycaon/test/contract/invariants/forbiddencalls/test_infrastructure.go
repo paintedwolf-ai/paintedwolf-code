@@ -147,7 +147,6 @@ var testInfrastructure = []invariants.Invariant{{
 		"internal/backup/fresh_start_test.go",
 		"internal/backup/restorable_test.go",
 		"internal/backup/restore_transaction_test.go",
-		"internal/db/search_global_scope_test.go",
 		"internal/db/search_projection_test.go",
 		"internal/db/search_sync_probe_test.go",
 		"internal/project/promotion_engine_test.go",

@@ -1,26 +1,23 @@
-package db_test
+package search_test
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/timelayout"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestSearchGlobalScopeSpansProjectsScopedNarrows(t *testing.T) {
 	ctx := context.Background()
-	dir := t.TempDir()
-	sqlDB, err := db.Open(filepath.Join(dir, "store.db"))
-	testutil.FailErr(t, "db.Open", err)
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB := testdbfixture.Open(t, "store.db")
 
 	projectA := testdbseed.DefaultProjectID
 	projectB := "00000000-0000-4000-8000-0000000000b2"

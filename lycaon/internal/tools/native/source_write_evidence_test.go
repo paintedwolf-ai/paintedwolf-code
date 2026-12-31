@@ -36,7 +36,7 @@ func (failingSourceRecorder) Record(context.Context, sourceledger.RecordInput) e
 }
 
 func (failingSourceRecorder) Prepare(context.Context, []sourceledger.RecordInput) (sourceledger.PreparedRecording, error) {
-	return preparedCapture(func(context.Context, *sql.Tx) (sourceledger.TrackedFile, error) {
+	return nativefixture.PreparedCapture(func(context.Context, *sql.Tx) (sourceledger.TrackedFile, error) {
 		return sourceledger.TrackedFile{}, errSourceLedgerFixture
 	}), nil
 }

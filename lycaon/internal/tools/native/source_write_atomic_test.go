@@ -61,7 +61,7 @@ func (s *txProbeSink) counts() (events, delivered int) {
 type failingPreparedRecord struct{ *sourceledger.Store }
 
 func (failingPreparedRecord) Prepare(context.Context, []sourceledger.RecordInput) (sourceledger.PreparedRecording, error) {
-	return preparedCapture(func(context.Context, *sql.Tx) (sourceledger.TrackedFile, error) {
+	return nativefixture.PreparedCapture(func(context.Context, *sql.Tx) (sourceledger.TrackedFile, error) {
 		return sourceledger.TrackedFile{}, errSourceLedgerFixture
 	}), nil
 }

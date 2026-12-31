@@ -1,4 +1,4 @@
-package native
+package survey
 
 import (
 	"context"
@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
-	surveytools "github.com/lycaon/lycaon/internal/tools/native/survey"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -25,12 +24,12 @@ func decodeSourceHistory(t *testing.T, out string) map[string]any {
 
 func TestSourceHistoryEffectsClassifiesActors(t *testing.T) {
 	dir := t.TempDir()
-	writeProvenanceFile(t, dir, "main.go", "package main\n")
-	ledger := &fakeSourceLedger{
-		heads: map[string]sourceledger.BranchHead{
+	nativefixture.WriteFile(t, dir, "main.go", "package main\n")
+	ledger := &nativefixture.SourceLedger{
+		Heads: map[string]sourceledger.BranchHead{
 			"r1/main.go": {FileID: "f1", VersionID: "v3", SHA256: "abc", State: "content"},
 		},
-		effects: map[string][]sourceledger.Effect{
+		Effects: map[string][]sourceledger.Effect{
 			"f1": {
 				{Origin: api.SourceChangeOriginAgent, SessionID: "other", Op: api.SourceChangeOpWrite, Ordinal: 10, BranchID: "newer-worker-job"},
 				{Origin: api.SourceChangeOriginUser, Op: api.SourceChangeOpWrite, Ordinal: 9, AfterVersionID: "v3", TS: time.Date(2026, 8, 26, 14, 2, 0, 0, time.UTC)},
@@ -40,8 +39,8 @@ func TestSourceHistoryEffectsClassifiesActors(t *testing.T) {
 			},
 		},
 	}
-	tool := &surveytools.SourceHistoryTool{Boundary: nativefixture.Boundary(t)}
-	out, err := tool.Run(context.Background(), map[string]any{"path": "main.go", "limit": 3}, provenanceCtx(dir, ledger))
+	tool := &SourceHistoryTool{Boundary: nativefixture.Boundary(t)}
+	out, err := tool.Run(context.Background(), map[string]any{"path": "main.go", "limit": 3}, nativefixture.LedgerContext(dir, ledger))
 	testutil.FailErr(t, "source_history effects", err)
 	payload := decodeSourceHistory(t, out)
 	if payload["recorded"] != true {
@@ -67,9 +66,9 @@ func TestSourceHistoryEffectsClassifiesActors(t *testing.T) {
 
 func TestSourceHistoryUntrackedPathStatesUnknownNotUnchanged(t *testing.T) {
 	dir := t.TempDir()
-	writeProvenanceFile(t, dir, "main.go", "package main\n")
-	tool := &surveytools.SourceHistoryTool{Boundary: nativefixture.Boundary(t)}
-	out, err := tool.Run(context.Background(), map[string]any{"path": "main.go"}, provenanceCtx(dir, &fakeSourceLedger{}))
+	nativefixture.WriteFile(t, dir, "main.go", "package main\n")
+	tool := &SourceHistoryTool{Boundary: nativefixture.Boundary(t)}
+	out, err := tool.Run(context.Background(), map[string]any{"path": "main.go"}, nativefixture.LedgerContext(dir, &nativefixture.SourceLedger{}))
 	testutil.FailErr(t, "source_history untracked", err)
 	payload := decodeSourceHistory(t, out)
 	if payload["recorded"] != false || payload["note"] == nil {
@@ -79,9 +78,9 @@ func TestSourceHistoryUntrackedPathStatesUnknownNotUnchanged(t *testing.T) {
 
 func TestSourceHistoryLinesFiltersRangeAndClassifies(t *testing.T) {
 	dir := t.TempDir()
-	writeProvenanceFile(t, dir, "main.go", "package main\n")
-	ledger := &fakeSourceLedger{
-		attribution: map[string]sourceledger.AttributionResult{
+	nativefixture.WriteFile(t, dir, "main.go", "package main\n")
+	ledger := &nativefixture.SourceLedger{
+		Attribution: map[string]sourceledger.AttributionResult{
 			"r1/main.go": {
 				FileID: "f1", HeadSHA256: "abc",
 				Intervals: []sourceledger.AttributionInterval{
@@ -92,10 +91,10 @@ func TestSourceHistoryLinesFiltersRangeAndClassifies(t *testing.T) {
 			},
 		},
 	}
-	tool := &surveytools.SourceHistoryTool{Boundary: nativefixture.Boundary(t)}
+	tool := &SourceHistoryTool{Boundary: nativefixture.Boundary(t)}
 	out, err := tool.Run(context.Background(), map[string]any{
 		"path": "main.go", "mode": "lines", "start_line": 8, "end_line": 32,
-	}, provenanceCtx(dir, ledger))
+	}, nativefixture.LedgerContext(dir, ledger))
 	testutil.FailErr(t, "source_history lines", err)
 	payload := decodeSourceHistory(t, out)
 	intervals, _ := payload["intervals"].([]any)
@@ -111,16 +110,16 @@ func TestSourceHistoryLinesFiltersRangeAndClassifies(t *testing.T) {
 
 func TestSourceHistoryMineQualifiesNonPrimaryRoots(t *testing.T) {
 	dir := t.TempDir()
-	ledger := &fakeSourceLedger{
-		authored: map[string][]string{
+	ledger := &nativefixture.SourceLedger{
+		Authored: map[string][]string{
 			"r1": {"src/app.go"},
 			"r2": {"guide.md"},
 		},
 	}
-	tctx := provenanceCtx(dir, ledger)
+	tctx := nativefixture.LedgerContext(dir, ledger)
 	tctx.Source.Roots = append(tctx.Source.Roots, tctx.Source.Roots[0])
 	tctx.Source.Roots[1].ID, tctx.Source.Roots[1].Label, tctx.Source.Roots[1].IsPrimary = "r2", "docs", false
-	tool := &surveytools.SourceHistoryTool{Boundary: nativefixture.Boundary(t)}
+	tool := &SourceHistoryTool{Boundary: nativefixture.Boundary(t)}
 	out, err := tool.Run(context.Background(), map[string]any{"mode": "mine"}, tctx)
 	testutil.FailErr(t, "source_history mine", err)
 	payload := decodeSourceHistory(t, out)
@@ -132,10 +131,10 @@ func TestSourceHistoryMineQualifiesNonPrimaryRoots(t *testing.T) {
 
 func TestSourceHistoryRejectsUnknownModeAndMissingLedger(t *testing.T) {
 	dir := t.TempDir()
-	writeProvenanceFile(t, dir, "main.go", "package main\n")
-	tool := &surveytools.SourceHistoryTool{Boundary: nativefixture.Boundary(t)}
+	nativefixture.WriteFile(t, dir, "main.go", "package main\n")
+	tool := &SourceHistoryTool{Boundary: nativefixture.Boundary(t)}
 
-	_, err := tool.Run(context.Background(), map[string]any{"path": "main.go", "mode": "blame"}, provenanceCtx(dir, &fakeSourceLedger{}))
+	_, err := tool.Run(context.Background(), map[string]any{"path": "main.go", "mode": "blame"}, nativefixture.LedgerContext(dir, &nativefixture.SourceLedger{}))
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.SourceHistoryModeInvalid {
 		t.Fatalf("unknown mode = %v, want SOURCE_HISTORY_MODE_INVALID", err)
@@ -151,10 +150,10 @@ func TestSourceHistoryRejectsUnknownModeAndMissingLedger(t *testing.T) {
 
 func TestSourceHistoryVersionReadsExactBytes(t *testing.T) {
 	dir := t.TempDir()
-	writeProvenanceFile(t, dir, "main.go", "package main\n\nfunc main() {}\n")
+	nativefixture.WriteFile(t, dir, "main.go", "package main\n\nfunc main() {}\n")
 	content := "package main\n\n// historical version 1\nfunc run() {}\n"
-	ledger := &fakeSourceLedger{
-		versions: map[string]sourceledger.RestorableVersion{
+	ledger := &nativefixture.SourceLedger{
+		Versions: map[string]sourceledger.RestorableVersion{
 			"v1": {
 				ID:        "v1",
 				ProjectID: "p1",
@@ -166,9 +165,9 @@ func TestSourceHistoryVersionReadsExactBytes(t *testing.T) {
 			},
 		},
 	}
-	tctx := provenanceCtx(dir, ledger)
+	tctx := nativefixture.LedgerContext(dir, ledger)
 	tctx.Identity.ProjectID = "p1"
-	tool := &surveytools.SourceHistoryTool{Boundary: nativefixture.Boundary(t)}
+	tool := &SourceHistoryTool{Boundary: nativefixture.Boundary(t)}
 
 	out, err := tool.Run(context.Background(), map[string]any{
 		"path":       "main.go",
@@ -206,9 +205,9 @@ func TestSourceHistoryVersionReadsExactBytes(t *testing.T) {
 
 func TestSourceHistoryVersionHandlesAbsentState(t *testing.T) {
 	dir := t.TempDir()
-	writeProvenanceFile(t, dir, "main.go", "package main\n")
-	ledger := &fakeSourceLedger{
-		versions: map[string]sourceledger.RestorableVersion{
+	nativefixture.WriteFile(t, dir, "main.go", "package main\n")
+	ledger := &nativefixture.SourceLedger{
+		Versions: map[string]sourceledger.RestorableVersion{
 			"v_del": {
 				ID:        "v_del",
 				ProjectID: "p1",
@@ -218,9 +217,9 @@ func TestSourceHistoryVersionHandlesAbsentState(t *testing.T) {
 			},
 		},
 	}
-	tctx := provenanceCtx(dir, ledger)
+	tctx := nativefixture.LedgerContext(dir, ledger)
 	tctx.Identity.ProjectID = "p1"
-	tool := &surveytools.SourceHistoryTool{Boundary: nativefixture.Boundary(t)}
+	tool := &SourceHistoryTool{Boundary: nativefixture.Boundary(t)}
 
 	out, err := tool.Run(context.Background(), map[string]any{
 		"path":       "main.go",
@@ -240,10 +239,10 @@ func TestSourceHistoryVersionHandlesAbsentState(t *testing.T) {
 
 func TestSourceHistoryVersionRejections(t *testing.T) {
 	dir := t.TempDir()
-	writeProvenanceFile(t, dir, "main.go", "package main\n")
-	writeProvenanceFile(t, dir, "other.go", "package other\n")
-	ledger := &fakeSourceLedger{
-		versions: map[string]sourceledger.RestorableVersion{
+	nativefixture.WriteFile(t, dir, "main.go", "package main\n")
+	nativefixture.WriteFile(t, dir, "other.go", "package other\n")
+	ledger := &nativefixture.SourceLedger{
+		Versions: map[string]sourceledger.RestorableVersion{
 			"v1": {
 				ID:        "v1",
 				ProjectID: "p1",
@@ -254,9 +253,9 @@ func TestSourceHistoryVersionRejections(t *testing.T) {
 			},
 		},
 	}
-	tctx := provenanceCtx(dir, ledger)
+	tctx := nativefixture.LedgerContext(dir, ledger)
 	tctx.Identity.ProjectID = "p1"
-	tool := &surveytools.SourceHistoryTool{Boundary: nativefixture.Boundary(t)}
+	tool := &SourceHistoryTool{Boundary: nativefixture.Boundary(t)}
 
 	// 1. Missing version_id
 	_, err := tool.Run(context.Background(), map[string]any{
@@ -286,12 +285,12 @@ func TestSourceHistoryVersionRejections(t *testing.T) {
 
 func TestSourceHistoryDiff(t *testing.T) {
 	dir := t.TempDir()
-	writeProvenanceFile(t, dir, "main.go", "package main\n\nfunc main() {}\n")
-	ledger := &fakeSourceLedger{
-		heads: map[string]sourceledger.BranchHead{
+	nativefixture.WriteFile(t, dir, "main.go", "package main\n\nfunc main() {}\n")
+	ledger := &nativefixture.SourceLedger{
+		Heads: map[string]sourceledger.BranchHead{
 			"r1/main.go": {FileID: "f1", VersionID: "v3", State: "content"},
 		},
-		comparisons: map[string]sourceledger.Comparison{
+		Comparisons: map[string]sourceledger.Comparison{
 			"v2": {
 				Before: sourceledger.ComparisonSide{
 					VersionID: "v1",
@@ -318,9 +317,9 @@ func TestSourceHistoryDiff(t *testing.T) {
 			},
 		},
 	}
-	tctx := provenanceCtx(dir, ledger)
+	tctx := nativefixture.LedgerContext(dir, ledger)
 	tctx.Identity.ProjectID = "p1"
-	tool := &surveytools.SourceHistoryTool{Boundary: nativefixture.Boundary(t)}
+	tool := &SourceHistoryTool{Boundary: nativefixture.Boundary(t)}
 
 	// 1. Diff against parent (omitting base_version_id)
 	out, err := tool.Run(context.Background(), map[string]any{

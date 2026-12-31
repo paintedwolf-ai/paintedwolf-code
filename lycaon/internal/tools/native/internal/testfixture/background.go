@@ -1,4 +1,4 @@
-package native
+package testfixture
 
 import (
 	"testing"
@@ -8,7 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
-func newTestBackgroundRegistry(t *testing.T) *bgprocess.Registry {
+// BackgroundRegistry holds background processes whose output is screened as in the host.
+func BackgroundRegistry(t *testing.T) *bgprocess.Registry {
 	t.Helper()
 	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	registry.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
