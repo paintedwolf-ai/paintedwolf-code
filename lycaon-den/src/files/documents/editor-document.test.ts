@@ -896,4 +896,113 @@ describe("refused edits", () => {
     const { replica: windowC } = await open(host, outbox);
     expect(windowC.text.toString()).toBe("base fresh independent");
   });
+
+  it("delivers another window's independent edit when this window's edit is refused", async () => {
+    const host = new DocumentFixture("base");
+    const outbox = memoryDocumentOutbox();
+
+    // Window A writes an independent edit at the start of the document and closes.
+    identity.value = "window-a";
+    const { replica: windowA } = await open(host, outbox);
+    windowA.text.insert(0, "A ");
+    await windowA.preserve({ checkpoint: true });
+    await windowA.close();
+    replicas.splice(replicas.indexOf(windowA), 1);
+
+    // Window B opens on the same outbox (recovering A's pending edit) and makes its own independent edit.
+    identity.value = "window-b";
+    const submit = vi.fn(async (projectId: string, documentId: string, body: Parameters<typeof host.submit>[2]) => {
+      if (body.client_id === "window-b") {
+        throw new LycaonApiError("content exceeds the 4 MiB editor cap", 413, "source_content_too_large");
+      }
+      return host.submit(projectId, documentId, body);
+    });
+    const { replica: windowB } = await open(host, outbox, { submitEditorDocumentUpdate: submit });
+    windowB.text.insert(windowB.text.length, " B");
+    await windowB.preserve();
+
+    await windowB.flush();
+
+    expect(windowB.refusal).toContain("refused");
+    expect(host.text.toString()).toBe("A base");
+    expect(windowB.text.toString()).toBe("A base");
+    await vi.waitFor(async () => {
+      const remaining = await outbox.read(host.wire.id);
+      expect(remaining.filter((record) => record.kind === "update" && !record.acknowledged)).toEqual([]);
+    });
+  });
+
+  it("retires a chain of 3 same-client edits without cross-references when the first is refused", async () => {
+    const host = new DocumentFixture("abcd");
+    const outbox = memoryDocumentOutbox();
+    identity.value = "window-chain";
+
+    const submit = vi.fn(async () => {
+      throw new LycaonApiError("content exceeds the 4 MiB editor cap", 413, "source_content_too_large");
+    });
+    const { replica } = await open(host, outbox, { submitEditorDocumentUpdate: submit });
+
+    // Three separate edits by the same client referencing only accepted base positions (no cross-references).
+    replica.text.insert(0, "1");
+    await replica.preserve();
+    replica.text.insert(3, "2");
+    await replica.preserve();
+    replica.text.insert(replica.text.length, "3");
+    await replica.preserve();
+    expect(replica.text.toString()).toBe("1ab2cd3");
+
+    await replica.flush();
+
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(replica.text.toString()).toBe("abcd");
+    expect(replica.refusal).toContain("3 edits");
+    await vi.waitFor(async () => {
+      const remaining = await outbox.read(host.wire.id);
+      expect(remaining.filter((record) => record.kind === "update" && !record.acknowledged)).toEqual([]);
+    });
+  });
+
+  it("re-reads and retries refusal removal when another window's record changes between read and retireUnchanged", async () => {
+    const host = new DocumentFixture("base");
+    const outbox = memoryDocumentOutbox();
+
+    identity.value = "window-a";
+    const { replica: windowA } = await open(host, outbox);
+    windowA.replaceLocal("base refused from A");
+    await windowA.preserve({ checkpoint: true });
+    await windowA.close();
+    replicas.splice(replicas.indexOf(windowA), 1);
+
+    identity.value = "window-b";
+    const submit = vi.fn(async () => {
+      throw new LycaonApiError("content exceeds the 4 MiB editor cap", 413, "source_content_too_large");
+    });
+    const { replica: windowB } = await open(host, outbox, { submitEditorDocumentUpdate: submit });
+    await windowB.preserve();
+
+    const origRetire = outbox.retireUnchanged.bind(outbox);
+    let mutatedOnce = false;
+    const retireSpy = vi.spyOn(outbox, "retireUnchanged").mockImplementation(async (docId, expected) => {
+      if (!mutatedOnce) {
+        const foreignCheckpoint = expected.find(
+          (record): record is Extract<typeof record, { kind: "checkpoint" }> =>
+            record.kind === "checkpoint" && record.clientId === "window-a",
+        );
+        if (foreignCheckpoint) {
+          mutatedOnce = true;
+          await outbox.put({ ...foreignCheckpoint, incarnation: `${foreignCheckpoint.incarnation}-updated` });
+        }
+      }
+      return origRetire(docId, expected);
+    });
+
+    await windowB.flush();
+    await vi.waitFor(async () => {
+      const remaining = await outbox.read(host.wire.id);
+      expect(remaining.filter((record) => record.kind === "checkpoint" && record.clientId === "window-a")).toEqual([]);
+      expect(remaining.filter((record) => record.kind === "update" && !record.acknowledged)).toEqual([]);
+    });
+    expect(mutatedOnce).toBe(true);
+    expect(retireSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
 });

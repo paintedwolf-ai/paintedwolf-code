@@ -28,7 +28,8 @@ import {
   CHECKPOINT_BYTES, CHECKPOINT_IDLE_MS, EPOCH_REFUSAL, HUMAN_COMMAND, LOCAL,
   MAX_PENDING_ENCODED_BYTES, RECOVERED_LOCAL, REMOTE, SEND_DELAY_MS,
   buildRefusalCommitPlan, clearReplicaTimers, decodeDocumentState, estimateReplicaBytes,
-  normalizeAcceptedDocument, refusalMessage, retainedCheckpointIdentity, selectForeignOutboxRemovals,
+  normalizeAcceptedDocument, refusalMessage, remainingRefusedRecordIds, retainedCheckpointIdentity,
+  selectForeignOutboxRemovals, selectRefusedPendingUpdates,
   type DocumentAuthorContext, type ReplicaStatus,
 } from "./document-replica-helpers.ts";
 
@@ -268,14 +269,9 @@ export class DocumentReplica {
         const retired = [...this.retiredRecords.values()];
         const formats = this.formats.unpreserved();
         const refusalCleanup = this.refusalCleanupPending;
-        const foreignRemovals = refusalCleanup
-          ? selectForeignOutboxRemovals(
-              await this.outbox.read(this.accepted.id),
-              this.clientId,
-              this.refusedRecords,
-              this.records,
-            )
-          : [];
+        const foreignCleanup = refusalCleanup
+          ? await this.retireForeignRefusals()
+          : { hasForeignRemovals: false, complete: true };
         const ownRetired = retired.filter((record) => record.clientId === this.clientId);
         // Typing continues while the commit is in flight; only the captured boundary is acknowledged.
         const retain = this.retainHistory && this.history.hasHistory && !this.retentionEstablished;
@@ -300,9 +296,6 @@ export class DocumentReplica {
           : dropOwnCheckpoint
             ? { document: this.outboxAddress(), clientId: this.clientId, retained: false }
             : undefined;
-        if (foreignRemovals.length) {
-          await this.outbox.retireUnchanged(this.accepted.id, foreignRemovals);
-        }
         if (retain || checkpoint || pending.length || removals.length || formats.length || retention) {
           await this.outbox.commit([...(checkpoint ? [checkpoint] : []), ...pending, ...formats], removals, retention);
           if (retain) this.retentionEstablished = true;
@@ -310,13 +303,11 @@ export class DocumentReplica {
             this.retentionEstablished = false;
             this.checkpoint = undefined;
           }
-          if (refusalCleanup) {
+          if (refusalCleanup && foreignCleanup.complete && this.refusedRecords.size === 0) {
             this.refusalCleanupPending = false;
-            this.refusedRecords.clear();
           }
-        } else if (refusalCleanup) {
+        } else if (refusalCleanup && foreignCleanup.complete && this.refusedRecords.size === 0) {
           this.refusalCleanupPending = false;
-          this.refusedRecords.clear();
         }
         if (captured) {
           this.checkpoint = captured.checkpoint;
@@ -708,6 +699,7 @@ export class DocumentReplica {
     if (!client) throw new Error("The editor is offline. Your preserved edits will synchronize after reconnecting.");
     const remaining = through.filter((record) => !record.acknowledged);
     const dependencies = new Map(remaining.map((record) => [record.operationId, updateDependencies(decodeUpdate(record.update))]));
+    let hadRefusal = false;
     while (remaining.length) {
       const accepted = Y.decodeStateVector(Y.encodeStateVector(this.confirmed));
       const ready = remaining.findIndex((record) => {
@@ -729,10 +721,16 @@ export class DocumentReplica {
         if (error instanceof LycaonApiError) {
           if (error.code === API_ERROR_CODE.EDITOR_REPLICA_EPOCH || error.code === API_ERROR_CODE.EDITOR_REPLICA_IDENTITY) await this.synchronize();
           else if (error instanceof LycaonApiError && isApiErrorCodeDocumentUpdateRefusal(error.code)) {
-            // Every later record depends on this one through its clocks.
-            this.retireUnacknowledged(refusalMessage(error, remaining.length + 1));
+            const retiredIds = this.retireUnacknowledged(
+              (count) => refusalMessage(error, count),
+              record,
+            );
+            for (let index = remaining.length - 1; index >= 0; index--) {
+              if (retiredIds.has(remaining[index]!.operationId)) remaining.splice(index, 1);
+            }
             if (error.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND) throw error;
-            return;
+            hadRefusal = true;
+            continue;
           }
         }
         throw error;
@@ -747,7 +745,7 @@ export class DocumentReplica {
     await this.compact();
     this.status = this.pendingCount ? "pending" : "accepted";
     this.error = null;
-    this.refusal = null;
+    if (!hadRefusal) this.refusal = null;
     this.notify();
   }
 
@@ -775,30 +773,89 @@ export class DocumentReplica {
     this.notify();
   }
 
-  /** Sets aside every unacknowledged update; its text stays one undo away. */
-  private retireUnacknowledged(reason: string): void {
-    const refused = [...this.records.values()].filter((record) => !record.acknowledged);
+  private async retireForeignRefusals(): Promise<{ hasForeignRemovals: boolean; complete: boolean }> {
+    if (this.refusedRecords.size === 0) {
+      return { hasForeignRemovals: false, complete: true };
+    }
+    let hasForeignRemovals = false;
+    let hadUnreadable = false;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const stored = await this.outbox.read(this.accepted.id);
+      const { removals: foreignRemovals, unreadable } = selectForeignOutboxRemovals(
+        stored,
+        this.clientId,
+        this.refusedRecords,
+        this.records,
+      );
+      if (unreadable.length) {
+        hadUnreadable = true;
+        for (const error of unreadable) this.fail(error);
+      }
+      if (foreignRemovals.length === 0) {
+        if (!hadUnreadable) this.refusedRecords.clear();
+        return { hasForeignRemovals, complete: !hadUnreadable };
+      }
+      hasForeignRemovals = true;
+      const survivingCount = await this.outbox.retireUnchanged(this.accepted.id, foreignRemovals);
+      if (survivingCount === 0) {
+        if (!hadUnreadable) this.refusedRecords.clear();
+        return { hasForeignRemovals, complete: !hadUnreadable };
+      }
+      const after = await this.outbox.read(this.accepted.id);
+      const stillNeeded = remainingRefusedRecordIds(
+        after,
+        this.clientId,
+        this.refusedRecords,
+        this.records,
+      );
+      for (const opId of [...this.refusedRecords.keys()]) {
+        if (!stillNeeded.has(opId)) this.refusedRecords.delete(opId);
+      }
+      if (this.refusedRecords.size === 0) {
+        return { hasForeignRemovals, complete: !hadUnreadable };
+      }
+    }
+    return { hasForeignRemovals, complete: false };
+  }
+
+  /**
+   * Sets aside refused unacknowledged updates (all of them on a new epoch, or
+   * only the refused update and its causal dependents on a single-update refusal).
+   * Remaining independent pending edits stay applied and continue synchronizing.
+   */
+  private retireUnacknowledged(
+    reason: string | ((count: number) => string),
+    refusedRoot?: PendingDocumentUpdate,
+  ): Set<string> {
+    let refused: PendingDocumentUpdate[];
+    if (refusedRoot) {
+      const selected = selectRefusedPendingUpdates(this.records.values(), refusedRoot);
+      refused = selected.refused;
+      for (const error of selected.unreadable) this.fail(error);
+    } else {
+      refused = [...this.records.values()].filter((record) => !record.acknowledged);
+    }
+    const retiredIds = new Set<string>();
     for (const record of refused) {
+      retiredIds.add(record.operationId);
       this.records.delete(record.operationId);
       this.unpreserved.delete(record.operationId);
       this.retiredRecords.set(record.operationId, record);
       this.refusedRecords.set(record.operationId, record);
     }
-    this.resetToConfirmed(reason);
+    const message = typeof reason === "function" ? reason(refused.length) : reason;
+    this.resetToConfirmed(message);
     this.refusalCleanupPending = true;
     void this.persist(async () => {
-      const stored = await this.outbox.read(this.accepted.id);
-      const foreignRemovals = selectForeignOutboxRemovals(stored, this.clientId, this.refusedRecords, this.records);
+      const foreignCleanup = await this.retireForeignRefusals();
       const retired = [...this.retiredRecords.values()];
       const { replacement, writes, removals, retention } = buildRefusalCommitPlan({
-        replicaId: this.replicaId, checkpoint: this.checkpoint, retired, hasForeignRemovals: foreignRemovals.length > 0,
+        replicaId: this.replicaId, checkpoint: this.checkpoint, retired, hasForeignRemovals: foreignCleanup.hasForeignRemovals,
         captureCheckpoint: () => this.captureCheckpoint(), historyRevision: this.history.revision,
         checkpointBytes: this.checkpointBytes, sequence: this.sequence, outboxAddress: this.outboxAddress(), clientId: this.clientId,
       });
-      if (foreignRemovals.length) await this.outbox.retireUnchanged(this.accepted.id, foreignRemovals);
       if (writes.length || removals.length || retention) await this.outbox.commit(writes, removals, retention);
-      this.refusalCleanupPending = false;
-      this.refusedRecords.clear();
+      this.refusalCleanupPending = !foreignCleanup.complete || this.refusedRecords.size > 0;
       for (const record of retired) this.retiredRecords.delete(record.operationId);
       if (replacement) {
         this.checkpoint = replacement.checkpoint;
@@ -812,6 +869,7 @@ export class DocumentReplica {
         this.checkpoint = undefined;
       }
     }).catch((error: unknown) => this.fail(error));
+    return retiredIds;
   }
 
   /** Rebuilds the local document from the host's accepted state under the same replica identity. */
@@ -823,6 +881,9 @@ export class DocumentReplica {
     this.doc = new Y.Doc();
     if (this.replicaId) this.doc.clientID = this.replicaId;
     Y.applyUpdate(this.doc, Y.encodeStateAsUpdate(this.confirmed), REMOTE);
+    for (const record of this.records.values()) {
+      if (!record.acknowledged) Y.applyUpdate(this.doc, decodeUpdate(record.update), REMOTE);
+    }
     const accepted = this.text.toString();
     this.lastHistoryCommand = undefined;
     let transaction: Transaction | undefined;
