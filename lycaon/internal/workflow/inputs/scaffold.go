@@ -85,24 +85,24 @@ func (m *Scaffold) PendingBlueprintLaunchPath(ctx context.Context, sessionID str
 
 // ClearPendingBlueprintLaunchPath clears a deferred launch seed path once a run
 // has committed. When path is non-empty, it clears only if it still matches.
-func (m *Scaffold) ClearPendingBlueprintLaunchPath(ctx context.Context, sessionID, path string) {
+func (m *Scaffold) ClearPendingBlueprintLaunchPath(ctx context.Context, sessionID, path string) error {
 	if m == nil || m.Store == nil {
-		return
+		return nil
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return
+		return nil
 	}
 	vars, err := m.Store.GetVars(ctx, sessionID)
 	if err != nil {
-		return
+		return err
 	}
 	cur := runstate.PendingBlueprintLaunchPath(vars)
 	if cur == "" || (path != "" && cur != strings.TrimSpace(path)) {
-		return
+		return nil
 	}
 	vars = runstate.SetPendingBlueprintLaunchPath(vars, "")
-	_ = m.Store.UpsertVars(ctx, sessionID, vars)
+	return m.Store.UpsertVars(ctx, sessionID, vars)
 }
 
 // TakePendingBlueprintLaunchPath returns and clears a deferred launch seed path.

@@ -69,23 +69,30 @@ func (m *Service) ResolvePlanForStart(ctx context.Context, req api.StartWorkflow
 		return m.retargetDraft(ctx, projectID, blueprintPath, title)
 	}
 	if pending := m.Scaffold.PendingBlueprintLaunchPath(ctx, sessionID); pending != "" {
-		if err := m.Creator.ResolveDraft(ctx, projectID, pending); err != nil {
-			if errors.Is(err, blueprint.ErrNotFound) {
-				return "", runstate.ErrPlanNotFound
-			}
-			if errors.Is(err, blueprint.ErrInvalidStatus) {
-				return "", runstate.ErrPlanNotDraft
-			}
-			return "", err
-		}
-		moved, err := m.retargetDraft(ctx, projectID, pending, title)
+		owned, err := m.pendingPathOwnedByRun(ctx, projectID, sessionID, pending)
 		if err != nil {
 			return "", err
 		}
-		if moved != pending {
-			m.Scaffold.RebindPendingLaunchPath(ctx, sessionID, pending, moved)
+		if !owned {
+			if err := m.Creator.ResolveDraft(ctx, projectID, pending); err != nil {
+				if errors.Is(err, blueprint.ErrNotFound) {
+					return "", runstate.ErrPlanNotFound
+				}
+				if errors.Is(err, blueprint.ErrInvalidStatus) {
+					return "", runstate.ErrPlanNotDraft
+				}
+				return "", err
+			}
+			moved, err := m.retargetDraft(ctx, projectID, pending, title)
+			if err != nil {
+				return "", err
+			}
+			if moved != pending {
+				m.Scaffold.RebindPendingLaunchPath(ctx, sessionID, pending, moved)
+			}
+			return moved, nil
 		}
-		return moved, nil
+		_ = m.Scaffold.ClearPendingBlueprintLaunchPath(ctx, sessionID, pending)
 	}
 	createPath := strings.TrimSpace(fixedPath) // options keeps a fixed shared file; plan omits → mint
 	path, err := m.Creator.CreateBlueprint(ctx, projectID, title, createPath, sourceWorkflowID)
@@ -96,11 +103,34 @@ func (m *Service) ResolvePlanForStart(ctx context.Context, req api.StartWorkflow
 }
 
 // ConsumePendingPlanForStart clears a deferred launch seed path after the run commits.
-func (m *Service) ConsumePendingPlanForStart(ctx context.Context, sessionID, path string) {
+func (m *Service) ConsumePendingPlanForStart(ctx context.Context, sessionID, path string) error {
 	if m == nil || m.Scaffold == nil {
-		return
+		return nil
 	}
-	m.Scaffold.ClearPendingBlueprintLaunchPath(ctx, sessionID, path)
+	return m.Scaffold.ClearPendingBlueprintLaunchPath(ctx, sessionID, path)
+}
+
+func (m *Service) pendingPathOwnedByRun(ctx context.Context, projectID, sessionID, pending string) (bool, error) {
+	if m == nil || m.Runs == nil {
+		return false, nil
+	}
+	if active, err := m.Runs.ActiveByProjectForBlueprint(ctx, projectID, pending); err != nil {
+		return false, err
+	} else if active != nil {
+		return true, nil
+	}
+	if sessionID = strings.TrimSpace(sessionID); sessionID != "" {
+		runs, err := m.Runs.ListBySession(ctx, sessionID, 0, nil)
+		if err != nil {
+			return false, err
+		}
+		for _, r := range runs {
+			if strings.TrimSpace(r.BlueprintPath) == pending {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 func (m *Service) retargetDraft(ctx context.Context, projectID, path, title string) (string, error) {
