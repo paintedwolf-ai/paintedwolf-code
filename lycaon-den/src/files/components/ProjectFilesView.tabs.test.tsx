@@ -81,7 +81,7 @@ describe("ProjectFilesView stage chrome", () => {
     resetProjectFilesForTests();
     const appStore = createAppStore();
     appStore.actions.setSidecarStatus("connected");
-    for (let i = 0;i < 20;i++) {
+    for (let i = 0; i < 20; i++) {
       const key = openFilesBuffer(PROJECT, {
         intent: i === 19 ? "transient" : "permanent",
         rootId: "r1",
@@ -102,6 +102,19 @@ describe("ProjectFilesView stage chrome", () => {
       });
       if (i === 0) setFilesBufferPinned(PROJECT, key, true);
     }
+
+    const { join } = await import("node:path");
+    const domainStyle = document.createElement("style");
+    domainStyle.textContent = readSourceText(
+      join(import.meta.dirname, "../../files-domain.css"),
+      "utf8",
+    );
+    const utilitiesStyle = document.createElement("style");
+    utilitiesStyle.textContent = readSourceText(
+      join(import.meta.dirname, "../../files-utilities.css"),
+      "utf8",
+    ).replace(/@utility\s+([A-Za-z0-9_-]+)\s*\{/g, ".$1 {");
+    document.head.append(domainStyle, utilitiesStyle);
 
     const OriginalIO = globalThis.IntersectionObserver;
     globalThis.IntersectionObserver = class {
@@ -127,48 +140,89 @@ describe("ProjectFilesView stage chrome", () => {
       />
     ));
 
-    const tablist = screen.getByTestId("files-tabs");
-    expect(getComputedStyle(tablist).flexWrap || "nowrap").not.toBe("wrap");
-    const tabs = screen.getAllByTestId("files-tab");
-    expect(tabs.length).toBe(20);
-    expect(document.querySelector(".den-files-tab--preview")).toBeTruthy();
-    expect(screen.getByTestId("files-tab-pin")).toBeTruthy();
-    expect(document.querySelector(".den-files-tab__name-end")?.textContent).toBe(
-      ".ts",
-    );
+    try {
+      const tablist = screen.getByTestId("files-tabs");
+      const scroller = document.querySelector<HTMLElement>(".den-files-tabs-scroller")!;
+      const tablistStyle = getComputedStyle(tablist);
+      expect(tablistStyle.display).toBe("flex");
+      expect(tablistStyle.flexWrap).toBe("nowrap");
+      const scrollerStyle = getComputedStyle(scroller);
+      expect(scrollerStyle.overflowX).toBe("auto");
+      expect(scrollerStyle.overflowY).toBe("hidden");
 
-    const tabbable = tabs.filter((t) => t.getAttribute("tabindex") === "0");
-    expect(tabbable).toHaveLength(1);
-    fireEvent.keyDown(tablist, { key: "ArrowLeft" });
-    flush();
-    const after = screen
-      .getAllByTestId("files-tab")
-      .filter((t) => t.getAttribute("tabindex") === "0");
-    expect(after).toHaveLength(1);
+      const tabs = screen.getAllByTestId("files-tab");
+      expect(tabs.length).toBe(20);
+      expect(document.querySelector(".den-files-tab--preview")).toBeTruthy();
+      expect(screen.getByTestId("files-tab-pin")).toBeTruthy();
+      const nameStart = document.querySelector<HTMLElement>(".den-files-tab__name-start")!;
+      const nameEnd = document.querySelector<HTMLElement>(".den-files-tab__name-end")!;
+      expect(nameEnd.textContent).toBe(".ts");
+      expect(getComputedStyle(nameStart).overflow).toBe("hidden");
+      expect(getComputedStyle(nameStart).textOverflow).toBe("ellipsis");
+      expect(getComputedStyle(nameStart).whiteSpace).toBe("nowrap");
+      expect(getComputedStyle(nameEnd).flexShrink).toBe("0");
+      expect(getComputedStyle(nameEnd).whiteSpace).toBe("nowrap");
 
-    const previewKey = projectFilesState(PROJECT).order.find(
-      (key) => projectFilesState(PROJECT).byKey[key]?.preview,
-    )!;
-    const previewTab = document.querySelector(".den-files-tab--preview [role=tab]");
-    fireEvent.dblClick(previewTab!);
-    flush();
-    expect(projectFilesState(PROJECT).byKey[previewKey]?.preview).toBe(false);
-    expect(document.querySelector(".den-files-tab--preview")).toBeNull();
-    openFilesBuffer(PROJECT, {
-      intent: "transient", rootId: "r1", rootLabel: "repo", path: "next.ts",
-    });
-    expect(projectFilesState(PROJECT).byKey[previewKey]).toBeTruthy();
+      const rootFontSizePx =
+        Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      const toPx = (value: string) =>
+        value.endsWith("rem")
+          ? Number.parseFloat(value) * rootFontSizePx
+          : value.endsWith("px")
+            ? Number.parseFloat(value)
+            : Number.NaN;
+      const firstTabItem = document.querySelector<HTMLElement>(".den-files-tab")!;
+      const tabItemStyle = getComputedStyle(firstTabItem);
+      expect(toPx(tabItemStyle.minWidth)).toBeCloseTo(7.4286 * rootFontSizePx, 1);
+      expect(toPx(tabItemStyle.maxWidth)).toBeCloseTo(13.1429 * rootFontSizePx, 1);
 
-    const { join } = await import("node:path");
-    const css = readSourceText(
-      join(import.meta.dirname, "../../files-domain.css"),
-      "utf8",
-    );
-    expect(css).toMatch(/\.den-files-tab\s*\{[\s\S]*?min-width:\s*7\.4286rem/);
-    expect(css).toMatch(/\.den-files-tab\s*\{[\s\S]*?max-width:\s*13\.1429rem/);
+      const expectOnlyTabbable = (expected: HTMLElement) => {
+        const current = screen
+          .getAllByTestId("files-tab")
+          .filter((t) => t.getAttribute("tabindex") === "0");
+        expect(current).toEqual([expected]);
+      };
 
-    globalThis.IntersectionObserver = OriginalIO;
-    unmount();
+      expectOnlyTabbable(tabs[19]!);
+
+      fireEvent.keyDown(tablist, { key: "ArrowLeft" });
+      flush();
+      expectOnlyTabbable(tabs[18]!);
+      expect(document.activeElement).toBe(tabs[18]);
+
+      fireEvent.keyDown(tablist, { key: "ArrowRight" });
+      flush();
+      expectOnlyTabbable(tabs[19]!);
+      expect(document.activeElement).toBe(tabs[19]);
+
+      fireEvent.keyDown(tablist, { key: "ArrowRight" });
+      flush();
+      expectOnlyTabbable(tabs[0]!);
+      expect(document.activeElement).toBe(tabs[0]);
+
+      fireEvent.keyDown(tablist, { key: "ArrowLeft" });
+      flush();
+      expectOnlyTabbable(tabs[19]!);
+      expect(document.activeElement).toBe(tabs[19]);
+
+      const previewKey = projectFilesState(PROJECT).order.find(
+        (key) => projectFilesState(PROJECT).byKey[key]?.preview,
+      )!;
+      const previewTab = document.querySelector(".den-files-tab--preview [role=tab]");
+      fireEvent.dblClick(previewTab!);
+      flush();
+      expect(projectFilesState(PROJECT).byKey[previewKey]?.preview).toBe(false);
+      expect(document.querySelector(".den-files-tab--preview")).toBeNull();
+      openFilesBuffer(PROJECT, {
+        intent: "transient", rootId: "r1", rootLabel: "repo", path: "next.ts",
+      });
+      expect(projectFilesState(PROJECT).byKey[previewKey]).toBeTruthy();
+    } finally {
+      domainStyle.remove();
+      utilitiesStyle.remove();
+      globalThis.IntersectionObserver = OriginalIO;
+      unmount();
+    }
   });
 
   it("toggles the open-files list from the hidden-tab count", async () => {
