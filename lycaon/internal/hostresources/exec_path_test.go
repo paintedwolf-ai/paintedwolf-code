@@ -2,9 +2,12 @@ package hostresources
 
 import (
 	"context"
+	"errors"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -231,5 +234,111 @@ func TestExecutableAlternatesSkipOtherPlatforms(t *testing.T) {
 	service := serviceForPath(t, def, []string{linkDir})
 	if got := service.ExecutableAlternates("runtime"); got != nil {
 		t.Fatalf("alternates from another platform's realization = %v", got)
+	}
+}
+
+func TestLookPathInSurfacesNonNotExistErrorsWhenNotFound(t *testing.T) {
+	root := t.TempDir()
+	goodDir := filepath.Join(root, "good")
+	badDir := filepath.Join(root, "unreadable")
+	testutil.FailErr(t, "mkdir good", os.MkdirAll(goodDir, 0o755))
+	binPath := filepath.Join(goodDir, "mytool")
+	testutil.FailErr(t, "write mytool", os.WriteFile(binPath, []byte("#!/bin/sh\n"), 0o755))
+
+	permErr := errors.New("permission denied")
+	stat := func(path string) (os.FileInfo, error) {
+		if strings.HasPrefix(path, badDir) {
+			return nil, permErr
+		}
+		return os.Stat(path)
+	}
+	look := lookPathIn([]string{badDir, goodDir}, stat)
+
+	// Found in a later directory despite an error in an earlier directory.
+	found, err := look("mytool")
+	if err != nil || found != binPath {
+		t.Fatalf("look(mytool) = %q, %v; want %q", found, err, binPath)
+	}
+
+	// Missing everywhere with a non-ENOENT error returns that error (so status becomes unknown).
+	if _, err := look("absent-tool"); !errors.Is(err, permErr) {
+		t.Fatalf("look(absent-tool) err = %v, want %v", err, permErr)
+	}
+
+	// ENOTDIR is treated as absent, returning ErrNotFound.
+	notDirLook := lookPathIn([]string{badDir}, func(string) (os.FileInfo, error) {
+		return nil, syscall.ENOTDIR
+	})
+	if _, err := notDirLook("absent-tool"); !errors.Is(err, osexec.ErrNotFound) {
+		t.Fatalf("ENOTDIR err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestEvaluateExecutableTriesAllCandidatesPastUnreadableDir(t *testing.T) {
+	root := t.TempDir()
+	goodDir := filepath.Join(root, "good")
+	badDir := filepath.Join(root, "unreadable")
+	testutil.FailErr(t, "mkdir good", os.MkdirAll(goodDir, 0o755))
+	secondBin := filepath.Join(goodDir, "second-tool")
+	testutil.FailErr(t, "write second-tool", os.WriteFile(secondBin, []byte("#!/bin/sh\n"), 0o755))
+
+	permErr := errors.New("permission denied")
+	stat := func(path string) (os.FileInfo, error) {
+		if strings.HasPrefix(path, badDir) {
+			return nil, permErr
+		}
+		return os.Stat(path)
+	}
+	env := discoveryEnvironment{
+		platform: "linux",
+		stat:     stat,
+		lookPath: lookPathIn([]string{badDir, goodDir}, stat),
+	}
+
+	// First candidate hits unreadable dir and is absent, second candidate is installed -> available.
+	got := evaluateExecutable(ExecutableProbe{Names: []string{"first-absent", "second-tool"}}, env)
+	if got.status != StatusAvailable {
+		t.Fatalf("evaluateExecutable(first absent, second installed) = %+v, want StatusAvailable", got)
+	}
+
+	// Control: no candidate installed with unreadable dir -> unknown.
+	none := evaluateExecutable(ExecutableProbe{Names: []string{"first-absent", "also-absent"}}, env)
+	if none.status != StatusUnknown || none.reason != "executable_probe_failed" {
+		t.Fatalf("evaluateExecutable(all absent) = %+v, want StatusUnknown/executable_probe_failed", none)
+	}
+}
+
+func TestSnapshotDoesNotCacheCallerCanceledResult(t *testing.T) {
+	def := execDef("cli", "cli")
+	calls := 0
+	service := &Service{
+		defs: []Definition{def},
+		env: discoveryEnvironment{
+			platform: "macos",
+			stat:     os.Stat,
+			lookPath: func(name string) (string, error) {
+				calls++
+				return "/usr/bin/" + name, nil
+			},
+		},
+		ttl:          time.Minute,
+		now:          func() time.Time { return time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC) },
+		routeSupport: fixtureSupportedRoutes,
+	}
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	first := service.Snapshot(canceledCtx, false)
+	if len(first.Resources) != 1 || first.Resources[0].Status != StatusUnknown {
+		t.Fatalf("canceled snapshot = %+v, want StatusUnknown", first.Resources)
+	}
+
+	// A subsequent healthy call must NOT receive the cached canceled "unknown" result.
+	second := service.Snapshot(context.Background(), false)
+	if len(second.Resources) != 1 || second.Resources[0].Status != StatusAvailable {
+		t.Fatalf("healthy snapshot after canceled call = %+v, want StatusAvailable", second.Resources)
+	}
+	if calls == 0 {
+		t.Fatal("healthy snapshot reused cached canceled result instead of discovering")
 	}
 }
