@@ -2,9 +2,12 @@ package session
 
 import (
 	"context"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
@@ -56,24 +59,20 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 	}
 	projectDir := strings.TrimSpace(in.ProjectDir)
 	// Deny rules apply before any shortcut; an unevaluated rule set grants nothing.
-	if b.Authority != nil {
-		evalRes, err := b.Authority.Evaluate(ctx, hitl.ProposedAction{
-			Invocation: hitl.ActionInvocation{Files: []string{proposed}},
-			Scope:      hitl.ActionScope{ProjectID: in.ProjectID, ProjectDir: projectDir, SessionID: invokingSessionID, RootSessionID: rootSessionID},
-		})
-		if err != nil {
-			return out, err
-		}
-		if evalRes != nil && evalRes.Denied && len(evalRes.MatchedRules) > 0 {
-			matches := append([]hitl.ApprovalRuleMatch(nil), evalRes.MatchedRules...)
-			b.recordRuleDeny(ctx, invokingSessionID, projectDir, "read_path", map[string]any{"proposed_read_path": proposed}, matches)
-			return command.SandboxReadPathResult{
-				Denied:           true,
-				DenialCause:      isolation.PathDenialApprovalRule,
-				DeniedRules:      matches,
-				ProposedReadPath: proposed,
-			}, nil
-		}
+	denied, err := b.denyingRules(ctx, in.Files, proposed, hitl.ActionScope{
+		ProjectID: in.ProjectID, ProjectDir: projectDir, SessionID: invokingSessionID, RootSessionID: rootSessionID,
+	})
+	if err != nil {
+		return out, err
+	}
+	if len(denied) > 0 {
+		b.recordRuleDeny(ctx, invokingSessionID, projectDir, "read_path", map[string]any{"proposed_read_path": proposed}, denied)
+		return command.SandboxReadPathResult{
+			Denied:           true,
+			DenialCause:      isolation.PathDenialApprovalRule,
+			DeniedRules:      denied,
+			ProposedReadPath: proposed,
+		}, nil
 	}
 	if !b.readPathNeedsApproval(proposed, in.ReadDenyPaths) {
 		// No protection covers this read; the declaration needs no grant.
@@ -130,6 +129,23 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
 	return b.raiseReadPathCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, pathSubject, decision)
+}
+
+// denyingRules returns the person's rules that refuse the path, judged where it
+// lies among the caller's folders.
+func (b *WriteRootCheckpointBroker) denyingRules(ctx context.Context, files tools.FilePlacer, path string, scope hitl.ActionScope) ([]hitl.ApprovalRuleMatch, error) {
+	if b.Authority == nil {
+		return nil, nil
+	}
+	scope.Folders = files.Folders()
+	result, err := b.Authority.Evaluate(ctx, hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Files: []string{path}, Places: []projectroot.FilePlaces{{Own: files.Of(path)}}},
+		Scope:      scope,
+	})
+	if err != nil || result == nil || !result.Denied {
+		return nil, err
+	}
+	return slices.Clone(result.MatchedRules), nil
 }
 
 // readPathAskSubject builds the reviewed subject. ok is false when the

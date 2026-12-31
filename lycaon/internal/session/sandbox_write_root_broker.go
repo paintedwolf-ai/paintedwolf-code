@@ -122,25 +122,23 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		return out, err
 	}
 	inRoots := confine.PathWithinRoots(proposed, writeRoots)
-	if covering, ok := b.coveringWriteGrant(rootSessionID, in.ProjectID, proposed, subject.Kind, grants); ok {
-		return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: covering}, nil
-	}
-	if subject.Kind == confine.WriteSubjectOrdinary && inRoots {
+	// A program writes in the project under its sandbox, with or without this root.
+	if subject.Kind == confine.WriteSubjectOrdinary && confine.PathWithinRoots(proposed, roots) {
 		return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
+	}
+	// Deny rules apply before any approval.
+	denied, err := b.denyingRules(ctx, in.Files, proposed, hitl.ActionScope{
+		ProjectID: in.ProjectID, ProjectDir: projectDir, SessionID: invokingSessionID, RootSessionID: rootSessionID,
+	})
+	if err != nil {
+		return out, err
 	}
 	var userRule *gate.UserRule
 	var approvalMatches []hitl.ApprovalRuleMatch
 	if b.Rule != nil {
 		rule, matched := b.Rule(ctx, in.ProjectID, projectDir, proposed)
-		if matched && rule.Effect == settings.ApprovalEffectDeny {
-			matches := []hitl.ApprovalRuleMatch{approvalRuleMatch(rule)}
-			b.recordRuleDeny(ctx, invokingSessionID, in.ProjectDir, "write_root", map[string]any{"proposed_write_root": proposed}, matches)
-			return command.SandboxWriteRootResult{
-				Denied:            true,
-				DenialCause:       isolation.PathDenialApprovalRule,
-				DeniedRules:       matches,
-				ProposedWriteRoot: proposed,
-			}, nil
+		if matched && rule.Effect == settings.ApprovalEffectDeny && len(denied) == 0 {
+			denied = []hitl.ApprovalRuleMatch{approvalRuleMatch(rule)}
 		}
 		if matched && rule.Effect == settings.ApprovalEffectAsk {
 			approvalMatches = []hitl.ApprovalRuleMatch{approvalRuleMatch(rule)}
@@ -150,6 +148,21 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 				Subject:  proposed,
 			}
 		}
+	}
+	if len(denied) > 0 {
+		b.recordRuleDeny(ctx, invokingSessionID, in.ProjectDir, "write_root", map[string]any{"proposed_write_root": proposed}, denied)
+		return command.SandboxWriteRootResult{
+			Denied:            true,
+			DenialCause:       isolation.PathDenialApprovalRule,
+			DeniedRules:       denied,
+			ProposedWriteRoot: proposed,
+		}, nil
+	}
+	if covering, ok := b.coveringWriteGrant(rootSessionID, in.ProjectID, proposed, subject.Kind, grants); ok {
+		return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: covering}, nil
+	}
+	if subject.Kind == confine.WriteSubjectOrdinary && inRoots {
+		return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
 	}
 	if in.CreateDirectory {
 		if info, statErr := os.Lstat(proposed); statErr == nil && !info.IsDir() {

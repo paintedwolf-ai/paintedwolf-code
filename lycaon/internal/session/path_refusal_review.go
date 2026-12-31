@@ -165,7 +165,7 @@ func (b *WriteRootCheckpointBroker) checkPathRefusal(ctx context.Context, in com
 			AfterRefusal: true, SessionID: in.SessionID, ParentSessionID: in.ParentSessionID, ProjectID: in.ProjectID,
 			ToolCallID: in.ToolCallID, ProjectDir: in.ProjectDir, ToolName: in.ToolName, Command: in.Command,
 			SessionScratchRoot: in.SessionScratchRoot, SessionOutputRoot: in.SessionOutputRoot,
-			ProposedReadPath: subject.Path, Subject: &subject, ReadDenyPaths: in.ReadDenyPaths,
+			ProposedReadPath: subject.Path, Subject: &subject, ReadDenyPaths: in.ReadDenyPaths, Files: in.Files,
 		}, review)
 		return result.Authorized, result.DenialCause
 	case confine.RecoverWriteRoot:

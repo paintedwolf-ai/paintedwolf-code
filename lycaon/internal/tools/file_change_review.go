@@ -454,6 +454,15 @@ func ProjectFolders(tc ToolContext) []projectroot.RootRef {
 	})
 }
 
+// Folders are the attached folders the placer knows.
+func (p FilePlacer) Folders() []projectroot.RootRef {
+	folders := make([]projectroot.RootRef, 0, len(p.folders))
+	for _, folder := range p.folders {
+		folders = append(folders, folder.root)
+	}
+	return folders
+}
+
 // Of returns the places of the file at path: of the entry itself and, for a
 // link, of the file it leads to. Nested folders each give a place.
 func (p FilePlacer) Of(path string) []projectroot.Place {

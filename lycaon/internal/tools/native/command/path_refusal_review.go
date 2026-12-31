@@ -55,6 +55,7 @@ func reviewSettledPathRefusals(ctx context.Context, reviewer PathRefusalReviewer
 			SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID, ProjectID: tc.Identity.ProjectID,
 			ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(), ToolName: tool, Command: source,
 			SessionScratchRoot: tc.Host.SessionScratchDir, SessionOutputRoot: tc.Host.SessionOutputDir,
+			Files: tools.NewFilePlacer(tc),
 		},
 		ActionID:      actionID,
 		ReadDenyPaths: tools.ActionConfineInputsForContext(tc, nil).ReadDenyPaths,
