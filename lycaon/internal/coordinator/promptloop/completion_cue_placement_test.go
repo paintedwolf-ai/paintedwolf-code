@@ -165,28 +165,40 @@ func TestCompletionCuePlacedInDynamicSectionBeforeBoard(t *testing.T) {
 	if !sysHasCache {
 		t.Fatal("standing system cache_control marker missing after projection")
 	}
-	histMarkerIdx, projectedCueIdx, projectedBoardIdx, cueOccurrences := -1, -1, -1, 0
-	for i, wm := range decoded.Messages {
-		rawMsg := string(wm.Content)
-		if strings.Contains(rawMsg, `"cache_control"`) {
-			histMarkerIdx = i
+	type wireBlock struct {
+		Text         string         `json:"text"`
+		CacheControl map[string]any `json:"cache_control"`
+	}
+	// One wire message may hold several of these parts, so compare places in the text.
+	histMarker, projectedCue, projectedBoard, cueOccurrences, offset := -1, -1, -1, 0, 0
+	for _, wm := range decoded.Messages {
+		var blocks []wireBlock
+		if json.Unmarshal(wm.Content, &blocks) != nil {
+			blocks = []wireBlock{{}}
+			testutil.FailErr(t, "decode wire text", json.Unmarshal(wm.Content, &blocks[0].Text))
 		}
-		if strings.Contains(rawMsg, cue.Content) {
-			cueOccurrences++
-			projectedCueIdx = i
-		}
-		if strings.Contains(rawMsg, "## Pack board (host)") {
-			projectedBoardIdx = i
+		for _, block := range blocks {
+			if at := strings.Index(block.Text, cue.Content); at >= 0 {
+				cueOccurrences += strings.Count(block.Text, cue.Content)
+				projectedCue = offset + at
+			}
+			if at := strings.Index(block.Text, "## Pack board (host)"); at >= 0 {
+				projectedBoard = offset + at
+			}
+			offset += len(block.Text)
+			if block.CacheControl != nil {
+				histMarker = offset
+			}
 		}
 	}
-	if histMarkerIdx < 0 {
+	if histMarker < 0 {
 		t.Fatal("history cache_control marker missing in projected wire messages")
 	}
 	if cueOccurrences != 1 {
 		t.Fatalf("projected completion cue occurrences = %d, want 1", cueOccurrences)
 	}
-	if projectedBoardIdx < 0 || !(histMarkerIdx < projectedCueIdx && projectedCueIdx < projectedBoardIdx) {
-		t.Fatalf("projected cue placement invalid: histMarker=%d cue=%d board=%d", histMarkerIdx, projectedCueIdx, projectedBoardIdx)
+	if projectedBoard < 0 || !(histMarker <= projectedCue && projectedCue < projectedBoard) {
+		t.Fatalf("projected cue placement invalid: histMarker=%d cue=%d board=%d", histMarker, projectedCue, projectedBoard)
 	}
 	tokens := compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(req.Messages))
 	if tokens <= 0 {

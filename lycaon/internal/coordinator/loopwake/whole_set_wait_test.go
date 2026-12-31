@@ -498,8 +498,8 @@ func TestRecoverWaitLeasesWholeSetTruthfulness(t *testing.T) {
 		if len(admitErrs) != 0 {
 			t.Fatalf("delivery admission errors = %v, want none", admitErrs)
 		}
-		if _, pending, err := h.awaitDB.LatestResumeCandidate(t.Context(), h.sessionID); err != nil || pending {
-			t.Fatalf("acknowledged delivery still has pending resume candidate: pending=%v err=%v", pending, err)
+		if pending, err := h.awaitDB.PendingAgentResumes(t.Context()); err != nil || len(pending) != 0 {
+			t.Fatalf("acknowledged delivery is still pending: %+v err=%v", pending, err)
 		}
 		// Repeat recovery must not replay an already acknowledged delivery.
 		testutil.FailErr(t, "repeat RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
@@ -552,8 +552,8 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 		if len(admitErrs) != 0 {
 			t.Fatalf("delivery admission errors = %v, want none", admitErrs)
 		}
-		if _, pending, err := h.awaitDB.LatestResumeCandidate(t.Context(), h.sessionID); err != nil || pending {
-			t.Fatalf("acknowledged delivery still has pending resume candidate: pending=%v err=%v", pending, err)
+		if pending, err := h.awaitDB.PendingAgentResumes(t.Context()); err != nil || len(pending) != 0 {
+			t.Fatalf("acknowledged delivery is still pending: %+v err=%v", pending, err)
 		}
 		// Durable acknowledgment must prevent duplicate replay on repeat recovery.
 		testutil.FailErr(t, "repeat RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))

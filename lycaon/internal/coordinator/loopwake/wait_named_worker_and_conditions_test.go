@@ -213,10 +213,8 @@ func TestMixedUnscopedAndScopedConditionsMatchIndependently(t *testing.T) {
 				if _, active, err := store.ForSession(ctx, "s1"); err != nil || active {
 					t.Fatalf("stored wait lease stayed active after proc-b completion: active=%v err=%v", active, err)
 				}
-				settled, ok, err := store.LatestResumeCandidate(ctx, "s1")
-				testutil.FailErr(t, "LatestResumeCandidate", err)
-				if !ok || settled.Winner.Kind != string(WaitTriggerProcessDone) || !slices.Equal(settled.Winner.Handles, []string{"proc-b"}) {
-					t.Fatalf("settled process winner = %+v (ok=%v), want process_done handle [proc-b]", settled.Winner, ok)
+				if winner := settledWinner(t, store, "s1"); winner.Kind != string(WaitTriggerProcessDone) || !slices.Equal(winner.Handles, []string{"proc-b"}) {
+					t.Fatalf("settled process winner = %+v, want process_done handle [proc-b]", winner)
 				}
 			})
 		}
@@ -280,14 +278,23 @@ func TestMixedUnscopedAndScopedConditionsMatchIndependently(t *testing.T) {
 				if _, active, err := store.ForSession(ctx, "s1"); err != nil || active {
 					t.Fatalf("stored worker wait lease stayed active after worker-b wake: active=%v err=%v", active, err)
 				}
-				settled, ok, err := store.LatestResumeCandidate(ctx, "s1")
-				testutil.FailErr(t, "LatestResumeCandidate", err)
-				if !ok || settled.Winner.Kind != string(WaitTriggerNextWorkerDone) || settled.Winner.Outcome != awaitstore.OutcomeMessage || !slices.Equal(settled.Winner.Handles, []string{"worker-b"}) {
-					t.Fatalf("settled worker winner = %+v (ok=%v), want next_worker_done message handle [worker-b]", settled.Winner, ok)
+				if winner := settledWinner(t, store, "s1"); winner.Kind != string(WaitTriggerNextWorkerDone) || winner.Outcome != awaitstore.OutcomeMessage || !slices.Equal(winner.Handles, []string{"worker-b"}) {
+					t.Fatalf("settled worker winner = %+v, want next_worker_done message handle [worker-b]", winner)
 				}
 			})
 		}
 	})
+}
+
+// settledWinner reads the condition that ended the session's only wait.
+func settledWinner(t *testing.T, store *awaitstore.Store, sessionID string) awaitstore.Condition {
+	t.Helper()
+	var encoded string
+	testutil.FailErr(t, "read settled winner", store.DB.QueryRowContext(t.Context(),
+		`SELECT winner_json FROM wait_leases WHERE session_id = ? AND status = 'resolved'`, sessionID).Scan(&encoded))
+	var winner awaitstore.Condition
+	testutil.FailErr(t, "decode settled winner", json.Unmarshal([]byte(encoded), &winner))
+	return winner
 }
 
 func TestImmediateAndParkedWatchWaitLogOutcomeAndLease(t *testing.T) {
