@@ -224,7 +224,12 @@ func newManagedWriteTestEnv(t *testing.T) *managedWriteTestEnv {
 	writeTool := &native.WriteTool{Boundary: boundary}
 	paths, err := projectpaths.NewProgramPaths(t.Context(), boundary, env.tc, "")
 	testutil.FailErr(t, "program paths", err)
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	testutil.FailErr(t, "memory limits", err)
+	memory, err := toolcontract.NewProgramMemory(limits)
+	testutil.FailErr(t, "program memory", err)
 	env.deps = managedwrite.ExecuteDeps{
+		Memory:       memory,
 		Revisions:    native.ExecutionRevisions{Boundary: boundary},
 		Pins:         &stubPins{},
 		Write:        writeTool,

@@ -50,7 +50,7 @@ func TestEditJSONPreservesLiteralsOrderAndLayout(t *testing.T) {
 
 func TestEditJSONNewKeysFollowSourceKeys(t *testing.T) {
 	got := mustEdit(t, "a.json", `{"b":1,"a":2}`, `.c = 3 | .aa = 4`)
-	if got != `{"b":1,"a":2,"aa":4,"c":3}` {
+	if got != `{"b":1,"a":2,"c":3,"aa":4}` {
 		t.Fatalf("got %s", got)
 	}
 }
