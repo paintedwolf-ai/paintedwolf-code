@@ -43,6 +43,20 @@ func TestApplyPreparedAgentMutationForwardsPublicationStateToFinish(t *testing.T
 		}
 	})
 
+	t.Run("unknown_forwarded", func(t *testing.T) {
+		journal := &publicationRecordingPending{id: "op-unknown"}
+		sentinel := errors.New("preserve refused removal at .paintedwolf-remove-1")
+		err := applyPreparedAgentMutation(t.Context(), tools.ToolContext{}, agentMutation{AbsPath: "/tmp/a.txt"}, journal, func() (writeOutcome, error) {
+			return publicationOutcome(fseffect.PublicationUnknown, sentinel)
+		})
+		if !errors.Is(err, sentinel) {
+			t.Fatalf("err = %v, want %v", err, sentinel)
+		}
+		if !journal.finishSeen || journal.pub == nil || *journal.pub != fseffect.PublicationUnknown {
+			t.Fatalf("Finish publication = %v (seen=%v), want PublicationUnknown", journal.pub, journal.finishSeen)
+		}
+	})
+
 	t.Run("committed_forwarded", func(t *testing.T) {
 		journal := &publicationRecordingPending{id: "op-committed"}
 		err := applyPreparedAgentMutation(t.Context(), tools.ToolContext{}, agentMutation{AbsPath: "/tmp/a.txt", IsLink: true}, journal, func() (writeOutcome, error) {

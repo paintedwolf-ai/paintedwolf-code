@@ -94,8 +94,8 @@ func TestRenameRemovalFailureTakesBackTargetOrReportsDiverged(t *testing.T) {
 		if err == nil {
 			t.Fatal("transition succeeded despite both endpoints diverging")
 		}
-		if pub == nil || *pub != fseffect.PublicationNotCommitted {
-			t.Fatalf("publication = %v, want PublicationNotCommitted", pub)
+		if pub == nil || *pub != fseffect.PublicationUnknown {
+			t.Fatalf("publication = %v, want PublicationUnknown", pub)
 		}
 		if !strings.Contains(err.Error(), "diverged") || !strings.Contains(err.Error(), "src.txt") || !strings.Contains(err.Error(), "dst.txt") {
 			t.Fatalf("error = %q, want diverged naming both src.txt and dst.txt", err.Error())

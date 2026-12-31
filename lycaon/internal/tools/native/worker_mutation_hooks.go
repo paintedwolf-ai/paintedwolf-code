@@ -54,10 +54,14 @@ func entryOutcome(err error) (writeOutcome, error) {
 }
 
 func publicationOutcome(pub fseffect.PublicationState, err error) (writeOutcome, error) {
-	if pub.Committed() {
+	switch {
+	case pub.Committed():
 		return writeCommitted, err
+	case pub == fseffect.PublicationUnknown:
+		return writeUnconfirmed, err
+	default:
+		return writeUnchanged, err
 	}
-	return writeUnchanged, err
 }
 
 func beginWorkerEffect(tc tools.ToolContext) func(bool) {

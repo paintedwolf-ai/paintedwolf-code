@@ -14,6 +14,9 @@ const (
 	PublicationDurable
 	// PublicationVerified additionally confirms the committed bytes and digest.
 	PublicationVerified
+	// PublicationUnknown means the operation modified or staged filesystem state
+	// and could not confirm a clean rollback, leaving the entry unsettled.
+	PublicationUnknown
 )
 
 // Committed reports whether the publication crossed its irreversible rename.

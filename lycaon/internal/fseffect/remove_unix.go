@@ -124,14 +124,14 @@ func removeAtQuarantine(parent *openedParent, quarantine string, verify func(*op
 	stagedParent.name = quarantine
 	if err := verify(&stagedParent); err != nil {
 		if restoreErr := restoreStagedEntry(parentFD, quarantine, parent.name); restoreErr != nil {
-			return PublicationNotCommitted, errors.Join(err, restoreErr)
+			return PublicationUnknown, errors.Join(err, restoreErr)
 		}
 		return PublicationNotCommitted, err
 	}
 	if err := unix.Unlinkat(parentFD, quarantine, 0); err != nil {
 		commitErr := fmt.Errorf("commit removal: %w", err)
 		if restoreErr := restoreStagedEntry(parentFD, quarantine, parent.name); restoreErr != nil {
-			return PublicationNotCommitted, errors.Join(commitErr, restoreErr)
+			return PublicationUnknown, errors.Join(commitErr, restoreErr)
 		}
 		return PublicationNotCommitted, commitErr
 	}
@@ -158,7 +158,7 @@ func restoreStagedEntry(parentFD int, quarantine, name string) error {
 		return fmt.Errorf("preserve refused removal at %q: %w", quarantine, restoreErr)
 	}
 	if unlinkErr := unix.Unlinkat(parentFD, quarantine, 0); unlinkErr != nil {
-		return fmt.Errorf("finish refused removal restore: %w", unlinkErr)
+		return fmt.Errorf("finish refused removal restore at %q: %w", quarantine, unlinkErr)
 	}
 	return fsyncFD(parentFD)
 }
