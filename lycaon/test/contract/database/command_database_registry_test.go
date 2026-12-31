@@ -237,8 +237,7 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 	plan := toolsurface.Compile(offered, nil)
 	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{offered[0]: true, "python": route != "hidden"}, CommandEffects: effects}}, RootCount: 2, SessionMode: string(sess.Mode)}, prompts.TurnProjection{ProfileID: "fixture", Plan: plan, Offered: plan.ImmediateNames()})
 	testutil.FailErr(t, "reader", err)
-	rows, _, _, omitted, err := service.PromptRootRows(ctx, sess)
-	testutil.FailErr(t, "PromptRootRows", err)
+	rows, _, _, omitted := service.PromptRootRows(ctx, sess)
 	rows = service.ProjectDatabases(ctx, sess.ID, "fixture", rows)
 	if len(rows) != 2 {
 		t.Fatalf("missing roots: %#v", rows)
