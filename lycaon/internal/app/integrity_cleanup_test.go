@@ -3,11 +3,16 @@ package app
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/historyretention"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/visual"
 )
 
 func TestIntegrityCleanupGateIsTheRunnerDeclaration(t *testing.T) {
@@ -102,4 +107,58 @@ func markCleanupAuditPending(t *testing.T, store *db.Store) {
 	t.Helper()
 	_, err := store.ExecContext(t.Context(), `INSERT INTO store_meta(key,value) VALUES('integrity_audit_failed','integrity audit pending') ON CONFLICT(key) DO UPDATE SET value=excluded.value`)
 	testutil.FailErr(t, "seed persistent background audit obligation", err)
+}
+
+type recordingGarbageVisualStore struct {
+	visual.Store
+	called atomic.Bool
+	once   sync.Once
+	done   chan struct{}
+}
+
+func (s *recordingGarbageVisualStore) CollectGarbage(context.Context) error {
+	s.called.Store(true)
+	s.once.Do(func() { close(s.done) })
+	return nil
+}
+
+func TestHistoryRetentionWaitsForPendingIntegrityAuditAndAllowsForegroundWrites(t *testing.T) {
+	if !cleanupRequiresIntegrity("history-retention") {
+		t.Fatal("history-retention must declare afterIntegrity: true")
+	}
+	store := testdbfixture.Open(t, "store.db")
+	markCleanupAuditPending(t, store)
+
+	artifacts := &recordingGarbageVisualStore{done: make(chan struct{})}
+	svc := historyretention.New(store, filepath.Join(t.TempDir(), "store.db"), artifacts)
+	gatedRun := afterIntegrityAudit(store, svc.Run)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	runnerDone := make(chan error, 1)
+	go func() {
+		runnerDone <- gatedRun(ctx)
+	}()
+
+	// Foreground writes must succeed while history-retention waits on the pending audit.
+	_, err := store.ExecContext(t.Context(), "INSERT INTO store_meta(key,value) VALUES('foreground-during-history-retention','saved')")
+	testutil.FailErr(t, "foreground write while audit pending", err)
+	if artifacts.called.Load() {
+		t.Fatal("history-retention collected garbage before integrity audit completed")
+	}
+	pending, err := store.IntegrityAuditPending(t.Context())
+	testutil.FailErr(t, "read pending audit before completion", err)
+	if !pending {
+		t.Fatal("integrity audit unexpectedly cleared before completion")
+	}
+
+	// Completing the audit must release history-retention to run garbage collection.
+	testutil.FailErr(t, "complete integrity audit", db.AuditIntegrity(t.Context(), store))
+	testutil.AwaitClosed(t, artifacts.done, "history-retention garbage collection after audit release")
+
+	cancel()
+	err = testutil.Receive(t, runnerDone, "history-retention runner stop")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("history-retention runner exit = %v, want context.Canceled", err)
+	}
 }
