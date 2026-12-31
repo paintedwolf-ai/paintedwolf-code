@@ -94,9 +94,10 @@ func (r *TaskReads) ListCancellationRequestsByRunID(ctx context.Context, runID s
 	return r.store.ListCancellationRequestsByRunID(ctx, runID)
 }
 
-// OpenResults reads the pending peers of the worker being previewed.
+// OpenResults reads the pending peers of the worker being previewed. A peer with
+// a job that cannot be read is returned without a handle.
 func (r *TaskReads) OpenResults(ctx context.Context, projectID, sessionID, previewJob string) ([]overlayplan.LatestResult, error) {
-	tasks, err := r.ListBySession(ctx, projectID, sessionID)
+	tasks, err := r.store.list(ctx, workerListScope{projectID: projectID, sessionID: strings.TrimSpace(sessionID), readableOnly: true})
 	if err != nil {
 		return nil, err
 	}

@@ -10,7 +10,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// LatestResult groups a worker's open rounds, newest first.
+// LatestResult groups a worker's open rounds, newest first. Handle is empty when
+// the worker's rounds could not be read.
 type LatestResult struct {
 	Worker, Handle string
 	Jobs           []api.WorkerTask

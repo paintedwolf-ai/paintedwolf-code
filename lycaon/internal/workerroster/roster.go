@@ -6,6 +6,8 @@ package workerroster
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"slices"
 	"sort"
 	"strings"
@@ -166,10 +168,16 @@ func (s Source) MergePlan(ctx context.Context, sessionID string, tasks []api.Wor
 	if err != nil {
 		return overlayplan.Plan{}, err
 	}
+	for _, result := range results {
+		if result.Handle == "" {
+			return overlayplan.Plan{}, fmt.Errorf("the results of worker %q could not be read", result.Worker)
+		}
+	}
 	return overlayplan.Build(results), nil
 }
 
-// LatestResults reads open results against one session's job inventory.
+// LatestResults reads open results against one session's job inventory. A worker
+// whose rounds cannot be read keeps its place without a handle.
 func (s Source) LatestResults(ctx context.Context, sessionID string, tasks []api.WorkerTask, previewJob string) ([]overlayplan.LatestResult, error) {
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
 	workers, err := s.Reader.Records.Workers(ctx, actor)
@@ -183,8 +191,13 @@ func (s Source) LatestResults(ctx context.Context, sessionID string, tasks []api
 	var results []overlayplan.LatestResult
 	for _, w := range workers {
 		rounds, err := s.Reader.LatestOpenChange(ctx, actor, w, jobs, previewJob)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if err != nil {
-			return nil, err
+			slog.WarnContext(ctx, "read a worker's open results", "worker_id", w.ID, "error", err)
+			results = append(results, overlayplan.LatestResult{Worker: w.Name})
+			continue
 		}
 		if len(rounds) == 0 {
 			continue
