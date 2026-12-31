@@ -46,6 +46,9 @@ func (o *trackedStagedOutput) addOrigin(content evidence.ExternalContent) {
 }
 
 func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.OutputPublished, error) {
+	if o.path == "" {
+		return o.StagedOutput.Publish(ctx)
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	_, seqs, err := o.run.storedCustody(ctx)
@@ -100,7 +103,7 @@ func (p *trackedOutputPublication) Open(ctx context.Context, destination command
 	rawPath := destination.Target.Value
 	if p.paths != nil && rawPath != "" {
 		if bound, bindErr := p.paths.Bind(ctx, rawPath, true); bindErr == nil && bound.Null {
-			rawPath = "" // Nothing is kept there.
+			return staged, nil // Nothing is kept there.
 		} else if bindErr == nil && bound.Resolved.DisplayPath != "" {
 			rawPath = bound.Resolved.DisplayPath
 		}
