@@ -25,6 +25,7 @@ const (
 	ReasonChangesOpen     Reason = "changes_unresolved"
 	ReasonNoReport        Reason = "no_report"
 	ReasonUnreadable      Reason = "instructions_unreadable"
+	ReasonResultUnread    Reason = "result_unreadable"
 	ReasonRecovery        Reason = "recovery_required"
 	ReasonWithdrawn       Reason = "withdrawn"
 	ReasonSessionUnusable Reason = "session_unusable"
@@ -198,7 +199,7 @@ func Derive(f Facts) View {
 		return View{State: api.WorkerStateDelivered, Reason: reason, Ops: append(ops, OpHistory)}
 	}
 	if f.ResultUnreadable {
-		return View{State: api.WorkerStateRecovering, Reason: ReasonUnreadable, Ops: append(changes, OpWithdraw, OpHistory)}
+		return View{State: api.WorkerStateRecovering, Reason: ReasonResultUnread, Ops: append(changes, OpWithdraw, OpHistory)}
 	}
 	return View{State: api.WorkerStateIdle, Ops: append([]Operation{OpInstruct}, append(changes, OpHistory)...)}
 }

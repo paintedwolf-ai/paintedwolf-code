@@ -104,7 +104,7 @@ func TestADamagedEarlierResultIsNotIdle(t *testing.T) {
 	_, err := f.records.AccountResult(t.Context(), f.coord, op("account"), "result-later")
 	testutil.FailErr(t, "account for the later result", err)
 	f.jobs["earlier"] = &api.WorkerTask{ID: "earlier", WorkspaceKind: api.WorkerWorkspaceKindUnreadable}
-	if v := f.state(t); v.State != api.WorkerStateRecovering || v.Reason != workerstate.ReasonUnreadable || !v.Admits(workerstate.OpWithdraw) {
+	if v := f.state(t); v.State != api.WorkerStateRecovering || v.Reason != workerstate.ReasonResultUnread || !v.Admits(workerstate.OpWithdraw) {
 		t.Fatalf("damaged result left %+v", v)
 	}
 	_, err = f.records.AccountResult(t.Context(), f.coord, op("account-damaged"), "result-earlier")

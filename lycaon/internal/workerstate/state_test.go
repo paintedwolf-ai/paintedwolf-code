@@ -38,7 +38,7 @@ func TestDeriveStatesAndAdmittedOperations(t *testing.T) {
 		{"idle", Facts{Latest: reported}, api.WorkerStateIdle, ReasonNone, []Operation{OpInstruct, OpHistory}},
 		{"idle with shelved changes", Facts{Latest: reported, ShelvedChanges: true}, api.WorkerStateIdle, ReasonNone,
 			[]Operation{OpInstruct, OpPreview, OpPromote, OpReject, OpHistory}},
-		{"unreadable result with shelved changes", Facts{Latest: reported, ResultUnreadable: true, ShelvedChanges: true}, api.WorkerStateRecovering, ReasonUnreadable,
+		{"unreadable result with shelved changes", Facts{Latest: reported, ResultUnreadable: true, ShelvedChanges: true}, api.WorkerStateRecovering, ReasonResultUnread,
 			[]Operation{OpPreview, OpPromote, OpReject, OpWithdraw, OpHistory}},
 		{"failed keeping changes", Facts{Latest: &Round{Settled: true}, OpenChanges: true}, api.WorkerStateFailed, ReasonNoReport,
 			[]Operation{OpInstruct, OpPreview, OpPromote, OpReject, OpShelve, OpHistory}},
