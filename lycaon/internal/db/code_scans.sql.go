@@ -1521,6 +1521,49 @@ func (q *Queries) ListScansByWorkflowRunID(ctx context.Context, workflowRunID st
 	return items, nil
 }
 
+const listSessionScanStates = `-- name: ListSessionScanStates :many
+SELECT id, status, started_at
+FROM code_scans
+WHERE id IN (
+    SELECT binding.scan_id FROM session_scan_bindings AS binding WHERE binding.session_id = ?1
+    UNION
+    SELECT mark.task_id FROM task_event_watermarks AS mark WHERE mark.session_id = ?1 AND mark.task_kind = 'scan'
+)
+ORDER BY created_at, id
+`
+
+type ListSessionScanStatesRow struct {
+	ID        string         `json:"id"`
+	Status    string         `json:"status"`
+	StartedAt sql.NullString `json:"started_at"`
+}
+
+// The scans that a session asked for, oldest first. A scan that another one
+// replaced is no longer bound to the session, but keeps the bounds recorded for
+// it.
+func (q *Queries) ListSessionScanStates(ctx context.Context, sessionID string) ([]ListSessionScanStatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionScanStates, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSessionScanStatesRow
+	for rows.Next() {
+		var i ListSessionScanStatesRow
+		if err := rows.Scan(&i.ID, &i.Status, &i.StartedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markPendingScanFailed = `-- name: MarkPendingScanFailed :execrows
 UPDATE code_scans
 SET status = 'failed', error = ?1, completed_at = ?2
