@@ -48,6 +48,16 @@ func WithReadScope(ctx context.Context) (context.Context, *ReadScope) {
 	return context.WithValue(ctx, readScopeKeyType{}, scope), scope
 }
 
+// WithoutReadScope returns a context detached from any active ReadScope so
+// write-then-read operations observe their own commits instead of an earlier
+// pinned read snapshot.
+func WithoutReadScope(ctx context.Context) context.Context {
+	if readScopeFrom(ctx) == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, readScopeKeyType{}, (*ReadScope)(nil))
+}
+
 func readScopeFrom(ctx context.Context) *ReadScope {
 	if ctx == nil {
 		return nil

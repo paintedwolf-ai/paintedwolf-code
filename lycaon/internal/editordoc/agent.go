@@ -45,6 +45,9 @@ func (s *Service) OpenText(ctx context.Context, projectID string, branch sourceb
 	if s == nil || s.store == nil {
 		return nil, false, nil
 	}
+	// ResolveSourceSnapshot may create or sync the document row before reading
+	// it back, so it must not read from an older statement-pinned snapshot.
+	ctx = storedb.WithoutReadScope(ctx)
 	p, err := s.projectBranch(ctx, projectID, branch)
 	if err != nil {
 		return nil, false, err
