@@ -131,6 +131,7 @@ class RepositoryValidationTests(unittest.TestCase):
         self.refuses(rebind(receipt, directory), directory, "gpgv failed")
 
     def test_signed_rpm_metadata_binds_every_listed_metadata_object(self):
+        native_tools("rpm", "rpmkeys", "gpg")
         receipt, directory = generation("rpm-0.0.1", self.work / "unchanged")
         admit(receipt, directory, self.catalog, True)
         for kind in ("primary", "filelists", "other"):
