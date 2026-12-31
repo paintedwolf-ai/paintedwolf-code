@@ -24,7 +24,8 @@ type Plan struct {
 	SingleRoundJob map[string]string `json:"-"`
 }
 
-// Build lists the recorded paths of every round that lands with a result.
+// Build lists the recorded paths of every round that lands with a result, and
+// names the workers whose results could not be read.
 func Build(pending []LatestResult) Plan {
 	if len(pending) == 0 {
 		return Plan{}
@@ -32,7 +33,12 @@ func Build(pending []LatestResult) Plan {
 	pathToHandles := map[string][]string{}
 	entries := make([]api.OverlayMergePlanEntry, 0, len(pending))
 	jobs := make(map[string]string)
+	var unreadable []string
 	for _, named := range pending {
+		if named.Handle == "" {
+			unreadable = append(unreadable, named.Worker)
+			continue
+		}
 		if len(named.Jobs) == 1 {
 			jobs[named.Handle] = named.Jobs[0].ID
 		}
@@ -66,9 +72,10 @@ func Build(pending []LatestResult) Plan {
 	sort.Slice(shared, func(i, j int) bool { return shared[i].Path < shared[j].Path })
 
 	return Plan{SingleRoundJob: jobs, OverlayMergePlan: api.OverlayMergePlan{
-		PendingCount: len(pending),
-		SharedPaths:  shared,
-		Entries:      entries,
+		PendingCount:      len(entries),
+		SharedPaths:       shared,
+		Entries:           entries,
+		UnreadableWorkers: unreadable,
 	}}
 }
 

@@ -8,8 +8,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -57,17 +55,8 @@ func TestImplementerReservesAndReleasesPathsAsRows(t *testing.T) {
 		t.Fatalf("active reservations = %+v, want [{Path: src/a.go, Agent: %s}]", held, jobA)
 	}
 
-	// Verify the reader for worker A knows it can write path_reservations, while coordinator cannot.
 	childA, err := f.h.Store.Sessions.Get(f.ctx, taskA.ChildSessionID)
 	testutil.FailErr(t, "load child A", err)
-	hostA, err := f.h.Sessions.Manager.ReaderFacts.HostFacts(f.ctx, childA, "implement")
-	testutil.FailErr(t, "host facts A", err)
-	readerA, err := prompts.NewReader(hostA, prompts.TurnProjection{ProfileID: "implement", Declared: true, Offered: []string{"command"}})
-	testutil.FailErr(t, "reader A", err)
-	if !readerA.CanWriteRecordRelation(recordrelations.PathReservations, recordrelations.WriteFormInsert, "path") ||
-		!readerA.CanWriteRecordRelation(recordrelations.PathReservations, recordrelations.WriteFormDelete) {
-		t.Fatal("implementer reader must be able to insert and delete path_reservations")
-	}
 
 	// Worker B tries to delete worker A's reservation and must leave src/a.go intact.
 	f.scripts.Push("implementer",

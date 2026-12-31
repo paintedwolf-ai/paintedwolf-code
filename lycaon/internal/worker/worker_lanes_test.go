@@ -1197,19 +1197,27 @@ func TestDeletedChatKeepsUndecidedChangesAfterRestart(t *testing.T) {
 }
 
 // A round whose starting state cannot be recorded gets no folder, and gets both
-// once the state can be read.
+// once it can.
 func TestARoundIsNotBoundWithoutItsStart(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the directory permission this fault relies on")
+	}
 	f := newRetainedLaneFixture(t, map[string][]byte{"main.go": []byte("package main\n")})
 	r1 := f.startRound(t, "job-r1", true)
 	edited := filepath.Join(r1.WorkspaceRoot, "edit.txt")
 	testutil.FailErr(t, "make the first edit", os.WriteFile(edited, []byte("first\n"), 0o644))
 	f.completeRound(t, r1)
+	testutil.FailErr(t, "edit after the result", os.WriteFile(edited, []byte("after the result\n"), 0o644))
+	meta, err := workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(r1.WorkspaceRoot))
+	testutil.FailErr(t, "read the branch record", err)
+	saved := filepath.Join(meta.CheckpointStoreDir, "checkpoints")
+	t.Cleanup(func() { _ = os.Chmod(saved, 0o700) })
 
 	claimed := f.claimRound(t, "job-r2", false)
-	testutil.FailErr(t, "hide the edit", os.Chmod(edited, 0))
+	testutil.FailErr(t, "close the store", os.Chmod(saved, 0o500))
 	branch, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), "job-r2")
-	testutil.FailErr(t, "show the edit", os.Chmod(edited, 0o644))
-	if err == nil || !executionErrorRetryable(err) {
+	testutil.FailErr(t, "open the store", os.Chmod(saved, 0o700))
+	if !errors.Is(err, errRoundStartUnread) || !executionErrorRetryable(err) {
 		t.Fatalf("branch = %+v, err = %v, want a failure another attempt can repair", branch, err)
 	}
 	job, found, err := f.queue.reads.ReadTask(t.Context(), "job-r2")

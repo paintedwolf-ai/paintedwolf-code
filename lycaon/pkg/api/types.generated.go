@@ -6965,10 +6965,12 @@ type OverlappingStandingWatch struct {
 // OverlayMergePlan
 type OverlayMergePlan struct {
 	// Reason the pending results are unavailable. No counts or paths accompany it.
-	Unreadable   string                   `json:"unreadable,omitempty"`
-	PendingCount int                      `json:"pending_count,omitempty"`
-	SharedPaths  []OverlayMergeSharedPath `json:"shared_paths,omitempty"`
-	Entries      []OverlayMergePlanEntry  `json:"entries,omitempty"`
+	Unreadable string `json:"unreadable,omitempty"`
+	// Names of workers whose pending results could not be read. The counts and paths cover the others.
+	UnreadableWorkers []string                 `json:"unreadable_workers,omitempty"`
+	PendingCount      int                      `json:"pending_count,omitempty"`
+	SharedPaths       []OverlayMergeSharedPath `json:"shared_paths,omitempty"`
+	Entries           []OverlayMergePlanEntry  `json:"entries,omitempty"`
 }
 
 // OverlayMergePlanEntry One worker's latest pending result.
