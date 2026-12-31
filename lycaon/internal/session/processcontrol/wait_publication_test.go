@@ -206,7 +206,6 @@ func TestHeldCallSettledNotPrunedBeforeReportSavedAcross17Results(t *testing.T) 
 
 	firstGate := make(chan struct{})
 	var closeFirstGate sync.Once
-	t.Cleanup(func() { closeFirstGate.Do(func() { close(firstGate) }) })
 	var firstMu sync.Mutex
 	var firstHandle string
 
@@ -220,13 +219,15 @@ func TestHeldCallSettledNotPrunedBeforeReportSavedAcross17Results(t *testing.T) 
 		service.HandleHeldCallSettled(sessID, h)
 	})
 	t.Cleanup(func() { _ = service.Held.Close(context.Background()) })
+	// Close waits for the first call's report, so its gate opens before Close.
+	t.Cleanup(func() { closeFirstGate.Do(func() { close(firstGate) }) })
 
-	runHeld := func() string {
+	runHeld := func(args string) string {
 		release := make(chan struct{})
 		var closeOnce sync.Once
 		t.Cleanup(func() { closeOnce.Do(func() { close(release) }) })
 		out, err := service.Held.Run(t.Context(), heldcall.Spec{
-			SessionID: "session", Tool: "grep", Budget: time.Millisecond,
+			SessionID: "session", Tool: "grep", ArgsDigest: args, Budget: time.Millisecond,
 		}, func(ctx context.Context) heldcall.Settled {
 			select {
 			case <-release:
@@ -248,10 +249,10 @@ func TestHeldCallSettledNotPrunedBeforeReportSavedAcross17Results(t *testing.T) 
 	}
 
 	// Settle 17 held calls while the first call's report is held back.
-	h1 := runHeld()
+	h1 := runHeld("first")
 	others := make([]string, 0, 16)
-	for range 16 {
-		h := runHeld()
+	for i := range 16 {
+		h := runHeld(fmt.Sprintf("later-%d", i))
 		others = append(others, h)
 		testutil.WaitFor(t, "later held call report saved", func() bool {
 			_, ok := service.Report("session", h)
