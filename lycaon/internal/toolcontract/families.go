@@ -202,10 +202,10 @@ func ChangesFiles(name string) bool {
 // InvocationClasses are the class facts published for one invoked tool. OAR
 // facts and workflow conditions both read them, so the two always agree.
 type InvocationClasses struct {
-	Task, Delegation, State, Handoff bool
-	Python, Program                  bool
-	PayloadChunkable                 bool
-	ChangesFiles                     bool
+	Task, Delegation, State bool
+	Python, Program         bool
+	PayloadChunkable        bool
+	ChangesFiles            bool
 }
 
 // InvocationClassesOf derives the class facts of name from its contract and
@@ -220,7 +220,6 @@ func InvocationClassesOf(name string) InvocationClasses {
 	}
 	if contract, ok := Lookup(strings.TrimSpace(strings.ToLower(name))); ok {
 		out.State = contract.Owner == OwnerWorkflowState
-		out.Handoff = contract.Owner == OwnerHandoff
 		out.PayloadChunkable = contract.ChunkablePayload
 		out.ChangesFiles = contract.Supports(CapabilityFileChange)
 	}

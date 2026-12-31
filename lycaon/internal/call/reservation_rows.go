@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -23,15 +22,14 @@ type Presence interface {
 	WorkerReleased(ctx context.Context, sessionID string, targets []agentpresence.Target)
 }
 
-// ReservationRows applies writes to the path_reservations relation as the
-// handoff tools do: an insert reserves and a delete releases.
+// ReservationRows applies writes to the path_reservations relation: an insert
+// reserves and a delete releases.
 type ReservationRows struct {
 	calls    *SQLManager
 	presence Presence
 }
 
-// NewReservationRows binds the relation's writes to the reservations that the
-// handoff tools use.
+// NewReservationRows binds the relation's writes to the reservations of calls.
 func NewReservationRows(calls *SQLManager, presence Presence) *ReservationRows {
 	return &ReservationRows{calls: calls, presence: presence}
 }
@@ -84,7 +82,7 @@ func (p ReservationRowPreparer) Prepare(ctx context.Context, _ recordcommits.Com
 	if job == "" {
 		return nil, notOwnReservation(requests[0])
 	}
-	session := handoffSessionID(nil, p.Tool)
+	session := reservationSession(p.Tool.Identity)
 	scope, err := p.Rows.calls.folders(ctx, session, job)
 	if err != nil {
 		return nil, reservationRefusal(requests[0], err)
@@ -115,6 +113,16 @@ func (p ReservationRowPreparer) Prepare(ctx context.Context, _ recordcommits.Com
 	return out, nil
 }
 
+// reservationSession is the session whose workers share the holds.
+func reservationSession(id tools.InvocationIdentity) string {
+	for _, session := range []string{id.HandoffSessionID, id.ParentSessionID, id.SessionID} {
+		if session = strings.TrimSpace(session); session != "" {
+			return session
+		}
+	}
+	return ""
+}
+
 func requestedPath(r recordrelations.WriteRequest) string {
 	row := r.Values
 	if r.Op == recordrelations.RequestDelete {
@@ -129,8 +137,7 @@ func notOwnReservation(r recordrelations.WriteRequest) error {
 }
 
 // reservationRefusal makes a decision of the reservations one about its row,
-// under the code that the handoff tools give it. An error that decides nothing
-// stays as it is.
+// under its own code. An error that decides nothing stays as it is.
 func reservationRefusal(r recordrelations.WriteRequest, err error) error {
 	for _, decided := range []error{ErrPathEscape, ErrSessionNotFound} {
 		if errors.Is(err, decided) {
@@ -238,14 +245,20 @@ func (s *ReservationRows) Committed(ctx context.Context, c recordcommits.Commit,
 	}
 }
 
+// The names that a person's approval rules use for each operation.
+const (
+	reserveRuleName = "handoff_reserve"
+	releaseRuleName = "handoff_release"
+)
+
 // Act subjects each path to the approval rule for its operation.
 func (*ReservationRows) Act(r recordrelations.WriteRequest) (string, map[string]any, error) {
 	args := map[string]any{"paths": []any{requestedPath(r)}}
 	switch r.Operation {
 	case "path_reservations.reserve":
-		return toolcontract.ToolHandoffReserve, args, nil
+		return reserveRuleName, args, nil
 	case "path_reservations.release":
-		return toolcontract.ToolHandoffRelease, args, nil
+		return releaseRuleName, args, nil
 	default:
 		return "", nil, &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: string(recordrelations.ReasonUnknownOperation)}
 	}

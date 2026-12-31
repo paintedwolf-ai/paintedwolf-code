@@ -552,7 +552,6 @@ var (
 	SourceVersionRequired                       = Code{"SOURCE_VERSION_REQUIRED", api.ToolResultUiVisibilityBenign}
 	SourceVersionUnavailable                    = Code{"SOURCE_VERSION_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SpecPostureDelegationForbidden              = Code{"SPEC_POSTURE_DELEGATION_FORBIDDEN", api.ToolResultUiVisibilityNormal}
-	SpecPostureHandoffForbidden                 = Code{"SPEC_POSTURE_HANDOFF_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	SpecPostureImplementForbidden               = Code{"SPEC_POSTURE_IMPLEMENT_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	SpecPostureNotApproved                      = Code{"SPEC_POSTURE_NOT_APPROVED", api.ToolResultUiVisibilityNormal}
 	SpecPosturePhaseSkipped                     = Code{"SPEC_POSTURE_PHASE_SKIPPED", api.ToolResultUiVisibilityNormal}

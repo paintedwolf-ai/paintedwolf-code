@@ -320,6 +320,10 @@
     "paintedwolf.repo_map_no_files": {
       "version": 1,
       "summary": "A directory map found no entries in its scope."
+    },
+    "paintedwolf.tool_is_handoff": {
+      "version": 1,
+      "summary": "Host fact of type bool; no observation was declared."
     }
   },
   "vocabularies": {
@@ -352,7 +356,6 @@
       "paintedwolf.high_risk_tool": [
         "paintedwolf.tool_is_state",
         "paintedwolf.tool_is_delegation",
-        "paintedwolf.tool_is_handoff",
         "paintedwolf.tool_is_task"
       ],
       "paintedwolf.nested_under": [
@@ -736,7 +739,11 @@
       ],
       "paintedwolf.verify_has_command": [
         "paintedwolf.rejection_code"
-      ]
+      ],
+      "paintedwolf.tool_is_handoff": {
+        "content_contract": "paintedwolf.tool_is_handoff",
+        "version": 1
+      }
     },
     "tools": {
       "chmod": [
@@ -888,7 +895,7 @@
         "fanout_plan"
       ],
       "handoff_init": [
-        "handoff_reserve"
+        "command"
       ],
       "handoff_health": [
         "pack_board"
@@ -935,6 +942,15 @@
       ],
       "held_stop": [
         "command"
+      ],
+      "handoff_reserve": [
+        "command"
+      ],
+      "handoff_release": [
+        "command"
+      ],
+      "handoff_release_all": [
+        "command"
       ]
     },
     "workflow_terms": {
@@ -967,6 +983,9 @@
       ],
       "file_modified_since_base": [
         "delegation_closeout_complete"
+      ],
+      "tool_is_handoff": [
+        "tool_is_delegation"
       ]
     },
     "anchors": {

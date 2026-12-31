@@ -3175,12 +3175,6 @@
       "emit": "rule:spec",
       "summary": "Delegation waits for the handoff of the approved plan"
     },
-    "SPEC_POSTURE_HANDOFF_FORBIDDEN": {
-      "branch_instruction": "Advance through the remaining blueprint workflow phases before handoff",
-      "category": "recoverable",
-      "emit": "rule:spec",
-      "summary": "Handoff tools blocked until plan workflow milestones are met"
-    },
     "SPEC_POSTURE_IMPLEMENT_FORBIDDEN": {
       "branch_instruction": "Stay in spec posture phases until the plan is approved and handed off",
       "category": "recoverable",

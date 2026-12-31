@@ -94,6 +94,18 @@ fallback_title_keys:
   - refs
 
 retired_tools:
+  handoff_release:
+    label: "Release files"
+    title_keys: [paths]
+    activity: {headline: "coordinating", salience: incidental, role: coordination}
+  handoff_release_all:
+    label: "Release files"
+    title_keys: []
+    activity: {headline: "coordinating", salience: incidental, role: coordination}
+  handoff_reserve:
+    label: "Reserve files"
+    title_keys: [paths]
+    activity: {headline: "coordinating", salience: incidental, role: coordination}
   held_result:
     label: "Read held result"
     title_fallback: "Held tool call"
@@ -341,18 +353,6 @@ tools:
     title_keys: [pattern, path]
     activity: {headline: "searching codebase", salience: supporting, role: investigation}
     noun: pattern
-  handoff_release:
-    label: "Release files"
-    title_keys: [paths]
-    activity: {headline: "coordinating", salience: incidental, role: coordination}
-  handoff_release_all:
-    label: "Release files"
-    title_keys: []
-    activity: {headline: "coordinating", salience: incidental, role: coordination}
-  handoff_reserve:
-    label: "Reserve files"
-    title_keys: [paths]
-    activity: {headline: "coordinating", salience: incidental, role: coordination}
   jq:
     label: "Query JSON"
     running_label: "Querying JSON…"

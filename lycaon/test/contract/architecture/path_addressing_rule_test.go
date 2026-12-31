@@ -99,8 +99,6 @@ var noneClassifiedPathArgs = map[string]bool{
 	"complete_leg/coverage_review.assessments.cited_evidence.path": false,
 	"complete_leg/findings.path":                                   false,
 	"fanout_plan/legs.scope.paths":                                 false,
-	"handoff_release/paths":                                        false,
-	"handoff_reserve/paths":                                        false,
 	"preview_overlay/path":                                         false,
 	"promote_overlay/resolutions.path":                             false,
 	"scan_query/selector.paths":                                    false,

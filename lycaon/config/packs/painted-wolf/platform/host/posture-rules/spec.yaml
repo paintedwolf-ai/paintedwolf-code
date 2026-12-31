@@ -46,31 +46,6 @@ rules:
         plan_milestone: handoff
         message: hand off the approved plan first; until then only task starts workers
 
-  - id: spec_posture_handoff_not_approved
-    when:
-      session_is_agent_mode: true
-      posture_is: spec
-      tool_is_handoff: true
-      plan_awaiting_approval: true
-    then:
-      deny:
-        code: SPEC_POSTURE_NOT_APPROVED
-        plan_milestone: handoff
-        message: obtain plan approval before handing off to implement
-
-  - id: spec_posture_handoff_early
-    when:
-      session_is_agent_mode: true
-      posture_is: spec
-      tool_is_handoff: true
-      handoff_not_ready: true
-      plan_awaiting_approval: false
-    then:
-      deny:
-        code: SPEC_POSTURE_HANDOFF_FORBIDDEN
-        plan_milestone: handoff
-        message: hand off once the plan is complete and approved
-
   - id: spec_posture_task_forbidden_awaiting_approval
     when:
       posture_is: spec

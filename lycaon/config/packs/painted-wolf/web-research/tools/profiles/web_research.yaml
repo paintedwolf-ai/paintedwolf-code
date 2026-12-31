@@ -29,7 +29,6 @@ deny_tools:
   - git_*
   - plan_from_blueprint
   - state_*
-  - handoff_*
   - scan_pack
   - task
 wait_conditions: [http_ready, port_ready]

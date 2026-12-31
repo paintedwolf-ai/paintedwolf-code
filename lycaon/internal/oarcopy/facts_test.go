@@ -225,7 +225,6 @@ func TestDiagnosticFactsFromDataNeverClassifiesOrForwardsToolProperties(t *testi
 		"paintedwolf.tool_is_state",
 		"paintedwolf.tool_is_delegation",
 		"paintedwolf.tool_is_python",
-		"paintedwolf.tool_is_handoff",
 	} {
 		if val, exists := diag[fact]; exists {
 			t.Errorf("DiagnosticFactsFromData leaked tool property %s = %#v", fact, val)

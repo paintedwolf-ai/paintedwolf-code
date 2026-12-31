@@ -5,6 +5,6 @@
 
 When a tool call is blocked in **spec posture**, read the compact block — `Cause:` / `Fix:` / `Code:` — and branch on **`Code:`**; never infer meaning from free-form error text. Other rejects are `Rejected:` / `Fix:` / `Code:`.
 
-Common codes: `SPEC_POSTURE_DELEGATION_FORBIDDEN`, `SPEC_POSTURE_STUB_REQUIRED`, `SPEC_POSTURE_STATE_FORBIDDEN`, `SPEC_POSTURE_HANDOFF_FORBIDDEN`, `SPEC_POSTURE_NOT_APPROVED`.
+Common codes: `SPEC_POSTURE_DELEGATION_FORBIDDEN`, `SPEC_POSTURE_STUB_REQUIRED`, `SPEC_POSTURE_STATE_FORBIDDEN`, `SPEC_POSTURE_NOT_APPROVED`.
 
 After completed host tool invocations, read appended **`>>>` Tool feedback** banners. Branch on **`Code:`** — especially `WORKFLOW_GATE_BLOCKED` (read the full rendered block, not just the code line).

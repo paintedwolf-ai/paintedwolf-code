@@ -928,7 +928,6 @@ var (
 	KeyToolDiscoveryHasMore                     = NewFactKey[bool]("paintedwolf.tool_discovery_has_more", oarcore.TypeBool)
 	KeyToolDiscoveryStatus                      = NewFactKey[string]("paintedwolf.tool_discovery_status", oarcore.TypeString)
 	KeyToolIsDelegation                         = NewFactKey[bool]("paintedwolf.tool_is_delegation", oarcore.TypeBool)
-	KeyToolIsHandoff                            = NewFactKey[bool]("paintedwolf.tool_is_handoff", oarcore.TypeBool)
 	KeyToolIsProgram                            = NewFactKey[bool]("paintedwolf.tool_is_program", oarcore.TypeBool)
 	KeyToolIsPython                             = NewFactKey[bool]("paintedwolf.tool_is_python", oarcore.TypeBool)
 	KeyToolIsState                              = NewFactKey[bool]("paintedwolf.tool_is_state", oarcore.TypeBool)

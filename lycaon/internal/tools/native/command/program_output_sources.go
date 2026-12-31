@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command/messagereads"
-	"github.com/lycaon/lycaon/internal/tools/native/command/outputwindow"
 )
 
 func resolveOutputMappings(ctx context.Context, recorder *invocation.SQLRecorder, run *programRun, mappings []toolcontract.StreamSourceMapping, streamLen int64) *commandprogram.MappingBuffer {

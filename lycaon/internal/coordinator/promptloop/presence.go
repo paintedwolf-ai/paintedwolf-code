@@ -34,14 +34,6 @@ func (p callPresence) Landed(documents []agentpresence.Document) {
 	p.tracker.IntentsLanded(p.ctx, p.call, documents)
 }
 
-func (p callPresence) Reserved(targets []agentpresence.Target) {
-	p.tracker.WorkerReserved(p.ctx, p.call.SessionID, targets)
-}
-
-func (p callPresence) Released(targets []agentpresence.Target) {
-	p.tracker.WorkerReleased(p.ctx, p.call.SessionID, targets)
-}
-
 // recordReturnedText reports the text a successful call returned to the model.
 func (l *toolInvocations) recordReturnedText(ctx context.Context, sessionID string, tc api.ToolCall, run toolInvocation) {
 	if l.Deps.AgentPresence == nil || !run.succeeded() || len(run.captures.sourceReads) == 0 {

@@ -196,7 +196,4 @@ var schemaOnlyTools = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "workflow_persist", Reason: "workflow tool; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "ask_user", Reason: "coordinator ask_user; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "state_start", Reason: "workflow state tool; registered at serve boot"},
-	{Call: "check", Finding: "violation", Key: "handoff_release", Reason: "sibling worker coordination; registered at serve boot"},
-	{Call: "check", Finding: "violation", Key: "handoff_release_all", Reason: "sibling worker coordination; registered at serve boot"},
-	{Call: "check", Finding: "violation", Key: "handoff_reserve", Reason: "sibling worker coordination; registered at serve boot"},
 }

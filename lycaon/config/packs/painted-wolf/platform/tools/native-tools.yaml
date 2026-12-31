@@ -73,9 +73,6 @@ multi_root:
     - update_progress
     - request_decision
     - message_coordinator
-    - handoff_reserve
-    - handoff_release
-    - handoff_release_all
     - workflow_compose
     - workflow_compose_from_template
     - workflow_catalog_summaries
@@ -495,9 +492,6 @@ approval_reversibility:
   capture_page: recoverable
   fetch_url: recoverable
   fanout_plan: reversible
-  handoff_release: reversible
-  handoff_release_all: reversible
-  handoff_reserve: reversible
   instruct_worker: recoverable
   measure_page: recoverable
   pack_board: reversible
@@ -565,9 +559,6 @@ owner:
   capture_page: browser
   fanout_plan: blueprints
   fetch_url: web_research
-  handoff_release: handoff
-  handoff_release_all: handoff
-  handoff_reserve: handoff
   instruct_worker: workers
   measure_page: browser
   pack_board: board
@@ -635,9 +626,6 @@ batch_policy:
   capture_page: serial
   fetch_url: same_tool
   fanout_plan: serial
-  handoff_release: serial
-  handoff_release_all: serial
-  handoff_reserve: serial
   instruct_worker: serial
   measure_page: serial
   pack_board: serial
@@ -725,9 +713,6 @@ lifecycle:
   capture_page: effect_attempt
   fetch_url: effect_attempt
   fanout_plan: db_transaction
-  handoff_release: db_transaction
-  handoff_release_all: db_transaction
-  handoff_reserve: db_transaction
   instruct_worker: durable_job
   measure_page: effect_attempt
   pack_board: read_only

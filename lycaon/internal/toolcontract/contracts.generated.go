@@ -14,37 +14,32 @@ var compiledContracts = map[string]Contract{
 	"complete_leg":                   {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
 	"copy":                           {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"delete":                         {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
-	"diff":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, DetachAfterBudget: true, BoundedInProcess: true},
+	"diff":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
 	"edit":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true, SecretReferenceSurface: SecretSurfaceFile, SecretReferenceArgs: []string{"old_string", "new_string"}},
 	"extract_archive":                {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"fanout_plan":                    {Owner: "blueprints", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
 	"fetch_url":                      {Owner: "web_research", Reversibility: ReversibilityRecoverable, Batch: BatchSameTool, BatchOptInArg: "parallel", BatchConcurrencyLimit: 4, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true},
-	"find":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, DetachAfterBudget: true, BoundedInProcess: true, PaginatedArguments: []string{"offset", "max_results"}},
-	"git_blame":                      {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, DetachAfterBudget: true, BoundedInProcess: true},
-	"git_branches":                   {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, DetachAfterBudget: true, BoundedInProcess: true},
+	"find":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "max_results"}},
+	"git_blame":                      {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
+	"git_branches":                   {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
 	"git_checkout":                   {Owner: "git", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, SessionScope: SessionScopeAddressed, BoundedInProcess: true},
 	"git_commit":                     {Owner: "git", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, BoundedInProcess: true},
-	"git_compare":                    {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, DetachAfterBudget: true, BoundedInProcess: true},
-	"git_diff":                       {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, DetachAfterBudget: true, BoundedInProcess: true, PaginatedArguments: []string{"offset", "limit", "paths"}},
-	"git_log":                        {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, DetachAfterBudget: true, BoundedInProcess: true},
+	"git_compare":                    {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
+	"git_diff":                       {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "limit", "paths"}},
+	"git_log":                        {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
 	"git_merge":                      {Owner: "git", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, SessionScope: SessionScopeAddressed, BoundedInProcess: true},
-	"git_ref":                        {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, DetachAfterBudget: true, BoundedInProcess: true},
+	"git_ref":                        {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
 	"git_restore":                    {Owner: "git", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
-	"git_show":                       {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, DetachAfterBudget: true, BoundedInProcess: true},
+	"git_show":                       {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
 	"git_stash":                      {Owner: "git", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, SessionScope: SessionScopeAddressed, BoundedInProcess: true},
-	"git_stash_list":                 {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, DetachAfterBudget: true, BoundedInProcess: true},
-	"git_status":                     {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, DetachAfterBudget: true, BoundedInProcess: true, PaginatedArguments: []string{"offset", "limit", "paths"}},
-	"grep":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, DetachAfterBudget: true, BoundedInProcess: true, PaginatedArguments: []string{"offset", "max_matches"}},
-	"handoff_release":                {Owner: "handoff", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
-	"handoff_release_all":            {Owner: "handoff", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
-	"handoff_reserve":                {Owner: "handoff", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
-	"held_result":                    {Owner: "held_calls", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true},
-	"held_stop":                      {Owner: "held_calls", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true},
+	"git_stash_list":                 {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
+	"git_status":                     {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "limit", "paths"}},
+	"grep":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "max_matches"}},
 	"http_request":                   {Owner: "outbound_http", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityDirectIP | CapabilityLoopbackConnect, SocketArg: "unix_socket", SecretReferenceSurface: SecretSurfaceHTTPRequest},
 	"instruct_worker":                {Owner: "workers", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDurableJob, Capabilities: 0, AskAllowed: true},
 	"jq":                             {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "limit"}},
 	"jq_edit":                        {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true, SecretReferenceSurface: SecretSurfaceFile, SecretReferenceArgs: []string{"vars"}},
-	"list_dir":                       {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, DetachAfterBudget: true, BoundedInProcess: true, PaginatedArguments: []string{"offset", "max_entries"}},
+	"list_dir":                       {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "max_entries"}},
 	"measure_page":                   {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityLoopbackConnect},
 	"message_coordinator":            {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
 	"mkdir":                          {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
@@ -85,8 +80,6 @@ var compiledContracts = map[string]Contract{
 	"stat":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
 	"state_start":                    {Owner: "workflow_state", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
 	"submit_verdict":                 {Owner: "workflow_verdicts", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
-	"summarize":                      {Owner: "summarization", Reversibility: ReversibilityReversible, Batch: BatchSameTool, BatchConcurrencyLimit: 4, Order: TurnOrderLate, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true, DetachAfterBudget: true},
-	"survey_repo":                    {Owner: "survey", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true, DetachAfterBudget: true},
 	"task":                           {Owner: "workers", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDurableJob, Capabilities: 0, AskAllowed: true},
 	"terminal_close":                 {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
 	"terminal_open":                  {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityHostResource | CapabilitySocket | CapabilityLocalListen | CapabilityLoopbackConnect | CapabilityWriteRoot | CapabilityReadPath | CapabilityPackageExecution, SecretReferenceSurface: SecretSurfaceTerminal},
@@ -99,7 +92,7 @@ var compiledContracts = map[string]Contract{
 	"wait":                           {Owner: "loop_wake", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: CapabilityLoopbackConnect, AskAllowed: true},
 	"watch":                          {Owner: "watches", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: CapabilityLoopbackConnect, AskAllowed: true},
 	"watch_control":                  {Owner: "watches", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
-	"wc":                             {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, DetachAfterBudget: true, BoundedInProcess: true},
+	"wc":                             {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
 	"web_search":                     {Owner: "web_research", Reversibility: ReversibilityRecoverable, Batch: BatchSameTool, BatchOptInArg: "parallel", BatchConcurrencyLimit: 4, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true},
 	"worker_cancel":                  {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true},
 	"worker_history":                 {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
@@ -146,11 +139,6 @@ const (
 	ToolGitStashList                = "git_stash_list"
 	ToolGitStatus                   = "git_status"
 	ToolGrep                        = "grep"
-	ToolHandoffRelease              = "handoff_release"
-	ToolHandoffReleaseAll           = "handoff_release_all"
-	ToolHandoffReserve              = "handoff_reserve"
-	ToolHeldResult                  = "held_result"
-	ToolHeldStop                    = "held_stop"
 	ToolHttpRequest                 = "http_request"
 	ToolInstructWorker              = "instruct_worker"
 	ToolJq                          = "jq"
@@ -196,8 +184,6 @@ const (
 	ToolStat                        = "stat"
 	ToolStateStart                  = "state_start"
 	ToolSubmitVerdict               = "submit_verdict"
-	ToolSummarize                   = "summarize"
-	ToolSurveyRepo                  = "survey_repo"
 	ToolTask                        = "task"
 	ToolTerminalClose               = "terminal_close"
 	ToolTerminalOpen                = "terminal_open"
@@ -232,8 +218,6 @@ const (
 	OwnerFilesystem       = "filesystem"
 	OwnerFindings         = "findings"
 	OwnerGit              = "git"
-	OwnerHandoff          = "handoff"
-	OwnerHeldCalls        = "held_calls"
 	OwnerLoopWake         = "loop_wake"
 	OwnerOutboundHttp     = "outbound_http"
 	OwnerProcesses        = "processes"
@@ -243,8 +227,6 @@ const (
 	OwnerSessions         = "sessions"
 	OwnerSkills           = "skills"
 	OwnerSourceLedger     = "source_ledger"
-	OwnerSummarization    = "summarization"
-	OwnerSurvey           = "survey"
 	OwnerTerminals        = "terminals"
 	OwnerToolSurface      = "tool_surface"
 	OwnerVisual           = "visual"
@@ -257,7 +239,6 @@ const (
 	OwnerWorkflowVerdicts = "workflow_verdicts"
 	OwnerWorkflows        = "workflows"
 	FamilyCommandJob      = "command_job"
-	FamilyHeldCall        = "held_call"
 	FamilyPage            = "page"
 	FamilyProcesses       = "processes"
 	FamilyTerminal        = "terminal"
@@ -275,7 +256,6 @@ const (
 	ClassExecutionReceipt
 	ClassHeldTerminalView
 	ClassInlineSurvey
-	ClassNextActionTarget
 	ClassOverlayPromote
 	ClassPageView
 	ClassPartialFileChange
@@ -289,8 +269,6 @@ const (
 	ClassSourceExcerptProjection
 	ClassStartsWorkerRound
 	ClassStaticPageTarget
-	ClassSurveyTool
-	ClassTargetedInspection
 	ClassTaskDispatch
 	ClassWorkerLifecycle
 )
@@ -304,12 +282,8 @@ var compiledClasses = map[string]Class{
 	"command_output":      ClassExecutionReceipt | ClassPollsWork,
 	"complete_leg":        ClassEndsWorkerCycle,
 	"edit":                ClassPartialFileChange,
-	"find":                ClassNextActionTarget | ClassSurveyTool,
-	"grep":                ClassNextActionTarget | ClassSurveyTool | ClassTargetedInspection,
-	"held_result":         ClassPollsWork,
 	"instruct_worker":     ClassDelegation | ClassStartsWorkerRound,
 	"jq_edit":             ClassPartialFileChange,
-	"list_dir":            ClassNextActionTarget | ClassSurveyTool,
 	"measure_page":        ClassStaticPageTarget,
 	"pack_board":          ClassInlineSurvey | ClassWorkerLifecycle,
 	"page_open":           ClassPageView | ClassStaticPageTarget,
@@ -318,7 +292,6 @@ var compiledClasses = map[string]Class{
 	"process_list":        ClassProcessControl,
 	"promote_overlay":     ClassOverlayPromote | ClassWorkerLifecycle,
 	"python":              ClassPythonExecution,
-	"read":                ClassNextActionTarget | ClassSurveyTool | ClassTargetedInspection,
 	"recall":              ClassSourceExcerptProjection,
 	"reject_overlay":      ClassOverlayPromote | ClassWorkerLifecycle,
 	"render_view":         ClassProducesVisual,
@@ -330,8 +303,6 @@ var compiledClasses = map[string]Class{
 	"shelve_overlay":      ClassWorkerLifecycle,
 	"source_history":      ClassSourceExcerptProjection,
 	"submit_verdict":      ClassDefersPhaseExit,
-	"summarize":           ClassNextActionTarget,
-	"survey_repo":         ClassSurveyTool,
 	"task":                ClassStartsWorkerRound | ClassTaskDispatch,
 	"terminal_open":       ClassCommandSurface | ClassExecutionReceipt | ClassHeldTerminalView | ClassProducesVisual,
 	"terminal_read":       ClassExecutionReceipt | ClassPollsWork,
@@ -353,11 +324,10 @@ var compiledClassMembers = map[Class][]string{
 	ClassExecutionReceipt:        {"command", "terminal_open", "command_output", "terminal_read"},
 	ClassHeldTerminalView:        {"terminal_open", "terminal_snapshot"},
 	ClassInlineSurvey:            {"command", "pack_board"},
-	ClassNextActionTarget:        {"read", "find", "list_dir", "summarize", "grep"},
 	ClassOverlayPromote:          {"preview_overlay", "promote_overlay", "reject_overlay"},
 	ClassPageView:                {"capture_page", "page_open"},
 	ClassPartialFileChange:       {"edit", "replace_lines", "jq_edit", "code_rewrite"},
-	ClassPollsWork:               {"command_output", "terminal_read", "terminal_snapshot", "held_result", "wait"},
+	ClassPollsWork:               {"command_output", "terminal_read", "terminal_snapshot", "wait"},
 	ClassProcessControl:          {"process_list"},
 	ClassProducesVisual:          {"render_view", "capture_page", "terminal_open", "terminal_snapshot"},
 	ClassProgramExecution:        {"command"},
@@ -367,8 +337,6 @@ var compiledClassMembers = map[Class][]string{
 	ClassSourceExcerptProjection: {"recall", "source_history"},
 	ClassStartsWorkerRound:       {"task", "instruct_worker"},
 	ClassStaticPageTarget:        {"page_open", "measure_page"},
-	ClassSurveyTool:              {"list_dir", "find", "grep", "read", "survey_repo"},
-	ClassTargetedInspection:      {"grep", "read"},
 	ClassTaskDispatch:            {"task"},
 	ClassWorkerLifecycle:         {"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay", "wait", "answer_decision", "pack_board", "worker_history"},
 }
@@ -376,10 +344,6 @@ var compiledClassMembers = map[Class][]string{
 var compiledFamilies = map[string][]string{
 	"command_job": {
 		"command_output",
-	},
-	"held_call": {
-		"held_result",
-		"held_stop",
 	},
 	"page": {
 		"page_act",
@@ -452,21 +416,9 @@ var compiledGrantIdentityNeutralArgs = map[string][]string{
 	},
 }
 
-var compiledRootlessCallArgs = map[string][]string{
-	"summarize": {
-		"content",
-		"task",
-	},
-}
-
 var compiledResourceImplied = map[string][]string{
 	"command_jobs": {
 		"command_output",
-		"wait",
-	},
-	"held_calls": {
-		"held_result",
-		"held_stop",
 		"wait",
 	},
 	"pages": {
@@ -530,11 +482,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"git_stash_list":                 MultiRootPathConsume,
 	"git_status":                     MultiRootPathConsume,
 	"grep":                           MultiRootDiscovery,
-	"handoff_release":                MultiRootNone,
-	"handoff_release_all":            MultiRootNone,
-	"handoff_reserve":                MultiRootNone,
-	"held_result":                    MultiRootNone,
-	"held_stop":                      MultiRootNone,
 	"http_request":                   MultiRootNone,
 	"instruct_worker":                MultiRootNone,
 	"jq":                             MultiRootPathConsume,
@@ -580,8 +527,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"stat":                           MultiRootPathConsume,
 	"state_start":                    MultiRootNone,
 	"submit_verdict":                 MultiRootNone,
-	"summarize":                      MultiRootDiscovery,
-	"survey_repo":                    MultiRootDiscovery,
 	"task":                           MultiRootNone,
 	"terminal_close":                 MultiRootNone,
 	"terminal_open":                  MultiRootCommand,
@@ -651,7 +596,12 @@ var compiledRetirements = map[string]Retirement{
 	"git_status":                  {Successors: []string{"command"}},
 	"grep":                        {Successors: []string{"command"}},
 	"handoff_health":              {Successors: []string{"pack_board"}},
-	"handoff_init":                {Successors: []string{"handoff_reserve"}},
+	"handoff_init":                {Successors: []string{"command"}},
+	"handoff_release":             {Successors: []string{"command"}},
+	"handoff_release_all":         {Successors: []string{"command"}},
+	"handoff_reserve":             {Successors: []string{"command"}},
+	"held_result":                 {Successors: []string{"command"}},
+	"held_stop":                   {Successors: []string{"command"}},
 	"http_request":                {Successors: []string{"command"}},
 	"jq":                          {Successors: []string{"command"}},
 	"jq_edit":                     {Successors: []string{"command"}},
@@ -673,7 +623,9 @@ var compiledRetirements = map[string]Retirement{
 	"state_close":                 {ContentContract: "paintedwolf.workflow_run_exit"},
 	"state_query":                 {ContentContract: "paintedwolf.workflow_run_context"},
 	"state_update":                {Successors: []string{"workflow_advance", "workflow_transition"}},
+	"summarize":                   {Successors: []string{"command"}},
 	"surface_note":                {ContentContract: "paintedwolf.markdown_note"},
+	"survey_repo":                 {Successors: []string{"command"}},
 	"verify":                      {Successors: []string{"command"}},
 	"wc":                          {Successors: []string{"command"}},
 	"workflow_user_feedback":      {ContentContract: "paintedwolf.workflow_run_context"},

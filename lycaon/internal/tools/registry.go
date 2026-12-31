@@ -686,10 +686,6 @@ type PresenceReporter interface {
 	Approved()
 	// Landed names the document revisions the call's mutations produced.
 	Landed(documents []agentpresence.Document)
-	// Reserved records paths a worker reserved before drafting them.
-	Reserved(targets []agentpresence.Target)
-	// Released drops a worker's reservations; no targets releases them all.
-	Released(targets []agentpresence.Target)
 }
 
 // ActiveRootPath returns the on-disk path for the session's active workspace root.

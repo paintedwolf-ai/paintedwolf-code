@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/browser/renderhandle"
-	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/credentialstore"
@@ -175,12 +174,6 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 	}
 	if err := workflow.RegisterPersistTool(reg, persister); err != nil {
 		contractcheck.FailErr(t, "workflow.RegisterPersistTool failed", err)
-	}
-
-	if err := call.RegisterHandoffTools(reg, call.HandoffToolDeps{
-		Calls: call.NewSQLManager(sqlDB),
-	}); err != nil {
-		contractcheck.FailErr(t, "call.RegisterHandoffTools failed", err)
 	}
 }
 

@@ -22,7 +22,6 @@ type InvocationFacts struct {
 	ToolIsPython                    bool
 	ToolIsProgram                   bool
 	ToolPayloadChunkable            bool
-	ToolIsHandoff                   bool
 	ToolChangesFiles                bool
 	CommandNotArgv                  bool
 	HTTPRequestWebPage              bool
