@@ -273,7 +273,7 @@ func (s *MergeService) assessChildRebases(ctx context.Context, chat ChatResults,
 		}
 		assessment, aerr := s.assessChildRebase(ctx, after, child)
 		if aerr != nil {
-			return nil, nil, aerr
+			return nil, nil, fmt.Errorf("rebase carrying result %s: %w", child.ID, aerr)
 		}
 		if len(assessment.Conflicts) > 0 {
 			outcome.Status = api.WorkerMergeStatusRebasing

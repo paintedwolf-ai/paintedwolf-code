@@ -120,7 +120,11 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 	// Checkpoint-backed views publish directly; baseline-backed branches capture their delta.
 	// A budget-exceeded overlay stays unsealed for review.
 	if strings.TrimSpace(task.WorkspaceOverlayPath) == "" {
-		checkpointID, err = workspace.PublishBranchCheckpoint(ctx, task.WorkspaceStateRoot, task.WorkspaceRoot)
+		settled, err := b.settledCheckpoints(ctx, task.ProjectID, task.ParentSessionID)
+		if err != nil {
+			return branchCompletion{}, fmt.Errorf("worker %s: read settled checkpoints: %w", task.ID, err)
+		}
+		checkpointID, err = workspace.PublishBranchCheckpoint(ctx, task.WorkspaceStateRoot, task.WorkspaceRoot, settled)
 		if err != nil {
 			return branchCompletion{}, fmt.Errorf("worker %s: publish checkpoint: %w", task.ID, err)
 		}
@@ -229,7 +233,13 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask, v
 			// keep the folder on disk and record the observed changes.
 			return keptChanges{changes: changes, held: true}
 		}
-		id, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceStateRoot, task.WorkspaceRoot)
+		settled, settledErr := b.settledCheckpoints(ctx, task.ProjectID, task.ParentSessionID)
+		var id string
+		if settledErr != nil {
+			err = settledErr
+		} else {
+			id, err = workspace.PublishBranchCheckpoint(ctx, task.WorkspaceStateRoot, task.WorkspaceRoot, settled)
+		}
 		if err == nil && id == "" {
 			err = fmt.Errorf("worker %s has changes without a checkpoint publisher", task.ID)
 		}

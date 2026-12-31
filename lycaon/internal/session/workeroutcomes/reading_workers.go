@@ -178,7 +178,13 @@ func readJob(ctx context.Context, req ReadParentRequest, jobID string) (*api.Wor
 		return nil, nil
 	}
 	job, _, err := req.Ledger.ReadTask(ctx, jobID)
-	return job, err
+	if err != nil {
+		return nil, err
+	}
+	if job != nil && job.WorkspaceKind == api.WorkerWorkspaceKindUnreadable {
+		return nil, fmt.Errorf("%w: job %s has unreadable stored assignment or result", ErrResultStandingUnknown, jobID)
+	}
+	return job, nil
 }
 
 // reportHoldingJobs lists a worker's unaccounted results that a final report

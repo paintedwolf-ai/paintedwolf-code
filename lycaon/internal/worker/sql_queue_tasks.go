@@ -124,7 +124,11 @@ func (r *TaskReads) Get(jobID string) (*api.WorkerTask, bool) {
 func (r *TaskReads) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, sqlQueueGetTimeout)
 	defer cancel()
-	return r.store.readTask(ctx, jobID)
+	task, ok, err := r.store.readTask(ctx, jobID)
+	if err == nil && ok && task != nil && r.branches != nil {
+		r.branches.decorateTask(task)
+	}
+	return task, ok, err
 }
 
 func (r *TaskReads) AttemptsSpent(ctx context.Context, jobID string) (int, bool, error) {

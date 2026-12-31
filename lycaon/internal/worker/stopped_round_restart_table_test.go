@@ -31,7 +31,7 @@ func TestStoppedRoundPreservesKeptChangesAcrossRestartAndUnreadableStop(t *testi
 			name:           "running_without_changes",
 			initialStatus:  api.WorkerStatusRunning,
 			checkpointID:   "",
-			wantMergeState: "",
+			wantMergeState: api.WorkerMergeStatusAborted,
 		},
 		{
 			name:           "held_for_decision_with_kept_changes",

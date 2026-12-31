@@ -1526,8 +1526,8 @@ func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.
 	testutil.FailErr(t, "settle after plan_forbid_job_update", f.queue.SettleLeftHeldJobs(ctx))
 	w, err = f.records.Worker(ctx, f.coord, planned.WorkerID)
 	testutil.FailErr(t, "read planned worker after committed start", err)
-	if !strings.Contains(w.Charter.SharedContext, "committed updated goal") {
-		t.Fatalf("planned worker charter after committed start = %q, want substring %q", w.Charter.SharedContext, "committed updated goal")
+	if w.Charter.Supplement == nil || !strings.Contains(w.Charter.Supplement.Goal, "committed updated goal") {
+		t.Fatalf("planned worker charter after committed start = %+v, want supplement goal containing %q", w.Charter, "committed updated goal")
 	}
 	rounds, err = f.records.Rounds(ctx, f.coord, planned.WorkerID)
 	testutil.FailErr(t, "read planned worker rounds after commit", err)

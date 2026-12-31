@@ -244,12 +244,21 @@ func BranchProcessRecorder(branchRoot string) func(pid int) error {
 
 // PublishBranchCheckpoint publishes a branch's private changes under the adapter's barrier. It runs at
 // worker completion. An empty ID without an error selects baseline capture for an earlier format.
-func PublishBranchCheckpoint(ctx context.Context, stateRoot, branchRoot string) (string, error) {
+// When settled is non-nil, the publication chains onto the branch's last settled checkpoint (if any).
+func PublishBranchCheckpoint(ctx context.Context, stateRoot, branchRoot string, settled ...SettledCheckpoint) (string, error) {
 	view, handled, err := branchCaptureView(ctx, stateRoot, branchRoot)
 	if err != nil || !handled {
 		return "", err
 	}
-	return publishLayeredCheckpoint(ctx, branchRoot, view, fmt.Sprintf("%s-%s", view.viewID, uuid.NewString()[:8]), "")
+	var parents []string
+	if len(settled) > 0 && settled[0] != nil {
+		if prev, err := lastHeldCheckpoint(branchRoot, settled[0]); err != nil {
+			return "", err
+		} else if prev != "" {
+			parents = []string{prev}
+		}
+	}
+	return publishLayeredCheckpoint(ctx, branchRoot, view, fmt.Sprintf("%s-%s", view.viewID, uuid.NewString()[:8]), "", parents)
 }
 
 // branchCaptureView finds the view a branch's checkpoint is captured through, reopening one that an
@@ -284,7 +293,7 @@ func branchCaptureView(ctx context.Context, stateRoot, branchRoot string) (view 
 // leaves a begun phase that recovery treats as interrupted, and only a committed transition names
 // the checkpoint a worker can rebuild from. The branch metadata then points promotion at it.
 // contentDigest, when set, is the only content that may stand under checkpointID.
-func publishLayeredCheckpoint(ctx context.Context, branchRoot string, view *branchLayeredView, checkpointID, contentDigest string) (string, error) {
+func publishLayeredCheckpoint(ctx context.Context, branchRoot string, view *branchLayeredView, checkpointID, contentDigest string, parents []string) (string, error) {
 	if err := checkMaterializedRepositories(branchRoot, view); err != nil {
 		return "", err
 	}
@@ -292,7 +301,7 @@ func publishLayeredCheckpoint(ctx context.Context, branchRoot string, view *bran
 	if err := coordinator.RecordTransition(view.workerID, view.viewID, recovery.PhasePublication, recovery.StateBegin, checkpointID, publishOperation, nil, false); err != nil {
 		return "", err
 	}
-	result, err := publishWithPrivateGit(ctx, view, checkpointID, contentDigest)
+	result, err := publishWithPrivateGit(ctx, view, checkpointID, contentDigest, parents)
 	if err != nil {
 		_, stateErr := view.services.coordinator.RecordCheckpointFailure(view.viewID, checkpointID, adapter.ReasonBarrierFailed, err.Error())
 		return "", errors.Join(err, stateErr, coordinator.RecordTransition(view.workerID, view.viewID, recovery.PhasePublication, recovery.StateFailed, checkpointID, publishOperation, nil, false))
@@ -334,14 +343,21 @@ func recordBranchCheckpoint(dir *os.Root, stateRoot string, store *checkpoint.St
 	return writeHeldMeta(dir, meta, replaceRecord)
 }
 
-func publishWithPrivateGit(ctx context.Context, view *branchLayeredView, checkpointID, contentDigest string) (checkpoint.PublishResult, error) {
+func publishWithPrivateGit(ctx context.Context, view *branchLayeredView, checkpointID, contentDigest string, parents []string) (checkpoint.PublishResult, error) {
 	git, err := privateGitSnapshot(ctx, view.services.privateGit, view.viewID, checkpointID, view.services.recovery.CheckpointStore().RootDir())
 	if err != nil {
 		return checkpoint.PublishResult{}, err
 	}
-	return view.publisher.Publish(ctx, checkpoint.PublishRequest{
+	req := checkpoint.PublishRequest{
 		CheckpointID: checkpointID, ContentDigest: contentDigest, Trigger: checkpoint.TriggerWorkerCompletion, PrivateGit: git,
-	})
+		ParentCheckpoints: parents,
+	}
+	if len(parents) > 0 {
+		req.CommitRetention = func(cCtx context.Context, cpID string, blobs, gitObjects []string) error {
+			return view.services.recovery.CommitCheckpointRetention(cCtx, view.workerID, cpID, blobs, gitObjects, parents)
+		}
+	}
+	return view.publisher.Publish(ctx, req)
 }
 
 // Only a missing publication permits looking in the store the host now owns.

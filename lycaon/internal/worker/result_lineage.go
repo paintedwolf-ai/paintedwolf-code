@@ -27,6 +27,20 @@ func (c ChatResults) landed(jobIDs ...string) ChatResults {
 	return c
 }
 
+func (b *BranchService) settledCheckpoints(ctx context.Context, projectID, sessionID string) (workspace.SettledCheckpoint, error) {
+	rows, err := b.store.queries.ListSessionWriteResults(ctx, db.ListSessionWriteResultsParams{SessionID: sessionID, ProjectID: projectID})
+	if err != nil {
+		return nil, err
+	}
+	held := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		if row.CheckpointID != "" {
+			held[row.CheckpointID] = true
+		}
+	}
+	return func(checkpointID string) bool { return held[checkpointID] }, nil
+}
+
 // Lineage reads the chat's write results from their rounds, and from their own
 // branches where they run no round.
 func (b *BranchService) Lineage(ctx context.Context, projectID, sessionID string) (*resultlineage.Lineage, error) {
