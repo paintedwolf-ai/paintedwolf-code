@@ -377,7 +377,12 @@ func TestTheRecordOfAStoppedWorkerNamesItsPipes(t *testing.T) {
 				record := kind.stop(t, f, task)
 
 				affected := slices.Clone(want)
-				if edited {
+				if edited && record.BaseCheckpointID != "" {
+					// The cancel published the edit first, so the record has only what no checkpoint holds.
+					if kept, err := checkpointStore(f).ReadEntryContent(record.BaseCheckpointID, primaryPath); err != nil || string(kept) != "unpromoted edit\n" {
+						t.Fatalf("the checkpoint has %q, %v", kept, err)
+					}
+				} else if edited {
 					affected = append(affected, primaryPath)
 					if !quarantineHolds(t, record.QuarantineDir, "unpromoted edit\n") {
 						t.Fatal("the edit was not kept")
