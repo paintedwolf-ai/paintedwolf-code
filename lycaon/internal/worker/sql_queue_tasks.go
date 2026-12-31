@@ -85,6 +85,14 @@ func (r *TaskReads) ListBySession(ctx context.Context, projectID, sessionID stri
 	return tasks, err
 }
 
+// ReadableBySession lists a coordinator session's jobs without the damaged ones.
+// What is said about their workers has to say that they could not be read.
+func (r *TaskReads) ReadableBySession(ctx context.Context, projectID, sessionID string) ([]api.WorkerTask, error) {
+	tasks, err := r.store.list(ctx, workerListScope{projectID: projectID, sessionID: strings.TrimSpace(sessionID), readableOnly: true})
+	r.branches.decorateWorkspacePreparations(tasks)
+	return tasks, err
+}
+
 // ListByWorkflowRunID returns tasks bound to a workflow run.
 func (r *TaskReads) ListByWorkflowRunID(ctx context.Context, runID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	return r.store.ListByWorkflowRunID(ctx, runID, status...)
@@ -97,7 +105,7 @@ func (r *TaskReads) ListCancellationRequestsByRunID(ctx context.Context, runID s
 // OpenResults reads the pending peers of the worker being previewed. A peer with
 // a job that cannot be read is returned without a handle.
 func (r *TaskReads) OpenResults(ctx context.Context, projectID, sessionID, previewJob string) ([]overlayplan.LatestResult, error) {
-	tasks, err := r.store.list(ctx, workerListScope{projectID: projectID, sessionID: strings.TrimSpace(sessionID), readableOnly: true})
+	tasks, err := r.ReadableBySession(ctx, projectID, sessionID)
 	if err != nil {
 		return nil, err
 	}

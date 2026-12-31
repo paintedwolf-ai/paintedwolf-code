@@ -177,7 +177,7 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 	if s.isWorker && s.workerID == "" {
 		return nil, nil, nil
 	}
-	tasks, err := s.tasks.ListBySession(ctx, s.projectID, sessionID)
+	tasks, err := s.tasks.ReadableBySession(ctx, s.projectID, sessionID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -196,7 +196,7 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 			Cause:     err,
 		}
 	}
-	if len(plan.Entries) == 0 {
+	if len(plan.Entries) == 0 && len(plan.UnreadableWorkers) == 0 {
 		return nil, nil, nil
 	}
 	actor := workerrecords.Actor{
@@ -264,6 +264,24 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 	var gaps []recordrelations.Incomplete
 	top := recordrelations.Topology{IsWorker: s.isWorker, WorkerID: s.workerID}
 	hidden := false
+	named := slices.ContainsFunc(plan.Entries, func(entry api.OverlayMergePlanEntry) bool { return entry.OverlayID == filterOverlay })
+	for _, name := range plan.UnreadableWorkers {
+		if filterOverlay != "" && named {
+			break
+		}
+		w, err := s.records.Resolve(ctx, actor, name)
+		if err != nil {
+			return nil, nil, err
+		}
+		if filterWorker != "" && w.ID != filterWorker {
+			continue
+		}
+		if !top.CanSeeCoordinationRow(recordrelations.OverlayPaths, w.ID, "") {
+			hidden = true
+			continue
+		}
+		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnreadable, Subject: name, Count: 1})
+	}
 	for _, entry := range plan.Entries {
 		id := entry.OverlayID
 		if id == "" || (filterOverlay != "" && id != filterOverlay) {

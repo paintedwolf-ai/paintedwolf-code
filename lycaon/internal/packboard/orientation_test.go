@@ -417,6 +417,14 @@ func TestOverlayMergePlanUnreadDistinctFromEmptyPlan(t *testing.T) {
 	if !foundUnavailable {
 		t.Fatalf("unreadable plan missing unavailable line")
 	}
+
+	// One unreadable worker is named beside the results that could be read.
+	snap.Workers = &api.BoardWorkersSlice{
+		"overlay_merge_plan": &overlayplan.Plan{OverlayMergePlan: api.OverlayMergePlan{UnreadableWorkers: []string{"editor"}}},
+	}
+	if packboard.OverlayMergePlanUnread(snap) || packboard.PulseFingerprint(snap, now) == before {
+		t.Fatal("an unreadable worker hid the plan or left the pulse unchanged")
+	}
 }
 
 func TestFormatScansDetailLinesIncludesLatestAttemptWithoutFindingsByKind(t *testing.T) {
