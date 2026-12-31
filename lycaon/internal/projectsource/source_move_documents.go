@@ -33,7 +33,7 @@ func (e *UnsavedTextError) Unwrap() error { return ErrSourceExists }
 // yet, for the first request and for each repetition.
 func (s *SourceMutationService) admitMove(ctx context.Context, row *sourceMutationRow) error {
 	records := row.Plan.ledgerInputs(row.ID)
-	if err := s.requireSettledPaths(ctx, row, records); err != nil {
+	if err := s.requireSettledMove(ctx, row, records); err != nil {
 		return err
 	}
 	for _, record := range records {
@@ -129,7 +129,11 @@ func (s *SourceMutationService) settleStoppedMoves(ctx context.Context, projectI
 
 // requireSettledPaths refuses an operation on paths that an earlier one still
 // moves.
-func (s *SourceMutationService) requireSettledPaths(ctx context.Context, incoming *sourceMutationRow, records []sourceledger.RecordInput) error {
+func (s *SourceMutationService) requireSettledPaths(ctx context.Context, operationID, projectID string, records []sourceledger.RecordInput) error {
+	return s.requireSettledMove(ctx, &sourceMutationRow{ID: operationID, ProjectID: projectID}, records)
+}
+
+func (s *SourceMutationService) requireSettledMove(ctx context.Context, incoming *sourceMutationRow, records []sourceledger.RecordInput) error {
 	rows, err := s.unsettledMoves(ctx, incoming.ProjectID)
 	if err != nil {
 		return err
