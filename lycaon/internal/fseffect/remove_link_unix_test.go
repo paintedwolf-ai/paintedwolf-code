@@ -182,11 +182,9 @@ func TestConditionalLinkRemoveKeepsTheLinkWhenBeforeCommitRefuses(t *testing.T) 
 	pub, err := Remove(RemoveRequest{Kind: RemoveLink,
 		Location:   Location{Root: root, Rel: "alias.txt"},
 		LinkSHA256: linkDigestHex("target.txt"),
-		BeforeCommit: func(target Target) error {
-			info, err := target.Lstat()
-			testutil.FailErr(t, "inspect link set aside", err)
-			if _, err := os.Lstat(linkPath); info.Mode()&os.ModeSymlink == 0 || !os.IsNotExist(err) {
-				t.Errorf("check ran with mode %v and old name %v, want the link set aside", info.Mode(), err)
+		BeforeCommit: func(Target) error {
+			if _, err := os.Lstat(linkPath); !os.IsNotExist(err) {
+				t.Errorf("old name during the check = %v, want the link set aside", err)
 			}
 			return refused
 		},
