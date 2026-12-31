@@ -285,7 +285,7 @@ func (p *LocalWorkerPoller) Abort(ctx context.Context, taskID string) error {
 			return err
 		}
 	}
-	task, found, err := p.Tasks.ReadTask(ctx, taskID)
+	task, found, err := p.Tasks.ReadTask(context.WithoutCancel(ctx), taskID)
 	if err != nil {
 		return fmt.Errorf("read worker job %s to release its runtime: %w", taskID, err)
 	}
@@ -293,7 +293,7 @@ func (p *LocalWorkerPoller) Abort(ctx context.Context, taskID string) error {
 		if p.Executor == nil {
 			return fmt.Errorf("worker executor not configured")
 		}
-		return p.Executor.AbortWorkerRuntime(ctx, *task)
+		return p.Executor.AbortWorkerRuntime(context.WithoutCancel(ctx), *task)
 	}
 	return nil
 }

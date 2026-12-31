@@ -665,6 +665,8 @@ func (r *ProcessLifecycle) FenceRoot(projectID, rootPath string) func() {
 
 // DisposeProject stops and removes every process in projectID and prevents new admissions during teardown.
 func (r *ProcessLifecycle) DisposeProject(ctx context.Context, projectID string, reason TerminationReason) error {
+	ctx, cancel := withDefaultCloseTimeout(ctx)
+	defer cancel()
 	if r == nil || r.jobs == nil {
 		return nil
 	}
