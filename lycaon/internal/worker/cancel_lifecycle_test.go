@@ -6,11 +6,11 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -303,7 +303,7 @@ func TestDamagedReviewLeavesOtherWorkersRunnable(t *testing.T) {
 					}
 				}
 			}
-			replay := accountReplayedReview(ctx, TaskToolDeps{WorkerRecords: f.records}, tools.ToolContext{}, "first")
+			replay := (&WorkerRows{queue: q, starts: &WorkerStarts{deps: TaskToolDeps{WorkerRecords: f.records}}}).announceStarted(ctx, recordcommits.Commit{}, recordcommits.RowResult{JobID: "first"})
 			req := ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}
 			got, err := q.ClaimNext(ctx, req)
 			testutil.FailErr(t, "claim healthy job", err)

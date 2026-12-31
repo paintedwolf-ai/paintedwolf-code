@@ -26,7 +26,8 @@ func TestSnapshotBuilderRepoFromProvider(t *testing.T) {
 
 	builder := &SnapshotBuilder{Repo: repotest.NewProvider(t)}
 	p := builder.Repo
-	repotest.AwaitBrief(t, p, dir)
+	_, err := repotest.AwaitBrief(t.Context(), p, dir)
+	testutil.FailErr(t, "await brief", err)
 	snap, err := builder.Build(context.Background(), testdbseed.DefaultProjectID, dir, "sess-1", "", nil)
 	testutil.FailErr(t, "builder.Build failed", err)
 	if snap.Repo.FileCount == 0 {

@@ -547,8 +547,12 @@ func (s *Service) historyResultStates(ctx context.Context, actor workerrecords.A
 	if err != nil {
 		return nil, nil, err
 	}
+	allRounds, err := s.Reader.Records.Rounds(ctx, actor, snap.Worker.ID)
+	if err != nil {
+		return nil, nil, err
+	}
 	evalSnap := snap
-	evalSnap.Rounds = rounds
+	evalSnap.Rounds = allRounds
 	evalSnap.Dispositions = make(map[string]workerrecords.Disposition, len(dispositions))
 	for _, d := range dispositions {
 		evalSnap.Dispositions[d.ResultID] = d
@@ -629,6 +633,19 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 	}
 	if err := cancel(ctx, out.JobID); err != nil {
 		return Stop{}, err
+	}
+	if out.Withdrawn {
+		closeOp := op
+		if closeOp.ID != "" {
+			closeOp = workerrecords.Op{ID: op.ID + ":close"}
+		}
+		closeReason := reason
+		if strings.TrimSpace(closeReason) == "" {
+			closeReason = "withdrawn"
+		}
+		if _, err := s.Reader.Records.Close(ctx, actor, closeOp, snap.Worker.ID, closeReason); err != nil && !errors.Is(err, workerrecords.ErrWorkerClosed) {
+			return Stop{}, err
+		}
 	}
 	return out, nil
 }

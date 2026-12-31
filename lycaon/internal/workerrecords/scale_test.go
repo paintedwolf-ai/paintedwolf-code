@@ -386,23 +386,8 @@ func TestRoundFrameInstructionsRespectSixteenKiBLimitAndRecordOmissions(t *testi
 	}
 
 	// When newest + first fill the budget, middle instructions are omitted and counted.
-	childMid := f.childActor(t, "child-mid")
-	wMid := f.createWorker(t, "create-mid", workerrecords.WorkerSpec{
-		Name:           "mid-runner",
-		ChildSessionID: "child-mid",
-		Charter:        api.WorkerTaskCharter{Goal: "Count omitted middle instructions"},
-	})
-	f.insertJob(t, "job-mid", coordSession, "child-mid", "running")
-	_, err = f.store.AdmitRound(t.Context(), f.coord, op("start-mid"), wMid.WorkerID, workerrecords.RoundSpec{
-		StartedBy: api.WorkerRoundStartedByInstruction,
-		JobID:     "job-mid", ExecutionTarget: "local", Instruction: strings.Repeat("F", 9000),
-	})
-	testutil.FailErr(t, "start mid round", err)
-	_, err = f.store.AppendMessage(t.Context(), f.coord, op("mid-1"), wMid.WorkerID, workerrecords.MessageSpec{Body: strings.Repeat("M", 5000)})
-	testutil.FailErr(t, "append middle instruction", err)
 	newestMid := strings.Repeat("N", 9000)
-	_, err = f.store.AppendMessage(t.Context(), f.coord, op("mid-2"), wMid.WorkerID, workerrecords.MessageSpec{Body: newestMid})
-	testutil.FailErr(t, "append newest instruction", err)
+	childMid := open("mid", strings.Repeat("F", 9000), strings.Repeat("M", 5000), newestMid)
 
 	midFrame, ok, err := f.store.RoundFrame(t.Context(), childMid)
 	testutil.FailErr(t, "read mid round frame", err)

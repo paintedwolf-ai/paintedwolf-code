@@ -493,6 +493,10 @@ func (m stubSettlementRounds) SettlementRoundStartedBy(_ context.Context, jobID 
 	return sb, ok, nil
 }
 
+func (m stubSettlementRounds) TextCopied(context.Context, string) (bool, error) {
+	return false, nil
+}
+
 func TestContinuationEntryStoredOnceAcrossRetries(t *testing.T) {
 	t.Run("first_attempt_submits_host_continuation_entry", func(t *testing.T) {
 		runner := &continuationTrackingRunner{}
