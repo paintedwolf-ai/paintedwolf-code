@@ -86,6 +86,17 @@ not-a-pid row
             ["ps", "-eo", "pid,pcpu,user,args"], ["ps", "-eo", "pid,ppid"],
         ])
 
+    def test_unreadable_process_list_is_never_an_idle_host(self):
+        with patch.object(monitor_host.subprocess, "run") as run:
+            run.side_effect = subprocess.CalledProcessError(1, ["ps"])
+            with self.assertRaises(subprocess.CalledProcessError):
+                monitor_host.scan_competing_processes({100})
+            self.assertTrue(run.call_args.kwargs["check"])
+            run.side_effect = None
+            run.return_value = subprocess.CompletedProcess(["ps"], 0, stdout="PID %CPU USER COMMAND\n")
+            with self.assertRaisesRegex(RuntimeError, "listed no processes"):
+                monitor_host.scan_competing_processes({100})
+
     def test_unavailable_host_metrics_use_stable_fallback(self):
         with (
             patch.object(monitor_host.os, "getloadavg", side_effect=OSError),
