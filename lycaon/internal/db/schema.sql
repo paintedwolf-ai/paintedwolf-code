@@ -2145,6 +2145,8 @@ CREATE TABLE IF NOT EXISTS invocation_program_executions (
     -- A native name launched as its installed program: the command and the
     -- unsupported form, counted so native coverage gaps stay visible.
     native_gap_json TEXT NOT NULL DEFAULT '' CHECK (native_gap_json = '' OR json_valid(native_gap_json)),
+    -- What each statement of a sqlite3 execution read and what was missing.
+    statements_json TEXT NOT NULL DEFAULT '' CHECK (statements_json = '' OR json_valid(statements_json)),
     CHECK (id != parent_execution_id),
     CHECK ((conflict_path = '') = (conflict_expected_revision = '') AND (conflict_path = '') = (conflict_observed_revision = '')),
     UNIQUE (program_id, id),
@@ -2548,11 +2550,12 @@ WHERE wj.status = 'held'
 
 -- Inter-agent call path reservations.
 CREATE TABLE IF NOT EXISTS call_reservations (
+    root_id TEXT NOT NULL REFERENCES project_roots(id) ON DELETE CASCADE,
     path TEXT NOT NULL,
     agent TEXT NOT NULL,
     session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
     created_at TEXT NOT NULL,
-    PRIMARY KEY (path, agent)
+    PRIMARY KEY (root_id, path, agent)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_call_reservations_session ON call_reservations(session_id);
 
@@ -5881,8 +5884,9 @@ CREATE TABLE worker_reply_requests (
     worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
     seq INTEGER NOT NULL CHECK (seq > 0),
     state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN (
-        -- values:pkg/api.WorkerReplyState
+        -- codegen:WorkerReplyState:start
         'waiting', 'answered', 'ended'
+        -- codegen:WorkerReplyState:end
     )),
     closed_by TEXT NOT NULL DEFAULT '',
     closed_at TEXT,

@@ -200,6 +200,9 @@ func (c *programChecks) objectiveOutcome(outcome ProgramOutcome) objective.Termi
 // related reports that the runs decide nothing about the objective: none was
 // exact, or only a related one failed.
 func (c *programChecks) related() bool {
+	if c == nil {
+		return false
+	}
 	exact, related := c.objectiveRuns()
 	return len(related) > 0 && (len(exact) == 0 ||
 		commandprogram.FoldVerdicts(exact) == api.SourceVerdictPassed && commandprogram.FoldVerdicts(related) != api.SourceVerdictPassed)
@@ -220,7 +223,7 @@ func (c *programChecks) verification(programID, verdict string, decision api.Ver
 	if c.runs() {
 		out.Scope = verificationScopeCheck
 	}
-	if len(c.bound) > 0 {
+	if c != nil && len(c.bound) > 0 {
 		out.ObjectiveID, out.Decision = c.bound[0].Objective, string(decision)
 	}
 	if c.related() {

@@ -288,7 +288,15 @@ func (e earlierFormatBranches) CreateWorkerBranch(_ context.Context, roots []pro
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(filepath.Join(root, rel), raw, 0o644)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		dst := filepath.Join(root, rel)
+		if err := os.WriteFile(dst, raw, info.Mode().Perm()); err != nil {
+			return err
+		}
+		return os.Chmod(dst, info.Mode().Perm())
 	}); err != nil {
 		return nil, workspace.SandboxLayout{}, err
 	}

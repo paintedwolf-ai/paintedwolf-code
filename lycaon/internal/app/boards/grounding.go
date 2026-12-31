@@ -254,17 +254,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	}); err != nil {
 		return fmt.Errorf("request_decision tool: %w", err)
 	}
-	callLookup := call.StoreSessionLookup{Get: func(ctx context.Context, id string) (string, error) {
-		sess, err := r.deps.Storage.Sessions.Sessions.Get(ctx, id)
-		if err != nil {
-			return "", err
-		}
-		if sess == nil {
-			return "", call.ErrSessionNotFound
-		}
-		return sess.WorkspacePath, nil
-	}}
-	r.Calls = call.NewSQLManager(r.deps.Storage.Database, callLookup)
+	r.Calls = call.NewSQLManager(r.deps.Storage.Database)
 	r.deps.Sessions.Manager.Workers.Workspaces.SetCalls(r.Calls)
 
 	r.Snapshot.Touches = r.deps.Sessions.Manager.Workers.Workspaces.Touches
@@ -282,10 +272,9 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		ResultUnreadable: session.ResultUnreadable,
 	}
 	r.deps.Sessions.Manager.SetWorkerRoster(roster.Template)
-	r.deps.Sessions.Manager.Promotion.SetLatestResults(roster.LatestResults)
-	r.deps.Sessions.Manager.Promotion.SetPrerequisiteResolver(roster.ResolvePrerequisite)
 	if r.Snapshot != nil {
 		r.Snapshot.NamedWorkers = roster.Board
+		r.Snapshot.OverlayMergePlan = roster.MergePlan
 	}
 	r.deps.Sessions.Manager.SetWorkerResultNotices(roster.ResultNotice)
 	r.deps.Sessions.Manager.SetWorkerResultFacts(roster.ResultFacts)

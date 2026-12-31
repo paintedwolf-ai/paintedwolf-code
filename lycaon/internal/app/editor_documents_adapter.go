@@ -33,6 +33,18 @@ func (a editorDocumentsAdapter) OpenDocument(ctx context.Context, projectID stri
 	return text, true, nil
 }
 
+func (a editorDocumentsAdapter) UnsavedDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
+	d, ok, err := a.service.UnsavedText(ctx, projectID, branch, rootID, path)
+	if err != nil || !ok {
+		return tools.EditorDocumentText{}, false, err
+	}
+	text, err := editorDocumentText(d)
+	if err != nil {
+		return tools.EditorDocumentText{}, false, err
+	}
+	return text, true, nil
+}
+
 func (a editorDocumentsAdapter) ReadPinnedDocument(ctx context.Context, projectID, documentID string, revision int64) (tools.EditorDocumentText, error) {
 	document, err := a.service.Pin(ctx, projectID, documentID, revision)
 	if err != nil {

@@ -2,7 +2,6 @@ package assembly
 
 import (
 	"context"
-	"log/slog"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -42,8 +41,6 @@ type BoardEngine struct {
 	state              *scopedstore.LRU[boardInjectState]
 	omitDelegation     func() bool
 	includeScanLegend  func() bool
-	promotePathOverlay func(sessionID string) []api.WorkerPromoteJobPathStatus
-	overlayMergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error)
 	activeReservations func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 	changedSummary     func(jobID string) (*api.ChangedPathSummary, bool)
 	now                func() time.Time
@@ -80,20 +77,6 @@ func (b *BoardEngine) SetBuilder(builder BoardSnapshotBuilder, formatter BoardPa
 	}
 	b.builder = builder
 	b.formatter = formatter
-}
-
-func (b *BoardEngine) SetPromotePathOverlay(fn func(sessionID string) []api.WorkerPromoteJobPathStatus) {
-	if b == nil {
-		return
-	}
-	b.promotePathOverlay = fn
-}
-
-func (b *BoardEngine) SetOverlayMergePlan(fn func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error)) {
-	if b == nil {
-		return
-	}
-	b.overlayMergePlan = fn
 }
 
 func (b *BoardEngine) SetActiveReservations(fn func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)) {
@@ -165,12 +148,6 @@ func (b *BoardEngine) PrependBoardIfChanged(
 	snap, err := b.builder.BuildBoardSnapshot(ctx, projectID, workspacePath, boardWorkerSessionID(sess), api.BoardDetailLevelCompact, nil)
 	if err != nil || snap == nil {
 		return "", false
-	}
-	if b.promotePathOverlay != nil || b.overlayMergePlan != nil {
-		if err := packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.promotePathOverlay, b.overlayMergePlan); err != nil {
-			slog.WarnContext(ctx, "omit board injection because overlay merge plan read failed", "session_id", boardWorkerSessionID(sess), "error", err)
-			return "", false
-		}
 	}
 	if b.activeReservations != nil {
 		packboard.EnrichSnapshotReservationsForSession(ctx, boardWorkerSessionID(sess), snap, b.activeReservations)
@@ -248,12 +225,6 @@ func (b *BoardEngine) WorkerBoard(
 	snap, err := b.builder.BuildBoardSnapshot(ctx, projectID, workspacePath, boardWorkerSessionID(sess), api.BoardDetailLevelCompact, roots)
 	if err != nil || snap == nil {
 		return "", false
-	}
-	if b.promotePathOverlay != nil || b.overlayMergePlan != nil {
-		if err := packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.promotePathOverlay, b.overlayMergePlan); err != nil {
-			slog.WarnContext(ctx, "omit board injection because overlay merge plan read failed", "session_id", boardWorkerSessionID(sess), "error", err)
-			return "", false
-		}
 	}
 	if b.activeReservations != nil {
 		packboard.EnrichSnapshotReservationsForSession(ctx, boardWorkerSessionID(sess), snap, b.activeReservations)
@@ -344,12 +315,6 @@ func (b *BoardEngine) BoardWillForceInject(ctx context.Context, sess *api.Sessio
 	snap, err := b.builder.BuildBoardSnapshot(ctx, projectID, workspacePath, boardWorkerSessionID(sess), api.BoardDetailLevelCompact, nil)
 	if err != nil || snap == nil {
 		return false
-	}
-	if b.promotePathOverlay != nil || b.overlayMergePlan != nil {
-		if err := packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.promotePathOverlay, b.overlayMergePlan); err != nil {
-			slog.WarnContext(ctx, "omit board injection because overlay merge plan read failed", "session_id", boardWorkerSessionID(sess), "error", err)
-			return false
-		}
 	}
 	if b.activeReservations != nil {
 		packboard.EnrichSnapshotReservationsForSession(ctx, boardWorkerSessionID(sess), snap, b.activeReservations)

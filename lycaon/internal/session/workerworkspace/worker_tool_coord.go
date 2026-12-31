@@ -7,11 +7,11 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/call"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -32,6 +32,9 @@ func (m *Service) SetCalls(cm call.CallManager) {
 
 // ErrTaskUnavailable stops a worker whose confinement could not be established.
 var ErrTaskUnavailable = errors.New("worker task unavailable")
+
+// ErrTaskUnread marks a transient task lookup failure that another attempt can retry.
+var ErrTaskUnread = errors.New("worker task could not be read")
 
 // heldReviewAssignments lists the review assignments of one worker job.
 func (m *Service) heldReviewAssignments(ctx context.Context, jobID string) (map[string]bool, error) {
@@ -82,7 +85,7 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	}
 	task, found, err := m.tasks.ReadTask(ctx, jobID)
 	if err != nil {
-		return tctx, fmt.Errorf("read worker task: %w", err)
+		return tctx, fmt.Errorf("%w: %w", ErrTaskUnread, err)
 	}
 	if !found || task == nil {
 		return tctx, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
@@ -203,7 +206,6 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 	if m == nil || strings.TrimSpace(tctx.Identity.WorkerJobID) == "" {
 		return nil
 	}
-	relPath = sessioncheckpoint.NormalizePath(relPath)
 	if relPath == "" {
 		return nil
 	}
@@ -230,8 +232,14 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 	if sessionID == "" || agent == "" || m.calls == nil {
 		return nil
 	}
-	_, err := m.calls.Reserve(ctx, sessionID, []string{relPath}, agent)
-	return err
+	res, err := m.calls.Reserve(ctx, sessionID, []string{relPath}, agent)
+	if err != nil {
+		return err
+	}
+	for _, file := range res.Files {
+		m.Touches.reserve(tctx.Identity.WorkerJobID, tctx.Identity.WorkerRecordID, layeredfs.QualifiedPath{RootID: file.RootID, Rel: file.Path}, file.Holder)
+	}
+	return nil
 }
 
 // AfterWorkerWrite makes the committed path visible before publishing the board.
@@ -243,6 +251,15 @@ func (m *Service) AfterWorkerWrite(ctx context.Context, tctx tools.ToolContext, 
 	m.RecordUpperWriteWithFacts(job, tctx.Identity.SessionID, tctx.ActiveRootPath(), tctx.Source.WorkerBranchRoot, tctx.Source.Roots, facts)
 	path := layeredfs.QualifiedPath{RootID: facts.RootID, Rel: facts.RelPath}
 	m.Touches.RecordTouch(job, path, tctx.Source.Roots, tctx.Source.ActiveRootID)
+	if tctx.Effects.Out != nil {
+		if display, outcome := m.Touches.overlap(job, path); outcome != "" {
+			tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+				out.Facts = out.Facts.WithRecordOutcomeNotices(guidance.RecordOutcomeNotice{
+					Relation: recordrelations.PathReservations, RowID: display, Outcome: outcome,
+				})
+			})
+		}
+	}
 	if m.events != nil && strings.TrimSpace(tctx.Identity.ProjectID) != "" {
 		m.events.PublishBoard(ctx, strings.TrimSpace(tctx.Identity.ProjectID), strings.TrimSpace(tctx.Identity.HandoffSessionID))
 	}

@@ -3713,7 +3713,7 @@
     "VERIFY_RUN_RELATED": {
       "category": "informational",
       "emit": "guard:verify_run_related",
-      "summary": "What ran is not the check that {{ paintedwolf.check_row }} declares. It ran another command, or the declared one with another folder, variables or input than the program started with."
+      "summary": "A check here that named {{ paintedwolf.check_row }} was not the one the row declares: it ran another command, or started with another folder, variables or input than the program."
     },
     "VERIFY_UNVERIFIABLE": {
       "category": "recoverable",

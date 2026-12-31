@@ -232,6 +232,7 @@ type BriefingTargets struct {
 }
 
 type CallReservations struct {
+	RootID    string         `json:"root_id"`
 	Path      string         `json:"path"`
 	Agent     string         `json:"agent"`
 	SessionID sql.NullString `json:"session_id"`
@@ -880,6 +881,7 @@ type InvocationProgramExecutions struct {
 	StartedAt                       string         `json:"started_at"`
 	SettledAt                       sql.NullString `json:"settled_at"`
 	NativeGapJson                   string         `json:"native_gap_json"`
+	StatementsJson                  string         `json:"statements_json"`
 }
 
 type InvocationProgramNodes struct {

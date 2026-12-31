@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/lycaon/lycaon/config"
 )
@@ -93,6 +94,24 @@ func (e Evidence) Columns() []string {
 		}
 	}
 	return out
+}
+
+// Presentation is the action card of a read of the relation.
+type Presentation struct {
+	// Tool names the tool-presentation.yaml entry whose card the read has.
+	Tool string `yaml:"tool"`
+	// Noun is what a complete read states it found. Empty states no number.
+	Noun string `yaml:"noun,omitempty"`
+	// Total counts through columns instead of rows.
+	Total *Total `yaml:"total,omitempty"`
+}
+
+// Total declares a relation whose rows are counts: Sum is added up by Level,
+// and Whole is 1 on a row that counts its whole scope.
+type Total struct {
+	Sum   string `yaml:"sum"`
+	Level string `yaml:"level"`
+	Whole string `yaml:"whole"`
 }
 
 // ReadColumns declares the columns whose complete delivery is their
@@ -194,8 +213,9 @@ type Entry struct {
 	Requires     []Require    `yaml:"requires,omitempty"`
 	// Disambiguates lists columns a reader asks for only when the required
 	// values name more than one record.
-	Disambiguates []Require `yaml:"disambiguates,omitempty"`
-	Fields        []Field   `yaml:"fields,omitempty"`
+	Disambiguates []Require    `yaml:"disambiguates,omitempty"`
+	Presentation  Presentation `yaml:"presentation,omitempty"`
+	Fields        []Field      `yaml:"fields,omitempty"`
 	// Reader is none for a relation that no current tool reads. Every entry
 	// states either fields or reader none.
 	Reader Reader `yaml:"reader,omitempty"`
@@ -205,7 +225,10 @@ type Entry struct {
 
 // Catalog is the authored relation catalog.
 type Catalog struct {
-	Relations map[Name]Entry `yaml:"relations"`
+	// OutcomeNoticesUnknown is told when the outcomes of written records cannot
+	// be read.
+	OutcomeNoticesUnknown string         `yaml:"outcome_notices_unknown"`
+	Relations             map[Name]Entry `yaml:"relations"`
 }
 
 // Load reads and validates the platform relation catalog.
@@ -214,7 +237,11 @@ func Load() (Catalog, error) {
 	if err != nil {
 		return Catalog{}, err
 	}
-	return Parse(data)
+	c, err := Parse(data)
+	if err == nil && strings.TrimSpace(c.OutcomeNoticesUnknown) == "" {
+		err = errors.New("record relations: outcome_notices_unknown has no words")
+	}
+	return c, err
 }
 
 // Parse decodes a relation catalog and checks every entry is fully set.
