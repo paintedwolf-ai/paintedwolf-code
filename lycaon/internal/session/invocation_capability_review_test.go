@@ -1663,7 +1663,7 @@ func newOverlapBrokerWithAuthority(t *testing.T) (*WriteRootCheckpointBroker, *c
 	testutil.FailErr(t, "resolve project dir", err)
 	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve outside dir", err)
-	broker := &WriteRootCheckpointBroker{Checkpoints: cp, Runtime: rt, ReadRuntime: readRT, Authority: authority}
+	broker := &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: cp, Runtime: rt, ReadRuntime: readRT, Authority: authority}
 	return broker, cp, authority, projectDir, outsideDir
 }
 
@@ -2042,6 +2042,7 @@ func newPortDecisionBroker(t *testing.T) (*LocalNetworkCheckpointBroker, *contro
 	loopback := approvalstate.NewSandboxPortGrantRuntime()
 	loopback.SetPortGrantsSource(source, approvalstate.PortDirectionConnect)
 	broker := &LocalNetworkCheckpointBroker{
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: cp,
 		Listen:      listen,
 		Loopback:    loopback,
@@ -2617,6 +2618,7 @@ func TestRealCallWithPortGrantBetweenPrepareAndPublishStillAsksForSecret(t *test
 	}
 
 	netBroker := &LocalNetworkCheckpointBroker{
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: hookedCP, Listen: listenRT, Loopback: loopbackRT, Authority: authority,
 		Posture: func(string) gate.Posture { return gate.PostureStrict },
 	}
