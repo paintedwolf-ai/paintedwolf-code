@@ -15,8 +15,10 @@ import (
 func TestCapturePropagatesUnexpectedJobLookupError(t *testing.T) {
 	root := t.TempDir()
 	sqlDB := testdbfixture.OpenPath(t, filepath.Join(root, "state.db"))
-	// Close DB before Capture so looking up worker_jobs fails with an unexpected DB error.
-	testutil.FailErr(t, "close db", sqlDB.Close())
+	// Fail only the worker_jobs lookup while keeping the database open so
+	// subsequent store operations without a job lookup still succeed.
+	_, err := sqlDB.ExecContext(t.Context(), `DROP TABLE worker_jobs`)
+	testutil.FailErr(t, "drop worker_jobs", err)
 
 	branch := filepath.Join(root, "branch")
 	testutil.FailErr(t, "mkdir branch", os.MkdirAll(branch, 0o755))
@@ -26,5 +28,11 @@ func TestCapturePropagatesUnexpectedJobLookupError(t *testing.T) {
 	roots := []projectroot.RootRef{{ID: "r1", Path: branch, IsPrimary: true}}
 	if _, err := store.Capture(t.Context(), "job-1", workspacebaseline.Branch(roots, branch)); err == nil {
 		t.Fatal("expected Capture to propagate unexpected worker_jobs lookup error, got nil")
+	}
+	// Control: the store itself still works when no worker_jobs lookup is needed.
+	manifest, err := store.Capture(t.Context(), "", workspacebaseline.Branch(roots, branch))
+	testutil.FailErr(t, "capture without job lookup", err)
+	if manifest == "" {
+		t.Fatal("expected manifest path when capture succeeds without job lookup")
 	}
 }
