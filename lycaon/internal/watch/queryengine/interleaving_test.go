@@ -120,7 +120,7 @@ func (j *journey) advance() {
 	j.counter++
 	kind, key := AdvanceData, StoreKey{Store: "main", Table: "source"}
 	if j.contract == sqlshape.ContractObserved {
-		kind, key = AdvanceObserved, StoreKey{Store: "source"}
+		kind, key = AdvanceObserved, StoreKey{Root: "root", Store: "source"}
 	}
 	j.engine.SignalAdvance(AdvanceEvent{Kind: kind, Store: key})
 }
@@ -133,14 +133,13 @@ func (j *journey) empty() {
 
 func (j *journey) input() sqlshape.RevisionInput {
 	if j.contract == sqlshape.ContractObserved {
-		return sqlshape.RevisionInput{Store: "source", Contract: j.contract}
+		return sqlshape.RevisionInput{Root: "root", Store: "source", Contract: j.contract}
 	}
 	return sqlshape.RevisionInput{Store: "main", Table: "source", Contract: j.contract}
 }
 
 func (j *journey) position() PositionVector {
-	in := j.input()
-	return PositionVector{Entries: map[StoreKey]int64{{Database: in.Database, Store: in.Store, Table: in.Table}: j.counter}}
+	return PositionVector{Entries: map[StoreKey]int64{KeyOf(j.input()): j.counter}}
 }
 
 func (j *journey) boot() {

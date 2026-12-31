@@ -316,7 +316,7 @@ func (c *workConn) settle(committed bool) {
 			tally.noteCommit(changed)
 		}
 	}
-	c.settled, c.inTx, c.txTally = c.changed, false, nil
+	c.settled = c.changed
 }
 
 // pages reads and resets the pages this connection fetched since the last read.
@@ -483,17 +483,16 @@ func (c *workConn) execWithOwner(ctx context.Context, query string, run func() (
 		return res, err
 	}
 	// Propagate BeginTx and statement errors directly with ZERO second execution.
-	tx, err := c.inner.BeginTx(ctx, driver.TxOptions{})
+	tx, err := c.begin(ctx, driver.TxOptions{})
 	if err != nil {
 		return nil, err
 	}
-	c.inTx, c.settled, c.txTally = true, c.changed, contextTally(ctx)
 	res, err := c.exec(ctx, run)
 	if err != nil {
 		_ = tx.Rollback()
 		return nil, err
 	}
-	if err := c.commitObservedTx(ctx, tx); err != nil {
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return res, nil
@@ -506,11 +505,10 @@ func (c *workConn) queryWithOwner(ctx context.Context, query string, run func(*w
 	if c.revTracker == nil || isConnectionMaintenance(ctx) || isNonTransactionalSQL(query) {
 		return c.query(ctx, run)
 	}
-	tx, err := c.inner.BeginTx(ctx, driver.TxOptions{})
+	tx, err := c.begin(ctx, driver.TxOptions{})
 	if err != nil {
 		return nil, err
 	}
-	c.inTx, c.settled, c.txTally = true, c.changed, contextTally(ctx)
 	rows, err := c.query(ctx, run)
 	if err != nil {
 		_ = tx.Rollback()
@@ -518,7 +516,6 @@ func (c *workConn) queryWithOwner(ctx context.Context, query string, run func(*w
 	}
 	wr := rows.(*workRows)
 	wr.autoTx = tx
-	wr.autoCtx = ctx
 	return wr, nil
 }
 
@@ -549,16 +546,24 @@ func (c *workConn) Prepare(query string) (driver.Stmt, error) {
 }
 
 func (c *workConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
-	tx, err := c.inner.BeginTx(ctx, opts)
-	if err == nil {
-		c.inTx, c.settled, c.txTally = true, c.changed, contextTally(ctx)
-		if c.revTracker != nil {
-			return &workTx{inner: tx, conn: c, ctx: ctx}, nil
-		}
+	tx, err := c.begin(ctx, opts)
+	if err != nil {
+		return nil, err
 	}
-	return tx, err
+	return tx, nil
 }
 
+func (c *workConn) begin(ctx context.Context, opts driver.TxOptions) (*workTx, error) {
+	tx, err := c.inner.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	c.inTx, c.settled, c.txTally = true, c.changed, contextTally(ctx)
+	return &workTx{inner: tx, conn: c, ctx: ctx}, nil
+}
+
+// workTx ends the connection's transaction when Commit or Rollback returns. SQLite
+// calls no commit hook for a transaction that wrote nothing.
 type workTx struct {
 	inner driver.Tx
 	conn  *workConn
@@ -566,12 +571,16 @@ type workTx struct {
 }
 
 func (t *workTx) Commit() error {
+	defer t.end()
 	return t.conn.commitObservedTx(t.ctx, t.inner)
 }
 
 func (t *workTx) Rollback() error {
+	defer t.end()
 	return t.inner.Rollback()
 }
+
+func (t *workTx) end() { t.conn.inTx, t.conn.txTally = false, nil }
 
 func (c *workConn) Begin() (driver.Tx, error) {
 	return c.BeginTx(context.Background(), driver.TxOptions{})
@@ -631,7 +640,6 @@ type workRows struct {
 	returned      int64
 	closed        bool
 	autoTx        driver.Tx
-	autoCtx       context.Context
 	nextErr       error
 }
 
@@ -665,7 +673,7 @@ func (r *workRows) Close() error {
 		_ = tx.Rollback()
 		return err
 	}
-	return r.conn.commitObservedTx(r.autoCtx, tx)
+	return tx.Commit()
 }
 
 func (r *workRows) ColumnTypeDatabaseTypeName(index int) string {

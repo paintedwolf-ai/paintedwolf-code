@@ -230,7 +230,7 @@ func (r *watchReader) query(prepared *shell.Prepared, args ...any) (watchAnswer,
 func (e *appWatchQueryEvaluator) positions(ctx context.Context, reader *watchReader, route queryengine.RouteContext, inputs []sqlshape.RevisionInput) (queryengine.PositionVector, error) {
 	pos := queryengine.NewPositionVector()
 	for _, input := range inputs {
-		key := storeKeyOf(input)
+		key := queryengine.KeyOf(input)
 		switch {
 		case input.Contract == sqlshape.ContractClock:
 		case input.Contract == sqlshape.ContractObserved:

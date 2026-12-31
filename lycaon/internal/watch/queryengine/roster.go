@@ -179,7 +179,7 @@ func subscriptionMatchesAdvance(sub *Subscription, ev AdvanceEvent) bool {
 		}
 	}
 	for _, inp := range sub.Analysis.RevisionInputs {
-		if storeKeyMatchesAdvance(StoreKey{Database: inp.Database, Root: inp.Root, Store: inp.Store, Table: inp.Table}, ev.Store) {
+		if storeKeyMatchesAdvance(KeyOf(inp), ev.Store) {
 			return true
 		}
 	}

@@ -290,9 +290,9 @@ func (a *SQLDeliveryArbiter) LookAgain(handle string) {
 	}
 }
 
-// Reserve holds the oldest fire of handle that caller may see and no message
-// has shown. It returns false when none waits, and ErrVisibilityChanged when the
-// only ones waiting were captured under another visibility; they stay.
+// Reserve holds the oldest fire of handle that no message has shown and no other
+// wait holds. It returns false when none waits or the oldest cannot be given yet,
+// and ErrVisibilityChanged when it was captured under another visibility; it stays.
 func (a *SQLDeliveryArbiter) Reserve(ctx context.Context, handle string, caller RouteContext) (Fire, bool, error) {
 	if a == nil || a.db == nil {
 		return Fire{}, false, errors.New("delivery arbiter database is nil")
@@ -324,9 +324,9 @@ func (a *SQLDeliveryArbiter) holdOldest(ctx context.Context, handle string, call
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	rows, err := a.db.QueryContext(ctx, `
-SELECT presentation_id, envelope_json, visibility_fingerprint, row_bytes
+SELECT presentation_id, envelope_json, visibility_fingerprint, row_bytes, offered_at IS NOT NULL
 FROM watch_query_deliveries
-WHERE handle = ?1 AND session_id = ?2 AND owner_id = ?3 AND offered_at IS NOT NULL AND shown_at IS NULL
+WHERE handle = ?1 AND session_id = ?2 AND owner_id = ?3 AND shown_at IS NULL
 ORDER BY id`, handle, caller.SessionID, caller.OwnerID)
 	if err != nil {
 		return Fire{}, false, false, err
@@ -335,12 +335,18 @@ ORDER BY id`, handle, caller.SessionID, caller.OwnerID)
 	for rows.Next() {
 		var id, stored, visibility string
 		var size int64
-		if err := rows.Scan(&id, &stored, &visibility, &size); err != nil {
+		var offered bool
+		if err := rows.Scan(&id, &stored, &visibility, &size, &offered); err != nil {
 			return Fire{}, false, false, err
 		}
 		held := a.held[id]
 		if held != nil && !held.look {
 			continue
+		}
+		// A later fire, such as the end of the watch, would close the earlier one
+		// unread. The offer wakes the waits.
+		if !offered {
+			break
 		}
 		var env DeliveryEnvelope
 		if err := json.Unmarshal([]byte(stored), &env); err != nil {
@@ -348,11 +354,11 @@ ORDER BY id`, handle, caller.SessionID, caller.OwnerID)
 		}
 		if env.Reason != DeliveryTerminal && env.Reason != DeliveryBasisChanged && visibility != caller.VisibilityFingerprint {
 			withheld = true
-			continue
+			break
 		}
 		if held != nil {
 			held.missed = true
-			continue
+			break
 		}
 		if whole, ok := a.unstored[id]; ok && size > 0 {
 			env = whole

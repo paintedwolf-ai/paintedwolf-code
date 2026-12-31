@@ -68,6 +68,7 @@ func checkWhereClockUsage(req AnalyzeRequest, where Expr, aliases map[string]str
 		})
 	case UnaryExpr:
 		if n.Op == "NOT" {
+			// A comparison and its negation change their answers at the same time.
 			checkWhereClockUsage(req, n.Expr, aliases, specs, out, rc)
 			return
 		}

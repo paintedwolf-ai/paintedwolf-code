@@ -156,6 +156,36 @@ func TestReadsAnnouncePathsFirst(t *testing.T) {
 	}
 }
 
+// A name that goes away between the look at it and its announcement is told of
+// again when it comes back.
+func TestANameThatVanishesDuringTheReadIsStillFollowed(t *testing.T) {
+	for _, comesBack := range []bool{false, true} {
+		dir := t.TempDir()
+		write(t, dir, "dist/app.js", "old")
+		var followed []string
+		ctx := recordrelations.WithFollower(t.Context(), func(path string) error {
+			rel, err := filepath.Rel(dir, path)
+			testutil.FailErr(t, "relative", err)
+			if rel == "dist" && len(followed) == 0 {
+				testutil.FailErr(t, "remove", os.RemoveAll(path))
+			}
+			followed = append(followed, rel)
+			if _, err := os.Stat(path); err != nil {
+				return err
+			}
+			if rel == "." && comesBack {
+				write(t, dir, "dist/app.js", "new")
+			}
+			return nil
+		})
+		rows, _, err := bind(dir, everything).ObservedFiles(ctx, recordrelations.Request{Equal: map[string]any{"path": "dist/app.js"}, Columns: map[string]bool{"path": true}})
+		testutil.FailErr(t, "read", err)
+		if !slices.Contains(followed, ".") || (len(rows) == 1) != comesBack {
+			t.Errorf("comes back %t: %d rows after following %q", comesBack, len(rows), followed)
+		}
+	}
+}
+
 func TestFollowerRefusalEndsTheRead(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "a.txt", "x")

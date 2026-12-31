@@ -233,33 +233,14 @@ func (p *parser) parseQuery() (*QueryAST, error) {
 		ast.Operators = append(ast.Operators, op)
 		ast.Branches = append(ast.Branches, branch)
 	}
-	if len(ast.Branches) > 1 {
-		if p.matchKW("ORDER") {
-			if !p.matchKW("BY") {
-				return nil, fmt.Errorf("expected BY after ORDER")
-			}
-			items, err := p.parseOrderList()
-			if err != nil {
-				return nil, err
-			}
-			ast.OrderBy = items
-		}
-		if p.matchKW("LIMIT") {
-			ast.HasLimit = true
-			if _, err := p.parseExpr(); err != nil {
-				return nil, err
-			}
-			if p.matchKW("OFFSET") || p.matchPunct(",") {
-				ast.HasOffset = true
-				if _, err := p.parseExpr(); err != nil {
-					return nil, err
-				}
-			}
-		}
-	} else {
-		ast.OrderBy = first.OrderBy
-		ast.HasLimit = first.HasLimit
-		ast.HasOffset = first.HasOffset
+	// SQLite applies a final ORDER BY and LIMIT to the whole compound.
+	order, err := p.parseRowOrder()
+	if err != nil {
+		return nil, err
+	}
+	ast.OrderBy, ast.HasLimit, ast.HasOffset = order.by, order.limit, order.offset
+	if len(ast.Branches) == 1 {
+		first.setRowOrder(order)
 	}
 	return ast, nil
 }
@@ -341,31 +322,40 @@ func (p *parser) parseSelectBranch() (*SelectBranch, error) {
 		}
 		b.Having = h
 	}
-	// Per-branch ORDER BY / LIMIT (when not followed by UNION)
-	if p.peek().Kind == TokIdent && p.peek().Upper == "ORDER" {
-		p.pos++
-		if !p.matchKW("BY") {
-			return nil, fmt.Errorf("expected BY after ORDER")
-		}
-		items, err := p.parseOrderList()
-		if err != nil {
-			return nil, err
-		}
-		b.OrderBy = items
-	}
-	if p.matchKW("LIMIT") {
-		b.HasLimit = true
-		if _, err := p.parseExpr(); err != nil {
-			return nil, err
-		}
-		if p.matchKW("OFFSET") || p.matchPunct(",") {
-			b.HasOffset = true
-			if _, err := p.parseExpr(); err != nil {
-				return nil, err
-			}
-		}
-	}
 	return b, nil
+}
+
+// rowOrder is the ORDER BY and LIMIT that end a statement.
+type rowOrder struct {
+	by            []OrderItem
+	limit, offset bool
+}
+
+func (b *SelectBranch) setRowOrder(order rowOrder) {
+	b.OrderBy, b.HasLimit, b.HasOffset = order.by, order.limit, order.offset
+}
+
+func (p *parser) parseRowOrder() (order rowOrder, err error) {
+	if p.matchKW("ORDER") {
+		if !p.matchKW("BY") {
+			return order, fmt.Errorf("expected BY after ORDER")
+		}
+		if order.by, err = p.parseOrderList(); err != nil {
+			return order, err
+		}
+	}
+	if !p.matchKW("LIMIT") {
+		return order, nil
+	}
+	order.limit = true
+	if _, err := p.parseExpr(); err != nil {
+		return order, err
+	}
+	if p.matchKW("OFFSET") || p.matchPunct(",") {
+		order.offset = true
+		_, err = p.parseExpr()
+	}
+	return order, err
 }
 
 func (p *parser) parseSelectItem() (SelectItem, error) {
@@ -554,6 +544,11 @@ func (p *parser) parseExists(not bool) (Expr, error) {
 	if err != nil {
 		return nil, err
 	}
+	order, err := p.parseRowOrder()
+	if err != nil {
+		return nil, err
+	}
+	sub.setRowOrder(order)
 	if !p.matchPunct(")") {
 		return nil, fmt.Errorf("expected ')' after EXISTS subquery")
 	}
