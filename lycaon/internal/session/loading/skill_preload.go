@@ -82,7 +82,7 @@ func (m *Service) decisionReader(ctx context.Context, sess *api.Session, profile
 		}
 	}
 	plan := toolsurface.Compile(decision.floor, loadable).Promote(loadable...)
-	return prompts.NewReader(*host, prompts.TurnProjection{
+	return prompts.NewReader(host, prompts.TurnProjection{
 		ProfileID: profileID,
 		SurfaceID: surfaceID,
 		Plan:      plan,

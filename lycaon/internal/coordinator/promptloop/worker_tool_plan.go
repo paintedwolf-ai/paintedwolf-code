@@ -146,7 +146,7 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 		listCtx = toolpolicy.WithCoordinatorSurface(ctx, surfaceID)
 	}
 	if sess.IsWorkerChild() && l.Deps.HostFacts != nil {
-		host, err := l.Deps.HostFacts(ctx, sess)
+		host, err := l.Deps.HostFacts(ctx, sess, profileID)
 		if err != nil {
 			return out, fmt.Errorf("worker host facts: %w", err)
 		}

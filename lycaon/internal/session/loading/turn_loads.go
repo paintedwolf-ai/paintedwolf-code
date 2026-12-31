@@ -222,7 +222,7 @@ func (m *Service) Begin(
 	}
 	var workerHost *prompts.HostFacts
 	if sess.IsWorkerChild() && m.hostFacts != nil {
-		facts, err := m.hostFacts(ctx, sess)
+		facts, err := m.hostFacts(ctx, sess, profileID)
 		if err != nil {
 			return nil, err
 		}
