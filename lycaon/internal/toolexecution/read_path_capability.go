@@ -138,7 +138,7 @@ func (e *Boundary) decideRedirect(ctx context.Context, tc *tools.ToolContext, ex
 			action.Invocation.OnlyReads = !use.MaySend
 		}
 		confReq := e.actionConfineRequest(ctx, *tc)
-		tc.RecordCurrentActionReview(args, confReq, action, part.shownTo(tool, *tc))
+		tc.RecordCurrentActionReview(args, confReq, action, part.shownToRedirect(tool, *tc))
 		if review := tc.CurrentActionReview(args, confReq); review != nil {
 			review.ActionID = executionID
 			action.Invocation.CurrentActionReview = review
@@ -147,10 +147,6 @@ func (e *Boundary) decideRedirect(ctx context.Context, tc *tools.ToolContext, ex
 	result, err := e.evaluateFileRead(ctx, *tc, action)
 	if err != nil || result == nil {
 		return action, nil, err
-	}
-	if !target.Write && result.Decision != nil && result.Decision.File == nil &&
-		!slices.ContainsFunc(result.MatchedRules, func(m hitl.ApprovalRuleMatch) bool { return m.Category == "path" }) {
-		action.Invocation.OnlyReads = true
 	}
 	if hitl.CurrentActionReviewCovers(action, result) {
 		covered := *result

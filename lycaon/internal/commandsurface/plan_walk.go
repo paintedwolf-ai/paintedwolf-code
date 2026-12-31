@@ -1,6 +1,93 @@
 package commandsurface
 
-import "strings"
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
+)
+
+// StaticInputFiles returns the statically known paths read by input redirects
+// and source commands in a command program.
+func StaticInputFiles(ctx context.Context, source string) []string {
+	return staticInputFiles(ctx, source, false)
+}
+
+// CompoundStaticInputFiles returns the statically known paths read by input
+// redirects on non-simple statements and by source commands.
+func CompoundStaticInputFiles(ctx context.Context, source string) []string {
+	return staticInputFiles(ctx, source, true)
+}
+
+func staticInputFiles(ctx context.Context, source string, compoundOnly bool) []string {
+	if strings.TrimSpace(source) == "" {
+		return nil
+	}
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	if err != nil {
+		return nil
+	}
+	memory, err := toolcontract.NewProgramMemory(limits)
+	if err != nil {
+		return nil
+	}
+	parser, err := NewProgramParser(ctx, memory)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = parser.Close() }()
+	parsed, err := parser.Parse([]byte(source), ParseOptions{SourceName: "approval-inputs"})
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = parsed.Close() }()
+	var files []string
+	add := func(path string) {
+		if path != "" && !slices.Contains(files, path) {
+			files = append(files, path)
+		}
+	}
+	visitor := PlanVisitor{
+		Command: func(cmd CommandNode) {
+			simple, ok := cmd.(SimpleCommand)
+			if !ok || len(simple.Words) < 2 {
+				return
+			}
+			head, ok := StaticWordText(simple.Words[0])
+			if !ok || (head != "source" && head != ".") {
+				return
+			}
+			if text, ok := StaticWordText(simple.Words[1]); ok {
+				add(text)
+			}
+		},
+	}
+	if compoundOnly {
+		visitor.Statement = func(s Statement) {
+			if _, simple := s.Command.(SimpleCommand); simple {
+				return
+			}
+			for _, r := range s.Redirects {
+				if r.Operator == "<" {
+					if text, ok := StaticWordText(r.Target); ok {
+						add(text)
+					}
+				}
+			}
+		}
+	} else {
+		visitor.Redirect = func(r ProgramRedirect) {
+			if r.Operator == "<" {
+				if text, ok := StaticWordText(r.Target); ok {
+					add(text)
+				}
+			}
+		}
+	}
+	WalkPlan(parsed.plan.Statements, visitor)
+	return files
+}
 
 // PlanVisitor receives what a walk over a plan comes to. A nil function skips
 // its kind; what the kind holds is walked all the same.

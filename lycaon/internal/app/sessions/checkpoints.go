@@ -60,6 +60,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	}
 	checkpointStore := hitl.NewSQLStore(deps.Database)
 	checkpointStore.SetEventOutbox(deps.EventsOutbox)
+	checkpointStore.ShowFurtherDecisionTx = store.ShowFurtherDecisionTx
 	checkpointMgr := hitl.NewCheckpoints(checkpointStore, deps.EventPublisher, deps.Security.Authority.Recorder)
 	deps.Resources.Track("checkpoint-expiries", 25, checkpointMgr.StopExpiryTimers)
 	checkpointMgr.Sessions.SetSessionAdmission(r.Manager.Chats.Gate.WithSessionTreeAdmission)

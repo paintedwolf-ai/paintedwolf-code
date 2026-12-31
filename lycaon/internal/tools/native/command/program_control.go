@@ -12,7 +12,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -144,12 +143,10 @@ func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.
 		if err := d.checkPreparedPolicy(ctx, tc, spec, request.EffectMode, request, d.paths.Cwd(), prepared.Review); err != nil {
 			return ownerFailure(err), err
 		}
-		return d.run.invokeWithFileCustody(ctx, spec.Name, prepared.Review.PathTargets, func() (toolcontract.ProducerResult, error) {
-			if !prefixCommands[spec.Name] {
-				noteJobNative(ctx, request.Argv.Values())
-			}
-			return prepared.Invoke(ctx, tc, streams)
-		})
+		if !prefixCommands[spec.Name] {
+			noteJobNative(ctx, request.Argv.Values())
+		}
+		return prepared.Invoke(ctx, tc, streams)
 	})
 }
 
@@ -242,6 +239,8 @@ func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation,
 // runProducer opens the evaluator's descriptor scope only after reached-owner
 // admission and accepted-draft preparation. Capture then owns the actual streams.
 func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprogram.OperationRequest, admitted tools.ToolContext, streams commandprogram.Streams, stderr *trackingWriter, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result toolcontract.ProducerResult, err error) {
+	tracker := d.run.beginOpTracker()
+	ctx = d.run.observeSources(ctx, tracker)
 	if err := d.publication.publishAccepted(ctx, request.Invocation); err != nil {
 		result := ownerFailure(err)
 		// Preparation has its own child receipt; this producer never ran.
@@ -250,10 +249,6 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 	}
 	ctx, releasePins := tools.WithDraftPins(ctx)
 	defer releasePins()
-	tracker := d.run.beginOpTracker()
-	ctx = withOpTracker(ctx, tracker)
-	ctx = evidence.WithExchangeProvenanceObserver(ctx, tracker.addExchange)
-	ctx = evidence.WithContentFlowObserver(ctx, func(flow evidence.ContentFlow) { d.run.observeContentFlow(ctx, tracker, flow) })
 	if request.StreamPreparation != nil {
 		var err error
 		streams, err = request.StreamPreparation.PrepareStreams(tools.WithReviewedInputs(ctx, request.Statement.ID, request.ReviewedInputs, admitted))
@@ -316,6 +311,9 @@ func (d *ProgramDispatcher) reportRefusal(w io.Writer, report commandprogram.Ref
 	}
 	if _, present := facts["expected_form"]; !present {
 		facts["expected_form"] = report.Expected
+	}
+	if _, present := facts["reason"]; !present {
+		facts["reason"] = report.Expected
 	}
 	writeShellRefusal(w, report.Operation, report.Operand, reject.Code.String(), policyCopy, facts)
 }

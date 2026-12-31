@@ -2386,6 +2386,7 @@
         "user_continuation",
         "worker_assignment",
         "worker_decision_answer",
+        "person_decision",
         "closeout_blocked",
         "prompt_not_restored"
       ],
@@ -2558,9 +2559,19 @@
       "values": [
         "preparing",
         "staged",
-        "committed"
+        "committed",
+        "abandoned"
       ],
       "groups": {
+        "unfinished": [
+          "preparing",
+          "staged",
+          "committed"
+        ],
+        "unwritten": [
+          "preparing",
+          "abandoned"
+        ],
         "written": [
           "staged",
           "committed"

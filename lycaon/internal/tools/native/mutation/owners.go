@@ -150,7 +150,7 @@ func (o *Owners) Prepare(program Program, request commandprogram.OperationReques
 	}
 	bound, err := commandprogram.CatalogBinder{}.Bind(spec, request.Argv)
 	if err != nil {
-		return Prepared{}, projectpaths.RefuseArgv(err, spec)
+		return Prepared{}, nativeutility.ArgvRejection(err, spec)
 	}
 	review := bound.Review(o.ops[command])
 	review.ValueSinks = secretSinkOptions[command]

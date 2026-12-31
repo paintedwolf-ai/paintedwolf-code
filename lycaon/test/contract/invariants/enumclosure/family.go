@@ -28,6 +28,7 @@ var Family = invariants.Family{Name: "enum-closure", Invariants: []invariants.In
 	verificationVocabularyRule,
 	objectsNotKeptRule,
 	refusalRecoveryRule,
+	checkpointErrorsRule,
 	commandEffectClassesRule,
 	commandEffectSetsRule,
 }}

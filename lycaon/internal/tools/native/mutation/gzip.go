@@ -395,7 +395,7 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 			return stopping(err)
 		}
 		prepared[next.index] = preparedEntry{replacement: made, pin: pin, linkPin: linkPin, isLink: isLink, absPath: absPath, ready: true}
-		_, err = preparing.publishCreated(made.output, made.data, !inv.flag("-f"))
+		_, err = preparing.publishCreated(made.output, made.data, []string{absPath}, !inv.flag("-f"))
 		err = stopping(err)
 		// Preparing stops at the review of a file that would be published.
 		publishes = err != nil
@@ -415,6 +415,7 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 			pin     toolcontract.ExecutionRevision
 			linkPin toolcontract.ExecutionRevision
 			isLink  bool
+			absPath string
 			err     error
 		)
 		if entry := prepared[i]; entry.ready {
@@ -430,7 +431,7 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 				}
 				return verifyErr
 			}
-			made, pin, linkPin, isLink = entry.replacement, entry.pin, entry.linkPin, entry.isLink
+			made, pin, linkPin, isLink, absPath = entry.replacement, entry.pin, entry.linkPin, entry.isLink, entry.absPath
 		} else {
 			linkPin, isLink, err = inv.inspectReplaceLink(operand)
 			if err != nil {
@@ -444,7 +445,7 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 				inv.fail(operand, "is a symbolic link -- ignored")
 				continue
 			}
-			made, pin, _, err = convert(inv, operand)
+			made, pin, absPath, err = convert(inv, operand)
 			if err != nil {
 				if reason, ok := ordinary(err); ok {
 					inv.fail(operand, reason)
@@ -456,7 +457,7 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 				continue
 			}
 		}
-		published, err := inv.publishCreated(made.output, made.data, !inv.flag("-f"))
+		published, err := inv.publishCreated(made.output, made.data, []string{absPath}, !inv.flag("-f"))
 		if err != nil {
 			if reason, ok := ordinary(err); ok {
 				inv.fail(operand, reason)

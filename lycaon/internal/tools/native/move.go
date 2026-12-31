@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -118,7 +120,7 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 		if err == nil && srcInfo.IsDir() {
 			dstInfo, statErr := os.Lstat(dstResolved.Abs)
 			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-				return result, statErr
+				return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, statErr)
 			}
 			if statErr == nil && dstInfo.IsDir() {
 				summary, err = inspectDeleteTree(ctx, t.Boundary, tctx, dstResolved, prof, in.Memory, false)
@@ -132,13 +134,37 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 			destination.noReplace = true
 		}
 		revisions := ExecutionRevisions{Boundary: t.Boundary, Memory: in.Memory}
-		if err := renameAgentEntryWithDrafts(ctx, tctx, resolvedMutationTarget(srcResolved), destination, summary, in.Memory, revisions, srcResolved, dstResolved, in.SaveDraftsAfterReview); err != nil {
+		if err := moveAgentEntryWithDrafts(ctx, tctx, resolvedMutationTarget(srcResolved), destination, err == nil && srcInfo.IsDir(), summary, in.Memory, revisions, srcResolved, dstResolved, in.SaveDraftsAfterReview); err != nil {
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
 		result.Moved = append(result.Moved, FilePair{From: fromSlash, To: toSlash})
 		afterSuccessfulMutationLocations(ctx, tctx, resolvedMutationLocation(srcResolved), resolvedMutationLocation(dstResolved))
 	}
 	return result, nil
+}
+
+// moveAgentEntry renames a file or folder, and reports what became of it.
+func moveAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, folder bool, summary deleteTreeSummary, memory *toolcontract.ProgramMemory) error {
+	return moveAgentEntryWithDrafts(ctx, tctx, from, to, folder, summary, memory, ExecutionRevisions{}, projectpaths.Resolved{}, projectpaths.Resolved{}, false)
+}
+
+func moveAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, folder bool, summary deleteTreeSummary, memory *toolcontract.ProgramMemory, revisions ExecutionRevisions, srcResolved, dstResolved projectpaths.Resolved, saveAfterReview bool) error {
+	change := evidence.FileChange{Kind: evidence.FileMoved, Path: to.Abs, From: []string{from.Abs}, Folder: folder}
+	recordOrigins, err := evidence.BeginFileChanges(ctx, change)
+	if err != nil {
+		return err
+	}
+	done, err := renameAgentEntryWithDrafts(ctx, tctx, from, to, summary, memory, revisions, srcResolved, dstResolved, saveAfterReview)
+	switch {
+	case done.moved == fseffect.Made:
+		recordOrigins(change)
+	case done.moved == fseffect.PerhapsMade:
+		change.Kind = evidence.FileJoined
+		recordOrigins(change)
+	case done.displaced == fseffect.Made:
+		recordOrigins(evidence.FileChange{Kind: evidence.FileRemoved, Path: to.Abs, Folder: folder})
+	}
+	return err
 }
 
 // moveSource resolves a file source, or with directories a directory entry

@@ -190,11 +190,13 @@ var repositoryChanges = []repositoryChange{
 	{name: "discard everything", prepare: dirty, run: func(ctx context.Context, s changeScene) error { return s.mgr.DiscardAll(ctx, s.repo) }},
 	{name: "pull", prepare: behindUpstream, fetches: true, run: func(ctx context.Context, s changeScene) error { return s.mgr.Pull(ctx, s.repo) }},
 	{name: "restore reviewed files", prepare: dirty, run: func(ctx context.Context, s changeScene) error {
-		return s.mgr.Restore(ctx, s.repo, GitRestoreOpts{Paths: []string{"shared.txt"}, Source: "HEAD", Staged: true, Worktree: true,
+		_, err := s.mgr.Restore(ctx, s.repo, GitRestoreOpts{Paths: []string{"shared.txt"}, Source: "HEAD", Staged: true, Worktree: true,
 			Review: func(context.Context, []RestoreFile) error { return nil }})
+		return err
 	}},
 	{name: "restore files", prepare: dirty, run: func(ctx context.Context, s changeScene) error {
-		return s.mgr.Restore(ctx, s.repo, GitRestoreOpts{Paths: []string{"shared.txt", "kept.txt"}, Source: "HEAD", Staged: true, Worktree: true})
+		_, err := s.mgr.Restore(ctx, s.repo, GitRestoreOpts{Paths: []string{"shared.txt", "kept.txt"}, Source: "HEAD", Staged: true, Worktree: true})
+		return err
 	}},
 
 	operation("checkout", nil, OperationRequest{Kind: "checkout", Branch: "feature"}),

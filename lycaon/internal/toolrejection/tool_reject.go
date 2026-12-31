@@ -50,24 +50,6 @@ type ToolReject struct {
 	cause         error
 }
 
-// WithCause attaches the underlying typed error to a copy of ToolReject for
-// errors.Is/As inspection without exposing it as rendered model prose.
-func (e *ToolReject) WithCause(err error) *ToolReject {
-	if e == nil {
-		return nil
-	}
-	copied := e.Clone()
-	copied.cause = err
-	return copied
-}
-
-func (e *ToolReject) Unwrap() error {
-	if e == nil {
-		return nil
-	}
-	return e.cause
-}
-
 // DatabaseRecoveryResolver projects live database recovery for a recipient's
 // session and profile. It returns ok=false when the recipient is not the
 // producer's audience or the database view can no longer be verified.
@@ -246,9 +228,32 @@ func HostRefusal(err error) error {
 	return nil
 }
 
+// WithCause attaches the underlying typed error to a copy of ToolReject for
+// errors.Is/As inspection without exposing it as rendered model prose.
+func (e *ToolReject) WithCause(err error) *ToolReject {
+	if e == nil {
+		return nil
+	}
+	copied := e.Clone()
+	copied.cause = err
+	return copied
+}
+
+func (e *ToolReject) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.cause
+}
+
 // FormatDecisionReject formats an OAR Decision code with template data.
 func FormatDecisionReject(code policycode.Code, data map[string]any, formatter *guidance.StaticRejectFormatter) error {
+	return FormatDecisionRejectWithCause(code, data, nil, formatter)
+}
 
+// FormatDecisionRejectWithCause formats an OAR Decision code while preserving
+// the underlying typed cause for errors.Is / errors.As callers.
+func FormatDecisionRejectWithCause(code policycode.Code, data map[string]any, cause error, formatter *guidance.StaticRejectFormatter) error {
 	if code.IsZero() {
 		return fmt.Errorf("tool rejected")
 	}
@@ -256,7 +261,7 @@ func FormatDecisionReject(code policycode.Code, data map[string]any, formatter *
 		data = map[string]any{}
 	}
 	// Preserve structured failure facts through rendering.
-	return RenderRejectBlock(code, data, &ToolReject{Code: code, Data: data}, formatter)
+	return RenderRejectBlock(code, data, &ToolReject{Code: code, Data: data, cause: cause}, formatter)
 }
 
 // RenderReject formats a ToolReject and preserves it as the cause.

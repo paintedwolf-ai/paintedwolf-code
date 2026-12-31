@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -162,6 +163,10 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 	if releaseDraft != nil {
 		defer releaseDraft()
 	}
+	recordOrigins, err := evidence.BeginFileChanges(ctx)
+	if err != nil {
+		return fmt.Errorf("delete %s: %w", path, err)
+	}
 	info, err := os.Lstat(resolved.Abs)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -182,6 +187,11 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 			}
 		} else {
 			return fmt.Errorf("delete %s: %w", path, err)
+		}
+	}
+	recordRemoval := func(err error) {
+		if fseffect.OutcomeOf(err) == fseffect.Made {
+			recordOrigins(evidence.FileChange{Kind: evidence.FileRemoved, Path: resolved.Abs, Folder: info != nil && info.IsDir()})
 		}
 	}
 	if in.DirectoriesOnly && (info == nil || !info.IsDir()) {
@@ -217,7 +227,9 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 					return SaveResolvedDrafts(ctx, tctx, resolved, true)
 				}
 			}
-			if err := removeAgentTreeWithDrafts(ctx, tctx, resolvedMutationTarget(resolved), displayPath, summary, in.Memory, afterReview); err != nil {
+			err := removeAgentTreeWithDrafts(ctx, tctx, resolvedMutationTarget(resolved), displayPath, summary, in.Memory, afterReview)
+			recordRemoval(err)
+			if err != nil {
 				return fmt.Errorf("delete %s: %w", relSlash, err)
 			}
 			result.Deleted = append(result.Deleted, summary.deleted...)
@@ -248,7 +260,9 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 	} else if info != nil && info.Mode()&os.ModeSymlink != 0 {
 		kind = fseffect.RemoveLink
 	}
-	if err := removeAgentPathDraft(ctx, tctx, resolvedMutationTarget(resolved), kind, in.Memory, in.ExpectedRevision, in.ExpectedLink, draftEvidence, beforeRemove); err != nil {
+	err = removeAgentPathDraft(ctx, tctx, resolvedMutationTarget(resolved), kind, in.Memory, in.ExpectedRevision, in.ExpectedLink, draftEvidence, beforeRemove)
+	recordRemoval(err)
+	if err != nil {
 		var conflict *ExecutionRevisionConflict
 		if errors.As(err, &conflict) {
 			return conflict

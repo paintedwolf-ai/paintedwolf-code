@@ -242,9 +242,14 @@ func commandStreamFiles(args map[string]any) []string {
 		return append(plan.WritePaths(), plan.ReadPaths()...)
 	}
 	var files []string
+	if raw, ok := args["command"].(string); ok && strings.TrimSpace(raw) != "" {
+		files = append(files, commandsurface.StaticInputFiles(context.Background(), raw)...)
+	}
 	for _, key := range []string{"stdout_to", "stderr_to", "stdin_from"} {
 		if s, ok := args[key].(string); ok && strings.TrimSpace(s) != "" {
-			files = append(files, strings.TrimSpace(s))
+			if trimmed := strings.TrimSpace(s); !slices.Contains(files, trimmed) {
+				files = append(files, trimmed)
+			}
 		}
 	}
 	return files

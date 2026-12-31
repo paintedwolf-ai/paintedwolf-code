@@ -57,6 +57,16 @@ func (p preInvokeToolPolicyApproved) shownTo(tool string, tc tools.ToolContext) 
 	return &approval
 }
 
+// shownToRedirect returns what the card showed for an input redirect or
+// sourced script. The entry command's card carries the static redirect files
+// shown at preflight, so those files stay visible to the redirect check.
+func (p preInvokeToolPolicyApproved) shownToRedirect(tool string, tc tools.ToolContext) *hitl.ApprovalResult {
+	if p.isAbout(tool, tc) || (len(p.nodes) == 0 && p.tool == toolcontract.ToolCommand) {
+		return p.approval
+	}
+	return p.shownTo(tool, tc)
+}
+
 func (p preInvokeToolPolicyApproved) isAbout(tool string, tc tools.ToolContext) bool {
 	op := tc.Invocation.NativeOperation
 	if op == nil {
@@ -463,6 +473,7 @@ func (e *Executor) collectToolPolicyReviews(
 	sockets, direct := authority.sockets, authority.direct
 	socketPrepared, directPrepared, executionPrepared := authority.socketPrepared, authority.directPrepared, authority.executionPrepared
 	var resolvedOps []commandprogram.ResolvedNativeOperation
+	var compoundInputs []string
 	line := commandsurface.PrimaryCommandLine(inspectArgs, nil)
 	if tc.Invocation.Contract.Owner == "processes" && line != "" && tc.Invocation.NativeOperation == nil && e.Approvals.approvalGate != nil {
 		res, resolveErr := commandprogram.ResolveNativeOperations(ctx, line)
@@ -470,8 +481,9 @@ func (e *Executor) collectToolPolicyReviews(
 			return resolveErr
 		}
 		resolvedOps = res.Operations
+		compoundInputs = commandsurface.CompoundStaticInputFiles(ctx, line)
 	}
-	if len(out.reviews) > 0 || len(resolvedOps) > 0 {
+	if len(out.reviews) > 0 || len(resolvedOps) > 0 || len(compoundInputs) > 0 {
 		if directPrepared {
 			prepTC.Direct.DirectIPAuthorized = true
 		}
@@ -500,12 +512,14 @@ func (e *Executor) collectToolPolicyReviews(
 			evalTC := prepTC
 			reached := stage.Name != ""
 			unbound := false
-			if reached {
-				// A reached stage carries the entry that reached it and runs bound
-				// to its own operation, without the entry's execution facts.
+			if reached || evalTool != tool {
+				// A reached stage or compound redirect carries the entry that
+				// reached it, without the entry's execution facts.
 				evalTC.Invocation.PathArguments = e.Metadata.registry.ApprovalPathArguments(evalTool, nil)
 				evalTC.Invocation.EntryTool = tool
 				evalTC.Execution = tools.InvocationExecution{}
+			}
+			if reached {
 				boundOp := e.bindPreflightStageOperation(evalTool, stage, evalTC)
 				unbound = boundOp == nil
 				if def, ok := e.definitionFor(evalTool); ok {
@@ -517,6 +531,12 @@ func (e *Executor) collectToolPolicyReviews(
 				}
 				if boundOp != nil {
 					evalTC.Invocation.NativeOperation = boundOp
+				}
+			} else if evalTool != tool {
+				if def, ok := e.definitionFor(evalTool); ok {
+					evalTC.Invocation.Contract = def.Contract
+				} else if contract, ok := toolcontract.Lookup(evalTool); ok {
+					evalTC.Invocation.Contract = contract
 				}
 			}
 			evalConfReq := e.Boundary.actionConfineRequest(prepCtx, evalTC)
@@ -576,6 +596,11 @@ func (e *Executor) collectToolPolicyReviews(
 			}
 			evaluatedLowered[opKey] = true
 			if err := evalPolicy(stageTool, op.Spec, review.Arguments(), namedFiles(op, prepTC), nodes[opKey]...); err != nil {
+				return err
+			}
+		}
+		for _, input := range compoundInputs {
+			if err := evalPolicy(toolcontract.ToolRead, toolcontract.CommandSpecification{}, map[string]any{"path": input}, nil); err != nil {
 				return err
 			}
 		}
