@@ -72,6 +72,7 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
   };
   const [checkpointRefocusPulse, setCheckpointRefocusPulse] = createSignal(0);
   let askDockSubmit: AskUserDockSubmitFn | undefined;
+  let followAnsweredAsk: (() => void) | undefined;
   const [askAnswerReady, setAskAnswerReady] = createSignal(false);
   const [askChoiceEnterTarget, setAskChoiceEnterTarget] = createSignal<
     ((target: EventTarget | null) => boolean) | null
@@ -229,7 +230,6 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
         hasUnsupportedAttachments,
       );
       if (!result) return { consumed: "none" };
-      viewport.resumeFollowing();
       if (result === "keep-draft") return { consumed: "none" };
       return { consumed: "text-only", clearSecrets: Boolean(payload.secrets?.length) };
     }
@@ -256,9 +256,10 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
             });
         }
       };
+      const followLatest = viewport.followWhenSettled();
       try {
         await denyWithDirection();
-        viewport.resumeFollowing();
+        followLatest();
         return { consumed: "text-only", clearSecrets: Boolean(payload.secrets?.length) };
       } catch (err) {
         chatNotices().reportError(err);
@@ -433,9 +434,12 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
                                 askDockSubmit = undefined;
                               }
                             }}
+                            onSubmitStart={() => {
+                              followAnsweredAsk = viewport.followWhenSettled();
+                            }}
                             onResolved={() => {
                               setAskNotice(null);
-                              viewport.resumeFollowing();
+                              followAnsweredAsk?.();
                             }}
                             onAnsweredElsewhere={(message) => {
                               // The answer may arrive after another question or chat took this place.

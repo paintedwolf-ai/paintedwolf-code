@@ -401,4 +401,29 @@ describe("reading position", () => {
       vi.useRealTimers();
     }
   });
+
+  it("loads the newer saved row when the chat is opened again during a restore", async () => {
+    persistTranscriptViewportSnapshot("s-reopened", { position: { rowKey: "r3", rowOffsetPx: 0 }, openKeys: [] });
+    const f = streamFixture({ scrollTop: 0 });
+    const controller = createTranscriptViewportController({ sessionId: () => "s-reopened" });
+    controller.attachStream(f.stream);
+    const loaded = new Set<string>();
+    const loads: Array<() => void> = [];
+    const ensureRowLoaded = vi.fn((rowKey: string) => new Promise<void>((resolve) => {
+      loads.push(() => { loaded.add(rowKey); resolve(); });
+    }));
+    controller.attachVirtualWindow(rowsWindow(f.stream, (rowKey) => loaded.has(rowKey), { ensureRowLoaded }));
+    const stop = controller.bindRuntime(runtime("s-reopened"));
+    controller.activateSession("s-reopened");
+    expect(ensureRowLoaded).toHaveBeenLastCalledWith("r3");
+
+    persistTranscriptViewportSnapshot("s-reopened", { position: { rowKey: "r9", rowOffsetPx: 10 }, openKeys: [] });
+    controller.activateSession("s-reopened");
+    loads.shift()!();
+    await vi.waitFor(() => expect(ensureRowLoaded).toHaveBeenLastCalledWith("r9"));
+    loads.shift()!();
+
+    await vi.waitFor(() => expect(f.stream.scrollTop).toBe(910));
+    stop();
+  });
 });

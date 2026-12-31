@@ -83,6 +83,8 @@ export type TranscriptViewportController = {
     direction: "open" | "close",
   ) => () => void;
   resumeFollowing: () => void;
+  /** Taken before a request; the returned call follows the latest message unless the reader moved since. */
+  followWhenSettled: () => () => void;
   jumpToTail: (smooth?: boolean) => void;
   primeTail: (fadeMs?: number) => void;
   contentChanged: (change: TranscriptContentChange) => void;
