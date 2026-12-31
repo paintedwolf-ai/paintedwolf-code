@@ -145,24 +145,39 @@ func (CairoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 		contentLen := uint32(0)
 		for lexer.Lookahead() != 0 {
 			switch lexer.Lookahead() {
+			case '\\':
+				lexer.Advance(false)
+				contentLen++
+				if s.context == cairoCtxPythonString && lexer.Lookahead() != 0 && lexer.Lookahead() != '\n' {
+					lexer.Advance(false)
+					contentLen++
+				}
+				continue
+
 			case '\'', '"':
 				chr := lexer.Lookahead()
 				lexer.Advance(false)
 				contentLen++
 				if s.context == cairoCtxPythonString {
-					iter := 0
-					if s.pst == cairoPst3DqString || s.pst == cairoPst3SqString {
-						iter = 2
+					expectedQuote := rune('"')
+					if s.pst == cairoPst1SqString || s.pst == cairoPst3SqString {
+						expectedQuote = '\''
 					}
-					for iter > 0 {
-						if lexer.Lookahead() != chr {
-							s.context = cairoCtxPythonCode
-							s.pst = cairoPstNone
-							return false
+					if chr != expectedQuote {
+						continue
+					}
+					if s.pst == cairoPst3DqString || s.pst == cairoPst3SqString {
+						if lexer.Lookahead() == chr {
+							lexer.Advance(false)
+							contentLen++
+							if lexer.Lookahead() == chr {
+								lexer.Advance(false)
+								contentLen++
+								s.context = cairoCtxPythonCode
+								s.pst = cairoPstNone
+							}
 						}
-						lexer.Advance(false)
-						contentLen++
-						iter--
+						continue
 					}
 					s.context = cairoCtxPythonCode
 					s.pst = cairoPstNone

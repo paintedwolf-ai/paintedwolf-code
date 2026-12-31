@@ -12,7 +12,7 @@ import (
 
 // scalaExternalScannerLocalPortSHA256 identifies the marked scanner port.
 // A focused test requires an identity update when the implementation changes.
-const scalaExternalScannerLocalPortSHA256 = "ea880fd6cf68b28323eccb98e92828e8cf094cfc1e17d8691c97bf5a9eb5d91c"
+const scalaExternalScannerLocalPortSHA256 = "36f78ffcaba9e891bbee5633c957d2e00c776e4a4839b37ed7acef1e8b8bf1f7"
 
 // SCALA_EXTERNAL_SCANNER_LOCAL_PORT_BEGIN
 
@@ -551,6 +551,10 @@ func scaDetectCommentStart(lexer *gotreesitter.ExternalLexer) bool {
 	return false
 }
 
+func scaIsIdentContinuation(ch rune) bool {
+	return unicode.IsLetter(ch) || unicode.IsDigit(ch) || ch == '_' || ch == '$'
+}
+
 func scaScanWord(lexer *gotreesitter.ExternalLexer, word string) bool {
 	for i := 0; i < len(word); i++ {
 		if lexer.Lookahead() != rune(word[i]) {
@@ -558,7 +562,7 @@ func scaScanWord(lexer *gotreesitter.ExternalLexer, word string) bool {
 		}
 		lexer.Advance(false)
 	}
-	return !unicode.IsLetter(lexer.Lookahead()) && !unicode.IsDigit(lexer.Lookahead())
+	return !scaIsIdentContinuation(lexer.Lookahead())
 }
 
 // SCALA_EXTERNAL_SCANNER_LOCAL_PORT_END

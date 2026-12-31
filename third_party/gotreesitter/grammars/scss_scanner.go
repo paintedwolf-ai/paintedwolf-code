@@ -84,22 +84,13 @@ func (ScssExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, 
 
 		// If ':' follows, disambiguate: pseudo-class (selector context) vs
 		// property-value separator. Scan forward — if we hit '{' before ';' or '}',
-		// it's a selector context.
+		// it's a selector context, skipping strings and comments.
 		if ch == ':' {
 			lexer.Advance(false)
 			if isScssSpace(lexer.Lookahead()) {
 				return false
 			}
-			for {
-				ch = lexer.Lookahead()
-				if ch == ';' || ch == '}' || ch == 0 {
-					return false
-				}
-				if ch == '{' {
-					return true
-				}
-				lexer.Advance(false)
-			}
+			return scssLookaheadFindsOpenBrace(lexer)
 		}
 	}
 
@@ -117,18 +108,69 @@ func (ScssExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, 
 			}
 			lexer.MarkEnd()
 			// Scan forward: '{' means selector context, ';' or '}' means property.
-			for lexer.Lookahead() != ';' && lexer.Lookahead() != '}' && lexer.Lookahead() != 0 {
-				lexer.Advance(false)
-				if lexer.Lookahead() == '{' {
-					lexer.SetResultSymbol(scssResolve(lang, scssTokColon))
-					return true
-				}
+			if scssLookaheadFindsOpenBrace(lexer) {
+				lexer.SetResultSymbol(scssResolve(lang, scssTokColon))
+				return true
 			}
 			return false
 		}
 	}
 
 	return false
+}
+
+// scssLookaheadFindsOpenBrace scans forward from the current lexer position,
+// skipping quoted strings and /*...*/ or //... comments, and returns true if
+// an unquoted, uncommented '{' is reached before ';', '}', or EOF.
+func scssLookaheadFindsOpenBrace(lexer *gotreesitter.ExternalLexer) bool {
+	for {
+		ch := lexer.Lookahead()
+		switch ch {
+		case 0, ';', '}':
+			return false
+		case '{':
+			return true
+		case '"', '\'':
+			quote := ch
+			lexer.Advance(false)
+			for lexer.Lookahead() != 0 {
+				c := lexer.Lookahead()
+				lexer.Advance(false)
+				if c == '\\' {
+					if lexer.Lookahead() != 0 {
+						lexer.Advance(false)
+					}
+					continue
+				}
+				if c == quote {
+					break
+				}
+			}
+		case '/':
+			lexer.Advance(false)
+			if lexer.Lookahead() == '*' {
+				lexer.Advance(false)
+				for lexer.Lookahead() != 0 {
+					if lexer.Lookahead() == '*' {
+						lexer.Advance(false)
+						if lexer.Lookahead() == '/' {
+							lexer.Advance(false)
+							break
+						}
+						continue
+					}
+					lexer.Advance(false)
+				}
+			} else if lexer.Lookahead() == '/' {
+				lexer.Advance(false)
+				for lexer.Lookahead() != 0 && lexer.Lookahead() != '\n' {
+					lexer.Advance(false)
+				}
+			}
+		default:
+			lexer.Advance(false)
+		}
+	}
 }
 
 func isScssSpace(ch rune) bool {
