@@ -23,6 +23,9 @@ func TestSvelteEachRawTextRespectsWordAndBracketBoundaries(t *testing.T) {
 		{name: "plain_items", src: "{#each items as item}<p>{item}</p>{/each}\n", wantExpr: "items", wantName: "item"},
 		{name: "type_cast_in_parens", src: "{#each (x as T[]) as item}<p>{item}</p>{/each}\n", wantExpr: "(x as T[])", wantName: "item"},
 		{name: "string_containing_as", src: "{#each (\" as \") as item}<p>{item}</p>{/each}\n", wantExpr: "(\" as \")", wantName: "item"},
+		{name: "regex_with_open_paren", src: "{#each s.split(/\\(/) as part}<p>{part}</p>{/each}\n", wantExpr: "s.split(/\\(/)", wantName: "part"},
+		{name: "regex_with_class", src: "{#each s.split(/[(/]/) as part}<p>{part}</p>{/each}\n", wantExpr: "s.split(/[(/]/)", wantName: "part"},
+		{name: "division", src: "{#each rows(n / 2, (m) / 2) as row}<p>{row}</p>{/each}\n", wantExpr: "rows(n / 2, (m) / 2)", wantName: "row"},
 	}
 
 	for _, tc := range cases {
