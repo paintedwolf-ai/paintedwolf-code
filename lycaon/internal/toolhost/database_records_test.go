@@ -959,6 +959,17 @@ func TestRecordsRecoveryTargetsFailedDatabaseAndWrongTypeArgument(t *testing.T) 
 		})
 	}
 
+	t.Run("unknown failed database offers no command", func(t *testing.T) {
+		var missingEntry workspace.Entry
+		tc := tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
+			Host:     tools.InvocationHost{Databases: frame},
+		}
+		if _, ok := projectpaths.DatabaseRecovery(tc, f.Boundary, &missingEntry, "source_diff")(t.Context(), f.Session, "fixture"); ok {
+			t.Fatal("expected DatabaseRecovery to return ok=false (no command) when failed database entry is unknown")
+		}
+	})
+
 	t.Run("recoveryEntryForError falls back to opened entry for plain error", func(t *testing.T) {
 		if target, known := recoveryEntryForError(frame, &alphaEntry, errors.New("plain error")); !known || target != &alphaEntry {
 			t.Fatalf("recoveryEntryForError(plain error) = (%+v, %v), want (&alphaEntry, true)", target, known)
