@@ -48,6 +48,9 @@ func (pr *Promoter) ObserveUndonePathHistory(histories [][]ManifestEntry) (map[l
 		if err != nil {
 			return nil, nil, err
 		}
+		if cur.Unreadable {
+			continue
+		}
 		if targetMatchesChangedBase(cur, finalAsBaseCapture(newest), unionParentEntryDiffs(contribs)) {
 			continue
 		}
@@ -132,9 +135,9 @@ func (tree *promotionTargets) observeExactChain(qpath layeredfs.QualifiedPath, o
 		}
 	}()
 
-	// hidden is the answer for a path in a folder that this user cannot enter.
 	hidden := func() TargetObservation {
-		obs := TargetObservation{Path: qpath, target: qpath, Unreadable: true, ExactName: true}
+		obs := hiddenTarget(qpath)
+		obs.ExactName = true
 		if out != nil {
 			out[exactObsKey(qpath)] = obs
 		}

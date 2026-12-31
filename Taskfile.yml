@@ -397,6 +397,11 @@ tasks:
     cmds:
       - python3 {{.SCRIPTS_DIR}}/verification_lifecycle/invariant_evidence.py collect-local {{.CLI_ARGS}}
 
+  test:third-party:
+    desc: Upstream tests of the changed third_party copies
+    cmds:
+      - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:third-party -- {{.CLI_ARGS}}
+
   test:nativegen:macos:
     desc: Native generation lifecycle, Apple crash diagnostics and macOS declaration metadata tests
     cmds:

@@ -157,6 +157,19 @@
       "exclude": "/test/(contract|integration|security|smoke|wiring)(/|$)",
       "report_all_failures": true
     },
+    "test:third-party": {
+      "options": [],
+      "packages": [
+        "github.com/itchyny/gojq",
+        "github.com/benhoyt/goawk/interp",
+        "github.com/benhoyt/goawk/parser",
+        "github.com/zricethezav/gitleaks/v8/detect",
+        "mvdan.cc/sh/v3/syntax",
+        "mvdan.cc/sh/v3/expand",
+        "mvdan.cc/sh/v3/pattern"
+      ],
+      "report_all_failures": true
+    },
     "test:nativegen:macos": {
       "options": [],
       "packages": [
@@ -751,6 +764,7 @@
     "generation:bench": "passthrough",
     "test:runner": "unittest",
     "test:digest": "go",
+    "test:third-party": "go",
     "test:oar": "go",
     "test:short": "go",
     "test:wiring": "go",
@@ -2279,7 +2293,7 @@
     },
     "third-party-gojq": {
       "targets": [
-        "test:digest"
+        "test:third-party"
       ],
       "arguments": [
         "github.com/itchyny/gojq"
@@ -2298,7 +2312,7 @@
     },
     "third-party-goawk": {
       "targets": [
-        "test:digest"
+        "test:third-party"
       ],
       "arguments": [
         "github.com/benhoyt/goawk/interp",
@@ -2318,7 +2332,7 @@
     },
     "third-party-gitleaks": {
       "targets": [
-        "test:digest"
+        "test:third-party"
       ],
       "arguments": [
         "github.com/zricethezav/gitleaks/v8/detect"
@@ -2337,7 +2351,7 @@
     },
     "third-party-mvdan-sh": {
       "targets": [
-        "test:digest"
+        "test:third-party"
       ],
       "arguments": [
         "mvdan.cc/sh/v3/syntax",
