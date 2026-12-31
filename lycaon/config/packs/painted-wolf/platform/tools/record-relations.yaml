@@ -1328,6 +1328,7 @@ relations:
             - { store: main, table: workers, contract: transactional }
             - { store: main, table: worker_results, contract: transactional }
             - { store: main, table: worker_result_dispositions, contract: transactional }
+            - { store: main, table: landed_changes, contract: transactional }
             - { store: main, table: event_log_state, contract: transactional }
             - { store: main, table: event_log_visibility_epochs, contract: transactional }
             - { store: main, table: task_visible_watermarks, contract: transactional }
@@ -1382,8 +1383,23 @@ relations:
       kinds:
         - kind: workers_idle
           revision_inputs:
+            - { store: main, table: workers, contract: transactional }
+            - { store: main, table: worker_rounds, contract: transactional }
             - { store: main, table: worker_jobs, contract: transactional }
-            - { store: main, table: worker_outcome_deliveries, contract: transactional }
+            - { store: main, table: worker_results, contract: transactional }
+            - { store: main, table: worker_result_dispositions, contract: transactional }
+            - { store: main, table: worker_round_openings, contract: transactional }
+            - { store: main, table: worker_messages, contract: transactional }
+            - { store: main, table: worker_message_reads, contract: transactional }
+            - { store: main, table: worker_message_blocks, contract: transactional }
+            - { store: main, table: worker_reply_requests, contract: transactional }
+            - { store: main, table: worker_prerequisites, contract: transactional }
+            - { store: main, table: worker_decisions, contract: transactional }
+            - { store: main, table: worker_workspace_preparations, contract: transactional }
+            - { store: main, table: wait_leases, contract: transactional }
+            - { store: main, table: checkpoints, contract: transactional }
+            - { store: main, table: worker_stops, contract: transactional }
+            - { store: main, table: landed_changes, contract: transactional }
         - kind: scans_settled
           revision_inputs:
             - { store: main, table: code_scans, contract: transactional }
@@ -1401,6 +1417,7 @@ relations:
             - { store: main, table: workers, contract: transactional }
             - { store: main, table: worker_results, contract: transactional }
             - { store: main, table: worker_result_dispositions, contract: transactional }
+            - { store: main, table: landed_changes, contract: transactional }
   worker_details:
     database: records
     kind: coordination
