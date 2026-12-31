@@ -95,11 +95,9 @@ func TestWorkerReportAssemblesSummaryInputFromDurableChild(t *testing.T) {
 	})
 	invocation := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: child.ID}}
 	record, err := runtime.DecodeCompleteLeg(t.Context(), map[string]any{"leg_status": "partial", "brief": "Observed result"}, invocation, nil)
-	if err != nil && (strings.Contains(err.Error(), "services unavailable") || strings.Contains(err.Error(), "does not match job") || errors.Is(err, sessionstore.ErrSessionNotFound)) {
-		t.Fatalf("durable input assembly failed: %v", err)
-	}
-	if err == nil && record == nil {
-		t.Fatalf("acceptance returned neither record nor error: %+v", record)
+	testutil.FailErr(t, "assemble worker report from durable child", err)
+	if record == nil || record.WorkerID != id || record.Report == nil || record.Report.LegStatus != "partial" || record.Report.Brief != "Observed result" {
+		t.Fatalf("unexpected assembled worker report: %+v", record)
 	}
 }
 
