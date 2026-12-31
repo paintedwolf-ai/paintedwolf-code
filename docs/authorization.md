@@ -31,7 +31,7 @@ flowchart TD
     decision -->|"reject, stop, or expiry"| reject
 ```
 
-**One card per tool call.** Every pre-run gate contributes its items to one plan and the host asks once. A command program's declarations are reviewed once per call, not per step. Only what the call discovers while running, such as an unseen host, asks later.
+**One card per tool call.** Every pre-run gate contributes its items to one plan and the host asks once. A command program's declarations are reviewed once per call, not per step. An approval covers what its card showed. What only the running call can decide, such as an unseen host, a stage built from a variable or the program `kill %%` names, asks when it is reached.
 
 **Coalescing and suppression.** An open card joins only actions with the same opaque grant key and held subject, and its answer covers exactly the actions it held when the person answered. A rejection stops the held action and suppresses another ask for the same operation under the same user intent. New visible user input, including direction attached to a rejection, ends that suppression. Direction never installs authority.
 

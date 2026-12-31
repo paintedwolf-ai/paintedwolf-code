@@ -73,6 +73,9 @@ type NativePrepared struct {
 	// Release frees any admitted resources retained by the prepared invocation
 	// across start/approval refusals and owner completion.
 	Release func()
+	// BoundOnce marks a form bound to running programs. Binding its words
+	// again after an approval could name others than the card did.
+	BoundOnce bool
 	// LaunchesConfined marks a form whose owner starts a confined process; it
 	// is admitted with the call's launch capabilities, as an external launch is.
 	LaunchesConfined bool
@@ -593,6 +596,9 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 			var actual NativePrepared
 			if disclosed != nil {
 				actual = *disclosed
+			} else if prepared.BoundOnce {
+				actual = prepared
+				actual.Review = review
 			} else {
 				actual, err = operation.Prepare(ctx, frame, d, prepareReq)
 				if err != nil {

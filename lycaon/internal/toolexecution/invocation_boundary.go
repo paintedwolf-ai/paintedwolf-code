@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -320,6 +321,10 @@ func (e *Executor) applyPreInvokePolicy(
 	}
 	if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
 		return nil, err
+	}
+	// A stop whose programs have all ended does nothing, so it asks nothing.
+	if lines, stop := commandprogram.StopTargetLines(args); stop && len(lines) == 0 {
+		return args, nil
 	}
 	changesFiles := tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange)
 	needsGate := len(tc.Files.PolicyWriteGrants) != 0 || changesFiles && decision.RequiresApproval

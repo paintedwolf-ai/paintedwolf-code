@@ -24,11 +24,11 @@ func TestProcessFormattingDoesNotFabricateStatisticsOrOwnership(t *testing.T) {
 }
 
 func TestProcessAgeSelectionUsesKernelStartOrder(t *testing.T) {
-	candidates := []procCandidate{{pid: 800, started: 10}, {pid: 20, started: 30}, {pid: 99}}
-	if got := selectProcessAge(candidates, true); len(got) != 1 || got[0].pid != 20 {
+	candidates := []procCandidate{{process: hostprocess.Process{PID: 800, StartOrder: 10}}, {process: hostprocess.Process{PID: 20, StartOrder: 30}}, {process: hostprocess.Process{PID: 99}}}
+	if got := selectProcessAge(candidates, true); len(got) != 1 || got[0].process.PID != 20 {
 		t.Fatalf("newest = %+v", got)
 	}
-	if got := selectProcessAge(candidates, false); len(got) != 1 || got[0].pid != 800 {
+	if got := selectProcessAge(candidates, false); len(got) != 1 || got[0].process.PID != 800 {
 		t.Fatalf("oldest = %+v", got)
 	}
 }

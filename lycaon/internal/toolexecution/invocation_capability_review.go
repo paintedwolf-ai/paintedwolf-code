@@ -490,6 +490,10 @@ func (e *Executor) collectToolPolicyReviews(
 			stageTool := e.Metadata.registry.ProgramStageTool(op.Tool, op.Command)
 			review := op.Review
 			review.OperationID = stageTool
+			if !op.Undecided && stopsPrograms(op.Spec) {
+				review.StopTargets = e.Approvals.heldJobs(tc.Identity.SessionID, op)
+				op.Undecided = review.StopTargets == nil
+			}
 			opKey := stageTool + "\x00" + strconv.FormatBool(op.Undecided) + "\x00" + strings.Join(op.Argv, "\x00")
 			if evaluatedLowered[opKey] {
 				continue
@@ -506,6 +510,22 @@ func (e *Executor) collectToolPolicyReviews(
 		}
 	}
 	return nil
+}
+
+// stopsPrograms reports whether a command stops programs of the session.
+func stopsPrograms(spec toolcontract.CommandSpecification) bool {
+	return slices.ContainsFunc(spec.Effects, func(effect toolcontract.EffectRequirement) bool {
+		return slices.Contains(effect.Requires, string(toolcontract.TokenSessionProcessControl))
+	})
+}
+
+// heldJobs are the jobs a stop names whatever else happens before it runs, or
+// nil when only the reached stage can tell what it stops.
+func (e *Approvals) heldJobs(sessionID string, op commandprogram.ResolvedNativeOperation) []commandprogram.StopTarget {
+	if e.stoppedJobs == nil || op.Command != "kill" {
+		return nil
+	}
+	return e.stoppedJobs(sessionID, op.Review.Operands)
 }
 
 // collectFileAccessReviews prepares the write-root, read-path and control-plane
