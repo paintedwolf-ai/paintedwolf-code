@@ -45,16 +45,19 @@ export function secretClipboardLease(adapter: SecretClipboardAdapter = {
   clear: clearSecretClipboardText,
 }) {
   let latestRequest = 0;
-  let latestAck = 0;
+  let highestCopy: SecretClipboardCopy | undefined;
   const notifyClearFailed = adapter.onClearFailed ?? defaultNotifyClearFailed;
 
-  const clearWithRetries = (copy: SecretClipboardCopy, ack: number, attempt: number): void => {
+  const isCurrentCopy = (copy: SecretClipboardCopy): boolean =>
+    highestCopy !== undefined && copy === highestCopy;
+
+  const clearWithRetries = (copy: SecretClipboardCopy, attempt: number): void => {
     void adapter.clear(copy).catch((error) => {
-      if (ack !== latestAck) return;
+      if (!isCurrentCopy(copy)) return;
       if (attempt < SECRET_CLEAR_RETRY_LIMIT) {
         setTimeout(() => {
-          if (ack !== latestAck) return;
-          clearWithRetries(copy, ack, attempt + 1);
+          if (!isCurrentCopy(copy)) return;
+          clearWithRetries(copy, attempt + 1);
         }, SECRET_CLEAR_RETRY_DELAY_MS * 2 ** attempt);
         return;
       }
@@ -65,9 +68,11 @@ export function secretClipboardLease(adapter: SecretClipboardAdapter = {
   const write = async (text: string): Promise<boolean> => {
     const request = ++latestRequest;
     const copy = await adapter.write(text);
-    const ack = ++latestAck;
+    if (highestCopy === undefined || copy > highestCopy) {
+      highestCopy = copy;
+    }
     setTimeout(() => {
-      clearWithRetries(copy, ack, 0);
+      clearWithRetries(copy, 0);
     }, SECRET_COPY_LIFETIME_MS);
     return request === latestRequest;
   };
