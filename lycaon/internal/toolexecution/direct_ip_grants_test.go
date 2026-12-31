@@ -141,6 +141,10 @@ func (s *captureDirectIPCheckpointStub) PollCheckpoint(_ context.Context, checkp
 	}, nil
 }
 
+func (*captureDirectIPCheckpointStub) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+
 // Ladder and lease stand-down follow Decision.Reuse — not a parallel withhold list.
 func TestDirectIPLadderFollowsDecisionReuse(t *testing.T) {
 	action := directIPLadderAction()
@@ -166,7 +170,7 @@ func TestDirectIPLadderFollowsDecisionReuse(t *testing.T) {
 
 	for _, g := range api.AllApprovalGateValues() {
 		result := &hitl.ApprovalResult{Decision: &gate.Decision{
-			Primary: g, Cited: []gate.Fact{{Key: "test", Value: "fixture", Source: "test"}},
+			Primary: g, Cited: []gate.Fact{{Gate: g, Key: "test", Value: "fixture", Source: "test"}},
 		}}
 		req := run(result)
 		wantOffered := gate.ReuseFor(g).Offered()
@@ -190,9 +194,9 @@ func TestDirectIPLadderFollowsDecisionReuse(t *testing.T) {
 		}
 	}
 
-	silentReq := run(&hitl.ApprovalResult{})
-	if len(silentReq.GrantOffers) != len(wantLadder) {
-		t.Fatalf("silent result GrantOffers len = %d, want %d", len(silentReq.GrantOffers), len(wantLadder))
+	// A card must cite the gate that asks, so a result without a decision raises none.
+	if silentReq := run(&hitl.ApprovalResult{}); silentReq.ApprovalPlan != nil || len(silentReq.GrantOffers) != 0 {
+		t.Fatalf("silent result raised a card: %+v", silentReq.ApprovalPlan)
 	}
 }
 
