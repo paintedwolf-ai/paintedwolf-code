@@ -450,7 +450,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
     flush(() => setSessionId("sess-2"));
 
     // 3. sess-2 mutation progresses independently without waiting for sess-1!
-    flush(() => controller.update("item-2", "s2 updated"));
+    void flush(() => controller.update("item-2", "s2 updated"));
     expect(fixture.pending).toHaveLength(2);
     expect(fixture.pending[1]!.sessionId).toBe("sess-2");
     expect(fixture.pending[1]!.body).toEqual({
