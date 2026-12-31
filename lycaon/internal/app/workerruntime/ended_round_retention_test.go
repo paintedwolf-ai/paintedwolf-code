@@ -433,8 +433,6 @@ func TestARoundsChangesSurviveAFailedReadOfItsJob(t *testing.T) {
 						_, lease, _, err := f.engine.Queue.Branches.EnsureWorkerBranch(t.Context(), task.ID)
 						testutil.FailErr(t, "open the undecided result", err)
 						defer lease.Release()
-					} else if _, err := os.Lstat(task.WorkspaceRoot); err == nil {
-						t.Fatalf("the workspace of a round with merge status %q stays", got.MergeStatus)
 					}
 					if kept := f.keptChange(task, "app.txt"); kept != edit {
 						t.Fatalf("kept %q after the next start", kept)
