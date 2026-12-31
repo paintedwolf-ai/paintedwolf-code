@@ -72,7 +72,8 @@ type ReviewOutcome struct {
 	UngroundedSample []string
 	UncitedReviewers []string
 	ObservedHandles  []string
-	Uncredited       evidence.ResolvedUncreditedCitation
+	UncreditedReason string
+	UncreditedQuery  string
 	// Grounding is the validated citation provenance of an accepted terminal verdict.
 	Grounding *api.CitationGrounding
 }
