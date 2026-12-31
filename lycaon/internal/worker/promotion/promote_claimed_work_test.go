@@ -276,6 +276,8 @@ func TestPromotionFinishesOnlyTheClaimedWork(t *testing.T) {
 						testutil.FailErr(t, "delete proposed", os.Remove(chosen))
 					case "mode":
 						testutil.FailErr(t, "change proposed mode", os.Chmod(chosen, 0755))
+					case "rollback blocked":
+						// The project changes instead, once the files are in place.
 					default:
 						testutil.FailErr(t, "add after plan", os.WriteFile(filepath.Join(branch, "added.txt"), []byte("newest"), 0644))
 					}

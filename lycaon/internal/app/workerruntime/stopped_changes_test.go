@@ -341,8 +341,10 @@ func TestAResultNamesAWorkspaceOnlyWhileItAloneHoldsTheChanges(t *testing.T) {
 		recovered bool
 	}{
 		"nothing happens": {end: func(*testing.T, *laneWorker, string, func()) {}, stays: true},
-		"next round stopped before its changes can be saved": {stays: true, end: func(t *testing.T, w *laneWorker, _ string, _ func()) {
+		"next round stopped before its changes can be saved": {stays: true, end: func(t *testing.T, w *laneWorker, _ string, reopen func()) {
+			reopen()
 			w.startRound("job-2", "go on")
+			w.closeStore()
 			w.stop("job-2")
 			if got, _ := inWorkspace(t, w, "job-2"); got == "" {
 				t.Fatal("the second round does not name the workspace")
