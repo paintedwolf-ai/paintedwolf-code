@@ -32,9 +32,9 @@ from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.checker import record_family_verdict
 from wea.observers import EditsObserver, hash_file, hash_tree, sha256_bytes
 from wea.provenance import REPO_ROOT, collect_provenance
+from wea.recorded_evidence import _extract_edit_records_from_db
 from wea.runner import (
     _create_application,
-    _extract_edit_records_from_db,
     _extract_refusal_code,
     _init_git_repo,
     _open_session,
