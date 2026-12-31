@@ -140,7 +140,7 @@ func rootsJSON(roots string) string {
 
 // queryTransitionIDs reads the ids and closes its rows before the caller's next query.
 func (s *Walk) queryTransitionIDs(ctx context.Context, query string, args []any, limit int) ([]string, error) {
-	rows, err := s.sqlDB.QueryContext(ctx, query, args...)
+	rows, err := s.reads.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

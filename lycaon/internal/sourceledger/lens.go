@@ -478,7 +478,7 @@ func ParseBaseline(raw string) (Baseline, error) {
 // Walk projects causal source activity under an explicit history lens.
 type Walk struct {
 	queries  *db.Queries
-	sqlDB    db.Handle
+	reads    db.DBTX
 	commands walkCommandsPort
 	git      walkGitPort
 }
@@ -497,7 +497,7 @@ func (w *Walk) withReadTx(tx *sql.Tx, commands walkCommandsPort, git walkGitPort
 	}
 	cp := *w
 	cp.queries = w.queries.WithTx(tx)
-	cp.sqlDB = nil
+	cp.reads = tx
 	cp.commands = commands
 	cp.git = git
 	return &cp
