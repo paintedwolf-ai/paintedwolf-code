@@ -401,9 +401,30 @@ fn stop_sidecar_clears_cached_token() {
 }
 
 #[cfg(unix)]
+struct SidecarGuard(std::sync::Arc<SidecarState>);
+
+#[cfg(unix)]
+impl Drop for SidecarGuard {
+    fn drop(&mut self) {
+        stop_sidecar(&self.0);
+    }
+}
+
+#[cfg(unix)]
+struct ChildGuard(Option<std::process::Child>);
+
+#[cfg(unix)]
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        kill_child(&mut self.0);
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn cached_info_never_mixes_port_token_and_generation_across_restarts() {
     let state = std::sync::Arc::new(SidecarState::new());
+    let _guard = SidecarGuard(state.clone());
     let child = Command::new("sleep")
         .arg("30")
         .spawn()
@@ -512,15 +533,18 @@ fn api_token_frame_rejects_tokens_the_engine_refuses() {
 #[test]
 fn startup_diagnostics_child_takes_no_input_and_answers_on_stdout() {
     let dir = TempDir::new("startup-diagnostics-stdio");
-    let mut child = startup_diagnostics_command(Path::new("/usr/bin/true"), dir.path())
-        .spawn()
-        .expect("spawn diagnostics stand-in");
+    let mut guard = ChildGuard(Some(
+        startup_diagnostics_command(Path::new("/usr/bin/true"), dir.path())
+            .spawn()
+            .expect("spawn diagnostics stand-in"),
+    ));
+    let child = guard.0.as_mut().expect("diagnostics child");
 
     assert!(child.stdin.is_none(), "the child gets no input channel");
     assert!(child.stdout.is_some(), "the bundle arrives over stdout");
     assert!(child.stderr.is_none(), "engine chatter is discarded");
 
-    child.wait().expect("wait for diagnostics stand-in");
+    guard.0.take().expect("diagnostics child").wait().expect("wait for diagnostics stand-in");
 }
 
 #[test]
@@ -567,14 +591,17 @@ fn kill_child_reaps_the_spawned_process() {
 #[cfg(unix)]
 #[test]
 fn graceful_stop_writes_the_control_frame() {
-    let mut child = Command::new("sh")
-        .args(["-c", "read line; test \"$line\" = shutdown"])
-        .stdin(Stdio::piped())
-        .spawn()
-        .expect("spawn control fixture");
+    let mut guard = ChildGuard(Some(
+        Command::new("sh")
+            .args(["-c", "read line; test \"$line\" = shutdown"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("spawn control fixture"),
+    ));
+    let child = guard.0.as_mut().expect("control fixture");
 
-    assert!(request_graceful_stop(&mut child));
-    assert!(child.wait().expect("wait for control fixture").success());
+    assert!(request_graceful_stop(child));
+    assert!(guard.0.take().expect("control fixture").wait().expect("wait for control fixture").success());
 }
 
 /// Stands in for `launch_sidecar_locked`: a child whose output the shell holds
@@ -646,6 +673,7 @@ fn kill_engine(state: &SidecarState) -> i32 {
 #[test]
 fn an_engine_killed_mid_session_is_reaped_reported_and_replaced() {
     let state = std::sync::Arc::new(SidecarState::new());
+    let _guard = SidecarGuard(state.clone());
     let published = supervised(&state, |state| launch_fixture(state, "exec sleep 1000000"));
     launch_fixture(&state, "exec sleep 1000000").expect("first engine");
 
@@ -672,6 +700,7 @@ fn an_engine_killed_mid_session_is_reaped_reported_and_replaced() {
 #[test]
 fn an_intentional_stop_is_not_answered_as_a_crash() {
     let state = std::sync::Arc::new(SidecarState::new());
+    let _guard = SidecarGuard(state.clone());
     let relaunches = std::sync::Arc::new(AtomicU64::new(0));
     let counted = relaunches.clone();
     let published = supervised(&state, move |state| {
@@ -703,6 +732,7 @@ fn an_intentional_stop_is_not_answered_as_a_crash() {
 #[test]
 fn an_engine_that_keeps_exiting_stops_being_restarted() {
     let state = std::sync::Arc::new(SidecarState::new());
+    let _guard = SidecarGuard(state.clone());
     let published = supervised(&state, |state| launch_fixture(state, "exit 3"));
     launch_fixture(&state, "exit 3").expect("engine");
 
@@ -728,6 +758,7 @@ fn an_engine_that_keeps_exiting_stops_being_restarted() {
 #[test]
 fn a_replacement_that_cannot_start_stops_with_its_reason() {
     let state = std::sync::Arc::new(SidecarState::new());
+    let _guard = SidecarGuard(state.clone());
     supervised(&state, |_| {
         Err(SidecarStartError::StoreLocked("another engine is already serving this store".into()))
     });
@@ -832,6 +863,7 @@ fn the_engine_log_records_unexpected_exits_and_nothing_else() {
 #[test]
 fn a_package_replacement_stops_automatic_recovery_with_restart_required() {
     let state = std::sync::Arc::new(SidecarState::new());
+    let _guard = SidecarGuard(state.clone());
     supervised(&state, |_| Err(SidecarStartError::DesktopRestartRequired("package changed".into())));
     launch_fixture(&state, "exec sleep 1000000").expect("engine");
     kill_engine(&state);
