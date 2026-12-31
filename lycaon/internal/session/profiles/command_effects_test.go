@@ -143,11 +143,11 @@ func TestWorkerChildSessionPostureAndConstrainedCommandProfiles(t *testing.T) {
 		if got := profileEffects(narrowed, "web_research") & toolcontract.AllCommandEffects(); (readOnlyPosture && got != read) || (!readOnlyPosture && got != readEgress) {
 			t.Fatalf("web_research under %s = %v", parentPosture, got.Classes())
 		}
-		if got := profileEffects(narrowed, "implement"); (readOnlyPosture && got != read) || (!readOnlyPosture && got != all) {
+		if got := profileEffects(narrowed, "implement") & toolcontract.AllCommandEffects(); (readOnlyPosture && got != read) || (!readOnlyPosture && got != all) {
 			t.Fatalf("implement under %s = %v", parentPosture, got.Classes())
 		}
 		for _, roID := range []string{"worker_readonly", "explore_readonly", "plan_review_readonly"} {
-			if got := profileEffects(narrowed, roID); got != read {
+			if got := profileEffects(narrowed, roID) & toolcontract.AllCommandEffects(); got != read {
 				t.Fatalf("%s under %s = %v, want [read_only]", roID, parentPosture, got.Classes())
 			}
 		}

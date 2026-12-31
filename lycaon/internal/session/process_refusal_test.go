@@ -447,6 +447,7 @@ func TestHeldTerminalBuildRecovery(t *testing.T) {
 				Witness: confine.WitnessKernel, Refusals: tc.refusals,
 			}}
 			result, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "native-build"}, tc.tool, map[string]any{"id": "held"}, output, 1, guidance.ToolResultFacts{Confine: obs})
+			result += facts.HostNote
 			if facts.HasCode(policycode.SandboxTerminalOperationRefused) != observed || strings.Contains(result, "only the failed step") != (observed && tc.external) {
 				t.Fatalf("unexpected terminal recovery: %s", result)
 			}
