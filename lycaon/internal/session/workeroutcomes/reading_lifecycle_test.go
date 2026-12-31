@@ -820,7 +820,7 @@ func TestRosterUsesObservedLaterProducerRound(t *testing.T) {
 	next := f.enqueueAndAdmit(t, producer, "next", api.WorkerStatusRunning, scope, "", nil)
 	dependent := f.createWorker(t, "dependent", "", "path-explorer", "read", "")
 	id := f.enqueueAndAdmit(t, dependent, "dependent", api.WorkerStatusPending, scope, "", []string{first})
-	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = created_at WHERE job_id = ?`, next)
+	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = created_at, legacy_folder_holders = 0 WHERE job_id = ?`, next)
 	testutil.FailErr(t, "settle second round", err)
 	reader := workerops.Reader{Jobs: f.tasks, Records: f.records}
 	for _, tc := range []struct {
