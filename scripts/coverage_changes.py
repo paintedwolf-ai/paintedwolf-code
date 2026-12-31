@@ -151,8 +151,6 @@ def read_go_profile(profile, module):
     Delegates to snib_coverage.parse_coverprofile so missing, empty, malformed,
     or conflicting statement counts at identical coordinates fail loudly."""
     _mode, raw_blocks = snib_coverage.parse_coverprofile(profile)
-    if not raw_blocks:
-        raise ValueError(f"empty coverage profile (no blocks): {profile}")
     by_file = {}
     for (name, start, end), (statements, count) in raw_blocks.items():
         path = "lycaon" + name[len(module):] if name.startswith(module) else name
