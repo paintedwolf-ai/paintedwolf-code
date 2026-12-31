@@ -221,7 +221,7 @@ else:
         fake_platform = {"platform": "other-os", "system": "OtherOS", "architecture": "riscv64", "glibc": None}
         with (patch.object(provenance, "platform_identity", return_value=fake_platform),
               patch.object(verification_plan, "CATALOG", self.scripts / "verification-plan.json"),
-              patch.object(verification_plan, "GO_MODULE", self.repo / "lycaon",
+              patch.object(verification_plan, "GO_MODULE", self.repo / "lycaon"),
               patch.object(verification_plan, "TASKFILE", self.repo / "Taskfile.yml")):
             code, payload = comparison.compare_receipt(
                 self.repo, ["--compare", ref, "test:digest", "--", "./good"],
@@ -370,7 +370,7 @@ else:
         # Missing required tool returns 2 (unverified) rather than matching None == None.
         with (patch.object(provenance.shutil, "which", return_value=None),
               patch.object(verification_plan, "CATALOG", self.scripts / "verification-plan.json"),
-              patch.object(verification_plan, "GO_MODULE", self.repo / "lycaon",
+              patch.object(verification_plan, "GO_MODULE", self.repo / "lycaon"),
               patch.object(verification_plan, "TASKFILE", self.repo / "Taskfile.yml")):
             with self.assertRaises(comparison.ComparisonUnverified):
                 comparison.compare_receipt(
@@ -390,7 +390,7 @@ else:
         # Probe timeout returns 2 (unverified) without escaping or waiting.
         with (patch.object(provenance.subprocess, "run", side_effect=subprocess.TimeoutExpired(["go"], 30)),
               patch.object(verification_plan, "CATALOG", self.scripts / "verification-plan.json"),
-              patch.object(verification_plan, "GO_MODULE", self.repo / "lycaon",
+              patch.object(verification_plan, "GO_MODULE", self.repo / "lycaon"),
               patch.object(verification_plan, "TASKFILE", self.repo / "Taskfile.yml")):
             buf = []
             with patch("builtins.print", side_effect=buf.append):
