@@ -260,7 +260,6 @@ func buildReaderFacts(
 	offered, requestable []string,
 	commandOnFloor bool,
 	effects toolcontract.CommandEffects,
-	records recordrelations.Reach,
 ) (map[string]any, map[string][]string, map[string]map[string]any, *ReaderBindingSet, error) {
 	loadNativeToolFamilies()
 	profileID, surfaceID := turn.ProfileID, turn.SurfaceID
@@ -314,7 +313,7 @@ func buildReaderFacts(
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	if err := publishTurnReaderScalars(buildPub, host, turn, profile, mode, isCoordinator, offered, requestable, offeredSet, rawCanRequest, commandOnFloor, effects, command, reachHeld, effectiveSchemas, catalog, records, deps); err != nil {
+	if err := publishTurnReaderScalars(buildPub, host, turn, profile, mode, isCoordinator, offered, requestable, offeredSet, rawCanRequest, commandOnFloor, effects, command, reachHeld, effectiveSchemas, catalog, deps); err != nil {
 		return nil, nil, nil, nil, err
 	}
 
@@ -345,16 +344,6 @@ func resolveReaderToolSchemas(
 	return schemas, effectiveSchemas
 }
 
-// recordDatabaseFacts names the relation whose reach decides each fact that
-// addresses the session records.
-var recordDatabaseFacts = []struct {
-	key      ReaderScalarKey[string]
-	relation recordrelations.Name
-}{
-	{ReaderFactSessionRecords, recordrelations.Messages},
-	{ReaderFactCoordinationRecords, recordrelations.Workers},
-}
-
 func publishTurnReaderScalars(
 	buildPub *ReaderSourcePublisher,
 	host HostFacts,
@@ -370,7 +359,6 @@ func publishTurnReaderScalars(
 	reachHeld map[string]bool,
 	effectiveSchemas map[string]map[string]any,
 	catalog *extpacks.EffectiveCatalog,
-	records recordrelations.Reach,
 	deps *factToolRecorder,
 ) error {
 	loadableCommand := commandEffectFlags(rawCanRequest["command"], effects)
@@ -390,17 +378,7 @@ func publishTurnReaderScalars(
 	)
 	projectFileTools := offeredProjectFileTools(offeredSet)
 	orientTools := orderedEnabledTools([]string{"list_dir"}, offeredSet)
-	canQueryRecords := offeredSet["command"] && toolcontract.CommandLanguageReachable("sqlite3", reachHeld)
-	for _, fact := range recordDatabaseFacts {
-		operand := ""
-		if canQueryRecords && records.CanRead(fact.relation) {
-			operand = host.RecordsDatabase
-		}
-		if err := PublishReaderScalar(buildPub, fact.key, operand); err != nil {
-			return err
-		}
-	}
-	if offeredSet["command"] && records.CanRead(recordrelations.Workers) {
+	if offeredSet["command"] && sandbox.ProfileRecordKinds(profile)[recordrelations.CoordinationKind] {
 		orientTools = append(orientTools, "command")
 	}
 	researchDepths, err := planResearchDepthRows()

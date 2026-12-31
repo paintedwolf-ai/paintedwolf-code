@@ -253,7 +253,6 @@ func (s *session) executeReporting(ctx context.Context, p *admit.Plan, deps proo
 	for _, cov := range s.records.StatementCoverage() {
 		deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation), Reason: string(cov.Entry.Reason)})
 		s.result.Coverage = append(s.result.Coverage, cov.Entry)
-		s.result.CoverageTable = s.coverageTable()
 	}
 	if len(s.records.StatementCoverageReads()) == 0 {
 		return nil
@@ -358,9 +357,8 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 		return s.reader.consume(ctx, rows, deps)
 	}
 	credit := planRowCredit(p, colInfo, s.records.BoundTableAliases)
-	root := s.leaseRoot(credit.servedBy)
 	delivery := rowDelivery{emit: func(b []byte, mappings []toolcontract.StreamSourceMapping) error {
-		return s.emit(ctx, deps, b, rowSources{root, mappings})
+		return s.emit(ctx, deps, b, mappings)
 	}}
 	out, err := s.opts.render(ctx, rows, s.output.room(), s.output.rowsLeft(), &delivery, &credit)
 	// Stream all completed rows, including a final partial batch or JSON
@@ -369,7 +367,9 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 		if credit.active() {
 			credit.noteCut()
 		}
-		s.noteUncredited(credit.uncredited)
+		if len(credit.uncredited) > 0 {
+			s.result.UncreditedRecordReads = append(s.result.UncreditedRecordReads, credit.uncredited...)
+		}
 		return streamErr
 	}
 	s.countRows(out.rows)
@@ -383,39 +383,12 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 		s.records.RecordDeliveryTruncation("output_truncated")
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement=%d truncated_output=true\n", s.statements)
 	}
-	s.noteUncredited(credit.uncredited)
+	if len(credit.uncredited) > 0 {
+		s.result.UncreditedRecordReads = append(s.result.UncreditedRecordReads, credit.uncredited...)
+	}
 	return nil
 }
-
-// coverageTable is how this session's statements name the table of record gaps.
-// Unqualified, coverage is the source graph's unless the main database has none.
-func (s *session) coverageTable() string {
-	switch aliases := s.records.BoundTableAliases("coverage"); {
-	case len(aliases) == 0:
-		return ""
-	case slices.Contains(aliases, "main"):
-		return "coverage"
-	default:
-		return aliases[0] + ".coverage"
-	}
-}
-
-// leaseRoot is the root key of the database attached as alias.
-func (s *session) leaseRoot(alias string) string {
-	if l := s.store.leases[alias]; l != nil {
-		return l.RootID
-	}
-	return ""
-}
-
-func (s *session) noteUncredited(reads []UncreditedRecordRead) {
-	for _, read := range reads {
-		read.Root = s.leaseRoot(read.servedBy)
-		s.result.UncreditedRecordReads = append(s.result.UncreditedRecordReads, read)
-	}
-}
-
-func (s *session) emit(ctx context.Context, deps proof, b []byte, sources rowSources) error {
+func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []toolcontract.StreamSourceMapping) error {
 	if len(b) == 0 {
 		return nil
 	}
@@ -423,7 +396,7 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, sources rowSou
 		return fail(BudgetExceeded, "delivery limit exceeded")
 	}
 	if s.store.tx.dirty {
-		return s.hold(ctx, deps, b, sources)
+		return s.hold(ctx, deps, b, mappings)
 	}
 	if err := deps.addCoverage(s.records.StatementCoverageReads()); err != nil {
 		return err
@@ -449,10 +422,7 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, sources rowSou
 		return err
 	}
 	if recorder, ok := s.store.in.Stdout.(sourceMappingRecorder); ok {
-		for _, m := range sources.mappings {
-			if m.Source.SourceID != "" {
-				s.result.RecordPins = append(s.result.RecordPins, RecordPin{Source: m.Source, Root: sources.root})
-			}
+		for _, m := range mappings {
 			m.OutputStartByte += chunkBase
 			m.OutputEndByte += chunkBase
 			if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.output.delivered.bytes) {
