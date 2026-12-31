@@ -19,6 +19,12 @@ func cf05F06RNG(idx int) *rand.Rand {
 	return rand.New(rand.NewPCG(binary.BigEndian.Uint64(sum[0:8]), binary.BigEndian.Uint64(sum[8:16])))
 }
 
+func cf05F06Subscribers(hub *MemoryHub) int {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	return len(hub.subscribers)
+}
+
 // TestCF05_F06_SubscribersAndContinuityGapsInProcess runs 400 deterministically seeded F06 instances
 // (seed 20261127) covering 1–6 clients, 1–20 drops/reconnects, hidden surfaces (0 subscriptions/wakes),
 // valid cursor replay, and replay-window eviction -> ErrReplayUnavailable.
@@ -55,10 +61,7 @@ func TestCF05_F06_SubscribersAndContinuityGapsInProcess(t *testing.T) {
 			clients[c] = &clientState{ch: ch, unsub: unsub}
 		}
 
-		hub.mu.Lock()
-		activeSubs := len(hub.subscribers)
-		hub.mu.Unlock()
-		if activeSubs != clientCount {
+		if activeSubs := cf05F06Subscribers(hub); activeSubs != clientCount {
 			t.Fatalf("instance %d active subscribers=%d want %d", i, activeSubs, clientCount)
 		}
 
@@ -105,10 +108,7 @@ func TestCF05_F06_SubscribersAndContinuityGapsInProcess(t *testing.T) {
 			victim.unsub()
 
 			// Hidden surface must NOT hold a subscription.
-			hub.mu.Lock()
-			gotSubs := len(hub.subscribers)
-			hub.mu.Unlock()
-			if gotSubs != clientCount-1 {
+			if gotSubs := cf05F06Subscribers(hub); gotSubs != clientCount-1 {
 				t.Fatalf("instance %d drop %d activeSubs=%d want %d", i, d, gotSubs, clientCount-1)
 			}
 
@@ -186,10 +186,7 @@ func TestCF05_F06_SubscribersAndContinuityGapsInProcess(t *testing.T) {
 		for _, cs := range clients {
 			cs.unsub()
 		}
-		hub.mu.Lock()
-		remaining := len(hub.subscribers)
-		hub.mu.Unlock()
-		if remaining != 0 {
+		if remaining := cf05F06Subscribers(hub); remaining != 0 {
 			t.Fatalf("instance %d leaked %d subscriptions after close", i, remaining)
 		}
 	}

@@ -224,6 +224,27 @@ func TestScopedSingleScanQueryAppliesIntroducedSinceAndFixedSince(t *testing.T) 
 	})
 }
 
+func folderScaFinding(driver, uri string) api.SecurityFinding {
+	f := api.SecurityFinding{
+		RuleID:    "osv:CVE-2024-9999",
+		Level:     api.FindingLevelHigh,
+		Message:   "vulnerable lodash",
+		Tool:      api.ToolDescriptor{Name: driver, DriverID: driver},
+		Locations: []api.SecurityFindingLocation{{URI: uri, StartLine: 1}},
+		Properties: &api.SecurityFindingProperties{
+			Lycaon: &api.SecurityFindingLycaonProperties{
+				Kind: api.FindingKindSCA,
+				Advisory: &api.AdvisoryRef{
+					OSVID:   "CVE-2024-9999",
+					Package: &api.AdvisoryPackageRef{Name: "lodash", Version: "4.17.20", Ecosystem: "npm"},
+				},
+			},
+		},
+	}
+	scanfindings.RefreshFingerprint(&f)
+	return f
+}
+
 func TestScanGroupsAndFixedFindingsKeepFolderAndReportCounts(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "toolapi-groups-folder-count.db")
 	store := scanbase.NewSQLStore(sqlDB)
@@ -234,27 +255,6 @@ func TestScanGroupsAndFixedFindingsKeepFolderAndReportCounts(t *testing.T) {
 	testutil.FailErr(t, "canonA", err)
 	canonB, err := scanbase.CanonicalPath(dirB)
 	testutil.FailErr(t, "canonB", err)
-
-	scaFinding := func(driver, uri string) api.SecurityFinding {
-		f := api.SecurityFinding{
-			RuleID:    "osv:CVE-2024-9999",
-			Level:     api.FindingLevelHigh,
-			Message:   "vulnerable lodash",
-			Tool:      api.ToolDescriptor{Name: driver, DriverID: driver},
-			Locations: []api.SecurityFindingLocation{{URI: uri, StartLine: 1}},
-			Properties: &api.SecurityFindingProperties{
-				Lycaon: &api.SecurityFindingLycaonProperties{
-					Kind: api.FindingKindSCA,
-					Advisory: &api.AdvisoryRef{
-						OSVID:   "CVE-2024-9999",
-						Package: &api.AdvisoryPackageRef{Name: "lodash", Version: "4.17.20", Ecosystem: "npm"},
-					},
-				},
-			},
-		}
-		scanfindings.RefreshFingerprint(&f)
-		return f
-	}
 
 	seed := func(id, assessID, canon, scannerID, snap string, at time.Time, findings, fixed []api.SecurityFinding) {
 		t.Helper()
@@ -296,8 +296,8 @@ func TestScanGroupsAndFixedFindingsKeepFolderAndReportCounts(t *testing.T) {
 
 	t0 := time.Date(2026, 8, 1, 10, 0, 0, 0, time.UTC)
 	t1 := t0.Add(time.Hour)
-	fixedA := scaFinding("lycaon-sca", "package-lock.json")
-	fixedB := scaFinding("lycaon-sca", "package-lock.json")
+	fixedA := folderScaFinding("lycaon-sca", "package-lock.json")
+	fixedB := folderScaFinding("lycaon-sca", "package-lock.json")
 	// Two folders both fix the exact same advisory.
 	seed("scan-a-1", "assess-a-1", canonA, "lycaon-sca", "snap-a-1", t0, []api.SecurityFinding{fixedA}, nil)
 	seed("scan-a-2", "assess-a-2", canonA, "lycaon-sca", "snap-a-2", t1, nil, []api.SecurityFinding{fixedA})
@@ -331,8 +331,8 @@ func TestScanGroupsAndFixedFindingsKeepFolderAndReportCounts(t *testing.T) {
 	}
 
 	// Two scanners in dirA report the same advisory on two different paths.
-	seed("scan-grp-1", "pass-grp", canonA, "lycaon-sca", "snap-grp", t1, []api.SecurityFinding{scaFinding("lycaon-sca", "a/package-lock.json")}, nil)
-	seed("scan-grp-2", "pass-grp", canonA, "trivy", "snap-grp", t1, []api.SecurityFinding{scaFinding("trivy", "b/package.json")}, nil)
+	seed("scan-grp-1", "pass-grp", canonA, "lycaon-sca", "snap-grp", t1, []api.SecurityFinding{folderScaFinding("lycaon-sca", "a/package-lock.json")}, nil)
+	seed("scan-grp-2", "pass-grp", canonA, "trivy", "snap-grp", t1, []api.SecurityFinding{folderScaFinding("trivy", "b/package.json")}, nil)
 
 	views := ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}
 	tctx := tools.ToolContext{
