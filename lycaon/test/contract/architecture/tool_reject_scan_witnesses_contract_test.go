@@ -128,7 +128,7 @@ func collectScanPathAuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"scan_pack worker branch target without worker identity",
 		err,
 		policycode.SandboxReadPathDenied.String(),
-		"call github.com/lycaon/lycaon/internal/scan/toolapi.CallerScope.resolveBranchTarget",
+		"(github.com/lycaon/lycaon/internal/scan/toolapi.CallerScope).resolveBranchTarget",
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity(scantoolapi.CallerScope{}, "branchTarget"), Target: rejectCarrier},
 	)
 
@@ -159,8 +159,8 @@ func collectScanPathAuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"scan_pack worker directory target with no readable entries",
 		err,
 		policycode.SandboxReadPathDenied.String(),
-		"call github.com/lycaon/lycaon/internal/scan/findings.InventoryScope.PathReadable",
-		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/scan/toolapi.scanFolder.workerFiles", Target: rejectCarrier},
+		"field github.com/lycaon/lycaon/internal/sourcesnapshot.Entry.Path",
+		rejectinventory.Source{Function: "(github.com/lycaon/lycaon/internal/scan/toolapi.scanFolder).workerFiles", Target: rejectCarrier},
 	)
 
 	return witnesses
