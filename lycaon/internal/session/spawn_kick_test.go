@@ -207,7 +207,7 @@ func TestTranscriptPageProjectsToolStepWithoutChangingModelHistory(t *testing.T)
 func TestAWorkerGivenCopiedTextHoldsUntrustedContent(t *testing.T) {
 	st := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := session.NewHost(st, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
-	parent, err := mgr.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	parent, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create coordinator", err)
 	for _, copied := range []bool{false, true} {
 		child, err := mgr.Workers.SpawnChild(t.Context(), parent.ID, api.SpawnChildRequest{AgentType: orchestration.ProfileImplementer, Prompt: "look", Copied: copied})

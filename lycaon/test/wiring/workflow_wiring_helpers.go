@@ -3,7 +3,6 @@ package wiring
 import (
 	"context"
 	"database/sql"
-	"strings"
 	"testing"
 	"time"
 
@@ -260,12 +259,26 @@ func appendSucceededReviewAgent(t *testing.T, h *Harness, ctx context.Context, s
 	testutil.FailErr(t, "bind reviewer "+agent, err)
 	testutil.FailErr(t, "enqueue defaults "+agent, worker.ApplyEnqueueDefaults(&task,
 		project.ProjectScope{ProjectID: sess.ProjectID, WorkspacePath: sess.WorkspacePath}, worker.DefaultWorkersConfig()))
-	jobID, err := h.Workers.Queue.EnqueueWith(ctx, task, func(tx *sql.Tx) error {
-		if review == nil {
-			return nil
+	enqueued, err := h.Workers.Queue.EnqueueWithTx(ctx, task.ProjectID, task, func(ctx context.Context, prepared api.WorkerTask, hooks worker.TxJobHooks) (string, error) {
+		tx, err := h.DB.BeginTx(ctx, nil)
+		if err != nil {
+			return "", err
 		}
-		return h.Workflows.Manager.Fanout.RecordReviewTx(ctx, tx, *review)
+		defer func() { _ = tx.Rollback() }()
+		if err := hooks.Insert(ctx, tx); err != nil {
+			return "", err
+		}
+		if review != nil {
+			if err := h.Workflows.Manager.Fanout.RecordReviewTx(ctx, tx, *review); err != nil {
+				return "", err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return "", err
+		}
+		return prepared.ID, nil
 	})
+	jobID := enqueued.ID
 	testutil.FailErr(t, "enqueue "+agent, err)
 	child, err := h.Store.Sessions.CreateChild(ctx, sess, api.SpawnChildRequest{AgentType: agent, Prompt: "review " + agent})
 	testutil.FailErr(t, "CreateChild "+agent, err)
