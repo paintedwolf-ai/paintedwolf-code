@@ -50,7 +50,7 @@ func eachQuery(files []invariants.TreeFile, visit func(name, body string)) error
 
 var (
 	sqlcQueryName  = regexp.MustCompile(`(?m)^--\s*name:\s*(\w+)\s`)
-	sqlcMutatingRe = regexp.MustCompile(`(?is)\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+([a-zA-Z_]\w*)`)
+	sqlcMutatingRe = regexp.MustCompile(`(?is)\b(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+([a-zA-Z_]\w*)`)
 	sqlLineComment = regexp.MustCompile(`--[^\n]*`)
 )
 
