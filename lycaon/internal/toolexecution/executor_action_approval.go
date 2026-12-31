@@ -188,6 +188,9 @@ func (e *Approvals) answerForAction(ctx context.Context, action hitl.ProposedAct
 	if err != nil {
 		return nil, err
 	}
+	if permission != nil && approvalResult != nil {
+		approvalResult.FurtherStages = ""
+	}
 	var opens []hitl.ProgramRead
 	if review.Plan == nil && explanation != nil && explanation.ProgramRead != nil {
 		opens = hitl.ProgramReads(action, decision)
@@ -198,10 +201,6 @@ func (e *Approvals) answerForAction(ctx context.Context, action hitl.ProposedAct
 	}
 	if hitl.CheckpointAuthorizes(final) {
 		approveSecretPermission(tc.Effects.Secrets, permission)
-		if permission != nil && approvalResult != nil {
-			// The card was about this stage's secret too.
-			approvalResult.FurtherStages = ""
-		}
 		recordAuthorizedCheckpoint(ctx, action, final)
 		// A lasting answer installed a grant instead, which can be revoked
 		// while the program runs.

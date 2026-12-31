@@ -442,13 +442,25 @@ func CapabilityGroupCommands(group string) []string {
 
 // ValidateDeclarations checks every command's declared properties, that at
 // most one command is the program selector and at most one operates on session
-// databases, and that each declared value role
+// databases, that every
+// subcommand is one of its installed program, and that each declared value role
 // is one some option form takes.
 func (c LanguageCatalog) ValidateDeclarations() error {
 	used := map[string]bool{}
 	names := map[string]bool{}
+	programs := map[string]*InstalledProgram{}
 	for _, spec := range c.Commands {
 		names[spec.Name] = true
+		programs[spec.Name] = spec.InstalledProgram
+	}
+	for name := range names {
+		words := strings.Fields(name)
+		if len(words) < 2 {
+			continue
+		}
+		if program := programs[words[0]]; program == nil || !slices.Contains(program.Subcommands, words[1]) {
+			return fmt.Errorf("command %q is no declared subcommand of the installed %s", name, words[0])
+		}
 	}
 	if _, _, err := c.ProgramSelector(); err != nil {
 		return err

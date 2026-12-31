@@ -1,6 +1,7 @@
 package toolexecution
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -332,10 +333,14 @@ func (e *Executor) applyPreInvokePolicy(
 	if needsGate && e.Approvals.approvalGate == nil || needsCheckpoint && e.Approvals.checkpointMgr == nil {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable, BeforeEffect: true})
 	}
+	capture, _ := ctx.Value(preInvokeToolPolicyCaptureKey{}).(*toolPolicyCapture)
 	// A file change is asked when it is prepared, with its content. What the
 	// action reads is opened before that, so such an action asks first.
 	asksToRead := decision.RequiresApproval && decision.Approval != nil && decision.Approval.Decision.ReadsFile()
 	if changesFiles && !asksToRead {
+		if capture != nil && decision.RequiresApproval {
+			capture.change = decision.Approval
+		}
 		if decision.Approval != nil {
 			tc.Files.PreparedFileAccess = append([]pathgrant.Path(nil), decision.Approval.FileAccess...)
 		} else if !boundaryApprovalSatisfied {
@@ -352,7 +357,6 @@ func (e *Executor) applyPreInvokePolicy(
 			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolrejection.AsToolReject(refusal))
 		}
 	}
-	capture, _ := ctx.Value(preInvokeToolPolicyCaptureKey{}).(*toolPolicyCapture)
 	if capture != nil && decision.RequiresApproval {
 		capture.approval = decision.Approval
 	}
@@ -420,6 +424,9 @@ type policyAct struct {
 	// refused gives a refusal the form that the act's caller reports. It is nil
 	// for a tool call.
 	refused func(error) error
+	// answered names the command that ran the act, once a person's answer about
+	// that command holds for the act. A rule about both then counts as answered.
+	answered string
 	// source is where the act works now. It is nil for a tool call, whose folders
 	// stay the ones it was admitted with.
 	source func() tools.InvocationSource
@@ -446,6 +453,7 @@ func (b *Boundary) judge(ctx context.Context, act *policyAct) error {
 	}
 	act.eval = b.preInvokePolicyContext(act.tool, act.profileID, act.args, *act.tc, act.confine)
 	act.eval.RecordWriteOperation = act.recordOperation
+	act.eval.EntryTool = cmp.Or(act.eval.EntryTool, act.answered)
 	if act.settled != nil && *act.settled == hitl.ActionKeyForCurrentReview(proposedActionFromPolicy(act.eval)) {
 		return nil
 	}
@@ -508,8 +516,13 @@ func (b *Boundary) recordReview(ctx context.Context, act *policyAct) {
 	if act.source == nil {
 		act.confine = b.approvedConfineRequest(ctx, *act.tc, act.confine)
 	}
+	b.recordApproval(act, reviewed)
+}
+
+// recordApproval counts a person's approval as given for the act as it stands.
+func (b *Boundary) recordApproval(act *policyAct, approval *hitl.ApprovalResult) {
 	eval := b.preInvokePolicyContext(act.tool, act.profileID, act.args, *act.tc, act.confine)
-	act.tc.RecordCurrentActionReview(act.args, act.confine, proposedActionFromPolicy(eval), reviewed)
+	act.tc.RecordCurrentActionReview(act.args, act.confine, proposedActionFromPolicy(eval), approval)
 }
 
 // unanswerableWrite is the refusal that waits for one of the call's writes
