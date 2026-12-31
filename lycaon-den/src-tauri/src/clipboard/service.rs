@@ -174,14 +174,11 @@ impl<A: ClipboardAdapter> ClipboardService<A> {
             Ok(Err(_)) => Err(ClipboardError::Stopped),
             Err(_) => Err(ClipboardError::Timeout),
         };
-        // A shutdown that arrived during this operation deferred its release here.
-        if self.closed.load(Ordering::SeqCst) {
-            self.release_once(guard.adapter.as_mut().expect("adapter held"), main);
-        }
         #[cfg(test)]
         if let Some(hook) = self.before_unlock_hook.lock().unwrap().take() {
             hook();
         }
+        // ReleaseOnDrop releases once before unlocking if shutdown arrived during this operation.
         result
     }
 

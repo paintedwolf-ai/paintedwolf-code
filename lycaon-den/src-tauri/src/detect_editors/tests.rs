@@ -211,3 +211,19 @@ fn windows_lookup_returns_none_when_absent_from_path_and_local_app_data() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_system_probe_rejects_non_executable_editor_files() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = crate::test_support::TempDir::new("detect-editors-runnable");
+    let bin = root.join("editor-bin");
+    std::fs::write(&bin, b"#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(SystemProbe.path_exists(bin.to_str().unwrap()));
+    assert!(!SystemProbe.path_runnable(bin.to_str().unwrap()));
+
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(SystemProbe.path_runnable(bin.to_str().unwrap()));
+}
+

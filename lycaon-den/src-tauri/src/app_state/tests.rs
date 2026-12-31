@@ -211,12 +211,12 @@ fn display_patch_merges_distinct_fields_and_last_write_wins_on_same_field() {
         serde_json::json!({"diffWordWrap": false, "diffCollapsed": false})
     );
 
-    // Clearing one field removes it in both the echoed patch and on disk without restoring it.
+    // Clearing one field removes it on disk and carries an explicit null tombstone in the peer echo.
     let clear = map(&[("display", serde_json::json!({"diffWordWrap": null}))]);
     let echoed = resolve_and_apply_app_state_patch_at(&dir, &clear).expect("clear one field");
     assert_eq!(
         echoed.get("display"),
-        Some(&serde_json::json!({"diffCollapsed": false}))
+        Some(&serde_json::json!({"diffWordWrap": null, "diffCollapsed": false}))
     );
     let persisted = read_app_state_doc(&dir).expect("read persisted doc");
     assert_eq!(
