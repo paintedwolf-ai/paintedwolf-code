@@ -506,6 +506,11 @@ FROM worker_jobs, terminal
 WHERE COALESCE(workspace_relpath, '') != ''
    OR status NOT IN (SELECT value FROM json_each(terminal.statuses));
 
+-- name: ListExistingWorkerJobIDs :many
+WITH requested AS (SELECT CAST(sqlc.arg(ids_json) AS TEXT) AS ids_json)
+SELECT worker_jobs.id FROM worker_jobs CROSS JOIN requested
+WHERE worker_jobs.id IN (SELECT value FROM json_each(requested.ids_json));
+
 -- name: ReleaseWorkerPreparationFolder :execrows
 UPDATE worker_workspace_preparations SET preparation_ref = ''
 WHERE worker_id = ? AND generation = ? AND preparation_ref = ?;

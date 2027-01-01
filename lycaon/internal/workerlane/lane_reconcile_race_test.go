@@ -181,13 +181,13 @@ func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 				settledMu.Unlock()
 				return workspace.FolderRelease{}, nil
 			},
-			func(ctx context.Context) (map[string]struct{}, error) {
+			testutil.AllBut(func(ctx context.Context) (map[string]struct{}, error) {
 				res, err := f.records.ReferencedBranchNames(ctx)
 				if snapshotCalls.Add(1) == 1 {
 					close(snapshotTaken)
 				}
 				return res, err
-			},
+			}),
 		)
 	}()
 
@@ -289,13 +289,13 @@ func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *te
 				settledMu.Unlock()
 				return workspace.FolderRelease{}, nil
 			},
-			func(ctx context.Context) (map[string]struct{}, error) {
+			testutil.AllBut(func(ctx context.Context) (map[string]struct{}, error) {
 				res, err := f.records.ReferencedBranchNames(ctx)
 				if snapshotCalls.Add(1) == 1 {
 					close(snapshotTaken)
 				}
 				return res, err
-			},
+			}),
 		)
 	}()
 
@@ -378,13 +378,13 @@ func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir, nil,
-			func(ctx context.Context) (map[string]struct{}, error) {
+			testutil.AllBut(func(ctx context.Context) (map[string]struct{}, error) {
 				res, err := f.records.ReferencedBranchNames(ctx)
 				if snapshotCalls.Add(1) == 1 {
 					close(snapshotTaken)
 				}
 				return res, err
-			},
+			}),
 		)
 	}()
 
