@@ -61,7 +61,7 @@ func TestTheAnswerToACallHoldsForAllItsPrograms(t *testing.T) {
 				bin := t.TempDir()
 				testutil.FailErr(t, "write the program", os.WriteFile(filepath.Join(bin, program), []byte("#!/bin/sh\necho \"$1\"\n"), 0o755))
 				t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-				outside, before, other := t.TempDir(), t.TempDir(), t.TempDir()
+				outside, before, other := folderThatAsks(t), t.TempDir(), t.TempDir()
 				file := filepath.Join(outside, "notes.txt")
 				testutil.FailErr(t, "write the file", os.WriteFile(file, []byte("text\n"), 0o600))
 
@@ -81,7 +81,7 @@ func TestTheAnswerToACallHoldsForAllItsPrograms(t *testing.T) {
 					"command":            strings.ReplaceAll(tc.line, "$FILE", file),
 					"capability_request": map[string]any{capability: true},
 				}
-				asked := 0
+				asked, fileCards := 0, 0
 				for call := 1; call <= 2; call++ {
 					out, err := af.Invoke(t, t.Context(), "command", args, func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {
 						chat = call.ChatSessionID()
@@ -95,6 +95,11 @@ func TestTheAnswerToACallHoldsForAllItsPrograms(t *testing.T) {
 					if got.Status != 0 || got.Refusal != nil || strings.Join(strings.Fields(got.Stdout), " ") != strings.Join(tc.want, " ") {
 						t.Fatalf("call %d: %+v, want output %v", call, got, tc.want)
 					}
+					about := mgr.cardCount() - mgr.cardsAbout(hitl.ApprovalSubjectKind(capability))
+					if asks := tc.path != "" && (call == 1 || tc.path == hitl.ApprovalRungOnce); asks != (about > fileCards) {
+						t.Fatalf("call %d: asked %d times about the file before and %d after: %s", call, fileCards, about, cardTitles(mgr))
+					}
+					fileCards = about
 					cards := mgr.cardsAbout(hitl.ApprovalSubjectKind(capability)) - asked
 					want := 1
 					if tc.asksAgain && capability != "host_execution" {
@@ -114,6 +119,23 @@ func TestTheAnswerToACallHoldsForAllItsPrograms(t *testing.T) {
 			})
 		}
 	}
+}
+
+// folderThatAsks is a folder whose files a command may not read unasked, which
+// the temporary folders are not.
+func folderThatAsks(t *testing.T) string {
+	t.Helper()
+	home := os.Getenv("PW_TEST_HOST_HOME")
+	if home == "" {
+		var err error
+		home, err = os.UserHomeDir()
+		testutil.FailErr(t, "home folder", err)
+	}
+	//nolint:usetesting // Temporary folders are open to reads.
+	folder, err := os.MkdirTemp(home, "paintedwolf-launch-*")
+	testutil.FailErr(t, "make the folder", err)
+	t.Cleanup(func() { testutil.FailErr(t, "remove the folder", os.RemoveAll(folder)) })
+	return folder
 }
 
 func grantPath(t *testing.T, mgr *pipelineCheckpointMgr, chat, id, path string, by func(*hitl.ApprovalGrant)) {
