@@ -85,7 +85,6 @@ func (tree *promotionTargets) applyPlannedChange(ch PlannedChange) error {
 }
 
 func (tree *promotionTargets) writeTargetRegular(root *targetRoot, ch PlannedChange) error {
-	data := ch.MergedBytes
 	var random [16]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return err
@@ -111,7 +110,7 @@ func (tree *promotionTargets) writeTargetRegular(root *targetRoot, ch PlannedCha
 			}
 		}
 	}()
-	if _, err := file.Write(data); err != nil {
+	if _, _, err := tree.copyContent(file, ch); err != nil {
 		return err
 	}
 	if err := applyFileXattrs(file, ch.Xattrs); err != nil {
