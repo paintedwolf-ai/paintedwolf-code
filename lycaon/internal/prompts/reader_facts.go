@@ -610,7 +610,6 @@ func publishCoordinatorReaderFacts(
 		PublishReaderScalar(coordPub, ReaderFactSurfacePublishesText, cv.PublishesText),
 		PublishReaderScalar(coordPub, ReaderFactStepWrites, string(cv.Writes)),
 		PublishReaderScalar(coordPub, ReaderFactCardMayDispatch, cv.MayDispatch),
-		PublishReaderScalar(coordPub, ReaderFactWorkerCheckIns, []map[string]any(nil)),
 	)
 }
 
@@ -639,7 +638,6 @@ func publishWorkerReaderFacts(
 		PublishReaderScalar(workerPub, ReaderFactSurfacePublishesText, false),
 		PublishReaderScalar(workerPub, ReaderFactStepWrites, ""),
 		PublishReaderScalar(workerPub, ReaderFactCardMayDispatch, false),
-		PublishReaderScalar(workerPub, ReaderFactWorkerCheckIns, CheckInVars(CheckIns(slices.Concat(offered, requestable)))),
 	)
 }
 

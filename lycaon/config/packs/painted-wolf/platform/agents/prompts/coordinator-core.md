@@ -42,7 +42,7 @@ A board line reading **`Scan: complete`** at the current head is already done �
 
 {% if execution_mode == "orchestrate" %}{% if has_workspace_roots %}{% include "partials/coordination-loop.md" %}
 
-**Orchestration turns:** {% if profile_has_pack_board %}`pack_board` and the worklog show{% else %}The worklog shows{% endif %} worker state; no polling. A worker that is `asking` is waiting on you{% if profile_has_answer_decision %} — answer it with `answer_decision(worker, answer)` and it resumes{% endif %}.{% endif %}{% elif execution_mode == "investigate" %}{% if not has_workspace_roots %}{% if profile_has_fetch_url %}Fetch a known page yourself with `fetch_url`. {% endif %}Attach a folder for file tools and workers.{% endif %}{% endif %}
+**Orchestration turns:** {% if profile_has_pack_board %}`pack_board` and the worklog show{% else %}The worklog shows{% endif %} worker state; no polling. A worker that is `asking` is waiting on you{% if can_write.decision_answers_insert %} — answer it and it resumes{% endif %}.{% endif %}{% elif execution_mode == "investigate" %}{% if not has_workspace_roots %}{% if profile_has_fetch_url %}Fetch a known page yourself with `fetch_url`. {% endif %}Attach a folder for file tools and workers.{% endif %}{% endif %}
 
 ## Task text
 
