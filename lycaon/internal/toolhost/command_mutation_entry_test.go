@@ -462,26 +462,37 @@ func TestAnUnmatchedEditSaysWhatChangedSinceTheLastRead(t *testing.T) {
 						t.Errorf("%s = %q, want %q", key, got, state.want[key])
 					}
 				}
-				if got, _ := details["unmatched_paths"].([]string); !slices.Equal(got, named) {
-					t.Errorf("unmatched files = %q", got)
+				if got, _ := details["searched_all"].([]string); !slices.Equal(got, named) {
+					t.Errorf("searched files = %q", got)
 				}
 			})
 		}
 	}
 }
 
-// A script over several files is meant to match in some of them.
-func TestSedReportsAMissOnlyWhenNoFileMatched(t *testing.T) {
+// A script over several files is meant to match in some of them. A miss says
+// how much of each file was searched and whether the edit still changed it.
+func TestAMissSaysWhatWasSearched(t *testing.T) {
+	const patch = "--- a/c.txt\n+++ b/c.txt\n@@ -3 +3 @@\n-three\n+new\n@@ -4 +4 @@\n-one\n+new\n"
+	type facts = map[string][]string
+	lists := []string{"searched_all", "searched_part", "searched_reworked_text", "changed_by_this_edit"}
 	for _, tc := range []struct {
 		name, source string
-		want         []string
+		want         facts
 	}{
-		{"none", "sed -i 's/missing/new/' a.txt b.txt", []string{"a.txt", "b.txt"}},
-		{"one", "sed -i 's/beta/new/' a.txt b.txt", nil},
+		{"no file", "sed -i 's/missing/new/' a.txt b.txt", facts{"searched_all": {"a.txt", "b.txt"}}},
+		{"one file matched", "sed -i 's/beta/new/' a.txt b.txt", nil},
 		{"matched and unchanged", "sed -i 's/beta/beta/' b.txt", nil},
 		{"line address", "sed -i '9d' a.txt", nil},
-		{"search address", "sed -i '/missing/d' a.txt", []string{"a.txt"}},
+		{"search address", "sed -i '/missing/d' a.txt", facts{"searched_all": {"a.txt"}}},
 		{"not an edit", "sed 's/missing/new/' a.txt", nil},
+		{"text on another line", "sed -i '2s/three/new/' c.txt", facts{"searched_part": {"c.txt"}}},
+		{"only line", "sed -i '1s/missing/new/' a.txt c.txt", facts{"searched_all": {"a.txt"}, "searched_part": {"c.txt"}}},
+		{"changed by line", "sed -i '/missing/d;3d' c.txt", facts{"searched_all": {"c.txt"}, "changed_by_this_edit": {"c.txt"}}},
+		{"changed first", "sed -i 'y/o/0/;s/one/new/' c.txt", facts{"searched_reworked_text": {"c.txt"}, "changed_by_this_edit": {"c.txt"}}},
+		{"hunk after another", "patch -p1 < change.diff", facts{"searched_part": {"c.txt"}, "changed_by_this_edit": {"c.txt"}}},
+		{"hunk tried only", "patch --dry-run -p1 < change.diff", facts{"searched_part": {"c.txt"}}},
+		{"hunk refused", "git apply change.diff", facts{"searched_part": {"c.txt"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture, _, _, _ := composedMutationEntry(t)
@@ -491,14 +502,16 @@ func TestSedReportsAMissOnlyWhenNoFileMatched(t *testing.T) {
 				configure(tc)
 				tc.Effects.Out = out
 			}
-			for name, text := range map[string]string{"a.txt": "alpha\n", "b.txt": "beta\n"} {
+			for name, text := range map[string]string{"a.txt": "alpha\n", "b.txt": "beta\n", "c.txt": "one\ntwo\nthree\n", "change.diff": patch} {
 				testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(fixture.Dir, name), []byte(text), 0o600))
 			}
 			_, err := fixture.Call(t, t.Context(), tc.source)
 			testutil.FailErr(t, "run", err)
-			got, _ := out.Facts.FeedbackFor(policycode.EditDidNotMatch).Details["unmatched_paths"].([]string)
-			if !slices.Equal(got, tc.want) {
-				t.Errorf("reported %q, want %q", got, tc.want)
+			details := out.Facts.FeedbackFor(policycode.EditDidNotMatch).Details
+			for _, key := range lists {
+				if got, _ := details[key].([]string); !slices.Equal(got, tc.want[key]) {
+					t.Errorf("%s = %q, want %q", key, got, tc.want[key])
+				}
 			}
 		})
 	}

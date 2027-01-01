@@ -3,6 +3,7 @@ package textutil
 import (
 	"context"
 	"errors"
+	"hash"
 	"strconv"
 	"strings"
 
@@ -128,9 +129,11 @@ type sedRun struct {
 	// paths binds the files edited in place.
 	paths *projectpaths.ProgramPaths
 	// found is set once an edited file held what the script searched for;
-	// unmatched are those that did not. searched covers the current file.
+	// unmatched are those that did not. searched and written cover the current
+	// file and its output.
 	found     bool
 	searched  *sourceview.TextDigest
+	written   hash.Hash
 	unmatched []sourceview.Unmatched
 }
 

@@ -52,7 +52,7 @@ func TestUnmatchedEditAnswersNameTheFile(t *testing.T) {
 			if state.Name != name {
 				continue
 			}
-			for _, path := range state.Facts()["unmatched_paths"].([]string) {
+			for _, path := range state.Paths() {
 				if !strings.Contains(out.ActionCopy, path) {
 					t.Errorf("%s (%s): no step for %s: %s", out.EventLabel, out.Cell.Label, path, out.ActionCopy)
 				}

@@ -478,3 +478,22 @@ func TestARefusedSecretEditSaysWhetherTheFileChanged(t *testing.T) {
 		}
 	}
 }
+
+// The address decides which lines a refused edit searched.
+func TestARefusedSecretEditSaysHowMuchItSearched(t *testing.T) {
+	env := newManagedWriteTestEnv(t)
+	testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(env.root, "app.env"), []byte("HOST=localhost\nAPI_KEY=x\n"), 0o600))
+	for script, want := range map[string]string{"1s|^API_KEY=.*$": "searched_part", "s|^TOKEN=.*$": "searched_all", "1s|^API_KEY=" + env.oldRef + "$": "searched_part", "s|^TOKEN=" + env.oldRef + "$": "searched_all"} {
+		bound, fields := bindCommand(t, "sed", "sed", "-i", script+"|API_KEY="+env.newRef+"|", "app.env")
+		req, err := managedwrite.ParseSedRequest(bound, fields)
+		testutil.FailErr(t, "parse", err)
+		_, err = managedwrite.Execute(t.Context(), env.deps, env.tc, req)
+		reject := toolrejection.AsToolReject(err)
+		if reject == nil || reject.Code != policycode.EditOldStringNotFound {
+			t.Fatalf("%s: refusal = %v", script, err)
+		}
+		if got, _ := reject.Data[want].([]string); !slices.Equal(got, []string{"app.env"}) {
+			t.Errorf("%s: %s = %q in %v", script, want, got, reject.Data)
+		}
+	}
+}

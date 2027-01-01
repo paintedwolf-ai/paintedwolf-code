@@ -3,6 +3,8 @@ package textutil
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"path"
@@ -79,7 +81,7 @@ func (r *sedRun) inPlace(files commandprogram.Fields, suffix string) error {
 			}
 			continue
 		}
-		r.searched = sourceview.NewTextDigest()
+		r.searched, r.written = sourceview.NewTextDigest(), sha256.New()
 		quit, err := r.editFile(operand, reader, stage, suffix)
 		if err != nil || quit {
 			return err
@@ -95,7 +97,8 @@ func (r *sedRun) inPlace(files commandprogram.Fields, suffix string) error {
 // noteSearch keeps whether the script found what it searched for in the file,
 // before its output is published.
 func (r *sedRun) noteSearch(operand commandprogram.Field) error {
-	if !r.machine.Missed() {
+	search := r.machine.Search()
+	if !search.Missed {
 		r.found = true
 		return nil
 	}
@@ -103,7 +106,9 @@ func (r *sedRun) noteSearch(operand commandprogram.Field) error {
 	if err != nil {
 		return err
 	}
-	r.unmatched = append(r.unmatched, sourceview.Searched(r.inv.ctx, r.inv.ports.ToolContext, bound.Resolved.Abs, bound.Resolved.DisplayPath, r.searched))
+	file := sourceview.Searched(r.inv.ctx, r.inv.ports.ToolContext, bound.Resolved.Abs, bound.Resolved.DisplayPath, r.searched, sourceview.Extent{Part: search.Part, Reworked: search.Reworked})
+	file.Rewritten = hex.EncodeToString(r.written.Sum(nil)) != r.searched.Sum()
+	r.unmatched = append(r.unmatched, file)
 	return nil
 }
 
@@ -172,7 +177,7 @@ func (r *sedRun) editText(name string, file io.ReadCloser, stage io.Writer) (qui
 	if err != nil {
 		return false, err
 	}
-	out, err := textfile.NewUTF8Writer(nativeutility.NewOutput(inv.ctx, stage, "stream_bytes", inv.limit("stream_bytes")), encoding)
+	out, err := textfile.NewUTF8Writer(io.MultiWriter(nativeutility.NewOutput(inv.ctx, stage, "stream_bytes", inv.limit("stream_bytes")), r.written), encoding)
 	if err != nil {
 		return false, err
 	}

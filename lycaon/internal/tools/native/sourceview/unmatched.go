@@ -62,6 +62,18 @@ func (d *TextDigest) matches(pin toolcontract.SourcePin) bool {
 type Unmatched struct {
 	display string
 	standing
+	extent Extent
+	// Rewritten is set when the edit changed the file in another way.
+	Rewritten bool
+}
+
+// Extent is what an edit's searches saw of a file. Its zero value is all of
+// the file as it was.
+type Extent struct {
+	// Part is set when a search saw only some of the lines.
+	Part bool
+	// Reworked is set when a search saw text that the edit had changed first.
+	Reworked bool
 }
 
 // standing is how a file's content stands to the session's last reading.
@@ -72,8 +84,8 @@ type standing struct {
 
 // Searched returns an unmatched file whose searched content is in digest. Call
 // it before the edit writes the file: that write is no change since the reading.
-func Searched(ctx context.Context, tc tools.ToolContext, abs, display string, digest *TextDigest) Unmatched {
-	file := Unmatched{display: display}
+func Searched(ctx context.Context, tc tools.ToolContext, abs, display string, digest *TextDigest, extent Extent) Unmatched {
+	file := Unmatched{display: display, extent: extent}
 	pin, read := lastRead(ctx, tc, abs)
 	file.read = read
 	if read && !digest.matches(pin) {
@@ -84,10 +96,10 @@ func Searched(ctx context.Context, tc tools.ToolContext, abs, display string, di
 }
 
 // SearchedText is Searched for content that is held whole.
-func SearchedText(ctx context.Context, tc tools.ToolContext, abs, display string, content []byte) Unmatched {
+func SearchedText(ctx context.Context, tc tools.ToolContext, abs, display string, content []byte, extent Extent) Unmatched {
 	digest := NewTextDigest()
 	_, _ = digest.Write(content)
-	return Searched(ctx, tc, abs, display, digest)
+	return Searched(ctx, tc, abs, display, digest, extent)
 }
 
 // ReportUnmatched records that an edit matched nothing in the files, and what
@@ -100,8 +112,8 @@ func ReportUnmatched(tc tools.ToolContext, files ...Unmatched) {
 		&api.FeedbackSubject{Kind: "path", ID: files[0].display})
 }
 
-// UnmatchedFacts sorts the files by how they stand to the session's last
-// reading.
+// UnmatchedFacts sorts the files by what was searched in them and by how they
+// stand to the session's last reading.
 func UnmatchedFacts(files ...Unmatched) map[string]any {
 	facts := map[string]any{}
 	add := func(key, value string) {
@@ -111,12 +123,26 @@ func UnmatchedFacts(files ...Unmatched) map[string]any {
 		}
 	}
 	for _, file := range files {
-		add("unmatched_paths", file.display)
+		if file.extent == (Extent{}) {
+			add("searched_all", file.display)
+		}
+		if file.extent.Part {
+			add("searched_part", file.display)
+		}
+		if file.extent.Reworked {
+			add("searched_reworked_text", file.display)
+		}
+		if file.Rewritten {
+			add("changed_by_this_edit", file.display)
+		}
 		switch {
 		case !file.read:
 			add("read_not_recorded", file.display)
 		case !file.changed:
 			add("unchanged_since_read", file.display)
+			if file.extent == (Extent{}) && !file.Rewritten {
+				add("searched_text_differs", file.display)
+			}
 		default:
 			add("changed_since_read", file.display)
 			for _, change := range file.authors {

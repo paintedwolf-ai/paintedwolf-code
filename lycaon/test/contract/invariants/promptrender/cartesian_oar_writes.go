@@ -21,8 +21,8 @@ func sweepUnmatchedEdits(ctx context.Context, harness *oarproducers.Harness, cel
 	}
 	for _, cell := range surfaces {
 		for _, state := range oarproducers.UnmatchedEditStates {
-			if state.Files != 1 {
-				continue // A refused edit searches one file.
+			if !state.Refusable() {
+				continue
 			}
 			data := state.Facts()
 			data["path"], data["total_lines"] = "src/main.go", 12
