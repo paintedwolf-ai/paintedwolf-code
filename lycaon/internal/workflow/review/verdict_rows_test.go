@@ -210,7 +210,7 @@ func TestEachMistakeOfAVerdictIsRepairedAlone(t *testing.T) {
 	held := map[string]any{"id": "c1", "title": "Tokens stay local", "statement": "The reader's token is never sent", "status": "held", "scan_group_ids": []any{}}
 	scanNamed := maps.Clone(held)
 	scanNamed["scan_group_ids"] = []any{"scan"}
-	aside := []any{map[string]any{"scanner": "secrets", "paths": []any{"src/**"}, "reason": "The value is a sample"}}
+	aside := []any{map[string]any{"scanner": "lycaon-secrets", "paths": []any{"src/**"}, "reason": "The value is a sample"}}
 	for _, step := range []struct {
 		refused policycode.Code
 		repair  map[string]any
