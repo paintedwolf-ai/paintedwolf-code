@@ -132,7 +132,7 @@ func enqueuePythonSubjectReviewer(t *testing.T, run *secretSinkRun, parent *api.
 	run.seed(t, "subject.txt", "original\n")
 	run.script.Steps = []wiring.CitableStep{
 		{Command: "printf revised > subject.txt"},
-		{Tool: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Updated the subject.", "objectives_met": []any{"Updated the subject."}}},
+		{Command: wiring.Delivery("", map[string]any{"leg_status": "complete", "summary": "Updated the subject.", "objectives_met": []any{"Updated the subject."}}).Args["command"].(string)},
 	}
 	implementer := wiring.TaskToolArgs("implementer", "Update the subject.", "subject.txt")
 	implementer["name"] = "subject-author"

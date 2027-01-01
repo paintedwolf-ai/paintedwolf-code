@@ -765,9 +765,7 @@ func refusalCode(t *testing.T, s *commandProgramSession, tpl pathTemplate) strin
 }
 
 // unwitnessedPathTools are catalog path tools with no path to escape through.
-var unwitnessedPathTools = map[string]string{
-	"pack_board": "its plan argument filters the worker roster by Blueprint name and opens no file",
-}
+var unwitnessedPathTools = map[string]string{}
 
 // catalogPathNames are the tools and operations the catalog says take paths.
 func catalogPathNames(t *testing.T) []string {

@@ -268,7 +268,7 @@ func completeWorkerWrite(t *testing.T, h *Harness, sess *wire.Session, job wire.
 	_, _, err = h.Store.Evidence.CommitEvidenceToolOutput(ctx, child.ID, dir, "write", map[string]any{"path": "main.go", "content": content}, evidence.ToolOutput{Body: note}, "", nil)
 	testutil.FailErr(t, "CommitEvidenceToolResult "+callID, err)
 	testutil.FailErr(t, "DrainPendingWorkerJobs "+callID, DrainPendingWorkerJobs(ctx, h, sess.ProjectID, sess.ID))
-	testutil.FailErr(t, "PromotePendingWriteOverlays "+callID, PromotePendingWriteOverlays(ctx, h, sess.ProjectID, sess.ID))
+	testutil.FailErr(t, "PromotePendingWriteOverlays "+callID, PromotePendingWriteOverlays(t, ctx, h, sess.ProjectID, sess.ID))
 	h.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Nudges.DrainPending(ctx, sess.ID)
 }
 

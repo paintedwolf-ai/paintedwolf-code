@@ -81,7 +81,7 @@ func TestExploreLegToolsMatchExploreProfile(t *testing.T) {
 				}
 				t.Fatalf("LegTools and offered tools differ: only in LegTools %v, only offered %v", onlyLeg, onlyOffered)
 			}
-			for _, want := range []string{"command", "complete_leg"} {
+			for _, want := range []string{"command"} {
 				if !LegToolsContains(got, want) {
 					t.Fatalf("%s LegTools missing %q: %v", agentType, want, got)
 				}

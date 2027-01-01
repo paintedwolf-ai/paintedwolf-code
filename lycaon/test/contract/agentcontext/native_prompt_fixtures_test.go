@@ -78,7 +78,6 @@ func writeNativePromptFixtures(t *testing.T, root string, registry *PromptBudget
 func nativeFixtureTools(t *testing.T) []tools.ToolMeta {
 	t.Helper()
 	registry := toolfixture.ContractServeBootRegistry(t)
-	registerContractWorkerSurfaceTools(t, registry)
 	config, err := sandbox.LoadConfig()
 	contractcheck.FailErr(t, "load fixture sandbox", err)
 	profiles, err := sandbox.LoadToolProfiles()

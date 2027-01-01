@@ -237,10 +237,10 @@ func (p *programHost) inWorker(t *testing.T, a ruledAttempt, rules string) ruled
 	scripts.Push("implementer",
 		wire.ToolCall{ID: "read-1", Name: toolcontract.ToolCommand, Args: map[string]any{"command": "cat -n notes.txt"}},
 		wire.ToolCall{ID: "program-1", Name: a.calls, Args: a.args},
-		wire.ToolCall{ID: "complete-1", Name: toolcontract.ToolCompleteLeg, Args: map[string]any{
-			"leg_status": "partial", "brief": "Read the notes.",
+		wiring.Delivery("complete-1", map[string]any{
+			"leg_status": "partial", "summary": "Read the notes.",
 			"objectives_met": []any{"Read the notes."}, "remaining_risk": []any{"No edit was requested."},
-		}},
+		}),
 	)
 	ctx := s.h.OwnerCtx(t, t.Context())
 	sess, err := s.h.Store.Sessions.Get(ctx, s.session)

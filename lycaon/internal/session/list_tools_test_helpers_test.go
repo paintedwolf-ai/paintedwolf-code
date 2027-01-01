@@ -2,7 +2,6 @@ package session_test
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
@@ -24,25 +23,19 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
-	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow"
-	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
-	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
-	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	workflowruntime "github.com/lycaon/lycaon/internal/workflow/runtime"
-	workflowstatetools "github.com/lycaon/lycaon/internal/workflow/statetools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -86,7 +79,6 @@ func setupContextualToolsFixtureFull(t *testing.T, posture api.SessionPosture, c
 	}
 	mgr.Profiles.SetAgentRegistry(agents)
 
-	bundledDir := filepath.Join(configRoot, "config", "packs", "painted-wolf", "platform", "workflows")
 	manifestRegistry, err := workflowdef.RegistryFromDirs("")
 	testutil.FailErr(t, "workflow.RegistryFromDirs failed", err)
 	sessionWF := workflowdrafts.NewSQL(sqlDB)
@@ -102,24 +94,7 @@ func setupContextualToolsFixtureFull(t *testing.T, posture api.SessionPosture, c
 	workflowMgr.Approvals.Getter = blueprintMgr
 	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: workflowMgr.Store.Runs, Policy: workflowMgr.Policy, Ambient: workflowMgr.Ambient, Batch: workflowMgr.Batch, Slash: workflowMgr.Slash, Requests: workflowMgr.Requests, Feedback: workflowMgr.Feedback, Transcript: workflowMgr.Transcript, Asks: workflowMgr.Asks, Fanout: workflowMgr.Fanout, Phases: workflowMgr.Phases, Reports: workflowMgr.Reports, Recovery: workflowMgr.Recovery, Cleanup: workflowMgr})
 	mgr.SetCoordinatorTurnFrameSource(&workflowruntime.CoordinatorFrames{Runs: workflowMgr.Store.Runs, Resolver: &workflowMgr.Resolver, Snapshots: workflowMgr.Snapshots, Policy: workflowMgr.Policy, Obligations: workflowMgr.Obligations, SessionStore: sessionWF, ConfigRoot: configRoot})
-	if err := workflowstatetools.RegisterStateTools(rt.Registry, workflowstatetools.StateToolDeps{
-		Resolver: &workflowMgr.Resolver, Starts: workflowMgr.Starts,
-		Scaffold: workflowMgr.Blueprints.Scaffold, Sessions: store.Sessions,
-	}); err != nil {
-		testutil.FailErr(t, "workflowstatetools.RegisterStateTools failed", err)
-	}
-	if err := workflowphases.RegisterAdvanceTool(rt.Registry, workflowMgr.Phases); err != nil {
-		testutil.FailErr(t, "workflowphases.RegisterAdvanceTool failed", err)
-	}
-	if err := workflowphases.RegisterTransitionTool(rt.Registry, workflowMgr.Phases); err != nil {
-		testutil.FailErr(t, "workflowphases.RegisterTransitionTool failed", err)
-	}
-	planDeps := plantest.Deps(workerrecords.New(sqlDB))
-	planDeps.Plans, planDeps.Approvals = blueprintMgr, blueprintMgr
-	if err := workerplan.RegisterPlanFromBlueprintTool(rt.Registry, plantest.New(t, planDeps)); err != nil {
-		testutil.FailErr(t, "workerplan.RegisterPlanFromBlueprintTool failed", err)
-	}
-	registerContextualToolsCoordinatorExtras(t, sqlDB, configRoot, rt.Registry, mgr, agents, sessionWF, bundledDir)
+	registerTaskTool(t, sqlDB, rt.Registry, agents)
 
 	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, projectDir)
 	ctx := context.Background()
@@ -189,16 +164,7 @@ func newContextualToolsRuntime(t *testing.T, configRoot string) *toolhost.Runtim
 	return runtime
 }
 
-func registerContextualToolsCoordinatorExtras(
-	t *testing.T,
-	sqlDB *db.Store,
-	configRoot string,
-	reg *tools.DefaultRegistry,
-	mgr *session.Host,
-	agents *orchestration.MemoryAgentRegistry,
-	sessionWF workflowdrafts.Store,
-	bundledDir string,
-) {
+func registerTaskTool(t *testing.T, sqlDB *db.Store, reg *tools.DefaultRegistry, agents *orchestration.MemoryAgentRegistry) {
 	t.Helper()
 	services := worker.NewSQLServices(sqlDB, 4)
 	queue := services.Queue
@@ -215,34 +181,6 @@ func registerContextualToolsCoordinatorExtras(
 		},
 	}); err != nil {
 		testutil.FailErr(t, "worker.RegisterTaskTool failed", err)
-	}
-	condReg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
-	testutil.FailErr(t, "build conditions registry", err)
-	policy, err := workflowcomposition.LoadComposePolicy()
-	testutil.FailErr(t, "workflowcomposition.LoadComposePolicy failed", err)
-	templates, err := workflowcomposition.LoadTemplatesEffective(extpackstest.StockCatalog(t))
-	testutil.FailErr(t, "load workflow templates", err)
-	composer := &workflowcomposition.Composer{
-		SessionStore: sessionWF,
-		Registry:     condReg,
-		Agents:       agents,
-		Policy:       policy,
-		Templates:    templates,
-	}
-	if err := workflow.RegisterComposeTool(reg, composer); err != nil {
-		testutil.FailErr(t, "workflow.RegisterComposeTool failed", err)
-	}
-	if err := workflow.RegisterComposeFromTemplateTool(reg, composer); err != nil {
-		testutil.FailErr(t, "workflow.RegisterComposeFromTemplateTool failed", err)
-	}
-	if err := workflow.RegisterCatalogSummariesTool(reg, workflowcatalog.Resolver{
-		SessionStore: sessionWF,
-	}, sessionWF, composer.Templates); err != nil {
-		testutil.FailErr(t, "workflow.RegisterCatalogSummariesTool failed", err)
-	}
-	persister := &workflowcomposition.Persister{SessionStore: sessionWF}
-	if err := workflow.RegisterPersistTool(reg, persister); err != nil {
-		testutil.FailErr(t, "workflow.RegisterPersistTool failed", err)
 	}
 }
 

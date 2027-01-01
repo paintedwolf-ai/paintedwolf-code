@@ -107,7 +107,7 @@ func TestInlineByteCapBatchCapAndCompactionPreservesFailureThenRecovery(t *testi
 	}
 
 	// Claiming batch bounds payload to MaxBatchBytes (4 KiB), leaving remaining matches pending.
-	batch, err := store.SelectOrPark(t.Context(), SelectRequest{
+	batch, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{rcpt.Handle},
 		AllowPark: false,

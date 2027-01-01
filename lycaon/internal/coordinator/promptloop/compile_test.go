@@ -214,7 +214,7 @@ func TestEveryCoordinatorSurfaceProjectsItsCompiledImmediateSet(t *testing.T) {
 			for _, name := range plan.AddressableNames() {
 				metas = append(metas, tools.ToolMeta{Name: name, Deferred: true})
 			}
-			offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), plan, surfaceID, metas, nil, nil, nil)
+			offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), plan, surfaceID, metas, nil, nil)
 			for _, name := range plan.ImmediateNames() {
 				if !containsMeta(offered, name) {
 					t.Fatalf("immediate tool %q omitted when profile metadata marks it deferred", name)
@@ -239,7 +239,7 @@ func assertSpawnWithdrawal(t *testing.T, floor toolsurface.Plan, metas []tools.T
 		plan := selection.promote(floor, modelcall.ToolActivation, "task")
 		selection.withhold(plan, metas)
 		plan = filterToolPlanForPermitted(plan, metas, allowed, selection.decisions)
-		offered := trimCoordinatorToolMetasForPlan(selection, plan, "", metas, nil, allowed, nil)
+		offered := trimCoordinatorToolMetasForPlan(selection, plan, "", metas, nil, allowed)
 		if containsMeta(offered, "task") != (len(allowed) > 0) || plan.Addressable("task") != (len(allowed) > 0) {
 			t.Fatalf("spawn availability and projection disagree with roster %v", allowed)
 		}
@@ -280,7 +280,7 @@ func TestCommandSurfaceEffectsTransitionUsesUnprojectedInput(t *testing.T) {
 			{Name: "command", Description: projectedDesc, ArgsSchema: unprojected.ArgsSchema},
 			{Name: "update_progress", Description: "Update progress.", ArgsSchema: map[string]any{"type": "object"}},
 		}
-		offered := trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, all, rawLookup, nil, nil)
+		offered := trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, all, rawLookup, nil)
 		prov := modelcall.BuildPromptProvenance(nil, offered, "session", "coordinator", "same")
 		prov.ToolSelection = selection.decisions
 		return prov

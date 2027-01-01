@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/call"
@@ -127,20 +128,19 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows, decided *wor
 	return nil
 }
 
-// validateWorkerStart checks a start against the limits of its row before the
-// policy reads it.
-func validateWorkerStart(view *catalogview.View, args map[string]any) error {
+// validateRow checks the columns of a row against its declared schema.
+func validateRow(view *catalogview.View, schema string, relation recordrelations.Name, args map[string]any) error {
 	if view == nil {
 		return errors.New("session tool catalog unavailable")
 	}
 	if view.Unavailable != nil {
 		return view.Unavailable
 	}
-	meta, ok := view.ToolSchemas.ToolMeta("workers_insert")
+	meta, ok := view.ToolSchemas.ToolMeta(schema)
 	if !ok || !tools.SchemaRequiresValidation(meta.ArgsSchema) {
-		return errors.New("schema of a worker start unavailable")
+		return fmt.Errorf("the shape of a row of %s is unavailable", relation)
 	}
-	if reject := tools.ValidateCallArguments(string(recordrelations.Workers), args, meta.ArgsSchema, tools.ToolContext{}); reject != nil {
+	if reject := tools.ValidateCallArguments(string(relation), args, meta.ArgsSchema, tools.ToolContext{}); reject != nil {
 		return reject
 	}
 	return nil

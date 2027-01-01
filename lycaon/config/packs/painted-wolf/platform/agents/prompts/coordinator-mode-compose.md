@@ -12,6 +12,8 @@ Prefer a bundled template, as `template_id` with `params`. Do not invent an id.{
 
 {% include "partials/act-compose-workflow.md" %}{% endif %}{% if can_write.workflow_proposals_insert %}
 
-{% include "partials/act-propose-workflow.md" %}{% endif %}
+{% include "partials/act-propose-workflow.md" %}{% endif %}{% if can_write.workflow_saves_insert %}
+
+When the user wants to keep the workflow in the project: {% include "partials/act-save-workflow.md" %}{% endif %}
 
 Use `/plan` or start bundled `plan@1.0.0` when the user wants the **full** plan workflow — do not compose a session manifest for the standard plan path.

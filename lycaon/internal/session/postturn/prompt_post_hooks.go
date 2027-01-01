@@ -69,7 +69,7 @@ func (m *Service) commitFeedback(ctx context.Context, turn Ended) {
 }
 
 // ProgressMissing nudges the coordinator to author a progress checklist via
-// update_progress when it attempts progress-gated tools without a checklist.
+// rows of plan when it attempts progress-gated tools without a checklist.
 func (m *Service) ProgressMissing(ctx context.Context, sessionID string, turnTools []string) {
 	if m == nil || m.progress == nil {
 		return

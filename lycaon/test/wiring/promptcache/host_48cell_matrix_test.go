@@ -1260,15 +1260,11 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 						http.Error(w, "worker completion barrier aborted: workload canceled", http.StatusGatewayTimeout)
 						return
 					}
-					writeResp(w, raw, fmt.Sprintf("msg_w_%s_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
-						ID:   fmt.Sprintf("call_w_%s_done_%d", jobID, stepIdx),
-						Name: "complete_leg",
-						Args: map[string]any{
-							"leg_status":     "complete",
-							"brief":          fmt.Sprintf("Inspected %s and verified %s.", filePath, anchor),
-							"objectives_met": []string{"inspect " + filePath},
-						},
-					}}, "")
+					writeResp(w, raw, fmt.Sprintf("msg_w_%s_%d", jobID, stepIdx), res, []openAIToolCallSpec{wiring.Delivery(fmt.Sprintf("call_w_%s_done_%d", jobID, stepIdx), map[string]any{
+						"leg_status":     "complete",
+						"summary":        fmt.Sprintf("Inspected %s and verified %s.", filePath, anchor),
+						"objectives_met": []string{"inspect " + filePath},
+					})}, "")
 				}
 			default:
 				writeResp(w, raw, fmt.Sprintf("msg_wf_u_%d", stepIdx), res, nil, "H48 worker fanout")

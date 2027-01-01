@@ -72,6 +72,9 @@ var completenessRules = []Completeness{DeliveryOnly, RetainedBody, LedgerWindow,
 // NoSubject marks a records relation that only qualifies what others hold.
 const NoSubject = "none"
 
+// TimeSubject is the subject of the relations that hold the clock.
+const TimeSubject = "time"
+
 // NoEvidence marks a relation whose rows ground no citation.
 const NoEvidence = "none"
 

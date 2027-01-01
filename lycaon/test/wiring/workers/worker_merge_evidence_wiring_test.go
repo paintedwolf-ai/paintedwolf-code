@@ -1,7 +1,6 @@
 package workers
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -42,9 +40,7 @@ func TestOverlayPreviewEvidenceUsesWorkspaceObservations(t *testing.T) {
 		f.drain()
 		r1 := f.result("editor", 1)
 
-		raw := f.run("preview_overlay", map[string]any{"overlay_id": r1.ResultID})
-		var preview tooloutput.OverlayToolResult
-		testutil.FailErr(t, "decode preview", json.Unmarshal([]byte(raw), &preview))
+		preview := f.changes(r1.ResultID)
 		if preview.SourceEvidence == nil ||
 			preview.SourceEvidence.Status != workercompletion.EvidenceStatusSatisfied ||
 			preview.SourceEvidence.SourceRevision == "" ||
@@ -79,9 +75,7 @@ func TestOverlayPreviewEvidenceUsesWorkspaceObservations(t *testing.T) {
 		f.drain()
 		r1 := f.result("editor", 1)
 
-		raw := f.run("preview_overlay", map[string]any{"overlay_id": r1.ResultID})
-		var preview tooloutput.OverlayToolResult
-		testutil.FailErr(t, "decode preview", json.Unmarshal([]byte(raw), &preview))
+		preview := f.changes(r1.ResultID)
 		if preview.SourceEvidence == nil ||
 			preview.SourceEvidence.Status != workercompletion.EvidenceStatusUnmet ||
 			preview.SourceEvidence.SourceRevision != "" ||

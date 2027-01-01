@@ -61,7 +61,6 @@ func loadNativeManifestNames(t *testing.T, root string) map[string]struct{} {
 func TestToolRegistryTriStateHandlersMatchSchemas(t *testing.T) {
 	root := contractcheck.RepoRoot(t)
 	reg := toolfixture.ContractServeBootRegistry(t)
-	registerContractWorkerSurfaceTools(t, reg)
 	registered := tools.RegisteredToolSet(reg)
 	schemas := loadToolSchemaNames(t, root)
 
@@ -87,7 +86,6 @@ func TestToolRegistryTriStateHandlersMatchSchemas(t *testing.T) {
 
 func TestToolRegistryTriStateProfilesReferenceRegisteredTools(t *testing.T) {
 	reg := toolfixture.ContractServeBootRegistry(t)
-	registerContractWorkerSurfaceTools(t, reg)
 	registered := tools.RegisteredToolSet(reg)
 	profiles := loadProfileToolNames(t, contractcheck.RepoRoot(t))
 
@@ -112,7 +110,6 @@ func TestToolRegistryTriStateProfilesReferenceRegisteredTools(t *testing.T) {
 func TestToolRegistryTriStateExemptMapsStale(t *testing.T) {
 	root := contractcheck.RepoRoot(t)
 	reg := toolfixture.ContractServeBootRegistry(t)
-	registerContractWorkerSurfaceTools(t, reg)
 	registered := tools.RegisteredToolSet(reg)
 	schemas := loadToolSchemaNames(t, root)
 	profiles := loadProfileToolNames(t, root)

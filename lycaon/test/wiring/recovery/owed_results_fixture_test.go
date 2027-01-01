@@ -252,9 +252,9 @@ func toolCall(id, tool string, args map[string]any) *modelcall.Completion {
 // owedReport ends a round the way a worker does, so the finish that is owed is
 // its report and not a failed round.
 func owedReport(status, brief string, risks ...any) *modelcall.Completion {
-	return toolCall(uuid.NewString(), "complete_leg", map[string]any{
-		"leg_status": status, "brief": brief, "objectives_met": []any{brief}, "remaining_risk": append([]any{}, risks...),
-	})
+	return &modelcall.Completion{ToolCalls: []wire.ToolCall{wiring.Delivery(uuid.NewString(), map[string]any{
+		"leg_status": status, "summary": brief, "objectives_met": []any{brief}, "remaining_risk": append([]any{}, risks...),
+	})}}
 }
 
 func calledTool(messages []wire.Message, tool string) bool {

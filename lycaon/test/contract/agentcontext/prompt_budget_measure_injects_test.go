@@ -61,7 +61,7 @@ func measureCoordinatorInjectBlock(
 		profiles, err := sandbox.LoadToolProfiles()
 		contractcheck.FailErr(t, "load tool profiles", err)
 		turnStateTools := []string{
-			"update_progress", "preview_overlay",
+			"command", "preview_overlay",
 			"promote_overlay", "reject_overlay", "shelve_overlay", "instruct_worker",
 		}
 		loaded := map[string]bool{}
@@ -318,7 +318,6 @@ func largestCatalogPhaseInject(t *testing.T, renderer *prompts.InjectRenderer, r
 	t.Helper()
 	manifests, err := workflowfixture.LoadMergedWorkflowCatalog(t)
 	contractcheck.FailErr(t, "load phase budget catalog", err)
-	catalog := catalogVerdictCall(t)
 	for _, manifest := range manifests {
 		rows := make([]inject.WorkflowPhaseRow, 0, len(manifest.PhaseDefs))
 		for _, phase := range manifest.PhaseDefs {
@@ -327,7 +326,7 @@ func largestCatalogPhaseInject(t *testing.T, renderer *prompts.InjectRenderer, r
 		for _, phase := range manifest.PhaseDefs {
 			exit := workflowpresentation.ProjectPhaseExit(manifest, phase, nil, nil).InjectView()
 			if phase.ReviewLoop != nil {
-				contractcheck.FailErr(t, "attach verdict call", verdictcall.Attach(exit, catalog, *phase.ReviewLoop, manifest.ReportBrief()))
+				verdictcall.Attach(exit, phaseVerdict(t, manifest, phase))
 			}
 			frame := inject.CoordinatorTurnFrame{
 				RunContext: api.CoordinatorRunContext{WorkflowID: manifest.ID, CurrentPhase: phase.ID, RunID: "budget-run", RunStatus: "running"},

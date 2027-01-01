@@ -192,6 +192,12 @@ var queryTables = []QueryTable{
 // OutcomeNoticesUnknown is told when the outcomes of written records cannot be read.
 const OutcomeNoticesUnknown = "row outcomes could not be read; inspect your rows before relying on them"
 
+// RowCounts is what a result says of the rows that a call wrote.
+var RowCounts = RowCountText{Changed: "`{relation}`: {count} changed", Same: "`{relation}`: {count} already held what you asked for"}
+
+// UnmatchedRows is what a result says of a statement that wrote no row.
+var UnmatchedRows = UnmatchedText{Change: "`{form} {relation}` found no row to change, so nothing changed. This shows the rows there are: `{query}`", Add: "`INSERT INTO {relation}` added nothing: its SELECT found no row."}
+
 var compiled = []Relation{
 	{Name: Calendar, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "sessions", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "time", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"seq", "epoch", "date", "time", "weekday", "is_weekday", "at", "zone"}, Arguments: nil, Write: nil, Watch: &Watch{Kind: "occurrence", RevisionInputs: []WatchRevisionInput{{Store: "clock", Table: "", Contract: "clock", ClockColumn: "", Generated: true}}, Coalesce: "newest", RevisionScope: "project", OccurrenceKey: "seq", Epoch: "epoch"}},
 	{Name: CommandResults, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "processes", ExecutionCapability: "command_execution", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"command"}, Persistable: false, Completeness: "delivery_only", Subject: "commands", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"rerun_key", "command", "exit_status", "stdout_digest", "stderr_digest", "run_outcome", "runs", "observed_at"}, Arguments: nil, Write: nil, Watch: &Watch{Kind: "state", RevisionInputs: []WatchRevisionInput{{Store: "process_registry", Table: "", Contract: "observed", ClockColumn: "", Generated: false}}, RevisionScope: "session", Keys: []WatchKey{{Columns: []string{"rerun_key"}, Stability: "stable", Disclosure: "retained"}}}},

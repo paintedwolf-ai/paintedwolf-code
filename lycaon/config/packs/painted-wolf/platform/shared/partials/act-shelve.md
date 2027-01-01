@@ -1,1 +1,5 @@
-`sqlite3 {{ coordination_records }} "INSERT INTO shelvings(overlay_id, reason) VALUES ('{% if result %}{{ result }}{% else %}<result handle>{% endif %}', '<why>')"`
+```sh
+sqlite3 {{ coordination_records }} <<'SQL'
+INSERT INTO shelvings(overlay_id, reason) VALUES ('{% if result %}{{ result }}{% else %}RESULT HANDLE{% endif %}', 'WHY');
+SQL
+```

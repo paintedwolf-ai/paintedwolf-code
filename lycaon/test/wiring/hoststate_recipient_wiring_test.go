@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workercontext"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -138,8 +139,8 @@ type workerLoadRecorder struct {
 	candidate []string
 }
 
-func (m *workerLoadRecorder) Complete(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	if !SchemaHasTool(req.Tools, "complete_leg") {
+func (m *workerLoadRecorder) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	if workercontext.Job(ctx) == "" {
 		return &modelcall.Completion{Content: "Done."}, nil
 	}
 	m.mu.Lock()
