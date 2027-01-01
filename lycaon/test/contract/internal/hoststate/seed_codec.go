@@ -49,6 +49,7 @@ const (
 	flagVision
 	flagExternalHidden
 	flagSecondaryRootGit
+	flagHoldsReview
 )
 
 // workerRootCounts are the worker root counts in byte order; zero comes last
@@ -315,7 +316,8 @@ func (d *SeedDomains) EncodeWorker(seed WorkerSeed, tail SeedTail) ([]byte, erro
 	b[byteWorkflowOrRootCount] = uint8(rootByte)
 	b[byteTempOrUpgraded] = boolFlag(seed.ParentUpgradedAskToAgent, 1)
 	b[byteFlags] = boolFlag(seed.WebSearch, flagWebSearch) | boolFlag(seed.Vision, flagVision) |
-		boolFlag(seed.CommandExternalHidden, flagExternalHidden) | boolFlag(seed.SecondaryRootGit, flagSecondaryRootGit)
+		boolFlag(seed.CommandExternalHidden, flagExternalHidden) | boolFlag(seed.SecondaryRootGit, flagSecondaryRootGit) |
+		boolFlag(seed.HoldsReview, flagHoldsReview)
 	tail.put(b)
 	return b, nil
 }
@@ -389,6 +391,7 @@ func (d *SeedDomains) Decode(data []byte) (SeedCase, error) {
 		WebSearch:                flags&flagWebSearch != 0,
 		Vision:                   flags&flagVision != 0,
 		CommandExternalHidden:    flags&flagExternalHidden != 0,
+		HoldsReview:              flags&flagHoldsReview != 0,
 		ApprovalPosture:          approval,
 		TempState:                d.TempStates[pick(byteMCP, len(d.TempStates))],
 		MCPState:                 workerMCPOrder(d)[pick(byteWorkerMCP, len(d.MCPStates))],
