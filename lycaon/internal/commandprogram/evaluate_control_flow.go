@@ -2,6 +2,8 @@ package commandprogram
 
 import (
 	"context"
+	"errors"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 )
@@ -169,9 +171,13 @@ func (cf controlFlow) caseStatement(ctx context.Context, s commandsurface.Statem
 		return signal{}, err
 	}
 	if HoldsSecretMark(subject) {
-		return signal{}, f.expansionRefusal(ctx, s.SyntaxLocation, opaqueSecretError(s.Span, "", "compare"))
+		for _, item := range c.Items {
+			if slices.ContainsFunc(item.Patterns, statesPattern) {
+				return signal{}, f.expansionRefusal(ctx, s.SyntaxLocation, opaqueSecretError(s.Span, "", "pattern"))
+			}
+		}
 	}
-	patterns := f.predicates().Patterns
+	predicates := f.predicates()
 	for _, item := range c.Items {
 		for _, word := range item.Patterns {
 			var value PredicateValue
@@ -183,7 +189,18 @@ func (cf controlFlow) caseStatement(ctx context.Context, s commandsurface.Statem
 			if prevented || err != nil {
 				return signal{}, err
 			}
-			matched, err := patterns.MatchPredicate(ctx, "glob", subject, value)
+			matched, err := predicates.equalText(ctx, subject, value, true)
+			if refusal := (*ExpansionError)(nil); errors.As(err, &refusal) {
+				return signal{}, f.expansionRefusal(ctx, item.SyntaxLocation, err)
+			}
+			if err != nil && HoldsSecretMark(subject) {
+				// A declined comparison ends the statement, as it ends a [ command.
+				child, begun := f.begin(item.SyntaxLocation, "case")
+				if begun != nil {
+					return signal{}, begun
+				}
+				return signal{}, f.settle(ctx, child, CallOutcome{Producer: ownerResult(err)}, err)
+			}
 			if err != nil {
 				return signal{}, f.stateRefusal(ctx, item.SyntaxLocation, err)
 			}

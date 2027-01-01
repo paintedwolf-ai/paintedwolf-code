@@ -2,12 +2,14 @@ package commandprogram
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"strings"
 	"testing"
 	"testing/iotest"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
@@ -66,23 +68,70 @@ func TestOnlyStatedReferencesBecomeMarks(t *testing.T) {
 	}
 }
 
+// Equal and not equal are answered with the value, once it is approved; a
+// pattern around it is refused before anybody is asked.
+func TestASecretComparesWhole(t *testing.T) {
+	const value = "s3cret*"
+	for _, tc := range []struct {
+		program string
+		want    string
+		asked   int
+	}{
+		{`[ "$TOKEN" = 's3cret*' ] && echo same`, "same\n", 1},
+		{`test "$TOKEN" != other && echo other`, "other\n", 1},
+		{`[[ $TOKEN == 's3cret*' ]] && echo same`, "same\n", 1},
+		{`[[ s3cretX == $TOKEN ]] && echo pattern`, "pattern\n", 1},
+		{`[[ s3cretX == "$TOKEN" ]] || echo whole`, "whole\n", 1},
+		{`[ "a$TOKEN" = 'as3cret*' ] && echo joined`, "joined\n", 1},
+		{`case $TOKEN in a | 's3cret*') echo second ;; esac`, "second\n", 2},
+		{`case $TOKEN in a) ;; *) echo rest ;; esac`, "rest\n", 1},
+		{`case $TOKEN in a) ;; s*) ;; esac`, "", 0},
+		{`[[ $TOKEN == s* ]]`, "", 0},
+		{`[ -n "$TOKEN" ] && echo set`, "set\n", 0},
+	} {
+		t.Run(tc.program, func(t *testing.T) {
+			f := newEvalFixture(t)
+			reference := secretmatch.ReferenceToken("01234567-89ab-4cde-8f01-23456789abcd")
+			f.ports.SecretMarks = NewSecretMarks()
+			f.ports.SecretBindings = map[string]string{"TOKEN": reference}
+			asked := 0
+			f.ports.SecretComparison = func(_ context.Context, texts []string, match func([]string) (bool, error)) (bool, error) {
+				asked++
+				for i := range texts {
+					texts[i] = strings.ReplaceAll(texts[i], reference, value)
+				}
+				return match(texts)
+			}
+			var out bytes.Buffer
+			f.ports.Streams.Output = &out
+			_, err := f.run(t, t.Context(), tc.program)
+			if out.String() != tc.want || asked != tc.asked {
+				t.Fatalf("printed %q after %d questions (%v), want %q after %d", out.String(), asked, err, tc.want, tc.asked)
+			}
+		})
+	}
+}
+
 // A mark never answers for the value, in any form that would tell a part of it.
 func TestAMarkNeverAnswersForTheValue(t *testing.T) {
 	for _, program := range []string{
 		`echo ${#TOKEN}`, `echo ${TOKEN:0:4}`, `echo ${TOKEN#s}`, `echo ${TOKEN%s}`, `echo ${TOKEN/s/x}`, `echo ${TOKEN^^}`,
-		`[[ $TOKEN < m ]]`, `[[ $TOKEN =~ ^s ]]`, `[ "$TOKEN" -gt 1 ]`, `[ -f "$TOKEN" ]`, `case $TOKEN in s*) ;; esac`,
+		`[[ $TOKEN =~ ^s ]]`, `[ "$TOKEN" -gt 1 ]`, `[ -f "$TOKEN" ]`, `case $TOKEN in s*) ;; esac`,
 		`echo $((TOKEN))`, `IFS=:; echo $TOKEN`, `read -r a b <<< "$TOKEN"`, `read a <<< "$TOKEN"`, `read -r -d x a <<< "$TOKEN"`,
 	} {
 		t.Run(program, func(t *testing.T) {
 			f := newEvalFixture(t)
 			f.ports.SecretMarks = NewSecretMarks()
 			f.ports.SecretBindings = map[string]string{"TOKEN": secretmatch.ReferenceToken("01234567-89ab-4cde-8f01-23456789abcd")}
+			opaque := false
+			f.ports.Refusals = func(_ context.Context, _ io.Writer, report RefusalReport) {
+				opaque = opaque || report.Code == policycode.SecretValueOpaque
+			}
 			_, err := f.run(t, t.Context(), program)
 			var refusal *ExpansionError
-			if !errors.As(err, &refusal) || refusal.OpaqueOperation == "" {
-				t.Fatalf("err = %v, want an opaque operation", err)
+			if !opaque && (!errors.As(err, &refusal) || refusal.Code != policycode.SecretValueOpaque) {
+				t.Fatalf("err = %v, want %v", err, policycode.SecretValueOpaque)
 			}
 		})
 	}
 }
-

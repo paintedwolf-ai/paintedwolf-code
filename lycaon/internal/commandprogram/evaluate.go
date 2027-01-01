@@ -21,6 +21,8 @@ type EvaluationPorts struct {
 	Supervision ProgramSupervision
 	// SecretMarks are the program's stand-ins for secret values; nil has none.
 	SecretMarks *SecretMarks
+	// SecretComparison compares texts that hold marks; nil refuses them.
+	SecretComparison SecretComparison
 	// Waits receives the program's wait states; nil reports none.
 	Waits  ProgramWaits
 	Memory *toolcontract.ProgramMemory

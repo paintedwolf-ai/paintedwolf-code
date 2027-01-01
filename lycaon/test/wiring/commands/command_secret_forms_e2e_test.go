@@ -2,6 +2,7 @@ package commands
 
 import (
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,7 +31,7 @@ func TestCommandSecretVariableForms(t *testing.T) {
 		{name: "loop", command: `for k in "$TK"; do echo "k=$k" >> out.txt; done`, file: "k=" + value + "\n"},
 		{name: "function", command: `f() { echo "k=$1" > out.txt; }; f "$TK"`, file: "k=" + value + "\n"},
 		{name: "group", command: `{ echo "[a]"; echo "k=$TK"; } > out.txt`, file: "[a]\nk=" + value + "\n"},
-		{name: "subshell", command: `( umask 077; echo "$TK" > out.txt )`, file: value + "\n"},
+		{name: "subshell", command: `( echo "$TK" > out.txt )`, file: value + "\n"},
 		{name: "substitution", command: `Y=$(echo "$TK"); echo "k=$Y" > out.txt`, file: "k=" + value + "\n"},
 		{name: "read", command: `read -r Y <<< "$TK"; echo "k=$Y" > out.txt`, file: "k=" + value + "\n"},
 		{name: "while_read", command: `echo "$TK" | while read -r l; do echo "k=$l" > out.txt; done`, file: "k=" + value + "\n"},
@@ -42,6 +43,14 @@ func TestCommandSecretVariableForms(t *testing.T) {
 		{name: "jq_document", command: `jq -cn --arg t "$TK" '{token:$t}' > out.txt`, file: `{"token":"` + value + `"}` + "\n"},
 		{name: "jq_uri", command: `U=$(jq -rn --arg v "$TK" '$v|@uri'); echo "pg://a:$U@h" > out.txt`, file: "pg://a:" + value + "@h\n"},
 		{name: "sed_stream", command: `printf 'k=@@\n' | sed "s|@@|$TK|" > out.txt`, file: "k=" + value + "\n"},
+
+		{name: "unquoted", command: `echo k=$TK > out.txt`, file: "k=" + value + "\n"},
+		{name: "printf", command: `printf 'k=%s\n' "$TK" > out.txt`, file: "k=" + value + "\n"},
+		{name: "printf_escapes", command: `printf '%b' "$TK" > out.txt`, file: value},
+		{name: "printf_width", command: `printf '%60s' "$TK" > out.txt`, file: fmt.Sprintf("%60s", value)},
+		{name: "printf_width_left", command: `printf '%-60s|' "$TK" > out.txt`, file: fmt.Sprintf("%-60s|", value)},
+		{name: "printf_width_operand", command: `printf '%*s' 60 "$TK" > out.txt`, file: fmt.Sprintf("%60s", value)},
+		{name: "background", command: `{ echo "$TK" > out.txt; } & wait`, file: value + "\n"},
 
 		{name: "environment", command: `KEY="$TK" sh -c 'printf %s "$KEY" > out.txt'`, file: value, cards: 1},
 		{name: "env", command: `env KEY="$TK" sh -c 'printf %s "$KEY" > out.txt'`, file: value, cards: 1},
@@ -60,6 +69,14 @@ func TestCommandSecretVariableForms(t *testing.T) {
 		{name: "itself", command: `[ "$TK" = "$TK" ] && echo same || echo other`, says: "same", cards: 1},
 		{name: "case_word", command: `case "$TK" in guess) echo same;; *) echo other;; esac`, says: "other", cards: 1},
 
+		{name: "right_guess", command: `[ "x$TK" = "x${TK}" ] && echo same`, says: "same", cards: 1},
+		{name: "asked_once", command: `for g in a b c; do [ "$TK" = "$g" ] && echo same; done; echo done`, says: "done", cards: 1},
+		{name: "double_brackets", command: `[[ $TK == guess ]] && echo same || echo other`, says: "other", cards: 1},
+
+		{name: "printf_precision", command: `printf '%.3s' "$TK" > out.txt`, stop: opaque},
+		{name: "printf_first_character", command: `printf '%c' "$TK" > out.txt`, stop: opaque},
+		{name: "file_name", command: `echo a > "$TK"`, stop: opaque},
+		{name: "sort", command: `printf 'b\n%s\n' "$TK" | sort > out.txt`, stop: opaque},
 		{name: "length", command: `echo "${#TK}" > out.txt`, stop: opaque},
 		{name: "slice", command: `echo "${TK:0:4}" > out.txt`, stop: opaque},
 		{name: "case_pattern", command: `case "$TK" in s*) echo yes;; esac`, stop: opaque},

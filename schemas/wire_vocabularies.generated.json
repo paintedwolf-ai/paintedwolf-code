@@ -712,7 +712,8 @@
         "visual_perception",
         "command",
         "terminal",
-        "file"
+        "file",
+        "comparison"
       ]
     },
     "ApprovalTargetKind": {

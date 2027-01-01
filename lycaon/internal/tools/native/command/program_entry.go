@@ -364,8 +364,8 @@ func buildProgramEvaluationPorts(
 ) commandprogram.EvaluationPorts {
 	return commandprogram.EvaluationPorts{
 		Invocation: run.root, Dispatch: dispatcher, Refusals: dispatcher.reportRefusal, Binder: commandprogram.CatalogBinder{},
-		SecretMarks: run.marks,
-		Executions:  dispatcher, Supervision: runSupervision{ProgramSupervisor: supervisor, run: run},
+		SecretMarks: run.marks, SecretComparison: run.executor.CompareSecrets(tc, run.source),
+		Executions: dispatcher, Supervision: runSupervision{ProgramSupervisor: supervisor, run: run},
 		Memory:              memory,
 		Clock:               clock,
 		Source:              run.source,

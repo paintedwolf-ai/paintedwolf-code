@@ -290,6 +290,7 @@ func (f *frame) predicates() PredicateRuntime {
 	return PredicateRuntime{
 		Expansion: f.state.expander, Scope: f.scope(), Files: f.state.dispatch.Files().Predicates,
 		Memory: f.e.ports.Memory, Patterns: NativePredicatePatterns{Memory: f.e.ports.Memory},
+		Secrets: f.e.ports.SecretComparison, Marks: f.e.ports.SecretMarks,
 	}
 }
 
