@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -24,7 +25,7 @@ import (
 // A moved folder remains operation-owned even if deleting its leaves is interrupted.
 type ManagedFiles struct {
 	DataDir  string
-	Projects project.ProjectLister
+	Projects project.RootHolder
 }
 
 // removalProof is what deleting the project row would lose. It lies beside the
@@ -145,7 +146,7 @@ func markManagedData(base, original, operationID string) error {
 		return err
 	}
 	defer func() { _ = dir.Close() }()
-	f, err := dir.OpenFile(".removal-"+operationID, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	f, err := dir.OpenFile(removalMarker(operationID), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
@@ -164,6 +165,8 @@ func markManagedData(base, original, operationID string) error {
 type managedTree struct {
 	original, staged string
 	ours             func(path string) (bool, error)
+	// marker is the file in the folder that ours reads, if it reads one.
+	marker string
 }
 
 // Remove returns retained when a folder is no longer the recorded one, or when a
@@ -192,8 +195,9 @@ func (m ManagedFiles) Remove(ctx context.Context, projectID, operationID string,
 	state := wire.ManagedFilesStateRetained
 	if projectDeleted {
 		state = wire.ManagedFilesStateRemoved
-		trees := []managedTree{{original: original, staged: staged, ours: func(path string) (bool, error) {
-			return holdsMarker(path, operationID)
+		marker := removalMarker(operationID)
+		trees := []managedTree{{original: original, staged: staged, marker: marker, ours: func(path string) (bool, error) {
+			return holdsMarker(path, marker)
 		}}}
 		for n, folder := range project.DraftFolders(base, projectID) {
 			trees = append(trees, managedTree{original: folder, staged: fmt.Sprintf("%s-draft-%d", staged, n), ours: proof.namesDraft})
@@ -243,12 +247,14 @@ func (p removalProof) namesDraft(path string) (bool, error) {
 	}), nil
 }
 
-func holdsMarker(path, operationID string) (bool, error) {
+func removalMarker(operationID string) string { return ".removal-" + operationID }
+
+func holdsMarker(path, name string) (bool, error) {
 	info, err := os.Lstat(path)
 	if err != nil || !info.IsDir() {
 		return false, err
 	}
-	marker, err := os.Lstat(filepath.Join(path, ".removal-"+operationID))
+	marker, err := os.Lstat(filepath.Join(path, name))
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -256,8 +262,7 @@ func holdsMarker(path, operationID string) (bool, error) {
 }
 
 // removeTree moves the folder aside before deleting it, so that nothing reaches it by
-// its path any more, and reports whether nothing was kept. What a project was given
-// in the meantime goes back.
+// its path any more, and reports whether nothing was kept.
 func (m ManagedFiles) removeTree(ctx context.Context, root *os.Root, tree managedTree, chosen []string) (bool, error) {
 	original, err := filepath.Rel(root.Name(), tree.original)
 	if err != nil {
@@ -267,40 +272,80 @@ func (m ManagedFiles) removeTree(ctx context.Context, root *os.Root, tree manage
 	if err != nil {
 		return false, err
 	}
-	_, err = root.Lstat(staged)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if _, err := root.Lstat(staged); err == nil {
+		if removed, err := m.settleStaged(ctx, root, tree, original, staged, chosen); err != nil || !removed {
+			return false, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
-	if err != nil {
-		if _, err := root.Lstat(original); errors.Is(err, os.ErrNotExist) {
-			return true, nil
-		} else if err != nil {
-			return false, err
-		}
-		if removable, err := m.removable(ctx, tree, tree.original, chosen); err != nil || !removable {
-			return false, err
-		}
-		if err := root.MkdirAll(filepath.Dir(staged), 0o700); err != nil {
-			return false, err
-		}
-		if err := root.Rename(original, staged); err != nil {
-			return false, err
-		}
-		if ours, err := tree.ours(tree.staged); err != nil || !ours {
-			return false, errors.Join(err, root.Rename(staged, original))
-		}
-	}
 	if _, err := root.Lstat(original); errors.Is(err, os.ErrNotExist) {
-		if used, err := m.inUse(ctx, tree.original, chosen); err != nil || used {
-			return false, errors.Join(err, root.Rename(staged, original))
-		}
+		return true, nil
 	} else if err != nil {
 		return false, err
 	}
-	if err := root.RemoveAll(staged); err != nil {
+	if removable, err := m.removable(ctx, tree, tree.original, chosen); err != nil || !removable {
 		return false, err
 	}
-	return true, nil
+	if err := root.MkdirAll(filepath.Dir(staged), 0o700); err != nil {
+		return false, err
+	}
+	if err := root.Rename(original, staged); err != nil {
+		return false, err
+	}
+	return m.settleStaged(ctx, root, tree, original, staged, chosen)
+}
+
+// settleStaged deletes the folder that was moved aside if it is the recorded one and
+// no project has it. Otherwise it goes back, or stays aside when its place is taken.
+func (m ManagedFiles) settleStaged(ctx context.Context, root *os.Root, tree managedTree, original, staged string, chosen []string) (bool, error) {
+	opened, err := m.inUse(ctx, tree.staged, chosen)
+	if opened {
+		return false, err
+	}
+	var removable bool
+	if err == nil {
+		removable, err = tree.ours(tree.staged)
+	}
+	if err == nil && removable {
+		var used bool
+		used, err = m.inUse(ctx, tree.original, chosen)
+		removable = !used
+	}
+	if err == nil && removable {
+		err := deleteStaged(root, staged, tree.marker)
+		return err == nil, err
+	}
+	return false, errors.Join(err, putBack(ctx, root.Name(), staged, original))
+}
+
+// deleteStaged deletes the marker last, so that an interrupted deletion can still be
+// told from a folder that is not the operation's.
+func deleteStaged(root *os.Root, staged, marker string) error {
+	if marker != "" {
+		entries, err := fs.ReadDir(root.FS(), filepath.ToSlash(staged))
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if entry.Name() == marker {
+				continue
+			}
+			if err := root.RemoveAll(filepath.Join(staged, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return root.RemoveAll(staged)
+}
+
+func putBack(ctx context.Context, base, staged, original string) error {
+	err := fseffect.RenameNoReplace(base, staged, original)
+	if errors.Is(err, os.ErrExist) {
+		slog.WarnContext(ctx, "folder stays aside after project removal: its place is taken", "folder", filepath.Join(base, staged), "place", filepath.Join(base, original))
+		return nil
+	}
+	return err
 }
 
 func (m ManagedFiles) removable(ctx context.Context, tree managedTree, path string, chosen []string) (bool, error) {

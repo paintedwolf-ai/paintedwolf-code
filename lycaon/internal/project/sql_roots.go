@@ -19,7 +19,27 @@ import (
 
 // RootPaths returns the path of every root of every registered project.
 func (r *SQLRegistry) RootPaths(ctx context.Context) ([]string, error) {
-	rows, err := r.queries.ListAllProjectRoots(ctx)
+	return storedRootPaths(ctx, r.queries)
+}
+
+// HoldRoots calls fn with the path of every stored root, and no root is added,
+// moved or detached until fn returns. A project that had found its folder before
+// then is among them; a later one looks for its folder after fn.
+func (r *SQLRegistry) HoldRoots(ctx context.Context, fn func(paths []string) error) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	paths, err := storedRootPaths(ctx, r.queries.WithTx(tx))
+	if err != nil {
+		return err
+	}
+	return fn(paths)
+}
+
+func storedRootPaths(ctx context.Context, q *db.Queries) ([]string, error) {
+	rows, err := q.ListAllProjectRoots(ctx)
 	if err != nil {
 		return nil, err
 	}

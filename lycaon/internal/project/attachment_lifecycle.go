@@ -142,29 +142,24 @@ func lockCreationRoots(ctx context.Context, id string, params CreateParams) (fun
 	return LockAttachmentPaths(ctx, paths...)
 }
 
-// TreeAttached reports whether any project has a root at path or inside it. It
-// reads every stored root, also of a project whose deletion is incomplete. An
-// error means that this is unknown.
-func TreeAttached(ctx context.Context, projects ProjectLister, path string) (bool, error) {
-	type pathReader interface {
-		RootPaths(context.Context) ([]string, error)
-	}
-	if reader, ok := projects.(pathReader); ok {
-		paths, err := reader.RootPaths(ctx)
-		if err != nil {
-			return false, err
-		}
-		return treeHoldsRoot(path, paths)
-	}
-	list, err := projects.List(ctx)
-	if err != nil {
+// RootHolder reads every stored root while none is added, moved or detached.
+type RootHolder interface {
+	HoldRoots(ctx context.Context, fn func(paths []string) error) error
+}
+
+// TreeAttached reports whether any project has a root at path or inside it, also a
+// project whose deletion is incomplete. Asked after the folder was moved away, it
+// stays right: no project can find the folder there any more. An error means that
+// this is unknown.
+func TreeAttached(ctx context.Context, projects RootHolder, path string) (bool, error) {
+	var stored []string
+	if err := projects.HoldRoots(ctx, func(paths []string) error {
+		stored = paths
+		return nil
+	}); err != nil {
 		return false, err
 	}
-	var roots []Root
-	for _, p := range list {
-		roots = append(roots, p.Roots...)
-	}
-	return TreeHasRoot(path, roots)
+	return treeHoldsRoot(path, stored)
 }
 
 // TreeHasRoot reports whether one of roots is at path or inside it, however links
