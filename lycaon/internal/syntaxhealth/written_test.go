@@ -49,6 +49,8 @@ func TestFindingsDescribeWhatACallLeft(t *testing.T) {
 		"folder removed later":      {[]record{wrote("d/a.go", Before{}, brokenA), gone("d")}, nil},
 		"moved later":               {[]record{wrote("a.go", Before{}, brokenA), moved("a.go", "b.go", Before{})}, map[string]string{"syntax_new": "b.go:3"}},
 		"folder moved later":        {[]record{wrote("d/a.go", Before{}, brokenA), moved("d", "e", Before{})}, map[string]string{"syntax_new": "e/a.go:3"}},
+		"moved to a source name":    {[]record{wrote("a.go.tmp", Before{}, brokenA), moved("a.go.tmp", "a.go", Before{}), wrote("a.go", Before{}, brokenA)}, map[string]string{"syntax_new": "a.go:3"}},
+		"moved to another language": {[]record{wrote("a.go", had(soundGo), brokenA), moved("a.go", "a.txt", Before{}), wrote("a.txt", Before{}, brokenA)}, nil},
 		"replaced by a move":        {[]record{wrote("a.go", Before{}, brokenA), moved("b.go", "a.go", had(brokenA))}, nil},
 		"script without extension":  {[]record{wrote("run", Before{}, "#!/usr/bin/env python3\n"+brokenPy)}, map[string]string{"syntax_new": "run:2"}},
 		"HTML with bare ampersands": {[]record{wrote("a.html", Before{}, "<!doctype html><html><body><p>One & two & three</p></body></html>\n")}, nil},
@@ -135,6 +137,44 @@ func TestReasonsForAnUncheckedText(t *testing.T) {
 	} {
 		if got := uncheckedFact(&tsparse.Failure{Reason: reason}); got != want {
 			t.Errorf("%q: %s, want %s", reason, got, want)
+		}
+	}
+}
+
+// Files that are repaired, removed or as faulty as before do not use up the
+// bound, and are never counted as left out.
+func TestOnlyFilesWithAFindingAreLeftOut(t *testing.T) {
+	older := Before{Text: brokenA, Exists: true}
+	for name, each := range map[string]func(*Written, string){
+		"repaired": func(w *Written, path string) {
+			w.Wrote(Check(t.Context(), path, Before{}, brokenA))
+			w.Wrote(Check(t.Context(), "other.txt", Before{}, ""))
+			w.Wrote(Check(t.Context(), path, older, soundGo))
+		},
+		"removed": func(w *Written, path string) {
+			w.Wrote(Check(t.Context(), path, Before{}, brokenA))
+			w.Gone(path)
+		},
+		"older": func(w *Written, path string) {
+			w.Wrote(Check(t.Context(), path, older, brokenA+"// note\n"))
+		},
+	} {
+		var written Written
+		for i := range maxHeldFiles + 3 {
+			each(&written, fmt.Sprintf("f%02d.go", i))
+		}
+		if facts := written.Findings(t.Context(), strings.Clone); facts != nil {
+			t.Errorf("%s: findings = %v, want none", name, facts)
+		}
+		written = Written{}
+		for i := range maxHeldFiles + 3 {
+			each(&written, fmt.Sprintf("f%02d.go", i))
+		}
+		written.Wrote(Check(t.Context(), "last.go", Before{}, brokenA))
+		facts := written.Findings(t.Context(), strings.Clone)
+		found, _ := facts["syntax_found"].([]string)
+		if name != "older" && !slices.Equal(found, []string{"last.go"}) || name == "older" && facts["syntax_files_left_out"] != 1 {
+			t.Errorf("%s: findings = %v, want the last file", name, facts)
 		}
 	}
 }

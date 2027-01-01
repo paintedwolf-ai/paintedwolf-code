@@ -3,14 +3,17 @@
 package toolhost
 
 import (
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/programtest"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -158,6 +161,7 @@ func TestSyntaxIsStatedOfWhatAProgramLeft(t *testing.T) {
 		"move and break":           {"os.rename('sound.go', 'moved.go'); open('moved.go', 'w').write(" + quoted(brokenGo) + ")", "moved.go"},
 		"move notes and break":     {"os.rename('notes.txt', 'moved.go'); open('moved.go', 'w').write(" + quoted(brokenGo) + ")", "moved.go"},
 		"move, other lines change": {"os.rename('worse.py', 'moved.py'); open('moved.py', 'a').write('\\n# note\\n')", ""},
+		"moved into place":         {"open('a.go.tmp', 'w').write(" + quoted(brokenGo) + "); os.replace('a.go.tmp', 'sound.go')", "sound.go"},
 		"break, then mend":         {"open('sound.go', 'w').write('package'); open('sound.go', 'w').write(" + quoted(mendedGo) + ")", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -173,6 +177,48 @@ func TestSyntaxIsStatedOfWhatAProgramLeft(t *testing.T) {
 			found, _ := details["syntax_found"].([]string)
 			if program.file == "" && details != nil || program.file != "" && (!slices.Equal(found, []string{program.file}) || !slices.Equal(ages(details), []string{"syntax_new"})) {
 				t.Errorf("states %v, want new faults in %q", details, program.file)
+			}
+		})
+	}
+}
+
+// Each door through which a command writes a file writes it and states its syntax.
+func TestEveryCommandDoorStatesItsSyntax(t *testing.T) {
+	const patch = "--- a/a.go\n+++ b/a.go\n@@ -3 +3 @@\n-func f() {}\n+func f( {\n"
+	for name, tc := range map[string]struct{ source, file string }{
+		"redirect":         {"cat broken.txt > new.go", "new.go"},
+		"append":           {"printf 'func g( {\n' >> a.go", "a.go"},
+		"tee":              {"cat broken.txt | tee new.go", "new.go"},
+		"sed in place":     {"sed -i 's/f()/f(/' a.go", "a.go"},
+		"yq in place":      {"yq -i -y . a.json", "a.json"},
+		"patch":            {"patch -p1 < change.diff", "a.go"},
+		"git apply":        {"git apply change.diff", "a.go"},
+		"download":         {"curl -sS %s/broken -o new.go", "new.go"},
+		"moved into place": {"cat broken.txt > a.go.tmp && mv a.go.tmp a.go", "a.go"},
+		"renamed to code":  {"mv broken.txt new.go", "new.go"},
+		"renamed to text":  {"cat broken.txt > new.go && mv new.go new.txt", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, _, _ := composedMutationEntry(t)
+			if strings.Contains(tc.source, "%s") {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(brokenGo)) }))
+				t.Cleanup(server.Close)
+				tc.source = fmt.Sprintf(tc.source, server.URL)
+				f = newLoopbackDownloadFixture(t)
+			}
+			for file, text := range map[string]string{"a.go": soundGo, "a.json": soundJSON, "broken.txt": brokenGo, "change.diff": patch} {
+				testutil.FailErr(t, "seed "+file, os.WriteFile(filepath.Join(f.Dir, file), []byte(text), 0o600))
+			}
+			details := syntaxOf(t, f, func() {
+				raw, err := f.Call(t, t.Context(), tc.source)
+				testutil.FailErr(t, "run", err)
+				if out := settledProgramOutcome(t, f, raw); out.Refusal != nil || out.Status != 0 {
+					t.Fatalf("outcome %+v, refusal %+v", out, out.Refusal)
+				}
+			})
+			found, _ := details["syntax_found"].([]string)
+			if tc.file == "" && details != nil || tc.file != "" && (!slices.Equal(found, []string{tc.file}) || !slices.Equal(ages(details), []string{"syntax_new"})) {
+				t.Errorf("states %v, want new faults in %q", details, tc.file)
 			}
 		})
 	}

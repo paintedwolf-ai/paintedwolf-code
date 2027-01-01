@@ -30,6 +30,16 @@ func (c ToolContext) wroteTextAt(ctx context.Context, path string, before syntax
 	c.Effects.Out.WithLock(func(o *ToolInvocationOut) { o.written.Wrote(checked) })
 }
 
+// MovedText is MovedPath for a file whose text is known. A name of another
+// language, or a file that was there, makes it a new text for that path.
+func (c ToolContext) MovedText(ctx context.Context, from, to string, replaced syntaxhealth.Before, text string) {
+	c.MovedPath(from, to, replaced)
+	same := syntaxhealth.SameLanguage(ctx, from, []byte(text), to, []byte(text))
+	if !same || replaced.Exists || replaced.Unknown {
+		c.WroteText(ctx, to, replaced, text)
+	}
+}
+
 // MovedPath records that a file or folder took another path. replaced is the
 // text that was there.
 func (c ToolContext) MovedPath(from, to string, replaced syntaxhealth.Before) {
@@ -60,14 +70,15 @@ func (c ToolContext) writtenPath(abs string) string {
 }
 
 // StateSyntaxFindings puts what the syntax check finds in the files the call
-// left into the facts of its result.
+// left into the facts of its result. The texts are in place, so the end of the
+// call does not end the comparison with the earlier ones.
 func (c ToolContext) StateSyntaxFindings(ctx context.Context) {
 	if c.Effects.Out == nil {
 		return
 	}
 	var written syntaxhealth.Written
 	c.Effects.Out.WithLock(func(o *ToolInvocationOut) { written = o.written.Take() })
-	findings := written.Findings(ctx, c.Effects.Secrets.ReferenceEchoes)
+	findings := written.Findings(context.WithoutCancel(ctx), c.Effects.Secrets.ReferenceEchoes)
 	if findings == nil {
 		return
 	}
