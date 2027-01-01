@@ -3,11 +3,14 @@
 package toolcontract
 
 var compiledContracts = map[string]Contract{
+	"answer_decision":     {Owner: "worker_decisions", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
+	"ask_user":            {Owner: "checkpoints", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
 	"capture_page":        {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityLoopbackConnect},
 	"chmod":               {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"chown":               {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"command":             {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityHostResource | CapabilitySocket | CapabilityDirectIP | CapabilityProcessControl | CapabilityCredentialStore | CapabilityHostExecution | CapabilityLocalListen | CapabilityLoopbackConnect | CapabilityTerminalCapture | CapabilityWriteRoot | CapabilityReadPath | CapabilityPackageExecution, AskAllowed: true, SecretReferenceSurface: SecretSurfaceCommand},
 	"command_output":      {Owner: "processes", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true},
+	"complete_leg":        {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
 	"copy":                {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"delete":              {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"diff":                {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
@@ -48,11 +51,20 @@ var compiledContracts = map[string]Contract{
 	"promote_overlay":     {Owner: "worker_merge", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleJournaledMutation, Capabilities: 0},
 	"python":              {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true, DisplayOnlyArgs: []string{"purpose"}},
 	"read":                {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "limit", "symbol", "ranges"}},
+	"read_findings":       {Owner: "findings", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
+	"read_review":         {Owner: "board", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
 	"recall":              {Owner: "sessions", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
+	"record_finding":      {Owner: "findings", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
 	"reject_overlay":      {Owner: "worker_merge", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
 	"render_view":         {Owner: "visual", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
+	"request_decision":    {Owner: "checkpoints", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
 	"request_tools":       {Owner: "tool_surface", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true, SurveyNeutral: true},
 	"restore_version":     {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
+	"scan_compare":        {Owner: "scans", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
+	"scan_list":           {Owner: "scans", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
+	"scan_pack":           {Owner: "scans", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDurableJob, Capabilities: 0},
+	"scan_query":          {Owner: "scans", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
+	"scan_summary":        {Owner: "scans", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
 	"secret_generate":     {Owner: "secrets", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
 	"secret_list":         {Owner: "secrets", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
 	"secret_revoke":       {Owner: "secrets", Reversibility: ReversibilityIrreversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
@@ -66,6 +78,7 @@ var compiledContracts = map[string]Contract{
 	"terminal_read":       {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
 	"terminal_send":       {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: CapabilityHeldTerminalInput, SecretReferenceSurface: SecretSurfaceTerminal, KeystrokeArg: "input"},
 	"terminal_snapshot":   {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
+	"update_progress":     {Owner: "progress", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SurveyNeutral: true},
 	"view_image":          {Owner: "visual", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0},
 	"view_video":          {Owner: "visual", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0},
 	"wait":                {Owner: "loop_wake", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: CapabilityLoopbackConnect, AskAllowed: true},
@@ -80,11 +93,14 @@ var compiledContracts = map[string]Contract{
 
 // Tool names with a compiled contract.
 const (
+	ToolAnswerDecision     = "answer_decision"
+	ToolAskUser            = "ask_user"
 	ToolCapturePage        = "capture_page"
 	ToolChmod              = "chmod"
 	ToolChown              = "chown"
 	ToolCommand            = "command"
 	ToolCommandOutput      = "command_output"
+	ToolCompleteLeg        = "complete_leg"
 	ToolCopy               = "copy"
 	ToolDelete             = "delete"
 	ToolDiff               = "diff"
@@ -125,11 +141,20 @@ const (
 	ToolPromoteOverlay     = "promote_overlay"
 	ToolPython             = "python"
 	ToolRead               = "read"
+	ToolReadFindings       = "read_findings"
+	ToolReadReview         = "read_review"
 	ToolRecall             = "recall"
+	ToolRecordFinding      = "record_finding"
 	ToolRejectOverlay      = "reject_overlay"
 	ToolRenderView         = "render_view"
+	ToolRequestDecision    = "request_decision"
 	ToolRequestTools       = "request_tools"
 	ToolRestoreVersion     = "restore_version"
+	ToolScanCompare        = "scan_compare"
+	ToolScanList           = "scan_list"
+	ToolScanPack           = "scan_pack"
+	ToolScanQuery          = "scan_query"
+	ToolScanSummary        = "scan_summary"
 	ToolSecretGenerate     = "secret_generate"
 	ToolSecretList         = "secret_list"
 	ToolSecretRevoke       = "secret_revoke"
@@ -143,6 +168,7 @@ const (
 	ToolTerminalRead       = "terminal_read"
 	ToolTerminalSend       = "terminal_send"
 	ToolTerminalSnapshot   = "terminal_snapshot"
+	ToolUpdateProgress     = "update_progress"
 	ToolViewImage          = "view_image"
 	ToolViewVideo          = "view_video"
 	ToolWait               = "wait"
@@ -157,30 +183,35 @@ const (
 
 // Contract owners and control families declared in the catalog.
 const (
-	OwnerBoard        = "board"
-	OwnerBrowser      = "browser"
-	OwnerFilesystem   = "filesystem"
-	OwnerGit          = "git"
-	OwnerLoopWake     = "loop_wake"
-	OwnerOutboundHttp = "outbound_http"
-	OwnerProcesses    = "processes"
-	OwnerSecrets      = "secrets"
-	OwnerSessions     = "sessions"
-	OwnerSkills       = "skills"
-	OwnerSourceLedger = "source_ledger"
-	OwnerTerminals    = "terminals"
-	OwnerToolSurface  = "tool_surface"
-	OwnerVisual       = "visual"
-	OwnerWatches      = "watches"
-	OwnerWebResearch  = "web_research"
-	OwnerWorkerMerge  = "worker_merge"
-	OwnerWorkers      = "workers"
-	FamilyCommandJob  = "command_job"
-	FamilyPage        = "page"
-	FamilyProcesses   = "processes"
-	FamilyTerminal    = "terminal"
-	FamilyWatch       = "watch"
-	FamilyWebResearch = "web_research"
+	OwnerBoard           = "board"
+	OwnerBrowser         = "browser"
+	OwnerCheckpoints     = "checkpoints"
+	OwnerFilesystem      = "filesystem"
+	OwnerFindings        = "findings"
+	OwnerGit             = "git"
+	OwnerLoopWake        = "loop_wake"
+	OwnerOutboundHttp    = "outbound_http"
+	OwnerProcesses       = "processes"
+	OwnerProgress        = "progress"
+	OwnerScans           = "scans"
+	OwnerSecrets         = "secrets"
+	OwnerSessions        = "sessions"
+	OwnerSkills          = "skills"
+	OwnerSourceLedger    = "source_ledger"
+	OwnerTerminals       = "terminals"
+	OwnerToolSurface     = "tool_surface"
+	OwnerVisual          = "visual"
+	OwnerWatches         = "watches"
+	OwnerWebResearch     = "web_research"
+	OwnerWorkerDecisions = "worker_decisions"
+	OwnerWorkerMerge     = "worker_merge"
+	OwnerWorkers         = "workers"
+	FamilyCommandJob     = "command_job"
+	FamilyPage           = "page"
+	FamilyProcesses      = "processes"
+	FamilyTerminal       = "terminal"
+	FamilyWatch          = "watch"
+	FamilyWebResearch    = "web_research"
 )
 
 // Tool classes declared under tool_classes.
@@ -189,6 +220,7 @@ const (
 	ClassCommandSurface
 	ClassDefersPhaseExit
 	ClassDelegation
+	ClassEndsWorkerCycle
 	ClassExecutionReceipt
 	ClassHeldTerminalView
 	ClassInlineSurvey
@@ -200,6 +232,8 @@ const (
 	ClassProducesVisual
 	ClassProgramExecution
 	ClassPythonExecution
+	ClassResumesWorker
+	ClassScanDrilldown
 	ClassSourceExcerptProjection
 	ClassStartsWorkerRound
 	ClassStaticPageTarget
@@ -209,45 +243,50 @@ const (
 )
 
 var compiledClasses = map[string]Class{
-	"capture_page":        ClassPageView | ClassProducesVisual,
-	"command":             ClassAskReadOnlySurface | ClassCommandSurface | ClassExecutionReceipt | ClassInlineSurvey | ClassProgramExecution,
-	"command_output":      ClassExecutionReceipt | ClassPollsWork,
-	"instruct_worker":     ClassDelegation | ClassStartsWorkerRound,
-	"measure_page":        ClassStaticPageTarget,
-	"pack_board":          ClassInlineSurvey | ClassWorkerLifecycle,
-	"page_open":           ClassPageView | ClassStaticPageTarget,
-	"preview_overlay":     ClassOverlayPromote | ClassWorkerLifecycle,
-	"process_list":        ClassProcessControl,
-	"promote_overlay":     ClassOverlayPromote | ClassWorkerLifecycle,
-	"python":              ClassPythonExecution,
-	"recall":              ClassSourceExcerptProjection,
-	"reject_overlay":      ClassOverlayPromote | ClassWorkerLifecycle,
-	"render_view":         ClassProducesVisual,
-	"shelve_overlay":      ClassWorkerLifecycle,
-	"source_history":      ClassSourceExcerptProjection,
-	"task":                ClassStartsWorkerRound | ClassTaskDispatch,
-	"terminal_open":       ClassCommandSurface | ClassExecutionReceipt | ClassHeldTerminalView | ClassProducesVisual | ClassTerminalProgram,
-	"terminal_read":       ClassExecutionReceipt | ClassPollsWork,
-	"terminal_send":       ClassTerminalProgram,
-	"terminal_snapshot":   ClassHeldTerminalView | ClassPollsWork | ClassProducesVisual,
-	"wait":                ClassPollsWork | ClassWorkerLifecycle,
-	"worker_history":      ClassWorkerLifecycle,
-	"code_rewrite":        ClassPartialFileChange,                                              // retired
-	"delegate_dispatch":   ClassStartsWorkerRound,                                              // retired
-	"edit":                ClassPartialFileChange,                                              // retired
-	"jq_edit":             ClassPartialFileChange,                                              // retired
-	"replace_lines":       ClassPartialFileChange,                                              // retired
-	"submit_verdict":      ClassDefersPhaseExit,                                                // retired
-	"verify":              ClassCommandSurface | ClassExecutionReceipt | ClassProgramExecution, // retired
-	"workflow_advance":    ClassDefersPhaseExit,                                                // retired
-	"workflow_transition": ClassDefersPhaseExit,                                                // retired
+	"answer_decision":   ClassResumesWorker | ClassWorkerLifecycle,
+	"ask_user":          ClassDefersPhaseExit,
+	"capture_page":      ClassPageView | ClassProducesVisual,
+	"command":           ClassAskReadOnlySurface | ClassCommandSurface | ClassExecutionReceipt | ClassInlineSurvey | ClassProgramExecution,
+	"command_output":    ClassExecutionReceipt | ClassPollsWork,
+	"complete_leg":      ClassEndsWorkerCycle,
+	"instruct_worker":   ClassDelegation | ClassStartsWorkerRound,
+	"measure_page":      ClassStaticPageTarget,
+	"pack_board":        ClassInlineSurvey | ClassWorkerLifecycle,
+	"page_open":         ClassPageView | ClassStaticPageTarget,
+	"preview_overlay":   ClassOverlayPromote | ClassWorkerLifecycle,
+	"process_list":      ClassProcessControl,
+	"promote_overlay":   ClassOverlayPromote | ClassWorkerLifecycle,
+	"python":            ClassPythonExecution,
+	"recall":            ClassSourceExcerptProjection,
+	"reject_overlay":    ClassOverlayPromote | ClassWorkerLifecycle,
+	"render_view":       ClassProducesVisual,
+	"request_decision":  ClassEndsWorkerCycle,
+	"scan_list":         ClassScanDrilldown,
+	"scan_query":        ClassScanDrilldown,
+	"scan_summary":      ClassScanDrilldown,
+	"shelve_overlay":    ClassWorkerLifecycle,
+	"source_history":    ClassSourceExcerptProjection,
+	"task":              ClassStartsWorkerRound | ClassTaskDispatch,
+	"terminal_open":     ClassCommandSurface | ClassExecutionReceipt | ClassHeldTerminalView | ClassProducesVisual | ClassTerminalProgram,
+	"terminal_read":     ClassExecutionReceipt | ClassPollsWork,
+	"terminal_send":     ClassTerminalProgram,
+	"terminal_snapshot": ClassHeldTerminalView | ClassPollsWork | ClassProducesVisual,
+	"wait":              ClassPollsWork | ClassWorkerLifecycle,
+	"worker_history":    ClassWorkerLifecycle,
+	"code_rewrite":      ClassPartialFileChange,                                              // retired
+	"delegate_dispatch": ClassStartsWorkerRound,                                              // retired
+	"edit":              ClassPartialFileChange,                                              // retired
+	"jq_edit":           ClassPartialFileChange,                                              // retired
+	"replace_lines":     ClassPartialFileChange,                                              // retired
+	"verify":            ClassCommandSurface | ClassExecutionReceipt | ClassProgramExecution, // retired
 }
 
 var compiledClassMembers = map[Class][]string{
 	ClassAskReadOnlySurface:      {"command"},
 	ClassCommandSurface:          {"command", "terminal_open"},
-	ClassDefersPhaseExit:         {},
+	ClassDefersPhaseExit:         {"ask_user"},
 	ClassDelegation:              {"instruct_worker"},
+	ClassEndsWorkerCycle:         {"complete_leg", "request_decision"},
 	ClassExecutionReceipt:        {"command", "terminal_open", "command_output", "terminal_read"},
 	ClassHeldTerminalView:        {"terminal_open", "terminal_snapshot"},
 	ClassInlineSurvey:            {"command", "pack_board"},
@@ -259,12 +298,14 @@ var compiledClassMembers = map[Class][]string{
 	ClassProducesVisual:          {"render_view", "capture_page", "terminal_open", "terminal_snapshot"},
 	ClassProgramExecution:        {"command"},
 	ClassPythonExecution:         {"python"},
+	ClassResumesWorker:           {"answer_decision"},
+	ClassScanDrilldown:           {"scan_list", "scan_summary", "scan_query"},
 	ClassSourceExcerptProjection: {"recall", "source_history"},
 	ClassStartsWorkerRound:       {"task", "instruct_worker"},
 	ClassStaticPageTarget:        {"page_open", "measure_page"},
 	ClassTaskDispatch:            {"task"},
 	ClassTerminalProgram:         {"terminal_open", "terminal_send"},
-	ClassWorkerLifecycle:         {"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay", "wait", "pack_board", "worker_history"},
+	ClassWorkerLifecycle:         {"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay", "wait", "answer_decision", "pack_board", "worker_history"},
 }
 
 var compiledFamilies = map[string][]string{
@@ -314,6 +355,10 @@ var compiledGrantIdentityNeutralArgs = map[string][]string{
 	"read": {
 		"limit",
 		"offset",
+	},
+	"scan_pack": {
+		"completion",
+		"timeout_ms",
 	},
 	"source_history": {
 		"before_ordinal",
@@ -370,7 +415,7 @@ var compiledResourceLaunchers = map[string][]string{
 	},
 }
 
-var compiledWorkerControls = []string{"instruct_worker", "worker_history", "worker_cancel", "wait"}
+var compiledWorkerControls = []string{"instruct_worker", "worker_history", "worker_cancel", "answer_decision", "wait"}
 
 // Content mutations include host-produced tools without contract rows.
 var compiledMutatesContent = map[string]struct{}{
@@ -380,11 +425,14 @@ var compiledMutatesContent = map[string]struct{}{
 
 // Unlisted tools are unclassified; declared "none" tools have no path capability.
 var compiledMultiRoot = map[string]MultiRootCapability{
+	"answer_decision":     MultiRootNone,
+	"ask_user":            MultiRootNone,
 	"capture_page":        MultiRootNone,
 	"chmod":               MultiRootPathConsume,
 	"chown":               MultiRootPathConsume,
 	"command":             MultiRootCommand,
 	"command_output":      MultiRootNone,
+	"complete_leg":        MultiRootNone,
 	"copy":                MultiRootPathConsume,
 	"delete":              MultiRootPathConsume,
 	"diff":                MultiRootPathConsume,
@@ -425,11 +473,20 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"promote_overlay":     MultiRootNone,
 	"python":              MultiRootCommand,
 	"read":                MultiRootPathConsume,
+	"read_findings":       MultiRootNone,
+	"read_review":         MultiRootNone,
 	"recall":              MultiRootNone,
+	"record_finding":      MultiRootNone,
 	"reject_overlay":      MultiRootNone,
 	"render_view":         MultiRootNone,
+	"request_decision":    MultiRootNone,
 	"request_tools":       MultiRootNone,
 	"restore_version":     MultiRootPathConsume,
+	"scan_compare":        MultiRootNone,
+	"scan_list":           MultiRootNone,
+	"scan_pack":           MultiRootPathConsume,
+	"scan_query":          MultiRootNone,
+	"scan_summary":        MultiRootNone,
 	"secret_generate":     MultiRootNone,
 	"secret_list":         MultiRootNone,
 	"secret_revoke":       MultiRootNone,
@@ -443,6 +500,7 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"terminal_read":       MultiRootNone,
 	"terminal_send":       MultiRootNone,
 	"terminal_snapshot":   MultiRootNone,
+	"update_progress":     MultiRootNone,
 	"view_image":          MultiRootPathConsume,
 	"view_video":          MultiRootPathConsume,
 	"wait":                MultiRootNone,
@@ -468,13 +526,10 @@ var compiledRetiredToContent = map[string]string{
 
 // Retired tools and the successors schemas/agent-public-retirements.json records.
 var compiledRetirements = map[string]Retirement{
-	"answer_decision":                {Successors: []string{"command"}},
-	"ask_user":                       {Successors: []string{"command"}},
 	"chmod":                          {Successors: []string{"command"}},
 	"chown":                          {Successors: []string{"command"}},
 	"code_rewrite":                   {Successors: []string{"command", "python"}},
 	"command_stop":                   {Successors: []string{"command"}},
-	"complete_leg":                   {Successors: []string{"command"}},
 	"copy":                           {Successors: []string{"command"}},
 	"decline_worker_budget":          {Successors: []string{"worker_cancel"}},
 	"delegate_decompose":             {Successors: []string{"command"}},
@@ -525,15 +580,8 @@ var compiledRetirements = map[string]Retirement{
 	"process_list":                   {Successors: []string{"command"}},
 	"process_signal":                 {Successors: []string{"command"}},
 	"read":                           {Successors: []string{"command"}},
-	"record_finding":                 {Successors: []string{"command"}},
 	"replace_lines":                  {Successors: []string{"command"}},
-	"request_budget":                 {Successors: []string{"command"}},
-	"request_decision":               {Successors: []string{"command"}},
-	"scan_compare":                   {Successors: []string{"command"}},
-	"scan_list":                      {Successors: []string{"command"}},
-	"scan_pack":                      {Successors: []string{"command"}},
-	"scan_query":                     {Successors: []string{"command"}},
-	"scan_summary":                   {Successors: []string{"command"}},
+	"request_budget":                 {Successors: []string{"complete_leg"}},
 	"stat":                           {Successors: []string{"command"}},
 	"state_close":                    {ContentContract: "paintedwolf.workflow_run_exit"},
 	"state_query":                    {ContentContract: "paintedwolf.workflow_run_context"},
@@ -543,7 +591,6 @@ var compiledRetirements = map[string]Retirement{
 	"summarize":                      {Successors: []string{"command"}},
 	"surface_note":                   {ContentContract: "paintedwolf.markdown_note"},
 	"survey_repo":                    {Successors: []string{"command"}},
-	"update_progress":                {Successors: []string{"command"}},
 	"verify":                         {Successors: []string{"command"}},
 	"wc":                             {Successors: []string{"command"}},
 	"workflow_advance":               {Successors: []string{"command"}},
@@ -564,3 +611,6 @@ var compiledRetiredOperations = map[string]bool{
 	"replace_lines": true,
 	"survey_repo":   true,
 }
+
+// ScanInspectionTools lists scan drilldowns that accept scan identifiers.
+func ScanInspectionTools() []string { return []string{"scan_summary", "scan_query"} }

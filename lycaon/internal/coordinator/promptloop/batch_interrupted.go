@@ -295,6 +295,7 @@ func (l *toolBatch) rejectedOutcome(
 		completion:        run.captures.completion,
 		taskCommitted:     run.startedWorker(tc.Name),
 		planItemCompleted: run.captures.planItemCompleted,
+		operations:        run.captures.operations,
 	}
 }
 

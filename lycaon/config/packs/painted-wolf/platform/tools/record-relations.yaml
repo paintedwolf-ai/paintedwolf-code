@@ -75,7 +75,8 @@
 #               what stands before the number of a row that where finds
 #               facts are what a rule of a posture, a workflow or a project can
 #               be about: starts_worker, continues_worker, delegates,
-#               proposes_workflow, leaves_phase, changes_files, needs_folder.
+#               proposes_workflow, leaves_phase, defers_phase_exit, changes_files,
+#               needs_folder.
 #               Every operation states them; [] says that it does none of these
 # Every entry states either fields or reader.
 
@@ -1748,7 +1749,7 @@ relations:
           released_calls:
             workflow_advance: { set: { transition_id: next } }
             workflow_transition: { columns: { transition_id: transition_id } }
-          facts: [leaves_phase, needs_folder]
+          facts: [leaves_phase, defers_phase_exit, needs_folder]
           approval:
             tier: reversible
             title: Leave the workflow phase
@@ -1795,7 +1796,7 @@ relations:
           released_tools: [submit_verdict]
           released_calls:
             submit_verdict: {}
-          facts: [needs_folder]
+          facts: [defers_phase_exit, needs_folder]
           approval:
             tier: reversible
             title: Record a review verdict
@@ -1816,7 +1817,7 @@ relations:
           stable_key: [id]
           permanent_rows: true
           released_tools: [submit_verdict]
-          facts: [needs_folder]
+          facts: [defers_phase_exit, needs_folder]
           approval:
             tier: reversible
             title: Record a review verdict
@@ -2559,7 +2560,7 @@ relations:
           id_column: question_id
           permanent_rows: true
           immutable_rows: true
-          facts: []
+          facts: [defers_phase_exit]
           approval:
             tier: reversible
             title: Ask you a question
@@ -2582,7 +2583,7 @@ relations:
           id_column: question_id
           permanent_rows: true
           immutable_rows: true
-          facts: []
+          facts: [defers_phase_exit]
           approval:
             tier: reversible
             title: Ask you for a secret

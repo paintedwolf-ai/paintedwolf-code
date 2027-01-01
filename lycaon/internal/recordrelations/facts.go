@@ -25,6 +25,8 @@ const (
 	FactProposesWorkflow OperationFact = "proposes_workflow"
 	// FactLeavesPhase takes an exit of a workflow's phase.
 	FactLeavesPhase OperationFact = "leaves_phase"
+	// FactDefersPhaseExit settles the phase, so the same turn owes no exit.
+	FactDefersPhaseExit OperationFact = "defers_phase_exit"
 	// FactChangesFiles writes files of the project.
 	FactChangesFiles OperationFact = "changes_files"
 	// FactNeedsFolder has no meaning without a folder in the project.
@@ -32,7 +34,8 @@ const (
 )
 
 var validOperationFacts = []OperationFact{
-	FactStartsWorker, FactContinuesWorker, FactDelegates, FactProposesWorkflow, FactLeavesPhase, FactChangesFiles, FactNeedsFolder,
+	FactStartsWorker, FactContinuesWorker, FactDelegates, FactProposesWorkflow, FactLeavesPhase, FactDefersPhaseExit,
+	FactChangesFiles, FactNeedsFolder,
 }
 
 // validateFacts requires a statement of every operation. An operation that says
