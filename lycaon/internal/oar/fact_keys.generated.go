@@ -1052,6 +1052,7 @@ var (
 	KeyUserGuidance                             = NewFactKey[string]("paintedwolf.user_guidance", oarcore.TypeString)
 	KeyValidCategories                          = NewFactKey[string]("paintedwolf.valid_categories", oarcore.TypeString)
 	KeyVerdictDelayCount                        = NewFactKey[int64]("paintedwolf.verdict_delay_count", oarcore.TypeInt)
+	KeyVerdictKeptOpen                          = NewFactKey[string]("paintedwolf.verdict_kept_open", oarcore.TypeString)
 	KeyVerifierPass                             = NewFactKey[bool]("paintedwolf.verifier_pass", oarcore.TypeBool)
 	KeyVerifyRequired                           = NewFactKey[bool]("paintedwolf.verify_required", oarcore.TypeBool)
 	KeyVersionBinary                            = NewFactKey[bool]("paintedwolf.version_binary", oarcore.TypeBool)
