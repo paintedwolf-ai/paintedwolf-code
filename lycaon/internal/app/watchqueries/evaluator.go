@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/endpointprobe"
 	"github.com/lycaon/lycaon/internal/hostzone"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/pathnotice"
@@ -29,6 +30,7 @@ type evaluatorConfig struct {
 	catalog     sqlshape.CatalogView
 	open        func(ctx context.Context, route queryengine.RouteContext) (*watchSource, error)
 	liveResolve func(ctx context.Context, sub *queryengine.Subscription) (queryengine.RouteContext, error)
+	probes      *endpointprobe.Prober
 }
 
 // evaluator authorizes and evaluates watch statements through the
@@ -390,6 +392,15 @@ func (e *evaluator) Evaluate(ctx context.Context, route queryengine.RouteContext
 	source, err := e.open(ctx, route)
 	if err != nil {
 		return queryengine.EvalSnapshot{}, watchReadError(ctx, err)
+	}
+	if e.probes != nil {
+		probing, settle := e.probes.Begin(ctx, sub.WatchID, endpointReader(source.tools, sub.Route))
+		ctx = probing
+		defer func() {
+			if settled := settle(err); settled != err {
+				err = fmt.Errorf("%w: %w", queryengine.ErrAuthorityRevoked, settled)
+			}
+		}()
 	}
 	// Records of the host store alone are read from one state of it, so writes
 	// that go on meanwhile cannot spoil the look.

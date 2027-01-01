@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/endpointprobe"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/questionledgers"
@@ -34,6 +35,8 @@ type Config struct {
 	Projects func(context.Context) ([]project.Project, error)
 	// Follow keeps a project's files watched until release.
 	Follow func(ctx context.Context, projectID string) (release func())
+	// Probes observes the endpoints that waiting queries name. Nil observes none.
+	Probes *endpointprobe.Prober
 }
 
 // New assembles the engine over one database.
@@ -52,7 +55,7 @@ func New(cfg Config) *Queries {
 		}
 		return recipients.route(ctx, sub.Route)
 	}
-	evaluated := newEvaluator(evaluatorConfig{clock: clock, hostDB: database, catalog: catalog, open: recipients.open, liveResolve: liveRoute})
+	evaluated := newEvaluator(evaluatorConfig{clock: clock, hostDB: database, catalog: catalog, open: recipients.open, liveResolve: liveRoute, probes: cfg.Probes})
 	queries := &Queries{
 		store: store, evaluator: evaluated, arbiter: arbiter, recipients: recipients, wake: make(chan struct{}, 1),
 		hub: cfg.Hub, projects: cfg.Projects, follow: cfg.Follow,
@@ -101,7 +104,19 @@ const (
 	sourceCatalogStore  = "source_catalog"
 	repositoryStore     = "repository"
 	repositoryRefsStore = "repository_refs"
+	endpointStore       = "endpoint_prober"
 )
+
+// EndpointChanged notes that an endpoint the session waits for answered
+// otherwise than before.
+func (q *Queries) EndpointChanged(projectID, sessionID string) {
+	q.Noticed([]observedStore{{store: endpointStore, project: projectID, session: sessionID}})
+}
+
+// Screen redacts text that a watch is about to keep.
+func (r *Recipients) Screen(ctx context.Context, text string) (string, error) {
+	return r.screen(ctx, text)
+}
 
 // observedStoresForEvent lists the observed stores an event advances.
 func observedStoresForEvent(event wire.EventEnvelope) []string {
@@ -138,8 +153,6 @@ func eventTopicAdvancesObservedStore(topic wire.EventTopic, store string) bool {
 	switch store {
 	case "process_registry":
 		return topic == wire.EventTopicProcess || topic == wire.EventTopicProjectBackground
-	case "endpoint_prober":
-		return topic == wire.EventTopicProcess || topic == wire.EventTopicProjectBackground || topic == wire.EventTopicPreview
 	case sourceCatalogStore:
 		return topic == wire.EventTopicSourceChanged || topic == wire.EventTopicSourceOperation || topic == wire.EventTopicSourceIndex
 	case repositoryStore:

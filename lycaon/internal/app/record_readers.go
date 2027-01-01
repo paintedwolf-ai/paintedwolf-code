@@ -135,6 +135,12 @@ func (r recordReaders) bindProcesses(_ context.Context, tctx tools.ToolContext, 
 		Jobs:      r.jobs,
 		Database:  r.database,
 	})
+	if r.sessions == nil || r.sessions.Endpoints == nil {
+		return
+	}
+	readers.EndpointReadiness = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.EndpointReadinessRow, []recordrelations.Incomplete, error) {
+		return r.sessions.Endpoints.Rows(ctx, tctx.Identity.SessionID, req)
+	}
 }
 
 // bindGit attaches one visible root's files, Git history and status, read from

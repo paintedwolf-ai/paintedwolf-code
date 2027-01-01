@@ -284,6 +284,16 @@ type RouteContext struct {
 	RootID                string
 	BaselineID            string
 	IncludedResults       []string
+	// Call is what the registering call was approved for. It is not stored: after
+	// a restart only what the session itself may do holds.
+	Call CallAuthority
+}
+
+// CallAuthority is the permission of one call to connect to local ports.
+type CallAuthority struct {
+	ToolCallID       string
+	EveryLocalPort   bool
+	ListedLocalPorts []uint16
 }
 
 // SourceEvaluator is the Go interface bridging the subscription engine to

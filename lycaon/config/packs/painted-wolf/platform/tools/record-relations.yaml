@@ -1208,7 +1208,7 @@ relations:
     evidence: { kind: none }
     untrusted: [target]
     persistable: false
-    completeness: delivery_only
+    completeness: host_snapshot
     subject: ports
     reader: none
     watch:

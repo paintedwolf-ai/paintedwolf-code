@@ -168,7 +168,7 @@ func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 			}
 		}
 	}
-	if noReaderYet := []recordrelations.Name{recordrelations.CommandResults, recordrelations.EndpointReadiness}; !slices.Equal(unread, noReaderYet) {
+	if noReaderYet := []recordrelations.Name{recordrelations.CommandResults}; !slices.Equal(unread, noReaderYet) {
 		t.Errorf("relations without a reader: %v, want %v", unread, noReaderYet)
 	}
 }
