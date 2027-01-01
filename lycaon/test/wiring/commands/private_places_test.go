@@ -126,6 +126,9 @@ func TestNoLinkAtTheEndOpensAPrivateFileForAChange(t *testing.T) {
 					if !changed && name == "touch" && target != ".git/info/exclude" { // The host adds its own line there.
 						changed = time.Since(info.ModTime()) < time.Hour/2
 					}
+					if target == "ordinary/file" && path == "note" && name == "mode" && !changed {
+						t.Errorf("%v changed nothing", call.Args)
+					}
 					if target != "ordinary/file" && changed {
 						t.Errorf("%v changed %s: %q, %v, %v", call.Args, target, after, readErr, statErr)
 					}

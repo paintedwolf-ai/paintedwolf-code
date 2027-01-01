@@ -216,7 +216,7 @@ func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.T
 	if err != nil {
 		return Resolved{}, err
 	}
-	if err := reachedEntryReject(resolved, modelPath); err != nil {
+	if err := ReachedEntryReject(resolved, modelPath); err != nil {
 		return Resolved{}, err
 	}
 	return resolved, nil
@@ -240,10 +240,10 @@ func resolveWriteScope(ctx context.Context, b *sandbox.Boundary, tctx tools.Tool
 	return resolved, nil
 }
 
-// reachedEntryReject refuses a write to an entry that a linked folder puts into
+// ReachedEntryReject refuses a write to an entry that a linked folder puts into
 // repository metadata or the recovery store. The entry itself may be a link,
 // which a write can replace or remove.
-func reachedEntryReject(resolved Resolved, modelPath string) error {
+func ReachedEntryReject(resolved Resolved, modelPath string) error {
 	folder := fspath.CanonicalPath(filepath.Dir(resolved.Abs))
 	if folder == "" {
 		return nil
