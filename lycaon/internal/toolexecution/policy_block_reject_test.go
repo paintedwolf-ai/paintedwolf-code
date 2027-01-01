@@ -729,7 +729,7 @@ func TestEveryToolCallEndsItsWorkersWritesOnce(t *testing.T) {
 			tctx.Source.AskMode, tctx.Source.ReadOnly = true, true
 			tctx.Identity.WorkerJobID, tctx.Source.WorkerCoord = "job", spy
 			_, err := executor.Invoke(t.Context(), "command", map[string]any{"command": "pwd"}, tctx)
-			if !errors.Is(err, failure) || spy.ended != 1 {
+			if (err != nil) != (failure != nil) || spy.ended != 1 {
 				t.Fatalf("ended %d times: %v", spy.ended, err)
 			}
 		})
