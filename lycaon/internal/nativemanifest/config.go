@@ -33,10 +33,8 @@ const (
 	ScopeTool    = "tool"
 
 	// Live resource facts that add control tools to a compiled surface.
-	ResourceFactCommandJobs = "command_jobs"
-	ResourceFactTerminals   = "terminals"
-	ResourceFactPages       = "pages"
-	ResourceFactWatches     = "watches"
+	ResourceFactTerminals = "terminals"
+	ResourceFactPages     = "pages"
 )
 
 // Config holds native tools, the operations command reaches, and their contracts.
@@ -313,7 +311,7 @@ func (c Config) ValidateApprovalReversibility() error {
 
 func validResourceFact(value string) bool {
 	switch value {
-	case ResourceFactCommandJobs, ResourceFactTerminals, ResourceFactPages, ResourceFactWatches:
+	case ResourceFactTerminals, ResourceFactPages:
 		return true
 	default:
 		return false

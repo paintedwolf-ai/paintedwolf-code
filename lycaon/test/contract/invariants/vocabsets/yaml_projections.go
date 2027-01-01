@@ -42,61 +42,6 @@ func assessmentFields(r *invariants.Run, sets []LiteralSet) {
 	}
 }
 
-// A profile may restrict the offered conditions further. Recognize only
-// complete schema projections and the complete snapshot-independent subset.
-// Any other choice remains visible for review, including new restrictions.
-func conditionProfiles(r *invariants.Run, sets []LiteralSet) {
-	var kinds = map[string]bool{}
-	for _, tool := range []string{"wait", "watch"} {
-		var doc struct {
-			Kinds map[string]struct {
-				Snapshot bool `yaml:"coordinator_snapshot"`
-			} `yaml:"x-paintedwolf-condition-kinds"`
-		}
-		if err := yaml.Unmarshal(r.Bytes(platformTools+"schemas/"+tool+".yaml"), &doc); err != nil {
-			r.Fatalf("condition kinds: %v", err)
-		}
-		for id, spec := range doc.Kinds {
-			kinds[id] = spec.Snapshot
-		}
-	}
-	for _, tool := range []string{"wait", "watch"} {
-		var full, independent []string
-		for _, s := range sets {
-			if s.File == platformTools+"schemas/"+tool+".yaml" && s.Location == "/schema/properties/conditions/items/properties/kind/enum" {
-				full = s.Members
-			}
-		}
-		for _, id := range full {
-			snapshot, ok := kinds[id]
-			if !ok {
-				independent = nil
-				break
-			}
-			if !snapshot {
-				independent = append(independent, id)
-			}
-		}
-		if len(independent) == 0 {
-			continue
-		}
-		for i := range sets {
-			s := &sets[i]
-			profile, _ := path.Match(stockPacks+"*/tools/profiles/*.yaml", s.File)
-			if !profile || s.Location != "/"+tool+"_conditions" {
-				continue
-			}
-			want := independent
-			if s.File == platformTools+"profiles/coordinator.yaml" {
-				want = full
-			}
-			if slices.Equal(s.Members, want) {
-				s.NonSet = "declared condition projection by snapshot reach"
-			}
-		}
-	}
-}
-
 // Only root citations and rule annotations carry metadata. The same strings
 // in a Sigma selection are operands, including nested selections.
 func detectorMetadata(s LiteralSet) bool {

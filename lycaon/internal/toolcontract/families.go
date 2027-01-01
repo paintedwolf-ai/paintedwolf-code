@@ -14,7 +14,6 @@ type ResourcePresence struct {
 	CommandJobs bool
 	Terminals   bool
 	Pages       bool
-	Watches     bool
 }
 
 var (
@@ -147,17 +146,11 @@ func ExpandFamilies(names []string) []string {
 // Implied returns the control tools required by live resources.
 func Implied(presence ResourcePresence) []string {
 	var facts []string
-	if presence.CommandJobs {
-		facts = append(facts, nativemanifest.ResourceFactCommandJobs)
-	}
 	if presence.Terminals {
 		facts = append(facts, nativemanifest.ResourceFactTerminals)
 	}
 	if presence.Pages {
 		facts = append(facts, nativemanifest.ResourceFactPages)
-	}
-	if presence.Watches {
-		facts = append(facts, nativemanifest.ResourceFactWatches)
 	}
 	var out []string
 	seen := map[string]struct{}{}

@@ -155,7 +155,7 @@ func (m *Context) Build() promptloop.ContextDeps {
 				},
 			}
 		},
-		LiveResources: func(ctx context.Context, sessionID string) toolcontract.ResourcePresence {
+		LiveResources: func(_ context.Context, sessionID string) toolcontract.ResourcePresence {
 			presence := toolcontract.ResourcePresence{}
 			if m != nil && m.Processes.Background != nil {
 				presence.CommandJobs = m.Processes.Background.HasPipelineHandles(sessionID)
@@ -163,9 +163,6 @@ func (m *Context) Build() promptloop.ContextDeps {
 			}
 			if m != nil && m.Pages != nil {
 				presence.Pages = m.Pages.CountLive(sessionID) > 0
-			}
-			if m != nil {
-				presence.Watches = m.Processes.HasActionableWatches(ctx, sessionID)
 			}
 			return presence
 		},

@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bundledhint"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -41,10 +42,7 @@ func (out ScanPackToolResult) guidance(ctx context.Context, full bool) string {
 func (out ScanPackToolResult) nextCalls(ctx context.Context, full, incomplete bool) (wait, read toolreach.Call) {
 	reach := toolreach.FromContext(ctx)
 	if out.Status.IsActive() {
-		kind := string(api.WatchConditionKindScanDone)
-		if reach.Status(toolcontract.ToolWait) == toolreach.Callable && reach.AcceptsEnumValue(toolcontract.ToolWait, "conditions.kind", kind) {
-			wait = toolreach.Call{Tool: toolcontract.ToolWait, Args: map[string]any{"conditions": []any{map[string]any{"kind": kind}}}}
-		}
+		wait = scansSettledCall(ctx, reach)
 	}
 	diagnostic := out.Status != api.CodeScanStatusComplete || incomplete
 	if (diagnostic && full && !out.Status.IsActive()) || (!diagnostic && out.FindingsCount == 0) {
@@ -76,4 +74,16 @@ func (out ScanPackToolResult) nextCalls(ctx context.Context, full, incomplete bo
 		}
 	}
 	return wait, read
+}
+
+// scansSettledCall waits until no scan runs, when this request can.
+func scansSettledCall(ctx context.Context, reach toolreach.Request) toolreach.Call {
+	database := reach.RecordsDatabase(recordrelations.Requirements)
+	wait, ok := recordrelations.CommandForCall("wait", map[string]any{
+		"conditions": []any{map[string]any{"kind": string(api.WatchConditionKindScanDone)}},
+	}, database)
+	if !ok || database == "" || !reach.ProgramInvocation(ctx, wait.Words...) {
+		return toolreach.Call{}
+	}
+	return toolreach.Call{Tool: toolcontract.ToolCommand, Args: map[string]any{"command": wait.Command}}
 }

@@ -32,7 +32,7 @@ func MayParkOnHostCondition(ctx context.Context, tool string, args map[string]an
 
 func parks(tool string, args map[string]any, program func(string) bool) bool {
 	if tool != toolcontract.ToolCommand {
-		return tool == toolcontract.ToolWait
+		return false
 	}
 	text, _ := args["command"].(string)
 	return program(text)

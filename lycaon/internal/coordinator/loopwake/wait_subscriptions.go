@@ -380,16 +380,6 @@ func (l *WaitSubscriptions) processConditionOutcome(ctx context.Context, session
 	}
 	return awaitstore.Condition{}, false
 }
-func (l *WaitSubscriptions) scanCycleOpen(ctx context.Context, sessionID string) bool {
-	if l == nil {
-		return false
-	}
-	deps := l.loopDeps()
-	if deps.ScanCycleOpen == nil {
-		return false
-	}
-	return deps.ScanCycleOpen(ctx, sessionID)
-}
 func (l *WaitSubscriptions) processCycleOpen(sessionID string, handles []string) bool {
 	if l == nil {
 		return false

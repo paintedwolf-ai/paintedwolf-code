@@ -9,16 +9,12 @@ record_write_operations:
 tools:
   command: sticky
   python: sticky
-  command_output: sticky
   recall: sticky
   pack_board: sticky
   read_review: sticky
   message_coordinator: sticky
   source_history: sticky
   skills_read: sticky
-  wait: sticky
-  watch: sticky
-  watch_control: true
 deny_tools:
   - write
   - chmod
@@ -32,5 +28,3 @@ deny_tools:
   - secret_*
   - plan_from_blueprint
   - state_*
-wait_conditions: [process_done, watch_match, http_ready, port_ready]
-watch_conditions: [process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]

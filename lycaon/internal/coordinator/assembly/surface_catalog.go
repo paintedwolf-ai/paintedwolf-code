@@ -250,7 +250,7 @@ func (e *promptSurface) workerProfileID(ctx context.Context, sess *api.Session) 
 }
 
 // commandJobsReader is the request Reader the command-jobs ledger renders
-// against, with the wait schema that request carries.
+// against.
 func (e *promptSurface) commandJobsReader(
 	ctx context.Context,
 	sess *api.Session,
@@ -258,21 +258,12 @@ func (e *promptSurface) commandJobsReader(
 	frame inject.CoordinatorTurnFrame,
 	history []api.Message,
 	turn *TurnAssemblyScratch,
-) (prompts.Reader, map[string]any, error) {
-	var (
-		reader prompts.Reader
-		err    error
-	)
+) (prompts.Reader, error) {
 	if coordinator {
 		if frame.Roster == nil {
 			frame.Roster = e.resolveTurnRoster(ctx, sess, frame, history, turn)
 		}
-		reader, err = e.turnReader(ctx, sess, frame, history, turn)
-	} else {
-		reader, err = e.workerTurnReader(ctx, sess, frame, turn)
+		return e.turnReader(ctx, sess, frame, history, turn)
 	}
-	if err != nil {
-		return prompts.Reader{}, nil, err
-	}
-	return reader, reader.ProjectedSchema("wait"), nil
+	return e.workerTurnReader(ctx, sess, frame, turn)
 }

@@ -10,8 +10,6 @@ native:
     - secret_generate
     - secret_list
     - secret_revoke
-    - watch
-    - watch_control
   visual:
     - render_view
     - view_image
@@ -54,13 +52,9 @@ multi_root:
     - python
     - terminal_open
   none:
-    - command_output
     - request_tools
     - recall
     - task
-    - wait
-    - watch
-    - watch_control
     # skills_read addresses a host resource through the selected skill.
     - skills_read
     - workflow_transition
@@ -170,10 +164,6 @@ spawns_process:
 # schemas and prompt contracts are checked against this catalog.
 execution_capabilities:
   restore_version: [file_change]
-  wait:
-    - loopback_connect
-  watch:
-    - loopback_connect
   # A url-mode page target is a local service with http_request's reach, so it
   # takes the same port-narrowed grant. project_dir captures open no socket.
   capture_page:
@@ -219,8 +209,6 @@ families:
   web_research:
     - web_search
     - fetch_url
-  command_job:
-    - command_output
   terminal:
     - terminal_send
     - terminal_read
@@ -230,16 +218,8 @@ families:
     - page_act
     - page_snapshot
     - page_close
-  watch:
-    - watch_control
 
 resource_implied:
-  command_jobs:
-    - command_output
-    - wait
-  watches:
-    - watch_control
-    - wait
   terminals:
     - terminal_send
     - terminal_read
@@ -251,14 +231,12 @@ resource_implied:
     - page_close
 
 resource_launchers:
-  command_jobs: [command, python]
-  watches: [watch]
   terminals: [terminal_open]
   pages: [page_open]
 
 # Controls of workers that come with the tool that starts one, also when it is
 # loaded on request. A step can offer one without the others.
-worker_controls: [instruct_worker, worker_history, worker_cancel, wait]
+worker_controls: [instruct_worker, worker_history, worker_cancel]
 
 # Wait limits and output framing leave execution authority unchanged.
 # Arguments absent from this list contribute to the grant identity.
@@ -323,14 +301,11 @@ tool_classes:
   execution_receipt:
     - command
     - terminal_open
-    - command_output
     - terminal_read
   # Waits on or reads back work an earlier call started.
   polls_work:
-    - command_output
     - terminal_read
     - terminal_snapshot
-    - wait
   # Changes part of a file and keeps the rest, so the file's earlier custody
   # stays.
   partial_file_change: []
@@ -341,7 +316,6 @@ tool_classes:
     - promote_overlay
     - reject_overlay
     - shelve_overlay
-    - wait
     - pack_board
     - worker_history
   # A turn that calls one of these hands the workflow phase's exit to the
@@ -471,7 +445,6 @@ host_produced_tools:
 # Approval class of each tool.
 approval_reversibility:
   command: recoverable
-  command_output: reversible
   capture_page: recoverable
   fetch_url: recoverable
   fanout_plan: reversible
@@ -514,9 +487,6 @@ approval_reversibility:
   terminal_snapshot: recoverable
   view_image: reversible
   view_video: reversible
-  wait: reversible
-  watch: reversible
-  watch_control: reversible
   web_search: recoverable
   worker_cancel: reversible
   worker_history: reversible
@@ -530,7 +500,6 @@ approval_reversibility:
 # Subsystem owner for commit and recovery.
 owner:
   command: processes
-  command_output: processes
   capture_page: browser
   fanout_plan: blueprints
   fetch_url: web_research
@@ -573,9 +542,6 @@ owner:
   terminal_snapshot: terminals
   view_image: visual
   view_video: visual
-  wait: loop_wake
-  watch: watches
-  watch_control: watches
   web_search: web_research
   worker_cancel: workers
   worker_history: workers
@@ -589,7 +555,6 @@ owner:
 # Sibling execution policy for each tool.
 batch_policy:
   command: serial
-  command_output: serial
   capture_page: serial
   fetch_url: shared
   fanout_plan: serial
@@ -632,9 +597,6 @@ batch_policy:
   terminal_snapshot: serial
   view_image: shared
   view_video: shared
-  wait: serial
-  watch: serial
-  watch_control: serial
   web_search: shared
   worker_cancel: serial
   worker_history: shared
@@ -651,13 +613,11 @@ batch_concurrency_limit:
   web_search: 4
 
 # Execution-order exceptions for one assistant tool-call slice.
-turn_order:
-  wait: terminal
+turn_order: {}
 
 # Durability shape for each tool operation.
 lifecycle:
   command: effect_attempt
-  command_output: ephemeral_control
   capture_page: effect_attempt
   fetch_url: effect_attempt
   fanout_plan: db_transaction
@@ -700,9 +660,6 @@ lifecycle:
   terminal_snapshot: ephemeral_control
   view_image: read_only
   view_video: read_only
-  wait: db_transaction
-  watch: db_transaction
-  watch_control: db_transaction
   web_search: effect_attempt
   worker_cancel: effect_attempt
   worker_history: read_only
@@ -716,7 +673,6 @@ lifecycle:
 # Calls allowed in Ask. Worker and workflow calls check their resolved targets.
 ask_allowed:
   - command
-  - command_output
   - fanout_plan
   - fetch_url
   - instruct_worker
@@ -734,9 +690,6 @@ ask_allowed:
   - skills_read
   - source_history
   - task
-  - wait
-  - watch
-  - watch_control
   - web_search
   - worker_cancel
   - worker_history

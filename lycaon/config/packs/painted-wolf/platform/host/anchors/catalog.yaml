@@ -739,7 +739,6 @@ anchors:
     envelope:
       vars:
         jobs: { type: "object[]", required: true }
-        wait_process_done_allowed: { type: "bool", required: true }
         has_running: { type: "bool", required: true }
         has_exited: { type: "bool", required: true }
         has_watched: { type: "bool", required: true }

@@ -239,7 +239,6 @@ var rejectCodeObservation = map[string]string{
 	policycode.SandboxLoopbackConnectRequestInvalid.String(): "loopback_connect_request_invalid",
 	policycode.SandboxLoopbackConnectDenied.String():         "loopback_connect_denied",
 	policycode.WaitProbeSecretUnsupported.String():           "wait_probe_secret_unsupported",
-	policycode.WaitConditionNotAllowed.String():              "condition_not_allowed",
 	policycode.SandboxWriteRootDenied.String():               "write_root_denied",
 	policycode.SandboxReadPathDenied.String():                "read_path_denied",
 	policycode.SandboxSocksProxyInvalid.String():             "socks_proxy_invalid",

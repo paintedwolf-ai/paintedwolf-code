@@ -185,7 +185,7 @@ func New(t testing.TB, options Options) *Fixture {
 	}
 	classes, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec)
 	testutil.FailErr(t, "compile profile effects", err)
-	profileTools := map[string]bool{"command": true, "wait": true}
+	profileTools := map[string]bool{"command": true}
 	for _, name := range options.Tools {
 		profileTools[name] = true
 	}
@@ -193,7 +193,7 @@ func New(t testing.TB, options Options) *Fixture {
 	if effects == 0 {
 		effects = classes | toolcontract.AllCommandTokens()
 	}
-	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "fixture", Tools: profileTools, WaitConditions: []string{"process_done"}, CommandEffects: effects}})
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "fixture", Tools: profileTools, CommandEffects: effects}})
 	executor := toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(boundary), registry, "fixture")
 	owner := progress.NewSQLStore(database)
 	_, err = owner.Apply(context.Background(), session, progress.Mutation{

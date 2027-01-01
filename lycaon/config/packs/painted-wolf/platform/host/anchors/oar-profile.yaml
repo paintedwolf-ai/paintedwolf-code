@@ -1233,9 +1233,6 @@ host_facts:
  - name: paintedwolf.period_min_year
    type: int
    diagnostic: true
- - name: paintedwolf.wait_allowed_conditions
-   type: list<string>
-   diagnostic: true
  - name: paintedwolf.watch_invalid_fields
    type: list<string>
    diagnostic: true
@@ -1995,8 +1992,6 @@ host_facts:
    type: bool
  - name: paintedwolf.can_terminal_read
    type: bool
- - name: paintedwolf.can_command_output
-   type: bool
  - name: paintedwolf.grounding_verdict
    type: string
    diagnostic: true
@@ -2173,8 +2168,6 @@ host_facts:
  - name: paintedwolf.can_render_view
    type: bool
  - name: paintedwolf.can_skills_read
-   type: bool
- - name: paintedwolf.can_wait
    type: bool
  - name: paintedwolf.can_preview_overlay
    type: bool

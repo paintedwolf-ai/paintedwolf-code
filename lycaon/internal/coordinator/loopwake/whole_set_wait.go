@@ -8,7 +8,6 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const (
@@ -125,51 +124,6 @@ func (w workerWait) condition(proj workeroutcomes.WholeSetProjection, reports wo
 
 func conditionDependsOnWorkerGeneration(cond awaitstore.Condition) bool {
 	return cond.Kind == string(WaitTriggerNextWorkerDone) || cond.Kind == string(WaitTriggerAllWorkersIdle) || cond.Kind == workerDecisionNeededKind || workeroutcomes.WaitInterruptReason(cond.Kind).Interrupts()
-}
-
-func wholeSetDirectOutcome(
-	ctx context.Context,
-	loop *WaitSubscriptions,
-	sessionID string,
-	triggers []WaitTrigger,
-	request waitRequest,
-) (*awaitstore.Condition, *awaitstore.ParentGenerationGuard, error) {
-	sub := workerSubscription(triggers, request.WorkerHandles)
-	sub.holdIdle = request.workflow.holdIdle(sub.all && request.ExplicitConditions)
-	if request.workflow.mustPark() || (!sub.next && !sub.all) {
-		return nil, nil, nil
-	}
-
-	proj, hasGen, readErr := loop.Cycles.WholeSetWait(ctx, sessionID, "")
-	if readErr != nil || !proj.Known {
-		return nil, nil, unknownReadError(readErr, proj.Unknown, sessionID, "worker state unknown during wait admission")
-	}
-	var guard *awaitstore.ParentGenerationGuard
-	if hasGen {
-		guard = &awaitstore.ParentGenerationGuard{
-			ParentSessionID: sessionID,
-			Expected:        proj.Generation,
-		}
-	}
-	if cond, ok := sub.condition(proj, loop.waitReports, nil); ok {
-		return &cond, guard, nil
-	}
-	return nil, guard, nil
-}
-
-func waitImmediateCondition(winner awaitstore.Condition, triggerNames []string) (string, error) {
-	if winner.Kind == string(WaitTriggerAllWorkersIdle) || (winner.Kind == string(WaitTriggerNextWorkerDone) && len(winner.Handles) == 0) {
-		return waitAlreadySatisfied(winner.Kind, winner.Report, triggerNames)
-	}
-	out, err := literaljson.Marshal(WaitToolResult{
-		Status:     winner.Kind,
-		Reason:     winner.Report,
-		Conditions: []awaitstore.Condition{winner},
-	})
-	if err != nil {
-		return "", err
-	}
-	return string(out), nil
 }
 
 func generationMismatchReadUnknown(sessionID, detail string) *workeroutcomes.ReadUnknownError {

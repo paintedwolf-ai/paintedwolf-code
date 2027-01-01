@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -219,6 +220,7 @@ func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Se
 			data["tool_retired_to_command"], data["tool_retired_to_records"] = false, true
 			describeRecordSuccessor(ctx, reach, relations, tc, data)
 		}
+		describeCommandSuccessor(ctx, reach, tc, data)
 		data["offered_tools"] = append([]string(nil), toolCtx.Turn.TurnOfferedToolNames...)
 		data["tool_discovery_available"] = data["tool_record_command"] == nil && data["tool_record_schema"] == nil &&
 			tools.ToolOffered(ctx, "request_tools") && len(toolCtx.Turn.TurnToolPlan.DeferredNames()) > 0
@@ -259,6 +261,24 @@ func describeRecordSuccessor(ctx context.Context, reach toolreach.Request, relat
 		return
 	}
 	data["tool_record_schema"] = "sqlite3 " + database + " '.schema " + string(relations[0]) + "'"
+}
+
+// describeCommandSuccessor gives the command that does a retired call's work
+// when that work is no row, or the programs that do it when the call's own
+// arguments make no command this request can run.
+func describeCommandSuccessor(ctx context.Context, reach toolreach.Request, tc api.ToolCall, data map[string]any) {
+	forms, retired := recordrelations.CommandForms(tc.Name)
+	if !retired {
+		return
+	}
+	forms = slices.DeleteFunc(forms, func(form string) bool { return !reach.Program(form) })
+	data["tool_retired_to_command"], data["tool_command_forms"] = len(forms) > 0, forms
+	database := reach.RecordsDatabase(recordrelations.Tasks)
+	call, ok := recordrelations.CommandForCall(tc.Name, tc.Args, database)
+	unread := func(relation recordrelations.Name) bool { return reach.RecordsDatabase(relation) == "" }
+	if ok && len(call.Command) <= recordStatementMaxBytes && !slices.ContainsFunc(call.Reads, unread) && reach.ProgramInvocation(ctx, call.Words...) {
+		data["tool_record_command"], data["tool_record_unplaced"] = call.Command, call.Unplaced
+	}
 }
 
 // curateToolRejectOccurrence routes a pre-constructed ToolReject through the OAR

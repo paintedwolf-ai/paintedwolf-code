@@ -11,7 +11,5 @@ tools:
   message_coordinator: sticky
   complete_leg: sticky
   skills_read: sticky
-  wait: sticky
 deny_tools:
   - command
-wait_conditions: [http_ready, port_ready]

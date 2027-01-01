@@ -156,7 +156,7 @@ func (p ProposalPreparer) conditions(ctx context.Context, r recordrelations.Writ
 		// The other checks know no interval; a delay holds its place.
 		every[i], items[i] = minutes, map[string]any{"kind": "timer", "delay_ms": float64(minutes * time.Minute.Milliseconds())}
 	}
-	conditions, err := parseConditionsArg(ctx, items, now, now.Add(timerHorizon), ToolDeps{}, "", "", p.Tool.Source.Roots)
+	conditions, err := parseStandingConditions(items, now, now.Add(timerHorizon), p.Tool.Source.Roots)
 	for i, minutes := range every {
 		if err == nil {
 			conditions[i] = awaitstore.Condition{Kind: "timer", EveryMinutes: minutes}

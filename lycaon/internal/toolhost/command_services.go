@@ -35,14 +35,13 @@ import (
 
 // CommandServices owns native command configuration and background lifecycle.
 type CommandServices struct {
-	owners            programOwnerTools
-	bgRegistry        *bgprocess.Registry
-	commandTool       *command.CommandTool
-	checkObserver     *native.CheckObserver
-	commandOutputTool *command.CommandOutputTool
-	pythonRunner      *portablePythonRunner
-	reviews           *toolexecution.Approvals
-	paths             *toolexecution.Boundary
+	owners        programOwnerTools
+	bgRegistry    *bgprocess.Registry
+	commandTool   *command.CommandTool
+	checkObserver *native.CheckObserver
+	pythonRunner  *portablePythonRunner
+	reviews       *toolexecution.Approvals
+	paths         *toolexecution.Boundary
 }
 
 // SetPortablePython attaches a live Portable Python service to the direct `python` tool.
@@ -121,9 +120,6 @@ func (r *CommandServices) SetBackgroundRegistry(reg *bgprocess.Registry) {
 	r.bgRegistry = reg
 	if r.commandTool != nil {
 		r.commandTool.Background = reg
-	}
-	if r.commandOutputTool != nil {
-		r.commandOutputTool.Registry = reg
 	}
 	if programs := r.programs(); programs != nil {
 		programs.Supervisor.Background = reg

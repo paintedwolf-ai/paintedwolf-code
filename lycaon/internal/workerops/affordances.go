@@ -87,7 +87,6 @@ func staleRound(worker string, err error) error {
 type SessionAffordances struct {
 	InstructWorker bool
 	WorkerHistory  bool
-	Wait           bool
 	WorkerCancel   bool
 	// ObservedRounds maps each non-closed worker name to its latest observed
 	// round ordinal when this snapshot was taken.
@@ -99,9 +98,6 @@ func (a SessionAffordances) ToolNames() []string {
 	var names []string
 	if a.InstructWorker {
 		names = append(names, "instruct_worker")
-	}
-	if a.Wait {
-		names = append(names, "wait")
 	}
 	if a.WorkerCancel {
 		names = append(names, "worker_cancel")
@@ -152,9 +148,6 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 			if snap.View.Admits(workerstate.OpHistory) {
 				aff.WorkerHistory = true
 			}
-		}
-		if snap.View.State == api.WorkerStateWorking || snap.View.State == api.WorkerStateAsking {
-			aff.Wait = true
 		}
 		tookPart, err := ranSince(snap, requestedAt)
 		if err != nil {

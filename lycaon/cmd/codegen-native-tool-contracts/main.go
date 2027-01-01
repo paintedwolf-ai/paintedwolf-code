@@ -126,7 +126,7 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
-	conditionKinds, err := loadConditionKindTable()
+	conditionKinds, err := toolschema.LoadConditionKinds()
 	if err != nil {
 		return err
 	}

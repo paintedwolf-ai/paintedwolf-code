@@ -31,7 +31,6 @@ tools:
   scan_summary: true
   scan_query: true
   scan_compare: true
-  wait: sticky
   web_search: sticky
   fetch_url: sticky
   skills_read: sticky
@@ -46,4 +45,3 @@ tools:
 deny_tools:
 read_scope: coordinator_product_read
 write_scope: coordinator_orchestration
-wait_conditions: [next_worker_done, all_workers_idle, overlay_promote_pending, scan_done, process_done, http_ready, port_ready]

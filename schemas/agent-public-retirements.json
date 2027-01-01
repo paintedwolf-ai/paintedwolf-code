@@ -903,7 +903,13 @@
       "paintedwolf.git_addressed_session_required": {
         "content_contract": "paintedwolf.git_addressed_session_required",
         "version": 1
-      }
+      },
+      "paintedwolf.wait_allowed_conditions": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.can_command_output": [
+        "paintedwolf.next_steps"
+      ]
     },
     "tools": {
       "chmod": [
@@ -1132,6 +1138,12 @@
         "command"
       ],
       "record_finding": [
+        "command"
+      ],
+      "command_output": [
+        "command"
+      ],
+      "wait": [
         "command"
       ]
     },

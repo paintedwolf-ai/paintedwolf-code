@@ -44,7 +44,6 @@ func ObserveDoomLoopRepeat(gc *oar.GuardContext, count int, tool, repeatedCode s
 	if repeatedCode != "" {
 		data["code"] = repeatedCode
 	}
-	putCommandOutputRepeatData(data, tool, args)
 	gc.PutRejectData(policycode.DoomLoopRepeat.String(), data)
 }
 
@@ -85,14 +84,4 @@ func ObserveDoomLoopWarn(gc *oar.GuardContext, count, maxAttempts int, tool stri
 	}
 	putCommandOutputRepeatData(data, tool, args)
 	gc.PutRejectData(policycode.DoomLoopRepeatWarn.String(), data)
-}
-
-func putCommandOutputRepeatData(data map[string]any, tool string, args map[string]any) {
-	if data == nil || strings.TrimSpace(tool) != toolcontract.ToolCommandOutput || args == nil {
-		return
-	}
-	handle, _ := args["handle"].(string)
-	if handle = strings.TrimSpace(handle); handle != "" {
-		data["handle"] = handle
-	}
 }

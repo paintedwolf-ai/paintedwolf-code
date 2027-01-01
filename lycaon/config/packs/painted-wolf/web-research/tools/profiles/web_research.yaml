@@ -19,7 +19,6 @@ tools:
   fetch_url: sticky
   scan_query: sticky
   skills_read: sticky
-  wait: sticky
 deny_tools:
   - write
   - grep
@@ -29,4 +28,3 @@ deny_tools:
   - state_*
   - scan_pack
   - task
-wait_conditions: [http_ready, port_ready]

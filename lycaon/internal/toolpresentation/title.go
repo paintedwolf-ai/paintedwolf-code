@@ -18,7 +18,7 @@ func Title(tool string, args map[string]any) string {
 		scope := map[string]string{"project": "all chats in this project", "all": "all chats, all projects"}[argLine(args["widen"])]
 		return shortLine(joinTitle(scope, argLine(args["query"])))
 	}
-	if tool == "wait" {
+	if tool == waitTool {
 		return waitTitle(args)
 	}
 	if text, handled := compositeTitle(tool, args); handled {
