@@ -1932,6 +1932,11 @@
       "emit": "guard:worker_summary",
       "summary": "A quantitative layout or style finding lacks matching page_geometry evidence."
     },
+    "PAGE_NAVIGATION_PENDING": {
+      "category": "informational",
+      "emit": "guard:visual_capture",
+      "summary": "The page has sent {{ paintedwolf.navigation_method }} {{ paintedwolf.navigation_url }} and is still loading it, so this result ends on the document before it. Repeating what started the request can send it twice."
+    },
     "PAGE_NOT_FOUND": {
       "branch_instruction": "Recover the intended target and account for missing page state",
       "category": "recoverable",

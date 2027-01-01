@@ -342,6 +342,7 @@ var (
 	PageCapReached                              = Code{"PAGE_CAP_REACHED", api.ToolResultUiVisibilityBenign}
 	PageIdRequired                              = Code{"PAGE_ID_REQUIRED", api.ToolResultUiVisibilityBenign}
 	PageMeasureUngrounded                       = Code{"PAGE_MEASURE_UNGROUNDED", api.ToolResultUiVisibilityBenign}
+	PageNavigationPending                       = Code{"PAGE_NAVIGATION_PENDING", api.ToolResultUiVisibilityBenign}
 	PageNotFound                                = Code{"PAGE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	PageNotRunning                              = Code{"PAGE_NOT_RUNNING", api.ToolResultUiVisibilityBenign}
 	PendingUserInputTaskForbidden               = Code{"PENDING_USER_INPUT_TASK_FORBIDDEN", api.ToolResultUiVisibilityBenign}
