@@ -16,7 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
-	"github.com/lycaon/lycaon/internal/testsetup/confine"
+	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -115,7 +115,7 @@ func TestAProjectRuleHoldsForPrograms(t *testing.T) {
 			source: "print(open('notes.txt').read())\nopen('notes.txt', 'w').write('changed')"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			confine.RequireRefusalReports(t)
+			confinefixture.RequireRefusalReports(t)
 			t.Setenv("LYCAON_SANDBOX", "on")
 			admissiontest.Enable(t)
 			p := newProgramHost(t, gate.PostureBalanced)
