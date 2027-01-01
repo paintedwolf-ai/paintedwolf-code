@@ -490,8 +490,8 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 
 // recordShownSource records the lines of a file that a refusal shows as read, up
 // to the first byte that screening changed.
-func (r *ProgramRuntime) recordShownSource(ctx context.Context, run *programRun, operationID string, shown *toolrejection.ShownSource, rendered string) {
-	if shown == nil || r.SourceObserver == nil {
+func recordShownSource(ctx context.Context, run *programRun, observer invocation.ProgramSourceObserver, operationID string, shown *toolrejection.ShownSource, rendered string) {
+	if shown == nil || observer == nil {
 		return
 	}
 	size := sort.Search(len(shown.Text), func(n int) bool { return !strings.Contains(rendered, "\n"+shown.Text[:n+1]) })
@@ -509,7 +509,7 @@ func (r *ProgramRuntime) recordShownSource(ctx context.Context, run *programRun,
 		slog.WarnContext(ctx, "the shown part of a file is not recorded as read", "error", err)
 		return
 	}
-	reference, err := r.SourceObserver.CommitDeliveredSource(ctx, run.tc.Identity.SessionID, obs)
+	reference, err := observer.CommitDeliveredSource(ctx, run.tc.Identity.SessionID, obs)
 	if err != nil {
 		slog.WarnContext(ctx, "the shown part of a file is not recorded as read", "error", err)
 		return
