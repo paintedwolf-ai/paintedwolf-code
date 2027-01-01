@@ -26,7 +26,7 @@ import (
 func TestAskFinalPlanClampsLoadedAndImpliedCalls(t *testing.T) {
 	metas := []tools.ToolMeta{
 		{Name: "command"}, {Name: "command_output"}, {Name: "request_tools"},
-		{Name: "verify"}, {Name: "code_rewrite"}, {Name: "promote_overlay"},
+		{Name: "terminal_open"}, {Name: "restore_version"}, {Name: "promote_overlay"},
 		{Name: "mcp_doc_lookup", Source: tools.ToolSourceMCP, SourceID: "docs", ReadOnlyHint: true},
 		{Name: "mcp_doc_update", Source: tools.ToolSourceMCP, SourceID: "docs"},
 		{Name: "workflow_advance"}, {Name: "unknown_dynamic"},
@@ -36,7 +36,7 @@ func TestAskFinalPlanClampsLoadedAndImpliedCalls(t *testing.T) {
 		ContextSurfaceDeps: ContextSurfaceDeps{MCPAlwaysLoad: func(context.Context, *api.Session) map[string]bool { return map[string]bool{"docs": false} }},
 		LoadedTools: func(string) map[string]bool {
 			return map[string]bool{
-				"verify": true, "code_rewrite": true, "promote_overlay": true,
+				"terminal_open": true, "restore_version": true, "promote_overlay": true,
 				"mcp_doc_lookup": true, "mcp_doc_update": true, "unknown_dynamic": true,
 			}
 		},
@@ -53,7 +53,7 @@ func TestAskFinalPlanClampsLoadedAndImpliedCalls(t *testing.T) {
 				t.Errorf("%s: missing %s", posture, name)
 			}
 		}
-		for _, name := range []string{"verify", "code_rewrite", "promote_overlay", "mcp_doc_update", "unknown_dynamic"} {
+		for _, name := range []string{"terminal_open", "restore_version", "promote_overlay", "mcp_doc_update", "unknown_dynamic"} {
 			if plan.Addressable(name) {
 				t.Errorf("%s: prohibited %s is addressable", posture, name)
 			}
@@ -393,30 +393,21 @@ func seedAgentUpgradeNoticeSessions(t *testing.T, ctx context.Context, dir, dbPa
 	return ctx, sess.ID, ordinary.ID
 }
 
-func TestAgentEnabledNudgeSeparatesHeldCallsFromRunningCommands(t *testing.T) {
+func TestAgentEnabledNudgeStatesRunningCommands(t *testing.T) {
 	cases := []struct {
 		name            string
 		presence        toolcontract.ResourcePresence
 		wantRunningJobs bool
-		wantHeldCalls   bool
 	}{
 		{
-			name:            "held_calls_only",
-			presence:        toolcontract.ResourcePresence{HeldCalls: true},
+			name:            "nothing_running",
+			presence:        toolcontract.ResourcePresence{},
 			wantRunningJobs: false,
-			wantHeldCalls:   true,
 		},
 		{
 			name:            "running_commands_only",
 			presence:        toolcontract.ResourcePresence{CommandJobs: true},
 			wantRunningJobs: true,
-			wantHeldCalls:   false,
-		},
-		{
-			name:            "both",
-			presence:        toolcontract.ResourcePresence{CommandJobs: true, HeldCalls: true},
-			wantRunningJobs: true,
-			wantHeldCalls:   true,
 		},
 	}
 
@@ -443,10 +434,6 @@ func TestAgentEnabledNudgeSeparatesHeldCallsFromRunningCommands(t *testing.T) {
 
 			if got, _ := gotVars["has_running_jobs"].(bool); got != tc.wantRunningJobs {
 				t.Fatalf("has_running_jobs = %v, want %v (vars=%+v)", got, tc.wantRunningJobs, gotVars)
-			}
-			gotHeld, hasKey := gotVars["has_held_calls"].(bool)
-			if !hasKey || gotHeld != tc.wantHeldCalls {
-				t.Fatalf("has_held_calls = (%v, present=%v), want %v (vars=%+v)", gotHeld, hasKey, tc.wantHeldCalls, gotVars)
 			}
 		})
 	}

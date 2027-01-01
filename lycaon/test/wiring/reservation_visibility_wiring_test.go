@@ -25,7 +25,7 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-type handoffReservation struct {
+type pathReservation struct {
 	h      *Harness
 	dir    string
 	parent *wire.Session
@@ -33,9 +33,9 @@ type handoffReservation struct {
 	jobB   string
 }
 
-// reservedHandoff runs two implementer legs under one coordinator session and
+// reservePath runs two implementer legs under one coordinator session and
 // reserves reservedPath from the first leg.
-func reservedHandoff(t *testing.T) handoffReservation {
+func reservePath(t *testing.T) pathReservation {
 	t.Helper()
 	h := BuildForTest(t)
 	ctx := context.Background()
@@ -73,25 +73,15 @@ func reservedHandoff(t *testing.T) handoffReservation {
 	testutil.FailErr(t, "link a", h.Workers.Queue.SetChildSessionID(ctx, taskA.ID, childA.ID))
 	testutil.FailErr(t, "link b", h.Workers.Queue.SetChildSessionID(ctx, taskB.ID, childB.ID))
 
-	_, err = h.ToolRegistry.Run(ctx, "handoff_reserve", map[string]any{
-		"paths": []string{reservedPath},
-	}, tools.ToolContext{
-		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}},
-			ActiveRootID: "r1"},
-		Identity: tools.InvocationIdentity{SessionID: childA.ID,
-			ParentSessionID:  parent.ID,
-			HandoffSessionID: parent.ID,
-			HandoffAgentID:   taskA.ID,
-			WorkerJobID:      taskA.ID},
-	})
-	testutil.FailErr(t, "handoff_reserve", err)
-	return handoffReservation{h: h, dir: dir, parent: parent, childB: childB, jobB: taskB.ID}
+	_, err = h.Boards.Calls.Reserve(ctx, parent.ID, []string{reservedPath}, taskA.ID)
+	testutil.FailErr(t, "reserve a path", err)
+	return pathReservation{h: h, dir: dir, parent: parent, childB: childB, jobB: taskB.ID}
 }
 
 const reservedPath = "shellsim/builtins.py"
 
-func TestHandoffReserveVisibleOnPackBoardAndPeerLegWiring(t *testing.T) {
-	f := reservedHandoff(t)
+func TestReservedPathVisibleOnPackBoardAndPeerLegWiring(t *testing.T) {
+	f := reservePath(t)
 	h, ctx, dir, parent, childB := f.h, context.Background(), f.dir, f.parent, f.childB
 
 	out, err := h.ToolRegistry.Run(ctx, "pack_board", map[string]any{}, tools.ToolContext{
@@ -118,7 +108,7 @@ func TestHandoffReserveVisibleOnPackBoardAndPeerLegWiring(t *testing.T) {
 // reservation source to the coordinator runtime: a coordinator turn and a
 // worker request each receive a pack board carrying the reserved path.
 func TestBoardInjectReachesCoordinatorAndWorkerTurnsWiring(t *testing.T) {
-	f := reservedHandoff(t)
+	f := reservePath(t)
 	ctx := context.Background()
 	engine := f.h.Sessions.Manager.Coordinator.Runtime.Board()
 
@@ -223,19 +213,8 @@ func TestPeerWorkerRequestCarriesReservationAndCatchesMissingDeliveryFault(t *te
 	testutil.FailErr(t, "create child a", err)
 	testutil.FailErr(t, "link a", h.Workers.Queue.SetChildSessionID(ctx, taskA.ID, childA.ID))
 
-	_, err = h.ToolRegistry.Run(ctx, "handoff_reserve", map[string]any{
-		"paths": []string{reservedPath},
-	}, tools.ToolContext{
-		Source: tools.InvocationSource{
-			Roots:        []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}},
-			ActiveRootID: "r1",
-		},
-		Identity: tools.InvocationIdentity{
-			SessionID: childA.ID, ParentSessionID: parent.ID,
-			HandoffSessionID: parent.ID, HandoffAgentID: taskA.ID, WorkerJobID: taskA.ID,
-		},
-	})
-	testutil.FailErr(t, "handoff_reserve", err)
+	_, err = h.Boards.Calls.Reserve(ctx, parent.ID, []string{reservedPath}, taskA.ID)
+	testutil.FailErr(t, "reserve a path", err)
 
 	// Execute peer leg B through the real worker executor so its live CompletionRequest is recorded.
 	claimedB, err := h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{

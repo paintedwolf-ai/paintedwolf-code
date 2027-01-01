@@ -44,6 +44,8 @@ type MergeStore interface {
 	RenewMergeApply(ctx context.Context, jobID, claimToken string) (bool, error)
 	ReleaseMergeApply(ctx context.Context, jobID, claimToken string) error
 	ReclaimExpiredMergeApply(ctx context.Context, jobID string) (claimToken string, ok bool, err error)
+	// MergeApplyLapsed reports whether the merge lease expired.
+	MergeApplyLapsed(ctx context.Context, jobID string) (bool, error)
 	ListMergeApplying(ctx context.Context) ([]string, error)
 	SetMergeStatuses(ctx context.Context, updates []MergeStatusUpdate) error
 	DiscardUnreadable(ctx context.Context, jobID string) error
@@ -56,6 +58,8 @@ type MergeStore interface {
 type MergeStatusUpdate struct {
 	JobID  string
 	Status api.WorkerMergeStatus
+	// ClaimToken ends the merge that holds the job under this claim.
+	ClaimToken string
 }
 
 type PromotionCommit struct {
@@ -114,6 +118,7 @@ type MergeService struct {
 	Coord         WorkerCoordinationCleanup
 	OnPromoted    func(ctx context.Context, task api.WorkerTask)
 	Projects      ProjectStore
+	SessionRoots  SessionRootsResolver
 	Scans         OverlayScanHook
 	SourceLedger  sourceledger.PromoteRecorder
 	SourceHistory sourceledger.JobHistory
@@ -216,7 +221,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	roots := s.taskRootRefs(ctx, task)
 	entries, bound, err := s.inspectPromotePlan(ctx, chat, task, roots, checkpointID)
 	if err != nil {
-		return api.WorkerMergeResult{}, err
+		return api.WorkerMergeResult{}, s.goneTarget(ctx, chat, task, roots, err)
 	}
 	out.ChangedPaths = workercompletion.EntryPaths(entries)
 	mergePaths, err := s.resolvePreviewMergePaths(ctx, jobID, task, roots, paths, out.ChangedPaths)

@@ -19,4 +19,4 @@ x-paintedwolf-scenarios:
     vars:
       path: src/main.go
       profile: implement
-      tool: edit
+      tool: write

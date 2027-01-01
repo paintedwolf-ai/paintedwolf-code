@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -100,12 +99,12 @@ func TestCommandSettlementRetainsReportAndWakesOnlySubscribedWait(t *testing.T) 
 	if len(f.wakes) != 1 || len(f.emitted) != 0 {
 		t.Fatalf("unsubscribed completion wake=%v emit=%v", f.wakes, f.emitted)
 	}
-	service.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{SessionID: "session", Handle: "handle", OriginTool: "command", StartedAt: now})
+	service.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{SessionID: "session", Handle: "handle", OriginTool: "command"})
 	if len(f.emitted) != 1 {
 		t.Fatalf("unsubscribed refusal=%v", f.emitted)
 	}
 	f.waiting = true
-	service.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{SessionID: "session", Handle: "handle", OriginTool: "command", StartedAt: now})
+	service.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{SessionID: "session", Handle: "handle", OriginTool: "command"})
 	if len(f.wakes) != 2 || f.wakes[1] != anchor.ProcessRefused {
 		t.Fatalf("refusal wake=%v", f.wakes)
 	}
@@ -124,7 +123,7 @@ func TestBackgroundPreviewPreservesUTF8AndMostRecentOutput(t *testing.T) {
 
 func TestSilentRunningProcessSerializesEmptyChunksAcrossEndpoints(t *testing.T) {
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
-	svc := &Service{Background: bg, Held: heldcall.New(nil, nil)}
+	svc := &Service{Background: bg}
 	handle, err := bg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
 		SessionID: "s", ProjectID: "p", Mode: bgprocess.JobModeBackground, Runner: hostcmd.NewRunner(),
 		Request: hostcmd.Request{
@@ -163,14 +162,13 @@ func TestSilentRunningProcessSerializesEmptyChunksAcrossEndpoints(t *testing.T) 
 	}
 }
 
-func TestHandleSubjectResolvesHeldAndUnknownHandles(t *testing.T) {
+func TestHandleSubjectAnswersOnlyForItsSession(t *testing.T) {
 	var nilSvc *Service
 	if got := nilSvc.HandleSubject("s", "h"); got != "" {
 		t.Fatalf("nil service = %q", got)
 	}
-	held := heldcall.New(nil, nil)
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
-	svc := &Service{Background: bg, Held: held}
+	svc := &Service{Background: bg}
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatalf("executable: %v", err)
@@ -186,33 +184,7 @@ func TestHandleSubjectResolvesHeldAndUnknownHandles(t *testing.T) {
 	if got := svc.HandleSubject("s", bgHandle); !strings.Contains(got, "-test.list=^$") {
 		t.Fatalf("bg subject = %q", got)
 	}
-	release := make(chan struct{})
-	defer close(release)
-	outcome, err := held.Run(t.Context(), heldcall.Spec{
-		SessionID: "s", Tool: "fetch_url", ToolCallID: "c1", Budget: 10 * time.Millisecond, DisplayTitle: "fetch url · https://example.com",
-	}, func(ctx context.Context) heldcall.Settled {
-		<-release
-		return heldcall.Settled{Outcome: api.ToolResultOutcomeCompleted}
-	})
-	if err != nil || outcome.Handle == "" {
-		t.Fatalf("start held call: %v %+v", err, outcome)
-	}
-	if got := svc.HandleSubject("s", outcome.Handle); got != "fetch url · https://example.com" {
-		t.Fatalf("held subject = %q", got)
-	}
-	fallbackOut, err := held.Run(t.Context(), heldcall.Spec{
-		SessionID: "s", Tool: "survey_repo", ToolCallID: "c2", Budget: 10 * time.Millisecond,
-	}, func(ctx context.Context) heldcall.Settled {
-		<-release
-		return heldcall.Settled{Outcome: api.ToolResultOutcomeCompleted}
-	})
-	if err != nil || fallbackOut.Handle == "" {
-		t.Fatalf("start fallback held call: %v %+v", err, fallbackOut)
-	}
-	if got := svc.HandleSubject("s", fallbackOut.Handle); got != "survey repo" {
-		t.Fatalf("fallback held subject = %q", got)
-	}
-	if got := svc.HandleSubject("other", outcome.Handle); got != "" {
+	if got := svc.HandleSubject("other", bgHandle); got != "" {
 		t.Fatalf("foreign session subject = %q", got)
 	}
 }
@@ -222,7 +194,7 @@ func TestWatchedProcessRefusalWakesTheWaitButItsExitDoesNot(t *testing.T) {
 	service := newCompletionFixtureService(t, f)
 	service.SetLoop(f, f)
 	now := time.Now()
-	service.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{SessionID: "session", Handle: "watched", OriginTool: "command", StartedAt: now})
+	service.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{SessionID: "session", Handle: "watched", OriginTool: "command"})
 	if len(f.wakes) != 1 || f.wakes[0] != anchor.ProcessRefused || len(f.emitted) != 0 {
 		t.Fatalf("watched refusal wakes=%v emitted=%v, want one refusal wake", f.wakes, f.emitted)
 	}

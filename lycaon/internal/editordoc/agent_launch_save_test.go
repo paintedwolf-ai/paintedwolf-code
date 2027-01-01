@@ -128,7 +128,7 @@ func (f agentFixture) launchOperations(t *testing.T, call AgentCall) int {
 }
 
 func TestSaveForAgentLaunchHoldsForEveryDraftState(t *testing.T) {
-	for _, tool := range []string{"command", "verify"} {
+	for _, tool := range []string{"command"} {
 		t.Run(tool, func(t *testing.T) {
 			f, _ := newLedgerAgentFixture(t, nil)
 			call := launchCall(tool)

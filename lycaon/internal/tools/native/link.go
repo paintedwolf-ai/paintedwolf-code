@@ -27,9 +27,6 @@ func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext
 	if err := assertProfileWriteScope(ctx, t.Boundary, tc, in.Path, "write"); err != nil {
 		return writeScopeReject(ctx, t.Boundary, tc, in.Path, tc.ProfileID(), "write", err)
 	}
-	if err := beforeWorkerMutation(ctx, tc, in.Path); err != nil {
-		return err
-	}
 	resolved, err := projectpaths.ResolveWrite(ctx, t.Boundary, tc, in.Path)
 	if err != nil {
 		return err

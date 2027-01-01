@@ -134,6 +134,22 @@ type CommandActivity struct {
 	Operations map[string][]ActivityEntry `yaml:"operations"`
 	// Defaults presents executions no entry presents.
 	Defaults map[string]ActivityEntry `yaml:"defaults"`
+	// Retired presents stored executions of commands and operations no caller
+	// can run any more. It never makes one runnable.
+	Retired RetiredActivity `yaml:"retired"`
+}
+
+// RetiredActivity is the presentation history keeps for retired forms.
+type RetiredActivity struct {
+	Commands   map[string][]ActivityEntry          `yaml:"commands"`
+	Operations map[string]RetiredOperationActivity `yaml:"operations"`
+}
+
+// RetiredOperationActivity presents a retired operation. Owner is the owner
+// its receipts recorded, when the manifest declared one.
+type RetiredOperationActivity struct {
+	Owner   string          `yaml:"owner,omitempty"`
+	Entries []ActivityEntry `yaml:"entries"`
 }
 
 // ValidateCommandActivity checks known operation names and every entry.
@@ -156,13 +172,33 @@ func (c Config) ValidateCommandActivity(known func(string) bool) error {
 		if !known(operation) && !c.HasOperation(operation) {
 			return fmt.Errorf("command_activity.operations: unknown operation %q", operation)
 		}
-		if len(entries) == 0 {
-			return fmt.Errorf("command_activity.operations[%s]: no entries", operation)
+		if err := validateActivityEntries("operations["+operation+"]", entries); err != nil {
+			return err
 		}
-		for i, entry := range entries {
-			if err := entry.Validate(); err != nil {
-				return fmt.Errorf("command_activity.operations[%s][%d]: %w", operation, i, err)
-			}
+	}
+	for operation, retired := range c.CommandActivity.Retired.Operations {
+		if known(operation) || c.HasOperation(operation) {
+			return fmt.Errorf("command_activity.retired.operations: %q is a live operation", operation)
+		}
+		if err := validateActivityEntries("retired.operations["+operation+"]", retired.Entries); err != nil {
+			return err
+		}
+	}
+	for command, entries := range c.CommandActivity.Retired.Commands {
+		if err := validateActivityEntries("retired.commands["+command+"]", entries); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateActivityEntries(at string, entries []ActivityEntry) error {
+	if len(entries) == 0 {
+		return fmt.Errorf("command_activity.%s: no entries", at)
+	}
+	for i, entry := range entries {
+		if err := entry.Validate(); err != nil {
+			return fmt.Errorf("command_activity.%s[%d]: %w", at, i, err)
 		}
 	}
 	return nil

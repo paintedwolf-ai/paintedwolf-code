@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"go/format"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -67,14 +69,15 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	outConditionKindsAPIGo := flags.String("out-condition-kinds-api-go", "", "output path for pkg/api watch condition kinds")
 	outConditionKindsOpenAPI := flags.String("out-condition-kinds-openapi", "", "output path for the OpenAPI watch condition kind fragment")
 	outHTTPArgumentsGo := flags.String("out-http-arguments-go", "", "output path for http_arguments.generated.go")
+	outCheckLimitsGo := flags.String("out-check-limits-go", "", "output path for progress check_limits.generated.go")
 	retirementsPath := flags.String("retirements", "", "path to schemas/agent-public-retirements.json")
 	check := flags.Bool("check", false, "exit 1 if any output is stale")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *outGo == "" || *outContractGo == "" || *outHTTPArgumentsGo == "" || *retirementsPath == "" ||
+	if *outGo == "" || *outContractGo == "" || *outHTTPArgumentsGo == "" || *outCheckLimitsGo == "" || *retirementsPath == "" ||
 		*outConditionKindsGo == "" || *outConditionKindsAPIGo == "" || *outConditionKindsOpenAPI == "" {
-		return fmt.Errorf("--out-go, --out-contract-go, --out-condition-kinds-go, --out-condition-kinds-api-go, --out-condition-kinds-openapi, --out-http-arguments-go and --retirements are required")
+		return fmt.Errorf("--out-go, --out-contract-go, --out-condition-kinds-go, --out-condition-kinds-api-go, --out-condition-kinds-openapi, --out-http-arguments-go, --out-check-limits-go and --retirements are required")
 	}
 	retirements, err := loadToolRetirements(*retirementsPath)
 	if err != nil {
@@ -124,6 +127,14 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
+	limits, err := checkLimits(schemas)
+	if err != nil {
+		return err
+	}
+	checkLimitsBody, err := gofmtSource(renderCheckLimits(limits))
+	if err != nil {
+		return err
+	}
 	conditionKinds, err := loadConditionKindTable()
 	if err != nil {
 		return err
@@ -144,6 +155,7 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 		{*outConditionKindsAPIGo, conditionKindsAPIBody, "pkg/api condition kinds"},
 		{*outConditionKindsOpenAPI, renderConditionKindsOpenAPI(conditionKinds), "OpenAPI condition kinds"},
 		{*outHTTPArgumentsGo, httpArgumentsBody, "Go HTTP argument egress"},
+		{*outCheckLimitsGo, checkLimitsBody, "Go check limits"},
 	}
 	return writeOrCheckOutputs(outputs, *check, stdout)
 }
@@ -161,7 +173,6 @@ func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]to
 		cfg.ValidateToolClasses,
 		cfg.ValidateBoundedInProcess,
 		cfg.ValidateChunkablePayload,
-		cfg.ValidateDetachAfterBudget,
 		cfg.ValidateSessionScope,
 		cfg.ValidateSocketArg,
 		cfg.ValidateCommandActivity,
@@ -171,7 +182,6 @@ func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]to
 		cfg.ValidatePaginatedArguments,
 		cfg.ValidateKeystrokeArg,
 		cfg.ValidateDisplayOnlyArgs,
-		cfg.ValidateRootlessCallArgs,
 		cfg.ValidateMultiRoot,
 	} {
 		if err := check(known); err != nil {
@@ -290,9 +300,6 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 	if row.SurveyNeutral {
 		b.WriteString(", SurveyNeutral: true")
 	}
-	if row.DetachAfterBudget {
-		b.WriteString(", DetachAfterBudget: true")
-	}
 	if row.SessionScope != "" {
 		scope, err := sessionScopeConstant(row.SessionScope)
 		if err != nil {
@@ -372,7 +379,6 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 	}
 	b.WriteString("}\n\n")
 	writeToolArgTable(&b, "compiledGrantIdentityNeutralArgs", cfg.GrantIdentityNeutralArgRows())
-	writeToolArgTable(&b, "compiledRootlessCallArgs", cfg.RootlessCallArgRows())
 	writeResourceTools(&b, "compiledResourceImplied", cfg.ResourceImpliedFacts(), cfg.ResourceImpliedTools)
 	writeResourceTools(&b, "compiledResourceLaunchers", cfg.ResourceImpliedFacts(), cfg.ResourceLaunchers)
 	b.WriteString("// Content mutations include host-produced tools without contract rows.\n")
@@ -419,6 +425,12 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 	}
 	b.WriteString("}\n\n")
 	renderRetirements(&b, retirements)
+	b.WriteString("\n// Command operations nothing can run any more.\n")
+	b.WriteString("var compiledRetiredOperations = map[string]bool{\n")
+	for _, operation := range slices.Sorted(maps.Keys(cfg.CommandActivity.Retired.Operations)) {
+		b.WriteString("\t" + strconv.Quote(operation) + ": true,\n")
+	}
+	b.WriteString("}\n")
 	return b.Bytes(), nil
 }
 
@@ -505,8 +517,6 @@ func turnOrderConstant(value string) (string, error) {
 	switch value {
 	case "", nativemanifest.TurnOrderNormal:
 		return "TurnOrderNormal", nil
-	case nativemanifest.TurnOrderLate:
-		return "TurnOrderLate", nil
 	case nativemanifest.TurnOrderTerminal:
 		return "TurnOrderTerminal", nil
 	default:

@@ -3,9 +3,6 @@ description: Coordinator tools with Portable Python command programs denied
 command_effects: [read_only, mutation, external_exec, network_egress]
 command_tokens: [session-owned-process-control]
 tools:
-  code_rewrite: true
-  survey_repo: sticky
-  summarize: sticky
   recall: sticky
   pack_board: sticky
   read_findings: sticky
@@ -46,8 +43,6 @@ tools:
   command: sticky
   python: sticky
   command_output: true
-  held_result: true
-  held_stop: true
   skills_read: sticky
   secret_generate: sticky
   secret_list: sticky

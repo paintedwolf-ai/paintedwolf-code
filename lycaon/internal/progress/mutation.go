@@ -75,6 +75,9 @@ type MutationResult struct {
 	AcknowledgedResults []string `json:"-"`
 	StoppedWithWorkLeft []string `json:"workers_stopped_with_work_left,omitempty"`
 	Snapshot            Snapshot `json:"snapshot"`
+	// ObservedCheck is the check that ApplyOptions.Observation names, with the
+	// observation recorded.
+	ObservedCheck Check `json:"-"`
 }
 
 // ReconciliationStatus says whether a mutation acknowledged worker results.
@@ -170,6 +173,9 @@ func PrepareMutation(args map[string]any) (Mutation, error) {
 		if err != nil {
 			return Mutation{}, err
 		}
+		if err := objective.checkLengths(); err != nil {
+			return Mutation{}, err
+		}
 		if len(m.Replace)+len(m.Add)+len(m.Update) != 1 {
 			return Mutation{}, fmt.Errorf("objective requires exactly one added, replaced or updated row")
 		}
@@ -197,12 +203,6 @@ func ValidateMutation(m Mutation) error {
 		return &MutationRejection{
 			Code: policycode.ProgressConflictingOperations,
 			Data: map[string]any{"reason": "replace_with_incremental_edits"},
-		}
-	}
-	if len(m.Replace) > MaxAuthorProgressRows {
-		return &MutationRejection{
-			Code: policycode.ProgressTooManyRows,
-			Data: map[string]any{"row_count": len(m.Replace), "max_rows": MaxAuthorProgressRows},
 		}
 	}
 	for i := range m.Replace {

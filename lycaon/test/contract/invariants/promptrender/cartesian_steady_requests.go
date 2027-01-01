@@ -14,7 +14,7 @@ import (
 )
 
 // checkSteadyRequests holds what a provider's prompt cache needs. A job, watch,
-// terminal, page or held call that starts or ends takes no tool from the list
+// terminal or page that starts or ends takes no tool from the list
 // and changes no schema, and adds none where its launcher is offered. A skill's
 // row stands in history, so its text is the same on every step.
 func checkSteadyRequests(ctx context.Context, s *Stock, states []hoststate.CoordinatorState, sum *CartesianSummary) error {
@@ -23,8 +23,8 @@ func checkSteadyRequests(ctx context.Context, s *Stock, states []hoststate.Coord
 		roots         int
 	}
 	live := []toolcontract.ResourcePresence{
-		{CommandJobs: true}, {Terminals: true}, {Pages: true}, {HeldCalls: true}, {Watches: true},
-		{CommandJobs: true, Terminals: true, Pages: true, HeldCalls: true, Watches: true},
+		{CommandJobs: true}, {Terminals: true}, {Pages: true}, {Watches: true},
+		{CommandJobs: true, Terminals: true, Pages: true, Watches: true},
 	}
 	injects := prompts.NewInjectRenderer(s.Engine())
 	var skillRows []string

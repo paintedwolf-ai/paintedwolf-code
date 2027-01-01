@@ -2,9 +2,6 @@ id: implement
 description: Implementer that edits without command and loads the terminal on request
 command_effects: [read_only, mutation, external_exec, network_egress]
 tools:
-  code_rewrite: sticky
-  survey_repo: sticky
-  summarize: sticky
   restore_version: sticky
   scan_pack: true
   scan_list: true
@@ -37,8 +34,6 @@ tools:
   terminal_read: true
   terminal_snapshot: true
   terminal_close: sticky
-  held_result: true
-  held_stop: true
   wait: sticky
 deny_tools:
   - plan_from_blueprint

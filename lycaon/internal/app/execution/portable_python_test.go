@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/httpaction"
@@ -66,7 +65,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	})
 
 	catalog := extpackstest.StockCatalog(t)
-	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil, t.TempDir(), pythonTestMatcher(t))
+	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, nil, t.TempDir(), pythonTestMatcher(t))
 	testutil.FailErr(t, "execution.Build with auto-discovered Portable Python", err)
 
 	if !rt.Host.Commands.PortablePythonAvailable() {
@@ -304,7 +303,7 @@ func TestMissingPortablePythonReportsStartupCause(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&log, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	rt, err := execution.Build(nil, "", extpackstest.StockCatalog(t), decide.Reranker{}, nil, t.TempDir(), pythonTestMatcher(t))
+	rt, err := execution.Build(nil, "", extpackstest.StockCatalog(t), nil, t.TempDir(), pythonTestMatcher(t))
 	testutil.FailErr(t, "start host with missing image", err)
 	for range 2 {
 		if rt.Host.Commands.PortablePythonAvailable() {

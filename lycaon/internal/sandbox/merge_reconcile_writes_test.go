@@ -25,9 +25,10 @@ func TestMergeReconcileWritesFollowProfileDeclaration(t *testing.T) {
 			profile.WriteGlobs = []string{"inside/**"}
 			profile.MergeReconcileWrites = declared
 			b := NewBoundary(Config{}, []ToolProfile{profile})
+			dir := t.TempDir()
 			b.SetMergeReconcileAllowlister(reconcilePaths{"s1": {conflict: true}})
 			ctx := WithSessionID(context.Background(), "s1")
-			err := b.AssertWriteScope(ctx, t.TempDir(), conflict, profile.ID)
+			err := b.AssertWriteScope(ctx, dir, conflict, profile.ID)
 			if declared && err != nil {
 				t.Fatalf("%s declaring merge_reconcile_writes: conflict write refused: %v", profile.ID, err)
 			}
@@ -35,7 +36,7 @@ func TestMergeReconcileWritesFollowProfileDeclaration(t *testing.T) {
 				t.Fatalf("%s without merge_reconcile_writes: conflict write allowed", profile.ID)
 			}
 			other := WithSessionID(context.Background(), "s2")
-			if err := b.AssertWriteScope(other, t.TempDir(), conflict, profile.ID); err == nil {
+			if err := b.AssertWriteScope(other, dir, conflict, profile.ID); err == nil {
 				t.Fatalf("%s: conflict path of another session allowed", profile.ID)
 			}
 		}

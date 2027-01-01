@@ -155,7 +155,7 @@ func CommandResultFromOutcome(
 		EnvKeys:           outcome.IO.EnvKeys,
 		Cwd:               outcome.Cwd,
 		LeftRunning:       outcome.LeftRunning,
-		SettledProcesses:  outcome.SettledProcesses,
+		SettledProcesses:  outcome.SettledProcesses.Count,
 		SourceWindow:      outcome.SourceWindow,
 		LaunchDrafts:      outcome.Drafts,
 	}

@@ -98,7 +98,7 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	if len(req.Preview.Conflicts) > 0 {
 		return nil, ErrUnresolvedConflict
 	}
-	if err := txn.addRoots(pr.cfg.TargetRoots); err != nil {
+	if err := txn.addRoots(appliedRootsForCheckpoint(pr.cfg.TargetRoots, pr.cfg.PrimaryRoot, m, req.Preview.PlannedChanges, req.ImportGitRefs)); err != nil {
 		return nil, err
 	}
 	txn.targets.store = pr.cfg.Store
@@ -162,6 +162,9 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 		if err != nil {
 			return nil, err
 		}
+		if len(rec.ImportedRefs) == 0 {
+			rec.RefImportStatus = EffectSkipped
+		}
 	}
 	if req.IndexDrops != nil && len(rec.DroppedPaths) != 0 {
 		if err := req.IndexDrops(&rec); err != nil {
@@ -172,6 +175,31 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 		return nil, err
 	}
 	return &rec, nil
+}
+
+// appliedRootsForCheckpoint narrows transaction root locking and identity capture
+// to roots that receive planned file changes or Git ref imports.
+func appliedRootsForCheckpoint(
+	targetRoots map[string]string,
+	primaryRoot string,
+	m Manifest,
+	changes []PlannedChange,
+	importGitRefs bool,
+) map[string]string {
+	used := make(map[string]string, len(targetRoots))
+	for _, ch := range changes {
+		if dir, ok := targetRoots[ch.Path.RootID]; ok {
+			used[ch.Path.RootID] = dir
+		}
+	}
+	if importGitRefs {
+		for _, rootID := range m.AffectedRootIDs(primaryRoot) {
+			if dir, ok := targetRoots[rootID]; ok {
+				used[rootID] = dir
+			}
+		}
+	}
+	return used
 }
 
 func verifyRecordedPreview(targets []targetUndo, respelled map[layeredfs.QualifiedPath]bool, pr *Promoter, preview *PromotionPreview) error {
@@ -272,9 +300,7 @@ func NormalizeTargetRoots(roots map[string]string) map[string]string {
 	}
 	out := make(map[string]string, len(roots))
 	for id, dir := range roots {
-		id = strings.TrimSpace(id)
-		dir = strings.TrimSpace(dir)
-		if id == "" || dir == "" {
+		if id == "" || id != strings.TrimSpace(id) || strings.TrimSpace(dir) == "" {
 			continue
 		}
 		if abs, err := filepath.Abs(dir); err == nil {

@@ -163,7 +163,7 @@ func (inv *invocation) captureDryRunPatchTarget(executionID, oldAbs, newAbs stri
 		target.Exists, target.Before, target.source = true, append([]byte(nil), captured.Bytes...), captured.Revision
 	}
 	if newAbs != "" {
-		pinned, err := inv.owners.captureDestination(inv.ctx, inv.tc, executionID, newAbs)
+		pinned, err := inv.owners.pinDestination(inv.ctx, inv.tc, executionID, newAbs)
 		if err != nil {
 			return target, err
 		}

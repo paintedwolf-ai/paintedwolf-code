@@ -263,8 +263,8 @@ func TestSourcesAreTheDeclaredSources(t *testing.T) {
 // came, so no load can change a request without a reason.
 func TestLedgerLoadsNameTheEventThatJoinedThem(t *testing.T) {
 	l := NewLedger()
-	l.BeginTurn("s1", opening("u1", cold, "web_search", "page_open", "fetch_url", "verify", "task"), predict("web_search"))
-	l.Activate("s1", []string{"verify"}, "check it")
+	l.BeginTurn("s1", opening("u1", cold, "web_search", "page_open", "fetch_url", "read_findings", "task"), predict("web_search"))
+	l.Activate("s1", []string{"read_findings"}, "check it")
 	l.ExposeCatalog("s1", RankingTimeout)
 	joined := map[string]bool{}
 	for _, activation := range l.StandingActivations("s1") {
@@ -286,7 +286,7 @@ func TestLedgerLoadsNameTheEventThatJoinedThem(t *testing.T) {
 
 func TestLedgerStandingActivationsBoundedAcrossWithdrawalAndReactivation(t *testing.T) {
 	l := NewLedger()
-	l.BeginTurn("s1", opening("u1", cold, "task", "verify"), Decision{Abstained: true})
+	l.BeginTurn("s1", opening("u1", cold, "task", "read_findings"), Decision{Abstained: true})
 	if got := l.StandingActivations("s1"); len(got) != 0 {
 		t.Fatalf("activations before request_tools = %+v, want none", got)
 	}
@@ -305,7 +305,7 @@ func TestLedgerStandingActivationsBoundedAcrossWithdrawalAndReactivation(t *test
 		t.Fatalf("duplicate activation = %+v, want unchanged ID %d", dup, first[0].ID)
 	}
 	// Two distinct active requests preserve distinct IDs.
-	l.Activate("s1", []string{"verify"}, "verify")
+	l.Activate("s1", []string{"read_findings"}, "read_findings")
 	both := l.StandingActivations("s1")
 	if len(both) != 2 || both[0].ID == both[1].ID {
 		t.Fatalf("two distinct active requests = %+v, want 2 distinct IDs", both)
@@ -314,11 +314,11 @@ func TestLedgerStandingActivationsBoundedAcrossWithdrawalAndReactivation(t *test
 	// and assigns a fresh monotonic ID on every reactivation.
 	prevID := both[1].ID
 	for range 20 {
-		l.ReconcileCatalog("s1", "u1", Surface{Loadable: []string{"task", "verify"}, Authorized: []string{"verify"}}, "")
-		if afterWithdraw := l.StandingActivations("s1"); len(afterWithdraw) != 1 || afterWithdraw[0].Tools[0] != "verify" {
+		l.ReconcileCatalog("s1", "u1", Surface{Loadable: []string{"task", "read_findings"}, Authorized: []string{"read_findings"}}, "")
+		if afterWithdraw := l.StandingActivations("s1"); len(afterWithdraw) != 1 || afterWithdraw[0].Tools[0] != "read_findings" {
 			t.Fatalf("withdrawn binding not retired: %+v", afterWithdraw)
 		}
-		l.ReconcileCatalog("s1", "u1", Surface{Loadable: []string{"task", "verify"}, Authorized: []string{"task", "verify"}}, "")
+		l.ReconcileCatalog("s1", "u1", Surface{Loadable: []string{"task", "read_findings"}, Authorized: []string{"task", "read_findings"}}, "")
 		l.Activate("s1", []string{"task"}, "task")
 		reactivated := l.StandingActivations("s1")
 		if len(reactivated) != 2 {

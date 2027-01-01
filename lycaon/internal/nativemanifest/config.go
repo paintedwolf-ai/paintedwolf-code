@@ -16,7 +16,6 @@ const (
 	BatchShared       = "shared"
 	BatchSameTool     = "same_tool"
 	TurnOrderNormal   = "normal"
-	TurnOrderLate     = "late"
 	TurnOrderTerminal = "terminal"
 )
 
@@ -38,7 +37,6 @@ const (
 	ResourceFactCommandJobs = "command_jobs"
 	ResourceFactTerminals   = "terminals"
 	ResourceFactPages       = "pages"
-	ResourceFactHeldCalls   = "held_calls"
 	ResourceFactWatches     = "watches"
 )
 
@@ -73,8 +71,6 @@ type Config struct {
 	// RetiredToolClasses declares the classes a retired tool held when a
 	// published build shipped it, so replayed rows keep their meaning.
 	RetiredToolClasses map[string][]string `yaml:"retired_tool_classes"`
-	// DetachAfterBudget names read-only tools whose call may outlive its foreground wait.
-	DetachAfterBudget []string `yaml:"detach_after_budget"`
 	// MutatesPath names tools that write a path their own arguments declare.
 	MutatesPath []string `yaml:"mutates_path"`
 	// MutatesContent names tools whose arguments carry authored file content.
@@ -107,9 +103,6 @@ type Config struct {
 type ToolProperties struct {
 	// GrantIdentityNeutralArgs names arguments a grant identity ignores.
 	GrantIdentityNeutralArgs map[string][]string `yaml:"grant_identity_neutral_args"`
-	// RootlessCallArgs names, for a tool callable with no folder attached, the
-	// arguments a call may carry and still read no project root.
-	RootlessCallArgs map[string][]string `yaml:"rootless_call_args"`
 	// ChunkablePayload names tools whose arguments can be split across calls.
 	ChunkablePayload []string `yaml:"chunkable_payload"`
 	// PaginatedArguments names pagination arguments checked on unpaginated survey overflow.
@@ -322,7 +315,7 @@ func (c Config) ValidateApprovalReversibility() error {
 
 func validResourceFact(value string) bool {
 	switch value {
-	case ResourceFactCommandJobs, ResourceFactTerminals, ResourceFactPages, ResourceFactHeldCalls, ResourceFactWatches:
+	case ResourceFactCommandJobs, ResourceFactTerminals, ResourceFactPages, ResourceFactWatches:
 		return true
 	default:
 		return false
@@ -395,9 +388,6 @@ func (c Config) ValidateFamilies() error {
 func (c Config) resourceLauncherFaults(known func(string) bool) []string {
 	var faults []string
 	for fact := range c.LaunchersByResource {
-		if fact == ResourceFactHeldCalls {
-			faults = append(faults, "resource_launchers "+fact+" is declared by detach_after_budget")
-		}
 		if _, ok := c.ResourceImplied[fact]; !ok {
 			faults = append(faults, "resource_launchers "+fact+" has no resource_implied controls")
 		}
@@ -494,7 +484,7 @@ func validExecutionCapability(value string) bool {
 
 func validTurnOrder(value string) bool {
 	switch value {
-	case TurnOrderNormal, TurnOrderLate, TurnOrderTerminal:
+	case TurnOrderNormal, TurnOrderTerminal:
 		return true
 	default:
 		return false
@@ -655,26 +645,6 @@ func (c Config) ValidateBoundedInProcess(known func(string) bool) error {
 	return validateToolList("bounded_in_process", c.BoundedInProcess, known)
 }
 
-// ValidateDetachAfterBudget checks known tool names and that each is read-only:
-// an attempted or journaled effect cannot outlive the turn that records it.
-func (c Config) ValidateDetachAfterBudget(known func(string) bool) error {
-	if err := validateToolList("detach_after_budget", c.DetachAfterBudget, known); err != nil {
-		return err
-	}
-	var bad []string
-	for _, tool := range c.DetachAfterBudget {
-		tool = strings.TrimSpace(tool)
-		if c.Lifecycle[tool] != LifecycleReadOnly {
-			bad = append(bad, tool)
-		}
-	}
-	if len(bad) > 0 {
-		sort.Strings(bad)
-		return fmt.Errorf("detach_after_budget entries must be read_only: %s", strings.Join(bad, ", "))
-	}
-	return nil
-}
-
 func validateToolArg(field string, entries map[string]string, known func(string) bool) error {
 	for tool, arg := range entries {
 		if !known(strings.TrimSpace(tool)) {
@@ -827,11 +797,6 @@ func (c Config) ValidateGrantIdentityNeutralArgs(known func(string) bool) error 
 	return validateToolArgMap("grant_identity_neutral_args", c.Properties.GrantIdentityNeutralArgs, known)
 }
 
-// ValidateRootlessCallArgs validates the arguments a rootless call may carry.
-func (c Config) ValidateRootlessCallArgs(known func(string) bool) error {
-	return validateToolArgMap("rootless_call_args", c.Properties.RootlessCallArgs, known)
-}
-
 func validateToolArgMap(field string, table map[string][]string, known func(string) bool) error {
 	var bad []string
 	for tool, args := range table {
@@ -871,9 +836,6 @@ func validateToolArgMap(field string, table map[string][]string, known func(stri
 func (c Config) GrantIdentityNeutralArgRows() []ToolArgRow {
 	return toolArgRows(c.Properties.GrantIdentityNeutralArgs)
 }
-
-// RootlessCallArgRows returns the sorted tool → sorted-argument table.
-func (c Config) RootlessCallArgRows() []ToolArgRow { return toolArgRows(c.Properties.RootlessCallArgs) }
 
 func toolArgRows(table map[string][]string) []ToolArgRow {
 	rows := make([]ToolArgRow, 0, len(table))
@@ -980,9 +942,6 @@ func (c Config) ResourceImpliedTools(fact string) []string {
 
 // ResourceLaunchers returns a copy of the tools that start one live resource.
 func (c Config) ResourceLaunchers(fact string) []string {
-	if fact == ResourceFactHeldCalls {
-		return append([]string(nil), c.DetachAfterBudget...)
-	}
 	return append([]string(nil), c.LaunchersByResource[fact]...)
 }
 

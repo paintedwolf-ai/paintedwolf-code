@@ -47,7 +47,7 @@ func TestAnEndedCommandHoldsNoPipe(t *testing.T) {
 				}
 				_ = cmd.Wait()
 				if end != nil && !way.unasked {
-					_ = end(cmd.ProcessState)
+					_, _ = end(cmd.ProcessState)
 				}
 				if released {
 					cleanup()

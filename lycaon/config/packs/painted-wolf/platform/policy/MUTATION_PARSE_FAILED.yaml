@@ -7,7 +7,7 @@ requires_facts: [paintedwolf.parse_canceled, paintedwolf.parse_config, paintedwo
 when: paintedwolf.rejection_code == "MUTATION_PARSE_FAILED"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:edit
+x-paintedwolf-emit: guard:write
 message: source parser did not provide a syntax verdict
 what: '{{ tool }} did not change {{ paintedwolf.path }}: {{ paintedwolf.parse_language }} syntax validation failed inside the host.'
 cause: >-
@@ -66,7 +66,7 @@ x-paintedwolf-scenarios:
   - id: original_failure_with_candidate_diagnostics
     vars:
       path: src/main.swift
-      tool: edit
+      tool: write
       parse_reason: panic
       parse_timed_out: false
       parse_canceled: false

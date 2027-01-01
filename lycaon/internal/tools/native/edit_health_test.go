@@ -137,7 +137,7 @@ func TestMutationHealthSilentOnCleanEdit(t *testing.T) {
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
 	want := strings.Replace(cleanGoFixture, "return 1", "return 42", 1)
 	out, err := tool.Apply(context.Background(), WriteInput{Path: "a.go", Content: want}, nativefixture.Context(tmpDir))
-	testutil.FailErr(t, "replace_lines", err)
+	testutil.FailErr(t, "write", err)
 	if !out.Accepted || !out.Saved || out.PublicationError != nil || out.ResultBytes != len(want) {
 		t.Fatalf("clean edit result = %+v", out)
 	}
@@ -159,7 +159,7 @@ func TestMutationHealthSilentForNonCode(t *testing.T) {
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
 	want := "one\nTWO ((\nthree\n"
 	out, err := tool.Apply(context.Background(), WriteInput{Path: "notes.txt", Content: want}, nativefixture.Context(tmpDir))
-	testutil.FailErr(t, "replace_lines", err)
+	testutil.FailErr(t, "write", err)
 	if !out.Accepted || !out.Saved || out.PublicationError != nil || out.ResultBytes != len(want) {
 		t.Fatalf("non-code write result = %+v", out)
 	}

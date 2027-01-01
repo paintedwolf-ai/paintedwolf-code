@@ -564,7 +564,7 @@ export interface paths {
         put?: never;
         /**
          * Stop a running background process
-         * @description Command endpoint that terminates a background command process, or cancels a held call, started in the session. RPC-style, not a REST resource — background process lifecycle is a host control action, and generic tool invocation stays on the agent loop rather than the HTTP surface.
+         * @description Command endpoint that terminates a background command process started in the session. RPC-style, not a REST resource — background process lifecycle is a host control action, and generic tool invocation stays on the agent loop rather than the HTTP surface.
          */
         post: operations["stopBackgroundProcess"];
         delete?: never;
@@ -1103,7 +1103,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Accept project deletion and reviewed optional extension cleanup */
+        /** Accept the deletion of a project with reviewed extension cleanup, or the removal of one of its folders */
         post: operations["createProjectRemoval"];
         delete?: never;
         options?: never;
@@ -1431,8 +1431,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Detach a folder root from a project */
-        delete: operations["detachProjectRoot"];
+        delete?: never;
         options?: never;
         head?: never;
         /** Update a folder root (set primary or label) */
@@ -6783,7 +6782,7 @@ export interface components {
             text?: string;
             /**
              * Format: int64
-             * @description Byte offset just past the process output this event reflects; 0 for a held call, which has no byte stream.
+             * @description Byte offset just past the process output this event reflects.
              */
             end_offset: number;
             running: boolean;
@@ -7171,60 +7170,6 @@ export interface components {
         };
         DenPerfEventsRequest: {
             events: components["schemas"]["DenPerfEvent"][];
-        };
-        SummarizeAnchor: {
-            /** @description Minted summarize#N handle after tool completion */
-            handle?: string;
-            path: string;
-            line: number;
-            /** @description Verbatim line the anchor cites */
-            excerpt: string;
-        };
-        SummarizeNextAction: {
-            tool: string;
-            /** @description Arguments accepted directly by the named tool */
-            args: {
-                /** @description Complete portable command program for an inspection action */
-                command?: string;
-                path?: string;
-                paths?: string[];
-                task?: string;
-                pattern?: string;
-                cursor?: string;
-                offset?: number;
-                limit?: number;
-            };
-            /** @enum {string} */
-            kind: "inspect" | "continue";
-            reason: string;
-        };
-        SummarizeResponse: {
-            task: string;
-            coverage: components["schemas"]["SummarizeCoverage"];
-            pack: components["schemas"]["SummarizePack"];
-            anchors?: components["schemas"]["SummarizeAnchor"][];
-            /** @description Concrete follow-up tool calls — what to do next */
-            next_actions?: components["schemas"]["SummarizeNextAction"][];
-            sources_touched?: string[];
-            /** @description Gather-phase report (operator visibility) */
-            gather?: {
-                /** @description inline | repo | hybrid */
-                mode?: string;
-                path?: string;
-                paths?: string[];
-                pattern?: string;
-                candidates?: number;
-                bytes?: number;
-                /** @description Pattern-matching lines examined when pattern is set */
-                match_count?: number;
-                /** @description First grep hit lines when pattern is set — verbatim path/line/content so agents can verify RE2 matches before trusting the pack. */
-                sample_matches?: {
-                    path: string;
-                    line: number;
-                    /** @description Verbatim matched line (may be truncated when very long) */
-                    content: string;
-                }[];
-            };
         };
         TokenTotals: {
             /** @description Reported cache-read input tokens, included in prompt. */
@@ -11198,7 +11143,7 @@ export interface components {
          * @description What qualifies a worker's state.
          * @enum {string}
          */
-        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "run_paused" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "instructions_unreadable" | "withdrawn" | "session_unusable";
+        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "run_paused" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "instructions_unreadable" | "result_unreadable" | "withdrawn" | "session_unusable";
         /**
          * @description What became of a worker's latest result. undone is a landing whose files
          *     a rewind took back.
@@ -12795,7 +12740,7 @@ export interface components {
             assertion?: string;
         };
         /**
-         * @description State of one checklist row. Derived by the host from the coordinator's markdown markers; the coordinator never writes these strings directly.
+         * @description State of one checklist row, derived by the host from the item's state in the coordinator's plan.
          * @enum {string}
          */
         ProgressState: "pending" | "done" | "na";
@@ -13517,9 +13462,9 @@ export interface components {
             /** @description Author's allowed-tools frontmatter. Shown so a skill that declares tool limits reads honestly; this host never honors it as a permission. */
             allowed_tools?: string;
         };
-        /** @description A background handle the tool returned instead of an exit: a command job, or a read-only call that outlived its foreground wait and keeps running. The calling agent polls a command with command_output and a held call with held_result, and can sleep on either with wait(conditions=[{"kind":"process_done"}]); Den binds its chicklet to the session process mirror through the handle. */
+        /** @description A background handle the tool returned instead of an exit. The calling agent polls it with command_output and can sleep on it with wait(conditions=[{"kind":"process_done"}]); Den binds its chicklet to the session process mirror through the handle. */
         ToolProcessHandle: {
-            /** @description Live background handle, a command job or a held call, to poll, wait on, or stop. */
+            /** @description Live background handle to poll, wait on, or stop. */
             handle: string;
             /** @description The host's view when the result was written. It never flips on exit; the session process mirror reports that. */
             running: boolean;
@@ -14046,7 +13991,7 @@ export interface components {
          * @description The reason a human was interrupted. Closed set; every approval card names one.
          * @enum {string}
          */
-        ApprovalGate: "secret_outbound" | "consent_drift" | "remote_package_execution" | "remote_package_execution_known" | "authority_misuse" | "agent_policy_change" | "sensitive_location" | "agent_chosen_outbound" | "secret_exposed_outbound" | "user_rule" | "outside_roots_write" | "outside_roots_read" | "unobserved_channel" | "explicit_approval_request" | "capability_widening" | "first_host" | "mcp_unleased" | "incomplete_facts";
+        ApprovalGate: "secret_outbound" | "consent_drift" | "remote_package_execution" | "remote_package_execution_known" | "authority_misuse" | "agent_policy_change" | "sensitive_location" | "agent_chosen_outbound" | "secret_exposed_outbound" | "user_rule" | "unread_command" | "outside_roots_write" | "outside_roots_read" | "unobserved_channel" | "explicit_approval_request" | "capability_widening" | "first_host" | "mcp_unleased" | "incomplete_facts";
         ApprovalCitedFact: {
             /** @description The approval gate this fact supports. */
             gate?: components["schemas"]["ApprovalGate"];
@@ -14939,10 +14884,16 @@ export interface components {
         ProjectRemovalRequest: {
             /** Format: uuid */
             operation_id: string;
+            /**
+             * Format: uuid
+             * @description Folder to remove from the project. Without this field, the whole project is deleted; an empty or null one is refused. A folder removal takes no extensions.
+             */
+            root_id?: string;
             assessment_token: string;
             remove_extensions: string[];
+            /** @description Ends the work that still uses the folder or project, then removes it. Otherwise that work keeps it, with the failure code root_busy. A forced removal also keeps it when some of the work does not end. */
             force: boolean;
-            /** @description Canonical digest of reviewed in-flight dependents from a prior root_busy result; required when force=true and dependents are present. */
+            /** @description Canonical digest of the dependents that an earlier root_busy result named to the caller. Required when force is true and dependents are present. The host ends no work when the live dependents differ. */
             dependents_digest?: string;
         };
         /** @description Live host-owned progress; absent once the recorded operation settles. */
@@ -14964,8 +14915,18 @@ export interface components {
             operation_id: string;
             /** Format: uuid */
             project_id: string;
+            /**
+             * Format: uuid
+             * @description Folder that this operation removes. Absent when it deletes the project.
+             */
+            root_id?: string;
             /** @enum {string} */
             project_state: "deleted" | "retained" | "unknown";
+            /**
+             * @description Whether the project still has the folder. Present with root_id.
+             * @enum {string}
+             */
+            root_state?: "removed" | "retained" | "unknown";
             /** @enum {string} */
             cleanup_state: "not_requested" | "removed" | "retained" | "failed" | "interrupted";
             managed_files_state?: components["schemas"]["ManagedFilesState"];
@@ -14975,16 +14936,23 @@ export interface components {
             documents: number;
             sessions: number;
             workers: number;
+            /** @description Changes of workers that were neither merged nor rejected, however the worker ended. */
             overlays: number;
+            /** @description How many of the overlays come from a worker that failed. */
+            failed_overlays?: number;
+            /** @description How many of the overlays come from a worker that was stopped. */
+            canceled_overlays?: number;
+            /** @description Files that an interrupted merge left changed and that cannot be restored, named by their folder. The removal leaves them as they are. */
+            merged_files?: string[];
             /** @description Paths or identifiers of open or unsaved documents that blocked an unforced removal. */
             document_paths?: string[];
             /** @description Titles or identifiers of active or preparing chats that blocked an unforced removal. */
             session_titles?: string[];
             /** @description Workers with an ended job that cannot be read in full, so that its changes can only be given up. The jobs are counted in overlays. */
             unreadable_workers?: string[];
-            /** @description Running background commands in this project that blocked an unforced removal. */
+            /** @description Running background commands that kept the folder or project. */
             background_processes?: components["schemas"]["ProjectBackgroundProcess"][];
-            /** @description Canonical digest of the enumerated in-flight dependents when failure_code is root_busy. */
+            /** @description Canonical digest of the dependents when failure_code is root_busy. */
             dependents_digest?: string;
         };
         AgentContextInstruction: {
@@ -20595,81 +20563,6 @@ export interface components {
              */
             topic: "watch_run.updated";
         };
-        /** @description Indexed coverage and represented material; warming views have unknown totals */
-        SummarizeCoverage: {
-            /** @description warming | ready | failed; omitted for file, pattern, or inline summaries */
-            catalog_state?: string;
-            /** @description Counts describe a completed indexed generation while reconciliation runs */
-            catalog_refreshing?: boolean;
-            complete: boolean;
-            /** Format: int64 */
-            catalog_revision?: number;
-            /** @description Indexed files for directory views */
-            files_total?: number;
-            files_represented?: number;
-            definitions_total?: number;
-            anchors_returned?: number;
-            /** @description Matching files observed across pattern pages */
-            matching_files_observed?: number;
-            /** @description Matching lines observed so far within source read budgets, including prior pattern pages */
-            matches_observed?: number;
-            match_samples_returned?: number;
-            children_total?: number;
-            children_returned?: number;
-            /** @description Cursor used for this view */
-            cursor?: string;
-            /** @description Scope-bound continuation for the next directory or pattern page */
-            next_cursor?: string;
-        };
-        /** @description Tiered briefing material the host assembles deterministically under a token budget. The coordinator synthesizes prose from this pack inline — there is no host-side LLM summary. Anchors and next_actions are derived from this same pack. */
-        SummarizePack: {
-            /** @description Per-source orientation — path, size, language */
-            identity?: {
-                path: string;
-                /** @description file | dir_map | inline */
-                kind: string;
-                line_count?: number;
-                language?: string;
-                outline_source?: string;
-                /** @description Set when a part of the source could not be read, with the line it starts at */
-                partial?: string;
-                import_path?: string;
-                log_digest?: string;
-            }[];
-            /** @description Ranked definitions (or directory-map rows) */
-            skeleton?: {
-                path: string;
-                kind: string;
-                name: string;
-                line?: number;
-            }[];
-            /** @description Symbol-anchored source windows (verbatim, line-numbered) */
-            substance?: {
-                path: string;
-                /** @description Evidence handle for this source window */
-                handle?: string;
-                start_line?: number;
-                end_line?: number;
-                symbol?: string;
-                body: string;
-            }[];
-            /** @description One-hop module edges */
-            imports?: {
-                from: string;
-                to: string;
-                /** @description outbound | inbound */
-                kind?: string;
-            }[];
-            call_sites?: {
-                path: string;
-                line?: number;
-                excerpt: string;
-            }[];
-            neighbors?: {
-                path: string;
-                why?: string;
-            }[];
-        };
         /** @description Pending results whose changes or handles could not be determined. */
         WorkerUnknownOverlap: {
             /** @description The pending results could not be listed. No count is available. */
@@ -23034,7 +22927,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Durably accepted operation with live progress, or its settled outcome */
+            /** @description Durably accepted operation with live progress, or its settled outcome. While the same removal already runs, the answer is that operation under its own operation_id. One that would remove other extensions is refused as busy. */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -23916,47 +23809,6 @@ export interface operations {
             };
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
-            429: components["responses"]["TooManyRequests"];
-            default: components["responses"]["Error"];
-        };
-    };
-    detachProjectRoot: {
-        parameters: {
-            query?: {
-                /** @description When true, cancel in-flight dependents then detach; otherwise bound work refuses the detach with root_busy. */
-                force?: boolean;
-                /** @description Canonical digest of the reviewed dependents from a prior root_busy response. Required when force=true and dependents are present; if omitted or stale under admission, the host returns 409 root_busy with the refreshed dependents before any cancellation. */
-                dependents_digest?: string;
-            };
-            header?: never;
-            path: {
-                id: components["parameters"]["ProjectId"];
-                root_id: components["parameters"]["RootId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Root detached */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description Folder has in-flight dependents (root_busy) */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
             429: components["responses"]["TooManyRequests"];
             default: components["responses"]["Error"];
         };
@@ -35499,9 +35351,6 @@ export type ProjectCostReport = components["schemas"]["ProjectCostReport"];
 export type ProjectCostSession = components["schemas"]["ProjectCostSession"];
 export type DenPerfEvent = components["schemas"]["DenPerfEvent"];
 export type DenPerfEventsRequest = components["schemas"]["DenPerfEventsRequest"];
-export type SummarizeAnchor = components["schemas"]["SummarizeAnchor"];
-export type SummarizeNextAction = components["schemas"]["SummarizeNextAction"];
-export type SummarizeResponse = components["schemas"]["SummarizeResponse"];
 export type TokenTotals = components["schemas"]["TokenTotals"];
 export type LegStatus = components["schemas"]["LegStatus"];
 export type LogDigest = components["schemas"]["LogDigest"];
@@ -36767,6 +36616,4 @@ export type SourceViewEvent = components["schemas"]["SourceViewEvent"];
 export type EventEnvelopeSourceView = components["schemas"]["EventEnvelopeSourceView"];
 export type EventEnvelopeWatchUpdated = components["schemas"]["EventEnvelopeWatchUpdated"];
 export type EventEnvelopeWatchRunUpdated = components["schemas"]["EventEnvelopeWatchRunUpdated"];
-export type SummarizeCoverage = components["schemas"]["SummarizeCoverage"];
-export type SummarizePack = components["schemas"]["SummarizePack"];
 export type WorkerUnknownOverlap = components["schemas"]["WorkerUnknownOverlap"];

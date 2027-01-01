@@ -42,12 +42,12 @@ func TestRenderSkillProcedureBlockGatesResourceInstructionOnResources(t *testing
 	withResources, err := inject.RenderSkillProcedureBlock(t.Context(), renderer, coordReader, "s1", "coordinator", turnload.SkillPreload{
 		Name:      "verify-a-change",
 		Body:      "Run the checks.",
-		Tool:      "verify",
+		Tool:      "command",
 		Resources: []string{"references/failure-triage.md", "scripts/check.sh"},
 	})
 	testutil.FailErr(t, "render resource-bearing skill procedure", err)
 	for _, want := range []string{
-		"when `verify` was first called",
+		"when `command` was first called",
 		"`resource` of `verify-a-change`",
 		"references/failure-triage.md, scripts/check.sh",
 	} {

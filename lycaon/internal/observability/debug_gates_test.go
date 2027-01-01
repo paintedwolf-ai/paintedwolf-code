@@ -22,7 +22,7 @@ func TestFullDebugMainSwitchEnablesAllCaptures(t *testing.T) {
 		t.Fatal("expected main disabled by default")
 	}
 	if LLMDebugEnabled() || HTTPDebugEnabled() || SSEDebugEnabled() ||
-		ToolDebugEnabled() || WebSearchDebugEnabled() || SummarizeDebugEnabled() ||
+		ToolDebugEnabled() || WebSearchDebugEnabled() ||
 		DenPerfDebugEnabled() || PerformanceEnabled() ||
 		debugpaths.Enabled(debugpaths.KindCommandDiagnostics) ||
 		debugpaths.Enabled(debugpaths.KindWatchDiagnostics) {
@@ -39,7 +39,6 @@ func TestFullDebugMainSwitchEnablesAllCaptures(t *testing.T) {
 		"sse":                 SSEDebugEnabled(),
 		"tool":                ToolDebugEnabled(),
 		"websearch":           WebSearchDebugEnabled(),
-		"summarize":           SummarizeDebugEnabled(),
 		"den-perf":            DenPerfDebugEnabled(),
 		"performance":         PerformanceEnabled(),
 		"command-diagnostics": debugpaths.Enabled(debugpaths.KindCommandDiagnostics),

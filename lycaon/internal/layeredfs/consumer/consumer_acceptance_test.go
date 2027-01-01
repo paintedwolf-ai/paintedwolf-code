@@ -380,7 +380,7 @@ func TestMountedAndMaterializedAdaptersProduceIdenticalLogicalConsumerResults(t 
 	}
 }
 
-func TestWorkerLookupDoesNotRequireExtendedAttributes(t *testing.T) {
+func TestWorkerReadDoesNotRequireExtendedAttributes(t *testing.T) {
 	src := t.TempDir()
 	seedSourceTree(t, src, map[string]string{"file": "readable"})
 	roots := []layeredfs.RootSpec{{ID: "code", Label: "code", TrunkPath: src, IsPrimary: true}}
@@ -395,8 +395,6 @@ func TestWorkerLookupDoesNotRequireExtendedAttributes(t *testing.T) {
 	if _, err := core.ListXattr(q, true); !errors.Is(err, fault) {
 		t.Fatalf("attribute read returned %v", err)
 	}
-	_, err = eng.LookupPath(t.Context(), q)
-	testutil.FailErr(t, "lookup", err)
 	_, err = eng.ReadEvidence(t.Context(), q)
 	testutil.FailErr(t, "read", err)
 }

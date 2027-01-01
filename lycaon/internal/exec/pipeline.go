@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // PipelineWaitDelay bounds output draining after a command leader exits.
@@ -37,9 +38,9 @@ type StageRun struct {
 	// UserTime and SystemTime are the processor time the stage's process
 	// reported when it was reaped.
 	UserTime, SystemTime time.Duration
-	// SettledProcesses counts processes the host ended when this stage's launch
-	// settled after the stage's own process exited.
-	SettledProcesses int
+	// SettledProcesses are the programs that this stage had left running and that
+	// the host ended.
+	SettledProcesses osprocess.Ended
 }
 
 // ExitStatus reports the stage's exit code, or -1 for a stage that never ran.
@@ -66,9 +67,14 @@ type PipelineResult struct {
 	TimedOut bool
 	// Interrupted records cancellation observed before the stages settled.
 	Interrupted error
-	// SettledProcesses counts processes the host ended when the launch settled
-	// after the command's own processes exited.
-	SettledProcesses int
+	// SettledProcesses are those of all stages.
+	SettledProcesses osprocess.Ended
+	// EndedByItself says that the last stages had ended before a stop or the time
+	// limit reached them, so that what they left running goes on.
+	EndedByItself bool
+	// OutputLeftOpen says that such a program still has the output open. What it
+	// writes there later is not kept.
+	OutputLeftOpen bool
 }
 
 // FinalProcessEnvironment is the environment a launched program receives,
@@ -230,6 +236,8 @@ type wiredStage struct {
 	stdout     *os.File
 	consumer   *consumerEvidence
 	pipeWriter *os.File
+	// intoNext writes this stage's output into that pipe.
+	intoNext *consumerWriter
 }
 
 // redirectFiles holds the call-level copies of the output streams.
@@ -390,7 +398,8 @@ func wirePipelineStages(
 		cmd.Stdout = stageSinkWriter(stage.Streams.StdoutSink(), wired[i].pipeWriter, call, files)
 		cmd.Stderr = stageSinkWriter(stage.Streams.StderrSink(), wired[i].pipeWriter, call, files)
 		if writer := wired[i].pipeWriter; writer != nil {
-			sink := &consumerWriter{dest: writer, pipe: writer, consumerEvidence: &consumerEvidence{}}
+			sink := &consumerWriter{dest: writer, pipe: writer, consumerEnded: make(chan struct{}), consumerEvidence: &consumerEvidence{}}
+			wired[i].intoNext = sink
 			if cmd.Stdout == writer {
 				cmd.Stdout = sink
 				wired[i].consumer = sink.consumerEvidence
@@ -429,7 +438,7 @@ func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, 
 	for i := range wired {
 		err := confine.ValidateProcessInputs(ctx, wired[i].cmd)
 		if err == nil {
-			err = wired[i].cmd.Start()
+			err = wired[i].guard.start(wired[i].cmd)
 		}
 		if err != nil {
 			closePipelineReaders(wired)
@@ -466,6 +475,9 @@ func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, 
 // reapWired waits on every started stage after setup fails.
 func reapWired(stages []wiredStage) {
 	for i := range stages {
+		stageEnded(stages, i) // all of them were killed
+	}
+	for i := range stages {
 		if stages[i].cmd != nil && stages[i].cmd.Process != nil {
 			if stages[i].guard != nil {
 				_ = stages[i].guard.wait(stages[i].cmd)
@@ -473,6 +485,13 @@ func reapWired(stages []wiredStage) {
 				_ = stages[i].cmd.Wait()
 			}
 		}
+	}
+}
+
+// stageEnded tells the stage before i that nobody waits for its output any more.
+func stageEnded(stages []wiredStage, i int) {
+	if i > 0 && stages[i-1].intoNext != nil {
+		close(stages[i-1].intoNext.consumerEnded)
 	}
 }
 
@@ -491,6 +510,7 @@ func waitWiredStages(runCtx context.Context, wired []wiredStage) (interrupted er
 				} else {
 					waitErrs[i] = wired[i].cmd.Wait()
 				}
+				stageEnded(wired, i)
 			})
 		}
 		stages.Wait()

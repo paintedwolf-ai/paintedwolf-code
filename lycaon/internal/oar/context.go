@@ -401,7 +401,6 @@ func (gc *GuardContext) DeriveToolClassFacts() {
 	gc.Invocation.ToolIsDelegation = classes.Delegation
 	gc.Invocation.ToolIsPython, gc.Invocation.ToolIsProgram = classes.Python, classes.Program
 	gc.Invocation.ToolIsState = classes.State
-	gc.Invocation.ToolIsHandoff = classes.Handoff
 	gc.Invocation.ToolPayloadChunkable = classes.PayloadChunkable
 	gc.Invocation.ToolChangesFiles = classes.ChangesFiles
 	if gc.Session.PermissionProfile == "" {

@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -141,6 +142,11 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 			return delivery, nil
 		}
 	}
+	leave, err := programstages.Enter(ctx, commandFolder(tctx, cwd))
+	if err != nil {
+		return externalLaunchFailure(err, toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone})
+	}
+	defer leave()
 	opts.Started = func(pid int) { noteJobProcess(ctx, pid, launchArgv) }
 	async, err := lycexec.StartPipelineAsync(ctx, []lycexec.Stage{{Name: launchArgv[0], Args: launchArgv[1:]}}, opts, nonNilWriter(streams.Output), nonNilWriter(streams.Error))
 	if err != nil {
@@ -379,10 +385,11 @@ func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolC
 	refusals := bound.lease.SettledRefusals(settleCtx)
 	network := bound.close(settleCtx)
 	exitCode := 127
-	settledProcesses := 0
+	var settledProcesses osprocess.Ended
+	var outputOpen bool
 	if run != nil {
 		exitCode = run.ExitCode
-		settledProcesses = run.SettledProcesses
+		settledProcesses, outputOpen = run.SettledProcesses, run.OutputLeftOpen
 		if len(run.Stages) == 1 {
 			exitCode = run.Stages[0].ExitStatus()
 		}
@@ -392,13 +399,15 @@ func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolC
 		refusals, sshRecoveries = evaluateDirectSSHStage(settleCtx, tctx, boundary, commandLine, launchArgv, stageEnv, exitCode, network, refusals)
 	}
 	settleJob(refusals, network)
-	if !boundary.Applied {
+	if !boundary.Applied && settledProcesses.Count == 0 && !outputOpen {
 		return
 	}
 	termination := string(bgprocess.TerminationExited)
 	var failed, succeeded []string
 	var failedExecutable string
 	switch {
+	case run != nil && run.TimedOut:
+		termination = string(bgprocess.TerminationTimedOut)
 	case run != nil && run.Interrupted != nil:
 		termination = string(bgprocess.TerminationReasonFromContext(ctx, bgprocess.TerminationStopped))
 	case run == nil:
@@ -427,6 +436,7 @@ func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolC
 		SucceededStages:        succeeded,
 		TerminationReason:      termination,
 		SettledProcesses:       settledProcesses,
+		OutputLeftOpen:         outputOpen,
 		Refusals:               refusals,
 		SSHRecoveries:          sshRecoveries,
 	})

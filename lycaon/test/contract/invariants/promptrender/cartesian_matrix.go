@@ -341,7 +341,6 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		"skills/inspect-a-kafka-topic/SKILL.md@L3:C224:if",
 		"skills/run-browser-e2e-tests/SKILL.md@L10:C358:if",
 		"skills/run-browser-e2e-tests/SKILL.md@L10:C478:if",
-		"skills/verify-visual-change/references/page-evidence.md@L10:C153:if",
 		"skills/work-with-kubernetes/references/stand_up_a_local_cluster.md@L3:C232:if",
 		"skills/work-with-supabase/SKILL.md@L3:C241:if",
 	} {
@@ -349,8 +348,7 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	}
 	effectFlags := "prompts/reader_facts.go sets the profile_command_* effect flags only when command is offered, and native-edit-tool renders these lines " +
 		"and includes large-file-write-discipline only under profile_command_mutation"
-	for _, id := range []string{"shared/units/native-edit-tool@L5:C305:if", "shared/partials/large-file-write-discipline@L1:C64:if",
-		"shared/partials/large-file-write-discipline@L2:C4:if", "shared/partials/large-file-write-discipline@L2:C207:if"} {
+	for _, id := range []string{"shared/units/native-edit-tool@L5:C306:if", "shared/partials/large-file-write-discipline@L1:C64:if"} {
 		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, effectFlags)
 	}
 	commandRoots := "command reaches no turn without workspace roots: coordinator-surfaces.yaml no_folder_allowlist omits it, and internal/worker/task_tool.go refuses a rootless worker whose profile surveys with command (WORKER_WORKSPACE_REQUIRED)"
@@ -370,8 +368,6 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 
 	// Each step.when below is computed from the same toolreach.Request
 	// predicate Sequence verifies, so .reach == false cannot occur.
-	tracker.ExpectZeroRuleBranch("PROCESS_UNSUPPORTED", "steps[0].reach", hoststate.ExpectedZeroFalse,
-		"step.when size(paintedwolf.admitted_process_capability_fields) > 0 requires request.AcceptsField(\"command\", ...), which structurally implies Sequence(command) == true")
 	tracker.ExpectZeroRuleBranch("TOOL_ACTION_IN_TEXT", "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"step.when size(paintedwolf.text_action_command_forms) > 0 requires gc.Reach.Status(\"command\") == Callable, which structurally implies Sequence(command) == true")
 	const loaderReach = "toolreach.Request.Status treats a deferred tool as loadable only when request_tools can accept that tool in need; the production guard and the step use that same request"
@@ -381,8 +377,6 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	}
 	tracker.ExpectZeroRuleBranch("SECRET_VARIABLE_UNSET", "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"step.when paintedwolf.ask_user_secret_allowed requires ask_user to be callable or loadable, which structurally implies Sequence(ask_user) == true")
-	tracker.ExpectZeroRuleBranch("PROCESS_UNSUPPORTED", "steps[1].reach", hoststate.ExpectedZeroFalse,
-		"command_loadable_without_schema requires Status(command) == Loadable; "+loaderReach)
 	tracker.ExpectZeroRuleBranch("TOOL_ACTION_IN_TEXT", "steps[1].reach", hoststate.ExpectedZeroFalse,
 		"text_action_loadable_tools contains only targets with Status == Loadable; "+loaderReach)
 	tracker.ExpectZeroRuleBranch("TOOL_COMMAND_OPERATION", "steps[0].reach", hoststate.ExpectedZeroFalse,

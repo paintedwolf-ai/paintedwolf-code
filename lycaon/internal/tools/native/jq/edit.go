@@ -1,57 +1,15 @@
 package jq
 
 import (
-	"context"
-	"errors"
-
 	"github.com/itchyny/gojq"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools/native/docedit"
-	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
-
-// EditRequest is one jq transformation of a structured document's text.
-type EditRequest struct {
-	// Path names the source in rejections.
-	Path   string
-	Format string
-	Query  string
-	Text   string
-	// Variables are the program's named values.
-	Variables []Variable
-}
 
 // Output is one result of a jq program and the document it came from, or a
 // negative Input for a value of no document.
 type Output struct {
 	Value any
 	Input int
-}
-
-// Edit runs query over the document and changes the text where the results
-// differ from the input. It never writes; the caller lands the text. quote
-// spells the texts that have to stay recognizable in the file, or is nil.
-func Edit(ctx context.Context, req EditRequest, quote docedit.Quoter) (string, error) {
-	doc, err := OpenDocument(req.Path, req.Format, req.Text)
-	if err != nil {
-		return "", err
-	}
-	doc.SpellWith(quote)
-	program, err := CompileProgram(req.Query, ProgramOptions{Variables: req.Variables})
-	if err != nil {
-		return "", safecmd.Reject(policycode.JqQueryInvalid, map[string]any{
-			"query": req.Query, "detail": err.Error(),
-		})
-	}
-	inputs, err := doc.Inputs()
-	if err != nil {
-		return "", err
-	}
-	found, err := runEditQuery(ctx, program, inputs, req)
-	if err != nil {
-		return "", err
-	}
-	return doc.Apply(req.Query, inputs, found)
 }
 
 // Inputs are the documents as a jq program is given them.
@@ -132,38 +90,6 @@ func plainValue(v *docedit.Value) (*docedit.Value, error) {
 		return nil, err
 	}
 	return resultValue(input)
-}
-
-// runEditQuery keeps every result; a stream past the scan cap is refused
-// rather than written short.
-func runEditQuery(ctx context.Context, program *Program, inputs []any, req EditRequest) ([]Output, error) {
-	caps := safecmd.JQCaps()
-	runCtx, cancel := caps.WithTimeout(ctx)
-	defer cancel()
-	var results []Output
-	for i, input := range inputs {
-		halt, err := program.Run(runCtx, input, func(v any) error {
-			if len(results) >= safecmd.JQScanCap {
-				return safecmd.Reject(policycode.JqEditStreamCap, map[string]any{"path": req.Path, "cap": safecmd.JQScanCap})
-			}
-			results = append(results, Output{Value: v, Input: i})
-			return nil
-		})
-		if runCtx.Err() != nil && ctx.Err() == nil {
-			return nil, safecmd.Reject(policycode.JqTimeout, map[string]any{"query": req.Query, "timeout_ms": caps.Timeout.Milliseconds()})
-		}
-		var queryErr *QueryError
-		if errors.As(err, &queryErr) {
-			return nil, safecmd.Reject(policycode.JqQueryError, map[string]any{"query": req.Query, "detail": queryErr.Error()})
-		}
-		if err != nil {
-			return nil, err
-		}
-		if halt != nil {
-			break
-		}
-	}
-	return results, nil
 }
 
 // YAMLRoundtrip prints query outputs with the comments, styles and number

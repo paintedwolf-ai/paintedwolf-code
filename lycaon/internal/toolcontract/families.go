@@ -13,7 +13,6 @@ type ResourcePresence struct {
 	CommandJobs bool
 	Terminals   bool
 	Pages       bool
-	HeldCalls   bool
 	Watches     bool
 }
 
@@ -63,6 +62,14 @@ func IsCatalog(name string) bool {
 func MutatesContent(name string) bool {
 	_, ok := compiledMutatesContent[strings.TrimSpace(strings.ToLower(name))]
 	return ok
+}
+
+// ReviewNameCovers reports whether a saved review rule naming ruleTool covers a
+// content change by tool. The operations that changed part of a file are
+// retired. A rule for one covers every content change, because the same change
+// now runs as another tool.
+func ReviewNameCovers(ruleTool, tool string) bool {
+	return ruleTool == tool || ClassesOf(ruleTool).Has(ClassPartialFileChange)
 }
 
 // FamilyOf returns the control family that contains name.
@@ -146,9 +153,6 @@ func Implied(presence ResourcePresence) []string {
 	if presence.Pages {
 		facts = append(facts, nativemanifest.ResourceFactPages)
 	}
-	if presence.HeldCalls {
-		facts = append(facts, nativemanifest.ResourceFactHeldCalls)
-	}
 	if presence.Watches {
 		facts = append(facts, nativemanifest.ResourceFactWatches)
 	}
@@ -202,10 +206,10 @@ func ChangesFiles(name string) bool {
 // InvocationClasses are the class facts published for one invoked tool. OAR
 // facts and workflow conditions both read them, so the two always agree.
 type InvocationClasses struct {
-	Task, Delegation, State, Handoff bool
-	Python, Program                  bool
-	PayloadChunkable                 bool
-	ChangesFiles                     bool
+	Task, Delegation, State bool
+	Python, Program         bool
+	PayloadChunkable        bool
+	ChangesFiles            bool
 }
 
 // InvocationClassesOf derives the class facts of name from its contract and
@@ -220,7 +224,6 @@ func InvocationClassesOf(name string) InvocationClasses {
 	}
 	if contract, ok := Lookup(strings.TrimSpace(strings.ToLower(name))); ok {
 		out.State = contract.Owner == OwnerWorkflowState
-		out.Handoff = contract.Owner == OwnerHandoff
 		out.PayloadChunkable = contract.ChunkablePayload
 		out.ChangesFiles = contract.Supports(CapabilityFileChange)
 	}

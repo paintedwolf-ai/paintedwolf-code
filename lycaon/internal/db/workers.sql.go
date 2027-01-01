@@ -593,7 +593,7 @@ func (q *Queries) GetLatestWorkerRound(ctx context.Context, workerID string) (Wo
 }
 
 const getLatestWorkerWorkspacePreparation = `-- name: GetLatestWorkerWorkspacePreparation :one
-SELECT worker_id, generation, source_result_id, preparation_ref,
+SELECT worker_id, generation, source_result_id, base_result_id, preparation_ref,
        binding_generation, operation_id, created_at, start_left_out, lost_round_job_id, lost_lane_ref
 FROM worker_workspace_preparations WHERE worker_id = ? ORDER BY generation DESC LIMIT 1
 `
@@ -605,6 +605,7 @@ func (q *Queries) GetLatestWorkerWorkspacePreparation(ctx context.Context, worke
 		&i.WorkerID,
 		&i.Generation,
 		&i.SourceResultID,
+		&i.BaseResultID,
 		&i.PreparationRef,
 		&i.BindingGeneration,
 		&i.OperationID,
@@ -1583,15 +1584,16 @@ func (q *Queries) InsertWorkerStop(ctx context.Context, arg InsertWorkerStopPara
 
 const insertWorkerWorkspacePreparation = `-- name: InsertWorkerWorkspacePreparation :exec
 INSERT INTO worker_workspace_preparations (
-    worker_id, generation, source_result_id, preparation_ref,
+    worker_id, generation, source_result_id, base_result_id, preparation_ref,
     binding_generation, operation_id, created_at, start_left_out, lost_round_job_id, lost_lane_ref
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkerWorkspacePreparationParams struct {
 	WorkerID          string         `json:"worker_id"`
 	Generation        int64          `json:"generation"`
 	SourceResultID    sql.NullString `json:"source_result_id"`
+	BaseResultID      string         `json:"base_result_id"`
 	PreparationRef    string         `json:"preparation_ref"`
 	BindingGeneration int64          `json:"binding_generation"`
 	OperationID       string         `json:"operation_id"`
@@ -1606,6 +1608,7 @@ func (q *Queries) InsertWorkerWorkspacePreparation(ctx context.Context, arg Inse
 		arg.WorkerID,
 		arg.Generation,
 		arg.SourceResultID,
+		arg.BaseResultID,
 		arg.PreparationRef,
 		arg.BindingGeneration,
 		arg.OperationID,

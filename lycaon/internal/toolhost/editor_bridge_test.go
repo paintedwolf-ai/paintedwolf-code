@@ -59,7 +59,7 @@ func (s *pythonEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, edit 
 		}
 		doc.Revision++
 		doc.Text = edit.Content
-		doc.Dirty = false
+		doc.IsItsFile = true
 		s.applied++
 		return tools.EditorDocumentApplied{Document: *doc, Saved: true}, nil
 	}
@@ -108,6 +108,16 @@ func (*pythonEditorDocsStub) RetainRevision(context.Context, string, string, int
 func (*pythonEditorDocsStub) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
 	return nil
 }
+func (s *pythonEditorDocsStub) DraftFile(_ context.Context, _, documentID string, revision int64) (tools.EditorDraftFile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, doc := range s.docs {
+		if doc.ID == documentID && (revision == 0 || doc.Revision == revision) {
+			return tools.EditorDraftFile{Document: *doc, Content: doc.Text, Bytes: []byte(doc.Text)}, nil
+		}
+	}
+	return tools.EditorDraftFile{}, tools.ErrEditorDocumentMoved
+}
 func (*pythonEditorDocsStub) SaveForAgentLaunch(context.Context, string, sourcebranch.ID, tools.EditorAgentCall, func(string, int64) bool) (tools.EditorLaunchSave, error) {
 	return tools.EditorLaunchSave{}, nil
 }
@@ -151,7 +161,6 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 			Path:     "draft.txt",
 			Revision: 5,
 			Text:     "unsaved-buffer-v1\n",
-			Dirty:    true,
 		}
 
 		out := &tools.ToolInvocationOut{}
@@ -210,12 +219,12 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 
 		docs := newPythonEditorDocsStub()
 		docs.docs["r1/empty.txt"] = &tools.EditorDocumentText{
-			ID:       "doc-empty",
-			RootID:   "r1",
-			Path:     "empty.txt",
-			Revision: 1,
-			Text:     "",
-			Absent:   false,
+			ID:        "doc-empty",
+			RootID:    "r1",
+			Path:      "empty.txt",
+			Revision:  1,
+			Text:      "",
+			IsItsFile: true,
 		}
 		docs.docs["r1/absent.txt"] = &tools.EditorDocumentText{
 			ID:       "doc-absent",
@@ -294,7 +303,6 @@ func TestEditorBridgeA16ConflictAndPublicationError(t *testing.T) {
 					Path:     "draft.txt",
 					Revision: 3,
 					Text:     "user-v1\n",
-					Dirty:    true,
 				}
 				out := &tools.ToolInvocationOut{}
 				tc := tools.ToolContext{
@@ -444,7 +452,7 @@ func (s *replayingEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, ed
 		}
 		doc.Revision++
 		doc.Text = edit.Content
-		doc.Dirty = false
+		doc.IsItsFile = true
 		doc.Absent = false
 		s.docs[k] = doc
 		doc.BaseSHA256 = pythondocuments.SHA256Hex([]byte(doc.Text))

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/indexwatch"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -49,7 +50,7 @@ type RunOutcome struct {
 	LeftRunning int
 	// SettledProcesses counts live processes the host ended when the launch
 	// settled after the command's own process exited.
-	SettledProcesses int
+	SettledProcesses osprocess.Ended
 	IO               hostcmd.IOParams
 	Terminal         *bgprocess.PTYCaptureResult
 	// Cwd is the repo-relative process Dir ("." = root).
@@ -180,6 +181,7 @@ func runCommandForeground(
 	req := hostcmd.Request{
 		Launch:     agentCommandLaunch(tctx, toolName, confinement, bound.lease, cmdKey),
 		ProjectDir: cwd,
+		RootID:     tctx.FolderID(cwd),
 		ProfileID:  profile,
 		Stages:     stages,
 		IOParams:   ioParams,
@@ -525,6 +527,11 @@ func rejectPwdEnvMismatch(tctx tools.ToolContext, args map[string]any, canonical
 			"pwd":     pwd,
 		},
 	}
+}
+
+// commandFolder places a command for the removal of attached folders.
+func commandFolder(tctx tools.ToolContext, dir string) bgprocess.Folder {
+	return bgprocess.Folder{RootID: tctx.FolderID(dir), Dir: dir}
 }
 
 // commandDirDisplay renders a process directory in command display form:

@@ -8,6 +8,7 @@ import type {
   WorkerSummaryStatus,
   WorkerTask,
 } from "../../api/types.ts";
+import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import { allWorkerStatuses, allWorkerSummaryStatuses } from "../../api/enum-registries.ts";
 import {
   BRIEFING_DEBOUNCE_MS,
@@ -105,7 +106,11 @@ function liveWorker(job: WorkerHistoryRound, fields: Partial<WorkerTask> = {}): 
   };
 }
 
-function renderDrawer(worker: WorkerTask, response: WorkerHistoryResponse) {
+function renderDrawer(
+  worker: WorkerTask,
+  response: WorkerHistoryResponse,
+  rootRefs: ResolveProjectRoot[] = [{ id: "root-1", path: "/repo", is_primary: true }],
+) {
   setLycaonClientForTest({ getWorkerHistory: vi.fn().mockResolvedValue(response) } as never);
   return render(() => (
     <ChatDestinationScope destination={{ projectId: "proj-other", sessionId: "other-active-chat" }}>
@@ -114,7 +119,7 @@ function renderDrawer(worker: WorkerTask, response: WorkerHistoryResponse) {
         workers={[worker]}
         appStore={createAppStore()}
         projectDir="/repo"
-        rootRefs={[{ id: "root-1", path: "/repo", is_primary: true }]}
+        rootRefs={rootRefs}
       />
     </ChatDestinationScope>
   ));
@@ -205,6 +210,24 @@ describe("History round entry actions", () => {
     await waitFor(() => {
       expect(openSink).toHaveBeenCalledWith(expect.objectContaining({ projectId: "proj-1", rootId: "root-1", path: "src/config.ts" }));
     });
+  });
+
+  it("opens a bare changed path in the chat's own folder and a labelled one in its folder", async () => {
+    const changed = round(1, { result: { summary: "", change_report: { changed_paths: ["src/config.ts", "@web/src/config.ts"] } } });
+    renderDrawer(liveWorker(changed, { workspace_root_id: "root-2" }), history([changed]), [
+      { id: "root-1", path: "/web", label: "web", is_primary: true },
+      { id: "root-2", path: "/api", label: "api", is_primary: false },
+    ]);
+    const buttons = await screen.findAllByTestId("worker-changed-path-add-to-chat");
+    buttons.forEach((button) => fireEvent.click(button));
+    expect(addToChatSpy.mock.calls.map(([file]) => file.rootId)).toEqual(["root-2", "root-1"]);
+  });
+
+  it("offers no file actions for a changed path of a folder that was removed", async () => {
+    const changed = round(1, { result_disposition: "landed", result: { summary: "", change_report: { changed_paths: ["src/config.ts"] } } });
+    renderDrawer(liveWorker(changed, { workspace_root_id: "root-removed" }), history([changed]));
+    const path = await screen.findByTestId("worker-changed-path");
+    expect(within(path).queryAllByRole("button")).toEqual([]);
   });
 
   it("offers the reviewed checkpoint per round with distinct live vs historical job IDs and settles in one mount", async () => {

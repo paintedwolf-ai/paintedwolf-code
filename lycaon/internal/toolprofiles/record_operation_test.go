@@ -7,13 +7,12 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 )
 
 func TestReservationGrantOnlyAppliesToItsRow(t *testing.T) {
 	const op = "path_reservations.reserve"
-	const tool = toolcontract.ToolHandoffReserve
+	const tool = "handoff_reserve"
 	for _, tc := range []struct {
 		tool, operation string
 		deny            bool
@@ -23,7 +22,7 @@ func TestReservationGrantOnlyAppliesToItsRow(t *testing.T) {
 		{tool, op, false, false, true},
 		{tool, "", false, false, false},
 		{tool, "path_reservations.release", false, false, false},
-		{toolcontract.ToolHandoffRelease, op, false, false, false},
+		{"handoff_release", op, false, false, false},
 		{tool, op, true, false, false},
 		{tool, op, false, true, false},
 	} {

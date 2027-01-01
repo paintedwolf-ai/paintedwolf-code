@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
@@ -19,32 +18,30 @@ import (
 const editorDocumentRetries = 3
 
 // Mutations start from the text delivered to the agent, within the mutation
-// budget so every replaced state stays retained and restorable. The returned
-// source revision comes from the same single reading as the text.
-func loadAgentSourceText(ctx context.Context, tool string, tctx tools.ToolContext, resolved projectpaths.Resolved) (sourceview.Text, toolcontract.ExecutionRevision, error) {
+// budget so every replaced state stays retained and restorable.
+func loadAgentSourceText(ctx context.Context, tool string, tctx tools.ToolContext, resolved projectpaths.Resolved) (sourceview.Text, error) {
 	st, err := sourceview.LoadText(ctx, tool, sourceview.AccessMutate, tctx, resolved)
 	if err != nil {
-		return sourceview.Text{}, toolcontract.ExecutionRevision{}, err
+		return sourceview.Text{}, err
 	}
 	if st.Editor == nil {
-		return st, textSourceRevision(resolved, st), nil
+		return st, nil
 	}
 	documents, _, ok := sourceview.DocumentsFor(tctx, resolved)
 	if !ok {
-		return sourceview.Text{}, toolcontract.ExecutionRevision{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentChanging, Data: map[string]any{"path": resolved.DisplayPath}}
+		return sourceview.Text{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentChanging, Data: map[string]any{"path": resolved.DisplayPath}}
 	}
 	base, err := documents.AgentReadBase(ctx, tctx.Identity.ProjectID, tctx.Identity.SessionID, st.Editor.ID, tctx.Source.EditorReadBases)
 	if errors.Is(err, tools.ErrEditorReadRequired) {
-		return sourceview.Text{}, toolcontract.ExecutionRevision{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentReadRequired, Data: map[string]any{"path": resolved.DisplayPath, "document_id": st.Editor.ID}}
+		return sourceview.Text{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentReadRequired, Data: map[string]any{"path": resolved.DisplayPath, "document_id": st.Editor.ID}}
 	}
 	if err != nil && base.ID == "" {
-		return sourceview.Text{}, toolcontract.ExecutionRevision{}, err
+		return sourceview.Text{}, err
 	}
 	if !base.ReadWhole {
-		return sourceview.Text{}, toolcontract.ExecutionRevision{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentReadRequired, Data: map[string]any{"path": resolved.DisplayPath, "document_id": base.ID}}
+		return sourceview.Text{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentReadRequired, Data: map[string]any{"path": resolved.DisplayPath, "document_id": base.ID}}
 	}
-	agentText := sourceview.Text{Content: base.Text, Editor: &base}
-	return agentText, textSourceRevision(resolved, agentText), nil
+	return sourceview.Text{Content: base.Text, Editor: &base}, nil
 }
 
 // landing reports where an edit's bytes ended up.
@@ -155,15 +152,12 @@ func landEditedText(ctx context.Context, tctx tools.ToolContext, tool string, re
 	}
 	edit.ReviewedRevision = preview.Before.Revision
 	applied, err := documents.ApplyAgentEdit(ctx, tctx.Identity.ProjectID, edit)
+	keepEditorReservation(tctx, resolved.Abs, err)
 	if err != nil {
 		return landing{}, err
 	}
 	delivery.Commit(ctx)
 	applied.Document.ReadWhole = true
-	if toolcontract.IsClass(tool, toolcontract.ClassPartialFileChange) {
-		applied.Document.ReadWhole = st.Editor.ReadWhole
-		applied.Document.ReadSpans = st.Editor.ReadSpans
-	}
 	readEdit := edit
 	readEdit.Content = proposal.Authored
 	documents.AdvanceAgentRead(tctx.Identity.ProjectID, tctx.Identity.SessionID, tctx.Source.EditorReadBases, readEdit, applied.Document)
@@ -228,6 +222,7 @@ func ApplyReviewedDocumentEdit(ctx context.Context, tctx tools.ToolContext, docu
 		return preview, tools.EditorDocumentApplied{}, err
 	}
 	applied, err := documents.ApplyAgentEdit(ctx, tctx.Identity.ProjectID, edit)
+	keepEditorReservation(tctx, target.Abs, err)
 	if err != nil {
 		return preview, tools.EditorDocumentApplied{}, err
 	}
@@ -261,6 +256,14 @@ func PreviewDocumentEdit(ctx context.Context, tctx tools.ToolContext, documents 
 		return tools.FileChange{}, changeRefused(err)
 	}
 	return editorFileChange(tctx, target, preview), nil
+}
+
+// keepEditorReservation keeps the file reserved unless the document moved on,
+// which applies nothing.
+func keepEditorReservation(tctx tools.ToolContext, path string, err error) {
+	if !errors.Is(err, tools.ErrEditorDocumentMoved) {
+		keepWorkerReservation(tctx, path)
+	}
 }
 
 func editorFileChange(tctx tools.ToolContext, target DocumentEditTarget, preview tools.EditorDocumentPreview) tools.FileChange {

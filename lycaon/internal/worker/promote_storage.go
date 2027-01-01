@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -51,37 +52,42 @@ func (s *MergeService) lockPromotion(ctx context.Context, task *api.WorkerTask) 
 // Shipped builds could use a path key even for a project with an ID.
 // The project may since have moved. Check every possible store and both
 // formats before allowing the first rollback to change a file.
-func (s *MergeService) recoverLanding(ctx context.Context, task *api.WorkerTask, jobID string) error {
+func (s *MergeService) landingJournal(ctx context.Context, task *api.WorkerTask, jobID string) (string, error) {
 	current, err := s.hostDataDirFor(task)
 	if err != nil {
-		return err
+		return "", err
 	}
 	dirs, err := project.PathKeyedHostDataDirs(s.DataDir)
 	if err != nil {
-		return err
+		return "", err
 	}
 	var journal string
 	for _, dir := range append(dirs, current) {
 		if err := ctx.Err(); err != nil {
-			return err
+			return "", err
 		}
 		if dir == journal {
 			continue
 		}
 		found, err := inspectPromotionJournal(dir, jobID)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if !found {
 			continue
 		}
 		if journal != "" {
-			return fmt.Errorf("multiple promotion journals for %s", jobID)
+			return "", fmt.Errorf("multiple promotion journals for %s", jobID)
 		}
 		journal = dir
 	}
-	if journal == "" {
-		return nil
+	return journal, nil
+}
+
+func (s *MergeService) recoverLanding(ctx context.Context, task *api.WorkerTask, jobID string) error {
+	journal, err := s.landingJournal(ctx, task, jobID)
+	if err != nil || journal == "" {
+		return err
 	}
 	roots := s.taskRootRefs(ctx, task)
 	if len(roots) == 0 {
@@ -92,6 +98,25 @@ func (s *MergeService) recoverLanding(ctx context.Context, task *api.WorkerTask,
 		return fmt.Errorf("promotion journal for %s disappeared", jobID)
 	}
 	return err
+}
+
+// inspectLanding reports what a crash left of a job's landing. It changes
+// nothing.
+func (s *MergeService) inspectLanding(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) checkpoint.TransactionRemains {
+	journal, err := s.landingJournal(ctx, task, task.ID)
+	if err != nil || journal == "" {
+		return checkpoint.TransactionRemains{Blocked: err}
+	}
+	return inspectPromoteTransaction(journal, task.ID, PromoteRootsForTask(task, roots), task)
+}
+
+// removeLandingRecord drops the journal of a job whose end is recorded.
+func (s *MergeService) removeLandingRecord(ctx context.Context, task *api.WorkerTask) error {
+	journal, err := s.landingJournal(ctx, task, task.ID)
+	if err != nil || journal == "" {
+		return err
+	}
+	return removePromoteRecords(journal, task.ID)
 }
 
 // promotionEntry distinguishes absence from a redirected or unreadable

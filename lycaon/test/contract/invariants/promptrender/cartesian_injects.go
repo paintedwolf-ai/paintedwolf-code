@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -148,12 +147,15 @@ func runCoordinatorInjectRenders(
 	now := time.Date(2026, 8, 1, 14, 0, 0, 0, time.UTC)
 	jobsBoth := []bgprocess.JobSnapshot{
 		{Handle: "cmd-run", Mode: bgprocess.JobModeAwaited, OriginTool: "command", StartedAt: now.Add(-30 * time.Second), Timeout: 2 * time.Minute, Stages: []hostcmd.StageResult{{Command: "git status"}}},
-		{Handle: "cmd-exit", Mode: bgprocess.JobModeBackground, OriginTool: "verify", StartedAt: now.Add(-2 * time.Minute), Exited: true, ExitCode: 1, Refusals: new(2)},
+		{Handle: "cmd-exit", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: now.Add(-2 * time.Minute), Exited: true, ExitCode: 1, Refusals: new(2)},
 		{Handle: "cmd-clean", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: now.Add(-1 * time.Minute), Exited: true, ExitCode: 0, Refusals: new(0)},
 		{Handle: "cmd-lost", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: now.Add(-1 * time.Minute), Exited: true, ExitCode: 1},
 	}
-	heldRunning := []heldcall.Running{{Handle: "held-1", Tool: "ask_user", Elapsed: 15 * time.Second}}
 
+	workerStates, err := workerStateRows()
+	if err != nil {
+		return err
+	}
 	firstOfReader := map[int]bool{}
 	for _, i := range distinctReaderIndexes(len(cReps), func(i int) prompts.Reader { return cReps[i].auth.Reader }) {
 		firstOfReader[i] = true
@@ -161,26 +163,18 @@ func runCoordinatorInjectRenders(
 	for idx, cr := range cReps {
 		resolveNamed := resolver.forCoordinatorState(cr.state)
 
-		// command-jobs: running, exited and held; exited only; running only.
+		// command-jobs: running and exited; exited only; running only.
 		jobSets := [][]bgprocess.JobSnapshot{jobsBoth, jobsBoth[1:], jobsBoth[:1]}
-		// Live jobs and held calls project their control tools onto the turn.
-		jobAuths := map[bool]hoststate.TurnAuthority{}
+		// Live jobs project their control tools onto the turn.
+		jobAuth, err := hoststate.FreezeTurnAuthorityWithResources(ctx, cr.state, toolcontract.ResourcePresence{CommandJobs: true})
+		if err != nil {
+			return err
+		}
 		for jIdx, jobs := range jobSets {
-			var held []heldcall.Running
-			if jIdx == 0 {
-				held = heldRunning
-			} else if !firstOfReader[idx] {
+			if jIdx > 0 && !firstOfReader[idx] {
 				continue
 			}
-			jobAuth, ok := jobAuths[len(held) > 0]
-			if !ok {
-				a, err := hoststate.FreezeTurnAuthorityWithResources(ctx, cr.state, toolcontract.ResourcePresence{CommandJobs: true, HeldCalls: len(held) > 0})
-				if err != nil {
-					return err
-				}
-				jobAuth, jobAuths[len(held) > 0] = a, a
-			}
-			cmdBlock := inject.RenderCommandJobsBlock(ctx, injRenderer, jobAuth.Reader, jobAuth.Schemas["wait"], "sess-inj", jobs, held, now, "coordinator")
+			cmdBlock := inject.RenderCommandJobsBlock(ctx, injRenderer, jobAuth.Reader, jobAuth.Schemas["wait"], "sess-inj", jobs, now, "coordinator")
 			if cmdBlock != "" {
 				sum.InjectAndGuidanceCount++
 				lbl := "inject/command-jobs (" + cr.state.ID + ")"
@@ -197,9 +191,9 @@ func runCoordinatorInjectRenders(
 				WorkersOmitted: 2,
 				Workers: workerroster.Roster{Rows: []workerroster.Row{
 					{
-						Name: "w-deliv", Agent: "implementer", ScopeMode: "write", WorkspaceState: "overlay",
+						Name: "w-deliv", Agent: "implementer", ScopeMode: "write", WorkspaceState: api.WorkerRosterWorkspaceStateRetained,
 						State: api.WorkerStateDelivered, About: "Fix bug",
-						Result:       &workerroster.Result{Handle: "res-1", Status: "complete", Disposition: "pending"},
+						Result:       &workerroster.Result{Handle: "res-1", Status: "complete", Disposition: string(api.WorkerResultShelved)},
 						ShelveReason: "superseded",
 						Changed:      workerroster.Paths{Shown: []string{"a.go", "b.go"}, Omitted: 1},
 						Read:         workerroster.Paths{Shown: []string{"a.go", "c.go"}, Omitted: 1},
@@ -233,6 +227,8 @@ func runCoordinatorInjectRenders(
 		}
 		// P9 axis: every unique operation set returned by workerstate.DeriveResult × earlier unresolved count (0, 1, 3).
 		tsInputs = append(tsInputs, p9TurnStateMatrixInputs(cr.auth.Reader)...)
+		tsInputs = append(tsInputs, inject.TurnStateInjectInput{Reader: cr.auth.Reader, Workers: workerStates})
+		tsInputs = append(tsInputs, unreadableRosterInputs(cr.auth.Reader)...)
 		for tIdx, tsIn := range tsInputs {
 			if tIdx > 0 && !firstOfReader[idx] {
 				continue

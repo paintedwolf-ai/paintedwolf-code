@@ -107,7 +107,7 @@ func isProgramObservationTool(tool string) bool {
 	if family, ok := toolcontract.FamilyOf(tool); ok && family == toolcontract.FamilyCommandJob {
 		return true
 	}
-	return toolcontract.ProgramResultTool(tool) || toolcontract.IsRetiredJob(tool)
+	return toolcontract.StoredProgramResultTool(tool)
 }
 
 func formatProgramObservation(receipt *api.CommandProgramReceipt, content string) string {
@@ -187,20 +187,19 @@ type ProgramPublicationKey struct {
 type ProgramProvenanceTarget struct {
 	SessionID     string
 	ChatSessionID string
-	ProjectDir    string
 }
 
 // AnnouncedUnpackFile records a file an archive extraction is about to write
 // together with its pre-extraction disk identity so recovery only records
 // origins for files that were actually created or replaced.
 type AnnouncedUnpackFile struct {
-	AbsPath            string   `json:"abs_path"`
-	Path               string   `json:"path"`
-	URLs               []string `json:"urls"`
-	PreExists          bool     `json:"pre_exists,omitempty"`
-	PreDevIno          string   `json:"pre_dev_ino,omitempty"`
-	PreSize            int64    `json:"pre_size,omitempty"`
-	PreModTimeUnixNano int64    `json:"pre_mod_time_unix_nano,omitempty"`
+	AbsPath            string     `json:"abs_path"`
+	File               OriginFile `json:"-"`
+	URLs               []string   `json:"urls"`
+	PreExists          bool       `json:"pre_exists,omitempty"`
+	PreDevIno          string     `json:"pre_dev_ino,omitempty"`
+	PreSize            int64      `json:"pre_size,omitempty"`
+	PreModTimeUnixNano int64      `json:"pre_mod_time_unix_nano,omitempty"`
 }
 
 // ProgramHTTPProvenance describes external HTTP deliveries and file-custody writes
@@ -227,7 +226,7 @@ func (p ProgramHTTPProvenance) WriteID() string {
 
 // FileOrigin records outside content even when its address is unknown.
 type FileOrigin struct {
-	Path string
+	File OriginFile
 	// Folder extends the origin to everything in the folder that has no nearer one.
 	Folder bool
 	// External marks content from outside the workspace even when no URL is named.
@@ -254,7 +253,7 @@ func (o FileOrigin) Content() ExternalContent {
 // command program for sessionID, stamping CoversUpTo on local ("no origin")
 // records from ObservedCustodySeqs[sessionID] so readers never let them cover
 // a concurrent newer origin record.
-func BuildProgramProvenanceRecordsForSession(roots CitationRoots, sessionID string, prov ProgramHTTPProvenance) []Record {
+func BuildProgramProvenanceRecordsForSession(sessionID string, prov ProgramHTTPProvenance) []Record {
 	var recs []Record
 	if prov.UntrustedContent || len(prov.ObservedURLs) > 0 {
 		rec := programHTTPRecord(prov, prov.ObservedURLs)
@@ -263,7 +262,7 @@ func BuildProgramProvenanceRecordsForSession(roots CitationRoots, sessionID stri
 	}
 	shared := map[string]int{}
 	for _, origin := range prov.Origins {
-		id := custodyIdentity(roots, origin.Path)
+		id := origin.File.identityFor(sessionID)
 		var covers *int
 		coversKey := ""
 		if sessionID != "" && origin.ObservedCustodySeqs != nil {
