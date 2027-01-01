@@ -51,6 +51,8 @@ func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
 	installed := installedBindingArrays(prog, res)
 	keys := make(map[*ssa.Global]string)
 	published := make(map[*ssa.Global]bool)
+	tables := make(map[*ssa.Global][]string)
+	keyTables := make(map[*ssa.Global]bool)
 	for fn := range res.Reachable {
 		providers := map[ssa.Value]*providedEntry{}
 		for _, b := range fn.Blocks {
@@ -71,6 +73,13 @@ func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
 						if key, name := declaredFactKey(in, prog, plumbing); key != nil {
 							keys[key] = name
 						}
+						if table, names := tableNames(in); table != nil {
+							tables[table] = names
+						}
+					}
+				case *ssa.MapUpdate:
+					if table := keyTable(in); !declaring && table != nil {
+						keyTables[table] = true
 					}
 				case *ssa.Call:
 					if key := publishedFactKey(in, installed); !declaring && key != nil {
@@ -93,6 +102,11 @@ func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
 		if published[key] {
 			flow.flows[name] = true
 			flow.providers[name] = true
+		}
+	}
+	for table := range keyTables {
+		for _, name := range tables[table] {
+			flow.observations[name] = true
 		}
 	}
 	flow.registeredProviders(prog, res)
@@ -150,7 +164,7 @@ func (f productFlow) scan(instr ssa.Instruction, declaring bool) {
 				if strings.HasPrefix(key, factNamespace) {
 					f.providers[key] = true
 				}
-				if m, ok := in.Map.Type().Underlying().(*types.Map); ok && types.Identical(m.Elem(), types.Universe.Lookup("any").Type()) {
+				if observationMap(in.Map) {
 					f.observations[key] = true
 				}
 			}
@@ -318,6 +332,53 @@ func stringConst(v ssa.Value) (string, bool) {
 	}
 	s := constant.StringVal(c.Value)
 	return s, strings.TrimSpace(s) != ""
+}
+
+// tableNames returns a package's map and the constant strings that its literal maps to.
+func tableNames(store *ssa.Store) (*ssa.Global, []string) {
+	global, ok := store.Addr.(*ssa.Global)
+	if !ok {
+		return nil, nil
+	}
+	literal, ok := store.Val.(*ssa.MakeMap)
+	if !ok {
+		return nil, nil
+	}
+	var names []string
+	for _, use := range *literal.Referrers() {
+		if entry, ok := use.(*ssa.MapUpdate); ok && entry.Map == literal {
+			if name, ok := stringConst(entry.Value); ok {
+				names = append(names, name)
+			}
+		}
+	}
+	return global, names
+}
+
+// keyTable returns the package map whose value names the observation that update records.
+func keyTable(update *ssa.MapUpdate) *ssa.Global {
+	if !observationMap(update.Map) {
+		return nil
+	}
+	key := update.Key
+	if found, ok := key.(*ssa.Extract); ok && found.Index == 0 {
+		key = found.Tuple
+	}
+	lookup, ok := key.(*ssa.Lookup)
+	if !ok {
+		return nil
+	}
+	load, ok := lookup.X.(*ssa.UnOp)
+	if !ok || load.Op != token.MUL {
+		return nil
+	}
+	table, _ := load.X.(*ssa.Global)
+	return table
+}
+
+func observationMap(m ssa.Value) bool {
+	t, ok := m.Type().Underlying().(*types.Map)
+	return ok && types.Identical(t.Elem(), types.Universe.Lookup("any").Type())
 }
 
 // The string in a generated FactKey initializer is a declaration. Only count
