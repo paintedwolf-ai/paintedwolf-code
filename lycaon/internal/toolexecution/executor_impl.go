@@ -60,7 +60,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 				err = e.Rejections.settleReject(ctx, qualifiedName, tc.Identity.Agent, args, capabilityrequest.SocketResolveReject(socketErr))
 			}
 		}
-		err = e.Rejections.renderUnrenderedReject(qualifiedName, err)
+		err = e.Rejections.renderUnrenderedReject(ctx, qualifiedName, err)
 		if tc.Effects.Out != nil && ingestion.IsMCPToolName(qualifiedName) {
 			tc.Effects.Out.Facts.ProviderErrorCode = oar.MCPMachineErrorCode(err)
 		}
@@ -182,7 +182,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 			}
 		}
 		// Subsystem-owner output survives this failure.
-		return out, e.Rejections.renderReject(tr)
+		return out, e.Rejections.renderReject(ctx, tr)
 	}
 	observePostExecutionAuthorityEffectWEA(ctx, tc)
 	return out, nil

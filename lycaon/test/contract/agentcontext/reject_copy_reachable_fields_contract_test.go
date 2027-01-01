@@ -104,7 +104,7 @@ func TestCommandSurfaceRejectRoutesStayInsideTheirSelector(t *testing.T) {
 				data = map[string]any{}
 			}
 			data["tool"] = tool
-			if _, err := formatter.Format(rej.Code.String(), data); err != nil {
+			if _, err := formatter.Format(t.Context(), rej.Code.String(), data); err != nil {
 				violations = append(violations, fmt.Sprintf(
 					"%s routes %q to %s, which does not render: %v", label, tool, rej.Code, err))
 			}

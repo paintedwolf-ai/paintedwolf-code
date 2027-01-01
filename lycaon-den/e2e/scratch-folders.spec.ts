@@ -1,5 +1,4 @@
 import { expect, type Locator } from "@playwright/test";
-import type { WorkerTask } from "../src/api/types.ts";
 import { apiJson, bootstrapChatSession, sendChatPrompt, settledChatSessionId, webE2e } from "./helpers.ts";
 import { manualHarnessTools } from "./manual-harness-tools.ts";
 
@@ -27,23 +26,19 @@ webE2e("Files shows the chat's scratch and each worker's own", async ({ page, re
       command: "mkdir -p $scratch/clone/src && echo lead > $scratch/clone/src/report.md",
     }));
     await expect(folder("@scratch")).toHaveCount(1);
-    await coordinator.completed(await coordinator.invoke("update_progress", { replace: [{ label: "Write scratch files" }] }));
+    await coordinator.insert("plan", { label: "Write scratch files" });
     for (const name of WORKERS) {
-      await coordinator.completed(await coordinator.invoke("task", {
+      const { child_session_id } = await coordinator.startWorker(project.id, {
         agent_type: "implementer", name, scope: { mode: "write" },
-        brief: { goal: "Write one scratch file.", done_when: ["The file holds one line."] },
-      }));
-      let childSessionId: string | undefined;
-      await expect.poll(async () => {
-        const { workers } = await apiJson<{ workers: WorkerTask[] }>(request, "GET", `/v1/workers?project_id=${project.id}&session_id=${sessionId}`);
-        return childSessionId = workers.find((worker) => worker.worker_name === name)?.child_session_id;
-      }, { timeout: 30_000 }).toBeTruthy();
-      const worker = manualHarnessTools(request, childSessionId!);
-      await worker.completed(await worker.invoke("command", { command: `echo ${name} > $scratch/report.md` }));
-      await worker.completed(await worker.invoke("complete_leg", {
-        leg_status: "complete", brief: "Wrote one scratch file.",
+        brief: { goal: "Write one scratch file and one result file.", done_when: ["Each file holds one line."] },
+      });
+      const worker = manualHarnessTools(request, child_session_id!);
+      await worker.run(`echo ${name} > $scratch/report.md && echo ${name} > result-${name}.txt`);
+      await worker.insert("deliveries", {
+        leg_status: "complete", summary: "Wrote one scratch file and one result file.",
         verification: { method: "inspection", reason: "The command succeeded." },
-      }));
+      });
+      await coordinator.settleWorker(project.id, name);
     }
 
     // Only the lead's scratch is outside the project; no worker row is open yet.
@@ -66,7 +61,7 @@ webE2e("Files shows the chat's scratch and each worker's own", async ({ page, re
       await expect(page.locator(".den-files-editor__document-stage").filter({ visible: true })).toContainText(name);
       await webE2e.info().attach(name, { body: await page.screenshot(), contentType: "image/png" });
       // One worker at a time keeps each file name unique on screen.
-      await label.click();
+      await tree.getByRole("button", { name: `Collapse ${name}`, exact: true }).click();
       await expect(label).toHaveAttribute("aria-expanded", "false");
     }
   } finally {

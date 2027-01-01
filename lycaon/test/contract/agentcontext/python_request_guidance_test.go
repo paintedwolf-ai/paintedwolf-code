@@ -33,7 +33,7 @@ func TestPythonRequestGuidanceAtBothEntries(t *testing.T) {
 					vars := guidance.ScenarioVars(entry, scenario)
 					tool, _ := vars["tool"].(string)
 					seen[tool] = true
-					text, err := formatter.Format(code, vars)
+					text, err := formatter.Format(t.Context(), code, vars)
 					contractcheck.FailErr(t, "format Python guest scenario", err)
 					for _, want := range scenario.ExpectContains {
 						if !strings.Contains(text, want) {
@@ -44,7 +44,7 @@ func TestPythonRequestGuidanceAtBothEntries(t *testing.T) {
 						native := maps.Clone(vars)
 						native["tool"] = "command"
 						native["python_guest"], native["python_http_request"] = false, false
-						control, err := formatter.Format(code, native)
+						control, err := formatter.Format(t.Context(), code, native)
 						contractcheck.FailErr(t, "format native control", err)
 						distinct := false
 						for _, want := range scenario.ExpectContains {

@@ -293,11 +293,10 @@ webE2e.describe("plan full lifecycle", () => {
       const driver = manualHarnessTools(request, sessionId);
       const read = await driver.invoke("command", { command: `cat ${shellWord(blueprintPath)}` });
       await driver.completed(read);
-      const verdict = await driver.invoke("submit_verdict", {
+      await driver.insert("verdicts", {
         verdict: { verdict: "APPROVED", bullets: "Scope matches the fixture endpoint." },
         cited_evidence: [{ path: blueprintPath, line: 1 }],
       });
-      await driver.completed(verdict);
     } finally {
       await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "Harness reply." });
     }

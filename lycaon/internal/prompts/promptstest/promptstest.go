@@ -3,6 +3,7 @@ package promptstest
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 
@@ -68,6 +69,27 @@ func DatabasePrograms(reach recordrelations.Reach, programs map[string]bool, mod
 		WithDatabaseCommands(func(ctx context.Context, words []string) bool {
 			return shell.CanRun(ctx, words, reach, shell.TurnWrites{})
 		})
+}
+
+// WithRecords is a host that lists its records and folder databases and carries
+// out every record write.
+func WithRecords(host prompts.HostFacts) prompts.HostFacts {
+	host.FolderDatabase = host.RootCount > 0
+	host.RecordsDatabase = recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
+	host.RecordServices = nil
+	for _, relation := range recordrelations.All() {
+		if relation.Write == nil {
+			continue
+		}
+		service, err := recordrelations.WriteService(relation.Name)
+		if err != nil {
+			panic(err)
+		}
+		if !slices.Contains(host.RecordServices, service) {
+			host.RecordServices = append(host.RecordServices, service)
+		}
+	}
+	return host
 }
 
 // RecordsReach is StockToolReach for a turn that can query the host records

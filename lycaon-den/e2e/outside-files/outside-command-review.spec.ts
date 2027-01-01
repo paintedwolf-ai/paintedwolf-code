@@ -57,13 +57,7 @@ webE2e("outside command changes reach chat Files and Review with explicit covera
     const prompt = await apiPostPrompt(request, sessionId, { text: "Copy the project note to the outside fixture, then test observation of a second folder." });
     expect(prompt.ok(), await prompt.text()).toBeTruthy();
     const driver = manualHarnessTools(request, sessionId);
-    await driver.loadTools("command", "update_progress");
-    await driver.completed(await driver.invoke("update_progress", {
-      replace: [
-        { label: "Copy the project note" },
-        { label: "Check observation of the second folder" },
-      ],
-    }));
+    await driver.insert("plan", { label: "Copy the project note" }, { label: "Check observation of the second folder" });
     const copy = await driver.invoke("command", {
       command: `external -- sh -c 'cp -- "$1" "$2" && printf "%s\\n" "$3" >> "$2"' sh ${quotePath(file)} ${quotePath(changedPath)} ${quotePath(outsideMarker)}`,
       capability_request: { write_root: observed },

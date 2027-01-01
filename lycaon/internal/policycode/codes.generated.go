@@ -8,6 +8,7 @@ import "github.com/lycaon/lycaon/pkg/api"
 
 // Declared codes.
 var (
+	AgentLaneMismatch                           = Code{"AGENT_LANE_MISMATCH", api.ToolResultUiVisibilityBenign}
 	AmbientGroundingEscalated                   = Code{"AMBIENT_GROUNDING_ESCALATED", api.ToolResultUiVisibilityBenign}
 	AmbientUngroundedCompletion                 = Code{"AMBIENT_UNGROUNDED_COMPLETION", api.ToolResultUiVisibilityBenign}
 	ApprovalCanceled                            = Code{"approval_canceled", api.ToolResultUiVisibilityNormal}
@@ -198,6 +199,7 @@ var (
 	FetchUrlSecretWithheld                      = Code{"FETCH_URL_SECRET_WITHHELD", api.ToolResultUiVisibilityBenign}
 	FetchUrlTypeUnsupported                     = Code{"FETCH_URL_TYPE_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	FileChangeApprovalUnavailable               = Code{"FILE_CHANGE_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
+	FileChangeNotRead                           = Code{"FILE_CHANGE_NOT_READ", api.ToolResultUiVisibilityBenign}
 	FileOriginUnreadable                        = Code{"FILE_ORIGIN_UNREADABLE", api.ToolResultUiVisibilityBenign}
 	FilesLeftOut                                = Code{"FILES_LEFT_OUT", api.ToolResultUiVisibilityBenign}
 	FindPathNotFound                            = Code{"FIND_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
@@ -306,6 +308,7 @@ var (
 	MoveNotFound                                = Code{"MOVE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	MovePathDenied                              = Code{"MOVE_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	MoveSymlinkEscape                           = Code{"MOVE_SYMLINK_ESCAPE", api.ToolResultUiVisibilityBenign}
+	NotAWorker                                  = Code{"NOT_A_WORKER", api.ToolResultUiVisibilityBenign}
 	NoteReplyUnknown                            = Code{"NOTE_REPLY_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	OperationAddressedSessionOnly               = Code{"OPERATION_ADDRESSED_SESSION_ONLY", api.ToolResultUiVisibilityBenign}
 	OptionalProtectedReadWithheld               = Code{"OPTIONAL_PROTECTED_READ_WITHHELD", api.ToolResultUiVisibilityBenign}
@@ -587,6 +590,7 @@ var (
 	ToolSurveyByteClamped                       = Code{"TOOL_SURVEY_BYTE_CLAMPED", api.ToolResultUiVisibilityBenign}
 	TuiNotDriven                                = Code{"TUI_NOT_DRIVEN", api.ToolResultUiVisibilityBenign}
 	UnknownRootLabel                            = Code{"UNKNOWN_ROOT_LABEL", api.ToolResultUiVisibilityBenign}
+	UnreadChangeReplaced                        = Code{"UNREAD_CHANGE_REPLACED", api.ToolResultUiVisibilityBenign}
 	VerifyCommandUndeclared                     = Code{"VERIFY_COMMAND_UNDECLARED", api.ToolResultUiVisibilityBenign}
 	VerifyRunRelated                            = Code{"VERIFY_RUN_RELATED", api.ToolResultUiVisibilityBenign}
 	VerifyUnverifiable                          = Code{"VERIFY_UNVERIFIABLE", api.ToolResultUiVisibilityBenign}

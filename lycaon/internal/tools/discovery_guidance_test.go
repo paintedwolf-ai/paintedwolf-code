@@ -170,7 +170,7 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 		t.Fatalf("omitted-command-field facts = %+v", gotOmitted)
 	}
 
-	absentReq := toolreach.Freeze([]string{"recall"}, toolsurface.Compile([]string{"recall"}, []string{"command"})).
+	absentReq := toolreach.Freeze([]string{"skills_read"}, toolsurface.Compile([]string{"skills_read"}, []string{"command"})).
 		WithPrograms(func(string) bool { return true })
 	gotAbsent := assemble(absentReq)
 	if gotAbsent["command_loader_call"] != "" || len(gotAbsent["admitted_read_addressing_forms"].([]string)) != 0 || gotAbsent["read_symbol_call"] != "" {
@@ -178,8 +178,8 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 	}
 }
 
-func TestRegisterRecoveryFactsTaskAndSurfaceSnapshotHandles(t *testing.T) {
-	refs := []string{"paintedwolf.task_callable", "paintedwolf.surface_snapshot_handles"}
+func TestRegisterRecoveryFactsSurfaceSnapshotHandles(t *testing.T) {
+	refs := []string{"paintedwolf.surface_snapshot_handles"}
 	eval := func(req toolreach.Request, turnTools []string) map[string]any {
 		gc := oar.NewGuardContext()
 		gc.Session.TurnTools = turnTools
@@ -188,7 +188,6 @@ func TestRegisterRecoveryFactsTaskAndSurfaceSnapshotHandles(t *testing.T) {
 		act, err := oar.ProjectActivation(gc)
 		testutil.FailErr(t, "ProjectActivation", err)
 		return map[string]any{
-			"task_callable":            act["paintedwolf.task_callable"],
 			"surface_snapshot_handles": act["paintedwolf.surface_snapshot_handles"],
 		}
 	}
@@ -196,18 +195,17 @@ func TestRegisterRecoveryFactsTaskAndSurfaceSnapshotHandles(t *testing.T) {
 		name      string
 		req       toolreach.Request
 		turnTools []string
-		task      bool
 		handles   []string
 	}{
-		{"none", toolreach.Offered([]string{"recall"}), nil, false, []string{}},
-		{"page and task", toolreach.Offered([]string{"capture_page", "task"}), nil, true, []string{"page#"}},
-		{"turn tools are not reach", toolreach.Offered([]string{"capture_page", "terminal_open"}), []string{"task"}, false, []string{"page#", "terminal_session#"}},
+		{"none", toolreach.Offered([]string{"read"}), nil, []string{}},
+		{"page", toolreach.Offered([]string{"capture_page", "read"}), nil, []string{"page#"}},
+		{"turn tools are not reach", toolreach.Offered([]string{"capture_page", "terminal_open"}), []string{"render_view"}, []string{"page#", "terminal_session#"}},
 		{"all kinds", toolreach.Offered([]string{"capture_page", "command", "terminal_open"}).
-			WithPrograms(func(name string) bool { return name == "external" }), nil, false, []string{"page#", "tui#", "terminal_session#"}},
+			WithPrograms(func(name string) bool { return name == "external" }), nil, []string{"page#", "tui#", "terminal_session#"}},
 	} {
 		got := eval(tc.req, tc.turnTools)
-		if got["task_callable"] != tc.task || !slices.Equal(got["surface_snapshot_handles"].([]string), tc.handles) {
-			t.Errorf("%s: facts = %+v, want task_callable=%t handles=%v", tc.name, got, tc.task, tc.handles)
+		if !slices.Equal(got["surface_snapshot_handles"].([]string), tc.handles) {
+			t.Errorf("%s: facts = %+v, want handles=%v", tc.name, got, tc.handles)
 		}
 	}
 }

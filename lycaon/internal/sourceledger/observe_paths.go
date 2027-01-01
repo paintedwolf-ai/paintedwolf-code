@@ -117,7 +117,8 @@ func (s *Inventory) recordPathDrift(ctx context.Context, projectID string, roots
 	if len(drifts) == 0 {
 		return 0, nil
 	}
-	cause := observationCause{actor: actor, batchID: newID(), window: s.commands.attributionWindow(projectID, roots)}
+	cause := observationCause{actor: actor, batchID: newID()}
+	cause.window, cause.inDoubt = s.commands.attributionWindow(projectID, roots)
 	prepared := make([]*preparedObservation, 0, len(drifts))
 	defer func() {
 		for _, item := range prepared {

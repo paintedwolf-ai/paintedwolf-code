@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -70,8 +71,8 @@ func toldUnmatched(t *testing.T, p productInsert, sql string) (told []unmatchedW
 	}
 	var minted any
 	requests := p.requests(h, &minted)
-	requests.Unmatched = func(_ string, relation recordrelations.Name, form recordrelations.WriteFormKind) {
-		told = append(told, unmatchedWrite{relation, form})
+	requests.Unmatched = func(_ context.Context, w UnmatchedWrite) {
+		told = append(told, unmatchedWrite{w.Relation, w.Form})
 	}
 	_, _, err := h.runWith("op", requests, recordsPath, strings.ReplaceAll(sql, "records.", ""))
 	testutil.FailErr(t, sql, err)

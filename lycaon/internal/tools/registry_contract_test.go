@@ -165,23 +165,23 @@ func TestRegistryReplacesDynamicDefinitionsAtomically(t *testing.T) {
 
 func TestCatalogRegistryPublishesDeclaredMetadata(t *testing.T) {
 	catalog := &toolschema.Config{Tools: map[string]toolschema.Entry{
-		"recall": {Description: "Read", Schema: map[string]any{"type": "object"}},
+		"skills_read": {Description: "Read", Schema: map[string]any{"type": "object"}},
 	}}
 	reg, err := NewCatalogRegistry(catalog)
 	testutil.FailErr(t, "create registry", err)
-	catalog.Tools["recall"] = toolschema.Entry{Description: "Changed", Schema: map[string]any{"type": "string"}}
+	catalog.Tools["skills_read"] = toolschema.Entry{Description: "Changed", Schema: map[string]any{"type": "string"}}
 	handler := func(context.Context, map[string]any, ToolContext) (string, error) { return "ok", nil }
-	testutil.FailErr(t, "register recall", reg.Register("recall", handler))
-	read, _ := reg.Definition("recall")
+	testutil.FailErr(t, "register skills_read", reg.Register("skills_read", handler))
+	read, _ := reg.Definition("skills_read")
 	if read.Meta.Description != "Read" {
 		t.Fatalf("description = %q", read.Meta.Description)
 	}
 	read.Meta.ArgsSchema["type"] = "string"
-	read, _ = reg.Definition("recall")
+	read, _ = reg.Definition("skills_read")
 	if read.Meta.ArgsSchema["type"] != "object" {
 		t.Fatalf("schema changed through snapshot: %+v", read.Meta.ArgsSchema)
 	}
-	if err := reg.RegisterDerived(ToolMeta{Name: "recall", Description: "inline"}, handler); err == nil {
+	if err := reg.RegisterDerived(ToolMeta{Name: "skills_read", Description: "inline"}, handler); err == nil {
 		t.Fatal("catalog metadata was overridden")
 	}
 

@@ -15,7 +15,7 @@ import (
 
 // applyPinnedStream lands large raw output without materializing it. The caller
 // validated the pinned admission; document writes retain the bounded text door.
-func (t *WriteTool) applyPinnedStream(ctx context.Context, input WriteInput, tc tools.ToolContext, resolved projectpaths.Resolved, revisions ExecutionRevisions, review ContentReview) (WriteResult, error) {
+func (t *WriteTool) applyPinnedStream(ctx context.Context, input WriteInput, tc tools.ToolContext, resolved projectpaths.Resolved, revisions ExecutionRevisions, review ContentReview) (written WriteResult, _ error) {
 	st, current, err := captureDestinationRevision(ctx, tc, resolved)
 	if err != nil {
 		return WriteResult{}, err
@@ -29,6 +29,17 @@ func (t *WriteTool) applyPinnedStream(ctx context.Context, input WriteInput, tc 
 	admitSources := func() error { return revisions.Verify(ctx, tc, input.Sources...) }
 	if err := admitSources(); err != nil {
 		return WriteResult{}, err
+	}
+	if input.Replaces {
+		taken, err := checkPinnedReplacement(ctx, tc, resolved, st, current, rawText(st))
+		if err != nil {
+			return WriteResult{}, err
+		}
+		defer func() {
+			if written.Saved {
+				sourceview.ReportReplaced(ctx, tc, taken...)
+			}
+		}()
 	}
 	if review != nil {
 		beforeSummary := revisionBinarySummary(current)
@@ -50,7 +61,7 @@ func (t *WriteTool) applyPinnedStream(ctx context.Context, input WriteInput, tc 
 		}
 		digest, resultBytes, commitErr = landed.publishedSHA256, int64(landed.bytes), err
 	} else {
-		result, err := applyAgentStream(ctx, tc, agentStreamRequest{Target: resolvedMutationTarget(resolved), Source: io.LimitReader(input.Source, input.SourceBytes+1), Mode: newEntryMode(input.Mode),
+		result, err := applyAgentStream(ctx, tc, agentStreamRequest{Target: resolvedMutationTarget(resolved), Source: io.LimitReader(input.Source, input.SourceBytes+1), Mode: newEntryMode(input.Mode), Replaces: input.Replaces,
 			BeforeCommit: func(current fseffect.Target, staged fseffect.Result) error {
 				if staged.Bytes != input.SourceBytes {
 					return errors.New("exact write stream length changed")
@@ -68,6 +79,14 @@ func (t *WriteTool) applyPinnedStream(ctx context.Context, input WriteInput, tc 
 	afterSuccessfulMutationResolved(ctx, tc, resolved)
 	return WriteResult{Path: resolved.DisplayPath, Appended: input.Append, InputBytes: int(input.SourceBytes), ResultBytes: int(resultBytes),
 		Accepted: true, Saved: true, PublishedSHA256: digest}, commitErr
+}
+
+// rawText returns the stored bytes of a text that was read from its file.
+func rawText(st sourceview.Text) []byte {
+	if st.Disk == nil {
+		return nil
+	}
+	return st.Disk.RawBytes()
 }
 
 func revisionBinarySummary(current toolcontract.ExecutionRevision) *string {

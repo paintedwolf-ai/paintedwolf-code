@@ -50,6 +50,7 @@ type ContextDeps struct {
 	ActivateAgentWorkflow func(ctx context.Context, sessionID string) error
 	RefreshRoundMachine   func(context.Context, *api.Session, string) (inject.Machine, error)
 	Policy                toolpolicy.Engine
+	ChangeRules           toolpolicy.ChangeRules
 	BuildMessages         func(ctx context.Context, sess *api.Session, history []api.Message, frame *inject.CoordinatorTurnFrame) ([]api.Message, error)
 	ImplementSessionState func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
 	// OrchestrateCounts resolves lightweight worker/result counts without enumerating overlay paths.

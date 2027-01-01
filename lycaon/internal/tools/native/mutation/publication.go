@@ -121,7 +121,7 @@ func (p *Publication) Open(ctx context.Context, destination commandprogram.Outpu
 		err = errors.Join(err, admission.Abandon(ctx, err))
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
 	}
-	return &fileStage{owners: p.Owners, direct: p.Direct, target: target, admission: admission, operator: destination.Redirect.Operator, field: destination.Target, marks: destination.Marks, tools: tc,
+	return &fileStage{owners: p.Owners, direct: p.Direct, edits: destination.Edits, target: target, admission: admission, operator: destination.Redirect.Operator, field: destination.Target, marks: destination.Marks, tools: tc,
 		spool: spool, ctx: ctx, maximum: maximum, room: tooloutput.NewSpillRoom(ctx, p.Owners.Admission), releaseState: releaseState}, nil
 }
 
@@ -289,7 +289,7 @@ func (o *Owners) pinDestination(ctx context.Context, tc tools.ToolContext, execu
 // nothing is refreshed or retried.
 func (o *Owners) publish(ctx context.Context, tc tools.ToolContext, target pinnedTarget, content []byte, change evidence.FileChange) (native.WriteResult, error) {
 	appendBytes := target.append && target.pin.Mode != toolcontract.AbsentRevision
-	return o.applyWrite(ctx, tc, native.WriteInput{Path: target.abs, Exact: true, Bytes: content, Append: appendBytes, Memory: o.Revisions.Memory, Admission: native.WriteExecutionPinned, Destination: target.pin, Mode: target.mode}, &change)
+	return o.applyWrite(ctx, tc, native.WriteInput{Path: target.abs, Exact: true, Replaces: !appendBytes, Bytes: content, Append: appendBytes, Memory: o.Revisions.Memory, Admission: native.WriteExecutionPinned, Destination: target.pin, Mode: target.mode}, &change)
 }
 
 func (o *Owners) applyWrite(ctx context.Context, tc tools.ToolContext, input native.WriteInput, origin *evidence.FileChange) (native.WriteResult, error) {
@@ -319,6 +319,7 @@ func (o *Owners) applyWrite(ctx context.Context, tc tools.ToolContext, input nat
 // abandons them. Staging is bounded by stream_bytes and never touches the file.
 type fileStage struct {
 	direct bool
+	edits  bool
 	// marks stand for the secrets whose values the text receives.
 	marks     *commandprogram.SecretMarks
 	tools     tools.ToolContext
@@ -390,7 +391,7 @@ func (s *fileStage) Publish(ctx context.Context) (commandprogram.OutputPublished
 		if s.direct {
 			origin = &evidence.FileChange{Kind: evidence.FileJoined, Program: true}
 		}
-		result, err := s.owners.applyWrite(ctx, tc, native.WriteInput{Path: s.target.abs, Exact: true, Source: reader, SourceBytes: s.size, Append: appendBytes, Memory: s.owners.Revisions.Memory, Admission: native.WriteExecutionPinned, Destination: s.target.pin}, origin)
+		result, err := s.owners.applyWrite(ctx, tc, native.WriteInput{Path: s.target.abs, Exact: true, Replaces: !appendBytes && !s.edits, Source: reader, SourceBytes: s.size, Append: appendBytes, Memory: s.owners.Revisions.Memory, Admission: native.WriteExecutionPinned, Destination: s.target.pin}, origin)
 		published := commandprogram.OutputPublished{PublishedRevision: result.PublishedSHA256}
 		if result.AcceptedRevision > 0 {
 			published.AcceptedRevision = strconv.FormatInt(result.AcceptedRevision, 10)

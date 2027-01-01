@@ -2,6 +2,7 @@ import sqlite3
 import unittest
 from contextlib import closing
 import plan_rows
+import record_rows
 
 
 def apply_plan(db, args):
@@ -36,7 +37,8 @@ class PlanRowsTests(unittest.TestCase):
 
     def test_only_plan_changes_are_recognized(self):
         self.assertTrue(plan_rows.changes_plan(plan_rows.finish('Step')))
-        for args in (None, {}, {'command': 'cat notes.txt'}, {'path': 'notes.txt'}):
+        others = (record_rows.leave_phase(), record_rows.command('DELETE FROM plan', record_rows.insert('notes', {'text': 'x'})))
+        for args in (None, {}, {'command': 'cat notes.txt'}, {'path': 'notes.txt'}, *others):
             self.assertFalse(plan_rows.changes_plan(args))
 
 

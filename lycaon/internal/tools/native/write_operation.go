@@ -35,7 +35,10 @@ type WriteInput struct {
 	// Exact publishes Bytes verbatim instead of encoding Content: a program's
 	// redirect output, text or not. It requires the execution-pinned admission.
 	Exact bool
-	Bytes []byte
+	// Replaces marks exact bytes that take the place of what the file holds,
+	// rather than an edit of it.
+	Replaces bool
+	Bytes    []byte
 	// Source borrows an exact raw stream for this call; SourceBytes is its length.
 	Source      io.Reader
 	SourceBytes int64

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/packboard"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
@@ -189,7 +190,7 @@ func activeWorkflowFrames() []inject.CoordinatorTurnFrame {
 				Effective: []string{"skeptic", "code-reviewer"},
 				Excluded: []inject.ExcludedAgent{{
 					Name:          "implementer",
-					Code:          inject.RosterExcludeLane,
+					Code:          policycode.AgentLaneMismatch,
 					SurfaceLane:   "review",
 					DeclaredLanes: []string{"implement"},
 				}},

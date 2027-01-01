@@ -177,10 +177,12 @@ type agentStreamRequest struct {
 	// CopyBuffer is caller-admitted scratch retained until the stage closes.
 	CopyBuffer []byte
 	// Mode applies to a new file; nil uses the ordinary write mode.
-	Mode         *os.FileMode
-	Target       mutationTarget
-	Source       io.Reader
-	KnownAbsent  bool
+	Mode        *os.FileMode
+	Target      mutationTarget
+	Source      io.Reader
+	KnownAbsent bool
+	// Replaces is set when Source is no edit of what the file holds.
+	Replaces     bool
 	BeforeCommit func(fseffect.Target, fseffect.Result) error
 }
 
@@ -233,7 +235,7 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 	}
 	stage.releaseBefore = before.release
 	stage.mutation = agentMutation{Memory: req.Memory, Op: op, AbsPath: req.Target.Abs,
-		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size}
+		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size, Replaces: req.Replaces}
 	mutation := &stage.mutation
 	stage.captured = revisionCapture{ctx: ctx, memory: req.Memory}
 	captured := &stage.captured

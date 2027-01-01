@@ -145,7 +145,7 @@ webE2e.describe("Activity standing watches", () => {
       try {
         const basis = surface === "editor" ? undefined : await seedTimer(request, project.id, "Earlier schedule");
         const name = e2eUniqueLabel("Hourly review");
-        const handle = await proposeTimer(request, sid, name, basis?.watch_id);
+        const handle = await proposeTimer(request, project.id, sid, name, basis?.watch_id);
         await expect(page.getByTestId(`watch-proposal-card-${handle}`)).toBeVisible();
         if (surface === "activity") {
           await page.getByTestId("project-running-entry").click();

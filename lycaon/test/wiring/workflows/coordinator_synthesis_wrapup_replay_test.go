@@ -80,7 +80,7 @@ func TestCoordinatorSynthesisWrapupReplay(t *testing.T) {
 			if tc.WantCode == policycode.CoordinatorSynthesisWrapupOnly.String() && !gc.Workflow.SynthesisWrapupToolForbidden {
 				t.Fatal("synthesis_wrapup_tool_forbidden fact is unset")
 			}
-			formatted, err := rejectFmt.Format(tc.WantCode, data)
+			formatted, err := rejectFmt.Format(t.Context(), tc.WantCode, data)
 			if err != nil {
 				t.Fatalf("Format: %v", err)
 			}

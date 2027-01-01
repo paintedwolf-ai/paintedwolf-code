@@ -506,6 +506,9 @@ type InvocationFiles struct {
 	PathGrantsSource func(session, project string) []pathgrant.Path `json:"-"`
 	// PersonalPlaces are the person's own folders closed to programs of this call.
 	PersonalPlaces confine.PersonalPlaces
+	// ChangeRule is the project rule that forbids this call to change the
+	// project's files, or nil.
+	ChangeRule *ProjectChangeRule
 	// PathRules are the path rules that hold for a program of this call.
 	PathRules []pathrule.Rule
 	// ClosedPlaces are those rules for the files that the host itself opens,

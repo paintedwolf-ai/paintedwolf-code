@@ -10,15 +10,25 @@ import (
 
 // StaticRejectFormatter renders catalog entries as structured rejections.
 type StaticRejectFormatter struct {
-	hints *HintConfig
+	hints     *HintConfig
+	nextSteps NextStepsResolver
 }
 
 func NewStaticRejectFormatter(hints *HintConfig) *StaticRejectFormatter {
 	return &StaticRejectFormatter{hints: hints}
 }
 
-// Format renders the reject block for a guidance code.
-func (f *StaticRejectFormatter) Format(code string, data map[string]any) (string, error) {
+// SetNextSteps gives every refusal that this formatter renders the steps its
+// call can reach. A refusal that no rule decided has no other source for them.
+func (f *StaticRejectFormatter) SetNextSteps(resolve NextStepsResolver) {
+	if f != nil {
+		f.nextSteps = resolve
+	}
+}
+
+// Format renders the reject block for a guidance code. The request on ctx
+// decides which next steps the block names.
+func (f *StaticRejectFormatter) Format(ctx context.Context, code string, data map[string]any) (string, error) {
 	entry, ok := f.lookup(code)
 	if !ok {
 		return "", fmt.Errorf("unknown guidance code %q", code)
@@ -26,7 +36,7 @@ func (f *StaticRejectFormatter) Format(code string, data map[string]any) (string
 	if err := entryCoversTool(code, entry, data); err != nil {
 		return "", err
 	}
-	block, err := RenderUnifiedRejectBlock(context.Background(), code, entry, data)
+	block, err := RenderUnifiedRejectBlock(ctx, code, entry, data, f.nextSteps)
 	if err != nil {
 		return "", err
 	}

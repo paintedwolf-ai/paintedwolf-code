@@ -265,7 +265,8 @@ func (a *OverlayAdapter) recordOverlayEventLocked(parentOpID, op string, target 
 // recordDocumentReadWitness records the revision witness at Open with
 // BytesDeliveredToGuest = 0; subsequent GuestFile.Read calls accumulate actual
 // delivered bytes and ranges against the returned operation ID.
-func (a *OverlayAdapter) recordDocumentReadWitnessLocked(parentOpID string, snap DocumentSnapshot, frame *pythonruntime.DeclaredFrame) string {
+func (a *OverlayAdapter) recordDocumentReadWitnessLocked(ctx context.Context, parentOpID string, snap DocumentSnapshot, frame *pythonruntime.DeclaredFrame) string {
+	evidence.NoteProgramRead(ctx, snap.Target.RootID, snap.Target.RelPath, snap.Revision.DiskSHA256)
 	if a.evidence == nil {
 		return ""
 	}

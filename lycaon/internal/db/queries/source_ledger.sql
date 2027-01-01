@@ -1141,3 +1141,14 @@ WHERE e.project_id = sqlc.arg(project_id)
   )
 ORDER BY e.ordinal, e.id
 LIMIT sqlc.arg(row_limit);
+
+-- ListSessionEffectPathsUnder names the files in one folder that the session
+-- changed on a branch. An empty folder is the whole root.
+-- name: ListSessionEffectPathsUnder :many
+SELECT DISTINCT e.path
+FROM source_operations o
+JOIN source_effects e ON e.operation_id = o.id
+WHERE o.project_id = sqlc.arg(project_id) AND o.session_id = sqlc.arg(session_id) AND o.session_id != ''
+  AND o.branch_id = sqlc.arg(branch_id) AND e.root_id = sqlc.arg(root_id) AND e.entry_kind = 'file'
+  AND (sqlc.arg(folder) = '' OR substr(e.path, 1, length(sqlc.arg(folder)) + 1) = sqlc.arg(folder) || '/')
+ORDER BY e.path;

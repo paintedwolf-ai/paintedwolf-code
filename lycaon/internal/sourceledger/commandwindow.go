@@ -599,7 +599,8 @@ func (s *Commands) RecoverInterruptedWindows(ctx context.Context) error {
 // file missing from a bulk commit is visible, and another's work staged is not.
 // Within one session the newest running window wins, then the newest settling.
 // An incomplete window claims nothing but still counts as a session in doubt.
-func (s *Commands) attributionWindow(projectID string, roots []RootSpec) *openCommandWindow {
+// inDoubt reports that commands may have made the drift and no window claims it.
+func (s *Commands) attributionWindow(projectID string, roots []RootSpec) (claimant *openCommandWindow, inDoubt bool) {
 	s.windowsMu.Lock()
 	defer s.windowsMu.Unlock()
 	branch := inventoryBranch(roots)
@@ -610,7 +611,7 @@ func (s *Commands) attributionWindow(projectID string, roots []RootSpec) *openCo
 			continue
 		}
 		if seen && window.sessionID != session {
-			return nil
+			return nil, true
 		}
 		session, seen = window.sessionID, true
 		if window.active {
@@ -619,13 +620,13 @@ func (s *Commands) attributionWindow(projectID string, roots []RootSpec) *openCo
 	}
 	for i := len(held) - 1; i >= 0; i-- {
 		if !held[i].closing {
-			return held[i]
+			return held[i], false
 		}
 	}
 	if len(held) == 0 {
-		return nil
+		return nil, seen
 	}
-	return held[len(held)-1]
+	return held[len(held)-1], false
 }
 
 // unclaimedWindows lists every registered window on these roots, for a pass that

@@ -100,6 +100,8 @@ type ImplementSessionState struct {
 	ProgressMissing bool
 	// ProgressSnapshot is the current stored checklist and revision.
 	ProgressSnapshot string
+	// OpenPlanItem is the ID of the first pending item of the plan, or 0.
+	OpenPlanItem uint64
 	// ProgressGatedToolAttemptedSinceIntent includes rejected attempts.
 	ProgressGatedToolAttemptedSinceIntent bool
 }

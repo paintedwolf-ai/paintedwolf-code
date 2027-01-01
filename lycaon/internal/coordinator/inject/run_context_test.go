@@ -167,7 +167,7 @@ func TestActiveWorkflowInjectMakesStampedFanoutActionable(t *testing.T) {
 	}
 
 	withExit := renderTestActiveWorkflow(t, runCtx, snap, nil, nil)
-	for _, want := range []string{"task", "workflow_work_id", "all_workers_idle", "Inspect the workflow runtime", "exit_dormant_gate"} {
+	for _, want := range []string{"workflow_work_id", "Inspect the workflow runtime", "exit_dormant_gate"} {
 		if !strings.Contains(withExit, want) {
 			t.Fatalf("missing %q in:\n%s", want, withExit)
 		}

@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -198,10 +199,18 @@ func (op *CopyOperation) copyFile(ctx context.Context, tctx tools.ToolContext, p
 	if err := op.retainResult(ctx, pair); err != nil {
 		return err
 	}
-	publication, err := op.copyFileWithinLimit(ctx, tctx, srcResolved, resolvedMutationTarget(dstResolved), maxBytes)
+	target := resolvedMutationTarget(dstResolved)
+	taken, err := checkTaken(ctx, tctx, op.memory, taking{}, target)
+	if err != nil {
+		return err
+	}
+	replaced := textBeforeMove(ctx, target, op.memory)
+	publication, err := op.copyFileWithinLimit(ctx, tctx, srcResolved, target, maxBytes)
 	if publication.Publication.Committed() {
 		result.Effects++
 		result.Copied = append(result.Copied, copyResult{From: fromSlash, To: toSlash, Bytes: publication.Bytes})
+		captureReplacement(ctx, tctx, dstResolved, replaced, op.memory)
+		sourceview.ReportReplaced(ctx, tctx, taken...)
 		afterSuccessfulMutationResolved(ctx, tctx, dstResolved)
 	}
 	if err != nil {
@@ -267,7 +276,7 @@ func (op *CopyOperation) stageCopyFileWithinLimit(ctx context.Context, tctx tool
 	}
 	mode := info.Mode().Perm()
 	stage, result, err := stageAgentStream(ctx, tctx, agentStreamRequest{
-		Mode: &mode, Memory: op.memory, CopyBuffer: copyBuffer, KnownAbsent: knownAbsent || op.input.NoClobber,
+		Mode: &mode, Replaces: true, Memory: op.memory, CopyBuffer: copyBuffer, KnownAbsent: knownAbsent || op.input.NoClobber,
 		Target: target, Source: contextio.Reader{Context: ctx, Source: io.LimitReader(in, readLimit)},
 		BeforeCommit: func(_ fseffect.Target, staged fseffect.Result) error {
 			if staged.Bytes <= maxBytes {

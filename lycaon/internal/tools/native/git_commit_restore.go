@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -248,9 +249,11 @@ func assertGitCommitPath(
 	resolved, err := projectpaths.ResolveReviewEntry(ctx, boundary, tctx, relPath)
 	if err == nil {
 		// The folder of a link was resolved; following the link itself would
-		// judge the place it leads to, which Git does not record.
+		// judge the place it leads to, which Git does not record. An entry
+		// whose folder has become a file is in the index alone.
 		assert := assertResolvedProfileWriteScope
-		if info, statErr := os.Lstat(resolved.Abs); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+		info, statErr := os.Lstat(resolved.Abs)
+		if statErr == nil && info.Mode()&os.ModeSymlink != 0 || errors.Is(statErr, syscall.ENOTDIR) {
 			assert = assertResolvedProfileWriteGlobs
 		}
 		err = assert(ctx, boundary, tctx, resolved, relPath, "git_commit")

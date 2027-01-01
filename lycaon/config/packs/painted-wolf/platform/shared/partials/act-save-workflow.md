@@ -1,1 +1,1 @@
-`sqlite3 {{ coordination_records }} "INSERT INTO workflow_saves(workflow_id, workflow_version) VALUES ('<id>', '<version>')"`. It writes a file, so the user is asked first.
+`sqlite3 {{ coordination_records }} "INSERT INTO workflow_saves(workflow_id, workflow_version) VALUES ('<id>', '<version>')"`. It writes a file; the user may be asked first.

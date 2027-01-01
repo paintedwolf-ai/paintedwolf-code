@@ -52,7 +52,7 @@ func TestTypedCapabilitySnapshotIsLocalToPresentation(t *testing.T) {
 		reject.Data["tool"] = "command"
 		before, err := json.Marshal(reject)
 		testutil.FailErr(t, "json.Marshal failed", err)
-		rendered := toolrejection.RenderReject(reject, formatter)
+		rendered := toolrejection.RenderReject(t.Context(), reject, formatter)
 		after, err := json.Marshal(reject)
 		if err != nil || string(before) != string(after) || strings.Contains(string(after), "CapabilityContract") || strings.Contains(string(after), "_host_capability_snapshot") {
 			t.Fatalf("presentation mutated canonical rejection: %s; %v", after, err)

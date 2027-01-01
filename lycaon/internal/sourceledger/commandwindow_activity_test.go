@@ -41,13 +41,18 @@ func newestEffects(t *testing.T, store *Store, ctx context.Context) map[string]E
 
 func wantOutsideEffect(t *testing.T, effects map[string]Effect, path string) {
 	t.Helper()
+	wantUnattributedEffect(t, effects, path, CauseFilesystemReconcile)
+}
+
+func wantUnattributedEffect(t *testing.T, effects map[string]Effect, path, cause string) {
+	t.Helper()
 	effect, ok := effects[path]
 	if !ok {
 		t.Fatalf("%s did not reach history: %+v", path, effects)
 	}
 	if effect.CommandWindowID != "" || effect.SessionID != "" || effect.Origin != api.SourceChangeOriginExternal ||
-		effect.Cause != CauseFilesystemReconcile || effect.ActorLabel != "Outside app" {
-		t.Fatalf("%s effect = %+v, want a plain outside change", path, effect)
+		effect.Cause != cause || effect.ActorLabel != "Outside app" {
+		t.Fatalf("%s effect = %+v, want an unattributed change with cause %s", path, effect, cause)
 	}
 }
 
@@ -175,14 +180,14 @@ func TestUnclaimedPassMovesStartsPastADeletion(t *testing.T) {
 	testutil.FailErr(t, "remove old.txt", os.Remove(filepath.Join(root, "old.txt")))
 	deliverWrites(ctx, root, "old.txt")
 	forceTestPass(t, store, ctx, root)
-	wantOutsideEffect(t, newestEffects(t, store, ctx), "old.txt")
+	wantUnattributedEffect(t, newestEffects(t, store, ctx), "old.txt", CauseUnclaimedCommand)
 
 	closeAndSettle(t, ctx, second)
 	writeRootFile(t, root, "later.txt", "later\n")
 	deliverWrites(ctx, root, "later.txt")
 	closeAndSettle(t, ctx, first)
 	effects := newestEffects(t, store, ctx)
-	wantOutsideEffect(t, effects, "old.txt")
+	wantUnattributedEffect(t, effects, "old.txt", CauseUnclaimedCommand)
 	if effects["later.txt"].CommandWindowID != first.ID {
 		t.Fatalf("later file = %+v, want the remaining session's window", effects["later.txt"])
 	}
@@ -273,7 +278,7 @@ func TestHoldAbandonedDuringReanchorLeavesTheWindowIdle(t *testing.T) {
 		defer store.Commands.windowsMu.Unlock()
 		return window.window.anchoring == nil
 	})
-	if claimant := store.Commands.attributionWindow("p1", onDiskRoots(root)); claimant != nil {
+	if claimant, _ := store.Commands.attributionWindow("p1", onDiskRoots(root)); claimant != nil {
 		t.Fatalf("abandoned hold left window %s claiming drift", claimant.id)
 	}
 	closeAndSettle(t, ctx, window)
@@ -287,7 +292,7 @@ func TestActiveWindowsOfTwoSessionsAttributeToNobody(t *testing.T) {
 	writeRootFile(t, root, "Cargo.lock", "lock\n")
 	deliverWrites(ctx, root, "Cargo.lock")
 	forceTestPass(t, store, ctx, root)
-	wantOutsideEffect(t, newestEffects(t, store, ctx), "Cargo.lock")
+	wantUnattributedEffect(t, newestEffects(t, store, ctx), "Cargo.lock", CauseUnclaimedCommand)
 	for _, session := range []string{"a", "b"} {
 		authored, err := store.Walk.SessionAuthoredPaths(ctx, "p1", session, "r1")
 		testutil.FailErr(t, "session authored paths", err)
@@ -302,7 +307,7 @@ func TestActiveWindowsOfTwoSessionsAttributeToNobody(t *testing.T) {
 	deliverWrites(ctx, root, "later.txt")
 	closeAndSettle(t, ctx, first)
 	effects := newestEffects(t, store, ctx)
-	wantOutsideEffect(t, effects, "Cargo.lock")
+	wantUnattributedEffect(t, effects, "Cargo.lock", CauseUnclaimedCommand)
 	if effects["later.txt"].CommandWindowID != first.ID {
 		t.Fatalf("later file = %+v, want the remaining session's window", effects["later.txt"])
 	}
@@ -336,12 +341,12 @@ func TestIncompleteWindowLeavesThePeersDriftToNobody(t *testing.T) {
 	if listed := store.Commands.OpenSessionWindows("p1", "s1"); len(listed) != 1 || !listed[0].Incomplete {
 		t.Fatalf("open windows = %+v, want it incomplete", listed)
 	}
-	if claimant := store.Commands.attributionWindow("p1", onDiskRoots(root)); claimant != nil {
+	if claimant, _ := store.Commands.attributionWindow("p1", onDiskRoots(root)); claimant != nil {
 		t.Fatalf("window %s claims with an incomplete peer in doubt", claimant.id)
 	}
 	writeRootFile(t, root, "Cargo.lock", "lock\n")
 	forceTestPass(t, store, ctx, root)
-	wantOutsideEffect(t, newestEffects(t, store, ctx), "Cargo.lock")
+	wantUnattributedEffect(t, newestEffects(t, store, ctx), "Cargo.lock", CauseUnclaimedCommand)
 	closeAndSettle(t, ctx, window)
 	closeAndSettle(t, ctx, peer)
 }
@@ -367,7 +372,7 @@ func TestFailedSettlementReportsUnsettledAndListsAsIncomplete(t *testing.T) {
 	if len(listed) != 1 || listed[0].ID != window.ID || !listed[0].Incomplete || !listed[0].Closing {
 		t.Fatalf("open windows = %+v, want the incomplete window", listed)
 	}
-	if claimant := store.Commands.attributionWindow("p1", onDiskRoots(root)); claimant != nil {
+	if claimant, _ := store.Commands.attributionWindow("p1", onDiskRoots(root)); claimant != nil {
 		t.Fatalf("incomplete window %s still claims drift", claimant.id)
 	}
 
@@ -379,7 +384,7 @@ func TestFailedSettlementReportsUnsettledAndListsAsIncomplete(t *testing.T) {
 	if !window.IsSettled() {
 		t.Fatal("window still unsettled after the pass recorded its drift")
 	}
-	wantOutsideEffect(t, newestEffects(t, store, ctx), "gen.txt")
+	wantUnattributedEffect(t, newestEffects(t, store, ctx), "gen.txt", CauseUnclaimedCommand)
 }
 
 // failingLocks refuses observation locks until the test restores the real port.
@@ -449,7 +454,7 @@ func TestFailedGracePassListsAsIncompleteAndClearsOnTheNextPass(t *testing.T) {
 	if listed := store.Commands.OpenSessionWindows("p1", "s1"); len(listed) != 0 {
 		t.Fatalf("open windows after a completed pass = %+v", listed)
 	}
-	wantOutsideEffect(t, newestEffects(t, store, ctx), "gen.txt")
+	wantUnattributedEffect(t, newestEffects(t, store, ctx), "gen.txt", CauseUnclaimedCommand)
 }
 
 // gatedInventory holds passes until the test releases them, and runs during

@@ -76,9 +76,9 @@ x-paintedwolf-scenarios:
       tool_retired_to_records: true
   - id: retired-to-content
     vars:
-      tool: read
+      tool: surface_note
       tool_retired_to_content: true
-      offered_tools: [read]
+      offered_tools: [command]
   - id: deferred-tool
     vars:
       tool: command
