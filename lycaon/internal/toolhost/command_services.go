@@ -151,9 +151,8 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 			}
 			result, err := writeRoot.Authorize(ctx, command.SandboxWriteRootAsk{
 				SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
-				ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(),
+				ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(), Folders: tc.RuleFolders(),
 				ToolName: tool, Command: commandsurface.PrimaryCommandLine(args, nil), ProposedWriteRoot: root,
-				Files:             tools.NewFilePlacer(tc),
 				Subject:           subjectPtr,
 				CreateDirectory:   declared != nil && slices.Contains(declared.DirectoryWriteRoots, root),
 				ReviewExecutionID: toolexecution.RedirectReviewExecution(ctx),
@@ -182,10 +181,9 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 			result, err := writeRoot.AuthorizeRead(ctx, command.SandboxReadPathAsk{
 				NativeRead: tc.NativeControlPlaneReadIdentity().NativeRead,
 				SessionID:  tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
-				ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(),
+				ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(), Folders: tc.RuleFolders(),
 				ToolName: tool, Command: commandsurface.PrimaryCommandLine(args, nil), ProposedReadPath: path,
 				ExecutionID:        executionID,
-				Files:              tools.NewFilePlacer(tc),
 				ReadDenyPaths:      inputs.ReadDenyPaths,
 				ControlPlaneScope:  scope,
 				SessionScratchRoot: tc.Host.SessionScratchDir,

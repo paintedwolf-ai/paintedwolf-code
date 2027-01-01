@@ -227,7 +227,11 @@ func ListMessagesAtURL(t *testing.T, baseURL, sessionID string) []wire.Message {
 }
 
 func NewAuthedRequest(method, target string, body io.Reader) *http.Request {
-	req := httptest.NewRequestWithContext(context.Background(), method, target, body)
+	return authedRequest(context.Background(), method, target, body)
+}
+
+func authedRequest(ctx context.Context, method, target string, body io.Reader) *http.Request {
+	req := httptest.NewRequestWithContext(ctx, method, target, body)
 	if body != nil {
 		req.Header.Set("Content-Type", httpio.MediaTypeJSON)
 	}

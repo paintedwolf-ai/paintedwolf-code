@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -69,6 +70,7 @@ func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext,
 	}
 	// A single-use approval installs no session grant but covers this open.
 	reviewed.Files.SessionReadPaths = append(slices.Clone(reviewed.Files.SessionReadPaths), path)
+	reviewed.Files.ClosedPlaces = reviewed.Files.ClosedPlaces.Open(path, pathrule.Read)
 	return reviewed, nil
 }
 
@@ -182,11 +184,7 @@ func (e *Boundary) outsideFileAction(ctx context.Context, tc tools.ToolContext, 
 	action.Presentation.Command = operator + " " + target.Path
 	action.Invocation.Files = []string{target.Path}
 	action.Invocation.ResolvedFiles = []string{fspath.CanonicalPath(target.Path)}
-	places := projectroot.FilePlaces{Own: tools.NewFilePlacer(tc).Of(target.Path)}
-	if !target.Write {
-		places = placesOfRead(target.Path, tools.NewFilePlacer(tc).Of)
-	}
-	action.Invocation.Places = []projectroot.FilePlaces{places}
+	action.Invocation.EntryFiles = []string{fspath.EntryPath(target.Path)}
 	action.Invocation.NativePathTargets = []hitl.NativePathTarget{target}
 	return action
 }

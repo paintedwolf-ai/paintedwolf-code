@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -30,7 +30,7 @@ func (g *RuleApprovalGate) ReadHolds(ctx context.Context, action hitl.ProposedAc
 	policy := g.policyFor(ctx, action)
 	action.Invocation.ApprovedFileAccess = append(shownReads(action), action.Invocation.ApprovedFileAccess...)
 	action = withRuledFiles(policy.layers, action)
-	rules := policy.readRules(action.Scope.Folders)
+	rules := policy.readRules(ruleFolders(action.Scope))
 	opened := g.openedReads(policy, action)
 	key := g.readHoldsKey(policy, rules, opened, action)
 	found := &foundFiles{g: g, action: action, opened: opened, places: map[string]entriesOfPlace{}}
@@ -40,7 +40,7 @@ func (g *RuleApprovalGate) ReadHolds(ctx context.Context, action hitl.ProposedAc
 		Asks:  func(path string, write bool) bool { return g.asksForFile(policy, action, path, write) },
 		Of: func(file hitl.FoundFile) (hitl.HeldRead, bool) {
 			special := found.special(file.Path, file.Named)
-			covering := slices.IndexFunc(rules, func(rule readRule) bool { _, covered := file.Places.Find(rule.bound.Covers); return covered })
+			covering := slices.IndexFunc(rules, func(rule readRule) bool { return coversFound(rule.bound, file) })
 			if !special && covering < 0 {
 				return hitl.HeldRead{}, false
 			}
@@ -52,24 +52,21 @@ func (g *RuleApprovalGate) ReadHolds(ctx context.Context, action hitl.ProposedAc
 			// A list kept past the call must not follow approvals its key does not name.
 			if g.readHoldsKey(policy, rules, g.openedReads(policy, action), action) != key {
 				if covering >= 0 {
-					held.Rule = rules[covering].rule.Pattern
+					held.Rule, held.Denies = rules[covering].rule.Pattern, rules[covering].rule.Effect == ApprovalEffectDeny
 				}
 				return held, true
 			}
 			read := action
 			read.Invocation.Files, read.Invocation.ResolvedFiles = []string{file.Named}, []string{file.Path}
 			read.Invocation.NativePathTargets = []hitl.NativePathTarget{{Path: file.Named}}
-			read.Invocation.Places = nil
-			if covering >= 0 {
-				read.Invocation.Places = []projectroot.FilePlaces{file.Places}
-			}
+			read.Invocation.EntryFiles, read.Invocation.Places = []string{foundEntry(file)}, nil
 			result := g.evaluate(ctx, read, policy)
 			if !result.Denied && !result.Required() {
 				held.Closed = special && g.unopenedKey(policy, read, file.Path)
 				return held, held.Closed
 			}
 			if at := slices.IndexFunc(result.MatchedRules, func(rule hitl.ApprovalRuleMatch) bool { return rule.Category == string(ApprovalCategoryPath) }); at >= 0 {
-				held.Rule = result.MatchedRules[at].Pattern
+				held.Rule, held.Denies = result.MatchedRules[at].Pattern, result.Denied
 			}
 			// A rule on the call as a whole was answered before it found a file.
 			return held, special || held.Rule != ""
@@ -83,6 +80,7 @@ func (g *RuleApprovalGate) asksForFile(policy actionPolicy, action hitl.Proposed
 		return false
 	}
 	action.Invocation.Files, action.Invocation.ResolvedFiles = []string{path}, []string{pathgrant.Canonical(path)}
+	action.Invocation.EntryFiles, action.Invocation.Places = nil, nil
 	action.Invocation.NativePathTargets = []hitl.NativePathTarget{{Path: path, Write: write}}
 	return slices.ContainsFunc(g.declaredFileTargets(action), func(target *gate.FileTarget) bool {
 		return target.ProtectedSubject || target.OutsideRoots && target.Sensitive
@@ -92,15 +90,15 @@ func (g *RuleApprovalGate) asksForFile(policy actionPolicy, action hitl.Proposed
 // readRule is a path rule that can hold a read, bound to the call's folders.
 type readRule struct {
 	rule  ApprovalRule
-	bound PathRule
+	bound pathrule.Bound
 }
 
-func (p actionPolicy) readRules(folders []projectroot.RootRef) []readRule {
+func (p actionPolicy) readRules(folders []pathrule.Folder) []readRule {
 	var held []readRule
 	for _, layer := range [][]ApprovalRule{p.layers.Device, p.layers.Project} {
 		for _, rule := range layer {
 			if rule.Category == ApprovalCategoryPath && (rule.Effect == ApprovalEffectDeny || rule.Effect == ApprovalEffectAsk && !p.promptsDisabled) {
-				held = append(held, readRule{rule: rule, bound: rule.pathRule(folders)})
+				held = append(held, readRule{rule: rule, bound: pathrule.Bind(rule.pathRules(folders))})
 			}
 		}
 	}

@@ -16,7 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -67,7 +67,7 @@ func loadGitSeed(t *testing.T) commandconformance.GitSeed {
 // newConformanceRunner runs case programs through the assembled command entry.
 func newConformanceRunner(t *testing.T, posture gate.Posture, neverAsk bool) *conformanceRunner {
 	t.Helper()
-	model := &caseModel{clients: make(map[string]*llm.MockProvider)}
+	model := &caseModel{clients: make(map[string]modelcall.LLMClient)}
 
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(model))
 	testutil.FailErr(t, "set approval posture", h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{
@@ -118,16 +118,31 @@ func (r *conformanceRunner) runCase(t *testing.T, c commandconformance.Case, rea
 	return r.runCaseWithRecommendedApprovals(t, c, 0, readBefore...)
 }
 
+// runContract runs a contract case, after the steps its turn takes first.
+func (r *conformanceRunner) runContract(t *testing.T, c contractCase, input commandconformance.Case) runtimeObservation {
+	t.Helper()
+	return r.runTurn(t, input, c.Turn, 0, c.ReadBefore...)
+}
+
 // runCaseWithRecommendedApprovals answers each approval card with its recommended
 // option, as a person would, and fails unless exactly expectedCards appear.
 func (r *conformanceRunner) runCaseWithRecommendedApprovals(t *testing.T, c commandconformance.Case, expectedCards int, readBefore ...string) runtimeObservation {
+	t.Helper()
+	return r.runTurn(t, c, nil, expectedCards, readBefore...)
+}
+
+func (r *conformanceRunner) runTurn(t *testing.T, c commandconformance.Case, turn caseTurn, expectedCards int, readBefore ...string) runtimeObservation {
 	t.Helper()
 	dir := r.seedWorkspace(t, c)
 	projectID := uuid.NewString()
 	r.h.AttachProjectRoot(t, projectID, dir)
 	sess, err := r.h.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: projectID}, projectID)
 	testutil.FailErr(t, "create session", err)
-	defer r.model.use(t, sess.ID, c)()
+	var steps []wiring.CitableStep
+	if turn != nil {
+		steps = turn(t, r, sess.ID, c)
+	}
+	defer r.model.use(t, sess.ID, c, steps)()
 	r.h.SetAgentType(t, sess.ID, "implementer")
 	r.h.SeedProgress(t, t.Context(), sess.ID)
 	if len(readBefore) > 0 {

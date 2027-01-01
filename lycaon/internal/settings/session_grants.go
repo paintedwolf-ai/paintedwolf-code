@@ -95,7 +95,7 @@ func (s *sessionGrants) matching(action hitl.ProposedAction, witness hitl.Approv
 		if grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
 			continue
 		}
-		if hitl.WitnessEqual(grant.Witness, witness) && grantMatchesAction(grant, action) {
+		if grant.Witness.Covers(witness) && grantMatchesAction(grant, action) {
 			return grant, true
 		}
 	}
@@ -357,7 +357,7 @@ func grantedPathGrantCovers(g *RuleApprovalGate, durable []ApprovalGrant, action
 }
 
 func grantedPathCoversTarget(
-	g *RuleApprovalGate, durable []ApprovalGrant, action hitl.ProposedAction, target *gate.FileTarget,
+	g *RuleApprovalGate, durable []ApprovalGrant, action hitl.ProposedAction, target *gate.FileTarget, rules ...string,
 ) bool {
 	targetPath := pathgrant.Canonical(target.Path)
 	if targetPath == "" {
@@ -369,6 +369,9 @@ func grantedPathCoversTarget(
 	}
 	for _, saved := range g.pathGrants(durable, action) {
 		grant := *saved.Predicate.Path
+		if !grant.Answers(rules) {
+			continue
+		}
 		// Changing a sensitive target requires an exact path grant.
 		if (target.Sensitive || target.ProtectedSubject) && grant.Tree {
 			if reqAccess == pathgrant.AccessWrite || !g.folderOpens(pathgrant.Canonical(grant.Path), targetPath) {

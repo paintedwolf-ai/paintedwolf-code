@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -199,7 +200,7 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 	if cfg.hasReuseCeiling {
 		ceiling = cfg.reuseCeiling
 	}
-	options := pathAccessDurationOptions(wireSubjects, action, ceiling, cfg.creations)
+	options := pathAccessDurationOptions(wireSubjects, PathRuleKeys(cfg.approvalRules), action, ceiling, cfg.creations)
 	if len(wireSubjects) > maxLastingPathSubjects {
 		options = options[:1]
 	}
@@ -249,6 +250,17 @@ func cloneApprovalPathSubjects(in []ApprovalPathSubject) []ApprovalPathSubject {
 	for i, s := range in {
 		s.Create = append([]string(nil), s.Create...)
 		out[i] = s
+	}
+	return out
+}
+
+// PathRuleKeys name the path rules among rules.
+func PathRuleKeys(rules []ApprovalRuleMatch) []string {
+	var out []string
+	for _, rule := range rules {
+		if rule.Category == string(ApprovalGrantCategoryPath) {
+			out = append(out, pathrule.Key(rule.Folder, rule.Pattern))
+		}
 	}
 	return out
 }
@@ -320,6 +332,7 @@ func pathAccessGateFacts(decision *gate.Decision, subjects []ApprovalPathSubject
 
 func pathAccessDurationOptions(
 	subjects []ApprovalPathSubject,
+	rules []string,
 	action ProposedAction,
 	ceiling gate.Scope,
 	creations map[string][]ApprovedWriteRootCreation,
@@ -393,6 +406,7 @@ func pathAccessDurationOptions(
 				Path:   subj.Path,
 				Access: subj.Access,
 				Tree:   subj.Folder,
+				Rules:  rules,
 			}
 			grant := ApprovalGrant{
 				ID:            pathGrantID(action, predicatePath, subj.Requested, spec.scope, spec.rung),
@@ -502,7 +516,7 @@ func pathGrantID(action ProposedAction, p pathgrant.Path, named string, scope Ap
 	}
 	parts := []string{
 		string(scope), string(rung), string(ApprovalGrantCategoryPath), p.Path, string(p.Access), shape,
-		action.Scope.ChatSession(), action.Scope.ProjectID,
+		action.Scope.ChatSession(), action.Scope.ProjectID, strings.Join(p.Rules, "\x00"),
 	}
 	// Two links to one file are approved each by its own name.
 	if link := pathgrant.NamedLink(named, p.Path); link != "" {
@@ -607,6 +621,7 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 			Path:   chosenPath,
 			Access: chosen.subject.Access,
 			Tree:   chosen.tree,
+			Rules:  delta.Grant.Predicate.Path.Rules,
 		}
 		grantCopy.Predicate.Path = &p
 		grantCopy.Predicate.Pattern = chosenPath

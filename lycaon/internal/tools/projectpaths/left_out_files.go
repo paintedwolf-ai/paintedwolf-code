@@ -1,6 +1,8 @@
 package projectpaths
 
 import (
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -8,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -16,7 +17,6 @@ import (
 // leftOutFiles answers for one call what its walks pass over.
 type leftOutFiles struct {
 	holds   func() *hitl.ReadHolds
-	places  func(entry string) projectroot.FilePlaces
 	branch  string
 	names   bool
 	changes []string
@@ -28,14 +28,13 @@ type leftOutFiles struct {
 }
 
 // NewLeftOutFiles binds what holds reads of one call to its record. Holds is
-// asked for when the first walk needs it, and places tells path rules where a
-// found entry lies.
-func NewLeftOutFiles(tc tools.ToolContext, changes []string, places func(entry string) projectroot.FilePlaces, holds func() *hitl.ReadHolds) sandbox.LeftOutFiles {
+// asked for when the first walk needs it.
+func NewLeftOutFiles(tc tools.ToolContext, changes []string, holds func() *hitl.ReadHolds) sandbox.LeftOutFiles {
 	canonical := make([]string, 0, len(changes))
 	for _, change := range changes {
 		canonical = append(canonical, fspath.CanonicalPath(change))
 	}
-	files := &leftOutFiles{holds: sync.OnceValue(holds), places: places, changes: canonical, record: tc.Effects.LeftOut, dirs: map[string]string{}}
+	files := &leftOutFiles{holds: sync.OnceValue(holds), changes: canonical, record: tc.Effects.LeftOut, dirs: map[string]string{}}
 	if operation := tc.Invocation.NativeOperation; operation != nil {
 		files.names = operation.NamesOnly()
 	}
@@ -50,7 +49,7 @@ func (l *leftOutFiles) NamesOnly() bool { return l.names }
 func (l *leftOutFiles) LeaveCommits(count int) { l.record.AddCommits(count) }
 
 func (l *leftOutFiles) ForNames() sandbox.LeftOutFiles {
-	return &leftOutFiles{holds: l.holds, places: l.places, branch: l.branch, names: true, changes: l.changes, record: l.record, dirs: map[string]string{}}
+	return &leftOutFiles{holds: l.holds, branch: l.branch, names: true, changes: l.changes, record: l.record, dirs: map[string]string{}}
 }
 
 func (l *leftOutFiles) Key() string {
@@ -121,14 +120,18 @@ func (l *leftOutFiles) at(path string) (hitl.HeldRead, bool) {
 			return hitl.HeldRead{}, false
 		}
 	}
-	file := hitl.FoundFile{Path: path, Named: path}
-	if l.branch != "" {
+	file := hitl.FoundFile{Path: path, Named: path, Entry: path}
+	if info, err := os.Lstat(path); err == nil {
+		file.Folder = info.IsDir()
+		// A link is judged as a call that names it: by where it leads as well.
+		if info.Mode()&fs.ModeSymlink != 0 {
+			file.Path = fspath.CanonicalPath(path)
+		}
+	}
+	if l.branch != "" && confine.PathAtOrUnder(file.Path, l.branch) {
 		if rel, err := filepath.Rel(l.branch, path); err == nil && filepath.IsLocal(rel) {
 			file.Named = rel
 		}
-	}
-	if holds.Ruled {
-		file.Places = l.places(path)
 	}
 	return holds.Of(file)
 }

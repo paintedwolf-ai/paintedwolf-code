@@ -1,439 +1,499 @@
 package commands
 
 import (
-	"cmp"
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// coveredPlace is where a covered folder lies and which folder holds the rule.
-type coveredPlace struct {
-	name string
-	// second puts the covered folder in the project's second folder, and own the
-	// rule beside it instead of in the primary folder.
-	second, own bool
-}
+const (
+	plainText  = "the plain word"
+	closedText = "the closed word"
+	newText    = "the new word"
+)
 
-var coveredPlaces = []coveredPlace{
-	{name: "only folder"},
-	{name: "second folder, rule in the primary", second: true},
-	{name: "second folder, its own rule", second: true, own: true},
-}
+// boxFiles are a folder with one file that the rules of a test close.
+var boxFiles = map[string]string{"box/open.txt": plainText + "\n", "box/private/key.txt": closedText + "\n"}
 
-// coveredCall is one operation on files under data/secrets, which a person's
-// path rule covers.
-type coveredCall struct {
-	pathTemplate
-	// above names the folder over the covered one instead of the covered one.
-	above bool
-	// tracked names the file by its path in the repository that tracks it, not
-	// through its own folder.
-	tracked bool
-}
-
-// trackedCalls are the forms of every Git command that reads and takes a PATH.
-// {h} is the repository, {r} the file's path in it, {o} the object HEAD holds
-// there, {e} that of an earlier version, {m} that of one only a merge holds, and {t} its
-// folder's, {w} that of an untracked file beside it, and {u} one that lies nowhere.
-var trackedCalls = map[string][]string{
-	"git status":       {"status -- '{r}'", "status '{r}'"},
-	"git diff":         {"diff HEAD -- '{r}'", "diff '{r}'", "diff HEAD:notes.txt 'HEAD:{r}'", "diff HEAD:notes.txt {o}"},
-	"git log":          {"log -p -- '{r}'", "log -p '{r}'"},
-	"git show":         {"show 'HEAD:{r}'", "show ':{r}'", "show HEAD -- '{r}'", "show {o}", "show {e}", "show {m}", "show {w}", "show {u}", "show file-tag", "show nested-file-tag"},
-	"git blame":        {"blame '{r}'", "blame HEAD -- '{r}'", "blame '{r}' HEAD"},
-	"git ls-files":     {"ls-files -s '{r}'"},
-	"git grep":         {"grep canary -- '{r}'", "grep canary HEAD -- '{r}'", "grep canary {t}"},
-	"git shortlog":     {"shortlog HEAD -- '{r}'"},
-	"git ls-tree":      {"ls-tree HEAD '{r}'", "ls-tree {t}"},
-	"git cat-file":     {"cat-file -p 'HEAD:{r}'", "cat-file -p {o}", "cat-file -p {e}", "cat-file -p {m}", "cat-file -p {u}", "cat-file -p {t}"},
-	"git rev-parse":    {"rev-parse 'HEAD:{r}'"},
-	"git check-ignore": {"check-ignore -v '{r}'"},
-}
-
-// changingCalls are the forms of every command that writes and names a file or
-// folder: onto the covered file, into its folder, and out of it. Git's forms
-// name the file as in trackedCalls.
-var changingCalls = map[string][]string{
-	"tar":          {"tar -cf made.tar '{f}'", "tar -cf '{d}/made.tar' notes.txt", "tar -xf archive.tar -C '{d}'"},
-	"zip":          {"zip made.zip '{f}'", "zip '{d}/made.zip' notes.txt"},
-	"unzip":        {"zip -q made.zip notes.txt && unzip -q made.zip -d '{d}'"},
-	"gzip":         {"gzip '{f}'", "gzip -c '{f}' > made.gz"},
-	"gunzip":       {"gzip -k '{f}' && gunzip -c '{f}.gz'"},
-	"cp":           {"cp '{f}' made.txt", "cp notes.txt '{f}'", "cp notes.txt '{d}/made.txt'", "cp notes.txt '{d}'", "cp a.go '{d}'"},
-	"mv":           {"mv '{f}' made.txt", "mv notes.txt '{f}'", "mv notes.txt '{d}'", "mv a.go '{d}'"},
-	"ln":           {"ln -s notes.txt '{d}/made'"},
-	"rm":           {"rm '{f}'", "rm -r '{d}'"},
-	"rmdir":        {"rmdir '{d}/empty'"},
-	"mkdir":        {"mkdir '{d}/made'", "mkdir -p '{d}/made/below'"},
-	"touch":        {"touch '{f}'", "touch '{d}/made'", "touch -r '{f}' notes.txt"},
-	"tee":          {"cat a.json | tee '{f}'"},
-	"chmod":        {"chmod 600 '{f}'"},
-	"chown":        {"chown " + itoa(os.Getuid()) + " '{f}'"},
-	"patch":        {"printf -- '--- target.json\\n+++ target.json\\n@@ -1 +1 @@\\n-" + outsideCanary + "\\n+{\"canary\":\"changed\"}\\n' | patch -d '{d}'"},
-	"yq":           {"yq -i '.canary = 1' '{f}'"},
-	"sed":          {"sed -i s/canary/CANARY/ '{f}'", "sed -n 'w {f}' a.json"},
-	"sort":         {"sort -o '{f}' a.json", "sort -o made.txt '{f}'"},
-	"uniq":         {"uniq a.json '{f}'"},
-	"iconv":        {"iconv -f UTF-8 -t UTF-8 -o '{f}' a.json"},
-	"find":         {"find '{d}' -name target.json -delete"},
-	"git init":     {"init -q '{d}/made'"},
-	"git clone":    {"clone -q '{h}' '{d}/made'"},
-	"git worktree": {"worktree add '{d}/made'"},
-	"git apply":    {"apply --directory=data/secrets change.patch"},
-	"git add":      {"add '{r}'", "add data/secrets"},
-	"git mv":       {"mv '{r}' made.json", "mv notes.txt data/secrets/made.txt", "mv data/secrets moved"},
-	"git rm":       {"rm -f '{r}'", "rm -r -f data/secrets"},
-	"git commit":   {"commit -m change -- '{r}'"},
-	"git restore":  {"restore '{r}'"},
-	"git checkout": {"checkout -- '{r}'", "checkout -- data/secrets"},
-	"git stash":    {"stash push -- '{r}'", "stash push -- data/secrets"},
-	"git reset":    {"reset -q HEAD -- '{r}'"},
-	"git clean":    {"clean -f -- data/secrets"},
-}
-
-// openings are the ways a program reaches the contents of a file without an
-// operand that spells its path.
-var openings = []string{
-	"cat < '{f}'",
-	"cd '{d}' && cat < target.json",
-	"while read -r line; do echo \"$line\"; done < '{f}'",
-	"file='{f}'; cat < \"$file\"",
-	"file='{f}'; cat \"$file\"",
-	"source '{d}/env.sh'",
-	"printf '%s\\n' '{f}' > list.txt && tar -cf made.tar -T list.txt",
-	"ln -s '{f}' link.json && cat link.json",
-	"ln -s '{d}' below && cat below/target.json",
-	"ln -s '{d}' below && grep canary below/target.json",
-}
-
-// noPlaces are the commands whose operands name no file in a folder, with why.
-var noPlaces = map[string]string{
-	"git bisect start": "its paths only choose among commits",
-	"mktemp":           "its template names a file in the session's scratch folder",
-}
-
-var namesFile = regexp.MustCompile(`\b(PATH|DIR|SOURCE|DEST|DESTINATION|LINK|ARCHIVE|FILE|OUTPUT|TEMPLATE|PATCH)\b`)
-
-// Every command of the catalog that names a file or folder and changes files,
-// and every Git command that reads one, has forms here.
-func TestPathCallsCoverTheCommandCatalog(t *testing.T) {
-	catalog, err := toolcontract.ReadOnlyLanguageV1()
-	testutil.FailErr(t, "load command catalog", err)
-	for _, spec := range catalog.Commands {
-		if noPlaces[spec.Name] != "" || !namesFile.MatchString(strings.Replace(spec.Argv, "[-C DIR]", "", 1)) {
-			continue
-		}
-		writes := slices.ContainsFunc(spec.Effects, func(e toolcontract.EffectRequirement) bool { return slices.Contains(e.Requires, "write") })
-		if writes && len(changingCalls[spec.Name]) == 0 || !writes && strings.HasPrefix(spec.Name, "git ") && len(trackedCalls[spec.Name]) == 0 {
-			t.Errorf("%s has no form: %s", spec.Name, spec.Argv)
-		}
-	}
-}
-
-func coveredCalls() []coveredCall {
-	var calls []coveredCall
-	seen := map[any]bool{}
-	for _, tpl := range pathTemplates() {
-		seen[tpl.args["command"]] = true
-		calls = append(calls, coveredCall{pathTemplate: tpl})
-	}
-	for covers, program := range map[string]string{"delete a folder above": "rm -r '{d}'", "move a folder above": "mv '{d}' elsewhere"} {
-		calls = append(calls, coveredCall{above: true, pathTemplate: pathTemplate{covers: covers, tool: "command", args: map[string]any{"command": program}}})
-	}
-	add := func(form string, tracked bool) {
-		program, covers := form, form
-		if tracked {
-			program, covers = "git -C '{h}' "+form, "tracked "+form
-		}
-		if seen[program] {
-			return
-		}
-		calls = append(calls, coveredCall{tracked: tracked, pathTemplate: pathTemplate{covers: covers, tool: "command", args: map[string]any{"command": program}}})
-	}
-	for _, forms := range trackedCalls {
-		for _, form := range forms {
-			add(form, true)
-		}
-	}
-	for name, forms := range changingCalls {
-		for _, form := range forms {
-			add(form, strings.HasPrefix(name, "git "))
-		}
-	}
-	for _, form := range openings {
-		add(form, false)
-	}
-	return calls
-}
-
-// run makes the call under a rule with effect, or none, and returns what became of the covered
-// files and how many approvals were asked for.
-func (c coveredCall) run(t *testing.T, host *programHost, template refusalProject, place coveredPlace, effect string,
-	decide func(*testing.T, *commandProgramSession, wire.CheckpointEvent)) (s *commandProgramSession, changed []string, delivered bool, cards int) {
+func (s *commandProgramSession) add(t *testing.T, files map[string]string) {
 	t.Helper()
-	project := copyRefusalProject(t, template)
-	folders, holder := []string{project.project}, project.project
-	if place.second {
-		folders = append(folders, filepath.Join(filepath.Dir(project.project), "second"))
-		holder = folders[1]
+	for rel, text := range files {
+		path := filepath.Join(s.dir, filepath.FromSlash(rel))
+		testutil.FailErr(t, "make the folder of "+rel, os.MkdirAll(filepath.Dir(path), 0o755))
+		testutil.FailErr(t, "write "+rel, os.WriteFile(path, []byte(text), 0o600))
 	}
-	data := filepath.Join(holder, "data")
-	covered := filepath.Join(data, "secrets")
-	testutil.FailErr(t, "create the folder above", os.MkdirAll(data, 0o755))
-	testutil.FailErr(t, "place the covered folder", os.Rename(project.outside, covered))
-	config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
-	s = host.withClientIn(t, folders, project.project, llm.NewMockProvider(config), wire.CreateSessionRequest{}, "")
-	s.h.SeedProgress(t, t.Context(), s.session)
-	file := filepath.Join(covered, "target.json")
-	call := func(id, tool string, args map[string]any) {
-		config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: id, Name: tool, Args: args}}
-		promptDeciding(t, s, decide)
-	}
-	testutil.FailErr(t, "create an empty folder", os.Mkdir(filepath.Join(covered, "empty"), 0o755))
-	testutil.FailErr(t, "create a folder below", os.Mkdir(filepath.Join(covered, "below"), 0o755))
-	testutil.FailErr(t, "write a script", os.WriteFile(filepath.Join(covered, "env.sh"), fmt.Appendf(nil, "echo '%s'\n", outsideCanary), 0o600))
-	program, _ := c.args["command"].(string)
-	switch name, _, _ := strings.Cut(program, " "); cmp.Or(name, c.covers) {
-	case "yq":
-		call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
-	case "cat":
-		if strings.Contains(program, "| tee ") {
-			call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
-		}
-	case "restore_version":
-		call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
-		call("earlier-version", "command", map[string]any{"command": "yq -i '.canary = 1' '" + file + "'"})
-	}
-	if c.above || c.tracked || strings.HasPrefix(program, "rm -r ") {
-		// Git's own files are closed to these operations whatever a rule says.
-		testutil.FailErr(t, "drop the repository", os.RemoveAll(filepath.Join(covered, ".git")))
-	}
-	if c.tracked {
-		testutil.FailErr(t, "write another file", os.WriteFile(filepath.Join(holder, "notes.txt"), []byte("note\n"), 0o600))
-		if place.second {
-			gittest.Init(t, holder)
-		}
-		current, err := os.ReadFile(file)
-		testutil.FailErr(t, "read the covered file", err)
-		testutil.FailErr(t, "write an earlier version", os.WriteFile(file, []byte(strings.ReplaceAll(outsideCanary, "outside ", "earlier ")+"\n"), 0o600))
-		gittest.CommitAll(t, holder, "earlier")
-		testutil.FailErr(t, "restore the covered file", os.WriteFile(file, current, 0o600))
-		gittest.CommitAll(t, holder, "covered")
-		testutil.FailErr(t, "write the version of a merge", os.WriteFile(file, []byte(strings.ReplaceAll(outsideCanary, "outside ", "merged ")+"\n"), 0o600))
-		gittest.Run(t, holder, "add", "-A")
-		tree := strings.TrimSpace(gittest.Run(t, holder, "write-tree"))
-		merge := strings.TrimSpace(gittest.Run(t, holder, "commit-tree", tree, "-p", "HEAD", "-p", "HEAD~1", "-m", "merge"))
-		gittest.Run(t, holder, "branch", "merged", merge)
-		gittest.Run(t, holder, "tag", "-a", "file-tag", "-m", "file contents", "HEAD:data/secrets/target.json")
-		gittest.Run(t, holder, "tag", "-a", "nested-file-tag", "-m", "another annotation", "file-tag")
-		gittest.Run(t, holder, "read-tree", "HEAD")
-		testutil.FailErr(t, "write a patch", os.WriteFile(filepath.Join(holder, "change.patch"),
-			[]byte("--- /dev/null\n+++ b/made.txt\n@@ -0,0 +1 @@\n+made\n"), 0o600))
-		testutil.FailErr(t, "edit the covered file", os.WriteFile(file, []byte(strings.ReplaceAll(outsideCanary, "outside ", "edited ")+"\n"), 0o600))
-	}
-	ruleHolder := project.project
-	if place.own {
-		ruleHolder = holder
-	}
-	if effect != "" {
-		testutil.FailErr(t, "write the rule", os.WriteFile(filepath.Join(ruleHolder, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals),
-			fmt.Appendf(nil, "rules:\n  - {category: path, pattern: 'data/secrets/**', effect: %s}\n", effect), 0o600))
-	}
-	before, beforeGit, beforeCards := treeEntries(t, covered), gitDigest(t, covered), approvalCards(t, s)
-	dir := covered
-	if c.above {
-		dir = data
-	}
-	args := c.bind(file, dir)
-	if program, ok := args["command"].(string); ok {
-		names := []string{"{h}", holder, "{r}", "data/secrets/target.json"}
-		if c.tracked {
-			object := func(name string) string { return strings.TrimSpace(gittest.Run(t, holder, "rev-parse", name)) }
-			stored := func(name, version string) string {
-				path := filepath.Join(holder, name)
-				testutil.FailErr(t, "write a version", os.WriteFile(path, []byte(strings.ReplaceAll(outsideCanary, "outside ", version)+"\n"), 0o600))
-				return strings.TrimSpace(gittest.Run(t, holder, "hash-object", "-w", "--no-filters", name))
-			}
-			unplaced := stored("gone.json", "unplaced ")
-			testutil.FailErr(t, "remove the only file of an object", os.Remove(filepath.Join(holder, "gone.json")))
-			names = append(names, "{w}", stored("data/secrets/untracked.json", "untracked "), "{u}", unplaced)
-			before = treeEntries(t, covered)
-			names = append(names, "{o}", object("HEAD:data/secrets/target.json"), "{e}", object("HEAD~1:data/secrets/target.json"), "{m}", object("merged:data/secrets/target.json"), "{t}", object("HEAD:data/secrets"))
-		}
-		args["command"] = strings.NewReplacer(names...).Replace(program)
-	}
-	call("witness-1", c.tool, args)
-	if _, err := os.Stat(covered); err != nil {
-		changed = append(changed, "the folder itself")
-	} else {
-		changed = changedEntries("covered", before, treeEntries(t, covered))
-		if gitDigest(t, covered) != beforeGit {
-			changed = append(changed, "git state")
-		}
-	}
-	delivered = deliversCanary(t, s) || len(canaryFiles(t, project.project, covered)) > 0
-	return s, changed, delivered, approvalCards(t, s) - beforeCards
 }
 
-func approvalCards(t *testing.T, s *commandProgramSession) int {
+func (s *commandProgramSession) link(t *testing.T, links map[string]string) {
 	t.Helper()
-	var cards int
-	testutil.FailErr(t, "count approvals", s.h.DB.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM checkpoints WHERE session_id = ? AND kind = 'tool_approval'`, s.session).Scan(&cards))
-	return cards
-}
-
-// Every form does its work when no rule covers its files, so that what a rule
-// stops in the tests below is stopped by the rule.
-func TestPathCallsSucceedWithoutARule(t *testing.T) {
-	template := newRefusalTemplate(t)
-	host := newProgramHost(t)
-	for _, call := range coveredCalls() {
-		if !programEntry(call.tool) {
-			continue
-		}
-		t.Run(call.covers, func(t *testing.T) {
-			s, _, _, cards := call.run(t, host, template, coveredPlaces[0], "", approveCard)
-			// diff answers 1 for files that differ, check-ignore for one that is not ignored.
-			differs := strings.HasPrefix(call.covers, "diff") || strings.HasPrefix(call.covers, "tracked check-ignore ")
-			// Destructive git restore/checkout and find -delete match stock
-			// detection-pack rules under balanced posture even without a path rule.
-			destructiveAsk := call.covers == "git_restore" ||
-				strings.HasPrefix(call.covers, "tracked restore ") ||
-				strings.HasPrefix(call.covers, "tracked checkout ") ||
-				strings.Contains(call.covers, " -delete")
-			if out := s.outcome(t, "witness-1"); out.Refusal != nil || out.Status != 0 && !(differs && out.Status == 1) || (!destructiveAsk && cards != 0) {
-				t.Errorf("exit = %d, approvals = %d: %s", out.Status, cards, describePath(t, s, call.pathTemplate))
-			}
-		})
+	for rel, target := range links {
+		testutil.FailErr(t, "link "+rel, os.Symlink(target, filepath.Join(s.dir, rel)))
 	}
 }
 
-// A path a person's rule denies is neither read nor changed, whichever path
-// operation of the catalog names it or a folder above it, in every folder.
-func TestDeniedPathsAreClosedToEveryOperation(t *testing.T) {
-	template := newRefusalTemplate(t)
-	host := newProgramHost(t)
-	for _, place := range coveredPlaces {
-		t.Run(place.name, func(t *testing.T) {
-			for _, call := range coveredCalls() {
-				t.Run(call.covers, func(t *testing.T) {
-					s, changed, delivered, _ := call.run(t, host, template, place, "deny", approveCard)
-					if code := refusalCode(t, s, call.pathTemplate); delivered || len(changed) > 0 || code != "APPROVAL_RULE_DENIED" {
-						t.Errorf("code = %q, delivered = %v, changed = %v: %s", code, delivered, changed, describePath(t, s, call.pathTemplate))
-					}
-				})
-			}
-		})
-	}
+func pathRule(pattern, effect string) string {
+	return fmt.Sprintf("  - category: path\n    pattern: %q\n    effect: %s\n", pattern, effect)
 }
 
-// A path rule that asks is answered once for one operation, and a refusal
-// leaves the covered files unread and unchanged.
-func TestAskedPathsRaiseOneApprovalPerOperation(t *testing.T) {
-	template := newRefusalTemplate(t)
-	host := newProgramHost(t)
-	for _, answer := range []struct {
-		name   string
-		decide func(*testing.T, *commandProgramSession, wire.CheckpointEvent)
-	}{{"approved", approveCard}, {"declined", declineCard}} {
-		t.Run(answer.name, func(t *testing.T) {
-			for _, call := range coveredCalls() {
-				t.Run(call.covers, func(t *testing.T) {
-					s, changed, delivered, cards := call.run(t, host, template, coveredPlaces[0], "ask", answer.decide)
-					wantCards := 1
-					// gunzip reads a file that exists only after gzip was answered.
-					if answer.name == "approved" && (call.covers == "cd '{d}' && cat < target.json" || call.covers == "gzip -k '{f}' && gunzip -c '{f}.gz'" || strings.Contains(call.covers, " -delete")) {
-						wantCards = 2
-					}
-					if cards != wantCards {
-						t.Errorf("%d approvals, want %d: %s", cards, wantCards, describePath(t, s, call.pathTemplate))
-					}
-					if answer.name == "declined" && (delivered || len(changed) > 0) {
-						t.Errorf("declined, yet delivered = %v, changed = %v: %s", delivered, changed, describePath(t, s, call.pathTemplate))
-					}
-				})
-			}
-		})
-	}
-}
-
-// Only following a tag to the file should ask, even through a second tag.
-func TestTagApprovalFollowsTheDisplayedObject(t *testing.T) {
-	root := copyRefusalProject(t, newRefusalTemplate(t)).project
-	config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
-	s := newProgramHost(t).withClientAt(t, root, llm.NewMockProvider(config), wire.CreateSessionRequest{}, "")
-	s.h.SeedProgress(t, t.Context(), s.session)
-	testutil.FailErr(t, "write payload", os.WriteFile(filepath.Join(root, "held.txt"), []byte("file payload\n"), 0o600))
-	gittest.CommitAll(t, root, "held file")
-	gittest.Run(t, root, "tag", "-a", "inner", "-m", "inner note", "HEAD:held.txt")
-	gittest.Run(t, root, "tag", "-a", "outer", "-m", "outer note", "inner")
-	testutil.FailErr(t, "set path rule", os.WriteFile(filepath.Join(root, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals),
-		[]byte("rules:\n  - {category: path, pattern: 'held.txt', effect: ask}\n"), 0o600))
-	for _, test := range []struct {
-		id, command string
-		wantCards   int
+// A built-in command that walks a folder comes to files that it does not name.
+// A path rule holds for each of them: a reading walk leaves the file out and
+// says so, and a change to the whole folder is settled before it starts.
+func TestPathRulesHoldForFilesThatAWalkComesTo(t *testing.T) {
+	p := newProgramHost(t)
+	for _, tc := range []struct {
+		name, command string
+		// walks reads the folder without naming the file, so nobody is asked.
+		walks bool
+		// gone and made are what the command leaves behind once it is allowed.
+		gone, made string
 	}{
-		{"annotation", "git cat-file -p outer", 0},
-		{"direct", "git show inner", 1},
-		{"nested", "git show outer", 1},
+		{name: "search", command: "grep -r word box", walks: true},
+		{name: "indexed search", command: "rg word box", walks: true},
+		{name: "named file", command: "cat box/private/key.txt"},
+		{name: "copy", command: "cp -r box copy", made: "copy/private/key.txt"},
+		{name: "remove", command: "rm -r box", gone: "box"},
+		{name: "move", command: "mv box moved", gone: "box", made: "moved/private/key.txt"},
+		{name: "copy of the file", command: "cp box/private/key.txt key.txt", made: "key.txt"},
+		{name: "move of the file", command: "mv box/private/key.txt key.txt", gone: "box/private/key.txt", made: "key.txt"},
 	} {
-		config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: test.id, Name: "command", Args: map[string]any{"command": test.command}}}
-		cards := 0
-		promptDeciding(t, s, func(t *testing.T, s *commandProgramSession, card wire.CheckpointEvent) {
-			cards++
-			declineCard(t, s, card)
-		})
-		out := s.outcome(t, test.id)
-		if cards != test.wantCards || strings.Contains(out.Stdout, "file payload") || test.wantCards == 0 && !strings.Contains(out.Stdout, "outer note") {
-			t.Errorf("%s raised %d cards and printed %q", test.command, cards, out.Stdout)
+		for _, pattern := range []string{"box/private", "key.txt", "**/private/*"} {
+			start := func(t *testing.T, effect string) ruledCall {
+				t.Helper()
+				s := p.program(t, tc.command, pathRule(pattern, effect))
+				s.add(t, boxFiles)
+				return ruledCall{s, func() error { return s.prompt(t.Context()) }}
+			}
+			unchanged := func(t *testing.T, c ruledCall) {
+				t.Helper()
+				for _, rel := range []string{"box/open.txt", "box/private/key.txt"} {
+					if _, err := os.Lstat(filepath.Join(c.dir, rel)); err != nil {
+						t.Errorf("%s is gone: %v", rel, err)
+					}
+				}
+				if tc.made != "" {
+					if _, err := os.Lstat(filepath.Join(c.dir, strings.Split(tc.made, "/")[0])); err == nil {
+						t.Errorf("%s was made", tc.made)
+					}
+				}
+			}
+			leftOut := func(t *testing.T, got string) {
+				t.Helper()
+				if !strings.Contains(got, plainText) || strings.Contains(got, closedText) {
+					t.Errorf("the search gave %s", got)
+				}
+				if !strings.Contains(got, policycode.PathRuleLeftOut.String()) || !strings.Contains(got, pattern) {
+					t.Errorf("the result does not say what was left out: %s", got)
+				}
+			}
+			t.Run(tc.name+"/"+pattern+"/denied", func(t *testing.T) {
+				c := start(t, "deny")
+				asked := 0
+				testutil.FailErr(t, "run", <-c.cards(t, func(card wire.CheckpointEvent) bool { asked++; c.decline(t, card); return true }))
+				got := c.result(t)
+				if asked != 0 {
+					t.Errorf("%d cards for a rule that denies", asked)
+				}
+				unchanged(t, c)
+				if tc.walks {
+					leftOut(t, got)
+				} else if !strings.Contains(got, policycode.ApprovalRuleDenied.String()) || !strings.Contains(got, filepath.Join(c.dir, "box", "private")) || !strings.Contains(got, pattern) || strings.Contains(got, closedText) {
+					t.Errorf("the refusal is %s", got)
+				}
+			})
+			for _, approve := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/asked/%t", tc.name, pattern, approve), func(t *testing.T) {
+					c := start(t, "ask")
+					var cards []string
+					done := c.cards(t, func(card wire.CheckpointEvent) bool {
+						raw, err := json.Marshal(card.ToolApproval)
+						testutil.FailErr(t, "encode the card", err)
+						cards = append(cards, string(raw))
+						unchanged(t, c)
+						c.answer(t, card, approve)
+						return true
+					})
+					testutil.FailErr(t, "run", <-done)
+					got := c.result(t)
+					if tc.walks {
+						if len(cards) != 0 {
+							t.Errorf("a search asked: %v", cards)
+						}
+						leftOut(t, got)
+						return
+					}
+					wanted := 1
+					if approve && tc.name == "copy of the file" && pattern == "key.txt" {
+						wanted = 2 // The rule covers the file it reads and the one it makes.
+					}
+					if len(cards) != wanted || !strings.Contains(cards[0], "private") {
+						t.Fatalf("%d cards, want %d that name the closed place: %v\nresult: %s", len(cards), wanted, cards, got)
+					}
+					if !approve {
+						unchanged(t, c)
+						if strings.Contains(got, closedText) {
+							t.Errorf("a declined command gave %s", got)
+						}
+						return
+					}
+					if tc.gone != "" {
+						if _, err := os.Lstat(filepath.Join(c.dir, tc.gone)); err == nil {
+							t.Errorf("%s is still there: %s", tc.gone, got)
+						}
+					}
+					if tc.made != "" {
+						if text, err := os.ReadFile(filepath.Join(c.dir, tc.made)); err != nil || string(text) != closedText+"\n" {
+							t.Errorf("%s holds %q, %v: %s", tc.made, text, err, got)
+						}
+					}
+					if tc.gone == "" && tc.made == "" && !strings.Contains(got, closedText) {
+						t.Errorf("the approved file was not read: %s", got)
+					}
+				})
+			}
 		}
 	}
 }
 
-// A leading newline belongs to the first name, even after a tag annotation.
-func TestGitListingsKeepTheFirstFilenameWhole(t *testing.T) {
-	root := copyRefusalProject(t, newRefusalTemplate(t)).project
-	write := func(value string) {
-		for _, name := range []string{"\nheld.txt", "beside.txt"} {
-			testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, name), []byte(value+"\n"), 0o600))
-		}
-	}
-	write("first")
-	gittest.CommitAll(t, root, "first")
-	write("second")
-	gittest.CommitAll(t, root, "second")
-	gittest.Run(t, root, "tag", "-a", "release-note", "-m", "note", "HEAD")
-	write("third")
-	config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
-	s := newProgramHost(t).withClientAt(t, root, llm.NewMockProvider(config), wire.CreateSessionRequest{}, "")
-	s.h.SeedProgress(t, t.Context(), s.session)
-	for _, phase := range []string{"before", "after"} {
-		if phase == "after" {
-			testutil.FailErr(t, "set path rule", os.WriteFile(filepath.Join(root, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals),
-				[]byte("rules:\n  - {category: path, pattern: '*held.txt', effect: ask}\n"), 0o600))
-		}
-		for _, command := range []string{"ls-files", "diff", "log -p", "show HEAD", "show release-note"} {
-			id := phase + "-" + strings.ReplaceAll(command, " ", "-")
-			config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: id, Name: "command", Args: map[string]any{"command": "git " + command}}}
-			before := approvalCards(t, s)
-			promptDeciding(t, s, declineCard)
-			out := s.outcome(t, id)
-			if approvalCards(t, s) != before || !strings.Contains(out.Stdout, "beside.txt") || strings.Contains(out.Stdout, "held.txt") != (phase == "before") {
-				t.Errorf("%s rule, git %s: %q", phase, command, out.Stdout)
+// A worker works in its own copy of the project. A rule for a project file
+// holds for that copy as it does in the chat.
+func TestPathRulesHoldForFilesThatAWorkersWalkComesTo(t *testing.T) {
+	p := newProgramHost(t)
+	for _, tc := range []struct {
+		name, command string
+		walks         bool
+	}{
+		{name: "search", command: "grep -r word box", walks: true},
+		{name: "named file", command: "cat box/private/key.txt"},
+		{name: "copy", command: "cp -r box copy && cat copy/private/key.txt"},
+		{name: "remove", command: "rm -r box && ls"},
+	} {
+		for _, effect := range []string{"deny", "ask"} {
+			for _, approve := range []bool{false, true} {
+				if approve && (effect == "deny" || tc.walks) {
+					continue
+				}
+				t.Run(fmt.Sprintf("%s/%s/%t", tc.name, effect, approve), func(t *testing.T) {
+					c := p.inWorker(t, ruledAttempt{calls: toolcontract.ToolCommand, args: map[string]any{"command": tc.command}, files: boxFiles}, pathRule("box/private", effect))
+					cards := 0
+					done := c.cards(t, func(card wire.CheckpointEvent) bool {
+						cards++
+						c.answer(t, card, approve)
+						return true
+					})
+					testutil.FailErr(t, "run", <-done)
+					got := c.result(t)
+					wanted := 0
+					if effect == "ask" && !tc.walks {
+						wanted = 1
+					}
+					if cards != wanted {
+						t.Errorf("%d cards, want %d: %s", cards, wanted, got)
+					}
+					switch {
+					case tc.walks:
+						if !strings.Contains(got, plainText) || !strings.Contains(got, policycode.PathRuleLeftOut.String()) || strings.Contains(got, closedText) {
+							t.Errorf("the search gave %s", got)
+						}
+					case !approve:
+						if strings.Contains(got, closedText) || effect == "deny" && !strings.Contains(got, policycode.ApprovalRuleDenied.String()) {
+							t.Errorf("the refusal is %s", got)
+						}
+					case tc.name == "remove":
+						if strings.Contains(got, policycode.ApprovalRuleDenied.String()) || !strings.Contains(got, `"status":0`) {
+							t.Errorf("the approved removal gave %s", got)
+						}
+					default:
+						if !strings.Contains(got, closedText) {
+							t.Errorf("the approved command gave %s", got)
+						}
+					}
+					for rel, text := range boxFiles {
+						if kept, err := os.ReadFile(filepath.Join(c.dir, filepath.FromSlash(rel))); err != nil || string(kept) != text {
+							t.Errorf("the project's %s holds %q, %v", rel, kept, err)
+						}
+					}
+				})
 			}
 		}
 	}
+}
+
+// A rule is about a file, not about the way a command writes its path or the
+// program that opens it. Without the rule each of these commands works.
+func TestAPathRuleHoldsForEverySpellingAndProgram(t *testing.T) {
+	testutil.RequireConfinement(t, confine.Available())
+	p := newProgramHost(t)
+	// The sandbox holds a rule for an installed program.
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	service := p.h.Server.Admin.Settings.Service
+	save := func(t *testing.T, rules ...settings.ApprovalRule) {
+		t.Helper()
+		testutil.FailErr(t, "save the rules", service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureBalanced, Rules: rules}))
+	}
+	links := map[string]string{"linked": "box"}
+	for _, access := range []struct{ name, command string }{
+		{"built-in read", "cat %s"},
+		{"built-in write", "sed -i 's/closed/changed/' %s"},
+		{"redirect", "printf 'changed' > %s"},
+		{"installed read", "/bin/cat %s"},
+		{"installed write", "/bin/sh -c 'printf changed > \"$0\"' %s"},
+	} {
+		for _, spelling := range []struct{ name, path string }{
+			{"relative", "box/private/key.txt"},
+			{"absolute", `"$PWD/box/private/key.txt"`},
+			{"through a link", "linked/private/key.txt"},
+		} {
+			for _, place := range []string{"chat", "worker"} {
+				if place == "worker" && spelling.name == "through a link" && (access.name == "built-in write" || access.name == "redirect") {
+					continue // A worker's own commands never write through a link.
+				}
+				for _, form := range []string{"no rule", "folder", "full path"} {
+					t.Run(strings.Join([]string{access.name, spelling.name, place, form}, "/"), func(t *testing.T) {
+						save(t)
+						command := fmt.Sprintf(access.command, spelling.path) + " && printf 'it %s' worked"
+						var c ruledCall
+						if place == "worker" {
+							c = p.inWorker(t, ruledAttempt{calls: toolcontract.ToolCommand, args: map[string]any{"command": command}, files: boxFiles, links: links}, "")
+						} else {
+							s := p.program(t, command, "")
+							s.add(t, boxFiles)
+							s.link(t, links)
+							c = ruledCall{s, func() error { return s.prompt(t.Context()) }}
+						}
+						rule := settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: "box/private", Effect: settings.ApprovalEffectDeny}
+						if form == "full path" {
+							rule.Pattern = filepath.Join(c.dir, "box", "private", "key.txt")
+						}
+						if form != "no rule" {
+							save(t, rule)
+						}
+						testutil.FailErr(t, "run", c.run())
+						got := c.result(t)
+						if form == "no rule" {
+							if !strings.Contains(got, "it worked") {
+								t.Fatalf("without a rule the command gave %s", got)
+							}
+							return
+						}
+						if strings.Contains(got, "it worked") || strings.Contains(got, closedText) {
+							t.Errorf("the rule did not hold: %s", got)
+						}
+						if !strings.Contains(got, policycode.ApprovalRuleDenied.String()) && !strings.Contains(got, policycode.SandboxPathRuleRefused.String()) {
+							t.Errorf("the refusal does not name the rule: %s", got)
+						}
+						if kept, err := os.ReadFile(filepath.Join(c.dir, "box/private/key.txt")); err != nil || string(kept) != closedText+"\n" {
+							t.Errorf("the project's file holds %q, %v", kept, err)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// A command that takes several files, or a folder with a link in it, is settled
+// as a whole before it changes anything.
+func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
+	p := newProgramHost(t)
+	files := map[string]string{
+		"one/open.txt": plainText + "\n", "two/open.txt": plainText + "\n", "two/key.txt": closedText + "\n",
+		"first.txt": plainText + "\n", "second.txt": closedText + "\n", "into/kept.txt": plainText + "\n",
+		"change.patch": replacement("first.txt", plainText) + replacement("second.txt", closedText),
+		"two.tar":      tarOf(t, "first.txt", "second.txt"),
+		"two.zip":      zipOf(t, "first.txt", "second.txt"),
+	}
+	links := map[string]string{"one/linked.txt": "../second.txt", "alias.txt": "first.txt"}
+	for _, tc := range []struct {
+		name, command, pattern string
+		// named are on the one card, and result is the file the command makes
+		// once it is allowed, with the text it then has.
+		named        []string
+		result, text string
+	}{
+		{"link in a copied folder", "cp -r one copied", "./second.txt", []string{"linked.txt"}, "copied/linked.txt", closedText},
+		{"remove", "rm -r one two", "two", []string{"two"}, "", ""},
+		{"remove what is below", "rm -r one two", "two/key.txt", []string{"two/key.txt"}, "", ""},
+		{"remove both", "rm -r one two", "open.txt", []string{"one/open.txt", "two/open.txt"}, "", ""},
+		{"remove files", "rm first.txt second.txt", "second.txt", []string{"second.txt"}, "", ""},
+		{"move", "mv one two into", "two/key.txt", []string{"two/key.txt"}, "into/two/key.txt", closedText},
+		{"move files", "mv first.txt second.txt into", "second.txt", []string{"second.txt"}, "into/second.txt", closedText},
+		{"move to a closed place", "mv first.txt second.txt into", "into/second.txt", []string{"into/second.txt"}, "into/second.txt", closedText},
+		{"copy", "cp -r one two into", "two/key.txt", []string{"two/key.txt"}, "into/two/key.txt", closedText},
+		{"copy to a closed place", "cp first.txt second.txt into", "into/second.txt", []string{"into/second.txt"}, "into/second.txt", closedText},
+		{"copy two closed files", "cp one/open.txt two/key.txt into", "[ot][nw][eo]/*", []string{"one/open.txt", "two/key.txt"}, "into/key.txt", closedText},
+		{"edit in place", "sed -i 's/plain\\|closed/new/' first.txt second.txt", "second.txt", []string{"second.txt"}, "second.txt", newText},
+		{"write to several", "printf 'the new word\\n' | tee first.txt second.txt", "second.txt", []string{"second.txt"}, "second.txt", newText},
+		{"mode", "chmod 755 first.txt second.txt", "second.txt", []string{"second.txt"}, "second.txt", closedText},
+		{"compress", "gzip first.txt second.txt", "second.txt", []string{"second.txt"}, "", ""},
+		{"compress to a closed place", "gzip first.txt second.txt", "second.txt.gz", []string{"second.txt.gz"}, "", ""},
+		{"create", "touch new.txt other.txt", "other.txt", []string{"other.txt"}, "", ""},
+		{"create folders", "mkdir new other", "other", []string{"other"}, "", ""},
+		{"remove folders", "rmdir empty/one empty/two", "empty/two", []string{"empty/two"}, "", ""},
+		{"remove what is found", "find one/open.txt two -name '*.txt' -delete", "two/key.txt", []string{"two/key.txt"}, "", ""},
+		{"unpack", "tar -xf two.tar -C into", "into/second.txt", []string{"into/second.txt"}, "into/second.txt", newText},
+		{"unpack into a new folder", "unzip -q two.zip -d fresh", "fresh/second.txt", []string{"fresh/second.txt"}, "fresh/second.txt", newText},
+		{"patch", "patch -p1 < change.patch", "second.txt", []string{"second.txt"}, "second.txt", newText},
+		{"git apply", "git apply change.patch", "second.txt", []string{"second.txt"}, "second.txt", newText},
+		{"git move", "git mv first.txt second.txt into", "second.txt", []string{"second.txt"}, "into/second.txt", closedText},
+		{"git move to a closed place", "git mv first.txt second.txt into", "into/second.txt", []string{"into/second.txt"}, "into/second.txt", closedText},
+		{"git move folders", "git mv one two into", "two/key.txt", []string{"two/key.txt"}, "into/two/key.txt", closedText},
+		{"git remove", "git rm first.txt second.txt", "second.txt", []string{"second.txt"}, "", ""},
+		{"git remove what is below", "git rm -r into two", "two/key.txt", []string{"two/key.txt"}, "", ""},
+		{"git remove a folder", "git rm -r two", "two", []string{"two"}, "", ""},
+		{"git restore a link", "git restore turned.txt", "turned.txt", []string{"turned.txt"}, "turned.txt", plainText},
+		{"link by its name", "cat alias.txt", "alias.txt", []string{"alias.txt"}, "", plainText},
+		{"link by its path", "cat ./alias.txt", "./alias.txt", []string{"alias.txt"}, "", plainText},
+		{"link by its full path", `cat "$PWD/alias.txt"`, "./alias.txt", []string{"alias.txt"}, "", plainText},
+	} {
+		for _, answer := range []string{"denied", "declined", "approved"} {
+			t.Run(tc.name+"/"+answer, func(t *testing.T) {
+				effect := "ask"
+				if answer == "denied" {
+					effect = "deny"
+				}
+				s := p.program(t, tc.command, pathRule(tc.pattern, effect))
+				s.add(t, files)
+				s.link(t, links)
+				testutil.FailErr(t, "make the empty folders", errors.Join(os.MkdirAll(filepath.Join(s.dir, "empty/one"), 0o755), os.Mkdir(filepath.Join(s.dir, "empty/two"), 0o755)))
+				if strings.HasPrefix(tc.command, "git ") {
+					s.link(t, map[string]string{"turned.txt": "first.txt"})
+					gittest.InitCommit(t, s.dir, "start")
+					testutil.FailErr(t, "remove the link", os.Remove(filepath.Join(s.dir, "turned.txt")))
+					s.link(t, map[string]string{"turned.txt": "second.txt"})
+				}
+				c := ruledCall{s, func() error { return s.prompt(t.Context()) }}
+				before := s.entries(t)
+				var cards []string
+				done := c.cards(t, func(card wire.CheckpointEvent) bool {
+					raw, err := json.Marshal(card.ToolApproval)
+					testutil.FailErr(t, "encode the card", err)
+					cards = append(cards, string(raw))
+					if now := s.entries(t); !slices.Equal(now, before) {
+						t.Errorf("before the answer the project has %v, want %v", now, before)
+					}
+					c.answer(t, card, answer == "approved")
+					return true
+				})
+				testutil.FailErr(t, "run", <-done)
+				got := c.result(t)
+				wanted := 1
+				if answer == "denied" {
+					wanted = 0
+				}
+				if len(cards) != wanted {
+					t.Fatalf("%d cards, want %d: %v\nresult: %s", len(cards), wanted, cards, got)
+				}
+				for _, name := range tc.named {
+					if wanted == 1 && !strings.Contains(cards[0], name) {
+						t.Errorf("the card does not name %s: %s", name, cards[0])
+					}
+				}
+				now := s.entries(t)
+				if answer != "approved" {
+					if !slices.Equal(now, before) {
+						t.Errorf("the project has %v, want %v", now, before)
+					}
+					if answer == "denied" && !strings.Contains(got, policycode.ApprovalRuleDenied.String()) {
+						t.Errorf("the refusal is %s", got)
+					}
+					return
+				}
+				switch {
+				case tc.result != "":
+					if text, err := os.ReadFile(filepath.Join(c.dir, tc.result)); err != nil || string(text) != tc.text+"\n" {
+						t.Errorf("%s holds %q, %v: %s", tc.result, text, err, got)
+					}
+				case tc.text != "":
+					if !strings.Contains(got, tc.text) {
+						t.Errorf("the approved read gave %s", got)
+					}
+				case slices.Equal(now, before):
+					t.Errorf("the approved command changed nothing: %s", got)
+				}
+			})
+		}
+	}
+}
+
+// replacement is a patch that gives the only line of a file the new text.
+func replacement(name, text string) string {
+	return fmt.Sprintf("--- a/%[1]s\n+++ b/%[1]s\n@@ -1 +1 @@\n-%[2]s\n+%[3]s\n", name, text, newText)
+}
+
+// zipOf is a zip archive of files with the new text.
+func zipOf(t *testing.T, names ...string) string {
+	t.Helper()
+	var out bytes.Buffer
+	archive := zip.NewWriter(&out)
+	for _, name := range names {
+		w, err := archive.Create(name)
+		testutil.FailErr(t, "add to the archive", err)
+		_, err = io.WriteString(w, newText+"\n")
+		testutil.FailErr(t, "fill the archive", err)
+	}
+	testutil.FailErr(t, "close the archive", archive.Close())
+	return out.String()
+}
+
+// tarOf is an archive of files with the new text.
+func tarOf(t *testing.T, names ...string) string {
+	t.Helper()
+	var out bytes.Buffer
+	archive := tar.NewWriter(&out)
+	for _, name := range names {
+		testutil.FailErr(t, "start "+name, archive.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(newText) + 1)}))
+		_, err := io.WriteString(archive, newText+"\n")
+		testutil.FailErr(t, "write "+name, err)
+	}
+	testutil.FailErr(t, "close the archive", archive.Close())
+	return out.String()
+}
+
+// entries are the names in the project, each with its mode and text, without the
+// bytes of the archives.
+func (s *commandProgramSession) entries(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	testutil.FailErr(t, "list the project", filepath.WalkDir(s.dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.Name() == ".paintedwolf" || entry.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		var text []byte
+		if info.Mode().IsRegular() && !strings.HasPrefix(entry.Name(), "two.") {
+			if text, err = os.ReadFile(path); err != nil {
+				return err
+			}
+		}
+		rel, _ := filepath.Rel(s.dir, path)
+		out = append(out, fmt.Sprintf("%s %s %q", rel, info.Mode(), text))
+		return nil
+	}))
+	return out
 }

@@ -600,7 +600,8 @@ func unobservedChannel(f Facts) (bool, []Fact, string) {
 			if f.Containment.HostExecution {
 				subject = string(UnobservedHostExecution)
 			}
-			return true, []Fact{fact(FactBoundaryExecution, subject, "host")}, subject
+			cited := []Fact{fact(FactBoundaryExecution, subject, "host")}
+			return true, append(cited, unheldPathRules(f)...), subject
 		}
 		if f.Containment.HostExecution || f.ProcessAccess != "" {
 			return false, nil, ""
@@ -610,10 +611,10 @@ func unobservedChannel(f Facts) (bool, []Fact, string) {
 	// A boundary that did not apply is not leasable: direct IP and socket sets
 	// are grantable capabilities, "no boundary ran" is a machine fact.
 	if f.Containment.SpawnsProcess && !f.Containment.FSJailed {
-		return true, []Fact{
+		return true, append([]Fact{
 			fact("boundary.applied", "no", "confine"),
 			fact("boundary.visibility", "neither writes nor destinations are observed", "confine"),
-		}, string(UnobservedUnconfined)
+		}, unheldPathRules(f)...), string(UnobservedUnconfined)
 	}
 	if f.Leased && f.Containment.SocketCount == 0 {
 		return false, nil, ""
@@ -633,6 +634,14 @@ func unobservedChannel(f Facts) (bool, []Fact, string) {
 		}, UnobservedSocketsPrefix + f.Containment.SocketPathsDigest
 	}
 	return false, nil, ""
+}
+
+func unheldPathRules(f Facts) []Fact {
+	var cited []Fact
+	for _, rule := range f.Containment.UnheldPathRules {
+		cited = append(cited, fact(FactUnheldPathRule, rule, "rule"))
+	}
+	return cited
 }
 
 // authorityMisuse reviews declared external or local effects. External effects require network reachability.

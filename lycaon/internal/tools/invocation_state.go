@@ -2,11 +2,13 @@ package tools
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -323,8 +325,8 @@ func (r *LeftOutRecord) AddCommits(count int) {
 	r.commits += count
 }
 
-// State puts the count and the kinds of file on the call's result. It says
-// nothing when nothing was left out.
+// State puts what was left out on the call's result: files under a path rule by
+// name, the others by count and kind. It says nothing when nothing was.
 func (r *LeftOutRecord) State(out *ToolInvocationOut) {
 	if r == nil || out == nil {
 		return
@@ -334,18 +336,23 @@ func (r *LeftOutRecord) State(out *ToolInvocationOut) {
 	if len(r.paths) == 0 {
 		return
 	}
-	locations, rules := []string{}, []string{}
-	for _, held := range r.paths {
+	count, locations := 0, []string{}
+	for _, path := range slices.Sorted(maps.Keys(r.paths)) {
+		held := r.paths[path]
+		if held.Rule != "" {
+			out.Facts = out.Facts.WithLeftOut(guidance.LeftOutPath{Path: path, Rule: held.Rule, Asks: !held.Denies})
+			continue
+		}
+		count++
 		if held.Location != "" && !slices.Contains(locations, held.Location) {
 			locations = append(locations, held.Location)
 		}
-		if held.Rule != "" && !slices.Contains(rules, held.Rule) {
-			rules = append(rules, held.Rule)
-		}
 	}
 	slices.Sort(locations)
-	slices.Sort(rules)
-	out.Facts = out.Facts.WithFeedback(policycode.FilesLeftOut, map[string]any{"left_out_count": len(r.paths), "left_out_locations": locations, "left_out_rules": rules, "left_out_commits": r.commits, "copy_lacks_files": r.copies}, nil)
+	if count == 0 && r.commits == 0 && !r.copies {
+		return
+	}
+	out.Facts = out.Facts.WithFeedback(policycode.FilesLeftOut, map[string]any{"left_out_count": count, "left_out_locations": locations, "left_out_commits": r.commits, "copy_lacks_files": r.copies}, nil)
 }
 
 // CopyLacks says that a copy or an archive lacks what was left out.

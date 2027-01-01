@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -24,6 +25,8 @@ type patchSection struct {
 	from *patchSection
 	// skipped holds GNU's reason the whole section was ignored.
 	skipped string
+	// reversed is GNU's notice that the section is applied the other way round.
+	reversed string
 	// keepReason is set when a deletion left content behind.
 	keepReason string
 	// unmatched is set when a hunk found no place in the file.
@@ -87,6 +90,15 @@ func runPatch(inv *invocation) error {
 		}
 		sections = append(sections, section)
 	}
+	if !inv.flag("--dry-run") {
+		targets := make([]PatchTarget, 0, len(sections))
+		for _, section := range sections {
+			targets = append(targets, section.target)
+		}
+		if inv.tc, err = inv.owners.OpenPatch(inv.ctx, inv.tc, targets); err != nil {
+			return err
+		}
+	}
 	if err := inv.capturePatch(sections); err != nil {
 		return err
 	}
@@ -98,7 +110,11 @@ func runPatch(inv *invocation) error {
 	if len(failures) > 0 {
 		inv.evidence = toolcontract.OperationEvidence{Kind: patchapply.EvidenceKind, EvidenceRef: patchapply.EvidenceRef(failures)}
 	}
-	inv.reviewPatch(sections)
+	if !inv.flag("--dry-run") {
+		if err := inv.reviewPatch(sections); err != nil {
+			return err
+		}
+	}
 	inv.searchUnmatched(sections)
 	for _, section := range sections {
 		if err := inv.publishPatchSection(section); err != nil {
@@ -253,7 +269,7 @@ func (inv *invocation) computePatchSection(section *patchSection, opts patchappl
 				section.text = ignoredHunks(file)
 				return
 			}
-			_, _ = fmt.Fprintf(inv.stderr, "%s (or previously applied) patch detected!  Assuming -R.\n", prefix)
+			section.reversed = prefix + " (or previously applied) patch detected!  Assuming -R.\n"
 			section.file = reversed
 			file = reversed
 			text, _ = file.Apply(target.Before, opts)
@@ -290,27 +306,44 @@ func ignoredHunks(file patchapply.File) patchapply.Text {
 }
 
 // reviewPatch asks once for everything the patch changes, before its first file.
-func (inv *invocation) reviewPatch(sections []*patchSection) {
-	if inv.flag("--dry-run") {
-		return
-	}
+// A file that it only reads, or leaves as it is, is on that card where a path
+// rule covers it.
+func (inv *invocation) reviewPatch(sections []*patchSection) error {
 	type step struct {
 		target PatchTarget
 		change PatchResult
+		reads  []PatchStep
 	}
+	var reads []PatchStep
 	var steps []step
 	for _, section := range sections {
+		if !section.change.Write && !section.change.RemoveOld || section.file.IsCopy {
+			reads = append(reads, PatchStep{Target: section.target})
+		}
 		if section.change.Write {
-			steps = append(steps, step{section.target, PatchResult{Write: true, After: section.change.After}})
+			steps = append(steps, step{target: section.target, change: PatchResult{Write: true, After: section.change.After}})
 		}
 		if section.change.RemoveOld {
-			steps = append(steps, step{section.target, PatchResult{RemoveOld: true}})
+			steps = append(steps, step{target: section.target, change: PatchResult{RemoveOld: true}})
 		}
 	}
-	inv.tc = native.ReviewBatch(inv.ctx, inv.tc, steps, func(tc tools.ToolContext, next step) error {
+	if len(reads) > 0 {
+		steps = append([]step{{reads: reads}}, steps...)
+	}
+	ctx, err := native.ReviewBatch(inv.ctx, inv.tc, steps, func(tc tools.ToolContext, next step) error {
+		if next.reads != nil {
+			_, err := inv.owners.ReviewPatch(inv.ctx, tc, next.reads)
+			return err
+		}
 		_, err := inv.owners.PublishPatchTarget(inv.ctx, tc, next.target, next.change)
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	inv.ctx = ctx
+	inv.tc, err = inv.owners.ReviewPatch(inv.ctx, inv.tc, reads)
+	return err
 }
 
 // publishPatchSection reports one section in GNU's wording and, outside
@@ -324,6 +357,7 @@ func (inv *invocation) publishPatchSection(section *patchSection) error {
 	if !quiet {
 		_, _ = fmt.Fprintf(inv.stdout, "%s file %s\n", verb, section.display)
 	}
+	_, _ = io.WriteString(inv.stderr, section.reversed)
 	text := section.text
 	hunks := len(text.Hunks)
 	if section.skipped != "" {

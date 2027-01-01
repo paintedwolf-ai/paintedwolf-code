@@ -329,11 +329,19 @@ func TestARetriedStopKeepsThePublishedChanges(t *testing.T) {
 // A result names the workspace for as long as that alone holds the round's changes, and never one that
 // is gone.
 func TestAResultNamesAWorkspaceOnlyWhileItAloneHoldsTheChanges(t *testing.T) {
-	inWorkspace := func(t *testing.T, w *laneWorker, jobID string) (name string, recovered bool) {
+	inWorkspace := func(t *testing.T, w *laneWorker, root, jobID string) (name string, recovered bool) {
 		t.Helper()
 		got, _ := w.engine.Tasks.Get(jobID)
 		if got.Result == nil || got.Result.ChangeReport == nil {
 			t.Fatalf("%s ended without a report: %+v", jobID, got)
+		}
+		for _, text := range []string{got.Result.UnsavedChanges, got.Result.Summary, got.Error} {
+			if strings.Contains(text, root) && got.Result.ChangeReport.ChangesInWorkspace == "" {
+				t.Fatalf("%s names a workspace that does not hold its changes: %q", jobID, text)
+			}
+		}
+		if unsaved := got.Result.ChangeReport.ChangesInWorkspace != "" || got.Result.ChangeReport.ChangesInRecoveryFolder; unsaved != (got.Result.UnsavedChanges != "") {
+			t.Fatalf("%s: changes outside results %v, text %q", jobID, unsaved, got.Result.UnsavedChanges)
 		}
 		return got.Result.ChangeReport.ChangesInWorkspace, got.Result.ChangeReport.ChangesInRecoveryFolder
 	}
@@ -343,13 +351,13 @@ func TestAResultNamesAWorkspaceOnlyWhileItAloneHoldsTheChanges(t *testing.T) {
 		recovered bool
 	}{
 		"nothing happens": {end: func(*testing.T, *laneWorker, string, func()) {}, stays: true},
-		"next round stopped before its own changes can be saved": {end: func(t *testing.T, w *laneWorker, _ string, reopen func()) {
+		"next round stopped before its own changes can be saved": {end: func(t *testing.T, w *laneWorker, root string, reopen func()) {
 			reopen()
 			second := w.startRound("job-2", "go on")
 			writeTreeFile(t, second.WorkspaceRoot, "app.txt", "second round\n")
 			w.closeStore()
 			w.stop("job-2")
-			if got, _ := inWorkspace(t, w, "job-2"); got == "" {
+			if got, _ := inWorkspace(t, w, root, "job-2"); got == "" {
 				t.Fatal("the second round does not name the workspace")
 			}
 		}},
@@ -380,14 +388,15 @@ func TestAResultNamesAWorkspaceOnlyWhileItAloneHoldsTheChanges(t *testing.T) {
 			root := w.startRound("job-1", "").WorkspaceRoot
 			writeTreeFile(t, root, "app.txt", "first round\n")
 			reopen := f.closeStore()
+			f.engine.Queue.SetFailureRenderer(&unsavedNotices{})
 			w.stop("job-1")
-			if got, _ := inWorkspace(t, w, "job-1"); got != filepath.Base(root) {
+			if got, _ := inWorkspace(t, w, root, "job-1"); got != filepath.Base(root) {
 				t.Fatalf("the stopped round names %q, want %q", got, filepath.Base(root))
 			}
 
 			c.end(t, w, root, reopen)
 
-			got, recovered := inWorkspace(t, w, "job-1")
+			got, recovered := inWorkspace(t, w, root, "job-1")
 			if (got != "") != c.stays || recovered != c.recovered {
 				t.Fatalf("the first round names workspace %q, recovery folder %v", got, recovered)
 			}

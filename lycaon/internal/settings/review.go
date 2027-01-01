@@ -177,7 +177,7 @@ func (cfg ReviewConfig) MatchesReviewPath(tool, root, path string) bool {
 		if r.DisabledUntil != nil && r.DisabledUntil.After(now) {
 			continue
 		}
-		if PathPatternCovers(root, r.Path, path) {
+		if patternCoversFile(root, r.Path, path) {
 			return true
 		}
 	}

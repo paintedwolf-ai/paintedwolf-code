@@ -20,11 +20,14 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testsecret"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -550,6 +553,48 @@ func TestAFinishedCommandsEditsAreStoredOnce(t *testing.T) {
 	_, _, err = f.Background.Lifecycle.Wait(t.Context(), f.Session, jobs[0].Handle)
 	testutil.FailErr(t, "join the job", err)
 	assertRow("when its job has ended", []string{"a.go", "late.go"}, 0)
+}
+
+// A job that outlives its call still hides a secret that the command wrote before.
+func TestAJobsSyntaxFeedbackHidesASecretItsCommandWrote(t *testing.T) {
+	secret := "qv7" + strings.Repeat("Hk2mZ9xT4pL8wR3n", 2) + "B6yC1dF5gJ0sV7uK" + strings.Repeat("aE9iO4tXq8Wz5Nc3", 3)
+	secrets := testsecret.New(t, "proj-1", "root-1", "sess-1")
+	reference := secrets.Put(t, "service key", secret, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
+	resolved, err := secrets.Service.Resolve(t.Context(), map[string]any{"text": reference}, secretcap.ResolveContext{ProjectID: "proj-1", ChatSessionID: "root-1", SessionID: "sess-1"})
+	testutil.FailErr(t, "resolve the secret", err)
+	sound, release := `{"key":"`+secret+"\"}\n", make(chan struct{})
+	f, out := effectFixture(t, func(call int, tc tools.ToolContext) error {
+		if call == 1 {
+			tc.Effects.Secrets = resolved
+			tc.LandedText(t.Context(), "a.json", syntaxhealth.Before{}, sound)
+			return nil
+		}
+		<-release
+		tc.LandedText(t.Context(), "a.json", syntaxhealth.BeforeText(&sound), strings.Replace(sound, "}", "}}", 1))
+		return nil
+	})
+	_, err = f.Call(t, t.Context(), "head; head &")
+	testutil.FailErr(t, "run program", err)
+	jobs := f.Background.ActiveJobs(f.Session)
+	if len(jobs) != 1 {
+		t.Fatalf("%d jobs run, want 1", len(jobs))
+	}
+	close(release)
+	_, _, err = f.Background.Lifecycle.Wait(t.Context(), f.Session, jobs[0].Handle)
+	testutil.FailErr(t, "join the job", err)
+	completion, ok := f.Completion(jobs[0].Handle)
+	if !ok {
+		t.Fatal("the job's end was not reported")
+	}
+	told, err := json.Marshal(completion.Feedback)
+	testutil.FailErr(t, "encode the feedback", err)
+	exposure.Absent(t, string(told), secret[:12], secret[35:51], secret[55:67])
+	if !strings.Contains(string(told), reference) {
+		t.Fatalf("the job's end does not quote the faulty line: %s", told)
+	}
+	if early := raisedFiles(out.Facts.Feedback); len(early) != 0 {
+		t.Errorf("the call that had returned tells %v", early)
+	}
 }
 
 type sessionRead struct {

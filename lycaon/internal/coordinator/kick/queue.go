@@ -240,6 +240,7 @@ func (q *sessionKickQueue) stage(check KickCheck, leases *atomic.Uint64) string 
 			return q.staged.kickID
 		case KickUnread:
 			unread = append(unread, *q.staged)
+		case KickCleared:
 		}
 		q.staged = nil
 	}
@@ -252,6 +253,7 @@ func (q *sessionKickQueue) stage(check KickCheck, leases *atomic.Uint64) string 
 			return item.kickID
 		case KickUnread:
 			unread = append(unread, item)
+		case KickCleared:
 		}
 	}
 	q.items = unread

@@ -9,8 +9,11 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
@@ -36,6 +39,7 @@ type ExtractInput struct {
 	Select          func(name string) bool
 	Flatten         bool
 	Overwrite       bool
+	Memory          *toolcontract.ProgramMemory
 }
 
 // Extract writes each entry through the reviewed, recoverable stream door
@@ -70,11 +74,21 @@ func (t *ExtractArchiveTool) Extract(ctx context.Context, in ExtractInput, tctx 
 			recordOrigins(changes...)
 		}
 	}()
-	dest, relDest, err := t.prepareDest(ctx, tctx, in.Dest, prof, budget)
+	dest, missing, err := t.resolveDest(ctx, tctx, in.Dest, prof)
 	if err != nil {
 		return ExtractResult{}, err
 	}
 	sink := extractSink{ctx: ctx, tctx: tctx, dest: resolvedMutationTarget(dest), archiveAbs: archive.Abs, strip: in.StripComponents, overwrite: in.Overwrite, selected: in.Select, flatten: in.Flatten}
+	if sink.tctx, err = reviewRuledEntries(sink, spec, archive, size, missing, in.Memory); err != nil {
+		return ExtractResult{}, err
+	}
+	tctx = sink.tctx
+	relDest := filepath.ToSlash(in.Dest)
+	if missing {
+		if err := makeDest(ctx, tctx, dest, relDest, budget); err != nil {
+			return ExtractResult{}, err
+		}
+	}
 	err = spec.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard)
 	if err != nil {
 		afterSuccessfulMutationResolved(ctx, tctx, dest)
@@ -178,37 +192,62 @@ func (t *ExtractArchiveTool) loadArchive(ctx context.Context, tctx tools.ToolCon
 	return resolved, relSlash, info.Size(), nil
 }
 
-func (t *ExtractArchiveTool) prepareDest(ctx context.Context, tctx tools.ToolContext, relPath, profileID string, budget *extractBudget) (projectpaths.Resolved, string, error) {
+// resolveDest finds the destination folder and reports whether it is missing.
+func (t *ExtractArchiveTool) resolveDest(ctx context.Context, tctx tools.ToolContext, relPath, profileID string) (projectpaths.Resolved, bool, error) {
 	if sandbox.HasParentTraversal(relPath) {
-		return projectpaths.Resolved{}, "", toolkit.PathEscapeReject(relPath)
+		return projectpaths.Resolved{}, false, toolkit.PathEscapeReject(relPath)
 	}
-	relSlash := filepath.ToSlash(relPath)
 	resolved, err := assertExtractWritePath(ctx, t.Boundary, tctx, relPath, profileID)
 	if err != nil {
-		return projectpaths.Resolved{}, "", err
+		return projectpaths.Resolved{}, false, err
 	}
-	fullPath := resolved.Abs
-	info, err := os.Lstat(fullPath)
+	info, err := os.Lstat(resolved.Abs)
+	if os.IsNotExist(err) {
+		return resolved, true, nil
+	}
 	if err != nil {
-		if os.IsNotExist(err) {
-			created, mkErr := mkdirAgentPath(ctx, tctx, resolvedMutationTarget(resolved), nil)
-			if created > 0 && budget != nil {
-				budget.addAuxiliaryDir(relSlash, resolved.Abs)
-			}
-			if mkErr != nil {
-				return projectpaths.Resolved{}, "", fmt.Errorf("extract dest %s: %w", relPath, mkErr)
-			}
-			return resolved, relSlash, nil
-		}
-		return projectpaths.Resolved{}, "", fmt.Errorf("extract dest %s: %w", relPath, err)
+		return projectpaths.Resolved{}, false, fmt.Errorf("extract dest %s: %w", relPath, err)
 	}
 	if !info.IsDir() {
-		return projectpaths.Resolved{}, "", &toolrejection.ToolReject{
+		return projectpaths.Resolved{}, false, &toolrejection.ToolReject{
 			Code: policycode.ExtractDestNotDir,
-			Data: map[string]any{"dest": relSlash},
+			Data: map[string]any{"dest": filepath.ToSlash(relPath)},
 		}
 	}
-	return resolved, relSlash, nil
+	return resolved, false, nil
+}
+
+func makeDest(ctx context.Context, tctx tools.ToolContext, dest projectpaths.Resolved, relSlash string, budget *extractBudget) error {
+	created, err := mkdirAgentPath(ctx, tctx, resolvedMutationTarget(dest), nil)
+	if created > 0 {
+		budget.addAuxiliaryDir(relSlash, dest.Abs)
+	}
+	if err != nil {
+		return fmt.Errorf("extract dest %s: %w", relSlash, err)
+	}
+	return nil
+}
+
+// reviewRuledEntries settles the path rules for every entry before the first is
+// written. It reads the archive once more, within the same limits; what ends
+// that reading also ends the extraction, which reports it.
+func reviewRuledEntries(sink extractSink, spec archiveFormatEntry, archive projectpaths.Resolved, size int64, missing bool, memory *toolcontract.ProgramMemory) (tools.ToolContext, error) {
+	closed := pathrule.Close(sink.tctx.Files.PathRules)
+	if _, held := closed.At(sink.dest.Abs, pathrule.Write); !held && !closed.Below(sink.dest.Abs) {
+		return sink.tctx, nil
+	}
+	budget, err := newExtractBudget(size)
+	if err != nil {
+		return sink.tctx, err
+	}
+	sink.survey = &extractSurvey{newDest: missing, seen: map[string]bool{}}
+	if missing {
+		sink.survey.add(sink.dest)
+	}
+	if err := spec.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard); err != nil && sink.ctx.Err() != nil {
+		return sink.tctx, err
+	}
+	return ReviewRuledChanges(sink.ctx, sink.tctx, memory, sink.survey.changes)
 }
 
 // protectedEntryGuard rejects governed archive destinations.

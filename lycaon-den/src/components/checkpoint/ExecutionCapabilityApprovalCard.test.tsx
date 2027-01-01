@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render } from "@solidjs/testing-library";
 import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
 import { approvalOptionFixture, toolApprovalFixture } from "../../chat/checkpoint/approval-test-fixtures.ts";
+import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
 import { ApprovalCard } from "./ApprovalCard.tsx";
+import { approvalEvidenceRows } from "./approval-evidence.ts";
 
 describe("execution capability approval cards", () => {
   it.each(["process_control", "credential_store", "host_execution"] as const)("uses the existing chat primary action for %s", (kind) => {
@@ -34,6 +36,18 @@ describe("execution capability approval cards", () => {
     fireEvent.click(primary);
     flush();
     expect(approve).toHaveBeenCalledWith("approve", { optionId: "execution_chat" });
+  });
+  it("names each path rule that a program outside the sandbox is not held to", () => {
+    const cited = (rules: string[]) => [
+      { gate: "unobserved_channel" as const, key: "boundary.execution", value: "host_execution", source: "host" },
+      ...rules.map((value) => ({ gate: "unobserved_channel" as const, key: "boundary.unheld_path_rule", value, source: "rule" })),
+    ];
+    for (const rules of [[], ["notes.txt", "keys/**"]]) {
+      const payload = toolApprovalFixture({ subject: { kind: "host_execution", title: "Host execution", targets: [{ kind: "host_execution", label: "id" }] } });
+      const plan = { ...payload.plan, presentation: { ...payload.plan.presentation, cited: cited(rules) } };
+      const rows = approvalEvidenceRows(plan, undefined, []).filter((row) => row.label === APPROVALS_COPY.card.details.unheldPathRuleLabel);
+      expect(rows.map((row) => row.value)).toEqual(rules);
+    }
   });
   it("does not mark a one-time action as saved elevated access", () => {
     const checkpoint: PendingCheckpoint = {

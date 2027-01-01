@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type trackedMove struct {
@@ -74,6 +75,11 @@ func (r *fileMutation) move() error {
 		}
 		plans = append(plans, plan)
 	}
+	if !has(r.p.Argv, "-n") {
+		if err := r.reviewMoves(plans); err != nil {
+			return err
+		}
+	}
 	for _, plan := range plans {
 		if plan.problem != "" {
 			if !has(r.p.Argv, "-k") {
@@ -126,6 +132,17 @@ func (r *fileMutation) move() error {
 		}
 	}
 	return nil
+}
+
+// reviewMoves settles the path rules for every move before the first.
+func (r *fileMutation) reviewMoves(plans []trackedMove) error {
+	changes := make([]native.RuledChange, 0, len(plans))
+	for _, plan := range plans {
+		if plan.problem == "" {
+			changes = append(changes, native.RuledChange{Op: api.SourceChangeOpRename, From: r.entry(plan.from), To: entryAbs(r.repo.Root, plan.to), Whole: true})
+		}
+	}
+	return r.reviewRuled(changes)
 }
 
 func (r *fileMutation) planMove(source, target string) (trackedMove, error) {

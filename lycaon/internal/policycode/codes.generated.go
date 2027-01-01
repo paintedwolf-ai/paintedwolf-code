@@ -345,8 +345,10 @@ var (
 	PageCapReached                              = Code{"PAGE_CAP_REACHED", api.ToolResultUiVisibilityBenign}
 	PageIdRequired                              = Code{"PAGE_ID_REQUIRED", api.ToolResultUiVisibilityBenign}
 	PageMeasureUngrounded                       = Code{"PAGE_MEASURE_UNGROUNDED", api.ToolResultUiVisibilityBenign}
+	PageNavigationPending                       = Code{"PAGE_NAVIGATION_PENDING", api.ToolResultUiVisibilityBenign}
 	PageNotFound                                = Code{"PAGE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	PageNotRunning                              = Code{"PAGE_NOT_RUNNING", api.ToolResultUiVisibilityBenign}
+	PathRuleLeftOut                             = Code{"PATH_RULE_LEFT_OUT", api.ToolResultUiVisibilityBenign}
 	PendingUserInputTaskForbidden               = Code{"PENDING_USER_INPUT_TASK_FORBIDDEN", api.ToolResultUiVisibilityBenign}
 	PlanFinalItemCoverage                       = Code{"PLAN_FINAL_ITEM_COVERAGE", api.ToolResultUiVisibilityBenign}
 	PlanOutcomeCoverage                         = Code{"PLAN_OUTCOME_COVERAGE", api.ToolResultUiVisibilityBenign}
@@ -444,9 +446,11 @@ var (
 	SandboxLocalNetworkDenied                   = Code{"SANDBOX_LOCAL_NETWORK_DENIED", api.ToolResultUiVisibilityBenign}
 	SandboxLoopbackConnectDenied                = Code{"SANDBOX_LOOPBACK_CONNECT_DENIED", api.ToolResultUiVisibilityBenign}
 	SandboxLoopbackConnectRequestInvalid        = Code{"SANDBOX_LOOPBACK_CONNECT_REQUEST_INVALID", api.ToolResultUiVisibilityBenign}
+	SandboxPathRuleRefused                      = Code{"SANDBOX_PATH_RULE_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxPathTooLong                          = Code{"SANDBOX_PATH_TOO_LONG", api.ToolResultUiVisibilityBenign}
 	SandboxProjectFolderRefused                 = Code{"SANDBOX_PROJECT_FOLDER_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxReadPathDenied                       = Code{"SANDBOX_READ_PATH_DENIED", api.ToolResultUiVisibilityBenign}
+	SandboxRecoveryStoreRefused                 = Code{"SANDBOX_RECOVERY_STORE_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxRefusedProgramFailed                 = Code{"SANDBOX_REFUSED_PROGRAM_FAILED", api.ToolResultUiVisibilityBenign}
 	SandboxRefusedProgramStopped                = Code{"SANDBOX_REFUSED_PROGRAM_STOPPED", api.ToolResultUiVisibilityBenign}
 	SandboxSocketPathChanged                    = Code{"SANDBOX_SOCKET_PATH_CHANGED", api.ToolResultUiVisibilityBenign}

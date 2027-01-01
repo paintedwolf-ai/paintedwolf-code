@@ -1,7 +1,7 @@
 <!-- lycaon-workflow-runtime:v1 -->
 ## Workflow
 
-User limits apply: {% if profile_has_ask_user %}`ask_user` before conflicting action{% else %}stop before conflicting action{% endif %}.{% if topology %} `topology` defines the shape.{% endif %} A phase that lists gates needs each of them to pass; the phase-exit section below says how the current phase ends.
+User limits apply: {% if profile_has_ask_user %}`ask_user` before conflicting action{% else %}stop before conflicting action{% endif %}.{% if host_starts_workers %} The host starts the workers of the current phase; do not start copies of them.{% endif %} A phase that lists gates needs each of them to pass; the phase-exit section below says how the current phase ends.
 
 {% if workflow_id %}- **workflow**: `{{ workflow_id }}`{% if workflow_version %}@{{ workflow_version }}{% endif %}
 {% endif %}{% if run_id %}- **run_id**: `{{ run_id }}`

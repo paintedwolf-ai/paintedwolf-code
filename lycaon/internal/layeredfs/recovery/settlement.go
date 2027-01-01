@@ -79,10 +79,7 @@ func reconcileRecordedMount(ctx context.Context, c *Coordinator, ident MountIden
 // forgetSettledView removes the identity last and only once the rest is gone. A retry finds the
 // view by its identity, so a failure must leave it.
 func forgetSettledView(c *Coordinator, workerID, viewID string) error {
-	if err := errors.Join(
-		c.ReleaseClaim("claim-unsettled-"+viewID),
-		c.RemoveInventoryEntry("inv-runtime-"+viewID),
-	); err != nil {
+	if err := c.ReleaseClaim("claim-unsettled-" + viewID); err != nil {
 		return err
 	}
 	return c.RemoveMountIdentity(workerID, viewID)

@@ -85,7 +85,12 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 				continue
 			}
 		}
+		tctx := tctx
 		if crossRoot && !canRenameOutsideFile(tctx, srcResolved.Abs, dstResolved.Abs) {
+			// The copy and the removal are one move to a person.
+			if tctx, err = ReviewRuledChanges(ctx, tctx, in.Memory, []RuledChange{{Op: api.SourceChangeOpRename, From: srcResolved, To: dstResolved.Abs, Whole: in.Directories}}); err != nil {
+				return result, err
+			}
 			if err := checkCopiedMove(ctx, tctx, srcResolved, dstResolved); err != nil {
 				return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 			}
@@ -136,11 +141,16 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 			}
 		}
 		destination := resolvedMutationTarget(dstResolved)
+		if srcInfo != nil && srcInfo.IsDir() {
+			if tctx, destination.Inside, err = openRuledTree(ctx, tctx, in.Memory, api.SourceChangeOpRename, srcResolved, dstResolved.Abs); err != nil {
+				return result, err
+			}
+		}
 		if in.NoClobber {
 			destination.noReplace = true
 		}
 		revisions := ExecutionRevisions{Boundary: t.Boundary, Memory: in.Memory}
-		if err := moveAgentEntryWithDrafts(ctx, tctx, resolvedMutationTarget(srcResolved), destination, err == nil && srcInfo.IsDir(), summary, in.Memory, revisions, srcResolved, dstResolved, in.SaveDraftsAfterReview); err != nil {
+		if err := moveAgentEntryWithDrafts(ctx, tctx, resolvedMutationTarget(srcResolved), destination, srcInfo != nil && srcInfo.IsDir(), summary, in.Memory, revisions, srcResolved, dstResolved, in.SaveDraftsAfterReview); err != nil {
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
 		result.Moved = append(result.Moved, FilePair{From: fromSlash, To: toSlash})

@@ -179,6 +179,8 @@ type agentMutation struct {
 	RemovalSnapshot *sourceeffect.RemovalSnapshot
 	RemovalIdentity string
 	ReviewedFiles   []sourceeffect.ReviewedFile
+	// Inside are files of the changed folder that the same review shows.
+	Inside []tools.FileChange
 }
 
 type agentFileEvidence struct {

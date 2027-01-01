@@ -3,6 +3,7 @@ package hitl
 import (
 	"context"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -19,6 +20,8 @@ type ApprovalRuleMatch struct {
 	UnitID   string `json:"unit_id,omitempty"`
 	PackID   string `json:"pack_id,omitempty"`
 	Scope    string `json:"scope,omitempty"`
+	// Folder is the attached folder that a path rule comes from and holds in.
+	Folder string `json:"folder,omitempty"`
 	// CalledTool is set when a tool rule names the tool that was called, not
 	// only one that the call reached.
 	CalledTool bool `json:"-"`
@@ -159,6 +162,11 @@ type CapabilityGrantStore interface {
 // PathGrantReader lists active path grants visible to a chat session and project.
 type PathGrantReader interface {
 	PathGrants(session, project string) []pathgrant.Path
+}
+
+// PathRuleReader lists the path rules that hold for a program of an action.
+type PathRuleReader interface {
+	PathRules(ctx context.Context, scope ActionScope) []pathrule.Rule
 }
 
 // PortGrantReader lists active local-port grants visible to a chat session and project.

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
@@ -87,12 +88,17 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 		return image, err
 	}
 	image.HardLinkGroup = image.identity
-	body, err := io.ReadAll(file)
+	sha, size, err := hashCopy(io.Discard, file)
 	if err != nil {
 		return image, err
 	}
-	if int64(len(body)) != held.Size() {
+	if size != held.Size() {
 		return image, ErrStalePreviewTargetChanged
+	}
+	if txn.keepOriginals {
+		if err := txn.keepOriginal(file, sha); err != nil {
+			return image, err
+		}
 	}
 	after, err := file.Stat()
 	if err != nil {
@@ -101,13 +107,27 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 	if !os.SameFile(held, after) || after.Mode().Perm() != held.Mode().Perm() || after.Size() != held.Size() || !after.ModTime().Equal(held.ModTime()) {
 		return image, ErrStalePreviewTargetChanged
 	}
-	image.SHA256 = sha256Hex(body)
-	if txn.keepOriginals {
-		if err := writeAtomicJSONOrText(txn.dir, filepath.Join("originals", image.SHA256), body, 0o600); err != nil {
-			return image, err
-		}
-	}
+	image.SHA256 = sha
 	return image, nil
+}
+
+func (txn *Transaction) keepOriginal(file *os.File, sha string) error {
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	_, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.Location{Root: txn.dir, Rel: filepath.Join("originals", sha)},
+		Source:   file,
+		Mode:     0o600,
+		DirMode:  0o750,
+		BeforeCommit: func(_ fseffect.Target, copied fseffect.Result) error {
+			if copied.SHA256 != sha {
+				return ErrStalePreviewTargetChanged
+			}
+			return nil
+		},
+	})
+	return err
 }
 
 // inOtherSpelling reports that the project lists path, or a folder above it, in the spelling of
@@ -337,15 +357,12 @@ func (txn *Transaction) planTarget(images map[layeredfs.QualifiedPath]targetImag
 		next.Mode = ch.Mode.Perm()
 		next.Xattrs = cloneXattrs(ch.Xattrs)
 	case ActionWriteRegular, ActionReplaceDirWithRegular:
-		body := ch.MergedBytes
-		if body == nil && ch.MergedSHA256 != "" {
-			var err error
-			body, err = txn.targets.store.ReadBlob(ch.MergedSHA256)
-			if err != nil {
-				return err
-			}
+		var kept keptBody
+		sha, size, err := txn.targets.copyContent(&kept, ch)
+		if err != nil {
+			return err
 		}
-		next = targetImage{Kind: layeredfs.EntryRegular, body: body, Mode: ch.Mode.Perm(), SHA256: sha256Hex(body), Size: int64(len(body)), Xattrs: cloneXattrs(ch.Xattrs)}
+		next = targetImage{Kind: layeredfs.EntryRegular, body: kept.bytes(), Mode: ch.Mode.Perm(), SHA256: sha, Size: size, Xattrs: cloneXattrs(ch.Xattrs)}
 	case ActionSymlink:
 		next = targetImage{Kind: layeredfs.EntrySymlink, LinkTarget: ch.LinkTarget}
 	case ActionHardLink:

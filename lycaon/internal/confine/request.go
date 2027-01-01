@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
@@ -129,6 +130,8 @@ type Request struct {
 	ReadRoots        []string
 	// ReadDenyPaths are host-resolved per-action exclusions.
 	ReadDenyPaths []string
+	// PathRules are the person's path rules, with what was approved in them.
+	PathRules []pathrule.Rule `json:",omitempty"`
 	// View is a host fact about the live views, not reviewed authority, so a view starting between
 	// review and launch does not change what was reviewed.
 	View         ViewBoundary `json:"-"`
@@ -171,27 +174,25 @@ type preparedRequest struct {
 	// SessionScratchRoot is the session-owned scratch root for this execution.
 	SessionScratchRoot string
 	// Validate every granted write root at the confinement boundary.
-	GrantedWriteRoots     []string
-	GrantedWriteFiles     []string
-	GrantedReadRoots      []string
-	GrantedReadFiles      []string
-	ReadRoots             []string
-	ReadDenyPaths         []string
-	View                  ViewBoundary
-	SocketGrants          []SocketGrant
-	HostServicePaths      []string
-	Dropped               []SocketGrantDrop
-	ProtectedWrites       []ProtectedPathGrant
-	PolicyWrites          []ProtectedPathGrant
-	DroppedProtected      []ProtectedPathDrop
-	ProtectedReads        []ProtectedPathGrant
-	DroppedProtectedReads []ProtectedPathDrop
-	Egress                EgressRequest
-	DirectIPPermits       []DirectIPPermit
-	LocalListen           bool
-	LocalListenPorts      []uint16
-	LoopbackConnect       bool
-	LoopbackConnectPorts  []uint16
+	GrantedWriteRoots    []string
+	GrantedWriteFiles    []string
+	GrantedReadRoots     []string
+	GrantedReadFiles     []string
+	ReadRoots            []string
+	ReadDenyPaths        []string
+	View                 ViewBoundary
+	SocketGrants         []SocketGrant
+	HostServicePaths     []string
+	Dropped              DroppedGrants
+	ProtectedWrites      []ProtectedPathGrant
+	PolicyWrites         []ProtectedPathGrant
+	ProtectedReads       []ProtectedPathGrant
+	Egress               EgressRequest
+	DirectIPPermits      []DirectIPPermit
+	LocalListen          bool
+	LocalListenPorts     []uint16
+	LoopbackConnect      bool
+	LoopbackConnectPorts []uint16
 }
 
 // readOnlyScratchRoot checks the host-selected session directory. Within the
@@ -288,29 +289,27 @@ func prepareRequest(req Request) (preparedRequest, error) {
 		}
 	}
 	return preparedRequest{
-		Roots:                 roots,
-		SessionScratchRoot:    sessionScratchRoot,
-		GrantedWriteRoots:     grantedWriteRoots,
-		GrantedWriteFiles:     grantedWriteFiles,
-		GrantedReadRoots:      grantedReadRoots,
-		GrantedReadFiles:      grantedReadFiles,
-		ReadRoots:             readRoots,
-		ReadDenyPaths:         readDenyPaths,
-		View:                  req.View.normalized(),
-		SocketGrants:          applied,
-		HostServicePaths:      servicePaths,
-		Dropped:               dropped,
-		ProtectedWrites:       protected,
-		PolicyWrites:          policyWrites,
-		DroppedProtected:      droppedProtected,
-		ProtectedReads:        protectedReads,
-		DroppedProtectedReads: droppedReads,
-		Egress:                req.Egress,
-		DirectIPPermits:       permits,
-		LocalListen:           req.LocalListen,
-		LocalListenPorts:      normalizeListenPorts(req.LocalListenPorts),
-		LoopbackConnect:       req.LoopbackConnect,
-		LoopbackConnectPorts:  normalizeListenPorts(req.LoopbackConnectPorts),
+		Roots:                roots,
+		SessionScratchRoot:   sessionScratchRoot,
+		GrantedWriteRoots:    grantedWriteRoots,
+		GrantedWriteFiles:    grantedWriteFiles,
+		GrantedReadRoots:     grantedReadRoots,
+		GrantedReadFiles:     grantedReadFiles,
+		ReadRoots:            readRoots,
+		ReadDenyPaths:        readDenyPaths,
+		View:                 req.View.normalized(),
+		SocketGrants:         applied,
+		HostServicePaths:     servicePaths,
+		Dropped:              DroppedGrants{Sockets: dropped, ProtectedWrites: droppedProtected, ProtectedReads: droppedReads},
+		ProtectedWrites:      protected,
+		PolicyWrites:         policyWrites,
+		ProtectedReads:       protectedReads,
+		Egress:               req.Egress,
+		DirectIPPermits:      permits,
+		LocalListen:          req.LocalListen,
+		LocalListenPorts:     normalizeListenPorts(req.LocalListenPorts),
+		LoopbackConnect:      req.LoopbackConnect,
+		LoopbackConnectPorts: normalizeListenPorts(req.LoopbackConnectPorts),
 	}, nil
 }
 

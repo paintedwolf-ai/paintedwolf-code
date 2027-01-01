@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 )
 
@@ -63,32 +64,36 @@ func (a savedAnswers) unanswered(rules []ApprovalRule, actionLeased bool) []Appr
 		case rule.Category != ApprovalCategoryPath || rule.Effect != ApprovalEffectAsk:
 			return actionLeased
 		}
-		files := pathRuleFiles(rule, a.action)
+		files, key := pathRuleFiles(rule, a.action), pathrule.Key(rule.Source.Folder, rule.Pattern)
 		return len(files) > 0 && !slices.ContainsFunc(files, func(file gate.RuleFile) bool {
-			return !(exact && slices.Contains(a.action.Invocation.RuledFiles, ruledFile(file))) && !a.pathApproval(file)
+			return !(exact && slices.Contains(a.action.Invocation.RuledFiles, ruledFile(file))) && !a.pathApproval(file, key)
 		})
 	})
 }
 
-func (a savedAnswers) pathApproval(file gate.RuleFile) bool {
+// pathApproval reports an approval of the file whose card named the rule.
+func (a savedAnswers) pathApproval(file gate.RuleFile, rule string) bool {
 	target := &gate.FileTarget{Path: file.Path, Mode: file.Mode}
 	mode := sensitivepath.ModeRead
 	if file.Mode == gate.ModeWrite {
 		mode = sensitivepath.ModeWrite
 	}
 	_, target.Sensitive = a.gate.sources.Locations.ClassifyResolved(file.Path, mode)
-	return grantedPathCoversTarget(a.gate, a.cfg.Grants, a.action, target) && (file.Link == "" || a.linkApproval(file))
+	return grantedPathCoversTarget(a.gate, a.cfg.Grants, a.action, target, rule) && (file.Link == "" || a.linkApproval(file, rule))
 }
 
 // linkApproval reports a path approval that was given for the link itself, or
 // for a folder it lies in.
-func (a savedAnswers) linkApproval(file gate.RuleFile) bool {
+func (a savedAnswers) linkApproval(file gate.RuleFile, rule string) bool {
 	access := pathgrant.AccessRead
 	if file.Mode == gate.ModeWrite {
 		access = pathgrant.AccessWrite
 	}
 	return slices.ContainsFunc(a.gate.pathGrants(a.cfg.Grants, a.action), func(grant hitl.ApprovalGrant) bool {
 		place := *grant.Predicate.Path
+		if !place.Answers([]string{rule}) {
+			return false
+		}
 		if place.Tree {
 			return pathgrant.CoversCanonicalTarget(place, file.Link, access)
 		}

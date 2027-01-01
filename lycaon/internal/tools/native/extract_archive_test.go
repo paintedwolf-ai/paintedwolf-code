@@ -32,6 +32,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func extractTestBoundary(t *testing.T) *sandbox.Boundary {
@@ -314,8 +315,7 @@ func TestExtractEntryLimitPrecedesCommit(t *testing.T) {
 			tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
 			archive, _, _, err := tool.loadArchive(t.Context(), tctx, name)
 			testutil.FailErr(t, "load archive", err)
-			dest, _, err := tool.prepareDest(t.Context(), tctx, "out", tctx.ProfileID(), nil)
-			testutil.FailErr(t, "prepare destination", err)
+			dest := newExtractDest(t, tool, tctx)
 			sink := extractSink{ctx: t.Context(), tctx: tctx, dest: resolvedMutationTarget(dest)}
 			budget := &extractBudget{entries: int(archiveLimit("archive_extract_entries")) - 1}
 			err = tc.extract(sink, resolvedMutationTarget(archive).Location, budget, protectedEntryGuard)
@@ -337,17 +337,25 @@ func TestExtractEntryLimitPrecedesCommit(t *testing.T) {
 	}
 }
 
+// newExtractDest makes the folder "out" as an extraction does.
+func newExtractDest(t *testing.T, tool *ExtractArchiveTool, tctx tools.ToolContext) projectpaths.Resolved {
+	t.Helper()
+	dest, _, err := tool.resolveDest(t.Context(), tctx, "out", tctx.ProfileID())
+	testutil.FailErr(t, "resolve destination", err)
+	testutil.FailErr(t, "make destination", makeDest(t.Context(), tctx, dest, "out", &extractBudget{}))
+	return dest
+}
+
 func TestExtractSizeLimitPrecedesCommit(t *testing.T) {
 	tmpDir := t.TempDir()
 	tctx := nativefixture.Context(tmpDir)
 	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
-	dest, _, err := tool.prepareDest(context.Background(), tctx, "out", tctx.ProfileID(), nil)
-	testutil.FailErr(t, "prepare destination", err)
+	dest := newExtractDest(t, tool, tctx)
 	sink := extractSink{ctx: context.Background(), tctx: tctx, dest: resolvedMutationTarget(dest)}
 	existing := filepath.Join(tmpDir, "out", "existing.txt")
 	testutil.FailErr(t, "seed existing file", os.WriteFile(existing, []byte("keep"), 0o644))
 	budget := &extractBudget{bytes: archiveLimit("archive_extract_bytes") - 1}
-	_, err = writeExtractFile(sink, "existing.txt", sink.target("existing.txt"), strings.NewReader("xx"), budget)
+	_, err := writeExtractFile(sink, "existing.txt", sink.target("existing.txt"), strings.NewReader("xx"), budget)
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.ExtractSizeExceeded {
 		t.Fatalf("oversized entry: %v", err)
@@ -379,8 +387,7 @@ func TestExtractArchiveCatalogCeilingsAtBoundaryAndOnePast(t *testing.T) {
 	tmpDir := t.TempDir()
 	tctx := nativefixture.Context(tmpDir)
 	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
-	dest, _, err := tool.prepareDest(t.Context(), tctx, "out", tctx.ProfileID(), nil)
-	testutil.FailErr(t, "prepare destination", err)
+	dest := newExtractDest(t, tool, tctx)
 	sink := extractSink{ctx: t.Context(), tctx: tctx, dest: resolvedMutationTarget(dest)}
 
 	// 1. archive_expansion_ratio = 100: compressed size 64 allows 6,400 bytes and refuses 6,401.

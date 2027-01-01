@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -97,6 +98,21 @@ func (d *PythonMutationDoor) previewRename(ctx context.Context, from, to mutatio
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size,
 		After: after.content, AfterSHA256: after.sha256, AfterSize: after.size, IsDir: after.isDir}
 	out := []tools.FileChange{d.describe(mutation, to.Location, from.Location, false)}
+	if after.isDir {
+		limits, err := toolcontract.CatalogProgramMemoryLimits()
+		if err != nil {
+			return nil, err
+		}
+		memory, err := toolcontract.NewProgramMemory(limits)
+		if err != nil {
+			return nil, err
+		}
+		inside, err := ruledFilesIn(ctx, d.tctx, memory, api.SourceChangeOpRename, from.Location, from.Abs, to.Abs)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, inside...)
+	}
 	if before.exists && before.isDir == after.isDir && displaced.Unrecoverable {
 		out = append(out, d.describe(displaced, to.Location, fseffect.Location{}, true))
 	}

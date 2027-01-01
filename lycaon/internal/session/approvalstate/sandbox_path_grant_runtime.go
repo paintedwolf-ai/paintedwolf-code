@@ -122,6 +122,12 @@ func (r *SandboxPathGrantRuntime) SessionWriteRoots(rootSessionID, projectID str
 	return roots
 }
 
+// PathGrants returns every live path grant with the rules that its card named.
+func (r *SandboxPathGrantRuntime) PathGrants(rootSessionID, projectID string) []pathgrant.Path {
+	grants, _ := r.sessionPathGrants(rootSessionID, projectID)
+	return grants
+}
+
 func (r *SandboxPathGrantRuntime) sessionPathGrants(rootSessionID, projectID string) ([]pathgrant.Path, pathgrant.Access) {
 	if r == nil {
 		return nil, ""

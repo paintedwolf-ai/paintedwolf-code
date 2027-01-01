@@ -34,7 +34,6 @@ Each quiet is a decision with an accepted cost; changing one means revisiting it
 - **Default roots follow OS conventions.** Ecosystem lists lag behind; tool homes stay out so caches cannot hold programs that later run.
 - **Light keeps non-droppable gates:** outbound secrets, changed tools, critical detections, unobserved channels. **Approvals off** grants every capability; the sandbox stays the floor.
 - **Detections protect the quiet.** No capability approval silences a detection or a person's ask rule.
-- **Without the sandbox, launch fails.** If the sandbox cannot apply, launch refuses instead of asking.
 
 ## Name vs place
 
@@ -104,7 +103,7 @@ Project trust admits content, not authority: repository policy may tighten the h
 
 ## Confinement
 
-Every agent-spawned subprocess crosses one typed launch boundary carrying executable, arguments, environment, filesystem scope, signal rules, egress mode and approved capabilities. The engine applies it: a Seatbelt profile on macOS; on Linux, user, mount, PID, network and IPC namespaces with Landlock and seccomp. Descendants inherit it. A file gets the same answer by relative and by absolute path. If it cannot be applied or attested, launch fails closed across commands, terminals, background jobs, scanners, local MCP servers and the managed browser, avoiding a false sandbox claim. A reviewed `host_execution` action runs unconfined and its receipt says so.
+Every agent-spawned subprocess crosses one typed launch boundary carrying executable, arguments, environment, filesystem scope, signal rules, egress mode and approved capabilities. The engine applies it: a Seatbelt profile on macOS; on Linux, user, mount, PID, network and IPC namespaces with Landlock and seccomp. Descendants inherit it. A file gets the same answer by relative and by absolute path. If it cannot be applied or attested, launch refuses instead of asking, across commands, terminals, background jobs, scanners, local MCP servers and the managed browser, avoiding a false sandbox claim. A reviewed `host_execution` action runs unconfined and its receipt says so.
 
 Agent commands start from a reduced environment; the engine's inherited environment never reaches them. No program inherits the engine's open descriptors. Third-party processes the host starts receive only the credentials the person named for them. Environment switches that move the boundary itself are readable by anything that can set the engine's environment; each widening one raises a visible notice.
 
@@ -136,8 +135,8 @@ Operating system refusals are reported separately, with a cause only when errno,
 
 Linux and macOS enforce the same policy. A capability a platform cannot represent fails that launch rather than running unconfined.
 
-- **Linux** adds private PID, IPC and network namespaces and a rebuilt `/dev`. Its seccomp supervisor performs every `connect`, `bind` and `listen` from its own address copy, blocking post-check tampering. Outside write roots, protected paths stay closed even if replaced or created mid-run: sibling entries are granted individually, so newly appearing files in that folder stay unreadable until the next command. Floor: Landlock ABI 3 and unprivileged user namespaces (the package's AppArmor profile grants these only to its own executables).
-- **macOS** allows Mach service lookup broadly minus a short list (a posture limit, not a boundary) and allows System V shared memory and semaphores for confined tools like PostgreSQL; because the namespace is machine-wide, a confined command can reach same-user objects its mode admits (Linux isolates IPC per launch). A command can open only the terminal it started on and terminals it allocates, under every grant.
+- **Linux** adds private PID, IPC and network namespaces and a rebuilt `/dev`. Its seccomp supervisor performs every `connect`, `bind` and `listen` from its own address copy, blocking post-check tampering. Outside write roots, protected paths stay closed even if replaced or created mid-run: sibling entries are granted individually, so newly appearing files in that folder stay unreadable until the next command. Floor: Landlock ABI 3 and unprivileged user namespaces (the package's AppArmor profile grants these only to its own executables). Path rules for reading hold at every open, which the supervisor makes itself, except for a name that another process swaps while an allowed program starts or while an allowed call changes a file's mode, owner, times or extended attributes, a hard link made before the command to a file that a pattern or a folder rule covers, and a file that an approved outside service hands over.
+- **macOS** allows Mach service lookup broadly minus a short list (a posture limit, not a boundary) and allows System V shared memory and semaphores for confined tools like PostgreSQL; because the namespace is machine-wide, a confined command can reach same-user objects its mode admits (Linux isolates IPC per launch). A command can open only the terminal it started on and terminals it allocates, under every grant. Path rules for a program go by name, so an older hard link under another name stays open, and a program, though no built-in command, can move a folder out from below a `*` in a pattern.
 
 ### Newly downloaded package code
 
@@ -178,13 +177,3 @@ A file keeps its origin when a command copies, moves, unpacks, or changes it, an
 ### Rule of two
 
 The host avoids combining private data, untrusted content and external communication in one unbounded path; where a workflow needs all three, confinement, screening and approval reduce the combined authority. A worker given copied untrusted text counts as having read it. Untrusted content is framed as data, markup renders sanitized, and remote images never load in the app.
-
-## Invariants
-
-- Confinement is the default at every posture; only an approved capability widens or removes it.
-- A spawn seam that cannot build its boundary refuses.
-- The approval plane has only silent and ask verdicts.
-- Floors stay closed inside every grant; key and credential paths are exact-only.
-- Project content may tighten policy but never grants itself authority.
-- Observed, declared and unobserved destinations stay distinct.
-- A resolved fact decides where an effect lands.

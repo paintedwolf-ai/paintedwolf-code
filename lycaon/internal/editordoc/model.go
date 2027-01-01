@@ -27,6 +27,9 @@ var (
 	// ErrOperationConflict rejects operation reuse with different input.
 	ErrOperationConflict = errors.New("editor save operation id was already used for different input")
 	errPlaceTaken        = errors.New("editor document path already has a document")
+	// errDocumentRemoved joins the refusal of a write whose document ended
+	// after it was read, as when another file moves to its path.
+	errDocumentRemoved = errors.New("editor document was removed")
 )
 
 // RevisionConflict reports a refused revision check together with the current

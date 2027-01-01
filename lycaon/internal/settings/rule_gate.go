@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
@@ -50,7 +49,7 @@ func (g *RuleApprovalGate) policyFor(ctx context.Context, action hitl.ProposedAc
 	cfg := g.store.EffectiveConfig(ref)
 	return actionPolicy{
 		config: cfg, layers: EffectiveApprovalRuleLayers(ctx, g.store, g.sources.ApprovalRules, scope, ref),
-		promptsDisabled: confine.BypassEnabled() || (cfg.NeverAsk != nil && *cfg.NeverAsk),
+		promptsDisabled: promptsDisabled(cfg),
 	}
 }
 
@@ -72,13 +71,13 @@ func (g *RuleApprovalGate) evaluate(ctx context.Context, action hitl.ProposedAct
 
 	// Deny rules remain active when prompts are disabled.
 	if rule, ok := denyRuleForLayers(layers, action); ok {
-		return deniedByRules(
-			matchingDenyRules(layers, action), rule, commandTextForAction(action),
-		)
+		res := deniedByRules(matchingDenyRules(layers, action), rule, commandTextForAction(action))
+		res.DenySubject = coveredFile(rule, action)
+		return res
 	}
 
 	if policy.promptsDisabled {
-		return &hitl.ApprovalResult{}
+		return g.evaluateUnheldPathRules(action, cfg.Posture)
 	}
 	uncovered := withoutReviewedControlPlaneReads(ctx, action)
 	facts, detections, matchedRules := g.factsForAction(uncovered, cfg, layers)
@@ -105,6 +104,34 @@ func (g *RuleApprovalGate) evaluate(ctx context.Context, action hitl.ProposedAct
 	return res
 }
 
+func promptsDisabled(cfg ApprovalConfig) bool {
+	return confine.BypassEnabled() || cfg.NeverAsk != nil && *cfg.NeverAsk
+}
+
+// evaluateUnheldPathRules asks the one question that turned-off approvals keep:
+// deny rules go on holding, and outside the sandbox nothing holds these. The
+// host-wide bypass asks nothing.
+func (g *RuleApprovalGate) evaluateUnheldPathRules(action hitl.ProposedAction, posture gate.Posture) *hitl.ApprovalResult {
+	res := &hitl.ApprovalResult{}
+	if confine.BypassEnabled() || len(containmentFor(action).UnheldPathRules) == 0 {
+		return res
+	}
+	verdict, decision := gate.Evaluate(gate.Facts{
+		Stage: gate.StagePreSpawn,
+		Ran: gate.ProducerContainment | gate.ProducerDetection | gate.ProducerLease | gate.ProducerRule |
+			gate.ProducerConsent | gate.ProducerFilePath,
+		Containment:               containmentFor(action),
+		ExecutionCapabilityLeased: g.executionCapabilityCovers(action),
+		LeasedExact:               g.actionExactLeaseCovers(g.effectiveConfig(action), action),
+		Recoverable:               true,
+	}, posture)
+	if verdict != gate.Ask || hitl.CurrentActionReviewCovers(action, &hitl.ApprovalResult{Decision: decision}) {
+		return res
+	}
+	res.Decision = decision
+	return res
+}
+
 // deniedByRules renders an enforcement block with rule citations.
 func deniedByRules(matches []ApprovalRule, primary ApprovalRule, command string) *hitl.ApprovalResult {
 	if len(matches) == 0 {
@@ -121,7 +148,7 @@ func approvalRuleMatches(rules []ApprovalRule, command string) []hitl.ApprovalRu
 	for _, rule := range rules {
 		match := hitl.ApprovalRuleMatch{
 			Category: string(rule.Category), Pattern: rule.Pattern, Effect: string(rule.Effect),
-			UnitID: rule.Source.UnitID, PackID: rule.Source.PackID, Scope: string(rule.Source.Scope),
+			UnitID: rule.Source.UnitID, PackID: rule.Source.PackID, Scope: string(rule.Source.Scope), Folder: rule.Source.Folder,
 		}
 		if rule.Category == ApprovalCategoryCommand && command != "" {
 			match.Command = command
@@ -409,11 +436,7 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 		}
 		return false
 	case ApprovalCategoryPath:
-		rule := r.pathRule(ruleFolders(action))
-		return slices.ContainsFunc(action.FilePlaces(), func(file projectroot.FilePlaces) bool {
-			_, covered := file.Find(rule.Covers)
-			return covered
-		})
+		return pathRuleCoversAction(r, action)
 	case ApprovalCategoryHostResource:
 		for _, id := range append(append([]string(nil), action.Resources.HostResources...), action.Resources.HostResourceFamilies...) {
 			if matchGlob(r.Pattern, id) {
@@ -424,27 +447,6 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 	default:
 		return false
 	}
-}
-
-// ruleFolders are the folders the path rules of the action hold in.
-func ruleFolders(action hitl.ProposedAction) []projectroot.RootRef {
-	if len(action.Scope.Folders) == 0 && strings.TrimSpace(action.Scope.ProjectDir) != "" {
-		return []projectroot.RootRef{{Path: action.Scope.ProjectDir}}
-	}
-	return action.Scope.Folders
-}
-
-// pathRule binds a path pattern to the folders it holds in. The rule of a folder
-// that is not among them covers nothing here.
-func (r ApprovalRule) pathRule(folders []projectroot.RootRef) PathRule {
-	if r.Source.Folder == "" {
-		return PathRuleEverywhere(r.Pattern, folders)
-	}
-	at := slices.IndexFunc(folders, func(folder projectroot.RootRef) bool { return folder.ID == r.Source.Folder })
-	if at < 0 {
-		return PathRule{}
-	}
-	return PathRuleIn(r.Pattern, folders[at])
 }
 
 // checkRuleName is how a saved tool rule names the commands of a check, from

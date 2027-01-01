@@ -295,8 +295,8 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			BoundStages:         toolcontract.CloneExecutionStages(eval.BoundStages),
 			Args:                eval.ToolArgs,
 			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments, eval.NativeOperation), policyWritePaths(confReq)...),
+			EntryFiles:          append(append([]string(nil), eval.EntryFiles...), policyWritePaths(confReq)...),
 			ResolvedFiles:       append(append([]string(nil), eval.ResolvedFiles...), policyWritePaths(confReq)...),
-			Places:              eval.Places,
 			NativePathTargets:   slices.Clone(eval.NativePathTargets),
 			ApprovedFileAccess:  append([]pathgrant.Path(nil), eval.ApprovedFileAccess...),
 			CurrentActionReview: eval.CurrentActionReview,
@@ -400,17 +400,29 @@ func capturePathTargets(args map[string]any) []hitl.NativePathTarget {
 	return targets
 }
 
-// Unresolved entries remain empty so partial resolution cannot widen a grant.
-func ResolvedApprovalFiles(tool string, args map[string]any, tc tools.ToolContext) []string {
+// EntryApprovalFiles gives the absolute place of each file the call names, as it
+// names it. An entry without a place remains empty.
+func EntryApprovalFiles(tool string, args map[string]any, tc tools.ToolContext) []string {
 	files := filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation)
 	if len(files) == 0 {
 		return nil
 	}
-	resolved := make([]string, len(files))
+	entries := make([]string, len(files))
 	for i, path := range files {
-		abs, err := tools.ApprovalFilePath(tc, path)
-		if err == nil {
-			resolved[i] = fspath.CanonicalPath(abs)
+		if abs, err := tools.ApprovalFilePath(tc, path); err == nil {
+			entries[i] = abs
+		}
+	}
+	return entries
+}
+
+// ResolvedApprovalFiles follows the links in each of EntryApprovalFiles.
+// Unresolved entries remain empty so partial resolution cannot widen a grant.
+func ResolvedApprovalFiles(tool string, args map[string]any, tc tools.ToolContext) []string {
+	resolved := EntryApprovalFiles(tool, args, tc)
+	for i, entry := range resolved {
+		if entry != "" {
+			resolved[i] = fspath.CanonicalPath(entry)
 		}
 	}
 	return resolved

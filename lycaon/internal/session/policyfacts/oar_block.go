@@ -240,6 +240,8 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveEditorConfigMismatch(gc, raised)
 	ObserveGitNoRepositoryOnWriteLeg(gc, raised)
 	ObserveGrepStoppedFiles(gc, raised)
+	ObserveLeftOut(gc, raised)
+	ObservePageNavigationPending(gc, raised)
 	ObserveRelatedCheck(gc, raised)
 	ObserveDatabaseLimitedFiles(gc, raised)
 	ObserveGitStashUnfinished(gc, raised)

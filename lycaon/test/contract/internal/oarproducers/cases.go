@@ -143,6 +143,7 @@ var confineFacts = []string{
 	"paintedwolf.refused_connect_ports", "paintedwolf.refused_listen_ports", "paintedwolf.refused_listen_any_port",
 	"paintedwolf.refused_signals", "paintedwolf.refused_nested_sandbox_processes",
 	"paintedwolf.unsandboxed_refusals", "paintedwolf.refused_terminal_write_paths",
+	"paintedwolf.refused_recovery_paths", "paintedwolf.refused_rule_paths", "paintedwolf.refused_path_rules",
 	"paintedwolf.refused_project_folders", "paintedwolf.made_project_folders", "paintedwolf.unfinished_clones",
 	"paintedwolf.refused_write_paths", "paintedwolf.ordinary_write_paths", "paintedwolf.refused_terminal_read_paths",
 	"paintedwolf.refused_read_paths", "paintedwolf.refused_write_grants", "paintedwolf.ordinary_write_grants",
@@ -232,9 +233,14 @@ var sandboxRefusalSets = [][]confine.SandboxRefusal{
 }
 
 // generatedRefusalSets add the control-plane write refusal, whose path is
-// terminal, to the matrix's refusal observations.
+// terminal, and the refusals with texts of their own to the matrix's refusal observations.
 var generatedRefusalSets = append(slices.Clone(sandboxRefusalSets),
 	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/state/approvals.yaml", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorControlPlane}},
+	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/work/project/.paintedwolf/recovery/copy", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorRecoveryStore}},
+	[]confine.SandboxRefusal{{Operation: "file-read-data", Target: "/work/project/notes/private.txt", Process: "cat", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorPathRule, PathRule: "notes"}},
+	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/work/project/notes/private.txt", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorPathRule, PathRule: "notes"}},
+	[]confine.SandboxRefusal{{Operation: "file-read-data", Target: "/work/project/asked.txt", Process: "cat", Count: 1, Recovery: confine.RecoverReadPath, Grant: "/work/project/asked.txt", Layer: confine.FloorPathRuleRead, PathRule: "asked.txt"}},
+	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/work/project/asked.txt", Process: "tee", Count: 1, Recovery: confine.RecoverWriteRoot, Grant: "/work/project/asked.txt", Layer: confine.FloorPathRuleWrite, PathRule: "asked.txt"}},
 	[]confine.SandboxRefusal{{Operation: "file-write-create", Target: "/work/project/.agents", Process: "ln", Count: 1, Recovery: confine.RecoverNone, ProjectFolder: &confine.ProjectFolderRefusal{}}},
 	[]confine.SandboxRefusal{{Operation: "file-write-create", Target: "/work/project/.agents", Process: "mkdir", Count: 1, Recovery: confine.RecoverNone, CreatesDirectory: true, ProjectFolder: &confine.ProjectFolderRefusal{Made: []string{"/work/project/.agents"}}}},
 	[]confine.SandboxRefusal{{Operation: "file-write-create", Target: "/work/project/.agents", Process: "git", Count: 1, Recovery: confine.RecoverNone, CreatesDirectory: true, ProjectFolder: &confine.ProjectFolderRefusal{Made: []string{"/work/project/.agents"}, UnfinishedClone: "/work/project"}}},
@@ -273,19 +279,24 @@ var AccessReviewSets = func() [][]confine.AccessReview {
 }()
 
 // LeftOutFacts are the results of calls that leave out files which take an
-// answer of their own: what holds the files, whether a history lacks commits
+// answer of their own, or files of path rules, which the result names elsewhere:
+// how many the first are and what holds them, whether a history lacks commits
 // for them, and whether a copy is incomplete.
 func LeftOutFacts() []guidance.ToolResultFacts {
 	var out []guidance.ToolResultFacts
-	for _, locations := range [][]string{{}, {"A credential file"}} {
-		for _, rules := range [][]string{{}, {"secrets/**"}} {
-			for _, commits := range []int{0, 3} {
-				for _, copies := range []bool{false, true} {
-					out = append(out, guidance.ToolResultFacts{}.WithFeedback(policycode.FilesLeftOut, map[string]any{
-						"left_out_count": 2, "left_out_locations": locations, "left_out_rules": rules,
-						"left_out_commits": commits, "copy_lacks_files": copies,
-					}, nil))
+	for _, held := range []struct {
+		count     int
+		locations []string
+	}{{0, []string{}}, {2, []string{}}, {2, []string{"A credential file"}}} {
+		for _, commits := range []int{0, 3} {
+			for _, copies := range []bool{false, true} {
+				if held.count == 0 && commits == 0 && !copies {
+					continue
 				}
+				out = append(out, guidance.ToolResultFacts{}.WithFeedback(policycode.FilesLeftOut, map[string]any{
+					"left_out_count": held.count, "left_out_locations": held.locations,
+					"left_out_commits": commits, "copy_lacks_files": copies,
+				}, nil))
 			}
 		}
 	}
@@ -877,6 +888,12 @@ func confineKnobs(sources []string, sshCauses []confine.SSHFailureCause) []caseg
 func refusalFacts(set []confine.SandboxRefusal) []string {
 	var out []string
 	for _, r := range set {
+		if r.Layer == confine.FloorRecoveryStore {
+			out = append(out, "paintedwolf.refused_recovery_paths")
+		}
+		if r.Layer == confine.FloorPathRule {
+			out = append(out, "paintedwolf.refused_rule_paths", "paintedwolf.refused_path_rules")
+		}
 		if r.ProjectFolder != nil {
 			out = append(out, "paintedwolf.refused_project_folders", "paintedwolf.made_project_folders", "paintedwolf.unfinished_clones")
 		}

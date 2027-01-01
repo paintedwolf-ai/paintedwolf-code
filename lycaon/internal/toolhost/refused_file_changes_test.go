@@ -15,6 +15,7 @@ import (
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -57,7 +58,6 @@ var noChangesNothingReviewCallers = map[string]string{
 	"internal/toolhost/python_file_review.go:reviewPythonFiles":                   "python_write",
 	"internal/tools/file_change_review.go:ToolContext.ReviewSeparateFileChanges":  "native_rm",
 	"internal/tools/native/batch_review.go:ReviewBatch":                           "native_rm",
-	"internal/tools/native/batch_review.go:ReviewCoupledBatch":                    "native_gzip",
 	"internal/tools/native/editor_document.go:ApplyReviewedDocumentEdit":          "document_edit_pinned",
 	"internal/tools/native/editor_document.go:landEditedText":                     "document_edit",
 	"internal/tools/native/git_restore_review.go:(*gitReview).review":             "git_checkout_paths",
@@ -615,7 +615,7 @@ func TestApprovalCoversExactChangeOnly(t *testing.T) {
 				},
 			},
 		}
-		approvedCtx, err := native.ReviewCoupledBatch(t.Context(), tc, []tools.FileChange{step1, step2}, func(ptc tools.ToolContext, ch tools.FileChange) error {
+		approvedCtx, err := native.ReviewBatch(t.Context(), tc, []tools.FileChange{step1, step2}, func(ptc tools.ToolContext, ch tools.FileChange) error {
 			return ptc.ReviewFileChanges(t.Context(), ch)
 		})
 		testutil.FailErr(t, "coupled batch", err)
@@ -765,7 +765,7 @@ func TestReviewNeedForChangesCoversOperationsAndUnreadableWorkflow(t *testing.T)
 		}
 		return hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{Tool: tool, Places: places},
-			Scope:      hitl.ActionScope{ProjectDir: root, Folders: []projectroot.RootRef{folder}, SessionID: "s1"},
+			Scope:      hitl.ActionScope{ProjectDir: root, Folders: []pathrule.Folder{{ID: folder.ID, Label: folder.Label, Project: root, Here: root, Primary: true}}, SessionID: "s1"},
 		}
 	}
 	for _, tc := range []struct {

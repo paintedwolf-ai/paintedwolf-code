@@ -116,7 +116,7 @@ func (m *Service) SweepSessionTree(ctx context.Context, rootSessionID string, ev
 		return
 	}
 	for {
-		m.sweepSessionTreeOnce(ctx, rootSessionID, evidenceRevision)
+		secretSweep{Service: m, root: rootSessionID}.run(ctx, evidenceRevision)
 		next, more := m.secretSweeps.next(rootSessionID)
 		if !more {
 			return
@@ -125,35 +125,43 @@ func (m *Service) SweepSessionTree(ctx context.Context, rootSessionID string, ev
 	}
 }
 
+// secretSweep is one pass over the session tree of root.
+type secretSweep struct {
+	*Service
+	root       string
+	generation uint64
+}
+
 // screenGeneration places local revisions above the persisted tree floor.
-func (m *Service) screenGeneration(ctx context.Context, rootSessionID string, evidenceRevision uint64) (uint64, error) {
-	base, ok := m.secretSweeps.baseFor(rootSessionID)
+func (s secretSweep) screenGeneration(ctx context.Context, evidenceRevision uint64) (uint64, error) {
+	base, ok := s.secretSweeps.baseFor(s.root)
 	if !ok {
-		stamped, err := m.transcriptStore.MaxMessageScreenGenerationInTree(ctx, rootSessionID)
+		stamped, err := s.transcriptStore.MaxMessageScreenGenerationInTree(ctx, s.root)
 		if err != nil {
 			return 0, err
 		}
-		base = m.secretSweeps.raiseBase(rootSessionID, stamped)
+		base = s.secretSweeps.raiseBase(s.root, stamped)
 	}
 	return base + evidenceRevision, nil
 }
 
-func (m *Service) sweepSessionTreeOnce(ctx context.Context, rootSessionID string, evidenceRevision uint64) {
-	generation, err := m.screenGeneration(ctx, rootSessionID, evidenceRevision)
+func (s secretSweep) run(ctx context.Context, evidenceRevision uint64) {
+	generation, err := s.screenGeneration(ctx, evidenceRevision)
 	if err != nil {
 		secretSweepLog.WarnContext(ctx, "secret sweep could not read the screen generation floor",
-			"root_session_id", observability.ShortSessionID(rootSessionID), "error", err)
+			"root_session_id", observability.ShortSessionID(s.root), "error", err)
 		return
 	}
-	sessionIDs, err := m.sessionStore.SessionTreeIDs(ctx, rootSessionID)
+	s.generation = generation
+	sessionIDs, err := s.sessionStore.SessionTreeIDs(ctx, s.root)
 	if err != nil {
 		secretSweepLog.WarnContext(ctx, "secret sweep could not resolve the session tree",
-			"root_session_id", observability.ShortSessionID(rootSessionID), "error", err)
+			"root_session_id", observability.ShortSessionID(s.root), "error", err)
 		return
 	}
 	rewritten := 0
 	for _, sessionID := range sessionIDs {
-		n, err := m.sweepSession(ctx, rootSessionID, sessionID, generation)
+		n, err := s.sweepSession(ctx, sessionID)
 		// Count successful rewrites even when a session reports an error.
 		rewritten += n
 		if err != nil {
@@ -163,18 +171,18 @@ func (m *Service) sweepSessionTreeOnce(ctx context.Context, rootSessionID string
 	}
 	if rewritten > 0 {
 		secretSweepLog.InfoContext(ctx, "secret sweep rewrote stored rows",
-			"root_session_id", observability.ShortSessionID(rootSessionID),
+			"root_session_id", observability.ShortSessionID(s.root),
 			"generation", generation, "rows", rewritten)
 	}
 }
 
 // sweepSession rescreens one session's results and stale messages, returning
 // the rewrite count.
-func (m *Service) sweepSession(ctx context.Context, rootSessionID, sessionID string, generation uint64) (int, error) {
-	ctx = m.SecretContext(ctx, sessionID)
-	if m.sweepEvidence != nil {
+func (s secretSweep) sweepSession(ctx context.Context, sessionID string) (int, error) {
+	ctx = s.SecretContext(ctx, sessionID)
+	if s.sweepEvidence != nil {
 		projectID := secretmatch.AskAttributionFrom(ctx).ProjectID
-		values, err := m.sweepEvidence(ctx, projectID, rootSessionID)
+		values, err := s.sweepEvidence(ctx, projectID, s.root)
 		if err != nil {
 			// The durable matcher can still remove protected bytes without scoped references.
 			secretSweepLog.WarnContext(ctx, "could not load scoped evidence for transcript sweep", "session_id", observability.ShortSessionID(sessionID), "error", err)
@@ -184,13 +192,13 @@ func (m *Service) sweepSession(ctx context.Context, rootSessionID, sessionID str
 	}
 	// Results carry no stamp: every pass screens them all, so a stamped message
 	// never hides an unscreened result.
-	results, resultErr := m.results.RescreenEvidence(ctx, sessionID)
-	messages, messageErr := m.sweepMessages(ctx, sessionID, generation)
+	results, resultErr := s.results.RescreenEvidence(ctx, sessionID)
+	messages, messageErr := s.sweepMessages(ctx, sessionID)
 	return results + messages, errors.Join(resultErr, messageErr)
 }
 
-func (m *Service) sweepMessages(ctx context.Context, sessionID string, generation uint64) (int, error) {
-	stale, err := m.transcriptStore.MessageIDsBelowScreenGeneration(ctx, sessionID, generation)
+func (s secretSweep) sweepMessages(ctx context.Context, sessionID string) (int, error) {
+	stale, err := s.transcriptStore.MessageIDsBelowScreenGeneration(ctx, sessionID, s.generation)
 	if err != nil || len(stale) == 0 {
 		return 0, err
 	}
@@ -198,7 +206,7 @@ func (m *Service) sweepMessages(ctx context.Context, sessionID string, generatio
 	for _, id := range stale {
 		staleIDs[id] = struct{}{}
 	}
-	messages, err := m.transcriptStore.GetMessages(ctx, sessionID)
+	messages, err := s.transcriptStore.GetMessages(ctx, sessionID)
 	if err != nil {
 		return 0, err
 	}
@@ -211,7 +219,7 @@ func (m *Service) sweepMessages(ctx context.Context, sessionID string, generatio
 		if err := ctx.Err(); err != nil {
 			return rewritten, errors.Join(failed, err)
 		}
-		changed, err := m.rescreenStoredMessage(ctx, sessionID, msg, generation)
+		changed, err := s.rescreenStoredMessage(ctx, sessionID, msg)
 		if changed {
 			rewritten++
 		}
@@ -224,22 +232,22 @@ func (m *Service) sweepMessages(ctx context.Context, sessionID string, generatio
 }
 
 // rescreenStoredMessage rewrites a row when current evidence changes it.
-func (m *Service) rescreenStoredMessage(ctx context.Context, sessionID string, msg api.Message, generation uint64) (bool, error) {
-	screened, changed := m.redactMessageForStorage(ctx, msg)
+func (s secretSweep) rescreenStoredMessage(ctx context.Context, sessionID string, msg api.Message) (bool, error) {
+	screened, changed := s.redactMessageForStorage(ctx, msg)
 	if !changed {
-		return false, m.transcriptStore.StampMessageScreenGeneration(ctx, sessionID, msg.ID, generation)
+		return false, s.transcriptStore.StampMessageScreenGeneration(ctx, sessionID, msg.ID, s.generation)
 	}
 	// Seq advances so a client holding the earlier row accepts the rewrite; ord
 	// and ts are creation-time.
-	stored, err := m.transcriptStore.ReplaceScreenedMessage(ctx, sessionID, msg.ID, screened)
+	stored, err := s.transcriptStore.ReplaceScreenedMessage(ctx, sessionID, msg.ID, screened)
 	if err != nil {
 		return false, err
 	}
-	if err := m.transcriptStore.StampMessageScreenGeneration(ctx, sessionID, msg.ID, generation); err != nil {
+	if err := s.transcriptStore.StampMessageScreenGeneration(ctx, sessionID, msg.ID, s.generation); err != nil {
 		return true, err
 	}
 	// Observers render from the row, so a silent rewrite would leave a value on
 	// screen that the store no longer holds.
-	m.PublishPatch(ctx, sessionID, stored)
+	s.PublishPatch(ctx, sessionID, stored)
 	return true, nil
 }

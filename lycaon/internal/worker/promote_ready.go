@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -16,8 +17,11 @@ type readyChoice string
 const (
 	readyChoiceClean        readyChoice = "clean"
 	readyChoiceOpaque       readyChoice = "opaque"
+	readyChoiceEntry        readyChoice = "entry"
 	readyChoiceSharedTarget readyChoice = "shared_target"
 	readyChoiceOverlapping  readyChoice = "overlapping"
+	readyChoiceAttributes   readyChoice = "attributes"
+	readyChoiceLinked       readyChoice = "linked"
 )
 
 func buildReadyResolutions(ctx context.Context, assessment PromoteAssessment) ([]api.WorkerReadyResolution, error) {
@@ -58,6 +62,10 @@ func buildReadyResolutions(ctx context.Context, assessment PromoteAssessment) ([
 func readyResolutionForConflict(c PromoteConflict) (api.WorkerReadyResolution, readyChoice) {
 	tier := ClassifyConflictTier(c)
 	if tier == api.WorkerPromoteConflictTierArtifact {
+		choice := readyChoiceOpaque
+		if c.entryOnly {
+			choice = readyChoiceEntry
+		}
 		return api.WorkerReadyResolution{
 			Path:         c.Path,
 			Status:       api.WorkerPromotePathOutcomeConflict,
@@ -65,7 +73,7 @@ func readyResolutionForConflict(c PromoteConflict) (api.WorkerReadyResolution, r
 			ConflictTier: tier,
 			Action:       api.WorkerPromoteResolutionActionDrop,
 			NeedsReview:  true,
-		}, readyChoiceOpaque
+		}, choice
 	}
 	if c.Reason == api.WorkerPromoteReasonSharedTarget {
 		return api.WorkerReadyResolution{
@@ -83,6 +91,15 @@ func readyResolutionForConflict(c PromoteConflict) (api.WorkerReadyResolution, r
 		ConflictTier: tier,
 	}
 	ready.NeedsReview = true
+	// What is added about the versions leaves the choice as it is, unless one could not be read.
+	if len(c.why) > 0 && c.Reason != api.WorkerPromoteReasonUnreadable {
+		if c.why[0].Cause == checkpoint.CauseAttributesOverlap {
+			return ready, readyChoiceAttributes
+		}
+		if c.why[0].Cause == checkpoint.CauseLinkedFilesDiffer {
+			return ready, readyChoiceLinked
+		}
+	}
 	return ready, readyChoiceOverlapping
 }
 
@@ -143,9 +160,10 @@ func countOverlappingEditHunks(hunks []api.WorkerMergeHunk) int {
 	return n
 }
 
-func digestSummaryForConflict(c PromoteConflict, tier api.WorkerPromoteConflictTier) []string {
-	if c.Reason == api.WorkerPromoteReasonSharedTarget {
-		return c.Summary
+func digestSummaryForConflict(c PromoteConflict, tier api.WorkerPromoteConflictTier, why []string) []string {
+	// Without places in the text, only the causes tell what stands in the way.
+	if len(c.Hunks) == 0 {
+		return why
 	}
 	if tier == api.WorkerPromoteConflictTierLineShift {
 		if lines := deltaLinesAsSummary(BranchDelta(c.Primary, c.Branch), tooloutput.MaxInlineConflictSummaryLines); len(lines) > 0 {

@@ -298,11 +298,11 @@ func TestAmbiguousCandidateBasesStaleTargetAndRetryIdempotency(t *testing.T) {
 	})
 	testutil.FailErr(t, "NewPromoter", err)
 
-	// 1. Two plausible candidate bases that both merge cleanly but produce different outputs MUST conflict!
+	// 1. Two plausible bases that would each merge cleanly still conflict.
 	prevConflict, err := promoter.Preview(context.Background(), PreviewRequest{CheckpointID: "chk-ambig"})
 	testutil.FailErr(t, "Preview conflict", err)
-	if len(prevConflict.Conflicts) != 1 || prevConflict.Conflicts[0].Kind != ConflictAmbiguousBase || len(prevConflict.Conflicts[0].AmbiguousOutputs) != 2 {
-		t.Fatalf("expected ConflictAmbiguousBase with 2 distinct outputs, got %+v", prevConflict.Conflicts)
+	if len(prevConflict.Conflicts) != 1 || prevConflict.Conflicts[0].Kind != ConflictAmbiguousBase || prevConflict.Conflicts[0].Cause != CauseSeveralBases || len(prevConflict.Conflicts[0].CandidateBases) != 2 {
+		t.Fatalf("expected ConflictAmbiguousBase with 2 possible bases, got %+v", prevConflict.Conflicts)
 	}
 
 	// 2. Resolve conflict manually, then mutate target before Apply -> ErrStalePreviewTargetChanged.

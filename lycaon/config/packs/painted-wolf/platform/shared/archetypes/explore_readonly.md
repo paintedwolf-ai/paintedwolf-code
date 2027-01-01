@@ -1,4 +1,5 @@
 {% include "partials/coordination-loop.md" %}
+{% include "partials/worker-sibling-notes.md" %}
 
 **Survey** — orient first, as described below. Named paths already in the task skip the listing step.
 

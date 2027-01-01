@@ -96,26 +96,6 @@ type EditorDocumentText struct {
 	// Absent says the path has no file on disk; the document holds a draft
 	// for it, and a write recreates the file.
 	Absent bool
-	// ReadSpans restricts a partial read basis to complete delivered lines.
-	// ReadWhole distinguishes a complete read from an empty partial scope.
-	ReadSpans []documentcore.LineSpan
-	ReadWhole bool
-}
-
-// CoversLines reports whether every line in the inclusive range was delivered.
-func (d EditorDocumentText) CoversLines(startLine, endLine int) bool {
-	if d.ReadWhole {
-		return true
-	}
-	if startLine <= 0 || endLine < startLine {
-		return false
-	}
-	for _, s := range d.ReadSpans {
-		if s.StartLine <= startLine && endLine <= s.EndLine {
-			return true
-		}
-	}
-	return false
 }
 
 // EditorDocumentState is accepted metadata; it never materializes draft text.
@@ -208,9 +188,8 @@ type EditorDocumentPublication struct {
 }
 
 type EditorDocuments interface {
-	FreezeAgentReads(projectID, sessionID string) map[string]documentcore.ReadBasis
+	FreezeAgentReads(projectID, sessionID string) map[string]int64
 	RememberAgentRead(projectID, sessionID string, document EditorDocumentText)
-	RememberAgentReadSpans(projectID, sessionID string, document EditorDocumentText, spans []documentcore.LineSpan)
 	RememberAgentReadBytes(projectID, sessionID string, document EditorDocumentText, source documentcore.ReadSource, start, end int64)
 	// AdvanceAgentRead moves the basis to a result that is exactly the proposed
 	// text, in the chat's cache and this response's frozen set, and withdraws

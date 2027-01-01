@@ -49,6 +49,8 @@ type OpenOpts struct {
 	Routes       []RouteRule
 	CaptureScope captureprojection.Scope
 	Loopback     LoopbackPolicy
+	// AdmitFile decides about each file served from ProjectDir.
+	AdmitFile AdmitFile
 	// DownloadDir is the user-chosen destination for attachments; empty denies downloads.
 	DownloadDir string
 	// AdmitDownloads reviews the attachments at their final paths before any
@@ -121,7 +123,7 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 	projector := pool.captureProjector()
 	evidence := attachPageEvidence(ctx, page, projector, opts.CaptureScope)
 	drive := newPageDrive(newRouteTable(opts.Routes))
-	mount, merr := AttachCaptureFetch(ctx, page, target.RootDir, drive.routes, evidence, opts.Loopback)
+	mount, merr := AttachCaptureFetch(ctx, page, target.RootDir, drive.routes, evidence, opts.AdmitFile, opts.Loopback)
 	if merr != nil {
 		_ = closePage(ctx, page)
 		_ = proxy.Close()
@@ -216,6 +218,13 @@ func (h *HeldPage) SetLoopbackPolicy(policy LoopbackPolicy) {
 	}
 	if h.proxy != nil {
 		h.proxy.SetPolicy(policy)
+	}
+}
+
+// SetAdmitFile updates which project files this held page may have.
+func (h *HeldPage) SetAdmitFile(admit AdmitFile) {
+	if h != nil {
+		h.Mount.SetAdmitFile(admit)
 	}
 }
 
@@ -341,10 +350,10 @@ func (h *HeldPage) snapshotWith(
 		page,
 		CaptureRequest{Caption: caption, Selector: opts.Selector},
 		h, h.Width, h.Height,
-		evidence(h.Evidence), nil, h.Projector, h.CaptureScope,
+		evidence, nil, h.Projector, h.CaptureScope,
 	)
 	out.RoutesActive = h.drive.routes.len()
-	return out, err
+	return out, h.withPendingNavigation(err)
 }
 
 // Filmstrip runs actions while collecting per-settle frames (keeps page open).
@@ -438,7 +447,7 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 		URL: req.URL, ProjectDir: req.ProjectDir, Path: req.Path,
 		Width: req.Width, Height: req.Height, Wait: req.Wait,
 		Routes: req.Routes, CaptureScope: req.CaptureScope,
-		Loopback: req.Loopback, DownloadDir: req.DownloadDir, AdmitDownloads: req.AdmitDownloads,
+		Loopback: req.Loopback, AdmitFile: req.AdmitFile, DownloadDir: req.DownloadDir, AdmitDownloads: req.AdmitDownloads,
 	})
 	if err != nil {
 		return CaptureResult{}, err
@@ -540,6 +549,7 @@ func (h *HeldPage) timelineResult(ctx context.Context, req CaptureRequest, rec R
 	if err != nil {
 		return CaptureResult{}, err
 	}
+	rec.Evidence.PendingNavigation = h.Evidence.pendingNavigation()
 	finalURL, err := h.captureURL(page)
 	if err != nil {
 		return CaptureResult{}, err

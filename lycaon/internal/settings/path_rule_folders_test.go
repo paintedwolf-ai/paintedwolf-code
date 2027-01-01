@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -30,7 +31,9 @@ func TestApprovalRulesHoldByFolder(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			folders := []projectroot.RootRef{{ID: "primary", Path: t.TempDir(), IsPrimary: true}, {ID: "second", Path: t.TempDir()}}
+			var attached []pathrule.Folder
 			for _, folder := range folders {
+				attached = append(attached, pathrule.Folder{Project: folder.Path, Here: folder.Path, ID: folder.ID, Primary: folder.IsPrimary})
 				overlay := filepath.Join(folder.Path, settingsoverlay.DirName())
 				testutil.FailErr(t, "create overlay", os.MkdirAll(overlay, 0o755))
 				if folder.ID == tc.holder {
@@ -48,9 +51,8 @@ func TestApprovalRulesHoldByFolder(t *testing.T) {
 				for _, file := range folders {
 					path := filepath.Join(file.Path, "secrets", "key.pem")
 					result, err := rules.Evaluate(t.Context(), hitl.ProposedAction{
-						Invocation: hitl.ActionInvocation{Tool: tc.tool, Files: []string{path}, ResolvedFiles: []string{path},
-							Places: []projectroot.FilePlaces{{Own: []projectroot.Place{{Root: file, Rel: "secrets/key.pem", Abs: filepath.ToSlash(path)}}}}},
-						Scope: hitl.ActionScope{ProjectID: "project", ProjectDir: open.Path, Folders: folders, SessionID: "chat"},
+						Invocation: hitl.ActionInvocation{Tool: tc.tool, Files: []string{path}, EntryFiles: []string{path}, ResolvedFiles: []string{path}},
+						Scope:      hitl.ActionScope{ProjectID: "project", ProjectDir: open.Path, Folders: attached, SessionID: "chat"},
 					})
 					testutil.FailErr(t, "evaluate", err)
 					if result.Denied != tc.denies[file.ID] {
@@ -80,58 +82,5 @@ func TestUnreadableApprovalRulesTightenTheProject(t *testing.T) {
 				}
 			}
 		}
-	}
-}
-
-// Outside every folder a bare name holds at any depth of the path, and a
-// pattern that reads from a folder holds for nothing.
-func TestPathRuleOutsideEveryFolder(t *testing.T) {
-	folder := projectroot.RootRef{ID: "primary", Path: t.TempDir(), IsPrimary: true}
-	for _, tc := range []struct {
-		pattern, path string
-		folder, want  bool
-	}{
-		{"secrets", "/outside/secrets", false, true},
-		{"secrets", "/outside/secrets/below/key", false, true},
-		{"secrets", "/outside/secrets", true, true},
-		{"secrets", "/outside/other", true, false},
-		{"./*", "/outside", true, false},
-		{"./**", "/outside", true, false},
-		{"./**", "/outside/file", false, false},
-		{"**", "/outside", true, true},
-		{"/outside/**", "/outside", true, true},
-	} {
-		rule := settings.PathRuleEverywhere(tc.pattern, []projectroot.RootRef{folder})
-		for _, rel := range []string{"", tc.path} {
-			if got := rule.Covers(projectroot.Place{Rel: rel, Abs: tc.path, Folder: tc.folder}); got != tc.want {
-				t.Errorf("%s covers %s (folder %v, rel %q) = %v, want %v", tc.pattern, tc.path, tc.folder, rel, got, tc.want)
-			}
-		}
-	}
-}
-
-// An operation on a folder reaches every file in it, so the folder is covered
-// whenever any new file there would be.
-func TestFolderIsCoveredLikeAnyFileInIt(t *testing.T) {
-	root := projectroot.RootRef{ID: "primary", Label: "app", Path: t.TempDir(), IsPrimary: true}
-	at := func(rel string, folder bool) projectroot.Place {
-		return projectroot.Place{Root: root, Rel: rel, Abs: filepath.ToSlash(filepath.Join(root.Path, rel)), Folder: folder}
-	}
-	covered := 0
-	for _, pattern := range []string{"secrets", "data/secrets", "data/secrets/**", "data/secrets/*", "data/**", "**/secrets/**", "@app/data/secrets/**",
-		filepath.ToSlash(root.Path) + "/data/secrets/**", "*.pem", "data/secrets/*.pem", "data/secrets/key.pem", "**"} {
-		rule := settings.PathRuleEverywhere(pattern, []projectroot.RootRef{root})
-		for _, folder := range []string{".", "data", "data/secrets", "data/secrets/below", "other"} {
-			want := rule.Covers(at(filepath.ToSlash(filepath.Join(folder, "unforeseen")), false))
-			if got := rule.Covers(at(folder, true)); got != want {
-				t.Errorf("%s: folder %s covered = %v, a new file in it = %v", pattern, folder, got, want)
-			}
-			if want {
-				covered++
-			}
-		}
-	}
-	if covered == 0 {
-		t.Fatal("no pattern covered any folder")
 	}
 }

@@ -1,17 +1,16 @@
-package settings_test
+package settings
 
 import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/pathrule"
 )
 
 func TestPathPatternCoversSlashBeforeClean(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
-	folder := projectroot.RootRef{ID: "r1", Path: root}
+	folders := []pathrule.Folder{{ID: "r1", Project: root, Here: root}}
 
 	type expectation struct {
 		pattern     string
@@ -25,14 +24,14 @@ func TestPathPatternCoversSlashBeforeClean(t *testing.T) {
 	cases := []expectation{
 		{pattern: "*", direct: true, nested: true, docsDirect: true, docsNested: true, outsideFile: true, outsideDeep: true},
 		{pattern: "**", direct: true, nested: true, docsDirect: true, docsNested: true, outsideFile: true, outsideDeep: true},
-		{pattern: "./*", direct: true, nested: false, docsDirect: false, docsNested: false, outsideFile: false, outsideDeep: false},
+		{pattern: "./*", direct: true, nested: true, docsDirect: true, docsNested: true, outsideFile: false, outsideDeep: false},
 		{pattern: "./**", direct: true, nested: true, docsDirect: true, docsNested: true, outsideFile: false, outsideDeep: false},
 		{pattern: "*.go", direct: true, nested: true, docsDirect: false, docsNested: false, outsideFile: true, outsideDeep: true},
 		{pattern: "./*.go", direct: true, nested: false, docsDirect: false, docsNested: false, outsideFile: false, outsideDeep: false},
 		{pattern: "docs", direct: false, nested: false, docsDirect: true, docsNested: true, outsideFile: false, outsideDeep: false},
 		{pattern: "./docs", direct: false, nested: false, docsDirect: true, docsNested: false, outsideFile: false, outsideDeep: false},
-		{pattern: "docs/", direct: false, nested: false, docsDirect: true, docsNested: false, outsideFile: false, outsideDeep: false},
-		{pattern: filepath.Join(outside, "*"), direct: false, nested: false, docsDirect: false, docsNested: false, outsideFile: true, outsideDeep: false},
+		{pattern: "docs/", direct: false, nested: false, docsDirect: true, docsNested: true, outsideFile: false, outsideDeep: false},
+		{pattern: filepath.Join(outside, "*"), direct: false, nested: false, docsDirect: false, docsNested: false, outsideFile: true, outsideDeep: true},
 		{pattern: filepath.Join(outside, "**"), direct: false, nested: false, docsDirect: false, docsNested: false, outsideFile: true, outsideDeep: true},
 		{pattern: outside, direct: false, nested: false, docsDirect: false, docsNested: false, outsideFile: true, outsideDeep: true},
 		{pattern: "", direct: false, nested: false, docsDirect: false, docsNested: false, outsideFile: false, outsideDeep: false},
@@ -54,31 +53,26 @@ func TestPathPatternCoversSlashBeforeClean(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		rule := settings.PathRuleEverywhere(tc.pattern, []projectroot.RootRef{folder})
-		reviewCfg := settings.ReviewConfig{ReviewPaths: []settings.ContentReviewRule{{Path: tc.pattern}}}
+		rule := pathrule.Bind(ApprovalRule{Category: ApprovalCategoryPath, Pattern: tc.pattern}.pathRules(folders))
+		reviewCfg := ReviewConfig{ReviewPaths: []ContentReviewRule{{Path: tc.pattern}}}
 		for _, target := range targets {
 			want := target.want(tc)
 			if target.inDir {
-				if got := settings.PathPatternCovers(root, tc.pattern, target.rel); got != want {
-					t.Errorf("PathPatternCovers(%q, %q) rel = %v, want %v", tc.pattern, target.rel, got, want)
+				if got := patternCoversFile(root, tc.pattern, target.rel); got != want {
+					t.Errorf("patternCoversFile(%q, %q) rel = %v, want %v", tc.pattern, target.rel, got, want)
 				}
 				if got := reviewCfg.MatchesReviewPath("write", root, target.rel); got != want {
 					t.Errorf("ReviewConfig.MatchesReviewPath(%q, %q) rel = %v, want %v", tc.pattern, target.rel, got, want)
 				}
 			}
-			if got := settings.PathPatternCovers(root, tc.pattern, target.abs); got != want {
-				t.Errorf("PathPatternCovers(%q, %q) abs = %v, want %v", tc.pattern, target.abs, got, want)
+			if got := patternCoversFile(root, tc.pattern, target.abs); got != want {
+				t.Errorf("patternCoversFile(%q, %q) abs = %v, want %v", tc.pattern, target.abs, got, want)
 			}
 			if got := reviewCfg.MatchesReviewPath("write", root, target.abs); got != want {
 				t.Errorf("ReviewConfig.MatchesReviewPath(%q, %q) abs = %v, want %v", tc.pattern, target.abs, got, want)
 			}
-			place := projectroot.Place{Abs: filepath.ToSlash(target.abs)}
-			if target.inDir {
-				place.Root = folder
-				place.Rel = target.rel
-			}
-			if got := rule.Covers(place); got != want {
-				t.Errorf("PathRule.Covers(%q, %s) = %v, want %v", tc.pattern, target.name, got, want)
+			if got := rule.Covers(target.abs); got != want {
+				t.Errorf("the bound rule covers(%q, %s) = %v, want %v", tc.pattern, target.name, got, want)
 			}
 		}
 	}

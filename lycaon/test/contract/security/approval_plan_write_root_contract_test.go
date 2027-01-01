@@ -357,7 +357,7 @@ func TestWriteRootUsesToolApprovalPlanAndInstallsBeforeRelease(t *testing.T) {
 	}
 }
 
-func TestWriteRootRulesEnforceDenyAndRouteAskThroughGate(t *testing.T) {
+func TestPathRulesForAWrittenFolderDenyOrAsk(t *testing.T) {
 	store, rec, owner := newApprovalPlanStore(t, "session")
 	events := make(chan api.CheckpointEvent, 1)
 	mgr := hitl.NewCheckpoints(store, approvalPlanEvents{events: events}, rec)
@@ -368,18 +368,18 @@ func TestWriteRootRulesEnforceDenyAndRouteAskThroughGate(t *testing.T) {
 	denyBroker := &session.WriteRootCheckpointBroker{
 		Store:       testutil.StandaloneChats{},
 		Checkpoints: mgr, Runtime: runtime,
-		Rule: func(context.Context, string, string, string) (settings.ApprovalRule, bool) {
-			return settings.ApprovalRule{
+		Rules: func(context.Context, hitl.ActionScope, string) []settings.ApprovalRule {
+			return []settings.ApprovalRule{{
 				Category: settings.ApprovalCategoryPath,
 				Effect:   settings.ApprovalEffectDeny,
-			}, true
+			}}
 		},
 	}
 	denied, err := denyBroker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 		SessionID: "session", ProjectDir: project, ToolCallID: "deny-call", Command: "build",
 		ProposedWriteRoot: outside,
 	})
-	testutil.FailErr(t, "deny write-root rule", err)
+	testutil.FailErr(t, "deny path rule", err)
 	if !denied.Denied || denied.Raised || denied.Authorized {
 		t.Fatalf("deny result = %+v", denied)
 	}
@@ -387,12 +387,12 @@ func TestWriteRootRulesEnforceDenyAndRouteAskThroughGate(t *testing.T) {
 	askBroker := &session.WriteRootCheckpointBroker{
 		Store:       testutil.StandaloneChats{},
 		Checkpoints: mgr, Runtime: runtime,
-		Rule: func(context.Context, string, string, string) (settings.ApprovalRule, bool) {
-			return settings.ApprovalRule{
+		Rules: func(context.Context, hitl.ActionScope, string) []settings.ApprovalRule {
+			return []settings.ApprovalRule{{
 				Category: settings.ApprovalCategoryPath,
 				Pattern:  outside,
 				Effect:   settings.ApprovalEffectAsk,
-			}, true
+			}}
 		},
 		Posture: func(string) gate.Posture { return gate.PostureLight },
 	}

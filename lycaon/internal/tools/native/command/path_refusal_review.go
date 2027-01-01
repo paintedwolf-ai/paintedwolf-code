@@ -53,9 +53,8 @@ func reviewSettledPathRefusals(ctx context.Context, reviewer PathRefusalReviewer
 	return reviewer.ReviewPathRefusals(ctx, PathRefusalReview{
 		SandboxWriteRootAsk: SandboxWriteRootAsk{
 			SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID, ProjectID: tc.Identity.ProjectID,
-			ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(), ToolName: tool, Command: source,
+			ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(), Folders: tc.RuleFolders(), ToolName: tool, Command: source,
 			SessionScratchRoot: tc.Host.SessionScratchDir, SessionOutputRoot: tc.Host.SessionOutputDir,
-			Files: tools.NewFilePlacer(tc),
 		},
 		ActionID:      actionID,
 		ReadDenyPaths: tools.ActionConfineInputsForContext(tc, nil).ReadDenyPaths,

@@ -1,6 +1,7 @@
 package toolhost
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -60,7 +62,6 @@ func (s *ContentApplyService) RequiresReview(ctx context.Context, tool string, r
 		return ReviewNeed{}, nil
 	}
 	root, path := resolvedRootAndPath(resolved, tctx)
-	folders := tools.ProjectFolders(tctx)
 	if s.Workflow != nil {
 		name, review, err := s.Workflow.ContentReview(ctx, tctx.Identity.SessionID)
 		if err != nil {
@@ -70,7 +71,7 @@ func (s *ContentApplyService) RequiresReview(ctx context.Context, tool string, r
 				Data: map[string]any{"path": resolved.DisplayPath, "tool": tool},
 			}).WithCause(err)
 		}
-		if workflowReviewCoversResolved(review, tool, "", folders, resolved, root, path) {
+		if workflowReviewCoversFile(review, tool, pathrule.FoldersIn(tctx.RuleFolders(), root), absoluteIn(root, cmp.Or(resolved.Abs, path))) {
 			return ReviewNeed{Required: true, Workflow: name}, nil
 		}
 	}
@@ -106,7 +107,7 @@ func (s *ContentApplyService) ReviewNeedForChanges(ctx context.Context, tool str
 				Data: map[string]any{"path": firstPath, "tool": tool},
 			}).WithCause(err)
 		}
-		if workflowReviewCoversPlaces(review, tool, action.Invocation.EntryTool, action.Scope.Folders, action.Invocation.Places) {
+		if workflowReviewCoversPlaces(review, tool, action.Invocation.EntryTool, pathrule.FoldersIn(action.Scope.Folders, action.Scope.ProjectDir), action.Invocation.Places) {
 			return name, true, nil
 		}
 	}
@@ -143,6 +144,13 @@ func (s *ContentApplyService) ReviewNeedForChanges(ctx context.Context, tool str
 		}
 	}
 	return "", false, nil
+}
+
+func absoluteIn(root, path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(root, path)
 }
 
 func resolvedRootAndPath(resolved projectpaths.Resolved, tctx tools.ToolContext) (string, string) {
@@ -223,30 +231,12 @@ func workflowReviewMatchesTool(review *workflowdef.PhaseContentReview, tool, ent
 	})
 }
 
-func workflowReviewCoversResolved(review *workflowdef.PhaseContentReview, tool, entryTool string, folders []projectroot.RootRef, resolved projectpaths.Resolved, root, path string) bool {
-	if !workflowReviewMatchesTool(review, tool, entryTool) {
-		return false
-	}
-	if len(review.Paths) == 0 {
-		return true
-	}
-	return slices.ContainsFunc(review.Paths, func(pattern string) bool {
-		if resolved.Abs != "" && len(folders) > 0 {
-			place := projectroot.Place{
-				Root:      resolved.Root,
-				Rel:       resolved.ScopeRel,
-				Abs:       filepath.ToSlash(resolved.Abs),
-				FoldsCase: confine.FoldsCase(resolved.Abs),
-			}
-			if settings.PathRuleEverywhere(pattern, folders).Covers(place) {
-				return true
-			}
-		}
-		return settings.PathPatternCovers(root, pattern, path)
-	})
+func workflowReviewCoversFile(review *workflowdef.PhaseContentReview, tool string, folders []pathrule.Folder, path string) bool {
+	return workflowReviewMatchesTool(review, tool, "") && (len(review.Paths) == 0 ||
+		slices.ContainsFunc(review.Paths, func(pattern string) bool { return pathrule.Covers(pattern, folders, path) }))
 }
 
-func workflowReviewCoversPlaces(review *workflowdef.PhaseContentReview, tool, entryTool string, folders []projectroot.RootRef, allPlaces []projectroot.FilePlaces) bool {
+func workflowReviewCoversPlaces(review *workflowdef.PhaseContentReview, tool, entryTool string, folders []pathrule.Folder, allPlaces []projectroot.FilePlaces) bool {
 	if !workflowReviewMatchesTool(review, tool, entryTool) {
 		return false
 	}
@@ -254,9 +244,12 @@ func workflowReviewCoversPlaces(review *workflowdef.PhaseContentReview, tool, en
 		return true
 	}
 	for _, pattern := range review.Paths {
-		rule := settings.PathRuleEverywhere(pattern, folders)
+		bound := pathrule.Bind(pathrule.For(pattern, folders))
 		for _, places := range allPlaces {
-			if _, covered := places.Find(rule.Covers); covered {
+			if _, covered := places.Find(func(place projectroot.Place) bool {
+				abs := filepath.FromSlash(place.Abs)
+				return bound.Covers(abs) || place.Folder && bound.CoversFolder(abs)
+			}); covered {
 				return true
 			}
 		}

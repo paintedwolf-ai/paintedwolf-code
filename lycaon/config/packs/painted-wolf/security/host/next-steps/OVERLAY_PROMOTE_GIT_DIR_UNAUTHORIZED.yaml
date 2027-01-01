@@ -6,3 +6,4 @@ steps:
     args:
       overlay_id: "{{ paintedwolf.overlay_id }}"
     say: "Or discard the result with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    otherwise: "Or discard the result if it is no longer needed."

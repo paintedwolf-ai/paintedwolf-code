@@ -125,7 +125,7 @@ func (m *Manager) recoveryCoordinatorForJob(jobID string) (*recovery.Coordinator
 // of every folder are ended first, so that no later failure leaves one running.
 // A connection with an unknown target can hold every earlier worker.
 func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRuntimeReport, error) {
-	trees, treesErr := ListJobTrees(ctx, m.branchRoot)
+	trees, treesErr := ListJobTrees(ctx, m.placement.branchRoot)
 	for _, tree := range trees {
 		heldBranches.Delete(filepath.Clean(tree.Root))
 	}
@@ -224,7 +224,7 @@ func (c *startupConnections) recoverViews(ctx context.Context, m *Manager) ([]re
 	if err != nil {
 		return nil, err
 	}
-	discovered, reports, err := c.discover(ctx, m.branchRoot, coord, workerIDs)
+	discovered, reports, err := c.discover(ctx, m.placement.branchRoot, coord, workerIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +246,7 @@ func (c *startupConnections) recoverViews(ctx context.Context, m *Manager) ([]re
 		}
 		var report recovery.WorkerRuntimeReport
 		if found, ok := byWorker[workerID]; ok {
-			report = c.recoverFolder(ctx, m.stateRoot, coord, found)
+			report = c.recoverFolder(ctx, m.placement.stateRoot, coord, found)
 		} else {
 			report = coord.RecoverWorkerRuntime(ctx, workerID)
 		}
@@ -355,9 +355,7 @@ func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal 
 	// After the disk reserve was used only mandatory retention may write.
 	materialized := isMaterializedBranch(root)
 	if publish != nil && (m.recovery == nil || m.recovery.HasSpaceReserve()) {
-		m.viewsMu.Lock()
-		_, live := m.views[filepath.Clean(root)]
-		m.viewsMu.Unlock()
+		_, live := m.views.recorded(root)
 		if live || materialized {
 			publish()
 		}
@@ -373,7 +371,7 @@ func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal 
 		}
 		coord = services.recovery
 	}
-	view, recorded, err := recordedViewForBranch(coord, m.stateRoot, jobID, root, adapter.LoadRecordedConnections)
+	view, recorded, err := recordedViewForBranch(coord, m.placement.stateRoot, jobID, root, adapter.LoadRecordedConnections)
 	if errors.Is(err, errMissingIdentity) && removal != nil && removal.preparing != "" {
 		// The provision lock and the recorded directory identity tie
 		// this unfinished view to the preparation being discarded.
@@ -395,7 +393,7 @@ func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal 
 		if err := m.releaseBranchRuntime(ctx, removal, root, jobID, losses); err != nil {
 			return err
 		}
-	} else if err := m.releaseLiveJournaledViews(ctx, coord, jobID, root, losses); err != nil {
+	} else if err := m.views.releaseJournaled(ctx, coord, jobID, root, losses); err != nil {
 		return err
 	}
 	report := coord.RecoverWorkerRuntime(ctx, jobID)
@@ -403,50 +401,8 @@ func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal 
 		return &recovery.RuntimeBlockedError{Report: report}
 	}
 	if recorded || removal != nil && removal.preparing != "" {
-		return markBranchNeedsRebuild(m.stateRoot, root)
+		return markBranchNeedsRebuild(m.placement.stateRoot, root)
 	}
-	return nil
-}
-
-func (m *Manager) releaseLiveJournaledViews(ctx context.Context, coord *recovery.Coordinator, jobID, root string, losses *releaseLosses) error {
-	if _, err := coord.LoadWorkerJournal(jobID); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
-			WorkerID: jobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
-		}}
-	}
-	key := filepath.Clean(root)
-	m.viewsMu.Lock()
-	state, live := m.views[key]
-	m.viewsMu.Unlock()
-	if !live || state.selection.Adapter == nil {
-		return nil
-	}
-	*losses = append(*losses, state.losses...)
-	for i, view := range state.views {
-		if view == nil {
-			continue
-		}
-		result, err := coord.CancelAndRelease(ctx, recovery.CancelReleaseRequest{
-			WorkerID: jobID, ViewID: view.ViewID, View: view, Adapter: state.selection.Adapter,
-		})
-		if result != nil {
-			losses.record(result.ReleaseReceipt)
-		}
-		if err != nil {
-			state.views = state.views[i:]
-			state.losses = *losses
-			m.viewsMu.Lock()
-			m.views[key] = state
-			sharedBranchViews.Store(key, state)
-			m.viewsMu.Unlock()
-			return err
-		}
-	}
-	m.forgetBranchViews(key)
-	forgetSettledBranchClaim(key)
 	return nil
 }
 
@@ -465,7 +421,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool
 	if journal.LastPublishedCheckpointID == "" {
 		return false, nil
 	}
-	project, err := openBranchProject(m.stateRoot, root, false)
+	project, err := openBranchProject(m.placement.stateRoot, root, false)
 	if err != nil {
 		return false, err
 	}
@@ -479,24 +435,24 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool
 		return false, err
 	}
 	grants := grantsForSources(layout.Roots)
-	decision, err := m.placedBranchClonability(ctx, root, layout.Roots)
+	decision, err := m.placement.placedBranchClonability(ctx, root, layout.Roots)
 	if err != nil {
 		return false, err
 	}
 	var overrun *adapter.BudgetOverrunError
 	for {
-		choice, err := m.chooseWorkspaceAdapter(ctx, root, grants, journal.ProjectID, decision, overrun, meta.PreparationKind == adapter.PreparationMounted && overrun == nil)
+		choice, err := m.placement.chooseWorkspaceAdapter(ctx, root, grants, journal.ProjectID, decision, overrun, meta.PreparationKind == adapter.PreparationMounted && overrun == nil)
 		if err != nil {
 			return false, err
 		}
 		viewID := fmt.Sprintf("%s-%s", jobID, uuid.NewString()[:8])
-		runtimeDir := workerRuntimeDir(m.branchRoot, root)
+		runtimeDir := workerRuntimeDir(m.placement.branchRoot, root)
 		req := adapter.PrepareRequest{
 			ViewID: viewID, RuntimeDir: runtimeDir,
 			PristineDir: enginepaths.PristineTreeForBranchRoot(root), StatManifestPath: enginepaths.StatManifestForBranchRoot(root),
-			CopyBudget: choice.CopyBudget, SelectionFacts: choice.Selection, CloneFile: m.filesystem.CloneFile,
-			HiddenPaths: m.hiddenEnginePaths(),
-			HiddenNames: m.hiddenEngineNames(),
+			CopyBudget: choice.CopyBudget, SelectionFacts: choice.Selection, CloneFile: m.placement.filesystem.CloneFile,
+			HiddenPaths: m.placement.hiddenEnginePaths(),
+			HiddenNames: m.placement.hiddenEngineNames(),
 		}
 		// A copy derives its cache from the tree and releases it with the
 		// runtime. Only a mount needs working storage outside the view.

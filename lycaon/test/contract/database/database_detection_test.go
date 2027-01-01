@@ -42,6 +42,9 @@ func (g *observedDatabaseGate) Evaluate(_ context.Context, a hitl.ProposedAction
 	g.stages = append(g.stages, toolcontract.CloneExecutionStages(a.Invocation.BoundStages)...)
 	return &hitl.ApprovalResult{}, nil
 }
+
+func (*observedDatabaseGate) ListGrants(string) []hitl.ApprovalGrant { return nil }
+
 func (g *observedDatabaseGate) take() []toolcontract.ExecutionStage {
 	g.mu.Lock()
 	defer g.mu.Unlock()

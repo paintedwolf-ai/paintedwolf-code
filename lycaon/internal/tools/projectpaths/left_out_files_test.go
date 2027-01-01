@@ -9,7 +9,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -28,11 +27,8 @@ func TestNewLeftOutFilesTracksHeldReadsAndWorkerBranchNames(t *testing.T) {
 		Effects: tools.InvocationEffects{LeftOut: record},
 	}
 
-	places := func(entry string) projectroot.FilePlaces {
-		return projectroot.FilePlaces{Own: []projectroot.Place{{Abs: filepath.ToSlash(entry)}}}
-	}
 	var seenNamed []string
-	lo := NewLeftOutFiles(tc, nil, places, func() *hitl.ReadHolds {
+	lo := NewLeftOutFiles(tc, nil, func() *hitl.ReadHolds {
 		return &hitl.ReadHolds{
 			Key: "holds-key",
 			Of: func(file hitl.FoundFile) (hitl.HeldRead, bool) {
@@ -83,7 +79,7 @@ func TestNewLeftOutFilesTracksHeldReadsAndWorkerBranchNames(t *testing.T) {
 	}
 
 	// Nil ReadHolds leaves nothing out and reports empty Key.
-	empty := NewLeftOutFiles(tc, nil, places, func() *hitl.ReadHolds { return nil })
+	empty := NewLeftOutFiles(tc, nil, func() *hitl.ReadHolds { return nil })
 	if empty.Key() != "" || empty.Holds(secretPath) || empty.Leave(secretPath) || empty.CopyLacks() {
 		t.Fatal("nil ReadHolds should leave nothing out")
 	}
@@ -96,7 +92,7 @@ func TestNewLeftOutFilesTracksHeldReadsAndWorkerBranchNames(t *testing.T) {
 			return hitl.HeldRead{Rule: filepath.Base(file.Path)}, true
 		}}
 	}
-	changing := NewLeftOutFiles(tc, []string{filepath.Join(linked, ".env")}, places, always)
+	changing := NewLeftOutFiles(tc, []string{filepath.Join(linked, ".env")}, always)
 	if changing.Holds(secretPath) || changing.Holds(filepath.Join(linked, ".env")) || !changing.Holds(plainPath) {
 		t.Fatal("the approved change does not stand for its file alone")
 	}
@@ -106,7 +102,7 @@ func TestNewLeftOutFilesTracksHeldReadsAndWorkerBranchNames(t *testing.T) {
 	listed := &tools.LeftOutRecord{}
 	tc.Effects.LeftOut = listed
 	folder := filepath.Dir(secretPath)
-	walked := NewLeftOutFiles(tc, nil, places, always)
+	walked := NewLeftOutFiles(tc, nil, always)
 	bound := BoundPath{Resolved: Resolved{Abs: folder, ScopeRel: "sub", DisplayPath: "sub"}, leftOut: walked}
 	names := func(options DirectoryNames) []string {
 		t.Helper()

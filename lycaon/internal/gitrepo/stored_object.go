@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 var storedObject = regexp.MustCompile(`(?:^|/)\.git/objects/([0-9a-f]{2})/([0-9a-f]{38}|[0-9a-f]{62})$`)
@@ -21,4 +23,14 @@ func StoredObject(path string) (string, bool) {
 		return "", false
 	}
 	return strings.Join(parts[1:], ""), true
+}
+
+// IsStoredObject reports whether the file at path is one in a repository's
+// object storage, or a link that leads to one.
+func IsStoredObject(path string) bool {
+	if _, named := StoredObject(path); named {
+		return true
+	}
+	_, reached := StoredObject(fspath.CanonicalPath(path))
+	return reached
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 )
 
@@ -16,6 +17,9 @@ var (
 	_ hitl.PathGrantReader      = (*DeferredGate)(nil)
 	_ hitl.PathGrantReader      = (*RuleApprovalGate)(nil)
 	_ hitl.PathGrantReader      = BypassApprovalGate{}
+	_ hitl.PathRuleReader       = (*DeferredGate)(nil)
+	_ hitl.PathRuleReader       = (*RuleApprovalGate)(nil)
+	_ hitl.PathRuleReader       = BypassApprovalGate{}
 	_ hitl.PortGrantReader      = (*DeferredGate)(nil)
 	_ hitl.PortGrantReader      = (*RuleApprovalGate)(nil)
 	_ hitl.PortGrantReader      = BypassApprovalGate{}
@@ -157,6 +161,16 @@ func (d *DeferredGate) PathGrants(session, project string) []pathgrant.Path {
 		return nil
 	}
 	return reader.PathGrants(session, project)
+}
+
+// PathRules delegates to the sealed inner gate. Before the seal no action is
+// approved, so no program runs that a rule could bind.
+func (d *DeferredGate) PathRules(ctx context.Context, scope hitl.ActionScope) []pathrule.Rule {
+	reader, ok := d.inner().(hitl.PathRuleReader)
+	if !ok {
+		return nil
+	}
+	return reader.PathRules(ctx, scope)
 }
 
 // PortGrants delegates to the sealed inner gate and returns nothing before the seal.

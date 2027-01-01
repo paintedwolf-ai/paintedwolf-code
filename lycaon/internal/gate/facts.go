@@ -60,6 +60,9 @@ type Containment struct {
 	ProcessControl  bool
 	CredentialStore bool
 	HostExecution   bool
+	// UnheldPathRules are the path rules that do not hold outside the
+	// sandbox.
+	UnheldPathRules []string
 	// SpawnsProcess distinguishes confined child processes from native host tools.
 	SpawnsProcess bool
 	// FSJailed is true when the write jail is active.

@@ -27,6 +27,7 @@ type unsavedNotices struct{ causes []*worker.UnsavedChangesError }
 func (n *unsavedNotices) RenderExecuteFailure(err error) api.WorkerFailure {
 	if cause, ok := errors.AsType[*worker.UnsavedChangesError](err); ok {
 		n.causes = append(n.causes, cause)
+		return api.WorkerFailure{Message: "not saved, in " + cause.Files.Folder}
 	}
 	return api.WorkerFailure{Message: "not saved"}
 }
@@ -155,10 +156,11 @@ func TestAnEndedRoundWithUnsavedGitNamesWhereItsWorkIs(t *testing.T) {
 					if got.MergeStatus == api.WorkerMergeStatusPending || got.Result == nil || got.Result.ChangeReport == nil || !got.Result.ChangeReport.ChangesInRecoveryFolder {
 						t.Fatalf("merge status %q, result %+v", got.MergeStatus, got.Result)
 					}
-					if len(notices.causes) != 1 {
-						t.Fatalf("the round's end was told %d times", len(notices.causes))
+					if len(notices.causes) == 0 {
+						t.Fatalf("the round's end was told nothing")
 					}
-					folder := notices.causes[0].Folder
+					// A failed mounted round is told again once its changes have moved.
+					folder := notices.causes[len(notices.causes)-1].Files.Folder
 					if !heldFile(t, folder, oid[2:], "") {
 						t.Errorf("the commit is not in %s", folder)
 					}
@@ -371,10 +373,10 @@ func TestAFailedMoveIsMadeAtTheNextStart(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("fail: won=%t err=%v", won, err)
 	}
-	if len(notices.causes) != 1 || !notices.causes[0].Moving || notices.causes[0].Recovered {
+	if len(notices.causes) != 1 || notices.causes[0].Files.Place != workspace.FilesMounted || notices.causes[0].Continues {
 		t.Fatalf("told %+v", notices.causes)
 	}
-	folder := notices.causes[0].Folder
+	folder := notices.causes[0].Files.Folder
 	if _, err := os.Lstat(folder); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the move that failed left %s: %v", folder, err)
 	}

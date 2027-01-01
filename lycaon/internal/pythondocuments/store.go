@@ -292,6 +292,8 @@ type DocumentStore interface {
 	// repeated one has one effect.
 	SetOperationLedger(ledger OperationLedger)
 	ReadDocument(ctx context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno)
+	// AdmitText reports whether the program may have the text of target.
+	AdmitText(target pythonruntime.CanonicalTarget) pythonruntime.Errno
 	StatDocument(ctx context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno)
 	ListDir(ctx context.Context, target pythonruntime.CanonicalTarget) ([]pythonruntime.DirEntry, pythonruntime.Errno)
 	// UnreadRevision returns the state that a change to an entry is based on when
@@ -631,6 +633,11 @@ func (s *MemoryDocumentStore) revisionLocked(k CanonicalKey, e *memoryEntry) Doc
 // UnreadRevision returns found: a memory store keeps no history.
 func (s *MemoryDocumentStore) UnreadRevision(_ context.Context, found DocumentRevision) (DocumentRevision, error) {
 	return found, nil
+}
+
+// AdmitText admits every document.
+func (s *MemoryDocumentStore) AdmitText(pythonruntime.CanonicalTarget) pythonruntime.Errno {
+	return pythonruntime.ErrnoSuccess
 }
 
 func (s *MemoryDocumentStore) ReadDocument(_ context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno) {

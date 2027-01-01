@@ -508,13 +508,13 @@ func (h *Harness) ObserveRejectedTool(ctx context.Context, cell AuthCell, tool s
 
 // RunToolRejectedProducers discovers every compiled tool.rejected rule from
 // h.Rules and exercises real BlockPlane.RejectObservation and doom-loop
-// escalation producers across cells without rule-ID switches.
-func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell) ([]FiredOutcome, error) {
+// escalation producers across cells without rule-ID switches. It hands each
+// outcome to emit as it fires and keeps none.
+func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) error {
 	ctx, restore := h.observeNextSteps(ctx)
 	defer restore()
-	var outcomes []FiredOutcome
 	if len(cells) == 0 {
-		return nil, nil
+		return nil
 	}
 
 	// Negative witness across distinct tool selectors so every tool.rejected rule records #when == false.
@@ -592,25 +592,25 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 				h.EvalCount++
 				evLabel := fmt.Sprintf("tool.rejected/%s[%d]", codes[0], vIdx)
 				if ref, ok := guidance.RefusalFromError(rErr); ok && ref != nil {
-					h.recordRefusal(&outcomes, oar.AnchorToolRejected, evLabel, cell, ref, admissible)
+					h.recordRefusal(emit, oar.AnchorToolRejected, evLabel, cell, ref, admissible)
 				}
-				h.drainAdvisoriesTo(&outcomes, oar.AnchorToolRejected, evLabel, cell, admissible)
+				h.drainAdvisoriesTo(emit, oar.AnchorToolRejected, evLabel, cell, admissible)
 			}
 		}
 	}
 
-	if err := h.observeFindingBreaker(ctx, cells, &outcomes); err != nil {
-		return nil, err
+	if err := h.observeFindingBreaker(ctx, cells, emit); err != nil {
+		return err
 	}
-	h.observeCitedRecordVerdict(ctx, cells, &outcomes)
-	outcomes = append(outcomes, h.runDoomLoopRejectedProducers(ctx, cells)...)
-	return outcomes, nil
+	h.observeCitedRecordVerdict(ctx, cells, emit)
+	h.runDoomLoopRejectedProducers(ctx, cells, emit)
+	return nil
 }
 
 // observeCitedRecordVerdict refuses a verdict whose citation names a record the
 // reviewer read without earning credit. The query that repeats the read
 // depends on the reader, so no fixed occurrence sample can carry it.
-func (h *Harness) observeCitedRecordVerdict(ctx context.Context, cells []AuthCell, outcomes *[]FiredOutcome) {
+func (h *Harness) observeCitedRecordVerdict(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
 	for idx, cell := range cells {
 		if !slices.Contains(cell.Auth.Offered, toolcontract.ToolSubmitVerdict) && !cell.IsBoundary {
 			continue
@@ -625,15 +625,15 @@ func (h *Harness) observeCitedRecordVerdict(ctx context.Context, cells []AuthCel
 			&toolrejection.ToolReject{Code: policycode.SubmitVerdictCitationUngrounded, Data: data})
 		h.EvalCount++
 		if ref, ok := guidance.RefusalFromError(err); ok && ref != nil {
-			h.recordRefusal(outcomes, oar.AnchorToolRejected, "tool.rejected/cited_record_verdict", cell, ref, !cell.IsBoundary)
+			h.recordRefusal(emit, oar.AnchorToolRejected, "tool.rejected/cited_record_verdict", cell, ref, !cell.IsBoundary)
 		}
-		h.drainAdvisoriesTo(outcomes, oar.AnchorToolRejected, "tool.rejected/cited_record_verdict", cell, !cell.IsBoundary)
+		h.drainAdvisoriesTo(emit, oar.AnchorToolRejected, "tool.rejected/cited_record_verdict", cell, !cell.IsBoundary)
 	}
 }
 
 // A diagnostic sample cannot stand in for a finding breaker's state. Use
 // the real audit and the same frozen request for all points in the sequence.
-func (h *Harness) observeFindingBreaker(ctx context.Context, cells []AuthCell, outcomes *[]FiredOutcome) error {
+func (h *Harness) observeFindingBreaker(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) error {
 	for _, cell := range cells {
 		if cell.Role != RecipientWorker || !slices.Contains(cell.Auth.Offered, "record_finding") || !slices.Contains(cell.Auth.Offered, "recall") {
 			continue
@@ -662,7 +662,7 @@ func (h *Harness) observeFindingBreaker(ctx context.Context, cells []AuthCell, o
 			if !ok || ref == nil {
 				return fmt.Errorf("finding audit attempt %d: expected refusal, got %w", attempt, err)
 			}
-			h.recordRefusal(outcomes, oar.AnchorToolRejected, fmt.Sprintf("finding-breaker/%d", attempt), cell, ref, true)
+			h.recordRefusal(emit, oar.AnchorToolRejected, fmt.Sprintf("finding-breaker/%d", attempt), cell, ref, true)
 		}
 		return nil
 	}
@@ -832,8 +832,7 @@ func resolveRejectedInvocation(
 		op := nativeOps[0]
 		hasCmd := slices.Contains(cell.Auth.Offered, "command")
 		admissible = hasCmd
-		switch op {
-		case "http_request":
+		if op == "http_request" {
 			admissible = hasCmd && cell.Auth.Reader.Held()[toolcontract.ReachCommandNetworkEgress]
 		}
 		if !admissible && !cell.IsBoundary {

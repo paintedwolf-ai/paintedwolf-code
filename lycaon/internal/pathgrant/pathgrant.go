@@ -41,6 +41,14 @@ type Path struct {
 	Path   string `json:"path" yaml:"path"`
 	Access Access `json:"access" yaml:"access"`
 	Tree   bool   `json:"tree" yaml:"tree"`
+	// Rules are the patterns of the person's ask rules that the card for this
+	// grant named. A rule that is not among them, such as a newer one, still asks.
+	Rules []string `json:"rules,omitempty,omitzero" yaml:"rules,omitempty"`
+}
+
+// Answers reports whether the card for the grant named every one of rules.
+func (p Path) Answers(rules []string) bool {
+	return !slices.ContainsFunc(rules, func(rule string) bool { return !slices.Contains(p.Rules, rule) })
 }
 
 // Canonical reduces an absolute path (or ~/... home-relative path) to its

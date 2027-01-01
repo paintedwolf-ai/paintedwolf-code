@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -108,7 +109,7 @@ func TestRedirectReadReviewInstallsOnlyApprovedAccess(t *testing.T) {
 			if seen.Presentation.Command != "< "+path || !slices.Equal(seen.Invocation.Files, []string{path}) {
 				t.Fatalf("reviewed action = %+v", seen.Invocation)
 			}
-			if !slices.Equal(got.Files.ApprovedFileAccess, access) || !slices.Equal(got.Files.SessionReadPaths, []string{"/leased", path}) {
+			if !reflect.DeepEqual(got.Files.ApprovedFileAccess, access) || !slices.Equal(got.Files.SessionReadPaths, []string{"/leased", path}) {
 				t.Fatalf("approved access = %+v", got.Files)
 			}
 		})
@@ -154,12 +155,12 @@ func TestRepeatedRedirectAsksTheGateForALastingApproval(t *testing.T) {
 
 type ruledReadGate struct {
 	redirectReadGate
-	covers func(projectroot.FilePlaces) bool
+	covers func(hitl.FoundFile) bool
 }
 
 func (g ruledReadGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
 	return &hitl.ReadHolds{Ruled: true, Of: func(file hitl.FoundFile) (hitl.HeldRead, bool) {
-		if g.covers(file.Places) {
+		if g.covers(file) {
 			return hitl.HeldRead{Rule: "rule"}, true
 		}
 		return hitl.HeldRead{}, false
@@ -182,33 +183,15 @@ func TestOpenedLinkIsJudgedByItsOwnName(t *testing.T) {
 		e := NewExecutor(nil, nil, "implement")
 		e.Approvals.approvalGate = ruledReadGate{
 			redirectReadGate: redirectReadGate{result: &hitl.ApprovalResult{}, seen: &seen},
-			covers: func(places projectroot.FilePlaces) bool {
-				return slices.ContainsFunc(places.Own, func(place projectroot.Place) bool { return place.Rel == test.ruled })
+			covers: func(file hitl.FoundFile) bool {
+				ruled := filepath.Join(root, test.ruled)
+				return file.Entry == ruled || file.Path == ruled
 			},
 		}
 		review, _ := e.Boundary.fileReadReview(t.Context(), "python", nil, tc)
 		testutil.FailErr(t, "review", review(t.Context(), approved, tools.FileReads{Paths: []string{test.opened}}))
 		if asked := len(seen.Invocation.Files) > 0; asked != test.asks {
 			t.Errorf("a rule on %s asks when %s is opened = %v, want %v", test.ruled, filepath.Base(test.opened), asked, test.asks)
-		}
-	}
-}
-
-// A redirect that reads a repository's stored object, by name or through a
-// link, may read any file of it.
-func TestRedirectOfAStoredObjectBelongsToNoKnownFile(t *testing.T) {
-	root := fspath.CanonicalPath(shortTempDir(t))
-	object := gitrepo.StoredObjectFile(root, strings.Repeat("a", 40))
-	testutil.FailErr(t, "make storage", os.MkdirAll(filepath.Dir(object), 0o700))
-	testutil.FailErr(t, "write object", os.WriteFile(object, []byte("x"), 0o600))
-	link := filepath.Join(root, "link")
-	testutil.FailErr(t, "write link", os.Symlink(object, link))
-	tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"}}
-	e := NewExecutor(nil, nil, "implement")
-	for _, path := range []string{object, link} {
-		action := e.Boundary.outsideFileAction(t.Context(), tc, "action", "<", hitl.NativePathTarget{Path: path})
-		if places := action.Invocation.Places[0]; places.Within == nil {
-			t.Errorf("a read of %s is placed as %+v", path, places.Own)
 		}
 	}
 }

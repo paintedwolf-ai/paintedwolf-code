@@ -14,6 +14,7 @@ import (
 
 	"context"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -29,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -479,7 +481,12 @@ type InvocationFiles struct {
 	// AnsweredPaths are the path grants among PathGrants that a person gave.
 	AnsweredPaths []pathgrant.Path
 	// PathGrantsSource queries live path grants for this invocation's session and project.
-	PathGrantsSource    func(session, project string) []pathgrant.Path `json:"-"`
+	PathGrantsSource func(session, project string) []pathgrant.Path `json:"-"`
+	// PathRules are the path rules that hold for a program of this call.
+	PathRules []pathrule.Rule
+	// ClosedPlaces are those rules for the files that the host itself opens,
+	// with what the person approved for this call.
+	ClosedPlaces        *pathrule.Closed
 	PolicyWriteGrants   []confine.ProtectedPathGrant
 	ControlPlanePermits []*confine.ControlPlanePermit
 	FileChangeReview    FileChangeReviewer
@@ -696,13 +703,46 @@ func (tc ToolContext) ApprovalScope(grantedWriteRoots ...string) hitl.ActionScop
 	return hitl.ActionScope{
 		ProjectID:          tc.Identity.ProjectID,
 		ProjectDir:         tc.ActiveRootPath(),
-		Folders:            ProjectFolders(tc),
+		Folders:            tc.RuleFolders(),
 		SessionID:          tc.Identity.SessionID,
 		RootSessionID:      tc.ChatSessionID(),
 		SessionScratchRoot: tc.Host.SessionScratchDir,
 		SessionOutputRoot:  tc.Host.SessionOutputDir,
 		GrantedWriteRoots:  append([]string(nil), grantedWriteRoots...),
 	}
+}
+
+// RuleFolders are the project folders of the call and where it has each: in
+// the project, or in the worker's own copy. The chat's own folders follow.
+func (tc ToolContext) RuleFolders() []pathrule.Folder {
+	here := make([]string, 0, len(tc.Source.Roots))
+	for _, root := range tc.Source.Roots {
+		here = append(here, root.Path)
+	}
+	if branch := strings.TrimSpace(tc.Source.WorkerBranchRoot); branch != "" {
+		// A call is not bound to a branch whose record lacks a folder's ID, so
+		// every folder has its copy.
+		if copies, err := projectroot.BranchRootPaths(branch, tc.Source.Roots); err == nil {
+			here = copies
+		}
+	}
+	folders := make([]pathrule.Folder, 0, len(here)+2)
+	for i, root := range tc.Source.Roots {
+		if isProjectFolder(root) {
+			folders = append(folders, pathrule.Folder{ID: root.ID, Label: root.Label, Primary: root.IsPrimary, Project: root.Path, Here: here[i]})
+		}
+	}
+	// The folders and their order are part of what an approval is given for.
+	for _, area := range []pathrule.Folder{
+		{Label: projectroot.VirtualScratchLabel, Project: tc.Host.SessionScratchDir},
+		{Label: projectroot.VirtualOutputLabel, Project: tc.Host.SessionOutputDir},
+	} {
+		if area.Project != "" {
+			area.Here, area.Area = area.Project, true
+			folders = append(folders, area)
+		}
+	}
+	return folders
 }
 
 // ProfileID is the calling agent's tool profile, defaulting an unspecified
@@ -806,6 +846,11 @@ func (m ToolMeta) BindingIdentity() (string, bool) {
 		return "", false
 	}
 	return ToolSourceMCP + ":" + id, true
+}
+
+// OffersConnectedTool reports that the request offers a tool of an MCP provider.
+func (turn InvocationTurn) OffersConnectedTool() bool {
+	return slices.ContainsFunc(turn.TurnOfferedToolNames, func(name string) bool { return turn.TurnOfferedToolBindings[name] != "" })
 }
 
 // BindingDenial keeps a replacement provider from inheriting an offered call.

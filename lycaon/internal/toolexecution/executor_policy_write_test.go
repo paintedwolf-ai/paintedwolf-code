@@ -843,7 +843,7 @@ func TestFolderReviewExceptionsStayWithTheirFile(t *testing.T) {
 				cancel()
 			}
 			var action hitl.ProposedAction
-			action.Scope = hitl.ActionScope{ProjectID: "project", ProjectDir: root, Folders: tc.Source.Roots}
+			action.Scope = hitl.ActionScope{ProjectID: "project", ProjectDir: root, Folders: tc.RuleFolders()}
 			action.Invocation.Places = []projectroot.FilePlaces{placer.OfChange(walk, change, dir), {Own: placer.Of(filepath.Join(root, "notes"))}}
 			name, required, err := svc.ReviewNeedForChanges(t.Context(), "delete", action, []tools.FileChange{change, {Path: filepath.Join(root, "notes")}})
 			testutil.FailErr(t, "review folder", err)

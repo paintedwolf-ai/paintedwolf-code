@@ -172,6 +172,7 @@ const (
 	WorkerPromoteReasonArtifact           = "artifact_opaque"
 	WorkerPromoteReasonEncodingChanged    = "encoding_changed"
 	WorkerPromoteReasonSharedTarget       = "shared_target"
+	WorkerPromoteReasonUnreadable         = "unreadable"
 )
 
 // Clone gives the recipient its own list of worker names.
@@ -238,6 +239,8 @@ type LandedText struct {
 	Before  []byte `json:"-"`
 	Existed bool   `json:"-"`
 	After   []byte `json:"-"`
+	// BeforeLarge means that the earlier content is too large to be here.
+	BeforeLarge bool `json:"-"`
 }
 
 // WorkerMergeResult is the promote_overlay / preview_overlay tool response.
@@ -245,6 +248,8 @@ type WorkerMergeResult struct {
 	// OverlayPromotion is host-only transcript metadata.
 	OverlayPromotion *OverlayPromotion `json:"-"`
 	LandedTexts      []LandedText      `json:"-"`
+	// Repositories says where commits are that the landing could not bring into the project.
+	Repositories string `json:"-"`
 	// Host-only projection inputs (never serialized on the Den API).
 	ChangedEntries []overlayChangedEntry `json:"-"`
 	SuggestedPaths []string              `json:"-"`

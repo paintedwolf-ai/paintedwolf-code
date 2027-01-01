@@ -40,6 +40,8 @@ type mutationTarget struct {
 	MovedTo string
 	// Begin, when set, is called immediately before the first change on disk.
 	Begin func()
+	// Inside are the files of a folder whose own rules ask about its change.
+	Inside []tools.FileChange
 }
 
 func resolvedMutationTarget(resolved projectpaths.Resolved) mutationTarget {
@@ -683,7 +685,7 @@ func renameAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, fro
 	if before.isDir {
 		beforeSize = summary.bytes
 	}
-	mutation := agentMutation{Memory: memory, Begin: to.Begin, Op: api.SourceChangeOpRename, AbsPath: to.Abs, FromAbsPath: from.Abs,
+	mutation := agentMutation{Memory: memory, Begin: to.Begin, Inside: to.Inside, Op: api.SourceChangeOpRename, AbsPath: to.Abs, FromAbsPath: from.Abs,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize, BeforeFromDraft: hasToDraft,
 		After: after.content, AfterSHA256: after.sha256, AfterSize: after.size, AfterFromDraft: hasFromDraft, IsDir: after.isDir}
 	reportMutationIntent(tctx, mutation, to.Location, from.Location, api.AgentIntentOperationMove)

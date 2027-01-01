@@ -2,11 +2,13 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -28,100 +30,97 @@ func (m *Recovery) ClearContinuationHandoff(ctx context.Context, sessionID strin
 }
 
 // RecoverOrphanedTurns idles sessions left busy by process death. Still busy at
-// boot means the engine went away under a live turn.
+// boot means the engine went away under a live turn. A chat that cannot be
+// repaired is reported and keeps no other from being recovered.
 func (m *Recovery) RecoverOrphanedTurns(ctx context.Context) error {
 	if m == nil || (m.sessionStore == nil) {
 		return nil
 	}
-	if err := m.transcript.RepairPendingOutputs(ctx); err != nil {
-		return err
+	outputsErr := m.transcript.RepairPendingOutputs(ctx)
+	if _, fault := bootrecovery.SplitItems(outputsErr); fault != nil {
+		return outputsErr
 	}
+	chats := bootrecovery.Items{Kind: "chat"}
+	err := m.recoverOrphanedChats(ctx, &chats)
+	return errors.Join(outputsErr, chats.Err(), err)
+}
+
+func (m *Recovery) recoverOrphanedChats(ctx context.Context, chats *bootrecovery.Items) error {
 	recovering, err := m.turnStore.RecoverTurns(ctx)
 	if err != nil {
 		return err
 	}
-	if err := m.withdrawUnsettledDrafts(ctx, recovering); err != nil {
-		return err
+	for _, turn := range recovering {
+		if err := chats.Settle(ctx, turn.SessionID, func(ctx context.Context) error {
+			return m.transcript.WithdrawUnsettledDrafts(ctx, turn.SessionID)
+		}); err != nil {
+			return err
+		}
 	}
 	if _, err := m.turnStore.SettleAbandonedTurnClocks(ctx); err != nil {
 		return err
 	}
+	// A chat that stays busy is listed again, so only new ones go on.
+	tried := map[string]bool{}
 	for {
 		sessionIDs, err := m.sessionStore.ListBusySessionIDs(ctx, sessionRecoveryPageSize)
 		if err != nil {
 			return err
 		}
+		before := len(tried)
 		for _, sessionID := range sessionIDs {
-			if err := m.idleLeftBusy(ctx, sessionID); err != nil {
+			if tried[sessionID] {
+				continue
+			}
+			tried[sessionID] = true
+			if err := chats.Settle(ctx, sessionID, func(ctx context.Context) error { return m.idleLeftBusy(ctx, sessionID) }); err != nil {
 				return err
 			}
 		}
-		if len(sessionIDs) < sessionRecoveryPageSize {
+		if len(sessionIDs) < sessionRecoveryPageSize || len(tried) == before {
 			return nil
 		}
 	}
 }
 
-// withdrawUnsettledDrafts is idempotent, so a session with several
-// recovering turns is simply visited again.
-func (m *Recovery) withdrawUnsettledDrafts(ctx context.Context, recovering []store.Turn) error {
-	for _, turn := range recovering {
-		if err := m.transcript.WithdrawUnsettledDrafts(ctx, turn.SessionID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// RecoverOrphanedTurnsForSession repairs projections and fences one session after a panic.
+// RecoverOrphanedTurnsForSession repairs projections and fences one session after
+// a panic. A chat left busy takes no prompt and the person cannot free it, so it
+// becomes idle whichever repair fails.
 func (m *Recovery) RecoverOrphanedTurnsForSession(ctx context.Context, sessionID string) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if m == nil || (m.sessionStore == nil) || sessionID == "" {
 		return nil
 	}
-	if err := m.transcript.RepairPendingOutputsForSession(ctx, sessionID); err != nil {
-		return err
-	}
-	recovering, err := m.turnStore.RecoverTurnsForSession(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	if err := m.withdrawUnsettledDrafts(ctx, recovering); err != nil {
-		return err
+	repairErr := m.transcript.RepairPendingOutputsForSession(ctx, sessionID)
+	recovering, fenceErr := m.turnStore.RecoverTurnsForSession(ctx, sessionID)
+	errs := []error{repairErr, fenceErr}
+	if len(recovering) != 0 {
+		errs = append(errs, m.transcript.WithdrawUnsettledDrafts(ctx, sessionID))
 	}
 	if m.finishAnswered != nil {
-		if err := m.finishAnswered(ctx, sessionID); err != nil {
-			return err
-		}
+		errs = append(errs, m.finishAnswered(ctx, sessionID))
 	}
 	sess, err := m.sessionStore.Get(ctx, sessionID)
-	if err != nil {
-		return err
+	if errors.Is(err, store.ErrSessionNotFound) || err == nil && sess.Status != api.SessionStatusBusy {
+		return errors.Join(append(errs, err)...)
 	}
-	if sess.Status != api.SessionStatusBusy {
-		return nil
-	}
-	return m.idleLeftBusy(ctx, sessionID)
+	return errors.Join(append(errs, err, m.idleLeftBusy(ctx, sessionID))...)
 }
 
-// The busy status survives terminal turn fencing, so retry still finds any live draft.
+// idleLeftBusy ends the busy status of a session no turn holds any more, also
+// when its drafts or its last turn cannot be read.
 func (m *Recovery) idleLeftBusy(ctx context.Context, sessionID string) error {
-	if err := m.transcript.WithdrawUnsettledDrafts(ctx, sessionID); err != nil {
-		return err
-	}
+	draftErr := m.transcript.WithdrawUnsettledDrafts(ctx, sessionID)
 	if err := m.sessionStore.SetSessionStatus(ctx, sessionID, api.SessionStatusIdle); err != nil {
-		return err
+		return errors.Join(draftErr, err)
 	}
-	head, err := m.turnStore.LatestTurnHeadState(ctx, sessionID)
-	if err != nil {
-		return err
-	}
+	head, headErr := m.turnStore.LatestTurnHeadState(ctx, sessionID)
 	disposition := api.SessionIdleDispositionInterrupted
-	if head.Status == store.TurnStatusComplete {
+	if headErr == nil && head.Status == store.TurnStatusComplete {
 		disposition = api.SessionIdleDispositionCompleted
 	}
 	m.status.PublishIdle(ctx, sessionID, disposition)
-	return nil
+	return errors.Join(draftErr, headErr)
 }
 
 // RecoverSettledToolResults appends a tool result for each settled invocation

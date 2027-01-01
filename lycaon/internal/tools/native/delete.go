@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // removedText is the text a regular file holds just before its removal, for
@@ -81,7 +82,10 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 	remove := func(tctx tools.ToolContext, path string) error {
 		return t.deletePath(ctx, in, path, tctx, &result)
 	}
-	tctx = ReviewBatch(ctx, tctx, in.Paths, remove)
+	ctx, err := ReviewBatch(ctx, tctx, in.Paths, remove)
+	if err != nil {
+		return result, err
+	}
 	for _, path := range in.Paths {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -215,6 +219,9 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 			}
 		}
 		if in.Recursive {
+			if tctx, target.Inside, err = openRuledTree(ctx, tctx, in.Memory, api.SourceChangeOpDelete, resolved, ""); err != nil {
+				return err
+			}
 			summary, inspectErr := inspectDeleteTree(ctx, t.Boundary, tctx, resolved, prof, in.Memory, true)
 			if inspectErr != nil {
 				return inspectErr

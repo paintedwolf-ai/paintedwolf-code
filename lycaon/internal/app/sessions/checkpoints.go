@@ -92,6 +92,11 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	writeRootRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessWrite)
 	readPathRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessRead)
 	deps.Execution.Host.Executor.Boundary.SetPathGrantsSource(pathSource.PathGrants)
+	ruleSource, ok := r.ApprovalGate.(hitl.PathRuleReader)
+	if !ok {
+		return fmt.Errorf("authz: approval gate %T does not implement PathRuleReader", r.ApprovalGate)
+	}
+	deps.Execution.Host.Executor.Boundary.SetPathRulesSource(ruleSource.PathRules)
 	grantStore, ok := deps.Execution.Host.Authority.ApprovalGate().(hitl.CapabilityGrantStore)
 	if !ok {
 		return fmt.Errorf("authz: approval gate %T does not implement CapabilityGrantStore", deps.Execution.Host.Authority.ApprovalGate())
@@ -164,7 +169,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 		Authority:         deps.Execution.Host.Authority.ApprovalGate(),
 		ApprovalsDisabled: deps.Execution.Host.Authority.ApprovalsDisabled,
 		Posture:           deps.Execution.Host.Authority.ApprovalPosture,
-		Rule:              deps.Execution.Host.Authority.WriteRootRule,
+		Rules:             deps.Execution.Host.Authority.PathRules,
 		Locations:         locations,
 		Authz:             authzRec,
 	}

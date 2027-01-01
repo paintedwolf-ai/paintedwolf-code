@@ -76,8 +76,8 @@ func TestEvaluateHostAndWriteRootLayersAreAdditive(t *testing.T) {
 			Category: settings.ApprovalCategoryPath, Pattern: root, Effect: settings.ApprovalEffectAsk,
 		}},
 	}
-	if rule, ok := settings.EvaluateWriteRootRuleLayers(rootLayers, root); !ok || rule.Effect != settings.ApprovalEffectDeny {
-		t.Fatalf("write-root rule = %#v matched=%v", rule, ok)
+	if rules := settings.EvaluatePathRules(rootLayers, nil, root); len(rules) != 1 || rules[0].Effect != settings.ApprovalEffectDeny {
+		t.Fatalf("path rules = %#v", rules)
 	}
 }
 
@@ -90,21 +90,22 @@ func TestEvaluateHostRulePreservesAuthoredPattern(t *testing.T) {
 	}
 }
 
-func TestEvaluateWriteRootRuleReturnsAskAndDeny(t *testing.T) {
-	rules := []settings.ApprovalRule{
+func TestPathRuleCoversTheFolderAndWhatIsInIt(t *testing.T) {
+	rules := settings.ApprovalRuleLayers{Device: []settings.ApprovalRule{
 		{Category: settings.ApprovalCategoryPath, Pattern: "/opt/cache", Effect: settings.ApprovalEffectAsk},
 		{Category: settings.ApprovalCategoryPath, Pattern: "/srv/data", Effect: settings.ApprovalEffectDeny},
-	}
+	}}
 	for root, effect := range map[string]settings.ApprovalEffect{
-		"/opt/cache/": settings.ApprovalEffectAsk,
-		"/srv/data":   settings.ApprovalEffectDeny,
+		"/opt/cache/":       settings.ApprovalEffectAsk,
+		"/opt/cache/subdir": settings.ApprovalEffectAsk,
+		"/srv/data":         settings.ApprovalEffectDeny,
 	} {
-		rule, ok := settings.EvaluateWriteRootRule(rules, root)
-		if !ok || rule.Effect != effect {
-			t.Fatalf("root %q = %+v/%v, want %q", root, rule, ok, effect)
+		got := settings.EvaluatePathRules(rules, nil, root)
+		if len(got) != 1 || got[0].Effect != effect {
+			t.Fatalf("root %q = %+v, want %q", root, got, effect)
 		}
 	}
-	if _, ok := settings.EvaluateWriteRootRule(rules, "/opt/cache/subdir"); ok {
-		t.Fatal("write-root rule must not silently widen to descendant roots")
+	if got := settings.EvaluatePathRules(rules, nil, "/opt/cached"); len(got) > 0 {
+		t.Fatal("the rule covers a folder beside the one it names")
 	}
 }

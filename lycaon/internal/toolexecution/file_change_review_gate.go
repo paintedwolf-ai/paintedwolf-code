@@ -4,20 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"slices"
+	"sync"
+
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"io/fs"
-	"slices"
-	"sync"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // callAction is the action of the running call without its files, which each
@@ -93,9 +97,7 @@ func (e *Boundary) leftOutFiles(ctx context.Context, tool string, args map[strin
 	})
 	// Stored listings outlive the call that asked for them.
 	ctx = context.WithoutCancel(ctx)
-	placer := sync.OnceValue(func() tools.FilePlacer { return tools.NewFilePlacer(tc) })
-	places := func(entry string) projectroot.FilePlaces { return placesOfRead(entry, placer().OfFound) }
-	return projectpaths.NewLeftOutFiles(tc, changes, places, func() *hitl.ReadHolds {
+	return projectpaths.NewLeftOutFiles(tc, changes, func() *hitl.ReadHolds {
 		confReq := e.actionConfineRequest(ctx, tc)
 		action := callAction(tool, args, tc, confReq)
 		reviewedAs(&action, args, tc, confReq)
@@ -143,16 +145,25 @@ func (e *Boundary) fileChangeReviews(tool string, args map[string]any, tc tools.
 		placer := tools.NewFilePlacer(tc)
 		for _, change := range changes {
 			action.Mutations.RecoveryLoss = action.Mutations.RecoveryLoss || change.RecoveryLoss
-			for _, path := range []string{change.Path, change.FromPath} {
+			// A copy only reads the file it comes from.
+			copies := change.Preview.Operation == string(api.SourceChangeOpCreate)
+			// The file that exists comes first, so a refusal names it when a rule
+			// covers both places.
+			for _, path := range []string{change.FromPath, change.Path} {
 				if path == "" {
 					continue
 				}
+				target := change.Target(path)
+				if copies && path != change.Path {
+					target = hitl.NativePathTarget{Path: path}
+				}
 				if at, seen := files[path]; seen {
-					action.Invocation.NativePathTargets[at] = action.Invocation.NativePathTargets[at].And(change.Target(path))
+					action.Invocation.NativePathTargets[at] = action.Invocation.NativePathTargets[at].And(target)
 				} else {
 					files[path] = len(action.Invocation.Files)
 					action.Invocation.Files = append(action.Invocation.Files, path)
-					action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, change.Target(path))
+					action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, target)
+					action.Invocation.EntryFiles = append(action.Invocation.EntryFiles, fspath.EntryPath(path))
 					action.Invocation.ResolvedFiles = append(action.Invocation.ResolvedFiles, fspath.CanonicalPath(path))
 					action.Invocation.Places = append(action.Invocation.Places, placer.OfChange(ctx, change, path))
 				}
@@ -185,7 +196,7 @@ func (e *Boundary) fileChangeReviews(tool string, args map[string]any, tc tools.
 		}
 		result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
 		if err == nil && result != nil && result.Denied {
-			err = &toolrejection.ToolReject{Code: result.DenyCode, Data: map[string]any{"path": result.DenySubject, "tool": tool}}
+			err = &toolrejection.ToolReject{Code: result.DenyCode, Data: denyRejectData(platform.PolicyContext{ToolName: tool, ProfileID: tc.Identity.Agent}, result)}
 		}
 		return action, result, err
 	}
@@ -239,6 +250,12 @@ func refuseUngatedChanges(ctx context.Context, changes []tools.FileChange, polic
 	return nil
 }
 
+// openedFile is a file that the host opens by name.
+func openedFile(path string) hitl.FoundFile {
+	info, err := os.Stat(path)
+	return hitl.FoundFile{Path: fspath.CanonicalPath(path), Named: path, Entry: fspath.EntryPath(path), Folder: err == nil && info.IsDir()}
+}
+
 // fileReadReview builds the question about path rules that a call asks at each
 // file it opens, and whether naming a file would raise a question. What a
 // sensitive place asks came before the opening, except for a program. A file
@@ -249,15 +266,13 @@ func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[str
 		return nil, nil
 	}
 	ctx = context.WithoutCancel(ctx)
-	// Most calls open files under no rule, so the rules are read once and the
-	// folders are placed only when a rule can hold a file.
+	// Most calls open files under no rule, so the rules are read once.
 	rules := sync.OnceValue(func() *hitl.ReadHolds {
 		confReq := e.actionConfineRequest(ctx, tc)
 		action := callAction(tool, args, tc, confReq)
 		reviewedAs(&action, args, tc, confReq)
 		return e.Approvals.approvalGate.ReadHolds(ctx, action)
 	})
-	placer := sync.OnceValue(func() tools.FilePlacer { return tools.NewFilePlacer(tc) })
 	// Steps of one call wait for each other's answers, so a file is asked once.
 	var asking sync.Mutex
 	asks := func(path string, write bool) bool {
@@ -278,27 +293,21 @@ func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[str
 		if holds == nil || !holds.Ruled && !program {
 			return nil
 		}
-		var files []string
-		var places []projectroot.FilePlaces
+		var found []hitl.FoundFile
 		closed := false
 		for _, path := range reads.Paths {
-			canonical := fspath.CanonicalPath(path)
-			own := placesOfRead(path, placer().Of)
-			if !storedObject(path) && slices.ContainsFunc(approved, func(grant pathgrant.Path) bool {
-				return grant.Access == pathgrant.AccessRead && grant.Path == canonical
-			}) {
-				own.Own = slices.DeleteFunc(own.Own, func(place projectroot.Place) bool { return place.Link == "" })
-				if len(own.Own) == 0 {
-					continue
-				}
+			file := openedFile(path)
+			if pathgrant.NamedLink(path, file.Path) == "" && slices.ContainsFunc(approved, func(grant pathgrant.Path) bool {
+				return grant.Access == pathgrant.AccessRead && grant.Path == file.Path
+			}) && !gitrepo.IsStoredObject(path) {
+				continue
 			}
-			file := hitl.FoundFile{Path: canonical, Named: path, Places: own}
-			if held, holding := holds.Of(file); (held.Rule != "" || program && holding) && !slices.Contains(files, path) {
-				files, places = append(files, path), append(places, own)
+			if held, holding := holds.Of(file); (held.Rule != "" || program && holding) && !slices.Contains(found, file) {
+				found = append(found, file)
 				closed = closed || held.Closed
 			}
 		}
-		if len(files) == 0 {
+		if len(found) == 0 {
 			return nil
 		}
 		asking.Lock()
@@ -306,21 +315,22 @@ func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[str
 		confReq := e.actionConfineRequest(ctx, tc)
 		action := callAction(tool, args, tc, confReq)
 		action.Invocation.ApprovedFileAccess = slices.Clone(approved)
-		action.Invocation.Files, action.Invocation.Places = files, places
-		for _, path := range files {
-			action.Invocation.ResolvedFiles = append(action.Invocation.ResolvedFiles, fspath.CanonicalPath(path))
-			action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, hitl.NativePathTarget{Path: path})
+		action.Invocation.Files, action.Invocation.EntryFiles, action.Invocation.ResolvedFiles = nil, nil, nil
+		add := func(file hitl.FoundFile, write bool) {
+			action.Invocation.Files = append(action.Invocation.Files, file.Named)
+			action.Invocation.EntryFiles = append(action.Invocation.EntryFiles, file.Entry)
+			action.Invocation.ResolvedFiles = append(action.Invocation.ResolvedFiles, file.Path)
+			action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, hitl.NativePathTarget{Path: file.Named, Write: write})
+		}
+		for _, file := range found {
+			add(file, false)
 		}
 		if !program {
 			for _, path := range slices.Compact(slices.Sorted(slices.Values(slices.Concat(reads.Changes, changes())))) {
-				file := hitl.FoundFile{Path: fspath.CanonicalPath(path), Named: path, Places: projectroot.FilePlaces{Own: placer().Of(path)}}
-				if held, _ := holds.Of(file); held.Rule == "" && !asks(path, true) {
-					continue
+				file := openedFile(path)
+				if held, _ := holds.Of(file); held.Rule != "" || asks(path, true) {
+					add(file, true)
 				}
-				action.Invocation.Files = append(action.Invocation.Files, path)
-				action.Invocation.Places = append(action.Invocation.Places, file.Places)
-				action.Invocation.ResolvedFiles = append(action.Invocation.ResolvedFiles, file.Path)
-				action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, hitl.NativePathTarget{Path: path, Write: true})
 			}
 		}
 		reviewedAs(&action, args, tc, confReq)

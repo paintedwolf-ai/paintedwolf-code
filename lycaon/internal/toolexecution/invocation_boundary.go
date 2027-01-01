@@ -171,6 +171,7 @@ func (e *Executor) applyPreInvokeBoundary(
 		tc.Files.PathGrantsSource = e.Boundary.pathGrantsSource
 	}
 	e.Boundary.readPathGrants(&tc)
+	e.Boundary.readPathRules(ctx, &tc)
 	if err := e.Process.reviewChangedLaunch(ctx, tool, inspectArgs, &tc); err != nil {
 		return nil, tc, false, err
 	}
@@ -192,6 +193,9 @@ func (e *Executor) applyPreInvokeBoundary(
 		tc.HasExecutionApproval()
 	// Socket/direct outer actions reach profile policy.Evaluate with BoundaryApprovalSatisfied via applyPreInvokePolicy.
 	if _, err := e.applyPreInvokePolicy(ctx, tool, profileID, inspectArgs, &tc, confReq, boundaryApproved); err != nil {
+		return nil, tc, boundaryApproved, err
+	}
+	if err := e.Boundary.openNamedPlaces(ctx, tool, args, inspectArgs, &tc, confReq); err != nil {
 		return nil, tc, boundaryApproved, err
 	}
 	return args, tc, boundaryApproved, nil
@@ -280,6 +284,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	if err := e.Process.preflightExecutionCapability(ctx, tool, inspectArgs, &tc); err != nil {
 		return ctx, nil, tc, err
 	}
+	e.Boundary.readPathRules(ctx, &tc)
 	confReq := e.Boundary.actionConfineRequest(ctx, tc)
 	tc.Files.GrantedWriteRoots = append([]string(nil), confReq.GrantedWriteRoots...)
 	tc.Files.StandingWriteRoots = e.Boundary.standingWriteRoots(ctx, tc)
@@ -437,7 +442,6 @@ func (e *Boundary) asksAboutUnlistedFiles(ctx context.Context, tool string, args
 	}
 	confReq := e.actionConfineRequest(ctx, tc)
 	holds := e.Approvals.approvalGate.ReadHolds(ctx, callAction(tool, args, tc, confReq))
-	placer := tools.NewFilePlacer(tc)
 	changes, folders := changedPaths(tool, args, tc), 0
 	for _, fact := range approval.Decision.Cited {
 		if fact.Key != gate.FactKeyFilePath {
@@ -454,7 +458,7 @@ func (e *Boundary) asksAboutUnlistedFiles(ctx context.Context, tool string, args
 		// A rule about the state alone is another question than one about files.
 		ruled := func(dir string) string {
 			path := filepath.Join(dir, "HEAD")
-			held, _ := holds.Of(hitl.FoundFile{Path: path, Named: path, Places: projectroot.FilePlaces{Own: placer.Of(path)}})
+			held, _ := holds.Of(hitl.FoundFile{Path: path, Named: path})
 			return held.Rule
 		}
 		if rule := ruled(repo.GitDir); rule != "" {

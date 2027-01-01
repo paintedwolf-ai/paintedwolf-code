@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/datetext"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // each runs op for every operand, reporting ordinary failures and continuing;
@@ -49,10 +50,14 @@ func (inv *invocation) each(operands []string, op func(string) (int, error)) err
 // eachReviewed is each for an operation that changes every operand on its own.
 // What a person has to answer about any of them is asked once, before the first.
 func (inv *invocation) eachReviewed(operands []string, op func(*invocation, string) (int, error)) error {
-	inv.tc = native.ReviewBatch(inv.ctx, inv.tc, operands, func(tc tools.ToolContext, operand string) error {
+	ctx, err := native.ReviewBatch(inv.ctx, inv.tc, operands, func(tc tools.ToolContext, operand string) error {
 		_, err := op(inv.preparing(tc), operand)
 		return stopping(err)
 	})
+	if err != nil {
+		return err
+	}
+	inv.ctx = ctx
 	return inv.each(operands, func(operand string) (int, error) { return op(inv, operand) })
 }
 
@@ -141,6 +146,9 @@ func runMv(inv *invocation) error {
 		return err
 	}
 	noClobber := inv.flag("-n")
+	if err := inv.reviewRuledOperands(api.SourceChangeOpRename, sources, true, dest.into(noClobber)); err != nil {
+		return err
+	}
 	return inv.each(sources, func(operand string) (int, error) {
 		source, err := bindWritePath(inv, operand)
 		if err != nil {
@@ -167,6 +175,9 @@ func runCp(inv *invocation) error {
 		return err
 	}
 	defer operation.Close()
+	if err := inv.reviewRuledOperands(api.SourceChangeOpCreate, sources, recursive, dest.into(noClobber)); err != nil {
+		return err
+	}
 	err = inv.each(sources, func(operand string) (int, error) {
 		source, err := inv.bindInput(operand)
 		if err != nil {
@@ -207,6 +218,9 @@ func runMkdir(inv *invocation) error {
 		return inv.usage("-m", "an octal permission mode")
 	}
 	parents := inv.flag("-p")
+	if err := inv.reviewRuledOperands(api.SourceChangeOpWrite, inv.operands(), false, inPlace); err != nil {
+		return err
+	}
 	return inv.each(inv.operands(), func(operand string) (int, error) {
 		bound, err := inv.bind(operand, true)
 		if err != nil {
@@ -442,6 +456,9 @@ func runTee(inv *invocation) error {
 			return err
 		}
 		boundFiles, operands = append(boundFiles, bound.Resolved.Abs), append(operands, operand.Value)
+	}
+	if err := inv.reviewRuledOperands(api.SourceChangeOpWrite, operands, false, inPlace); err != nil {
+		return err
 	}
 	hasStreamWriters := len(streamWriters) > 0
 	_, hasDocs := tools.ProjectDocuments(inv.tc)

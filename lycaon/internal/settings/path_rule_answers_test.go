@@ -4,12 +4,14 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -38,8 +40,8 @@ func TestSavedApprovalsAnswerAPathRuleForTheirOwnFiles(t *testing.T) {
 			resolved = append(resolved, fspath.CanonicalPath(file))
 		}
 		action := hitl.ProposedAction{
-			Invocation: hitl.ActionInvocation{Tool: tool, Args: map[string]any{"command": "cat listed"}, Files: files, ResolvedFiles: resolved, OnlyReads: true},
-			Scope:      hitl.ActionScope{ProjectID: "project", ProjectDir: project, SessionID: "chat", Folders: []projectroot.RootRef{{ID: "primary", Path: project, IsPrimary: true}}},
+			Invocation: hitl.ActionInvocation{Tool: tool, Args: map[string]any{"command": "cat listed"}, Files: files, EntryFiles: files, ResolvedFiles: resolved, OnlyReads: true},
+			Scope:      hitl.ActionScope{ProjectID: "project", ProjectDir: project, SessionID: "chat", Folders: []pathrule.Folder{{ID: "primary", Project: project, Here: project, Primary: true}}},
 			Execution:  hitl.ActionExecution{Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressDeny, Roots: []string{project}}},
 		}
 		for _, file := range files {
@@ -119,7 +121,7 @@ func TestSavedApprovalsAnswerAPathRuleForTheirOwnFiles(t *testing.T) {
 			held := false
 			reads := g.ReadHolds(t.Context(), tc.action)
 			for i, file := range tc.action.Invocation.Files {
-				_, one := reads.Of(hitl.FoundFile{Path: tc.action.Invocation.ResolvedFiles[i], Named: file, Places: tc.action.FilePlaces()[i]})
+				_, one := reads.Of(hitl.FoundFile{Path: tc.action.Invocation.ResolvedFiles[i], Named: file, Entry: file})
 				held = held || one
 			}
 			if held != tc.asks {
@@ -131,16 +133,76 @@ func TestSavedApprovalsAnswerAPathRuleForTheirOwnFiles(t *testing.T) {
 
 // A folder's own rule says nothing about files when the folder is not known.
 func TestRuleOfAnUnknownFolderCoversNothing(t *testing.T) {
-	folder := projectroot.RootRef{ID: "second", Path: t.TempDir()}
+	second, first := t.TempDir(), t.TempDir()
 	rule := ApprovalRule{Category: ApprovalCategoryPath, Pattern: "**", Effect: ApprovalEffectDeny, Source: ApprovalRuleSource{Folder: "second"}}
-	inside := projectroot.Place{Root: folder, Rel: "a", Abs: filepath.Join(folder.Path, "a")}
-	if !rule.pathRule([]projectroot.RootRef{folder}).Covers(inside) {
+	known := []pathrule.Folder{{ID: "second", Project: second, Here: second}}
+	if !pathrule.Bind(rule.pathRules(known)).Covers(filepath.Join(second, "a")) {
 		t.Error("the rule does not hold in its folder")
 	}
-	other := projectroot.RootRef{ID: "first", Path: t.TempDir()}
-	for _, folders := range [][]projectroot.RootRef{nil, {other}} {
-		if rule.pathRule(folders).Covers(projectroot.Place{Root: other, Rel: "a", Abs: filepath.Join(other.Path, "a")}) {
+	for _, folders := range [][]pathrule.Folder{nil, {{ID: "first", Project: first, Here: first}}} {
+		if pathrule.Bind(rule.pathRules(folders)).Covers(filepath.Join(first, "a")) {
 			t.Errorf("with the folders %v the rule covers a file of another folder", folders)
+		}
+	}
+}
+
+// Two attached folders can have a rule of the same words. An approval for the
+// rule of one is none for the other's.
+func TestAnApprovalNamesTheFolderOfItsRule(t *testing.T) {
+	first, second := fspath.CanonicalPath(t.TempDir()), fspath.CanonicalPath(t.TempDir())
+	folders := []pathrule.Folder{{ID: "first", Project: first, Here: first, Primary: true}, {ID: "second", Project: second, Here: second}}
+	rules := fixedRules{
+		{Category: ApprovalCategoryPath, Pattern: "held/**", Effect: ApprovalEffectAsk, Source: ApprovalRuleSource{Folder: "first"}},
+		{Category: ApprovalCategoryPath, Pattern: "held/**", Effect: ApprovalEffectAsk, Source: ApprovalRuleSource{Folder: "second"}},
+	}
+	for place, file := range map[string]string{"first": filepath.Join(first, "held", "key"), "second": filepath.Join(second, "held", "key")} {
+		for _, named := range []string{"first", "second"} {
+			t.Run(named+" approved, file in "+place, func(t *testing.T) {
+				g := ladderGate(t)
+				g.sources.ApprovalRules = rules
+				_, err := g.ApplyGrant(hitl.ApprovalGrant{
+					ID: "path", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat", ProjectID: "project",
+					Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: file,
+						Path: &pathgrant.Path{Path: file, Access: pathgrant.AccessRead, Rules: []string{pathrule.Key(named, "held/**")}}},
+				})
+				testutil.FailErr(t, "approve", err)
+				result, err := g.Evaluate(t.Context(), hitl.ProposedAction{
+					Invocation: hitl.ActionInvocation{Tool: "command", Args: map[string]any{"command": "cat key"}, Files: []string{file}, EntryFiles: []string{file}, ResolvedFiles: []string{file},
+						OnlyReads: true, NativePathTargets: []hitl.NativePathTarget{{Path: file}}},
+					Scope:     hitl.ActionScope{ProjectID: "project", ProjectDir: first, SessionID: "chat", Folders: folders},
+					Execution: hitl.ActionExecution{Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressDeny, Roots: []string{first, second}}},
+				})
+				testutil.FailErr(t, "evaluate", err)
+				if result.Required() != (named != place) {
+					t.Errorf("asks = %v, want %v", result.Required(), named != place)
+				}
+			})
+		}
+	}
+}
+
+// A repository's stored object, named itself or through a link, can hold any
+// file, so a read of one asks for whichever file a rule covers.
+func TestAStoredObjectCanHoldAnyRuledFile(t *testing.T) {
+	root := fspath.CanonicalPath(t.TempDir())
+	object, link, plain := gitrepo.StoredObjectFile(root, strings.Repeat("a", 40)), filepath.Join(root, "link"), filepath.Join(root, "plain")
+	testutil.FailErr(t, "make storage", os.MkdirAll(filepath.Dir(object), 0o700))
+	for _, file := range []string{object, plain} {
+		testutil.FailErr(t, "write file", os.WriteFile(file, []byte("x"), 0o600))
+	}
+	testutil.FailErr(t, "write link", os.Symlink(object, link))
+	for file, asks := range map[string]bool{object: true, link: true, plain: false} {
+		g := ladderGate(t)
+		g.sources.ApprovalRules = fixedRules{{Category: ApprovalCategoryPath, Pattern: "held/**", Effect: ApprovalEffectAsk}}
+		result, err := g.Evaluate(t.Context(), hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{Tool: "command", Args: map[string]any{"command": "cat it"}, Files: []string{file}, EntryFiles: []string{file},
+				ResolvedFiles: []string{fspath.CanonicalPath(file)}, OnlyReads: true, NativePathTargets: []hitl.NativePathTarget{{Path: file}}},
+			Scope:     hitl.ActionScope{ProjectID: "project", ProjectDir: root, SessionID: "chat", Folders: []pathrule.Folder{{ID: "primary", Project: root, Here: root, Primary: true}}},
+			Execution: hitl.ActionExecution{Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressDeny, Roots: []string{root}}},
+		})
+		testutil.FailErr(t, "evaluate", err)
+		if result.Required() != asks {
+			t.Errorf("a read of %s asks = %v, want %v", filepath.Base(file), result.Required(), asks)
 		}
 	}
 }

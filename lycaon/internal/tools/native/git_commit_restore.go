@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -178,9 +179,15 @@ func assertGitCommitPath(
 	if sandbox.HasParentTraversal(relPath) {
 		return deny(filepath.ToSlash(relPath))
 	}
-	resolved, err := projectpaths.ResolveReview(ctx, boundary, tctx, relPath)
+	resolved, err := projectpaths.ResolveReviewEntry(ctx, boundary, tctx, relPath)
 	if err == nil {
-		err = assertResolvedProfileWriteScope(ctx, boundary, tctx, resolved, relPath, "git_commit")
+		// The folder of a link was resolved; following the link itself would
+		// judge the place it leads to, which Git does not record.
+		assert := assertResolvedProfileWriteScope
+		if info, statErr := os.Lstat(resolved.Abs); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+			assert = assertResolvedProfileWriteGlobs
+		}
+		err = assert(ctx, boundary, tctx, resolved, relPath, "git_commit")
 	}
 	if err != nil {
 		return writePathReject(ctx, boundary, tctx, filepath.ToSlash(relPath), profileID, "git_commit", err, deny)

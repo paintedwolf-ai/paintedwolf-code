@@ -2,11 +2,15 @@ package tooloutput
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func TestFitWireJSONPreservesFactsWithinBudget(t *testing.T) {
@@ -29,6 +33,131 @@ func TestFitWireJSONPreservesFactsWithinBudget(t *testing.T) {
 		testutil.FailErr(t, "decode residue", json.Unmarshal([]byte(body), &got))
 		if got["available"] != true || got["files_total"] != float64(900) || got["next_offset"] != float64(80) || got["base_oid"] != "abc" || got["wire_spill_path"] != "tool-output/full.txt" {
 			t.Fatalf("lost facts: %v", got)
+		}
+	}
+}
+
+// startAndEndOf reports that shown is text, or its start and end around one
+// mark. Where not even the mark fits, only the start is shown.
+func startAndEndOf(text, shown string) bool {
+	head, tail, cut := strings.Cut(shown, runeclamp.Marker)
+	return shown == text || strings.HasPrefix(text, head) && strings.HasSuffix(text, tail) && (cut || len(shown) < len(runeclamp.Marker))
+}
+
+// A result over its limit uses the room it has, whatever texts it holds: every
+// text that is cut gets the same share, no shorter text is cut, and the marks
+// say what was cut.
+func TestFitWireJSONSharesTheRoomAmongTexts(t *testing.T) {
+	plain := func(n int) string { return strings.Repeat("output line\n", n/12+1)[:n] }
+	wide := func(n int) string { return strings.Repeat("界é", n/5) }
+	mixes := map[string][]string{
+		"one":              {plain(60000)},
+		"short beside":     {plain(70000), "warning: one line"},
+		"two long":         {plain(70000), plain(50000)},
+		"wide characters":  {wide(60000), plain(900), plain(40000)},
+		"quotes":           {strings.Repeat("\"", 50000), plain(50000)},
+		"many of any size": {plain(100), plain(700), plain(1500), plain(6000), wide(9000), plain(20000), plain(80000)},
+	}
+	for name, texts := range mixes {
+		rows := make([]any, len(texts))
+		for i, text := range texts {
+			rows[i] = map[string]any{"id": i, "text": text}
+		}
+		raw, err := literaljson.Marshal(map[string]any{"state": "completed", "wire_spill_path": "tool-output/whole.txt", "rows": rows})
+		testutil.FailErr(t, "marshal mix", err)
+		for _, limit := range []int{8192, 16384, 32768, 65536, len(raw) - 1} {
+			out, changed := FitWireJSON(string(raw), limit)
+			if changed != (len(raw) > limit) || len(out) > limit || !utf8.ValidString(out) {
+				t.Fatalf("%s at %d: changed=%v bytes=%d", name, limit, changed, len(out))
+			}
+			if !changed {
+				continue
+			}
+			for _, fitted := range []string{out, refit(t, out, limit-512)} {
+				var got struct {
+					State string
+					Path  string `json:"wire_spill_path"`
+					Rows  []struct {
+						ID        int
+						Text      string
+						Truncated bool `json:"text_truncated"`
+						Bytes     int  `json:"text_bytes"`
+					}
+				}
+				testutil.FailErr(t, "decode", json.Unmarshal([]byte(fitted), &got))
+				if got.State != "completed" || got.Path != "tool-output/whole.txt" || len(got.Rows) != len(texts) {
+					t.Fatalf("%s at %d lost facts: %d rows, path %q", name, limit, len(got.Rows), got.Path)
+				}
+				cut, least, most := 0, len(raw), 0
+				for _, row := range got.Rows {
+					text := texts[row.ID]
+					if !startAndEndOf(text, row.Text) || row.Truncated != (row.Text != text) || row.Truncated && row.Bytes != len(text) {
+						t.Fatalf("%s at %d: text %d of %d bytes shows %d, truncated %v of %d", name, limit, row.ID, len(text), len(row.Text), row.Truncated, row.Bytes)
+					}
+					if row.Truncated {
+						cut, least, most = cut+1, min(least, len(row.Text)), max(most, len(row.Text))
+					}
+				}
+				// A cut ends at a character, so shares differ by a few bytes.
+				if cut > 0 && most-least > 2*utf8.UTFMax {
+					t.Fatalf("%s at %d: shares run from %d to %d bytes", name, limit, least, most)
+				}
+				for _, row := range got.Rows {
+					if row.Truncated && row.Bytes < least {
+						t.Fatalf("%s at %d cut a text of %d bytes below the share of %d", name, limit, row.Bytes, least)
+					}
+				}
+				if left := limit - len(fitted); fitted == out && (cut == 0 || left > 64*cut) {
+					t.Fatalf("%s at %d leaves %d bytes with %d texts cut", name, limit, left, cut)
+				}
+			}
+		}
+	}
+}
+
+func refit(t *testing.T, content string, limit int) string {
+	t.Helper()
+	out, changed := FitWireJSON(content, limit)
+	if changed != (len(content) > limit) || len(out) > limit {
+		t.Fatalf("second fit: changed=%v bytes=%d limit=%d", changed, len(out), limit)
+	}
+	return out
+}
+
+// A list loses rows only when not even one more at each end would fit.
+func TestFitWireJSONKeepsTheRowsThatFit(t *testing.T) {
+	rows := make([]any, 400)
+	for i := range rows {
+		rows[i] = map[string]any{"path": fmt.Sprintf("folder/file-%03d.txt", i)}
+	}
+	raw, err := literaljson.Marshal(map[string]any{"rows": rows})
+	testutil.FailErr(t, "marshal rows", err)
+	rowBytes := len(`{"path":"folder/file-000.txt"},`)
+	for _, limit := range []int{1000, 4000, 12000} {
+		out, changed := FitWireJSON(string(raw), limit)
+		var got struct {
+			Rows  []struct{ Path string }
+			Total int `json:"rows_total"`
+			Shown int `json:"rows_shown"`
+		}
+		testutil.FailErr(t, "decode rows", json.Unmarshal([]byte(out), &got))
+		if left := limit - len(out); !changed || left < 0 || left >= 2*rowBytes+2 {
+			t.Fatalf("limit %d leaves %d bytes", limit, left)
+		}
+		if got.Total != len(rows) || got.Shown != len(got.Rows) || got.Rows[len(got.Rows)-1].Path != "folder/file-399.txt" {
+			t.Fatalf("limit %d: %d rows shown as %d of %d", limit, len(got.Rows), got.Shown, got.Total)
+		}
+	}
+}
+
+// A text that its producer already cut has a size that only the producer knows.
+func TestFitWireJSONStatesNoSizeItDoesNotKnow(t *testing.T) {
+	for given, want := range map[string]any{`"stdout_truncated":true,`: nil, `"stdout_truncated":true,"stdout_bytes":90000,`: float64(90000), "": float64(20000)} {
+		out, changed := FitWireJSON(`{`+given+`"stdout":"`+strings.Repeat("x", 20000)+`"}`, 4000)
+		var got map[string]any
+		testutil.FailErr(t, "decode", json.Unmarshal([]byte(out), &got))
+		if !changed || got["stdout_truncated"] != true || got["stdout_bytes"] != want {
+			t.Fatalf("given %q: size %v, want %v", given, got["stdout_bytes"], want)
 		}
 	}
 }
@@ -65,7 +194,7 @@ func TestFitWireJSONKeepsWorkerNamesOrRefuses(t *testing.T) {
 		}
 		if len(got.Messages) == 1 {
 			cut = cut || got.Messages[0].Text != text
-			if got.Messages[0].From != "worker" || !strings.HasPrefix(text, got.Messages[0].Text) {
+			if got.Messages[0].From != "worker" || !startAndEndOf(text, got.Messages[0].Text) {
 				t.Fatalf("budget %d changed a message: %s", budget, out)
 			}
 		}

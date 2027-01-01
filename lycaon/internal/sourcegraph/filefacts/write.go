@@ -108,14 +108,14 @@ func (w *Writer) stmt(query string) *sql.Stmt {
 }
 
 func (w *Writer) exec(query string, args ...any) {
-	if s := w.stmt(query); w.err == nil {
+	if s := w.stmt(query); w.err == nil { //nolint:sqlclosecheck // Writer.Close releases it.
 		_, w.err = s.ExecContext(w.ctx, args...)
 	}
 }
 
 func (w *Writer) number(query string, args ...any) int64 {
 	var n int64
-	if s := w.stmt(query); w.err == nil {
+	if s := w.stmt(query); w.err == nil { //nolint:sqlclosecheck // Writer.Close releases it.
 		w.err = s.QueryRowContext(w.ctx, args...).Scan(&n)
 	}
 	return n
@@ -193,7 +193,7 @@ func (w *Writer) Put(f *File) error {
 // clear drops the rows of a path's file and returns its number, which is new
 // when nothing was stored.
 func (w *Writer) clear(path string) any {
-	s := w.stmt("SELECT id FROM fact_files WHERE path=?")
+	s := w.stmt("SELECT id FROM fact_files WHERE path=?") //nolint:sqlclosecheck // Writer.Close releases it.
 	if w.err != nil {
 		return nil
 	}

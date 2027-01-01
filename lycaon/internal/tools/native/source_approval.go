@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -19,7 +20,7 @@ func reviewAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutat
 	if metadata {
 		preview.PreviewNote = m.MetadataChange
 	}
-	if err := tc.ReviewFileChanges(ctx, m.fileChange(preview, metadata)); err != nil {
+	if err := tc.ReviewFileChanges(ctx, append(slices.Clone(m.Inside), m.fileChange(preview, metadata))...); err != nil {
 		return err
 	}
 	verifyTarget := verifyMutationSnapshot
@@ -103,7 +104,7 @@ func agentMutationPreview(tc tools.ToolContext, m agentMutation, target, from fs
 	p := api.ApprovalFileChange{
 		Path: m.AbsPath, FromPath: m.FromAbsPath, Operation: string(m.Op),
 		BeforeSHA256: m.BeforeSHA256, AfterSHA256: m.AfterSHA256,
-		BeforeBytes: max(m.BeforeSize, int64(len(m.Before))), AfterBytes: max(m.AfterSize, int64(len(m.After))),
+		BeforeBytes: m.BeforeSize, AfterBytes: m.AfterSize,
 	}
 	for _, root := range tc.Source.Roots {
 		if root.Path == target.Root {
@@ -121,9 +122,19 @@ func agentMutationPreview(tc tools.ToolContext, m agentMutation, target, from fs
 		p.PreviewNote = "This changes a directory."
 		return p
 	}
+	showContents(&p, tc, m.Before, m.After)
+	if p.PreviewNote == "" && m.BeforeSHA256 != "" && m.AfterSHA256 != "" && m.BeforeSHA256 != m.AfterSHA256 && p.Before == p.After {
+		p.PreviewNote = "Encoded file bytes change; decoded text is unchanged."
+	}
+	return p
+}
+
+// showContents puts both contents of a file on its review.
+func showContents(p *api.ApprovalFileChange, tc tools.ToolContext, before, after []byte) {
+	p.BeforeBytes, p.AfterBytes = max(p.BeforeBytes, int64(len(before))), max(p.AfterBytes, int64(len(after)))
 	var beforeNote, afterNote string
-	p.Before, beforeNote = tools.FileChangeText(m.Before, p.BeforeBytes)
-	p.After, afterNote = tools.FileChangeText(m.After, p.AfterBytes)
+	p.Before, beforeNote = tools.FileChangeText(before, p.BeforeBytes)
+	p.After, afterNote = tools.FileChangeText(after, p.AfterBytes)
 	// The review carries the reference the call named, never the value it resolves.
 	p.Before, p.After = tc.Effects.Secrets.ReferenceEchoes(p.Before), tc.Effects.Secrets.ReferenceEchoes(p.After)
 	if beforeNote != "" {
@@ -132,10 +143,6 @@ func agentMutationPreview(tc tools.ToolContext, m agentMutation, target, from fs
 	if afterNote != "" {
 		p.PreviewNote = afterNote
 	}
-	if p.PreviewNote == "" && m.BeforeSHA256 != "" && m.AfterSHA256 != "" && m.BeforeSHA256 != m.AfterSHA256 && p.Before == p.After {
-		p.PreviewNote = "Encoded file bytes change; decoded text is unchanged."
-	}
-	return p
 }
 
 // unversionedReplacement describes the removal of the file that mutation

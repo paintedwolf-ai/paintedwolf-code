@@ -133,6 +133,7 @@ func (op *CopyOperation) CopyPair(ctx context.Context, pair FilePair, tctx tools
 	if op.reads == nil {
 		op.reads = projectpaths.NewReadSession(nil, tctx)
 	}
+	op.reads.SetClosedPlaces(tctx.Files.ClosedPlaces)
 	in, t := op.input, op.tool
 	if in.Recursive {
 		source, err := assertCopySourcePath(ctx, t.Boundary, tctx, pair.From, tctx.ProfileID())

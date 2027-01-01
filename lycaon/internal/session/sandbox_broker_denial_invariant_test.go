@@ -693,7 +693,7 @@ func TestBrokersHoldADenyRuleInItsOwnFolder(t *testing.T) {
 		},
 	})
 	testutil.FailErr(t, "approve the second folder", err)
-	files := tools.NewFilePlacer(tools.ToolContext{Source: tools.InvocationSource{Roots: folders}})
+	attached := tools.ToolContext{Source: tools.InvocationSource{Roots: folders}}.RuleFolders()
 	for _, tc := range []struct {
 		path   string
 		denied bool
@@ -703,11 +703,11 @@ func TestBrokersHoldADenyRuleInItsOwnFolder(t *testing.T) {
 		{filepath.Join(folders[1].Path, "other", "a"), false},
 	} {
 		read, err := broker.AuthorizeRead(t.Context(), command.SandboxReadPathAsk{
-			SessionID: "sess", ProjectID: "project", ProjectDir: folders[0].Path, ProposedReadPath: tc.path, Files: files,
+			SessionID: "sess", ProjectID: "project", ProjectDir: folders[0].Path, ProposedReadPath: tc.path, Folders: attached,
 		})
 		testutil.FailErr(t, "authorize read", err)
 		write, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
-			SessionID: "sess", ProjectID: "project", ProjectDir: folders[0].Path, ProposedWriteRoot: tc.path, Files: files,
+			SessionID: "sess", ProjectID: "project", ProjectDir: folders[0].Path, ProposedWriteRoot: tc.path, Folders: attached,
 		})
 		testutil.FailErr(t, "authorize write", err)
 		if read.Denied != tc.denied || write.Denied != tc.denied || read.Authorized == tc.denied || write.Authorized == tc.denied {

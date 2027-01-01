@@ -210,13 +210,31 @@ func ResolveReview(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolCont
 	return resolved, nil
 }
 
+// ResolveReviewEntry is ResolveReview for a place whose own entry counts, as in
+// the Git index. A symbolic link there is not followed, so it can lead nowhere.
+func ResolveReviewEntry(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
+	folder, err := ResolveReview(ctx, b, tctx, filepath.Dir(modelPath))
+	if err == nil {
+		name := filepath.Base(modelPath)
+		if info, err := os.Lstat(filepath.Join(folder.Abs, name)); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			if entry := ChildResolved(tctx, folder, name); !IsSpecialMutationRel(entry.ScopeRel) {
+				if err := ReachedEntryReject(entry, modelPath); err != nil {
+					return Resolved{}, err
+				}
+				return entry, checkUnfollowedEntry(ctx, tctx, entry)
+			}
+		}
+	}
+	return ResolveReview(ctx, b, tctx, modelPath)
+}
+
 // resolveMutationScope resolves a write that follows the links above the entry.
 func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
 	resolved, err := resolveWriteScope(ctx, b, tctx, modelPath)
 	if err != nil {
 		return Resolved{}, err
 	}
-	if err := reachedEntryReject(resolved, modelPath); err != nil {
+	if err := ReachedEntryReject(resolved, modelPath); err != nil {
 		return Resolved{}, err
 	}
 	return resolved, nil
@@ -244,10 +262,10 @@ func resolveWriteScope(ctx context.Context, b *sandbox.Boundary, tctx tools.Tool
 	return resolved, nil
 }
 
-// reachedEntryReject refuses a write to an entry that a linked folder puts into
+// ReachedEntryReject refuses a write to an entry that a linked folder puts into
 // repository metadata or the recovery store. The entry itself may be a link,
 // which a write can replace or remove.
-func reachedEntryReject(resolved Resolved, modelPath string) error {
+func ReachedEntryReject(resolved Resolved, modelPath string) error {
 	folder := fspath.CanonicalPath(filepath.Dir(resolved.Abs))
 	if folder == "" {
 		return nil
@@ -546,6 +564,14 @@ func pathEscapeReject(modelPath string, ownStorage bool) error {
 	return &toolrejection.ToolReject{
 		Code: policycode.SurveyPathEscape,
 		Data: map[string]any{"path": modelPath, "app_storage": ownStorage, "reason": "path escapes the attached folders"},
+	}
+}
+
+// appStorageReject refuses a write to what the app keeps for its own recovery.
+func appStorageReject(modelPath string) error {
+	return &toolrejection.ToolReject{
+		Code: policycode.SurveyPathEscape,
+		Data: map[string]any{"path": modelPath, "app_storage": true, "reason": "path holds the app's recovery data"},
 	}
 }
 

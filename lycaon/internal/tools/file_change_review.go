@@ -42,6 +42,10 @@ type FileChange struct {
 	Folder bool
 	// Kind says what happens to the files. Empty means the preview's content.
 	Kind hitl.FileChangeKind
+	// Announced marks a change that the card shows for the whole command, before
+	// the step that makes it has worked out the result. Its answer holds for what
+	// that step does to the file as it was shown.
+	Announced bool
 }
 
 // ChangesFiles reports a change to files a person may have to review: their
@@ -64,6 +68,10 @@ func (c FileChange) Target(path string) hitl.NativePathTarget {
 		kind = hitl.FileStaging
 	case kind == "":
 		kind = hitl.FileContent
+	}
+	if c.Announced {
+		// The command works the result out after the answer, as a shown command does.
+		return hitl.NativePathTarget{Path: path, Write: true, Change: hitl.FileContent, RecoveryLoss: c.RecoveryLoss}
 	}
 	result := c.Preview.Operation + ":" + c.Preview.AfterSHA256 + ":" + c.Preview.PreviewNote
 	if c.FromPath != "" {
@@ -210,6 +218,13 @@ func (tc ToolContext) checkMutationProgress(ctx context.Context, changes []FileC
 		}
 	}
 	return nil
+}
+
+// ReviewRuledFiles asks once about the files in a folder that a path rule
+// covers, before one change takes the folder as a whole. That change has its own
+// review, which also reserves a worker's files.
+func (tc ToolContext) ReviewRuledFiles(ctx context.Context, changes []FileChange) error {
+	return reviewFileChanges(ctx, tc, changes)
 }
 
 func reviewFileChanges(ctx context.Context, tc ToolContext, changes []FileChange) error {
@@ -540,9 +555,11 @@ func NewFilePlacer(tc ToolContext) FilePlacer {
 // ProjectFolders are the project's folders, without the host's namespaces and
 // the approved folders outside the project.
 func ProjectFolders(tc ToolContext) []projectroot.RootRef {
-	return slices.DeleteFunc(slices.Clone(tc.Source.Roots), func(root projectroot.RootRef) bool {
-		return root.External || root.Outside || root.Path == ""
-	})
+	return slices.DeleteFunc(slices.Clone(tc.Source.Roots), func(root projectroot.RootRef) bool { return !isProjectFolder(root) })
+}
+
+func isProjectFolder(root projectroot.RootRef) bool {
+	return !root.External && !root.Outside && root.Path != ""
 }
 
 // Folders are the attached folders the placer knows.

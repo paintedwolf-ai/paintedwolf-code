@@ -26,7 +26,7 @@ import { DetectionsPanel } from "./DetectionsPanel.tsx";
 import { UnderlineTabs } from "../UnderlineTabs.tsx";
 import { followSettingRevealTab } from "../../../settings/settings-reveal.ts";
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
-import { APPROVAL_FIELD_SOURCE } from "../../../api/vocab.generated.ts";
+import { APPROVAL_CATEGORY, APPROVAL_FIELD_SOURCE } from "../../../api/vocab.generated.ts";
 import { createSettingsWriter } from "../settings-write-error.ts";
 
 type Props = {
@@ -215,6 +215,9 @@ export function ApprovalsPanel(props: Props) {
                 <p class="den-settings-hint">
                   {rule.category} · {rule.pack_id} · {rule.unit_id}
                 </p>
+                <Show when={rule.category === APPROVAL_CATEGORY.PATH}>
+                  <p class="den-settings-hint">{APPROVALS_SETTINGS_COPY.managedRulePathCover}</p>
+                </Show>
               </li>
             )}
           </For>

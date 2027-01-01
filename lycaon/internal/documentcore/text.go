@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/aymanbagabas/go-udiff"
@@ -33,33 +34,73 @@ func HunkEdits(before, after string) (guards, edits []Edit, err error) {
 
 // ReplacementEdits keeps each changed line hunk together while retaining its
 // unchanged ends. Concurrent deletions cannot fragment its replacement text.
+// An end never stops inside a word: letters two words merely share would
+// otherwise vanish when a concurrent edit deletes the old word.
 func ReplacementEdits(before, after string) ([]Edit, error) {
 	diff, err := lineEdits(before, after)
 	if err != nil {
 		return nil, err
 	}
-	for index := range diff {
-		edit := &diff[index]
-		for edit.Start < edit.End && len(edit.New) > 0 {
-			old, size := utf8.DecodeRuneInString(before[edit.Start:edit.End])
-			next, _ := utf8.DecodeRuneInString(edit.New)
-			if old != next {
-				break
-			}
-			edit.Start += size
-			edit.New = edit.New[size:]
-		}
-		for edit.Start < edit.End && len(edit.New) > 0 {
-			old, size := utf8.DecodeLastRuneInString(before[edit.Start:edit.End])
-			next, _ := utf8.DecodeLastRuneInString(edit.New)
-			if old != next {
-				break
-			}
-			edit.End -= size
-			edit.New = edit.New[:len(edit.New)-size]
+	for index, hunk := range diff {
+		old := before[hunk.Start:hunk.End]
+		prefix := sharedStart(old, hunk.New)
+		suffix := sharedEnd(old[prefix:], hunk.New[prefix:])
+		diff[index] = udiff.Edit{
+			Start: hunk.Start + prefix, End: hunk.End - suffix,
+			New: hunk.New[prefix : len(hunk.New)-suffix],
 		}
 	}
 	return utf16Edits(before, diff), nil
+}
+
+// sharedStart is the byte length of the whole words both texts start with.
+func sharedStart(a, b string) int {
+	end := 0
+	for end < len(a) && end < len(b) {
+		left, size := utf8.DecodeRuneInString(a[end:])
+		right, _ := utf8.DecodeRuneInString(b[end:])
+		if left != right {
+			break
+		}
+		end += size
+	}
+	for end > 0 {
+		kept, size := utf8.DecodeLastRuneInString(a[:end])
+		left, _ := utf8.DecodeRuneInString(a[end:])
+		right, _ := utf8.DecodeRuneInString(b[end:])
+		if !wordRune(kept) || !wordRune(left) && !wordRune(right) {
+			break
+		}
+		end -= size
+	}
+	return end
+}
+
+// sharedEnd is the byte length of the whole words both texts end with.
+func sharedEnd(a, b string) int {
+	length := 0
+	for length < len(a) && length < len(b) {
+		left, size := utf8.DecodeLastRuneInString(a[:len(a)-length])
+		right, _ := utf8.DecodeLastRuneInString(b[:len(b)-length])
+		if left != right {
+			break
+		}
+		length += size
+	}
+	for length > 0 {
+		kept, size := utf8.DecodeRuneInString(a[len(a)-length:])
+		left, _ := utf8.DecodeLastRuneInString(a[:len(a)-length])
+		right, _ := utf8.DecodeLastRuneInString(b[:len(b)-length])
+		if !wordRune(kept) || !wordRune(left) && !wordRune(right) {
+			break
+		}
+		length -= size
+	}
+	return length
+}
+
+func wordRune(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r)
 }
 
 // lineEdits diffs by whole lines, so an inserted line is an insertion

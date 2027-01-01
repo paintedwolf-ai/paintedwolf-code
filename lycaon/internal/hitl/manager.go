@@ -10,11 +10,11 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -56,10 +56,15 @@ type ActionInvocation struct {
 	Tool          string
 	NativeCommand string // The bound form of Tool, independent of display arguments.
 	ActionEntry
-	Args          map[string]any
-	Files         []string
+	Args  map[string]any
+	Files []string
+	// EntryFiles and ResolvedFiles are the absolute places of Files, in the
+	// same order: the entry a file names, and where a link there leads. A
+	// place that is not known is empty.
+	EntryFiles    []string
 	ResolvedFiles []string
-	// Places tells where each of Files lies, in the same order.
+	// Places tells where each of Files lies among the attached folders, in the
+	// same order. Content reviews go by it.
 	Places []projectroot.FilePlaces `json:"-"`
 	// NativePathTargets are the bound command owner's file operands. A present
 	// empty slice means the native form has no file operand.
@@ -127,12 +132,15 @@ func (t NativePathTarget) And(next NativePathTarget) NativePathTarget {
 // OnTargets returns the action on those of its file operands that keep accepts.
 func (a ProposedAction) OnTargets(keep func(NativePathTarget) bool) ProposedAction {
 	inv := a.Invocation
-	targets, files, resolved, places := []NativePathTarget{}, []string{}, []string{}, []projectroot.FilePlaces{}
+	targets, files, entries, resolved, places := []NativePathTarget{}, []string{}, []string{}, []string{}, []projectroot.FilePlaces{}
 	for i, target := range inv.NativePathTargets {
 		if !keep(target) {
 			continue
 		}
 		targets, files = append(targets, target), append(files, target.Path)
+		if i < len(inv.EntryFiles) {
+			entries = append(entries, inv.EntryFiles[i])
+		}
 		if i < len(inv.ResolvedFiles) {
 			resolved = append(resolved, inv.ResolvedFiles[i])
 		}
@@ -140,40 +148,17 @@ func (a ProposedAction) OnTargets(keep func(NativePathTarget) bool) ProposedActi
 			places = append(places, inv.Places[i])
 		}
 	}
-	inv.NativePathTargets, inv.Files, inv.ResolvedFiles, inv.Places = targets, files, resolved, places
+	inv.NativePathTargets, inv.Files, inv.EntryFiles, inv.ResolvedFiles, inv.Places = targets, files, entries, resolved, places
 	a.Invocation = inv
 	return a
-}
-
-// UnplacedFile is the place of a file named by a path alone.
-func UnplacedFile(path string) projectroot.Place {
-	path = filepath.ToSlash(filepath.Clean(path))
-	return projectroot.Place{Rel: path, Abs: path}
-}
-
-// FilePlaces tells where the files the action names lie.
-func (a ProposedAction) FilePlaces() []projectroot.FilePlaces {
-	if len(a.Invocation.Places) == len(a.Invocation.Files) {
-		return a.Invocation.Places
-	}
-	places := make([]projectroot.FilePlaces, 0, len(a.Invocation.Files))
-	for i, file := range a.Invocation.Files {
-		own := []projectroot.Place{UnplacedFile(file)}
-		if i < len(a.Invocation.ResolvedFiles) && strings.TrimSpace(a.Invocation.ResolvedFiles[i]) != "" {
-			own[0].Link = pathgrant.NamedLink(file, a.Invocation.ResolvedFiles[i])
-			own = append(own, UnplacedFile(a.Invocation.ResolvedFiles[i]))
-		}
-		places = append(places, projectroot.FilePlaces{Own: own})
-	}
-	return places
 }
 
 // ActionScope binds an action to its project and session context.
 type ActionScope struct {
 	ProjectID  string
 	ProjectDir string
-	// Folders are the project's attached folders.
-	Folders            []projectroot.RootRef `json:"-"`
+	// Folders are the project folders of the call. Empty means ProjectDir.
+	Folders            []pathrule.Folder
 	SessionID          string
 	RootSessionID      string
 	SessionScratchRoot string
@@ -289,9 +274,11 @@ type FoundFile struct {
 	// Path is canonical. Named is how a call would name the file: relative
 	// inside the project, else the path itself.
 	Path, Named string
-	// Places tell where the file lies for path rules. ReadHolds without rules
-	// need none.
-	Places projectroot.FilePlaces
+	// Entry is the absolute place the file was found at, which can be a link to
+	// Path. Empty means Path.
+	Entry string
+	// Folder says that a folder lies there.
+	Folder bool
 }
 
 // HeldRead says why a call may not read a file without an answer. Both are
@@ -299,8 +286,10 @@ type FoundFile struct {
 type HeldRead struct {
 	// Location titles the sensitive place the file belongs to.
 	Location string
-	// Rule is the pattern of the person's path rule that holds it.
-	Rule string
+	// Rule is the pattern of the person's path rule that holds it, and Denies
+	// says that the rule refuses the file instead of asking.
+	Rule   string
+	Denies bool
 	// Closed says that no question opens it.
 	Closed bool
 }
@@ -419,6 +408,11 @@ func (a ProposedAction) OnlyFile(i int) ProposedAction {
 	inv := a.Invocation
 	if targets := inv.NativePathTargets; targets != nil {
 		inv.NativePathTargets = targets[min(i, len(targets)):min(i+1, len(targets))]
+	}
+	if len(inv.EntryFiles) == len(inv.Files) {
+		inv.EntryFiles = inv.EntryFiles[i : i+1]
+	} else {
+		inv.EntryFiles = nil
 	}
 	if len(inv.ResolvedFiles) == len(inv.Files) {
 		inv.ResolvedFiles = inv.ResolvedFiles[i : i+1]

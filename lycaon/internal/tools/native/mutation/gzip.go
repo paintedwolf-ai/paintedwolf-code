@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -373,7 +374,7 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 	}
 	prepared := make([]preparedEntry, len(operands))
 	publishes := false
-	reviewedCtx, reviewErr := native.ReviewCoupledBatch(inv.ctx, inv.tc, steps, func(tc tools.ToolContext, next step) error {
+	reviewedCtx, reviewErr := native.ReviewBatch(inv.ctx, inv.tc, steps, func(tc tools.ToolContext, next step) error {
 		preparing := inv.preparing(tc)
 		if next.removes {
 			if !publishes {
