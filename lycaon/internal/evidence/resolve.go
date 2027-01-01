@@ -1,7 +1,6 @@
 package evidence
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -17,7 +16,7 @@ const (
 	VerdictUnverifiable Verdict = "unverifiable"
 	// VerdictBound is a unique host recovery of a loose citation.
 	VerdictBound Verdict = "bound"
-	// VerdictAmbiguous matches multiple ledger records.
+	// VerdictAmbiguous is a quote without a path that several places hold.
 	VerdictAmbiguous Verdict = "ambiguous"
 )
 
@@ -84,12 +83,7 @@ func Resolve(
 		return out
 	}
 
-	matchedHandle, ambiguous := matchedHandleForPath(ev, path, line, excerpt, handleHint)
-	if ambiguous {
-		out.Verdict = VerdictAmbiguous
-		return out
-	}
-	if matchedHandle != "" {
+	if matchedHandle := matchedHandleForPath(ev, path, line, excerpt, handleHint); matchedHandle != "" {
 		out.Handle = matchedHandle
 		out.Verdict = VerdictMatched
 		// Only a verified excerpt is exact: without one the line was seen, not checked.
@@ -176,95 +170,51 @@ func NormalizeResolvePath(roots CitationRoots, raw string) string {
 	return CustodyKey(roots, token)
 }
 
-// recordCitedLineBytes extracts the delivered content at the cited line(s) for
-// ambiguity comparison across current records (never prose), reusing the host's
-// numbered-line grammar via lineContentIndex (hostmarker.ParseNumberedLine).
-func recordCitedLineBytes(rec Record, claimPath string, line int) (string, bool) {
+// placeSupport ranks how a record stands behind a cited place: 2 when it holds the
+// text there, 1 when it changed the file without reporting lines, 0 when it says
+// nothing about the place.
+func placeSupport(rec Record, path string, line int) int {
 	if line <= 0 {
-		if len(rec.Body) == 0 {
-			return "", false
-		}
-		return strings.Join(rec.Body, "\n"), true
+		return min(len(rec.Body), 1)
 	}
-	if idx := lineContentIndex(rec, claimPath); idx != nil {
-		if text, ok := idx[line]; ok {
-			return text, true
-		}
+	switch CoordinateSupport(rec, path, line, line) {
+	case CoordinateObserved, CoordinateDelivered:
+		return 2
+	case CoordinateOnMutatedPath:
+		return 1
+	default:
+		return 0
 	}
-	if len(rec.LineRanges) == 1 {
-		idx := line - rec.LineRanges[0].Start
-		if idx >= 0 && idx < len(rec.Body) {
-			return rec.Body[idx], true
-		}
-	}
-	return "", false
 }
 
-func matchedHandleForPath(ev Ledger, path string, line int, excerpt string, handleHint string) (string, bool) {
+// matchedHandleForPath is the record behind a citation that names a place in a file.
+// Several current records can match it, even with different text at that place,
+// because the file changed between them or a worker read its own copy. The citation
+// stands on the one that says most about the place: a reading that shows the line,
+// then a change of the file, then any other match. Among equals this session's own
+// comes before a worker's, and the last before an earlier one.
+func matchedHandleForPath(ev Ledger, path string, line int, excerpt string, handleHint string) string {
 	if handleHint != "" && ExcerptMatchesHandle(ev, handleHint, path, line, excerpt) {
-		return handleHint, false
+		return handleHint
 	}
-	var matches []string
-	for _, handle := range ev.ByPath[path] {
-		if ExcerptMatchesHandle(ev, handle, path, line, excerpt) {
-			matches = append(matches, handle)
-		}
+	handles := ev.byPathOrder[path]
+	if len(handles) == 0 {
+		handles = ev.ByPath[path]
 	}
-	matches = slices.DeleteFunc(slices.Clone(matches), func(handle string) bool { return reobserved(ev, handle, matches) })
-	if len(matches) == 0 {
-		return "", false
-	}
-	if len(matches) == 1 {
-		return matches[0], false
-	}
-	// Multiple current records match every supplied field. Compare their delivered
-	// bytes at the cited coordinate: differing bytes are VerdictAmbiguous;
-	// identical delivered bytes stay grounded on the newest matching record for
-	// determinism; when fewer than two candidates carry delivered bytes at the
-	// coordinate (e.g. mutations or surveys), preserve existing ByPath order.
-	var refBytes string
-	refCount := 0
-	var newestWithBytes string
-	for _, h := range matches {
-		rec, ok := ev.Handles[h]
-		if !ok {
+	best, bestRank := "", -1
+	for _, handle := range handles {
+		if !ExcerptMatchesHandle(ev, handle, path, line, excerpt) {
 			continue
 		}
-		b, ok := recordCitedLineBytes(rec, path, line)
-		if !ok {
-			continue
+		rank := 2 * placeSupport(ev.Handles[handle], path, line)
+		if !IsLegNamespacedHandle(handle) {
+			rank++
 		}
-		if refCount == 0 {
-			refBytes = b
-		} else if b != refBytes {
-			return "", true
+		if rank >= bestRank {
+			best, bestRank = handle, rank
 		}
-		refCount++
-		newestWithBytes = h
 	}
-	if refCount >= 2 {
-		return newestWithBytes, false
-	}
-	return matches[0], false
-}
-
-// reobserved reports whether the session that made handle's record later observed the
-// same lines in a newer revision of the same file. A citation then means the newer one.
-// Another session may have read its own copy, so its records still compete.
-func reobserved(ev Ledger, handle string, matches []string) bool {
-	old := ev.Handles[handle].SourceDelivery
-	if old == nil || old.Source.SourceID == "" {
-		return false
-	}
-	session := strings.TrimSuffix(handle, terminalHandle(handle))
-	kind, ordinal := ParseHandleOrdinal(handle)
-	return slices.ContainsFunc(matches, func(other string) bool {
-		newer := ev.Handles[other].SourceDelivery
-		otherKind, otherOrdinal := ParseHandleOrdinal(other)
-		return newer != nil && otherKind == kind && otherOrdinal > ordinal &&
-			strings.TrimSuffix(other, terminalHandle(other)) == session &&
-			newer.Source.SourceID == old.Source.SourceID && newer.Source.Revision != old.Source.Revision
-	})
+	return best
 }
 
 func excerptMatchesOtherPath(ev Ledger, citedPath string, line int, excerpt string) bool {
