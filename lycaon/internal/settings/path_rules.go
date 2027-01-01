@@ -2,7 +2,6 @@ package settings
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -119,12 +118,7 @@ func coveredPlace(bound pathrule.Bound, action hitl.ProposedAction, i int) strin
 
 // coversContents reports a folder that the pattern covers every file of.
 func coversContents(bound pathrule.Bound, place string) bool {
-	return bound.CoversFolder(place) && isFolder(place)
-}
-
-func isFolder(place string) bool {
-	info, err := os.Stat(place)
-	return err == nil && info.IsDir()
+	return bound.CoversFolder(place) && isFolder("", place)
 }
 
 // coversFound reports whether the pattern covers a file that a call came to.
