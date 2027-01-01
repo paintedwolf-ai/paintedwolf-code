@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // admission decides which paths one caller may see. It remembers the policy's
