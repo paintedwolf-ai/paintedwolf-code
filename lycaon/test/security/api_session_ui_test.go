@@ -1,9 +1,9 @@
 package security
 
 import (
-	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"context"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"net/http"
 	"net/http/httptest"
 	"strings"

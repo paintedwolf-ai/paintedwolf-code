@@ -6,8 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/blobstore"
-	"github.com/lycaon/lycaon/internal/blueprint"
-	"github.com/lycaon/lycaon/internal/blueprint/blueprinttest"
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/browser/renderhandle"
@@ -28,10 +26,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
 	"github.com/lycaon/lycaon/internal/webresearch"
-	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workerops"
-	"github.com/lycaon/lycaon/internal/workerplan/plantest"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -42,14 +36,8 @@ func contractRegistryStore(t *testing.T) *db.Store {
 	return sqlDB
 }
 
-func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *db.Store) {
+func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry) {
 	t.Helper()
-	blueprintMgr := blueprint.NewManager(blueprinttest.NewFileStore(t.TempDir()))
-	planDeps := plantest.Deps(workerrecords.New(sqlDB))
-	planDeps.Plans, planDeps.Approvals = blueprintMgr, blueprintMgr
-	planSvc := plantest.New(t, planDeps)
-		contractcheck.FailErr(t, "worker.RegisterWorkerTools failed", err)
-	}
 	webRT, err := webresearch.WireRuntime(t.Context(), nil)
 	contractcheck.FailErr(t, "webresearch.WireRuntime", err)
 	if err := webresearch.RegisterToolsWithFactory(reg, webresearch.ToolDeps{
@@ -71,7 +59,7 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 	contractcheck.FailErr(t, "toolhost.NewRuntime failed", err)
 	applyStockToolSchemas(t, rt)
 	sqlDB := contractRegistryStore(t)
-	registerCatalogToolsOnto(t, rt.Registry, sqlDB)
+	registerCatalogToolsOnto(t, rt.Registry)
 	secretValues := credentialstoretest.Open(t, credentialstore.Slot{
 		Path:      filepath.Join(t.TempDir(), credentialstore.VaultBasename),
 		Namespace: credentialstore.NamespaceManagedSecrets,
@@ -84,9 +72,6 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 		contractcheck.FailErr(t, "bind HTTP owner", err)
 	}
 
-	if err := worker.RegisterWorkerTools(rt.Registry, worker.WorkerToolDeps{Ops: &workerops.Service{}}); err != nil {
-		contractcheck.FailErr(t, "worker.RegisterWorkerTools failed", err)
-	}
 	renderBudgets, err := browser.LoadRenderBudgets()
 	contractcheck.FailErr(t, "browser.LoadRenderBudgets failed", err)
 	raster := browser.NewRasterizer("", renderBudgets)
@@ -131,8 +116,7 @@ func RegisterCatalogToolsForContract(t *testing.T) *tools.DefaultRegistry {
 	contractcheck.FailErr(t, "LoadEffectiveRegistrySchemas", err)
 	reg, err := tools.NewCatalogRegistry(schemas)
 	contractcheck.FailErr(t, "NewCatalogRegistry", err)
-	sqlDB := contractRegistryStore(t)
-	registerCatalogToolsOnto(t, reg, sqlDB)
+	registerCatalogToolsOnto(t, reg)
 	return reg
 }
 
