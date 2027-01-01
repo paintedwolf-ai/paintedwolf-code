@@ -394,8 +394,8 @@ func TestActivityPresentationWeights(t *testing.T) {
 			t.Errorf("activity for %q = %+v (weight %d), want %+v", tool, activity, activity.Weight(), want)
 		}
 	}
-	if len(activities) != len(cfg.Tools)+len(cfg.RetiredTools) {
-		t.Errorf("activity presentations cover %d tools, want %d", len(activities), len(cfg.Tools)+len(cfg.RetiredTools))
+	if want := len(cfg.Tools) + len(cfg.RetiredTools) + len(cfg.RecordCards); len(activities) != want {
+		t.Errorf("activity presentations cover %d entries, want %d", len(activities), want)
 	}
 }
 
