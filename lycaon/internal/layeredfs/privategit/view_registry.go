@@ -9,7 +9,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
-	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 type activeViewEntry struct {

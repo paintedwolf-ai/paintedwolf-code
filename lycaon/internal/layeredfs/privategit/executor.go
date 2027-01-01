@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
-	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 // GitExecutor executes host repository operations against a view's private Git state offline.
