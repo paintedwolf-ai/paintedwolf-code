@@ -4,6 +4,9 @@ package call
 type Conflict struct {
 	// Held says that the other worker holds the path. Otherwise it has changed it.
 	Held bool
+	// Unreserved says that a third worker holds the path that was changed, so
+	// it is not reserved for the worker that wrote it.
+	Unreserved bool
 	// Nested is the claimed path when that is not the worker's own path but a
 	// folder above it or something below it.
 	Nested string
@@ -16,6 +19,10 @@ func (c Conflict) Outcome() string {
 		return "blocked_nested"
 	case c.Held:
 		return "blocked"
+	case c.Unreserved && c.Nested != "":
+		return "changed_nested"
+	case c.Unreserved:
+		return "changed"
 	case c.Nested != "":
 		return "overlap_nested"
 	default:

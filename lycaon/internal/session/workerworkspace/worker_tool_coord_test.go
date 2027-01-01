@@ -1,6 +1,7 @@
 package workerworkspace
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestWorkerTouchFollowsCommitAndKeepsItsRoot(t *testing.T) {
@@ -204,6 +206,46 @@ func TestAFolderChangeMeetsTheFilesBelowIt(t *testing.T) {
 			}
 		})
 	}
+	for name, tc := range map[string]struct {
+		changed string
+		want    call.Conflict
+	}{
+		"the same file":             {"src/game/rules.go", call.Conflict{Unreserved: true}},
+		"another file below it":     {"src/game/score.go", call.Conflict{Unreserved: true, Nested: "src/game/score.go"}},
+		"a file the holder changed": {"", call.Conflict{}},
+	} {
+		t.Run("held by one worker, with "+name+" changed by another", func(t *testing.T) {
+			f := newOverlapFixture(t)
+			own, holder := "src/game", overlapWriter{"A", "A", "w-3", "job-3"}
+			if tc.want.Nested == "" {
+				own = "src/game/rules.go"
+			}
+			want := []guidance.RecordOutcomeNotice{{Relation: recordrelations.PathReservations, RowID: own, Outcome: call.Conflict{Held: true}.Outcome()}}
+			if tc.changed != "" {
+				f.write(t, first, tc.changed, true)
+				testutil.FailErr(t, "release", f.calls.Release(t.Context(), "chat-A", []string{tc.changed}, first.job))
+				want = append(want, guidance.RecordOutcomeNotice{Relation: recordrelations.PathReservations, RowID: own, Outcome: tc.want.Outcome(), Other: tc.want.Nested})
+			}
+			f.write(t, holder, own, false)
+			if got := f.write(t, second, own, true); !slices.Equal(got, want) {
+				t.Fatalf("told %+v, want %+v", got, want)
+			}
+		})
+	}
+	t.Run("changed by a job that left nothing to land", func(t *testing.T) {
+		f := newOverlapFixture(t)
+		ended := &api.WorkerTask{ID: first.job, Status: api.WorkerStatusFailed, MergeStatus: api.WorkerMergeStatusAborted}
+		f.service.SetTasks(oneTask{ended})
+		f.write(t, first, "src/game.go", true)
+		testutil.FailErr(t, "release", f.calls.ReleaseAll(t.Context(), "chat-A", first.job))
+		if got := f.write(t, second, "src/game.go", true); len(got) != 0 {
+			t.Fatalf("told of changes that are gone: %+v", got)
+		}
+		ended.MergeStatus = api.WorkerMergeStatusPending
+		if got := f.write(t, overlapWriter{"A", "A", "w-3", "job-3"}, "src/game.go", true); len(got) != 2 {
+			t.Fatalf("told %+v, want the holder and the waiting change", got)
+		}
+	})
 	t.Run("a folder both make", func(t *testing.T) {
 		f := newOverlapFixture(t)
 		f.service.AfterWorkerWrite(t.Context(), f.context(first), tools.WorkerFileObservationFacts{RootID: "root-A", RelPath: "gen"})
@@ -211,6 +253,14 @@ func TestAFolderChangeMeetsTheFilesBelowIt(t *testing.T) {
 			t.Fatalf("a new folder was taken for a claim: %+v", got)
 		}
 	})
+}
+
+type oneTask struct{ task *api.WorkerTask }
+
+func (o oneTask) Get(id string) (*api.WorkerTask, bool) { return o.task, id == o.task.ID }
+
+func (o oneTask) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	return o.task, id == o.task.ID, nil
 }
 
 func TestACallKeepsOnlyTheReservationsOfWhatItChanged(t *testing.T) {

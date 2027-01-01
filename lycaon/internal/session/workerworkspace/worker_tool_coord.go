@@ -285,17 +285,32 @@ func (m *Service) AfterWorkerWrite(ctx context.Context, tctx tools.ToolContext, 
 	path := layeredfs.QualifiedPath{RootID: facts.RootID, Rel: facts.RelPath}
 	m.Touches.RecordTouch(job, path, tctx.Source.Roots, tctx.Source.ActiveRootID)
 	if tctx.Effects.Out != nil {
-		if display, conflict := m.Touches.overlap(job, path); conflict != nil {
+		claims := m.Touches.overlap(job, path)
+		var notices []guidance.RecordOutcomeNotice
+		for _, conflict := range claims.conflicts(m.changesCanLand) {
+			notices = append(notices, guidance.RecordOutcomeNotice{
+				Relation: recordrelations.PathReservations, RowID: claims.display, Outcome: conflict.Outcome(), Other: conflict.Nested,
+			})
+		}
+		if len(notices) > 0 {
 			tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
-				out.Facts = out.Facts.WithRecordOutcomeNotices(guidance.RecordOutcomeNotice{
-					Relation: recordrelations.PathReservations, RowID: display, Outcome: conflict.Outcome(), Other: conflict.Nested,
-				})
+				out.Facts = out.Facts.WithRecordOutcomeNotices(notices...)
 			})
 		}
 	}
 	if m.events != nil && strings.TrimSpace(tctx.Identity.ProjectID) != "" {
 		m.events.PublishBoard(ctx, strings.TrimSpace(tctx.Identity.ProjectID), strings.TrimSpace(tctx.Identity.HandoffSessionID))
 	}
+}
+
+// changesCanLand reports whether the changes of a job can still land. A job
+// that cannot be read counts as one whose changes can.
+func (m *Service) changesCanLand(jobID string) bool {
+	if m.tasks == nil {
+		return true
+	}
+	task, ok := m.tasks.Get(jobID)
+	return !ok || task == nil || task.ChangesCanLand()
 }
 
 // EnsureBranch ensures a write worker has an isolated branch.

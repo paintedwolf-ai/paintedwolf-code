@@ -1,4 +1,6 @@
--- Path reservations held by agents for the duration of a call.
+-- Path reservations held by workers. A reservation ends with the call that
+-- changed nothing under it. Otherwise it lasts as long as the worker's changes
+-- can land.
 
 -- name: InsertCallReservation :execrows
 INSERT INTO call_reservations (root_id, path, agent, session_id, created_at)
@@ -25,6 +27,13 @@ DELETE FROM call_reservations WHERE session_id = ? AND agent = ? AND root_id = ?
 
 -- name: DeleteAgentCallReservations :exec
 DELETE FROM call_reservations WHERE session_id = ? AND agent = ?;
+
+-- MoveCallReservations gives the next round of a worker what an earlier one holds.
+-- name: MoveCallReservations :exec
+INSERT INTO call_reservations (root_id, path, agent, session_id, created_at)
+SELECT root_id, path, CAST(sqlc.arg(to_agent) AS TEXT), session_id, created_at
+FROM call_reservations WHERE agent = sqlc.arg(from_agent)
+ON CONFLICT(root_id, path, agent) DO NOTHING;
 
 -- name: ListActiveCallReservations :many
 SELECT r.root_id, r.path, r.agent, w.workspace_root_id

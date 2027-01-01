@@ -12,18 +12,18 @@ import (
 )
 
 // reservationConflictCells is every state of another worker's claim on a path:
-// held or changed, on the path itself, on a folder above it or on something
+// held, changed, or changed while a third worker holds it, on the path itself, on a folder above it or on something
 // below it, in the worker's own folder or in another one.
 func reservationConflictCells() []guidance.RecordOutcomeNotice {
 	const file, folder = "src/game/rules.go", "src/game"
 	roots := []projectroot.RootRef{{ID: "app", Label: "app", IsPrimary: true}, {ID: "lib", Label: "lib"}}
 	var out []guidance.RecordOutcomeNotice
 	for _, root := range roots {
-		for _, held := range []bool{true, false} {
+		for _, claim := range []call.Conflict{{Held: true}, {}, {Unreserved: true}} {
 			for _, pair := range [][2]string{{file, file}, {folder, folder}, {file, folder}, {folder, file}} {
 				own, other := pair[0], pair[1]
 				display := projectroot.DisplayPath(roots, "app", root.ID, own)
-				conflict := call.Conflict{Held: held}
+				conflict := claim
 				if other != own {
 					conflict.Nested = projectroot.DisplayOverlapping(display, own, other)
 				}

@@ -173,46 +173,78 @@ func (l *TouchLedger) reserve(jobID, workerID string, path layeredfs.QualifiedPa
 	h.calls[callID] = true
 }
 
-// overlap reports, once per other round and file, that another worker holds or
-// has changed the file this round just recorded, a folder above it or something
-// below it. conflict is nil when nobody does. Because every
-// round records before it asks, of two concurrent writers at least one is told.
-func (l *TouchLedger) overlap(jobID string, path layeredfs.QualifiedPath) (display string, conflict *call.Conflict) {
+// pathClaims are the other workers' claims on a path that a round has changed.
+type pathClaims struct {
+	// display is the path as the round names it.
+	display string
+	// holder is the job that holds the path against the round, and nested the
+	// path it holds when that is another one. told says the round knew it.
+	holder, nested string
+	told           bool
+	changed        []roundChange
+}
+
+// roundChange is a path that another round changed.
+type roundChange struct{ job, path string }
+
+// overlap returns the claims of other workers on the file this round just
+// recorded, a folder above it or something below it. A change is returned once
+// per round and file. Because every round records before it asks, of two
+// concurrent writers at least one is told.
+func (l *TouchLedger) overlap(jobID string, path layeredfs.QualifiedPath) pathClaims {
 	jobID = strings.TrimSpace(jobID)
 	if l == nil {
-		return "", nil
+		return pathClaims{}
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	r := l.byJob[jobID]
-	if r == nil {
-		return "", nil
+	if r == nil || r.holds[path] == nil {
+		return pathClaims{}
 	}
 	h := r.holds[path]
-	if h == nil {
-		return "", nil
-	}
 	delete(r.holds, path)
-	display = r.paths[path]
-	var changed []string
+	claims := pathClaims{display: r.paths[path], holder: h.holder, nested: h.nested}
+	holdingWorker := ""
+	if h.holder != "" {
+		claims.told = !r.tell(h.holder, path)
+		if round := l.byJob[h.holder]; round != nil {
+			holdingWorker = round.workerID
+		}
+	}
 	for id, round := range l.byJob {
-		if id == jobID || (r.workerID != "" && round.workerID == r.workerID) {
+		if id == jobID || id == h.holder || round.workerID != "" && (round.workerID == r.workerID || round.workerID == holdingWorker) {
 			continue
 		}
 		if rel, ok := round.changed(path); ok && r.tell(id, path) {
-			changed = append(changed, projectroot.DisplayOverlapping(display, path.Rel, rel))
+			claims.changed = append(claims.changed, roundChange{job: id, path: projectroot.DisplayOverlapping(claims.display, path.Rel, rel)})
 		}
 	}
-	if h.holder != "" && (r.tell(h.holder, path) || len(changed) > 0) {
-		return display, &call.Conflict{Held: true, Nested: h.nested}
+	return claims
+}
+
+// conflicts returns what the round has to be told: who holds the path, and what
+// was changed by a worker that does not hold it. live says whether the changes
+// of a job can still land.
+func (c pathClaims) conflicts(live func(job string) bool) []call.Conflict {
+	var out []call.Conflict
+	if c.holder != "" && !c.told {
+		out = append(out, call.Conflict{Held: true, Nested: c.nested})
 	}
-	if slices.Contains(changed, display) {
-		return display, &call.Conflict{}
+	var changed []string
+	for _, change := range c.changed {
+		if live(change.job) {
+			changed = append(changed, change.path)
+		}
 	}
-	if len(changed) > 0 {
-		return display, &call.Conflict{Nested: slices.Min(changed)}
+	if len(changed) == 0 {
+		return out
 	}
-	return display, nil
+	conflict := call.Conflict{Unreserved: c.holder != ""}
+	if !slices.Contains(changed, c.display) {
+		conflict.Nested = slices.Min(changed)
+	}
+	return append(out, conflict)
 }
 
 // changed returns what the round changed of the path: the path itself, or else

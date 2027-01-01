@@ -513,6 +513,8 @@ relations:
         blocked_nested: "another worker holds {other}; not reserved"
         overlap_reserved: "reserved for you; another worker has changed this path in its own copy"
         overlap_nested: "reserved for you; another worker has changed {other} in its own copy"
+        changed: "a worker other than the one that holds it has changed this path in its own copy"
+        changed_nested: "a worker other than the one that holds it has changed {other} in its own copy"
       columns:
         path: agent
         root_id: host
