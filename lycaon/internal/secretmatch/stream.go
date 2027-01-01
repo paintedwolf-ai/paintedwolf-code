@@ -69,6 +69,7 @@ func (m *Matcher) ScreenBytes(ctx context.Context, src io.Reader, dst io.Writer,
 	}
 	state := streamScreen{matcher: m, memory: memory, needles: needles, hits: streamHits{memory: memory}, bounds: bounds, policy: policy, check: check, observe: observe}
 	state.result.ClassificationRevision = revision
+	state.result.LongestMatch = int64(max(longest, overlap))
 	if err := state.grow(len(prefix) + streamReadBytes); err != nil {
 		return result, err
 	}

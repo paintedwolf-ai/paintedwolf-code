@@ -48,12 +48,14 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 	}
 	head := chunks[0].Cursor
 	start := withheldThrough(proc.withheld, head)
-	// The buffer need not keep what screening did not reach. When it drops the
-	// beginning of that, the rest may be the end of a value and stays hidden.
-	hidden := withheldThrough(proc.unscreened, head)
+	// The buffer may drop output that no screening saw. What follows may then be
+	// the end of a value, as far as one value can reach.
+	if head > proc.screenedThrough {
+		proc.lostAt = head
+	}
 	through := head
 	defer func() {
-		proc.unscreened = stillUnscreened(head, hidden, through, next)
+		proc.screenedThrough = through
 		proc.buffer.markScreened(next)
 	}()
 	r.jobs.mu.Lock()
@@ -77,7 +79,7 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 	}
 	defer memory.ReleaseBytes(rawCharge)
 	raw := joinOutputChunks(chunks)[start-head:]
-	text, mappings, release, err := r.screenWindow(ctx, proc, projector, raw)
+	text, mappings, longest, release, err := r.screenWindow(ctx, proc, projector, raw)
 	defer release()
 	var notice string
 	screened := len(raw)
@@ -102,6 +104,10 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 	}
 	proc.withheld = recordWithheld(proc.withheld, head, out.Head, spans)
 	through = start + int64(screened)
+	hidden := head
+	if proc.lostAt > 0 {
+		hidden = min(proc.lostAt+longest, next)
+	}
 	if hidden > start {
 		var drop int
 		drop, text, mappings = dropBeginning(min(int(hidden-start), screened), text, mappings)
@@ -133,20 +139,6 @@ func (p *safeProjection) addNotice(notice string, at int64) {
 		stream = p.Chunks[len(p.Chunks)-1].Stream
 	}
 	p.Chunks = append(p.Chunks, OutputChunk{Cursor: at, Stream: stream, Text: notice, HostOrigin: true})
-}
-
-// stillUnscreened returns what stays hidden once the buffer has dropped its
-// beginning: the rest of a range that already lost it, and the window's end from
-// where its screening stopped.
-func stillUnscreened(head, hidden, through, next int64) []cursorRange {
-	var out []cursorRange
-	if hidden > head {
-		out = append(out, cursorRange{start: head - 1, end: hidden})
-	}
-	if through < next {
-		out = append(out, cursorRange{start: through, end: next})
-	}
-	return out
 }
 
 // dropBeginning removes the first source bytes from screened text, and the whole

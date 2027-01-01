@@ -42,15 +42,14 @@ func (r *Output) ReadCommandOutput(ctx context.Context, sessionID, handle string
 	return snapshot, nil
 }
 
-func (r *Output) screenWindow(ctx context.Context, proc *Process, projector *captureprojection.Projector, raw string) (string, []secretmatch.StreamSpan, func(), error) {
+func (r *Output) screenWindow(ctx context.Context, proc *Process, projector *captureprojection.Projector, raw string) (text string, spans []secretmatch.StreamSpan, longest int64, release func(), err error) {
 	memory, err := r.screenMemory()
 	if err != nil {
-		return "", nil, func() {}, err
+		return "", nil, 0, func() {}, err
 	}
 	out := projectionText{ctx: ctx, memory: memory, limit: 32 << 20}
-	var spans []secretmatch.StreamSpan
 	charged := int64(0)
-	release := func() { out.data = nil; memory.ReleaseBytes(charged + out.charged) }
+	release = func() { out.data = nil; memory.ReleaseBytes(charged + out.charged) }
 	options := captureprojection.StreamOptions{
 		WorkingMemory: memory,
 		Policy:        secretmatch.StreamPolicy{ManagedEchoes: toolcontract.IsClass(proc.originTool, toolcontract.ClassProgramExecution) || proc.kind == processKindProgram},
@@ -64,18 +63,18 @@ func (r *Output) screenWindow(ctx context.Context, proc *Process, projector *cap
 			return nil
 		},
 	}
-	_, screenErr := projector.ScreenStream(ctx, processCaptureScope(proc), "capture.process", strings.NewReader(raw), &out, options)
+	metadata, screenErr := projector.ScreenStream(ctx, processCaptureScope(proc), "capture.process", strings.NewReader(raw), &out, options)
 	if screenErr != nil {
 		if screeningLimit(screenErr) == nil {
-			return "", nil, release, screenErr
+			return "", nil, metadata.LongestMatch, release, screenErr
 		}
 		out.data, spans = wholePrefix(out.data, spans)
 	}
 	if err := memory.ReserveBytes(ctx, int64(len(out.data))); err != nil {
-		return "", nil, release, err
+		return "", nil, metadata.LongestMatch, release, err
 	}
 	charged += int64(len(out.data))
-	return string(out.data), spans, release, screenErr
+	return string(out.data), spans, metadata.LongestMatch, release, screenErr
 }
 
 // screeningLimit returns the limit that ended a screening, or nil when it failed
