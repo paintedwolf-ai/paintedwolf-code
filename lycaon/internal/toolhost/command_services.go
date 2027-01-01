@@ -302,7 +302,7 @@ func (r *CommandServices) SetProgramEffects(effects tools.ProgramEffectSink) {
 	}
 }
 
-// SetDerivedWatches connects command job handoffs and shell joins to the watch store.
+// SetDerivedWatches connects command job handoffs to the watch store.
 func (r *CommandServices) SetDerivedWatches(registrar command.DerivedWatchRegistrar) {
 	if programs := r.programs(); programs != nil {
 		programs.SetDerivedWatches(registrar)

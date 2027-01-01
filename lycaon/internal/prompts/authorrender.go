@@ -529,12 +529,6 @@ func skillUnreachableNames(text string, declared, reachable map[string]bool) []s
 		}
 		seen[name] = true
 	}
-	for _, name := range toolcontract.HyphenatedCommandFormsIn(text) {
-		if reachable[name] || toolcontract.CommandLanguageReachable(name, reachable) {
-			continue
-		}
-		seen[name] = true
-	}
 	if !reachable[toolcontract.ReachCommandMutation] {
 		for _, name := range commandmode.MutatingMixedModeInvocationsIn(text) {
 			seen[name] = true

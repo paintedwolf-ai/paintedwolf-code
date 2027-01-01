@@ -147,8 +147,8 @@ func TestStandingPromptFiltersSkillsByTurnSurfaceReader(t *testing.T) {
 		"full_skill_catalog": true,
 		"agent_skills": []map[string]any{
 			{
-				"name":        "record-a-terminal",
-				"description": "Record an interactive program with `terminal_open`.",
+				"name":        "return-a-leg",
+				"description": "Return the finished work with `complete_leg`.",
 			},
 			{
 				"name":        "custom-safe-skill",
@@ -163,7 +163,7 @@ func TestStandingPromptFiltersSkillsByTurnSurfaceReader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("renderStandingPrompt: %v", err)
 	}
-	if strings.Contains(rendered, "record-a-terminal") || strings.Contains(rendered, "terminal_open") {
+	if strings.Contains(rendered, "return-a-leg") || strings.Contains(rendered, "complete_leg") {
 		t.Fatalf("standing prompt on %s leaked unoffered skill/tool:\n%s", promoteSurface, rendered)
 	}
 	if !strings.Contains(rendered, "custom-safe-skill") {
@@ -172,7 +172,7 @@ func TestStandingPromptFiltersSkillsByTurnSurfaceReader(t *testing.T) {
 
 	viewOcc := map[string]any{
 		"agent_skills": []prompts.AgentSkillView{
-			{Name: "record-a-terminal", Description: "Record with `terminal_open`."},
+			{Name: "return-a-leg", Description: "Return with `complete_leg`."},
 			{Name: "", Description: "Blank."},
 		},
 	}
@@ -182,7 +182,7 @@ func TestStandingPromptFiltersSkillsByTurnSurfaceReader(t *testing.T) {
 	}
 
 	mapOcc := map[string]any{
-		"agent_skills": []map[string]any{{"name": "record-a-terminal", "description": "Record with `terminal_open`."}},
+		"agent_skills": []map[string]any{{"name": "return-a-leg", "description": "Return with `complete_leg`."}},
 	}
 	filterOccurrenceSkillsForReader(pe, promoteReader, mapOcc)
 	if _, stillPresent := mapOcc["agent_skills"]; stillPresent {

@@ -132,7 +132,7 @@ func TestDraftDependencyRebindsAfterMissAndEviction(t *testing.T) {
 					delete(docs.drafts, "lib.py")
 					delete(content, "lib.py")
 				} else {
-					docs.drafts["lib.py"] = tools.EditorDocumentText{ID: "draft", Path: "lib.py", RootID: "r1", Revision: int64(i + 1), Text: step.text, Dirty: true, Absent: true}
+					docs.drafts["lib.py"] = tools.EditorDocumentText{ID: "draft", Path: "lib.py", RootID: "r1", Revision: int64(i + 1), Text: step.text, Absent: true}
 					content["lib.py"] = step.text
 				}
 				// Each new invocation sees a new inventory. Only immutable syntax is shared.

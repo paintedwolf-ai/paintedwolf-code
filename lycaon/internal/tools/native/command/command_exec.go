@@ -180,6 +180,7 @@ func runCommandForeground(
 	req := hostcmd.Request{
 		Launch:     agentCommandLaunch(tctx, toolName, confinement, bound.lease, cmdKey),
 		ProjectDir: cwd,
+		RootID:     tctx.FolderID(cwd),
 		ProfileID:  profile,
 		Stages:     stages,
 		IOParams:   ioParams,
@@ -525,6 +526,11 @@ func rejectPwdEnvMismatch(tctx tools.ToolContext, args map[string]any, canonical
 			"pwd":     pwd,
 		},
 	}
+}
+
+// commandFolder places a command for the removal of attached folders.
+func commandFolder(tctx tools.ToolContext, dir string) bgprocess.Folder {
+	return bgprocess.Folder{RootID: tctx.FolderID(dir), Dir: dir}
 }
 
 // commandDirDisplay renders a process directory in command display form:

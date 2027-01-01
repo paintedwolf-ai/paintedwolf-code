@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
-	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -104,14 +103,8 @@ func UnreachableNames(c *Catalog, corpus string, reachable map[string]bool) []st
 		}
 		add(name)
 	}
-	for _, name := range analysis.hyphenForms {
-		if reachable[name] || toolcontract.CommandLanguageReachable(name, reachable) {
-			continue
-		}
-		add(name)
-	}
 	if !reachable[toolcontract.ReachCommandMutation] {
-		for _, name := range commandmode.MutatingMixedModeInvocationsIn(corpus) {
+		for _, name := range analysis.mutatingCommands {
 			add(name)
 		}
 	}
@@ -571,13 +564,8 @@ func evalSkillRenderedReach(
 			return false
 		}
 	}
-	for _, name := range analysis.hyphenForms {
-		if reachable[name] || toolcontract.CommandLanguageReachable(name, reachable) {
-			continue
-		}
-		if !slices.Contains(anyOf, name) {
-			return false
-		}
+	if !reachable[toolcontract.ReachCommandMutation] && len(analysis.mutatingCommands) > 0 {
+		return false
 	}
 	if analysis.hasEmptyHandle && !slices.Contains(anyOf, "#") {
 		return false

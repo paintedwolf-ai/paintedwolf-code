@@ -23,15 +23,15 @@ func TestProgramTreeCustodyReachesLaterReads(t *testing.T) {
 		clone.addExchange(evidence.ExchangeProvenance{External: true, ObservedURLs: []string{origin}, WrittenTrees: []string{filepath.Join(root, tree)}})
 		run.finishOpTracker(t.Context(), clone, outputStreamClass{}, false, outputStreamClass{}, false)
 
-		inside := run.normalizeProvenancePath(filepath.Join(root, tree, "src", "main.go"))
+		inside := filepath.Join(root, tree, "src", "main.go")
 		if urls := mustLookupCustody(t, run, []string{inside}); !urls.Held || !slices.Equal(urls.URLs, []string{origin}) {
 			t.Fatalf("file under the cloned tree %s: custody %+v", tree, urls)
 		}
-		outside := run.normalizeProvenancePath(filepath.Join(t.TempDir(), "other.go"))
+		outside := filepath.Join(t.TempDir(), "other.go")
 		if urls := mustLookupCustody(t, run, []string{outside}); urls.Held {
 			t.Fatalf("file outside the tree %s held custody %+v", tree, urls)
 		}
-		run.provenance.origins.replaceAt(inside, evidence.ExternalContent{}, false, nil)
+		run.provenance.origins.replaceAt(run.originFile(inside), evidence.ExternalContent{}, false, nil)
 		if urls := mustLookupCustody(t, run, []string{inside}); urls.Held {
 			t.Fatalf("replaced file kept the custody of the tree %s: %+v", tree, urls)
 		}
@@ -51,7 +51,7 @@ func TestContentReadCarriesTheStoresCustody(t *testing.T) {
 	run.finishOpTracker(t.Context(), fetch, outputStreamClass{}, false, outputStreamClass{}, false)
 
 	show := run.beginOpTracker()
-	run.recordReadPath(t.Context(), show, run.normalizeProvenancePath(objects))
+	run.recordReadPath(t.Context(), show, run.originFile(objects))
 	if urls := show.contentOrigins(); !urls.Held || !slices.Equal(urls.URLs, []string{origin}) {
 		t.Fatalf("a read of the fetched store carries custody %+v", urls)
 	}
@@ -61,14 +61,14 @@ func TestContentReadCarriesTheStoresCustody(t *testing.T) {
 	merge := run.beginOpTracker()
 	joinFile(t, run, objects, merged)
 	run.finishOpTracker(t.Context(), merge, outputStreamClass{}, false, outputStreamClass{}, false)
-	if urls := mustLookupCustody(t, run, []string{run.normalizeProvenancePath(merged)}); !urls.Held || !slices.Equal(urls.URLs, []string{origin}) {
+	if urls := mustLookupCustody(t, run, []string{merged}); !urls.Held || !slices.Equal(urls.URLs, []string{origin}) {
 		t.Fatalf("a file merged from the fetched store: custody %+v", urls)
 	}
 
 	local := run.beginOpTracker()
 	joinFile(t, run, filepath.Join(root, "own", ".git"), filepath.Join(root, "own", "a.go"))
 	run.finishOpTracker(t.Context(), local, outputStreamClass{}, false, outputStreamClass{}, false)
-	if urls := mustLookupCustody(t, run, []string{run.normalizeProvenancePath(filepath.Join(root, "own", "a.go"))}); urls.Held {
+	if urls := mustLookupCustody(t, run, []string{filepath.Join(root, "own", "a.go")}); urls.Held {
 		t.Fatalf("a store no network read filled gave custody %+v", urls)
 	}
 }
@@ -86,9 +86,9 @@ func TestAMovedFolderIsRecordedWithoutLookingAtIt(t *testing.T) {
 	root := t.TempDir()
 	run := &programRun{tc: tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}}}}
 	const origin = "https://git.example.test/org/repo.git"
-	run.provenance.origins.replaceAt("repo/page.txt", evidence.ExternalContentFrom(origin), false, nil)
+	run.provenance.origins.replaceAt(run.originFile("repo/page.txt"), evidence.ExternalContentFrom(origin), false, nil)
 	run.recordFileChange(evidence.FileChange{Kind: evidence.FileMoved, From: []string{filepath.Join(root, "repo")}, Path: filepath.Join(root, "moved"), Folder: true}, nil, sessionOrigins{}, nil)
-	if urls := run.provenance.origins.of("moved/page.txt", sessionOrigins{}); !urls.Held || !slices.Equal(urls.URLs, []string{origin}) {
+	if urls := run.provenance.origins.of(run.originFile("moved/page.txt"), sessionOrigins{}); !urls.Held || !slices.Equal(urls.URLs, []string{origin}) {
 		t.Fatalf("the moved file has the origin %+v", urls)
 	}
 }

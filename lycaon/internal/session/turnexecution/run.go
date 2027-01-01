@@ -183,6 +183,7 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 		}
 	}()
 	finishPromptRegistered = true
+	m.writeOwedNotices(ctx, sess)
 	if runnable != nil {
 		if err := m.Transcript.KeepUserMessage(context.WithoutCancel(ctx), id, in, nil); err != nil {
 			return nil, err
@@ -214,6 +215,16 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	}
 	promptFailed = false
 	return execution.Response, nil
+}
+
+// writeOwedNotices keeps no turn from its work: what fails stays owed.
+func (m *Service) writeOwedNotices(ctx context.Context, sess *api.Session) {
+	if m.owedNotices == nil || sess.IsWorkerChild() {
+		return
+	}
+	if err := m.owedNotices(ctx, sess.ProjectID, sess.ID); err != nil {
+		slog.WarnContext(ctx, "write owed notices", "session_id", sess.ID, "error", err)
+	}
 }
 
 // routedRequest is a user prompt after slash commands and workflow requests

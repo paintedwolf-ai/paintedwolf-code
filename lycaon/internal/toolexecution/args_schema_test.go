@@ -86,9 +86,9 @@ func TestValidateToolArgsHTTPRequestRequiresStructuredJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSchemaDir: %v", err)
 	}
-	meta, ok := cfg.ToolMeta("http_request")
+	meta, ok := cfg.ToolMeta("secret_revoke")
 	if !ok {
-		t.Fatal("http_request schema missing")
+		t.Fatal("secret_revoke schema missing")
 	}
 	base := map[string]any{"url": "https://example.test", "method": "POST"}
 	for _, body := range []any{map[string]any{"ok": true}, []any{"one", "two"}} {
@@ -405,13 +405,13 @@ func TestValidateCallArgumentsIntrospectionConflictKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSchemaDir: %v", err)
 	}
-	meta, ok := cfg.ToolMeta("http_request")
+	meta, ok := cfg.ToolMeta("secret_revoke")
 	if !ok {
-		t.Fatal("http_request schema missing")
+		t.Fatal("secret_revoke schema missing")
 	}
 
-	args := map[string]any{"method": "POST", "url": "https://example.com", "body_text": "a", "body_json": map[string]any{"a": 1}}
-	reject := tools.ValidateCallArguments("http_request", args, meta.ArgsSchema, tools.ToolContext{})
+	args := map[string]any{"reference": "{{paintedwolf-secret:a}}", "variable": "TOKEN"}
+	reject := tools.ValidateCallArguments("secret_revoke", args, meta.ArgsSchema, tools.ToolContext{})
 	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("expected TOOL_ARGS_INVALID, got: %#v", reject)
 	}

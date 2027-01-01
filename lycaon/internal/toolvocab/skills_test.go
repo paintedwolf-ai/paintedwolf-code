@@ -269,17 +269,17 @@ func TestSkillMutatingCommandFormsNeedCommandMutation(t *testing.T) {
 func TestUnreachableNamesCommandForms(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, []sandbox.ToolProfile{{ID: "stock"}}, toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	corpus := "Run `sed -i s/OLD/NEW/ FILE`, `markdown-it`, and `restore_version`."
+	corpus := "Run `sed -i s/OLD/NEW/ FILE` and `restore_version`."
 	for _, tc := range []struct {
 		name      string
 		reachable map[string]bool
 		want      []string
 	}{
-		{"nothing", nil, []string{"markdown-it", "restore_version", "sed"}},
+		{"nothing", nil, []string{"restore_version", "sed"}},
 		{"command only", map[string]bool{"command": true}, []string{"restore_version", "sed"}},
 		{"command mutation", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}, []string{"restore_version"}},
 		{"restore tool", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true, "restore_version": true}, nil},
-		{"restore tool without command", map[string]bool{"restore_version": true}, []string{"markdown-it", "sed"}},
+		{"restore tool without command", map[string]bool{"restore_version": true}, []string{"sed"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := toolvocab.UnreachableNames(catalog, corpus, tc.reachable)
@@ -314,9 +314,9 @@ func TestUnreachableNamesCommandForms(t *testing.T) {
 func TestUnreachableNamesFlagInvocations(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, []sandbox.ToolProfile{{ID: "stock"}}, toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	corpus := "Read it with `markdown-it --help`, then write the key with `yq -i --arg v '<ref>' '.k = $v' FILE`."
+	corpus := "Write the key with `yq -i --arg v '<ref>' '.k = $v' FILE`."
 	nothing := toolvocab.UnreachableNames(catalog, corpus, nil)
-	if strings.Join(nothing, ",") != "markdown-it,yq" {
+	if strings.Join(nothing, ",") != "yq" {
 		t.Fatalf("nothing held: %v", nothing)
 	}
 	held := toolvocab.UnreachableNames(catalog, corpus, map[string]bool{"command": true, toolcontract.ReachCommandMutation: true})

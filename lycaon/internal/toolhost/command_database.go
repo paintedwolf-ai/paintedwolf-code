@@ -327,7 +327,7 @@ func incompleteReasons(result shell.Result) string {
 	if len(reasons) == 0 {
 		return ""
 	}
-	return " records_incomplete_reason=" + strings.Join(reasons, ",")
+	return fmt.Sprintf(" records_incomplete_reason=%s", strings.Join(reasons, ","))
 }
 
 // databaseBroker is shared by managed command and Portable Python. It binds the

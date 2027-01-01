@@ -136,7 +136,7 @@ func EditorDocumentPathsAt(ctx context.Context, database DBTX, place EditorPlace
 
 // editorDocumentsAt lists the documents at or below a place, in order of path.
 func editorDocumentsAt(ctx context.Context, database DBTX, place EditorPlace) ([]placedEditorDocument, error) {
-	rows, err := database.QueryContext(ctx, `SELECT id, path, revision, `+UnsavedEditorText+` FROM editor_documents
+	rows, err := database.QueryContext(ctx, `SELECT id, path, revision, (`+UnsavedEditorText+` OR diverged=1) FROM editor_documents
  WHERE project_id=? AND branch_id=? AND root_id=? ORDER BY path`, place.ProjectID, place.BranchID, place.RootID)
 	if err != nil {
 		return nil, err

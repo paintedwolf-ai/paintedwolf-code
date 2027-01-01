@@ -91,3 +91,41 @@ func TestAWatchedCommandsEndIsShownOnce(t *testing.T) {
 		}
 	}
 }
+
+// The message that shows a command's end settles the watch the command was
+// handed off with, but not while a later end of the same command is still owed.
+func TestAShownEndSettlesTheHandedOffWatch(t *testing.T) {
+	const handle = "cmd-1"
+	ctx := t.Context()
+	database := testdbfixture.Open(t, "handed-off-commands.db")
+	testdbseed.InsertSession(t, database, "chat", testdbseed.DefaultProjectID)
+	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	store := NewStore(database, testutil.NewFakeClock(now), ProjectRootAuthority(database))
+	owner := SessionOwner("chat")
+	owner.ProjectID = testdbseed.DefaultProjectID
+	inTx := func(run func(*sql.Tx) error) {
+		t.Helper()
+		testutil.FailErr(t, "change owed results", db.InTx(ctx, database, db.New(database), nil, func(_ *db.Queries, tx *sql.Tx) error { return run(tx) }))
+	}
+	handoff, err := store.HandoffDerivedCommand(ctx, owner, Authority{}, handle, 0)
+	testutil.FailErr(t, "hand off command", err)
+	for attempt := range int64(2) {
+		inTx(func(tx *sql.Tx) error {
+			return owedresults.OpenProcessTx(ctx, tx, owner.SessionID, handle, attempt+1, now)
+		})
+	}
+	_, err = store.RecordProcessDone(ctx, owner.SessionID, ProcessCompletionFact{Handle: handle, OccurrenceID: "end", Outcome: awaitstore.OutcomeSatisfied})
+	testutil.FailErr(t, "record end", err)
+	for attempt, pending := range []int{1, 0} {
+		inTx(func(tx *sql.Tx) error {
+			_, err := owedresults.CloseTx(ctx, tx, owner.SessionID, owedresults.ClosedByOpening, "message",
+				[]owedresults.Occurrence{{Kind: owedresults.KindProcess, SourceID: handle, Attempt: int64(attempt) + 1}})
+			return err
+		})
+		view, err := store.Inspect(ctx, owner, handoff.WatchHandle)
+		testutil.FailErr(t, "inspect watch", err)
+		if view.PendingMatches != pending {
+			t.Fatalf("after attempt %d was shown the watch has %d ends to tell, want %d", attempt+1, view.PendingMatches, pending)
+		}
+	}
+}

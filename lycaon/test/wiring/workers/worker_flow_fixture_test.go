@@ -47,6 +47,20 @@ func openWorkerFlow(t *testing.T, state, name, sessionID string, beforeSession .
 	var h *wiring.Harness
 	scripts := wiring.NewQueuedWorkerScripts()
 	h = wiring.BuildForTestAt(t, state, wiring.WithLLMClient(scripts.Mock(&h)), wiring.WithoutCoordinatorLoop())
+	f := reopenedWorkerFlow(t, h, name, sessionID, beforeSession...)
+	f.scripts = scripts
+	return f
+}
+
+// workerFlowOn is newWorkerFlow on a host whose model the test answers for.
+func workerFlowOn(t *testing.T, h *wiring.Harness, name string, beforeSession ...func(string)) *workerFlow {
+	t.Helper()
+	return reopenedWorkerFlow(t, h, name, "", beforeSession...)
+}
+
+// reopenedWorkerFlow works in the chat sessionID, or in a new one without it.
+func reopenedWorkerFlow(t *testing.T, h *wiring.Harness, name, sessionID string, beforeSession ...func(string)) *workerFlow {
+	t.Helper()
 	off := false
 	testutil.FailErr(t, "disable scanners", h.Boards.Snapshot.SecurityScanners.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &off}))
 	ctx := h.OwnerCtx(t, t.Context())
@@ -68,7 +82,7 @@ func openWorkerFlow(t *testing.T, state, name, sessionID string, beforeSession .
 		testutil.FailErr(t, "reopen session", err)
 	}
 	return &workerFlow{
-		t: t, h: h, scripts: scripts, sess: sess, dir: dir, ctx: ctx,
+		t: t, h: h, sess: sess, dir: dir, ctx: ctx,
 		actor: workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID},
 		call:  h.CoordinatorToolContext(t, ctx, sess, dir),
 	}

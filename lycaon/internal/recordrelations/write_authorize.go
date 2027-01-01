@@ -75,6 +75,8 @@ const (
 	// A service refuses a changed worker that is gone, and a bound below zero.
 	ReasonWorkerNotFound      WriteRefusalReason = "worker_not_found"
 	ReasonInvalidResultsAhead WriteRefusalReason = "invalid_results_ahead"
+	// ReasonPathOutsideFolders is a path that names no file in a project folder.
+	ReasonPathOutsideFolders WriteRefusalReason = "path_outside_folders"
 )
 
 // WriteAttempt is one row a statement wants to write. Policy lives on Reach;

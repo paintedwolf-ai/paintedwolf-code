@@ -44,7 +44,7 @@ func TestDatabaseDraftHistoryPinsBothSides(t *testing.T) {
 	write("tracked.py", "def disk(): return 3\n")
 	tc := testfixture.Context(root)
 	tc.Identity.ProjectID = "p"
-	tc.Source.EditorDocuments = &databaseDrafts{drafts: map[string]tools.EditorDocumentText{"tracked.py": {ID: "edit", Path: "tracked.py", RootID: "r1", Revision: 4, Text: "def draft(): return 4\n", Dirty: true}}}
+	tc.Source.EditorDocuments = &databaseDrafts{drafts: map[string]tools.EditorDocumentText{"tracked.py": {ID: "edit", Path: "tracked.py", RootID: "r1", Revision: 4, Text: "def draft(): return 4\n"}}}
 	v, src, _ := scopedSource(t, root, tc)
 	filter := v.Scope.Filter
 	v.Scope.Filter = func(path string, dir bool) bool {

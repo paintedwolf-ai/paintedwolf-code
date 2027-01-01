@@ -81,12 +81,12 @@ func rewindDocumentIssues(docs []*Document, files []sourceledger.RewindFile) []s
 	for _, d := range docs {
 		f, ok := selected[d.ID]
 		if !ok {
-			if d.Dirty && rewindMovesOnto(files, d) {
+			if d.holdsUnsavedText() && rewindMovesOnto(files, d) {
 				issues = append(issues, sourceledger.RewindIssue{RootID: d.RootID, Path: d.Path, Code: "document_has_unsaved_changes"})
 			}
 			continue
 		}
-		if d.Dirty || d.Diverged || (f.DocumentID != "" && (f.DocumentID != d.ID || f.DocumentRevision != d.Revision)) {
+		if d.holdsUnsavedText() || d.Diverged || (f.DocumentID != "" && (f.DocumentID != d.ID || f.DocumentRevision != d.Revision)) {
 			issues = append(issues, sourceledger.RewindIssue{RootID: d.RootID, Path: d.Path, Code: "document_has_unsaved_changes"})
 		}
 	}

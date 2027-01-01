@@ -2,7 +2,6 @@ package toolcontract
 
 import (
 	"maps"
-	"regexp"
 	"slices"
 	"sync"
 )
@@ -73,16 +72,11 @@ func DeniedCommandMarks(held map[string]bool, effects CommandEffects, isDenied f
 	return out
 }
 
-// namedForm matches backticked hyphenated command forms, which plain identifier
-// scanners cannot see because their character class omits hyphens.
-var namedForm = regexp.MustCompile("`([a-z][a-z0-9_]*-[a-z0-9_-]*)(?:`|[ \t]*\\(|[ \t]+--)")
-
 // CommandReach is the command language reach tables built from one catalog.
 type CommandReach struct {
 	commands       map[string]bool
 	specs          map[string]CommandSpecification
 	identities     map[string][]string
-	forms          map[string]bool
 	retired        map[string][]string
 	aliasForm      map[string]string
 	commandAliases map[string][]string
@@ -144,7 +138,6 @@ func newCommandReach(language LanguageCatalog, identities map[string][]string) (
 		commands:       map[string]bool{},
 		specs:          map[string]CommandSpecification{},
 		identities:     map[string][]string{},
-		forms:          map[string]bool{},
 		retired:        map[string][]string{},
 		aliasForm:      map[string]string{},
 		commandAliases: map[string][]string{},
@@ -170,18 +163,8 @@ func newCommandReach(language LanguageCatalog, identities map[string][]string) (
 			continue
 		}
 		out.retired[disposition.Tool] = disposition.CommandForms
-		for _, form := range disposition.CommandForms {
-			out.admitForm(form)
-		}
 	}
 	return out, nil
-}
-
-func (t *CommandReach) admitForm(form string) {
-	t.forms[form] = true
-	for _, alias := range t.commandAliases[form] {
-		t.forms[alias] = true
-	}
 }
 
 // HeldCommandEffects is the effect set a held set's marks stand for, the
@@ -306,22 +289,4 @@ func DeclaredCommandPrograms() []string {
 func IsDeclaredCommandProgram(name string) bool {
 	lang, err := loadCommandReachTables()
 	return err == nil && lang.commands[name]
-}
-
-// HyphenatedCommandFormsIn returns the declared hyphenated command forms,
-// including declared aliases of those forms, named as backticked invocations in
-// corpus.
-func HyphenatedCommandFormsIn(corpus string) []string {
-	lang, err := loadCommandReachTables()
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, m := range namedForm.FindAllStringSubmatch(corpus, -1) {
-		name := m[1]
-		if lang.forms[name] {
-			out = append(out, name)
-		}
-	}
-	return out
 }

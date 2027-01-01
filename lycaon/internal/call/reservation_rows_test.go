@@ -163,7 +163,7 @@ func TestReservationRowsMatchTheHoldsOfWrites(t *testing.T) {
 		if writeErr != nil {
 			refused++
 			var invalid *recordrelations.RequestInvalidError
-			if !errors.Is(writeErr, call.ErrPathEscape) || !errors.As(rowErr, &invalid) || invalid.Reason != call.ErrPathEscape.Error() {
+			if !errors.Is(writeErr, call.ErrPathEscape) || !errors.As(rowErr, &invalid) || invalid.Reason != string(recordrelations.ReasonPathOutsideFolders) {
 				t.Fatalf("%s: write refused with %v, row with %v", job, writeErr, rowErr)
 			}
 		}

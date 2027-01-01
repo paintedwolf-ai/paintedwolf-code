@@ -127,9 +127,17 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 	if !slices.Equal(gotCallable["admitted_stream_edit_forms"].([]string), []string{"sed", "awk"}) {
 		t.Fatalf("admitted_stream_edit_forms = %v", gotCallable["admitted_stream_edit_forms"])
 	}
-	if !slices.Equal(gotCallable["admitted_secret_config_forms"].([]string), []string{"sed -i 's/OLD/KEY=<reference>/' FILE"}) ||
-		gotCallable["secret_external_command_admitted"] != true {
-		t.Fatalf("secret facts = %v / %v", gotCallable["admitted_secret_config_forms"], gotCallable["secret_external_command_admitted"])
+	// A program known only by name is not known to write in place.
+	if len(gotCallable["admitted_secret_config_forms"].([]string)) != 0 || gotCallable["secret_yq_edit_call"] != "" ||
+		gotCallable["command_yq_edit_reachable"] != false || gotCallable["secret_external_command_admitted"] != true {
+		t.Fatalf("secret facts without write modes = %+v", gotCallable)
+	}
+	gotWriting := assemble(callableReq.WithProgramTable(toolreach.NewProgramTable(
+		map[string]bool{"sed": true, "yq": true}, map[string]map[string]bool{"sed": {"-i": true}, "yq": {"-i": true}})))
+	if !slices.Equal(gotWriting["admitted_secret_config_forms"].([]string), []string{"sed -i 's/OLD/KEY=<reference>/' FILE"}) ||
+		gotWriting["secret_yq_edit_call"] != "yq -i --arg value '<reference>' '.key = $value' FILE" ||
+		gotWriting["command_yq_edit_reachable"] != true || gotWriting["secret_external_command_admitted"] != false {
+		t.Fatalf("secret facts with write modes = %+v", gotWriting)
 	}
 	if gotCallable["archive_unzip_stream_call"] != "unzip -p ARCHIVE.zip MEMBER" ||
 		gotCallable["archive_tar_list_call"] != "tar -t -f ARCHIVE.tar" ||

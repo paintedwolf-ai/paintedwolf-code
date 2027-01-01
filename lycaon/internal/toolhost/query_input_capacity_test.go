@@ -17,8 +17,8 @@ func TestCommandWholeFileQueryEditsUseDeclaredCapacity(t *testing.T) {
 	memory := observedProgramMemory(t, env)
 	chunk := bytes.Repeat([]byte{' '}, 1<<20)
 	body := "{\"x\":1}\n"
-	// The command's 64 MiB hold the text an edit reads and the one it writes.
-	for _, size := range []int{16, 31} {
+	// An edit holds its text, its tree and the text it writes in the command's 64 MiB.
+	for _, size := range []int{4, 12} {
 		path := filepath.Join(env.Dir, "near.json")
 		file, err := os.Create(path)
 		testutil.FailErr(t, "os.Create failed", err)
