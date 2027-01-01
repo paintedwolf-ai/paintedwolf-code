@@ -23,6 +23,7 @@ type ToolOutputEnricher struct {
 	mu                      sync.Mutex
 	lastProgressState       map[string]string
 	lastWorkflowProgressKey map[string]string
+	lastGateNotice          map[string]string
 }
 
 type EnrichInput struct {
@@ -58,6 +59,7 @@ func NewToolOutputEnricher(hints *HintConfig, gateFeedback *feedback.GateFeedbac
 		nextSteps:               nextSteps,
 		lastProgressState:       make(map[string]string),
 		lastWorkflowProgressKey: make(map[string]string),
+		lastGateNotice:          make(map[string]string),
 	}
 }
 
@@ -73,6 +75,7 @@ func (e *ToolOutputEnricher) ForgetSession(sessionID string) {
 	e.mu.Lock()
 	delete(e.lastProgressState, sessionID)
 	delete(e.lastWorkflowProgressKey, sessionID)
+	delete(e.lastGateNotice, sessionID)
 	e.mu.Unlock()
 }
 
@@ -186,6 +189,8 @@ func (e *ToolOutputEnricher) appendSpecProgressBannerIfNeeded(ctx context.Contex
 	}))
 }
 
+// appendWorkflowGateBanner says what the phase still needs, and says it again
+// only when that has changed.
 func (e *ToolOutputEnricher) appendWorkflowGateBanner(ctx context.Context, in EnrichInput, acc *enrichAccumulator) bool {
 	leaves := feedback.ActionableFailedLeaves(in.Workflow.FailedLeaves)
 	if e == nil || len(leaves) == 0 {
@@ -198,6 +203,13 @@ func (e *ToolOutputEnricher) appendWorkflowGateBanner(ctx context.Context, in En
 			"phase":   in.Workflow.CurrentPhase,
 			"blocked": strings.Join(leaves, ","),
 		})
+	}
+	e.mu.Lock()
+	said := e.lastGateNotice[in.SessionID] == msg
+	e.lastGateNotice[in.SessionID] = msg
+	e.mu.Unlock()
+	if said {
+		return false
 	}
 	return acc.raise(policycode.WorkflowGateBlocked, msg)
 }

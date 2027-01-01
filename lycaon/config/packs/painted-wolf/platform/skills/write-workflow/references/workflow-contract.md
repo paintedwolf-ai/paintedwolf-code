@@ -47,7 +47,7 @@ An explicitly authored bundled-only predicate such as `plan_stub_valid` produces
 
 ## Leaveability (host facts)
 
-The coordinator leaves a phase, gives a verdict and plans workers with rows in the session records, so the surface needs `command` for each of these. A file that names a retired workflow tool in `coordinator_surface` still loads; the host reads the name as `command` with the permission for that row.
+The coordinator leaves a phase, gives a verdict and plans workers with rows in the session records, so the surface needs `command` for each of these.
 
 | Host fact | Required tools on the resolved surface |
 |---|---|
