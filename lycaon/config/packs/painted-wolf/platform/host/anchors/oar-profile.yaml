@@ -1539,25 +1539,7 @@ host_facts:
  - name: paintedwolf.workspace_image_supported
    type: bool
    diagnostic: true
- - name: paintedwolf.recall_widen_invalid
-   type: bool
-   diagnostic: true
- - name: paintedwolf.recall_allowed_fields
-   type: list<string>
-   diagnostic: true
  - name: paintedwolf.recall_query_time_invalid
-   type: bool
-   diagnostic: true
- - name: paintedwolf.recall_history_mode_invalid
-   type: bool
-   diagnostic: true
- - name: paintedwolf.recall_history_bounds_invalid
-   type: bool
-   diagnostic: true
- - name: paintedwolf.recall_history_body_missing
-   type: bool
-   diagnostic: true
- - name: paintedwolf.recall_history_search_invalid
    type: bool
    diagnostic: true
  - name: paintedwolf.render_total_exceeded
@@ -2084,24 +2066,6 @@ host_facts:
  - name: paintedwolf.progress_failed_checks
    type: int
    diagnostic: true
- - name: paintedwolf.plan_item_added
-   type: bool
-   diagnostic: true
- - name: paintedwolf.plan_item_removed
-   type: bool
-   diagnostic: true
- - name: paintedwolf.plan_item_moved
-   type: bool
-   diagnostic: true
- - name: paintedwolf.plan_item_relabeled
-   type: bool
-   diagnostic: true
- - name: paintedwolf.plan_item_reopened
-   type: bool
-   diagnostic: true
- - name: paintedwolf.plan_check_changed
-   type: bool
-   diagnostic: true
  - name: paintedwolf.unmet_criteria
    type: list<string>
    diagnostic: true
@@ -2519,15 +2483,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.max_rows
    type: int
-   diagnostic: true
- - name: paintedwolf.unknown_ids
-   type: list<string>
-   diagnostic: true
- - name: paintedwolf.unknown_handles
-   type: list<string>
-   diagnostic: true
- - name: paintedwolf.changed_ids
-   type: list<string>
    diagnostic: true
  - name: paintedwolf.unaccounted_handles
    type: list<string>
