@@ -279,7 +279,7 @@ var gitListingStreams = []invariants.Invariant{{
 					}
 					checked++
 					if reason := forbiddenBufferedGitListing(tokens); reason != "" {
-						r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s must stream via gitexec.RunLines, gitexec.RunRecords, or gitexec.RunTo", reason)
+						r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "%s must stream via gitexec.RunLines, gitexec.RunRecords, or gitexec.RunTo", reason)
 					}
 				}, gitRun)
 			})
