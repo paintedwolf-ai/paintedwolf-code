@@ -42,7 +42,7 @@ func RenderCommandJobsBlock(
 // which kinds are present, so each sentence is conditioned on its own state.
 func commandJobsVars(jobs []bgprocess.JobSnapshot, now time.Time) map[string]any {
 	rows := make([]map[string]any, 0, len(jobs))
-	running, exited, watched, unwatchedWait := false, false, false, false
+	running, exited := false, false
 	for _, job := range jobs {
 		row := map[string]any{"handle": job.Handle, "origin_tool": job.OriginTool, "exited": job.Exited}
 		if len(job.Stages) > 0 {
@@ -62,20 +62,12 @@ func commandJobsVars(jobs []bgprocess.JobSnapshot, now time.Time) map[string]any
 		if job.Timeout > 0 {
 			row["deadline_in"] = max(job.StartedAt.Add(job.Timeout).Sub(now).Round(time.Second), 0).String()
 		}
-		if wh := strings.TrimSpace(job.WatchHandle); wh != "" {
-			row["watch_handle"] = wh
-			watched = true
-		} else {
-			unwatchedWait = true
-		}
 		rows = append(rows, row)
 	}
 	return map[string]any{
-		"jobs":               rows,
-		"has_running":        running,
-		"has_exited":         exited,
-		"has_watched":        watched,
-		"has_unwatched_wait": unwatchedWait,
+		"jobs":        rows,
+		"has_running": running,
+		"has_exited":  exited,
 	}
 }
 
