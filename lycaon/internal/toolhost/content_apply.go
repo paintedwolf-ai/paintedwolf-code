@@ -305,7 +305,7 @@ func (r *preparedContentReview) ApproveText(ctx context.Context, before *string,
 			return tctx.Effects.Secrets.RestoreReviewed(final, stringOrEmpty(before), after)
 		}
 	}
-	final, err := r.requestApproval(ctx, maskedBefore, maskedAfter, false, tctx)
+	final, err := r.requestApproval(ctx, hitl.ContentApplyPayload{Before: maskedBefore, After: maskedAfter}, tctx)
 	if err != nil {
 		return "", err
 	}
@@ -315,39 +315,29 @@ func (r *preparedContentReview) ApproveText(ctx context.Context, before *string,
 	return tctx.Effects.Secrets.RestoreReviewed(final.FinalAfter, stringOrEmpty(before), after)
 }
 
-func (r *preparedContentReview) ApproveRemoval(ctx context.Context, before *string, tctx tools.ToolContext) error {
-	var maskedBefore *string
-	if before != nil {
-		mb := tctx.Effects.Secrets.ReferenceEchoes(*before)
-		maskedBefore = &mb
-	} else {
-		note := "Binary or non-text file"
-		maskedBefore = &note
+// ApproveWhole blocks until the person decides a change whose content has no
+// comparison. It returns nil only when these exact bytes may land. The same
+// bytes are asked about once in an invocation.
+func (r *preparedContentReview) ApproveWhole(ctx context.Context, change hitl.UncomparedContent, tctx tools.ToolContext) error {
+	if change.BeforeSHA256 == change.AfterSHA256 || tctx.UncomparedDecision(r.resolved.Abs, change.BeforeSHA256, change.AfterSHA256) {
+		return nil
 	}
-	_, err := r.requestApproval(ctx, maskedBefore, "", true, tctx)
-	return err
+	if _, err := r.requestApproval(ctx, hitl.ContentApplyPayload{Uncompared: &change}, tctx); err != nil {
+		return err
+	}
+	tctx.RecordUncomparedApproval(r.resolved.Abs, change.BeforeSHA256, change.AfterSHA256)
+	return nil
 }
 
-func (r *preparedContentReview) ApproveBinary(ctx context.Context, beforeSummary *string, afterSummary string, tctx tools.ToolContext) error {
-	_, err := r.requestApproval(ctx, beforeSummary, afterSummary, true, tctx)
-	return err
-}
-
-func (r *preparedContentReview) requestApproval(ctx context.Context, before *string, after string, wholeOnly bool, tctx tools.ToolContext) (*hitl.ContentApplyResolve, error) {
+// requestApproval asks about the content of payload, which the file, the tool
+// and the workflow under review complete.
+func (r *preparedContentReview) requestApproval(ctx context.Context, payload hitl.ContentApplyPayload, tctx tools.ToolContext) (*hitl.ContentApplyResolve, error) {
 	if r.unread != nil {
 		return nil, r.unread
 	}
 	path := r.resolved.DisplayPath
-	payload := &hitl.ContentApplyPayload{
-		Tool:       r.tool,
-		ToolCallID: tctx.Identity.ToolCallID,
-		Path:       path,
-		Before:     before,
-		After:      after,
-		Target:     reviewTarget(tctx, r.resolved),
-		Workflow:   r.workflow,
-		WholeOnly:  wholeOnly,
-	}
+	payload.Tool, payload.ToolCallID, payload.Path = r.tool, tctx.Identity.ToolCallID, path
+	payload.Target, payload.Workflow = reviewTarget(tctx, r.resolved), r.workflow
 	resp, err := r.service.Mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
 		SessionID:    tctx.Identity.SessionID,
 		Kind:         api.CheckpointKindContentApply,
@@ -377,16 +367,11 @@ func (r *preparedContentReview) requestApproval(ctx context.Context, before *str
 	case api.ContentApplyReject:
 		reject := &toolrejection.ToolReject{
 			Code: policycode.ContentApplyRejected,
-			Data: map[string]any{"path": filepath.ToSlash(strings.TrimSpace(path))},
+			Data: map[string]any{"path": filepath.ToSlash(strings.TrimSpace(payload.Path))},
 		}
 		reject = toolrejection.WithUserGuidance(reject, final.ContentResult.Guidance)
 		return nil, reject
-	case api.ContentApplyApprove:
-		return final.ContentResult, nil
-	case api.ContentApplyApprovePartial:
-		if wholeOnly {
-			return nil, hitl.ErrContentApplySelectionInvalid
-		}
+	case api.ContentApplyApprove, api.ContentApplyApprovePartial:
 		return final.ContentResult, nil
 	default:
 		return nil, fmt.Errorf("%s", hitl.ErrContentApplyUnresolved)

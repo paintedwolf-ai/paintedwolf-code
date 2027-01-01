@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/readcaps"
 )
 
 type finishedFile struct {
@@ -101,6 +102,52 @@ func TestCommandOutputLandsTheSameInOpenAndClosedFiles(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Bytes that no document can hold land on a saved file whether or not it is
+// open, and are refused where they would take unsaved text away.
+func TestCommandOutputWithoutTextLandsOnSavedFiles(t *testing.T) {
+	outputs := map[string]string{"binary": "\x00\x01\xff", "large": strings.Repeat("0123456789abcde\n", readcaps.MaxMutationBytes/16+1)}
+	for _, state := range []string{"saved", "unsaved", "typed during the write"} {
+		for kind, output := range outputs {
+			for _, adds := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/append=%v", state, kind, adds), func(t *testing.T) {
+					const name, text = "a.txt", "old\n"
+					f := newRevisionFixture(t, map[string]string{name: text})
+					if state == "unsaved" {
+						f.personTypes(t, t.Context(), name, "typed\n")
+					}
+					f.tctx.Files.FileChangeReview = func(ctx context.Context, _ []tools.FileChange) error {
+						if state == "typed during the write" {
+							f.personTypes(t, ctx, name, "typed\n")
+						}
+						return nil
+					}
+					destination, err := f.revisions.CaptureDestination(t.Context(), f.tctx, name)
+					testutil.FailErr(t, "capture", err)
+					_, err = f.write.Apply(t.Context(), native.WriteInput{Path: name, Exact: true, Append: adds, Source: strings.NewReader(output), SourceBytes: int64(len(output)),
+						Admission: native.WriteExecutionPinned, Destination: destination}, f.tctx)
+					want := output
+					if adds {
+						want = text + output
+					}
+					if state != "saved" {
+						want = text
+					}
+					if (err == nil) != (state == "saved") || f.disk(t, name) != want {
+						t.Fatalf("the write returned %v and left %d bytes, want %d", err, len(f.disk(t, name)), len(want))
+					}
+					if state == "saved" {
+						return
+					}
+					doc, open, err := f.adapter.OpenDocument(t.Context(), f.project.ID, f.project.SourceBranch, f.rootID, name)
+					if err != nil || !open || doc.Text != "typed\n" {
+						t.Fatalf("the unsaved text is %+v, %v", doc, err)
+					}
+				})
+			}
+		}
 	}
 }
 

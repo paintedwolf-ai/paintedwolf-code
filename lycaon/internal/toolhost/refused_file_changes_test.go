@@ -780,7 +780,7 @@ func TestUnreadReviewRefusesOnlyAChange(t *testing.T) {
 		t.Errorf("unchanged text: %q, %v", got, err)
 	}
 	_, changed := prepared.ApproveText(t.Context(), &before, "other\n", tctx)
-	for name, err := range map[string]error{"text": changed, "removal": prepared.ApproveRemoval(t.Context(), &before, tctx)} {
+	for name, err := range map[string]error{"text": changed, "whole": prepared.ApproveWhole(t.Context(), hitl.UncomparedContent{BeforeSHA256: "old", AfterSHA256: "new"}, tctx)} {
 		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.WorkflowReviewUnread {
 			t.Errorf("%s: %v", name, err)
 		}
