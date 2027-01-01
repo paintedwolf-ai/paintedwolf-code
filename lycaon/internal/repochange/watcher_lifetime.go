@@ -54,7 +54,7 @@ func (l *streamLifetimes) acquire() func(context.Context) error {
 			}
 			l.Unlock()
 			if retired != nil {
-				retired.CloseAll()
+				retired.retire()
 			}
 		})
 		if retired == nil {

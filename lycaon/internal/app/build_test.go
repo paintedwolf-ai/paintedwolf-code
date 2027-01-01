@@ -160,7 +160,7 @@ func TestBuildSucceedsWithoutMockOrProviders(t *testing.T) {
 	cfg := testBuildConfig(t, configlayout.FindModuleRoot())
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "Build failed", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 }
 
 func TestBuildWithSeparateStoreDirectorySupportsWorkers(t *testing.T) {
@@ -171,7 +171,7 @@ func TestBuildWithSeparateStoreDirectorySupportsWorkers(t *testing.T) {
 	cfg := testBuildConfig(t, configlayout.FindModuleRoot())
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "Build failed", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 
 	if app.Server == nil || app.DB == nil || app.Sessions == nil || app.Workflows == nil {
 		t.Fatalf("ServeApp = %+v", app)
@@ -208,7 +208,7 @@ func TestBuildPreservesExplicitSessionLimits(t *testing.T) {
 	cfg.TestSessionLimits = &limits
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "build with explicit session limits", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 	testdbseed.InsertProjectRoot(t, app.DB, testdbseed.DefaultProjectID, t.TempDir())
 	sess, err := app.Sessions.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session with explicit limits", err)
@@ -351,7 +351,7 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	cfg := testBuildConfig(t, configlayout.FindModuleRoot())
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "build app", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 
 	store, ok := app.DB.(*db.Store)
 	if !ok {
