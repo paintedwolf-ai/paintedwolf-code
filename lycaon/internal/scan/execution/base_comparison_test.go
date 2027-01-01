@@ -37,7 +37,7 @@ func TestBaseComparisonAvailabilityPreservesCurrentFindings(t *testing.T) {
 			entries, err := snapshots.EntriesUnder(ctx, base.ID, root, ".")
 			testutil.FailErr(t, "read base", err)
 			scanner := &scantest.MockScanner{Result: &scanoutput.Result{ScannedPaths: []string{"a.go", "b.go"}}}
-			runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, database: store.DB(), Snapshots: snapshots, Registry: &scantest.MockRegistry{Scanner: scanner}, DataDir: t.TempDir()}
+			runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, Snapshots: snapshots, Registry: &scantest.MockRegistry{Scanner: scanner}, DataDir: t.TempDir()}
 			if scenario == "cached clean" {
 				runner.cacheFileFindings(ctx, "execution", entries, scanner.Result)
 			}
@@ -68,6 +68,11 @@ func TestBaseComparisonAvailabilityPreservesCurrentFindings(t *testing.T) {
 			before, err := json.Marshal(current)
 			testutil.FailErr(t, "encode current result", err)
 			delta := runner.compareWithBase(ctx, job, scancatalog.ScannerContract{}, current)
+			won, err := store.Runs.MarkComplete(ctx, job, &scanoutput.Result{ScannedPaths: current.ScannedPaths})
+			testutil.FailErr(t, "complete scan", err)
+			if !won {
+				t.Fatal("the scan lost its claim before it completed")
+			}
 			stored, err := store.Reads.Get(ctx, job.ID)
 			testutil.FailErr(t, "read comparison", err)
 			if stored.Delta == nil {
@@ -115,7 +120,7 @@ func TestBaseStagingCancellationDoesNotBecomeUnavailableHistory(t *testing.T) {
 	testutil.FailErr(t, "capture base", err)
 	entries, err := snapshots.EntriesUnder(t.Context(), base.ID, root, ".")
 	testutil.FailErr(t, "read base", err)
-	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, database: store.DB(), Snapshots: snapshots, DataDir: t.TempDir()}
+	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, Snapshots: snapshots, DataDir: t.TempDir()}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	staged, err := runner.stageBaseVersions(ctx, &api.CodeScan{ID: "canceled", CanonicalPath: root}, entries)

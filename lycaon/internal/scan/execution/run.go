@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"sort"
 	"strings"
@@ -150,18 +151,11 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 	}
 	coverage := scanoutput.CoverageForResult(result, job.SourceCaptureQuality, job.SourceAdmissionMode)
 	baseDelta := r.compareWithBase(scanCtx, job, contract, result)
-	if !r.ingestScanResult(ctx, job, worker, result, contract) {
+	findings, ok := r.ingestScanResult(ctx, job, worker, result, contract)
+	if !ok {
 		return
 	}
-	ingested, err := r.reads.Get(ctx, job.ID)
-	if err != nil || ingested == nil {
-		if err == nil {
-			err = fmt.Errorf("scan disappeared before terminal commit")
-		}
-		r.failWithCode(ctx, job, scanbase.FailureCommit, err)
-		return
-	}
-	won, err := r.markCompleteWithAuthority(ctx, job, result, ingested.Findings, result.Warnings, coverage)
+	won, err := r.markCompleteWithAuthority(ctx, job, result, findings, result.Warnings, coverage)
 	if err != nil {
 		r.failWithCode(ctx, job, scanbase.FailureCommit, err)
 		return
@@ -174,15 +168,12 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 	// Finish history and notification with the bounded terminal lifetime.
 	ctx, stopTerminal := terminalCallbackContext(ctx)
 	defer stopTerminal()
-	updated, _ := r.reads.Get(ctx, job.ID)
-	if updated == nil {
-		job.Status = api.CodeScanStatusComplete
-		if result != nil {
-			job.FindingsCount = result.FindingsCount
-		}
+	r.recordFindingHistoryWithBase(ctx, job, result, worker, baseDelta)
+	updated, err := r.reads.Get(ctx, job.ID)
+	if err != nil || updated == nil {
+		slog.WarnContext(ctx, "read completed scan", "scan_id", job.ID, "error", err)
 		updated = job
 	}
-	r.recordFindingHistoryWithBase(ctx, updated, result, worker, baseDelta)
 	r.notifyTerminalForWorker(ctx, updated, worker)
 }
 

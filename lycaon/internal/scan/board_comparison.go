@@ -3,7 +3,6 @@ package scan
 import (
 	"context"
 	"encoding/json"
-	"errors"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -45,19 +44,27 @@ func refreshBoardComparisonsForPath(ctx context.Context, q *db.Queries, series *
 			return err
 		}
 		members := make([]api.CodeScan, 0, len(rows))
+		damagedAssessment := false
 		for _, row := range rows {
 			member, err := scanMetadata(row)
+			if db.IsDamaged(err) {
+				damagedAssessment = true
+				break
+			}
 			if err != nil {
 				return err
 			}
 			members = append(members, member)
+		}
+		if damagedAssessment {
+			continue
 		}
 		var required []string
 		if err := json.Unmarshal([]byte(assessment.RequiredScannersJson), &required); err != nil {
 			return err
 		}
 		isComplete, _, err := assessmentEstablishesAuthority(ctx, q, series, assessment.ID, required, members)
-		if errors.Is(err, ErrCorruptPassRoots) {
+		if db.IsDamaged(err) {
 			continue
 		}
 		if err != nil {

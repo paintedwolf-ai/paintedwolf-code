@@ -348,9 +348,6 @@ func perScanRowFromScan(rec *api.CodeScan, rootID string, full, detailsUnavailab
 		Error:                 rec.Error,
 	}
 	warnings := rec.Warnings
-	if warnings == nil {
-		warnings = scanbase.WarningsFromResult(rec.Result)
-	}
 	row.WarningSummary = scanbase.SummarizeWarnings(warnings)
 	if warnings == nil {
 		row.WarningSummary = rec.WarningSummary

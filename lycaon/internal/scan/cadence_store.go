@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -48,47 +50,56 @@ func (row SeriesRow) WantsDispatch() bool {
 	return row.DesiredPassID != "" || len(row.DesiredPaths) > 0 || row.DesiredTrigger != ""
 }
 
-func seriesFromRow(row db.ScanSeries) SeriesRow {
-	return SeriesRow{
+func seriesFromRow(row db.ScanSeries) (SeriesRow, error) {
+	series := SeriesRow{
 		CanonicalPath: row.CanonicalPath, ScannerID: row.ScannerID,
-		Categories:     parseSeriesCategories(row.CategoriesJson),
-		DesiredPassID:  row.DesiredPassID,
-		DesiredPaths:   parseSeriesPaths(row.DesiredPathsJson),
-		DesiredTrigger: api.ScanTrigger(row.DesiredTrigger),
-		DirtySinceAt:   parseCadenceTime(row.DirtySinceAt), DueAt: parseCadenceTime(row.DueAt),
-		MaxDueAt: parseCadenceTime(row.MaxDueAt), DispatchToken: row.DispatchToken,
-		ClaimHeartbeatAt: parseCadenceTime(row.ClaimHeartbeatAt),
-		DispatchPassID:   row.DispatchPassID,
-		DispatchPaths:    parseSeriesPaths(row.DispatchPathsJson),
-		DispatchTrigger:  api.ScanTrigger(row.DispatchTrigger), ActiveScanID: row.ActiveScanID,
-		LastFileCount: int(row.LastFileCount), LastStartedAt: parseCadenceTime(row.LastStartedAt),
-		LastCompletedAt:                 parseCadenceTime(row.LastCompletedAt),
+		DesiredPassID: row.DesiredPassID, DesiredTrigger: api.ScanTrigger(row.DesiredTrigger),
+		DispatchToken: row.DispatchToken, DispatchPassID: row.DispatchPassID,
+		DispatchTrigger: api.ScanTrigger(row.DispatchTrigger), ActiveScanID: row.ActiveScanID,
+		LastFileCount:                   int(row.LastFileCount),
 		LastSuccessfulScanID:            row.LastSuccessfulScanID,
 		LastCoveredSnapshotID:           row.LastCoveredSnapshotID,
 		LastCoveredExecutionFingerprint: row.LastCoveredExecutionFingerprint,
 		OwesFromOrder:                   row.OwesFromOrder,
-		UpdatedAt:                       parseCadenceTime(row.UpdatedAt),
 	}
-}
-
-func parseSeriesCategories(raw string) []api.ScanCategory {
-	var categories []api.ScanCategory
-	_ = json.Unmarshal([]byte(raw), &categories)
-	return categories
-}
-
-func parseSeriesPaths(raw string) []string {
-	var paths []string
-	_ = json.Unmarshal([]byte(raw), &paths)
-	return paths
-}
-
-func parseCadenceTime(raw string) time.Time {
-	t, err := db.ParseTime(raw)
-	if err != nil {
-		return time.Time{}
+	for _, field := range []struct {
+		part, raw string
+		target    any
+	}{
+		{"categories", row.CategoriesJson, &series.Categories},
+		{"changed files", row.DesiredPathsJson, &series.DesiredPaths},
+		{"files of the claimed scan", row.DispatchPathsJson, &series.DispatchPaths},
+	} {
+		if field.raw == "" {
+			continue
+		}
+		if err := json.Unmarshal([]byte(field.raw), field.target); err != nil {
+			return SeriesRow{}, damagedSeries(row, field.part, err)
+		}
 	}
-	return t
+	for _, field := range []struct {
+		part, raw string
+		target    *time.Time
+	}{
+		{"first change", row.DirtySinceAt, &series.DirtySinceAt},
+		{"due time", row.DueAt, &series.DueAt},
+		{"latest due time", row.MaxDueAt, &series.MaxDueAt},
+		{"claim time", row.ClaimHeartbeatAt, &series.ClaimHeartbeatAt},
+		{"last start", row.LastStartedAt, &series.LastStartedAt},
+		{"last end", row.LastCompletedAt, &series.LastCompletedAt},
+		{"last update", row.UpdatedAt, &series.UpdatedAt},
+	} {
+		at, err := db.ParseTime(field.raw)
+		if err != nil {
+			return SeriesRow{}, damagedSeries(row, field.part, err)
+		}
+		*field.target = at
+	}
+	return series, nil
+}
+
+func damagedSeries(row db.ScanSeries, part string, err error) error {
+	return fmt.Errorf("schedule of %s for %s, %s: %w: %w", row.ScannerID, row.CanonicalPath, part, db.ErrDamaged, err)
 }
 
 func formatCadenceTime(t time.Time) string {
@@ -119,7 +130,10 @@ func (s *SeriesStore) GetSeries(ctx context.Context, canonicalPath, scannerID st
 	if err != nil {
 		return nil, err
 	}
-	out := seriesFromDB(s, row)
+	out, err := seriesFromDB(s, row)
+	if err != nil {
+		return nil, err
+	}
 	return &out, nil
 }
 
@@ -138,7 +152,11 @@ func listSeriesForPath(ctx context.Context, q *db.Queries, s *SeriesStore, canon
 	}
 	out := make([]SeriesRow, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, seriesFromDB(s, row))
+		series, err := seriesFromDB(s, row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, series)
 	}
 	return out, nil
 }
@@ -160,28 +178,48 @@ func (s *SeriesStore) ScannerIDsForPath(ctx context.Context, projectDir string) 
 	return ids, nil
 }
 
-func (s *SeriesStore) ListScheduledSeries(ctx context.Context) ([]SeriesRow, error) {
+// ScheduledRoot is a project folder with scans to dispatch.
+type ScheduledRoot struct {
+	CanonicalPath string
+	Series        []SeriesRow
+	// Damaged says which schedule of the folder cannot be read.
+	Damaged error
+}
+
+// ScheduledRoots lists the folders with scans to dispatch in path order. A
+// schedule that cannot be read holds up only its own folder.
+func (s *SeriesStore) ScheduledRoots(ctx context.Context) ([]ScheduledRoot, error) {
 	rows, err := s.tx.queries.ListScheduledScanSeries(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]SeriesRow, 0, len(rows))
+	var roots []ScheduledRoot
 	for _, row := range rows {
-		out = append(out, seriesFromDB(s, row))
+		if len(roots) == 0 || roots[len(roots)-1].CanonicalPath != row.CanonicalPath {
+			roots = append(roots, ScheduledRoot{CanonicalPath: row.CanonicalPath})
+		}
+		root := &roots[len(roots)-1]
+		series, err := seriesFromDB(s, row)
+		if err != nil {
+			root.Damaged = errors.Join(root.Damaged, err)
+			continue
+		}
+		root.Series = append(root.Series, series)
 	}
-	return out, nil
+	return roots, nil
 }
 
-func (s *SeriesStore) ListActiveSeries(ctx context.Context) ([]SeriesRow, error) {
+// ActiveScanIDs names the scans that a schedule waits for.
+func (s *SeriesStore) ActiveScanIDs(ctx context.Context) ([]string, error) {
 	rows, err := s.tx.queries.ListActiveScanSeries(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]SeriesRow, 0, len(rows))
+	ids := make([]string, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, seriesFromDB(s, row))
+		ids = append(ids, row.ActiveScanID)
 	}
-	return out, nil
+	return ids, nil
 }
 
 func (s *SeriesStore) SeriesByActiveScan(ctx context.Context, scanID string) (*SeriesRow, error) {
@@ -192,7 +230,10 @@ func (s *SeriesStore) SeriesByActiveScan(ctx context.Context, scanID string) (*S
 	if err != nil {
 		return nil, err
 	}
-	out := seriesFromDB(s, row)
+	out, err := seriesFromDB(s, row)
+	if err != nil {
+		return nil, err
+	}
 	return &out, nil
 }
 

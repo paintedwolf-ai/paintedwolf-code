@@ -428,9 +428,13 @@ func (s *FullPassStore) ReadFullPassRequest(ctx context.Context, id string) (Ful
 	if err := json.Unmarshal([]byte(row.ScannersJson), &scanners); err != nil {
 		return FullPassDraft{}, fmt.Errorf("full pass %s scanners: %w", id, err)
 	}
+	requestedAt, err := db.ParseTime(row.RequestedAt)
+	if err != nil {
+		return FullPassDraft{}, fmt.Errorf("full pass %s request time: %w", id, err)
+	}
 	return FullPassDraft{
 		ID: row.ID, CanonicalPath: row.CanonicalPath, Scanners: scanners,
-		Trigger: api.ScanTrigger(row.Trigger), RequestedAt: parseCadenceTime(row.RequestedAt), StartOrder: row.StartOrder,
+		Trigger: api.ScanTrigger(row.Trigger), RequestedAt: requestedAt, StartOrder: row.StartOrder,
 	}, nil
 }
 
@@ -757,7 +761,10 @@ func hydratePassScanRows(ctx context.Context, qtx *db.Queries, passID string, ro
 	out := make([]api.CodeScan, 0, len(rows))
 	var damaged []error
 	for _, row := range rows {
-		scan := codeScanFromRow(row)
+		scan, err := codeScanFromRow(row)
+		if err != nil {
+			damaged = append(damaged, err)
+		}
 		if _, err := hydrateStoredScan(ctx, qtx, scan, hydrateFindings); err != nil {
 			if !db.IsDamaged(err) {
 				return nil, err

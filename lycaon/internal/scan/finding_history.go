@@ -135,12 +135,14 @@ func (s *FindingStore) FixedFindingsSince(ctx context.Context, canonicalPath, sc
 	out := make([]api.SecurityFinding, 0, len(rows))
 	for i := len(rows) - 1; i >= 0; i-- {
 		var finding api.SecurityFinding
-		if err := json.Unmarshal([]byte(rows[i].FindingJson), &finding); err != nil {
-			continue
+		if err := decodeStored(rows[i].ScanID, "fixed finding", rows[i].FindingJson, &finding); err != nil {
+			return nil, err
 		}
-		if at, err := db.ParseTime(rows[i].ObservedAt); err == nil {
-			finding.History = &api.SecurityFindingHistory{IntroducedAt: at, IntroducedSnapshotID: rows[i].SnapshotID, IntroducedScanID: rows[i].ScanID}
+		at, err := db.ParseTime(rows[i].ObservedAt)
+		if err != nil {
+			return nil, damaged(rows[i].ScanID, "time of a fixed finding", err)
 		}
+		finding.History = &api.SecurityFindingHistory{IntroducedAt: at, IntroducedSnapshotID: rows[i].SnapshotID, IntroducedScanID: rows[i].ScanID}
 		out = append(out, finding)
 	}
 	return out, nil
@@ -160,11 +162,11 @@ func attachFindingHistory(ctx context.Context, q *db.Queries, canonicalPath, sca
 	for _, row := range rows {
 		at, ok := row.IntroducedAt.(string)
 		if !ok {
-			continue
+			return damaged(row.ScanID, "time of a new finding", fmt.Errorf("stored as %T", row.IntroducedAt))
 		}
 		when, err := db.ParseTime(at)
 		if err != nil {
-			continue
+			return damaged(row.ScanID, "time of a new finding", err)
 		}
 		byFingerprint[row.Fingerprint] = api.SecurityFindingHistory{
 			IntroducedAt: when, IntroducedSnapshotID: row.SnapshotID, IntroducedScanID: row.ScanID,
@@ -246,7 +248,7 @@ func (s *FindingStore) IntroducedSince(ctx context.Context, canonicalPaths []str
 		for _, row := range rows {
 			var finding api.SecurityFinding
 			if err := json.Unmarshal([]byte(row.FindingJson), &finding); err != nil {
-				return 0, fmt.Errorf("decode introduced finding %s in %s: %w", row.Fingerprint, canonicalPath, err)
+				return 0, fmt.Errorf("decode introduced finding %s in %s: %w: %w", row.Fingerprint, canonicalPath, db.ErrDamaged, err)
 			}
 			// Lower rank is more severe.
 			if api.FindingLevelRank(finding.Level) <= api.FindingLevelRank(minLevel) {

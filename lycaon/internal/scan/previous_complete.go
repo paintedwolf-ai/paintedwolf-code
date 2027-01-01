@@ -59,15 +59,19 @@ func (s *ReadStore) PreviousComplete(ctx context.Context, latest api.CodeScan, v
 		if err != nil {
 			return err
 		}
-		scans = codeScansFromRows(rows)
-		for index := range scans {
-			w, err := hydrateScanFacts(ctx, qtx, &scans[index])
+		for _, row := range rows {
+			scan, err := scanStateFromRow(row)
+			if err != nil {
+				return err
+			}
+			w, err := hydrateScanFacts(ctx, qtx, scan)
 			if err != nil {
 				return err
 			}
 			if w != nil {
-				workerScan[scans[index].ID] = true
+				workerScan[scan.ID] = true
 			}
+			scans = append(scans, *scan)
 		}
 		return nil
 	})

@@ -76,6 +76,7 @@ func (r *Result) ReadFiles() map[string]bool {
 }
 
 // CoverageForResult combines engine gaps with the structured source admission facts.
+// Every warning is a gap, whatever its kind.
 func CoverageForResult(result *Result, sourceQuality, admissionMode string) api.ScanCoverageStatus {
 	if result == nil {
 		return api.ScanCoverageUnavailable
@@ -83,12 +84,8 @@ func CoverageForResult(result *Result, sourceQuality, admissionMode string) api.
 	if sourceQuality != string(sourcesnapshot.CaptureExact) {
 		return api.ScanCoveragePartial
 	}
-	for _, warning := range result.Warnings {
-		switch warning.Kind {
-		case api.ScanWarningRuleParseError, api.ScanWarningFilePartialParse, api.ScanWarningFilePartialSemantics,
-			api.ScanWarningTargetUnscanned, api.ScanWarningSourceMoved, api.ScanWarningRunUnfinished:
-			return api.ScanCoveragePartial
-		}
+	if len(result.Warnings) > 0 {
+		return api.ScanCoveragePartial
 	}
 	switch sourcesnapshot.AdmissionMode(admissionMode) {
 	case sourcesnapshot.AdmissionScopeBounded:

@@ -33,7 +33,10 @@ func (s *transactions) emitScanTx(ctx context.Context, tx *sql.Tx, id string) er
 	if err != nil {
 		return err
 	}
-	scan := codeScanFromRow(row)
+	scan, err := codeScanFromRow(row)
+	if err != nil {
+		return err
+	}
 	worker, err := hydrateScanFacts(ctx, qtx, scan)
 	if err != nil {
 		return err

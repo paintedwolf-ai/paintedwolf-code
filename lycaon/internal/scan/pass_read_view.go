@@ -206,7 +206,9 @@ func (v *PassReadView) PassesForProject(ctx context.Context, projectID string, o
 	return out, nil
 }
 
-// ScopedScans lists authorized folder scans up to limit from the pinned snapshot.
+// ScopedScans lists authorized folder scans up to limit from the pinned
+// snapshot. It returns the scans it can read beside an UnreadScansError that
+// names the others.
 func (v *PassReadView) ScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error) {
 	projectID = strings.TrimSpace(projectID)
 	rootID = strings.TrimSpace(rootID)
@@ -243,6 +245,7 @@ func (v *PassReadView) ScopedScans(ctx context.Context, projectID, rootID, incar
 		refs = refs[:limit]
 	}
 	out := make([]api.CodeScan, 0, len(refs))
+	var unread *UnreadScansError
 	for _, ref := range refs {
 		row, gErr := qtx.GetCodeScan(ctx, ref.ID)
 		if gErr != nil {
@@ -251,12 +254,19 @@ func (v *PassReadView) ScopedScans(ctx context.Context, projectID, rootID, incar
 			}
 			return nil, false, gErr
 		}
-		scan := codeScanFromRow(row)
-		if _, hErr := hydrateStoredScan(ctx, qtx, scan, hydrateFindings); hErr != nil {
-			return nil, false, hErr
+		scan, rErr := storedScanFromRow(ctx, qtx, row, hydrateFindings)
+		if db.IsDamaged(rErr) {
+			unread = unread.with(ref.ID, rErr)
+			continue
+		}
+		if rErr != nil {
+			return nil, false, rErr
 		}
 		scan.AssessmentID = ref.PassID
 		out = append(out, *scan)
+	}
+	if unread != nil {
+		return out, truncated, unread
 	}
 	return out, truncated, nil
 }
@@ -280,13 +290,14 @@ func (v *PassReadView) ScanByID(ctx context.Context, scanID string) (*api.CodeSc
 	if err != nil {
 		return nil, err
 	}
-	return hydrateStoredScan(ctx, qtx, codeScanFromRow(row), true)
+	return storedScanFromRow(ctx, qtx, row, true)
 }
 
 // SessionScans loads the scans that a session asked for, oldest first, or only
 // the one that scanID names, from the pinned snapshot. A scan has its stored
 // counts, and its findings, without their history, if withFindings names its
-// folder.
+// folder. The scans it can read come beside an UnreadScansError that names the
+// others.
 func (v *PassReadView) SessionScans(ctx context.Context, sessionID, scanID string, withFindings func(canonicalPath string) bool) ([]api.CodeScan, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	scanID = strings.TrimSpace(scanID)
@@ -304,6 +315,7 @@ func (v *PassReadView) SessionScans(ctx context.Context, sessionID, scanID strin
 		return nil, err
 	}
 	out := make([]api.CodeScan, 0, len(states))
+	var unread *UnreadScansError
 	for _, state := range states {
 		if scanID != "" && state.ID != scanID {
 			continue
@@ -312,16 +324,21 @@ func (v *PassReadView) SessionScans(ctx context.Context, sessionID, scanID strin
 		if err != nil {
 			return nil, err
 		}
-		scan, err := hydrateStoredScan(ctx, qtx, codeScanFromRow(row), false)
+		scan, err := storedScanFromRow(ctx, qtx, row, false)
+		if err == nil && scan.DetailPrunedAt == "" && scan.FindingSetID != "" && withFindings(scan.CanonicalPath) {
+			scan.Findings, err = loadFindingEntries(ctx, qtx, scan.FindingSetID)
+		}
+		if db.IsDamaged(err) {
+			unread = unread.with(state.ID, err)
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
-		if scan.DetailPrunedAt == "" && scan.FindingSetID != "" && withFindings(scan.CanonicalPath) {
-			if scan.Findings, err = loadFindingEntries(ctx, qtx, scan.FindingSetID); err != nil {
-				return nil, err
-			}
-		}
 		out = append(out, *scan)
+	}
+	if unread != nil {
+		return out, unread
 	}
 	return out, nil
 }

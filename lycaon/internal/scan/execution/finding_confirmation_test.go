@@ -18,7 +18,7 @@ func TestRunnerConfirmsAbsenceOnlyWithSufficientCoverage(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/%s/%s", prior, target, coverage), func(t *testing.T) {
 					root := ledgerRoot(t)
 					store := ledgerFixture(t, root, "sast", "execution-1")
-					runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, database: store.DB()}
+					runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores}
 					finding := findingstest.Finding("rule-a", api.FindingLevelHigh, "a", "a.go", 1)
 					first := ledgerScan(t, store, "first", root, "sast", api.ScanTargetFull, api.ScanCoverageComplete, finding)
 					first.ExecutionFingerprint = "execution-1"
@@ -58,7 +58,7 @@ func TestRunnerConfirmationPreservesScopeAndReopening(t *testing.T) {
 		t.Run(fmt.Sprintf("empty_scope_%t", emptyScope), func(t *testing.T) {
 			root := ledgerRoot(t)
 			store := ledgerFixture(t, root, "sast", "execution-1")
-			runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, database: store.DB()}
+			runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores}
 			findings := []api.SecurityFinding{
 				findingstest.Finding("returns", api.FindingLevelHigh, "returns", "a.go", 1),
 				findingstest.Finding("absent", api.FindingLevelHigh, "absent", "a.go", 2),
@@ -91,7 +91,7 @@ func TestRunnerConfirmationPreservesScopeAndReopening(t *testing.T) {
 func TestRunnerConfirmationTraversesLedgerPagesAndExecutionChanges(t *testing.T) {
 	root := ledgerRoot(t)
 	store := ledgerFixture(t, root, "sast", "execution-1")
-	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, database: store.DB()}
+	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores}
 	findings := make([]api.SecurityFinding, scanbase.MaxLedgerPageSize+1)
 	for i := range findings {
 		findings[i] = findingstest.Finding(fmt.Sprintf("rule-%04d", i), api.FindingLevelHigh, "a", "a.go", i+1)
@@ -145,7 +145,7 @@ func TestFindingConfirmationSeparatesScannerAndRoot(t *testing.T) {
 	root := ledgerRoot(t)
 	otherRoot := ledgerRoot(t)
 	store := ledgerFixture(t, root, "sast", "execution-1")
-	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, database: store.DB()}
+	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores}
 	for i, series := range []struct{ root, scanner string }{
 		{root, "sast"}, {root, "other-scanner"}, {otherRoot, "sast"},
 	} {

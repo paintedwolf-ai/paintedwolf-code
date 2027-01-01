@@ -607,7 +607,7 @@ func TestSW06AllWorkersIdleOverlayPromoteAndScanDone(t *testing.T) {
 	}
 
 	claimedScan, err := store.RecordScanDone(t.Context(), owner.SessionID, ScanDoneFact{
-		ScanID: "scan-42", Status: "completed", Categories: "sast", FindingsCount: 0,
+		ScanID: "scan-42", Status: "completed", Categories: "sast", FindingsCount: new(0),
 	})
 	testutil.FailErr(t, "record scan done", err)
 	if !claimedScan {

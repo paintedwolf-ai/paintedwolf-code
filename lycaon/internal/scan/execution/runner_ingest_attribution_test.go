@@ -25,10 +25,10 @@ type attributionIngester struct {
 	result *scanoutput.Result
 }
 
-func (i *attributionIngester) Ingest(_ context.Context, _ scanbase.ScanSource, result *scanoutput.Result, meta scanbase.IngestMeta) (evidence.Record, error) {
+func (i *attributionIngester) Ingest(ctx context.Context, source scanbase.ScanSource, result *scanoutput.Result, meta scanbase.IngestMeta) (evidence.Record, error) {
 	i.meta = meta
 	i.result = result
-	return evidence.Record{}, nil
+	return scantest.DiscardIngester{}.Ingest(ctx, source, result, meta)
 }
 
 func TestRunnerIngestUsesExactLandingAttributionAndStablePaths(t *testing.T) {
