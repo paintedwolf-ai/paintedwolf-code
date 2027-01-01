@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/pathnotice"
 	"github.com/lycaon/lycaon/internal/project"
@@ -117,14 +118,60 @@ func (a *watchApp) execute(t *testing.T, program string) (status int, stdout, ra
 		ID: receipt.ID, ProjectID: a.session.ProjectID, SessionID: a.session.ID, ToolCallID: callID, ToolName: "command",
 		ArgsDigest: receipt.ArgsDigest, ContractDigest: contract.Digest(), Contract: contract,
 	}
-	raw, err = a.ToolRegistry.Run(t.Context(), "command", args, tc)
-	testutil.FailErr(t, program, err)
+	raw = a.answerWithoutQuestion(t, program, func(ctx context.Context) (string, error) {
+		return a.ToolRegistry.Run(ctx, "command", args, tc)
+	})
 	var result struct {
 		Status int    `json:"status"`
 		Stdout string `json:"stdout"`
 	}
 	testutil.FailErr(t, "decode "+raw, json.Unmarshal([]byte(raw), &result))
 	return result.Status, strings.TrimSpace(result.Stdout), raw
+}
+
+// answerWithoutQuestion returns what a program answers. Nobody approves
+// anything in these tests, so a program that asks fails its test and names
+// the question.
+func (a *watchApp) answerWithoutQuestion(t *testing.T, program string, run func(context.Context) (string, error)) string {
+	t.Helper()
+	stream, unsubscribe, err := a.Events.Subscribe(t.Context(), events.Subscription{Project: a.session.ProjectID, Viewer: testutil.HostOwner()})
+	testutil.FailErr(t, "follow the questions of "+program, err)
+	defer unsubscribe()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	type answer struct {
+		raw string
+		err error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		raw, err := run(ctx)
+		done <- answer{raw, err}
+	}()
+	for {
+		select {
+		case got := <-done:
+			testutil.FailErr(t, program, got.err)
+			return got.raw
+		case event, open := <-stream:
+			if !open {
+				stream = nil
+				continue
+			}
+			if event.Topic != wire.EventTopicCheckpoint {
+				continue
+			}
+			question, err := json.Marshal(event.Data)
+			testutil.FailErr(t, "encode checkpoint", err)
+			var checkpoint wire.CheckpointEvent
+			testutil.FailErr(t, "decode checkpoint", json.Unmarshal(question, &checkpoint))
+			if checkpoint.SessionID == a.session.ID && checkpoint.Status == wire.CheckpointStatusPending {
+				cancel()
+				<-done
+				t.Fatalf("%s asks for approval: %s", program, question)
+			}
+		}
+	}
 }
 
 func (a *watchApp) subscribe(t *testing.T, arguments string) string {
