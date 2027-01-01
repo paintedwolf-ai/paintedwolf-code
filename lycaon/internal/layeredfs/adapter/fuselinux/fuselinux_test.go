@@ -320,7 +320,6 @@ func TestBarrierFailsOnDeadServerAndReleaseRefusesUnownedPath(t *testing.T) {
 	const viewID = "view-dead-fuse"
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: viewID, BackingDir: backingDir, RuntimeDir: runtimeDir,
-		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 	})
 	if err != nil {

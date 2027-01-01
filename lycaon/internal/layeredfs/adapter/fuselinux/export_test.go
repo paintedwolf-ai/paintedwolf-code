@@ -3,7 +3,6 @@
 package fuselinux
 
 import (
-	"context"
 	"os/exec"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"

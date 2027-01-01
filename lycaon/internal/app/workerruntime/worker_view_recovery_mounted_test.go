@@ -31,8 +31,6 @@ const realEngineHelperEnv = "LYCAON_DELEGATIONS_REAL_ENGINE"
 // realEngineHost is the part of the killed-engine test that differs by host.
 type realEngineHost struct {
 	adapter           adapter.Adapter
-	quiesce           func(context.Context, string) error
-	flushClients      func(context.Context, string) error
 	requireAvailable  func(*testing.T)
 	requireServerGone func(t *testing.T, mountPath string)
 	detach            func(mountPath string)
@@ -280,8 +278,7 @@ func runRealEngine(t *testing.T) {
 		view, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 			ViewID: viewID, RuntimeDir: runtime, BackingDir: backing,
 			TargetRootDirs: map[string]string{fixtureRootID: root},
-			QuiesceHook:    mountedHost.quiesce, FlushClientHook: mountedHost.flushClients,
-			Grants: []adapter.RootGrant{{RootID: fixtureRootID, Label: fixtureRootID, SourcePath: os.Getenv("HELPER_PROJECT"), IsPrimary: true}},
+			Grants:         []adapter.RootGrant{{RootID: fixtureRootID, Label: fixtureRootID, SourcePath: os.Getenv("HELPER_PROJECT"), IsPrimary: true}},
 		})
 		testutil.FailErr(t, "helper prepare", err)
 		return view

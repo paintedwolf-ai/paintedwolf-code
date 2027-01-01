@@ -115,12 +115,19 @@ func preserveBeforeRelease(
 	j WorkerLifecycleJournal,
 	viewID, backingDir string,
 ) (*InterruptedWorkingRecord, error) {
+	storage := layeredfs.CheckWorkingStorage(backingDir, nil)
 	if req.View != nil && req.View.Core != nil {
-		if tok, bErr := req.View.Core.BeginCheckpointBarrier(ctx); bErr == nil {
+		tok, bErr := req.View.Core.BeginCheckpointBarrier(ctx)
+		if bErr == nil {
 			_ = req.View.Core.EndCheckpointBarrier(tok)
-		} else if !errors.Is(bErr, layeredfs.ErrBarrierActive) && !errors.Is(bErr, layeredfs.ErrViewReleased) && !layeredfs.WorkingStorageLost(backingDir) {
-			return nil, bErr
 		}
+		if storage = req.View.Core.WorkingStorage(); bErr != nil && !errors.Is(bErr, layeredfs.ErrBarrierActive) &&
+			!errors.Is(bErr, layeredfs.ErrViewReleased) && !errors.Is(storage, layeredfs.ErrWorkingStorageLost) {
+			return nil, errors.Join(storage, bErr)
+		}
+	}
+	if backingDir != "" && errors.Is(storage, layeredfs.ErrBackingUnavailable) {
+		return nil, storage
 	}
 
 	var lastManifest checkpoint.Manifest

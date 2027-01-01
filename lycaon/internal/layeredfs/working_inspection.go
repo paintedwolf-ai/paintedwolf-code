@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
 )
 
 // WorkingChanges is what a disconnected view's working storage says it changed.
@@ -67,13 +66,6 @@ func ReadWorkingChanges(root string) (WorkingChanges, error) {
 		return WorkingChanges{}, err
 	}
 	return WorkingChanges{Changes: changes, Touched: paths, Specials: specials}, nil
-}
-
-// WorkingStorageLost reports that the folder below root which holds a view's records is gone, so
-// nothing more of the view can be stored there or read back.
-func WorkingStorageLost(root string) bool {
-	_, err := os.Lstat(filepath.Join(root, "journal"))
-	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 // Track the names in the exact records replayed, including names later removed.

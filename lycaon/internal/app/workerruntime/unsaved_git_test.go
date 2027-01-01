@@ -11,11 +11,13 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -287,6 +289,65 @@ func TestALostWorkingFolderDoesNotStopACancel(t *testing.T) {
 				t.Fatalf("record %+v", record)
 			}
 		})
+	}
+}
+
+// A working folder on a volume that is away is not lost. The worker stays until the volume is back.
+func TestACancelWaitsForAWorkingFolderThatIsOutOfReach(t *testing.T) {
+	f := newEngineFixture(t)
+	task := f.claimMountedWorker()
+	view := f.liveView(task.WorkspaceRoot)
+	mutate(t, view, "edit\n")
+	volume := filepath.Dir(view.BackingDir)
+	testutil.FailErr(t, "take the volume away", os.Rename(volume, volume+".away"))
+
+	_, err := f.engine.Recovery.CancelAndRelease(t.Context(), recovery.CancelReleaseRequest{
+		WorkerID: task.ID, ViewID: view.ViewID, View: view, Adapter: f.bound.LinuxAdapter,
+	})
+	if !errors.Is(err, layeredfs.ErrBackingUnavailable) {
+		t.Fatalf("release without the volume = %v", err)
+	}
+	if err := f.engine.Queue.Cancel(t.Context(), task.ID, nil); err == nil {
+		t.Fatal("the worker ended without its working folder")
+	}
+	if got, _ := f.engine.Tasks.Get(task.ID); got.Status.IsTerminal() {
+		t.Fatalf("status %s", got.Status)
+	}
+
+	testutil.FailErr(t, "bring the volume back", os.Rename(volume+".away", volume))
+	testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+	checkEditKept(t, f, task)
+}
+
+// The records of a working folder can be written again, so its files are kept under their names.
+func TestACancelKeepsFilesWhoseRecordsAreGone(t *testing.T) {
+	f := newEngineFixture(t)
+	task := f.claimMountedWorker()
+	view := f.liveView(task.WorkspaceRoot)
+	mutate(t, view, "edit\n")
+	testutil.FailErr(t, "lose the records", os.RemoveAll(filepath.Join(view.BackingDir, "journal")))
+
+	testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+	checkEditKept(t, f, task)
+}
+
+// checkEditKept expects the worker's edit of app.txt in its checkpoint or in its recovery folder.
+func checkEditKept(t *testing.T, f *engineFixture, task *api.WorkerTask) {
+	t.Helper()
+	got, _ := f.engine.Tasks.Get(task.ID)
+	if got.Status != api.WorkerStatusCanceled {
+		t.Fatalf("status %s", got.Status)
+	}
+	if _, id, err := workspace.ReadBranchCheckpoint(task.WorkspaceRoot); err == nil && id != "" {
+		saved, err := checkpointStore(f).ReadEntryContent(id, primaryPath)
+		if err != nil || string(saved) != "edit\n" {
+			t.Fatalf("checkpoint holds %q, %v", saved, err)
+		}
+		return
+	}
+	record := onlyRecord(t, f.engine, task.ID)
+	if record.UnknownScope || len(record.AffectedPaths) != 1 || record.AffectedPaths[0] != primaryPath || !heldFile(t, record.QuarantineDir, "", "edit\n") {
+		t.Fatalf("record %+v", record)
 	}
 }
 

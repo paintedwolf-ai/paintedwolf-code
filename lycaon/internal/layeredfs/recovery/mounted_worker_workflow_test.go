@@ -331,19 +331,15 @@ type mountedWorkflowAdapter interface {
 }
 
 type mountedWorkflowHost struct {
-	adapter      mountedWorkflowAdapter
-	quiesce      func(context.Context, string) error
-	flushClients func(context.Context, string) error
+	adapter mountedWorkflowAdapter
 }
 
 func (h mountedWorkflowHost) prepareRequest(baseDir, trunkDir, viewID string, gitMgr *privategit.Manager) adapter.PrepareRequest {
 	return adapter.PrepareRequest{
-		ViewID:          viewID,
-		BackingDir:      filepath.Join(baseDir, "backing-"+viewID),
-		RuntimeDir:      filepath.Join(baseDir, "runtime"),
-		GitInterceptor:  gitMgr,
-		QuiesceHook:     h.quiesce,
-		FlushClientHook: h.flushClients,
+		ViewID:         viewID,
+		BackingDir:     filepath.Join(baseDir, "backing-"+viewID),
+		RuntimeDir:     filepath.Join(baseDir, "runtime"),
+		GitInterceptor: gitMgr,
 		Grants: []adapter.RootGrant{
 			{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true},
 		},

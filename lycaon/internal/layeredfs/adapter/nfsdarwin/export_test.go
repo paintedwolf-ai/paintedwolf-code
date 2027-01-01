@@ -3,8 +3,6 @@
 package nfsdarwin
 
 import (
-	"context"
-
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/nfsserver"
 )

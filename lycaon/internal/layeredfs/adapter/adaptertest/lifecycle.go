@@ -41,31 +41,13 @@ func (a *Mounted) CommandAccess(viewID string) (adapter.CommandAccessSpec, error
 		DenyDirectSource: append([]string(nil), state.deny...), Facts: a.facts, AccessCount: state.access.Add(1)}, nil
 }
 
-// SetBarrierHooks gives a prepared view its hooks, as the real mounted adapters do.
-func (a *Mounted) SetBarrierHooks(viewID string, quiesce, flush func(context.Context, string) error) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	state := a.views[viewID]
-	if state == nil {
-		return a.failure("set_barrier_hooks", adapter.ReasonViewNotFound, fmt.Errorf("fixture view %s is absent", viewID))
-	}
-	state.quiesce, state.flush = quiesce, flush
-	return nil
-}
-
-func (a *Mounted) CheckpointBarrier(ctx context.Context, viewID string) (adapter.BarrierReceipt, func() error, error) {
+func (a *Mounted) CheckpointBarrier(ctx context.Context, viewID string) (layeredfs.BarrierToken, func() error, error) {
 	state, err := a.find(viewID, "checkpoint_barrier")
 	if err != nil {
-		return adapter.BarrierReceipt{}, nil, err
+		return layeredfs.BarrierToken{}, nil, err
 	}
-	fail := func(err error) (adapter.BarrierReceipt, func() error, error) {
-		return adapter.BarrierReceipt{}, nil, a.failure("checkpoint_barrier", adapter.ReasonBarrierFailed, err)
-	}
-	if state.quiesce == nil || state.flush == nil {
-		return fail(errors.New("a mounted view needs hooks that stop its writers and flush its client"))
-	}
-	if err := state.quiesce(ctx, viewID); err != nil {
-		return fail(err)
+	fail := func(err error) (layeredfs.BarrierToken, func() error, error) {
+		return layeredfs.BarrierToken{}, nil, a.failure("checkpoint_barrier", adapter.ReasonBarrierFailed, err)
 	}
 	token, err := state.view.Core.BeginCheckpointBarrier(ctx)
 	if err != nil {
@@ -82,12 +64,7 @@ func (a *Mounted) CheckpointBarrier(ctx context.Context, viewID string) (adapter
 		})
 		return releaseErr
 	}
-	if err := state.flush(ctx, viewID); err != nil {
-		_ = release()
-		return fail(err)
-	}
-	return adapter.BarrierReceipt{ViewID: viewID, AdapterID: a.ID(), Token: token, WritersQuiesced: true,
-		OperationsDrained: true, DirtyDataFlushed: true, WritableMappingsFlushed: true}, release, nil
+	return token, release, nil
 }
 
 func (a *Mounted) Release(ctx context.Context, viewID string) (adapter.ReleaseReceipt, error) {

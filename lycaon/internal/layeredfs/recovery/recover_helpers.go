@@ -67,6 +67,11 @@ func salvageIfInterruptedOrUnsealed(
 	prevViewID, prevBacking string,
 	manifest checkpoint.Manifest,
 ) (*InterruptedWorkingRecord, error) {
+	if prevBacking != "" {
+		if err := layeredfs.CheckWorkingStorage(prevBacking, nil); errors.Is(err, layeredfs.ErrBackingUnavailable) {
+			return nil, err
+		}
+	}
 	inspection, inspectionErr := c.inspectWorkingStorage(ctx, *j, prevViewID, prevBacking, manifest)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()

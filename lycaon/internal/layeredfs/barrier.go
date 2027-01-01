@@ -5,7 +5,6 @@ import (
 	"errors"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -35,7 +34,7 @@ func (c *Core) ReleaseView() error {
 	}
 	c.barrier.waitDrain()
 
-	var releaseErr error
+	releaseErr := c.restoreJournal()
 
 	c.mu.Lock()
 	type handleEntry struct {
@@ -79,9 +78,14 @@ func (c *Core) ReleaseView() error {
 		releaseErr = errors.Join(releaseErr, runJournalSyncHook(c, "journal_dir_sync"), flushFD(c, int(c.backing.journalDirFile.Fd())))
 	}
 
-	if releaseErr != nil && WorkingStorageLost(filepath.Dir(c.backing.journalDir)) {
-		// A later attempt would find no more of it, and the mount would stay for ever.
-		releaseErr = nil
+	if releaseErr != nil {
+		state := c.WorkingStorage()
+		if errors.Is(state, ErrWorkingStorageLost) {
+			// A later attempt would find no more of it, and the mount would stay for ever.
+			releaseErr = nil
+		} else {
+			releaseErr = errors.Join(state, releaseErr)
+		}
 	}
 	if releaseErr != nil {
 		c.barrier.endReleaseAttempt(att, releaseErr)
@@ -468,6 +472,9 @@ func flushDirtyFile(c *Core, path string) error {
 
 // flushBackingState flushes what changed since FlushChangedFiles, and the folders. Writes are held.
 func flushBackingState(ctx context.Context, c *Core) error {
+	if err := c.restoreJournal(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	if c.state.released {
 		c.mu.Unlock()
