@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -217,7 +218,15 @@ func wireIsolatedWorkspaceFixture(t *testing.T, sqlDB db.Handle, records *worker
 	sqlQueue := queue.(*worker.SQLQueue)
 	sqlQueue.Branches.SetWorkerWorkspaceManager(wsMgr)
 	sqlQueue.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
-	sqlQueue.Branches.SetProjectStore(project.NewSQLRegistry(sqlDB))
+	projects := project.NewSQLRegistry(sqlDB)
+	sqlQueue.Branches.SetProjectStore(projects)
+	sqlQueue.Branches.SetSessionRootsResolver(func(ctx context.Context, _ string) ([]projectroot.RootRef, error) {
+		p, err := projects.Get(ctx, testdbseed.DefaultProjectID)
+		if err != nil {
+			return nil, err
+		}
+		return project.RootRefsFrom(p), nil
+	})
 	sqlQueue.Branches.SetWorkerLanes(&worker.WorkerLanes{
 		Lanes:       workerlane.New(wsMgr, records),
 		Records:     records,

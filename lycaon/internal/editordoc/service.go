@@ -239,7 +239,7 @@ func (o documentOpener) Open(ctx context.Context, p *project.Project, path, root
 		observation, err := projectsource.ObserveProjectSource(p, projectsource.SourceReadRequest{Path: path, RootID: rootID, DecodeAs: decodeAs})
 		if errors.Is(err, projectsource.ErrSourceNotFound) {
 			d, absentErr := s.openAbsentDocument(ctx, p, path, rootID, clientID, options)
-			if errors.Is(absentErr, projectsource.ErrSourceExists) && attempt == 0 {
+			if errors.Is(absentErr, errDocumentRemoved) || (errors.Is(absentErr, projectsource.ErrSourceExists) && attempt == 0) {
 				continue
 			}
 			return d, absentErr
