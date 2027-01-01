@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -123,5 +122,3 @@ func entryContent(ctx context.Context, p Prepared, root string, entry trackedEnt
 	}
 	return content, nil
 }
-
-func entryAbs(root, rel string) string { return filepath.Join(root, filepath.FromSlash(rel)) }

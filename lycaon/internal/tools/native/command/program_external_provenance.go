@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/configdir"
-	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 const defaultExternalLaunchDigestMaxBytes int64 = 64 << 20
@@ -43,7 +43,7 @@ func boundedExecutableSHA256(ctx context.Context, execPath string, maxBytes int6
 	if resolved, err := filepath.EvalSymlinks(execPath); err == nil && resolved != "" {
 		target = resolved
 	}
-	f, err := fseffect.OpenRead(fseffect.Location{Root: filepath.Dir(target), Rel: filepath.Base(target)})
+	f, err := projectpaths.OpenForHost(filepath.Dir(target), filepath.Base(target))
 	if err != nil {
 		return "", "unavailable"
 	}

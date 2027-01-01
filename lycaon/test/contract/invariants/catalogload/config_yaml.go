@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -53,14 +52,6 @@ var strictConfigRows = []strictCheck{
 			}
 			_, err = sandbox.ParseToolProfile(raw, scopes)
 			return err
-		},
-	},
-	{
-		label: "lycaon-tools",
-		glob:  "packs/painted-wolf/platform/tools/lycaon-tools.yaml",
-		decode: func(raw []byte) error {
-			var v toolstest.ToolsConfig
-			return config.DecodeYAML(raw, &v)
 		},
 	},
 	{

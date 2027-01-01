@@ -108,6 +108,7 @@ type rootTable struct {
 
 type statsCounters struct {
 	lowerDirReads atomic.Int64
+	gitWaiters    atomic.Int64
 	lowerLookups  atomic.Int64
 	// lowerContentReads counts lower files opened for their content, outside Git metadata.
 	lowerContentReads atomic.Int64
@@ -205,20 +206,22 @@ type nodeInitialState struct {
 }
 
 type privateNode struct {
-	id      NodeID
-	origin  NodeID
-	gen     Generation
-	writes  uint64
-	kind    EntryKind
-	mode    fs.FileMode
-	size    int64
-	atime   time.Time
-	mtime   time.Time
-	ctime   time.Time
-	xattrs  map[string][]byte
-	paths   map[QualifiedPath]struct{}
-	flags   nodeFlags
-	initial nodeInitialState
+	id     NodeID
+	origin NodeID
+	gen    Generation
+	writes uint64
+	// knownSHA is the digest of the content since the last write, when a reader gave it.
+	knownSHA string
+	kind     EntryKind
+	mode     fs.FileMode
+	size     int64
+	atime    time.Time
+	mtime    time.Time
+	ctime    time.Time
+	xattrs   map[string][]byte
+	paths    map[QualifiedPath]struct{}
+	flags    nodeFlags
+	initial  nodeInitialState
 }
 
 type deletedState struct {

@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -411,7 +410,7 @@ func rawDestination(err error) bool {
 }
 
 func captureRawRevision(resolved projectpaths.Resolved, revision toolcontract.ExecutionRevision) (sourceview.Text, toolcontract.ExecutionRevision, error) {
-	f, err := fseffect.OpenRead(resolved.EffectLocation())
+	f, err := resolved.OpenForHost()
 	if err != nil {
 		return sourceview.Text{}, toolcontract.ExecutionRevision{}, err
 	}

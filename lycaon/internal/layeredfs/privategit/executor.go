@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
-	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 // GitExecutor executes host repository operations against a view's private Git state offline.
@@ -49,14 +48,7 @@ func executeViewGitCommand(
 		}
 	}
 	repoRel = cleanSlashRel(repoRel)
-	gitRel := ".git"
-	if repoRel != "." {
-		gitRel = repoRel + "/.git"
-	}
-	if _, err := interceptViewAccess(ctx, e.mgr, view, layeredfs.QualifiedPath{
-		RootID: view.rootID,
-		Rel:    gitRel,
-	}, true); err != nil {
+	if err := openForHost(ctx, e.mgr, view, repoRel); err != nil {
 		return "", err
 	}
 

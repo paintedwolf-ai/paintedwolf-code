@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
 // A reader that may not wait for the host is refused however the words of the
@@ -15,14 +16,17 @@ import (
 func TestTheRightToWaitFollowsTheFormThatRuns(t *testing.T) {
 	effects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	testutil.FailErr(t, "compile effects", err)
+	options := programtest.Options{Effects: effects, Natives: func(string) map[string]command.NativeOperation {
+		return map[string]command.NativeOperation{"echo": echoLineOperation()}
+	}}
 	for _, program := range []string{
 		`wait "SELECT 1 AS n"`,
 		`q="SELECT 1 AS n"; wait "$q"`,
-		`set -- "SELECT 1 AS n"; wait "$@"`,
+		`hold() { wait "$@"; }; hold "SELECT 1 AS n"`,
 		`w=wait; $w "SELECT 1 AS n"`,
 		`q="SELECT 1 AS n"; eval 'wait "$q"'`,
 	} {
-		f := programtest.New(t, programtest.Options{Effects: effects})
+		f := programtest.New(t, options)
 		out, err := f.Call(t, t.Context(), program+"; echo after")
 		text := out
 		if err != nil {
@@ -32,7 +36,7 @@ func TestTheRightToWaitFollowsTheFormThatRuns(t *testing.T) {
 			t.Errorf("%s: %s", program, text)
 		}
 	}
-	f := programtest.New(t, programtest.Options{Effects: effects})
+	f := programtest.New(t, options)
 	out, err := f.Call(t, t.Context(), `true & job=$!; wait "$job"; echo "ended $?"`)
 	if err != nil || !strings.Contains(out, "ended 0") {
 		t.Fatalf("a wait for the program's own job: %s %v", out, err)

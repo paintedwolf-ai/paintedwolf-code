@@ -2,7 +2,6 @@ package guidance_test
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -11,8 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
-
-	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oarcopy"
@@ -172,16 +169,6 @@ func registeredToolNames(t *testing.T) ([]string, error) {
 		"grep": true, "find": true, "list_dir": true,
 		"stat": true, "wc": true, "chmod": true, "delete": true,
 		"task": true,
-	}
-	if data, err := os.ReadFile(filepath.Join(root, "config", "packs", "painted-wolf", "platform", "tools", "lycaon-tools.yaml")); err == nil {
-		var doc struct {
-			Tools []string `yaml:"tools"`
-		}
-		if err := yaml.Unmarshal(data, &doc); err == nil {
-			for _, name := range doc.Tools {
-				names[strings.TrimSpace(name)] = true
-			}
-		}
 	}
 	schemas, err := toolschema.LoadSchemaDir(filepath.Join(root, "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	if err == nil {

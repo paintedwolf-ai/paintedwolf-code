@@ -331,6 +331,15 @@ func (f *workerFlow) account(item string) {
 	}))
 }
 
+// accountAny is account where the plan may wait for no result: it waits only for
+// a complete one that came while a step was open.
+func (f *workerFlow) accountAny(item string) {
+	f.t.Helper()
+	if len(owedtest.Waiting(f.t, f.h.Sessions.Manager.Coordinator.ProgressClosure, f.sess.ID)) > 0 {
+		f.account(item)
+	}
+}
+
 // writes is a worker command that replaces a file's content. The content may
 // not hold a single quote.
 func writes(rel, content string) api.ToolCall {

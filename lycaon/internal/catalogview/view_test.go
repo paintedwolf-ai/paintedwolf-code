@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 )
 
 func deviceCatalog(t *testing.T) (*extpacks.EffectiveCatalog, string) {
@@ -242,10 +243,21 @@ func TestCommittedCacheTracksListSettings(t *testing.T) {
 	}
 }
 
+// withRowSchemas adds the operation schemas, which no catalog loads without.
+func withRowSchemas(t *testing.T, files map[string]string) map[string]string {
+	t.Helper()
+	for id, unit := range extpackstest.StockCatalog(t).Loaded {
+		if strings.HasPrefix(id, "tools/operation-schemas/") {
+			files[id+".yaml"] = string(unit.Content)
+		}
+	}
+	return files
+}
+
 func cacheFixtureCatalog(t *testing.T) ([]extpacks.PackContent, extpacks.DesiredState, string) {
 	t.Helper()
 	dir := t.TempDir()
-	writePack(t, dir, "cache", "fixture/cache", map[string]string{
+	writePack(t, dir, "cache", "fixture/cache", withRowSchemas(t, map[string]string{
 		"policy/FIXTURE_CACHE.yaml": "spec_version: '1.0'\nid: FIXTURE_CACHE\nkind: policy\non: tool.post_invoke\n" +
 			"selector: {}\nwhen: 'false'\neffect: warn\n" +
 			"cause: c\nwhy: w\nfix: f\ninstead: i\n",
@@ -254,7 +266,7 @@ func cacheFixtureCatalog(t *testing.T) ([]extpacks.PackContent, extpacks.Desired
 		"agents/fixture.yaml":                   "id: fixture\nname: Fixture\ntool_profile: fixture\ntopology_roles: [coordinator]\n",
 		"agents/prompts/_persona-contract.yaml": "version: 1\narchetypes:\n  fixture: {}\nagents:\n  fixture:\n    archetype: fixture\n",
 		"playbooks/fixture.yaml":                "id: fixture\nfallback: true\n",
-	})
+	}))
 	content := []extpacks.PackContent{inventoryPack(t, filepath.Join(dir, "cache"), "fixture/cache")}
 	desired := extpacks.EmptyDesired()
 	desired.Packs = []extpacks.DesiredPack{{ID: "fixture/cache"}}
@@ -386,7 +398,7 @@ func TestValidateSkillsRunsForNonStockPackAndDisabledStockUnits(t *testing.T) {
 	// A non-stock pack whose agent selects an unloaded skill must still fail Build
 	// via toolvocab.ValidateSkills.
 	dir := t.TempDir()
-	writePack(t, dir, "bad-skill", "acme/bad-skill", map[string]string{
+	writePack(t, dir, "bad-skill", "acme/bad-skill", withRowSchemas(t, map[string]string{
 		"policy/ACME_BAD.yaml": "spec_version: '1.0'\nid: ACME_BAD\nkind: policy\non: tool.post_invoke\n" +
 			"selector: {}\nwhen: 'false'\neffect: warn\n" +
 			"cause: c\nwhy: w\nfix: f\ninstead: i\n",
@@ -395,7 +407,7 @@ func TestValidateSkillsRunsForNonStockPackAndDisabledStockUnits(t *testing.T) {
 		"agents/acme_custom.yaml":               "id: acme_custom\nname: Acme Custom\ntool_profile: acme_custom\ntopology_roles: [coordinator]\nskills: [missing-custom-skill]\n",
 		"agents/prompts/_persona-contract.yaml": "version: 1\narchetypes:\n  acme: {}\nagents:\n  acme_custom:\n    archetype: acme\n",
 		"playbooks/acme.yaml":                   "id: acme\nfallback: true\n",
-	})
+	}))
 	custom := inventoryPack(t, filepath.Join(dir, "bad-skill"), "acme/bad-skill")
 	desired := extpacks.EmptyDesired()
 	desired.Packs = []extpacks.DesiredPack{{ID: "acme/bad-skill"}}

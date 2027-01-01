@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // RestoreNativeTrash consumes an exact OS-returned Trash location. macOS permits
@@ -17,11 +18,6 @@ func RestoreNativeTrash(source string, destination Location, expected string) er
 	if !filepath.IsAbs(source) || expected == "" {
 		return fmt.Errorf("invalid native Trash receipt")
 	}
-	parent, err := openParent(destination, true, 0755)
-	if err != nil {
-		return err
-	}
-	defer parent.close()
 	identity, err := fspath.EntryIdentity(source)
 	if err != nil {
 		return err
@@ -29,7 +25,13 @@ func RestoreNativeTrash(source string, destination Location, expected string) er
 	if !fspath.SameEntryAcrossRestart(expected, identity) {
 		return ErrPostcondition
 	}
+	parent, err := openParent(destination, makeParent, 0o755)
+	if err != nil {
+		return err
+	}
+	defer parent.close()
 	if err := renameNoReplace(unix.AT_FDCWD, source, parent.fd, parent.name); err != nil {
+		parent.removeMade()
 		return err
 	}
 	return syncParentFD(parent.fd)

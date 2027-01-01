@@ -1,9 +1,10 @@
 package search_test
 
 import (
-	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -51,17 +52,14 @@ func TestFinishedScanIndexesFindingsUnderItsScopesProject(t *testing.T) {
 		testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "insert worker with delegation_id", err)
 
-	ingestBytes, err := json.Marshal(map[string]any{
-		"findings": []api.SecurityFinding{{
-			RuleID:       "rule-1",
-			Level:        api.FindingLevelMedium,
-			Message:      "issue",
-			Locations:    []api.SecurityFindingLocation{{URI: "main.go", StartLine: 3}},
-			Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-session-1"},
-			Tool:         api.ToolDescriptor{DriverID: "semgrep", Name: "Semgrep"},
-		}},
-	})
-	testutil.FailErr(t, "marshal ingest findings", err)
+	findings := []api.SecurityFinding{{
+		RuleID:       "rule-1",
+		Level:        api.FindingLevelMedium,
+		Message:      "issue",
+		Locations:    []api.SecurityFindingLocation{{URI: "main.go", StartLine: 3}},
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-session-1"},
+		Tool:         api.ToolDescriptor{DriverID: "semgrep", Name: "Semgrep"},
+	}}
 
 	for _, tc := range []struct {
 		scanID  string
@@ -72,13 +70,11 @@ func TestFinishedScanIndexesFindingsUnderItsScopesProject(t *testing.T) {
 		{scanID: "scan-by-delegation", scopeID: "del-legacy-1", project: testdbseed.DefaultProjectID},
 		{scanID: "scan-unmatched", scopeID: "unknown-scope"},
 	} {
-		_, err = sqlDB.ExecContext(ctx, `INSERT INTO code_scans (
-			id, canonical_path, categories_json, status, delegation_id, reuse_key,
-			ingest_json, created_at, completed_at
-		) VALUES (?, '', '["sast"]', 'complete', ?, ?, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')`,
-			tc.scanID, tc.scopeID, "rk-"+tc.scanID, string(ingestBytes))
-		testutil.FailErr(t, "insert code_scan", err)
-		testutil.FailErr(t, "ProjectScanComplete", search.ProjectScanComplete(ctx, sqlDB, tc.scanID))
+		tx, err := sqlDB.BeginTx(ctx, nil)
+		testutil.FailErr(t, "begin", err)
+		testutil.FailErr(t, "index completed scan", search.ProjectCompletedScanTx(ctx, tx,
+			&api.CodeScan{ID: tc.scanID, DelegationID: tc.scopeID}, findings, time.Date(2026, 1, 1, 0, 0, 1, 0, time.UTC)))
+		testutil.FailErr(t, "commit", tx.Commit())
 
 		rows, err := sqlDB.QueryContext(ctx, `SELECT project_id, handle FROM evidence_index WHERE source_ref = ?`, tc.scanID)
 		testutil.FailErr(t, "read index", err)
@@ -95,6 +91,44 @@ func TestFinishedScanIndexesFindingsUnderItsScopesProject(t *testing.T) {
 		}
 		if !slices.Equal(indexed, want) {
 			t.Fatalf("scan %s indexed %v, want %v", tc.scanID, indexed, want)
+		}
+	}
+}
+
+// Index rows prove nothing by themselves: only a complete scan reports findings.
+func TestOnlyCompleteScansReportFindings(t *testing.T) {
+	database := testdbfixture.Open(t, "reported-findings.db")
+	testdbseed.InsertProject(t, database, testdbseed.DefaultProjectID)
+	var rows []search.IndexRow
+	for _, status := range api.AllCodeScanStatusValues() {
+		testdbseed.InsertScan(t, database, string(status), status)
+		rows = append(rows, search.ProjectScanFindings(testdbseed.DefaultProjectID, string(status),
+			[]api.SecurityFinding{{Message: "indexed finding"}}, "2026-01-01T00:00:00Z")...)
+	}
+	rows = append(rows, search.ProjectScanFindings(testdbseed.DefaultProjectID, "no such scan",
+		[]api.SecurityFinding{{Message: "indexed finding"}}, "2026-01-01T00:00:00Z")...)
+	tx, err := database.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin", err)
+	testutil.FailErr(t, "index findings", search.NewStore().UpsertRows(t.Context(), tx, rows))
+	testutil.FailErr(t, "commit", tx.Commit())
+
+	complete := string(api.CodeScanStatusComplete)
+	for _, query := range []string{"kind:finding", "source:finding indexed"} {
+		plan, err := search.CompileQuery(query, search.CompileContext{StoreOnly: true})
+		testutil.FailErr(t, "compile "+query, err)
+		report, err := search.NewStoreExecutor(database).Run(t.Context(),
+			search.PlanLeg{Executor: search.ExecutorStore, Cap: len(rows), Store: plan.Store})
+		testutil.FailErr(t, "run "+query, err)
+		if len(report.Hits) != 1 || report.Hits[0].SourceRef != complete {
+			t.Errorf("%s found %+v, want only the finding of the complete scan", query, report.Hits)
+		}
+	}
+	for _, row := range rows {
+		_, err := search.LookupBySourceRef(t.Context(), database, row.ProjectID, row.SourceRef, search.HitKindFinding, "")
+		if row.SourceRef == complete {
+			testutil.FailErr(t, "look up the finding of the complete scan", err)
+		} else if !errors.Is(err, search.ErrEvidenceNotFound) {
+			t.Errorf("lookup of scan %q = %v, want not found", row.SourceRef, err)
 		}
 	}
 }

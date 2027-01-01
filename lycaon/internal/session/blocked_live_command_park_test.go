@@ -125,30 +125,6 @@ func TestBranchWorkspaceRejectsMissingMeta(t *testing.T) {
 	}
 }
 
-func TestBranchWorkspaceRejectsInvalidMultiRootPath(t *testing.T) {
-	base := t.TempDir()
-	primary := filepath.Join(base, "primary")
-	secondary := filepath.Join(base, "secondary")
-	testutil.FailErr(t, "mkdir primary", os.MkdirAll(primary, 0o755))
-	testutil.FailErr(t, "mkdir secondary", os.MkdirAll(secondary, 0o755))
-	roots := []projectroot.RootRef{
-		{ID: "primary", Label: "app", Path: primary, IsPrimary: true},
-		{ID: "secondary", Label: "docs", Path: secondary},
-	}
-	mgr := workspace.NewManager(filepath.Join(base, "branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-	binding, _, err := mgr.CreateWorkerBranch(context.Background(), roots, "primary", "job-roots")
-	testutil.FailErr(t, "create branch", err)
-	branch, err := newBranchWorkspace(binding.Root)
-	testutil.FailErr(t, "new branch workspace", err)
-
-	if err := branch.EnsureParents(context.Background(), "../outside/file.txt"); err == nil {
-		t.Fatal("EnsureParents accepted parent traversal")
-	}
-	if err := branch.EnsureParents(context.Background(), "unknown/file.txt"); err == nil {
-		t.Fatal("EnsureParents accepted an unknown root")
-	}
-}
-
 func TestEnsureWorkerBranchRestoresPrimaryReadDeniesFromMetadata(t *testing.T) {
 	base := t.TempDir()
 	primary := filepath.Join(base, "primary")

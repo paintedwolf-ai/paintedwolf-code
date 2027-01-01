@@ -357,6 +357,11 @@ func (r Reader) WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrecor
 		return w.Name, false, nil
 	}
 	need, err := r.need(ctx, snap, latest)
+	if db.IsDamaged(err) {
+		// No later read says more, and what the worker left says nothing on
+		// whether its result can be accounted for.
+		return w.Name, false, nil
+	}
 	if err != nil {
 		return "", false, err
 	}

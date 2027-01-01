@@ -21,6 +21,7 @@ const (
 	readerSourceCanRun            = "github.com/lycaon/lycaon/internal/prompts.publishCanRunFamily"
 	readerSourceCanRead           = "github.com/lycaon/lycaon/internal/prompts.publishCanReadFamily"
 	readerSourceCanWrite          = "github.com/lycaon/lycaon/internal/prompts.publishCanWriteFamily"
+	readerSourceDeliveryForm      = "github.com/lycaon/lycaon/internal/prompts.publishDeliveryFormFamily"
 )
 
 var readerBindingSetCache pathCache[*ReaderBindingSet]
@@ -259,5 +260,9 @@ func familyReaderRegistrations() []ReaderBindingRegistration {
 			Symbol: readerSourceCanWrite,
 			Kind:   ReaderSourceDerived,
 		}, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
+		NewReaderFamilyBinding(ReaderFamilyDeliveryForm, ReaderFactSource{
+			Symbol: readerSourceDeliveryForm,
+			Kind:   ReaderSourceCatalog,
+		}, allRoles, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
 	}
 }

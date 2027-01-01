@@ -278,7 +278,7 @@ func (c Config) Validate(schemas *toolschema.Config, retirements map[string]tool
 	}
 
 	for _, name := range sortedKeys(schemas.Tools) {
-		if _, ok := c.Tools[name]; !ok {
+		if _, ok := c.Tools[name]; !ok && !schemas.Tools[name].ColumnsOnly {
 			problems = append(problems, fmt.Sprintf(
 				"tool %q has tools/schemas/%s.yaml but no tool-presentation.yaml entry", name, name))
 		}

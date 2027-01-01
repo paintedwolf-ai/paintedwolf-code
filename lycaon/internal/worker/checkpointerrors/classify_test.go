@@ -48,7 +48,7 @@ func TestAllCheckpointSentinelErrorsMapToToolRejectionCode(t *testing.T) {
 				if !ok || code != tc.wantCode || reason != tc.wantReason {
 					t.Fatalf("Classify(%s) = (%q, %q, %v), want (%q, %q, true)", tc.name, code, reason, ok, tc.wantCode, tc.wantReason)
 				}
-				got := Translate(input, map[string]any{"job_id": "job-1"}, nil)
+				got := Translate(t.Context(), input, map[string]any{"job_id": "job-1"}, nil)
 				if !errors.Is(got, tc.sentinel) {
 					t.Fatalf("translated error lost sentinel %s: %v", tc.name, got)
 				}
@@ -82,7 +82,7 @@ func TestAllCheckpointSentinelErrorsMapToToolRejectionCode(t *testing.T) {
 			if code, reason, ok := Classify(tc.sentinel); ok || code != (policycode.Code{}) || reason != "" {
 				t.Fatalf("Classify(%s) = (%q, %q, %v), want unclassified", tc.name, code, reason, ok)
 			}
-			got := Translate(tc.sentinel, map[string]any{"job_id": "job-1"}, nil)
+			got := Translate(t.Context(), tc.sentinel, map[string]any{"job_id": "job-1"}, nil)
 			if !errors.Is(got, tc.sentinel) || toolrejection.AsToolReject(got) != nil {
 				t.Fatalf("non-landing checkpoint error %s was wrapped as ToolReject: %v", tc.name, got)
 			}
@@ -90,7 +90,7 @@ func TestAllCheckpointSentinelErrorsMapToToolRejectionCode(t *testing.T) {
 	}
 
 	other := errors.New("unrelated host error")
-	if got := Translate(other, map[string]any{"job_id": "job-1"}, nil); !errors.Is(got, other) || toolrejection.AsToolReject(got) != nil {
+	if got := Translate(t.Context(), other, map[string]any{"job_id": "job-1"}, nil); !errors.Is(got, other) || toolrejection.AsToolReject(got) != nil {
 		t.Fatalf("non-checkpoint error was rewritten: %v", got)
 	}
 }

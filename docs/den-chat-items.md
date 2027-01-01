@@ -46,6 +46,8 @@ Every call by which the coordinator starts, instructs, stops or waits for a work
 
 Workers open from the **Workers** tab, which lists the session family, nested workers included, from host records and marks the workers that need the person.
 
+A worker that a record of a command started has no start card of its own, so the host adds one when the worker's result arrives: a call and a result of kind `worker_card`, drawn as a tool. The command keeps the one result that it returned, which names the started workers in `worker_starts`. The model never reads the card; the worker's report reaches it as a message.
+
 The [worker drawer's Activity section](den.md#worker-drawer) draws the child session with this same projection. The rows the coordinator writes into it are typed by kind, never read from their text: a `worker_assignment` row is a `user` item attributed to **Coordinator**, showing that round's instruction, else the brief the round was admitted with, joined by job ID ([`worker-round-join.ts`](../lycaon-den/src/chat/worker/worker-round-join.ts)); a note to the coordinator draws as a note from the `notes` fact on its command's result, in place of the command's row when the command did nothing else, and the command that asks the coordinator stays a command row followed by its answer card.
 
 ## Ephemeral overlays

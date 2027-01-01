@@ -130,7 +130,7 @@ func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID 
 			result.RecordsChanged = append(slices.Clone(result.RecordsChanged), relation)
 		}
 	}
-	result.WorkerStarts = append(slices.Clone(result.WorkerStarts), late.WorkerStarts...)
+	result.WorkerStarts = api.AddWorkerStarts(result.WorkerStarts, late.WorkerStarts...)
 	result.Notes = append(slices.Clone(result.Notes), late.Notes...)
 	result.FileEdits = append([]api.FileEditSnapshot(nil), result.FileEdits...)
 	var omitted fileedit.Omitted

@@ -135,11 +135,7 @@ func (s *ReadSession) stat(resolved Resolved, follow bool) (fseffect.EntryStat, 
 	if err != nil {
 		return fseffect.EntryStat{}, err
 	}
-	rel := loc.Rel
-	if rel == "" {
-		rel = "."
-	}
-	return root.Stat(rel, follow, nil)
+	return root.Stat(loc.Rel, follow, nil)
 }
 
 // Open opens a path Resolve returned relative to its root's held descriptor.

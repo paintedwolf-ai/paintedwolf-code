@@ -32,8 +32,8 @@ func TestCatalogInputs(t *testing.T) {
 	checkInputs(t, catalogload.Family, []inputPair{
 		catalogPair("config-yaml-is-syntactically-valid", scopes, 1, "yaml", "scopes: [", "scopes: {}", nil),
 		catalogPair("config-yaml-parses-strictly-against-its-type", scopes, 1, "path-scopes", "scopse: {}", "scopes: {}", map[string]string{
-			toolConfig + "profiles/basic.yaml": "id: basic", toolConfig + "lycaon-tools.yaml": "{}",
-			toolConfig + "native-tools.yaml": "{}", platformPack + "agents/prompts/_persona-contract.yaml": "{}",
+			toolConfig + "profiles/basic.yaml": "id: basic",
+			toolConfig + "native-tools.yaml":   "{}", platformPack + "agents/prompts/_persona-contract.yaml": "{}",
 			platformPack + "policy/start.yaml": "{}", hostConfig + "user-notices/test.yaml": "{}",
 			hostConfig + "compose-policy.yaml": "{}", hostConfig + "prompt-budgets.yaml": "{}",
 		}),

@@ -391,7 +391,7 @@ type InvocationSource struct {
 	WorkerBaselinePath string
 	// WorkerSourceRoots are primary roots captured into the private branch.
 	WorkerSourceRoots []string
-	// BranchWorkspace validates and prepares the branch.
+	// BranchWorkspace validates the branch.
 	BranchWorkspace BranchWorkspace
 	WorkerCoord     WorkerWriteCoordinator
 	// MutationRecorder accrues writes for the next rewind checkpoint.

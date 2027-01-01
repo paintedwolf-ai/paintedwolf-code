@@ -71,15 +71,11 @@ func (p *Provider) runGaps(ctx context.Context, view PassReadSession, scope Root
 	if coversFolder(work) {
 		return gaps, nil
 	}
-	var cut []recordrelations.Incomplete
-	if run.folderTruncated {
-		cut = []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: scope.RootID, Count: 1}}
-	}
-	folder, err := p.folderGaps(ctx, view, scope, run.folder, run.folderScans, run.folderTruncated)
+	folder, err := p.folderGaps(ctx, view, scope, run.folder, run.listed.scans, run.listed.cut)
 	if err != nil {
 		return nil, err
 	}
-	for _, gap := range append(cut, folder...) {
+	for _, gap := range append(slices.Clone(run.listed.gaps), folder...) {
 		if !slices.ContainsFunc(gaps, func(g recordrelations.Incomplete) bool { return g.Reason == gap.Reason }) {
 			gaps = append(gaps, gap)
 		}
@@ -92,10 +88,9 @@ type runPasses struct {
 	// folder holds every pass of the folder and own those of the run's scans,
 	// newest first.
 	folder, own []scanbase.PassWithScans
-	// folderScans and folderTruncated are the folder's bounded scan listing
-	// from the same snapshot as folder.
-	folderScans     []api.CodeScan
-	folderTruncated bool
+	// listed is the folder's bounded scan listing from the same snapshot as
+	// folder.
+	listed scopedScans
 	// scans holds the run's scans and all others of its own passes. Each names
 	// the newest pass it answers, as in the folder's listing, and none when it
 	// ran outside every pass.
@@ -111,13 +106,13 @@ func (r runPasses) newestPassID() string {
 }
 
 func (p *Provider) runPasses(ctx context.Context, view PassReadSession, scope RootScope, scans []api.CodeScan) (runPasses, error) {
-	folderScans, truncated, err := p.listScopedScans(ctx, view, scope, false)
+	listed, err := p.listScopedScans(ctx, view, scope, false)
 	if err != nil {
 		return runPasses{scans: scans}, err
 	}
 	passes, err := p.loadScopedPasses(ctx, view, scope)
 	if err != nil || len(passes) == 0 {
-		return runPasses{scans: scans, folderScans: folderScans, folderTruncated: truncated}, err
+		return runPasses{scans: scans, listed: listed}, err
 	}
 	byScan := make(map[string][]scanbase.PassWithScans)
 	for _, item := range passes {
@@ -132,10 +127,9 @@ func (p *Provider) runPasses(ctx context.Context, view PassReadSession, scope Ro
 		}
 	}
 	run := runPasses{
-		folder:          passes,
-		folderScans:     folderScans,
-		folderTruncated: truncated,
-		scans:           slices.Clone(scans),
+		folder: passes,
+		listed: listed,
+		scans:  slices.Clone(scans),
 	}
 	for _, item := range passes {
 		if !ownIDs[item.Pass.PassID] {
@@ -191,7 +185,7 @@ func (p *Provider) owedWork(ctx context.Context, view PassReadSession, scope Roo
 	}
 	return slices.DeleteFunc(work, func(s api.CodeScan) bool {
 		underway := running(s) && !neverBegan(s)
-		return s.Status != api.CodeScanStatusComplete && !underway && !slices.Contains(selected, s.ScannerID)
+		return scanbase.EndedEarly(s) && !underway && !slices.Contains(selected, s.ScannerID)
 	}), nil
 }
 

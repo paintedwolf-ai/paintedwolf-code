@@ -37,6 +37,12 @@ const (
 	ContentSourceKickInstruction = "kick_instruction"
 	// ContentSourceWorkerResultData marks attributed result data of finished work retained across turns.
 	ContentSourceWorkerResultData = "worker_result_data"
+	// ContentSourceWorkerReportNote marks the host's note on a worker report that
+	// is over its limit and that no file holds.
+	ContentSourceWorkerReportNote = "worker_report_note"
+	// ContentSourceWorkerReportShortened marks the host's note on a worker report
+	// of which the model is shown only the start.
+	ContentSourceWorkerReportShortened = "worker_report_shortened"
 	// ContentSourceHistoricalWaitEvent marks a resolved wait replayed as historical data.
 	ContentSourceHistoricalWaitEvent = "historical_wait_event"
 )
@@ -64,6 +70,8 @@ var hostContentSources = []hostContentSourceSpec{
 	{source: ContentSourceAgentPolicyDiagnostic, modelVisible: true},
 	{source: ContentSourceKickInstruction, modelVisible: true},
 	{source: ContentSourceWorkerResultData, modelVisible: true},
+	{source: ContentSourceWorkerReportNote, modelVisible: true},
+	{source: ContentSourceWorkerReportShortened, modelVisible: true},
 	{source: ContentSourceHistoricalWaitEvent, modelVisible: true},
 }
 

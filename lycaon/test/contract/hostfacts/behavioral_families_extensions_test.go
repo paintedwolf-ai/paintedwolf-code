@@ -112,6 +112,11 @@ func TestReaderFamiliesDomainAndShadowing(t *testing.T) {
 		if err := prompts.PublishReaderFamilyMember(canWriteSrc, prompts.ReaderFamilyCanWrite, "undeclared_operation_xyz", true); err == nil {
 			t.Fatal("can_write must reject an undeclared record operation")
 		}
+		formSrc := mustFamilySource(t, bindings, pub, prompts.ReaderFamilyDeliveryForm.Pattern)
+		contractcheck.FailErr(t, "publish valid delivery_form", prompts.PublishReaderFamilyMember(formSrc, prompts.ReaderFamilyDeliveryForm, "summary", "text"))
+		if err := prompts.PublishReaderFamilyMember(formSrc, prompts.ReaderFamilyDeliveryForm, "undeclared_column_xyz", "text"); err == nil {
+			t.Fatal("delivery_form must reject a column that a delivery has not")
+		}
 
 		// Verify flat vs nested projection through typed ReadMember accessors.
 		projected := pub.Project()
@@ -124,6 +129,7 @@ func TestReaderFamiliesDomainAndShadowing(t *testing.T) {
 			prompts.ReaderFamilyCanRun.Pattern:            true,
 			prompts.ReaderFamilyCanRead.Pattern:           true,
 			prompts.ReaderFamilyCanWrite.Pattern:          true,
+			prompts.ReaderFamilyDeliveryForm.Pattern:      true,
 		}
 		for _, fam := range vocab.Families {
 			if !exercisedFamilies[fam.Pattern] {

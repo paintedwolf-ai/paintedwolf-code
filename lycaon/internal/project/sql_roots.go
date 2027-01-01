@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/timelayout"
+
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -517,12 +519,15 @@ func projectRootsByProjectID(all []db.ProjectRoots) map[string][]db.ProjectRoots
 	return out
 }
 
+// rootsFromRows returns every root, also one whose date it cannot read, beside the
+// error: a root left out would count as detached.
 func rootsFromRows(rows []db.ProjectRoots) ([]Root, error) {
 	out := make([]Root, 0, len(rows))
+	var faults []error
 	for _, row := range rows {
 		addedAt, err := db.ParseTime(row.AddedAt)
 		if err != nil {
-			return nil, err
+			faults = append(faults, fmt.Errorf("added_at of %s: %w", row.Path, err))
 		}
 		out = append(out, Root{
 			ID:            row.ID,
@@ -536,5 +541,5 @@ func rootsFromRows(rows []db.ProjectRoots) ([]Root, error) {
 			Kind:          RootKind(row.Kind),
 		})
 	}
-	return out, nil
+	return out, errors.Join(faults...)
 }

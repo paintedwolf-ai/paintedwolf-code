@@ -48,10 +48,9 @@ var receiptLimits = sync.OnceValues(func() (programReceiptLimits, error) {
 			limits.children = limit.Maximum
 		}
 	}
-	limits.terminalEvents = catalog.Language.SettlementReserve["per_live_child_events"]
-	limits.terminalBytes = catalog.Language.SettlementReserve["per_live_child_bytes"]
-	limits.parentEvents = catalog.Language.SettlementReserve["parent_events"]
-	limits.parentBytes = catalog.Language.SettlementReserve["parent_bytes"]
+	reserve := catalog.Language.SettlementReserve
+	limits.terminalEvents, limits.terminalBytes = reserve.ChildEvents, reserve.ChildBytes
+	limits.parentEvents, limits.parentBytes = reserve.ParentEvents, reserve.ParentBytes
 	if limits.events < 1 || limits.bytes < 1 || limits.arguments < 1 || limits.nodes < 1 || limits.children < 1 || limits.terminalEvents < 1 || limits.terminalBytes < 1 || limits.parentEvents < 1 || limits.parentBytes < 1 {
 		return limits, fmt.Errorf("compiled language is missing receipt resource bounds")
 	}

@@ -440,6 +440,7 @@ func (m *Service) compactionConfig(ctx context.Context, sess *api.Session) (comp
 		if m.Compactor != nil {
 			cfg = m.Compactor.Config()
 		}
+		cfg = m.refused(ctx, sess).within(cfg)
 		if sess != nil && sess.IsWorkerChild() {
 			cfg = compaction.WorkerChildCompactionConfig(cfg)
 		}
@@ -455,6 +456,7 @@ func (m *Service) compactionConfig(ctx context.Context, sess *api.Session) (comp
 	if err != nil {
 		return compaction.CompactionConfig{}, err
 	}
+	cfg = m.refused(ctx, sess).within(cfg)
 	if sess.IsWorkerChild() {
 		cfg = compaction.WorkerChildCompactionConfig(cfg)
 	}

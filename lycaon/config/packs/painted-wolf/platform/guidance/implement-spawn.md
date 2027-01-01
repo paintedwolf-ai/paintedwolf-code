@@ -4,15 +4,17 @@
 {% if root_count == 0 %}
 No project folder is attached, so workers that need project files are off this roster. Attach a folder to use them.
 {% elif repo_known_empty %}
-The project has no files yet, so workers that only read project files are off this roster (`REPO_EMPTY_READ_ONLY_WORKER`). {% if execution_mode == "investigate" %}{% if command_runs_programs %}Use `command` for file, HTTP, and process operations.{% else %}Use native file and HTTP tools for operations they represent.{% endif %} {% endif %}Pick routine defaults the user left unspecified.
+The project has no files yet, so workers that only read project files are off this roster (`REPO_EMPTY_READ_ONLY_WORKER`). {% if execution_mode == "investigate" %}{% if command_runs_programs %}Use `command` for file, HTTP, and process operations. {% endif %}{% endif %}Pick routine defaults the user left unspecified.
 {% else %}
 Worker dispatch allowlist ({{ surface_id }}); else `DISALLOWED_AGENT`.
 {% endif %}
 
 {% for a in spawn_agents %}
-- **`{{ a.id }}`** — {{ a.description }}{% if a.surface_variable %} ({% if a.can_edit %}edits inline{% else %}routes product writes via workers{% endif %}{% if a.runs_programs %}; runs installed programs{% elif a.can_command %}; runs built-in programs only{% endif %} on this surface){% else %} ({% if a.runs_programs %}runs installed programs{% elif a.can_command %}runs built-in programs only{% else %}no command{% endif %}{% if not a.reads_project %}; cannot read project files{% endif %}){% endif %}
+- **`{{ a.id }}`** — {{ a.description }} ({% if a.surface_variable %}{% if a.can_edit %}edits inline{% else %}routes product writes via workers{% endif %}{% if a.can_command %}; {% endif %}{% endif %}{% if a.runs_programs %}runs installed programs{% elif a.can_command %}runs built-in programs only{% if not a.clones %}: cannot {% if not a.downloads %}download files or {% endif %}clone a repository{% endif %}{% elif not a.surface_variable %}no command{% endif %}{% if a.surface_variable %} on this surface{% elif not a.reads_project %}; cannot read project files{% endif %})
 {% endfor %}
 {% if program_agent_ids %}Workers that run installed programs, such as a compiler, a package manager or the project's test runner: `{{ program_agent_ids|join:"`, `" }}`.{% elif profile_command_external_exec %}No worker here runs installed programs, such as a compiler, a package manager or the project's test runner. Run them yourself with `command`.{% else %}Installed programs, such as a compiler, a package manager or the project's test runner, cannot be run now: no worker here runs them, and neither can you.{% endif %}
+
+In a brief, an instruction or an answer, `$scratch` and `$output` mean the worker's own folders. Yours are closed to it. What you need back comes in its result.
 
 **Excluded:** {% for a in excluded_disclosures %}`{{ a.id }}`{% if not forloop.Last %}, {% endif %}{% endfor %}
 

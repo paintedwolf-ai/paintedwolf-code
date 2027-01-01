@@ -125,7 +125,7 @@ linters:
           msg: use osprocess.Incarnation instead of wrapping an unverified PID with os.FindProcess
         # A person's path rules hold because tools open files in one place, which asks.
         - pattern: ^(fseffect\.OpenRead|fseffect\.ReadRoot\.Open(Exact|CanonicalFile|CanonicalEntry)?|os\.(Open|OpenFile|ReadFile)|os\.Root\.(Open|OpenFile|ReadFile))$
-          msg: open files for the agent with projectpaths (Resolved.OpenRead, BoundPath) and for the host's own work with projectpaths.OpenForHost
+          msg: open files for the agent with projectpaths (Resolved.OpenRead, BoundPath) and for the host's own work with projectpaths.OpenForHost or Resolved.OpenForHost
       analyze-types: true
     paralleltest:
       # Loop subtests that capture a shared var must still call Parallel.

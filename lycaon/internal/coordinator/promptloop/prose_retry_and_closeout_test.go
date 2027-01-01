@@ -87,7 +87,7 @@ func TestHostClosingDraftScopesEvidenceHandlesLookupFailureAndUsesStoredProgress
 					ToolCalls: []api.ToolCall{
 						{
 							ID:   "up-refused",
-							Name: "update_progress",
+							Name: "command",
 							Args: map[string]any{
 								"replace": []any{
 									map[string]any{"label": "Refused history edit", "state": "done"},
@@ -133,7 +133,7 @@ func TestHostClosingDraftScopesEvidenceHandlesLookupFailureAndUsesStoredProgress
 					ToolCalls: []api.ToolCall{
 						{
 							ID:   "up-1",
-							Name: "update_progress",
+							Name: "command",
 							Args: map[string]any{"content": "- [ ] Stale history checklist"},
 						},
 					},

@@ -21170,16 +21170,15 @@ components:
         workflow:
           type: string
           description: Name of the workflow whose content review asks. Absent when a review rule asks.
-        whole_only:
-          type: boolean
-          description: True when this change can only be approved or rejected as a whole, such as a removal or binary change.
         hunks:
           type: array
-          minItems: 1
           description: |
-            Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition.
+            Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition. Empty exactly when uncompared is present.
           items:
             $ref: '#/components/schemas/ContentApplyHunk'
+        uncompared:
+          x-go-pointer: true
+          $ref: '#/components/schemas/ContentApplyUncompared'
     ContentApplyResolveBody:
       type: object
       required:
@@ -21757,13 +21756,14 @@ components:
           minimum: 1
     ScanWarningKind:
       type: string
-      description: 'Analysis diagnostics. target_unscanned is a coverage gap: the engine failed on a target (timeout, out of memory, an internal error) so that target was never analyzed, and its absence from the findings proves nothing. source_moved is a coverage gap: the file changed while the engine read the tree, so its findings describe neither the generation the scan is bound to nor the tree as it is now.'
+      description: 'Analysis diagnostics. target_unscanned is a coverage gap: the engine failed on a target (timeout, out of memory, an internal error) so that target was never analyzed, and its absence from the findings proves nothing. source_moved is a coverage gap: the file changed while the engine read the tree, so its findings describe neither the generation the scan is bound to nor the tree as it is now. run_unfinished is a coverage gap: the scanner ended before it was done, so only the findings it reported are evidence.'
       enum:
         - rule_parse_error
         - file_partial_parse
         - file_partial_semantics
         - target_unscanned
         - source_moved
+        - run_unfinished
     ScanGuidanceSummary:
       x-go-generate: true
       type: object
@@ -21980,7 +21980,7 @@ components:
         - snapshot_id
         - created_at
         - file_count
-        - unobserved_directories
+        - unobserved_paths
       additionalProperties: false
       properties:
         snapshot_id:
@@ -21992,8 +21992,9 @@ components:
         file_count:
           type: integer
           minimum: 0
-        unobserved_directories:
+        unobserved_paths:
           type: integer
+          description: Folders and files this generation could not observe.
           minimum: 0
     SecurityFullPass:
       x-go-generate: true
@@ -24610,7 +24611,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerDispatch'
-          description: Workers that records of the call gave a round, one per round, in the order of the records. Absent when it started none.
+          description: Workers that records of the call gave a round, one per round, in the order of the records. An entry says whether its round waits for other workers. Absent when it started none.
         notes:
           type: array
           items:
@@ -24711,6 +24712,9 @@ components:
         preview:
           x-go-pointer: true
           $ref: '#/components/schemas/ActionPreview'
+        host_note:
+          type: string
+          description: What the host says about the result, apart from the result's own text in the preview.
         links:
           type: array
           maxItems: 3
@@ -34387,6 +34391,9 @@ components:
         label:
           type: string
           description: Roster display label at dispatch. Older stored dispatches may omit it.
+        waiting:
+          type: boolean
+          description: True when the round was to begin only after the workers it follows. Absent when it could begin at once.
         child_session_id:
           type: string
           format: uuid
@@ -36512,6 +36519,34 @@ components:
         suppressed_count:
           type: integer
           minimum: 1
+    ContentApplyUncomparedReason:
+      type: string
+      enum:
+        - too_large
+        - not_text
+        - same_text
+    ContentApplyUncompared:
+      x-go-generate: true
+      type: object
+      description: |
+        A change that is decided as a whole, because its content has no comparison: too_large when either version exceeds the size of a comparison, not_text when the content is not plain text, same_text when only the encoding or the line endings change.
+      required:
+        - reason
+        - after_bytes
+      additionalProperties: false
+      properties:
+        reason:
+          $ref: '#/components/schemas/ContentApplyUncomparedReason'
+        before_bytes:
+          x-go-pointer: true
+          type: integer
+          format: int64
+          minimum: 0
+          description: Size of the present file; absent when the change creates it.
+        after_bytes:
+          type: integer
+          format: int64
+          minimum: 0
     PreviewAttachment:
       x-go-generate: true
       type: object

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -106,4 +107,29 @@ func TestARootHearsItsFolderUnderEveryName(t *testing.T) {
 	writeIndexFile(t, second, "new.txt", "3")
 	c.InvalidateRoot(link.Path)
 	expect("after another folder took its place", "new.txt")
+}
+
+// While a root's path leads to no folder, what was read from the folder it led to is
+// not reported as current without a word.
+func TestAPathThatLostItsFolderIsNotCurrent(t *testing.T) {
+	c, base := indexFixture(t)
+	root := Root{ID: "project", Path: filepath.Join(base.Path, "project")}
+	writeIndexFile(t, root.Path, "one.txt", "1")
+	if got := indexedPaths(t, waitIndex(t, c, root), FileScope{}); !slices.Equal(got, []string{"one.txt"}) {
+		t.Fatalf("indexed %q", got)
+	}
+	testutil.FailErr(t, "move the folder away", os.Rename(root.Path, filepath.Join(base.Path, "elsewhere")))
+	c.InvalidateRoot(root.Path)
+	testutil.WaitFor(t, "the index says that the folder is gone", func() bool {
+		reader, status, err := c.Trees.OpenIndex(t.Context(), "p", root, 250*time.Millisecond)
+		if reader != nil {
+			_ = reader.Close()
+		}
+		return err != nil || status.Error != ""
+	})
+	writeIndexFile(t, root.Path, "two.txt", "2")
+	c.InvalidateRoot(root.Path)
+	if got := indexedPaths(t, waitIndex(t, c, root), FileScope{}); !slices.Equal(got, []string{"two.txt"}) {
+		t.Fatalf("after another folder took its place: %q", got)
+	}
 }

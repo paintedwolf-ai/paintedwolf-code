@@ -47,6 +47,20 @@ describe("ApprovalCard content plan", () => {
     expect(onContentApply).toHaveBeenCalledWith({ decision: "approve" });
   });
 
+  it.each(["too_large", "not_text", "same_text"] as const)("decides a %s change as a whole", (reason) => {
+    const onContentApply = vi.fn();
+    const pending = contentCheckpoint();
+    pending.content_apply = { tool: "write", path: "data.bin", after: "", hunks: [], uncompared: { reason, before_bytes: 0, after_bytes: 3 } };
+    const view = render(() => (
+      <ApprovalCard checkpoint={pending} onToolApproval={vi.fn()} onContentApply={onContentApply} />
+    ));
+    expect(view.getByTestId("content-apply-uncompared").textContent).toContain("0 B → 3 B");
+    expect(view.queryByTestId("content-apply-hunks")).toBeNull();
+    expect(view.queryByTestId("content-apply-review-in-files")).toBeNull();
+    fireEvent.click(view.getByTestId("content-apply-approve"));
+    expect(onContentApply).toHaveBeenCalledWith({ decision: "approve" });
+  });
+
   it("submits only selected host hunk ids for partial approval", () => {
     const onContentApply = vi.fn();
     const view = render(() => (

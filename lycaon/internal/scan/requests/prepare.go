@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // Preparer completes the scans that one tool call asks for. Everything that can
@@ -72,7 +73,7 @@ func (p Preparer) Prepare(ctx context.Context, _ recordcommits.Commit, requests 
 			}
 			return nil, err
 		}
-		if out[i], err = json.Marshal(row); err != nil {
+		if out[i], err = literaljson.Marshal(row); err != nil {
 			return nil, fmt.Errorf("encode scan request: %w", err)
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 // FaultStage identifies a deterministic fault-injection boundary in the publication transaction.
@@ -242,6 +243,15 @@ func (p *Publisher) captureHeldView(ctx context.Context, req PublishRequest, inj
 			return capturedView{}, err
 		}
 	}
+	blobs := p.cfg.Store.stageBlobs()
+	defer func() {
+		if err != nil {
+			blobs.discard()
+		}
+	}()
+	if err := p.copyBeforeHold(ctx, req, blobs); err != nil {
+		return capturedView{}, err
+	}
 	if err := p.cfg.Core.FlushChangedFiles(ctx); err != nil {
 		return capturedView{}, err
 	}
@@ -259,7 +269,7 @@ func (p *Publisher) captureHeldView(ctx context.Context, req PublishRequest, inj
 	if err := inject(FaultAfterBarrier); err != nil {
 		return capturedView{}, err
 	}
-	changes, left, err := p.heldChanges()
+	changes, left, err := p.changes(func(rel string) bool { return !sandbox.OmitWorkerPath(rel) })
 	if err != nil {
 		return capturedView{}, err
 	}
@@ -268,13 +278,10 @@ func (p *Publisher) captureHeldView(ctx context.Context, req PublishRequest, inj
 			return capturedView{}, err
 		}
 	}
-	view, err = p.captureView(req, changes)
-	if err == nil {
-		if err = p.cfg.Core.CheckpointBarrierValid(token); err != nil {
-			view.blobs.discard()
-		}
+	if view, err = p.captureView(req, changes, blobs); err != nil {
+		return capturedView{}, err
 	}
-	if err != nil {
+	if err = p.cfg.Core.CheckpointBarrierValid(token); err != nil {
 		return capturedView{}, err
 	}
 	return view, nil

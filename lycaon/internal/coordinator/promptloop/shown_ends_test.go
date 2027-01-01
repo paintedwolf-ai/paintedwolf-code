@@ -51,7 +51,7 @@ func TestAnEndTheStoredResultLostStaysOwed(t *testing.T) {
 			out.AddLastingEnd(owedresults.KindScan.End("stated"))
 			row := api.Message{
 				ID: "result", Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: tc.body, ShownEnds: out.ShownEnds,
-				ToolResult: &api.ToolResult{Tool: "scan_list", ToolCallID: "call", Content: tc.body, Outcome: api.ToolResultOutcomeCompleted},
+				ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call", Content: tc.body, Outcome: api.ToolResultOutcomeCompleted},
 			}
 			var transient *api.Message
 			if tc.raw != "" {
@@ -61,7 +61,7 @@ func TestAnEndTheStoredResultLostStaysOwed(t *testing.T) {
 			}
 			loop, _ := newFramingBoundaryPromptLoop(t, limit)
 			st := &promptLoopTurnState{limits: settings.SessionLimits{MaxToolResultBytes: limit}}
-			testutil.FailErr(t, "finish the row", loop.Batch.enrichToolRow(ctx, sess.ID, sess, "scan_list", nil, &row, &transient, false, toolPresentation{}, st))
+			testutil.FailErr(t, "finish the row", loop.Batch.enrichToolRow(ctx, sess.ID, sess, "command", nil, &row, &transient, false, toolPresentation{}, st))
 			testutil.FailErr(t, "store the row", storage.Transcript.AppendMessages(ctx, sess.ID, row))
 
 			open, err := owedresults.Open(ctx, storage.DB(), sess.ID)

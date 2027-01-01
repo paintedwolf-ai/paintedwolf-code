@@ -43,6 +43,8 @@ type RecordWrites struct {
 	Profiles recordaccess.Profiles
 	// Current brings a tool call's context to the folders that its project has now.
 	Current func(context.Context, tools.ToolContext) (tools.ToolContext, error)
+	// Shape refuses a row whose columns do not take what was written in them.
+	Shape func(ctx context.Context, sessionID string, r recordrelations.WriteRequest) error
 	// Rules asks the rules of the posture, the workflow and the project about one
 	// row. Without it no row is written.
 	Rules func(ctx context.Context, sessionID string, op recordrelations.WriteOperation, row map[string]any) error
@@ -195,9 +197,10 @@ func noteWorkerStart(out *tools.ToolInvocationOut, operation string, row recordc
 		Worker         string `json:"worker"`
 		AgentType      string `json:"agent_type"`
 		ChildSessionID string `json:"child_session_id"`
+		Waiting        bool   `json:"waiting"`
 	}
 	if json.Unmarshal(row.Facts, &facts) == nil {
-		started.Label, started.AgentType, started.ChildSessionID = facts.Worker, facts.AgentType, facts.ChildSessionID
+		started.Label, started.AgentType, started.ChildSessionID, started.Waiting = facts.Worker, facts.AgentType, facts.ChildSessionID, facts.Waiting
 	}
 	out.RecordWorkerStart(started)
 }
@@ -325,6 +328,11 @@ func (c *recordCommit) admit(ctx context.Context, requests []recordrelations.Wri
 		}
 		if err := reach.Refuses(relations[i], request, writeMode(tc)); err != nil {
 			return nil, err
+		}
+		if r.writes.Shape != nil {
+			if err := r.writes.Shape(ctx, tc.Identity.SessionID, request); err != nil {
+				return nil, err
+			}
 		}
 		if err := c.askRules(ctx, request); err != nil {
 			return nil, err

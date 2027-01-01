@@ -346,12 +346,13 @@ retired_tools:
     activity: {headline: "scanning security", salience: primary, role: security_scan}
     title_fallback: "Baseline → current scan"
     noun: scan
-  task:
+  task: &start_worker
     label: "Start worker"
     title_keys: [name]
     title_fallback: "Worker"
     running_label: "Spawning worker…"
     activity: {headline: "delegating work", salience: defining, role: coordination}
+  delegate_dispatch: *start_worker
   worker_cancel:
     label: "Cancel worker"
     running_label: "Stopping a worker…"

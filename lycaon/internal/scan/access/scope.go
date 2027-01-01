@@ -116,13 +116,9 @@ func (s CallerScope) NarrowScan(rec api.CodeScan, folder AuthorizedFolder) (api.
 		scoped.DeletedPaths = kept
 	}
 
-	rawWarnings := scoped.Warnings
-	if rawWarnings == nil {
-		rawWarnings = scanbase.WarningsFromResult(scoped.Result)
-	}
-	if len(rawWarnings) > 0 {
-		kept := make([]api.ScanWarning, 0, len(rawWarnings))
-		for _, w := range rawWarnings {
+	if len(scoped.Warnings) > 0 {
+		kept := make([]api.ScanWarning, 0, len(scoped.Warnings))
+		for _, w := range scoped.Warnings {
 			if folder.Inventory.PathReadable(w.File) {
 				kept = append(kept, w)
 			} else {

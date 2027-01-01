@@ -19,6 +19,8 @@ func TestARowWithTheWrongNumberOfValuesIsCounted(t *testing.T) {
 		"INSERT INTO notes(a, b, c) SELECT DISTINCT * FROM pairs":               {},
 		"INSERT INTO notes(a, b) VALUES (1, missing)":                           {},
 		"INSERT INTO missing VALUES (1, 2)":                                     {},
+		"INSERT INTO missing(a, b) VALUES (1)":                                  {},
+		"INSERT INTO notes(a, missing) VALUES (1)":                              {},
 	} {
 		_, _, err := runSQL(t, b, nil, "count", "root.db", sql)
 		got, counted := RowCounts(err)

@@ -29,6 +29,7 @@ const (
 	SSHDirName                = "ssh"
 	VerifyDetectFileName      = "verify-detect.json"
 	ScratchDirName            = "scratch"
+	ScratchHandoverDirName    = "scratch-handover"
 	SessionOutputDirName      = "session-output"
 	SessionDatabaseDirName    = "session-databases"
 	// ProgramTempDirName is the folder inside session scratch that programs
