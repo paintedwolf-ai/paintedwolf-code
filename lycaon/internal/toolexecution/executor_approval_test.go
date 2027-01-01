@@ -35,6 +35,14 @@ type countingApprovalGate struct {
 	calls atomic.Int32
 }
 
+func (*countingApprovalGate) RulesForPath(context.Context, hitl.ActionScope, string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	return nil, nil, nil
+}
+
+func (*countingApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (g *countingApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	g.calls.Add(1)
 	return &hitl.ApprovalResult{
@@ -42,10 +50,10 @@ func (g *countingApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*
 			Primary: api.GateAuthorityMisuse,
 			Cited:   []gate.Fact{{Key: "detection.rule", Value: "test detection", Source: "detection_pack"}},
 		},
-		DetectionCitation: &hitl.DetectionMatch{
+		Detections: []hitl.DetectionMatch{{
 			PackID: "test-pack", RuleID: "test-rule", RuleTitle: "test detection", Level: "critical",
 			External: true, Unrecoverable: true, Tagged: true,
-		},
+		}},
 	}, nil
 }
 

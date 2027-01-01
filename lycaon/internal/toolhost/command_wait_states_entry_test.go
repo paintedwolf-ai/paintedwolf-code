@@ -19,8 +19,11 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -552,4 +555,56 @@ func aliveLockFree(t *testing.T, dir, name string) bool {
 	}
 	_ = syscall.Flock(int(alive.Fd()), syscall.LOCK_UN)
 	return true
+}
+
+// A command that outlives its call still says what its searches left out: with
+// the handle when it goes on as a job, and with its result when it was parked.
+func TestALongCommandSaysWhatItsSearchesLeftOut(t *testing.T) {
+	leaving := func(t *testing.T) (*waitStateFixture, *tools.ToolInvocationOut) {
+		t.Helper()
+		f := newWaitStateFixture(t)
+		held := filepath.Join(f.Dir, "held")
+		testutil.FailErr(t, "create the covered folder", os.Mkdir(held, 0o755))
+		for _, path := range []string{filepath.Join(held, "one.txt"), filepath.Join(f.Dir, "beside.txt")} {
+			testutil.FailErr(t, "write fixture", os.WriteFile(path, []byte("canary\n"), 0o600))
+		}
+		policy := filepath.Join(t.TempDir(), "approvals.yaml")
+		testutil.FailErr(t, "write the rule", os.WriteFile(policy, []byte("rules:\n  - {category: path, pattern: 'held/**', effect: ask}\n"), 0o600))
+		store, err := settings.NewApprovalStoreAt(policy)
+		testutil.FailErr(t, "read the rule", err)
+		f.Runtime.Executor.Approvals.SetCheckpointManager(t.Context(), nil, settings.NewRuleApprovalGate(store, settingstest.EmptySources()))
+		t.Cleanup(func() {
+			testutil.FailErr(t, "release approval resolver", f.Runtime.Executor.Approvals.ReleaseEgressResolver(context.WithoutCancel(t.Context())))
+		})
+		out := &tools.ToolInvocationOut{}
+		f.Configure = func(tc *tools.ToolContext) { tc.Effects.Out = out }
+		return f, out
+	}
+	t.Run("continued", func(t *testing.T) {
+		f, out := leaving(t)
+		done := f.start(t, "grep -r canary .; sleep 600")
+		f.awaitTimers(t, toolcontract.ProgramInlineWait, 600*time.Second)
+		f.clock.Advance(toolcontract.ProgramInlineWait)
+		result := receive(t, f, done, "the call's result")
+		if len(out.Facts.LeftOut) != 1 {
+			t.Fatalf("does not say that something was left out: %s", result)
+		}
+	})
+	t.Run("parked", func(t *testing.T) {
+		f, _ := leaving(t)
+		delivered := make(chan guidance.ToolResultFacts, 1)
+		f.Runtime.PostTool = func(_ context.Context, _ *api.Session, _ string, _ map[string]any, content string, _ int, facts guidance.ToolResultFacts) string {
+			delivered <- facts
+			return content
+		}
+		done := f.start(t, "{ sleep 20; grep -r canary .; } & wait $!")
+		pending := receive(t, f, f.parked, "the program to park")
+		receive(t, f, done, "the call's result")
+		f.awaitTimers(t, 20*time.Second)
+		f.clock.Advance(20 * time.Second)
+		result := receive(t, f, pending.settled, "the parked program's result")
+		if facts := receive(t, f, delivered, "the result's facts"); len(facts.LeftOut) != 1 {
+			t.Fatalf("does not say that something was left out: %s", result)
+		}
+	})
 }

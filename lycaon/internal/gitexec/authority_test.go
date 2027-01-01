@@ -53,23 +53,27 @@ func TestGitStagingUsesOnlyTheAdmittedActionWorkspace(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "host"))
 	t.Setenv("TMPDIR", t.TempDir())
 	agent := AgentEntry(t.Context())
-	if _, err := MakeScratch(agent, "index-*"); !errors.Is(err, ErrLaunchAuthorityRequired) {
+	if _, _, err := MakeScratch(agent, "index-*"); !errors.Is(err, ErrLaunchAuthorityRequired) {
 		t.Fatalf("unadmitted staging: %v", err)
 	}
 	plan := exec.AgentLaunch(exec.LaunchAgentCommand, "git", nil)
-	if _, err := MakeScratch(WithAgentLaunch(agent, AgentLaunch{Plan: plan}), "index-*"); err == nil {
+	if _, _, err := MakeScratch(WithAgentLaunch(agent, AgentLaunch{Plan: plan}), "index-*"); err == nil {
 		t.Fatal("agent staging used machine temp without a private workspace")
 	}
 	workspace, err := confine.NewActionWorkspace()
 	testutil.FailErr(t, "prepare private workspace", err)
-	location, err := MakeScratch(WithAgentLaunch(agent, AgentLaunch{Plan: plan, Workspace: workspace}), "index-*")
+	location, _, err := MakeScratch(WithAgentLaunch(agent, AgentLaunch{Plan: plan, Workspace: workspace}), "index-*")
 	testutil.FailErr(t, "stage private index", err)
 	if filepath.Dir(location) != workspace.Path() {
 		t.Fatalf("staging parent %q, want %q", filepath.Dir(location), workspace.Path())
 	}
-	host, err := MakeScratch(WithHostPurpose(agent, "repository_lease"), "index-*")
+	host, remove, err := MakeScratch(WithHostPurpose(agent, "repository_lease"), "index-*")
 	testutil.FailErr(t, "stage host bookkeeping", err)
-	if filepath.Dir(host) != os.TempDir() {
-		t.Fatalf("host staging location %q", host)
+	if parent := filepath.Dir(filepath.Dir(host)); parent != filepath.Dir(workspace.Path()) {
+		t.Fatalf("host staging location %q is open to commands", host)
+	}
+	remove()
+	if _, err := os.Stat(filepath.Dir(host)); !os.IsNotExist(err) {
+		t.Fatalf("host staging remains: %v", err)
 	}
 }

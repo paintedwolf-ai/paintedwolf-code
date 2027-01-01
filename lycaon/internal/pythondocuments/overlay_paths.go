@@ -10,6 +10,15 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
+// hostPathOf is where the path that a program spells lies on the host.
+func (a *OverlayAdapter) hostPathOf(raw string) string {
+	target, errno := a.mounts.resolvePath(raw)
+	if errno != pythonruntime.ErrnoSuccess {
+		return raw
+	}
+	return a.mounts.root(target.RootID, target.Branch).hostPath(target.RelPath)
+}
+
 func (a *OverlayAdapter) followSymlinksLocked(ctx context.Context, target pythonruntime.CanonicalTarget, followFinal bool) (pythonruntime.CanonicalTarget, pythonruntime.Errno) {
 	if target.Namespace != pythonruntime.NamespaceWorkspace && target.Namespace != pythonruntime.NamespaceScratch {
 		return target, pythonruntime.ErrnoSuccess

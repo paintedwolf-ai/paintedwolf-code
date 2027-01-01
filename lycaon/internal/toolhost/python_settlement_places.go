@@ -40,7 +40,7 @@ func (r *CommandServices) BindPythonChanges(places PythonChangePlaces) {
 			}
 			tc.Identity.ToolCallID, tc.Identity.MessageID, tc.Identity.UserTurn = record.Call.ToolCallID, record.Call.MessageID, record.Call.Turn
 			_, boundary, http, secrets := r.pythonRunner.snapshot()
-			request, _ := buildPortablePythonRequest(ctx, boundary, http, secrets, tc, "python", false)
+			request, _ := portablePythonRequest(ctx, boundary, http, secrets, tc, "python", false, &pythonProtectedPaths{recorded: true})
 			if len(request.Roots) == 0 {
 				return nil, fmt.Errorf("session %s has no project folder: %w", record.Scope.SessionID, portablepython.ErrSettlementPlaceGone)
 			}

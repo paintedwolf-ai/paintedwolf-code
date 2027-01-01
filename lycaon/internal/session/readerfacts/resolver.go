@@ -74,6 +74,7 @@ type Observation struct {
 	PythonServices        toolcontract.PythonServices
 	PythonSource          toolcontract.PythonSource
 	CommandExternalHidden bool
+	ClosedPersonalPlaces  []string
 	RecordsUnreadable     bool
 	ReviewAssignments     map[string]bool
 	RecordsDatabase       string
@@ -118,6 +119,7 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		ReviewsConfinedWrites: obs.ApprovalPosture.ReviewsConfinedWrites(),
 		PythonServices:        obs.PythonServices,
 		CommandExternalHidden: obs.CommandExternalHidden,
+		ClosedPersonalPlaces:  obs.ClosedPersonalPlaces,
 		RecordsUnreadable:     obs.RecordsUnreadable,
 		ReviewAssignments:     obs.ReviewAssignments,
 		RecordsDatabase:       obs.RecordsDatabase,
@@ -205,6 +207,7 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session, profileID str
 		WebSearch:             r.webSearch(),
 		ApprovalPosture:       src.Profiles.ProjectApprovalPosture(ctx, sess),
 		CommandExternalHidden: src.Profiles.CommandExternalHidden(),
+		ClosedPersonalPlaces:  src.Profiles.ClosedPersonalPlaces(ctx, sess),
 		RecordsUnreadable:     unreadable,
 		ReviewAssignments:     topology.ReviewAssignments,
 		RecordsDatabase:       databases.RecordsOperand(),

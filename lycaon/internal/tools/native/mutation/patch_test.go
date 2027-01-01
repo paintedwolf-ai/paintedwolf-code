@@ -308,13 +308,10 @@ func TestPatchGoldenProgramsReadStdinFilesAndHeredocs(t *testing.T) {
 				Files map[string]json.RawMessage `json:"files"`
 			} `json:"setup"`
 			Expected struct {
-				Stdout  string `json:"stdout"`
-				Stderr  string `json:"stderr"`
-				Status  int    `json:"status"`
-				Effects []struct {
-					Path  string `json:"path"`
-					Bytes string `json:"bytes"`
-				} `json:"semantic_effects"`
+				Stdout  string            `json:"stdout"`
+				Stderr  string            `json:"stderr"`
+				Status  int               `json:"status"`
+				Effects []json.RawMessage `json:"semantic_effects"`
 			} `json:"expected"`
 		} `json:"golden_programs"`
 	}
@@ -351,7 +348,12 @@ func TestPatchGoldenProgramsReadStdinFilesAndHeredocs(t *testing.T) {
 				t.Fatalf("evaluate = %v stop=%+v status=%d (want %d) stdout=%q (want %q) stderr=%q (want %q)",
 					err, out.Stop, out.Status, golden.Expected.Status, stdout.String(), golden.Expected.Stdout, stderr.String(), golden.Expected.Stderr)
 			}
-			for _, effect := range golden.Expected.Effects {
+			for _, rawEffect := range golden.Expected.Effects {
+				var effect struct {
+					Path  string `json:"path"`
+					Bytes string `json:"bytes"`
+				}
+				testutil.FailErr(t, "decode semantic effect", json.Unmarshal(rawEffect, &effect))
 				if got := h.read(effect.Path); got != effect.Bytes {
 					t.Fatalf("%s = %q, want %q", effect.Path, got, effect.Bytes)
 				}

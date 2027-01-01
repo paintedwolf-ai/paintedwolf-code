@@ -15,46 +15,49 @@ import (
 type credentialFileCatalog struct {
 	Version   int      `yaml:"version"`
 	Files     []string `yaml:"files"`
+	Folders   []string `yaml:"folders"`
 	Templates []string `yaml:"templates"`
 }
 
 var (
-	credentialFileGlobs, credentialTemplateGlobs = mustLoadCredentialFileCatalog(config.ReadEmbedded)
-	staticRuleSetCompilations                    atomic.Int64
-	compiledCredentialFiles                      = compileStaticCredentialRules(credentialFileGlobs)
-	compiledCredentialTemplates                  = compileStaticCredentialRules(credentialTemplateGlobs)
+	credentialCatalog           = mustLoadCredentialFileCatalog(config.ReadEmbedded)
+	staticRuleSetCompilations   atomic.Int64
+	compiledCredentialFiles     = compileStaticCredentialRules(credentialCatalog.Files)
+	compiledCredentialFolders   = compileStaticCredentialRules(credentialCatalog.Folders)
+	compiledCredentialTemplates = compileStaticCredentialRules(credentialCatalog.Templates)
 )
 
 // mustLoadCredentialFileCatalog reads the embedded catalog. It cannot be
 // overlaid, so a failure is a build defect and stops the process.
-func mustLoadCredentialFileCatalog(read func(config.Rel) ([]byte, error)) (files, templates []string) {
+func mustLoadCredentialFileCatalog(read func(config.Rel) ([]byte, error)) credentialFileCatalog {
 	raw, err := read(config.CredentialFiles)
+	var catalog credentialFileCatalog
 	if err == nil {
-		files, templates, err = parseCredentialFileCatalog(raw)
+		catalog, err = parseCredentialFileCatalog(raw)
 	}
 	if err != nil {
 		panic(fmt.Sprintf("protectedpath: credential-file catalog: %v", err))
 	}
-	return files, templates
+	return catalog
 }
 
-func parseCredentialFileCatalog(raw []byte) (files, templates []string, err error) {
+func parseCredentialFileCatalog(raw []byte) (credentialFileCatalog, error) {
 	var catalog credentialFileCatalog
 	if err := config.DecodeYAML(raw, &catalog); err != nil {
-		return nil, nil, err
+		return credentialFileCatalog{}, err
 	}
 	if catalog.Version != 1 {
-		return nil, nil, fmt.Errorf("version %d is not supported", catalog.Version)
+		return credentialFileCatalog{}, fmt.Errorf("version %d is not supported", catalog.Version)
 	}
 	if len(catalog.Files) == 0 {
-		return nil, nil, fmt.Errorf("no credential file globs")
+		return credentialFileCatalog{}, fmt.Errorf("no credential file globs")
 	}
-	for _, glob := range append(slices.Clone(catalog.Files), catalog.Templates...) {
+	for _, glob := range slices.Concat(catalog.Files, catalog.Folders, catalog.Templates) {
 		if strings.TrimSpace(glob) != glob || glob == "" {
-			return nil, nil, fmt.Errorf("glob %q is empty or padded", glob)
+			return credentialFileCatalog{}, fmt.Errorf("glob %q is empty or padded", glob)
 		}
 	}
-	return catalog.Files, catalog.Templates, nil
+	return catalog, nil
 }
 
 func compileStaticCredentialRules(patterns []string) pathglob.RuleSet {
@@ -69,6 +72,20 @@ func IsCredentialFile(path string) bool {
 		return false
 	}
 	return compiledCredentialFiles.MatchCandidate(cand) && !compiledCredentialTemplates.MatchCandidate(cand)
+}
+
+// IsCredentialFolder reports whether a path names a folder that holds
+// credentials as a whole.
+func IsCredentialFolder(path string) bool {
+	cand, ok := prepareCredentialCandidate(path)
+	return ok && compiledCredentialFolders.MatchCandidate(cand)
+}
+
+// IsCredentialTemplate reports whether a path names a value-free example of a
+// credential file.
+func IsCredentialTemplate(path string) bool {
+	cand, ok := prepareCredentialCandidate(path)
+	return ok && compiledCredentialTemplates.MatchCandidate(cand)
 }
 
 func prepareCredentialCandidate(path string) (pathglob.Candidate, bool) {

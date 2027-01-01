@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -48,6 +49,9 @@ func TestDispatcherPreflightClassifiesItsChild(t *testing.T) {
 	}
 	if got := effects("find . -exec no-such-command {} ;"); !has(got, toolcontract.CommandMutation) || !has(got, toolcontract.CommandNetworkEgress) {
 		t.Errorf("unclassified child = %v, want every effect", got.Classes())
+	}
+	if got := effects("find . -exec rm {} ; -exec echo {} ;"); !has(got, toolcontract.CommandMutation) {
+		t.Errorf("find -exec rm -exec echo = %v, want the effects of both", got.Classes())
 	}
 	if got := effects("env FOO=1 git -C sub push origin main"); !has(got, toolcontract.CommandNetworkEgress) {
 		t.Errorf("env git -C push = %v, want network egress", got.Classes())
@@ -107,6 +111,7 @@ type reopeningStreams struct{ opened *int }
 
 func (reopeningStreams) RequiredEffects() toolcontract.CommandEffects { return 0 }
 func (reopeningStreams) CheckOutputAdmission(context.Context) error   { return nil }
+func (reopeningStreams) InputFiles(commandsurface.NodeID) []string    { return nil }
 func (s reopeningStreams) PrepareStreams(context.Context) (commandprogram.Streams, error) {
 	*s.opened++
 	return commandprogram.Streams{}, nil

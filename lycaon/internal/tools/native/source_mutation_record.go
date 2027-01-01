@@ -120,6 +120,10 @@ func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation a
 	}
 	if applied && !mutation.IsDir && !mutation.IsLink && mutation.Op != api.SourceChangeOpDelete {
 		tctx.RecordModelAuthoredCredentials(ctx, mutation.AbsPath, mutation.After)
+		tools.RecordOwnRevision(ctx, mutation.AbsPath, mutation.AfterSHA256)
+		if mutation.FromAbsPath == "" {
+			tctx.Files.ProgramReads.Rewritten(mutation.AbsPath)
+		}
 	}
 	if applied {
 		activityID := tctx.Identity.ToolCallID
@@ -166,6 +170,8 @@ type agentMutation struct {
 	AfterSHA256     string
 	BeforeSize      int64
 	AfterSize       int64
+	BeforeFromDraft bool
+	AfterFromDraft  bool
 	IsDir           bool
 	IsLink          bool
 	Recursive       bool
@@ -173,6 +179,8 @@ type agentMutation struct {
 	RemovalSnapshot *sourceeffect.RemovalSnapshot
 	RemovalIdentity string
 	ReviewedFiles   []sourceeffect.ReviewedFile
+	// Inside are files of the changed folder that the same review shows.
+	Inside []tools.FileChange
 }
 
 type agentFileEvidence struct {

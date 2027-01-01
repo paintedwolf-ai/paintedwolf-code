@@ -56,7 +56,7 @@ func resolveRouteBodies(ctx context.Context, tctx tools.ToolContext, routes []br
 		if admitFile(tctx)(resolved.Abs) != nil {
 			return invalid("body_path_unreadable")
 		}
-		body, err := resolved.ReadBounded(browser.MaxRouteBodyBytes)
+		body, err := resolved.ReadBounded(ctx, tctx, browser.MaxRouteBodyBytes)
 		var tooLarge *projectpaths.FileTooLargeError
 		switch {
 		case errors.As(err, &tooLarge):

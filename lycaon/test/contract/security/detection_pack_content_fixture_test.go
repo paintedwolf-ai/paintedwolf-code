@@ -60,7 +60,7 @@ func contractFixtureMatchesRule(
 	source := detectionpack.NewGateSource(detectionpack.NewMatcher(&detectionpack.Catalog{Packs: []detectionpack.Pack{{
 		ID: pack.ID, Enabled: true, Rules: []detectionpack.Rule{rule},
 	}}}), semantics)
-	action := fixture.ProposedAction("s", "contract-fixture")
+	action := fixture.Action()
 	if detectionpack.EffectFromTags(rule.Tags).MintsCredential {
 		hit, ok := source.MintedCredentialRule(action)
 		return ok && hit.RuleID == rule.ID

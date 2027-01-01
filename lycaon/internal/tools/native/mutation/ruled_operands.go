@@ -2,7 +2,6 @@ package mutation
 
 import (
 	"os"
-	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -55,12 +54,4 @@ func (d transferDestination) into(noClobber bool) func(string) (string, bool) {
 		}
 		return to, true
 	}
-}
-
-// entry is where source will lie.
-func (d transferDestination) entry(source string) string {
-	if d.directory {
-		return filepath.Join(d.abs, filepath.Base(source))
-	}
-	return d.abs
 }

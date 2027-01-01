@@ -283,6 +283,7 @@ var tableLifetimes = map[string]tableLifetime{
 	"watch_deliveries":                  cascadeOwnedBy("sessions"),
 	"watch_wait_selections":             cascadeOwnedBy("wait_leases"),
 	"watch_session_state":               cascadeOwnedBy("sessions"),
+	"content_review_skips":              cascadeOwnedBy("projects"),
 	"watch_query_subscriptions":         cascadeOwnedBy("sessions"),
 	"watch_query_deliveries":            cascadeOwnedBy("watch_query_subscriptions"),
 	"watch_query_retained_bodies":       cascadeOwnedBy("watch_query_subscriptions"),

@@ -1,6 +1,8 @@
 package mutation
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -36,10 +38,6 @@ func mutationPathTargets(argv commandprogram.BoundArgv, paths *projectpaths.Prog
 		for _, path := range operands {
 			add(path, true)
 		}
-	case "mv":
-		for _, path := range operands {
-			add(path, true)
-		}
 	case "ln":
 		if len(operands) == 2 {
 			// Only relative-link computation reads the target. Plain -s
@@ -49,9 +47,12 @@ func mutationPathTargets(argv commandprogram.BoundArgv, paths *projectpaths.Prog
 			}
 			add(operands[1], true)
 		}
-	case "cp":
+	case "mv", "cp":
 		for i, path := range operands {
-			add(path, i == len(operands)-1)
+			add(path, argv.Command == "mv" || i == len(operands)-1)
+		}
+		for _, path := range destinationsIn(paths.Cwd().Abs, operands.Values()) {
+			add(commandprogram.Field{Value: path}, true)
 		}
 	case "chmod", "chown":
 		for _, path := range operands[min(1, len(operands)):] {
@@ -147,4 +148,26 @@ func mutationPathTargets(argv commandprogram.BoundArgv, paths *projectpaths.Prog
 		}
 	}
 	return targets
+}
+
+// destinationsIn returns the entries a copy or move into a folder writes there.
+func destinationsIn(cwd string, operands []string) []string {
+	if len(operands) < 2 {
+		return nil
+	}
+	at := func(path string) string {
+		if filepath.IsAbs(path) {
+			return path
+		}
+		return filepath.Join(cwd, path)
+	}
+	folder := operands[len(operands)-1]
+	if info, err := os.Stat(at(folder)); err != nil || !info.IsDir() {
+		return nil
+	}
+	destinations := make([]string, 0, len(operands)-1)
+	for _, source := range operands[:len(operands)-1] {
+		destinations = append(destinations, filepath.Join(folder, filepath.Base(at(source))))
+	}
+	return destinations
 }
