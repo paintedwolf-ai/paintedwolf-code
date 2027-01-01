@@ -87,12 +87,8 @@ func (e *turnContextAssembler) sourceBriefBlocks(ctx context.Context, sess *api.
 	deps := e.deps
 	blocks := map[string]string{}
 	if deps.TurnSourceBriefs != nil {
-		delivered := e.cache.deliveredTo(sess.ID)
 		for openingID, brief := range deps.TurnSourceBriefs(ctx, sess) {
-			block := delivered.brief(openingID, func() string {
-				return inject.RenderSourceChangesBlock(ctx, deps.Injects, reader, sess.ID, brief)
-			})
-			if block != "" {
+			if block := inject.RenderSourceChangesBlock(ctx, deps.Injects, reader, sess.ID, brief); block != "" {
 				blocks[openingID] = block
 			}
 		}

@@ -431,24 +431,19 @@ func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 	}}, nil
 }
 
-// sourceChangesCases renders inject.RenderSourceChangesBlock on stock
-// coordinators with folders, mutation-capable or not, over briefs
+// sourceChangesCases renders inject.RenderSourceChangesBlock over briefs
 // sourcebrief builds: a git move or a checkout from a detached head, with
 // or without itemized files, and either overflow class.
 func sourceChangesCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps,
 		func(cr coordRep) bool { return cr.state.RootCount > 0 },
 		func(cr coordRep) string {
-			return fmt.Sprintf("%t|%s", readerFact(cr.auth.Reader, "profile_mutation_capable"), offers(cr.auth, "source_history"))
+			return ""
 		})
-	slices.SortStableFunc(reps, func(a, b coordRep) int {
-		return boolOrder(readerFact(b.auth.Reader, "profile_mutation_capable")) - boolOrder(readerFact(a.auth.Reader, "profile_mutation_capable"))
-	})
 	if len(reps) == 0 {
 		return nil, fmt.Errorf("no stock coordinator with folders")
 	}
 	knobs := []casegen.Knob{
-		repKnob([]string{"profile_mutation_capable", "profile_has_source_history"}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("git", []string{"g.from_ref", "g.from_ref != g.to_ref"}, []string{"move", "detached", "none"}),
 		indexKnob("files", []string{"files"}, []string{"one", "none"}),
 		indexKnob("overflow", []string{"truncated", "own_truncated"}, []string{"none", "foreign", "own", "both"}),
@@ -456,7 +451,7 @@ func sourceChangesCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, 
 	return []guidanceCase{{
 		unit: "guidance/source-changes", recipient: interactions.RecipientCoordinator, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
-			cr := reps[knobValue[int](knobs, set, "rep")]
+			cr := reps[0]
 			var brief inject.SourceChangeBrief
 			switch knobValue[int](knobs, set, "git") {
 			case 0:
@@ -472,13 +467,6 @@ func sourceChangesCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, 
 			return coordinatorRender(inject.RenderSourceChangesBlock(ctx, e.inj, cr.auth.Reader, "sess-sc", brief), cr), nil
 		},
 	}}, nil
-}
-
-func boolOrder(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 // commandJobsCases renders inject.RenderCommandJobsBlock for each ledger

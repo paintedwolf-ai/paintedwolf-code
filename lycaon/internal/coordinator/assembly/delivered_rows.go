@@ -29,13 +29,12 @@ type skillRow struct {
 	procedureID string
 }
 
-// deliveredRows are the rows the host placed between a session's messages.
+// deliveredRows are the skill rows the host placed between a session's messages.
 // A row keeps the text and the place of its first request, whatever step or
 // turn follows, so the history a provider cached only grows. They live as long
 // as the process.
 type deliveredRows struct {
 	mu     sync.Mutex
-	briefs map[string]string
 	skills []skillRow
 	placed int
 }
@@ -60,32 +59,9 @@ func (c *SessionPromptCache) projection(sessionID string) *SessionPromptCache {
 	from := c.deliveredTo(sessionID)
 	from.mu.Lock()
 	defer from.mu.Unlock()
-	rows := &deliveredRows{briefs: map[string]string{}, skills: slices.Clone(from.skills), placed: from.placed}
-	for id, text := range from.briefs {
-		rows.briefs[id] = text
-	}
 	out := &SessionPromptCache{}
-	out.delivered.Store(sessionID, rows)
+	out.delivered.Store(sessionID, &deliveredRows{skills: slices.Clone(from.skills), placed: from.placed})
 	return out
-}
-
-// brief returns the text the session was given before message id, rendering it
-// on the first request.
-func (d *deliveredRows) brief(id string, render func() string) string {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if text, ok := d.briefs[id]; ok {
-		return text
-	}
-	text := render()
-	if text == "" {
-		return ""
-	}
-	if d.briefs == nil {
-		d.briefs = map[string]string{}
-	}
-	d.briefs[id] = text
-	return text
 }
 
 // standing returns the position of a selection's row, or -1.

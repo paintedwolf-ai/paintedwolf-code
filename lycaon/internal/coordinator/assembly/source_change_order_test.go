@@ -113,18 +113,3 @@ func TestSourceChangeSnapshotNeverAppearsAsDynamicTailState(t *testing.T) {
 		}
 	}
 }
-
-// A brief keeps the text it was first given with when a later step offers
-// other tools.
-func TestTurnSourceBriefKeepsItsTextAcrossSteps(t *testing.T) {
-	rendered := 0
-	rows := (&SessionPromptCache{}).deliveredTo("s")
-	for _, step := range []string{"can change files", "can only read"} {
-		if got := rows.brief("u1", func() string { rendered++; return step }); got != "can change files" {
-			t.Fatalf("brief = %q", got)
-		}
-	}
-	if rendered != 1 || rows.brief("u2", func() string { return "" }) != "" || rows.brief("u2", func() string { return "later" }) != "later" {
-		t.Fatalf("rendered %d times", rendered)
-	}
-}

@@ -27,7 +27,7 @@ func checkSteadyRequests(ctx context.Context, s *Stock, states []hoststate.Coord
 		{CommandJobs: true, Terminals: true, Pages: true, Watches: true},
 	}
 	injects := prompts.NewInjectRenderer(s.Engine())
-	var skillRows []string
+	var placedRows []string
 	seen := map[step]bool{}
 	for _, st := range states {
 		at := step{st.TurnProfile.SurfaceID, string(st.SessionMode), st.RootCount}
@@ -74,10 +74,13 @@ func checkSteadyRequests(ctx context.Context, s *Stock, states []hoststate.Coord
 			}
 			rows = append(rows, pointer)
 		}
-		if skillRows == nil {
-			skillRows = rows
-		} else if !slices.Equal(skillRows, rows) {
-			sum.Violations = append(sum.Violations, fmt.Sprintf("surface=%s mode=%s roots=%d: a skill's row in history follows the step", at.surface, at.mode, at.roots))
+		rows = append(rows, inject.RenderSourceChangesBlock(ctx, injects, idle.Reader, "sess-steady", inject.SourceChangeBrief{
+			Truncated: true, Files: []inject.SourceChangeFile{{Path: "notes.txt", Actor: "user", Op: "write", At: "14:02 UTC", Effects: 1}},
+		}))
+		if placedRows == nil {
+			placedRows = rows
+		} else if !slices.Equal(placedRows, rows) {
+			sum.Violations = append(sum.Violations, fmt.Sprintf("surface=%s mode=%s roots=%d: a row placed in history follows the step", at.surface, at.mode, at.roots))
 		}
 	}
 	if len(seen) == 0 {
