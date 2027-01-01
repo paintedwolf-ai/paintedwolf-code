@@ -2005,10 +2005,10 @@
       "summary": "Settled worker rounds await acknowledgement before **`{{ tool }}`**{% if paintedwolf.settled_work %}: {{ paintedwolf.settled_work }}{% endif %}."
     },
     "PROJECT_HAS_NO_ROOTS": {
-      "branch_instruction": "Chat, web research, and plan-read tools remain available until a folder is attached",
+      "branch_instruction": "Chat, web research and the session records work without a folder",
       "category": "recoverable",
       "emit": "rule:no_folder",
-      "summary": "File and shell tools need a folder on this project — none is attached yet."
+      "summary": "This call needs a folder on this project — none is attached."
     },
     "PYTHON_CANCELLED": {
       "category": "recoverable",
@@ -3746,7 +3746,7 @@
       "summary": "Workflow gate blocked at phase {{ paintedwolf.phase }}. {% if paintedwolf.blocked %}Unmet leaves: {{ paintedwolf.blocked }}.{% endif %} Inspect the returned gate and reason before choosing the required work."
     },
     "WORKFLOW_GATE_UNMET": {
-      "branch_instruction": "Never claim phase done in prose when phase_gate_unmet or failed_leaves is set",
+      "branch_instruction": "Never claim phase done in prose while failed_leaves is set",
       "category": "expected_behavior",
       "emit": "inject:active_workflow",
       "severity": "info",
@@ -3785,16 +3785,16 @@
       "category": "expected_behavior",
       "summary": "The review phase remains open. Continue its work and record the next verdict in `verdicts`."
     },
+    "WORKFLOW_REVIEW_UNREAD": {
+      "branch_instruction": "Branch on Code WORKFLOW_REVIEW_UNREAD. Every other way to write this file is refused for the same reason, so do not look for a way around it.",
+      "category": "recoverable",
+      "summary": "The change to `{{ paintedwolf.path }}` was not written, because the host could not read whether the workflow asks a person to review it."
+    },
     "WORKFLOW_RUN_CHANGED": {
       "branch_instruction": "Do not assume that the row took effect.",
       "category": "recoverable",
       "emit": "guard:workflow",
       "summary": "The workflow changed while this row was being written, and the row was not applied."
-    },
-    "WORKFLOW_REVIEW_UNREAD": {
-      "branch_instruction": "Branch on Code WORKFLOW_REVIEW_UNREAD. Every other way to write this file is refused for the same reason, so do not look for a way around it.",
-      "category": "recoverable",
-      "summary": "The change to `{{ paintedwolf.path }}` was not written, because the host could not read whether the workflow asks a person to review it."
     },
     "WORKFLOW_SESSION_COMPOSE_REQUIRED": {
       "branch_instruction": "Use the current workflow contract and explicit human start action; do not invent a start or composition API call.",

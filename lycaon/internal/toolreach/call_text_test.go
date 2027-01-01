@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -17,26 +16,48 @@ import (
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 )
 
-func TestCallTextPreservesExactTypesAndRoundTripsWaitAgainstProjectedSchema(t *testing.T) {
-	eff, err := extpacks.CatalogForConsumers()
-	testutil.FailErr(t, "catalog", err)
-	profiles, err := sandbox.LoadToolProfilesWithCatalog(eff)
-	testutil.FailErr(t, "profiles", err)
-	schemas, _, err := extpacks.LoadEffectiveToolSchemas(eff)
-	testutil.FailErr(t, "schemas", err)
-	catalog, err := toolvocab.NewCatalog(schemas, profiles, toolvocab.Provenance{})
-	testutil.FailErr(t, "vocab catalog", err)
-
-	waitMeta, ok := schemas.ToolMeta("wait")
-	if !ok {
-		t.Fatal("missing stock wait schema")
-	}
-	projectedWait := toolschema.ProjectToolArgsSchema("wait", waitMeta.ArgsSchema, toolschema.ProjectOptions{
-		PruneWaitConditions: true,
-		WaitConditions:      []string{"process_done", "http_ready"},
+// probeSchemas declares a schema with nested arguments and a narrowed enum.
+func probeSchemas(t *testing.T) (*toolvocab.Catalog, map[string]any) {
+	t.Helper()
+	text := map[string]any{"type": "string"}
+	number := map[string]any{"type": "integer"}
+	flag := map[string]any{"type": "boolean"}
+	schemas := toolschema.ConfigFromEntries(map[string]toolschema.Entry{
+		"command": {
+			Description: "Run command",
+			Schema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"capability_request": map[string]any{"type": "object", "properties": map[string]any{
+						"loopback_connect": map[string]any{"type": "object", "properties": map[string]any{
+							"ports": map[string]any{"type": "array", "items": number},
+						}},
+					}},
+					"conditions": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{
+						"handles":    map[string]any{"type": "array", "items": text},
+						"kind":       map[string]any{"type": "string", "enum": []any{"process_done", "http_ready"}},
+						"method":     text,
+						"port":       number,
+						"status_max": number,
+						"status_min": number,
+						"url":        text,
+					}}},
+					"reason":         text,
+					"resume":         flag,
+					"timeout_ms":     number,
+					"until_complete": flag,
+				},
+			},
+		},
 	})
+	cat, err := toolvocab.NewCatalog(schemas, []sandbox.ToolProfile{{ID: "p", Tools: map[string]bool{"command": true}}}, toolvocab.Provenance{})
+	testutil.FailErr(t, "catalog", err)
+	return cat, toolschema.ProjectArgsSchema(schemas.Tools["command"].Schema)
+}
 
-	origWaitArgs := map[string]any{
+func TestCallTextPreservesExactTypesAndRoundTripsAgainstProjectedSchema(t *testing.T) {
+	catalog, projected := probeSchemas(t)
+	origArgs := map[string]any{
 		"capability_request": map[string]any{
 			"loopback_connect": map[string]any{
 				"ports": []any{int64(8080)},
@@ -62,9 +83,9 @@ func TestCallTextPreservesExactTypesAndRoundTripsWaitAgainstProjectedSchema(t *t
 		"until_complete": true,
 	}
 
-	completeWait := toolreach.Call{Tool: "wait", Args: origWaitArgs}
-	rendered := completeWait.Text()
-	wantText := "`wait(" +
+	complete := toolreach.Call{Tool: "command", Args: origArgs}
+	rendered := complete.Text()
+	wantText := "`command(" +
 		"capability_request.loopback_connect.ports=[8080], " +
 		"conditions=[{\"handles\": [\"cmd-docker-1\", \"cmd-docker-2\"], \"kind\": \"process_done\"}, {\"kind\": \"http_ready\", \"method\": \"GET\", \"port\": 8080, \"status_max\": 299, \"status_min\": 200, \"url\": \"http://127.0.0.1:8080/health\"}], " +
 		"reason=\"awaiting \\\"api\\\"\\nstage 1\\\\2\\t\\u0060ok\\u0060\", " +
@@ -84,22 +105,22 @@ func TestCallTextPreservesExactTypesAndRoundTripsWaitAgainstProjectedSchema(t *t
 	if ex.HasEllipsis || ex.HasPlaceholder {
 		t.Fatalf("complete call example unexpectedly marked partial/placeholder: %+v", ex)
 	}
-	if !reflect.DeepEqual(ex.Args, origWaitArgs) {
-		t.Fatalf("parsed args =\n%#v\nwant:\n%#v", ex.Args, origWaitArgs)
+	if !reflect.DeepEqual(ex.Args, origArgs) {
+		t.Fatalf("parsed args =\n%#v\nwant:\n%#v", ex.Args, origArgs)
 	}
-	if issues := toolvocabtest.ValidateCallExample(ex, projectedWait); len(issues) > 0 {
+	if issues := toolvocabtest.ValidateCallExample(ex, projected); len(issues) > 0 {
 		t.Fatalf("ValidateCallExample issues: %+v", issues)
 	}
-	if err := tools.ValidateToolArgs(projectedWait, ex.Args); err != nil {
-		t.Fatalf("ValidateToolArgs failed on round-tripped wait args: %v", err)
+	if err := tools.ValidateToolArgs(projected, ex.Args); err != nil {
+		t.Fatalf("ValidateToolArgs failed on round-tripped args: %v", err)
 	}
 
-	req := toolreach.Offered([]string{"wait"}).WithSchemas(map[string]map[string]any{"wait": projectedWait})
-	if _, ok := req.Sequence(t.Context(), completeWait); !ok {
-		t.Fatal("expected admitted wait condition call to succeed in Sequence")
+	req := toolreach.Offered([]string{"command"}).WithSchemas(map[string]map[string]any{"command": projected})
+	if _, ok := req.Sequence(t.Context(), complete); !ok {
+		t.Fatal("expected admitted condition call to succeed in Sequence")
 	}
 	prunedCondCall := toolreach.Call{
-		Tool: "wait",
+		Tool: "command",
 		Args: map[string]any{"conditions": []any{map[string]any{"kind": "port_ready", "port": 8080}}},
 	}
 	if _, ok := req.Sequence(t.Context(), prunedCondCall); ok {
@@ -196,22 +217,10 @@ func TestCallTextDeterministicEmptyContainersNumericVariantsAndPartialCalls(t *t
 }
 
 func TestCallTextPreservesTypedSlicesMapsStructsAndExactInt64(t *testing.T) {
-	eff, err := extpacks.CatalogForConsumers()
-	testutil.FailErr(t, "catalog", err)
-	profiles, err := sandbox.LoadToolProfilesWithCatalog(eff)
-	testutil.FailErr(t, "profiles", err)
-	stockSchemas, _, err := extpacks.LoadEffectiveToolSchemas(eff)
-	testutil.FailErr(t, "schemas", err)
-	waitMeta, _ := stockSchemas.ToolMeta("wait")
-	projectedWait := toolschema.ProjectToolArgsSchema("wait", waitMeta.ArgsSchema, toolschema.ProjectOptions{
-		PruneWaitConditions: true,
-		WaitConditions:      []string{"process_done", "http_ready"},
-	})
-	stockCat, err := toolvocab.NewCatalog(stockSchemas, profiles, toolvocab.Provenance{})
-	testutil.FailErr(t, "stock vocab catalog", err)
+	stockCat, projected := probeSchemas(t)
 
-	typedWait := toolreach.Call{
-		Tool: "wait",
+	typed := toolreach.Call{
+		Tool: "command",
 		Args: map[string]any{
 			"capability_request": map[string]any{
 				"loopback_connect": map[string]any{"ports": [1]int32{8080}},
@@ -224,27 +233,27 @@ func TestCallTextPreservesTypedSlicesMapsStructsAndExactInt64(t *testing.T) {
 			"until_complete": true,
 		},
 	}
-	waitRendered := typedWait.Text()
-	wantWait := "`wait(capability_request.loopback_connect.ports=[8080], conditions=[{\"handles\": [\"cmd-1\"], \"kind\": \"process_done\"}, {\"kind\": \"http_ready\", \"port\": 8080, \"url\": \"http://127.0.0.1:8080/ready\"}], timeout_ms=60000, until_complete=true)`"
-	if waitRendered != wantWait {
-		t.Fatalf("typed wait Call.Text() =\n%s\nwant:\n%s", waitRendered, wantWait)
+	typedText := typed.Text()
+	wantTyped := "`command(capability_request.loopback_connect.ports=[8080], conditions=[{\"handles\": [\"cmd-1\"], \"kind\": \"process_done\"}, {\"kind\": \"http_ready\", \"port\": 8080, \"url\": \"http://127.0.0.1:8080/ready\"}], timeout_ms=60000, until_complete=true)`"
+	if typedText != wantTyped {
+		t.Fatalf("typed call Call.Text() =\n%s\nwant:\n%s", typedText, wantTyped)
 	}
-	parsedWait := toolvocabtest.ParseCallExamples(stockCat, waitRendered)
-	if len(parsedWait) != 1 || parsedWait[0].HasEllipsis {
-		t.Fatalf("parsed typed wait = %+v", parsedWait)
+	parsedTyped := toolvocabtest.ParseCallExamples(stockCat, typedText)
+	if len(parsedTyped) != 1 || parsedTyped[0].HasEllipsis {
+		t.Fatalf("parsed typed call = %+v", parsedTyped)
 	}
-	if issues := toolvocabtest.ValidateCallExample(parsedWait[0], projectedWait); len(issues) > 0 {
-		t.Fatalf("ValidateCallExample on typed wait failed: %+v", issues)
+	if issues := toolvocabtest.ValidateCallExample(parsedTyped[0], projected); len(issues) > 0 {
+		t.Fatalf("ValidateCallExample on typed call failed: %+v", issues)
 	}
-	waitReq := toolreach.Offered([]string{"wait"}).WithSchemas(map[string]map[string]any{"wait": projectedWait})
-	if _, ok := waitReq.Sequence(t.Context(), typedWait); !ok {
-		t.Fatal("Sequence rejected admitted []map[string]any wait conditions")
+	typedReq := toolreach.Offered([]string{"command"}).WithSchemas(map[string]map[string]any{"command": projected})
+	if _, ok := typedReq.Sequence(t.Context(), typed); !ok {
+		t.Fatal("Sequence rejected admitted []map[string]any conditions")
 	}
-	prunedTypedWait := toolreach.Call{
-		Tool: "wait",
+	prunedTyped := toolreach.Call{
+		Tool: "command",
 		Args: map[string]any{"conditions": []map[string]any{{"kind": "port_ready", "port": 8080}}},
 	}
-	if _, ok := waitReq.Sequence(t.Context(), prunedTypedWait); ok {
+	if _, ok := typedReq.Sequence(t.Context(), prunedTyped); ok {
 		t.Fatal("Sequence admitted pruned port_ready inside []map[string]any")
 	}
 
