@@ -7451,6 +7451,8 @@ export interface components {
              * @description When the product-render cover was last designated.
              */
             cover_updated_at?: string | null;
+            /** @description Why the stored project cannot be opened. Only the project list returns such a project, so that it does not hide the others. */
+            fault?: string;
         };
         /** @description Exact file revision to brief; presentation fields are mutually exclusive. */
         FileBriefingRequest: {

@@ -566,7 +566,8 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
             "invocation_program_deliveries": [],
             "invocation_program_sources": [],
             "source_command_windows": [],
-            "session_progress": [],
+            "plan_commits": [],
+            "plan_items": [],
         }
         base_turn = [{"program": "cat bin.dat", "command_call_id": "call-1", "call_ids": ["call-1"]}]
         sidecar_ok = {"available": True, "complete": True, "command_launches": 0, "external_launches": []}

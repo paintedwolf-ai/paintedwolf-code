@@ -298,7 +298,7 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 		}
 		p.Outside = outsideRoot(p.ID, outside[p.ID], p.CreatedAt)
 		if err := ValidateLifecycle(p); err != nil {
-			return nil, err
+			p.Fault = err.Error()
 		}
 		out = append(out, *p)
 	}
