@@ -183,6 +183,13 @@ func TestPublishReplacesOnlyTheFileItWasPreparedOver(t *testing.T) {
 			testutil.FailErr(t, "seed draft", store.Upsert(t.Context(), "sess-1", []byte(testWorkflowManifest("alpha")), workflowdrafts.Coordinator, nil))
 			projectDir := t.TempDir()
 			file := filepath.Join(projectDir, filepath.FromSlash(ProjectWorkflowOverlayPath("alpha")))
+			manifest := func(note string) string {
+				if note == "" {
+					return ""
+				}
+				return testWorkflowManifest("alpha") + "# " + note + "\n"
+			}
+			c.before, c.now = manifest(c.before), manifest(c.now)
 			put := func(content string) {
 				if content == "" {
 					if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
