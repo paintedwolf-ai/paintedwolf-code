@@ -1,0 +1,105 @@
+package commands
+
+import (
+	"encoding/base64"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/test/wiring"
+)
+
+// A secret variable works in a command as its value would: the file, the
+// program and the request receive the value, and every answer is the true one.
+// A form that would show a part of the value, or say something about it, stops.
+func TestCommandSecretVariableForms(t *testing.T) {
+	const value, opaque = sinkSentinel, "SECRET_VALUE_OPAQUE"
+	const save = `sh -c 'cat > out.txt'`
+	forms := []struct {
+		name, command string
+		// file is what out.txt holds afterwards; empty means that it is absent.
+		file string
+		// says is a line of the command's output.
+		says, seen, stop string
+		cards            int
+	}{
+		{name: "copy", command: `S=$TK; echo "$S" > out.txt`, file: value + "\n"},
+		{name: "joined", command: `X="${TK}_x"; echo "$X" > out.txt`, file: value + "_x\n"},
+		{name: "loop", command: `for k in "$TK"; do echo "k=$k" >> out.txt; done`, file: "k=" + value + "\n"},
+		{name: "function", command: `f() { echo "k=$1" > out.txt; }; f "$TK"`, file: "k=" + value + "\n"},
+		{name: "group", command: `{ echo "[a]"; echo "k=$TK"; } > out.txt`, file: "[a]\nk=" + value + "\n"},
+		{name: "subshell", command: `( umask 077; echo "$TK" > out.txt )`, file: value + "\n"},
+		{name: "substitution", command: `Y=$(echo "$TK"); echo "k=$Y" > out.txt`, file: "k=" + value + "\n"},
+		{name: "read", command: `read -r Y <<< "$TK"; echo "k=$Y" > out.txt`, file: "k=" + value + "\n"},
+		{name: "while_read", command: `echo "$TK" | while read -r l; do echo "k=$l" > out.txt; done`, file: "k=" + value + "\n"},
+		{name: "tee", command: `echo "k=$TK" | tee out.txt > /dev/null`, file: "k=" + value + "\n"},
+		{name: "temporary_file", command: `f=$(mktemp); echo "$TK" > "$f"; cp "$f" out.txt`, file: value + "\n"},
+		{name: "trap", command: `trap 'echo "k=$TK" > out.txt' EXIT; true`, file: "k=" + value + "\n"},
+		{name: "eval", command: `eval 'echo "k=$TK" > out.txt'`, file: "k=" + value + "\n"},
+		{name: "base64", command: `printf 'user:%s' "$TK" | base64 > out.txt`, file: base64.StdEncoding.EncodeToString([]byte("user:"+value)) + "\n"},
+		{name: "jq_document", command: `jq -cn --arg t "$TK" '{token:$t}' > out.txt`, file: `{"token":"` + value + `"}` + "\n"},
+		{name: "jq_uri", command: `U=$(jq -rn --arg v "$TK" '$v|@uri'); echo "pg://a:$U@h" > out.txt`, file: "pg://a:" + value + "@h\n"},
+		{name: "sed_stream", command: `printf 'k=@@\n' | sed "s|@@|$TK|" > out.txt`, file: "k=" + value + "\n"},
+
+		{name: "environment", command: `KEY="$TK" sh -c 'printf %s "$KEY" > out.txt'`, file: value, cards: 1},
+		{name: "env", command: `env KEY="$TK" sh -c 'printf %s "$KEY" > out.txt'`, file: value, cards: 1},
+		{name: "argument", command: `sh -c 'printf %s "$1" > out.txt' x "$TK"`, file: value, cards: 1},
+		{name: "pipe", command: `echo "$TK" | ` + save, file: value + "\n", cards: 1},
+		{name: "here_string", command: save + ` <<< "$TK"`, file: value + "\n", cards: 1},
+		{name: "here_document", command: save + " <<EOF\npw=$TK\nEOF", file: "pw=" + value + "\n", cards: 1},
+
+		{name: "header", command: `H="Authorization: Bearer $TK"; curl -s -H "$H" URL/`, seen: "Bearer " + value},
+		{name: "basic", command: `B=$(printf 'user:%s' "$TK" | base64); curl -s -H "Authorization: Basic $B" URL/`, seen: "Basic(decoded) user:" + value},
+
+		{name: "chat", command: `echo "$TK"`, says: "REF"},
+		{name: "present", command: `[ -n "$TK" ] && echo yes`, says: "yes"},
+		{name: "default", command: `Y="${TK:-none}"; [ -n "$Y" ] && echo yes`, says: "yes"},
+		{name: "wrong_guess", command: `[ "$TK" = guess ] && echo same || echo other`, says: "other", cards: 1},
+		{name: "itself", command: `[ "$TK" = "$TK" ] && echo same || echo other`, says: "same", cards: 1},
+		{name: "case_word", command: `case "$TK" in guess) echo same;; *) echo other;; esac`, says: "other", cards: 1},
+
+		{name: "length", command: `echo "${#TK}" > out.txt`, stop: opaque},
+		{name: "slice", command: `echo "${TK:0:4}" > out.txt`, stop: opaque},
+		{name: "case_pattern", command: `case "$TK" in s*) echo yes;; esac`, stop: opaque},
+		{name: "split", command: `IFS=: read -r a b <<< "$TK"; echo "$a" > out.txt`, stop: opaque},
+		{name: "count", command: `printf %s "$TK" | wc -c > out.txt`, stop: opaque},
+		{name: "cut", command: `echo "$TK" | cut -c1-4 > out.txt`, stop: opaque},
+	}
+	for _, form := range forms {
+		t.Run(form.name, func(t *testing.T) {
+			var path string
+			res, meta := runWithCreatedSecret(t, "form token", "TK", secretcap.ScopeChat, func(_ secretcap.Metadata, target string, run *secretSinkRun) []wiring.CitableStep {
+				path = filepath.Join(run.dir, "out.txt")
+				return []wiring.CitableStep{{Tool: "command", Args: map[string]any{"command": strings.ReplaceAll(form.command, "URL", target)}}}
+			})
+			text := strings.Join(res.toolText, "\n")
+			body, err := os.ReadFile(path)
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if got := string(body); got != form.file {
+				t.Errorf("out.txt holds %d bytes (reference in it: %v), want %d", len(got), strings.Contains(got, meta.Reference), len(form.file))
+			}
+			if want := strings.ReplaceAll(form.says, "REF", meta.Reference); !strings.Contains(text, want) {
+				t.Errorf("the output lacks %q", want)
+			}
+			if form.seen != "" && (len(res.seen) != 1 || res.seen[0] != form.seen) {
+				t.Errorf("the server saw %d requests, or other credentials", len(res.seen))
+			}
+			if got := strings.Contains(text, opaque); got != (form.stop == opaque) {
+				t.Errorf("stopped as opaque: %v", got)
+			}
+			if len(res.cards) != form.cards {
+				t.Errorf("cards = %d, want %d", len(res.cards), form.cards)
+			}
+			if res.sentinelLeaks {
+				t.Error("the value reached the chat")
+			}
+			if t.Failed() {
+				t.Log(strings.ReplaceAll(text, value, "<value>"))
+			}
+		})
+	}
+}
