@@ -442,21 +442,21 @@ kind: policy
 selector: {}
 effect: warn
 requires_facts:
-  - paintedwolf.task_callable
-when: paintedwolf.task_callable && fire_count == 0
+  - paintedwolf.command_external_reachable
+when: paintedwolf.command_external_reachable && fire_count == 0
 on_fire:
   - increment_counter
-what: "task callable"
+what: "external programs reachable"
 `)
 	pipe := NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
 	pipe.EnableAnchor(AnchorToolPreInvoke)
 
 	gcA := NewGuardContext()
 	gcA.Session.SessionID = "sess-a"
-	RegisterRecoveryProvider(gcA, KeyTaskCallable, func(*GuardContext) bool { return true })
+	RegisterRecoveryProvider(gcA, KeyCommandExternalReachable, func(*GuardContext) bool { return true })
 	gcB := NewGuardContext()
 	gcB.Session.SessionID = "sess-b"
-	RegisterRecoveryProvider(gcB, KeyTaskCallable, func(*GuardContext) bool { return false })
+	RegisterRecoveryProvider(gcB, KeyCommandExternalReachable, func(*GuardContext) bool { return false })
 
 	resA1, err := pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcA)
 	testutil.FailErr(t, "EvaluateBlock sess-a #1", err)
@@ -474,11 +474,11 @@ what: "task callable"
 		t.Fatalf("sess-a second occurrence should see fire_count == 1 and not fire: %+v", resA2.Decision)
 	}
 
-	// A fresh session with task_callable == true must start at fire_count == 0,
+	// A fresh session where the fact is true must start at fire_count == 0,
 	// fire once, and then be suppressed on its own second occurrence.
 	gcBTrue := NewGuardContext()
 	gcBTrue.Session.SessionID = "sess-b-fresh"
-	RegisterRecoveryProvider(gcBTrue, KeyTaskCallable, func(*GuardContext) bool { return true })
+	RegisterRecoveryProvider(gcBTrue, KeyCommandExternalReachable, func(*GuardContext) bool { return true })
 	resBTrue1, err := pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcBTrue)
 	testutil.FailErr(t, "EvaluateBlock sess-b-fresh #1", err)
 	if resBTrue1.Decision == nil {
@@ -493,7 +493,7 @@ what: "task callable"
 	// Verify wrong source symbol on lazy observation is rejected.
 	gcBad := NewGuardContext()
 	gcBad.Anchor = AnchorToolPreInvoke
-	gcBad.publishLazyObservation(SessionSourceSymbol, "paintedwolf.task_callable", true)
+	gcBad.publishLazyObservation(SessionSourceSymbol, "paintedwolf.command_external_reachable", true)
 	if _, err := activationWithDeclaration(gcBad, InstalledEngineDeclaration()); err == nil {
 		t.Fatal("wrong source symbol for lazy observation must be rejected")
 	}

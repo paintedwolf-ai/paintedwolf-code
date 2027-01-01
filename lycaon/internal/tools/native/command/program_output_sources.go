@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"path/filepath"
 	"strings"
@@ -173,9 +174,12 @@ func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *
 		return
 	}
 	// Without its locations the answer is still whole and citable.
-	if sources, err := r.RecordSources(ctx, run.tc, shown); err == nil {
-		run.tc.RecordSourceContext(sources)
+	sources, err := r.RecordSources(ctx, run.tc, shown)
+	if err != nil {
+		slog.WarnContext(ctx, "locations of shown records not read", "session_id", run.tc.Identity.SessionID, "program_id", programID, "error", err)
+		return
 	}
+	run.tc.RecordSourceContext(sources)
 }
 
 // commitRecordDelivery credits one delivered record row, once in a stream.
