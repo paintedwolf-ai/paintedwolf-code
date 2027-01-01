@@ -159,7 +159,7 @@ func (r *Reader) openManyLocked(text string) (*ManyStmt, error) {
 	err = sqlconn.MeterLimit(r.ctx, s.store.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
 		p, err := s.store.compile(ctx, text, toks)
 		if err != nil {
-			return err
+			return s.compileError(ctx, text, toks, err)
 		}
 		if !isActualDML(toks, p) {
 			return fail(Unsupported, "executemany requires DML")

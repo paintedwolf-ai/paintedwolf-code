@@ -128,7 +128,8 @@ func IsLegNamespacedHandle(handle string) bool {
 	return strings.Contains(strings.TrimSpace(handle), ":")
 }
 
-// NamespaceLedger prefixes every handle with legID for synthesis union merges.
+// NamespaceLedger prefixes every handle with legID for synthesis union merges. The
+// leg's own writes stay behind: they are not the writes of the session that reads it.
 func NamespaceLedger(ev Ledger, legID string) Ledger {
 	legID = strings.TrimSpace(legID)
 	if legID == "" {

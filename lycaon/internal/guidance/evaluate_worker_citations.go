@@ -413,6 +413,12 @@ func resolveWorkerFindingCitation(
 	if quoted, ok := observationOfQuotedPlace(roots, finding, ev); ok {
 		return quoted
 	}
+	if same, ok := observationOfSameContent(roots, finding, ev); ok {
+		return same
+	}
+	if written, ok := linesOfOwnWrite(roots, finding, ev); ok {
+		return written
+	}
 	return res
 }
 

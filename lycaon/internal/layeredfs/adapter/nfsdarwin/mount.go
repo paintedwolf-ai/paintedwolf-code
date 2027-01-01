@@ -90,6 +90,7 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 		ActiveRootID:    primaryRoot,
 		ParentLayers:    req.ParentLayers,
 		GitInterceptor:  req.GitInterceptor,
+		MaxGitWaiters:   nfsserver.DefaultMaxConcurrentRPCs / 2,
 		ObservationSink: req.ObservationSink,
 	})
 	if err != nil {

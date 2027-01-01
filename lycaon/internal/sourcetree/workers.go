@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"

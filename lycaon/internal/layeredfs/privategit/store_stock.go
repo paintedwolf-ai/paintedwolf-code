@@ -66,6 +66,27 @@ func (c *compactPackIndex) containsHex(oidHex string) bool {
 	return c.containsRaw(raw)
 }
 
+func (s *storeStock) packHolds(name, oid string) bool {
+	if _, ok := s.packOIDs[name][oid]; ok {
+		return true
+	}
+	return s.compactPacks[name].containsHex(oid)
+}
+
+func (s *storeStock) packHolding(oid string) (string, bool) {
+	for name, members := range s.packOIDs {
+		if _, ok := members[oid]; ok {
+			return name, true
+		}
+	}
+	for name, comp := range s.compactPacks {
+		if comp.containsHex(oid) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
 func inAnyCompactPackMap(compactPacks map[string]*compactPackIndex, oidHex string) bool {
 	if len(compactPacks) == 0 || len(oidHex) != 40 {
 		return false

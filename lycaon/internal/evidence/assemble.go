@@ -1,6 +1,9 @@
 package evidence
 
-import "sort"
+import (
+	"slices"
+	"sort"
+)
 
 // MergeLedger unions src into dst.
 func MergeLedger(dst *Ledger, src Ledger) {
@@ -32,6 +35,12 @@ func MergeLedger(dst *Ledger, src Ledger) {
 	}
 	for path, tier := range src.PathFidelity {
 		dst.PathFidelity[path] = mergePathFidelity(dst.PathFidelity[path], tier)
+	}
+	for path, digests := range src.ownWrites {
+		if dst.ownWrites == nil {
+			dst.ownWrites = make(map[string][]string)
+		}
+		dst.ownWrites[path] = append(slices.Clone(dst.ownWrites[path]), digests...)
 	}
 	for handle := range src.unavailableBodies {
 		if dst.unavailableBodies == nil {

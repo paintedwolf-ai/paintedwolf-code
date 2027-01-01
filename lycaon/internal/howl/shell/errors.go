@@ -350,7 +350,7 @@ func prepareError(tokens []string, err error) error {
 		return err
 	}
 	// SQLite returns SQLITE_ERROR for both invalid SQL and unresolved
-	// names. Never probe the hidden schema to distinguish those cases.
+	// names. compileError tells them apart without the schema that access hides.
 	depth := 0
 	for _, tok := range tokens {
 		switch tok {

@@ -349,7 +349,7 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 				continue
 			}
 			if len(param) < 2 || !strings.ContainsAny(param[:1], ":@$") || seen[param[1:]] {
-				return errors.New("ambiguous or positional parameter")
+				return &ParameterFormError{Parameter: param}
 			}
 			seen[param[1:]] = true
 		}
@@ -679,3 +679,9 @@ func (a Policy) reachRefusal(v Action) *recordrelations.NotAvailableError {
 	}
 	return nil
 }
+
+// ParameterFormError is a numbered parameter, or a second one that differs from
+// another only in its first sign.
+type ParameterFormError struct{ Parameter string }
+
+func (*ParameterFormError) Error() string { return "ambiguous or positional parameter" }

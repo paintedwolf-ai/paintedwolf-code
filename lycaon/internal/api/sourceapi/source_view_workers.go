@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/api/workersource"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/pagedview"
@@ -30,7 +31,9 @@ type workerWorkspaceProjection struct {
 	unread bool
 }
 
-func (n sourceReadNavigation) workersUnavailable() bool { return n.workersUnread && len(n.workers) == 0 }
+func (n sourceReadNavigation) workersUnavailable() bool {
+	return n.workersUnread && len(n.workers) == 0
+}
 
 // showing leaves out workers that have neither a copy of the project nor a
 // folder among the chat's locations.

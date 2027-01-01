@@ -1,6 +1,7 @@
 package layeredfs
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,50 @@ func IsGitMetadataPath(rel string) bool {
 	return strings.Contains(rel, "/.git/")
 }
 
+// interceptGit waits for a repository that is being prepared. No lock is held here.
+func interceptGit(c *Core, interceptor GitInterceptor, qpath QualifiedPath, writeIntent bool) (GitInterceptOutcome, error) {
+	for {
+		outcome, err := interceptor.InterceptGitAccess(c.cfg.ViewID, qpath, writeIntent)
+		var preparing *GitPreparingError
+		if !errors.As(err, &preparing) {
+			return outcome, err
+		}
+		if err := c.waitForGit(preparing, writeIntent); err != nil {
+			return GitInterceptOutcome{}, err
+		}
+	}
+}
+
+func (c *Core) waitForGit(preparing *GitPreparingError, writeIntent bool) error {
+	waiting := c.counters.gitWaiters.Add(1)
+	defer c.counters.gitWaiters.Add(-1)
+	if bound := c.cfg.MaxGitWaiters; bound > 0 && (writeIntent || waiting > bound) {
+		return preparing
+	}
+	select {
+	case <-preparing.Done:
+		return nil
+	case <-c.barrier.ending:
+		return ErrViewReleased
+	}
+}
+
+// gitAccessFor is checkGitAccess, except that looking at a .git folder does not need its repository. The
+// kernel holds the folder above while it looks, so a wait here would stop everyone who uses that folder.
+func gitAccessFor(c *Core, qpath QualifiedPath, writeIntent, looksOnly bool) (QualifiedPath, error) {
+	if looksOnly && IsGitMetadataPath(qpath.Rel) {
+		git, ok := c.cfg.GitInterceptor.(interface {
+			UnpreparedRepository(viewID string, qpath QualifiedPath) (LowerEntry, bool)
+		})
+		if ok {
+			if _, unprepared := git.UnpreparedRepository(c.cfg.ViewID, qpath); unprepared {
+				return qpath, nil
+			}
+		}
+	}
+	return checkGitAccess(c, qpath, writeIntent)
+}
+
 func checkGitAccess(c *Core, qpath QualifiedPath, writeIntent bool) (QualifiedPath, error) {
 	if !IsGitMetadataPath(qpath.Rel) {
 		return qpath, nil
@@ -41,7 +86,7 @@ func checkGitAccess(c *Core, qpath QualifiedPath, writeIntent bool) (QualifiedPa
 		return qpath, nil
 	}
 	if interceptor != nil {
-		outcome, err := interceptor.InterceptGitAccess(c.cfg.ViewID, qpath, writeIntent)
+		outcome, err := interceptGit(c, interceptor, qpath, writeIntent)
 		if err != nil {
 			return qpath, err
 		}

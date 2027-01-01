@@ -1166,3 +1166,18 @@ WHERE o.project_id = sqlc.arg(project_id) AND o.session_id = sqlc.arg(session_id
   AND o.branch_id = sqlc.arg(branch_id) AND e.root_id = sqlc.arg(root_id) AND e.entry_kind = 'file'
   AND (sqlc.arg(folder) = '' OR substr(e.path, 1, length(sqlc.arg(folder)) + 1) = sqlc.arg(folder) || '/')
 ORDER BY e.path;
+
+-- ListSessionStoredFiles lists, in order, the file contents that the session's own
+-- exact writes left in working files and that history holds. Git operations,
+-- observed program changes, restores and edits held in an open document are not
+-- among them.
+-- name: ListSessionStoredFiles :many
+SELECT e.root_id, e.path, e.op, v.content_sha256
+FROM source_operations o
+JOIN source_effects e ON e.operation_id = o.id
+JOIN source_versions v ON v.id = e.after_version_id
+WHERE o.project_id = sqlc.arg(project_id) AND o.session_id = sqlc.arg(session_id) AND o.session_id != ''
+  AND o.origin = 'agent' AND o.capture_quality = 'exact' AND o.cause IN ('agent_tool', 'agent_replacement')
+  AND e.op IN ('create', 'write', 'rename') AND e.entry_kind = 'file'
+  AND v.state = 'content' AND v.capture_state = 'stored' AND v.landing = 'working_file'
+ORDER BY v.seq;

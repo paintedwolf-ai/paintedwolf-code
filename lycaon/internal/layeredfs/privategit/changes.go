@@ -25,17 +25,15 @@ func (m *Manager) establishedRepositories(ctx context.Context, view *managedView
 		rels = append(rels, ".")
 	}
 	established := make(map[string]initializedRepo)
-	view.mu.Lock()
-	defer view.mu.Unlock()
 	for _, rel := range rels {
-		lookup, err := establishedRepoLocked(ctx, m, view, rel)
-		if err != nil {
+		if err := startRepo(ctx, m, view, rel, startExisting); err != nil {
 			return nil, err
 		}
-		if lookup.established {
-			repo := view.repos[rel]
-			established[rel] = initializedRepo{privateGitDir: lookup.gitDir, initialHeadOID: repo.initialHeadOID, initialRefs: repo.initialRefs}
+		view.mu.Lock()
+		if repo := view.repos[rel]; repo != nil && repo.verified {
+			established[rel] = initializedRepo{privateGitDir: repo.privateGitDir, initialHeadOID: repo.initialHeadOID, initialRefs: repo.initialRefs}
 		}
+		view.mu.Unlock()
 	}
 	return established, nil
 }
@@ -174,7 +172,7 @@ func recordedRepositories(m *Manager, viewID string) ([]string, error) {
 	}
 	rels := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		raw, err := readBoundedRegularFromDir(dir, entry.Name(), maxDurableRepoRecordBytes)
+		raw, err := readBoundedRegularFromDir(dir, entry.Name(), anySize)
 		if err != nil {
 			return nil, err
 		}

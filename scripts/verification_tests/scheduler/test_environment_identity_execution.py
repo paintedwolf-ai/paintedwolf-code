@@ -91,6 +91,17 @@ class EnvironmentIdentityTests(unittest.TestCase):
                 policy_file.write_text(json.dumps(policy))
                 self.assertNotEqual(planning.compatibility(root, root / "task", CHECKOUT_ENV), before)
 
+    def test_a_development_engine_reaches_the_run_and_separates_it(self):
+        pinned = planning.execution_environment(CHECKOUT_ENV)
+        override = {**CHECKOUT_ENV, "OPENGREP": "/engines/a/opengrep.bin", "OPENGREP_SHA256": "a" * 64}
+        identities = [planning.compatibility(Path("/checkout"), Path("/checkout/task"), pinned)]
+        for change in ({}, {"OPENGREP": "/engines/b/opengrep.bin"}, {"OPENGREP_SHA256": "b" * 64}):
+            submitted = {**override, **change}
+            declared = planning.execution_environment(submitted)
+            self.assertEqual(declared, submitted)
+            identities.append(planning.compatibility(Path("/checkout"), Path("/checkout/task"), declared))
+        self.assertEqual(len(set(identities)), len(identities))
+
     def test_declared_environment_keeps_the_checkout_inputs(self):
         declared = planning.execution_environment(dict(CHECKOUT_ENV))
         for name in ("PATH", "HOME", "GOFLAGS"):
