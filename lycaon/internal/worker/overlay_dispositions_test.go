@@ -504,7 +504,7 @@ func (h *overlayDispositionHarness) decide(t *testing.T, relation recordrelation
 
 func (h *overlayDispositionHarness) instruct(t *testing.T, callID string, args map[string]any) (recordcommits.RowResult, error) {
 	t.Helper()
-	aff, err := h.ops.Reader.SessionAffordances(t.Context(), h.coord, time.Time{})
+	aff, err := h.ops.Reader.SessionAffordances(t.Context(), h.coord)
 	testutil.FailErr(t, "observe worker roster", err)
 	return h.rowHost.Write(t, InstructRow, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: h.parent, ProjectID: testdbseed.DefaultProjectID, ToolCallID: callID},
