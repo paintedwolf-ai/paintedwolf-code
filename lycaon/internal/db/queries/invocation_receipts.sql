@@ -58,23 +58,15 @@ WHERE session_id = sqlc.arg(session_id)
 ORDER BY started_at, id
 LIMIT sqlc.arg(limit_count);
 
--- name: ListSettledInvocationReceiptsWithoutResult :many
-SELECT
-    receipt.id, receipt.project_id, receipt.session_id, receipt.assistant_message_id,
-    receipt.tool_call_id, receipt.tool_name, receipt.contract_digest, receipt.args_digest,
-    receipt.owner, receipt.lifecycle, receipt.reversibility, receipt.evidence_policy,
-    receipt.recovery_policy, receipt.status, receipt.invoked, receipt.evidence_kind,
-    receipt.evidence_ref, receipt.owner_ref, receipt.source_revision,
-    receipt.source_root_digest, receipt.source_verdict, receipt.isolation_code,
-    receipt.isolation_disposition, receipt.failure_code,
-    receipt.failure_class, receipt.failure_retryable, receipt.failure_owner_ref,
-    receipt.started_at, receipt.settled_at
+-- name: ListSessionsWithUnansweredReceipts :many
+SELECT DISTINCT receipt.session_id
 FROM invocation_receipts receipt
-WHERE receipt.status IN (
-    -- codegen:InvocationStatus.terminal:start
-    'completed', 'rejected', 'error', 'interrupted'
-    -- codegen:InvocationStatus.terminal:end
-)
+WHERE receipt.session_id > sqlc.arg(after)
+  AND receipt.status IN (
+      -- codegen:InvocationStatus.terminal:start
+      'completed', 'rejected', 'error', 'interrupted'
+      -- codegen:InvocationStatus.terminal:end
+  )
   AND NOT EXISTS (
       SELECT 1 FROM messages
       WHERE messages.session_id = receipt.session_id
@@ -93,8 +85,8 @@ WHERE receipt.status IN (
         AND assistant.tool_calls_json <> ''
         AND json_extract(call.value, '$.id') = receipt.tool_call_id
   )
-ORDER BY receipt.settled_at, receipt.id
-LIMIT 256;
+ORDER BY receipt.session_id
+LIMIT sqlc.arg(page_size);
 
 -- name: ListSessionSettledInvocationReceiptsWithoutResult :many
 SELECT
