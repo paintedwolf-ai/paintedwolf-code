@@ -804,7 +804,7 @@ func (r MessagesRow) validate() error {
 	if !slices.Contains([]string{"user", "assistant", "tool", "system"}, string(r.Role)) {
 		return fmt.Errorf("record relation messages.role: unlisted value %q", string(r.Role))
 	}
-	if r.Kind != nil && !slices.Contains([]string{"workflow_boundary", "progress_complete", "progress_update", "workflow_feedback", "workflow_explain", "draft", "index_warming", "superseded", "blueprint", "agent_note", "completion_report", "iteration_cap_closeout", "host_kick", "coordinator_guidance", "host_nudge", "standing_watch_prompt", "host_loop_wake", "host_secret_redaction_notice", "user_continuation", "worker_assignment", "worker_continuation", "worker_decision_answer", "person_decision", "closeout_blocked", "prompt_not_restored"}, string(*r.Kind)) {
+	if r.Kind != nil && !slices.Contains([]string{"workflow_boundary", "progress_complete", "progress_update", "workflow_feedback", "workflow_explain", "draft", "index_warming", "superseded", "blueprint", "agent_note", "completion_report", "iteration_cap_closeout", "host_kick", "coordinator_guidance", "host_nudge", "standing_watch_prompt", "host_loop_wake", "host_secret_redaction_notice", "user_continuation", "worker_assignment", "worker_card", "worker_continuation", "worker_decision_answer", "person_decision", "closeout_blocked", "prompt_not_restored"}, string(*r.Kind)) {
 		return fmt.Errorf("record relation messages.kind: unlisted value %q", string(*r.Kind))
 	}
 	return nil
