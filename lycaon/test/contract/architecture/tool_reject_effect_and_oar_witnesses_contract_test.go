@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
 )
 
@@ -56,7 +57,7 @@ func newBatch5Executor(t *testing.T) *toolexecution.Executor {
 			t.Fatalf("register %s: %v", name, err)
 		}
 	}
-	return toolexecution.NewExecutor(nil, reg, "implement")
+	return toolexecution.NewExecutor(toolstest.OpenPolicy{}, reg, "implement")
 }
 
 func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
