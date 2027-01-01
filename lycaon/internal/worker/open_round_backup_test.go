@@ -159,6 +159,8 @@ func (f laneRounds) finish(t *testing.T, task *api.WorkerTask) {
 	if err != nil || !won {
 		t.Fatalf("complete %s: won=%v err=%v", task.ID, won, err)
 	}
+	// The worker's next round starts once the coordinator has this outcome.
+	testutil.FailErr(t, "deliver outcome", f.services.Queue.MarkOutcomeDelivered(t.Context(), task.ID))
 }
 
 func (f laneRounds) backUp(t *testing.T, state string) (string, backup.Manifest) {

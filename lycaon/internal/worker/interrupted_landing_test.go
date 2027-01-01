@@ -26,7 +26,7 @@ func TestInterruptedLandingEndsOrStaysDecidable(t *testing.T) {
 				job, err := merge.Store.ReadableJob(ctx, f.jobID)
 				testutil.FailErr(t, "read job", err)
 				testbaseline.StageCopyEviction(t, f.manager, job.WorkspaceRoot)
-				testutil.FailErr(t, "clear the saved folder", f.queue.Branches.EvictBranch(ctx, job.WorkspaceRoot))
+				testutil.FailErr(t, "clear the saved folder", f.manager.EvictWorkerBranch(ctx, job.WorkspaceRoot, nil))
 				dir, err := merge.hostDataDirFor(job)
 				testutil.FailErr(t, "find the landing journal folder", err)
 				target := filepath.Join(f.source, "main.go")
