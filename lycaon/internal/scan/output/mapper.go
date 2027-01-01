@@ -125,21 +125,17 @@ func (p mapJSONParser) Parse(raw []byte) (*Result, error) {
 		Categories: []api.ScanCategory{api.ScanCategorySecurity},
 		Findings:   make([]api.SecurityFinding, 0, len(items)),
 	}
-	for _, item := range items {
-		if finding, ok := p.mapItem(item); ok {
-			result.Findings = append(result.Findings, finding)
+	for i, item := range items {
+		if _, ok := item.(map[string]any); !ok {
+			return nil, fmt.Errorf("map/json: item %d of %q is not an object", i, p.mapper.ItemsPath)
 		}
+		result.Findings = append(result.Findings, p.mapItem(item))
 	}
 	result.FindingsCount = len(result.Findings)
 	return result, nil
 }
 
-// mapItem projects one row and skips rows without a rule id.
-func (p mapJSONParser) mapItem(item any) (api.SecurityFinding, bool) {
-	ruleID := strings.TrimSpace(pointerString(item, p.mapper.Fields.RuleID))
-	if ruleID == "" {
-		return api.SecurityFinding{}, false
-	}
+func (p mapJSONParser) mapItem(item any) api.SecurityFinding {
 	levelRaw := strings.TrimSpace(pointerString(item, p.mapper.Fields.Level))
 	if mapped, ok := p.mapper.LevelMap[levelRaw]; ok {
 		levelRaw = mapped
@@ -159,13 +155,13 @@ func (p mapJSONParser) mapItem(item any) (api.SecurityFinding, bool) {
 	}
 	return scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{
 		DriverID:   p.mapper.ID,
-		RuleID:     ruleID,
+		RuleID:     pointerString(item, p.mapper.Fields.RuleID),
 		Level:      normalizeFindingsJSONLevel(levelRaw),
 		Message:    message,
 		Kind:       api.FindingKindCustom,
 		Locations:  []api.SecurityFindingLocation{loc},
 		Categories: []api.ScanCategory{api.ScanCategorySecurity},
-	}), true
+	})
 }
 
 func pointerString(doc any, pointer string) string {

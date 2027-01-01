@@ -92,7 +92,6 @@ func TestRecordFindingHistoryDoesNotEmitOnDeltaWhenEventPersistenceFails(t *test
 		runs:     store.Runs,
 		findings: store.Findings,
 		ignores:  store.Ignores,
-		database: store.DB(),
 		OnDelta: func(context.Context, api.CodeScan, DeltaAttribution) {
 			deltaCalls++
 		},
@@ -103,8 +102,8 @@ func TestRecordFindingHistoryDoesNotEmitOnDeltaWhenEventPersistenceFails(t *test
 	scanoutput.NormalizeResultPaths(result, root)
 	job := ledgerScan(t, store, "fail-history-write", root, "sast", api.ScanTargetFull, api.ScanCoverageComplete, result.Findings...)
 
-	// Force RecordFindingEvents to fail at the SQLite write boundary while
-	// findingHistoryDelta's read path still computes a non-empty delta.
+	// Force RecordFindingHistory to fail at the SQLite write boundary while
+	// findingHistory's read path still computes a non-empty delta.
 	_, err := store.DB().ExecContext(t.Context(), `
 		CREATE TRIGGER block_finding_event_insert
 		BEFORE INSERT ON scan_finding_events
@@ -114,16 +113,16 @@ func TestRecordFindingHistoryDoesNotEmitOnDeltaWhenEventPersistenceFails(t *test
 	`)
 	testutil.FailErr(t, "create trigger", err)
 
-	runner.recordFindingHistoryWithBase(t.Context(), &job, nil, nil)
+	runner.recordFindingHistoryWithBase(t.Context(), &job, result, nil, nil)
 	if deltaCalls != 0 {
-		t.Fatalf("OnDelta called %d time(s) after RecordFindingEvents failed, want 0", deltaCalls)
+		t.Fatalf("OnDelta called %d time(s) after RecordFindingHistory failed, want 0", deltaCalls)
 	}
 
 	// Control: once event persistence succeeds, OnDelta fires once.
 	_, err = store.DB().ExecContext(t.Context(), `DROP TRIGGER block_finding_event_insert`)
 	testutil.FailErr(t, "drop trigger", err)
-	runner.recordFindingHistoryWithBase(t.Context(), &job, nil, nil)
+	runner.recordFindingHistoryWithBase(t.Context(), &job, result, nil, nil)
 	if deltaCalls != 1 {
-		t.Fatalf("OnDelta called %d time(s) after RecordFindingEvents succeeded, want 1", deltaCalls)
+		t.Fatalf("OnDelta called %d time(s) after RecordFindingHistory succeeded, want 1", deltaCalls)
 	}
 }

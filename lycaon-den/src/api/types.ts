@@ -8016,10 +8016,10 @@ export interface components {
             start_column?: number;
         };
         /**
-         * @description Analysis diagnostics. target_unscanned is a coverage gap: the engine failed on a target (timeout, out of memory, an internal error) so that target was never analyzed, and its absence from the findings proves nothing. source_moved is a coverage gap: the file changed while the engine read the tree, so its findings describe neither the generation the scan is bound to nor the tree as it is now.
+         * @description Analysis diagnostics. target_unscanned is a coverage gap: the engine failed on a target (timeout, out of memory, an internal error) so that target was never analyzed, and its absence from the findings proves nothing. source_moved is a coverage gap: the file changed while the engine read the tree, so its findings describe neither the generation the scan is bound to nor the tree as it is now. run_unfinished is a coverage gap: the scanner ended before it was done, so only the findings it reported are evidence.
          * @enum {string}
          */
-        ScanWarningKind: "rule_parse_error" | "file_partial_parse" | "file_partial_semantics" | "target_unscanned" | "source_moved";
+        ScanWarningKind: "rule_parse_error" | "file_partial_parse" | "file_partial_semantics" | "target_unscanned" | "source_moved" | "run_unfinished";
         ScanGuidanceSummary: {
             code: string;
             message: string;
@@ -8114,7 +8114,8 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             file_count: number;
-            unobserved_directories: number;
+            /** @description Folders and files this generation could not observe. */
+            unobserved_paths: number;
         };
         /** @description One requested full pass. Every member reads every admitted file of the same source generation, so members start together once each scanner has finished earlier work. The pass is finished when no member is waiting and every started member's scan is terminal. */
         SecurityFullPass: {

@@ -116,7 +116,7 @@ func reconcileProjectSpills(ctx context.Context, projectRoot *os.Root, store *SQ
 			if scanID == "" {
 				continue
 			}
-			scan, err := store.Reads.Get(ctx, scanID)
+			scan, err := store.Reads.State(ctx, scanID)
 			if err != nil {
 				errs = append(errs, err)
 				continue
