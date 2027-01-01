@@ -111,7 +111,7 @@ func TestSurfaceGatedInvokeAllowsOnSurfaceDeniesOff(t *testing.T) {
 		{"implement_investigate", "read", false},
 		{"implement_investigate", "command", true},         // command is on-surface on investigate
 		{"implement_investigate", "restore_version", true}, // restore_version is on-surface on investigate
-		{"implement_dispatch", "task", true},
+		{"implement_dispatch", "web_search", true},
 		{"implement_dispatch", "command", true},          // read-only command is on-surface on dispatch
 		{"implement_dispatch", "restore_version", false}, // off-surface restore_version denied on orchestrate
 		{"implement_overlay_review", "command", true},    // read-only command is on-surface on overlay review

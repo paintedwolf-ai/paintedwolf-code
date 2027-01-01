@@ -242,7 +242,7 @@ func TestRetiredToolNameReportsItsCommandForms(t *testing.T) {
 	if data["tool_retired_to_command"] != true || !slices.Contains(forms, "cat") || data["tool_loadable"] != false {
 		t.Fatalf("retired facts = %+v", data)
 	}
-	current := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, api.ToolCall{Name: "task"}, tctx, policycode.ToolNotOffered, nil)
+	current := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, api.ToolCall{Name: "web_search"}, tctx, policycode.ToolNotOffered, nil)
 	if _, retired := toolrejection.AsToolReject(current).Data["tool_retired_to_command"]; retired {
 		t.Fatal("a current tool was reported as retired")
 	}

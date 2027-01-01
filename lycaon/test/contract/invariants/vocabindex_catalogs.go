@@ -56,19 +56,12 @@ func loadCatalogVocabs(c *Corpus) ([]*Vocabulary, error) {
 
 func loadToolNamesCatalog(c *Corpus) (*Vocabulary, error) {
 	const nativePath = "lycaon/config/packs/painted-wolf/platform/tools/native-tools.yaml"
-	const lycaonPath = "lycaon/config/packs/painted-wolf/platform/tools/lycaon-tools.yaml"
 
 	var nativeDoc struct {
 		Native map[string][]string `yaml:"native"`
 	}
 	if err := yaml.Unmarshal(c.Bytes(nativePath), &nativeDoc); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", nativePath, err)
-	}
-	var lycaonDoc struct {
-		Tools []string `yaml:"tools"`
-	}
-	if err := yaml.Unmarshal(c.Bytes(lycaonPath), &lycaonDoc); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", lycaonPath, err)
 	}
 
 	vals := map[string]bool{}
@@ -81,11 +74,6 @@ func loadToolNamesCatalog(c *Corpus) (*Vocabulary, error) {
 			}
 		}
 	}
-	for _, id := range lycaonDoc.Tools {
-		if id != "" {
-			vals[id] = true
-		}
-	}
 	if len(vals) < 2 {
 		return nil, fmt.Errorf("tool names catalog loaded only %d entries", len(vals))
 	}
@@ -96,7 +84,6 @@ func loadToolNamesCatalog(c *Corpus) (*Vocabulary, error) {
 		Values: vals,
 		declarations: map[string]map[string]bool{
 			nativePath: native,
-			lycaonPath: {"/tools": true},
 		},
 	}, nil
 }

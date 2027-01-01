@@ -356,8 +356,8 @@ func TestPreExecutorRefusalsUseOneOccurrenceAndOfferedRecovery(t *testing.T) {
 	}{
 		{"deferred loading offered", policycode.ToolNotOffered, []string{"command"}, []string{"request_tools"}, "request_tools", true},
 		{"deferred loading unavailable", policycode.ToolNotOffered, []string{"command"}, []string{"read"}, "request_tools", false},
-		{"unavailable name with alternatives", policycode.ToolNotOffered, []string{"task"}, []string{"request_tools"}, "describing the operation and target", true},
-		{"alternatives without loader", policycode.ToolNotOffered, []string{"task"}, []string{"read"}, "request_tools", false},
+		{"unavailable name with alternatives", policycode.ToolNotOffered, []string{"web_search"}, []string{"request_tools"}, "describing the operation and target", true},
+		{"alternatives without loader", policycode.ToolNotOffered, []string{"web_search"}, []string{"read"}, "request_tools", false},
 		{"unavailable name", policycode.ToolNotOffered, nil, []string{"request_tools"}, "request_tools", false},
 		{"worker completion", policycode.ToolInvokeProseTurn, nil, []string{"command"}, "INTO deliveries", true},
 		{"coordinator completion", policycode.ToolInvokeProseTurn, nil, []string{}, "INTO deliveries", false},

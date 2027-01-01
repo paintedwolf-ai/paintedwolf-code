@@ -131,14 +131,14 @@ func proseCompletionCaseName(forced bool, content string) string {
 	return mode + "/prose and tool"
 }
 
-func TestProseCompletionRecoversFromBookkeepingToolCallAttempt(t *testing.T) {
+func TestProseCompletionRecoversFromToolCallAttempt(t *testing.T) {
 	messages := storetest.New(t, "project")
 	sess, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, "project")
 	testutil.FailErr(t, "create session", err)
 	client := &sequentialLLMClient{completions: []*modelcall.Completion{
 		{
 			Content:   "",
-			ToolCalls: []api.ToolCall{{ID: "up-1", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}},
+			ToolCalls: []api.ToolCall{{ID: "up-1", Name: "skills_read", Args: map[string]any{"name": "review"}}},
 		},
 		{
 			Content: "Final summary after forced closeout.",
@@ -154,7 +154,7 @@ func TestProseCompletionRecoversFromBookkeepingToolCallAttempt(t *testing.T) {
 		SessionID: sess.ID, Session: sess, History: userHistory("Summarize"),
 		UserPrompt: "Summarize", ProfileID: "coordinator", ProseFinish: true,
 	})
-	testutil.FailErr(t, "run prose completion with bookkeeping recovery", err)
+	testutil.FailErr(t, "run prose completion with tool call recovery", err)
 	if result == nil || result.LastAssistantContent != "Final summary after forced closeout." {
 		t.Fatalf("result = %+v, want recovered final summary", result)
 	}
