@@ -31,10 +31,6 @@ func (d Deps) roundHistory(ctx context.Context, workerID string) ([]workerrecord
 
 // A round without messages and a message between rounds each have their own row.
 func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerRoundsRow, []recordrelations.Incomplete, error) {
-	workerID := strings.TrimSpace(d.WorkerID)
-	if d.IsWorker && workerID == "" {
-		return nil, nil, nil
-	}
 	recs, err := d.Workers.WorkerRecords(ctx, d.effectiveRootSession())
 	if err != nil {
 		return nil, nil, err
@@ -48,7 +44,7 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 		if filterID != "" && w.ID != filterID {
 			continue
 		}
-		if d.IsWorker && w.ID != workerID {
+		if !d.topology().CanSeeCoordinationRow(recordrelations.WorkerRounds, w.ID, "") {
 			if filterOverlay == "" && filterResult == "" {
 				if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerRounds, req, w.ID) {
 					excludedByID = true

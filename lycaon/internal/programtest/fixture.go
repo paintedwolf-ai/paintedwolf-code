@@ -46,8 +46,10 @@ import (
 
 // Options select the fixture's session, process registry and native owners.
 type Options struct {
-	Session     string
-	Background  *bgprocess.Registry
+	Session    string
+	Background *bgprocess.Registry
+	// Processes makes the process registry over the fixture's own store.
+	Processes   func(*db.Store) *bgprocess.Registry
 	Natives     func(dir string) map[string]command.NativeOperation
 	Input       func(dir string) commandprogram.InputRedirection
 	Sources     commandprogram.SourceCapture
@@ -193,6 +195,9 @@ func New(t testing.TB, options Options) *Fixture {
 	testutil.FailErr(t, "set actual progress", err)
 	var f *Fixture
 	background := options.Background
+	if options.Processes != nil {
+		background = options.Processes(database)
+	}
 	if background == nil {
 		background = bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
 			Complete: func(_ context.Context, completion bgprocess.Completion) {

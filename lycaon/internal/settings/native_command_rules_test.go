@@ -164,6 +164,72 @@ func TestSubcommandRulesFollowWhatTheInstalledGitRuns(t *testing.T) {
 	}
 }
 
+// A rule on a command holds when an installed program starts it.
+func TestToolRulesHoldForAProgramAnotherOneStarts(t *testing.T) {
+	for _, tc := range []struct {
+		rule   string
+		argv   []string
+		denied bool
+	}{
+		{"rg", []string{"/usr/bin/env", "-C", "sub", "A=b", "rg", "text"}, true},
+		{"env", []string{"env", "-C", "sub", "rg", "text"}, true},
+		{"git push", []string{"timeout", "-k", "1", "5", "env", "git", "-P", "push"}, true},
+		{"git push", []string{"bash", "-c", "cd sub && git push"}, true},
+		{"git push", []string{"env", "git", "status"}, false},
+		{"rg", []string{"env", "-C", "rg", "ls"}, false},
+		{"rg", []string{"cat", "rg"}, false},
+	} {
+		if denied := installedProgramDenied(t, tc.rule, tc.argv...); denied != tc.denied {
+			t.Errorf("a rule on %s for %q: denied %v, want %v", tc.rule, tc.argv, denied, tc.denied)
+		}
+	}
+}
+
+// An ask names every rule that a launch needs an answer to: the most specific
+// one, and those about commands it may run as that the first does not cover.
+func TestAnAskNamesTheRulesForEveryCommandALaunchMayRun(t *testing.T) {
+	const status, push, family = "git status", "git push", "git *"
+	for name, tc := range map[string]struct {
+		rules, asks []string
+		stages      [][]string
+	}{
+		"decided":                     {[]string{status, push, "*"}, []string{status}, [][]string{{"git", "-P", "status"}}},
+		"decided by the family":       {[]string{family, push}, []string{family}, [][]string{{"git", "status"}}},
+		"undecided":                   {[]string{status, push}, []string{status, push}, [][]string{{"git", "--new-option", "push"}}},
+		"undecided, one rule for all": {[]string{family}, []string{family}, [][]string{{"git", "x"}}},
+		"undecided, one and all":      {[]string{push, family}, []string{push, family}, [][]string{{"git", "x"}}},
+		"several stages":              {[]string{status, push}, []string{status, push}, [][]string{{"git", "status"}, {"git", "push"}}},
+		"started by a shell":          {[]string{status, push}, []string{status, push}, [][]string{{"sh", "-c", "git status; git push"}}},
+		"started by env":              {[]string{"env", push}, []string{"env", push}, [][]string{{"env", "git", "push"}}},
+		"the command tool":            {[]string{"command"}, []string{"command"}, [][]string{{"git", "x"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var rules []settings.ApprovalRule
+			for _, pattern := range tc.rules {
+				rules = append(rules, settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: pattern, Effect: settings.ApprovalEffectAsk})
+			}
+			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
+			testutil.FailErr(t, "create approval store", err)
+			testutil.FailErr(t, "save the rules", store.PutGlobal(settings.ApprovalConfig{Rules: rules}))
+			invocation := hitl.ActionInvocation{Tool: "command", NativeCommand: toolcontract.ExternalLaunchForm(), ActionEntry: hitl.ActionEntry{EntryTool: "command"}}
+			for _, argv := range tc.stages {
+				invocation.BoundStages = append(invocation.BoundStages, toolcontract.ExecutionStage{Argv: argv})
+			}
+			result, err := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).Evaluate(t.Context(), hitl.ProposedAction{Invocation: invocation})
+			testutil.FailErr(t, "evaluate the launch", err)
+			var asks []string
+			for _, match := range result.MatchedRules {
+				asks = append(asks, match.Pattern)
+			}
+			slices.Sort(asks)
+			slices.Sort(tc.asks)
+			if !result.Required() || !slices.Equal(asks, tc.asks) {
+				t.Fatalf("the ask names %q, want %q", asks, tc.asks)
+			}
+		})
+	}
+}
+
 // A program that is no host command is not the host tool its name spells.
 func TestToolRulesLeaveOtherProgramsOfTheirName(t *testing.T) {
 	for _, tool := range []string{"task", "watch", "write", "fetch", "search"} {

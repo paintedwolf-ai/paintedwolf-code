@@ -4,13 +4,13 @@ package processrelations
 import (
 	"cmp"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -20,8 +20,7 @@ import (
 type Source struct {
 	SessionID string
 	Jobs      *bgprocess.Registry
-	// Snapshot runs a read in one transaction of the main database.
-	Snapshot func(context.Context, func(*sql.Tx) error) error
+	Database  db.Handle
 }
 
 // Bind attaches the relations this source reads.
@@ -66,7 +65,7 @@ func (s *source) output(ctx context.Context, req recordrelations.Request) ([]rec
 	if err != nil {
 		return nil, nil, err
 	}
-	got, err := s.Jobs.Output.RowsAt(ctx, s.SessionID, seen.output, seen.running, pinned(req, "task_id")...)
+	got, err := s.Jobs.Output.Rows(ctx, s.SessionID, seen.output, pinned(req, "task_id")...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -87,9 +86,7 @@ func (s *source) output(ctx context.Context, req recordrelations.Request) ([]rec
 		retained[i] = task.ID
 		gaps = append(gaps, outputGaps(req, task)...)
 	}
-	return outputRows(got), append(gaps, seen.notRetained(req, retained, seen.outputMissing(req, func() map[string]uint64 {
-		return s.Jobs.Output.Forgotten(s.SessionID)
-	}))...), nil
+	return outputRows(got), append(gaps, seen.notRetained(req, retained, seen.outputMissing(req))...), nil
 }
 
 func outputRows(got bgprocess.OutputRows) []recordrelations.OutputRow {
@@ -148,8 +145,9 @@ func (l look) notRetained(req recordrelations.Request, retained []string, missin
 	wanted := pinned(req, "task_id")
 	gone := recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory}
 	for _, task := range l.tasks {
-		// A command no job was seen of has not started yet.
-		if _, held := l.live[task.ID]; !held && task.State != processruns.TaskDone {
+		// A running row without placement can still be between recording
+		// its start and entering the table.
+		if _, placed := l.output.Placed[task.ID]; !placed && task.State != processruns.TaskDone {
 			continue
 		}
 		if task.SubState == processruns.SubStateUnavailable || slices.Contains(retained, task.ID) ||
@@ -170,27 +168,14 @@ func (l look) notRetained(req recordrelations.Request, retained []string, missin
 // outputMissing says whether the read asked for output of a command this host
 // has let go. A number belongs to one run of the app, so a command of an
 // earlier run lacks nothing from this run's.
-func (l look) outputMissing(req recordrelations.Request, currentForgotten func() map[string]uint64) func(taskID string) bool {
+func (l look) outputMissing(req recordrelations.Request) func(taskID string) bool {
 	first := req.Above["seq"] + 1
 	if one, ok := req.Equal["seq"].(int64); ok {
 		first = max(first, one)
 	}
 	_, thisRun := req.Equal["epoch"]
-	var (
-		loaded  bool
-		current map[string]uint64
-	)
 	return func(taskID string) bool {
-		last, ours := l.forgotten[taskID]
-		if !ours {
-			if _, held := l.live[taskID]; held && currentForgotten != nil {
-				if !loaded {
-					current = currentForgotten()
-					loaded = true
-				}
-				last, ours = current[taskID]
-			}
-		}
+		last, ours := l.output.Placed[taskID]
 		if ours {
 			return int64(last) >= first //nolint:gosec // A count of chunks fits.
 		}

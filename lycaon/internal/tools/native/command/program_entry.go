@@ -262,9 +262,12 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 	outputs, scope, screening := run.capture.Outputs, run.capture.Scope, run.capture.Screening
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
+	// A join belongs to the program's result, which may come after its call's.
+	programOut, joinTC := &tools.ToolInvocationOut{}, tc
+	joinTC.Effects.Out = programOut
 	ctx, err = jobs.BeginProgram(ctx, ProgramJobOrigin{
 		Tool: run.tool, ToolCallID: tc.Identity.ToolCallID, RootSessionID: tc.ChatSessionID(),
-		ToolContext: tc, reviewPathRefusals: r.PathRefusals,
+		ToolContext: joinTC, reviewPathRefusals: r.PathRefusals,
 	})
 	if err != nil {
 		return "", err
@@ -302,8 +305,9 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 	secretBindings, secretBindingLoader := resolveSecretBindings(ctx, r.Executor, tc)
 	ports := buildProgramEvaluationPorts(r.Supervisor, r.clock(), run, paths, dispatcher, memory, secretBindings, secretBindingLoader, tc, stdout, stderr)
+	ports.Cwd, _ = args["cwd"].(string)
 	callTC := tc
-	run.isolateEvaluationEffects()
+	run.isolateEvaluationEffects(programOut)
 	park := call.park
 	ports.Waits = park
 	sources := checks.readSources(tc)
@@ -334,8 +338,8 @@ func validateProgramCall(tool string, args map[string]any, tc tools.ToolContext)
 // isolateEvaluationEffects gives evaluation private effect accumulators; they
 // are merged into the call when it returns, while a detached program's later
 // file edits go to Effects.
-func (r *programRun) isolateEvaluationEffects() {
-	r.tc.Effects.Out = &tools.ToolInvocationOut{}
+func (r *programRun) isolateEvaluationEffects(out *tools.ToolInvocationOut) {
+	r.tc.Effects.Out = out
 	r.tc.Effects.GitNoRepository = &atomic.Bool{}
 	r.tc.Effects.GrepStops = &tools.GrepStops{}
 	r.tc.Effects.DatabaseLimits = &workspace.StatementLimits{}
@@ -361,6 +365,7 @@ func buildProgramEvaluationPorts(
 		Executions: dispatcher, Supervision: runSupervision{ProgramSupervisor: supervisor, run: run},
 		Memory:              memory,
 		Clock:               clock,
+		Source:              run.source,
 		ResourceLimits:      confineLimits{},
 		Environment:         run.launch.environment,
 		ShellVariables:      paths.FolderVariables(),

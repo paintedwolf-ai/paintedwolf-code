@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourceref"
@@ -86,7 +87,8 @@ const MaxChangedFiles = api.MaxSourceContextLocations
 
 // MergeChild moves a child's outputs onto o. Effects that already happened
 // always cross. Advisory facts cross by scope. Program settlement facts cross
-// only with the whole program.
+// only with the whole program. Shown ends stay with the child: only whoever
+// returns a result knows whether it shows them.
 func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocationOut, scope MergeScope) {
 	if o == nil || child == nil || o == child {
 		return
@@ -175,7 +177,9 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	}
 }
 
-// TakeCommitted drains the effects recorded so far into a new value.
+// TakeCommitted drains the effects recorded so far into a new value. It leaves
+// the shown ends, which belong to the result that shows them: a program that
+// leaves its call has not returned one yet.
 func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken := &ToolInvocationOut{}
 	if o == nil {
@@ -244,6 +248,38 @@ func (o *ToolInvocationOut) addSourceDelivery(tag SourceDeliveryTag) {
 		}
 	}
 	o.SourceDeliveries = append(o.SourceDeliveries, tag)
+}
+
+// AddShownEnd records that the result shows how a piece of work ended. Storing
+// the result closes what the session is owed for it. Only a tool that returns
+// the end itself names it; listing a record of the work does not.
+func (o *ToolInvocationOut) AddShownEnd(end api.ShownEnd) {
+	o.WithLock(func(o *ToolInvocationOut) {
+		if end.SourceID != "" && !slices.Contains(o.ShownEnds, end) {
+			o.ShownEnds = append(o.ShownEnds, end)
+		}
+	})
+}
+
+type resultKey struct{}
+
+// WithResult names the result that shows what runs under ctx: a program's, or
+// that of a job the program started.
+func WithResult(ctx context.Context, result *ToolInvocationOut) context.Context {
+	return context.WithValue(ctx, resultKey{}, result)
+}
+
+// ResultOf is the result WithResult named, or nil.
+func ResultOf(ctx context.Context) *ToolInvocationOut {
+	result, _ := ctx.Value(resultKey{}).(*ToolInvocationOut)
+	return result
+}
+
+// TakeShownEnds drains the shown ends for the result that shows them.
+func (o *ToolInvocationOut) TakeShownEnds() []api.ShownEnd {
+	var taken []api.ShownEnd
+	o.WithLock(func(o *ToolInvocationOut) { taken, o.ShownEnds = o.ShownEnds, nil })
+	return taken
 }
 
 // AddUncreditedRecordRead records one uncredited evidence-relation read reason,

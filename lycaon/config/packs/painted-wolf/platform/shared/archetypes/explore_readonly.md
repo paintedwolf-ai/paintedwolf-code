@@ -1,6 +1,6 @@
 {% include "partials/coordination-loop.md" %}
 
-**Survey** — orient first, as described below. Named paths already in the task skip the listing step.
+**Survey** — orient first{% if units.orientation %}, as described below{% endif %}. Named paths already in the task skip the listing step.
 
 {{ units.orientation }}
 

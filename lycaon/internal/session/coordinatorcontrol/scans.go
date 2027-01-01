@@ -3,11 +3,11 @@ package coordinatorcontrol
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -25,6 +25,9 @@ type Scans struct {
 	Evidence            ScanEvidenceRuns
 	WatchSessions       func(ctx context.Context) ([]string, error)
 	OnWatchScanFinished func(ctx context.Context, sessionID string, scan api.CodeScan) error
+	// OwedSessions lists the sessions not yet shown the scan's result.
+	OwedSessions func(ctx context.Context, scanID string) ([]string, error)
+	Owed         *Owed
 }
 
 const scanDeltaNoteLimit = 8
@@ -36,52 +39,59 @@ type ScanWaitState struct {
 	Requested func(ctx context.Context, sessionID, scanID string) (bool, error)
 }
 
-// Finished tells the waits and watches on a scan that it is over, as soon as
-// the store says which sessions asked for it.
+// Finished tells the watches on a scan and the sessions owed its result that it
+// is over, as soon as the store says which they are. The settlement that
+// committed before left every bound session an open row.
 func (m *Scans) Finished(ctx context.Context, scan api.CodeScan) {
-	if m == nil || m.Wait.Requested == nil || !scan.Status.IsTerminal() {
+	if m == nil || !scan.Status.IsTerminal() {
 		return
 	}
 	m.Runtime.CoordinatorLoop().Subscriptions.RecordOrHold(ctx, watch.Happening{
-		Key:    "scan:" + scan.ID,
-		Record: func(ctx context.Context) error { return m.announceFinished(ctx, scan) },
+		Key: "scan:" + scan.ID,
+		Record: func(ctx context.Context) error {
+			return errors.Join(m.notifyWatches(ctx, scan), m.askOwed(ctx, scan.ID))
+		},
 	})
 }
 
-func (m *Scans) announceFinished(ctx context.Context, scan api.CodeScan) error {
-	loop := m.Runtime.CoordinatorLoop()
-	wokeWait := map[string]bool{}
-	var unread []error
-	requested := func(sessionID string) bool {
-		asked, err := m.Wait.Requested(ctx, sessionID, scan.ID)
-		if err != nil {
-			unread = append(unread, err)
-		}
-		return asked && err == nil
+func (m *Scans) notifyWatches(ctx context.Context, scan api.CodeScan) error {
+	if m.WatchSessions == nil || m.OnWatchScanFinished == nil || m.Wait.Requested == nil {
+		return nil
 	}
-	for _, sessionID := range loop.Waits.SessionsSleepingOn(loopwake.WaitTriggerScanDone) {
-		if !requested(sessionID) {
-			continue
+	sessions, err := m.WatchSessions(ctx)
+	unread := []error{err}
+	for _, sessionID := range sessions {
+		requested, err := m.Wait.Requested(ctx, sessionID, scan.ID)
+		if err == nil && requested {
+			err = m.OnWatchScanFinished(ctx, sessionID, scan)
 		}
-		wokeWait[sessionID] = true
-		loop.Nudges.NudgeScanFinished(ctx, sessionID, scan.ID, anchor.Envelope{
-			ScanID:            scan.ID,
-			ScanStatus:        string(scan.Status),
-			ScanCategories:    scanCategoriesLabel(scan.Categories),
-			ScanFindingsCount: scan.FindingsCount,
-		})
-	}
-	if m.WatchSessions != nil && m.OnWatchScanFinished != nil {
-		ids, err := m.WatchSessions(ctx)
 		unread = append(unread, err)
-		for _, sessionID := range ids {
-			if wokeWait[sessionID] || !requested(sessionID) {
-				continue
-			}
-			unread = append(unread, m.OnWatchScanFinished(ctx, sessionID, scan))
-		}
 	}
 	return errors.Join(unread...)
+}
+
+func (m *Scans) askOwed(ctx context.Context, scanID string) error {
+	if m.OwedSessions == nil {
+		return nil
+	}
+	sessions, err := m.OwedSessions(ctx, scanID)
+	if err != nil {
+		return fmt.Errorf("list sessions owed scan %s: %w", scanID, err)
+	}
+	for _, sessionID := range sessions {
+		m.Owed.Ask(ctx, sessionID)
+	}
+	return nil
+}
+
+func scanFinishedEnvelope(scan api.CodeScan) anchor.Envelope {
+	return anchor.Envelope{
+		Subject:           scan.ID,
+		ScanID:            scan.ID,
+		ScanStatus:        string(scan.Status),
+		ScanCategories:    scanCategoriesLabel(scan.Categories),
+		ScanFindingsCount: scan.FindingsCount,
+	}
 }
 
 func scanCategoriesLabel(categories []api.ScanCategory) string {

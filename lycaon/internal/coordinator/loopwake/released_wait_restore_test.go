@@ -14,7 +14,6 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -34,7 +33,7 @@ type releasedWait struct {
 	winner        string
 	// end is what satisfies the wait after the restart. A wait without one
 	// ends on its own.
-	end func(loop *LoopEngine, host *restoredHost, sessionID string)
+	end func(t *testing.T, loop *LoopEngine, host *restoredHost, sessionID string)
 	// kind is the condition the session is resumed with.
 	kind string
 }
@@ -45,6 +44,8 @@ type restoredHost struct {
 	idle      map[string]bool
 	overlay   map[string]bool
 	delivered map[string][]string
+	// owed holds the results of the latest host.
+	owed *owedLedger
 }
 
 func (h *restoredHost) set(facts map[string]bool, sessionID string) {
@@ -71,8 +72,9 @@ func (h *restoredHost) deliveries(sessionID string) []string {
 	return append([]string(nil), h.delivered[sessionID]...)
 }
 
-func workerFinished(loop *LoopEngine, _ *restoredHost, sessionID string) {
-	loop.Nudges.NudgeAfterWorkerJobTerminal(context.Background(), sessionID, "job-1", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+func workerFinished(t *testing.T, loop *LoopEngine, host *restoredHost, sessionID string) {
+	t.Helper()
+	host.owed.finish(t, loop, sessionID, finishedWorker("job-1"))
 }
 
 func releasedWaits(httpURL string, httpPort, port int) []releasedWait {
@@ -80,18 +82,18 @@ func releasedWaits(httpURL string, httpPort, port int) []releasedWait {
 	return []releasedWait{
 		{name: "next worker", status: "armed", deadline: later, conditions: `[{"kind":"next_worker_done"}]`, end: workerFinished, kind: "next_worker_done"},
 		{name: "all workers idle", status: "armed", deadline: later, conditions: `[{"kind":"all_workers_idle"}]`, kind: "all_workers_idle",
-			end: func(loop *LoopEngine, host *restoredHost, sessionID string) {
+			end: func(t *testing.T, loop *LoopEngine, host *restoredHost, sessionID string) {
 				host.set(host.idle, sessionID)
-				workerFinished(loop, host, sessionID)
+				workerFinished(t, loop, host, sessionID)
 			}},
 		{name: "overlay to promote", status: "armed", deadline: later, conditions: `[{"kind":"overlay_promote_pending"}]`, kind: "overlay_promote_pending",
-			end: func(loop *LoopEngine, host *restoredHost, sessionID string) {
+			end: func(t *testing.T, loop *LoopEngine, host *restoredHost, sessionID string) {
 				host.set(host.overlay, sessionID)
-				workerFinished(loop, host, sessionID)
+				workerFinished(t, loop, host, sessionID)
 			}},
 		{name: "scan", status: "armed", deadline: later, conditions: `[{"kind":"scan_done"}]`, kind: "scan_done",
-			end: func(loop *LoopEngine, _ *restoredHost, sessionID string) {
-				loop.Nudges.NudgeScanFinished(context.Background(), sessionID, "scan-1", anchor.Envelope{ScanID: "scan-1", ScanStatus: "complete"})
+			end: func(t *testing.T, loop *LoopEngine, host *restoredHost, sessionID string) {
+				host.owed.finish(t, loop, sessionID, finishedScan("scan-1"))
 			}},
 		{name: "command lost with its host", status: "armed", deadline: later, untilComplete: true,
 			conditions: `[{"kind":"process_done","handles":["command-1"]}]`, kind: "process_done"},
@@ -172,6 +174,7 @@ func restartOn(t *testing.T, store *awaitstore.Store, host *restoredHost, sessio
 		host.record(in.SessionID, "prompt:"+string(in.Wake))
 		return &promptresult.Result{}, nil
 	}
+	host.owed = trackOwed(&deps)
 	loop.SetDeps(deps)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() {
@@ -215,7 +218,7 @@ func TestReleasedWaitsResumeOnceAfterUpgrade(t *testing.T) {
 					if got := host.deliveries(id); len(got) != 0 || !loop.Waits.IsSleeping(id) {
 						t.Fatalf("%s: delivered %v and sleeping %v before its condition held", w.name, got, loop.Waits.IsSleeping(id))
 					}
-					w.end(loop, host, id)
+					w.end(t, loop, host, id)
 				}
 				testutil.WaitFor(t, w.name+" resumes its session", func() bool { return len(host.deliveries(id)) > 0 })
 			}

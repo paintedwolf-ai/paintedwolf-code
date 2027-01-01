@@ -65,10 +65,11 @@ type endingFixture struct {
 	visible atomic.Int32
 	// stop ends what the running engine does for its waits.
 	stop context.CancelFunc
-	// workers is what the session's workers do now, finished whether one is done.
+	// workers is what the session's workers do now.
 	workers    workeroutcomes.ParentReading
-	finished   bool
 	overlayDue bool
+	// owed holds the finished results no turn has shown.
+	owed []loopwake.OwedResult
 	// commandDone holds once the background command has ended.
 	commandDone bool
 	// program is the parked command, if the session waits on one.
@@ -81,6 +82,12 @@ type endingFixture struct {
 	host func(*loopwake.LoopDeps)
 	// unbegun is a delivery whose receipt is stored and whose turn has not begun.
 	unbegun loopwake.WaitDelivery
+}
+
+// finish records a finished result the session is owed and asks for its turn.
+func (f *endingFixture) finish(wake anchor.ID, subject string) {
+	f.owed = append(f.owed, loopwake.OwedResult{Wake: wake, Subject: subject, EndsWait: true, StartsTurn: true})
+	f.loop.Owed.Ask(f.t.Context(), endingSession)
 }
 
 // ask is a read the host makes for the engine.
@@ -148,9 +155,13 @@ func (f *endingFixture) start() {
 		},
 		LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{
 			WorkerName: func(ctx context.Context, _ string) (string, error) { return "builder", f.ask(ctx) },
-			ObserveCompletion: func(ctx context.Context, _, _ string) (workeroutcomes.CompletionObservation, error) {
-				return workeroutcomes.CompletionObservation{Owed: f.finished}, f.ask(ctx)
+			OwedResults: func(ctx context.Context, _ string) ([]loopwake.OwedResult, error) {
+				if err := f.ask(ctx); err != nil {
+					return nil, err
+				}
+				return f.owed, nil
 			},
+			JobOwed:                   func(ctx context.Context, _, jobID string) (bool, error) { return jobID == "job-1", f.ask(ctx) },
 			HostWakeOverlayPromoteDue: func(ctx context.Context, _ string) (bool, error) { return f.overlayDue, f.ask(ctx) },
 		},
 		LoopProcessDeps: loopwake.LoopProcessDeps{
@@ -169,7 +180,7 @@ func (f *endingFixture) start() {
 			if err := f.ask(ctx); err != nil {
 				return nil, err
 			}
-			f.chat[delivery.LeaseID] = delivery.Condition.Report
+			f.chat[delivery.LeaseID], f.owed = delivery.Condition.Report, nil
 			if err := delivery.Admitted(); err != nil {
 				return nil, err
 			}
@@ -353,7 +364,7 @@ func forChatAndWorker(t *testing.T, run func(t *testing.T, f *endingFixture)) {
 func TestACommandsEndArrivesAfterTheStoreRefusedIt(t *testing.T) {
 	forChatAndWorker(t, func(t *testing.T, f *endingFixture) {
 		parked := f.park()
-		f.refused(func() { parked.Settle(t.Context(), endingResult, nil) })
+		f.refused(func() { parked.Settle(t.Context(), endingResult, nil, nil) })
 		f.pass()
 		if winner := f.continues(parked.LeaseID()); winner.Outcome != awaitstore.OutcomeCompleted || winner.Report != endingResult {
 			t.Fatalf("the command ended with %+v", winner)
@@ -477,7 +488,7 @@ func TestAnInterruptedWaitIsClosedAfterTheStoreRefusedIt(t *testing.T) {
 				parked, result := f.park(), map[bool]string{true: endingResult, false: stoppedResult}[ended]
 				f.refused(func() {
 					if ended {
-						parked.Settle(t.Context(), endingResult, nil)
+						parked.Settle(t.Context(), endingResult, nil, nil)
 					}
 					f.loop.Waits.InterruptSleep(t.Context(), endingSession)
 				})
@@ -581,16 +592,16 @@ func TestAFinishedWorkerWakesAChatWhoseWaitWasTakenOver(t *testing.T) {
 		deps.RunPrompt = func(_ context.Context, wake loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			if wake.CompletingJobID == "job-1" {
 				turns++
+				f.owed = nil
 			}
 			return &promptresult.Result{}, nil
 		}
 	}
 	f.start()
 	f.armWait(time.Time{})
-	f.finished = true
 	f.refused(func() {
 		f.loop.Waits.InterruptSleep(t.Context(), endingSession)
-		f.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), endingSession, "job-1", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})
+		f.finish(anchor.WorkerTaskFinished, "job-1")
 		f.join()
 	})
 	f.pass()
@@ -649,7 +660,7 @@ func TestARecoveryTheStoreRefusedIsFinishedByThePass(t *testing.T) {
 	forChatAndWorker(t, func(t *testing.T, f *endingFixture) {
 		leaseID := f.park().LeaseID()
 		f.start()
-		f.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string) (tools.ProgramReceipt, error) {
+		f.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string, json.RawMessage) (tools.ProgramReceipt, error) {
 			return tools.ProgramReceipt{State: api.CommandProgramStateCompleted, Result: endingResult}, nil
 		})
 		f.refused(func() {
@@ -690,7 +701,7 @@ func TestALostCommandEndsAsItsReceiptsSay(t *testing.T) {
 							receipt.Result = endingResult
 						}
 						reads := 0
-						f.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string) (tools.ProgramReceipt, error) {
+						f.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string, json.RawMessage) (tools.ProgramReceipt, error) {
 							if reads++; reads <= unread {
 								return tools.ProgramReceipt{}, errors.New("the receipts cannot be read")
 							}

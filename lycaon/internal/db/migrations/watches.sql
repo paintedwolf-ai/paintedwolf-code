@@ -265,19 +265,3 @@ CREATE TABLE watch_session_state (
     wake_retry_due_at TEXT,
     queued_wake_batch_id TEXT
 ) STRICT, WITHOUT ROWID;
-
-CREATE TABLE watch_presentation_claims (
-    claim_id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    worker_job_id TEXT REFERENCES worker_jobs(id) ON DELETE CASCADE,
-    destination_scope TEXT NOT NULL CHECK (destination_scope != ''),
-    producer_occurrence_id TEXT NOT NULL CHECK (producer_occurrence_id != ''),
-    claim_kind TEXT NOT NULL CHECK (claim_kind IN ('direct_wait','watch_evidence','collected_frame','fallback_kick')),
-    state TEXT NOT NULL CHECK (state IN ('queued','admitted')),
-    receipt_id TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    UNIQUE (session_id, destination_scope, producer_occurrence_id)
-) STRICT;
-
-CREATE INDEX idx_watch_presentation_claims_session_fk ON watch_presentation_claims(session_id);
-CREATE INDEX idx_watch_presentation_claims_worker_job_fk ON watch_presentation_claims(worker_job_id);

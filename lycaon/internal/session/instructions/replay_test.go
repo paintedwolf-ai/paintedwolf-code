@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	"github.com/lycaon/lycaon/internal/session/instructions"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
@@ -42,7 +43,7 @@ func TestAnAdmittedPromptIsStoredOnceHoweverOftenItsTurnOpens(t *testing.T) {
 			repos := sessionstore.NewSQL(database)
 			messages := transcript.New(repos.Sessions, repos.Transcript, repos.Turns, repos.People, nil)
 			service := instructions.New(repos.Sessions, repos.Transcript, messages, nil,
-				func(context.Context, string) error { return nil })
+				func(context.Context, string, map[owedresults.Kind][]string) error { return nil })
 			var first time.Time
 			for opening := range 3 {
 				_, err := service.Apply(t.Context(), "session", in)
@@ -77,7 +78,7 @@ func TestReplayAfterFileCapturedPreservesCheckpointManifest(t *testing.T) {
 	captures := checkpointcontrol.NewCapture(dataDir, repos.Sessions, repos.Checkpoints, workspace)
 	messages := transcript.New(repos.Sessions, repos.Transcript, repos.Turns, repos.People, nil)
 	service := instructions.New(repos.Sessions, repos.Transcript, messages, captures,
-		func(context.Context, string) error { return nil })
+		func(context.Context, string, map[owedresults.Kind][]string) error { return nil })
 
 	in := promptinput.Input{TurnKind: turnkind.User, SubmissionID: uuid.NewString(), Text: "Edit main.go"}
 	anchorID, err := service.Apply(t.Context(), "session", in)

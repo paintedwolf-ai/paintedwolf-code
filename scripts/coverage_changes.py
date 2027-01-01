@@ -222,13 +222,14 @@ def _has_passed_go_test(raw_log: Path) -> bool:
     """Return True iff the go test -json log recorded at least one passed Test* function."""
     if not raw_log.is_file():
         return False
-    for line in raw_log.read_text(encoding="utf-8", errors="replace").splitlines():
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(event, dict) and event.get("Action") == "pass" and event.get("Test"):
-            return True
+    with raw_log.open(encoding="utf-8", errors="replace") as stream:
+        for line in stream:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get("Action") == "pass" and event.get("Test"):
+                return True
     return False
 
 

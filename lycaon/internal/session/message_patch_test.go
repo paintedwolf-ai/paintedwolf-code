@@ -332,7 +332,7 @@ func TestTranscriptUpdateStoresReasoningAndRecoveryRestoresIt(t *testing.T) {
 	if got.ModelReasoning != nil {
 		t.Fatal("replacement retained stale reasoning")
 	}
-	execution, err := st.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: `{}`})
+	execution, err := st.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: `{}`, SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(store.TurnOriginUser))}})
 	testutil.FailErr(t, "begin recovery fixture", err)
 	reasoning, err := json.Marshal(trace)
 	testutil.FailErr(t, "encode replay state", err)

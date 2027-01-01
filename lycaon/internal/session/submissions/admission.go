@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/queue"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
@@ -252,7 +254,7 @@ func (m *Service) dispatchPromptSubmissions(ctx context.Context, sessionID, targ
 	ctx = context.WithValue(ctx, promptSubmissionDispatchLoopContextKey{}, true)
 	var targetFailure error
 	for {
-		queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, sessionID)
+		queued, err := m.submissionStore.ListRunnablePromptSubmissions(ctx, sessionID)
 		if err != nil {
 			return nil, err
 		}
@@ -270,20 +272,27 @@ func (m *Service) dispatchPromptSubmissions(ctx context.Context, sessionID, targ
 			return Result(row)
 		}
 		drafts := queued[1:]
-		if m.queue != nil && m.queue.Snapshot(sessionID).Hold {
+		if m.queueHeld(ctx, sessionID) {
 			drafts = queued
 		}
 		if err := m.routeWaitingQueueableSubmissions(ctx, drafts); err != nil {
 			return nil, err
 		}
 		force := m.queue != nil && m.queue.Snapshot(sessionID).Sending
-		if !force && !m.roundComplete(ctx, sessionID) {
-			if err := m.routeWaitingQueueableSubmissions(ctx, queued); err != nil {
-				return nil, err
-			}
-			return m.waitingPromptSubmissionResult(ctx, targetID)
-		}
 		head := &queued[0]
+		if !force && !m.roundComplete(ctx, sessionID) {
+			// A host turn that a restart cut off is part of the open round, which may
+			// wait for what that turn does. Only what the person sent waits for the
+			// round.
+			host := slices.IndexFunc(queued, func(row store.PromptSubmission) bool { return row.Origin.HostInitiated() })
+			if host < 0 {
+				if err := m.routeWaitingQueueableSubmissions(ctx, queued); err != nil {
+					return nil, err
+				}
+				return m.waitingPromptSubmissionResult(ctx, targetID)
+			}
+			head = &queued[host]
+		}
 		if m.queue != nil && m.queue.Has(sessionID, head.ID) {
 			dispatchable, dispatchErr := m.HeadDispatchable(ctx, sessionID)
 			if dispatchErr != nil {
@@ -333,6 +342,22 @@ func (m *Service) waitingPromptSubmissionResult(ctx context.Context, targetID st
 		return &promptresult.Result{}, nil
 	}
 	return Result(row)
+}
+
+// queueHeld reports whether the session's drafts wait for the person. A hold
+// that cannot be read holds them, and the draft shows it.
+func (m *Service) queueHeld(ctx context.Context, sessionID string) bool {
+	if m.queue == nil {
+		return false
+	}
+	held, err := m.queue.Held(sessionID, func() (queue.HoldState, error) {
+		state, readErr := m.submissionStore.QueueHold(ctx, sessionID)
+		return queue.HoldState{Paused: state.Paused, ArrangingClients: state.ArrangingClients}, readErr
+	})
+	if err != nil {
+		slog.ErrorContext(ctx, "the stored hold of a queue is unreadable; the queue waits", "session_id", sessionID, "error", err)
+	}
+	return held
 }
 
 func (m *Service) routeWaitingQueueableSubmissions(ctx context.Context, rows []store.PromptSubmission) error {

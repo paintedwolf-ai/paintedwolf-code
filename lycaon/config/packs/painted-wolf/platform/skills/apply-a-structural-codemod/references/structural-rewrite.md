@@ -10,7 +10,7 @@ Match enough surrounding syntax to name one construct: the receiver, the call na
 sed -E 's/\bold_api\(([^()]*)\)/new_api(\1)/g' PATH | diff -u PATH -
 ```
 
-A regular expression does not balance nested delimiters and does not tell code from strings and comments. When an argument can contain a call, a string with a delimiter, or a line break, use a Python program that scans to the matching delimiter; for Python source, locate the nodes with the `ast` module and replace their exact spans.
+A regular expression does not balance nested delimiters and does not tell code from strings and comments. When an argument can contain a call, a string with a delimiter, or a line break, {% if profile_has_python %}use a Python program that scans to the matching delimiter; for Python source, locate the nodes with the `ast` module and replace their exact spans.{% else %}do not use one expression for all sites: change those sites one at a time.{% endif %}
 
 ## Safe rewrite loop
 

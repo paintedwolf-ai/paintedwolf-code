@@ -455,7 +455,7 @@ func (s *RunStore) FinalizeCompleteJSON(ctx context.Context, claimed *api.CodeSc
 			return err
 		}
 		won = true
-		return s.tx.emitScanTx(ctx, tx, claimed.ID)
+		return s.tx.settleScanTx(ctx, tx, claimed.ID)
 	})
 	if err != nil || !won {
 		return false, err
@@ -508,7 +508,7 @@ func (s *RunStore) FinalizeFailure(ctx context.Context, claimed *api.CodeScan, s
 			return err
 		}
 		won = true
-		return s.tx.emitScanTx(ctx, tx, claimed.ID)
+		return s.tx.settleScanTx(ctx, tx, claimed.ID)
 	})
 	return won && err == nil, err
 }
@@ -558,7 +558,7 @@ func (s *RunStore) FinalizePendingFailure(ctx context.Context, id, code, message
 			CoverageStatus: api.ScanCoverageUnavailable,
 			CompletedAt:    completedAt,
 		}
-		return s.tx.emitScanTx(ctx, tx, id)
+		return s.tx.settleScanTx(ctx, tx, id)
 	})
 	if err != nil {
 		return PendingFailureCommit{}, err

@@ -28,11 +28,13 @@ type M14State struct {
 	BranchOrigin func(root string) (workspace.BranchOrigin, error)
 	// BranchHolds names the checkpoints a branch's next one is built on.
 	BranchHolds func(root string, settled workspace.SettledCheckpoint) ([]string, error)
+	// Held reports a branch an earlier engine left that has not recovered.
+	Held func(root string) bool
 }
 
 // NewM14State reads branch state from the workspace package.
 func NewM14State(jobs JobLookup) M14State {
-	return M14State{Jobs: jobs, BranchOrigin: workspace.ReadBranchOrigin, BranchHolds: workspace.BranchStartsFrom, BranchState: workspace.BranchWorkspaceState}
+	return M14State{Jobs: jobs, BranchOrigin: workspace.ReadBranchOrigin, BranchHolds: workspace.BranchStartsFrom, Held: workspace.BranchHeld, BranchState: workspace.BranchWorkspaceState}
 }
 
 // PromotionUnsettled reports a landing still applying.
@@ -53,8 +55,12 @@ func (s M14State) PromotionUnsettled(ctx context.Context, jobID string) (bool, e
 }
 
 // RecoveryCause classifies whether a lane needs recovery and whether its
-// branch metadata record is unavailable on disk.
+// branch metadata record is unavailable on disk. A lane held since engine start
+// has no state of its own yet.
 func (s M14State) RecoveryCause(_ context.Context, root string) (workerstate.RecoveryCause, error) {
+	if s.Held != nil && s.Held(root) {
+		return workerstate.RecoveryNeeded, nil
+	}
 	snap, ok := s.BranchState(root)
 	if !ok {
 		if _, err := os.Lstat(root); err == nil || !errors.Is(err, os.ErrNotExist) {

@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
@@ -90,7 +91,7 @@ func (l *WaitSubscriptions) park(ctx context.Context, tctx tools.ToolContext, re
 	l.Waits.MarkWaitCalled(sessionID)
 	if cr := l.cacheRefreshManager(); cr != nil {
 		agentID := parkAgentID(tctx)
-		if lease.ID != "" {
+		if lease.ID != "" && l.Waits.IsSleeping(sessionID) {
 			cr.TransferToPark(cacherefresh.Lease{
 				SessionID: sessionID,
 				AgentID:   agentID,
@@ -160,9 +161,13 @@ func (p ProgramParking) ParkProgram(ctx context.Context, tctx tools.ToolContext,
 		l.parkedPrograms.CompareAndDelete(sessionID, parked)
 		return nil, tools.ErrWaitEnded
 	}
+	condition := awaitstore.Condition{Kind: string(WaitTriggerProgramDone), ProgramID: park.ProgramID}
+	if park.Resume != nil {
+		condition.ProgramResume = park.Resume()
+	}
 	lease, err := l.park(ctx, tctx, parkRequest{
 		operation: "command", reason: park.Reason, untilComplete: true,
-		conditions: []awaitstore.Condition{{Kind: string(WaitTriggerProgramDone), ProgramID: park.ProgramID}},
+		conditions: []awaitstore.Condition{condition},
 		// Only the program's own end settles the lease, so it arms no timer.
 		triggers: []WaitTrigger{WaitTriggerProgramDone},
 	})
@@ -178,6 +183,14 @@ func (p *parkedProgram) LeaseID() string {
 	p.armed.Lock()
 	defer p.armed.Unlock()
 	return p.leaseID
+}
+
+func (p *parkedProgram) KeepResume(ctx context.Context, resume json.RawMessage) error {
+	store := p.loop.durableWaitStore()
+	if store == nil {
+		return tools.ErrParkUnavailable
+	}
+	return store.KeepProgramResume(ctx, p.LeaseID(), resume)
 }
 
 // parkedLeaseID names the wait of the session's parked program, if one is parked.
@@ -213,10 +226,11 @@ type parkedEvent struct {
 }
 
 // Settle resolves the lease on the program's end and starts the resume.
-func (p *parkedProgram) Settle(ctx context.Context, result string, err error) {
+func (p *parkedProgram) Settle(ctx context.Context, result string, shown []api.ShownEnd, err error) {
 	winner := programWinner(p.programID, awaitstore.OutcomeCompleted, result)
+	winner.Shown = shown
 	if err != nil {
-		winner.Outcome, winner.Report = "failed", err.Error()
+		winner.Outcome, winner.Report, winner.Shown = "failed", err.Error(), nil
 	}
 	p.acceptEvent(context.WithoutCancel(ctx), parkedEvent{winner: winner})
 }
@@ -409,6 +423,7 @@ func receiptWinner(ctx context.Context, programID string, receipt tools.ProgramR
 		winner.Outcome = awaitstore.OutcomeUnavailable
 	}
 	if winner.Outcome == awaitstore.OutcomeInterrupted || winner.Outcome == awaitstore.OutcomeCompleted && winner.Report != "" {
+		winner.Shown = receipt.Shown
 		return winner
 	}
 	report, err := guidance.RenderGuidance(ctx, "utility/command-result-missing", map[string]any{"completed": winner.Outcome == awaitstore.OutcomeCompleted})
@@ -476,8 +491,9 @@ func (l *WaitSubscriptions) resumeResolvedLease(ctx context.Context, lease await
 }
 
 // SetLostProgramResult installs the program owner's account of a program the
-// host lost, composed from its durable receipts after a restart.
-func (l *WaitSubscriptions) SetLostProgramResult(result func(ctx context.Context, sessionID, programID string) (tools.ProgramReceipt, error)) {
+// host lost, composed from its durable receipts after a restart and from what
+// the lease kept of how to continue it.
+func (l *WaitSubscriptions) SetLostProgramResult(result func(ctx context.Context, sessionID, programID string, resume json.RawMessage) (tools.ProgramReceipt, error)) {
 	if l == nil {
 		return
 	}
@@ -490,22 +506,22 @@ func (l *WaitSubscriptions) SetLostProgramResult(result func(ctx context.Context
 // never replayed, and the turn resumes with what its receipts say unless its
 // chat already has it. Receipts that cannot be read are read again by the next
 // pass; if they still cannot, do not exist or need repair, its end is not known.
-func (l *WaitSubscriptions) recoverParkedProgram(ctx context.Context, lease awaitstore.Lease, programID string) {
+func (l *WaitSubscriptions) recoverParkedProgram(ctx context.Context, lease awaitstore.Lease, program awaitstore.Condition) {
 	l.depsMu.RLock()
 	lost := l.lostProgramResult
 	l.depsMu.RUnlock()
 	ending := &waitEnding{
 		lease: lease, status: "resolved", recovered: true,
-		winner: receiptWinner(ctx, programID, tools.ProgramReceipt{}),
+		winner: receiptWinner(ctx, program.ProgramID, tools.ProgramReceipt{}),
 	}
 	if lost != nil {
 		ending.read = func(ctx context.Context) (awaitstore.Condition, error) {
-			receipt, err := lost(ctx, lease.SessionID, programID)
+			receipt, err := lost(ctx, lease.SessionID, program.ProgramID, program.ProgramResume)
 			if errors.Is(err, tools.ErrProgramUnreported) || NeedsRepair(err) {
-				slog.WarnContext(ctx, "a lost program ends without its receipts", "session_id", lease.SessionID, "program_id", programID, "error", err)
+				slog.WarnContext(ctx, "a lost program ends without its receipts", "session_id", lease.SessionID, "program_id", program.ProgramID, "error", err)
 				return ending.winner, nil
 			}
-			return receiptWinner(ctx, programID, receipt), err
+			return receiptWinner(ctx, program.ProgramID, receipt), err
 		}
 	}
 	ending.settled = func(ctx context.Context, answer waitAnswer) {

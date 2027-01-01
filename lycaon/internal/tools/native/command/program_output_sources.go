@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"path/filepath"
 	"strings"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -190,6 +192,10 @@ func commitRecordDelivery(ctx context.Context, recorder *invocation.SQLRecorder,
 	if strings.TrimSpace(settlement.SourceOwnerReference) != "" {
 		credited[first.Source.SourceID] = true
 		tagRecordDelivery(run, settlement.SourceOwnerReference, relName, identity)
+		if handle, err := url.PathUnescape(identity); err == nil && rel.Name == recordrelations.ProcessDetails {
+			// Only a row of an ended command holds content.
+			run.tc.Effects.Out.AddShownEnd(owedresults.KindProcess.End(handle))
+		}
 	}
 }
 

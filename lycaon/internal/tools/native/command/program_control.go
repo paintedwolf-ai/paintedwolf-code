@@ -196,7 +196,7 @@ func (d *ProgramDispatcher) noteStatementStop(ctx context.Context, bound toolcon
 	reject := toolrejection.AsToolReject(stop)
 	if reject == nil || code.IsZero() || reject.Code != code {
 		switch {
-		case stderr.wrote:
+		case stderr.wrote || stderr.reported:
 		case reject != nil:
 			d.writeStatementRefusal(commandprogram.Streams{Error: stderr.w}, bound.Command(), stop)
 		default:
@@ -212,8 +212,7 @@ func (d *ProgramDispatcher) noteStatementStop(ctx context.Context, bound toolcon
 		writeShellRefusal(stderr.w, bound.Command(), "", code.String(), map[string]string{"cause": host.Body}, nil)
 		return toolrejection.Restate(cause, d.shared.note(bound, decision, record))
 	}
-	// An external process cannot report a host check of its socket binding.
-	if !stderr.wrote || toolcontract.IsExternalLaunchForm(bound.Command()) {
+	if !stderr.reported {
 		command := bound.Command()
 		if written, _ := reject.Data["command"].(string); written != "" && toolcontract.IsExternalLaunchForm(command) {
 			command = written
@@ -242,7 +241,7 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 		streams, err = request.StreamPreparation.PrepareStreams(ctx)
 		if err != nil {
 			// The redirect that failed has already reported its reason.
-			stderr.wrote = true
+			stderr.reported = true
 			d.run.finishOpTracker(ctx, tracker, outputStreamClass{}, false, outputStreamClass{}, false)
 			return ownerFailure(err), err
 		}

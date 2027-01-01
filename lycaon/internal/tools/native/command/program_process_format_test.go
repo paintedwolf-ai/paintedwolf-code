@@ -48,15 +48,36 @@ func TestNumericJobReferenceRefusesReusedKernelInstance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("observe current process: %v", err)
 	}
+	current := process
 	process.Instance += "-stale"
 	jobs := &SessionJobs{started: map[string]*shellJob{
 		"owned": {handle: "owned", number: 1, publicID: process.PID, process: jobProcess{Identity: process, PID: process.PID}, outcome: &jobOutcome{}},
 	}}
-	if handle, err := jobs.Resolve(strconv.Itoa(process.PID)); err == nil {
+	ref := strconv.Itoa(jobs.started["owned"].publicID)
+	if handle, err := jobs.Resolve(ref); err == nil {
 		t.Fatalf("stale PID resolved to %q", handle)
+	}
+	jobs.started["live"] = &shellJob{handle: "live", publicID: current.PID, process: jobProcess{PID: current.PID, Identity: current}}
+	if handle, err := jobs.Resolve(ref); err != nil || handle != "live" {
+		t.Fatalf("current job = %q, %v", handle, err)
 	}
 	if handle, err := jobs.Resolve("%1"); err != nil || handle != "owned" {
 		t.Fatalf("stable job reference = %q, %v", handle, err)
+	}
+}
+
+func TestWaitReferenceRequiresUniqueRetainedProcess(t *testing.T) {
+	const exited = 1<<31 - 1
+	jobs := &SessionJobs{started: map[string]*shellJob{
+		"first": {handle: "first", publicID: exited, process: jobProcess{PID: exited}, outcome: &jobOutcome{}},
+	}}
+	ref := strconv.Itoa(jobs.started["first"].publicID)
+	if handle, err := jobs.Resolve(ref); err != nil || handle != "first" {
+		t.Fatalf("retained job = %q, %v", handle, err)
+	}
+	jobs.started["later"] = &shellJob{handle: "later", publicID: exited, process: jobProcess{PID: exited}, outcome: &jobOutcome{}}
+	if handle, err := jobs.Resolve(ref); err == nil {
+		t.Fatalf("ambiguous PID resolved to %q", handle)
 	}
 }
 

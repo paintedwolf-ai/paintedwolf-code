@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
+	"github.com/lycaon/lycaon/internal/session/turnadmission"
 	"github.com/lycaon/lycaon/internal/session/turnsettlement"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -23,6 +24,7 @@ type Workers struct {
 	Runtime    *coordinator.Runtime
 	Batch      *batchcontrol.Service
 	Settlement *turnsettlement.Service
+	Admission  *turnadmission.Service
 	Digests    *workeroutcomes.Digests
 	Results    *workeroutcomes.Results
 	// Names names the worker a round notice is about.
@@ -33,6 +35,8 @@ type Workers struct {
 	EventsDB        interface {
 		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
 	}
+	// Owed starts the turn a terminal job's open row asks for.
+	Owed            *Owed
 	OnWatchTerminal func(ctx context.Context, parentID, completingJobID string)
 	OnWatchRunning  func(ctx context.Context, parentID, jobID string, kind watchkind.WorkerEvent, outcome, occID, summary string)
 }
@@ -45,10 +49,12 @@ func (m *Workers) Terminal(ctx context.Context, parentID, completingJobID string
 	m.Batch.Reconcile(ctx, parentID)
 	m.Batch.DisarmTerminal(ctx, parentID)
 	m.Settlement.ReconcileSandbox(ctx, parentID)
-	m.Digests.Forget(completingJobID)
+	m.Admission.MaybePromote(ctx, parentID)
+	m.Digests.ForgetChanged(completingJobID)
 	if m.OnWatchTerminal != nil {
 		m.OnWatchTerminal(ctx, parentID, completingJobID)
 	}
+	m.Owed.Ask(ctx, parentID)
 }
 
 // RoundNotice records a notice about a worker's running round and tells its
@@ -180,23 +186,4 @@ func (m *Workers) MessageNeedsReply(ctx context.Context, parentID, jobID string)
 		m.OnWatchRunning(ctx, parentID, strings.TrimSpace(jobID), watchkind.WorkerEventMessage, "message", occ, "")
 	}
 	m.Runtime.CoordinatorLoop().Nudges.NudgeWorkerMessage(ctx, parentID, strings.TrimSpace(jobID))
-}
-
-func (m *Workers) AfterTerminal(
-	ctx context.Context,
-	parentID, completingJobID string,
-	env anchor.Envelope,
-) {
-	if m == nil || strings.TrimSpace(parentID) == "" || strings.TrimSpace(completingJobID) == "" {
-		return
-	}
-	_ = m.Runtime.CoordinatorLoop().Nudges.NudgeAfterWorkerJobTerminal(
-		ctx,
-		parentID,
-		completingJobID,
-		anchor.WorkerTaskFinished,
-		anchor.WorkerTaskFinished,
-		"",
-		env,
-	)
 }

@@ -5,14 +5,34 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
+// maxProgramStarters bounds the programs read that only start another one.
+const maxProgramStarters = 8
+
 // InstalledCommands names the catalog commands an installed program's argv may
-// run as; none for a program the catalog does not have. A subcommand the
-// words do not decide, such as a person's own alias, may be any of the
-// program's.
+// run as, and those of the programs it starts, as env and a shell do; none for
+// a program the catalog does not have. A subcommand the words do not decide,
+// such as a person's own alias, may be any of the program's.
 func InstalledCommands(argv []string) []string {
+	return installedCommands(argv, maxProgramStarters)
+}
+
+func installedCommands(argv []string, starters int) []string {
+	names := programCommands(argv)
+	if len(argv) == 0 || starters == 0 {
+		return names
+	}
+	for _, started := range packageexec.StartedPrograms(exec.Stage{Name: argv[0], Args: argv[1:]}) {
+		names = append(names, installedCommands(append([]string{started.Name}, started.Args...), starters-1)...)
+	}
+	return names
+}
+
+func programCommands(argv []string) []string {
 	commands, err := catalogCommands()
 	if err != nil || len(argv) == 0 {
 		return nil

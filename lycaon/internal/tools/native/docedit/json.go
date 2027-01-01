@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"strings"
-	"unicode/utf8"
 )
 
 // jsonReader finds the places of a JSON text that encoding/json accepts.
@@ -214,10 +213,7 @@ func (w *jsonWriter) scalar(v *Value) (string, error) {
 	case Number:
 		return jsonNumber(v.Text)
 	case String, Time:
-		if !utf8.ValidString(v.Text) {
-			return jsonString(strings.ToValidUTF8(v.Text, "\ufffd"))
-		}
-		text, err := jsonString(v.Text)
+		text, err := jsonString(strings.ToValidUTF8(v.Text, "\ufffd"))
 		if err != nil {
 			return "", err
 		}

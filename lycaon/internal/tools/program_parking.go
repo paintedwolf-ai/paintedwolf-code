@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/fileedit"
@@ -33,6 +34,8 @@ type ProgramReceipt struct {
 	State api.CommandProgramState
 	// Result is empty while a completed program's output is not published, and when no end is recorded.
 	Result string
+	// Shown names the finished work whose end Result shows.
+	Shown []api.ShownEnd
 }
 
 // ProgramPark is one waiting program to park.
@@ -43,6 +46,10 @@ type ProgramPark struct {
 	// Claim takes the park if the program still waits where it asked to park.
 	// The park arms nothing once Claim refuses.
 	Claim func() bool
+	// Resume is the program owner's own record, after Claim, of how to continue
+	// the program if the host loses it. The lease keeps it for that owner, and
+	// ParkedProgram.KeepResume replaces it as the program goes on.
+	Resume func() json.RawMessage
 	// Interrupt stops the program at its waiting statement and returns how it
 	// ended: interrupted or, when it ended first, complete.
 	Interrupt func(context.Context) ProgramReceipt
@@ -51,9 +58,11 @@ type ProgramPark struct {
 // ParkedProgram is the lease a parked program resumes its turn through.
 type ParkedProgram interface {
 	LeaseID() string
-	// Settle delivers the program's end: its result, or the host error that
-	// kept one from being produced.
-	Settle(ctx context.Context, result string, err error)
+	// KeepResume replaces the lease's record of how to continue the program.
+	KeepResume(ctx context.Context, resume json.RawMessage) error
+	// Settle delivers the program's end: its result and the finished work whose
+	// end that shows, or the host error that kept one from being produced.
+	Settle(ctx context.Context, result string, shown []api.ShownEnd, err error)
 	// Promote binds a job while the same lease still owns completion and interruption.
 	Promote(ctx context.Context, start func() (PromotedProgram, error)) error
 }

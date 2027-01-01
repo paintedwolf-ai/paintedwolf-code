@@ -93,11 +93,11 @@ Result prose is presentation; outcomes, codes, handles, verdicts, and evidence r
 
 ## Surfaces and turn plan
 
-A profile declares what an agent role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets. Coordinator surfaces and session posture narrow it further. The profile answers what may be requested; the effect boundary still decides each effect.
+A profile declares what a role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets. Coordinator surfaces and posture narrow it further; the effect boundary still decides each effect.
 
 Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions, which provider schemas, invocation reachability and `request_tools` all read. A surface's `floor` is always offered; `loadable` tools join when predicted, requested or previously used. Unoffered calls receive `TOOL_NOT_OFFERED` without running so the model can load them. A surface that fails to compile is closed, never unrestricted.
 
-Calls in one response run together only as their `batch_policy` allows: `serial` for anything that mutates, spawns or holds a resource; `shared` for different bounded reads; `same_tool` for calls to one name. Each keeps its own receipt.
+Calls in one response run together only per `batch_policy`: `serial` for mutations, spawns or resources; `shared` for bounded reads; `same_tool` for one name. Each keeps its own receipt.
 
 ## Long-running work
 
@@ -105,7 +105,7 @@ Programs and repository walks return handles after a bounded foreground wait.
 
 - **Command jobs.** A `running` program continues without replay. `command_output` reads retained output. `kill` targets only session jobs and their descendants.
 - **Room for output.** Stored output shares one row-counted limit (`internal/outputspace`). When room is needed, oldest results release files (rows and previews stay; reads report removal). Running programs count while leaving room for the next command.
-- **Waits and watches.** `wait` parks without occupying a worker slot until a handle, worker, watch match, HTTP status, port or timeout settles it. Programs blocked solely on `sleep` or `wait` share this durable, idempotent lease. Restart interrupts them without replay. `watch` registers alternatives while work continues. Delivered matches earn citable `watch_match#N` receipts. A worker's subscriptions pass to its next round and retire when none follows; blocking waits and process handles end with the round. One-shot timers select the earliest alternative. Delays must end before expiry. Local timers use the first repeated minute or first valid minute after a gap. After sleep or restart, agent timers group missed ticks. Standing timers record each miss and consider only the newest instant for catch-up within one period or 24 hours, whichever is shorter.
+- **Waits and watches.** `wait` parks without occupying a worker slot until a handle, worker, watch match, HTTP status, port or timeout settles it. Programs blocked solely on `sleep` or `wait` share this durable, idempotent lease. Restart interrupts them without replay. An interrupted program carries its continuation (`resume.command`, plus `resume.cwd` when named) with remaining time, or `resume.unavailable`; after a restart that comes from the lease's latest wait record. `watch` registers alternatives while work continues. Delivered matches earn citable `watch_match#N` receipts. A worker's subscriptions pass to its next round and retire when none follows; blocking waits and process handles end with the round. One-shot timers select the earliest alternative. Delays must end before expiry. Local timers use the first repeated minute or first valid minute after a gap. After sleep or restart, agent timers group missed ticks. Standing timers record each miss and consider only the newest instant for catch-up within one period or 24 hours, whichever is shorter.
 
 ### Interactive exec (PTY)
 

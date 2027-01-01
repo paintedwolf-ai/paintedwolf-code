@@ -318,6 +318,32 @@ func TestBusyMountReleaseSettlesWithoutSignalingTheHolder(t *testing.T) {
 	}
 }
 
+// The mount table is kept between readings, so each change has to replace what was read before.
+func TestAReadMountTableFollowsMountsAndUnmounts(t *testing.T) {
+	mounted := func(path string) bool {
+		t.Helper()
+		found, err := fuselinux.MountedForTest(path)
+		if err != nil {
+			t.Fatalf("read the mount table: %v", err)
+		}
+		return found
+	}
+	first := prepareMountedView(t, fuselinux.Config{}, "view-table-1", nil)
+	if !mounted(first.mnt) {
+		t.Fatal("the first mount is missing")
+	}
+	second := prepareMountedView(t, fuselinux.Config{}, "view-table-2", nil)
+	if !mounted(first.mnt) || !mounted(second.mnt) {
+		t.Fatal("a mount is missing after the second one")
+	}
+	if out, err := exec.CommandContext(t.Context(), "fusermount3", "-u", "-z", "--", first.mnt).CombinedOutput(); err != nil {
+		t.Fatalf("unmount from outside: %v (%s)", err, out)
+	}
+	if mounted(first.mnt) || !mounted(second.mnt) {
+		t.Fatal("the table still holds the unmounted folder or lost the other")
+	}
+}
+
 func TestForgedConnectionIdentityIsNotTreatedAsOwnedMount(t *testing.T) {
 	v := prepareMountedView(t, fuselinux.Config{}, "view-identity", nil)
 	if !v.adp.IsViewActive(v.viewID) {

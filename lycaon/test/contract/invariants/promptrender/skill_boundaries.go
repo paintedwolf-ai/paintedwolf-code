@@ -130,6 +130,7 @@ func skillBoundaryAuthorities(stock *Stock, coordPairs []coordRep, loaded []skil
 			HasGit:            hasGit,
 			HasAnyGitRoot:     hasAnyGitRoot,
 			OnWorkerBranch:    onWorkerBranch,
+			WorkerLeg:         profileID != prompts.CoordinatorProfileID,
 			WebSearch:         webSearch,
 			SessionScratchDir: scratchDir,
 		}, prompts.TurnProjection{

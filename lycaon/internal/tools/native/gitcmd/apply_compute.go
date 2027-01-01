@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 	"github.com/lycaon/lycaon/internal/tools/native/patchapply"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -426,14 +425,17 @@ func (r *applyRun) stage(sections []*applySection, expected map[string]trackedEn
 	for i, entry := range entries {
 		paths[i] = entry.Path
 	}
-	tc := withRepoRoot(r.tc, r.repo.Root)
+	tc, err := withRepoRoot(r.tc, r.repo.Root)
+	if err != nil {
+		return err
+	}
 	fm := &fileMutation{ctx: r.ctx, p: r.p, tc: tc, repo: r.repo}
 	worktreeWritten := !r.cached && r.effects > 0
 	expectedEntries := r.stageScope
 	if expectedEntries == nil {
 		expectedEntries = []git.ExpectedIndexEntry{}
 	}
-	result, err := native.GitMutations{Git: r.p.owners.Git, Boundary: r.p.owners.Boundary, PrivateGit: r.p.owners.PrivateGit}.Operate(r.ctx, fm.reviewContext(expected, nil), git.OperationRequest{
+	result, err := r.p.mutations().Operate(r.ctx, fm.reviewContext(expected, nil), git.OperationRequest{
 		Kind:            "stage",
 		Entries:         entries,
 		Paths:           paths,

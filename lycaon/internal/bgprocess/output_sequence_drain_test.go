@@ -15,7 +15,7 @@ func TestHiddenJobReportsGapBeforeSiblingDrainEnds(t *testing.T) {
 	finished := runCompletedProgramChunk(t, reg, session, "project", "finished\n")
 	_, _, err := reg.Lifecycle.Wait(t.Context(), session, finished)
 	testutil.FailErr(t, "settle first job", err)
-	last := reg.Output.LastNumber(session)
+	last := reg.jobs.lastOutput()[session]
 	if last == 0 {
 		t.Fatal("finished job had no output")
 	}
@@ -28,10 +28,10 @@ func TestHiddenJobReportsGapBeforeSiblingDrainEnds(t *testing.T) {
 	if len(reg.Output.List(t.Context(), session)) != 0 {
 		t.Error("draining jobs are still visible")
 	}
-	if got := reg.Output.Forgotten(session)[finished]; got != last {
+	if got := reg.Output.Window(session, nil, 0).Placed[finished]; got != last {
 		t.Errorf("hidden job gap ends at %d while sibling still drains, want %d", got, last)
 	}
-	if got := reg.Output.LastNumber(session); got != last {
+	if got := reg.jobs.lastOutput()[session]; got != last {
 		t.Errorf("chat position during physical drain = %d, want %d", got, last)
 	}
 	blocked.release()
@@ -66,7 +66,7 @@ func TestForgottenJobRaisesNumberWhileStillWriting(t *testing.T) {
 	})
 	testutil.FailErr(t, "start job", err)
 	testutil.AwaitClosed(t, "job started", started)
-	firstSeq := reg.Output.LastNumber(session)
+	firstSeq := reg.jobs.lastOutput()[session]
 	if firstSeq == 0 {
 		t.Fatal("first write had no sequence number")
 	}
@@ -77,20 +77,20 @@ func TestForgottenJobRaisesNumberWhileStillWriting(t *testing.T) {
 	}()
 	testutil.AwaitClosed(t, "job canceled during drain", canceled)
 
-	if got := reg.Output.Forgotten(session)[handle]; got != firstSeq {
-		t.Fatalf("Forgotten(%q)[%q] after cancel = %d, want %d", session, handle, got, firstSeq)
+	if got := reg.Output.Window(session, nil, 0).Placed[handle]; got != firstSeq {
+		t.Fatalf("position of %q in %q after cancel = %d, want %d", handle, session, got, firstSeq)
 	}
 
 	// While still draining, the stopped job writes another chunk.
 	close(writeLate)
 	testutil.AwaitClosed(t, "late chunk written", wroteLate)
 
-	secondSeq := reg.Output.LastNumber(session)
+	secondSeq := reg.jobs.lastOutput()[session]
 	if secondSeq <= firstSeq {
-		t.Fatalf("LastNumber(%q) after late write = %d, want > %d", session, secondSeq, firstSeq)
+		t.Fatalf("last number of %q after late write = %d, want > %d", session, secondSeq, firstSeq)
 	}
-	if got := reg.Output.Forgotten(session)[handle]; got != secondSeq {
-		t.Fatalf("Forgotten(%q)[%q] while stopped job still writes = %d, want %d", session, handle, got, secondSeq)
+	if got := reg.Output.Window(session, nil, 0).Placed[handle]; got != secondSeq {
+		t.Fatalf("position of %q in %q while stopped job still writes = %d, want %d", handle, session, got, secondSeq)
 	}
 
 	close(release)

@@ -57,11 +57,11 @@ func deadBranchCases() []hoststate.CustomizationCase {
 			Workers:      []hoststate.WorkerSeed{overrideWorkerSeed(hoststate.WorkerLoadingStickyOnly, false)},
 		},
 		{
-			// Runs checks without tools that change files: the completion
-			// procedure of a worker that has no source edits to validate.
-			ID: "own-explore-readonly-with-checks", Packs: []string{deadBranchFixture("packs", "explore-readonly-with-checks")},
-			Own:          map[string]string{"tools/profiles/explore_readonly": "fixture/explore-readonly-with-checks"},
-			WorkerAgents: []string{"code-reviewer"},
+			// Runs checks without tools that change files. The other side of the
+			// guard on source edits is read in the implementer's own text.
+			ID: "own-implement-checks-only", Packs: []string{deadBranchFixture("packs", "implement-checks-only")},
+			Own:          map[string]string{"tools/profiles/implement": "fixture/implement-checks-only"},
+			WorkerAgents: []string{"implementer"},
 			Workers:      []hoststate.WorkerSeed{overrideWorkerSeed(hoststate.WorkerLoadingStickyOnly, false)},
 		},
 		ownCoordinatorProfileWith("coordinator-secplan-a", func() ([]hoststate.CustomizationSeed, error) {

@@ -32,27 +32,25 @@ type LeaseWakeFunc func(ctx context.Context, lease awaitstore.Lease, winner awai
 
 // Store manages durable watch registrations, matches, deliveries and wait selections.
 type Store struct {
-	db                    db.Handle
-	clock                 Clock
-	heap                  *DeadlineHeap
-	sampler               *Sampler
-	manifests             *manifestStore
-	standing              *StandingEngine
-	mu                    sync.RWMutex
-	processLookup         ProcessLookup
-	processOutputLookup   ProcessOutputLookup
-	coordinatorLookup     CoordinatorStateLookup
-	authority             AuthorityChecker
-	onLeaseWake           LeaseWakeFunc
-	wakeGate              AmbientWakeGate
-	wakes                 wakeWorkers
-	treeStopping          func(ctx context.Context, sessionID string) (bool, error)
-	onProcessKickTransfer func(sessionID, handle string)
-	onProcessObserve      func(sessionID, handle string)
-	matchReceiptMint      MatchReceiptMint
-	diagnostics           diagnosticObserver
-	unrecorded            unrecorded
-	unreadable            db.DamagedRows
+	db                  db.Handle
+	clock               Clock
+	heap                *DeadlineHeap
+	sampler             *Sampler
+	manifests           *manifestStore
+	standing            *StandingEngine
+	mu                  sync.RWMutex
+	processLookup       ProcessLookup
+	processOutputLookup ProcessOutputLookup
+	coordinatorLookup   CoordinatorStateLookup
+	authority           AuthorityChecker
+	onLeaseWake         LeaseWakeFunc
+	wakeGate            AmbientWakeGate
+	wakes               wakeWorkers
+	treeStopping        func(ctx context.Context, sessionID string) (bool, error)
+	matchReceiptMint    MatchReceiptMint
+	diagnostics         diagnosticObserver
+	unrecorded          unrecorded
+	unreadable          db.DamagedRows
 }
 
 // NewStore requires the authority checker that rechecks each owner's grants
@@ -196,42 +194,6 @@ func (s *Store) NextDueWait(maxWait time.Duration) time.Duration {
 		return maxWait
 	}
 	return wait
-}
-
-func (s *Store) SetProcessKickTransfer(fn func(sessionID, handle string)) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	s.onProcessKickTransfer = fn
-	s.mu.Unlock()
-}
-
-func (s *Store) SetProcessObserver(fn func(sessionID, handle string)) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	s.onProcessObserve = fn
-	s.mu.Unlock()
-}
-
-func notifyProcessKickTransfer(s *Store, sessionID, handle string) {
-	s.mu.RLock()
-	fn := s.onProcessKickTransfer
-	s.mu.RUnlock()
-	if fn != nil {
-		fn(sessionID, handle)
-	}
-}
-
-func notifyProcessObserve(s *Store, sessionID, handle string) {
-	s.mu.RLock()
-	fn := s.onProcessObserve
-	s.mu.RUnlock()
-	if fn != nil {
-		fn(sessionID, handle)
-	}
 }
 
 func (s *Store) SetLeaseWakeHandler(fn LeaseWakeFunc) {

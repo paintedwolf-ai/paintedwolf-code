@@ -142,7 +142,8 @@ func TestScanRunsStoredCountsThroughAppScope(t *testing.T) {
 			Identity: tools.InvocationIdentity{SessionID: "sess-app", ProjectID: proj.ID, Agent: profileID},
 			Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: root.ID, Path: root.Path}}},
 		}
-		scope, ok := roots.scope(ctx, tctx, root.ID, "")
+		scope, ok, err := roots.scope(ctx, tctx, root.ID, "")
+		testutil.FailErr(t, "read the scan scope", err)
 		if !ok {
 			t.Fatalf("scanRoots.scope(%q) = false, want true", profileID)
 		}
@@ -331,7 +332,8 @@ func TestUnrestrictedProfileExcludesRecoveryPathConsistently(t *testing.T) {
 		Identity: tools.InvocationIdentity{SessionID: "sess-unlim", ProjectID: proj.ID, Agent: "unlimited"},
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: root.ID, Path: root.Path}}},
 	}
-	scope, ok := roots.scope(ctx, tctx, root.ID, "")
+	scope, ok, err := roots.scope(ctx, tctx, root.ID, "")
+	testutil.FailErr(t, "read the scan scope", err)
 	if !ok {
 		t.Fatal("scanRoots.scope(unlimited) = false, want true")
 	}

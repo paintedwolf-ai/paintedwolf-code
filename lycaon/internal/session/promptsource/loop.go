@@ -50,13 +50,16 @@ type Loop struct {
 	TranscriptStore Transcript
 	Settlement      *turnsettlement.Service
 	State           *workeroutcomes.State
-	Results         *workeroutcomes.Results
 	Submissions     *submissions.Service
 	Turns           *execution.Journal
 	Workers         workeroutcomes.CycleLedger
 	Workflow        *loopwake.WorkflowDomains
 	// WorkerNames names the worker whose round a job runs.
 	WorkerNames func(ctx context.Context, jobID string) (string, bool, error)
+	// Owed lists the results a session has not been shown.
+	Owed loopwake.OwedResults
+	// JobOwed reports whether a session was ever owed a job's result.
+	JobOwed func(ctx context.Context, sessionID, jobID string) (bool, error)
 }
 
 func (m *Loop) Build() loopwake.LoopDeps {
@@ -176,7 +179,8 @@ func (m *Loop) Build() loopwake.LoopDeps {
 				name, _, err := m.WorkerNames(ctx, jobID)
 				return name, err
 			},
-			ObserveCompletion: m.Results.ObserveCompletion,
+			OwedResults: m.Owed,
+			JobOwed:     m.JobOwed,
 			HostWakeOverlayPromoteDue: func(ctx context.Context, sessionID string) (bool, error) {
 				if m == nil {
 					return false, nil
@@ -196,12 +200,12 @@ func (m *Loop) Build() loopwake.LoopDeps {
 			OnStateNeedsRepair: m.onStateNeedsRepair,
 		},
 		LoopProcessDeps: loopwake.LoopProcessDeps{
-			ProcessRunning:    m.Processes.HandlesRunning,
-			ProcessState:      m.Processes.HandleState,
-			ProcessSubject:    m.Processes.HandleSubject,
-			ProcessReport:     m.Processes.Report,
-			ProcessEndedSince: m.Processes.EndedSince,
-			ObserveProcess:    m.Processes.Observe,
+			ProcessRunning:       m.Processes.HandlesRunning,
+			ProcessState:         m.Processes.HandleState,
+			ProcessSubject:       m.Processes.HandleSubject,
+			ProcessReport:        m.Processes.Report,
+			ProcessEndedSince:    m.Processes.EndedSince,
+			CheckProcessRefusals: m.Processes.NudgeUnshownProcessRefusal,
 			DropPendingKicksForBatchSeq: func(sessionID string, batchSeq int) {
 				m.Runtime.Kicks().DropPendingKicksForBatchSeq(sessionID, batchSeq)
 			},

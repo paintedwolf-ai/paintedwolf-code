@@ -62,7 +62,9 @@ func wireImplementConvergenceHooks(t *testing.T, mgr *session.Host, wfMgr *workf
 			return
 		}
 		if id, ok := anchor.ParseID(kickID); ok {
-			mgr.Coordinator.Guidance.Emit(ctx, rc.SessionID, id, mgr.Workers.Results.EnvelopeForTerminal(ctx, rc.SessionID, ""))
+			env, err := mgr.Workers.Results.EnvelopeForTerminal(ctx, rc.SessionID, "")
+			testutil.FailErr(t, "read the worker's envelope", err)
+			mgr.Coordinator.Guidance.Emit(ctx, rc.SessionID, id, env)
 		}
 	}
 	wfMgr.Children.EnsurePhaseWork = func(ctx context.Context, run *wire.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
@@ -119,6 +121,15 @@ func setImplementRunPhase(t *testing.T, wfStore *runstate.Repository, run *wire.
 	testutil.FailErr(t, "GetScaffoldVars", err)
 	run.CurrentPhase = phase
 	testutil.FailErr(t, "CommitState", runstatetest.SaveVars(ctx, wfStore, run, projectDir, vars))
+}
+
+// askInRun records what the person asked for. A finished worker starts no turn
+// in a chat that holds no request.
+func askInRun(t *testing.T, st *store.Repositories, sess *wire.Session, run *wire.WorkflowRun) {
+	t.Helper()
+	testutil.FailErr(t, "record the person's request", st.Transcript.AppendMessages(t.Context(), sess.ID, wire.Message{
+		Role: wire.MessageRoleUser, Origin: wire.MessageOriginUser, WorkflowRunID: run.ID, Content: "Build the game",
+	}))
 }
 
 type loopFixture struct {
@@ -351,6 +362,7 @@ func TestImplementWorkerSummaryLoopWakesWithCompletingJobStillRunning(t *testing
 	run, err := wfMgr.Ambient.StartAmbient(ctx, sess.ID, ref.ID, ref.Version)
 	testutil.FailErr(t, "StartAmbient", err)
 	setImplementRunPhase(t, wfStore, run, sess.WorkspacePath, "work")
+	askInRun(t, store, sess, run)
 	child, err := store.Sessions.CreateChild(ctx, sess, wire.SpawnChildRequest{AgentType: orchestration.ProfilePathExplorer})
 	testutil.FailErr(t, "create child", err)
 
@@ -427,6 +439,7 @@ func TestImplementWorkerCompleteFiresSingleLoopWake(t *testing.T) {
 	run, err := wfMgr.Ambient.StartAmbient(ctx, sess.ID, ref.ID, ref.Version)
 	testutil.FailErr(t, "StartAmbient", err)
 	setImplementRunPhase(t, wfStore, run, sess.WorkspacePath, "work")
+	askInRun(t, store, sess, run)
 	child, err := store.Sessions.CreateChild(ctx, sess, wire.SpawnChildRequest{AgentType: orchestration.ProfilePathExplorer})
 	testutil.FailErr(t, "create child", err)
 
@@ -525,6 +538,7 @@ func TestImplementWorkerSummaryLoopWakesCoordinator(t *testing.T) {
 	run, err := wfMgr.Ambient.StartAmbient(ctx, sess.ID, ref.ID, ref.Version)
 	testutil.FailErr(t, "StartAmbient", err)
 	setImplementRunPhase(t, wfStore, run, sess.WorkspacePath, "work")
+	askInRun(t, store, sess, run)
 	child, err := store.Sessions.CreateChild(ctx, sess, wire.SpawnChildRequest{AgentType: orchestration.ProfileImplementer, Prompt: "build game.py"})
 	testutil.FailErr(t, "store.CreateChild failed", err)
 	if err := store.Transcript.AppendMessages(ctx, child.ID,
@@ -598,7 +612,7 @@ func simulateWorkerJobComplete(t *testing.T, mgr *session.Host, q worker.WorkerQ
 	if !won {
 		t.Fatal("completion claim lost")
 	}
-	bridge := &worker.SessionOutcomeBridge{Workers: mgr.Coordinator.Workers, Loop: mgr.Coordinator.Runtime.CoordinatorLoop().Nudges, Results: mgr.Workers.Results, State: mgr.Workers.State, Closure: mgr.Coordinator.ProgressClosure}
+	bridge := &worker.SessionOutcomeBridge{Workers: mgr.Coordinator.Workers, Results: mgr.Workers.Results, Closure: mgr.Coordinator.ProgressClosure}
 	testutil.FailErr(t, "OnWorkerComplete", bridge.OnWorkerComplete(ctx, jobID, result))
 	testutil.FailErr(t, "acknowledge worker outcome", q.MarkOutcomeDelivered(ctx, jobID))
 	bridge.OnOutcomeDelivered(ctx, *claimed)

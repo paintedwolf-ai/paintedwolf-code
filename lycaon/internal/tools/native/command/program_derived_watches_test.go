@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
@@ -35,7 +36,6 @@ type derivedWatchTestEnv struct {
 	mu          sync.Mutex
 	workerChild bool
 	emitted     []string
-	dropped     []string
 }
 
 func (e *derivedWatchTestEnv) setWorkerChild(v bool) {
@@ -65,25 +65,6 @@ func (e *derivedWatchTestEnv) Emit(_ context.Context, _ string, id anchor.ID, en
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.emitted = append(e.emitted, string(id)+":"+env.Subject)
-}
-
-func (e *derivedWatchTestEnv) DropSubject(_ string, _ anchor.ID, subject string) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	var kept []string
-	removed := false
-	for _, item := range e.emitted {
-		if strings.HasSuffix(item, ":"+subject) {
-			removed = true
-			continue
-		}
-		kept = append(kept, item)
-	}
-	e.emitted = kept
-	if removed {
-		e.dropped = append(e.dropped, subject)
-	}
-	return removed
 }
 
 func (e *derivedWatchTestEnv) activeKicks() []string {
@@ -125,20 +106,16 @@ func newDerivedWatchProgramHarness(t *testing.T) (*programtest.Fixture, *watch.S
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	env := &derivedWatchTestEnv{}
 	var procSvc *processcontrol.Service
-
-	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
-		Complete: func(ctx context.Context, completion bgprocess.Completion) {
-			procSvc.HandleCommandCompletion(ctx, completion)
-		},
-		Refused: func(ctx context.Context, notice bgprocess.RefusalNotice) {
-			procSvc.HandleCommandRefusal(ctx, notice)
-		},
-	})
-	registry.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
-	t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
-	f := programtest.New(t, programtest.Options{Background: registry})
-	procSvc = processcontrol.New(f.Database, env, env, env, env)
-	procSvc.Background = registry
+	f := programtest.New(t, programtest.Options{Processes: func(database *db.Store) *bgprocess.Registry {
+		procSvc = processcontrol.New(database, env, env, env, env)
+		registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
+			Complete: procSvc.HandleCommandCompletion, Refused: procSvc.HandleCommandRefusal, Runs: procSvc.Runs,
+		})
+		registry.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+		t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
+		procSvc.Background = registry
+		return registry
+	}})
 	clock := testutil.NewFakeClock(time.Date(2026, 11, 23, 18, 0, 0, 0, time.UTC))
 	watchStore := watch.NewStore(f.Database, clock, watch.ProjectRootAuthority(f.Database))
 	procSvc.SetWatches(watchStore)

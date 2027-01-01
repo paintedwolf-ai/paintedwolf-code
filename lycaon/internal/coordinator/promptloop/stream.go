@@ -220,7 +220,6 @@ func (l *turnProjection) settleAssistantStreamTurn(
 			}
 		}
 		committed, settleErr := l.Deps.SettleModelOutput(ctx, store.ModelOutput{
-			WorkerClaims: st.coordinatorFrame.WorkerClaims, WorkerNotices: st.coordinatorFrame.WorkerNotices, WorkerSummaries: st.coordinatorFrame.WorkerSummaries, WorkerResults: st.coordinatorFrame.ObservedWorkerResults, ResumeLease: actionoutcome.CurrentLeaseID(ctx),
 			ID: outputID, TurnAttemptID: st.attemptID, SessionID: sessionID,
 			Iteration: iteration, MessageID: assistantMsg.ID,
 			ProviderID: completion.ProviderID, Model: completion.Model, Scripted: completion.Scripted,
@@ -230,7 +229,6 @@ func (l *turnProjection) settleAssistantStreamTurn(
 		if settleErr != nil {
 			return api.Message{}, settleErr
 		}
-		st.coordinatorFrame.ObservedWorkerResults = committed.WorkerResults
 		st.output.id = committed.ID
 		canonicalOutputID = committed.ID
 		trainingcapture.Settled(ctx, committed.ID, wireAssistant)
@@ -518,7 +516,9 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		if input := completion.ContextInputTokens(); l.Deps.RecordCompactionTokenObservation != nil && input > 0 {
 			l.Deps.RecordCompactionTokenObservation(sessionID, callProvider, callModel, input, transcriptEstimate)
 		}
-		st.observeDeliveredMessages(ctx, req.Messages)
+		if st != nil {
+			st.deliveredRequest = req.Messages
+		}
 		if proseFinish {
 			retryRequested, err = finishProseResponse(sess, st, completion, providerID, model, retry)
 			if err != nil {

@@ -141,6 +141,13 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 	return h
 }
 
+// trackOwed gives the harness loop a ledger of owed results.
+func (h *wholeSetHarness) trackOwed() *owedLedger {
+	owed := trackOwed(&h.deps)
+	h.loop.SetDeps(h.deps)
+	return owed
+}
+
 func (h *wholeSetHarness) bumpGen() int64 {
 	h.t.Helper()
 	tx, err := h.db.BeginTx(h.t.Context(), nil)
@@ -452,7 +459,7 @@ func TestGenerationRaceOnArmAndWinnerCommit(t *testing.T) {
 // acknowledgement still ends a wait for the whole set, and only then.
 func TestShownResultStillEndsWholeSetWait(t *testing.T) {
 	h := newWholeSetHarness(t, "parent-shown-before-delivery")
-	h.deps.ObserveCompletion = observeOwed(func(context.Context, string, string) (bool, error) { return false, nil })
+	h.deps.JobOwed = func(context.Context, string, string) (bool, error) { return true, nil }
 	h.loop.SetDeps(h.deps)
 	first := idleWorkerReading(h.sessionID, "w1", "job-1", "complete")
 	reading := workeroutcomes.ParentReading{

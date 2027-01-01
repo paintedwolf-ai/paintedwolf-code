@@ -72,16 +72,14 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 		if mgr.Coordinator.Workers != nil {
 			mgr.Coordinator.Workers.OnWatchTerminal = func(ctx context.Context, parentID, jobID string) {
 				watchStore.RecordOrHold(ctx, watch.Happening{Key: "workers:" + parentID, Session: parentID, Record: func(ctx context.Context) error {
-					_, err := recordWorkerEvent(b, ctx, watchStore, parentID, jobID, watch.WorkerWatchEvent{Kind: watchkind.WorkerEventState, JobID: jobID})
-					return err
+					return recordWorkerEvent(b, ctx, watchStore, parentID, jobID, watch.WorkerWatchEvent{Kind: watchkind.WorkerEventState, JobID: jobID})
 				}})
 			}
 			mgr.Coordinator.Workers.OnWatchRunning = func(ctx context.Context, parentID, jobID string, kind watchkind.WorkerEvent, outcome, occID, summary string) {
 				watchStore.RecordOrHold(ctx, watch.Happening{Key: occID, Session: parentID, Record: func(ctx context.Context) error {
-					_, err := recordWorkerEvent(b, ctx, watchStore, parentID, "", watch.WorkerWatchEvent{
+					return recordWorkerEvent(b, ctx, watchStore, parentID, "", watch.WorkerWatchEvent{
 						Kind: kind, JobID: jobID, Outcome: outcome, OccurrenceID: occID, Summary: summary,
 					})
-					return err
 				}})
 			}
 		}
@@ -112,18 +110,19 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 // recordWorkerEvent tells a session's watches of a worker, with the state of
 // all its workers but excludingJobID. Workers whose state needs repair are
 // unknown, not idle; the event itself can still be told.
-func recordWorkerEvent(b *serveBuilder, ctx context.Context, watchStore *watch.Store, parentID, excludingJobID string, told watch.WorkerWatchEvent) (claimed bool, err error) {
+func recordWorkerEvent(b *serveBuilder, ctx context.Context, watchStore *watch.Store, parentID, excludingJobID string, told watch.WorkerWatchEvent) error {
 	facts, err := coordinatorLevelFacts(b, ctx, parentID, excludingJobID)
 	if err != nil && !loopwake.NeedsRepair(err) {
-		return false, err
+		return err
 	}
 	if told.WorkerHandle, err = workerName(b, ctx, told.JobID); err != nil && !loopwake.NeedsRepair(err) {
-		return false, err
+		return err
 	}
 	told.AllWorkersIdle, told.OverlayPromotePending = facts.allIdle, facts.overlayPending
 	told.WholeSetUnknown, told.WholeSetInterruptReason, told.WholeSetInterruptHandles = facts.unknown, facts.interruptReason, facts.interruptHandles
 	told.ParentGeneration, told.HasParentGeneration = facts.generation, facts.hasGeneration
-	return watchStore.RecordWorkerEvent(ctx, parentID, told)
+	_, err = watchStore.RecordWorkerEvent(ctx, parentID, told)
+	return err
 }
 
 func wireProcessOutputWatchProducer(b *serveBuilder, watchStore *watch.Store) {
@@ -152,7 +151,7 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 	bridge.OnJobSettled = func(ctx context.Context, childSessionID, jobID string) error {
 		return settleJobWatches(ctx, b, watchStore, childSessionID, jobID)
 	}
-	bridge.OnWorkerWatchTerminal = func(ctx context.Context, parentSessionID, jobID, status, summary string) (bool, error) {
+	bridge.OnWorkerWatchTerminal = func(ctx context.Context, parentSessionID, jobID, status, summary string) error {
 		var outcome awaitstore.Outcome
 		switch api.WorkerSummaryStatus(status) {
 		case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusHeld, api.WorkerSummaryStatusOpen:
@@ -162,18 +161,18 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 		case api.WorkerSummaryStatusNeedsDecision:
 			outcome = awaitstore.OutcomeNeedsDecision
 		default:
-			return false, nil
+			return nil
 		}
-		told, err := recordWorkerEvent(b, ctx, watchStore, parentSessionID, jobID, watch.WorkerWatchEvent{
+		err := recordWorkerEvent(b, ctx, watchStore, parentSessionID, jobID, watch.WorkerWatchEvent{
 			Kind: watchkind.WorkerEventTerminal, JobID: jobID, Outcome: string(outcome), Status: status, Summary: summary,
 			OccurrenceID: "worker_terminal:" + strings.TrimSpace(jobID),
 		})
 		if loopwake.NeedsRepair(err) {
-			// Asking again cannot help, so the parent hears of it without the watch.
+			// Asking again cannot help, and the parent is owed the end itself.
 			slog.ErrorContext(ctx, "a worker's end cannot be told to a watch", "job_id", jobID, "session_id", parentSessionID, "error", err)
-			return told, nil
+			return nil
 		}
-		return told, err
+		return err
 	}
 }
 

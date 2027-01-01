@@ -354,7 +354,7 @@ func tellingPoller(q *SQLQueue) (*LocalWorkerPoller, *coordinatorView) {
 		Tasks: q.reads, Summaries: view, Cancellations: &cancellationLog{}, Proofs: view, WorkflowSource: view, Digests: workeroutcomes.NewDigests(),
 	})
 	return NewLocalWorkerPoller(q, q.reads, &countingStartExecutor{}, DefaultWorkersConfig(),
-		&SessionOutcomeBridge{Workers: sink, State: sink, Closure: sink, Results: results}), view
+		&SessionOutcomeBridge{Workers: sink, Closure: sink, Results: results}), view
 }
 
 // errorEntries counts the entries at error level that name id from now on.
@@ -938,6 +938,19 @@ func TestDamagedJobReturnsDamagedErrorWithReadableTask(t *testing.T) {
 	otherErr := errors.New("database locked")
 	if got, gotDamaged, gotErr := jobstate.ReadableTask(nil, otherErr); got != nil || gotDamaged || !errors.Is(gotErr, otherErr) {
 		t.Fatalf("ReadableTask(non-damage) = (%v, %v, %v), want (nil, false, %v)", got, gotDamaged, gotErr, otherErr)
+	}
+}
+
+// A failure record that cannot be read is said beside the error stored with it.
+func TestAnUnreadableFailureIsShownOnItsJob(t *testing.T) {
+	q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
+	id := enqueueCancellationWorker(t, q)
+	_, err := q.store.db.ExecContext(t.Context(), `UPDATE worker_jobs SET error='stopped early', failure_json='[]' WHERE id=?`, id)
+	testutil.FailErr(t, "damage failure", err)
+	task, ok, err := q.reads.ReadTask(t.Context(), id)
+	testutil.FailErr(t, "read job", err)
+	if !ok || task.Failure == nil || task.Error != task.Failure.Message || !strings.Contains(task.Error, "stopped early\n") {
+		t.Fatalf("job = %+v", task)
 	}
 }
 

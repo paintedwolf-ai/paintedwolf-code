@@ -139,11 +139,13 @@ retired_tools:
     activity: {headline: "coordinating", salience: incidental, role: coordination}
   held_result:
     label: "Read held result"
+    title_keys: []
     title_fallback: "Held tool call"
     activity: {headline: "reading files", salience: incidental, role: investigation}
     noun: path
   held_stop:
     label: "Held call"
+    title_keys: []
     title_fallback: "Held tool call"
     activity: {headline: "reading files", salience: incidental, role: investigation}
   parse_evaluation:

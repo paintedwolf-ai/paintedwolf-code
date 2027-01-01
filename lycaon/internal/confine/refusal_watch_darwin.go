@@ -22,8 +22,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
-	"syscall"
 	"unsafe"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -44,11 +44,11 @@ type recordedStream struct {
 // logStreamSource reads kernel sandbox reports from the unified log.
 type logStreamSource struct {
 	stateRoot string
-	track     ProcessTracker
+	custody   ProcessCustody
 }
 
-func newRefusalSource(stateRoot string, track ProcessTracker) refusalSource {
-	return logStreamSource{stateRoot: stateRoot, track: track}
+func newRefusalSource(stateRoot string, custody ProcessCustody) refusalSource {
+	return logStreamSource{stateRoot: stateRoot, custody: custody}
 }
 
 func (s logStreamSource) open(ctx context.Context, selfPID int) (io.ReadCloser, func() error, error) {
@@ -71,8 +71,8 @@ func (s logStreamSource) open(ctx context.Context, selfPID int) (io.ReadCloser, 
 	}
 	s.record(cmd.Process.Pid)
 	forget := func() {}
-	if s.track != nil {
-		forget = s.track(cmd.Process.Pid)
+	if s.custody.Track != nil {
+		forget = s.custody.Track(cmd.Process.Pid)
 	}
 	wait := func() error {
 		err := cmd.Wait()
@@ -92,54 +92,66 @@ func (logStreamSource) mark(message string) {
 	C.confine_refusal_mark(cMessage)
 }
 
-// reclaim stops a recorded stream only when its PID and start time match.
+// reclaim ends the streams of earlier engines. One that it cannot end stays on
+// record for the next engine.
 func (s logStreamSource) reclaim() {
-	path := s.path()
-	if path == "" {
+	if s.custody.End == nil {
 		return
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
-	var prior recordedStream
-	if json.Unmarshal(data, &prior) != nil || prior.PID <= 0 || prior.PID == os.Getpid() {
-		return
-	}
-	_ = osprocess.Signal(osprocess.Incarnation{PID: prior.PID, Start: prior.Start}, syscall.SIGTERM)
-	_ = os.Remove(path)
+	s.changeRecord(func(streams []recordedStream) []recordedStream {
+		return slices.DeleteFunc(streams, func(prior recordedStream) bool {
+			return prior.PID == os.Getpid() || s.custody.End(osprocess.Incarnation{PID: prior.PID, Start: prior.Start}) == nil
+		})
+	})
 }
 
 func (s logStreamSource) record(pid int) {
-	path := s.path()
 	start, ok := osprocess.StartTime(pid)
-	if path == "" || !ok {
+	if !ok {
 		return
 	}
-	data, err := json.Marshal(recordedStream{PID: pid, Start: start})
-	if err != nil {
-		return
-	}
-	_, _ = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.PathLocation(path),
-		Source:   bytes.NewReader(data),
-		Mode:     0o600,
-		DirMode:  0o700,
+	s.changeRecord(func(streams []recordedStream) []recordedStream {
+		return append(streams, recordedStream{PID: pid, Start: start})
 	})
 }
 
 func (s logStreamSource) forget(pid int) {
+	s.changeRecord(func(streams []recordedStream) []recordedStream {
+		return slices.DeleteFunc(streams, func(recorded recordedStream) bool { return recorded.PID == pid })
+	})
+}
+
+// changeRecord rewrites the recorded streams, one JSON value each.
+func (s logStreamSource) changeRecord(change func([]recordedStream) []recordedStream) {
 	path := s.path()
 	if path == "" {
 		return
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return
+	var before []recordedStream
+	if data, err := os.ReadFile(path); err == nil {
+		for values := json.NewDecoder(bytes.NewReader(data)); ; {
+			var stream recordedStream
+			if values.Decode(&stream) != nil {
+				break
+			}
+			if stream.PID > 0 {
+				before = append(before, stream)
+			}
+		}
 	}
-	var recorded recordedStream
-	if json.Unmarshal(data, &recorded) == nil && recorded.PID == pid {
+	after := change(slices.Clone(before))
+	switch {
+	case len(after) == 0:
 		_ = os.Remove(path)
+	case !slices.Equal(before, after):
+		var data bytes.Buffer
+		values := json.NewEncoder(&data)
+		for _, stream := range after {
+			_ = values.Encode(stream) //nolint:errchkjson // two numbers
+		}
+		_, _ = fseffect.Replace(fseffect.ReplaceRequest{
+			Location: fseffect.PathLocation(path), Source: &data, Mode: 0o600, DirMode: 0o700,
+		})
 	}
 }
 

@@ -38,7 +38,7 @@ func (l *WaitSubscriptions) endProcessWait(ctx context.Context, lease awaitstore
 	}
 	winner := awaitstore.Condition{
 		Kind: string(WaitTriggerProcessDone), Handles: []string{strings.TrimSpace(handle)}, Outcome: awaitstore.OutcomeSatisfied,
-		Report: processWakeReport(anchor.ProcessFinished, env),
+		Report: processWakeReport(ctx, anchor.ProcessFinished, env),
 	}
 	won, err := l.endFor(ctx, lease, winner)
 	if won {
