@@ -359,6 +359,9 @@ func TestTheProjectsSettingsFolderMovesOnlyAfterAYes(t *testing.T) {
 	}
 }
 
+// settingsText is what a settings file needs to be readable when it is not empty.
+var settingsText = map[string]string{settingsoverlay.FormatFileName: "overlay_format: 1\n"}
+
 // seedEverySetting adds each settings file and folder that a loader reads in the
 // project's settings folder and that is not there yet.
 func seedEverySetting(t *testing.T, project string) {
@@ -374,7 +377,7 @@ func seedEverySetting(t *testing.T, project string) {
 		if location.Dir != "" {
 			testutil.FailErr(t, "create "+path, os.MkdirAll(path, 0o755))
 		} else if _, err := os.Lstat(path); os.IsNotExist(err) {
-			testutil.FailErr(t, "create "+path, os.WriteFile(path, nil, 0o644))
+			testutil.FailErr(t, "create "+path, os.WriteFile(path, []byte(settingsText[filepath.Base(path)]), 0o644))
 		}
 	}
 	if count <= confine.MaxProtectedPathGrants {
