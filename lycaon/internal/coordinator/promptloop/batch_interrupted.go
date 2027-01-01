@@ -113,11 +113,8 @@ func (l *toolBatch) invocationSettlement(
 		}
 	}
 	run.sourceRevision, run.sourceRootDigest = invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
-	if report := run.captures.workerReport; report != nil {
+	if run.captures.workerReport != nil {
 		run.sourceRevision, run.sourceRootDigest = sourceledger.SettledVerificationState(ctx, toolCtx.Source.Observations, tools.HostWriteRoot(toolCtx))
-		if err := l.Tools.Deps.SealWorkerReport(ctx, report.WorkerID, run.sourceRevision, run.sourceRootDigest); err != nil {
-			return run, err
-		}
 	}
 	if source := run.captures.sourceRun; source != nil {
 		run.sourceRevision, run.sourceRootDigest = source.SourceRevision, source.SourceRootDigest
@@ -143,6 +140,11 @@ func (l *toolBatch) settleToolResult(
 	run toolInvocation,
 ) (toolInvocation, error) {
 	run, settled := l.invocationSettlement(ctx, tc, toolCtx, run)
+	if report := run.captures.workerReport; report != nil {
+		if err := l.Tools.Deps.SealWorkerReport(ctx, report.WorkerID, run.sourceRevision, run.sourceRootDigest); err != nil {
+			return run, err
+		}
+	}
 	ownerRef := invocationOwnerRef(run.captures.ownerRef, toolMsg.ToolResult)
 	return l.Tools.settleInvocation(ctx, run, settled.Status, settled.EvidenceKind, toolMsg.ID, ownerRef)
 }

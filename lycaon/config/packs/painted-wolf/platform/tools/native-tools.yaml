@@ -536,6 +536,9 @@ approval_reversibility:
   workflow_persist: reversible
   workflow_transition: reversible
 
+# Subsystem owners whose acts are record rows, not tools.
+row_owners: [workers]
+
 # Subsystem owner for commit and recovery.
 owner:
   answer_decision: worker_decisions

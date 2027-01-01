@@ -296,7 +296,9 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		},
 		Instruct: guards.BeforeInstructionRow,
 	}
-	if err := b.bindRecordWrites(worker.NewWorkerRows(starts, stops, b.workerRuntime.Queue, rounds, guard)); err != nil {
+	rows := worker.NewWorkerRows(starts, stops, b.workerRuntime.Queue, rounds, guard)
+	rows.OnStart(b.sessions.Manager.Coordinator.Batch.TaskEnqueued)
+	if err := b.bindRecordWrites(rows); err != nil {
 		return err
 	}
 	b.sessions.Manager.ProjectControl.SetOpenChanges(workerMergeSvc)

@@ -49,15 +49,6 @@ func (m *ToolResults) AfterTool(
 	out *tools.ToolInvocationOut,
 ) string {
 	output = toolpresentation.SanitizeForCoordinator(sess, tool, output)
-	if toolcontract.IsClass(tool, toolcontract.ClassTaskDispatch) && succeeded && out != nil && out.Dispatch != nil {
-		if jobID := strings.TrimSpace(out.Dispatch.WorkerID); jobID != "" {
-			agentType, _ := args["agent_type"].(string)
-			m.Batch.TaskEnqueued(ctx, sess.ID, agentType)
-			out.Completion = &api.ToolCompletion{
-				Operation: "worker_dispatch", State: "enqueued", ResourceKind: "worker", ResourceID: jobID,
-			}
-		}
-	}
 	return output
 }
 

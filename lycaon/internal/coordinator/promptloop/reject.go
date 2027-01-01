@@ -1,6 +1,7 @@
 package promptloop
 
 import (
+	"slices"
 	"context"
 	"errors"
 	"fmt"

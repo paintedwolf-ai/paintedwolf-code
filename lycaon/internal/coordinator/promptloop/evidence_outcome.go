@@ -1,7 +1,6 @@
 package promptloop
 
 import (
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/toolcontract"
