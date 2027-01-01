@@ -31,6 +31,7 @@ func recoveringCases() []recoveringCase {
 	}{
 		{"none", nil},
 		{"held", &workerstate.Round{Held: true}},
+		{"paused", &workerstate.Round{RunPaused: true}},
 		{"queued", &workerstate.Round{Queued: true}},
 		{"running", &workerstate.Round{}},
 		{"settled", &workerstate.Round{Settled: true, Reported: true}},
@@ -73,7 +74,9 @@ func unreadableRosterInputs(reader prompts.Reader) []inject.TurnStateInjectInput
 			Reader: reader,
 			Workers: workerroster.Roster{Rows: []workerroster.Row{{
 				Name: "parser-fix", Agent: "implementer", ScopeMode: "write",
-				State: c.snap.View.State, Reason: c.snap.View.Reason, UnreadableResults: c.snap.ClearableResults(),
+				State: c.snap.View.State, Reason: c.snap.View.Reason,
+				UnreadableResults: c.snap.ClearableResults(),
+				CancelsRound:      c.snap.View.Admits(workerstate.OpCancel),
 			}}}.Vars(),
 		})
 	}

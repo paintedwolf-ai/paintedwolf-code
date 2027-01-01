@@ -497,6 +497,7 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 			data["worker_instructions_unreadable"] = refusal.View.Reason == workerstate.ReasonUnreadable
 			data["worker_result_unreadable"] = refusal.View.Reason == workerstate.ReasonResultUnread
 			data["unaccounted_handles"] = refusal.ClearableResults
+			data["worker_cancels_round"] = refusal.View.Admits(workerstate.OpCancel)
 		}
 		switch refusal.Op {
 		case workerstate.OpCancel:

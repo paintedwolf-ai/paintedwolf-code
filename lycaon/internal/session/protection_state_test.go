@@ -307,7 +307,6 @@ func TestFormatWorkerCompletionEnvelopeIncludesProofAndReportJSON(t *testing.T) 
 		State:   "complete",
 		Summary: "done",
 		Body:    "done",
-		Digest:  "Host worker digest",
 		Proof: workercompletion.WorkerCompletionProof{
 			ChangedPaths: []string{"src/a.go"},
 			ReceiptCount: 2,

@@ -141,7 +141,11 @@ func Derive(f Facts) View {
 		ops = append(ops, OpHistory)
 		return View{State: api.WorkerStateClosed, Reason: reason, Ops: ops}
 	case f.unreadable():
-		v := View{State: api.WorkerStateRecovering, Reason: ReasonUnreadable, Ops: []Operation{OpWithdraw, OpHistory}}
+		reason := ReasonUnreadable
+		if !f.InstructionsUnreadable {
+			reason = ReasonResultUnread
+		}
+		v := View{State: api.WorkerStateRecovering, Reason: reason, Ops: []Operation{OpWithdraw, OpHistory}}
 		if r := f.Latest; r != nil && !r.Settled {
 			switch {
 			case r.DecisionPending:
@@ -154,8 +158,6 @@ func Derive(f Facts) View {
 				v.State = api.WorkerStateWorking
 				v.Ops = []Operation{OpCancel, OpHistory}
 			}
-		} else if !f.InstructionsUnreadable {
-			v.Reason = ReasonResultUnread
 		}
 		return v
 	case f.Recovery != NoRecovery:

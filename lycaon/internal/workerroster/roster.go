@@ -60,8 +60,10 @@ type Row struct {
 	EarlierUnresolvedCount int
 	// UnreadableResults are the results to acknowledge before the worker takes another round.
 	UnreadableResults []string
-	Read              Paths
-	Changed           Paths
+	// CancelsRound is true when worker_cancel cancels an active or queued round rather than closing the worker.
+	CancelsRound bool
+	Read         Paths
+	Changed      Paths
 
 	asked    *api.WorkerDecisionRequest
 	askedJob string
@@ -300,6 +302,7 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 		UpdatedAt:      latestActivityAt(snap),
 
 		UnreadableResults: snap.ClearableResults(),
+		CancelsRound:      snap.View.Admits(workerstate.OpCancel),
 	}
 	if hasLatest {
 		row.LatestJobID = latest.JobID
@@ -592,6 +595,9 @@ func (r Roster) Vars() []map[string]any {
 		}
 		if len(row.UnreadableResults) > 0 {
 			m["unreadable_results"] = row.UnreadableResults
+		}
+		if row.CancelsRound {
+			m["cancels_round"] = true
 		}
 		if row.EarlierUnresolvedCount > 0 {
 			m["earlier_unresolved_count"] = row.EarlierUnresolvedCount
