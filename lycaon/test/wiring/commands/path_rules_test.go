@@ -320,7 +320,7 @@ func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
 		named        []string
 		result, text string
 	}{
-		{"link in a copied folder", "cp -r one copied", "second.txt", []string{"linked.txt"}, "copied/linked.txt", closedText},
+		{"link in a copied folder", "cp -r one copied", "./second.txt", []string{"linked.txt"}, "copied/linked.txt", closedText},
 		{"remove", "rm -r one two", "two", []string{"two"}, "", ""},
 		{"remove what is below", "rm -r one two", "two/key.txt", []string{"two/key.txt"}, "", ""},
 		{"remove both", "rm -r one two", "open.txt", []string{"one/open.txt", "two/open.txt"}, "", ""},
