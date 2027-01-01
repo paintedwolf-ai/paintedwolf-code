@@ -156,9 +156,9 @@ func TestUnreadHoldEndsTheBatchWithItsReason(t *testing.T) {
 			t.Run(fmt.Sprintf("%s unread after %d calls", name, failFrom), func(t *testing.T) {
 				ran := 0
 				reg := toolstest.NewRegistry()
-				testutil.FailErr(t, "register scan_list", reg.Register("scan_list", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				testutil.FailErr(t, "register web_search", reg.Register("web_search", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 					ran++
-					return `{"scans":[]}`, nil
+					return `{"results":[]}`, nil
 				}))
 				loop := NewPromptLoopForTest(PromptLoopDeps{
 					Context:    ContextDeps{Tools: reg},
@@ -172,7 +172,7 @@ func TestUnreadHoldEndsTheBatchWithItsReason(t *testing.T) {
 				})
 				plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: toolcontract.SurfaceAwaitHost}, 1)
 				testutil.FailErr(t, "compile surface", err)
-				calls := []api.ToolCall{{ID: "call-1", Name: "scan_list", Args: map[string]any{}}}
+				calls := []api.ToolCall{{ID: "call-1", Name: "web_search", Args: map[string]any{}}}
 				_, err = loop.Batch.executeToolCallsInTurn(
 					t.Context(), &api.Session{ID: "unread"}, "unread", calls, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "unread"}},
 					[]api.Message{{ID: "assistant-1", Role: api.MessageRoleAssistant, ToolCalls: calls}}, "continue", "assistant-1", toolcontract.SurfaceAwaitHost,
@@ -194,16 +194,16 @@ func TestWaitingInstructionKeepsOlderCallsFromStarting(t *testing.T) {
 		tools        []string
 		ran          int
 	}{
-		"before the first call":     {0, []string{"scan_list", "scan_list"}, 0},
+		"before the first call":     {0, []string{"web_search", "web_search"}, 0},
 		"between two calls":         {1, []string{"command", "command"}, 1},
-		"after calls run together":  {1, []string{"scan_list", "scan_list", "command"}, 2},
+		"after calls run together":  {1, []string{"web_search", "web_search", "command"}, 2},
 		"before a report":           {0, []string{toolcontract.ToolCompleteLeg}, 1},
-		"after work, with a report": {0, []string{"scan_list", toolcontract.ToolCompleteLeg}, 0},
+		"after work, with a report": {0, []string{"web_search", toolcontract.ToolCompleteLeg}, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var started atomic.Int32
 			reg := toolstest.NewRegistry()
-			for _, tool := range []string{"scan_list", "command", toolcontract.ToolCompleteLeg} {
+			for _, tool := range []string{"web_search", "command", toolcontract.ToolCompleteLeg} {
 				testutil.FailErr(t, "register "+tool, reg.Register(tool, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 					started.Add(1)
 					return `{"recorded":true}`, nil
@@ -284,11 +284,11 @@ func TestExecuteToolCallsInTurnEnteringHostHoldEndsCycle(t *testing.T) {
 func runHostHoldBatch(t *testing.T, held *atomic.Bool, surfaceID string, onCall func()) bool {
 	t.Helper()
 	reg := toolstest.NewRegistry()
-	err := reg.Register("scan_list", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+	err := reg.Register("web_search", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 		onCall()
-		return `{"scans":[{"status":"pending"}]}`, nil
+		return `{"results":[]}`, nil
 	})
-	testutil.FailErr(t, "register scan_list", err)
+	testutil.FailErr(t, "register web_search", err)
 
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
@@ -306,7 +306,7 @@ func runHostHoldBatch(t *testing.T, held *atomic.Bool, surfaceID string, onCall 
 	})
 	sess := &api.Session{ID: "sess-obligation"}
 	assistantID := "assistant-1"
-	calls := []api.ToolCall{{ID: "call-1", Name: "scan_list", Args: map[string]any{}}}
+	calls := []api.ToolCall{{ID: "call-1", Name: "web_search", Args: map[string]any{}}}
 	history := []api.Message{{ID: assistantID, Role: api.MessageRoleAssistant, ToolCalls: calls}}
 	var st *promptLoopTurnState
 	if surfaceID != "" {

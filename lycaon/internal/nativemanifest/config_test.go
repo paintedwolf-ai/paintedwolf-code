@@ -97,7 +97,7 @@ func TestBundledProcessSpawningToolsValid(t *testing.T) {
 	}
 	got := cfg.ProcessSpawningTools()
 	want := map[string]bool{
-		"command": true, "terminal_open": true, "scan_pack": true,
+		"command": true, "terminal_open": true,
 		"capture_page": true, "measure_page": true, "render_view": true, "page_open": true,
 	}
 	for _, tool := range got {

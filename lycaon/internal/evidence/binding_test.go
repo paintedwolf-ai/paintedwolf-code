@@ -32,17 +32,6 @@ func TestLoadBindingParity(t *testing.T) {
 	if b.ToolKind("replace_lines") != "replace" {
 		t.Fatalf("replace_lines kind = %q want replace", b.ToolKind("replace_lines"))
 	}
-	if b.ToolKind("scan_pack") != "scan" {
-		t.Fatalf("scan_pack kind = %q want scan", b.ToolKind("scan_pack"))
-	}
-	for _, tool := range []string{"scan_list", "scan_summary", "scan_query"} {
-		if b.ToolKind(tool) != "scan" {
-			t.Fatalf("%s kind = %q want scan", tool, b.ToolKind(tool))
-		}
-		if b.ShapeForToolKind(tool, "scan") != evidence.ShapeArtifact {
-			t.Fatalf("%s shape = %q want artifact", tool, b.ShapeForToolKind(tool, "scan"))
-		}
-	}
 	if b.KindShape("read") != evidence.ShapeFileRegion {
 		t.Fatalf("read shape = %q", b.KindShape("read"))
 	}

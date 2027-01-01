@@ -16,8 +16,7 @@ type toolExpectation struct{ requires, forbids []string }
 // or a worker dispatch implies is checked for every surface below.
 var surfaceTools = map[string]toolExpectation{
 	"implement_routing": {
-		// The host scan is ready when the project opens.
-		requires: []string{"command", "scan_query", "promote_overlay", "task"},
+		requires: []string{"command", "promote_overlay", "task"},
 	},
 	"implement_dispatch": {
 		requires: []string{"command", "command_output", "task", "promote_overlay", "reject_overlay", "ask_user"},
@@ -32,7 +31,7 @@ var surfaceTools = map[string]toolExpectation{
 		forbids:  []string{"request_tools"},
 	},
 	"implement_synthesis": {
-		requires: []string{"command", "scan_pack", "scan_query", "render_view", "update_progress"},
+		requires: []string{"command", "render_view", "update_progress"},
 		forbids:  []string{"pack_board", "worker_cancel", "answer_decision", "promote_overlay", "reject_overlay", "preview_overlay"},
 	},
 	"implement_park": {
@@ -51,10 +50,10 @@ var surfaceTools = map[string]toolExpectation{
 	"plan_research":       {requires: []string{"task", "workflow_advance"}},
 	"plan_approve":        {requires: []string{"workflow_transition"}, forbids: []string{"task"}},
 	"plan_execute":        {requires: []string{"plan_from_blueprint", "task"}},
-	"plan_review":         {requires: []string{"read_review", "task"}},
+	"plan_review":         {requires: []string{"task"}},
 	"survey_execute":      {requires: []string{"task", "pack_board"}, forbids: []string{"workflow_advance"}},
-	"review_adjudicate":   {requires: []string{"read_review", "task"}},
-	"decision_adjudicate": {requires: []string{"read_review", "task"}},
+	"review_adjudicate":   {requires: []string{"task"}},
+	"decision_adjudicate": {requires: []string{"task"}},
 	"await_user":          {requires: []string{"ask_user", "wait", "workflow_advance"}},
 	// The host moves the phase on.
 	"await_host":          {requires: []string{"worker_history", "ask_user"}, forbids: []string{"task", "workflow_advance", "workflow_transition"}},

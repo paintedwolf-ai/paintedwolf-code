@@ -228,41 +228,6 @@ func TestStrictAsksOnMCPUntilLeased(t *testing.T) {
 	}
 }
 
-func TestClassifyTierNativeScanDrillDownReversible(t *testing.T) {
-	t.Parallel()
-	for _, tool := range []string{"scan_list", "scan_summary", "scan_query", "scan_compare"} {
-		tier := settings.ClassifyTier(hitl.ProposedAction{
-			Invocation: hitl.ActionInvocation{
-				Tool: tool,
-			},
-			Scope: hitl.ActionScope{
-				ProjectDir: "/proj",
-			},
-		})
-		if tier != settings.TierReversible {
-			t.Fatalf("%s: got tier %v want reversible", tool, tier)
-		}
-	}
-}
-
-func TestBundledStandardRunsNativeScanDrillDownSilently(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	for _, tool := range []string{"scan_list", "scan_summary", "scan_query", "scan_compare"} {
-		res := evalBundled(t, hitl.ProposedAction{
-			Invocation: hitl.ActionInvocation{
-				Tool: tool,
-			},
-			Scope: hitl.ActionScope{
-				ProjectDir: dir,
-			},
-		})
-		if !res.AutoApproved() || res.Required() {
-			t.Fatalf("native scan drill-down %q must auto-approve under Standard: %+v", tool, res)
-		}
-	}
-}
-
 func TestBundledStandardRunsContainedEditsAndDeletesSilently(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

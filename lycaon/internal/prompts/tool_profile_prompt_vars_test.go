@@ -154,8 +154,8 @@ func TestToolProfileCapabilityVarsImplement(t *testing.T) {
 
 func TestToolProfileCapabilityVarsExploreReadonly(t *testing.T) {
 	vars := loadProfileCapabilityVars(t, "explore_readonly")
-	if canRequest, _ := vars["profile_can_request"].(map[string]bool); vars["profile_has_scan_drilldown"] != false || !canRequest["scan_query"] {
-		t.Fatal("unloaded scan tools stay untaught while the profile says more can load")
+	if canRequest, _ := vars["profile_can_request"].(map[string]bool); vars["profile_has_page_open"] != false || !canRequest["page_open"] {
+		t.Fatal("unloaded page tools stay untaught while the profile says more can load")
 	}
 	if vars["profile_has_write_tools"] != false {
 		t.Fatalf("explore_readonly must not advertise write tools")
@@ -266,9 +266,6 @@ func TestToolProfileCapabilityVarsWebResearch(t *testing.T) {
 	vars := loadProfileCapabilityVars(t, "web_research")
 	if vars["profile_has_command"] != false {
 		t.Fatalf("web_research must not have command")
-	}
-	if vars["profile_has_scan_drilldown"] != true {
-		t.Fatal("web_research must expose the advisory inventory query")
 	}
 }
 

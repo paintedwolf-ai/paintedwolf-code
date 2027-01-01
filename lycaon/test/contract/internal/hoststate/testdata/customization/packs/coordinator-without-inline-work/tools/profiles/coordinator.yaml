@@ -12,7 +12,6 @@ tools:
   terminal_open: sticky
   recall: sticky
   pack_board: sticky
-  read_review: sticky
   plan_from_blueprint: sticky
   task: sticky
   worker_cancel: sticky
@@ -27,10 +26,6 @@ tools:
   fanout_plan: sticky
   submit_verdict: sticky
   state_start: sticky
-  scan_list: true
-  scan_summary: true
-  scan_query: true
-  scan_compare: true
   wait: sticky
   web_search: sticky
   fetch_url: sticky

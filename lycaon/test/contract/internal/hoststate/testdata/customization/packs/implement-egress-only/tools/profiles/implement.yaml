@@ -3,11 +3,7 @@ description: Implementer whose commands may only read and reach the network, wit
 command_effects: [read_only, network_egress]
 command_tokens: [session-owned-process-control]
 tools:
-  scan_list: true
-  scan_summary: true
-  scan_query: true
   pack_board: sticky
-  read_review: sticky
   request_decision: sticky
   message_coordinator: sticky
   web_search: true

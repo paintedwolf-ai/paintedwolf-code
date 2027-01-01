@@ -11,7 +11,6 @@ record_write_operations:
 tools:
   recall: sticky
   pack_board: sticky
-  read_review: sticky
   plan_from_blueprint: sticky
   task: sticky
   worker_cancel: sticky
@@ -34,11 +33,6 @@ tools:
   state_start: sticky
   source_history: sticky
   restore_version: true
-  scan_pack: sticky
-  scan_list: true
-  scan_summary: true
-  scan_query: true
-  scan_compare: true
   wait: sticky
   watch: sticky
   watch_control: true

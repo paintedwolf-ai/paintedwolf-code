@@ -12,7 +12,6 @@ tools:
   inspect_source: sticky
   recall: sticky
   pack_board: sticky
-  read_review: sticky
   ask_user: sticky
   source_history: sticky
   restore_version: true

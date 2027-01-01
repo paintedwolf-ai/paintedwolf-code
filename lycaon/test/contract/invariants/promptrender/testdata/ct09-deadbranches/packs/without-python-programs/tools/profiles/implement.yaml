@@ -7,13 +7,7 @@ record_write_operations:
 tools:
   recall: sticky
   restore_version: sticky
-  scan_pack: true
-  scan_list: true
-  scan_summary: true
-  scan_query: true
-  scan_compare: true
   pack_board: sticky
-  read_review: sticky
   request_decision: sticky
   message_coordinator: sticky
   web_search: true

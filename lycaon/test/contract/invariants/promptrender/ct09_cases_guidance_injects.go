@@ -282,7 +282,9 @@ func (s scanListStub) ListBySessionID(context.Context, string) ([]api.CodeScan, 
 // stock coordinators through RenderPendingNudge.
 func scanFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps, func(coordRep) bool { return true },
-		func(cr coordRep) string { return offers(cr.auth, "scan_compare", "wait") })
+		func(cr coordRep) string {
+			return fmt.Sprint(offers(cr.auth, "wait"), cr.auth.Reader.Facts()["can_read"])
+		})
 	statuses := api.CodeScanStatusTerminalValues()
 	names := make([]string, len(statuses))
 	for i, status := range statuses {
@@ -295,7 +297,7 @@ func scanFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, e
 	}
 	running := [][]string{nil, {"scan-2"}, {"scan-2", "scan-3"}}
 	knobs := []casegen.Knob{
-		repKnob([]string{"profile_has_scan_compare", "profile_has_wait"}, len(reps), func(i int) string { return reps[i].state.ID }),
+		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("status", []string{"scan_status", "scan_complete"}, names),
 		indexKnob("coverage", []string{"scan_partial"}, covered),
 		indexKnob("found", []string{"scan_findings_count"}, []string{"none", "some"}),
@@ -809,7 +811,7 @@ func workerRepsBy(reps []workerRep, keep func(workerRep) bool, key func(workerRe
 func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
 		func(wr workerRep) string {
-			return fmt.Sprintf("%t|%s|%v", wr.auth.Reader.Held()["command_mutation"], offers(wr.auth, "read_review", "scan_query", "record_finding", "read_findings"), wr.auth.Reader.Facts()["can_write"])
+			return fmt.Sprintf("%t|%s|%v", wr.auth.Reader.Held()["command_mutation"], offers(wr.auth, "record_finding", "read_findings"), []any{wr.auth.Reader.Facts()["can_write"], wr.auth.Reader.Facts()["can_read"]})
 		})
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
