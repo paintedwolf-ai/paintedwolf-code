@@ -138,13 +138,16 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		}
 	}()
 	proposed := pathSubject.Path
-	if confine.ControlPlaneWriteRootDenied(proposed, in.SessionScratchRoot) {
+	denied := confine.ControlPlaneWriteRootDenied(proposed, in.SessionScratchRoot)
+	if denied || in.ControlPlaneScope.InRecoveryStore(proposed) {
 		if !in.AfterRefusal && !in.CreateDirectory && in.ToolCallID != "" {
 			binding, err := confine.CaptureControlPlaneAccess(proposed, confine.AccessWrite, in.ControlPlaneScope)
 			if err == nil && binding.ReviewComplete() {
 				return b.authorizeControlPlaneWrite(ctx, in, binding, review)
 			}
 		}
+	}
+	if denied {
 		return command.SandboxWriteRootResult{
 			Denied:            true,
 			DenialCause:       isolation.PathDenialControlPlanePolicy,

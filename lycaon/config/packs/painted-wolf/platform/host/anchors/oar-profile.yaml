@@ -326,7 +326,7 @@ host_facts:
    observation: Kernel-observed write paths whose floor no approval opens.
  - name: paintedwolf.refused_recovery_paths
    type: list<string>
-   observation: Paths in a project's recovery store that the kernel refused the invocation's processes to write; empty when none.
+   observation: Paths in a project's recovery store, or the folder around it, that the kernel refused the invocation's processes to change; empty when none.
  - name: paintedwolf.refused_rule_paths
    type: list<string>
    observation: Paths the kernel refused the invocation's processes because a path rule in the approval settings denies them; empty when none.

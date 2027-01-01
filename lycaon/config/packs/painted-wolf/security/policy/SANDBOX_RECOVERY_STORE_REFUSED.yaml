@@ -14,8 +14,8 @@ x-paintedwolf-category: control-plane
 x-paintedwolf-emit: guard:sandbox
 x-paintedwolf-families: [isolation]
 message: the recovery store stayed unchanged
-what: The sandbox refused writes to {{ paintedwolf.refused_recovery_paths }}.
-cause: The app keeps its own copies there to restore this project.
+what: The sandbox refused changes to {{ paintedwolf.refused_recovery_paths }}.
+cause: The app keeps copies for restoring a project in the `.paintedwolf/recovery` folder.
 why: A change there could leave earlier work impossible to restore.
 fix: 'Leave these paths as they are. To bring back earlier work, ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to rewind the chat in the app.'
 instead: Continue with the project's own files

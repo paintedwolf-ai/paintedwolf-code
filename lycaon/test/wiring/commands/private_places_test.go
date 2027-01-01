@@ -151,7 +151,7 @@ func TestNoProgramChangesTheRecoveryStore(t *testing.T) {
 			// The program itself shows that it runs in the sandbox: nothing opens
 			// the host's own state to it.
 			proof := filepath.Join(state, "sandbox-proof-"+filepath.Base(project))
-			witness := `if : > "` + proof + `"; then echo unconfined; else echo confined; fi`
+			witness := `if echo proof > "` + proof + `"; then echo unconfined; else echo confined; fi`
 			folder := filepath.Join(project, filepath.FromSlash(store))
 			testutil.FailErr(t, "seed program", os.WriteFile(filepath.Join(project, "write.sh"), []byte("#!/bin/sh\n"+witness+"\necho beta > \"$1\"\n"), 0o755))
 			if !tc.absent {
