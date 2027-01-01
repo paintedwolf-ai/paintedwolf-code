@@ -32,7 +32,7 @@ func New(t testing.TB, sessionIDs ...string) *Store {
 }
 
 // On writes the plans of a database that a test already has.
-func On(database db.Handle) *Store {
+func On(database db.ReadHandle) *Store {
 	return Over(database, progress.NewSQLStore(database, sessionstore.NewSQL(database)))
 }
 
