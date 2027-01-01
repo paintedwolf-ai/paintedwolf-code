@@ -489,6 +489,8 @@ type InvocationFiles struct {
 	AnsweredPaths []pathgrant.Path
 	// PathGrantsSource queries live path grants for this invocation's session and project.
 	PathGrantsSource func(session, project string) []pathgrant.Path `json:"-"`
+	// PersonalPlaces are the person's own folders closed to programs of this call.
+	PersonalPlaces confine.PersonalPlaces
 	// PathRules are the path rules that hold for a program of this call.
 	PathRules []pathrule.Rule
 	// ClosedPlaces are those rules for the files that the host itself opens,

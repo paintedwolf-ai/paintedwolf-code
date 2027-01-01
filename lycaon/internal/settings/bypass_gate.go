@@ -55,6 +55,11 @@ func (BypassApprovalGate) PathGrants(string, string) []pathgrant.Path { return n
 // PathRules is empty: the switch turns the person's rules off with the gate.
 func (BypassApprovalGate) PathRules(context.Context, hitl.ActionScope) []pathrule.Rule { return nil }
 
+// ClosedPersonalPlaces is empty: nothing asks.
+func (BypassApprovalGate) ClosedPersonalPlaces(context.Context, hitl.ActionScope) []string {
+	return nil
+}
+
 // PortGrants returns nothing under bypass.
 func (BypassApprovalGate) PortGrants(string, string) []hitl.LocalPort { return nil }
 

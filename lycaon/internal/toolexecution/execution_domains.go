@@ -170,6 +170,7 @@ type Boundary struct {
 	sessionReadOverlay   SessionReadPathOverlay
 	pathGrantsSource     PathGrantsSource
 	pathRulesSource      PathRulesSource
+	personalPlacesSource PersonalPlacesSource
 }
 
 // Secrets owns screening, resolution and held-value release.

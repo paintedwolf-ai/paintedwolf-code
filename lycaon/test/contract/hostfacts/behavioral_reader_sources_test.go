@@ -28,6 +28,7 @@ type readerSourceExpectation struct {
 	workerLeg             bool
 	reviewsConfinedWrites bool
 	commandExternalHidden bool
+	closedPersonalPlaces  []string
 	vision                bool
 	rootCount             int
 	sessionMode           string
@@ -47,6 +48,7 @@ var readerScalarBehavioralFamily = map[string]string{
 	"worker_leg":              "session_observation",
 	"reviews_confined_writes": "session_observation",
 	"command_external_hidden": "session_observation",
+	"closed_personal_places":  "session_observation",
 	"session_mode":            "session_observation",
 	"session_scratch_dir":     "session_observation",
 	"root_count":              "session_observation",
@@ -191,6 +193,7 @@ func buildControlledObservation(
 		WebSearch:             exp.webSearch,
 		ApprovalPosture:       posture,
 		CommandExternalHidden: exp.commandExternalHidden,
+		ClosedPersonalPlaces:  exp.closedPersonalPlaces,
 		SessionScratchDir:     exp.scratchDir,
 		IsRepo:                func(path string) bool { return gitPaths[path] },
 	}
@@ -205,6 +208,9 @@ func assertReaderExpectations(t *testing.T, label string, vars map[string]any, e
 	assertScalar(t, label, vars, prompts.ReaderFactWorkerLeg, exp.workerLeg)
 	assertScalar(t, label, vars, prompts.ReaderFactReviewsConfinedWrites, exp.reviewsConfinedWrites)
 	assertScalar(t, label, vars, prompts.ReaderFactCommandExternalHidden, exp.commandExternalHidden)
+	if got, _ := prompts.ReaderFactClosedPersonalPlaces.Read(vars); !slices.Equal(got, exp.closedPersonalPlaces) {
+		t.Fatalf("%s: closed personal places = %v, want %v", label, got, exp.closedPersonalPlaces)
+	}
 	assertScalar(t, label, vars, prompts.ReaderFactCommandExternalShown, !exp.commandExternalHidden)
 	assertScalar(t, label, vars, prompts.ReaderFactCapsVision, exp.vision)
 	assertScalar(t, label, vars, prompts.ReaderFactRootCount, exp.rootCount)
@@ -443,6 +449,7 @@ func TestReaderFactIndependentSourcesAndSiblingSwapPrevention(t *testing.T) {
 		{name: "only_worker_leg", mutate: func(e *readerSourceExpectation) { e.workerLeg = true }, basename: "nu"},
 		{name: "only_reviews_confined_writes", mutate: func(e *readerSourceExpectation) { e.reviewsConfinedWrites = true }, basename: "zeta"},
 		{name: "only_command_external_hidden", mutate: func(e *readerSourceExpectation) { e.commandExternalHidden = true }, basename: "eta"},
+		{name: "only_closed_personal_places", mutate: func(e *readerSourceExpectation) { e.closedPersonalPlaces = []string{"~/Documents"} }, basename: "xi"},
 		{name: "only_caps_vision", mutate: func(e *readerSourceExpectation) { e.vision = true }, basename: "theta"},
 		{name: "zero_workspace_roots", mutate: func(e *readerSourceExpectation) { e.rootCount = 0 }, basename: "iota"},
 		{name: "single_workspace_root", mutate: func(e *readerSourceExpectation) { e.rootCount = 1 }, basename: "kappa"},

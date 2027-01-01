@@ -23,6 +23,7 @@ var declaredReaderFactScalarNames = []string{
 	"can_spawn_workers",
 	"caps.vision",
 	"card_may_dispatch",
+	"closed_personal_places",
 	"command_external_hidden",
 	"command_external_shown",
 	"command_on_floor",
@@ -116,6 +117,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"can_spawn_workers":                   {Name: "can_spawn_workers", Type: "bool", States: "At least one worker agent is spawnable in the active roster."},
 	"caps.vision":                         {Name: "caps.vision", Type: "bool", States: "The active model accepts image inputs."},
 	"card_may_dispatch":                   {Name: "card_may_dispatch", Type: "bool", States: "The surface card can dispatch worker tasks."},
+	"closed_personal_places":              {Name: "closed_personal_places", Type: "[]string", States: "The person's own folders on this computer that sandboxed programs of the session cannot read, apart from attached folders inside them and what the person approved."},
 	"command_external_hidden":             {Name: "command_external_hidden", Type: "bool", States: "The explicit external selector on command is hidden for this session."},
 	"command_external_shown":              {Name: "command_external_shown", Type: "bool", States: "The explicit external selector on command is visible for this session."},
 	"command_on_floor":                    {Name: "command_on_floor", Type: "bool", States: "Command is immediately offered on the floor without request_tools."},
@@ -241,6 +243,7 @@ var (
 	ReaderFactCanSpawnWorkers                 = ReaderScalarKey[bool]{Name: "can_spawn_workers", Type: "bool"}
 	ReaderFactCapsVision                      = ReaderScalarKey[bool]{Name: "caps.vision", Type: "bool"}
 	ReaderFactCardMayDispatch                 = ReaderScalarKey[bool]{Name: "card_may_dispatch", Type: "bool"}
+	ReaderFactClosedPersonalPlaces            = ReaderScalarKey[[]string]{Name: "closed_personal_places", Type: "[]string"}
 	ReaderFactCommandExternalHidden           = ReaderScalarKey[bool]{Name: "command_external_hidden", Type: "bool"}
 	ReaderFactCommandExternalShown            = ReaderScalarKey[bool]{Name: "command_external_shown", Type: "bool"}
 	ReaderFactCommandOnFloor                  = ReaderScalarKey[bool]{Name: "command_on_floor", Type: "bool"}

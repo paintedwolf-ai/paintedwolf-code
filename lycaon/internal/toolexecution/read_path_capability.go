@@ -32,6 +32,8 @@ func (e *Boundary) preflightReadPath(ctx context.Context, tool string, args map[
 	if request == nil || len(request.ReadPaths) == 0 {
 		return nil
 	}
+	// What is closed to the call's programs decides which path asks.
+	e.readPathRules(ctx, tc)
 	for _, path := range request.ReadPaths {
 		if err := e.authorizeReadPath(ctx, tool, args, tc, path); err != nil {
 			return err

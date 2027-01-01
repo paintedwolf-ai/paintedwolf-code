@@ -76,7 +76,7 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 	if !ruled && pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: in.SessionScratchRoot, Access: pathgrant.AccessRead, Tree: true}, proposed, pathgrant.AccessRead) {
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
-	if !ruled && !b.readPathNeedsApproval(proposed, in.ReadDenyPaths, in.ControlPlaneScope.Roots) {
+	if !ruled && !closedToPrograms(proposed, in.PersonalPlaces, in.ControlPlaneScope.Roots) && !b.readPathNeedsApproval(proposed, in.ReadDenyPaths, in.ControlPlaneScope.Roots) {
 		// No protection covers this read; the declaration needs no grant.
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
@@ -159,6 +159,17 @@ func readPathAskSubject(in command.SandboxReadPathAsk) (pathgrant.Subject, comma
 		return pathgrant.Subject{}, command.SandboxReadPathResult{}, false
 	}
 	return subject, command.SandboxReadPathResult{}, true
+}
+
+// closedToPrograms reports whether path lies in, or holds, a closed folder of the
+// person. own are the folders the call works in, which stay open there.
+func closedToPrograms(path string, closed, own []string) bool {
+	return !slices.ContainsFunc(own, func(root string) bool {
+		root = pathgrant.Canonical(root)
+		return root != "" && confine.PathAtOrUnder(path, root)
+	}) && slices.ContainsFunc(closed, func(place string) bool {
+		return confine.PathAtOrUnder(path, place) || confine.PathAtOrUnder(place, path)
+	})
 }
 
 // readPathNeedsApproval reports whether path is protected from the call. own are

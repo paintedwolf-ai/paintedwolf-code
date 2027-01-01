@@ -21,6 +21,9 @@ var (
 	_ hitl.PathRuleReader       = (*DeferredGate)(nil)
 	_ hitl.PathRuleReader       = (*RuleApprovalGate)(nil)
 	_ hitl.PathRuleReader       = BypassApprovalGate{}
+	_ hitl.PersonalPlaceReader  = (*DeferredGate)(nil)
+	_ hitl.PersonalPlaceReader  = (*RuleApprovalGate)(nil)
+	_ hitl.PersonalPlaceReader  = BypassApprovalGate{}
 	_ hitl.PortGrantReader      = (*DeferredGate)(nil)
 	_ hitl.PortGrantReader      = (*RuleApprovalGate)(nil)
 	_ hitl.PortGrantReader      = BypassApprovalGate{}
@@ -181,6 +184,16 @@ func (d *DeferredGate) PathRules(ctx context.Context, scope hitl.ActionScope) []
 		return nil
 	}
 	return reader.PathRules(ctx, scope)
+}
+
+// ClosedPersonalPlaces delegates to the sealed inner gate. Before the seal no
+// action is approved, so no program runs.
+func (d *DeferredGate) ClosedPersonalPlaces(ctx context.Context, scope hitl.ActionScope) []string {
+	reader, ok := d.inner().(hitl.PersonalPlaceReader)
+	if !ok {
+		return nil
+	}
+	return reader.ClosedPersonalPlaces(ctx, scope)
 }
 
 // PortGrants delegates to the sealed inner gate and returns nothing before the seal.
