@@ -16,7 +16,10 @@ import (
 // runtime either marks it to be rebuilt or is refused: it never passes for a folder with its files.
 func TestAFolderThatWasMountedIsNeverTakenForComplete(t *testing.T) {
 	complete := func(kind adapter.PreparationKind) JobMeta {
-		return JobMeta{FormatVersion: JobMetaFormatV2, SnapshotComplete: true, JobMetaPreparation: JobMetaPreparation{PreparationKind: kind}, JobMetaLineage: JobMetaLineage{ViewID: "view"}}
+		return JobMeta{FormatVersion: JobMetaFormatV2, SnapshotComplete: true,
+			Roots:              []JobMetaRoot{{ID: "primary", Path: "/project", Label: "primary", IsPrimary: true}},
+			JobMetaPreparation: JobMetaPreparation{PreparationKind: kind}, JobMetaLineage: JobMetaLineage{ViewID: "view"},
+		}
 	}
 	for state, meta := range map[string]JobMeta{
 		"mounted": complete(adapter.PreparationMounted),
