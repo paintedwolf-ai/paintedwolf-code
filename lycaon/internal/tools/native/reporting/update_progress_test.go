@@ -3,11 +3,17 @@ package reporting_test
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -222,5 +228,51 @@ func TestProgressHandlerPublishesAdvancementFromTheCommittedResult(t *testing.T)
 		if out.Facts.WorkflowAdvanced == nil || *out.Facts.WorkflowAdvanced != tc.advanced || (len(result.OpenRows) == 0) != tc.advanced {
 			t.Fatalf("advancement = %+v, receipt = %s, want advanced %v", out.Facts, body, tc.advanced)
 		}
+	}
+}
+
+// The plan reads the project's files only for a check that is about them as they
+// are now.
+func TestUpdateProgressReadsTheSourceOnlyForACheckOfIt(t *testing.T) {
+	database := testdbfixture.Open(t, "progress.db")
+	testdbseed.InsertWorkflowRun(t, database, "run", "sess-1", testdbseed.DefaultProjectID)
+	ledger := sourceledger.New(database, t.TempDir(), sourceledger.Timing{})
+	root := t.TempDir()
+	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(root, "a.go"), []byte("package a\n"), 0o600))
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-1", RootSessionID: "sess-1"},
+		Turn:     tools.InvocationTurn{UserIntentID: "turn-1"},
+		Source:   tools.InvocationSource{WorkerBranchRoot: root, Observations: ledger.Inventory},
+	}
+	handler := reporting.ProgressHandler(progress.NewSQLStore(database, sessionstore.NewSQL(database)), nil)
+	captures := func() (n int) {
+		testutil.FailErr(t, "count captures", database.QueryRowContext(t.Context(), `SELECT count(*) FROM source_snapshots`).Scan(&n))
+		return n
+	}
+	predicate := map[string]any{"kind": "suite", "selector": "./...", "expected": "pass"}
+	for _, args := range []map[string]any{
+		{"replace": []any{map[string]any{"label": "first"}, map[string]any{"label": "second"}}},
+		{"update": []any{map[string]any{"id": "p1", "state": "done"}}},
+		{"add": []any{map[string]any{"label": "third"}}, "objective": map[string]any{
+			"artifact": map[string]any{"kind": "source_tree", "identity": "tree", "version": "1"}, "predicate": predicate,
+		}},
+	} {
+		_, err := handler(t.Context(), args, tctx)
+		testutil.FailErr(t, "update the plan", err)
+		if n := captures(); n != 0 {
+			t.Fatalf("%v captured the project %d times", args, n)
+		}
+	}
+	raw, err := handler(t.Context(), map[string]any{
+		"update":    []any{map[string]any{"id": "p2", "label": "second, checked"}},
+		"objective": map[string]any{"artifact": map[string]any{"kind": "source_tree"}, "predicate": predicate},
+	}, tctx)
+	testutil.FailErr(t, "declare a check of the files as they are", err)
+	var receipt progress.UpdateReceipt
+	testutil.FailErr(t, "read receipt", json.Unmarshal([]byte(raw), &receipt))
+	version, identity := sourceledger.VerificationState(t.Context(), ledger.Inventory, root)
+	want := progress.VerificationArtifact{Kind: progress.VerificationArtifactSourceTree, Identity: identity, Version: version}
+	if version == "" || len(receipt.ChangedRows) != 1 || receipt.ChangedRows[0].Verification == nil || receipt.ChangedRows[0].Verification.Objective.Artifact != want {
+		t.Fatalf("changed rows = %+v, want a check of %+v", receipt.ChangedRows, want)
 	}
 }

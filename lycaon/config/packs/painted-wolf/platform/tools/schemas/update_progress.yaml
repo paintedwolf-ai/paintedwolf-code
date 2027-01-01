@@ -13,10 +13,10 @@ schema:
       required: [artifact, predicate]
       properties:
         artifact:
-          description: Artifact to verify.
+          description: Artifact to verify. Give only the kind source_tree for the files as they are now.
           type: object
           additionalProperties: false
-          required: [kind, identity, version]
+          required: [kind]
           properties:
             kind:
               type: string

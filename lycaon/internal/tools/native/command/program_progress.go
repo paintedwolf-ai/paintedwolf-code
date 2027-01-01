@@ -101,7 +101,7 @@ func applyProgramProgress(
 	}); settleErr != nil {
 		return nil, recoverCommittedProgressSettlementFault(settleCtx, r, run, res, detailRef, settleErr)
 	}
-	receipt := progress.NewUpdateReceipt(res.Outcome, nil)
+	receipt := progress.NewUpdateReceipt(res.Outcome)
 	receipt.Message = guidance.ProgressReceiptMessage(ctx, receipt.MessageFacts())
 	return &receipt, nil
 }

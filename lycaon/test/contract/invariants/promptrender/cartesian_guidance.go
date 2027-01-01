@@ -727,7 +727,7 @@ func progressReceiptStates() []progress.UpdateReceipt {
 						Updated: len(change.changed)+len(change.removed) > 0, ChangedRows: change.changed, RemovedItemIDs: change.removed,
 						AcknowledgedResults: acknowledged,
 						Snapshot:            progress.Snapshot{Rows: open, Reconciliation: worker(unaccounted)},
-					}, nil))
+					}))
 				}
 			}
 		}
