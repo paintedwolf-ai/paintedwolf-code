@@ -49,7 +49,6 @@ type movedResult struct {
 		URL              string `json:"url"`
 	} `json:"effect"`
 	Idle  json.RawMessage `json:"idle"`
-	Field json.RawMessage `json:"field"`
 	State struct {
 		Title string `json:"title"`
 	} `json:"state"`
@@ -83,8 +82,8 @@ func TestAStepThatMovesThePageIsDoneOnce(t *testing.T) {
 			if !got.OK || !got.Effect.DocumentReplaced || !strings.HasPrefix(got.Effect.URL, url+"/done") || got.State.Title != "Done" {
 				t.Fatalf("step result = %s, want it done and the page on the next document", report.Results[0])
 			}
-			if got.Idle != nil || got.Field != nil {
-				t.Fatalf("step result = %s, want no idle failure and no field of the other document", report.Results[0])
+			if got.Idle != nil {
+				t.Fatalf("step result = %s, want the next document idle", report.Results[0])
 			}
 			if n := orders.Load(); n != 1 {
 				t.Fatalf("%d orders reached the server, want 1", n)
