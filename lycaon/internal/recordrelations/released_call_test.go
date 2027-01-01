@@ -16,14 +16,14 @@ func releasedCallRelations() []Relation {
 			},
 			Operations: []WriteOperation{
 				{ID: "things.insert", Forms: []WriteFormSpec{{Kind: WriteFormInsert}}, ReleasedTools: []string{"make", "edit"},
-					ReleasedCalls: map[string]ReleasedCall{"edit": {Each: "add"}}},
+					ReleasedCalls: map[string]ReleasedCall{"edit": {Each: "add", OrEach: "replace"}}},
 				{ID: "things.update", Forms: []WriteFormSpec{{Kind: WriteFormUpdate}}, ReleasedTools: []string{"halt", "edit"},
 					ReleasedCalls: map[string]ReleasedCall{
 						"halt": {Set: map[string]string{"state": "off"}, Columns: map[string]string{"note": "reason"}, Where: map[string]string{"id": "thing"}},
-						"edit": {Each: "change", Where: map[string]string{"id": "id"}},
+						"edit": {Each: "change", Prefix: "n", Where: map[string]string{"id": "id"}},
 					}},
 				{ID: "things.delete", Forms: []WriteFormSpec{{Kind: WriteFormDelete}}, ReleasedTools: []string{"edit"},
-					ReleasedCalls: map[string]ReleasedCall{"edit": {Each: "remove", Where: map[string]string{"id": "remove"}}}},
+					ReleasedCalls: map[string]ReleasedCall{"edit": {Each: "remove", Clear: "replace", Where: map[string]string{"id": "remove"}}}},
 			},
 		},
 	}}
@@ -48,6 +48,10 @@ func TestACallOfAReleasedToolBecomesItsRows(t *testing.T) {
 			"change": []any{map[string]any{"id": "t1", "state": "on"}, map[string]any{"id": "t2", "mood": "x", "label": "b"}},
 			"remove": []any{"t3"},
 		}, "BEGIN;\nINSERT INTO things(label)\nVALUES ('a');\nUPDATE things SET state = 'on'\nWHERE id = 't1';\nUPDATE things SET label = 'b'\nWHERE id = 't2';\nDELETE FROM things\nWHERE id = 't3';\nCOMMIT;", []string{"change"}},
+		{"new rows take the place of all", "edit", map[string]any{"replace": []any{map[string]any{"label": "a"}}},
+			"BEGIN;\nDELETE FROM things;\nINSERT INTO things(label)\nVALUES ('a');\nCOMMIT;", nil},
+		{"a number behind its prefix", "edit", map[string]any{"change": []any{map[string]any{"id": "n12", "state": "on"}}},
+			"UPDATE things SET state = 'on'\nWHERE id = 12;", nil},
 		{"another tool", "other", map[string]any{"label": "a"}, "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

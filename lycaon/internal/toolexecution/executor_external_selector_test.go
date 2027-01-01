@@ -390,14 +390,19 @@ func TestPythonSchemaPublishesManagedReferencesForCurrentRequest(t *testing.T) {
 			if len(metas) != 1 || metas[0].Name != "python" {
 				t.Fatal("expected Python schema")
 			}
-			granted, valid := tools.PythonDescriptionOption(raw.Meta, metas[0])
-			want := missing == "none" || missing == "write-worker"
-			if !valid || granted != want || (metas[0].Description != raw.Meta.Description) != want {
-				t.Fatalf("Python grant=%v valid=%v, expected grant=%v", granted, valid, want)
+			want := []string{"base"}
+			if !source.ReadOnly && !session.AskMode && missing != "mutation" && missing != "worker-without-branch" {
+				want = append(want, toolschema.MutationClause)
+			}
+			if missing == "none" || missing == "write-worker" {
+				want = append(want, toolschema.PythonSecretClause)
+			}
+			if got := metas[0].DescriptionParts; !slices.Equal(got, want) || !tools.PythonDescriptionProjected(raw.Meta, metas[0]) {
+				t.Fatalf("Python description parts = %v, want %v", got, want)
 			}
 			drifted := metas[0]
 			drifted.Description += " unrelated"
-			if _, valid := tools.PythonDescriptionOption(raw.Meta, drifted); valid {
+			if tools.PythonDescriptionProjected(raw.Meta, drifted) {
 				t.Fatal("unrelated Python description drift gained authority")
 			}
 		})
