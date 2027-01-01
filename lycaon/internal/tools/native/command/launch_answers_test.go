@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -45,7 +46,7 @@ func TestTheAnswerToACallHoldsForAllItsPrograms(t *testing.T) {
 					t.Error("the earlier grant was gone")
 				}
 			}},
-		"grant by a policy": {line: program + " one; cat $FILE; " + program + " two", path: hitl.ApprovalRungChat, want: []string{"one", "text", "two"}, asksAgain: true,
+		"grant by a policy": {line: program + " one; cat $FILE; " + program + " two; " + program + " three", path: hitl.ApprovalRungChat, want: []string{"one", "text", "two", "three"}, asksAgain: true,
 			meanwhile: func(t *testing.T, mgr *pipelineCheckpointMgr, chat, _, other string) {
 				grantPath(t, mgr, chat, "by-policy", other, func(grant *hitl.ApprovalGrant) {
 					grant.GrantedByPolicy = &authzledger.PolicyIdentity{PackID: "pack", UnitID: "unit", RuleID: "rule"}
@@ -102,6 +103,9 @@ func TestTheAnswerToACallHoldsForAllItsPrograms(t *testing.T) {
 					if cards != want {
 						t.Fatalf("call %d: asked %d times about %s, want %d: %s", call, cards, capability, want, cardTitles(mgr))
 					}
+					if want == 2 && !strings.Contains(mgr.lastAbout(hitl.ApprovalSubjectKind(capability)).Presentation.Impact, other) {
+						t.Fatalf("the second card does not name %s", other)
+					}
 					asked += cards
 					if tc.meanwhile != nil {
 						break
@@ -137,4 +141,16 @@ func (m *pipelineCheckpointMgr) cardsAbout(kind hitl.ApprovalSubjectKind) int {
 		}
 	}
 	return count
+}
+
+// lastAbout returns the last card that asked about one subject.
+func (m *pipelineCheckpointMgr) lastAbout(kind hitl.ApprovalSubjectKind) *hitl.ApprovalPlan {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, plan := range slices.Backward(m.plans) {
+		if plan.Subject.Kind == kind {
+			return plan
+		}
+	}
+	return nil
 }
