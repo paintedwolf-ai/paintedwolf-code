@@ -58,11 +58,6 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		return fmt.Errorf("registry, overlay merge service and worker results required")
 	}
 	if err := reg.Register("promote_overlay", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		var overrideErr error
-		ctx, overrideErr = tools.WithSyntaxOverride(ctx, args)
-		if overrideErr != nil {
-			return "", overrideErr
-		}
 		handle := strings.TrimSpace(stringArg(args["overlay_id"]))
 		if handle == "" {
 			return "", fmt.Errorf("overlay_id is required")
@@ -94,7 +89,7 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		out.ResultHandle = resultHandle
 		var state api.ResultWorkerState
 		if err == nil {
-			tools.ReportSyntaxOverride(ctx, tctx, out.Applied...)
+			reportLandedTexts(ctx, tctx, out.LandedTexts)
 			state = resultWorkerState(ctx, deps.Results, coordinatorActor(tctx), handle)
 		}
 		if tctx.Effects.Out != nil {

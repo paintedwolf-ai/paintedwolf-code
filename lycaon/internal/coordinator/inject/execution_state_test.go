@@ -215,12 +215,12 @@ func TestExecutionStateSuccessfulExecutionPathIsSilent(t *testing.T) {
 func TestExecutionStateRetainsRejectionsAfterInvocation(t *testing.T) {
 	for _, path := range []string{"src/main.go", "web/app.ts", "lib/client.py", "config.json"} {
 		t.Run(path, func(t *testing.T) {
-			rejected := executionReceipt("write", "candidate", api.InvocationStatusRejected, "MUTATION_BROKE_PARSE")
+			rejected := executionReceipt("write", "candidate", api.InvocationStatusRejected, "EDIT_OLD_STRING_NOT_FOUND")
 			rejected.ToolResult.Invocation.Invoked = true
 			rejected.ToolResult.ToolArgs["path"] = path
 			before, _ := json.Marshal(rejected)
 			block := RenderExecutionStateMessage(t.Context(), promptstest.InjectRenderer(t), "sess", []api.Message{rejected}, "")
-			if !strings.Contains(block.Content, "rejected after invocation") || !strings.Contains(block.Content, path) || !strings.Contains(block.Content, "MUTATION_BROKE_PARSE") {
+			if !strings.Contains(block.Content, "rejected after invocation") || !strings.Contains(block.Content, path) || !strings.Contains(block.Content, "EDIT_OLD_STRING_NOT_FOUND") {
 				t.Fatalf("lost invoked rejection: %s", block.Content)
 			}
 			for _, unsupported := range []string{"did not execute", "file is absent", "file is unchanged"} {

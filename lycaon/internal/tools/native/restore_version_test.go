@@ -23,6 +23,30 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// A version is restored whatever its syntax, and the result states it.
+func TestRestoringABrokenVersionStatesItsSyntax(t *testing.T) {
+	const sound, broken = "package main\n\nfunc main() {}\n", "package main\n\nfunc broken( {\n"
+	dir := t.TempDir()
+	nativefixture.WriteFile(t, dir, "main.go", sound)
+	version := func(id, content string) sourceledger.RestorableVersion {
+		return sourceledger.RestorableVersion{ID: id, FileID: "f1", ProjectID: "p1", RootID: "r1", Path: "main.go", State: "content", Content: []byte(content)}
+	}
+	tctx := nativefixture.LedgerContext(dir, &nativefixture.SourceLedger{
+		Heads:    map[string]sourceledger.BranchHead{"r1/main.go": {FileID: "f1", VersionID: "v2", State: "content"}},
+		Versions: map[string]sourceledger.RestorableVersion{"v1": version("v1", broken), "v2": version("v2", sound)},
+	})
+	tctx.Effects.Out = &tools.ToolInvocationOut{}
+	_, err := (&RestoreVersionTool{Boundary: nativefixture.Boundary(t)}).Run(t.Context(), map[string]any{"path": "main.go", "version_id": "v1"}, tctx)
+	testutil.FailErr(t, "restore", err)
+	got, err := os.ReadFile(filepath.Join(dir, "main.go"))
+	testutil.FailErr(t, "read restored file", err)
+	tctx.StateSyntaxFindings(t.Context())
+	details := tctx.Effects.Out.Facts.FeedbackFor(policycode.SyntaxCheckFindings).Details
+	if places, _ := details["syntax_new"].([]string); string(got) != broken || len(places) != 1 {
+		t.Fatalf("restored %q, findings %v", got, details)
+	}
+}
+
 func TestRestoreVersionWithExplicitVersionID(t *testing.T) {
 	dir := t.TempDir()
 	v1Content := "package main\n\nfunc main() {}\n"

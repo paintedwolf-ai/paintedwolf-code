@@ -376,6 +376,7 @@ func removeAgentPath(ctx context.Context, tctx tools.ToolContext, target mutatio
 	if err := discardAgentEntry(ctx, tctx, target, mutation); err != nil {
 		return err
 	}
+	tctx.RemovedPath(target.Abs)
 	if onRemoved != nil {
 		onRemoved(before)
 	}

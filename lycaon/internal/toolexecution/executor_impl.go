@@ -37,6 +37,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	args = capabilityrequest.CanonicalArguments(args)
 	tc.BeginInvocation()
 	defer func() {
+		tc.StateSyntaxFindings(ctx)
 		tc.Effects.Secrets.Finish(ctx)
 		if tc.Source.WorkerCoord != nil {
 			tc.Source.WorkerCoord.EndWorkerCall(ctx, tc)
