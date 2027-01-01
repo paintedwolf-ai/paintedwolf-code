@@ -265,7 +265,7 @@ func TestWorkerCheckpointErrorsDistinguishDamageFromOperationalFailure(t *testin
 						case fl == faultCancelled && sf == surfGitList:
 							err = verifyCheckpointGitClosureInFiles(ctx, fx.branchRel, archiveCheckpointStoreRel, "cp-1", fx.gitSnapshot(t), fx.files)
 						default:
-							err = validateWorkerCheckpoints(ctx, fx.database, fx.files, func(string) bool { return false })
+							err = validateWorkerCheckpoints(ctx, fx.database, fx.files, nil, func(string) bool { return false })
 						}
 					}
 
