@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -191,7 +192,7 @@ func TestMultiWorkerSaturationFairnessByteBoundsAndStreamCursorIndependence(t *t
 	}
 
 	// Findings store cursor is committed concurrently and must stay independent of worker messages.
-	fStore := findings.NewSQLStore(f.db)
+	fStore := findingstest.Over(f.db, findings.NewSQLStore(f.db))
 	for i := range 15 {
 		_, err := fStore.Append(t.Context(), "coord", "parser", fmt.Sprintf("finding %d", i), "a.go", "")
 		testutil.FailErr(t, "append finding", err)

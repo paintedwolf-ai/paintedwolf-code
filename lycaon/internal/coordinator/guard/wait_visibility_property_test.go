@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"context"
 	"fmt"
 	"math/rand/v2"
 	"testing"
@@ -77,7 +78,7 @@ func TestDeriveWaitVisibilityMatchesStoredRowsProperty(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewPCG(9, 20261206))
 	for trial := range 200 {
-		stored := generateVisibilityIntentWindow(rng, trial)
+		stored := generateVisibilityIntentWindow(t.Context(), rng, trial)
 		projected := api.FilterPromptHistory(stored)
 		want := DeriveWaitVisibility(t.Context(), stored)
 		got := DeriveWaitVisibility(t.Context(), projected)
@@ -88,7 +89,7 @@ func TestDeriveWaitVisibilityMatchesStoredRowsProperty(t *testing.T) {
 	}
 }
 
-func generateVisibilityIntentWindow(rng *rand.Rand, trial int) []api.Message {
+func generateVisibilityIntentWindow(ctx context.Context, rng *rand.Rand, trial int) []api.Message {
 	msgs := []api.Message{
 		{ID: fmt.Sprintf("u-%d", trial), Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "build it"},
 	}
@@ -128,7 +129,7 @@ func generateVisibilityIntentWindow(rng *rand.Rand, trial int) []api.Message {
 		}
 		tr := &api.ToolResult{Tool: tool, ToolCallID: tcid}
 		// A wait can only be refused for visibility when no note was just published.
-		if isWait && !published && DeriveWaitVisibility(t.Context(), msgs).Pending() {
+		if isWait && !published && DeriveWaitVisibility(ctx, msgs).Pending() {
 			tr.Outcome = api.ToolResultOutcomeRejected
 			tr.Codes = []string{policycode.WaitHiddenText.String()}
 		}

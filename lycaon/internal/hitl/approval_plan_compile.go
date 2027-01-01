@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -90,6 +91,10 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		presentation.Who = text.explanation.Who
 		presentation.IfWrong = text.explanation.IfWrong
 		presentation.AllowLine = text.explanation.AllowLine
+	}
+	// The sentence of the gate that asks does not replace the row's own.
+	if row := displayAction.Invocation.Row; row != nil {
+		presentation.IfWrong = joinCapabilityCopy(row.IfWrong, presentation.IfWrong)
 	}
 
 	options := coverFurtherStages(approvalOptionsFromOffers(req.GrantOffers, true), displayAction.Presentation.FurtherStages)
@@ -255,6 +260,7 @@ func compiledPathAccessPlan(subjects []pathgrant.Subject, action, displayAction 
 			rules,
 		),
 		WithPathProgramRead(programRead),
+		withPathRow(displayAction.Invocation.Row),
 		WithPathQuietOptions(checkpointQuietOptions(action, req)),
 	)
 }
@@ -288,6 +294,10 @@ func redactedApprovalAction(action ProposedAction) (ProposedAction, error) {
 	if action.Invocation.Row != nil {
 		row := *action.Invocation.Row
 		row.Text = observability.RedactCaptureText(row.Text)
+		row.Files = slices.Clone(row.Files)
+		for i := range row.Files {
+			row.Files[i].Path = observability.RedactCaptureText(row.Files[i].Path)
+		}
 		action.Invocation.Row = &row
 	}
 	action.Presentation.PresentationTool = observability.RedactCaptureText(action.Presentation.PresentationTool)
@@ -514,7 +524,7 @@ func genericApprovalSubject(action ProposedAction, title string) (ApprovalSubjec
 	if row := action.Invocation.Row; row != nil {
 		return ApprovalSubject{
 			Kind: ApprovalSubjectAction, Title: row.Title,
-			Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindAction, Label: firstNonEmpty(row.Text, row.Title)}},
+			Targets: []ApprovalTarget{row.target()},
 		}, nil
 	}
 	label := strings.TrimSpace(action.Presentation.Command)

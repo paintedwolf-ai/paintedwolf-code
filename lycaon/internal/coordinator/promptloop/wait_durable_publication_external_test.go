@@ -32,6 +32,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// parkingArgs are the arguments of a command that waits for a worker.
+var parkingArgs = map[string]any{"command": `wait "$db/records.db" "SELECT id FROM tasks WHERE kind = 'worker' AND state = 'done'"`}
+
 // TestLoopReloadRetainsPublishedMidTurnNoteForWaitGuard verifies BR08/I9 at the
 // loop level: a note published on iteration n survives the between-iteration
 // history reload and is visible to BeforeToolRun on iteration n+1, so wait is
@@ -59,7 +62,7 @@ func TestLoopReloadRetainsPublishedMidTurnNoteForWaitGuard(t *testing.T) {
 		return `{"job_id":"job-1","status":"enqueued"}`, nil
 	}))
 	waitRuns := 0
-	testutil.FailErr(t, "register wait", reg.Register("wait", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register command", reg.Register("command", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 		waitRuns++
 		tctx.Effects.Out.Completion = &api.ToolCompletion{Operation: "wait", State: "parked", ResourceKind: "wait"}
 		return `{"status":"sleeping"}`, nil
@@ -71,7 +74,7 @@ func TestLoopReloadRetainsPublishedMidTurnNoteForWaitGuard(t *testing.T) {
 			ToolCalls: []api.ToolCall{{ID: "tc-task", Name: "task", Args: taskCallArgs("implementer", "build the app")}},
 		},
 		{
-			ToolCalls: []api.ToolCall{{ID: "tc-wait", Name: "wait", Args: map[string]any{"conditions": []any{map[string]any{"kind": "next_worker_done"}}}}},
+			ToolCalls: []api.ToolCall{{ID: "tc-wait", Name: "command", Args: parkingArgs}},
 		},
 		{
 			Content: "Done.",
@@ -88,7 +91,7 @@ func TestLoopReloadRetainsPublishedMidTurnNoteForWaitGuard(t *testing.T) {
 
 	deps := promptloop.StoreDeps(st)
 	deps.Context.LoadedTools = func(string) map[string]bool {
-		return map[string]bool{"task": true, "wait": true}
+		return map[string]bool{"task": true, "command": true}
 	}
 	deps.Model.LLM = client
 	deps.Context.Tools = reg
@@ -106,15 +109,15 @@ func TestLoopReloadRetainsPublishedMidTurnNoteForWaitGuard(t *testing.T) {
 		})
 		return assembled, nil
 	}
-	deps.Tools.BeforeToolRun = func(_ context.Context, sess *api.Session, history []api.Message, tool string, _ map[string]any) (string, bool, error) {
-		if tool != "wait" {
+	deps.Tools.BeforeToolRun = func(_ context.Context, sess *api.Session, history []api.Message, tool string, args map[string]any) (string, bool, error) {
+		if tool != "command" {
 			return "", false, nil
 		}
 		waitBeforeToolCalled = true
 		waitHistory = append([]api.Message(nil), history...)
 		waitVisibility = guard.DeriveWaitVisibility(t.Context(), history)
 		gc := oar.NewGuardContext()
-		guard.ObserveWaitVisibility(t.Context(), sess, history, tool, nil, true, gc)
+		guard.ObserveWaitVisibility(t.Context(), sess, history, tool, args, true, gc)
 		if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
 			waitRefusedByOAR = true
 			return "", false, guidance.NewRefusal(policycode.WaitHiddenText, "unpublished draft")
@@ -208,7 +211,7 @@ func TestLoopReloadRefusesWaitAfterWithheldUpdate(t *testing.T) {
 		return `{"job_id":"job-1","status":"enqueued"}`, nil
 	}))
 	waitRuns := 0
-	testutil.FailErr(t, "register wait", reg.Register("wait", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register command", reg.Register("command", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 		waitRuns++
 		tctx.Effects.Out.Completion = &api.ToolCompletion{Operation: "wait", State: "parked", ResourceKind: "wait"}
 		return `{"status":"sleeping"}`, nil
@@ -221,7 +224,7 @@ func TestLoopReloadRefusesWaitAfterWithheldUpdate(t *testing.T) {
 			ToolCalls: []api.ToolCall{{ID: "tc-task", Name: "task", Args: taskCallArgs("implementer", "fix it")}},
 		},
 		{
-			ToolCalls: []api.ToolCall{{ID: "tc-wait", Name: "wait", Args: map[string]any{"conditions": []any{map[string]any{"kind": "next_worker_done"}}}}},
+			ToolCalls: []api.ToolCall{{ID: "tc-wait", Name: "command", Args: parkingArgs}},
 		},
 		{
 			Content: "Done.",
@@ -235,7 +238,7 @@ func TestLoopReloadRefusesWaitAfterWithheldUpdate(t *testing.T) {
 
 	deps := promptloop.StoreDeps(st)
 	deps.Context.LoadedTools = func(string) map[string]bool {
-		return map[string]bool{"task": true, "wait": true}
+		return map[string]bool{"task": true, "command": true}
 	}
 	deps.Model.LLM = client
 	deps.Context.Tools = reg
@@ -252,13 +255,13 @@ func TestLoopReloadRefusesWaitAfterWithheldUpdate(t *testing.T) {
 		})
 		return assembled, nil
 	}
-	deps.Tools.BeforeToolRun = func(_ context.Context, sess *api.Session, history []api.Message, tool string, _ map[string]any) (string, bool, error) {
-		if tool != "wait" {
+	deps.Tools.BeforeToolRun = func(_ context.Context, sess *api.Session, history []api.Message, tool string, args map[string]any) (string, bool, error) {
+		if tool != "command" {
 			return "", false, nil
 		}
 		waitBeforeToolCalled = true
 		gc := oar.NewGuardContext()
-		guard.ObserveWaitVisibility(t.Context(), sess, history, tool, nil, true, gc)
+		guard.ObserveWaitVisibility(t.Context(), sess, history, tool, args, true, gc)
 		if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
 			waitRefusedByOAR = true
 			return "", false, guidance.NewRefusal(policycode.WaitHiddenText, "unpublished draft")

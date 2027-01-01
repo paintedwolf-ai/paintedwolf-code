@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/rowsecrets"
@@ -47,6 +48,16 @@ type RecordWrites struct {
 
 // SetWrites makes record relations writable for the calls that run here.
 func (r *Records) SetWrites(writes RecordWrites) { r.writes = writes }
+
+// serve is the host of the record writes of a call. What a row still changes in
+// files after the command is reviewed as a change of that call.
+func (r *Records) serve(tool string, args map[string]any, tc tools.ToolContext) *shell.RecordRequestHost {
+	if r.writes.Store == nil {
+		return nil
+	}
+	tc.Files.FileChangeReview, tc.Files.FileChangeAsks = r.Boundary.fileChangeReviews(tool, args, tc)
+	return r.requests(tc)
+}
 
 // requests is the host of the record writes that one tool call asks for.
 // The entry point that runs the SQL adds what kind of execution it is.
@@ -299,7 +310,7 @@ func (c *recordCommit) approve(ctx context.Context, requests []recordrelations.W
 		return nil
 	}
 	if c.acts == nil {
-		if err := c.actsOf(); err != nil {
+		if err := c.actsOf(ctx); err != nil {
 			return err
 		}
 		call, _ := ctx.Value(callApprovalsKey{}).(*callApprovals)
@@ -326,7 +337,8 @@ func (c *recordCommit) approve(ctx context.Context, requests []recordrelations.W
 }
 
 // actsOf makes an act of each request that the rules can be about.
-func (c *recordCommit) actsOf() error {
+func (c *recordCommit) actsOf(ctx context.Context) error {
+	r := c.r
 	c.acts = []*policyAct{}
 	for i, request := range c.requests {
 		spec, op, ok := recordrelations.OperationOf(c.r.writes.Relations, request)
@@ -340,7 +352,7 @@ func (c *recordCommit) actsOf() error {
 		act := &policyAct{
 			tool: op.ID, profileID: tc.ProfileID(), tc: &tc,
 			refused: func(err error) error { return refusedRequest(request, err) },
-			renew: func(act *policyAct) error {
+			renew: func(ctx context.Context, act *policyAct) error {
 				request := c.requests[i]
 				does, err := c.r.writes.Store.Act(request)
 				if err != nil {
@@ -348,10 +360,10 @@ func (c *recordCommit) actsOf() error {
 				}
 				act.args, act.tc.Source = does.Args, c.tc.Source
 				act.tc.Invocation.Row = rowOperation(spec, op, request, does)
-				return nil
+				return r.Boundary.stateContent(ctx, act, does.Files)
 			},
 		}
-		if err := act.renew(act); err != nil {
+		if err := act.renew(ctx, act); err != nil {
 			return err
 		}
 		c.acts = append(c.acts, act)
@@ -369,6 +381,45 @@ func rowOperation(spec *recordrelations.WriteSpec, op recordrelations.WriteOpera
 		row.Files = append(row.Files, hitl.NativePathTarget{Path: file.Path, Write: file.Write})
 	}
 	return row
+}
+
+// stateContent adds to an act what it does to the content of its files, and
+// whether the running workflow or a review rule wants a person to see that.
+func (b *Boundary) stateContent(ctx context.Context, act *policyAct, files []recordcommits.ActFile) error {
+	files = slices.DeleteFunc(slices.Clone(files), func(file recordcommits.ActFile) bool { return file.Change == nil })
+	if len(files) == 0 {
+		return nil
+	}
+	row := act.tc.Invocation.Row
+	placer := tools.NewFilePlacer(*act.tc)
+	var changes []tools.FileChange
+	var places []projectroot.FilePlaces
+	for _, file := range files {
+		before := tools.FileBefore{Exists: file.Change.Exists, Size: file.Change.Size, SHA256: file.Change.SHA256}
+		if before.SHA256 == "" {
+			before = tools.FileBeforeBytes(file.Change.Before, file.Change.Exists)
+		}
+		change := tools.ContentChange(*act.tc, file.Path, before, file.Change.After)
+		changes, places = append(changes, change), append(places, placer.OfChange(ctx, change, file.Path))
+		row.Content.FileChanges = append(row.Content.FileChanges, change.Preview)
+	}
+	if b.Approvals.contentReview == nil {
+		return nil
+	}
+	action := proposedActionFromPolicy(b.preInvokePolicyContext(act.tool, act.profileID, act.args, *act.tc, act.confine))
+	action.Invocation.Places = places
+	// A review rule that names a tool holds for the rows that stand for it.
+	for _, name := range append([]string{act.tool}, row.ReleasedTools...) {
+		workflow, required, err := b.Approvals.contentReview.ReviewNeedForChanges(ctx, name, action, changes)
+		if err != nil {
+			return act.refuse(err)
+		}
+		if required {
+			row.Content.ContentReview, row.Content.WorkflowReview = true, workflow
+			break
+		}
+	}
+	return nil
 }
 
 // requestContext is the tool call's context without what belongs to the command
@@ -406,25 +457,7 @@ func (r *Records) ask(ctx context.Context, tc tools.ToolContext, open []*policyA
 }
 
 func (r *Records) reviewCommit(ctx context.Context, tc tools.ToolContext, reviews []*hitl.PreparedApproval) (string, error) {
-	first := reviews[0].Request.ProposedAction
-	action := hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{Tool: first.Invocation.Tool, ToolCallID: tc.Identity.ToolCallID, ActionID: first.Invocation.ActionID},
-		Scope:      first.Scope, Resources: first.Resources,
-	}
-	acts := make([]any, len(reviews))
-	var titles []string
-	for i, review := range reviews {
-		invocation := review.Request.ProposedAction.Invocation
-		acts[i] = invocation.Args
-		if !slices.Contains(titles, invocation.Row.Title) {
-			titles = append(titles, invocation.Row.Title)
-		}
-	}
-	row := *first.Invocation.Row
-	row.Title = strings.Join(titles, ", ")
-	action.Invocation.Row = &row
-	action.Invocation.Args = map[string]any{"requests": acts}
-	plan, decision, err := hitl.ComposeActionApprovals(action, reviews)
+	action, plan, decision, err := hitl.ComposeRowApprovals(tc.Identity.ToolCallID, reviews)
 	if err != nil {
 		return "", fmt.Errorf("compose the approval of a record commit: %w", err)
 	}

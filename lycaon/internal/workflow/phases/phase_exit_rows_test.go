@@ -212,7 +212,7 @@ func TestAPhaseExitRowTakesADeclaredChoice(t *testing.T) {
 				tc.prepare(t, mgr, run, dir)
 			}
 			left, err := leavePhase(t, rowsOf(t, mgr), sess.ID, tc.transition)
-			if tc.refused != "" {
+			if !tc.refused.IsZero() {
 				workflowrowstest.RequireRefusal(t, err, tc.refused)
 				if got := currentPhase(t, mgr, run.ID); got != "decide" {
 					t.Fatalf("a refused exit left the phase for %s", got)

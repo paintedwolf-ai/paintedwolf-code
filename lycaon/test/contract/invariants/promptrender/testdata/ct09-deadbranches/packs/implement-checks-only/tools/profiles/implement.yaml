@@ -3,13 +3,11 @@ description: Implementer that runs checks and changes no files
 command_effects: [read_only, external_exec]
 command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
 record_write_operations:
+  - notes.insert
   - deliveries.insert
   - shared_findings.insert
   - decision_requests.insert
 tools:
-  recall: sticky
-  pack_board: sticky
-  message_coordinator: sticky
   web_search: true
   fetch_url: true
   command: sticky

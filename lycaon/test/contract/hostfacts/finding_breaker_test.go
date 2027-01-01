@@ -33,7 +33,7 @@ func TestFindingBreakerPublicationTracksLiveAudit(t *testing.T) {
 	check := func(session string, want bool) {
 		t.Helper()
 		tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: session}}
-		err := service.AuditFinding(t.Context(), "", "grep#99", tc)
+		err := service.AuditFinding(t.Context(), "", "grep#99", false, tc)
 		tr := toolrejection.AsToolReject(err)
 		if tr == nil || tr.Code != policycode.FindingUngrounded {
 			t.Fatalf("%s: expected ungrounded finding, got %v", session, err)
