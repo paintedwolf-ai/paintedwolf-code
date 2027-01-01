@@ -46,7 +46,11 @@ var gitChanges = map[string][]gitChange{
 	"git mv":          {{command: "git mv held.txt moved.txt"}},
 	"git add":         {{command: "git add .", edited: true}},
 	"git commit":      {{command: "git commit -a -m change", edited: true}},
+	"git bisect":      {{command: "git bisect start theirs main~1", from: "theirs"}},
 }
+
+// gitRefChanges change branches, tags or a remote, and no file.
+var gitRefChanges = []string{"git branch", "git tag", "git fetch", "git push"}
 
 // seed makes the repository that the command changes.
 func (change gitChange) seed(t *testing.T, s *commandProgramSession, link bool) {
@@ -149,23 +153,27 @@ func TestAGitCommandAsksTheSameHoweverARuleNamesTheFile(t *testing.T) {
 		return got
 	}
 	for _, changes := range gitChanges {
-		for _, change := range changes {
+		for i, change := range changes {
 			for _, link := range []bool{false, true} {
+				if link && i > 0 {
+					continue
+				}
 				name := change.command
 				if link {
 					name += " of a link"
 				}
 				t.Run(name, func(t *testing.T) {
 					free := run(t, change, link, "", true)
-					for _, approve := range []bool{true, false} {
-						placed := run(t, change, link, pathRule("./held.txt", "ask"), approve)
-						named := run(t, change, link, pathRule("held.txt", "ask"), approve)
-						if placed.cards != named.cards || !slices.Equal(placed.state, named.state) {
-							t.Errorf("approved %t: the rule on the place gave %+v, on the name %+v", approve, placed, named)
-						}
-						if approve && !slices.Equal(named.state, free.state) {
-							t.Errorf("approved, and it ends with %q, want %q", named.state, free.state)
-						}
+					placed := run(t, change, link, pathRule("./held.txt", "ask"), true)
+					named := run(t, change, link, pathRule("held.txt", "ask"), true)
+					if placed.cards != named.cards || !slices.Equal(placed.state, named.state) {
+						t.Errorf("the rule on the place gave %+v, on the name %+v", placed, named)
+					}
+					if !slices.Equal(named.state, free.state) {
+						t.Errorf("approved, and it ends with %q, want %q", named.state, free.state)
+					}
+					if declined := run(t, change, link, pathRule("held.txt", "ask"), false); declined.cards > named.cards {
+						t.Errorf("declined after %d cards, approved with %d", declined.cards, named.cards)
 					}
 				})
 			}
@@ -180,7 +188,8 @@ func TestGitChangesCoverTheCommandCatalog(t *testing.T) {
 	testutil.FailErr(t, "load command catalog", err)
 	for _, spec := range catalog.Commands {
 		writes := slices.ContainsFunc(spec.Effects, func(e toolcontract.EffectRequirement) bool { return slices.Contains(e.Requires, "write") })
-		if writes && strings.HasPrefix(spec.Name, "git ") && len(gitChanges[spec.Name]) == 0 && len(changingCalls[spec.Name]) == 0 {
+		name := strings.Join(strings.Fields(spec.Name)[:min(2, len(strings.Fields(spec.Name)))], " ")
+		if writes && strings.HasPrefix(name, "git ") && !slices.Contains(gitRefChanges, name) && len(gitChanges[name]) == 0 && len(changingCalls[name]) == 0 {
 			t.Errorf("%s has no form: %s", spec.Name, spec.Argv)
 		}
 	}

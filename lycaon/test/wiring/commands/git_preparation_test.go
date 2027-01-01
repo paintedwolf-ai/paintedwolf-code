@@ -88,7 +88,7 @@ func TestAGitPreparationKeepsARuledFileToItself(t *testing.T) {
 		state   []string
 		touched bool
 	}
-	run := func(t *testing.T, change gitChange, effect string) outcome {
+	run := func(t *testing.T, change gitChange, effect string, approve bool) outcome {
 		t.Helper()
 		rules := ""
 		if effect != "" {
@@ -126,7 +126,7 @@ func TestAGitPreparationKeepsARuledFileToItself(t *testing.T) {
 					}
 				}
 			}
-			c.answer(t, card, effect == "")
+			c.answer(t, card, approve)
 			return true
 		}))
 		got.state, got.touched = change.state(t, s), stored() || !slices.Equal(files(), kept)
@@ -136,7 +136,7 @@ func TestAGitPreparationKeepsARuledFileToItself(t *testing.T) {
 		if effect == "" {
 			return got
 		}
-		if stored() {
+		if !approve && stored() {
 			t.Error("without a yes, Git's objects hold the text")
 		}
 		if model.heard.Len() == 0 {
@@ -153,9 +153,10 @@ func TestAGitPreparationKeepsARuledFileToItself(t *testing.T) {
 	for _, changes := range gitChanges {
 		for _, change := range changes {
 			t.Run(change.command, func(t *testing.T) {
-				free := run(t, change, "")
+				free := run(t, change, "", true)
 				for _, effect := range []string{"ask", "deny"} {
-					ruled := run(t, change, effect)
+					// A card about other files gets a yes, so that the command ends.
+					ruled := run(t, change, effect, !free.touched)
 					switch {
 					case !free.touched && (ruled.cards != free.cards || !slices.Equal(ruled.state, free.state)):
 						t.Errorf("%s: the command leaves the files alone, and it ends with %d cards and %q, want %d and %q", effect, ruled.cards, ruled.state, free.cards, free.state)
@@ -267,10 +268,12 @@ func TestAGitPreparationRunsNothingOfTheProject(t *testing.T) {
 		s := seed(t, gitChange{})
 		ran, plain := setUp(t, s, true)
 		s.add(t, map[string]string{"held.txt": "edited\n"})
+		plain("update-index", "--fsmonitor")
 		plain("status")
 		plain("diff")
 		plain("add", "held.txt")
-		plain("commit", "-S", "--allow-empty")
+		plain("commit", "-S", "-m", "signed")
+		plain("commit", "--allow-empty")
 		plain("commit", "--no-edit", "-m", "ours")
 		plain("merge", "theirs")
 		plain("probe")
