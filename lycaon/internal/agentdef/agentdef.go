@@ -11,9 +11,10 @@ import (
 	"sync"
 	"weak"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/skills"
-	"gopkg.in/yaml.v3"
 )
 
 // UnitPrefix is the catalog unit namespace agent definitions load from.
