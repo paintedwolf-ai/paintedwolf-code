@@ -74,8 +74,6 @@ export const TOOL_TITLE_FALLBACKS: Readonly<Record<string, string>> = {
   terminal_send: "Terminal session",
   update_progress: "Update progress",
   view_image: "Image artifact",
-  watch: "Watch conditions",
-  watch_control: "Watch",
   worker_cancel: "Worker",
   workers_insert: "Worker",
   workflow_compose: "Workflow definition",
@@ -177,8 +175,6 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   view_image: ["path"],
   view_video: ["path"],
   wait: ["reason"],
-  watch: [],
-  watch_control: ["handle"],
   wc: ["paths"],
   web_search: ["query", "period"],
   worker_cancel: ["worker", "reason"],
@@ -342,8 +338,6 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   view_image: "View image",
   view_video: "View video",
   wait: "Wait",
-  watch: "Watch",
-  watch_control: "Watch control",
   wc: "Count lines",
   web_search: "Search the web",
   worker_cancel: "Cancel worker",
@@ -435,8 +429,6 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   view_image: "Viewing image…",
   view_video: "Viewing video…",
   wait: "Waiting…",
-  watch: "Setting watch…",
-  watch_control: "Updating watch…",
   wc: "Counting lines…",
   web_search: "Searching…",
   worker_cancel: "Stopping a worker…",
@@ -460,7 +452,6 @@ export const COORDINATOR_INTERNAL_TOOLS: readonly string[] = [
 export const LONG_RUNNING_COORDINATOR_TOOLS: readonly string[] = [
   "command",
   "python",
-  "wait",
   "workers_insert",
 ] as const;
 
@@ -492,12 +483,10 @@ export const WORKER_DISPATCH_TOOLS: readonly string[] = [
 
 /** Tools that read output from a running command handle. */
 export const OUTPUT_READ_TOOLS: readonly string[] = [
-  "command_output",
 ] as const;
 
 /** Tools that wait on host wake conditions. */
 export const WAIT_TOOLS: readonly string[] = [
-  "wait",
 ] as const;
 
 /** Tools whose card status comes from result.action. */
@@ -516,8 +505,6 @@ export const TOOL_WATCH_ROLE = {
 
 export const TOOL_WATCH_ROLES: Readonly<Record<string, ToolWatchRole>> = {
   command: "source",
-  watch: "create",
-  watch_control: "control",
 };
 
 /** Specialized argument-title formatter declared by a tool. */
@@ -537,7 +524,6 @@ export const TOOL_TITLE_FORMATS: Readonly<Record<string, ToolTitleFormat>> = {
   git_compare: "pair",
   page_act: "page_act",
   recall: "recall",
-  wait: "wait",
 };
 
 /** Retired tools their first successor presents, mapped to it. */
@@ -706,8 +692,6 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   view_image: { headline: "viewing images", weight: 1, role: "inspection" },
   view_video: { headline: "viewing videos", weight: 1, role: "inspection" },
   wait: { headline: "waiting", weight: 0, role: "coordination" },
-  watch: { headline: "setting watches", weight: 0, role: "coordination" },
-  watch_control: { headline: "managing watches", weight: 0, role: "coordination" },
   wc: { headline: "checking file metadata", weight: 1, role: "investigation" },
   web_search: { headline: "researching", weight: 3, role: "research" },
   worker_cancel: { headline: "directing workers", weight: 3, role: "coordination" },
