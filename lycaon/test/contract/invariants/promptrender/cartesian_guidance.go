@@ -457,6 +457,7 @@ func renderStructuralGuidanceVariants(
 		{"enrich/overlay-conflict-cause", map[string]any{"cause": "takes_kept_folder", "other": "internal/auth/login.go"}},
 		{"enrich/overlay-conflict-cause", map[string]any{"cause": "in_absent_folder", "other": "internal/auth/login.go"}},
 		{"enrich/overlay-conflict-cause", map[string]any{"cause": "in_no_folder", "other": "internal/auth/login.go"}},
+		{"enrich/overlay-conflict-cause", map[string]any{"cause": "folder_unknown"}},
 		{"enrich/overlay-conflict-cause", map[string]any{"cause": "side_unreadable", "side": "base"}},
 		{"enrich/overlay-conflict-cause", map[string]any{"cause": "side_unreadable", "side": "project"}},
 		{"enrich/overlay-conflict-cause", map[string]any{"cause": "side_unreadable", "side": "worker"}},

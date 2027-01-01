@@ -19,6 +19,7 @@ const (
 	CauseSideTooLarge      checkpoint.ConflictCause = "side_too_large"
 	CauseSideNotText       checkpoint.ConflictCause = "side_not_text"
 	CauseSideEncoding      checkpoint.ConflictCause = "side_encoding"
+	CauseFolderUnknown     checkpoint.ConflictCause = "folder_unknown"
 	CauseNotRegular        checkpoint.ConflictCause = "not_regular"
 	CauseProjectFolderOnly checkpoint.ConflictCause = "project_folder_only"
 	CauseFolderPermissions checkpoint.ConflictCause = "folder_permissions"
