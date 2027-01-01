@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 1043 |
+| OAR host facts | 1044 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 94 |
 | Reader fact families | 7 |
@@ -890,6 +890,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.searched_reworked_text` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `EDIT_DID_NOT_MATCH (copy)` |
 | `paintedwolf.searched_text_differs` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `EDIT_DID_NOT_MATCH (copy)`, `EDIT_OLD_STRING_NOT_FOUND (copy)` |
 | `paintedwolf.secret_after_open_line` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SECRET_REFERENCE_VALUE_UNSAFE (copy)` |
+| `paintedwolf.secret_comparison` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `OUTBOUND_SECRET_DENIED (copy)`, `OUTBOUND_SECRET_SCREEN_FAILED (copy)` |
 | `paintedwolf.secret_expression` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SECRET_VALUE_OPAQUE (copy)` |
 | `paintedwolf.secret_expression_defines` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SECRET_VALUE_OPAQUE (copy)` |
 | `paintedwolf.secret_expression_encoding` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SECRET_VALUE_OPAQUE (copy)` |

@@ -859,6 +859,7 @@ var (
 	KeySearchedReworkedText                     = NewFactKey[[]string]("paintedwolf.searched_reworked_text", oarcore.TypeListString)
 	KeySearchedTextDiffers                      = NewFactKey[[]string]("paintedwolf.searched_text_differs", oarcore.TypeListString)
 	KeySecretAfterOpenLine                      = NewFactKey[bool]("paintedwolf.secret_after_open_line", oarcore.TypeBool)
+	KeySecretComparison                         = NewFactKey[bool]("paintedwolf.secret_comparison", oarcore.TypeBool)
 	KeySecretExpression                         = NewFactKey[string]("paintedwolf.secret_expression", oarcore.TypeString)
 	KeySecretExpressionDefines                  = NewFactKey[bool]("paintedwolf.secret_expression_defines", oarcore.TypeBool)
 	KeySecretExpressionEncoding                 = NewFactKey[bool]("paintedwolf.secret_expression_encoding", oarcore.TypeBool)

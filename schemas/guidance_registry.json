@@ -1756,16 +1756,16 @@
       "summary": "This orchestrate session cannot start the plan writer."
     },
     "OUTBOUND_SECRET_DENIED": {
-      "branch_instruction": "{% if paintedwolf.python_http_request %}Report the blocked request and preserve completed effects.{% else %}Preserve the withheld value; use an authorized redacted request or report the blocked send{% endif %}",
+      "branch_instruction": "{% if paintedwolf.secret_comparison %}Do not compare the value in another way{% else %}{% if paintedwolf.python_http_request %}Report the blocked request and preserve completed effects.{% else %}Preserve the withheld value; use an authorized redacted request or report the blocked send{% endif %}{% endif %}",
       "category": "recoverable",
       "emit": "guard:outbound_secret",
-      "summary": "{% if paintedwolf.python_http_request %}The host withheld the requests payload{% if paintedwolf.host %} from {{ paintedwolf.host }}{% endif %}{% if paintedwolf.rule_id %} after matching {{ paintedwolf.rule_id }}{% endif %}.{% else %}A value matching a secret pattern ({{ paintedwolf.rule_id }}) was detected in outbound {{ paintedwolf.surface }} toward {{ paintedwolf.host }} ({{ paintedwolf.shape }}), so the host did not send it.{% endif %}"
+      "summary": "{% if paintedwolf.secret_comparison %}The command compares a protected value with a text, and the comparison was not allowed. The command stopped there without an answer.{% else %}{% if paintedwolf.python_http_request %}The host withheld the requests payload{% if paintedwolf.host %} from {{ paintedwolf.host }}{% endif %}{% if paintedwolf.rule_id %} after matching {{ paintedwolf.rule_id }}{% endif %}.{% else %}A value matching a secret pattern ({{ paintedwolf.rule_id }}) was detected in outbound {{ paintedwolf.surface }} toward {{ paintedwolf.host }} ({{ paintedwolf.shape }}), so the host did not send it.{% endif %}{% endif %}"
     },
     "OUTBOUND_SECRET_SCREEN_FAILED": {
-      "branch_instruction": "Report the screening fault and preserve the unsent action",
+      "branch_instruction": "{% if paintedwolf.secret_comparison %}Report the screening fault and do not compare the value in another way{% else %}Report the screening fault and preserve the unsent action{% endif %}",
       "category": "recoverable",
       "emit": "guard:outbound_secret",
-      "summary": "{% if paintedwolf.python_http_request %}The host could not screen and authorize the requests payload.{% else %}The outbound {{ paintedwolf.surface }} secret screen failed at {{ paintedwolf.fault_stage }}; the protected send did not proceed.{% endif %}"
+      "summary": "{% if paintedwolf.secret_comparison %}The command compares a protected value with a text, and the secret screen failed at {{ paintedwolf.fault_stage }}. The command stopped there without an answer.{% else %}{% if paintedwolf.python_http_request %}The host could not screen and authorize the requests payload.{% else %}The outbound {{ paintedwolf.surface }} secret screen failed at {{ paintedwolf.fault_stage }}; the protected send did not proceed.{% endif %}{% endif %}"
     },
     "OVERLAY_BASE_MISSING": {
       "branch_instruction": "Preserve the intended dependency; resolve the base or explicitly choose an independent worker on primary before retrying.",
