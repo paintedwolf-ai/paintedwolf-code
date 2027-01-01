@@ -181,8 +181,12 @@ func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.Un
 		toolResult, err = m.completedResult(ctx, item.SessionID, rec)
 	case api.InvocationStatusInterrupted:
 		toolResult, err = m.interruptedResult(ctx, item.SessionID, rec)
-	default:
+	case api.InvocationStatusRejected, api.InvocationStatusError:
 		toolResult = settledRefusalResult(rec, m.storedCode(ctx, item.SessionID, rec.Failure))
+	case api.InvocationStatusRunning:
+		return api.Message{}, fmt.Errorf("receipt %s has not settled", rec.ID)
+	default:
+		return api.Message{}, fmt.Errorf("receipt %s has unknown status %q", rec.ID, rec.Status)
 	}
 	if err != nil {
 		return api.Message{}, err

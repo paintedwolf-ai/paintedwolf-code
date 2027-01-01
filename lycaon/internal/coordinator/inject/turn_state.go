@@ -115,7 +115,8 @@ func addInstructable(occ map[string]any, w map[string]any, state string, changes
 		}
 		known = known && !reads
 	case api.WorkerStateIdle:
-	default:
+	case api.WorkerStatePlanned, api.WorkerStateWaiting, api.WorkerStateWorking,
+		api.WorkerStateAsking, api.WorkerStateRecovering, api.WorkerStateClosed:
 		return
 	}
 	switch {
