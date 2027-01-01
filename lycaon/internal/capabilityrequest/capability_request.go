@@ -335,9 +335,14 @@ func pathProblem(raw any) string {
 func pathProblemFacts(field string, raw any, problem string) map[string]any {
 	data := map[string]any{"field": "capability_request." + field, "path_problem": problem}
 	switch problem {
+	case "not_text", "empty", "characters":
+		data["path_"+problem] = true
+	case "no_folder":
+		data["path_without_folder"] = true
 	case "too_long":
 		data["limit"] = maxCapabilityPathBytes
-	case "characters", "no_folder":
+	}
+	if problem == "characters" || problem == "no_folder" {
 		data["requested_path"] = strings.ToValidUTF8(strings.ReplaceAll(raw.(string), "\x00", `\0`), "?")
 	}
 	return data
