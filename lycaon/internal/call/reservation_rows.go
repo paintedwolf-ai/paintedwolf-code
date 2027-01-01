@@ -87,7 +87,7 @@ func (p ReservationRowPreparer) Prepare(ctx context.Context, _ recordcommits.Com
 	session := handoffSessionID(nil, p.Tool)
 	scope, err := p.Rows.calls.folders(ctx, session, job)
 	if err != nil {
-		return nil, reservationRefusal(requests[0], err)
+		return nil, err
 	}
 	out := make([]json.RawMessage, len(requests))
 	for i, r := range requests {
@@ -128,14 +128,11 @@ func notOwnReservation(r recordrelations.WriteRequest) error {
 	return &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: string(recordrelations.ReasonNotOwnWorker), RowID: requestedPath(r)}
 }
 
-// reservationRefusal makes a decision of the reservations one about its row,
-// under the code that the handoff tools give it. An error that decides nothing
-// stays as it is.
+// reservationRefusal makes a refused path a decision about its row. An error
+// that decides nothing stays as it is.
 func reservationRefusal(r recordrelations.WriteRequest, err error) error {
-	for _, decided := range []error{ErrPathEscape, ErrSessionNotFound} {
-		if errors.Is(err, decided) {
-			return &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: decided.Error(), RowID: requestedPath(r)}
-		}
+	if errors.Is(err, ErrPathEscape) {
+		return &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: string(recordrelations.ReasonPathOutsideFolders), RowID: requestedPath(r)}
 	}
 	return err
 }
