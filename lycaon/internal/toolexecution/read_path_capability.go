@@ -10,6 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 
+	"github.com/lycaon/lycaon/internal/pathrule"
+	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -59,6 +61,7 @@ func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext,
 	}
 	// A single-use approval installs no session grant but covers this open.
 	reviewed.Files.SessionReadPaths = append(slices.Clone(reviewed.Files.SessionReadPaths), path)
+	reviewed.Files.ClosedPlaces = reviewed.Files.ClosedPlaces.Open(path, pathrule.Read)
 	return reviewed, nil
 }
 
@@ -96,7 +99,7 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 		return nil, nil
 	}
 	if result.Denied {
-		return nil, &toolrejection.ToolReject{Code: result.DenyCode, Data: map[string]any{"path": result.DenySubject, "tool": "command"}}
+		return nil, &toolrejection.ToolReject{Code: result.DenyCode, Data: denyRejectData(platform.PolicyContext{ToolName: "command", ProfileID: tc.Identity.Agent}, result)}
 	}
 	if result.Required() {
 		if _, err := e.Approvals.awaitActionApproval(ctx, action, args, tc, result); err != nil {

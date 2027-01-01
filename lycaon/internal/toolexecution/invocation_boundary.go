@@ -188,6 +188,9 @@ func (e *Executor) applyPreInvokeBoundary(
 	if _, err := e.applyPreInvokePolicy(ctx, tool, profileID, inspectArgs, &tc, confReq, boundaryApproved); err != nil {
 		return nil, tc, boundaryApproved, err
 	}
+	if err := e.Boundary.openNamedPlaces(ctx, tool, inspectArgs, &tc, confReq); err != nil {
+		return nil, tc, boundaryApproved, err
+	}
 	return args, tc, boundaryApproved, nil
 }
 

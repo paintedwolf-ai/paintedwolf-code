@@ -367,8 +367,10 @@ func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write
 		if frame := p.context.Host.Databases; frame != nil && frame.Protects(actual) {
 			return DatabasePrivateRefusal(p.context, p.boundary, resolved.DisplayPath)
 		}
-		_, err = ResolveRead(ctx, p.boundary, p.context, authority)
-		return err
+		if _, err := ResolveRead(ctx, p.boundary, p.context, authority); err != nil {
+			return err
+		}
+		return AdmitRuledRead(p.context, actual)
 	}
 	// Entry metadata is admitted at the entry's own address: the held walk
 	// enforces containment, so only read scope applies and a link is never

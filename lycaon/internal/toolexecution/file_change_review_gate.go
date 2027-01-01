@@ -3,11 +3,15 @@ package toolexecution
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/pathgrant"
+	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
+	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -23,6 +27,7 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 		})
 		return classifyPolicy(path)
 	}
+	var ruled ruledReviews
 	return func(ctx context.Context, changes []tools.FileChange) error {
 		if e.Approvals.approvalGate == nil {
 			if err := ctx.Err(); err != nil {
@@ -92,13 +97,14 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 			action.Invocation.NativeCommand = op.Command()
 		}
 		call, _ := ctx.Value(callApprovalsKey{}).(*callApprovals)
-		action.Invocation.CurrentActionReview = call.wholeCallReview(action)
+		closed := pathrule.Close(confReq.PathRules)
+		action.Invocation.CurrentActionReview = ruled.extend(call.wholeCallReview(action), action, closed)
 		result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
 		if err != nil {
 			return err
 		}
 		if result != nil && result.Denied {
-			return &toolrejection.ToolReject{Code: result.DenyCode, Data: map[string]any{"path": result.DenySubject, "tool": tool}}
+			return &toolrejection.ToolReject{Code: result.DenyCode, Data: denyRejectData(platform.PolicyContext{ToolName: tool, ProfileID: tc.Identity.Agent}, result)}
 		}
 		if !result.Required() {
 			return nil
@@ -109,7 +115,75 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 		if e.Approvals.checkpointMgr == nil {
 			return fmt.Errorf("file change approval checkpoints not configured")
 		}
-		_, err = e.Approvals.awaitActionApproval(ctx, action, args, tc, result)
+		if _, err = e.Approvals.awaitActionApproval(ctx, action, args, tc, result); err == nil {
+			ruled.record(action, closed, result)
+		}
 		return err
 	}
+}
+
+// ruledReviews are the approvals one call got for files under a path rule. A
+// later step of the call that changes the same files is not asked about again.
+type ruledReviews struct {
+	mu       sync.Mutex
+	approved map[string]*hitl.ApprovalResult
+}
+
+func (r *ruledReviews) record(action hitl.ProposedAction, closed *pathrule.Closed, result *hitl.ApprovalResult) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, path := range action.Invocation.Files {
+		if _, held := closed.At(path, pathrule.Write); held {
+			if r.approved == nil {
+				r.approved = map[string]*hitl.ApprovalResult{}
+			}
+			r.approved[path] = result
+		}
+	}
+}
+
+// extend adds to review what the person approved for the files of action. A
+// file under a rule that was not on an earlier card leaves review as it is.
+func (r *ruledReviews) extend(review *hitl.CurrentActionReview, action hitl.ProposedAction, closed *pathrule.Closed) *hitl.CurrentActionReview {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.approved) == 0 {
+		return review
+	}
+	held := false
+	extended := hitl.CurrentActionReview{SessionID: action.Scope.SessionID, ActionID: action.Invocation.ActionID, ActionKey: hitl.ActionKeyForCurrentReview(action)}
+	if review != nil {
+		extended = *review
+	}
+	for _, path := range action.Invocation.Files {
+		if _, closedHere := closed.At(path, pathrule.Write); !closedHere {
+			continue
+		}
+		answered := false
+		// An approved folder was approved with what is in it. A rule that holds
+		// for path alone is not among its rules, so the gate still asks.
+		for place := path; ; place = filepath.Dir(place) {
+			if approval := r.approved[place]; approval != nil {
+				answered = true
+				for _, rule := range approval.MatchedRules {
+					if rule.Category == string(hitl.ApprovalGrantCategoryPath) {
+						extended.MatchedRules = append(slices.Clip(extended.MatchedRules), rule)
+					}
+				}
+				extended.Cited = append(slices.Clip(extended.Cited), approval.Decision.Cited...)
+				extended.ReasonSegments = append(slices.Clip(extended.ReasonSegments), approval.Decision.ReasonSegments()...)
+			}
+			if place == filepath.Dir(place) {
+				break
+			}
+		}
+		if !answered {
+			return review
+		}
+		held = true
+	}
+	if !held {
+		return review
+	}
+	return &extended
 }

@@ -1112,3 +1112,10 @@ var generatedCanCallFactKeys = map[string]FactKey[bool]{
 	"can_workflow_advance": KeyCanWorkflowAdvance,
 	"can_write":            KeyCanWrite,
 }
+
+var (
+	KeyLeftOutDenied = NewFactKey[[]string]("paintedwolf.left_out_denied", oarcore.TypeListString)
+	KeyLeftOutAsked  = NewFactKey[[]string]("paintedwolf.left_out_asked", oarcore.TypeListString)
+	KeyLeftOutRules  = NewFactKey[[]string]("paintedwolf.left_out_rules", oarcore.TypeListString)
+	KeyLeftOutMore   = NewFactKey[bool]("paintedwolf.left_out_more", oarcore.TypeBool)
+)

@@ -62,6 +62,9 @@ func (e ExecutionRevisions) CaptureBytes(ctx context.Context, tctx tools.ToolCon
 func (e ExecutionRevisions) captureBytes(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, maxBytes int64) ([]byte, toolcontract.ExecutionRevision, func(), error) {
 	root, rel := revisionLocation(resolved)
 	revision := toolcontract.ExecutionRevision{Role: toolcontract.SourceRevision, Mode: toolcontract.PublishedDiskRevision, Basis: toolcontract.CapturedRevision, RootID: root, Path: rel, Representation: toolcontract.OriginalEncodedBytes}
+	if err := projectpaths.AdmitRuledRead(tctx, resolved.Abs); err != nil {
+		return nil, revision, nil, err
+	}
 	if err := tools.ObserveCommandFileRead(ctx, resolved.Abs); err != nil {
 		return nil, revision, nil, err
 	}
@@ -151,6 +154,9 @@ func isProtectedStreamPath(tctx tools.ToolContext, resolved projectpaths.Resolve
 }
 
 func (e ExecutionRevisions) openWalkedStream(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, catalog *CatalogObservation, maxBytes int64, openFile func() (*os.File, error)) (ExecutionStream, error) {
+	if err := projectpaths.AdmitRuledRead(tctx, resolved.Abs); err != nil {
+		return ExecutionStream{}, err
+	}
 	if err := tools.ObserveCommandFileRead(ctx, resolved.Abs); err != nil {
 		return ExecutionStream{}, err
 	}

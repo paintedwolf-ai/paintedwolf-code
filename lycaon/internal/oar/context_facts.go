@@ -216,6 +216,14 @@ type RefusalsFacts struct {
 	// patterns of those rules.
 	RefusedRulePaths []string
 	RefusedPathRules []string
+	// LeftOutDenied and LeftOutAsked are files that built-in commands did not
+	// read because a path rule denies them or asks first.
+	LeftOutDenied []string
+	LeftOutAsked  []string
+	// LeftOutRules are the patterns of those rules. LeftOutMore reports further
+	// files that are not named.
+	LeftOutRules []string
+	LeftOutMore  bool
 	// RefusedProjectFolders are names project configuration is read through
 	// that nothing prepared elsewhere may take.
 	RefusedProjectFolders []string

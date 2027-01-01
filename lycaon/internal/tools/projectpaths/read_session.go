@@ -120,6 +120,12 @@ func (s *ReadSession) Lstat(resolved Resolved) (fseffect.EntryStat, error) {
 }
 
 func (s *ReadSession) stat(resolved Resolved, follow bool) (fseffect.EntryStat, error) {
+	// Without a boundary the caller has had its sources reviewed.
+	if s.boundary != nil {
+		if err := AdmitRuledRead(s.tctx, resolved.Abs); err != nil {
+			return nil, err
+		}
+	}
 	loc := resolved.EffectLocation()
 	root, err := s.heldRoot(loc.Root)
 	if err != nil {

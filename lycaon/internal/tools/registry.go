@@ -472,7 +472,10 @@ type InvocationFiles struct {
 	// PathGrantsSource queries live path grants for this invocation's session and project.
 	PathGrantsSource func(session, project string) []pathgrant.Path `json:"-"`
 	// PathRules are the path rules that hold for a program of this call.
-	PathRules           []pathrule.Rule
+	PathRules []pathrule.Rule
+	// ClosedPlaces are those rules for the files that the host itself opens,
+	// with what the person approved for this call.
+	ClosedPlaces        *pathrule.Closed
 	PolicyWriteGrants   []confine.ProtectedPathGrant
 	ControlPlanePermits []*confine.ControlPlanePermit
 	FileChangeReview    FileChangeReviewer

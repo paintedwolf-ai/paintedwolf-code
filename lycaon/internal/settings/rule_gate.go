@@ -53,9 +53,9 @@ func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAct
 
 	// Deny rules remain active when prompts are disabled.
 	if rule, ok := denyRuleForLayers(layers, action); ok {
-		return deniedByRules(
-			matchingDenyRules(layers, action), rule, commandTextForAction(action),
-		), nil
+		res := deniedByRules(matchingDenyRules(layers, action), rule, commandTextForAction(action))
+		res.DenySubject = coveredFile(rule, action)
+		return res, nil
 	}
 
 	if promptsDisabled(cfg) {

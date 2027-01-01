@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func canFastResolveCopyTree(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext, source, destination projectpaths.Resolved) bool {
@@ -43,6 +44,9 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 	}
 	if rel, err := filepath.Rel(source.Abs, destination.Abs); err == nil && filepath.IsLocal(rel) {
 		return fmt.Errorf("copy %s: destination is inside the source directory", filepath.ToSlash(pair.To))
+	}
+	if tc, err = reviewRuledTree(ctx, tc, memory, api.SourceChangeOpCreate, source, destination.Abs); err != nil {
+		return err
 	}
 	_, destStatErr := os.Lstat(destination.Abs)
 	destExisted := !os.IsNotExist(destStatErr)

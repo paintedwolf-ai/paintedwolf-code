@@ -451,6 +451,22 @@ func ObserveSnapshotProgramRunning(gc *oar.GuardContext, raised guidance.ToolRes
 	gc.PutRejectData(policycode.SnapshotProgramRunning.String(), raised.FeedbackFor(policycode.SnapshotProgramRunning).Details)
 }
 
+// ObserveLeftOut publishes the files that path rules kept built-in commands from reading.
+func ObserveLeftOut(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil {
+		return
+	}
+	for _, left := range raised.LeftOut {
+		if left.Asks {
+			gc.Refusals.LeftOutAsked = appendUnique(gc.Refusals.LeftOutAsked, left.Path)
+		} else {
+			gc.Refusals.LeftOutDenied = appendUnique(gc.Refusals.LeftOutDenied, left.Path)
+		}
+		gc.Refusals.LeftOutRules = appendUnique(gc.Refusals.LeftOutRules, left.Rule)
+	}
+	gc.Refusals.LeftOutMore = raised.LeftOutMore
+}
+
 // ObserveGrepStoppedFiles publishes a program's stopped grep inputs to
 // post-tool policy.
 func ObserveGrepStoppedFiles(gc *oar.GuardContext, raised guidance.ToolResultFacts) {

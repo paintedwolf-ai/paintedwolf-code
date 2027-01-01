@@ -55,10 +55,20 @@ func actionFiles(action hitl.ProposedAction) []string {
 }
 
 func pathRuleCoversAction(rule ApprovalRule, action hitl.ProposedAction) bool {
+	return coveredFile(rule, action) != ""
+}
+
+// coveredFile is the first file of the action that a path rule covers.
+func coveredFile(rule ApprovalRule, action hitl.ProposedAction) string {
+	if rule.Category != ApprovalCategoryPath {
+		return ""
+	}
 	folders := pathrule.FoldersIn(action.Scope.Folders, action.Scope.ProjectDir)
-	return slices.ContainsFunc(actionFiles(action), func(path string) bool {
-		return pathrule.Covers(rule.Pattern, folders, path)
-	})
+	files := actionFiles(action)
+	if i := slices.IndexFunc(files, func(path string) bool { return pathrule.Covers(rule.Pattern, folders, path) }); i >= 0 {
+		return files[i]
+	}
+	return ""
 }
 
 // PathRules are the path rules that hold for the programs of an action. Ask
