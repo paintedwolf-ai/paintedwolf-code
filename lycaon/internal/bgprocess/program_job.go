@@ -2,6 +2,7 @@ package bgprocess
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -138,6 +139,11 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		if settled.ActivityState != "" {
 			failed = settled.ActivityState != api.CommandActivityStateCompleted || err != nil
 		}
+		failure := hostcmd.ExecFailureOf(err)
+		if runCtx.Err() != nil && onlyCanceled(err) {
+			// Only a stop cancels a job, and the termination reason tells of it.
+			failure = nil
+		}
 		cancel(nil)
 		finishedAt := settled.FinishedAt
 		if finishedAt.IsZero() {
@@ -145,7 +151,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		}
 		settleCtx := context.WithoutCancel(ctx)
 		r.Output.settle(settleCtx, proc, jobExit{
-			code: exitCode, failed: failed, stopCode: settled.ProgramStop.Code, failure: hostcmd.ExecFailureOf(err), at: finishedAt,
+			code: exitCode, failed: failed, stopCode: settled.ProgramStop.Code, failure: failure, at: finishedAt,
 			observation: settled.Observation, returned: settled.EndReturned,
 			byItself: err == nil && settled.ActivityState == api.CommandActivityStateCompleted,
 			publish: func() {
@@ -170,6 +176,16 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		close(proc.done)
 	}()
 	return handle, nil
+}
+
+// onlyCanceled reports that err is a cancellation with no other error beside it.
+func onlyCanceled(err error) bool {
+	for ; err != nil; err = errors.Unwrap(err) {
+		if err == context.Canceled { //nolint:errorlint // A match inside a joined error hides the one beside it.
+			return true
+		}
+	}
+	return false
 }
 
 // Wait blocks until the handle settles or ctx ends, then returns its exit state.
