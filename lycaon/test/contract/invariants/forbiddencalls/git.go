@@ -246,9 +246,8 @@ func leftmostIsStringConstant(e ast.Expr) bool {
 }
 
 var gitListingStreams = []invariants.Invariant{{
-	// Unbounded Git listing commands must stream through gitexec.RunLines,
-	// gitexec.RunRecords, or gitexec.RunTo rather than buffered gitexec.Run.
-	Name: "git-listing-commands-stream-output",
+	Name:  "git-listing-commands-stream-output",
+	Claim: "A Git command whose output grows with the repository is read as a stream, because gitexec.Run cuts output at a limit.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/gitexec", "Run"),
 		invariants.Func("internal/gitexec", "RunLines"),
@@ -280,7 +279,7 @@ var gitListingStreams = []invariants.Invariant{{
 					}
 					checked++
 					if reason := forbiddenBufferedGitListing(tokens); reason != "" {
-						r.ReportAt(call.Pos(), "%s must stream via gitexec.RunLines, gitexec.RunRecords, or gitexec.RunTo", reason)
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s must stream via gitexec.RunLines, gitexec.RunRecords, or gitexec.RunTo", reason)
 					}
 				}, gitRun)
 			})

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -75,8 +76,7 @@ func TestLargeWorkerRepositorySurvivesUpdateAndBackup(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "store.db")
-	database, err := db.Open(dbPath)
-	testutil.FailErr(t, "open source", err)
+	database := testdbfixture.OpenPath(t, dbPath)
 	const files = 24000
 	commit := seedCheckpointedWorker(t, database, root, files)
 	testutil.FailErr(t, "stamp older application", db.New(database).UpsertStoreMeta(ctx, db.UpsertStoreMetaParams{Key: "app_version", Value: "0.0.1"}))
@@ -103,7 +103,7 @@ func TestLargeWorkerRepositorySurvivesUpdateAndBackup(t *testing.T) {
 	verify("the source", root)
 
 	runtime := &Runtime{logger: slog.Default()}
-	database, err = runtime.openUpgradeableStore(ctx, dbPath)
+	database, err := runtime.openUpgradeableStore(ctx, dbPath)
 	testutil.FailErr(t, "start after the application update", err)
 	defer database.Close()
 
@@ -137,16 +137,14 @@ func TestStartAfterUpdateSeparatesDamageFromAnUnreadCheckpoint(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			dbPath := filepath.Join(root, "store.db")
-			database, err := db.Open(dbPath)
-			testutil.FailErr(t, "open store", err)
-			defer database.Close()
+			database := testdbfixture.OpenPath(t, dbPath)
 			seedCheckpointedWorker(t, database, root, 1)
 			pending := filepath.Join(root, db.UpgradeRecoveryDirName, "pending.json")
 			testutil.FailErr(t, "create recovery folder", os.MkdirAll(filepath.Dir(pending), 0o700))
 			testutil.FailErr(t, "mark the update unfinished", os.WriteFile(pending, []byte("{}"), 0o600))
 			testutil.FailErr(t, "spoil manifest", tc.spoil(filepath.Join(root, "worker-recovery", "checkpoints", "checkpoints", "cp-1", "manifest.json")))
 
-			err = (&Runtime{logger: slog.Default()}).prepareUpgradeReadiness(t.Context(), database, dbPath)
+			err := (&Runtime{logger: slog.Default()}).prepareUpgradeReadiness(t.Context(), database, dbPath)
 			var refused *db.StoreIncompatibleError
 			if !errors.As(recoveryStateFailure(err, db.SchemaVersion, "test"), &refused) || refused.Reason != tc.reason {
 				t.Fatalf("start failed with %v, want reason %v", err, tc.reason)
