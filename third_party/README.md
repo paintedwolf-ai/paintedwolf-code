@@ -103,6 +103,13 @@ The Dockerfile scanner ends a heredoc only at a line that is exactly its word,
 after tabs alone for `<<-`, as Docker does, and needs a word after `<<`. The
 original scanner ends it at any line that starts with the word.
 
+A missing token that is hidden stays in the tree when it is all its parent has: in
+Kotlin `val x = }` was read without a fault before. Beside other children it is a
+separator that only the grammar asks for, and is left out.
+
+The Kotlin scanner ends no statement at a line comment that a call chain goes on
+after (`// c` and then `.map`), as the newest original does.
+
 JSON, PowerShell and Dart are at newer commits of their grammars than in the
 release (`grammars/languages.lock`): JSON reads `1e+10`, PowerShell reads
 `--name=value`, a bare `--` and `&` at the end of a pipeline, Dart reads

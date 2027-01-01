@@ -25,3 +25,8 @@ class Store<T : Any>(private val rows: List<T>, var total: Int = 3) : Shape {
     companion object { const val LIMIT = 3; fun <T : Any> of(vararg r: T) = Store(r.toList()) }
 }
 fun Point.area(): Int = x * (y ?: 1)
+val chain = listOf(1)
+    // doubled
+    .map { it * 2 }
+    // c
+    ?: emptyList()
