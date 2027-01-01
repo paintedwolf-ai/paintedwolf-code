@@ -332,6 +332,40 @@ func TestWriteRootBrokerReadsScratchFromTheAsk(t *testing.T) {
 	}
 }
 
+// A rule that denies also holds in the folders of the chat itself. It is never
+// turned into a question, since no answer opens it.
+func TestADenyRuleHoldsForReadsInTheChatsOwnFolders(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", cfg)
+	rule := settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: "notes", Effect: settings.ApprovalEffectDeny}
+	rules := filepath.Join(t.TempDir(), "approvals.yaml")
+	testutil.FailErr(t, "write rules", os.WriteFile(rules, []byte("rules:\n  - {category: path, pattern: notes, effect: deny}\n"), 0o600))
+	store, err := settings.NewApprovalStoreAt(rules)
+	testutil.FailErr(t, "open approvals", err)
+	broker := &WriteRootCheckpointBroker{
+		Store:       testutil.StandaloneChats{},
+		Checkpoints: unusedWriteRootCheckpoints{t: t},
+		ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(),
+		Authority:   settings.NewRuleApprovalGate(store, settingstest.EmptySources()),
+		Rule: func(_ context.Context, _ hitl.ActionScope, path string) (settings.ApprovalRule, bool) {
+			return rule, filepath.Base(path) == rule.Pattern
+		},
+	}
+	scratch, output := enginepaths.SessionScratchUnder(cfg, "chat-own"), filepath.Join(cfg, "outputs", "chat-own")
+	for _, folder := range []string{scratch, output} {
+		for name, denied := range map[string]bool{"notes": true, "other": false} {
+			got, err := broker.AuthorizeRead(t.Context(), command.SandboxReadPathAsk{
+				SessionID: "chat-own", ToolName: "command", ProposedReadPath: filepath.Join(folder, name),
+				SessionScratchRoot: scratch, SessionOutputRoot: output,
+			})
+			testutil.FailErr(t, "authorize "+name, err)
+			if got.Raised || got.Authorized == denied || denied != (got.DenialCause == isolation.PathDenialApprovalRule) {
+				t.Errorf("read of %s: %+v, want denied by the rule = %v without a card", filepath.Join(folder, name), got, denied)
+			}
+		}
+	}
+}
+
 func TestWriteRootAndReadPathBrokerResults(t *testing.T) {
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "NewApprovalStoreAt", err)

@@ -170,7 +170,10 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	}
 	projectDir := strings.TrimSpace(in.ProjectDir)
 	// What the person protects counts before any folder the call may use.
-	call := hitl.ActionScope{ProjectID: in.ProjectID, ProjectDir: projectDir, Folders: in.Folders, SessionID: invokingSessionID, RootSessionID: rootSessionID}
+	call := hitl.ActionScope{
+		ProjectID: in.ProjectID, ProjectDir: projectDir, Folders: in.Folders, SessionID: invokingSessionID, RootSessionID: rootSessionID,
+		SessionScratchRoot: in.SessionScratchRoot, SessionOutputRoot: in.SessionOutputRoot,
+	}
 	var userRules []gate.UserRule
 	var approvalMatches []hitl.ApprovalRuleMatch
 	if rule, matched := b.pathRule(ctx, call, proposed); matched {
