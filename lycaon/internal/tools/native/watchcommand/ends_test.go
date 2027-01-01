@@ -4,12 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"path/filepath"
-	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -152,6 +146,9 @@ func (w *endingWatch) take(t *testing.T, res WaitResult, err error) bool {
 		if reject == nil || reject.Code != policycode.WaitHandleDrained && reject.Code != policycode.CommandOperandInvalid {
 			t.Fatalf("a wait ends with %v", err)
 		}
+		if stored := w.storedReason(t); reject.Code == policycode.WaitHandleDrained && reject.Data["watch_end"] != string(stored) {
+			t.Fatalf("a wait says that the subscription ended for %v, want %s", reject.Data["watch_end"], stored)
+		}
 		return false
 	}
 	if res.Envelope == nil {
@@ -239,47 +236,6 @@ func watchEnds() []watchEnd {
 	}
 }
 
-// declaredEndReasons reads the reasons from their declaration, so that a new one
-// needs its end in the table.
-func declaredEndReasons(t *testing.T) map[queryengine.TerminalReason]bool {
-	t.Helper()
-	paths, err := filepath.Glob(filepath.Join("..", "..", "..", "watch", "queryengine", "*.go"))
-	testutil.FailErr(t, "list the engine's files", err)
-	declared := map[queryengine.TerminalReason]bool{}
-	for _, path := range paths {
-		if strings.HasSuffix(path, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
-		testutil.FailErr(t, "read "+path, err)
-		for _, declaration := range file.Decls {
-			group, ok := declaration.(*ast.GenDecl)
-			if !ok || group.Tok != token.CONST {
-				continue
-			}
-			for _, spec := range group.Specs {
-				value := spec.(*ast.ValueSpec)
-				if kind, ok := value.Type.(*ast.Ident); !ok || kind.Name != "TerminalReason" {
-					continue
-				}
-				for i, name := range value.Names {
-					literal, ok := value.Values[i].(*ast.BasicLit)
-					if !ok {
-						t.Fatalf("%s is not declared as a literal", name.Name)
-					}
-					reason, err := strconv.Unquote(literal.Value)
-					testutil.FailErr(t, "read "+name.Name, err)
-					declared[queryengine.TerminalReason(reason)] = true
-				}
-			}
-		}
-	}
-	if len(declared) == 0 {
-		t.Fatal("no end reason is declared")
-	}
-	return declared
-}
-
 // storedReason returns the reason that the store keeps, or "" without a row.
 func (w *endingWatch) storedReason(t *testing.T) (reason queryengine.TerminalReason) {
 	t.Helper()
@@ -299,7 +255,10 @@ func TestEveryEndOfASubscriptionEndsEveryWaitOnIt(t *testing.T) {
 		res WaitResult
 		err error
 	}
-	missing := declaredEndReasons(t)
+	missing := map[queryengine.TerminalReason]bool{}
+	for _, reason := range queryengine.AllTerminalReasonValues() {
+		missing[reason] = true
+	}
 	for _, end := range watchEnds() {
 		delete(missing, end.reason)
 		for waiters := range 3 {
