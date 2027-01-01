@@ -64,6 +64,9 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 		},
 		Applied: func(record recordcommits.Record) { noteWrites(tc.Effects.Out, record) },
 		Ended:   func(record recordcommits.Record) { noteEnd(tc.Effects.Out, record) },
+		Unmatched: func(id string, relation recordrelations.Name, form recordrelations.WriteFormKind) {
+			noteRowWrites(tc.Effects.Out, guidance.RowWrites{Relation: relation, Write: id, Unmatched: form})
+		},
 		OnOutcomeNotices: func(res recordcommits.CallOutcomeNoticesResult) {
 			attachOutcomeNotices(tc, res)
 		},
@@ -82,8 +85,41 @@ func noteWrites(out *tools.ToolInvocationOut, record recordcommits.Record) {
 	if out == nil {
 		return
 	}
+	countRows(out, record.Key, "commit", record.CommitOutcome)
+	if !record.Changed() {
+		return
+	}
 	noteRows(out, record.CommitRequests, record.CommitOutcome)
 	notePlanProgress(out, record)
+}
+
+// countRows states how many rows of each relation one part of a commit changed
+// and how many already held what was asked for.
+func countRows(out *tools.ToolInvocationOut, key recordcommits.Key, half string, part *recordcommits.Outcome) {
+	if part == nil || part.Status != recordcommits.StatusApplied && part.Status != recordcommits.StatusUnchanged {
+		return
+	}
+	var counts []guidance.RowWrites
+	for _, row := range part.Rows {
+		i := slices.IndexFunc(counts, func(c guidance.RowWrites) bool { return c.Relation == row.Relation })
+		if i < 0 {
+			i = len(counts)
+			counts = append(counts, guidance.RowWrites{Relation: row.Relation, Write: fmt.Sprintf("%s/%d/%s", key.OperationID, key.Position, half)})
+		}
+		if row.Changed {
+			counts[i].Changed++
+		} else {
+			counts[i].Same++
+		}
+	}
+	noteRowWrites(out, counts...)
+}
+
+func noteRowWrites(out *tools.ToolInvocationOut, writes ...guidance.RowWrites) {
+	if out == nil {
+		return
+	}
+	out.WithLock(func(out *tools.ToolInvocationOut) { out.Facts = out.Facts.WithRowWrites(writes...) })
 }
 
 // noteRows states which relations one part of a commit wrote in, and by which
@@ -108,6 +144,7 @@ func noteEnd(out *tools.ToolInvocationOut, record recordcommits.Record) {
 	if out == nil || part == nil || part.Status != recordcommits.StatusApplied {
 		return
 	}
+	countRows(out, record.Key, "end", part)
 	noteRows(out, record.EndRequests, part)
 	for i, request := range record.EndRequests {
 		if request.Turn == recordrelations.TurnContinues || i >= len(part.Rows) {
@@ -118,8 +155,8 @@ func noteEnd(out *tools.ToolInvocationOut, record recordcommits.Record) {
 	}
 }
 
-// notePlanProgress states what a commit did for the plan, as update_progress
-// states it for its own call.
+// notePlanProgress states what a commit did for the plan, for the
+// turn that follows.
 func notePlanProgress(out *tools.ToolInvocationOut, record recordcommits.Record) {
 	if record.CommitOutcome == nil {
 		return

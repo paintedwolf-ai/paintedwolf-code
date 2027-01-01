@@ -74,11 +74,24 @@
 #               where say otherwise; each (or or_each) is the argument with one row
 #               per element, clear the one that replaces all rows, and prefix
 #               what stands before the number of a row that where finds
+# row_counts    what every result says of the rows a call wrote: {relation} with the
+#               count changed, and the count that already held the values asked for
+# unmatched     what every result says of a statement that succeeded and wrote no
+#               row: change is an UPDATE or DELETE, and {query} reads the rows
+#               there are; add is an INSERT from a query without rows
 # Every entry states either fields or reader.
 
 owners: [findings, progress, sessions]
 
 outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
+
+row_counts:
+  changed: "`{relation}`: {count} changed"
+  same: "`{relation}`: {count} already held what you asked for"
+
+unmatched:
+  change: '`{form} {relation}` found no row to change, so nothing changed. This shows the rows there are: `{query}`'
+  add: '`INSERT INTO {relation}` added nothing: its SELECT found no row.'
 
 relations:
   git_commits:

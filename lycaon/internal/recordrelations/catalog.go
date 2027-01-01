@@ -243,6 +243,8 @@ type Catalog struct {
 	// OutcomeNoticesUnknown is told when the outcomes of written records cannot
 	// be read.
 	OutcomeNoticesUnknown string         `yaml:"outcome_notices_unknown"`
+	RowCounts             RowCountText   `yaml:"row_counts"`
+	Unmatched             UnmatchedText  `yaml:"unmatched"`
 	Relations             map[Name]Entry `yaml:"relations"`
 }
 
@@ -255,6 +257,11 @@ func Load() (Catalog, error) {
 	c, err := Parse(data)
 	if err == nil && strings.TrimSpace(c.OutcomeNoticesUnknown) == "" {
 		err = errors.New("record relations: outcome_notices_unknown has no words")
+	}
+	for _, text := range []string{c.RowCounts.Changed, c.RowCounts.Same, c.Unmatched.Change, c.Unmatched.Add} {
+		if err == nil && strings.TrimSpace(text) == "" {
+			err = errors.New("record relations: row_counts or unmatched has no words")
+		}
 	}
 	return c, err
 }

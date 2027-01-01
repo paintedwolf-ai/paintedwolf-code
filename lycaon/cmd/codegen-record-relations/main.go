@@ -72,7 +72,7 @@ func run(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	body, err := render(relations, tables, types, queryTables, catalog.OutcomeNoticesUnknown)
+	body, err := render(relations, tables, types, queryTables, catalog)
 	if err != nil {
 		return err
 	}
@@ -261,7 +261,7 @@ func kinds(values []recordrelations.Kind) string {
 	return strings.Replace(strs(names), "[]string", "[]Kind", 1)
 }
 
-func render(relations []recordrelations.Relation, tables map[recordrelations.Name]recordrelations.Table, types map[string]map[string]columnType, queryTables []recordrelations.QueryTable, outcomeNoticesUnknown string) ([]byte, error) {
+func render(relations []recordrelations.Relation, tables map[recordrelations.Name]recordrelations.Table, types map[string]map[string]columnType, queryTables []recordrelations.QueryTable, catalog recordrelations.Catalog) ([]byte, error) {
 	importSet := map[string]bool{}
 	hasRowValidation := false
 	for _, r := range relations {
@@ -305,7 +305,9 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 		fmt.Fprintf(&b, "\t{Name: %q, Database: %q},\n", t.Name, t.Database)
 	}
 	b.WriteString("}\n\n// OutcomeNoticesUnknown is told when the outcomes of written records cannot be read.\n")
-	fmt.Fprintf(&b, "const OutcomeNoticesUnknown = %q\n\n", outcomeNoticesUnknown)
+	fmt.Fprintf(&b, "const OutcomeNoticesUnknown = %q\n\n", catalog.OutcomeNoticesUnknown)
+	fmt.Fprintf(&b, "var rowCountText = RowCountText{Changed: %q, Same: %q}\n\n", catalog.RowCounts.Changed, catalog.RowCounts.Same)
+	fmt.Fprintf(&b, "var unmatchedText = UnmatchedText{Change: %q, Add: %q}\n\n", catalog.Unmatched.Change, catalog.Unmatched.Add)
 	b.WriteString("var compiled = []Relation{\n")
 	for _, r := range relations {
 		reads, pattern, watchSuffix := "", "", ""
