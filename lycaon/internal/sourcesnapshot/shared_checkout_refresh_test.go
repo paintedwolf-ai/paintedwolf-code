@@ -219,7 +219,7 @@ func TestDuplicateDemandDuringRepairIncompleteWatcherAndReread(t *testing.T) {
 		reasons = append(reasons, ev.Reason)
 		phases = append(phases, ev.Phase)
 	}
-	for _, want := range []SurveyReason{SurveyIncompleteWatcher, SurveyNoCoveredHead, SurveyExplicitVerifyContent} {
+	for _, want := range []SurveyReason{SurveyUnwatched, SurveyMomentUnproven, SurveyNoCoveredHead, SurveyExplicitVerifyContent} {
 		if !slices.Contains(reasons, want) {
 			t.Fatalf("observed reasons %v missing %q", reasons, want)
 		}

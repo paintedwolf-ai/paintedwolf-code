@@ -21,6 +21,9 @@ func TestCompleteWatchVouchesWithoutLimitOnlyWhenProven(t *testing.T) {
 		{name: "stream that cannot prove delivery", control: func(root string) {
 			repochangetest.ControlStream(t, root, repochange.SettleUnproven)
 		}},
+		{name: "stream that proves delivery", control: func(root string) {
+			repochangetest.ControlStream(t, root, repochange.SettleQuiet)
+		}, proven: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()

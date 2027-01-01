@@ -33,6 +33,9 @@ func TestAFileThatNeverHoldsStillIsNeverExact(t *testing.T) {
 					rested, err := store.Ensure(t.Context(), req)
 					testutil.FailErr(t, "capture the file at rest", err)
 
+					if fromSurvey > 1 {
+						promiseNothing(store)
+					}
 					surveys, attempts := 0, 0
 					moves := status == repochange.SettleQuiet
 					if moves {

@@ -168,9 +168,6 @@ func TestIndexFindsChangesAnUnprovenWatchDropped(t *testing.T) {
 }
 
 func TestIndexTrustsAProvenWatchPastTheInterval(t *testing.T) {
-	if !repochange.PlatformBarrierOrdered {
-		t.Skip("no watch proves its delivery on this platform")
-	}
 	f := watchSilentRoot(t, repochange.SettleQuiet)
 	waitIndex(t, f.catalog, f.root)
 	f.awaitPasses(t)

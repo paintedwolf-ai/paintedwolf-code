@@ -97,8 +97,10 @@ func surveyedTree(t *testing.T) (root, outside string) {
 	return root, outside
 }
 
-// One survey of a tree at rest is enough where no watcher vouches for it. An
-// edit after the survey began, at whatever point of the walk, is in the capture.
+// One survey of a tree at rest is enough where no watcher vouches for it. An edit
+// during the survey either brings a second one, which has it, or came after the
+// survey was done with the place, and then the capture is the tree before it. The
+// next capture has it in any case.
 func TestOneSurveyProvesATreeAtRestAndNoOther(t *testing.T) {
 	type moment string
 	const before, first, late moment = "before the capture", "as the survey begins", "after the last folder but the root"
@@ -117,7 +119,7 @@ func TestOneSurveyProvesATreeAtRestAndNoOther(t *testing.T) {
 					return snap
 				}
 				repochangetest.Settle(t, root)
-				capture()
+				start := entryPaths(t, store, capture())
 				once := sync.OnceFunc(func() { edit(t, root, outside) })
 				if when == before {
 					once()
@@ -135,14 +137,23 @@ func TestOneSurveyProvesATreeAtRestAndNoOther(t *testing.T) {
 					}
 				}
 				got := entryPaths(t, store, capture())
-				if when == before != (surveys == 1) {
+				if when == before && surveys != 1 || when == first && surveys == 1 {
 					t.Errorf("%d surveys", surveys)
 				}
+				store.onSurvey, store.onFolder = nil, nil
 				fresh := openSnapshotStore(t)
 				want, err := fresh.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Verify: VerifyReread})
 				testutil.FailErr(t, "read the tree afresh", err)
-				if want := entryPaths(t, fresh, want); !maps.Equal(got, want) {
-					t.Errorf("capture = %v, want what is on disk, %v", got, want)
+				now := entryPaths(t, fresh, want)
+				if when == late && surveys == 1 {
+					if !maps.Equal(got, start) {
+						t.Errorf("capture = %v, want the tree as the survey began, %v", got, start)
+					}
+				} else if !maps.Equal(got, now) {
+					t.Errorf("capture = %v, want what is on disk, %v", got, now)
+				}
+				if next := entryPaths(t, store, capture()); !maps.Equal(next, now) {
+					t.Errorf("next capture = %v, want what is on disk, %v", next, now)
 				}
 			})
 		}
