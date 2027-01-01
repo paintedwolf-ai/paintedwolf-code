@@ -52,8 +52,8 @@ type writtenFile struct {
 	before Before
 	after  string
 	report Report
-	// named is set when the file, as this write left it, has something to name.
-	named bool
+	// quiet is set when the writes left only older faults away from what changed.
+	quiet bool
 	// unheld is set when the texts were over the bound and dropped.
 	unheld bool
 }
@@ -68,7 +68,7 @@ func Check(ctx context.Context, path string, before Before, after string) Checke
 	file := writtenFile{path: path, report: report}
 	if report.Status == StatusBroken {
 		file.before, file.after = before, after
-		file.named = len(file.places(ctx)) > 0
+		file.quiet = len(file.places(ctx)) == 0
 	}
 	return Checked{step{path: path, kind: stepWrote, file: file}}
 }
@@ -108,28 +108,29 @@ func (w *Written) add(item step) {
 		w.steps[last] = item
 		return
 	}
-	if item.kind == stepWrote && item.file.report.Status == StatusBroken && w.full(item.path) {
-		report := Report{Status: StatusClean, Language: item.file.report.Language}
-		if item.file.named {
-			report.Status = StatusBroken
-		}
-		item.file = writtenFile{path: item.path, report: report, unheld: item.file.named}
+	if item.kind == stepWrote && item.file.report.Status == StatusBroken && w.full(item.file) {
+		report := Report{Status: StatusBroken, Language: item.file.report.Language}
+		item.file = writtenFile{path: item.path, report: report, quiet: item.file.quiet, unheld: true}
 	}
 	w.steps = append(w.steps, item)
 }
 
-// full reports whether the texts of path would be over the bound. Files that
+// full reports whether the texts of next would be over the bound. Files that
 // were repaired or removed since are not held, and one that is held stays so.
-func (w *Written) full(path string) bool {
+// Quiet files are counted apart, so that they never displace one with a finding.
+func (w *Written) full(next writtenFile) bool {
 	if len(w.steps) < maxHeldFiles {
 		return false
 	}
 	count := 0
 	for _, file := range w.left() {
-		if file.report.Status == StatusBroken && !file.unheld {
-			if file.path == path {
-				return false
-			}
+		if file.report.Status != StatusBroken || file.unheld {
+			continue
+		}
+		if file.path == next.path && (next.quiet || !file.quiet) {
+			return false
+		}
+		if file.quiet == next.quiet {
 			count++
 		}
 	}
@@ -137,11 +138,11 @@ func (w *Written) full(path string) bool {
 }
 
 // continued joins two writes of one file: what the call changed runs from the
-// text before the first. A write that left no fault starts over, and so does one
-// in another language.
+// text before the first. A write starts over after one that left no fault, one in
+// another language, and a quiet one whose texts were dropped.
 func continued(earlier, next writtenFile) writtenFile {
-	if earlier.report.Status == StatusBroken && next.report.Status == StatusBroken && earlier.report.Language == next.report.Language {
-		next.before, next.unheld = earlier.before, next.unheld || earlier.unheld
+	if earlier.report.Status == StatusBroken && next.report.Status == StatusBroken && earlier.report.Language == next.report.Language && !(earlier.quiet && earlier.unheld) {
+		next.before, next.unheld, next.quiet = earlier.before, next.unheld || earlier.unheld, next.quiet && earlier.quiet
 	}
 	return next
 }
@@ -178,6 +179,6 @@ func (w *Written) left() []writtenFile {
 		}
 	}
 	return slices.DeleteFunc(files, func(file writtenFile) bool {
-		return file.report.Status == StatusClean || file.report.Status == StatusUnsupported
+		return file.report.Status == StatusClean || file.report.Status == StatusUnsupported || file.quiet && file.unheld
 	})
 }

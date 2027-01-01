@@ -166,15 +166,20 @@ func TestOnlyFilesWithAFindingAreLeftOut(t *testing.T) {
 		if facts := written.Findings(t.Context(), strings.Clone); facts != nil {
 			t.Errorf("%s: findings = %v, want none", name, facts)
 		}
-		written = Written{}
+		// A step of its own breaks a file, and a later one edits it elsewhere.
+		var first, later Written
+		first.Wrote(Check(t.Context(), "first.go", Before{}, brokenA))
+		first.Merge(written)
 		for i := range maxHeldFiles + 3 {
-			each(&written, fmt.Sprintf("f%02d.go", i))
+			each(&first, fmt.Sprintf("g%02d.go", i))
 		}
-		written.Wrote(Check(t.Context(), "last.go", Before{}, brokenA))
-		facts := written.Findings(t.Context(), strings.Clone)
+		later.Wrote(Check(t.Context(), "first.go", older, brokenA+"// note\n"))
+		later.Wrote(Check(t.Context(), "last.go", Before{}, brokenA))
+		first.Merge(later)
+		facts := first.Findings(t.Context(), strings.Clone)
 		found, _ := facts["syntax_found"].([]string)
-		if name != "older" && !slices.Equal(found, []string{"last.go"}) || name == "older" && facts["syntax_files_left_out"] != 1 {
-			t.Errorf("%s: findings = %v, want the last file", name, facts)
+		if !slices.Equal(found, []string{"first.go", "last.go"}) || facts["syntax_files_left_out"] != nil {
+			t.Errorf("%s: findings = %v, want the first and the last file", name, facts)
 		}
 	}
 }
