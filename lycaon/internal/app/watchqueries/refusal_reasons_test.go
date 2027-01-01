@@ -46,6 +46,8 @@ func TestEveryQueryRefusalHasARealProducer(t *testing.T) {
 		watchcommand.QuerySinceUnsupported:      occurrences("SELECT date FROM calendar WHERE time = '09:00'", sqlshape.SinceRetained, map[string]any{"watch_since_options": nil}),
 		watchcommand.QueryOccurrenceShape:       occurrences("SELECT seq FROM events WHERE kind = 'decision_opened' ORDER BY seq", "", nil),
 		watchcommand.QueryOrderSensitive:        ask("SELECT group_concat(id) FROM tasks WHERE kind = 'worker'", map[string]any{"watch_function": "group_concat"}),
+		watchcommand.QuerySubqueryRows:          ask("SELECT (SELECT id FROM tasks WHERE kind = 'worker')", map[string]any{"watch_column": "id"}),
+		watchcommand.QueryUnreadRows:            ask("SELECT count(*) FROM (tasks a JOIN tasks b ON a.id = b.id) WHERE a.kind = 'worker' AND b.kind = 'worker'", nil),
 		watchcommand.QueryUnprovable:            ask("SELECT date(id) FROM tasks WHERE kind = 'worker'", map[string]any{"watch_function": "date"}),
 		watchcommand.QueryUnstableOrder:         {sqlshape.AnalyzeRequest{SQL: "SELECT id FROM tasks WHERE kind = 'worker' ORDER BY state LIMIT 1", Mode: sqlshape.ModeChange}, nil},
 		watchcommand.QueryTransitionKey:         {sqlshape.AnalyzeRequest{SQL: "SELECT id FROM tasks WHERE kind = 'worker'", Mode: sqlshape.ModeChange, Keys: []string{"state"}}, map[string]any{"watch_column": "state"}},

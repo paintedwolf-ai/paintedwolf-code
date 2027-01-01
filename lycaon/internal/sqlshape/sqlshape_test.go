@@ -614,7 +614,7 @@ func TestAResultMayNotDependOnWhichRowIsReadFirst(t *testing.T) {
 			facts.Reads = append(facts.Reads, AuthorizerRead{Schema: "main", Relation: "process_details", Column: "id"})
 		}
 		_, ref := Analyze(AnalyzeRequest{SQL: statement, Mode: ModeSatisfied}, testCatalog(), facts)
-		if (ref != nil) != refused || ref != nil && ref.Reason != RefusalOrderSensitive {
+		if (ref != nil) != refused || ref != nil && ref.Reason != RefusalOrderSensitive && ref.Reason != RefusalSubqueryRows {
 			t.Errorf("%s gives %+v, want refused=%t", statement, ref, refused)
 		}
 	}
@@ -630,8 +630,8 @@ func TestAStatementOutsideTheStrictGrammarIsRefusedForItsOwnReason(t *testing.T)
 		with + "SELECT id FROM f WHERE id IN (SELECT id FROM f LIMIT date('now') > 1)": {Reason: RefusalClockDependent, Function: "date"},
 		"SELECT rank() OVER (ORDER BY state > date('now')) FROM scan_findings":         {Reason: RefusalClockDependent, Function: "date"},
 		"SELECT *, count(*) FROM scan_findings GROUP BY 1":                             {Reason: RefusalOrderSensitive, Relation: "scan_findings", Column: "id"},
-		"SELECT (SELECT state FROM scan_findings)":                                     {Reason: RefusalOrderSensitive, Column: "state"},
-		"SELECT count(*) FROM (scan_findings f JOIN scan_findings g ON g.id = f.id)":   {Reason: RefusalUnprovable, Function: "count"},
+		"SELECT (SELECT state FROM scan_findings)":                                     {Reason: RefusalSubqueryRows, Column: "state"},
+		"SELECT count(*) FROM (scan_findings f JOIN scan_findings g ON g.id = f.id)":   {Reason: RefusalUnreadRows},
 	} {
 		_, ref := Analyze(AnalyzeRequest{SQL: statement, Mode: ModeSatisfied}, testCatalog(),
 			AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}}})

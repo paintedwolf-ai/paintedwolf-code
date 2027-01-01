@@ -60,6 +60,8 @@ func queryRefusals() map[watchcommand.QueryRefusal][]sqlshape.Refusal {
 		watchcommand.QuerySinceUnsupported:      {{Reason: sqlshape.RefusalSinceUnsupported, Relation: relation, SinceOptions: []sqlshape.Since{sqlshape.SinceStart}}},
 		watchcommand.QueryOccurrenceShape:       {{Reason: sqlshape.RefusalOccurrenceShape}},
 		watchcommand.QueryOrderSensitive:        {{Reason: sqlshape.RefusalOrderSensitive}, {Reason: sqlshape.RefusalOrderSensitive, Column: column}, {Reason: sqlshape.RefusalOrderSensitive, Function: function}},
+		watchcommand.QuerySubqueryRows:          {{Reason: sqlshape.RefusalSubqueryRows}, {Reason: sqlshape.RefusalSubqueryRows, Column: column}},
+		watchcommand.QueryUnreadRows:            {{Reason: sqlshape.RefusalUnreadRows}},
 		watchcommand.QueryUnprovable:            {{Reason: sqlshape.RefusalUnprovable}, {Reason: sqlshape.RefusalUnprovable, Function: function}},
 		watchcommand.QueryUnstableOrder:         {{Reason: sqlshape.RefusalUnstableOrder}},
 		watchcommand.QueryTransitionKey:         {{Reason: sqlshape.RefusalTransitionKey}, {Reason: sqlshape.RefusalTransitionKey, Column: column}},

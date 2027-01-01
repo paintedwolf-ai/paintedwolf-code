@@ -142,6 +142,10 @@ const (
 	RefusalSinceUnsupported      RefusalReason = "since_unsupported"
 	RefusalOccurrenceShape       RefusalReason = "occurrence_shape"
 	RefusalOrderSensitive        RefusalReason = "order_sensitive"
+	// RefusalSubqueryRows refuses a subquery used as one value that can have several rows.
+	RefusalSubqueryRows RefusalReason = "subquery_rows"
+	// RefusalUnreadRows refuses a statement whose rows cannot be read here.
+	RefusalUnreadRows RefusalReason = "unread_rows"
 	RefusalUnprovable            RefusalReason = "unprovable"
 	RefusalNondeterministic      RefusalReason = "nondeterministic"
 	RefusalUnstableOrder         RefusalReason = "unstable_order"
@@ -183,6 +187,8 @@ var refusalPrecedence = []RefusalReason{
 	RefusalSinceUnsupported,
 	RefusalOccurrenceShape,
 	RefusalOrderSensitive,
+	RefusalSubqueryRows,
+	RefusalUnreadRows,
 	RefusalUnprovable,
 	RefusalNondeterministic,
 	RefusalUnstableOrder,

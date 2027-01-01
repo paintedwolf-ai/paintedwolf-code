@@ -18,7 +18,7 @@ fix: '{{ paintedwolf.reason_fix }}'
 instead: Do not assume that the query is being watched
 x-paintedwolf-reasons:
   fact: paintedwolf.rejection_reason
-  values: [invalid_sql, unknown_object, unknown_database, filter_required, query_fails, writes, no_change_source, relation_history, relation_feeds_delivery, relation_host_operation, relation_withheld, relation_undeclared, kind_required, column_not_applicable, target_unbound, snapshot_scoped_id, undeclared_function, nondeterministic, clock_dependent, time_shape, calendar_shape, never_due, occurrence_source, since_unsupported, occurrence_shape, order_sensitive, unprovable, unstable_order, transition_key, parameters, other] # codegen:WatchQueryRefusal.unwatchable
+  values: [invalid_sql, unknown_object, unknown_database, filter_required, query_fails, writes, no_change_source, relation_history, relation_feeds_delivery, relation_host_operation, relation_withheld, relation_undeclared, kind_required, column_not_applicable, target_unbound, snapshot_scoped_id, undeclared_function, nondeterministic, clock_dependent, time_shape, calendar_shape, never_due, occurrence_source, since_unsupported, occurrence_shape, order_sensitive, subquery_rows, unread_rows, unprovable, unstable_order, transition_key, parameters, other] # codegen:WatchQueryRefusal.unwatchable
   words:
     invalid_sql:
       cause: 'The query is not valid SQL.'
@@ -98,6 +98,12 @@ x-paintedwolf-reasons:
     order_sensitive:
       cause: '{% if paintedwolf.watch_function %}The result of {{ paintedwolf.watch_function }}{% else %}{% if paintedwolf.watch_column %}The value of {{ paintedwolf.watch_column }}{% else %}A value of the result{% endif %}{% endif %} depends on the order in which the rows are read, and that order can change while the records stay the same.'
       fix: '{% if paintedwolf.watch_function %}Order the rows that {{ paintedwolf.watch_function }} reads by columns that name each row, or use count, min or max in a plain SELECT.{% else %}{% if paintedwolf.watch_column %}Add {{ paintedwolf.watch_column }} to GROUP BY, or show its min or max.{% else %}Show only columns that GROUP BY names, and count, min or max of the others.{% endif %}{% endif %}'
+    subquery_rows:
+      cause: 'A nested SELECT used as one value can have several rows, and the one that gives the value can change while the records stay the same.'
+      fix: '{% if paintedwolf.watch_column %}Show the min or max of {{ paintedwolf.watch_column }} in the nested SELECT, or order it by columns that together name each row.{% else %}Show a count, min or max in the nested SELECT, or order it by columns that together name each row.{% endif %}'
+    unread_rows:
+      cause: 'The host cannot tell whether the order in which the rows are read changes the result of this query.'
+      fix: 'Use a simpler form: join tables without parentheses, and put a nested SELECT only after FROM, IN or EXISTS.'
     unprovable:
       cause: '{% if paintedwolf.watch_function %}The arguments of {{ paintedwolf.watch_function }} are not fixed times and changes of them, so the host cannot tell whether its result stays the same.{% else %}A watch by --key or --on updated, or one that reads a time, needs a simpler query than this one.{% endif %}'
       fix: '{% if paintedwolf.watch_function %}Give {{ paintedwolf.watch_function }} a fixed time and fixed modifiers such as ''+1 day''.{% else %}Use one SELECT without WITH, UNION, CASE, a window function or a nested SELECT that gives a value.{% endif %}'
@@ -294,6 +300,22 @@ x-paintedwolf-scenarios:
     vars:
       reason: order_sensitive
       watch_function: random
+      profile: coordinator
+      tool: command
+  - id: subquery_rows
+    vars:
+      reason: subquery_rows
+      profile: coordinator
+      tool: command
+  - id: subquery_rows_watch_column
+    vars:
+      reason: subquery_rows
+      watch_column: task_id
+      profile: coordinator
+      tool: command
+  - id: unread_rows
+    vars:
+      reason: unread_rows
       profile: coordinator
       tool: command
   - id: unprovable

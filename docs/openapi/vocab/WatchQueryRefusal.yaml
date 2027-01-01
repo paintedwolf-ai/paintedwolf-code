@@ -91,6 +91,12 @@ values:
   - id: order_sensitive
     comment: is a value that depends on which row is read first.
     groups: [unwatchable]
+  - id: subquery_rows
+    comment: is a nested SELECT used as one value that can have several rows.
+    groups: [unwatchable]
+  - id: unread_rows
+    comment: is a statement in a form that the host cannot check for the order of its rows.
+    groups: [unwatchable]
   - id: unprovable
     comment: is a query that the host cannot follow far enough.
     groups: [unwatchable]

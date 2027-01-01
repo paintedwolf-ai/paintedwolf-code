@@ -45,12 +45,12 @@ func checkFullSQLRows(tokens []Token, specs map[string]RelationSpec, rc *refusal
 		called := i+1 < len(tokens) && tokens[i+1].Raw == "("
 		spec, known := LookupFunction(tok.Value)
 		switch {
-		case tok.Kind == TokIdent && tok.Upper == "ROWS", known && called && spec.OrderSensitive:
+		case known && called && spec.OrderSensitive:
 			rc.add(Refusal{Reason: RefusalOrderSensitive, Function: spec.Name})
-		case tok.Kind == TokIdent && (tok.Upper == "GROUP" || tok.Upper == "HAVING"), known && called && spec.Aggregate:
-			rc.add(Refusal{Reason: RefusalUnprovable, Function: spec.Name})
+		case tok.Kind == TokIdent && slices.Contains([]string{"GROUP", "HAVING", "ROWS"}, tok.Upper), known && called && spec.Aggregate:
+			rc.add(Refusal{Reason: RefusalUnreadRows})
 		case tok.Upper == "SELECT" && i > 1 && tokens[i-1].Raw == "(" && !slices.Contains([]string{"FROM", "JOIN", "IN", "EXISTS", "AS", "MATERIALIZED"}, tokens[i-2].Upper):
-			rc.add(Refusal{Reason: RefusalUnprovable})
+			rc.add(Refusal{Reason: RefusalUnreadRows})
 		}
 	}
 }
@@ -101,7 +101,7 @@ func checkQueryRows(query *QueryAST, value bool, around map[string]RelationSpec,
 	}
 	result := queryResult(query, specs)
 	if value && !result.OneRow && !firstRowIsCertain(query, specs) {
-		refusal := Refusal{Reason: RefusalOrderSensitive}
+		refusal := Refusal{Reason: RefusalSubqueryRows}
 		if c, ok := query.Branches[0].Columns[0].Expr.(ColumnRef); ok {
 			refusal.Column = c.Column
 		}
