@@ -259,17 +259,16 @@ func PromptSource(sess *api.Session, task *api.WorkerTask) (string, toolcontract
 	return root, toolcontract.PythonSource{Worker: true, OnBranch: root != "", ReadOnly: !task.EffectiveScope().IsWrite()}
 }
 
-// CheckWorkerScope refuses a change of path when the round only reads.
+// CheckWorkerScope refuses a change of path when the round only reads, when the store
+// has no job for it, or when that job could not be read.
 func (m *Service) CheckWorkerScope(ctx context.Context, tctx tools.ToolContext, path string) error {
-	if m == nil || m.tasks == nil || strings.TrimSpace(tctx.Identity.WorkerJobID) == "" {
+	jobID := strings.TrimSpace(tctx.Identity.WorkerJobID)
+	if m == nil || m.tasks == nil || jobID == "" {
 		return nil
 	}
-	task, ok, err := m.tasks.ReadTask(ctx, tctx.Identity.WorkerJobID)
+	task, err := m.readTask(ctx, jobID)
 	if err != nil {
-		return fmt.Errorf("read worker job scope: %w", err)
-	}
-	if !ok {
-		return nil
+		return err
 	}
 	scope := task.EffectiveScope()
 	if scope.IsWrite() {

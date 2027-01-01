@@ -287,8 +287,12 @@ func TestWorkerWriteReservesThePathAsWrittenAndRefusesReadScopedMutation(t *test
 		t.Fatalf("read worker changed touch/reservation err=%v calls=%+v", err, calls)
 	}
 	jobs.readErr = errors.New("job unreadable")
-	if err := service.CheckWorkerScope(t.Context(), ctx, "other.txt"); !errors.Is(err, jobs.readErr) || len(calls.paths) != 2 || len(service.Touches.Paths("job")) != 1 {
+	if err := service.CheckWorkerScope(t.Context(), ctx, "other.txt"); !errors.Is(err, jobs.readErr) || errors.Is(err, ErrTaskUnavailable) || len(calls.paths) != 2 || len(service.Touches.Paths("job")) != 1 {
 		t.Fatalf("a worker of unknown scope wrote: err=%v calls=%+v", err, calls)
+	}
+	jobs.task, jobs.readErr = nil, nil
+	if err := service.CheckWorkerScope(t.Context(), ctx, "other.txt"); !errors.Is(err, ErrTaskUnavailable) {
+		t.Fatalf("a worker without a job wrote: %v", err)
 	}
 }
 
