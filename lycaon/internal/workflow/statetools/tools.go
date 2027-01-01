@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -17,6 +18,8 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow/toolguard"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+var proposalLog = observability.LazyComponent("workflow_start")
 
 // StateToolDeps holds dependencies for state_start.
 type StateToolDeps struct {
@@ -56,11 +59,18 @@ func runStateStartTool(ctx context.Context, deps StateToolDeps, args map[string]
 	run, err := deps.Starts.Start(ctx, tctx.Identity.SessionID, req)
 	if err != nil {
 		if errors.Is(err, runstate.ErrWorkflowStartRequiresHumanApproval) {
-			_ = deps.Scaffold.NoteWorkflowStartProposal(ctx, tctx.Identity.SessionID, req.WorkflowID, req.WorkflowVersion)
-			return "", &toolrejection.ToolReject{
+			reject := &toolrejection.ToolReject{
 				Code: policycode.WorkflowStartRequiresHumanApproval,
 				Data: map[string]any{"workflow_id": req.WorkflowID},
 			}
+			if err := deps.Scaffold.NoteWorkflowStartProposal(ctx, tctx.Identity.SessionID, req.WorkflowID, req.WorkflowVersion); err != nil {
+				if ctx.Err() != nil {
+					return "", err
+				}
+				reject.Data["proposal_not_stored"] = true
+				proposalLog.Warn("workflow proposal not stored", "session", tctx.Identity.SessionID, "workflow", req.WorkflowID, "error", err)
+			}
+			return "", reject
 		}
 		return "", err
 	}

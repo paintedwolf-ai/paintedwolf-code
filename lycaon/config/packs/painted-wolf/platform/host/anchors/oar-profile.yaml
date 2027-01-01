@@ -3053,6 +3053,10 @@ host_facts:
    type: bool
    observation: True when a later round of the worker has not settled.
    diagnostic: true
+ - name: paintedwolf.proposal_not_stored
+   type: bool
+   observation: True when the host could not store the workflow proposal that this call made.
+   diagnostic: true
  - name: paintedwolf.promotion_in_flight
    type: bool
    observation: True when a promotion or recovery is in flight on the named result's lineage.
