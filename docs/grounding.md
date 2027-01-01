@@ -38,7 +38,7 @@ Excerpts must match one contiguous span of the cited observation. Each worker ro
 
 ## Evidence-grounded prose
 
-A coordinator's speech is Markdown with citations inline where each claim is made. Citations make observations verifiable by the reader; they do not certify the answer. One form per kind: `[read#3:42-58]` for a handle and range, `[internal/a.go:42]` for a path and line, `[RFC 9110](https://example.test/spec)` for an observed URL, `[auth.go](internal/auth.go#L42)` for a workspace link, `[artifact:<uuid>]` to present a visual artifact. The parser owns the full grammar.
+A coordinator's speech is Markdown with citations inline where each claim is made. Citations make observations verifiable by the reader; they do not certify the answer. One form per kind: `[read#3:42-58]` for a handle and range, `[internal/a.go:42]` for a path and line, `[RFC 9110](https://example.test/spec)` for an observed URL, `[auth.go](internal/auth.go#L42)` for a workspace link, `[artifact:<uuid>]` to present a visual artifact. A link to the reader's own machine is an address to open, not a citation: it needs no observation and supports no claim. The parser owns the full grammar.
 
 A bracket counts as a citation only on a structural signal, so ordinary prose stays prose and code is literal. Narrative text is advisory: a path mentioned outside a citation never creates an observation.
 

@@ -32,6 +32,7 @@ const citationRepairKeyField = "citation_repair_key"
 func CloseoutRepairHintData(roots evidence.CitationRoots, draft CloseoutDraft, resolved DraftCitationResolution, ev CloseoutEvidence, offenders []string) map[string]any {
 	data := draftHintData(offenders, ev.Ledger)
 	links := linkableURLs(ev.Ledger)
+	citationID, linkID, linkURL := "", "", ""
 	outcomes := make(map[int]OccurrenceResolution, len(resolved.Occurrences))
 	for _, outcome := range resolved.Occurrences {
 		outcomes[outcome.OccurrenceIndex] = outcome
@@ -72,11 +73,11 @@ func CloseoutRepairHintData(roots evidence.CitationRoots, draft CloseoutDraft, r
 				if occurrence.Link.Form == citationmd.LinkAutolink {
 					target["address"] = occurrence.Link.Destination
 				}
-				if _, named := data["link_directive"]; !named && len(links) > 0 {
-					data["link_directive"], data["link_directive_url"] = occurrence.RepairID, links[0]
+				if linkID == "" && len(links) > 0 {
+					linkID, linkURL = occurrence.RepairID, links[0]
 				}
-			} else if _, named := data["citation_directive"]; !named {
-				data["citation_directive"] = occurrence.RepairID
+			} else if citationID == "" {
+				citationID = occurrence.RepairID
 			}
 			targets = append(targets, target)
 		case occurrence.Owner != DraftFieldSynthesis:
@@ -84,6 +85,9 @@ func CloseoutRepairHintData(roots evidence.CitationRoots, draft CloseoutDraft, r
 		}
 	}
 	data["repair_targets"] = targets
+	data["citation_directive"], data["link_directive"], data["link_directive_url"] = citationID, linkID, linkURL
+	data["narrative_changed"] = false
+	data["repair_observations"] = ""
 	data["document_citation_targets"] = document
 	data["retained_document"] = ReportDocumentFence(draft)
 	if choices := citationRepairObservations(roots, ev.Ledger, rejected); len(choices) > 0 {
