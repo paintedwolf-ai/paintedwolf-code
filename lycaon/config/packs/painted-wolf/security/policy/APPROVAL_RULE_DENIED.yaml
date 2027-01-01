@@ -13,7 +13,7 @@ message: Approval rule denied this action
 what: >-
   {% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}This {{ tool }} call{% endif %} was refused by an approval rule before it ran.
 cause: >-
-  {% if paintedwolf.rule_unit_id %}Rule `{{ paintedwolf.rule_unit_id }}`{% if paintedwolf.rule_pack_id %} from pack `{{ paintedwolf.rule_pack_id }}`{% endif %}{% if paintedwolf.rule_scope %} ({{ paintedwolf.rule_scope }} scope){% endif %} matches {{ paintedwolf.rule_category }} `{{ paintedwolf.rule_pattern }}` with effect deny.{% elif paintedwolf.rule_pattern %}The {{ paintedwolf.rule_category }} rule `{{ paintedwolf.rule_pattern }}` in the approval settings denies it.{% else %}An approval rule denied this action.{% endif %}{% if paintedwolf.path %} The rule covers `{{ paintedwolf.path }}`.{% endif %}
+  {% if paintedwolf.rule_unit_id %}Rule `{{ paintedwolf.rule_unit_id }}`{% if paintedwolf.rule_pack_id %} from pack `{{ paintedwolf.rule_pack_id }}`{% endif %}{% if paintedwolf.rule_scope %} ({{ paintedwolf.rule_scope }} scope){% endif %} matches {{ paintedwolf.rule_category }} `{{ paintedwolf.rule_pattern }}` with effect deny.{% else %}{% if paintedwolf.rule_pattern %}The {{ paintedwolf.rule_category }} rule `{{ paintedwolf.rule_pattern }}` in the approval settings denies it.{% else %}An approval rule denied this action.{% endif %}{% endif %}{% if paintedwolf.path %} The rule covers `{{ paintedwolf.path }}`.{% endif %}
 why: >-
   A deny is enforcement, not a question. There is no card and no grant that clears it — the person who installed the rule decided this action does not run here.
 fix: >-
