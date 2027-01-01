@@ -34,6 +34,8 @@ type RootDependentOverlay struct {
 	// given up with the folder, and Worker names it to the person who decides that.
 	Unreadable bool   `json:"unreadable,omitempty"`
 	Worker     string `json:"worker,omitempty"`
+	// Landing marks changes whose landing has begun and not ended.
+	Landing bool `json:"-"`
 }
 
 // RootDependentSession is a busy or preparing coordinator session bound to a project or root.
@@ -445,7 +447,8 @@ func undecidedChanges(ctx context.Context, lister Workers, projectID string, bou
 		}
 		if overlay.Unreadable {
 			overlay.Worker = cmp.Or(task.WorkerName, task.ID)
-		} else if task.Status != api.WorkerStatusComplete || task.MergeStatus != api.WorkerMergeStatusPending ||
+		} else if overlay.Landing = task.MergeStatus == api.WorkerMergeStatusApplying; task.Status != api.WorkerStatusComplete ||
+			!overlay.Landing && task.MergeStatus != api.WorkerMergeStatusPending ||
 			!task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
 			continue
 		}

@@ -454,7 +454,7 @@ func ValidateWorkerMergeStatus(status WorkerMergeStatus) error {
 func (t WorkerTask) HasUnreadableChange() bool {
 	return t.Status.IsTerminal() &&
 		t.WorkspaceKind == WorkerWorkspaceKindUnreadable &&
-		(t.MergeStatusUnreadable || t.MergeStatus.IsUnclaimed())
+		(t.MergeStatusUnreadable || t.MergeStatus.IsInFlight())
 }
 
 // WorkerTaskOverlayOpen reports write workers whose branch changes are not yet on primary.

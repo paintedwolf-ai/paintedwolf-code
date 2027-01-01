@@ -78,7 +78,7 @@ func (s *SQLStore) casInTx(ctx context.Context, jobID string, mutate func(q *db.
 		if !won {
 			return nil
 		}
-		return s.emitJobTx(ctx, tx, jobID)
+		return s.enqueueReadableJobEventTx(ctx, tx, jobID)
 	})
 	return won && err == nil, err
 }
@@ -89,6 +89,6 @@ func (s *SQLStore) mutateInTx(ctx context.Context, jobID string, mutate func(q *
 		if err := mutate(q); err != nil {
 			return err
 		}
-		return s.emitJobTx(ctx, tx, jobID)
+		return s.enqueueReadableJobEventTx(ctx, tx, jobID)
 	})
 }

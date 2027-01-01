@@ -104,13 +104,13 @@ func TestConfirmedRemovalGivesUpUnreadableChanges(t *testing.T) {
 	}
 }
 
-func TestDiscardUnreadableRefusesReadableChanges(t *testing.T) {
+func TestGiveUpChangesRefusesReadableChanges(t *testing.T) {
 	f := newLayeredWorkerFixture(t, nil)
 	task := f.claim(t)
 	job := f.completeWithChange(t, task, func() {
 		testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(task.WorkspaceRoot, "main.go"), []byte("package changed\n"), 0o644))
 	})
-	if err := newMergeServiceForFixture(t, f).DiscardUnreadable(t.Context(), "", job.ID); err == nil {
+	if err := newMergeServiceForFixture(t, f).GiveUpChanges(t.Context(), "", job.ID); err == nil {
 		t.Fatal("discarded changes that can still be read and decided")
 	}
 	if got, ok := f.queue.reads.Get(job.ID); !ok || got.MergeStatus != api.WorkerMergeStatusPending {

@@ -166,6 +166,6 @@ type GroundingHook interface {
 type OverlayPromoter interface {
 	PromoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (api.WorkerMergeResult, error)
 	RejectOverlay(ctx context.Context, sessionID, overlayID, reason string) (api.OverlayRejectOutcome, error)
-	DiscardUnreadable(ctx context.Context, sessionID, jobID string) error
+	GiveUpChanges(ctx context.Context, sessionID, jobID string) error
 	RebaseChildren(ctx context.Context, sessionID, parentOverlayID string) ([]api.OverlayRebaseOutcome, error)
 }
