@@ -97,9 +97,10 @@ func (f *rowsFixture) admission(call string) recordcommits.Admission {
 		return map[string]recordcommits.Preparer{workersService: WorkerRowPreparer{Rows: f.rows, Tool: f.toolContext(call)}}, nil
 	}}
 	if f.asked != nil {
-		admission.Approve = func(ctx context.Context, _ []recordrelations.WriteRequest, answered func(context.Context, string) error) error {
+		admission.Approve = func(ctx context.Context, _ []recordrelations.WriteRequest, answered recordcommits.Answered) error {
 			f.asked()
-			return answered(ctx, "approval")
+			_, err := answered(ctx, "approval")
+			return err
 		}
 	}
 	return admission

@@ -69,6 +69,10 @@ type Proposal struct {
 	waited bool
 }
 
+// Answered notes the approval that a person resolved and returns the requests,
+// prepared again for the state the host is in by then.
+type Answered func(ctx context.Context, approvalID string) ([]recordrelations.WriteRequest, error)
+
 // Admission decides one commit by what the host's state is now. The store asks
 // it before the commit and again after any wait, so it keeps what a person has
 // already answered. A typed refusal refuses the commit.
@@ -76,8 +80,9 @@ type Admission struct {
 	// Admit judges the requests and returns the preparers of their services.
 	Admit func(ctx context.Context, requests []recordrelations.WriteRequest) (map[string]Preparer, error)
 	// Approve reviews the prepared requests and may wait for a person. It calls
-	// answered with each approval that a person resolved, before it judges by it.
-	Approve func(ctx context.Context, requests []recordrelations.WriteRequest, answered func(ctx context.Context, approvalID string) error) error
+	// answered with each approval that a person resolved, and judges the requests
+	// that this returns.
+	Approve func(ctx context.Context, requests []recordrelations.WriteRequest, answered Answered) error
 }
 
 // Requests returns a copy of the proposal's requests for the approval to show.
@@ -129,10 +134,12 @@ func (p *Proposal) settle(ctx context.Context) (asked bool, err error) {
 		return false, err
 	}
 	var changed error
-	err = p.admit.Approve(ctx, p.Requests(), func(ctx context.Context, approvalID string) error {
+	err = p.admit.Approve(ctx, p.Requests(), func(ctx context.Context, approvalID string) ([]recordrelations.WriteRequest, error) {
 		p.commit.Approval, asked = approvalID, true
-		changed = p.prepare(ctx)
-		return changed
+		if changed = p.prepare(ctx); changed != nil {
+			return nil, changed
+		}
+		return p.Requests(), nil
 	})
 	if changed != nil {
 		return asked, changed

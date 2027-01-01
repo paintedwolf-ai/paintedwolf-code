@@ -426,7 +426,7 @@ func TestTextAWriteReturnsIsReadLikeASelect(t *testing.T) {
 // approvedBy admits every commit and lets decide approve it.
 func approvedBy(decide func([]recordrelations.WriteRequest) error) func() recordcommits.Admission {
 	return func() recordcommits.Admission {
-		return recordcommits.Admission{Approve: func(_ context.Context, requests []recordrelations.WriteRequest, _ func(context.Context, string) error) error {
+		return recordcommits.Admission{Approve: func(_ context.Context, requests []recordrelations.WriteRequest, _ recordcommits.Answered) error {
 			return decide(requests)
 		}}
 	}
