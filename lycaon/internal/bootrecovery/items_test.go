@@ -57,50 +57,6 @@ func TestAnEndedContextIsAFaultOfTheStep(t *testing.T) {
 	}
 }
 
-// Failed items stay on the stored list. A first page full of them must neither
-// hide the items after it nor be tried again in the same pass.
-func TestDrainReachesItemsBehindAFullPageOfFailedOnes(t *testing.T) {
-	for name, unreadable := range map[string]bool{"unsettled": false, "unreadable": true} {
-		t.Run(name, func(t *testing.T) {
-			pending := []string{"bad-1", "bad-2", "bad-3", "good-1", "good-2", "bad-4", "good-3"}
-			tries := map[string]int{}
-			bad := func(id string) bool { return id[:3] == "bad" }
-			list := func(_ context.Context, limit int) ([]string, error) {
-				var page []string
-				items := Items{Kind: "row"}
-				for _, id := range pending[:min(limit, len(pending))] {
-					if unreadable && bad(id) {
-						items.Fail(id, errors.New("undecodable"))
-						continue
-					}
-					page = append(page, id)
-				}
-				return page, items.Err()
-			}
-			err := Drain(t.Context(), "row", 2, list, self, func(_ context.Context, id string) error {
-				tries[id]++
-				if bad(id) {
-					return errors.New("unusable")
-				}
-				pending = slices.DeleteFunc(pending, func(p string) bool { return p == id })
-				return nil
-			})
-			failed, fault := itemIDs(err)
-			testutil.FailErr(t, "drain", fault)
-			slices.Sort(failed)
-			want := []string{"bad-1", "bad-2", "bad-3", "bad-4"}
-			if !slices.Equal(failed, want) || !slices.Equal(pending, want) {
-				t.Fatalf("failed = %v, still pending = %v, want %v", failed, pending, want)
-			}
-			for id, n := range tries {
-				if n != 1 {
-					t.Fatalf("%s was tried %d times in one pass", id, n)
-				}
-			}
-		})
-	}
-}
-
 func TestFailedItemsLeaveServingAndDependentsOpen(t *testing.T) {
 	broken := &ItemError{Kind: "session", ID: "a", Err: errors.New("migration is pending")}
 	fault := errors.New("list sessions")

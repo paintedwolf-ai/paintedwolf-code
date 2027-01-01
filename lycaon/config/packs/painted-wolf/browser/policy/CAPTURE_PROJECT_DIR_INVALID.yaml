@@ -13,7 +13,7 @@ what: The host could not resolve project_dir {{ paintedwolf.path }} to an absolu
 cause: Directory normalization failed for the session folder.
 why: Static serve needs a concrete directory under an attached folder.
 fix: Check the supplied directory path — bare relative paths resolve in the session folder, or start with a folder variable ($name/path); retry with an existing accessible directory.
-instead: Branch on Code CAPTURE_PROJECT_DIR_INVALID; fix project_dir
+instead: Fix project_dir
 x-paintedwolf-scenarios:
   - id: default
     vars:

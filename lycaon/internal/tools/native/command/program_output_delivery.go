@@ -168,7 +168,7 @@ func buildProgramOutcome(programID string, projection invocation.ProgramProjecti
 	var settledProcesses int
 	if run.tc.Effects.Out != nil {
 		run.tc.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
-			settledProcesses = o.Facts.Confine.SettledProcesses
+			settledProcesses = o.Facts.Confine.Settled.Count
 		})
 	}
 	out, err := projectProgramOutcome(programID, projection)
@@ -480,7 +480,6 @@ func (r *ProgramRuntime) recordProgramStreamDelivery(ctx context.Context, run *p
 	}
 	if window.Stream == "stdout" {
 		settleRecordProvenance(run, resolved.Mappings, creditedRecords)
-		commitProgramWindows(ctx, r.SourceObserver, run, program, window.Ref, output.ranges)
 	}
 	if output.spill != nil {
 		if limit := captureprojection.ScreeningLimit(output.spill.Failure); limit != nil {

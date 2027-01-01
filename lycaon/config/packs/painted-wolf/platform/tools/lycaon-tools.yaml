@@ -8,11 +8,6 @@ tools:
   # state_start workflow run proposal
   - state_start
 
-  # handoff_* sibling worker coordination (parent session plane)
-  - handoff_reserve
-  - handoff_release
-  - handoff_release_all
-
   # scan_* host security scans and drill-down
   - scan_pack
   - scan_list

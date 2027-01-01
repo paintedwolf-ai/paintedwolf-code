@@ -23,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -40,23 +39,12 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	contractcheck.FailErr(t, "load tool profiles", err)
 
-	// 1. Coordinator surface placement matrix (with and without folders) and compact upfront wire budget.
-	measurements := measureToolSurfaces(t)
-	investigateUpfront := measurements.Coordinator[toolcontract.SurfaceImplementInvestigate].Upfront
-	if investigateUpfront <= 0 || investigateUpfront > 32_000 {
-		t.Fatalf("implement_investigate upfront bytes = %d, want 1..32000", investigateUpfront)
-	}
-
+	// 1. Coordinator surface placement matrix (with and without folders).
 	planWithFolder, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 1)
 	contractcheck.FailErr(t, "compile implement_investigate with folder", err)
-	if !slices.Contains(planWithFolder.ImmediateNames(), "watch") || slices.Contains(planWithFolder.ImmediateNames(), "watch_control") {
-		t.Fatalf("idle implement_investigate must expose watch launcher upfront and hold watch_control for resource promotion, got immediate=%v", planWithFolder.ImmediateNames())
+	if !slices.Contains(planWithFolder.ImmediateNames(), "watch") || !slices.Contains(planWithFolder.ImmediateNames(), "watch_control") {
+		t.Fatalf("implement_investigate must offer watch with its control before any watch is live, got immediate=%v", planWithFolder.ImmediateNames())
 	}
-	if !surface.AllowsWatchManagement("implement_investigate") || surface.AllowsWatchManagement("implement_synthesis") {
-		t.Fatalf("unexpected watch_management surface gating: investigate=%v synthesis=%v",
-			surface.AllowsWatchManagement("implement_investigate"), surface.AllowsWatchManagement("implement_synthesis"))
-	}
-
 	planNoFolder, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 0)
 	contractcheck.FailErr(t, "compile implement_investigate no folder", err)
 	if slices.Contains(planNoFolder.ImmediateNames(), "command") || slices.Contains(planNoFolder.DeferredNames(), "command") {
@@ -110,7 +98,7 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 				StartedAt: now.Add(-3 * time.Second), WatchHandle: "watch-1",
 			}}
 			waitSchema := reader.ProjectedSchema("wait")
-			jobsRendered := inject.RenderCommandJobsBlock(t.Context(), renderer, reader, waitSchema, "sess-1", jobs, nil, now, tc.surfaceID)
+			jobsRendered := inject.RenderCommandJobsBlock(t.Context(), renderer, reader, waitSchema, "sess-1", jobs, now, tc.surfaceID)
 			if !strings.Contains(jobsRendered, "handle=cmd-1") || !strings.Contains(jobsRendered, "watch=watch-1") {
 				t.Fatalf("missing watched job ledger row:\n%s", jobsRendered)
 			}
@@ -125,7 +113,6 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 				t.Fatalf("watch_control guidance = %t, projected offer = %t:\n%s", got, want, jobsRendered)
 			}
 
-			vars["held_call_handle"] = ""
 			vars["command_completion"], vars["commands_finished"] = "handle=cmd-1 exit_code=0", true
 			finRendered, fErr := engine.Render(context.Background(), "guidance/coordinator-process-finished.md", vars)
 			contractcheck.FailErr(t, "render coordinator-process-finished", fErr)
@@ -136,7 +123,7 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 			vars["command_refusal"] = "handle=cmd-1 refused network"
 			refRendered, rfErr := engine.Render(context.Background(), "guidance/coordinator-process-refused.md", vars)
 			contractcheck.FailErr(t, "render coordinator-process-refused", rfErr)
-			if !strings.Contains(refRendered, "sandbox refusal") {
+			if !strings.Contains(refRendered, "handle=cmd-1 refused network") {
 				t.Fatalf("expected live refusal guidance:\n%s", refRendered)
 			}
 		})

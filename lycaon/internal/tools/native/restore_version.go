@@ -62,9 +62,6 @@ func (t *RestoreVersionTool) Run(ctx context.Context, args map[string]any, tctx 
 	if err := assertProfileWriteScope(ctx, t.Boundary, tctx, path, "restore_version"); err != nil {
 		return "", writeScopeReject(ctx, t.Boundary, tctx, path, tctx.ProfileID(), "restore_version", err)
 	}
-	if err := beforeWorkerMutation(ctx, tctx, path); err != nil {
-		return "", err
-	}
 
 	resolved, err := projectpaths.ResolveWrite(ctx, t.Boundary, tctx, path)
 	if err != nil {
@@ -229,7 +226,7 @@ func restoreAbsentVersion(
 ) (string, error) {
 	path := resolved.DisplayPath
 	var before *string
-	st, _, err := loadAgentSourceText(ctx, "restore_version", tctx, resolved)
+	st, err := loadAgentSourceText(ctx, "restore_version", tctx, resolved)
 	if err == nil {
 		beforeText := st.Content
 		before = &beforeText
@@ -265,7 +262,7 @@ func (t *RestoreVersionTool) restoreContent(
 	path := resolved.DisplayPath
 	return retryEditorOperation(ctx, path, func() (string, error) {
 		var before *string
-		st, _, err := loadAgentSourceText(ctx, "restore_version", tctx, resolved)
+		st, err := loadAgentSourceText(ctx, "restore_version", tctx, resolved)
 		if err == nil {
 			beforeText := st.Content
 			before = &beforeText

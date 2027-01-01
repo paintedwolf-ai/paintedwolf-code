@@ -384,6 +384,13 @@ func (l *modelTurn) finalizeTurnCandidate(
 		return coordinatorTurnRequest{}, fmt.Errorf("model request policy requires turn state")
 	}
 	st.stampTurnToolSchemas(candidate.callable, candidate.projection.DeferredSchemas)
+	if l.Context.Deps.RecordOffered != nil && sess != nil {
+		offered := make([]string, 0, len(req.Tools))
+		for _, tool := range req.Tools {
+			offered = append(offered, tool.Name)
+		}
+		l.Context.Deps.RecordOffered(sess.ID, offered)
+	}
 	return coordinatorTurnRequest{
 		Req:                req,
 		SurfaceID:          candidate.surfaceID,

@@ -80,6 +80,16 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 			effect: recordrelations.EffectHostState,
 			want:   invariantstest.Violates,
 		},
+		"host_state_permits_a_method_only_a_pure_package_implements": {
+			body:   "package fx\n\nimport \"reflect\"\n\nfunc Apply() error { _ = reflect.TypeFor[int]().Kind(); return nil }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Passes,
+		},
+		"host_state_rejects_an_open_interface_of_a_pure_package": {
+			body:   "package fx\n\nimport \"io\"\n\nfunc Apply(w io.Writer) error { _, err := w.Write(nil); return err }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
 		"host_state_permits_reading_a_file": {
 			body:   "package fx\n\nimport \"os\"\n\nfunc Apply() error { _, err := os.Stat(\"x\"); return err }\n",
 			effect: recordrelations.EffectHostState,

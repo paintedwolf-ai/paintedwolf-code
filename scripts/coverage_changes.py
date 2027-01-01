@@ -180,6 +180,14 @@ def merge_go_blocks(first, second):
             for path, blocks in merged.items()}
 
 
+def largest_tests_first(tested, module):
+    """Order packages by the size of their test sources, so a long package does not start last and run alone."""
+    def size(package):
+        directory = GO_DIR / package.removeprefix(module).lstrip("/")
+        return sum(path.stat().st_size for path in directory.glob("*_test.go"))
+    return sorted(tested, key=lambda package: (-size(package), package))
+
+
 def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None, final=False, require_passed=False):
     """Run short tests with coverage across packages; None when tests fail.
 
@@ -204,7 +212,7 @@ def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None, 
         code = subprocess.call(["bash", str(ROOT / "scripts" / "go-test-digest.sh"), "--name", "coverage:changes",
                                 "--raw", str(raw_log), "--",
                                 "-count=1", "-covermode=atomic", f"-coverpkg={','.join(sorted(coverpkg))}",
-                                f"-coverprofile={profile}", *selection, *sorted(tested)],
+                                f"-coverprofile={profile}", *selection, *largest_tests_first(tested, module)],
                                cwd=GO_DIR, env=env)
         if code != 0 or not profile.exists():
             return None

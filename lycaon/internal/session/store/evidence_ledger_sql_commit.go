@@ -250,7 +250,7 @@ func (ev *sqlEvidence) CommitEvidenceToolOutput(ctx context.Context, sessionID, 
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := s.queries.WithTx(tx)
-	roots, err := sessionCitationRoots(ctx, qtx, sessionID, projectDir)
+	roots, err := sessionCitationRoots(ctx, s, qtx, sessionID, projectDir)
 	if err != nil {
 		return "", content, err
 	}
@@ -291,9 +291,7 @@ func (ev *sqlEvidence) CommitEvidenceToolOutput(ctx context.Context, sessionID, 
 	var highlightRecs []evidence.Record
 	var handle string
 	tool := strings.ToLower(strings.TrimSpace(toolName))
-	if tool == toolcontract.ToolSummarize {
-		handle, patched, highlightRecs = evidenceSummarizeCommit(roots, content, rec, ordinal)
-	} else if tool == toolcontract.ToolCapturePage && len(evidence.CaptureFrameHighlightRecords(content)) > 0 {
+	if tool == toolcontract.ToolCapturePage && len(evidence.CaptureFrameHighlightRecords(content)) > 0 {
 		handle, patched, highlightRecs = evidenceCaptureFilmstripCommit(content, rec, ordinal)
 	} else {
 		handle = evidence.FormatHandle(rec.Kind, ordinal)

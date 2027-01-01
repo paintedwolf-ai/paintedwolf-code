@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/ingestion"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 // ReversibilityTier classifies how hard an action is to undo.
@@ -89,7 +90,26 @@ func baseToolTier(tool string) (ReversibilityTier, bool) {
 	if ingestion.IsMCPToolName(tool) {
 		return TierRecoverable, true
 	}
+	if standsForHostRow(tool) {
+		return TierReversible, true
+	}
 	return 0, false
+}
+
+// standsForHostRow reports the name of a retired tool under which a row of the
+// host records is reviewed. Writing such a row can be undone.
+func standsForHostRow(tool string) bool {
+	for _, relation := range recordrelations.All() {
+		if relation.Write == nil {
+			continue
+		}
+		for _, op := range relation.Write.Operations {
+			if op.Effect == recordrelations.EffectHostState && slices.Contains(op.ReleasedTools, tool) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // workspaceRoots combines confinement and project roots for escape checks.

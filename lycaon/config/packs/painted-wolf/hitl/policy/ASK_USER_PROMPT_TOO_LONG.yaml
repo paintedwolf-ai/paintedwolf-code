@@ -15,7 +15,7 @@ what: The trimmed question is {{ paintedwolf.ask_prompt_runes }} Unicode code po
 cause: The question exceeds the decision card’s text bound.
 why: Keep each question focused on one decision that can be answered from the visible context.
 fix: Shorten to one decision within {{ paintedwolf.ask_prompt_limit }} Unicode code points. Keep material constraints and use options or brief Markdown context where useful.
-instead: Branch on Code ASK_USER_PROMPT_TOO_LONG; shorten the question without losing its decision context
+instead: Shorten the question without losing its decision context
 x-paintedwolf-scenarios:
   - id: default
     vars:

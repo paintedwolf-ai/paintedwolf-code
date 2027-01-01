@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -353,9 +354,9 @@ func TestWritesLandInTheOpenDocument(t *testing.T) {
 	docs.RememberAgentRead(tctx.Identity.ProjectID, tctx.Identity.SessionID, *docs.docs["r1/a.txt"])
 	replace := &WriteTool{Boundary: nativefixture.Boundary(t)}
 	_, err = replace.Apply(context.Background(), WriteInput{Path: "a.txt", Content: "one\nTWO\n"}, tctx)
-	testutil.FailErr(t, "replace_lines", err)
+	testutil.FailErr(t, "second write", err)
 	if got := docs.docs["r1/a.txt"].Text; got != "one\nTWO\n" {
-		t.Fatalf("replace_lines landed %q in the document", got)
+		t.Fatalf("second write landed %q in the document", got)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "a.txt"))
 	testutil.FailErr(t, "read disk", err)
@@ -446,7 +447,7 @@ func (f *fakeEditorDocuments) FreezeAgentReads(_ string, sessionID string) map[s
 	return out
 }
 
-func TestRewritePreviewDoesNotRequireOrAuthorizeAnAgentRead(t *testing.T) {
+func TestSourceLoadDoesNotRequireOrAuthorizeAnAgentRead(t *testing.T) {
 	dir := t.TempDir()
 	fake := &fakeEditorDocuments{docs: map[string]*tools.EditorDocumentText{
 		"r1/a.go": {ID: "doc", Revision: 1, IsItsFile: true, Text: "package main\nfunc f() { println(1) }\n"},
@@ -454,11 +455,30 @@ func TestRewritePreviewDoesNotRequireOrAuthorizeAnAgentRead(t *testing.T) {
 	tctx := editorCtx(dir, fake)
 	fake.reads = nil
 	resolved := projectpaths.Resolved{Root: tctx.Source.Roots[0], ScopeRel: "a.go", DisplayPath: "a.go"}
-	_, err := sourceview.LoadText(t.Context(), "code_rewrite", sourceview.AccessMutate, tctx, resolved)
-	testutil.FailErr(t, "preview without a prior read", err)
-	_, _, err = loadAgentSourceText(t.Context(), "code_rewrite", tctx, resolved)
+	_, err := sourceview.LoadText(t.Context(), "write", sourceview.AccessMutate, tctx, resolved)
+	testutil.FailErr(t, "load without a prior read", err)
+	_, err = loadAgentSourceText(t.Context(), "write", tctx, resolved)
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.EditorDocumentReadRequired {
-		t.Fatalf("preview authorized an unseen full snapshot: %v", err)
+		t.Fatalf("load authorized an unseen full snapshot: %v", err)
+	}
+}
+
+// Only an edit that the document took keeps the worker's reservation.
+func TestADocumentEditKeepsItsReservationOnlyWhenItLanded(t *testing.T) {
+	for _, moved := range []bool{false, true} {
+		t.Run(fmt.Sprintf("moved %t", moved), func(t *testing.T) {
+			dir := t.TempDir()
+			docs := &fakeEditorDocuments{docs: map[string]*tools.EditorDocumentText{"r1/a.txt": openDoc("doc-a", "old\n", true)}, alwaysMoved: moved}
+			spy := &workerCoordSpy{}
+			tc := editorCtx(dir, docs)
+			tc.Identity.WorkerJobID, tc.Source.WorkerCoord = "worker", spy
+			target := DocumentEditTarget{RootID: tc.Source.Roots[0].ID, Path: "a.txt", Abs: filepath.Join(tc.Source.Roots[0].Path, "a.txt")}
+			edit := tools.EditorDocumentEdit{DocumentID: "doc-a", ExpectedRevision: 4, Content: "new\n"}
+			_, _, err := ApplyReviewedDocumentEdit(t.Context(), tc, docs, target, edit, func() error { return nil })
+			if (err != nil) != moved || len(spy.targets) != 1 || (len(spy.kept) == 1) == moved {
+				t.Fatalf("reserved %+v, kept %q, error %v", spy.targets, spy.kept, err)
+			}
+		})
 	}
 }

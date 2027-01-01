@@ -43,7 +43,6 @@ const (
 	CutListReservedPaths      = "reserved_paths"
 	CutListFailedLeaves       = "failed_leaves"
 	CutListCompletionCriteria = "completion_criteria"
-	CutListAllowedTools       = "allowed_tools"
 	CutListScanDigest         = "scan_digest"
 	CutListLayoutTopLevel     = "layout_top_level"
 )

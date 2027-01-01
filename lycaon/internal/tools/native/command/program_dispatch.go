@@ -45,6 +45,9 @@ type NativeOperation struct {
 	// from argv alone; false when argv alone cannot say. A dispatcher's
 	// preflight uses it for the child it will run.
 	SelectMode func(context.Context, commandprogram.Fields) (string, bool)
+	// WritesReference reports whether a bound form stores a managed secret in
+	// the file it changes.
+	WritesReference func(commandprogram.BoundArgv, commandprogram.Fields) bool
 }
 
 // NativePrepared is one bound owner invocation: its review record and the
@@ -91,8 +94,11 @@ type ProgramOwners struct {
 	PublishDocument func(context.Context, tools.ToolContext, *toolcontract.ProgramMemory, tools.EditorDocumentPublication) (tools.EditorDocumentApplied, error)
 	Natives         map[string]NativeOperation
 	BindFileIO      BindFileIO
-	Builtins        func(BuiltinPorts) (builtins map[string]commandprogram.OperationDispatcher, release func(), err error)
-	DeclareLaunch   func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
+	// ReviewRead asks about a place that the shell itself looks at, for a
+	// wildcard or a file test.
+	ReviewRead    projectpaths.ReadReview
+	Builtins      func(BuiltinPorts) (builtins map[string]commandprogram.OperationDispatcher, release func(), err error)
+	DeclareLaunch func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
 	// SettleInvocation runs once at outer invocation end (after program
 	// evaluation and supervised jobs finish) so deferred request effects
 	// surface outcomes and errors through the command result.
@@ -120,6 +126,7 @@ type ProgramDispatcher struct {
 	// publication is the program's document and redirected output writer.
 	publication *programPublication
 	bindFileIO  BindFileIO
+	reviewRead  projectpaths.ReadReview
 	// paths is this directory frame; cd moves it and Fork copies it.
 	paths         *projectpaths.ProgramPaths
 	shared        *dispatchShared
@@ -382,7 +389,9 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 			}
 		}
 		if request.Gap != nil {
-			d.offerNativeForms(ctx, request.Gap, reject)
+			if forms := d.nativeForms(ctx, request.Gap); forms != "" {
+				reject.Data["expected_form"] = forms
+			}
 		}
 		reject = enrichProgramReject(reject, command, request.Invocation.Span)
 		d.writeStatementRefusal(streams, command, reject)

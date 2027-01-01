@@ -337,7 +337,7 @@ func TestSecretUsageForTurnOfferedToolMatrix(t *testing.T) {
 		{"terminal_send_only", []string{"terminal_send", "secret_generate"}, "API_TOKEN"},
 		{"terminal_open_and_send", []string{"terminal_open", "terminal_send", "secret_generate"}, "API_TOKEN"},
 		{"python_only", []string{"python", "secret_generate"}, "API_TOKEN"},
-		{"python_command_edit", []string{"python", "command", "edit", "secret_generate"}, "API_TOKEN"},
+		{"python_command_write", []string{"python", "command", "write", "secret_generate"}, "API_TOKEN"},
 		{"http_request_arg_tool", []string{"http_request", "secret_generate"}, "API_TOKEN"},
 	}
 	for _, tc := range explicitCases {
@@ -426,7 +426,7 @@ func checkSecretUsageForOffered(label string, offered []string, variable, got st
 	}
 	hasCmd := has("command")
 	hasTermOpen, hasTermSend := has("terminal_open"), has("terminal_send")
-	hasArg := has("edit") || has("write") || has("replace_lines") || has("jq_edit") || has("http_request")
+	hasArg := has("write") || has("http_request")
 
 	if variable != "" && hasCmd {
 		if !strings.Contains(got, fmt.Sprintf(`"$%s"`, variable)) {

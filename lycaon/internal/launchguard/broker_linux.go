@@ -6,10 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/launchbroker"
 )
@@ -107,6 +108,5 @@ func executableCandidate(path string) bool {
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	_, err = exec.LookPath(path)
-	return err == nil
+	return unix.Faccessat(unix.AT_FDCWD, path, unix.X_OK, unix.AT_EACCESS) == nil
 }

@@ -1,144 +1,142 @@
 package structrewrite
 
 import (
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// langCase checks structural rewrites against an independent literal replacement.
+// langCase states one call and the capture its pattern must bind.
 type langCase struct {
 	lang     string
 	src      string
 	pattern  string
-	fix      string
 	wantBind string // expected capture of $A
-	oldCall  string // literal call before rewrite
-	newCall  string // literal call after rewrite
+	call     string // literal text of the match
 }
 
-// languageMatrix covers match counts, captures, and rewrites across grammar families.
+// languageMatrix covers match counts and captures across grammar families.
 var languageMatrix = []langCase{
 	{
-		lang:    "go",
-		src:     "package main\n\nfunc main() {\n\tfmt.Println(\"x\")\n}\n",
-		pattern: `fmt.Println($A)`, fix: `log.Print($A)`,
-		wantBind: `"x"`, oldCall: `fmt.Println("x")`, newCall: `log.Print("x")`,
+		lang:     "go",
+		src:      "package main\n\nfunc main() {\n\tfmt.Println(\"x\")\n}\n",
+		pattern:  `fmt.Println($A)`,
+		wantBind: `"x"`, call: `fmt.Println("x")`,
 	},
 	{
-		lang:    "python",
-		src:     "print(\"x\")\n",
-		pattern: `print($A)`, fix: `log($A)`,
-		wantBind: `"x"`, oldCall: `print("x")`, newCall: `log("x")`,
+		lang:     "python",
+		src:      "print(\"x\")\n",
+		pattern:  `print($A)`,
+		wantBind: `"x"`, call: `print("x")`,
 	},
 	{
-		lang:    "javascript",
-		src:     "foo(1);\n",
-		pattern: `foo($A)`, fix: `bar($A)`,
-		wantBind: "1", oldCall: "foo(1)", newCall: "bar(1)",
+		lang:     "javascript",
+		src:      "foo(1);\n",
+		pattern:  `foo($A)`,
+		wantBind: "1", call: "foo(1)",
 	},
 	{
-		lang:    "typescript",
-		src:     "const x = foo(1);\n",
-		pattern: `foo($A)`, fix: `bar($A)`,
-		wantBind: "1", oldCall: "foo(1)", newCall: "bar(1)",
+		lang:     "typescript",
+		src:      "const x = foo(1);\n",
+		pattern:  `foo($A)`,
+		wantBind: "1", call: "foo(1)",
 	},
 	{
-		lang:    "tsx",
-		src:     "const x = foo(1);\n",
-		pattern: `foo($A)`, fix: `bar($A)`,
-		wantBind: "1", oldCall: "foo(1)", newCall: "bar(1)",
+		lang:     "tsx",
+		src:      "const x = foo(1);\n",
+		pattern:  `foo($A)`,
+		wantBind: "1", call: "foo(1)",
 	},
 	{
-		lang:    "ruby",
-		src:     "foo(1)\n",
-		pattern: `foo($A)`, fix: `bar($A)`,
-		wantBind: "1", oldCall: "foo(1)", newCall: "bar(1)",
+		lang:     "ruby",
+		src:      "foo(1)\n",
+		pattern:  `foo($A)`,
+		wantBind: "1", call: "foo(1)",
 	},
 	{
-		lang:    "rust",
-		src:     "fn m() {\n    foo(1);\n}\n",
-		pattern: `foo($A)`, fix: `bar($A)`,
-		wantBind: "1", oldCall: "foo(1)", newCall: "bar(1)",
+		lang:     "rust",
+		src:      "fn m() {\n    foo(1);\n}\n",
+		pattern:  `foo($A)`,
+		wantBind: "1", call: "foo(1)",
 	},
 	{
-		lang:    "java",
-		src:     "class C {\n    void m() {\n        foo(1);\n    }\n}\n",
-		pattern: `foo($A)`, fix: `bar($A)`,
-		wantBind: "1", oldCall: "foo(1)", newCall: "bar(1)",
+		lang:     "java",
+		src:      "class C {\n    void m() {\n        foo(1);\n    }\n}\n",
+		pattern:  `foo($A)`,
+		wantBind: "1", call: "foo(1)",
 	},
 	{
-		lang:    "c",
-		src:     "void f() {\n    foo(1);\n}\n",
-		pattern: `foo($A)`, fix: `bar($A)`,
-		wantBind: "1", oldCall: "foo(1)", newCall: "bar(1)",
+		lang:     "c",
+		src:      "void f() {\n    foo(1);\n}\n",
+		pattern:  `foo($A)`,
+		wantBind: "1", call: "foo(1)",
 	},
 	{
-		lang:    "cpp",
-		src:     "void f() {\n    foo(1);\n}\n",
-		pattern: `foo($A)`, fix: `bar($A)`,
-		wantBind: "1", oldCall: "foo(1)", newCall: "bar(1)",
+		lang:     "cpp",
+		src:      "void f() {\n    foo(1);\n}\n",
+		pattern:  `foo($A)`,
+		wantBind: "1", call: "foo(1)",
 	},
 	{
-		lang:    "c_sharp",
-		src:     "class C {\n    void M() {\n        Foo(1);\n    }\n}\n",
-		pattern: `Foo($A)`, fix: `Bar($A)`,
-		wantBind: "1", oldCall: "Foo(1)", newCall: "Bar(1)",
+		lang:     "c_sharp",
+		src:      "class C {\n    void M() {\n        Foo(1);\n    }\n}\n",
+		pattern:  `Foo($A)`,
+		wantBind: "1", call: "Foo(1)",
 	},
 	{
-		lang:    "php",
-		src:     "<?php\nfoo(1);\n",
-		pattern: `foo($A)`, fix: `bar($A)`,
-		wantBind: "1", oldCall: "foo(1)", newCall: "bar(1)",
+		lang:     "php",
+		src:      "<?php\nfoo(1);\n",
+		pattern:  `foo($A)`,
+		wantBind: "1", call: "foo(1)",
 	},
 	{
-		lang:    "lua",
-		src:     "foo(1)\n",
-		pattern: `foo($A)`, fix: `bar($A)`,
-		wantBind: "1", oldCall: "foo(1)", newCall: "bar(1)",
+		lang:     "lua",
+		src:      "foo(1)\n",
+		pattern:  `foo($A)`,
+		wantBind: "1", call: "foo(1)",
 	},
 	{
-		lang:    "bash",
-		src:     "echo hi\n",
-		pattern: `echo $A`, fix: `printf $A`,
-		wantBind: "hi", oldCall: "echo hi", newCall: "printf hi",
+		lang:     "bash",
+		src:      "echo hi\n",
+		pattern:  `echo $A`,
+		wantBind: "hi", call: "echo hi",
 	},
 	{
-		lang:    "kotlin",
-		src:     "fun f() {\n    foo(1)\n}\n",
-		pattern: `foo($A)`, fix: `bar($A)`,
-		wantBind: "1", oldCall: "foo(1)", newCall: "bar(1)",
+		lang:     "kotlin",
+		src:      "fun f() {\n    foo(1)\n}\n",
+		pattern:  `foo($A)`,
+		wantBind: "1", call: "foo(1)",
 	},
 	{
-		lang:    "scala",
-		src:     "object O {\n  def m() {\n    foo(1)\n  }\n}\n",
-		pattern: `foo($A)`, fix: `bar($A)`,
-		wantBind: "1", oldCall: "foo(1)", newCall: "bar(1)",
+		lang:     "scala",
+		src:      "object O {\n  def m() {\n    foo(1)\n  }\n}\n",
+		pattern:  `foo($A)`,
+		wantBind: "1", call: "foo(1)",
 	},
 	{
-		lang:    "swift",
-		src:     "func f() {\n    foo(1)\n}\n",
-		pattern: `foo($A)`, fix: `bar($A)`,
-		wantBind: "1", oldCall: "foo(1)", newCall: "bar(1)",
+		lang:     "swift",
+		src:      "func f() {\n    foo(1)\n}\n",
+		pattern:  `foo($A)`,
+		wantBind: "1", call: "foo(1)",
 	},
 	{
-		lang:    "elixir",
-		src:     "foo(1)\n",
-		pattern: `foo($A)`, fix: `bar($A)`,
-		wantBind: "1", oldCall: "foo(1)", newCall: "bar(1)",
+		lang:     "elixir",
+		src:      "foo(1)\n",
+		pattern:  `foo($A)`,
+		wantBind: "1", call: "foo(1)",
 	},
 	{
 		// Line-oriented: the wrapper supplies the newline that terminates an
 		// instruction, without which even a complete one will not parse.
-		lang:    "dockerfile",
-		src:     "FROM alpine\nRUN apk add curl\n",
-		pattern: `RUN $A`, fix: `RUN $A --no-cache`,
-		wantBind: "apk add curl", oldCall: "RUN apk add curl", newCall: "RUN apk add curl --no-cache",
+		lang:     "dockerfile",
+		src:      "FROM alpine\nRUN apk add curl\n",
+		pattern:  `RUN $A`,
+		wantBind: "apk add curl", call: "RUN apk add curl",
 	},
 }
 
-func TestLanguageMatrixSearchBindRewrite(t *testing.T) {
+func TestLanguageMatrixSearchBinds(t *testing.T) {
 	testutil.SkipIfShort(t, "tree-sitter language matrix")
 	for _, c := range languageMatrix {
 		t.Run(c.lang, func(t *testing.T) {
@@ -150,14 +148,8 @@ func TestLanguageMatrixSearchBindRewrite(t *testing.T) {
 			if bind := got.Matches[0].Bindings["A"]; bind != c.wantBind {
 				t.Fatalf("[%s] capture A = %q, want %q", c.lang, bind, c.wantBind)
 			}
-			// Rewrite: matches an independent string-replacement oracle.
-			res := run(t, Request{LangName: c.lang, Source: []byte(c.src), Pattern: c.pattern, Fix: c.fix})
-			if !res.Changed {
-				t.Fatalf("[%s] expected Changed=true", c.lang)
-			}
-			want := strings.Replace(c.src, c.oldCall, c.newCall, 1)
-			if string(res.Rewritten) != want {
-				t.Fatalf("[%s] rewrite mismatch:\n got: %q\nwant: %q", c.lang, res.Rewritten, want)
+			if text := got.Matches[0].Text; text != c.call {
+				t.Fatalf("[%s] match = %q, want %q", c.lang, text, c.call)
 			}
 		})
 	}
@@ -179,76 +171,44 @@ func TestLanguageMatrixCoversAllWrapperFamilies(t *testing.T) {
 	}
 }
 
-// TestEllipsisAcrossLanguages exercises $$$ sequence capture and reordering in
-// several grammar families, proving the ellipsis matcher is language-agnostic.
+// TestEllipsisAcrossLanguages exercises $$$ sequence capture in several grammar
+// families, proving the ellipsis matcher is language-agnostic.
 func TestEllipsisAcrossLanguages(t *testing.T) {
-	cases := []struct {
-		lang, src, pattern, fix, wantOut string
-	}{
-		{
-			lang:    "go",
-			src:     "package main\n\nfunc main() {\n\tswap(a, b)\n}\n",
-			pattern: `swap($X, $Y)`, fix: `swap($Y, $X)`,
-			wantOut: "package main\n\nfunc main() {\n\tswap(b, a)\n}\n",
-		},
-		{
-			lang:    "python",
-			src:     "log(1, 2, 3)\n",
-			pattern: `log($$$ARGS)`, fix: `trace($$$ARGS)`,
-			wantOut: "trace(1, 2, 3)\n",
-		},
-		{
-			lang:    "typescript",
-			src:     "call(a, b, c);\n",
-			pattern: `call($$$ARGS)`, fix: `invoke($$$ARGS)`,
-			wantOut: "invoke(a, b, c);\n",
-		},
-		{
-			lang:    "rust",
-			src:     "fn m() {\n    sum(1, 2, 3);\n}\n",
-			pattern: `sum($$$ARGS)`, fix: `total($$$ARGS)`,
-			wantOut: "fn m() {\n    total(1, 2, 3);\n}\n",
-		},
+	cases := []struct{ lang, src, pattern, want string }{
+		{"go", "package main\n\nfunc main() {\n\tswap(a, b)\n}\n", `swap($$$ARGS)`, "a, b"},
+		{"python", "log(1, 2, 3)\n", `log($$$ARGS)`, "1, 2, 3"},
+		{"typescript", "call(a, b, c);\n", `call($$$ARGS)`, "a, b, c"},
+		{"rust", "fn m() {\n    sum(1, 2, 3);\n}\n", `sum($$$ARGS)`, "1, 2, 3"},
 	}
 	for _, c := range cases {
 		t.Run(c.lang, func(t *testing.T) {
-			res := run(t, Request{LangName: c.lang, Source: []byte(c.src), Pattern: c.pattern, Fix: c.fix})
-			if string(res.Rewritten) != c.wantOut {
-				t.Fatalf("[%s] got %q want %q", c.lang, res.Rewritten, c.wantOut)
+			res := run(t, Request{LangName: c.lang, Source: []byte(c.src), Pattern: c.pattern})
+			if len(res.Matches) != 1 || res.Matches[0].Bindings["ARGS"] != c.want {
+				t.Fatalf("[%s] matches %+v, want ARGS %q", c.lang, res.Matches, c.want)
 			}
 		})
 	}
 }
 
-// TestMultipleMatchesAcrossLanguages confirms every occurrence is found and
-// rewritten, not just the first.
+// TestMultipleMatchesAcrossLanguages confirms every occurrence is found, not
+// just the first.
 func TestMultipleMatchesAcrossLanguages(t *testing.T) {
 	cases := []struct {
-		lang, src, pattern, fix string
-		wantCount               int
-		wantOut                 string
+		lang, src, pattern string
+		want               []string
 	}{
-		{
-			lang:    "javascript",
-			src:     "foo(1);\nfoo(2);\nfoo(3);\n",
-			pattern: `foo($A)`, fix: `bar($A)`, wantCount: 3,
-			wantOut: "bar(1);\nbar(2);\nbar(3);\n",
-		},
-		{
-			lang:    "python",
-			src:     "print(a)\nprint(b)\n",
-			pattern: `print($A)`, fix: `log($A)`, wantCount: 2,
-			wantOut: "log(a)\nlog(b)\n",
-		},
+		{"javascript", "foo(1);\nfoo(2);\nfoo(3);\n", `foo($A)`, []string{"1", "2", "3"}},
+		{"python", "print(a)\nprint(b)\n", `print($A)`, []string{"a", "b"}},
 	}
 	for _, c := range cases {
 		t.Run(c.lang, func(t *testing.T) {
-			res := run(t, Request{LangName: c.lang, Source: []byte(c.src), Pattern: c.pattern, Fix: c.fix})
-			if len(res.Matches) != c.wantCount {
-				t.Fatalf("[%s] want %d matches, got %d", c.lang, c.wantCount, len(res.Matches))
+			res := run(t, Request{LangName: c.lang, Source: []byte(c.src), Pattern: c.pattern})
+			var got []string
+			for _, m := range res.Matches {
+				got = append(got, m.Bindings["A"])
 			}
-			if string(res.Rewritten) != c.wantOut {
-				t.Fatalf("[%s] got %q want %q", c.lang, res.Rewritten, c.wantOut)
+			if !slices.Equal(got, c.want) {
+				t.Fatalf("[%s] captures %q, want %q", c.lang, got, c.want)
 			}
 		})
 	}

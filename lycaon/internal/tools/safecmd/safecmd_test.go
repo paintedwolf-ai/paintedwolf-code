@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -21,12 +19,12 @@ import (
 )
 
 func TestRejectReturnsToolReject(t *testing.T) {
-	err := Reject(policycode.JqTimeout, map[string]any{"query": "."})
+	err := Reject(policycode.JqQueryInvalid, map[string]any{"query": "."})
 	var rej *toolrejection.ToolReject
 	if !errors.As(err, &rej) {
 		t.Fatalf("got %T, want *toolrejection.ToolReject", err)
 	}
-	if rej.Code != policycode.JqTimeout {
+	if rej.Code != policycode.JqQueryInvalid {
 		t.Fatalf("Code = %q", rej.Code)
 	}
 	if rej.Data["query"] != "." {
@@ -35,46 +33,13 @@ func TestRejectReturnsToolReject(t *testing.T) {
 }
 
 func TestRejectNilDataIsEmptyMap(t *testing.T) {
-	err := Reject(policycode.JqPathRequired, nil)
+	err := Reject(policycode.JqPathDenied, nil)
 	var rej *toolrejection.ToolReject
 	if !errors.As(err, &rej) {
 		t.Fatal("expected ToolReject")
 	}
 	if rej.Data == nil {
 		t.Fatal("Data must be non-nil empty map")
-	}
-}
-
-func TestResolvePathRejectsDotDot(t *testing.T) {
-	dir := t.TempDir()
-	b := testBoundary(t)
-	_, err := ResolvePath(context.Background(), b, testCtx(dir), "../etc/passwd")
-	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != policycode.SurveyPathEscape {
-		t.Fatalf("err = %v, want SURVEY_PATH_ESCAPE", err)
-	}
-}
-
-func TestResolvePathReadsUnderRoot(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "a.txt")
-	testutil.FailErr(t, "write", os.WriteFile(path, []byte("hi"), 0o644))
-	b := testBoundary(t)
-	resolved, err := ResolvePath(context.Background(), b, testCtx(dir), "a.txt")
-	testutil.FailErr(t, "resolve", err)
-	if resolved.Abs != path {
-		t.Fatalf("Abs = %q want %q", resolved.Abs, path)
-	}
-}
-
-func TestResolvePathAllowsDotsInsideFilename(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "notes..draft.txt")
-	testutil.FailErr(t, "write dotted file", os.WriteFile(path, []byte("hi"), 0o644))
-	resolved, err := ResolvePath(context.Background(), testBoundary(t), testCtx(dir), "notes..draft.txt")
-	testutil.FailErr(t, "resolve dotted file", err)
-	if resolved.Abs != path {
-		t.Fatalf("abs = %q want %q", resolved.Abs, path)
 	}
 }
 

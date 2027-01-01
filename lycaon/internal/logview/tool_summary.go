@@ -377,35 +377,14 @@ func scanSummary(r map[string]any) string {
 	return "scan"
 }
 
-// progressSummary renders an update_progress snapshot or replace batch as "done/total steps".
+// progressSummary renders an update_progress receipt as what it changed and left open.
 func progressSummary(a, r map[string]any) string {
-	rows := progressRows(r, a)
-	done, total := 0, 0
-	for _, raw := range rows {
-		row, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		total++
-		state, _ := row["state"].(string)
-		if state == "done" || state == "na" {
-			done++
-		}
+	if open, ok := arrLen(r, "open_rows"); ok {
+		changed, _ := arrLen(r, "changed_rows")
+		return fmt.Sprintf("progress %d changed, %d open", changed, open)
 	}
-	if total == 0 {
-		return "progress"
+	if rows, ok := arrLen(a, "replace"); ok {
+		return fmt.Sprintf("progress %d steps", rows)
 	}
-	return fmt.Sprintf("progress %d/%d steps", done, total)
-}
-
-func progressRows(r, a map[string]any) []any {
-	if snap, ok := r["snapshot"].(map[string]any); ok {
-		if rows, ok := snap["rows"].([]any); ok {
-			return rows
-		}
-	}
-	if rows, ok := a["replace"].([]any); ok {
-		return rows
-	}
-	return nil
+	return "progress"
 }

@@ -17,7 +17,6 @@ const (
 	ToolSurface        ToolAuthority = "surface"
 	ToolActivation     ToolAuthority = "activation"
 	ToolResource       ToolAuthority = "live_resource"
-	ToolWorkers        ToolAuthority = "worker_roster"
 	ToolWorkflow       ToolAuthority = "workflow"
 	ToolBinding        ToolAuthority = "provider_binding"
 	ToolDeferred       ToolAuthority = "deferred"
@@ -97,7 +96,7 @@ func (d ToolDecision) matches(src PromptSourceEntry) bool {
 		}
 	}
 	switch d.Authority {
-	case ToolSurface, ToolActivation, ToolResource, ToolWorkers, ToolWorkflow, ToolBinding:
+	case ToolSurface, ToolActivation, ToolResource, ToolWorkflow, ToolBinding:
 		return src.Tier == PromptSourceTierTools && d.Offered == src.ContentDigest && d.Offered != [sha256.Size]byte{}
 	default:
 		return false

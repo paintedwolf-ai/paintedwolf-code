@@ -223,9 +223,11 @@ func TestResumeDisposedBranchesAfterUnreadableJob(t *testing.T) {
 		assertFileHolds(t, filepath.Join(task.WorkspaceRoot, "main.go"), "package main\n")
 		return task
 	}
-	bad, good := abort(), abort()
+	bad, good, undated := abort(), abort(), abort()
 	_, err := f.db.ExecContext(ctx, "UPDATE worker_jobs SET workspace_relpath = '../' || workspace_relpath, created_at = '2000-01-01T00:00:00Z' WHERE id = ?", bad.ID)
 	testutil.FailErr(t, "damage first job", err)
+	_, err = f.db.ExecContext(ctx, "UPDATE worker_jobs SET completed_at = 'not-a-time' WHERE id = ?", undated.ID)
+	testutil.FailErr(t, "damage the date of a job", err)
 	q := NewSQLServices(f.db, 1).Queue
 	q.Branches.SetWorkerWorkspaceManager(f.manager)
 	if _, _, err := q.reads.ReadTask(ctx, bad.ID); err == nil {
@@ -239,8 +241,10 @@ func TestResumeDisposedBranchesAfterUnreadableJob(t *testing.T) {
 		t.Fatalf("remaining holders = %v, want only %s", names, bad.ID)
 	}
 	assertFileHolds(t, filepath.Join(bad.WorkspaceRoot, "main.go"), "package main\n")
-	if _, err := os.Lstat(good.WorkspaceRoot); !os.IsNotExist(err) {
-		t.Fatalf("second folder survived cleanup: %v", err)
+	for _, root := range []string{good.WorkspaceRoot, undated.WorkspaceRoot} {
+		if _, err := os.Lstat(root); !os.IsNotExist(err) {
+			t.Fatalf("folder %s survived cleanup: %v", root, err)
+		}
 	}
 }
 

@@ -30,7 +30,8 @@ type stubSocketRuntime struct {
 	err   error
 }
 
-func (s stubSocketRuntime) AppliedGrants(string) []confine.SocketGrant { return nil }
+func (s stubSocketRuntime) AppliedGrants(string) []confine.SocketGrant             { return nil }
+func (s stubSocketRuntime) ReplacedSockets(string, []confine.SocketGrant) []string { return nil }
 func (s stubSocketRuntime) AuthorizedGrants(string, hitl.EffectPermitIdentity, string, []confine.SocketGrant) []confine.SocketGrant {
 	return nil
 }
@@ -156,9 +157,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execMismatchCtx.Identity.SessionID = "sess-1"
 	execMismatchCtx.Identity.ToolCallID = "call-1"
 	execMismatchCtx.Invocation.ID = "inv-1"
-	execMismatchCtx.StampExecutionApproval(map[string]any{"command": "echo old"}, hitl.ProposedAction{
-		Execution: hitl.ActionExecution{ExecutionBoundaryDigest: "stale-boundary-digest"},
-	})
+	execMismatchCtx.StampExecutionApproval(map[string]any{"command": "echo old"}, confine.Request{HostExecution: true})
 	execMismatchCtx.Effects.CanonicalArgs = map[string]any{"command": "echo new"}
 	_, rej = tools.ConfineRequestForSpawn(t.Context(), execMismatchCtx, nil)
 	add("exec_capability_permit_mismatch", "command",
@@ -182,7 +181,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	add("wait_port_ready_loopback_denied", "wait",
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.LoopbackConnectGranted",
 		policycode.SandboxTryLoopbackConnect.String(), portWaitRej,
-		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/coordinator/loopwake.validateConditionAuthority", Target: rejectCarrier, Branch: "case WaitTriggerPortReady"})
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/coordinator/loopwake.validatedProbePorts", Target: rejectCarrier})
 
 	_, httpWaitErr := waitReg.Run(t.Context(), "wait", map[string]any{
 		"conditions": []any{map[string]any{"kind": "http_ready", "url": "http://127.0.0.1:8080/health"}},
@@ -194,7 +193,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	add("wait_http_ready_loopback_denied", "wait",
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.LoopbackConnectGranted",
 		policycode.SandboxTryLoopbackConnect.String(), httpWaitRej,
-		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/coordinator/loopwake.validateConditionAuthority", Target: rejectCarrier, Branch: "case WaitTriggerHTTPReady"})
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/coordinator/loopwake.validatedProbePorts", Target: rejectCarrier})
 
 	add("toolrejection_refuse_loopback_port", "fetch_url",
 		"github.com/lycaon/lycaon/internal/httpaction.hopLoopbackTarget",

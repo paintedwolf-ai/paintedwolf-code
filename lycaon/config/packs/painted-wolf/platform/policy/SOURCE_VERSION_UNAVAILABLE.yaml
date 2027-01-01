@@ -18,7 +18,7 @@ why: >-
   {% if paintedwolf.version_binary %}Binary versions cannot be diffed or restored as text.{% else %}Restoring or diffing exact content requires both an active source ledger and addressable text bytes for the requested version.{% endif %}
 fix: >-
   {% if paintedwolf.version_binary %}Inspect file metadata with source_history (mode effects) when a ledger is active, or inspect the binary file directly instead of requesting text content.{% else %}When a source ledger is configured for this session, inspect recorded metadata with source_history (mode effects) instead of requesting content; if no ledger is configured, treat recorded history as unavailable and rely on current files or offered Git history tools.{% endif %}
-instead: Branch on Code; check ledger availability before querying metadata
+instead: Check ledger availability before querying metadata
 x-paintedwolf-scenarios:
   - id: default
     vars:

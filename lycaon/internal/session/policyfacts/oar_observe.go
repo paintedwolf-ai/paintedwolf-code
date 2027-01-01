@@ -26,7 +26,15 @@ import (
 
 // ObserveConfine publishes post-invoke boundary facts.
 func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
-	if gc == nil || !obs.Applied {
+	if gc == nil {
+		return
+	}
+	observeSettled(gc, obs.Settled)
+	if obs.OutputLeftOpen {
+		gc.Execution.OutputLeftOpen = true
+		gc.PutRejectData(policycode.CommandOutputLeftOpen.String(), map[string]any{"tool": gc.Invocation.Tool})
+	}
+	if !obs.Applied {
 		return
 	}
 	gc.Execution.ConfineApplied = true
@@ -36,8 +44,7 @@ func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
 	gc.Execution.FailedStages = append([]string(nil), obs.FailedStages...)
 	gc.Execution.CompletedStages = append([]string(nil), obs.SucceededStages...)
 	gc.Execution.ProcessRunning = obs.Running
-	gc.Execution.SettledProcesses = int64(obs.SettledProcesses)
-	observeSandboxRefusals(gc, obs.Refusals)
+	observeRefusedPrograms(gc, obs)
 	gc.Execution.GHCredentialStoreRefused = len(gc.Refusals.RefusedCredentialStorePaths) > 0 && slices.Contains(obs.FailedCredentialReaders, "gh")
 	data := map[string]any{"tool": gc.Invocation.Tool}
 	if obs.Running && obs.RunningHandle != "" {
@@ -55,14 +62,48 @@ func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
 	if gc.Execution.GHCredentialStoreRefused {
 		data["gh_credential_store_refused"] = true
 	}
-	if obs.SettledProcesses > 0 {
-		data["settled_processes"] = int64(obs.SettledProcesses)
+	if obs.Settled.Count > 0 {
+		data["settled_processes"] = int64(obs.Settled.Count)
 	}
 	observeGitTransport(gc, obs.GitTransports, data)
 	observeSSHRecovery(gc, obs.SSHRecoveries, data)
 	for _, code := range hintregistry.CodesIn(hintregistry.FamilySandboxPostInvoke) {
 		gc.PutRejectData(code, data)
 	}
+}
+
+// observeRefusedPrograms publishes what the sandbox refused, and the programs
+// that did not succeed after it. A capability can be advised once the command has
+// ended and such a program had failed; then only what those were refused counts.
+func observeRefusedPrograms(gc *oar.GuardContext, obs confine.Observation) {
+	execution := &gc.Execution
+	execution.RefusedFailedCommands, execution.RefusedFailedOperations = obs.RefusedFailed.Commands(), refusedOperations(obs.RefusedFailed)
+	execution.RefusedStoppedCommands, execution.RefusedStoppedOperations = obs.RefusedStopped.Commands(), refusedOperations(obs.RefusedStopped)
+	refusals := obs.Refusals
+	if execution.SandboxAdviceApplies() {
+		refusals = obs.RefusedFailed.Refusals()
+	}
+	observeSandboxRefusals(gc, refusals)
+}
+
+func refusedOperations(programs confine.RefusedPrograms) []string {
+	var out []string
+	for _, refusal := range programs.Refusals().Refusals {
+		out = appendUnique(out, refusal.Display())
+	}
+	return out
+}
+
+// observeSettled publishes what the host ended, with or without a sandbox.
+func observeSettled(gc *oar.GuardContext, settled confine.Settled) {
+	if settled.Count <= 0 {
+		return
+	}
+	execution := &gc.Execution
+	execution.SettledProcesses, execution.SettledPrograms = int64(settled.Count), slices.Clone(settled.Names)
+	execution.SettledSandboxed, execution.SettledUnsandboxed = settled.Sandboxed, settled.Unsandboxed
+	execution.SettledAtEnd, execution.SettledAtStop, execution.SettledAtTimeLimit = settled.AtEnd, settled.AtStop, settled.AtTimeLimit
+	gc.PutRejectData(policycode.CommandSettledProcesses.String(), map[string]any{"tool": gc.Invocation.Tool, "settled_processes": int64(settled.Count)})
 }
 
 func observeSSHRecovery(gc *oar.GuardContext, recoveries []confine.SSHRecoveryObservation, data map[string]any) {
@@ -263,13 +304,13 @@ func ObserveSourceParsingFeedback(gc *oar.GuardContext, raised guidance.ToolResu
 	if gc == nil {
 		return
 	}
-	if raised.HasCode(policycode.SourceAnalysisUnavailable) {
-		gc.Source.SourceAnalysisUnavailable = true
-		gc.PutRejectData(policycode.SourceAnalysisUnavailable.String(), raised.FeedbackFor(policycode.SourceAnalysisUnavailable).Details)
-	}
 	if raised.HasCode(policycode.SyntaxCheckOverridden) {
 		gc.Source.SyntaxCheckOverridden = true
 		gc.PutRejectData(policycode.SyntaxCheckOverridden.String(), syntaxOverrideDetails(raised))
+	}
+	if raised.HasCode(policycode.EditDidNotMatch) {
+		gc.Source.EditUnmatched = true
+		gc.PutRejectData(policycode.EditDidNotMatch.String(), joinedFeedback(raised, policycode.EditDidNotMatch))
 	}
 }
 
@@ -305,6 +346,48 @@ func syntaxOverrideDetails(raised guidance.ToolResultFacts) map[string]any {
 	}
 	details["paths"] = paths
 	return details
+}
+
+// joinedFeedback joins the lists of every item with the code, in order and
+// without repeats. Other details are those of the first item.
+func joinedFeedback(raised guidance.ToolResultFacts, code policycode.Code) map[string]any {
+	details := maps.Clone(raised.FeedbackFor(code).Details)
+	if details == nil {
+		details = map[string]any{}
+	}
+	lists := map[string][]string{}
+	for _, item := range raised.Feedback {
+		if item.Code != code.String() {
+			continue
+		}
+		for key, value := range item.Details {
+			for _, entry := range stringList(value) {
+				if !slices.Contains(lists[key], entry) {
+					lists[key] = append(lists[key], entry)
+				}
+			}
+		}
+	}
+	for key, list := range lists {
+		details[key] = list
+	}
+	return details
+}
+
+func stringList(value any) []string {
+	switch values := value.(type) {
+	case []string:
+		return values
+	case []any:
+		out := make([]string, 0, len(values))
+		for _, value := range values {
+			if entry, ok := value.(string); ok {
+				out = append(out, entry)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 // MintedCredentialSource identifies credential-issuing calls.
@@ -381,6 +464,15 @@ func ObserveGitStashUnfinished(gc *oar.GuardContext, raised guidance.ToolResultF
 	gc.PutRejectData(policycode.GitStashUnfinished.String(), raised.FeedbackFor(policycode.GitStashUnfinished).Details)
 }
 
+// ObserveSnapshotProgramRunning publishes what a snapshot program that has not
+// exited has written to post-tool policy.
+func ObserveSnapshotProgramRunning(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(policycode.SnapshotProgramRunning) {
+		return
+	}
+	gc.PutRejectData(policycode.SnapshotProgramRunning.String(), raised.FeedbackFor(policycode.SnapshotProgramRunning).Details)
+}
+
 // ObserveGrepStoppedFiles publishes a program's stopped grep inputs to
 // post-tool policy.
 func ObserveGrepStoppedFiles(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
@@ -397,15 +489,6 @@ func ObserveRelatedCheck(gc *oar.GuardContext, raised guidance.ToolResultFacts) 
 		return
 	}
 	gc.PutRejectData(policycode.VerifyRunRelated.String(), raised.FeedbackFor(policycode.VerifyRunRelated).Details)
-}
-
-// ObserveWorkerStartedInNewChat publishes the rounds an instructed worker's new
-// chat does not hold to post-tool policy.
-func ObserveWorkerStartedInNewChat(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
-	if gc == nil || !raised.HasCode(policycode.WorkerStartedInNewChat) {
-		return
-	}
-	gc.PutRejectData(policycode.WorkerStartedInNewChat.String(), raised.FeedbackFor(policycode.WorkerStartedInNewChat).Details)
 }
 
 // ObserveLostVersion publishes the version file a program could not

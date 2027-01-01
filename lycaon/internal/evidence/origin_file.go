@@ -64,6 +64,9 @@ func (r CitationRoots) OriginFile(sessionID, token string) OriginFile {
 	if _, _, area := projectroot.SessionAddress(token); area {
 		return FileInSession(sessionID, token, "")
 	}
+	if address, ok := r.Areas.DisplayAbs(token, "@"); ok {
+		return FileInSession(sessionID, address, token)
+	}
 	id := custodyIdentity(r, token)
 	return OriginFile{rootID: id.RootID, path: id.ScopeRel}
 }
@@ -178,6 +181,9 @@ func (r CitationRoots) key(sessionID string, f OriginFile) string {
 func (r CitationRoots) identityKey(id PathIdentity) string {
 	switch {
 	case id.RootID == "":
+		if address, ok := r.Areas.DisplayAbs(id.ScopeRel, "@"); ok {
+			return address
+		}
 		return id.ScopeRel
 	case !slices.ContainsFunc(r.Roots, func(root projectroot.RootRef) bool { return root.ID == id.RootID }):
 		return "@" + id.RootID + "/" + id.ScopeRel

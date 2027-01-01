@@ -35,7 +35,7 @@ func (s *SQLStore) folders(ctx context.Context, session, agent string) (folderSc
 		if row.Kind == "outside" {
 			continue
 		}
-		scope.roots = append(scope.roots, projectroot.RootRef{ID: row.ID, Path: row.Path, Label: row.Label, IsPrimary: row.IsPrimary != 0})
+		scope.roots = append(scope.roots, projectroot.RootRef{ID: row.ID, Path: row.Path, Label: row.Label, Variable: row.Variable, IsPrimary: row.IsPrimary != 0})
 	}
 	if agent != "" {
 		job, err := s.queries.GetWorkerJob(ctx, agent)

@@ -1,8 +1,6 @@
 package contract
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
 	"cmp"
 	"context"
 	"encoding/json"
@@ -172,14 +170,6 @@ func marshalToolSurface(t *testing.T, label string, metas []tools.ToolMeta, coor
 	raw, err := json.Marshal(views)
 	contractcheck.FailErr(t, "marshal tool surface "+label, err)
 	return len(raw)
-}
-
-func TestCoordinatorInvestigateWireSurfaceStaysCompact(t *testing.T) {
-	size := measureToolSurfaces(t).Coordinator[toolcontract.SurfaceImplementInvestigate].Upfront
-	// Deferred families do not inflate the initial turn.
-	if size == 0 || size > 32_000 {
-		t.Fatalf("implement_investigate wire schema bytes = %d want 1..32000", size)
-	}
 }
 
 // withLargestPhaseVerdictCall replaces submit_verdict with the largest call

@@ -6,6 +6,7 @@ import (
 	"os"
 	"sync/atomic"
 	"syscall"
+	"time"
 )
 
 // consumerWriter witnesses rejection by this stage's actual output endpoint.
@@ -13,7 +14,9 @@ import (
 type consumerWriter struct {
 	dest io.Writer
 	pipe *os.File
-	*consumerEvidence
+	// consumerEnded is closed once the stage that reads the pipe has ended.
+	consumerEnded chan struct{}
+	evidence      *consumerEvidence
 }
 
 type consumerEvidence struct {
@@ -32,13 +35,13 @@ func (c *consumerEvidence) wrap(dest io.Writer) io.Writer {
 	if dest == nil {
 		return nil
 	}
-	return &consumerWriter{dest: dest, consumerEvidence: c}
+	return &consumerWriter{dest: dest, evidence: c}
 }
 
 func (w *consumerWriter) Write(p []byte) (int, error) {
 	n, err := w.dest.Write(p)
-	if err != nil && w.rejected(err) {
-		w.closed.Store(true)
+	if err != nil && w.evidence.rejected(err) {
+		w.evidence.closed.Store(true)
 	}
 	return n, err
 }
@@ -50,6 +53,17 @@ func (w *consumerWriter) ReadFrom(r io.Reader) (int64, error) {
 		defer func() { _ = w.pipe.Close() }()
 	}
 	return io.Copy(struct{ io.Writer }{w}, r)
+}
+
+// limitWrites ends the writing into the next stage's pipe once that stage has ended
+// too and the given time has passed: a program that it left can hold the pipe open
+// and never read.
+func (w *consumerWriter) limitWrites(within time.Duration, done <-chan struct{}) {
+	select {
+	case <-w.consumerEnded:
+		_ = w.pipe.SetWriteDeadline(time.Now().Add(within))
+	case <-done:
+	}
 }
 
 func (c *consumerEvidence) expectedClosure(err error) bool {

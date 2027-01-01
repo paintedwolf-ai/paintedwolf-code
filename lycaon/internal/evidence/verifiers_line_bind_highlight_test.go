@@ -21,15 +21,16 @@ func TestLineContentIndexBindsRealHighlightAndSummarizeRecords(t *testing.T) {
 		}
 	})
 
-	t.Run("summarize_pack_records_without_transient_grep_lines", func(t *testing.T) {
-		payload := `{"pack":{"call_sites":[{"path":"internal/db/query.go","line":88,"excerpt":"rows, err := db.Query(fmt.Sprintf(\"SELECT * FROM users WHERE name = '%s'\", input))"}]}}`
-		recs := SummarizePackHighlightRecords(CitationRoots{}, payload)
-		if len(recs) != 1 {
-			t.Fatalf("SummarizePackHighlightRecords returned %d records, want 1", len(recs))
+	t.Run("stored_summary_record", func(t *testing.T) {
+		rec := Record{
+			Kind:       "summarize",
+			Shape:      ShapeFileRegion,
+			SourceTool: "summarize",
+			Path:       "internal/db/query.go",
+			LineRanges: []LineRange{{Start: 88, End: 88}},
+			Body:       []string{`rows, err := db.Query(fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", input))`},
+			Fidelity:   FidelityStructured,
 		}
-		rec := recs[0]
-		// Simulate persisted/reloaded record where unexported grepLines is nil.
-		rec.grepLines = nil
 		if !excerptAtCitedLine(rec, "internal/db/query.go", 88, "db.Query(fmt.Sprintf", 0) {
 			t.Fatalf("expected summarize highlight record at line 88 to match cited line 88")
 		}

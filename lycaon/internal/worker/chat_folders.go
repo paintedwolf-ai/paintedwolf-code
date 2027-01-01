@@ -17,6 +17,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+var errChatFoldersUnread = errors.New("the folders of the chat could not be read")
+
 // ChatFolders tells where the folders of a chat and its project are now.
 type ChatFolders struct {
 	Projects ProjectStore
@@ -52,8 +54,8 @@ func (c ChatFolders) describe(ctx context.Context, projectID, chatID string, roo
 }
 
 // current returns where the folders of the task's chat are now, or those
-// of its project without a chat. They are not known without either, and none are
-// returned for a chat that cannot use its folders.
+// of its project without a chat. They are not known without either. The error is
+// errChatFoldersUnread when those of the chat could not be read.
 func (c ChatFolders) current(ctx context.Context, task *api.WorkerTask) ([]projectroot.RootRef, bool, error) {
 	if task == nil {
 		return nil, false, nil
@@ -62,7 +64,7 @@ func (c ChatFolders) current(ctx context.Context, task *api.WorkerTask) ([]proje
 		roots, err := c.Sessions(ctx, chat)
 		if err != nil {
 			slog.WarnContext(ctx, "read the folders of a chat", "session_id", chat, "err", err)
-			return nil, true, nil
+			return nil, false, errChatFoldersUnread
 		}
 		return roots, true, nil
 	}
@@ -82,16 +84,18 @@ type folderRefusal struct {
 	data map[string]any
 }
 
+// refuse names root, and where it belongs, in the refusal of a result of task.
+func (c ChatFolders) refuse(ctx context.Context, task *api.WorkerTask, code policycode.Code, root projectroot.RootRef, data map[string]any) folderRefusal {
+	data["path"], data["root_label"] = filepath.Clean(root.Path), workerlane.RootLabel(root)
+	c.describe(ctx, task.ProjectID, task.ParentSessionID, root, data)
+	return folderRefusal{code: code, data: data}
+}
+
 // refuseTargets returns why a result of task cannot land in targets, the
 // folders it changes. Other folders do not affect the result.
 func (c ChatFolders) refuseTargets(ctx context.Context, task *api.WorkerTask, targets []projectroot.RootRef) (folderRefusal, error) {
 	if len(targets) == 0 {
 		return folderRefusal{}, nil
-	}
-	refuse := func(code policycode.Code, root projectroot.RootRef, data map[string]any) (folderRefusal, error) {
-		data["path"], data["root_label"] = filepath.Clean(root.Path), workerlane.RootLabel(root)
-		c.describe(ctx, task.ProjectID, task.ParentSessionID, root, data)
-		return folderRefusal{code: code, data: data}, nil
 	}
 	if root, err := workerlane.CheckFolders(targets); err != nil {
 		status, reason := "inaccessible", err.Error()
@@ -109,17 +113,17 @@ func (c ChatFolders) refuseTargets(ctx context.Context, task *api.WorkerTask, ta
 				data["chat_uses_folder"] = true
 			}
 		}
-		return refuse(policycode.OverlayPromoteTargetUnavailable, root, data)
+		return c.refuse(ctx, task, policycode.OverlayPromoteTargetUnavailable, root, data), nil
 	}
 	current, known, err := c.current(ctx, task)
+	if errors.Is(err, errChatFoldersUnread) {
+		return c.refuse(ctx, task, policycode.OverlayPromoteTargetUnavailable, targets[0], map[string]any{"chat_folders_unread": true}), nil
+	}
 	if err != nil || !known {
 		return folderRefusal{}, err
 	}
-	if len(current) == 0 {
-		return refuse(policycode.OverlayPromoteTargetUnavailable, targets[0], map[string]any{"chat_folders_unread": true})
-	}
 	if equal, recorded, now := workerlane.SameRootSet(targets, current); !equal && recorded.ID != "" {
-		return refuse(policycode.OverlayPromoteTargetMismatch, recorded, map[string]any{"requested_path": now.Path})
+		return c.refuse(ctx, task, policycode.OverlayPromoteTargetMismatch, recorded, map[string]any{"requested_path": now.Path}), nil
 	}
 	return folderRefusal{}, nil
 }

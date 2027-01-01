@@ -232,7 +232,7 @@ func TestLoopReloadsHistoryAfterToolBatchCompaction(t *testing.T) {
 		return nil
 	}
 	const compactedBody = "compacted-tool-result-replacement"
-	deps.Tools.ReloadHistory = func(ctx context.Context, sessionID string, sess *api.Session, surfaceID string) ([]api.Message, error) {
+	deps.Tools.ReloadHistory = func(ctx context.Context, sessionID string, sess *api.Session) ([]api.Message, error) {
 		rows, err := store.Transcript.GetMessages(ctx, sessionID)
 		if err != nil {
 			return nil, err

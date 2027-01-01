@@ -78,7 +78,7 @@ func TestStrictConfiguredProviderIsSilentButPolicyAskStillHolds(t *testing.T) {
 		t.Fatalf("declared endpoint asked at Strict: %+v", decision)
 	}
 	asked := provider
-	asked.UserRule = &gate.UserRule{Category: "host", Pattern: "policy-asked.contract.test", Subject: "policy-asked.contract.test"}
+	asked.UserRules = []gate.UserRule{{Category: "host", Pattern: "policy-asked.contract.test", Subject: "policy-asked.contract.test"}}
 	if verdict, decision := gate.Evaluate(asked, gate.PostureStrict); verdict != gate.Ask || decision.Primary != api.GateUserRule {
 		t.Fatalf("explicit policy ask: %v %+v", verdict, decision)
 	}

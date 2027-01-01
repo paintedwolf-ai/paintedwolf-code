@@ -66,9 +66,7 @@ func OnDemandExamples() []CapabilityExample {
 // title, or task phrase) are included.
 func RenderPackageExamples(manifest ImageManifest, query string) (string, int) {
 	q := strings.ToLower(strings.TrimSpace(query))
-	page := mustHelpText().guidance.Pages.Example
-	var b strings.Builder
-	matched := 0
+	var matched []CapabilityExample
 	for _, ex := range OnDemandExamples() {
 		if !exampleAvailableInManifest(manifest, ex) {
 			continue
@@ -76,10 +74,18 @@ func RenderPackageExamples(manifest ImageManifest, query string) (string, int) {
 		if q != "" && !exampleMatchesQuery(ex, ex.Remark.in(manifest), q) {
 			continue
 		}
-		if matched > 0 {
+		matched = append(matched, ex)
+	}
+	return renderExamples(manifest, matched), len(matched)
+}
+
+func renderExamples(manifest ImageManifest, examples []CapabilityExample) string {
+	page := mustHelpText().guidance.Pages.Example
+	var b strings.Builder
+	for i, ex := range examples {
+		if i > 0 {
 			b.WriteByte('\n')
 		}
-		matched++
 		b.WriteString(page.render(map[string]any{
 			"title":   ex.Title,
 			"id":      ex.ID,
@@ -88,7 +94,7 @@ func RenderPackageExamples(manifest ImageManifest, query string) (string, int) {
 			"snippet": ex.Snippet,
 		}))
 	}
-	return b.String(), matched
+	return b.String()
 }
 
 func exampleAvailableInManifest(manifest ImageManifest, ex CapabilityExample) bool {

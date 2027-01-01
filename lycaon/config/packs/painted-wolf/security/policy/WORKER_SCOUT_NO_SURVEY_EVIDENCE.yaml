@@ -11,8 +11,8 @@ x-paintedwolf-audience:
   - explore_readonly
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker_summary
-message: Read scout marked leg complete without survey tool evidence
-what: Read scout marked leg complete without a successful source-survey observation.
+message: The leg was reported complete before any project file was read
+what: You reported the leg complete, but no tool call of yours read the project successfully.
 cause: explore_readonly-archetype legs must run at least one successful read-only survey tool before leg_status complete
 why: No survey tool results in this child transcript
 fix: 'Use an offered survey tool on the assigned scope. {{ paintedwolf.next_steps }}'

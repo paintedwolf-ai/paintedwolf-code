@@ -102,6 +102,10 @@ func effectSinkTable(module string) map[effectOpKey]recordrelations.EffectClass 
 		{pkg: module + "/internal/httpclient", name: "Streaming"}:   recordrelations.EffectEgress,
 		{pkg: module + "/internal/httpclient", name: "Download"}:    recordrelations.EffectEgress,
 
+		// A stored message is host state. Its event is described by presenters
+		// that are registered while the program starts.
+		{pkg: module + "/internal/session/store", name: "appendMessagesTx"}: recordrelations.EffectHostState,
+
 		// Credential operations.
 		{pkg: module + "/internal/secretcap", name: "Resolve"}:            recordrelations.EffectCredential,
 		{pkg: module + "/internal/secretcap", recv: "Vault", name: "Get"}: recordrelations.EffectCredential,
@@ -176,6 +180,22 @@ var pureExternalOps = map[effectOpKey]bool{
 	{pkg: "os", name: "SameFile"}:                       true,
 	{pkg: "os", name: "Stat"}:                           true,
 	{pkg: "syscall", recv: "Timespec", name: "Unix"}:    true,
+
+	{pkg: "modernc.org/sqlite", recv: "Error", name: "Code"}: true,
+}
+
+// isSealedPureInterface reports an interface of a pure package with an unexported
+// method, such as reflect.Type: another package implements it only by embedding it.
+func isSealedPureInterface(fn *types.Func, iface *types.Interface) bool {
+	if fn.Pkg() == nil || !pureExternalPackages[fn.Pkg().Path()] {
+		return false
+	}
+	for method := range iface.Methods() {
+		if !method.Exported() && method.Pkg() == fn.Pkg() {
+			return true
+		}
+	}
+	return false
 }
 
 // safeStdlibInterfaces lists stdlib interfaces whose methods are pure/host-state
@@ -483,6 +503,9 @@ func CheckServiceEffectClass(
 							}
 							impls := concreteImplementations(namedTypes, iface, fn.Name())
 							if len(impls) == 0 {
+								if isSealedPureInterface(fn, iface) {
+									return true
+								}
 								r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s) invokes unproved interface method %s via %s",
 									service, relName, formatFunc(fn), strings.Join(chain, " -> "))
 								return true

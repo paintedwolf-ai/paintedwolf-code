@@ -126,7 +126,7 @@ func TestPipelineCancellationClosesEveryStream(t *testing.T) {
 	// Each consumer's stream ends abnormally: by cancellation itself or by its
 	// interrupted producer closing the pipe incomplete. Neither sees clean EOF.
 	for _, call := range f.log.calls {
-		if call.operation == "cat" && !errors.Is(call.err, context.Canceled) && !errors.Is(call.err, errStageIncomplete) {
+		if call.operation == "cat" && !errors.Is(call.err, context.Canceled) && !errors.Is(call.err, ErrStageIncomplete) {
 			t.Fatalf("stage stream not closed by cancellation: %v", call.err)
 		}
 	}

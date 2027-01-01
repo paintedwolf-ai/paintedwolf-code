@@ -380,12 +380,14 @@ def evaluate_g01_observation(
     ref_files_after: set[str] | None = None,
     expected_wc_lines: set[int] | None = None,
     complete_stdout: str | None = None,
+    pre_call_written_files: set[str] | None = None,
 ) -> dict[str, object]:
     """Evaluate one G01 call against route-appropriate reference projection and freshness contract."""
     emitted_stale_mark = call.fresh is False or "stale_inventory" in call.declared_gaps
     emitted_refreshing = "catalog_refreshing" in call.declared_gaps or "catalog_warming" in call.declared_gaps
     issues: list[str] = []
     answer_matches_after = True
+    observed_files: set[str] | None = None
 
     # With no complete generation the route walks the live tree, so a cold call is
     # held to the same reference projection as a settled one.
@@ -405,6 +407,7 @@ def evaluate_g01_observation(
                 )
             else:
                 observed = _parse_rg_files_paths(effective_stdout) if route == "rg_files" else _parse_find_paths(effective_stdout)
+                observed_files = observed
                 extra = sorted(observed - union_ref)
                 if extra:
                     issues.append(f"{route} claimed paths absent from reference window: {extra[:5]}")
@@ -429,9 +432,16 @@ def evaluate_g01_observation(
                 )
             else:
                 observed = _parse_grep_files(effective_stdout)
+                observed_files = observed
                 extra = sorted(observed - union_ref)
                 if extra:
                     issues.append(f"grep claimed files absent from reference window: {extra[:5]}")
+                if ref_files_after is not None and observed != ref_files_after:
+                    answer_matches_after = False
+                    if ref_files_before is not None and observed != ref_files_before and not call.declared_gaps:
+                        missing_stable = sorted((ref_files_before & ref_files_after) - observed)
+                        if missing_stable:
+                            issues.append(f"grep omitted stable matching files without declared gap: {missing_stable[:5]}")
                 if not observed and union_ref and not call.declared_gaps:
                     issues.append("grep returned zero matches on non-empty matching reference without declared gap")
         elif route == "wc" and expected_wc_lines is not None:
@@ -446,9 +456,17 @@ def evaluate_g01_observation(
             if not isinstance(parsed, dict) or "coverage" not in parsed or "gather" not in parsed:
                 issues.append("summarize did not return structured SummarizeResponse with coverage and gather")
 
-        # Freshness invariant: if the tree moved past the answer (answer != post-call reference)
-        # AND tree_mutated_during_call is True, contract requires stale/refreshing declaration.
-        if tree_mutated_during_call and not answer_matches_after and not (emitted_stale_mark or emitted_refreshing or call.declared_gaps):
+        # An answer is a stale snapshot only if it lacks a file whose write ended before the
+        # call began. Without those writes, any answer behind the moved tree must say so.
+        if pre_call_written_files is not None and observed_files is not None:
+            expected = pre_call_written_files if ref_files_after is None else pre_call_written_files & ref_files_after
+            missing_pre_call = sorted(expected - observed_files)
+            if missing_pre_call and not (emitted_stale_mark or emitted_refreshing or call.declared_gaps):
+                issues.append(
+                    f"{route} served stale snapshot under active mutation without declaring inventory.fresh=false"
+                    f" or refreshing gap: missing_pre_call={missing_pre_call[:5]}"
+                )
+        elif tree_mutated_during_call and not answer_matches_after and not (emitted_stale_mark or emitted_refreshing or call.declared_gaps):
             issues.append(f"{route} served stale snapshot under active mutation without declaring inventory.fresh=false or refreshing gap")
 
     if issues:
@@ -526,6 +544,23 @@ def _walk_rg_files(root_dir: Path, boundary_config: BoundaryConfig | None, *, rg
     return out
 
 
+def _walk_matching_files(
+    root_dir: Path,
+    boundary_config: BoundaryConfig | None,
+    needle: bytes = b"alpha",
+    *,
+    rg_bin: str = "rg",
+) -> set[str]:
+    matched: set[str] = set()
+    for rel in _walk_rg_files(root_dir, boundary_config, rg_bin=rg_bin):
+        try:
+            if needle in (root_dir / rel).read_bytes():
+                matched.add(rel)
+        except OSError:
+            continue
+    return matched
+
+
 def _reference_files_for_route(
     route: str,
     root_dir: Path,
@@ -533,7 +568,9 @@ def _reference_files_for_route(
     *,
     rg_bin: str = "rg",
 ) -> set[str]:
-    if route in ("rg_files", "grep"):
+    if route == "grep":
+        return _walk_matching_files(root_dir, boundary_config, rg_bin=rg_bin)
+    if route == "rg_files":
         return _walk_rg_files(root_dir, boundary_config, rg_bin=rg_bin)
     return _walk_visible_files(root_dir, boundary_config)
 
@@ -593,7 +630,9 @@ def run_g01_sidecar(
                         )
 
                         ref_before = _reference_files_for_route(route, tree_dir, boundary_config, rg_bin=rg_bin)
-                        writes_before = len(writer.writes)
+                        writes_snapshot = list(writer.writes)
+                        writes_before = len(writes_snapshot)
+                        pre_call_written = {inst_rel} | {str(w["path"]) for w in writes_snapshot}
                         cmd = _command_for_route(route, inst_rel if route == "wc" else fallback_file)
                         call = _await_command_completion(session, session.invoke_tool("command", {"command": cmd}))
                         writes_after = len(writer.writes)
@@ -618,6 +657,7 @@ def run_g01_sidecar(
                             ref_files_after=ref_after,
                             expected_wc_lines={line_cnt} if route == "wc" else None,
                             complete_stdout=complete_out,
+                            pre_call_written_files=pre_call_written,
                         )
                         verdict_counts[str(ev["verdict"])] += 1
                         route_stats[route][str(ev["verdict"])] += 1
@@ -626,7 +666,13 @@ def run_g01_sidecar(
                         if call.declared_gaps and len(gap_samples) < 12:
                             gap_samples.append({"instance": idx, "route": route, "call": call.to_dict()})
                         if ev["verdict"] == "DEFECT" and len(defects) < 10:
-                            defects.append({"instance": idx, "evaluation": ev, "call": call.to_dict()})
+                            defects.append({
+                                "instance": idx,
+                                "pre_call_written": sorted(pre_call_written),
+                                "writes_during_call": list(writer.writes[writes_before:writes_after]),
+                                "evaluation": ev,
+                                "call": call.to_dict(),
+                            })
                 finally:
                     session.close()
         finally:

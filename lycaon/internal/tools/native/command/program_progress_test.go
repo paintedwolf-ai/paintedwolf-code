@@ -179,7 +179,7 @@ func TestProgramProgressEnvelopeSettlesOnceBeforeGatedCommand(t *testing.T) {
 	if outcome.Status != 0 || outcome.Refusal != nil {
 		t.Fatalf("expected completed command after progress_update: %+v", outcome)
 	}
-	if outcome.ProgressUpdate == nil || outcome.ProgressUpdate.Status != "updated" || !outcome.ProgressUpdate.DocumentChanged || len(outcome.ProgressUpdate.Snapshot.Rows) != 1 {
+	if outcome.ProgressUpdate == nil || outcome.ProgressUpdate.Status != "updated" || len(outcome.ProgressUpdate.ChangedRows) != 1 || len(outcome.ProgressUpdate.OpenRows) != 1 {
 		t.Fatalf("missing settled progress_update outcome: %+v", outcome.ProgressUpdate)
 	}
 	if got := f.Progress(t, t.Context()); got != "- [ ] Create result.txt" {

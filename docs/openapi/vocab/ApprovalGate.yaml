@@ -59,7 +59,12 @@ values:
   - id: user_rule
     comment: >-
       fires on an ask authored by the user or project.
-    label: A rule you wrote asks about this
+    label: An approval rule asks about this
+  - id: unread_command
+    comment: >-
+      fires when a program starts a command that its words do not name while the
+      user or project has a rule on a command.
+    label: This starts a command the app cannot name, and an approval rule is about commands
   - id: outside_roots_write
     comment: >-
       fires on a filesystem write or mutation outside the attached roots.

@@ -57,24 +57,6 @@ func TestGrepStoppedFilesWarnsOnACompletedCommand(t *testing.T) {
 	}
 }
 
-func TestAWorkerInANewChatWarnsOnItsInstruction(t *testing.T) {
-	mgr := newPostToolGuidanceManager(t)
-	sess := &api.Session{ID: "sess-new-chat"}
-	const output = `{"worker":"scout","outcome":"started"}`
-	args := map[string]any{"worker": "scout", "instructions": "Map the lexer"}
-	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.WorkerStartedInNewChat, map[string]any{"worker": "scout", "unseen_rounds": int64(1)}, nil)
-	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "instruct_worker", args, output, 1, raised)
-	out += facts.HostNote
-	if !facts.HasCode(policycode.WorkerStartedInNewChat) || out == output {
-		t.Fatalf("facts = %+v, out = %q", facts, out)
-	}
-	cleanOut, cleanFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "instruct_worker", args, output, 1, guidance.ToolResultFacts{})
-	cleanOut += cleanFacts.HostNote
-	if cleanFacts.HasCode(policycode.WorkerStartedInNewChat) || cleanOut != output {
-		t.Fatalf("a worker that kept its chat: facts = %+v, out = %q", cleanFacts, cleanOut)
-	}
-}
-
 func TestARelatedCheckNamesTheRowItDidNotDecide(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
 	sess := &api.Session{ID: "sess-related-check"}
@@ -150,7 +132,7 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 	sess := &api.Session{ID: "sess-outside-paths"}
 
 	t.Run("clean_python_and_ordinary_command_emit_nothing", func(t *testing.T) {
-		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "python", "read"}).WithPrograms(func(name string) bool {
+		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "python"}).WithPrograms(func(name string) bool {
 			return name == "cat"
 		}))
 		base := `{"exit_code":0,"stdout":"ok\n"}`
@@ -175,13 +157,8 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 		}{
 			{
 				name:      "command_route",
-				reach:     toolreach.Offered([]string{"command", "python", "read"}).WithPrograms(func(name string) bool { return name == "cat" }),
+				reach:     toolreach.Offered([]string{"command", "python"}).WithPrograms(func(name string) bool { return name == "cat" }),
 				wantRoute: "command",
-			},
-			{
-				name:      "read_route",
-				reach:     toolreach.Offered([]string{"command", "python", "read"}).WithPrograms(func(name string) bool { return name == "python3" }),
-				wantRoute: "read",
 			},
 			{
 				name:      "attach_route",
@@ -232,9 +209,7 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 				}
 			})
 		}
-		if renderedByRoute["command"] == renderedByRoute["read"] ||
-			renderedByRoute["read"] == renderedByRoute["attach"] ||
-			renderedByRoute["command"] == renderedByRoute["attach"] {
+		if renderedByRoute["command"] == renderedByRoute["attach"] {
 			t.Fatal("distinct read routes must produce distinct rendered advisories")
 		}
 	})

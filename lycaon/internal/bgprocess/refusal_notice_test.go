@@ -3,171 +3,140 @@ package bgprocess
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestRefusalNoticePublishesOnlyUnshownRefusals(t *testing.T) {
-	var notices []RefusalNotice
-	r := NewRegistry(DefaultConfig(), Hooks{Refused: func(_ context.Context, notice RefusalNotice) {
-		notices = append(notices, notice)
-	}})
+// failRefusedStage ends one stage of the program in handle that was refused
+// operation and failed.
+func failRefusedStage(r *Registry, handle, program, operation string) {
+	r.AttachProgramStage("session", handle, appliedStage(&recordingLease{}))(refusedEnd(program, operation))
+}
+
+func refusedEnd(program, operation string) StageEnd {
+	refusals := confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
+		{Operation: operation, Target: "com.example.agent", Process: program, Count: 1, Recovery: confine.RecoverHostExecution},
+	}}
+	return StageEnd{Refusals: refusals, Programs: confine.ProgramRefusals{Failed: confine.RefusedPrograms{
+		{Program: program, Commands: []string{program + " --run"}, Refusals: refusals},
+	}}}
+}
+
+// A job tells of a refused program that failed once it goes on after it: once for
+// each program and operation, and never for a refusal alone.
+func TestAJobTellsOfEachFailureOnceItGoesOn(t *testing.T) {
+	notices := newNoticeRecorder()
+	r := NewRegistry(DefaultConfig(), Hooks{Refused: notices.publish})
+	handle, _ := runningProgram(t, r, ProgramHistory{Boundary: confine.Boundary{Applied: true}})
+	goesOn := func() { r.ProgramWentOn(t.Context(), "session", handle) }
+	untold := func(want int) {
+		t.Helper()
+		if _, _, got, ok := r.RefusalObservation("session", handle); !ok || got != want {
+			t.Fatalf("untold failures = %d (%v), want %d", got, ok, want)
+		}
+	}
+
 	lease := &recordingLease{}
-	proc := &Process{
-		Handle: "job", SessionID: "session", kind: processKindProgram, running: true, mode: JobModeBackground,
-		processIOState: processIOState{originTool: "command"},
-		processConfinementState: processConfinementState{
-			boundary: confine.Boundary{Applied: true},
-			program:  programStages{live: []StageLease{lease}},
-		},
+	lease.refuse("mach-lookup", "com.example.agent", confine.RecoverHostExecution)
+	settle := r.AttachProgramStage("session", handle, appliedStage(lease))
+	goesOn()
+	settle(StageEnd{Refusals: lease.Refusals()})
+	goesOn()
+	notices.none(t)
+	untold(0)
+
+	failRefusedStage(r, handle, "probe", "mach-lookup")
+	notices.none(t)
+	untold(0)
+	goesOn()
+	if notice := notices.next(t); notice.Handle != handle {
+		t.Fatalf("notice = %+v", notice)
 	}
-	r.jobs.sessions[proc.SessionID] = map[string]*Process{proc.Handle: proc}
-	lease.refuse("network-bind", "/tmp/first.sock", confine.RecoverHostExecution)
-	r.Output.offerRefusals(t.Context(), proc)
-	if len(notices) != 1 || notices[0].Handle != proc.Handle {
-		t.Fatalf("first refusal notices = %+v", notices)
+	untold(1)
+	obs, failures, _, _ := r.RefusalObservation("session", handle)
+	if failures != 1 || !obs.Running || len(obs.RefusedFailed) != 1 {
+		t.Fatalf("observation = %+v, failures %d", obs, failures)
 	}
-	obs, total, unshown, ok := r.RefusalObservation(proc.SessionID, proc.Handle)
-	if !ok || total != 1 || unshown != 1 || !obs.Running {
-		t.Fatalf("first RefusalObservation = (%+v, total=%d, unshown=%d, ok=%v)", obs, total, unshown, ok)
+	r.Output.NoteFailuresTold("session", handle, failures)
+	untold(0)
+
+	failRefusedStage(r, handle, "probe", "mach-lookup")
+	goesOn()
+	notices.none(t)
+	for _, other := range [][2]string{{"probe", "network-bind"}, {"signer", "mach-lookup"}} {
+		failRefusedStage(r, handle, other[0], other[1])
+		goesOn()
+		notices.next(t)
+		_, failures, _, _ = r.RefusalObservation("session", handle)
+		r.Output.NoteFailuresTold("session", handle, failures)
 	}
-	// Offering does not advance the watermark; confirming delivery does.
-	if proc.refusals.count() != 0 {
-		t.Fatalf("offer advanced watermark to %d", proc.refusals.count())
+	notices.none(t)
+}
+
+// A failure that comes after a notice was written is offered once that notice
+// has arrived.
+func TestADeliveredNoticeOffersTheFailuresItLeftOut(t *testing.T) {
+	notices := newNoticeRecorder()
+	r := NewRegistry(DefaultConfig(), Hooks{Refused: notices.publish})
+	handle, _ := runningProgram(t, r, ProgramHistory{Boundary: confine.Boundary{Applied: true}})
+	for _, program := range []string{"probe", "signer"} {
+		failRefusedStage(r, handle, program, "mach-lookup")
+		r.ProgramWentOn(t.Context(), "session", handle)
+		notices.next(t)
 	}
-	r.Output.ConfirmRefusalsDelivered(proc.SessionID, proc.Handle, 1)
-	r.Output.offerRefusals(t.Context(), proc)
-	if len(notices) != 1 {
-		t.Fatalf("already delivered refusal produced %d notices", len(notices))
-	}
-	lease.refuse("signal", "", confine.RecoverProcessControl)
-	r.Output.NoteRefusalsShown(proc.SessionID, proc.Handle, 2)
-	r.Output.NoteRefusalsShown(proc.SessionID, proc.Handle, 1)
-	r.Output.offerRefusals(t.Context(), proc)
-	if len(notices) != 1 {
-		t.Fatalf("already shown refusal produced %d notices", len(notices))
-	}
-	lease.refuse("network-bind", "/tmp/next.sock", confine.RecoverHostExecution)
-	r.Output.offerRefusals(t.Context(), proc)
-	if len(notices) != 2 {
-		t.Fatalf("later refusal notices = %+v", notices)
-	}
-	if _, total, unshown, ok := r.RefusalObservation(proc.SessionID, proc.Handle); !ok || total != 3 || unshown != 1 {
-		t.Fatalf("later RefusalObservation = (total=%d, unshown=%d, ok=%v)", total, unshown, ok)
+	r.Output.NoteFailuresTold("session", handle, 1)
+	notices.next(t)
+	r.Output.NoteFailuresTold("session", handle, 2)
+	notices.none(t)
+	if _, ok := r.UntoldRefusalNotice("session", handle); ok {
+		t.Fatal("a job whose failures were all told of has a notice")
 	}
 }
 
-func TestRefusalNoticeStaysQuietForInvisibleOrEndedJobs(t *testing.T) {
+func TestOnlyAVisibleRunningJobTellsOfAFailure(t *testing.T) {
+	failed := refusedEnd("probe", "mach-lookup").Programs
 	for _, tc := range []struct {
 		name string
 		proc *Process
+		want int
 	}{
-		{"awaited", &Process{running: true, silent: true, mode: JobModeAwaited}},
-		{"silent background", &Process{running: true, silent: true, mode: JobModeBackground}},
-		{"discarded", &Process{running: true, processRuntimeState: processRuntimeState{discarded: true}}},
-		{"ended", &Process{}},
+		{"running", &Process{running: true}, 1},
+		{"foreground", &Process{running: true, silent: true}, 0},
+		{"discarded", &Process{running: true, processRuntimeState: processRuntimeState{discarded: true}}, 0},
+		{"ended", &Process{}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := NewRegistry(DefaultConfig(), Hooks{Refused: func(context.Context, RefusalNotice) {
-				t.Fatal("invisible or ended job published a refusal notice")
-			}})
-			lease := &recordingLease{}
-			lease.refuse("signal", "", confine.RecoverProcessControl)
-			tc.proc.kind = processKindProgram
-			tc.proc.program.live = []StageLease{lease}
-			r.Output.offerRefusals(t.Context(), tc.proc)
-			if tc.proc.refusals.count() != 0 {
-				t.Fatal("suppressed notice consumed an unshown refusal")
+			notices := newNoticeRecorder()
+			r := NewRegistry(DefaultConfig(), Hooks{Refused: notices.publish})
+			tc.proc.Handle, tc.proc.SessionID, tc.proc.kind = "job", "session", processKindProgram
+			tc.proc.program.refused = failed
+			r.jobs.sessions["session"] = map[string]*Process{"job": tc.proc}
+			r.ProgramWentOn(t.Context(), "session", "job")
+			if _, untold := r.UntoldRefusalNotice("session", "job"); untold != (tc.want > 0) || len(notices.notices) != tc.want {
+				t.Fatalf("notices = %d, untold = %t, want %d", len(notices.notices), untold, tc.want)
 			}
 		})
 	}
 }
 
-func TestRefusalNoticeCoalescesOneBurst(t *testing.T) {
-	r := NewRegistry(DefaultConfig(), Hooks{Refused: func(context.Context, RefusalNotice) {}})
-	proc := &Process{running: true}
-	r.Output.refusalObserved(t.Context(), proc)
+// A job's time is the same while it runs and at its end: neither counts what it
+// waited on a person.
+func TestARunningJobAndItsEndCountTheSameTime(t *testing.T) {
+	completions := make(chan Completion, 1)
+	r := NewRegistry(DefaultConfig(), Hooks{Complete: func(_ context.Context, completion Completion) { completions <- completion }})
+	handle, _ := runningProgram(t, r, ProgramHistory{})
+	proc, err := r.jobs.lookup("session", handle)
+	testutil.FailErr(t, "look up program job", err)
 	r.jobs.mu.Lock()
-	first := proc.refusalNotice
+	proc.startedAt, proc.personWaited = proc.startedAt.Add(-3*time.Hour), 2*time.Hour
 	r.jobs.mu.Unlock()
-	if first == nil {
-		t.Fatal("running job did not schedule a refusal notice")
-	}
-	defer first.Stop()
-	r.Output.refusalObserved(t.Context(), proc)
-	r.jobs.mu.Lock()
-	same := proc.refusalNotice == first
-	proc.running = false
-	r.jobs.mu.Unlock()
-	if !same {
-		t.Fatal("a second refusal scheduled another notice in the same burst")
-	}
-}
-
-func TestRefusalNoticeRetainsDetachedProcessContext(t *testing.T) {
-	type contextKey struct{}
-	request, cancel := context.WithCancel(context.WithValue(t.Context(), contextKey{}, "process-owner"))
-	process := context.WithoutCancel(request)
-	cancel()
-	var published context.Context
-	r := NewRegistry(DefaultConfig(), Hooks{Refused: func(ctx context.Context, _ RefusalNotice) {
-		published = ctx
-	}})
-	lease := &recordingLease{}
-	lease.refuse("signal", "", confine.RecoverProcessControl)
-	proc := &Process{kind: processKindProgram, running: true, processConfinementState: processConfinementState{program: programStages{live: []StageLease{lease}}}}
-	r.Output.offerRefusals(process, proc)
-	if published == nil || published.Value(contextKey{}) != "process-owner" || published.Err() != nil {
-		t.Fatalf("refusal notice lost its process context: %v", published)
-	}
-}
-
-func TestConfirmRefusalsDeliveredImmediatelyOffersRemainder(t *testing.T) {
-	var notices []RefusalNotice
-	r := NewRegistry(DefaultConfig(), Hooks{Refused: func(_ context.Context, notice RefusalNotice) {
-		notices = append(notices, notice)
-	}})
-	lease := &recordingLease{}
-	proc := &Process{
-		Handle: "job", SessionID: "session", kind: processKindProgram, running: true, mode: JobModeBackground,
-		processIOState: processIOState{originTool: "command"},
-		processConfinementState: processConfinementState{
-			boundary: confine.Boundary{Applied: true},
-			program:  programStages{live: []StageLease{lease}},
-		},
-	}
-	r.jobs.sessions[proc.SessionID] = map[string]*Process{proc.Handle: proc}
-	lease.refuse("network-bind", "/tmp/first.sock", confine.RecoverHostExecution)
-	lease.refuse("network-bind", "/tmp/second.sock", confine.RecoverHostExecution)
-
-	// Confirming delivery of only the first refusal immediately offers a notice for the second.
-	r.Output.ConfirmRefusalsDelivered(proc.SessionID, proc.Handle, 1)
-	if len(notices) != 1 || proc.refusals.count() != 1 {
-		t.Fatalf("remainder offer = %d notices, shown=%d, want 1/1", len(notices), proc.refusals.count())
-	}
-	// Confirming delivery of both leaves nothing unshown and emits no extra notice.
-	r.Output.ConfirmRefusalsDelivered(proc.SessionID, proc.Handle, 2)
-	if len(notices) != 1 || proc.refusals.count() != 2 {
-		t.Fatalf("settled delivery = %d notices, shown=%d, want 1/2", len(notices), proc.refusals.count())
-	}
-	if _, _, _, ok := (*Registry)(nil).RefusalObservation(proc.SessionID, proc.Handle); ok {
-		t.Fatal("nil Registry.RefusalObservation returned ok=true")
-	}
-	if _, _, _, ok := r.RefusalObservation(proc.SessionID, "missing"); ok {
-		t.Fatal("missing handle RefusalObservation returned ok=true")
-	}
-	if _, ok := (*Registry)(nil).UnshownRefusalNotice(proc.SessionID, proc.Handle); ok {
-		t.Fatal("nil Registry.UnshownRefusalNotice returned ok=true")
-	}
-	if _, ok := r.UnshownRefusalNotice(proc.SessionID, "missing"); ok {
-		t.Fatal("missing handle UnshownRefusalNotice returned ok=true")
-	}
-	if _, ok := r.UnshownRefusalNotice(proc.SessionID, proc.Handle); ok {
-		t.Fatal("UnshownRefusalNotice returned ok=true when all refusals were already shown")
-	}
-	lease.refuse("network-bind", "/tmp/third.sock", confine.RecoverHostExecution)
-	gotNotice, ok := r.UnshownRefusalNotice(proc.SessionID, proc.Handle)
-	if !ok || gotNotice.Handle != proc.Handle || gotNotice.SessionID != proc.SessionID {
-		t.Fatalf("UnshownRefusalNotice = (%+v, %v), want running job notice", gotNotice, ok)
+	running := r.RunTime("session", handle)
+	_, err = r.Lifecycle.Stop("session", handle, TerminationStoppedByAgent)
+	testutil.FailErr(t, "stop program job", err)
+	ended := (<-completions).RunTime()
+	if running < time.Hour || running > ended || ended >= 2*time.Hour {
+		t.Errorf("the job ran %s, and %s at its end", running, ended)
 	}
 }

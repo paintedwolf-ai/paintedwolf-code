@@ -3,8 +3,6 @@ description: Coordinator that restores files and runs a mutating command without
 command_effects: [read_only, mutation, external_exec]
 command_tokens: [session-owned-process-control]
 tools:
-  survey_repo: sticky
-  summarize: sticky
   inspect_source: sticky
   recall: sticky
   pack_board: sticky

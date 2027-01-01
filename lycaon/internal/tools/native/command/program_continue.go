@@ -78,6 +78,7 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 			Running:                true,
 			Refusals:               observed,
 			GitTransports:          history.GitTransports,
+			Programs:               &history.Programs,
 		})
 		cwdDisplay := e.paths.Cwd().DisplayPath
 		if abs := e.paths.Cwd().Abs; abs != "" {
@@ -200,7 +201,7 @@ func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 	}
 	if run != nil && run.tc.Effects.Out != nil {
 		run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
-			if out.Facts.Confine.Applied {
+			if out.Facts.Confine.Applied || out.Facts.Confine.Settled.Count > 0 || out.Facts.Confine.OutputLeftOpen {
 				obs := out.Facts.Confine
 				obs.Running, obs.RunningHandle = false, ""
 				settled.Observation = &obs

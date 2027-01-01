@@ -7,7 +7,7 @@ requires_facts: [paintedwolf.parse_canceled, paintedwolf.parse_config, paintedwo
 when: paintedwolf.rejection_code == "MUTATION_PARSE_INCOMPLETE"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:edit
+x-paintedwolf-emit: guard:write
 message: source parser did not provide a syntax verdict
 what: '{{ tool }} did not change {{ paintedwolf.path }}: {{ paintedwolf.parse_language }} syntax validation could not finish.'
 cause: >-
@@ -96,7 +96,7 @@ x-paintedwolf-scenarios:
   - id: original_failure_with_candidate_diagnostics
     vars:
       path: src/main.swift
-      tool: edit
+      tool: write
       parse_reason: timeout
       parse_timed_out: true
       parse_canceled: false

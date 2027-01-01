@@ -27,12 +27,9 @@ templates:
   enrich/overlay-parent-rejected: structural_guidance
   enrich/sqlite3-incomplete: structural_guidance
   enrich/overlay-ready-advisory: structural_guidance
+  enrich/progress-receipt: structural_guidance
   reject/_reject: structural_guidance
   reject/spec-posture-block: structural_guidance
-  survey/grep-empty-structural: structural_guidance
-  survey/grep-empty-text: structural_guidance
-  survey/grep-scope-dense: structural_guidance
-  survey/jq-zoom: structural_guidance
   utility/catalog-discovery: structural_guidance
   utility/command-result-missing: structural_guidance
   utility/reserved-paths-unread: structural_guidance

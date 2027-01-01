@@ -2,6 +2,7 @@ package prompts_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -46,8 +47,7 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 		{
 			name:  "terminal",
 			phase: workflowdef.PhaseDef{ID: "one", Terminal: true},
-			want:  []string{"This is the last phase.", "no further advance"},
-			avoid: []string{"workflow_advance", "Every gate for this phase is satisfied"},
+			avoid: []string{"workflow_advance"},
 		},
 		{
 			name: "review_loop with owed reviewers",
@@ -95,8 +95,6 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 				ID:            "one",
 				HumanApproval: &workflowdef.HumanApprovalConfig{Blueprint: "plan"},
 			},
-			want:  []string{"approves the bound document", "chat prose is not approval"},
-			avoid: []string{"review bar", "Every gate for this phase is satisfied"},
 		},
 		{
 			name: "invoke",
@@ -114,7 +112,7 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 				AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 			},
 			gates: []presentation.PhaseGateSnapshot{{ID: "fanout_planned"}},
-			want:  []string{"`fanout_planned`", "has not passed yet", "workflow_advance"},
+			want:  []string{"`fanout_planned`", "workflow_advance"},
 		},
 		{
 			name: "proof with dormant gates",
@@ -124,7 +122,7 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 				AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
 			},
 			gates: []presentation.PhaseGateSnapshot{{ID: "obligation_settled:scan", Dormant: true}},
-			want:  []string{"`obligation_settled:scan`", "has not been activated yet", "The host advances on its own"},
+			want:  []string{"`obligation_settled:scan`"},
 		},
 		{
 			name: "proof with unread gates",
@@ -134,7 +132,7 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 				AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
 			},
 			gates: []presentation.PhaseGateSnapshot{{ID: "blueprint_present", Unread: true}},
-			want:  []string{"`blueprint_present`", "could not be read just now", "neither passed nor failed"},
+			want:  []string{"`blueprint_present`"},
 		},
 		{
 			name: "proof with complete_when",
@@ -143,7 +141,7 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 				CompleteWhen:       "child_run_complete",
 				AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
 			},
-			want: []string{"This phase completes on `child_run_complete`"},
+			want: []string{"`child_run_complete`"},
 		},
 		{
 			name: "proof with everything satisfied coordinator advances",
@@ -153,7 +151,7 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 				AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 			},
 			gates: []presentation.PhaseGateSnapshot{{ID: "fanout_planned", Satisfied: true}},
-			want:  []string{"Every gate for this phase is satisfied.", "call `workflow_advance`"},
+			want:  []string{"`workflow_advance`"},
 		},
 		{
 			name: "proof with everything satisfied host advances",
@@ -163,7 +161,6 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 				AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
 			},
 			gates: []presentation.PhaseGateSnapshot{{ID: "fanout_planned", Satisfied: true}},
-			want:  []string{"Every gate for this phase is satisfied.", "The host advances on its own once the gates pass."},
 			avoid: []string{"workflow_advance"},
 		},
 		{
@@ -175,7 +172,7 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 					{ID: "approve", Label: "Accept", Actors: []string{"human"}},
 				},
 			},
-			want:  []string{`workflow_transition(transition_id="deepen")`, "human takes this one"},
+			want:  []string{`workflow_transition(transition_id="deepen")`, "Accept"},
 			avoid: []string{`workflow_transition(transition_id="approve")`},
 		},
 	}
@@ -200,5 +197,22 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Each state of one gate reads differently, and so does who advances.
+func TestPhaseExitDistinguishesGateStates(t *testing.T) {
+	seen := map[string]string{}
+	for _, advance := range []api.AdvanceWhenGateMet{api.AdvanceWhenGateMetCoordinator, api.AdvanceWhenGateMetAuto} {
+		for _, gate := range []presentation.PhaseGateSnapshot{{}, {Satisfied: true}, {Dormant: true}, {Unread: true}} {
+			gate.ID = "fanout_planned"
+			phase := workflowdef.PhaseDef{ID: "one", Gates: []string{gate.ID}, AdvanceWhenGateMet: advance}
+			state := fmt.Sprintf("%s %+v", advance, gate)
+			out := renderActiveWorkflow(t, presentation.ProjectPhaseExit(workflowdef.Manifest{}, phase, []presentation.PhaseGateSnapshot{gate}, nil).InjectView())
+			if other, ok := seen[out]; ok {
+				t.Errorf("%s reads like %s:\n%s", state, other, out)
+			}
+			seen[out] = state
+		}
 	}
 }

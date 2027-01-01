@@ -396,7 +396,7 @@ func TestExecuteRetainsAcceptedReportWithoutAnotherTurn(t *testing.T) {
 func TestExecuteReturnsPromptError(t *testing.T) {
 	runner := &fakePromptRunner{
 		prompt: func(context.Context, string, string) (*promptresult.Result, error) {
-			return nil, errors.New("provider openai-1: openai error 400: Invalid schema for function 'code_rewrite'")
+			return nil, errors.New("provider openai-1: openai error 400: Invalid schema for function 'fixture_edit'")
 		},
 	}
 	exec := newTestWorkerExecutor(t, runner)
@@ -410,7 +410,7 @@ func TestExecuteReturnsPromptError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected prompt error")
 	}
-	if !strings.Contains(err.Error(), "code_rewrite") {
+	if !strings.Contains(err.Error(), "fixture_edit") {
 		t.Fatalf("error = %v", err)
 	}
 }

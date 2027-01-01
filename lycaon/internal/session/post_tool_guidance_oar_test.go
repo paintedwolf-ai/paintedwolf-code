@@ -9,11 +9,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolreach"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/guidance"
 
 	"github.com/lycaon/lycaon/internal/oar"
@@ -23,8 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmint"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -407,9 +407,9 @@ func TestWeakSecretMintBannerFiresOnComposeWrite(t *testing.T) {
 	}
 }
 
-func TestWeakSecretMintCounterSpansWriteThenEdit(t *testing.T) {
+func TestWeakSecretMintCounterSpansRepeatedWrites(t *testing.T) {
 	mgr, _ := newWeakSecretMintGuidanceManager(t)
-	sess := &api.Session{ID: "sess-write-edit-dedup"}
+	sess := &api.Session{ID: "sess-write-dedup"}
 	first, firstFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "write",
 		map[string]any{"content": "MYSQL_PASSWORD=password\n"},
 		`{"ok":true}`, 1, guidance.ToolResultFacts{})
@@ -417,12 +417,12 @@ func TestWeakSecretMintCounterSpansWriteThenEdit(t *testing.T) {
 	if !strings.Contains(first, "Code: WEAK_CREDENTIAL_LITERAL") {
 		t.Fatalf("first write mint must hint:\n%s", first)
 	}
-	second, secondFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "edit",
-		map[string]any{"old_string": "x", "new_string": "MYSQL_PASSWORD=password\n"},
+	second, secondFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "write",
+		map[string]any{"content": "MYSQL_PASSWORD=password\n"},
 		`{"ok":true}`, 1, guidance.ToolResultFacts{})
 	second += secondFacts.HostNote
 	if strings.Contains(second, "WEAK_CREDENTIAL_LITERAL") {
-		t.Fatalf("second edit of the same value must be counted only once:\n%s", second)
+		t.Fatalf("second write of the same value must be counted only once:\n%s", second)
 	}
 }
 
@@ -529,144 +529,32 @@ func TestEval10CredentialMonitorDoesNotConsumeWarning(t *testing.T) {
 
 func TestTemporaryAndOtherWriteRefusalsShareRecovery(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
-	obs := confine.Observation{Applied: true, FailedStages: []string{"build"}, Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{
+	obs := confinetest.Judged(confine.Observation{Applied: true, FailedStages: []string{"build"}, Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{
 		{Operation: "file-write-create", Target: "/tmp/build", Layer: confine.FloorOutsideWriteRoots, Grant: "/tmp", Recovery: confine.RecoverWriteRoot},
 		{Operation: "file-write-create", Target: "/outside/file", Layer: confine.FloorOutsideWriteRoots, Grant: "/outside", Recovery: confine.RecoverWriteRoot},
-	}}}
+	}}})
 	_, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: "chat"}, "command", map[string]any{"command": "build"}, "output", 1, guidance.ToolResultFacts{Confine: obs})
 	if !facts.HasCode(policycode.SandboxTryWriteRoot) || !facts.Succeeded() {
 		t.Fatalf("temporary and outside path recovery did not preserve the tool outcome: %+v", facts)
 	}
 }
 
-func TestCommandSettledProcessesGuidanceSelectsOnlyAboveZero(t *testing.T) {
+func TestEndedProgramsAreToldWithAndWithoutASandbox(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
 	sess := &api.Session{ID: "chat-settled"}
-	baseOutput := `{"status":0}`
-
-	zeroOut, zeroFacts := mgr.ToolPolicy.AfterTool(
-		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
-		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, SettledProcesses: 0}},
-	)
-	zeroOut += zeroFacts.HostNote
-	if zeroFacts.HasCode(policycode.CommandSettledProcesses) {
-		t.Fatalf("count 0 selected COMMAND_SETTLED_PROCESSES: %+v", zeroFacts)
-	}
-	if zeroOut != baseOutput {
-		t.Fatalf("count 0 altered output: %q", zeroOut)
-	}
-
-	oneOut, oneFacts := mgr.ToolPolicy.AfterTool(
-		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
-		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, SettledProcesses: 1}},
-	)
-	oneOut += oneFacts.HostNote
-	if !oneFacts.HasCode(policycode.CommandSettledProcesses) || !oneFacts.Succeeded() {
-		t.Fatalf("count 1 did not select COMMAND_SETTLED_PROCESSES while preserving outcome: %+v", oneFacts)
-	}
-	if oneOut == baseOutput {
-		t.Fatal("count 1 rendered no guidance")
-	}
-
-	twoOut, twoFacts := mgr.ToolPolicy.AfterTool(
-		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
-		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, SettledProcesses: 2}},
-	)
-	twoOut += twoFacts.HostNote
-	if !twoFacts.HasCode(policycode.CommandSettledProcesses) || !twoFacts.Succeeded() {
-		t.Fatalf("count 2 did not select COMMAND_SETTLED_PROCESSES while preserving outcome: %+v", twoFacts)
-	}
-
-	runningOut, runningFacts := mgr.ToolPolicy.AfterTool(
-		t.Context(), sess, "command_output", map[string]any{"handle": "cmd-1"}, `{"running":true}`, 0,
-		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, Running: true, SettledProcesses: 0}},
-	)
-	runningOut += runningFacts.HostNote
-	if runningFacts.HasCode(policycode.CommandSettledProcesses) || runningOut != `{"running":true}` {
-		t.Fatalf("running background job selected COMMAND_SETTLED_PROCESSES: %+v", runningFacts)
-	}
-
-	unconfinedOut, unconfinedFacts := mgr.ToolPolicy.AfterTool(
-		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
-		guidance.ToolResultFacts{Confine: confine.Observation{Applied: false, SettledProcesses: 1}},
-	)
-	unconfinedOut += unconfinedFacts.HostNote
-	if unconfinedFacts.HasCode(policycode.CommandSettledProcesses) || unconfinedOut != baseOutput {
-		t.Fatalf("unconfined observation selected COMMAND_SETTLED_PROCESSES: %+v", unconfinedFacts)
-	}
-	t.Logf("RENDER_COUNT_0:\n%s\nRENDER_COUNT_1:\n%s\nRENDER_COUNT_2:\n%s", zeroOut, oneOut, twoOut)
-}
-
-func TestReplaceLinesBeyondEOFAdviceWorksForAllFileShapes(t *testing.T) {
-	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
-	hints, err := guidance.LoadHintConfigStock()
-	testutil.FailErr(t, "load stock hints", err)
-	formatter := guidance.NewStaticRejectFormatter(hints)
-
-	cases := []struct {
-		name       string
-		content    string
-		wantLines  int
-		wantResult string
-	}{
-		{
-			name:       "no final line end",
-			content:    "one\ntwo",
-			wantLines:  2,
-			wantResult: "one\nREPLACED",
-		},
-		{
-			name:       "final line end",
-			content:    "one\ntwo\n",
-			wantLines:  2,
-			wantResult: "one\nREPLACED\n",
-		},
-		{
-			name:       "empty file",
-			content:    "",
-			wantLines:  0,
-			wantResult: "REPLACED",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := native.ReplaceLineRange("sample.txt", tc.content, 1, 5, "REPLACED")
-			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != policycode.ReplaceLinesBeyondEof {
-				t.Fatalf("expected REPLACE_LINES_BEYOND_EOF, got %v", err)
+	for _, sandboxed := range []bool{false, true} {
+		for _, count := range []int{0, 1, 2} {
+			settled := confine.Settled{}
+			if count > 0 {
+				settled = confine.Settled{Ended: osprocess.Ended{Count: count}, Sandboxed: sandboxed, Unsandboxed: !sandboxed, AtStop: true}
 			}
-			data := map[string]any{
-				"operation":            "replace_lines",
-				"rejection_code":       reject.Code.String(),
-				"command_wc_reachable": true,
+			_, facts := mgr.ToolPolicy.AfterTool(
+				t.Context(), sess, "command", map[string]any{"command": "run"}, `{"status":0}`, 0,
+				guidance.ToolResultFacts{Confine: confine.Observation{Applied: sandboxed, Settled: settled}},
+			)
+			if told := facts.HasCode(policycode.CommandSettledProcesses); told != (count > 0) || told != (facts.HostNote != "") || !facts.Succeeded() {
+				t.Errorf("sandboxed %t, %d ended: %+v", sandboxed, count, facts)
 			}
-			for k, v := range reject.Data {
-				data[k] = v
-			}
-			rendered, fmtErr := formatter.Format(reject.Code.String(), data)
-			testutil.FailErr(t, "format refusal", fmtErr)
-			if strings.Contains(rendered, "wc -l") {
-				t.Fatalf("rendered refusal advice must not recommend wc -l:\n%s", rendered)
-			}
-			totalLines, ok := reject.Data["total_lines"].(int)
-			if !ok || totalLines != tc.wantLines {
-				t.Fatalf("total_lines = %d (ok=%v), want %d", totalLines, ok, tc.wantLines)
-			}
-			if !strings.Contains(rendered, strconv.Itoa(tc.wantLines)) {
-				t.Fatalf("rendered refusal advice did not state line count %d:\n%s", tc.wantLines, rendered)
-			}
-
-			start, end := totalLines, totalLines
-			if totalLines == 0 {
-				start, end = 1, 1
-			}
-
-			got, retryErr := native.ReplaceLineRange("sample.txt", tc.content, start, end, "REPLACED")
-			testutil.FailErr(t, "retry following rendered advice", retryErr)
-			if got != tc.wantResult {
-				t.Fatalf("retry result = %q, want %q (rendered advice:\n%s)", got, tc.wantResult, rendered)
-			}
-		})
+		}
 	}
 }

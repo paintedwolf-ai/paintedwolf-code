@@ -1,6 +1,6 @@
 manifest_version: 1
 id: fixture/coordinator-secplan-b
-name: Coordinator security plan B (survey_repo + scan_query only)
+name: Coordinator security plan B (scan_query only)
 version: 1.0.0
 compatibility:
   extension_api: "^1.2.0"

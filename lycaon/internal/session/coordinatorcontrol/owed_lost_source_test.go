@@ -54,11 +54,11 @@ func TestALostSourceDoesNotHideOtherResults(t *testing.T) {
 	if len(rows) != 2 || rows[0].SourceID == "gone" || rows[1].SourceID == "gone" {
 		t.Errorf("still owed: %+v", rows)
 	}
-	var closedBy string
-	testutil.FailErr(t, "read why the row closed", database.QueryRowContext(t.Context(),
-		`SELECT closed_by FROM owed_results WHERE source_id = 'gone' AND closed_ref IS NULL`).Scan(&closedBy))
-	if closedBy != string(owedresults.ClosedBySourceGone) {
-		t.Errorf("the row of the lost source closed by %q", closedBy)
+	var closed int
+	testutil.FailErr(t, "read the row of the lost source", database.QueryRowContext(t.Context(),
+		`SELECT count(*) FROM owed_results WHERE source_id = 'gone' AND closed_at IS NOT NULL AND closed_ref IS NULL`).Scan(&closed))
+	if closed != 1 {
+		t.Error("the row of the lost source is not closed, or a message is said to show it")
 	}
 }
 
@@ -126,11 +126,11 @@ func TestOwedListPerRowWorkerStandings(t *testing.T) {
 	if !slices.Equal(subjects, []string{"job-good", "scan-ok"}) {
 		t.Fatalf("listed subjects = %v, want [job-good scan-ok]", subjects)
 	}
-	var closedBy string
+	var closed int
 	testutil.FailErr(t, "read gone row", database.QueryRowContext(ctx,
-		`SELECT closed_by FROM owed_results WHERE source_id = 'job-gone'`).Scan(&closedBy))
-	if closedBy != string(owedresults.ClosedBySourceGone) {
-		t.Fatalf("job-gone closed_by = %q, want %q", closedBy, owedresults.ClosedBySourceGone)
+		`SELECT count(*) FROM owed_results WHERE source_id = 'job-gone' AND closed_at IS NOT NULL AND closed_ref IS NULL`).Scan(&closed))
+	if closed != 1 {
+		t.Fatal("job-gone is not closed, or a message is said to show it")
 	}
 	open, err := owedresults.Open(ctx, database, "session")
 	testutil.FailErr(t, "open rows", err)

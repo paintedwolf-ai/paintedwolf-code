@@ -333,7 +333,6 @@ func TestVarsRefusesDeclaredAndReservedReaderFactsInOccurrence(t *testing.T) {
 		"mints",
 		"mints.read",
 		"receipt_kind",
-		"tool_check_custom",
 		"runner_custom",
 		"agent_has_skill_custom",
 		"visual_show_custom",

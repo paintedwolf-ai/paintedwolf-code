@@ -110,7 +110,7 @@ func TestCommandOutputNeverFallsBackToRawOnProjectionFailure(t *testing.T) {
 
 func TestCommandOutputReleasesProjectionMemoryAndCoalescesWithheldRanges(t *testing.T) {
 	h := commandEchoHarness(t, DefaultRingBufferBytes)
-	h.proc.originTool = "verify"
+	h.proc.originTool = "command"
 	h.write("stdout", projectionSecret)
 	for i := 0; i < 20; i++ {
 		snapshot, err := h.reg.Output.ReadCommandOutput(t.Context(), "s1", "h1", 0)

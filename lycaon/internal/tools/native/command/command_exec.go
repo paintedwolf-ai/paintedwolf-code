@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/indexwatch"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -49,7 +50,7 @@ type RunOutcome struct {
 	LeftRunning int
 	// SettledProcesses counts live processes the host ended when the launch
 	// settled after the command's own process exited.
-	SettledProcesses int
+	SettledProcesses osprocess.Ended
 	IO               hostcmd.IOParams
 	Terminal         *bgprocess.PTYCaptureResult
 	// Cwd is the repo-relative process Dir ("." = root).
@@ -302,9 +303,7 @@ func settleForegroundCommand(
 		registry.Lifecycle.Discard(tctx.Identity.SessionID, handle)
 		return nil
 	}
-	// The running result shows these; only later refusals send a notice.
 	out.Refusals = bound.lease.Refusals()
-	registry.Output.NoteRefusalsShown(tctx.Identity.SessionID, handle, len(out.Refusals.Refusals))
 	// Promoted commands retain egress attribution after the tool call.
 	if err := registry.Output.Promote(ctx, tctx.Identity.SessionID, handle); err != nil {
 		return errors.Join(err, stopAwaitedCommand(ctx, registry, tctx.Identity.SessionID, handle))
@@ -382,7 +381,7 @@ func BindAgentLaunch(ctx context.Context, tctx tools.ToolContext, subject, comma
 			if bound.directIPApplied {
 				defer tools.EmitDirectIPLifecycle(tctx, tools.DirectIPLifecycleCompleted)
 			}
-			observeAgentLaunch(ctx, tctx, bound, boundary, settleJob, commandLine, outcome)
+			observeAgentLaunch(ctx, tctx, bound, boundary, settleJob, subject, commandLine, outcome)
 		})
 	}
 	return agentCommandLaunch(tctx, subject, bound.confinement, bound.lease, commandLine), release, nil
@@ -391,7 +390,7 @@ func BindAgentLaunch(ctx context.Context, tctx tools.ToolContext, subject, comma
 // observeAgentLaunch settles a native owner's confined launch into the
 // command's confinement facts, as an external stage's are: what the kernel
 // refused, what the host's own services declined, and whether it failed.
-func observeAgentLaunch(ctx context.Context, tctx tools.ToolContext, bound commandForegroundConfine, boundary confine.Boundary, settleJob programstages.Settler, commandLine string, outcome tools.AgentLaunchOutcome) {
+func observeAgentLaunch(ctx context.Context, tctx tools.ToolContext, bound commandForegroundConfine, boundary confine.Boundary, settleJob programstages.Settler, program, commandLine string, outcome tools.AgentLaunchOutcome) {
 	settleCtx := context.WithoutCancel(ctx)
 	refusals := bound.lease.SettledRefusals(settleCtx)
 	if outcome.SuppressSSHSpeculation {
@@ -424,20 +423,25 @@ func observeAgentLaunch(ctx context.Context, tctx tools.ToolContext, bound comma
 		tr := outcome.GitTransport.Clone()
 		if retain := tctx.Effects.RetainGitTransport; retain != nil && tr.ExecutionID != "" {
 			if err := retain(settleCtx, tr); err != nil {
-				settleJob(refusals, network)
+				settleJob(bgprocess.StageEnd{Refusals: refusals, Network: network})
 				return
 			}
 		}
 		transports = []confine.GitTransportObservation{tr}
 	}
-	settleJob(refusals, network, transports...)
-	if !boundary.Applied || tctx.Effects.Out == nil {
+	end := bgprocess.StageEnd{Refusals: refusals, Network: network, Transports: transports}
+	if !boundary.Applied {
+		settleJob(end)
 		return
 	}
 	var failed, succeeded []string
-	if outcome.Failed {
+	termination := bgprocess.TerminationExited
+	switch {
+	case outcome.Failed:
 		failed = []string{commandLine}
-	} else if ctx.Err() == nil && commandLine != "" {
+	case ctx.Err() != nil:
+		termination = bgprocess.TerminationReasonFromContext(ctx, bgprocess.TerminationStopped)
+	case commandLine != "":
 		succeeded = []string{commandLine}
 	}
 	var sshRecoveries []confine.SSHRecoveryObservation
@@ -445,13 +449,21 @@ func observeAgentLaunch(ctx context.Context, tctx tools.ToolContext, bound comma
 		sshRecoveries = []confine.SSHRecoveryObservation{outcome.SSHRecovery.Clone()}
 	}
 	stamped := confine.StampRefusal("command", tctx.Identity.SessionID, boundary, confine.RefusalContext{
-		MediatedNetwork: network,
-		FailedStages:    failed,
-		SucceededStages: succeeded,
-		Refusals:        refusals,
-		GitTransports:   transports,
-		SSHRecoveries:   sshRecoveries,
+		MediatedNetwork:   network,
+		CommandLine:       commandLine,
+		Program:           program,
+		FailedStages:      failed,
+		SucceededStages:   succeeded,
+		TerminationReason: string(termination),
+		Refusals:          refusals,
+		GitTransports:     transports,
+		SSHRecoveries:     sshRecoveries,
 	})
+	end.Programs = stamped.Observation.ProgramRefusals()
+	settleJob(end)
+	if tctx.Effects.Out == nil {
+		return
+	}
 	tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
 		out.Facts = tools.ApplyRefusalFacts(out.Facts, stamped)
 	})

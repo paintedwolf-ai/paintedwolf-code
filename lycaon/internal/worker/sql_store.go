@@ -47,6 +47,15 @@ func (s *SQLStore) emitJobTx(ctx context.Context, tx *sql.Tx, jobID string) erro
 	return s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, jobID)
 }
 
+// emitReadableJobTx lets a transition stand that a damaged job cannot announce:
+// its damage outlives the transition, and the change is saved.
+func (s *SQLStore) emitReadableJobTx(ctx context.Context, tx *sql.Tx, jobID string) error {
+	if err := s.emitJobTx(ctx, tx, jobID); err != nil && !db.IsDamaged(err) {
+		return err
+	}
+	return nil
+}
+
 func (s *SQLStore) notify() {
 	if s != nil && s.outbox != nil {
 		s.outbox.Notify()

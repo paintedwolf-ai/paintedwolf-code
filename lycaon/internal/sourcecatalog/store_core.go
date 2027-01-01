@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	catalogdb "github.com/lycaon/lycaon/internal/db"
+	"log/slog"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -120,9 +121,6 @@ type projectionStore interface {
 	scopeChanges(changed []string) ([]string, bool)
 	// contentBuilds lists the content builds included in a drain.
 	contentBuilds() []*contentBuild
-	// partial allows waiting callers to return after the first published generation.
-	// Other projections wait for reconciliation to finish.
-	partial() bool
 }
 
 func (s *storeCore) core() *storeCore { return s }
@@ -264,15 +262,6 @@ func (c *TreeStores) treeDirPath() (string, error) {
 		return "", err
 	}
 	return filepath.Join(enginepaths.SourceCatalogCacheRootUnder(base), treeGenerationDirName), nil
-}
-
-// A store without a published generation remains warming.
-func loadStore(ctx context.Context, s projectionStore) error {
-	status, err := readStoreStatus(ctx, s)
-	if err == nil {
-		s.core().status = status
-	}
-	return err
 }
 
 // readStoreStatus reads a store's published generation from its file.
@@ -494,9 +483,7 @@ func (s *storeCore) startRefresh(ctx context.Context, store projectionStore, tre
 		if s.status.State != StateFailed {
 			s.status.State = StateWarming
 		}
-		if store.partial() {
-			s.readable = make(chan struct{})
-		}
+		s.readable = make(chan struct{})
 	}
 	go refreshStore(buildCtx, store, trees, epoch)
 }
@@ -786,5 +773,38 @@ func closed(ch <-chan struct{}) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// truncateTreeWAL checkpoints committed pages; pinned readers defer truncation.
+// A truncating checkpoint holds the writer lock while it waits for readers, so
+// it runs on its own connection that never waits: a reader pinned to an earlier
+// generation leaves the log for a later pass instead of stalling every writer
+// for the busy timeout.
+func truncateTreeWAL(ctx context.Context, file string) {
+	db, err := openTreeDBWaiting(ctx, file, 0)
+	if err != nil {
+		slog.DebugContext(ctx, "catalog wal checkpoint failed", "file", file, "err", err)
+		return
+	}
+	defer func() { _ = db.Close() }()
+	rows, err := db.QueryContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	if err != nil {
+		slog.DebugContext(ctx, "catalog wal checkpoint failed", "file", file, "err", err)
+		return
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var busy, logFrames, checkpointed int
+		if err := rows.Scan(&busy, &logFrames, &checkpointed); err != nil {
+			return
+		}
+		if busy != 0 {
+			slog.DebugContext(ctx, "catalog wal checkpoint left frames pinned", "file", file,
+				"log_frames", logFrames, "checkpointed_frames", checkpointed)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		slog.DebugContext(ctx, "catalog wal checkpoint failed", "file", file, "err", err)
 	}
 }
