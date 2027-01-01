@@ -69,6 +69,10 @@ func expectedReaderFactKeySet(t *testing.T, eff *extpacks.EffectiveCatalog) (top
 				for _, table := range recordrelations.QueryTables() {
 					sub[table.Name] = true
 				}
+			case "record_operations":
+				for _, name := range RecordOperationFacts() {
+					sub[name] = true
+				}
 			}
 			nestedKeys[fam.Prefix] = sub
 			continue
