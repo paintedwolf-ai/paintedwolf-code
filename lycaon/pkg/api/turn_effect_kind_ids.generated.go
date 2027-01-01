@@ -12,3 +12,13 @@ const (
 	// TurnEffectKindParks means the turn waits for an answer.
 	TurnEffectKindParks TurnEffectKind = "parks"
 )
+
+var allTurnEffectKindValues = []TurnEffectKind{
+	TurnEffectKindEnds,
+	TurnEffectKindParks,
+}
+
+// AllTurnEffectKindValues returns every TurnEffectKind in vocab order.
+func AllTurnEffectKindValues() []TurnEffectKind {
+	return append([]TurnEffectKind(nil), allTurnEffectKindValues...)
+}

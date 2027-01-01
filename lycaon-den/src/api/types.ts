@@ -13331,7 +13331,7 @@ export interface components {
             grounding: components["schemas"]["CitationGrounding"];
         };
         /**
-         * @description Whether the turn is over, or waits for an answer.
+         * @description What an applied record row did to the turn of the call that wrote it.
          * @enum {string}
          */
         TurnEffectKind: "ends" | "parks";
