@@ -220,11 +220,11 @@ func (s *Store) IsCurrent(ctx context.Context, id string) (bool, error) {
 	defer rootRelease()
 	admitted := 0
 	admittedByRoot := make(map[string]map[string]struct{}, len(snapshot.Roots))
-	leftOut := boundaryPaths(snapshot.Boundaries)
+	leftOut := snapshot.Gaps()
 	for _, root := range snapshot.Roots {
 		paths := make(map[string]struct{})
 		if _, err := admittedFiles(ctx, root, s.scopeFor(ctx, Request{}, root), func(ref fileRef) error {
-			if leftOut[treePath{root.Path, ref.Path}] && !readable(ref.Abs) {
+			if _, left := leftOut[treePath{root.Path, ref.Path}]; left && !readable(ref.Abs) {
 				return nil
 			}
 			paths[ref.Path] = struct{}{}

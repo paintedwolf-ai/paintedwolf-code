@@ -196,12 +196,15 @@ type Snapshot struct {
 func (s Snapshot) Unobserved() []Boundary {
 	var out []Boundary
 	for _, b := range s.Boundaries {
-		if b.Reason != sandbox.BoundaryScope {
+		if unobserved(b.Reason) {
 			out = append(out, b)
 		}
 	}
 	return out
 }
+
+// unobserved excludes what the project's scope leaves out on purpose.
+func unobserved(reason sandbox.BoundaryReason) bool { return reason != sandbox.BoundaryScope }
 
 // Verify selects how much of the tree one publish re-reads.
 type Verify string
