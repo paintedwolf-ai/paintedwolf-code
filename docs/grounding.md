@@ -14,7 +14,7 @@ Model prose is useful communication but weak authority. It can omit context, con
 
 ## Evidence model
 
-Evidence-producing tool results mint durable records addressed by append-only handles (`kind#ordinal`). A kind is an open category declared by the producing tool's catalog; a shape is the closed resolution behavior (file region, URL, command, artifact, opaque observation). A failed command or Git effect may mint an outcome receipt that records the failure and never establishes success.
+Evidence-producing tool results mint durable records addressed by append-only handles (`kind#ordinal`). Every tool a model can call declares the kind of its results, or why they prove nothing by themselves. A kind is an open category; a shape is the closed resolution behavior (file region, URL, command, artifact, opaque observation). A failed command or Git effect may mint an outcome receipt that records the failure and never establishes success.
 
 The transcript is presentation history; the evidence ledger is the resolution substrate. Output is screened for secrets before either commits. Compaction may drop a tool row from the model's context but never rewrites the evidence row, which stays addressable in the session records, so prompt optimization cannot weaken auditability.
 

@@ -152,6 +152,16 @@ func buildEvidenceRecord(roots CitationRoots, toolName string, args map[string]a
 			rec.Fidelity = FidelityScraped
 			populateCommandRecord(roots, &rec, content)
 		}
+	case "python":
+		rec.Fidelity = FidelityOpaque
+		populatePythonRecord(&rec, content)
+	case "held_result":
+		rec.Fidelity = FidelityOpaque
+		captureRecordBody(&rec, content)
+	case "view_image", "view_video":
+		rec.Fidelity = FidelityStructured
+		addRecordPath(roots, &rec, stringArg(args, "path"), FidelityStructured)
+		captureRecordBody(&rec, content)
 	case "source_history":
 		// History claims verify against actor-classified records.
 		rec.Fidelity = FidelityStructured
@@ -208,7 +218,7 @@ func buildEvidenceRecord(roots CitationRoots, toolName string, args map[string]a
 		// Result receipts do not establish observations of referenced file contents.
 		rec.Fidelity = FidelityStructured
 		captureRecordBody(&rec, content)
-	case "capture_page", "page_snapshot", "page_open":
+	case "capture_page", "page_snapshot", "page_open", "page_act", "page_close":
 		rec.Fidelity = FidelityStructured
 		rec.Surface = SurfaceDOM
 		rec.touchURL(stringArg(args, "url"))

@@ -74,7 +74,7 @@ func TestCitationAttempts(t *testing.T) {
 		{"inert group", "[alpha, beta]", nil, nil},
 		{"more lines of one path", "[a.go:3,9-12]", []string{"a.go:3", "9-12"}, nil},
 		{"more lines of one handle", "[read#1:3, 9]", []string{"read#1:3", "9"}, nil},
-		{"more lines backward", "[a.go:3,9-2]", []string{"a.go:3"}, []IssueCode{IssueInvalidRange}},
+		{"more lines backward", "[a.go:3,9-2]", nil, []IssueCode{IssueInvalidRange}},
 		{"more lines of nothing", "[a/b.go, 9]", []string{"a/b.go"}, []IssueCode{IssueMalformedCitation}},
 		{"times with more numbers", "[10:30, 5]", nil, nil},
 		{"digits with more numbers", "[1.5:2, 3]", nil, nil},

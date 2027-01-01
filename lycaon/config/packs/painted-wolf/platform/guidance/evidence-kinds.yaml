@@ -34,6 +34,10 @@ evidence_kinds:
   # Render is authored intent; page, tui, and http are observed surfaces.
   render: { shape: visual }
   page:   { shape: surface_snapshot }
+  # An image or video that was looked at: what it shows, not how a surface runs.
+  view:   { shape: artifact }
+  # The state or settled result of a call that outlived its turn.
+  held:   { shape: opaque, transcript_diet: shape_bounded }
   tui:    { shape: surface_snapshot }
   # Page geometry is a text measurement.
   page_geometry: { shape: page_geometry }
@@ -50,6 +54,8 @@ evidence_kinds:
   # the host mints it for deliveries of watch.
   watch_match: { shape: structured_event, minted_for: watch }
 
+# Every tool a model can call is listed: with the kind its results are cited
+# by, or with why they prove nothing by themselves.
 tools:
   task:          { produces_evidence: { kind: task } }
   instruct_worker: { produces_evidence: { kind: task } }
@@ -74,6 +80,8 @@ tools:
       variants:
         - when_arg_present: terminal_capture
           kind: tui
+  python:        { produces_evidence: { kind: command } }
+  held_result:   { produces_evidence: { kind: held } }
   command_output: { produces_evidence: { kind: command } }
   verify:        { produces_evidence: { kind: command } }
   preview_overlay: { produces_evidence: { kind: overlay_receipt } }
@@ -109,6 +117,10 @@ tools:
   capture_page:  { produces_evidence: { kind: page } }
   page_open:     { produces_evidence: { kind: page } }
   page_snapshot: { produces_evidence: { kind: page } }
+  page_act:      { produces_evidence: { kind: page } }
+  page_close:    { produces_evidence: { kind: page } }
+  view_image:    { produces_evidence: { kind: view } }
+  view_video:    { produces_evidence: { kind: view } }
   measure_page:  { produces_evidence: { kind: page_geometry } }
   secret_generate: { produces_evidence: { kind: secret_lifecycle } }
   secret_list:     { produces_evidence: { kind: secret_lifecycle } }
@@ -119,3 +131,33 @@ tools:
   terminal_read:   { produces_evidence: { kind: terminal_session } }
   terminal_snapshot: { produces_evidence: { kind: terminal_session } }
   terminal_close:  { produces_evidence: { kind: terminal_session } }
+  update_progress: { without_evidence: "Changes the host's own state, which its card shows." }
+  request_tools: { without_evidence: "Changes the host's own state, which its card shows." }
+  wait: { without_evidence: "Changes the host's own state, which its card shows." }
+  watch: { without_evidence: "Changes the host's own state, which its card shows." }
+  watch_control: { without_evidence: "Changes the host's own state, which its card shows." }
+  held_stop: { without_evidence: "Changes the host's own state, which its card shows." }
+  worker_cancel: { without_evidence: "Changes the host's own state, which its card shows." }
+  fanout_plan: { without_evidence: "Changes the host's own state, which its card shows." }
+  plan_from_blueprint: { without_evidence: "Changes the host's own state, which its card shows." }
+  state_start: { without_evidence: "Changes the host's own state, which its card shows." }
+  handoff_reserve: { without_evidence: "Changes the host's own state, which its card shows." }
+  handoff_release: { without_evidence: "Changes the host's own state, which its card shows." }
+  handoff_release_all: { without_evidence: "Changes the host's own state, which its card shows." }
+  workflow_advance: { without_evidence: "Changes the host's own state, which its card shows." }
+  workflow_transition: { without_evidence: "Changes the host's own state, which its card shows." }
+  workflow_compose: { without_evidence: "Changes the host's own state, which its card shows." }
+  workflow_compose_from_template: { without_evidence: "Changes the host's own state, which its card shows." }
+  workflow_persist: { without_evidence: "Changes the host's own state, which its card shows." }
+  worker_history: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
+  read_findings: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
+  read_review: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
+  record_finding: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
+  submit_verdict: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
+  complete_leg: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
+  ask_user: { without_evidence: "Carries a person's or coordinator's words, not an observation." }
+  answer_decision: { without_evidence: "Carries a person's or coordinator's words, not an observation." }
+  request_decision: { without_evidence: "Carries a person's or coordinator's words, not an observation." }
+  message_coordinator: { without_evidence: "Carries a person's or coordinator's words, not an observation." }
+  pack_board: { without_evidence: "Lists the host's own records, which the interface shows." }
+  workflow_catalog_summaries: { without_evidence: "Lists the host's own records, which the interface shows." }

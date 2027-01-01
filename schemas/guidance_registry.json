@@ -380,13 +380,13 @@
       "summary": "The requested owner {{ paintedwolf.ownership_target }} is unavailable for chown."
     },
     "CITATION_REPAIR_INVALID": {
-      "branch_instruction": "Keep the retained text as it is. A tool that only reads keeps it; to change your conclusions, use a tool with effects, then write a fresh report.",
+      "branch_instruction": "Reply with directives for them, or with the whole corrected answer.",
       "category": "recoverable",
       "emit": "guard:coordinator_synthesis",
-      "summary": "The host applied none of this citation repair: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}."
+      "summary": "The host applied none of this reply: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}."
     },
     "CITATION_SYNTAX_INVALID": {
-      "branch_instruction": "Keep the retained text as it is; change only the listed nodes.",
+      "branch_instruction": "Leave every other citation as it is.",
       "category": "recoverable",
       "emit": "guard:coordinator_synthesis",
       "summary": "The report has {{ paintedwolf.offender_count }} malformed citation or directive(s): {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}."
@@ -1507,13 +1507,13 @@
       "summary": "The report has no citations although recorded tool observations are available."
     },
     "INVEST_CITATION_UNVERIFIABLE": {
-      "branch_instruction": "Use existing coordinator or worker observations. Resuming work requires a fresh report.",
+      "branch_instruction": "Leave every other citation as it is.",
       "category": "recoverable",
       "emit": "guard:coordinator_investigate",
       "summary": "Investigate supplied {{ paintedwolf.offender_count }} citation(s) whose location or excerpt does not match the recorded evidence."
     },
     "INVEST_HANDLE_NOT_OBSERVED": {
-      "branch_instruction": "Use existing coordinator or worker observations that support the retained answer. Resuming work requires a fresh report.",
+      "branch_instruction": "Leave every other citation as it is.",
       "category": "recoverable",
       "emit": "guard:coordinator_investigate",
       "summary": "Investigate cited {{ paintedwolf.offender_count }} evidence item(s) not seen in your tool results or worker results for this chat."
@@ -1525,7 +1525,7 @@
       "summary": "Investigate repeated {{ paintedwolf.offender_count }} citation(s) already committed in an earlier report this turn — no new evidence."
     },
     "INVEST_URL_NOT_OBSERVED": {
-      "branch_instruction": "Keep unsupported claims explicitly untraced. Resuming work requires a fresh report.",
+      "branch_instruction": "Leave every other citation as it is.",
       "category": "recoverable",
       "emit": "guard:coordinator_investigate",
       "summary": "Investigate cited {{ paintedwolf.offender_count }} URL(s) absent from the coordinator and worker evidence available to this report."
@@ -1760,10 +1760,9 @@
       "summary": "[HOST: MESSAGE WITHHELD FROM USER] The update used {{ paintedwolf.offender_count }} visual artifact id(s) as an image source: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}"
     },
     "MID_TURN_NOTE_UNGROUNDED": {
-      "branch_instruction": "Branch on Code MID_TURN_NOTE_UNGROUNDED; continue from the recorded results",
       "category": "recoverable",
       "emit": "guard:mid_turn_note",
-      "summary": "[HOST: MESSAGE WITHHELD FROM USER] Your update was withheld because it cited nothing."
+      "summary": "Not shown to the user: your text beside these calls cites nothing."
     },
     "MID_TURN_NOTE_URL_ONLY_UNGROUND": {
       "branch_instruction": "Branch on Code MID_TURN_NOTE_URL_ONLY_UNGROUND; continue from the tool results above and observe the page before citing it",
@@ -3460,13 +3459,13 @@
       "summary": "The report has no citations although recorded tool observations are available."
     },
     "SYNTH_CITATION_UNVERIFIABLE": {
-      "branch_instruction": "Use existing coordinator or worker observations. Resuming work requires a fresh report.",
+      "branch_instruction": "Leave every other citation as it is.",
       "category": "recoverable",
       "emit": "guard:coordinator_synthesis",
       "summary": "Synthesis supplied {{ paintedwolf.offender_count }} citation(s) whose location or excerpt does not match the recorded evidence."
     },
     "SYNTH_HANDLE_NOT_IN_LEGS": {
-      "branch_instruction": "Repair the rejected citations using only evidence already present in this chat",
+      "branch_instruction": "Leave every other citation as it is.",
       "category": "recoverable",
       "emit": "guard:coordinator_synthesis",
       "summary": "Synthesis cited {{ paintedwolf.offender_count }} evidence item(s) not seen in your tool results or worker results for this chat."
@@ -3478,7 +3477,7 @@
       "summary": "Synthesis repeated {{ paintedwolf.offender_count }} citation(s) already committed in an earlier report this turn — no new evidence."
     },
     "SYNTH_URL_NOT_OBSERVED": {
-      "branch_instruction": "Keep unsupported claims explicitly untraced. Resuming work requires a fresh report.",
+      "branch_instruction": "Leave every other citation as it is.",
       "category": "recoverable",
       "emit": "guard:coordinator_synthesis",
       "summary": "Synthesis cited {{ paintedwolf.offender_count }} URL(s) absent from the coordinator and worker evidence available to this report."

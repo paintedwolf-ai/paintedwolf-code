@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"go/types"
 	"os"
+	"path"
 	"reflect"
 	"regexp"
 	"slices"
@@ -27,6 +28,7 @@ var Family = invariants.Family{Name: "closure", Invariants: slices.Concat(planWa
 	{Name: "worker-facts-have-one-reader", Claim: "Operations and waits derive worker facts through the same reader.", Anchors: []invariants.Anchor{invariants.Decl("internal/workerstate", "Facts"), invariants.Func("internal/session/workeroutcomes", "StateReader.Observe")}, Check: workerFactsHaveOneReader},
 	{Name: "capture-scripts-name-only-catalog-files", Claim: "Capture scripts use the debug catalog names so redirects reach the intended files.", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
 	{Name: "evidence-producers-match-fingerprint-arms", Claim: "Every evidence producer has a matching fingerprint branch so its records can be identified.", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
+	{Name: "every-tool-says-what-its-result-proves", Claim: "Every tool a model can call declares the evidence kind of its results or why they prove nothing, so no result is left without a handle unnoticed.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/" + toolSchemas)}, Check: everyToolSaysWhatItsResultProves},
 	{Name: "summarize-caps-are-read", Claim: "Production code reads each active summary cap so configured limits take effect.", Anchors: []invariants.Anchor{invariants.Decl("internal/summarize", "Caps")}, Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "Version", Reason: "the schema version LoadCaps checks"},
 	}, Check: summarizeCapsAreRead},
@@ -113,6 +115,27 @@ func evidenceProducersMatchFingerprintArms(r *invariants.Run) {
 	})
 	r.Expect(len(arms), "toolName arms in buildEvidenceRecord")
 	r.ExactCoverage("agree_1", snib.Side{Name: "evidence producers", Items: producers}, snib.Side{Name: "fingerprint arms", Items: arms})
+}
+
+const toolSchemas = "config/" + string(config.ToolSchemasDir)
+
+// The schema directory is the list of tools a model can call. The loader
+// refuses an entry with neither a kind nor a reason. Whether a reason is a good
+// one is not seen here.
+func everyToolSaysWhatItsResultProves(r *invariants.Run) {
+	tools := invariants.YAML(r, "lycaon/config/"+config.EvidenceKinds.String()).Child(r, "tools")
+	declared := map[string]bool{}
+	for i := 0; i < len(tools.Node.Content); i += 2 {
+		declared[tools.Node.Content[i].Value] = true
+	}
+	schemas := r.Glob("lycaon/" + toolSchemas + "/*.yaml")
+	r.Expect(len(schemas), "tool schemas")
+	for _, schema := range schemas {
+		name := strings.TrimSuffix(path.Base(schema), ".yaml")
+		if !declared[name] {
+			r.ReportInput(snib.InputSite{File: schema, Line: 1, Key: name}, invariants.ID{Call: "check", Finding: "violation", Key: name}, "evidence-kinds.yaml does not say what a result of %s proves", name)
+		}
+	}
 }
 
 // Every summarize.yaml cap leaf is read by production code outside the

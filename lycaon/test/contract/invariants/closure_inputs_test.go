@@ -72,6 +72,15 @@ func buildEvidenceRecord(toolName string) {
 			fingerprint, ", extra", "", "lycaon/internal/evidence/build.go", 5, invariants.ID{Call: "agree_1", Finding: "only_in_registered", Key: "extra"},
 		},
 		{
+			"every-tool-says-what-its-result-proves",
+			map[string]string{
+				evidence: "tools:\n  scan: {produces_evidence: {kind: report}}\n",
+				"lycaon/config/packs/painted-wolf/platform/tools/schemas/scan.yaml": "schema: {}\n",
+				"lycaon/config/packs/painted-wolf/platform/tools/schemas/look.yaml": "schema: {}\n",
+			},
+			evidence, "kind: report}}\n", "kind: report}}\n  look: {without_evidence: why}\n", "lycaon/config/packs/painted-wolf/platform/tools/schemas/look.yaml", 1, invariants.ID{Call: "check", Finding: "violation", Key: "look"},
+		},
+		{
 			"summarize-caps-are-read",
 			map[string]string{
 				caps: "package summarize\ntype Caps struct {\n Limit int `yaml:\"limit\"`\n}\n",

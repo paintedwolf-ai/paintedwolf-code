@@ -64,7 +64,7 @@ func TestTheHostNarrowsOnlyWithinTheCitedSource(t *testing.T) {
 		"internal/retry.go:20":            "internal/retry.go:20",
 		"gone.go:7":                       "gone.go:7",
 		`internal/retry.go:7-30 "other"`:  `internal/retry.go:7-30 "other"`,
-		"internal/retry.go:7,40-44":       "internal/retry.go:7, internal/retry.go:40",
+		"internal/retry.go:7,40-44":       "internal/retry.go:7,internal/retry.go:40",
 		"read#1/internal/retry.go:7-30":   "read#1 internal/retry.go:7-8",
 		"internal/retry.go:7-30, gone.go": "",
 	} {

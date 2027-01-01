@@ -28,6 +28,21 @@ func populateCommandRecord(roots CitationRoots, rec *Record, content string) {
 	scanCommandPaths(roots, rec, body, nil)
 }
 
+// populatePythonRecord captures the result and, as the program wrote them, the
+// streams inside it. Like a command's, they prove no source access.
+func populatePythonRecord(rec *Record, content string) {
+	captureRecordBody(rec, content)
+	obj, ok := jsonToolPayload(content)
+	if !ok {
+		return
+	}
+	for _, stream := range []string{"stdout", "stderr"} {
+		if text, _ := obj[stream].(string); text != "" {
+			captureRecordBody(rec, text)
+		}
+	}
+}
+
 func isCommandResultPayload(obj map[string]any) bool {
 	if _, ok := obj["ok"]; !ok {
 		return false

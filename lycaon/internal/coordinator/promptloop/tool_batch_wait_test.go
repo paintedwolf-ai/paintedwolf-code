@@ -153,6 +153,7 @@ func (s *midTurnLedgerStub) WatchMatches(context.Context, string, time.Time) ([]
 
 type midTurnHarness struct {
 	loop           *PromptLoop
+	reg            *toolstest.Registry
 	ledger         *midTurnLedgerStub
 	appended       []api.Message
 	order          []string
@@ -174,6 +175,7 @@ func newMidTurnHarness(t *testing.T, surfaceID string) *midTurnHarness {
 	t.Helper()
 	h := &midTurnHarness{ledger: &midTurnLedgerStub{}, sess: &api.Session{ID: "coordinator", Posture: api.SessionPostureBuild}}
 	reg := toolstest.NewRegistry()
+	h.reg = reg
 	testutil.FailErr(t, "register recall", reg.Register("recall", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		h.order = append(h.order, "recall")
 		return `{"ok":true}`, nil
@@ -375,6 +377,44 @@ func TestWaitAfterDispatchCannotLoop(t *testing.T) {
 			}
 			if !strings.Contains(strings.Join(h.notices, ","), strings.ToLower(policycode.MidTurnNoteWaitFallback.String())) {
 				t.Fatalf("fallback not recorded: %v", h.notices)
+			}
+		})
+	}
+}
+
+// An update with no citation rests on the result before it, whichever tool
+// that came from.
+func TestAnUpdateRestsOnTheResultBeforeIt(t *testing.T) {
+	for tool, result := range map[string]string{
+		"python":      `{"execution_id":"e1","exit_code":0,"stdout":"pages: 1\n"}`,
+		"view_image":  `{"format":"png","width":40,"height":20,"text":"Total"}`,
+		"view_video":  `{"duration_ms":900,"frames":[0,300]}`,
+		"page_act":    `{"id":"p1","action_results":[{"effect":{"requests":1}}]}`,
+		"page_close":  `{"id":"p1","closed":true}`,
+		"held_result": `{"state":"settled","result":"done"}`,
+	} {
+		t.Run(tool, func(t *testing.T) {
+			h := newMidTurnHarness(t, publishingSurface)
+			testutil.FailErr(t, "register "+tool, h.reg.Register(tool, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				return result, nil
+			}))
+			h.loop.Batch.Tools.Deps.CommitEvidenceToolResult = func(_ context.Context, _ string, _ *api.Session, tool string, args map[string]any, output evidence.ToolOutput, _ string, _ evidence.DeliveryCheck) (string, string, error) {
+				rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, tool, args, output)
+				if rec.Kind == "" {
+					return "", output.Body, nil
+				}
+				rec.Handle = evidence.FormatHandle(rec.Kind, 1)
+				h.ledger.records = append(h.ledger.records, rec)
+				return rec.Handle, output.Body, nil
+			}
+			history, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c0", "Checking.", tool)
+			if len(h.ledger.records) != 1 {
+				t.Fatalf("the result minted %d records", len(h.ledger.records))
+			}
+			history, _ = h.respond(t, history, publishingSurface, "c1", "It is as expected.", "recall")
+			note, ok := noteFor(history, "c1")
+			if !ok || note.Grounding == nil || len(note.Grounding.CitedEvidence) != 1 || note.Grounding.CitedEvidence[0].Handle != h.ledger.records[0].Handle {
+				t.Fatalf("update = %+v, notices %v", note, h.notices)
 			}
 		})
 	}

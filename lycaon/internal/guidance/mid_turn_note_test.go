@@ -292,7 +292,7 @@ func TestAuditMidTurnNote(t *testing.T) {
 func TestMidTurnWithheldDataLeadsWithThisRequestsHandles(t *testing.T) {
 	t.Parallel()
 	got := guidance.AuditMidTurnNote(guidance.MidTurnNoteInput{
-		Text: "Waiting on the worker.", Evidence: midTurnLedger(), CitationsRequired: true, RecentHandles: []string{"task#1", "read#3"},
+		Text: "Waiting on the worker [read#99].", Evidence: midTurnLedger(), CitationsRequired: true, RecentHandles: []string{"task#1", "read#3"},
 	})
 	if sample, _ := got.Data["observed_handles_sample"].(string); !strings.HasPrefix(sample, "task#1") {
 		t.Fatalf("handle sample = %q", sample)
