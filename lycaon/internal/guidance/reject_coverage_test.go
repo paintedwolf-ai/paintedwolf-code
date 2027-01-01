@@ -407,12 +407,12 @@ func assertAskHiddenCommandField(t *testing.T, renderToolReject askRejectRendere
 }
 
 func assertAskWorkerMutatingProfileVsWriteScope(t *testing.T, renderToolReject askRejectRenderer) {
-	mutRej := toolrejection.AsToolReject(workeradmission.RequireAskReadScope("task", true, true, api.TaskScope{Mode: api.TaskScopeModeRead}))
-	mutRej.Data["agent_type"] = "implementer"
+	mutRej := toolrejection.AsToolReject(workeradmission.RequireAskReadScope(true, true, api.TaskScope{Mode: api.TaskScopeModeRead}))
+	mutRej.Data["agent_type"], mutRej.Data["tool"] = "implementer", "command"
 	rawMut, _ := renderToolReject(t, mutRej, map[string]any{"can_task": true})
 	for _, want := range []string{
 		"Worker profile `implementer` is mutation-capable",
-		"Dispatch a read-only worker profile in read scope",
+		"Start a read-only worker in read scope",
 		"existing read-only workers keep their read-only scope after upgrade",
 	} {
 		if !strings.Contains(rawMut, want) {
@@ -420,7 +420,8 @@ func assertAskWorkerMutatingProfileVsWriteScope(t *testing.T, renderToolReject a
 		}
 	}
 
-	scopeRej := toolrejection.AsToolReject(workeradmission.RequireAskReadScope("task", false, true, api.TaskScope{Mode: api.TaskScopeModeWrite}))
+	scopeRej := toolrejection.AsToolReject(workeradmission.RequireAskReadScope(false, true, api.TaskScope{Mode: api.TaskScopeModeWrite}))
+	scopeRej.Data["tool"] = "command"
 	rawScope, _ := renderToolReject(t, scopeRej, map[string]any{"can_task": true})
 	for _, want := range []string{
 		"requested scope `write`",

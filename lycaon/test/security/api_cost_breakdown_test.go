@@ -91,12 +91,7 @@ func TestCostSummaryWorkerSplitAfterDelegation(t *testing.T) {
 	postPromptAndWaitIdle(t, srv, parent.ID, "plan the work")
 	h.SeedProgress(t, ctx, parent.ID)
 
-	_, err := h.ToolRegistry.Run(
-		ctx,
-		"task",
-		wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "inspect feature"),
-		h.CoordinatorToolContext(t, ctx, &parent, dir),
-	)
+	_, err := h.StartWorker(t, h.CoordinatorToolContext(t, ctx, &parent, dir), wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "inspect feature"))
 	testutil.FailErr(t, "task tool failed", err)
 
 	testutil.WaitFor(t, "the worker job completes and its outcome is delivered", func() bool {

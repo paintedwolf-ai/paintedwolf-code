@@ -51,7 +51,7 @@ func TestRecordFindingPublishesFindingsSSE(t *testing.T) {
 	)
 	call := h.CoordinatorToolContext(t, ctx, sess1, dir)
 	call.Identity.ToolCallID = "dispatch-findings-worker"
-	_, err = h.ToolRegistry.Run(ctx, "task", TaskToolArgs("implementer", "Read the file and record a finding.", ref), call)
+	_, err = h.StartWorker(t, call, TaskToolArgs("implementer", "Read the file and record a finding.", ref))
 	testutil.FailErr(t, "dispatch findings worker", err)
 	testutil.FailErr(t, "drain findings worker", DrainPendingWorkerJobs(ctx, h, sess1.ProjectID, ""))
 

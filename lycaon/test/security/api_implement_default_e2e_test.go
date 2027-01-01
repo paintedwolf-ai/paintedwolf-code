@@ -33,8 +33,7 @@ func TestImplementDefaultParitySmoke(t *testing.T) {
 	// This smoke exercises workflow behavior, not confinement.
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	mock := newScriptedLLM().on("default_parity",
-		loadSchemasStep("load-task", "task"),
-		toolStep("", call("c1", "task", wiring.TaskToolArgs("implementer", "[[scn:default_parity_worker]] Add a // TODO: review here comment at the top of main.go"))),
+		toolStep("", wiring.WorkerStart("c1", wiring.TaskToolArgs("implementer", "[[scn:default_parity_worker]] Add a // TODO: review here comment at the top of main.go"))),
 		textStep("Delegated to implementer to update main.go."),
 	).on("default_parity_worker",
 		toolStep("", call("w1", "command", map[string]any{"command": "printf '// TODO: review here\\npackage main\\n\\nfunc main() {}\\n' > main.go"})),
