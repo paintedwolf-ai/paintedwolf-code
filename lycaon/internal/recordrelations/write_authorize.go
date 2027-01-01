@@ -83,6 +83,8 @@ const (
 	ReasonInvalidResultsAhead WriteRefusalReason = "invalid_results_ahead"
 	// ReasonResultUnknown is a result that this session has no worker for.
 	ReasonResultUnknown WriteRefusalReason = "result_unknown"
+	// ReasonPathOutsideFolders is a path that names no file in a project folder.
+	ReasonPathOutsideFolders WriteRefusalReason = "path_outside_folders"
 )
 
 // WriteAttempt is one row a statement wants to write. Policy lives on Reach;

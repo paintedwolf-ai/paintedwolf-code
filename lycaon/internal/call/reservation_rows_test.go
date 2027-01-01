@@ -163,7 +163,7 @@ func TestReservationRowsAreTheToolsReservations(t *testing.T) {
 		if toolErr != nil {
 			refused++
 			var invalid *recordrelations.RequestInvalidError
-			if !errors.Is(toolErr, call.ErrPathEscape) || !errors.As(rowErr, &invalid) || invalid.Reason != call.ErrPathEscape.Error() {
+			if !errors.Is(toolErr, call.ErrPathEscape) || !errors.As(rowErr, &invalid) || invalid.Reason != string(recordrelations.ReasonPathOutsideFolders) {
 				t.Fatalf("%s: tool refused with %v, row with %v", job, toolErr, rowErr)
 			}
 		}

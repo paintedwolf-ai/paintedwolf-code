@@ -117,10 +117,19 @@ func (s *CancelService) AbortWorkerJobs(ctx context.Context, projectID string, j
 			selected = append(selected, task)
 		}
 	}
-	return s.abortTasks(ctx, selected, reason)
+	stop := workerrecords.NewStop(workerrecords.StopByPerson, reason)
+	cancelErr := requestWorkerCancellations(ctx, s.Queue, selected, stop)
+	for _, task := range selected {
+		// The caller looks again and names a worker that has not exited by then.
+		releaseCtx, release := workerReleaseContext(ctx, defaultRunStopReleaseTimeout)
+		cancelErr = errors.Join(cancelErr, s.abortTask(releaseCtx, task, stop))
+		release()
+	}
+	return cancelErr
 }
 
 // AbortAllWorkers immediately aborts every active job, including parked waits (session stop / shutdown).
+// It waits for them as long as ctx allows: a chat is deleted only once its workers have exited.
 func (s *CancelService) AbortAllWorkers(ctx context.Context, sessionID, projectID, reason string) error {
 	if s == nil || s.Queue == nil || s.Tasks == nil {
 		return nil
@@ -148,15 +157,18 @@ func (s *CancelService) abortTasks(ctx context.Context, tasks []api.WorkerTask, 
 	stop := workerrecords.NewStop(workerrecords.StopByPerson, reason)
 	cancelErr := requestWorkerCancellations(ctx, s.Queue, tasks, stop)
 	for _, task := range tasks {
-		if _, err := s.cancelTask(ctx, &task, strings.TrimSpace(task.ParentSessionID), stop); err != nil {
-			var reject *toolrejection.ToolReject
-			if errors.As(err, &reject) && reject.Code == policycode.WorkerCancelTerminal {
-				continue
-			}
-			cancelErr = errors.Join(cancelErr, fmt.Errorf("cancel worker %s: %w", task.ID, err))
-		}
+		cancelErr = errors.Join(cancelErr, s.abortTask(ctx, task, stop))
 	}
 	return cancelErr
+}
+
+func (s *CancelService) abortTask(ctx context.Context, task api.WorkerTask, stop workerrecords.Stop) error {
+	_, err := s.cancelTask(ctx, &task, strings.TrimSpace(task.ParentSessionID), stop)
+	var reject *toolrejection.ToolReject
+	if err == nil || errors.As(err, &reject) && reject.Code == policycode.WorkerCancelTerminal {
+		return nil
+	}
+	return fmt.Errorf("cancel worker %s: %w", task.ID, err)
 }
 
 // requestWorkerCancellations records one stop for the whole batch and fences it
@@ -290,6 +302,15 @@ func cancellationFenceContext(ctx context.Context) (context.Context, context.Can
 		deadline = callerDeadline
 	}
 	return context.WithDeadline(context.WithoutCancel(ctx), deadline)
+}
+
+// workerReleaseContext limits the wait for a stopped worker to exit, unless the
+// caller already does.
+func workerReleaseContext(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, limit)
 }
 
 func isWorkerReleaseTimeout(ctx context.Context, err error) bool {

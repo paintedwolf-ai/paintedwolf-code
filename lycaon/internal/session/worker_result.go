@@ -43,6 +43,10 @@ func OpenWorkerResult(ctx context.Context, task *api.WorkerTask, roots []project
 	if err != nil {
 		return nil, err
 	}
+	// The branch's own record says how its change lists are spelled.
+	if recorded, err := workspace.LoadBranchRoots(task.WorkspaceRoot); err == nil && len(recorded) > 0 {
+		roots = recorded
+	}
 	r := &WorkerResult{task: task, evidence: workspace.BranchEvidence{
 		StateRoot: task.WorkspaceStateRoot, Baseline: task.WorkspaceBaselinePath, Roots: roots,
 	}}

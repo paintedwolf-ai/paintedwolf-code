@@ -66,19 +66,19 @@ func TestWorkerCustodyIsSharedWithTheChat(t *testing.T) {
 	args := map[string]any{"url": "https://api.example.test/data", "response_path": "out/data.json"}
 	result := `{"status":200,"response_path":"out/data.json","written":true}`
 
-	if err := m.shareCustodyWithChat(t.Context(), "worker", evidence.CitationRoots{ProjectDir: dir}, "http_request", args, evidence.ToolOutput{Body: result}, evidence.Origin{}); err != nil {
+	if err := m.shareCustodyWithChat(t.Context(), "worker", evidence.CitationRoots{ProjectDir: dir}, projectroot.SessionAreas{}, "http_request", args, evidence.ToolOutput{Body: result}, evidence.Origin{}); err != nil {
 		testutil.FailErr(t, "m.shareCustodyWithChat failed", err)
 	}
 	got := repo.committed["chat"]
-	want := evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{Path: "out/data.json", External: true, URLs: []string{"https://api.example.test/data"}}}}
+	want := evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{File: evidence.FileInRoot("", "out/data.json"), External: true, URLs: []string{"https://api.example.test/data"}}}}
 	if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
 		t.Fatalf("chat custody = %+v", got)
 	}
 
-	if err := m.shareCustodyWithChat(t.Context(), "chat", evidence.CitationRoots{ProjectDir: dir}, "http_request", args, evidence.ToolOutput{Body: result}, evidence.Origin{}); err != nil {
+	if err := m.shareCustodyWithChat(t.Context(), "chat", evidence.CitationRoots{ProjectDir: dir}, projectroot.SessionAreas{}, "http_request", args, evidence.ToolOutput{Body: result}, evidence.Origin{}); err != nil {
 		testutil.FailErr(t, "m.shareCustodyWithChat failed", err)
 	}
-	if err := m.shareCustodyWithChat(t.Context(), "worker", evidence.CitationRoots{ProjectDir: dir}, "read", map[string]any{"path": "a.go"}, evidence.ToolOutput{Body: "package a"}, evidence.Origin{}); err != nil {
+	if err := m.shareCustodyWithChat(t.Context(), "worker", evidence.CitationRoots{ProjectDir: dir}, projectroot.SessionAreas{}, "read", map[string]any{"path": "a.go"}, evidence.ToolOutput{Body: "package a"}, evidence.Origin{}); err != nil {
 		testutil.FailErr(t, "m.shareCustodyWithChat failed", err)
 	}
 	if len(repo.committed["chat"]) != 1 {
@@ -105,11 +105,11 @@ func TestWorkerCustodyWithoutAddressIsSharedAsExternal(t *testing.T) {
 	args := map[string]any{"dest": "out/anon.json"}
 	result := `{"saved":true}`
 
-	if err := m.shareCustodyWithChat(t.Context(), "worker", evidence.CitationRoots{ProjectDir: dir}, "fetch_url", args, evidence.ToolOutput{Body: result}, evidence.Origin{}); err != nil {
+	if err := m.shareCustodyWithChat(t.Context(), "worker", evidence.CitationRoots{ProjectDir: dir}, projectroot.SessionAreas{}, "fetch_url", args, evidence.ToolOutput{Body: result}, evidence.Origin{}); err != nil {
 		testutil.FailErr(t, "m.shareCustodyWithChat failed", err)
 	}
 	got := repo.committed["chat"]
-	want := evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{Path: "out/anon.json", External: true, URLs: []string{}}}}
+	want := evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{File: evidence.FileInRoot("", "out/anon.json"), External: true, URLs: []string{}}}}
 	if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
 		t.Fatalf("chat custody without URL = %+v, want %+v", got, want)
 	}
@@ -152,11 +152,12 @@ func TestWorkerDownloadIsExternalInEveryAttachedFolder(t *testing.T) {
 					worker.WorkspaceRootID = tc.worksIn
 					roots, err := folders.CitationRoots(t.Context(), worker)
 					testutil.FailErr(t, "worker folders", err)
-					testutil.FailErr(t, "share the download", m.shareCustodyWithChat(t.Context(), worker.ID, roots, "fetch_url",
+					testutil.FailErr(t, "share the download", m.shareCustodyWithChat(t.Context(), worker.ID, roots, projectroot.SessionAreas{}, "fetch_url",
 						map[string]any{"url": "https://downloads.example/data", "dest": tc.written}, evidence.ToolOutput{Body: `{"saved":true}`}, evidence.Origin{}))
 					for folder := range dirs {
-						got, err := sessions.Evidence.ExternalCustodyForPaths(t.Context(), chat.ID, "", []string{"@" + folder + "/" + tc.name})
+						held, err := sessions.Evidence.ExternalCustody(t.Context(), chat.ID, "")
 						testutil.FailErr(t, "look up the file", err)
+						got := held.Of(evidence.FileInRoot(folder, tc.name), nil)
 						if got.Held != (folder == tc.savedIn) {
 							t.Errorf("%s written by a worker in %s: external in %s = %v", tc.written, tc.worksIn, folder, got.Held)
 						}

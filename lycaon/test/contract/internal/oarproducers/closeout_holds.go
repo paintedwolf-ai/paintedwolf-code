@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 )
 
 // CloseoutHold is one state that holds an answer back.
@@ -33,13 +34,20 @@ func (c CloseoutHold) Observe(gc *oar.GuardContext) {
 // CloseoutHolds crosses every reason an answer is held for with the plan states
 // that change its text: how many items are pending and how many of their checks
 // failed.
-func CloseoutHolds() []CloseoutHold {
+func CloseoutHolds() ([]CloseoutHold, error) {
+	reasons, err := enumvalues.Of[workeroutcomes.ReportEligibilityBlockReason]()
+	if err != nil {
+		return nil, err
+	}
 	holds := []CloseoutHold{{
 		Name: "state_changed", Code: policycode.CoordinatorHostTurnRequiresWait, Facts: map[string]any{"closeout_state_changed": true},
 	}}
 	labels := []string{"Repair the parser", "Verify the rollout", "Update the guide", "Name the \"default\" case", "Close the report"}
-	for _, reason := range workeroutcomes.EligibilityBlockReasons() {
+	for _, reason := range reasons {
 		decision := workeroutcomes.ReportEligibilityDecision{BlockReason: reason}
+		if len(decision.RefusalFacts()) == 0 {
+			return nil, fmt.Errorf("an answer held for %s is not explained", reason)
+		}
 		if reason != workeroutcomes.EligibilityBlockOpenProgress {
 			holds = append(holds, CloseoutHold{Name: string(reason), Code: policycode.CoordinatorHostTurnRequiresWait, Facts: decision.RefusalFacts()})
 			continue
@@ -55,5 +63,5 @@ func CloseoutHolds() []CloseoutHold {
 			}
 		}
 	}
-	return holds
+	return holds, nil
 }

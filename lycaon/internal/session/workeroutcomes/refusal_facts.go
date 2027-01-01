@@ -1,7 +1,6 @@
 package workeroutcomes
 
 import (
-	"slices"
 	"strconv"
 
 	"github.com/lycaon/lycaon/internal/progress"
@@ -23,16 +22,6 @@ var closeoutFacts = map[ReportEligibilityBlockReason]string{
 	EligibilityBlockOpenProgress:            "closeout_plan_open",
 	EligibilityBlockSourceVerification:      "closeout_check_unmet",
 	EligibilityBlockSurfaceRequiresAction:   "closeout_action_required",
-}
-
-// EligibilityBlockReasons lists every reason an answer is held for.
-func EligibilityBlockReasons() []ReportEligibilityBlockReason {
-	out := make([]ReportEligibilityBlockReason, 0, len(closeoutFacts))
-	for reason := range closeoutFacts {
-		out = append(out, reason)
-	}
-	slices.Sort(out)
-	return out
 }
 
 // RefusalFacts states why the answer is held, for the text that refuses it.

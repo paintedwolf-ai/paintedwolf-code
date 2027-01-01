@@ -517,11 +517,11 @@ func seedTestProgramRow(t *testing.T, ctx context.Context, f *programtest.Fixtur
 	testutil.FailErr(t, "seed program "+programID, err)
 }
 
-func readFileOrigins(t *testing.T, ctx context.Context, st *store.Repositories, sessionID, projectDir, relPath string) []string {
+func readFileOrigins(t *testing.T, ctx context.Context, st *store.Repositories, sessionID, relPath string) []string {
 	t.Helper()
-	origins, err := st.Evidence.ExternalCustody(ctx, sessionID, projectDir, "")
+	origins, err := st.Evidence.ExternalCustody(ctx, sessionID, "")
 	testutil.FailErr(t, "read external custody", err)
-	return origins.Of(relPath, nil).URLs
+	return origins.Of(evidence.FileInRoot("r1", relPath), nil).URLs
 }
 
 func newUnpackFixture(t *testing.T, archiveRel, format string) *programtest.Fixture {
@@ -587,7 +587,7 @@ func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 			}
 
 			// Seed initial origins: out/notes.txt from A, pkg.<format> from B, out/plan.txt has no origin.
-			target := evidence.ProgramProvenanceTarget{SessionID: f.Session, ProjectDir: f.Dir}
+			target := evidence.ProgramProvenanceTarget{SessionID: f.Session}
 			seedTestProgramRow(t, ctx, f, "seed-prog")
 			testutil.FailErr(t, "seed initial origins", st.Evidence.BeginProgramPublication(ctx, f.Session, "seed-prog"))
 			testutil.FailErr(t, "stage seed origins", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
@@ -595,8 +595,8 @@ func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 				ObservedURLs:     []string{originA, originB},
 				UntrustedContent: true,
 				Origins: []evidence.FileOrigin{
-					{Path: "out/notes.txt", URLs: []string{originA}},
-					{Path: archiveRel, URLs: []string{originB}},
+					{File: evidence.FileInRoot("r1", "out/notes.txt"), URLs: []string{originA}},
+					{File: evidence.FileInRoot("r1", archiveRel), URLs: []string{originB}},
 				},
 			}))
 			testutil.FailErr(t, "commit seed origins", st.Evidence.CommitProgramPublication(ctx, f.Session, "seed-prog"))
@@ -621,13 +621,13 @@ func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 			}
 
 			// Without any restart, the error path settled the fallback per-file origins.
-			if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "out/page.txt"); !slices.Equal(got, []string{originB}) {
+			if got := readFileOrigins(t, ctx, st, f.Session, "out/page.txt"); !slices.Equal(got, []string{originB}) {
 				t.Fatalf("out/page.txt origins = %v, want [%s]", got, originB)
 			}
-			if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "out/notes.txt"); !slices.Equal(got, []string{originA}) {
+			if got := readFileOrigins(t, ctx, st, f.Session, "out/notes.txt"); !slices.Equal(got, []string{originA}) {
 				t.Fatalf("out/notes.txt origins = %v, want [%s] (must not inherit archive origin)", got, originA)
 			}
-			if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "out/plan.txt"); len(got) != 0 {
+			if got := readFileOrigins(t, ctx, st, f.Session, "out/plan.txt"); len(got) != 0 {
 				t.Fatalf("out/plan.txt origins = %v, want empty (own file)", got)
 			}
 		})
@@ -646,14 +646,14 @@ func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 		notesInfo, err := os.Lstat(notesAbs)
 		testutil.FailErr(t, "lstat notes", err)
 
-		target := evidence.ProgramProvenanceTarget{SessionID: f.Session, ProjectDir: f.Dir}
+		target := evidence.ProgramProvenanceTarget{SessionID: f.Session}
 		seedTestProgramRow(t, ctx, f, "seed-mid")
 		testutil.FailErr(t, "seed notes origin", st.Evidence.BeginProgramPublication(ctx, f.Session, "seed-mid"))
 		testutil.FailErr(t, "stage seed notes", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
 			ProgramID:        "seed-mid",
 			ObservedURLs:     []string{originA},
 			UntrustedContent: true,
-			Origins:          []evidence.FileOrigin{{Path: "out/notes.txt", URLs: []string{originA}}},
+			Origins:          []evidence.FileOrigin{{File: evidence.FileInRoot("r1", "out/notes.txt"), URLs: []string{originA}}},
 		}))
 		testutil.FailErr(t, "commit seed notes", st.Evidence.CommitProgramPublication(ctx, f.Session, "seed-mid"))
 		testutil.FailErr(t, "materialize seed notes", st.Evidence.MarkProgramPublicationMaterialized(ctx, f.Session, "seed-mid"))
@@ -673,8 +673,8 @@ func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 			UntrustedContent: true,
 			Origins:          []evidence.FileOrigin{},
 			AnnouncedFiles: []evidence.AnnouncedUnpackFile{
-				{Path: "out/page.txt", AbsPath: pageAbs, URLs: []string{originB}, PreExists: false},
-				{Path: "out/notes.txt", AbsPath: notesAbs, URLs: []string{originB}, PreExists: true, PreSize: notesInfo.Size(), PreModTimeUnixNano: notesInfo.ModTime().UnixNano()},
+				{File: evidence.FileInRoot("r1", "out/page.txt"), AbsPath: pageAbs, URLs: []string{originB}, PreExists: false},
+				{File: evidence.FileInRoot("r1", "out/notes.txt"), AbsPath: notesAbs, URLs: []string{originB}, PreExists: true, PreSize: notesInfo.Size(), PreModTimeUnixNano: notesInfo.ModTime().UnixNano()},
 			},
 		}))
 		testutil.FailErr(t, "write page.txt", os.WriteFile(pageAbs, []byte("from-B\n"), 0o644))
@@ -687,13 +687,13 @@ func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 			return f.OutputDir, nil
 		}))
 
-		if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "out/page.txt"); !slices.Equal(got, []string{originB}) {
+		if got := readFileOrigins(t, ctx, st, f.Session, "out/page.txt"); !slices.Equal(got, []string{originB}) {
 			t.Fatalf("out/page.txt origins = %v, want [%s]", got, originB)
 		}
-		if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "out/notes.txt"); !slices.Equal(got, []string{originA}) {
+		if got := readFileOrigins(t, ctx, st, f.Session, "out/notes.txt"); !slices.Equal(got, []string{originA}) {
 			t.Fatalf("untouched out/notes.txt origins = %v, want [%s]", got, originA)
 		}
-		if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "out/plan.txt"); len(got) != 0 {
+		if got := readFileOrigins(t, ctx, st, f.Session, "out/plan.txt"); len(got) != 0 {
 			t.Fatalf("out/plan.txt origins = %v, want empty", got)
 		}
 	})
@@ -706,7 +706,7 @@ func TestArchiveUnpackFallbackNonENOENTStatError(t *testing.T) {
 	t.Run("parent_became_file_enotdir_counts_as_absent", func(t *testing.T) {
 		f := newUnpackFixture(t, "pkg.tar", "tar")
 		st := store.NewSQL(f.Database)
-		target := evidence.ProgramProvenanceTarget{SessionID: f.Session, ProjectDir: f.Dir}
+		target := evidence.ProgramProvenanceTarget{SessionID: f.Session}
 
 		outPath := filepath.Join(f.Dir, "out")
 		testutil.FailErr(t, "write blocking file out", os.WriteFile(outPath, []byte("blocker"), 0o644))
@@ -724,7 +724,7 @@ func TestArchiveUnpackFallbackNonENOENTStatError(t *testing.T) {
 			ObservedURLs:     []string{originB},
 			UntrustedContent: true,
 			Origins:          []evidence.FileOrigin{},
-			AnnouncedFiles:   []evidence.AnnouncedUnpackFile{{Path: "out/page.txt", AbsPath: pageAbs, PreExists: false}},
+			AnnouncedFiles:   []evidence.AnnouncedUnpackFile{{File: evidence.FileInRoot("r1", "out/page.txt"), AbsPath: pageAbs, PreExists: false}},
 		}))
 		_, err = f.Recorder.InterruptRunning(ctx)
 		testutil.FailErr(t, "InterruptRunning", err)
@@ -750,7 +750,7 @@ func TestArchiveUnpackFallbackNonENOENTStatError(t *testing.T) {
 			ProgramID:        "seed-stat-arch",
 			ObservedURLs:     []string{originB},
 			UntrustedContent: true,
-			Origins:          []evidence.FileOrigin{{Path: "pkg.tar", URLs: []string{originB}}},
+			Origins:          []evidence.FileOrigin{{File: evidence.FileInRoot("r1", "pkg.tar"), URLs: []string{originB}}},
 		}))
 		testutil.FailErr(t, "commit seed arch", st.Evidence.CommitProgramPublication(ctx, f.Session, "seed-stat-arch"))
 		testutil.FailErr(t, "materialize seed arch", st.Evidence.MarkProgramPublicationMaterialized(ctx, f.Session, "seed-stat-arch"))
@@ -767,7 +767,7 @@ func TestArchiveUnpackFallbackNonENOENTStatError(t *testing.T) {
 		}
 		f := newUnpackFixture(t, "pkg.tar", "tar")
 		st := store.NewSQL(f.Database)
-		target := evidence.ProgramProvenanceTarget{SessionID: f.Session, ProjectDir: f.Dir}
+		target := evidence.ProgramProvenanceTarget{SessionID: f.Session}
 
 		lockedDir := filepath.Join(f.Dir, "locked")
 		testutil.FailErr(t, "mkdir locked", os.MkdirAll(lockedDir, 0o755))
@@ -790,8 +790,8 @@ func TestArchiveUnpackFallbackNonENOENTStatError(t *testing.T) {
 			UntrustedContent: true,
 			Origins:          []evidence.FileOrigin{},
 			AnnouncedFiles: []evidence.AnnouncedUnpackFile{
-				{Path: "locked/page.txt", AbsPath: pageAbs, PreExists: false},
-				{Path: "gone.txt", AbsPath: goneAbs, PreExists: false},
+				{File: evidence.FileInRoot("r1", "locked/page.txt"), AbsPath: pageAbs, PreExists: false},
+				{File: evidence.FileInRoot("r1", "gone.txt"), AbsPath: goneAbs, PreExists: false},
 			},
 		}))
 		_, err = f.Recorder.InterruptRunning(ctx)
@@ -818,10 +818,10 @@ func TestArchiveUnpackFallbackNonENOENTStatError(t *testing.T) {
 		testutil.FailErr(t, "retry recovery", restarted.RecoverProgramPublications(ctx, func(context.Context, string) (string, error) {
 			return f.OutputDir, nil
 		}))
-		if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "locked/page.txt"); !slices.Equal(got, []string{originB}) {
+		if got := readFileOrigins(t, ctx, st, f.Session, "locked/page.txt"); !slices.Equal(got, []string{originB}) {
 			t.Fatalf("locked/page.txt origins after retry = %v, want [%s]", got, originB)
 		}
-		if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "gone.txt"); len(got) != 0 {
+		if got := readFileOrigins(t, ctx, st, f.Session, "gone.txt"); len(got) != 0 {
 			t.Fatalf("gone.txt origins after retry = %v, want empty", got)
 		}
 	})
@@ -857,7 +857,7 @@ func TestArchiveUnpackFallbackDuplicateAndOverwriteRules(t *testing.T) {
 	t.Run("a_then_b_without_overwrite_keeps_a_only", func(t *testing.T) {
 		f := programtest.New(t, programtest.Options{})
 		st := store.NewSQL(f.Database)
-		target := evidence.ProgramProvenanceTarget{SessionID: f.Session, ProjectDir: f.Dir}
+		target := evidence.ProgramProvenanceTarget{SessionID: f.Session}
 		outDir := filepath.Join(f.Dir, "out")
 		testutil.FailErr(t, "mkdir out", os.MkdirAll(outDir, 0o755))
 		readmeAbs := filepath.Join(outDir, "README")
@@ -866,7 +866,7 @@ func TestArchiveUnpackFallbackDuplicateAndOverwriteRules(t *testing.T) {
 		// A announces README (absent), then writes README.
 		testutil.FailErr(t, "announce A", st.Evidence.RecordProgramPublicationFallback(ctx, target, evidence.ProgramHTTPProvenance{
 			ProgramID: "prog-no-ow", ObservedURLs: []string{originA}, UntrustedContent: true, Origins: []evidence.FileOrigin{},
-			AnnouncedFiles: []evidence.AnnouncedUnpackFile{{Path: "out/README", AbsPath: readmeAbs, PreExists: false}},
+			AnnouncedFiles: []evidence.AnnouncedUnpackFile{{File: evidence.FileInRoot("r1", "out/README"), AbsPath: readmeAbs, PreExists: false}},
 		}))
 		testutil.FailErr(t, "write A", os.WriteFile(readmeAbs, []byte("from-A\n"), 0o644))
 
@@ -874,7 +874,7 @@ func TestArchiveUnpackFallbackDuplicateAndOverwriteRules(t *testing.T) {
 		sz, mt := statMeta(t, readmeAbs)
 		testutil.FailErr(t, "announce B", st.Evidence.RecordProgramPublicationFallback(ctx, target, evidence.ProgramHTTPProvenance{
 			ProgramID: "prog-no-ow", ObservedURLs: []string{originB}, UntrustedContent: true, Origins: []evidence.FileOrigin{},
-			AnnouncedFiles: []evidence.AnnouncedUnpackFile{{Path: "out/README", AbsPath: readmeAbs, PreExists: true, PreSize: sz, PreModTimeUnixNano: mt}},
+			AnnouncedFiles: []evidence.AnnouncedUnpackFile{{File: evidence.FileInRoot("r1", "out/README"), AbsPath: readmeAbs, PreExists: true, PreSize: sz, PreModTimeUnixNano: mt}},
 		}))
 
 		_, err := f.Recorder.InterruptRunning(ctx)
@@ -882,7 +882,7 @@ func TestArchiveUnpackFallbackDuplicateAndOverwriteRules(t *testing.T) {
 		restarted := &command.ProgramRuntime{Recorder: f.Recorder, Provenance: f.Runtime.Provenance, Blobs: f.Runtime.Blobs}
 		testutil.FailErr(t, "recover", restarted.RecoverProgramPublications(ctx, func(context.Context, string) (string, error) { return f.OutputDir, nil }))
 
-		if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "out/README"); !slices.Equal(got, []string{originA}) {
+		if got := readFileOrigins(t, ctx, st, f.Session, "out/README"); !slices.Equal(got, []string{originA}) {
 			t.Fatalf("out/README origins = %v, want [%s] only", got, originA)
 		}
 	})
@@ -890,7 +890,7 @@ func TestArchiveUnpackFallbackDuplicateAndOverwriteRules(t *testing.T) {
 	t.Run("a_then_b_with_overwrite_keeps_b_only", func(t *testing.T) {
 		f := programtest.New(t, programtest.Options{})
 		st := store.NewSQL(f.Database)
-		target := evidence.ProgramProvenanceTarget{SessionID: f.Session, ProjectDir: f.Dir}
+		target := evidence.ProgramProvenanceTarget{SessionID: f.Session}
 		outDir := filepath.Join(f.Dir, "out")
 		testutil.FailErr(t, "mkdir out", os.MkdirAll(outDir, 0o755))
 		readmeAbs := filepath.Join(outDir, "README")
@@ -898,14 +898,14 @@ func TestArchiveUnpackFallbackDuplicateAndOverwriteRules(t *testing.T) {
 
 		testutil.FailErr(t, "announce A", st.Evidence.RecordProgramPublicationFallback(ctx, target, evidence.ProgramHTTPProvenance{
 			ProgramID: "prog-ow", ObservedURLs: []string{originA}, UntrustedContent: true, Origins: []evidence.FileOrigin{},
-			AnnouncedFiles: []evidence.AnnouncedUnpackFile{{Path: "out/README", AbsPath: readmeAbs, PreExists: false}},
+			AnnouncedFiles: []evidence.AnnouncedUnpackFile{{File: evidence.FileInRoot("r1", "out/README"), AbsPath: readmeAbs, PreExists: false}},
 		}))
 		testutil.FailErr(t, "write A", os.WriteFile(readmeAbs, []byte("from-A\n"), 0o644))
 
 		sz, mt := statMeta(t, readmeAbs)
 		testutil.FailErr(t, "announce B", st.Evidence.RecordProgramPublicationFallback(ctx, target, evidence.ProgramHTTPProvenance{
 			ProgramID: "prog-ow", ObservedURLs: []string{originB}, UntrustedContent: true, Origins: []evidence.FileOrigin{},
-			AnnouncedFiles: []evidence.AnnouncedUnpackFile{{Path: "out/README", AbsPath: readmeAbs, PreExists: true, PreSize: sz, PreModTimeUnixNano: mt}},
+			AnnouncedFiles: []evidence.AnnouncedUnpackFile{{File: evidence.FileInRoot("r1", "out/README"), AbsPath: readmeAbs, PreExists: true, PreSize: sz, PreModTimeUnixNano: mt}},
 		}))
 		testutil.FailErr(t, "write B", os.WriteFile(readmeAbs, []byte("overwritten-by-B\n"), 0o644))
 
@@ -914,7 +914,7 @@ func TestArchiveUnpackFallbackDuplicateAndOverwriteRules(t *testing.T) {
 		restarted := &command.ProgramRuntime{Recorder: f.Recorder, Provenance: f.Runtime.Provenance, Blobs: f.Runtime.Blobs}
 		testutil.FailErr(t, "recover", restarted.RecoverProgramPublications(ctx, func(context.Context, string) (string, error) { return f.OutputDir, nil }))
 
-		if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "out/README"); !slices.Equal(got, []string{originB}) {
+		if got := readFileOrigins(t, ctx, st, f.Session, "out/README"); !slices.Equal(got, []string{originB}) {
 			t.Fatalf("out/README origins = %v, want [%s] only", got, originB)
 		}
 	})
@@ -924,7 +924,7 @@ func TestArchiveUnpackFallbackDuplicateAndOverwriteRules(t *testing.T) {
 			t.Run(mode, func(t *testing.T) {
 				f := programtest.New(t, programtest.Options{})
 				st := store.NewSQL(f.Database)
-				target := evidence.ProgramProvenanceTarget{SessionID: f.Session, ProjectDir: f.Dir}
+				target := evidence.ProgramProvenanceTarget{SessionID: f.Session}
 				outDir := filepath.Join(f.Dir, "out")
 				testutil.FailErr(t, "mkdir out", os.MkdirAll(outDir, 0o755))
 				dupAbs := filepath.Join(outDir, "dup.txt")
@@ -935,21 +935,21 @@ func TestArchiveUnpackFallbackDuplicateAndOverwriteRules(t *testing.T) {
 					testutil.FailErr(t, "announce dup in one portion", st.Evidence.RecordProgramPublicationFallback(ctx, target, evidence.ProgramHTTPProvenance{
 						ProgramID: progID, ObservedURLs: []string{originA}, UntrustedContent: true, Origins: []evidence.FileOrigin{},
 						AnnouncedFiles: []evidence.AnnouncedUnpackFile{
-							{Path: "out/dup.txt", AbsPath: dupAbs, PreExists: false},
-							{Path: "out/dup.txt", AbsPath: dupAbs, PreExists: false},
+							{File: evidence.FileInRoot("r1", "out/dup.txt"), AbsPath: dupAbs, PreExists: false},
+							{File: evidence.FileInRoot("r1", "out/dup.txt"), AbsPath: dupAbs, PreExists: false},
 						},
 					}))
 					testutil.FailErr(t, "write dup", os.WriteFile(dupAbs, []byte("second\n"), 0o644))
 				} else {
 					testutil.FailErr(t, "announce dup portion 1", st.Evidence.RecordProgramPublicationFallback(ctx, target, evidence.ProgramHTTPProvenance{
 						ProgramID: progID, ObservedURLs: []string{originA}, UntrustedContent: true, Origins: []evidence.FileOrigin{},
-						AnnouncedFiles: []evidence.AnnouncedUnpackFile{{Path: "out/dup.txt", AbsPath: dupAbs, PreExists: false}},
+						AnnouncedFiles: []evidence.AnnouncedUnpackFile{{File: evidence.FileInRoot("r1", "out/dup.txt"), AbsPath: dupAbs, PreExists: false}},
 					}))
 					testutil.FailErr(t, "write first", os.WriteFile(dupAbs, []byte("first\n"), 0o644))
 					sz, mt := statMeta(t, dupAbs)
 					testutil.FailErr(t, "announce dup portion 2", st.Evidence.RecordProgramPublicationFallback(ctx, target, evidence.ProgramHTTPProvenance{
 						ProgramID: progID, ObservedURLs: []string{originA}, UntrustedContent: true, Origins: []evidence.FileOrigin{},
-						AnnouncedFiles: []evidence.AnnouncedUnpackFile{{Path: "out/dup.txt", AbsPath: dupAbs, PreExists: true, PreSize: sz, PreModTimeUnixNano: mt}},
+						AnnouncedFiles: []evidence.AnnouncedUnpackFile{{File: evidence.FileInRoot("r1", "out/dup.txt"), AbsPath: dupAbs, PreExists: true, PreSize: sz, PreModTimeUnixNano: mt}},
 					}))
 					testutil.FailErr(t, "write second", os.WriteFile(dupAbs, []byte("second-longer\n"), 0o644))
 				}
@@ -959,7 +959,7 @@ func TestArchiveUnpackFallbackDuplicateAndOverwriteRules(t *testing.T) {
 				restarted := &command.ProgramRuntime{Recorder: f.Recorder, Provenance: f.Runtime.Provenance, Blobs: f.Runtime.Blobs}
 				testutil.FailErr(t, "recover", restarted.RecoverProgramPublications(ctx, func(context.Context, string) (string, error) { return f.OutputDir, nil }))
 
-				if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "out/dup.txt"); !slices.Equal(got, []string{originA}) {
+				if got := readFileOrigins(t, ctx, st, f.Session, "out/dup.txt"); !slices.Equal(got, []string{originA}) {
 					t.Fatalf("out/dup.txt origins (%s) = %v, want [%s]", mode, got, originA)
 				}
 			})
@@ -1077,7 +1077,7 @@ func newDualStreamUnpackFixture(t *testing.T, archiveRel string) *programtest.Fi
 
 func assertAbandonedOutputWithOrigin(t *testing.T, ctx context.Context, f *programtest.Fixture, st *store.Repositories, progID, wantOrigin string) {
 	t.Helper()
-	if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "out/page.txt"); !slices.Equal(got, []string{wantOrigin}) {
+	if got := readFileOrigins(t, ctx, st, f.Session, "out/page.txt"); !slices.Equal(got, []string{wantOrigin}) {
 		t.Fatalf("out/page.txt origins = %v, want [%s]", got, wantOrigin)
 	}
 	var pubState string
@@ -1155,7 +1155,7 @@ func TestArchiveUnpackFallbackDoesNotPublishIncompleteOutput(t *testing.T) {
 			t.Run(sp.name+"_"+mode, func(t *testing.T) {
 				f := newDualStreamUnpackFixture(t, "pkg.tar")
 				st := store.NewSQL(f.Database)
-				target := evidence.ProgramProvenanceTarget{SessionID: f.Session, ProjectDir: f.Dir}
+				target := evidence.ProgramProvenanceTarget{SessionID: f.Session}
 
 				testutil.FailErr(t, "mkdir out", os.MkdirAll(filepath.Join(f.Dir, "out"), 0o755))
 				writeTarArchive(t, filepath.Join(f.Dir, "pkg.tar"), map[string]string{"page.txt": "from-archive\n"})
@@ -1166,7 +1166,7 @@ func TestArchiveUnpackFallbackDoesNotPublishIncompleteOutput(t *testing.T) {
 					ProgramID:        "seed-370",
 					ObservedURLs:     []string{originB},
 					UntrustedContent: true,
-					Origins:          []evidence.FileOrigin{{Path: "pkg.tar", URLs: []string{originB}}},
+					Origins:          []evidence.FileOrigin{{File: evidence.FileInRoot("r1", "pkg.tar"), URLs: []string{originB}}},
 				}))
 				testutil.FailErr(t, "commit seed", st.Evidence.CommitProgramPublication(ctx, f.Session, "seed-370"))
 				testutil.FailErr(t, "materialize seed", st.Evidence.MarkProgramPublicationMaterialized(ctx, f.Session, "seed-370"))
@@ -1223,7 +1223,7 @@ func TestArchiveUnpackFallbackDoesNotPublishIncompleteOutput(t *testing.T) {
 
 func publishSeedOrigins(t *testing.T, ctx context.Context, f *programtest.Fixture, st *store.Repositories, progID string, urls []string, origins []evidence.FileOrigin) {
 	t.Helper()
-	target := evidence.ProgramProvenanceTarget{SessionID: f.Session, ProjectDir: f.Dir}
+	target := evidence.ProgramProvenanceTarget{SessionID: f.Session}
 	seedTestProgramRow(t, ctx, f, progID)
 	testutil.FailErr(t, "begin "+progID, st.Evidence.BeginProgramPublication(ctx, f.Session, progID))
 	testutil.FailErr(t, "stage "+progID, st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
@@ -1301,18 +1301,18 @@ func TestConcurrentCommandOriginRefreshAndPublicationOrder(t *testing.T) {
 		})
 		st := store.NewSQL(f.Database)
 		testutil.FailErr(t, "write old.txt", os.WriteFile(filepath.Join(f.Dir, "old.txt"), []byte("old\n"), 0o644))
-		publishSeedOrigins(t, ctx, f, st, "seed-old", []string{oldOrigin}, []evidence.FileOrigin{{Path: "old.txt", URLs: []string{oldOrigin}}})
+		publishSeedOrigins(t, ctx, f, st, "seed-old", []string{oldOrigin}, []evidence.FileOrigin{{File: evidence.FileInRoot("r1", "old.txt"), URLs: []string{oldOrigin}}})
 
 		bDone := make(chan error, 1)
 		go func() { _, err := f.Call(t, ctx, "cp fetched.txt old.txt"); bDone <- err }()
 		<-bStarted
 		testutil.FailErr(t, "write fetched.txt", os.WriteFile(filepath.Join(f.Dir, "fetched.txt"), []byte("from-A\n"), 0o644))
-		publishSeedOrigins(t, ctx, f, st, "prog-a-fetch", []string{originA}, []evidence.FileOrigin{{Path: "fetched.txt", URLs: []string{originA}}})
+		publishSeedOrigins(t, ctx, f, st, "prog-a-fetch", []string{originA}, []evidence.FileOrigin{{File: evidence.FileInRoot("r1", "fetched.txt"), URLs: []string{originA}}})
 		close(aPublished)
 
 		testutil.FailErr(t, "command B", <-bDone)
 		for _, name := range []string{"old.txt", "new.txt"} {
-			if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, name); !slices.Equal(got, []string{originA}) {
+			if got := readFileOrigins(t, ctx, st, f.Session, name); !slices.Equal(got, []string{originA}) {
 				t.Fatalf("%s origins = %v, want [%s]", name, got, originA)
 			}
 		}
@@ -1369,11 +1369,11 @@ func TestConcurrentCommandOriginRefreshAndPublicationOrder(t *testing.T) {
 			t.Fatalf("command B exited before waitOp started: %v", err)
 		}
 		testutil.FailErr(t, "write target.txt", os.WriteFile(filepath.Join(f.Dir, "target.txt"), []byte("from-A\n"), 0o644))
-		publishSeedOrigins(t, ctx, f, st, "prog-a-before", []string{originA}, []evidence.FileOrigin{{Path: "target.txt", URLs: []string{originA}}})
+		publishSeedOrigins(t, ctx, f, st, "prog-a-before", []string{originA}, []evidence.FileOrigin{{File: evidence.FileInRoot("r1", "target.txt"), URLs: []string{originA}}})
 		close(aPublished)
 
 		testutil.FailErr(t, "command B", <-bDone)
-		if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "target.txt"); len(got) != 0 {
+		if got := readFileOrigins(t, ctx, st, f.Session, "target.txt"); len(got) != 0 {
 			t.Fatalf("target.txt origins after later local overwrite = %v, want empty", got)
 		}
 	})
@@ -1396,17 +1396,17 @@ func TestConcurrentCommandOriginRefreshAndPublicationOrder(t *testing.T) {
 		})
 		st := store.NewSQL(f.Database)
 		testutil.FailErr(t, "write target.txt", os.WriteFile(filepath.Join(f.Dir, "target.txt"), []byte("old\n"), 0o644))
-		publishSeedOrigins(t, ctx, f, st, "seed-target-old", []string{oldOrigin}, []evidence.FileOrigin{{Path: "target.txt", URLs: []string{oldOrigin}}})
+		publishSeedOrigins(t, ctx, f, st, "seed-target-old", []string{oldOrigin}, []evidence.FileOrigin{{File: evidence.FileInRoot("r1", "target.txt"), URLs: []string{oldOrigin}}})
 
 		bDone := make(chan error, 1)
 		go func() { _, err := f.Call(t, ctx, "cp local target.txt"); bDone <- err }()
 		<-bWrote
 		testutil.FailErr(t, "write target.txt from A", os.WriteFile(filepath.Join(f.Dir, "target.txt"), []byte("from-A\n"), 0o644))
-		publishSeedOrigins(t, ctx, f, st, "prog-a-after", []string{originA}, []evidence.FileOrigin{{Path: "target.txt", URLs: []string{originA}}})
+		publishSeedOrigins(t, ctx, f, st, "prog-a-after", []string{originA}, []evidence.FileOrigin{{File: evidence.FileInRoot("r1", "target.txt"), URLs: []string{originA}}})
 		close(aPublished)
 
 		testutil.FailErr(t, "command B", <-bDone)
-		if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "target.txt"); !slices.Equal(got, []string{originA}) {
+		if got := readFileOrigins(t, ctx, st, f.Session, "target.txt"); !slices.Equal(got, []string{originA}) {
 			t.Fatalf("target.txt origins after concurrent newer origin = %v, want [%s]", got, originA)
 		}
 	})

@@ -61,6 +61,9 @@ func (m *Service) hydrateProjectProcess(
 ) api.ProjectBackgroundProcess {
 	meta := m.resolveOwningSessionMeta(ctx, row.SessionID, row.RootSessionID, sessionCache)
 	var rootID, workingDir string
+	if attached, ok := projectroot.RootRefByID(roots, row.RootID); ok {
+		rootID = attached.ID
+	}
 	if matched, rel, ok := projectroot.MatchRoot(roots, row.Cwd); ok {
 		rootID = matched.ID
 		workingDir = rel
@@ -102,7 +105,8 @@ func (m *Service) ListProjectBackground(
 	if projectID == "" {
 		return api.ProjectBackgroundProcessListResponse{}, project.ErrNotFound
 	}
-	p, err := m.projects.Get(ctx, projectID)
+	// A removal can leave a project without folders while its commands still run.
+	p, err := project.GetForRemoval(ctx, m.projects, projectID)
 	if err != nil {
 		return api.ProjectBackgroundProcessListResponse{}, err
 	}
@@ -164,7 +168,7 @@ func (m *Service) StopProjectBackgroundProcess(
 	if projectID == "" {
 		return nil, project.ErrNotFound
 	}
-	if _, err := m.projects.Get(ctx, projectID); err != nil {
+	if _, err := project.GetForRemoval(ctx, m.projects, projectID); err != nil {
 		return nil, err
 	}
 	if m.processes == nil {
@@ -181,13 +185,13 @@ func (m *Service) FenceProjectBackground(projectID string) func() {
 	return m.processes.Lifecycle.FenceProject(strings.TrimSpace(projectID))
 }
 
-// FenceRootBackground blocks new background command starts under rootPath in
+// FenceRootBackground blocks new background command starts in folder of
 // projectID until the returned release function runs.
-func (m *Service) FenceRootBackground(projectID, rootPath string) func() {
+func (m *Service) FenceRootBackground(projectID string, folder bgprocess.Folder) func() {
 	if m == nil || m.processes == nil {
 		return func() {}
 	}
-	return m.processes.Lifecycle.FenceRoot(strings.TrimSpace(projectID), strings.TrimSpace(rootPath))
+	return m.processes.Lifecycle.FenceRoot(strings.TrimSpace(projectID), folder)
 }
 
 // settledStop logs what an otherwise settled stop could not end. Nobody who deletes a

@@ -394,7 +394,10 @@ func TestReviewSurfacePromptLoopSystemCuesREV02(t *testing.T) {
 			},
 		},
 	}
-	holds := oarproducers.CloseoutHolds()
+	holds, err := oarproducers.CloseoutHolds()
+	if err != nil {
+		t.Fatalf("CloseoutHolds: %v", err)
+	}
 	for _, hold := range holds {
 		closeoutCases = append(closeoutCases, struct {
 			code    string

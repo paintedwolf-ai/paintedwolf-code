@@ -177,7 +177,7 @@ func (e *acceptanceEditorStub) VisitUnsavedDocuments(
 	}
 	e.mu.Unlock()
 	for _, doc := range snapshot {
-		if !doc.Dirty {
+		if doc.IsItsFile {
 			continue
 		}
 		if rootID != "" && doc.RootID != rootID {
@@ -224,6 +224,17 @@ func (e *acceptanceEditorStub) PreviewAgentEdits(_ context.Context, _ string, ed
 	return out, nil
 }
 
+func (e *acceptanceEditorStub) DraftFile(_ context.Context, _, documentID string, revision int64) (tools.EditorDraftFile, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, d := range e.docs {
+		if d.ID == documentID && (revision == 0 || d.Revision == revision) {
+			return tools.EditorDraftFile{Document: d, Content: d.Text, Bytes: []byte(d.Text)}, nil
+		}
+	}
+	return tools.EditorDraftFile{}, tools.ErrEditorDocumentMoved
+}
+
 func (e *acceptanceEditorStub) ApplyAgentEdit(_ context.Context, _ string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -234,7 +245,7 @@ func (e *acceptanceEditorStub) ApplyAgentEdit(_ context.Context, _ string, edit 
 			}
 			d.Revision++
 			d.Text = edit.Content
-			d.Dirty = false
+			d.IsItsFile = true
 			e.docs[k] = d
 			e.pubCount++
 			return tools.EditorDocumentApplied{Document: d, Saved: true}, nil
@@ -624,7 +635,6 @@ func checkInstalledCalculatedEditorWrite(t *testing.T, ctx context.Context, rt e
 				Path:     "draft.txt",
 				Revision: 3,
 				Text:     "EDITOR_UNSAVED_REV3\n",
-				Dirty:    true,
 			},
 		},
 	}

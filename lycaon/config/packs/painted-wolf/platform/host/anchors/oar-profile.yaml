@@ -677,6 +677,9 @@ host_facts:
  - name: paintedwolf.change_not_permitted
    type: bool
    diagnostic: true
+ - name: paintedwolf.change_path_outside
+   type: bool
+   diagnostic: true
  - name: paintedwolf.change_row_unknown
    type: bool
    diagnostic: true
@@ -705,9 +708,6 @@ host_facts:
    type: list<string>
    diagnostic: true
  - name: paintedwolf.database_trigger
-   type: string
-   diagnostic: true
- - name: paintedwolf.plan_reason
    type: string
    diagnostic: true
  - name: paintedwolf.plan_row_id
@@ -2588,11 +2588,30 @@ host_facts:
  - name: paintedwolf.path
    type: string
    diagnostic: true
+ - name: paintedwolf.requested_path
+   type: string
+   diagnostic: true
  - name: paintedwolf.root_label
    type: string
    diagnostic: true
  - name: paintedwolf.root_status
    type: string
+   diagnostic: true
+ - name: paintedwolf.project_folder
+   type: bool
+   observation: The refused folder is the project's own folder.
+   diagnostic: true
+ - name: paintedwolf.chat_worktree
+   type: bool
+   observation: The refused folder is the place of this chat's worktree, also after that worktree was removed.
+   diagnostic: true
+ - name: paintedwolf.chat_uses_folder
+   type: bool
+   observation: This chat still uses the refused folder at its recorded place.
+   diagnostic: true
+ - name: paintedwolf.chat_folders_unread
+   type: bool
+   observation: The folders this chat uses now could not be read.
    diagnostic: true
  - name: paintedwolf.attached_folders
    type: list<string>

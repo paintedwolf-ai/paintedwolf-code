@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
@@ -18,7 +19,11 @@ func runPlanOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []
 		Code: policycode.ProgressTooManyRows,
 		Data: map[string]any{"row_count": progress.MaxAuthorProgressRows + 1, "max_rows": progress.MaxAuthorProgressRows},
 	}}
-	for _, change := range progress.PlanChanges() {
+	changes, err := enumvalues.Of[progress.PlanChange]()
+	if err != nil {
+		return err
+	}
+	for _, change := range changes {
 		stops = append(stops, toolrejection.ToolReject{
 			Code: policycode.ProgressSynthesisReconcileOnly, Data: map[string]any{string(change): true, "label": "Verify the rollout"},
 		})

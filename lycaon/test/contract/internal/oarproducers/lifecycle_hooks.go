@@ -151,17 +151,23 @@ func (h *Harness) runDoomLoopRejectedProducers(ctx context.Context, cells []Auth
 func (h *Harness) RunLifecycleHookProducers(ctx context.Context, cells []AuthCell) ([]FiredOutcome, error) {
 	ctx, restore := h.observeNextSteps(ctx)
 	defer restore()
+	holds, err := CloseoutHolds()
+	if err != nil {
+		return nil, err
+	}
 	byAnchor := map[string]func(context.Context, []AuthCell) []FiredOutcome{
-		oar.AnchorSessionPreInvoke:         h.runSessionPreInvokeHook,
-		oar.AnchorCoordinatorPreInvoke:     h.runCoordinatorPreInvokeHook,
-		oar.AnchorContentOutput:            h.runContentOutputHook,
-		oar.AnchorToolPost:                 h.runToolPostHook,
-		oar.AnchorReferencePublication:     h.runPublicationHook,
-		oar.AnchorCredentialAssignment:     h.runCredentialAssignmentHook,
-		oar.AnchorCoordinatorCloseoutCheck: h.runCoordinatorCloseoutHook,
-		oar.AnchorWorkerReportCheck:        h.runWorkerReportHook,
-		oar.AnchorCoordinatorMidTurnNote:   h.runCoordinatorMidTurnNoteHook,
-		oar.AnchorCoordinatorPostTurn:      h.runCoordinatorPostTurnHook,
+		oar.AnchorSessionPreInvoke:     h.runSessionPreInvokeHook,
+		oar.AnchorCoordinatorPreInvoke: h.runCoordinatorPreInvokeHook,
+		oar.AnchorContentOutput:        h.runContentOutputHook,
+		oar.AnchorToolPost:             h.runToolPostHook,
+		oar.AnchorReferencePublication: h.runPublicationHook,
+		oar.AnchorCredentialAssignment: h.runCredentialAssignmentHook,
+		oar.AnchorCoordinatorCloseoutCheck: func(ctx context.Context, cells []AuthCell) []FiredOutcome {
+			return h.runCoordinatorCloseoutHook(ctx, cells, holds)
+		},
+		oar.AnchorWorkerReportCheck:      h.runWorkerReportHook,
+		oar.AnchorCoordinatorMidTurnNote: h.runCoordinatorMidTurnNoteHook,
+		oar.AnchorCoordinatorPostTurn:    h.runCoordinatorPostTurnHook,
 	}
 	anchors := make([]string, 0, len(byAnchor))
 	for a := range byAnchor {
@@ -500,7 +506,7 @@ func (h *Harness) runCredentialAssignmentHook(ctx context.Context, cells []AuthC
 	return out
 }
 
-func (h *Harness) runCoordinatorCloseoutHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
+func (h *Harness) runCoordinatorCloseoutHook(ctx context.Context, cells []AuthCell, holds []CloseoutHold) []FiredOutcome {
 	var out []FiredOutcome
 	for idx, cell := range cells {
 		if cell.Role == oar.SessionRoleWorker {
@@ -597,7 +603,7 @@ func (h *Harness) runCoordinatorCloseoutHook(ctx context.Context, cells []AuthCe
 				return nil
 			}},
 		}
-		for _, hold := range CloseoutHolds() {
+		for _, hold := range holds {
 			closeoutCases = append(closeoutCases, struct {
 				name string
 				fn   func(*oar.GuardContext) error

@@ -64,11 +64,6 @@ const (
 	PlanCheckChanged  PlanChange = "plan_check_changed"
 )
 
-// PlanChanges lists every change that the report turn refuses.
-func PlanChanges() []PlanChange {
-	return []PlanChange{PlanItemAdded, PlanItemRemoved, PlanItemMoved, PlanItemRelabeled, PlanItemReopened, PlanCheckChanged}
-}
-
 // beyondClosing returns the first change from before to after other than setting
 // an item to done or na, with the label of its item. An item may bring its check
 // when it closes, and keeps it afterwards.
