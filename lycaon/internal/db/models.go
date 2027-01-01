@@ -611,7 +611,6 @@ type EventLogAudience struct {
 type EventLogState struct {
 	Singleton int64  `json:"singleton"`
 	Epoch     string `json:"epoch"`
-	UpdatedAt string `json:"updated_at"`
 }
 
 type EventLogVisibilityEpochs struct {
