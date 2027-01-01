@@ -174,6 +174,10 @@ func runWorktree(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 		if err != nil {
 			return settleMutationError(err, toolcontract.EffectNone)
 		}
+		// A checkout is not reviewed file by file, so the whole folder answers here.
+		if refused := tc.RefusedProjectChange(bound.Resolved.Abs); refused != nil {
+			return settleMutationError(refused, toolcontract.EffectNone)
+		}
 		ctx, done, err := bindTargetLaunch(ctx, p, tc, writeRoot(bound.Resolved.Abs))
 		if err != nil {
 			return settleMutationError(err, toolcontract.EffectNone)
@@ -201,6 +205,9 @@ func runWorktree(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 		bound, err := p.paths.Bind(ctx, target, true)
 		if err != nil {
 			return settleMutationError(err, toolcontract.EffectNone)
+		}
+		if refused := tc.RefusedProjectChange(bound.Resolved.Abs); refused != nil {
+			return settleMutationError(refused, toolcontract.EffectNone)
 		}
 		// Removing the directory's own entry writes its parent, as creating
 		// it did.

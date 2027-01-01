@@ -17,7 +17,7 @@ func TestRowWritesAddUpAcrossThePartsOfACall(t *testing.T) {
 	facts = facts.Merge(ToolResultFacts{}.WithRowWrites(first, second, missed))
 	got := RenderRowWrites(facts.RowWrites)
 	plan, _ := recordrelations.Lookup(string(recordrelations.Plan))
-	want := []string{rowsChanged(recordrelations.Plan, 3, 1), unmatchedWrite(plan, recordrelations.WriteFormUpdate)}
+	want := []string{rowsChanged(recordrelations.Plan, 3, 1), unmatchedWrite(plan, recordrelations.WriteFormUpdate, "")}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("lines = %q, want %q", got, want)
 	}

@@ -149,10 +149,20 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 		if in.NoClobber {
 			destination.noReplace = true
 		}
+		taken, err := checkTaken(ctx, tctx, in.Memory, taking{savesDrafts: true}, destination)
+		if err != nil {
+			return result, err
+		}
+		var replaced syntaxhealth.Before
+		if srcInfo == nil || !srcInfo.IsDir() {
+			replaced = textBeforeMove(ctx, destination, in.Memory)
+		}
 		revisions := ExecutionRevisions{Boundary: t.Boundary, Memory: in.Memory}
 		if err := moveAgentEntryWithDrafts(ctx, tctx, resolvedMutationTarget(srcResolved), destination, srcInfo != nil && srcInfo.IsDir(), summary, in.Memory, revisions, srcResolved, dstResolved, in.SaveDraftsAfterReview); err != nil {
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
+		captureReplacement(ctx, tctx, dstResolved, replaced, in.Memory)
+		sourceview.ReportReplaced(ctx, tctx, taken...)
 		result.Moved = append(result.Moved, FilePair{From: fromSlash, To: toSlash})
 		afterSuccessfulMutationLocations(ctx, tctx, resolvedMutationLocation(srcResolved), resolvedMutationLocation(dstResolved))
 	}

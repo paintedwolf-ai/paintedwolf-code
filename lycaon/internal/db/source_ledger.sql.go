@@ -1942,6 +1942,55 @@ func (q *Queries) ListSessionAuthoredFiles(ctx context.Context, arg ListSessionA
 	return items, nil
 }
 
+const listSessionEffectPathsUnder = `-- name: ListSessionEffectPathsUnder :many
+SELECT DISTINCT e.path
+FROM source_operations o
+JOIN source_effects e ON e.operation_id = o.id
+WHERE o.project_id = ?1 AND o.session_id = ?2 AND o.session_id != ''
+  AND o.branch_id = ?3 AND e.root_id = ?4 AND e.entry_kind = 'file'
+  AND (?5 = '' OR substr(e.path, 1, length(?5) + 1) = ?5 || '/')
+ORDER BY e.path
+`
+
+type ListSessionEffectPathsUnderParams struct {
+	ProjectID string      `json:"project_id"`
+	SessionID string      `json:"session_id"`
+	BranchID  string      `json:"branch_id"`
+	RootID    string      `json:"root_id"`
+	Folder    interface{} `json:"folder"`
+}
+
+// ListSessionEffectPathsUnder names the files in one folder that the session
+// changed on a branch. An empty folder is the whole root.
+func (q *Queries) ListSessionEffectPathsUnder(ctx context.Context, arg ListSessionEffectPathsUnderParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionEffectPathsUnder,
+		arg.ProjectID,
+		arg.SessionID,
+		arg.BranchID,
+		arg.RootID,
+		arg.Folder,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		items = append(items, path)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSourceBlobGitOIDs = `-- name: ListSourceBlobGitOIDs :many
 WITH page AS (
     SELECT CAST(?1 AS TEXT) AS shas

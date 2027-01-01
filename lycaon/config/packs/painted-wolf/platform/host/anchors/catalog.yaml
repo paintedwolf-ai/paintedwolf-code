@@ -710,16 +710,17 @@ anchors:
     envelope:
       vars:
         progress_snapshot: { type: string }
+        open_plan_item: { type: int }
         progress_missing: { type: bool }
         verify_required: { type: bool }
         pending_overlays: { type: int }
         partial_workers: { type: int }
         workers: { type: "object[]" }
         workers_omitted: { type: int }
-        workers_to_preview: { type: "string[]" }
-        workers_to_promote: { type: "string[]" }
-        workers_to_reject: { type: "string[]" }
-        workers_to_shelve: { type: "string[]" }
+        results_to_preview: { type: "string[]" }
+        results_to_promote: { type: "string[]" }
+        results_to_reject: { type: "string[]" }
+        results_to_shelve: { type: "string[]" }
         delivered_nothing_to_land: { type: bool }
         workers_to_correct_changes: { type: "string[]" }
         workers_to_correct_findings: { type: "string[]" }

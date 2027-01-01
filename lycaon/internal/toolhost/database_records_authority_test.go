@@ -116,7 +116,7 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 	recordsProfile := sandbox.ToolProfile{
 		ID:             "fixture",
 		Tools:          map[string]bool{"command": true, "read": true},
-		CommandEffects: toolcontract.AllCommandEffects(),
+		CommandEffects: toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens(),
 		Records:        []recordrelations.Kind{recordrelations.SessionKind, recordrelations.RootKind, recordrelations.CoordinationKind, recordrelations.ReviewKind},
 		CommandScope:   recordrelations.CommandScopeRecords,
 		RootRelations:  []string{"scans"},

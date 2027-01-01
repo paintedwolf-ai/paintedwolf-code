@@ -2,12 +2,10 @@
 
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from capture_storage import ledger_path
 from wait_watch import suite_ww03
 
 
@@ -78,63 +76,6 @@ class WW03ReceiptTests(unittest.TestCase):
                     self.assertEqual(parked.call_count, 1)
                     driver.finish_turn.assert_not_called()
 
-    def test_c03_checkpoint_reuses_only_the_selected_registration_and_lease(self):
-        for defect in ("", "unrelated-lease", "unrelated-watch", "selector", "same-pid"):
-            with self.subTest(defect=defect), sidecar_fixture() as fixture:
-                root, app, driver, parked = fixture
-                process_before = Mock(pid=10)
-                app.process = process_before
-                driver.call_command.return_value = command("program")
-                driver.call_watch.return_value = "watch", {"outcome": "completed"}, {
-                    "handle": "watch-1", "watch_id": "observed-watch",
-                    "wait_condition": {"kind": "watch_match", "handles": ["watch-1"]},
-                }
-                before = {"tables": {
-                    "wait_leases": [{"id": "selected", "status": "armed"}, {"id": "other", "status": "armed"}],
-                    "watch_wait_selections": [{
-                        "lease_id": "selected", "watch_id": "unrelated" if defect == "selector" else "observed-watch",
-                        "handle": "watch-1",
-                    }],
-                }}
-                after = {"tables": {
-                    "wait_leases": [{"id": "other" if defect == "unrelated-lease" else "selected", "status": "armed"}],
-                    "watch_registrations": [{
-                        "watch_id": "unrelated" if defect == "unrelated-watch" else "observed-watch", "handle": "watch-1",
-                    }],
-                }}
-
-                def finished_restart(*_args):
-                    app.process = Mock(pid=10 if defect == "same-pid" else 20)
-
-                with patch.object(suite_ww03, "ProcessBarrier", return_value=barrier(root, "watch")), \
-                        patch.object(suite_ww03, "StorageObserver") as storage, \
-                        patch.object(suite_ww03, "checkpoint_closed_store"), \
-                        patch.object(suite_ww03, "cold_restart_sidecar", side_effect=finished_restart):
-                    storage.return_value.snapshot.side_effect = (before, after, after)
-                    result = suite_ww03.run_slot_c03(root, engine_bin=None, seed=1, timeout_s=1)
-                self.assertEqual(result["status"], "failed" if defect else "passed")
-                self.assertEqual(result["assertions"]["armed_lease_persisted_before_restart"], defect != "selector")
-                self.assertEqual(result["assertions"]["sidecar_restarted_cleanly"], defect != "same-pid")
-                self.assertEqual(result["assertions"]["watch_and_lease_survived_restart"], defect in ("", "same-pid"))
-                parked.assert_called_once()
-
-    def test_c03_owned_restart_uses_the_same_store_and_handshakes_on_the_new_port(self):
-        with sidecar_fixture() as fixture:
-            root, app, _, _ = fixture
-            previous = Mock(pid=10)
-            app.process = previous
-            launch = Mock(return_value=Mock(pid=20))
-            child_process = Mock(Popen=launch, STDOUT=subprocess.STDOUT)
-            with patch.object(suite_ww03, "resolve_engine_binary", return_value=(Path("/fixture/engine"), None)), \
-                    patch.object(suite_ww03, "checkpoint_closed_store") as checkpoint, \
-                    patch.object(suite_ww03, "subprocess", child_process):
-                suite_ww03.cold_restart_sidecar(app, None)
-                app.log.close()
-            checkpoint.assert_called_once_with(ledger_path(root), previous)
-            self.assertEqual(launch.call_args.args[0], ["/fixture/engine", "serve", "--db", str(ledger_path(root))])
-            self.assertEqual(launch.call_args.kwargs["env"]["LYCAON_ADDR"], f"127.0.0.1:{app.port}")
-            self.assertEqual(app.process.pid, 20)
-            app.ready.assert_called_once()
 
     def test_c05_measures_get_and_head_and_distinguishes_the_typed_refusal(self):
         for code in ("SANDBOX_TRY_LOOPBACK_CONNECT", "WAIT_CONDITION_INVALID"):

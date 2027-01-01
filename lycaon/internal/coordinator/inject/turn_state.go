@@ -16,8 +16,10 @@ import (
 type TurnStateInjectInput struct {
 	Reader           prompts.Reader
 	ProgressSnapshot string
-	ProgressMissing  bool
-	VerifyRequired   bool
+	// OpenPlanItem is the ID of the first pending item of the plan, or 0.
+	OpenPlanItem    uint64
+	ProgressMissing bool
+	VerifyRequired  bool
 	// Workers is the bounded roster, one map per worker, and WorkersOmitted
 	// how many workers it left out.
 	Workers        []map[string]any
@@ -35,13 +37,14 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 	}
 	occ := map[string]any{
 		"progress_snapshot": in.ProgressSnapshot,
+		"open_plan_item":    int(in.OpenPlanItem), //nolint:gosec // G115 — the store counts in int64.
 		"progress_missing":  in.ProgressMissing,
 		"verify_required":   in.VerifyRequired,
 		"workers":           in.Workers,
 		"workers_omitted":   in.WorkersOmitted,
 	}
 	// Each state present on the roster gates the guidance for it, and each
-	// action on a result names the workers whose result admits it.
+	// action on a result names the results that admit it.
 	ask := reader.AskMode()
 	for _, w := range in.Workers {
 		state, _ := w["state"].(string)
@@ -64,23 +67,23 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 	return strings.TrimSpace(block), nil
 }
 
-// addResultActions names a worker in the list of each operation that its latest
-// result admits on its changes, and reports whether that result has unsettled
+// addResultActions adds the ID of a worker's latest result to the list of each
+// operation that it admits on its changes, and reports whether it has unsettled
 // changes: every such result admits a preview.
 func addResultActions(occ map[string]any, w map[string]any) bool {
 	ops, _ := w["result_ops"].([]string)
 	for _, op := range workerstate.ChangeOps() {
 		if slices.Contains(ops, string(op)) {
-			addName(occ, "workers_to_"+string(op), w)
+			addValue(occ, "results_to_"+string(op), w["result_handle"])
 		}
 	}
 	return slices.Contains(ops, string(workerstate.OpPreview))
 }
 
-func addName(occ map[string]any, key string, w map[string]any) {
-	names, _ := occ[key].([]string)
-	name, _ := w["name"].(string)
-	occ[key] = append(names, name)
+func addValue(occ map[string]any, key string, value any) {
+	values, _ := occ[key].([]string)
+	text, _ := value.(string)
+	occ[key] = append(values, text)
 }
 
 // addInstructable names a worker in each list that an instruction to it serves.
@@ -93,7 +96,7 @@ func addInstructable(occ map[string]any, w map[string]any, state string, changes
 	if !takes || (ask && !reads) {
 		return
 	}
-	add := func(key string) { addName(occ, key, w) }
+	add := func(key string) { addValue(occ, key, w["name"]) }
 	known, _ := w["has_conversation"].(bool)
 	switch api.WorkerState(state) {
 	case api.WorkerStateWorking:

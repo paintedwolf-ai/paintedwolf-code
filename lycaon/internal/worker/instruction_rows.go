@@ -83,9 +83,6 @@ func (p WorkerRowPreparer) instruct(ctx context.Context, c recordcommits.Commit,
 			return out, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": column, "reason": "missing_required"}}
 		}
 	}
-	if err := p.withinSpendLimit(); err != nil {
-		return out, err
-	}
 	if err := p.Rows.guard.Instruct(ctx, c.SessionID, args); err != nil {
 		return out, err
 	}
@@ -102,6 +99,11 @@ func (p WorkerRowPreparer) instruct(ctx context.Context, c recordcommits.Commit,
 	if starting[w.ID] {
 		if plan, err = ops.FollowsInstruction(ctx, actor, plan); err != nil {
 			return out, p.Rows.instructionRefusal(ctx, p.Tool, w.Name, in, err)
+		}
+	}
+	if plan.Starts {
+		if err := p.withinSpendLimit(); err != nil {
+			return out, err
 		}
 	}
 	out.Plan, out.Agent = plan, cmp.Or(plan.AgentType, w.AgentType)
@@ -132,9 +134,14 @@ func (p WorkerRowPreparer) judgeInstruction(ctx context.Context, sessionID strin
 	if in.Plan.Starts {
 		judged = append(judged, insertWorkerRow)
 	}
+	return p.judge(ctx, sessionID, args, in.Agent, judged...)
+}
+
+// judge asks the rules about the operations as acts on a worker of the agent.
+func (p WorkerRowPreparer) judge(ctx context.Context, sessionID string, args map[string]any, agent string, operations ...string) error {
 	row := maps.Clone(args)
-	row["agent_type"] = in.Agent
-	for _, id := range judged {
+	row["agent_type"] = agent
+	for _, id := range operations {
 		op, ok := recordrelations.OperationNamed(id)
 		if !ok {
 			return fmt.Errorf("the operation %s is not declared", id)

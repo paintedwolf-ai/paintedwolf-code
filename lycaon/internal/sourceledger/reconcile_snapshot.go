@@ -57,8 +57,9 @@ func (s *Inventory) reconcileSnapshot(
 	snapshot sourcesnapshot.Snapshot,
 	roots []RootSpec,
 	transitionByRoot map[string]string,
-	window *openCommandWindow,
+	cause observationCause,
 ) (reconcileOutcome, error) {
+	window := cause.window
 	out := reconcileOutcome{files: snapshot.FileCount}
 	initialized, err := s.hasTrackingCheckpoint(ctx, projectID)
 	if err != nil {
@@ -77,7 +78,7 @@ func (s *Inventory) reconcileSnapshot(
 		return out, err
 	}
 	// One pass is one observation batch.
-	batchID := newID()
+	cause.batchID = newID()
 	rootPaths := rootPathsByID(rootIDs)
 	live := make(map[string]struct{}, len(heads))
 	for _, head := range heads {
@@ -98,7 +99,7 @@ func (s *Inventory) reconcileSnapshot(
 			if observed != nil && observed.sha == head.ContentSha256 {
 				continue
 			}
-			cause := observationCause{batchID: batchID, gitTransitionID: transitionByRoot[head.RootID], window: window}
+			cause.gitTransitionID = transitionByRoot[head.RootID]
 			landed, err := s.recordObservation(ctx, projectID, head, observed, newID(), cause)
 			if err != nil {
 				return out, err
@@ -172,7 +173,7 @@ func (s *Inventory) reconcileSnapshot(
 				return out, err
 			}
 		}
-		cause := observationCause{batchID: batchID, gitTransitionID: transitionByRoot[head.RootID], window: window}
+		cause.gitTransitionID = transitionByRoot[head.RootID]
 		landed, err := s.recordObservation(ctx, projectID, head, observed, newID(), cause)
 		if err != nil {
 			return out, err
@@ -182,7 +183,7 @@ func (s *Inventory) reconcileSnapshot(
 		}
 	}
 	if window == nil {
-		recorded, err := s.admitUnclaimed(ctx, projectID, batchID, roots, snapshot, live, rootIDs, transitionByRoot)
+		recorded, err := s.admitUnclaimed(ctx, projectID, cause, roots, snapshot, live, rootIDs, transitionByRoot)
 		out.recorded += recorded
 		return out, err
 	}
@@ -190,7 +191,7 @@ func (s *Inventory) reconcileSnapshot(
 	window.admissionMode = string(snapshot.AdmissionMode)
 	window.attachedBoundaries = snapshot.Unobserved()
 	window.mu.Unlock()
-	admitted, err := s.windowAdmissions(ctx, projectID, batchID, window, window, snapshot, live, rootIDs, transitionByRoot)
+	admitted, err := s.windowAdmissions(ctx, projectID, cause, window, snapshot, live, rootIDs, transitionByRoot)
 	if err != nil {
 		return out, err
 	}
@@ -306,7 +307,8 @@ func (s *Inventory) versionFacts(ctx context.Context, entry sourcesnapshot.Entry
 // that claims again later from taking it.
 func (s *Inventory) admitUnclaimed(
 	ctx context.Context,
-	projectID, batchID string,
+	projectID string,
+	cause observationCause,
 	roots []RootSpec,
 	snapshot sourcesnapshot.Snapshot,
 	live map[string]struct{},
@@ -323,7 +325,7 @@ func (s *Inventory) admitUnclaimed(
 			continue
 		}
 		starts[start] = struct{}{}
-		admitted, err := s.windowAdmissions(ctx, projectID, batchID, window, nil, snapshot, live, rootIDs, transitionByRoot)
+		admitted, err := s.windowAdmissions(ctx, projectID, cause, window, snapshot, live, rootIDs, transitionByRoot)
 		if err != nil {
 			return 0, err
 		}
@@ -346,11 +348,12 @@ func (s *Inventory) admitUnclaimed(
 }
 
 // Admit untracked changes against the source window's start, reading only changed
-// manifest buckets, and attribute them to claim; nil claim records them as outside.
+// manifest buckets, and record them with cause.
 func (s *Inventory) windowAdmissions(
 	ctx context.Context,
-	projectID, batchID string,
-	window, claim *openCommandWindow,
+	projectID string,
+	cause observationCause,
+	window *openCommandWindow,
 	snapshot sourcesnapshot.Snapshot,
 	live map[string]struct{},
 	rootIDs map[string]string,
@@ -370,7 +373,8 @@ func (s *Inventory) windowAdmissions(
 		if _, tracked := live[entryKey(rootID, change.Path())]; tracked {
 			return nil
 		}
-		in, err := s.admissionInput(ctx, observationCause{batchID: batchID, gitTransitionID: transitionByRoot[rootID], window: claim}.apply(RecordInput{
+		cause.gitTransitionID = transitionByRoot[rootID]
+		in, err := s.admissionInput(ctx, cause.apply(RecordInput{
 			RecordLocation: RecordLocation{RootID: rootID, Path: change.Path(), EntryKind: EntryKindFile},
 			ProjectID:      projectID, BranchID: branchForObservedRoot(window.roots, rootID), TS: now}), change.Before, change.After)
 		if err != nil {

@@ -459,8 +459,12 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 			}
 			progressSnapshot = snapshot
 			// Progress reads project stored facts. Explicit tool results supply source identities.
-			encoded, _ := json.Marshal(progress.ForRequest(rootID, snapshot)) //nolint:errchkjson // Progress snapshots hold plain text, numbers and times.
-			state.ProgressSnapshot = string(encoded)
+			if request, err := progress.ForRequest(rootID, snapshot); err != nil {
+				progressErr = err
+			} else {
+				encoded, _ := json.Marshal(request) //nolint:errchkjson // Progress snapshots hold plain text, numbers and times.
+				state.ProgressSnapshot, state.OpenPlanItem = string(encoded), request.OpenItem()
+			}
 		}
 	}
 	state.ProgressOpenCount = progressSnapshot.OpenStepCount()

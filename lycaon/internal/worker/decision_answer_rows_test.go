@@ -106,7 +106,7 @@ func asking(t *testing.T, f *workerToolsFixture, question api.WorkerDecisionRequ
 	question.ChildSessionID, question.WorkerID = "child", latestJob(t, f.db)
 	stored, err := f.decisions.Put(t.Context(), question)
 	testutil.FailErr(t, "ask", err)
-	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'held' WHERE id = ?`, question.WorkerID)
+	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'held', hold_reason = 'decision' WHERE id = ?`, question.WorkerID)
 	testutil.FailErr(t, "suspend the round", err)
 	return stored
 }

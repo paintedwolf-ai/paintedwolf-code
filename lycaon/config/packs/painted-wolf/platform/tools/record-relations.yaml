@@ -83,7 +83,8 @@
 #               count changed, and the count that already held the values asked for
 # unmatched     what every result says of a statement that succeeded and wrote no
 #               row: change is an UPDATE or DELETE, and {query} reads the rows
-#               there are; add is an INSERT from a query without rows
+#               there are; add is an INSERT from a query without rows; rows follows
+#               change on a relation whose service names its rows, as {rows}
 #               facts are what a rule of a posture, a workflow or a project can
 #               be about: starts_worker, continues_worker, delegates,
 #               proposes_workflow, leaves_phase, defers_phase_exit, changes_files,
@@ -102,6 +103,7 @@ row_counts:
 unmatched:
   change: '`{form} {relation}` found no row to change, so nothing changed. This shows the rows there are: `{query}`'
   add: '`INSERT INTO {relation}` added nothing: its SELECT found no row.'
+  rows: 'The rows there are, by `id`: {rows}.'
 
 relations:
   git_commits:

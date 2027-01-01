@@ -54,7 +54,7 @@ func (s *Git) observeGitState(ctx context.Context, projectID string, roots []Roo
 	var failures []error
 	for _, root := range roots {
 		attribution := gitAttribution{}
-		if window := s.commands.attributionWindow(projectID, []RootSpec{root}); window != nil {
+		if window, _ := s.commands.attributionWindow(projectID, []RootSpec{root}); window != nil {
 			attribution = gitAttribution{actor: Contributor{SessionID: window.sessionID, Turn: window.turn,
 				ToolCallID: window.toolCallID, ToolName: window.toolName}, commandWindowID: window.id, started: window.started}
 		}
@@ -299,7 +299,7 @@ type Git struct {
 }
 
 type gitCommandsPort interface {
-	attributionWindow(projectID string, roots []RootSpec) *openCommandWindow
+	attributionWindow(projectID string, roots []RootSpec) (claimant *openCommandWindow, inDoubt bool)
 }
 
 type gitInventoryPort interface {

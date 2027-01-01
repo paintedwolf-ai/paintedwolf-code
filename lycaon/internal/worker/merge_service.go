@@ -149,7 +149,7 @@ func translateCheckpointError(ctx context.Context, s *MergeService, overlayID st
 	if s != nil {
 		formatter, refs = s.Reject, s.Names
 	}
-	return checkpointerrors.Translate(err, withResultRef(ctx, refs, map[string]any{"job_id": overlayID}), formatter)
+	return checkpointerrors.Translate(ctx, err, withResultRef(ctx, refs, map[string]any{"job_id": overlayID}), formatter)
 }
 
 // refuseUnreadableResult says what is left of a result whose saved copy is gone.
@@ -327,7 +327,7 @@ func (s *MergeService) reject(ctx context.Context, code policycode.Code, data ma
 	if s != nil {
 		formatter, refs = s.Reject, s.Names
 	}
-	return toolrejection.FormatDecisionReject(code, withResultRef(ctx, refs, data), formatter)
+	return toolrejection.FormatDecisionReject(ctx, code, withResultRef(ctx, refs, data), formatter)
 }
 
 func (s *MergeService) taskRootRefs(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {

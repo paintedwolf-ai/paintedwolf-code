@@ -54,7 +54,7 @@ func (s *scaffoldFixture) UpsertVars(_ context.Context, _ string, vars map[strin
 func TestDeferredBlueprintLaunchIsConsumedOnceWithoutLosingScaffold(t *testing.T) {
 	store := &scaffoldFixture{vars: map[string]any{"retained": "fact"}}
 	service := &Scaffold{Store: store}
-	if err := service.Store.UpsertVars(t.Context(), "session", runstate.SetWorkflowStartProposal(nil, "catalog", "1.0.0", "")); err != nil {
+	if err := service.Store.UpsertVars(t.Context(), "session", runstate.SetWorkflowStartProposal(store.vars, "catalog", "1.0.0", "")); err != nil {
 		t.Fatalf("record start proposal: %v", err)
 	}
 	if err := service.SetPendingBlueprintLaunchPath(t.Context(), "session", "plans/launch.md"); err != nil {

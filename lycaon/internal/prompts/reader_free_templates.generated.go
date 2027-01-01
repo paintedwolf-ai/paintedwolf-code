@@ -44,6 +44,7 @@ var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
 	"utility/today-line":                  readerfactspec.ReaderFreeKind("utility"),
 	"utility/verify-detect-system":        readerfactspec.ReaderFreeKind("utility"),
 	"utility/worker-decision-answer":      readerfactspec.ReaderFreeKind("structural_guidance"),
+	"utility/worker-decision-request":     readerfactspec.ReaderFreeKind("structural_guidance"),
 	"utility/worker-result-system":        readerfactspec.ReaderFreeKind("utility"),
 	"utility/worker-result-user":          readerfactspec.ReaderFreeKind("utility"),
 	"view-context":                        readerfactspec.ReaderFreeKind("structural_inject"),

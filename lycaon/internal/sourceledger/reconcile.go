@@ -40,6 +40,8 @@ type observationCause struct {
 	batchID         string
 	gitTransitionID string
 	window          *openCommandWindow
+	// inDoubt means no window claims the drift, though a command may have made it.
+	inDoubt bool
 }
 
 // apply stamps the cause onto one record; a window lends its chat affiliation
@@ -59,6 +61,9 @@ func (c observationCause) apply(in RecordInput) RecordInput {
 	}
 	if c.window == nil {
 		in.Cause = CauseFilesystemReconcile
+		if c.inDoubt {
+			in.Cause = CauseUnclaimedCommand
+		}
 		in.ActorLabel = "Outside app"
 		return in
 	}

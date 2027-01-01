@@ -610,10 +610,9 @@ func (top Topology) ownsWriteTarget(role WriteOwnerScope, form WriteFormKind, ta
 		if hasSID {
 			return top.ownsSessionWorkerPair(sid, wid)
 		}
-		if isMutation {
-			return false
-		}
-		return top.ownsWorker(wid)
+		// A new row names its worker by id or name. Its service finds that worker
+		// among the session's own, those that this command started included.
+		return !isMutation
 
 	case OwnerCoordinatorSession:
 		if top.IsWorker || top.SessionID == "" {

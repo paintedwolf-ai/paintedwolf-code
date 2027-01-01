@@ -208,6 +208,46 @@ func (q *Queries) ListEvidenceRecords(ctx context.Context, sessionID string) ([]
 	return items, nil
 }
 
+const listSourceDeliveryPathsUnder = `-- name: ListSourceDeliveryPathsUnder :many
+SELECT DISTINCT path
+FROM evidence_records
+WHERE session_id = ?1 AND root_id = ?2
+  AND (?3 = '' OR substr(path, 1, length(?3) + 1) = ?3 || '/')
+  AND json_type(line_ranges, '$.source_delivery') = 'object'
+ORDER BY path
+`
+
+type ListSourceDeliveryPathsUnderParams struct {
+	SessionID string      `json:"session_id"`
+	RootID    string      `json:"root_id"`
+	Folder    interface{} `json:"folder"`
+}
+
+// ListSourceDeliveryPathsUnder names the files in one folder of which the
+// session read a source window. An empty folder is the whole root.
+func (q *Queries) ListSourceDeliveryPathsUnder(ctx context.Context, arg ListSourceDeliveryPathsUnderParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSourceDeliveryPathsUnder, arg.SessionID, arg.RootID, arg.Folder)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		items = append(items, path)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markEvidenceRecordSuperseded = `-- name: MarkEvidenceRecordSuperseded :exec
 UPDATE evidence_records
 SET superseded_by = ?

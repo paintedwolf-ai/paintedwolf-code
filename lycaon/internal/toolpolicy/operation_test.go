@@ -4,13 +4,16 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/rules/rulestest"
+	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -83,8 +86,59 @@ func TestTheSpecPostureHoldsForRowsThatStartWorkers(t *testing.T) {
 	}
 	sess.Posture = api.SessionPostureBuild
 	testutil.FailErr(t, "an implementer in the build posture", engine.EvaluateOperation(t.Context(), sess, op, row))
-	closed := WithTaskSpawnAllowlist(t.Context(), []string{"critic"})
+	closed := WithAgentRoster(t.Context(), &inject.AgentRoster{Declared: []string{"critic"}, Effective: []string{"critic"}})
 	if got := refusalCode(engine.EvaluateOperation(closed, sess, op, row)); got != policycode.DisallowedAgent {
 		t.Errorf("an agent outside the workflow's list: %v", got)
+	}
+}
+
+// Whatever leaves an agent out of the turn's roster, a start of it is refused
+// with exactly the code that the prompt explains, and never as an agent that the
+// workflow does not have. A project without files and Ask mode are measured by
+// the start itself, so the rules let those pass. A worker that still works takes
+// instructions whatever the roster leaves out.
+func TestAStartIsRefusedWithTheReasonOfTheRoster(t *testing.T) {
+	engine, sess := operationRules(t, "")
+	start, _ := recordrelations.OperationNamed("workers.insert")
+	instruct, _ := recordrelations.OperationNamed("instructions.insert")
+	agents := append(spawn.AmbientAllowedAgents(), "plan-writer", "skeptic", "coordinator")
+	measured := []policycode.Code{policycode.RepoEmptyReadOnlyWorker, policycode.SessionAskModeActive}
+	met := map[policycode.Code]bool{}
+	for _, surface := range []string{"implement_investigate", spawn.SurfaceImplementRouting, spawn.SurfaceImplementDispatch} {
+		for state := range 16 {
+			folders, empty, search, ask := state&1, state&2 != 0, state&4 != 0, state&8 != 0
+			roster := inject.ResolveAgentRoster(surface, agents, folders, empty, search)
+			if ask {
+				roster.ExcludeWriters()
+			}
+			if len(roster.Effective)+len(roster.Excluded) != len(agents) {
+				t.Fatalf("%s/%d lost an agent: %+v", surface, state, roster)
+			}
+			ctx := WithAgentRoster(t.Context(), &roster)
+			for _, excluded := range roster.Excluded {
+				met[excluded.Code] = true
+				want := excluded.Code
+				if slices.Contains(measured, want) {
+					want = policycode.Code{}
+				}
+				row := map[string]any{"agent_type": excluded.Name}
+				if got := refusalCode(engine.EvaluateOperation(ctx, sess, start, row)); got != want {
+					t.Errorf("%s/%d: a start of %s: %v, want %v", surface, state, excluded.Name, got, want)
+				}
+				if err := engine.EvaluateOperation(ctx, sess, instruct, row); err != nil {
+					t.Errorf("%s/%d: an instruction to a working %s: %v", surface, state, excluded.Name, err)
+				}
+			}
+			for _, agent := range roster.Effective {
+				if err := engine.EvaluateOperation(ctx, sess, start, map[string]any{"agent_type": agent}); err != nil {
+					t.Errorf("%s/%d: a start of %s: %v", surface, state, agent, err)
+				}
+			}
+		}
+	}
+	for _, code := range append(measured, policycode.NotAWorker, policycode.AgentLaneMismatch, policycode.WorkerWorkspaceRequired, policycode.WebSearchDisabled) {
+		if !met[code] {
+			t.Errorf("no roster gave %v", code)
+		}
 	}
 }

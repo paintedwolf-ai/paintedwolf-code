@@ -1,5 +1,4 @@
 import { expect, type Page } from "@playwright/test";
-import type { WorkerTask } from "../src/api/types.ts";
 import { PRODUCT_TEXT_SCALES } from "../shared/app-state-types.ts";
 import { apiJson, bootstrapChatSession, openBottomTab, sendChatPrompt, settledChatSessionId, webE2e } from "./helpers.ts";
 import { manualHarnessTools } from "./manual-harness-tools.ts";
@@ -30,21 +29,13 @@ webE2e("rows of asking workers keep every part inside the row", async ({ page, r
   try {
     await sendChatPrompt(page, "Start two workers that each ask one question.");
     const coordinator = manualHarnessTools(request, sessionId);
-    await coordinator.completed(await coordinator.invoke("update_progress", { replace: [{ label: "Write the overview" }] }));
+    await coordinator.insert("plan", { label: "Write the overview" });
     for (const name of NAMES) {
-      await coordinator.completed(await coordinator.invoke("task", {
+      const { child_session_id } = await coordinator.startWorker(project.id, {
         agent_type: "implementer", name, scope: { mode: "write" },
         brief: { goal: "Write the overview of every exported function and check each of its examples.", done_when: ["Every example was checked."] },
-      }));
-      let childSessionId: string | undefined;
-      await expect.poll(async () => {
-        const { workers } = await apiJson<{ workers: WorkerTask[] }>(request, "GET", `/v1/workers?project_id=${project.id}&session_id=${sessionId}`);
-        return childSessionId = workers.find((worker) => worker.worker_name === name)?.child_session_id;
-      }, { timeout: 30_000 }).toBeTruthy();
-      const worker = manualHarnessTools(request, childSessionId!);
-      await worker.completed(await worker.invoke("command", {
-        command: `sqlite3 "$db/records.db" <<'SQL'\nINSERT INTO decision_requests(question) VALUES ('${QUESTION.replaceAll("'", "''")}');\nSQL`,
-      }));
+      });
+      await manualHarnessTools(request, child_session_id!).insert("decision_requests", { question: QUESTION });
     }
 
     await openBottomTab(page, "workers");
