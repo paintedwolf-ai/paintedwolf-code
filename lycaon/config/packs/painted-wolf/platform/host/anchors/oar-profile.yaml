@@ -877,6 +877,9 @@ host_facts:
  - name: paintedwolf.database_relation
    type: string
    diagnostic: true
+ - name: paintedwolf.database_other_relation
+   type: string
+   diagnostic: true
  - name: paintedwolf.database_column
    type: string
    diagnostic: true

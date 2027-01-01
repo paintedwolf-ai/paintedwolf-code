@@ -1,0 +1,41 @@
+spec_version: "1.0"
+id: RECORD_AFTER_TURN_END
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {class: python_execution}
+requires_facts: [paintedwolf.database_line, paintedwolf.database_other_relation, paintedwolf.database_relation, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "RECORD_AFTER_TURN_END"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+message: Nothing runs on the databases after this row
+what: >-
+  {% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% else %}The statement{% endif %} came after this call had put a row into {{ paintedwolf.database_other_relation }}, and it did not run.
+cause: >-
+  The row in {{ paintedwolf.database_other_relation }} ends the work of this call, so no later statement on a database runs in it.
+why: >-
+  The row in {{ paintedwolf.database_other_relation }} stands.{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
+fix: >-
+  Do not send that row again. Send the later work, if it is still needed, in another call. {{ paintedwolf.next_steps }}
+instead: ''
+x-paintedwolf-scenarios:
+  - id: a-later-change
+    vars:
+      tool: command
+      database_line: 2
+      database_relation: plan
+      database_other_relation: user_questions
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: a-later-read-from-python
+    vars:
+      tool: python
+      database_relation: decision_requests
+      database_other_relation: decision_requests
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
