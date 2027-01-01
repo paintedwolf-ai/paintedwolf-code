@@ -65,6 +65,9 @@ func (inv *invocation) buildRequestArgs(cookieHeader string) (map[string]any, er
 	if o.userAgent != "" {
 		addDefault("User-Agent", o.userAgent)
 	}
+	if o.referer != "" {
+		addDefault("Referer", o.referer)
+	}
 	if o.compressed {
 		addDefault("Accept-Encoding", "deflate, gzip")
 	}
