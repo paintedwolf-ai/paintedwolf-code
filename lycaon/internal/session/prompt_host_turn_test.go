@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
+	"github.com/lycaon/lycaon/internal/session/postturn"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
@@ -288,7 +289,7 @@ func TestProgressMissingSkipsWorkerChild(t *testing.T) {
 	if pendingProgressMissingNudge(mgr, child.ID) {
 		t.Fatal("worker children must not receive coordinator progress-missing informs")
 	}
-	if err := mgr.Runner.PostTurn.After(ctx, child.ID, orchestration.ProfileImplementer, []string{"task"}); err != nil {
+	if err := mgr.Runner.PostTurn.After(ctx, postturn.Ended{SessionID: child.ID, ProfileID: orchestration.ProfileImplementer, Tools: []string{"task"}}); err != nil {
 		testutil.FailErr(t, "afterPrompt", err)
 	}
 	if pendingProgressMissingNudge(mgr, child.ID) {

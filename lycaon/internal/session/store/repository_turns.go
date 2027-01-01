@@ -5,11 +5,15 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // TurnRepository persists turn execution, model output and progress records.
 type TurnRepository interface {
 	AdmitModelResponse(ctx context.Context, sessionID, attemptID string) error
+	// CloseAnsweredTurn and ListAnsweredTurns finish turns that a stored answer ended.
+	CloseAnsweredTurn(ctx context.Context, turn AnsweredTurn, answer api.Message) error
+	ListAnsweredTurns(ctx context.Context, sessionID string) ([]AnsweredTurn, error)
 	BeginTurn(ctx context.Context, in TurnStart) (TurnExecution, error)
 	CheckpointTurn(ctx context.Context, turnID, attemptID string, phase TurnPhase, checkpointJSON string) error
 	ClearContinuationHandoff(ctx context.Context, sessionID string) error

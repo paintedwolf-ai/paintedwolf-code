@@ -796,9 +796,9 @@ func TestHandleAcceptedCloseoutReport_WriterStaleVersionAbortsPromotion(t *testi
 			},
 			Projection: &turnProjection{
 				Deps: ProjectionDeps{
-					PromoteMessageIfCurrent: func(_ context.Context, _ string, _ string, _ api.Message, guard store.PromotionVersionGuard) error {
+					StoreAnswer: func(_ context.Context, _ string, _ string, _ api.Message, guard *store.PromotionVersionGuard) error {
 						promoteCalls++
-						seenGuard = guard
+						seenGuard = *guard
 						// Simulate a second writer committing a new worker ordinal or
 						// required progress row inside the SQLite transaction boundary.
 						return store.ErrStalePromotionVersion
@@ -836,7 +836,7 @@ func TestHandleAcceptedCloseoutReport_WriterStaleVersionAbortsPromotion(t *testi
 		t.Fatalf("stale SQLite writer version must abort publication and retry: out=%+v", out)
 	}
 	if promoteCalls != 1 || seenGuard.WorkerGeneration != 40 || seenGuard.ProgressVersion != 9 {
-		t.Fatalf("PromoteMessageIfCurrent calls=%d guard=%+v, want 1 call with gen=40 progress=9", promoteCalls, seenGuard)
+		t.Fatalf("StoreAnswer calls=%d guard=%+v, want 1 call with gen=40 progress=9", promoteCalls, seenGuard)
 	}
 	if resumeCalled != 1 {
 		t.Fatalf("expected obsolete repair state retired once, got %d", resumeCalled)
@@ -860,7 +860,7 @@ func newBlockedReportLoop(
 			},
 		},
 		Projection: ProjectionDeps{
-			PromoteMessageIfCurrent: func(_ context.Context, _ string, _ string, _ api.Message, _ store.PromotionVersionGuard) error {
+			StoreAnswer: func(_ context.Context, _ string, _ string, _ api.Message, _ *store.PromotionVersionGuard) error {
 				*promoteCalls++
 				return nil
 			},

@@ -440,10 +440,12 @@ func (m *Service) executePromptRun(
 			return execution, err
 		}
 	}
-	if err := m.PostTurn.After(toolreach.WithRequest(ctx, result.Reach), sessionID, assembly.ProfileID, result.TurnTools); err != nil {
+	if err := m.PostTurn.After(toolreach.WithRequest(ctx, result.Reach), postturn.Ended{
+		SessionID: sessionID, ProfileID: assembly.ProfileID, AnswerID: result.LastAssistantID, Tools: result.TurnTools,
+	}); err != nil {
 		return execution, err
 	}
-	checkpointJSON, err := sessionexecution.FinalizingCheckpoint(sessionID, result.LastAssistantID, result.LastOutputID)
+	checkpointJSON, err := store.FinalizingCheckpoint(result.LastAssistantID, result.LastOutputID)
 	if err != nil {
 		return execution, err
 	}
