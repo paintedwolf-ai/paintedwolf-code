@@ -162,7 +162,6 @@ var schemaOnlyTools = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "command", Reason: "host shell; registered at serve boot, not native manifest"},
 	{Call: "check", Finding: "violation", Key: "command_output", Reason: "background command companion; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "fetch_url", Reason: "web research; registered at serve boot"},
-	{Call: "check", Finding: "violation", Key: "request_decision", Reason: "worker decision escalation; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "message_coordinator", Reason: "worker note to its coordinator; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "record_finding", Reason: "findings feed writer; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "scan_pack", Reason: "scan orchestration; schema built from the live scanner registry at serve boot"},
@@ -178,7 +177,6 @@ var schemaOnlyTools = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "wait", Reason: "coordinator wait tool; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "task", Reason: "worker spawn tool; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "worker_cancel", Reason: "coordinator worker tool; registered at serve boot"},
-	{Call: "check", Finding: "violation", Key: "answer_decision", Reason: "coordinator worker decision tool; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "instruct_worker", Reason: "coordinator worker tool; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "shelve_overlay", Reason: "coordinator overlay surface; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "worker_history", Reason: "coordinator worker tool; registered at serve boot"},
@@ -194,6 +192,5 @@ var schemaOnlyTools = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "workflow_compose", Reason: "workflow tool; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "workflow_compose_from_template", Reason: "workflow tool; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "workflow_persist", Reason: "workflow tool; registered at serve boot"},
-	{Call: "check", Finding: "violation", Key: "ask_user", Reason: "coordinator ask_user; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "state_start", Reason: "workflow state tool; registered at serve boot"},
 }

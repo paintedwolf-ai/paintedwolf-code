@@ -5,7 +5,6 @@ tools:
   inspect_source: sticky
   recall: sticky
   update_progress: sticky
-  ask_user: sticky
   skills_read: sticky
   scan_pack: true
   scan_summary: true

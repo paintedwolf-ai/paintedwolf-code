@@ -193,7 +193,6 @@ func TestWorkerCopyAdmissionAgreement(t *testing.T) {
 		},
 	}
 	stepOp := map[string]workerstate.Operation{
-		"answer_decision": workerstate.OpAnswer,
 		"worker_cancel":   workerstate.OpWithdraw,
 		"task":            workerstate.OpStart,
 		"promote_overlay": workerstate.OpPromote,

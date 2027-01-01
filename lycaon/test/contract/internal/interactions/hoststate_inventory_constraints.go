@@ -16,7 +16,6 @@ const (
 	srcStartLimits          = "internal/prompts/worker_start_limits.go reads them from the schema of a worker's start"
 	srcCadence              = "internal/prompts/reader_facts.go:fillCoordinatorReaderFacts sets visual_review_cadence on_request"
 	srcWorkerReadScope      = "config/packs/painted-wolf/*/tools/profiles: no worker profile sets read_scope"
-	srcAskUser              = "config/packs/painted-wolf/*/tools/profiles: no worker profile admits ask_user"
 )
 
 var readerFactConstraints = map[string]map[string]string{
@@ -39,7 +38,6 @@ var readerFactConstraints = map[string]map[string]string{
 		"worker_leg":                         srcSessionParent,
 	},
 	RecipientWorker: {
-		"can_ask_user_secret":        srcAskUser,
 		"can_spawn_implementer":      srcSpawnRoster,
 		"can_spawn_workers":          srcSpawnRoster,
 		"card_may_dispatch":          srcCoordinatorOnlyFacts,

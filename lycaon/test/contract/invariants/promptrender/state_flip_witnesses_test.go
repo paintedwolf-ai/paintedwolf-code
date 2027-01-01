@@ -166,7 +166,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 		}
 	})
 
-	t.Run("ask_user_secret_follows_session_mode", func(t *testing.T) {
+	t.Run("secret_question_follows_session_mode", func(t *testing.T) {
 		t.Parallel()
 		agentWf := pickCoordState(t, states, func(c hoststate.CoordinatorState) bool {
 			return c.SessionMode == api.SessionModeAgent && c.Posture == api.SessionPostureBuild &&
@@ -184,8 +184,8 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 			if err != nil {
 				t.Fatalf("SkillVars(%s): %v", tc.st.ID, err)
 			}
-			if vars["can_ask_user_secret"] != tc.want {
-				t.Errorf("%s: can_ask_user_secret=%v, want %t", tc.st.ID, vars["can_ask_user_secret"], tc.want)
+			if vars["can_write"].(map[string]bool)["user_questions_insert_secret"] != tc.want {
+				t.Errorf("%s: can_write=%v, want %t", tc.st.ID, vars["can_write"], tc.want)
 			}
 		}
 	})

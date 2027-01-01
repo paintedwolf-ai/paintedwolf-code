@@ -395,7 +395,7 @@ func sessionPrepareFeedback(ctx context.Context, s *conformanceSweep, _ *conform
 	return sessionJSON(map[string]string{"id": run.id, "phase_id": "clarify"}, map[string]any{"expected_revision": run.revision, "response": "Use REST"}), nil
 }
 
-// sessionPrepareWorkflowSecret opens a secret ask the way ask_user does and
+// sessionPrepareWorkflowSecret opens a secret ask the way a question row does and
 // answers it with a sentinel the sweep scans every response for.
 func sessionPrepareWorkflowSecret(ctx context.Context, s *conformanceSweep, op *conformanceOp) (successInputs, error) {
 	run, err := sessionStartFixtureRun(ctx, s, sessionAdvanceWorkflow, nil)
