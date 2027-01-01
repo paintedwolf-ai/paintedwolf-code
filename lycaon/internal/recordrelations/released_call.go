@@ -30,6 +30,13 @@ type ReleasedCall struct {
 // CallStatement is the SQL that does what a call of a released tool asked for.
 type CallStatement struct {
 	SQL string
+	// Relation is the relation that the first statement names. Database is the
+	// command word of its folder's database, and empty for the session records.
+	Relation Name
+	Database string
+	// Reads is a query. Opens is one whose result is the path of a file that
+	// holds the answer.
+	Reads, Opens bool
 	// Unplaced names the call's arguments that the SQL does not carry, sorted.
 	Unplaced []string
 }
@@ -38,7 +45,7 @@ type CallStatement struct {
 func RelationsForTool(tool string) []Name {
 	var out []Name
 	for _, r := range compiled {
-		if r.Write != nil && slices.ContainsFunc(r.Write.Operations, func(op WriteOperation) bool {
+		if len(r.ReleasedReads[tool]) > 0 || r.Write != nil && slices.ContainsFunc(r.Write.Operations, func(op WriteOperation) bool {
 			return slices.Contains(op.ReleasedTools, tool)
 		}) {
 			out = append(out, r.Name)
@@ -47,10 +54,13 @@ func RelationsForTool(tool string) []Name {
 	return out
 }
 
-// StatementForCall writes the call as the rows that stand for it. It reports
-// false when no row carries any of it. Whether the caller may run the SQL is
+// StatementForCall writes the call as the rows that stand for it, or as the query
+// that answers it. It reports false when no row carries any of it. Whether the caller may run the SQL is
 // for the caller to ask.
-func StatementForCall(tool string, args map[string]any) (CallStatement, bool) {
+func StatementForCall(tool string, args map[string]any, place ReadPlace) (CallStatement, bool) {
+	if read, ok := readForCall(compiled, tool, args, place); ok {
+		return read, true
+	}
 	return statementForCall(compiled, tool, args)
 }
 
@@ -102,16 +112,11 @@ func statementForCall(relations []Relation, tool string, args map[string]any) (C
 	if len(statements) == 0 {
 		return CallStatement{}, false
 	}
-	out := CallStatement{SQL: strings.Join(statements, "\n")}
+	out := CallStatement{SQL: strings.Join(statements, "\n"), Relation: carriers[0].relation.Name}
 	if len(statements) > 1 {
 		out.SQL = "BEGIN;\n" + out.SQL + "\nCOMMIT;"
 	}
-	for argument, value := range args {
-		if value != nil && !placed[argument] {
-			out.Unplaced = append(out.Unplaced, argument)
-		}
-	}
-	slices.Sort(out.Unplaced)
+	out.Unplaced = unplaced(args, placed)
 	return out, true
 }
 

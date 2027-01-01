@@ -217,7 +217,7 @@ func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Se
 		if relations := recordrelations.RelationsForTool(tc.Name); route.Retired && len(relations) > 0 {
 			delete(data, "tool_command_forms")
 			data["tool_retired_to_command"], data["tool_retired_to_records"] = false, true
-			describeRecordSuccessor(ctx, reach, relations, tc, data)
+			describeRecordSuccessor(ctx, reach, relations, tc, toolCtx, data)
 		}
 		data["offered_tools"] = append([]string(nil), toolCtx.Turn.TurnOfferedToolNames...)
 		data["tool_discovery_available"] = data["tool_record_command"] == nil && data["tool_record_schema"] == nil &&
@@ -248,17 +248,47 @@ const recordStatementMaxBytes = 8 << 10
 // describeRecordSuccessor gives the command that does a retired call's work as
 // rows, or the one that describes the tables when the call's own arguments make
 // no statement this request can run.
-func describeRecordSuccessor(ctx context.Context, reach toolreach.Request, relations []recordrelations.Name, tc api.ToolCall, data map[string]any) {
-	database := reach.RecordsDatabase(relations[0])
-	if database == "" {
+func describeRecordSuccessor(ctx context.Context, reach toolreach.Request, relations []recordrelations.Name, tc api.ToolCall, toolCtx tools.ToolContext, data map[string]any) {
+	relation, ok := recordrelations.Lookup(string(relations[0]))
+	if !ok {
 		return
 	}
-	if call, ok := recordrelations.StatementForCall(tc.Name, tc.Args); ok && len(call.SQL) <= recordStatementMaxBytes &&
-		reach.ProgramInvocation(ctx, "sqlite3", database, call.SQL) {
-		data["tool_record_command"], data["tool_record_unplaced"] = recordrelations.SQLiteCommand(database, call.SQL), call.Unplaced
-		return
+	data["tool_record_reads"] = len(relation.ReleasedReads[tc.Name]) > 0
+	// The folder's own rights decide, so each relation is asked about its folder.
+	place := func(path string) (database, rel string, ok bool) {
+		rootID := toolCtx.Source.ActiveRootID
+		if path != "" {
+			root, inside, found := toolCtx.SourceLocation(path)
+			if !found {
+				return "", "", false
+			}
+			rootID, rel = root.ID, inside
+		}
+		database = reach.RootDatabase(relation.Name, rootID)
+		return database, rel, database != ""
 	}
-	data["tool_record_schema"] = "sqlite3 " + database + " '.schema " + string(relations[0]) + "'"
+	address := func(name recordrelations.Name, folder string) string {
+		if folder != "" {
+			return folder
+		}
+		return reach.RecordsDatabase(name)
+	}
+	if call, ok := recordrelations.StatementForCall(tc.Name, tc.Args, place); ok && len(call.SQL) <= recordStatementMaxBytes {
+		if database := address(call.Relation, call.Database); database != "" && reach.ProgramInvocation(ctx, "sqlite3", database, call.SQL) {
+			data["tool_record_command"], data["tool_record_unplaced"] = recordrelations.SQLiteCommand(database, call.SQL), call.Unplaced
+			data["tool_record_reads"], data["tool_record_opens"] = call.Reads, call.Opens
+			return
+		}
+	}
+	database := ""
+	if relation.Database == recordrelations.RootDatabase {
+		database, _, _ = place("")
+	} else {
+		database = reach.RecordsDatabase(relation.Name)
+	}
+	if database != "" {
+		data["tool_record_schema"] = "sqlite3 " + database + " '.schema " + string(relation.Name) + "'"
+	}
 }
 
 // curateToolRejectOccurrence routes a pre-constructed ToolReject through the OAR
