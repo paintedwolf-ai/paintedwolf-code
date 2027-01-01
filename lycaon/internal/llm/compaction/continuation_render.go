@@ -55,17 +55,14 @@ func continuationDisplayFor(record *messageview.Continuation, level string) cont
 	summary := priorSummary(record)
 	summary.ThroughOrd = record.ThroughOrd
 	summary.SummaryThroughOrd = record.SummaryThroughOrd
-	summary.ReferenceOnly = record.Reason == messageview.ContinuationReasonReferencesOnly
+	summary.UnsummarizedFromOrd, summary.UnsummarizedThroughOrd = unsummarizedRange(record)
 	summary.Level = level
 	limit := 16
 	switch level {
 	case messageview.ContinuationLevelCompact:
-		summary.Facts = tailSummaryItems(summary.Facts, 2)
-		summary.Completed = tailSummaryItems(summary.Completed, 1)
-		summary.Reacquire = nil
 		limit = 4
 	case messageview.ContinuationLevelReferences:
-		summary = compactionSummary{Level: level, ThroughOrd: record.ThroughOrd, ReferenceOnly: summary.ReferenceOnly}
+		summary = compactionSummary{Level: level, ThroughOrd: record.ThroughOrd}
 		limit = 2
 	}
 	return continuationDisplay{
@@ -75,6 +72,24 @@ func continuationDisplayFor(record *messageview.Continuation, level string) cont
 	}
 }
 
+// unsummarizedRange spans the covered rows that no item of the record stands
+// for; zero means none is known.
+func unsummarizedRange(record *messageview.Continuation) (from, through int64) {
+	from = record.UnsummarizedGapOrd
+	if from > 0 {
+		through = record.ThroughOrd
+	}
+	for _, source := range record.Sources {
+		if source.Disposition == messageview.ContinuationSourceReference && source.Ord > 0 {
+			from = minPositiveOrd(from, source.Ord)
+			through = max(through, source.Ord)
+		}
+	}
+	return from, through
+}
+
+// fit shows as many summary items as the level has room for. The detailed
+// level shows all of them or gives way to one with fewer references.
 func (d continuationDisplay) fit(ctx context.Context, budget int) (string, error) {
 	fits := func(text string) bool {
 		return tokenest.FromUnitCount(len(text), tokenest.DefaultDivisor) <= budget
@@ -82,6 +97,27 @@ func (d continuationDisplay) fit(ctx context.Context, budget int) (string, error
 	base, err := d.render(ctx, 0)
 	if err != nil {
 		return "", err
+	}
+	if !fits(base) && d.summary.Level == messageview.ContinuationLevelCompact {
+		complete := d.summary
+		order := summaryItemOrder(complete)
+		for low, high := 1, len(order)-1; low <= high; {
+			count := low + (high-low)/2
+			d.summary = withSummaryItems(complete, order[:count])
+			text, err := d.render(ctx, 0)
+			if err != nil {
+				return "", err
+			}
+			if fits(text) {
+				base, low = text, count+1
+			} else {
+				high = count - 1
+			}
+		}
+		if !fits(base) {
+			return "", nil
+		}
+		return base, nil
 	}
 	if !fits(base) {
 		if d.summary.Level != messageview.ContinuationLevelReferences {

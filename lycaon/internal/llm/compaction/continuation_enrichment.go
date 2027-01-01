@@ -52,12 +52,12 @@ func applySynthesisResult(record *messageview.Continuation, summary compactionSu
 	for _, source := range updates {
 		recovered = append(recovered, source)
 	}
-	applyCoverage(enriched, mergeAllContinuationSources(enriched, recovered), summary, gap, maxSources, err)
+	applyCoverage(enriched, mergeAllContinuationSources(enriched, recovered), summary, gap, maxSources)
 	return enriched, nil
 }
 
 // Compute coverage before dropping recovery hints. Omitted references remain gaps.
-func applyCoverage(record *messageview.Continuation, sources []messageview.ContinuationSource, summary compactionSummary, gap prefixGapState, maxSources int, err error) {
+func applyCoverage(record *messageview.Continuation, sources []messageview.ContinuationSource, summary compactionSummary, gap prefixGapState, maxSources int) {
 	reconcileSourceDispositions(sources, summary)
 	record.SummaryThroughOrd = summarizedThrough(max(record.SummaryThroughOrd, gap.scannedThroughOrd), gap.unreadGapOrd, sources)
 	record.Sources = capContinuationSources(sources, maxSources, record.SummaryThroughOrd)
@@ -65,7 +65,7 @@ func applyCoverage(record *messageview.Continuation, sources []messageview.Conti
 	record.NextSummaryPageID = summary.NextSummaryPageID
 	record.Summary = summaryRecord(summary)
 	record.Reason = messageview.ContinuationReasonSummarized
-	if err != nil || record.SummaryThroughOrd < record.ThroughOrd || record.UnsummarizedGapOrd > 0 {
+	if record.SummaryThroughOrd < record.ThroughOrd || record.UnsummarizedGapOrd > 0 {
 		record.Reason = messageview.ContinuationReasonReferencesOnly
 	}
 }
