@@ -13,7 +13,7 @@ message: Unpublished update before wait
 what: '`wait` has not started; your latest update is an unpublished draft the user has not received'
 cause: '{% if paintedwolf.mid_turn_evidence_unreadable %}The host could not read the evidence for this request, so the update was never checked. Nothing in it is at fault{% else %}{% if paintedwolf.mid_turn_citation_attempted %}It was refused as written, and the notice about it says why{% else %}{% if paintedwolf.mid_turn_citations_required %}It cites nothing{% else %}It was not published{% endif %}{% endif %}{% endif %}'
 why: Waiting parks the turn with the user unaware of that update
-fix: '{% if paintedwolf.mid_turn_evidence_unreadable %}{% if paintedwolf.can_wait %}Send `wait` again; it goes ahead, with the update still unpublished. {% endif %}Put the explanation in a later update or your final reply.{% else %}{% if paintedwolf.can_wait %}Send `wait` again with a brief update in the same response, citing what it reports.{% else %}Include a brief update citing what it reports.{% endif %} A dispatch citation proves the dispatch, not the worker''s results.{% if paintedwolf.observed_handles_sample %} Observed handles: {{ paintedwolf.observed_handles_sample }}.{% endif %}{% endif %}'
+fix: '{% if paintedwolf.mid_turn_evidence_unreadable %}{% if paintedwolf.can_wait %}Send `wait` again; it goes ahead, with the update still unpublished. {% endif %}Put the explanation in a later update or your final reply.{% else %}{% if paintedwolf.can_wait %}Send `wait` again with a brief update in the same response, citing what it reports.{% else %}Include a brief update citing what it reports.{% endif %}{% if paintedwolf.observed_handles_sample %} Observed handles: {{ paintedwolf.observed_handles_sample }}.{% if "task#" in paintedwolf.observed_handles_sample %} A `task#` handle proves the dispatch, not the worker''s results.{% endif %}{% endif %}{% endif %}'
 instead: '{% if paintedwolf.mid_turn_evidence_unreadable %}Do not rewrite citations to clear this{% else %}Empty text does not clear this. Keep the same wait conditions and add the cited update.{% endif %}'
 x-paintedwolf-scenarios:
   - id: default
@@ -34,3 +34,9 @@ x-paintedwolf-scenarios:
       profile: coordinator
       tool: wait
       mid_turn_citation_attempted: true
+  - id: no_dispatch_observed
+    vars:
+      profile: coordinator
+      tool: wait
+      mid_turn_citations_required: true
+      observed_handles_sample: read#1

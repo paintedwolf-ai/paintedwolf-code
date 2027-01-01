@@ -612,6 +612,7 @@ func citationRepairOfferCase(reps []coordRep) guidanceCase {
 		{"labelled-link", "Per [the guide](https://example.test/unseen)."},
 		{"path-and-address", "The timeout moved [gone.go:42]. See https://example.test/unseen."},
 		{"damaged-source", `The timeout moved [read#4:3 "moved"].`},
+		{"worker-output", "The timeout moved [leg-a:command#1:42]."},
 	}
 	pages := []struct{ label, url string }{
 		{"no-page", ""}, {"observed-page", "https://example.test/seen"}, {"this-machine", "http://localhost:8080/"}, {"project-capture", egress.StaticCaptureOrigin},
@@ -651,7 +652,7 @@ func citationRepairOfferCase(reps []coordRep) guidanceCase {
 		indexKnob("offer", []string{
 			"repair_targets", "target.web_link", "target.address", "target.use", "target.candidates", "target.defect", "citation_directive", "link_directive",
 			"link_directive_url", "observed_urls_sample", "source_needed", "repair_observations", "drafted_synthesis", "refused_repairs", "refused.reason",
-			"target.body_unavailable", "resume_work_allowed",
+			"target.body_unavailable", "target.worker_output", "resume_work_allowed",
 		}, labels),
 		indexKnob("answer", []string{"retained_answer_cut"}, []string{"whole", "cut"}),
 	}
@@ -664,6 +665,7 @@ func citationRepairOfferCase(reps []coordRep) guidanceCase {
 			for i, path := range []string{"src/a.go", "one/b.go", "two/b.go", "src/damaged.go"} {
 				records = append(records, evidence.Record{Handle: fmt.Sprintf("read#%d", i+1), Kind: "read", Shape: evidence.ShapeFileRegion, Path: path, Body: []string{"3|moved"}, LineRanges: []evidence.LineRange{{Start: 3, End: 3}}})
 			}
+			records = append(records, evidence.Record{Handle: "leg-a:command#1", Kind: "command", Shape: evidence.ShapeOpaque, Body: []string{"moved"}})
 			if chosen.page != "" {
 				records = append(records, evidence.Record{Handle: "page#1", Kind: "page", Shape: evidence.ShapeURL, URL: chosen.page})
 			}

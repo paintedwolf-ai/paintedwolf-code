@@ -286,11 +286,17 @@ func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthC
 // waitAfterUnpublishedUpdate crosses what the unpublished update held with the
 // handles it could have cited and whether the host could read its evidence.
 func (h *Harness) waitAfterUnpublishedUpdate(ctx context.Context, out *[]FiredOutcome, cell AuthCell, sess *api.Session) {
+	observed := [][]string{nil}
+	for _, tool := range []string{"task", "read"} {
+		if slices.Contains(cell.Auth.Offered, tool) {
+			observed = append(observed, []string{tool + "#1"})
+		}
+	}
 	for _, text := range []string{"Waiting on the worker.", "Waiting on the worker [task#9]."} {
-		for _, handles := range [][]string{nil, {"task#1"}} {
+		for _, handles := range observed {
 			for _, unreadable := range []bool{false, true} {
 				history := []api.Message{
-					{ID: "result", Role: api.MessageRoleTool, EvidenceHandles: handles, ToolResult: &api.ToolResult{Tool: "task"}},
+					{ID: "result", Role: api.MessageRoleTool, EvidenceHandles: handles},
 					{ID: "update", Role: api.MessageRoleAssistant, Content: text, ToolCalls: []api.ToolCall{{ID: "call", Name: "wait"}}},
 				}
 				refusal, _, _ := h.Policy.Block(ctx, oar.AnchorCoordinatorPreInvoke, sess, "wait", nil, func(gc *oar.GuardContext) error {
