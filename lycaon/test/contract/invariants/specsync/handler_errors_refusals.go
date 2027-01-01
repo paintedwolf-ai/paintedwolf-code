@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/constant"
 	"go/types"
+	"maps"
 
 	"golang.org/x/tools/go/ssa"
 )
@@ -129,13 +130,17 @@ func storedFields(v ssa.Value) map[int]bool {
 		return out
 	}
 	for _, ref := range *refs {
-		field, ok := ref.(*ssa.FieldAddr)
-		if !ok {
-			continue
-		}
-		for _, use := range *field.Referrers() {
-			if store, ok := use.(*ssa.Store); ok && store.Addr == field {
-				out[field.Field] = true
+		switch use := ref.(type) {
+		case *ssa.FieldAddr:
+			for _, write := range *use.Referrers() {
+				if store, ok := write.(*ssa.Store); ok && store.Addr == use {
+					out[use.Field] = true
+				}
+			}
+		case *ssa.Store:
+			// The variable starts as a copy of a literal.
+			if use.Addr == load.X {
+				maps.Copy(out, storedFields(use.Val))
 			}
 		}
 	}

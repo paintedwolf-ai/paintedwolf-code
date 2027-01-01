@@ -234,7 +234,7 @@ func errorEmitCallee(fun ast.Expr) (string, bool) {
 func loggerReceiver(x ast.Expr) bool {
 	switch r := x.(type) {
 	case *ast.Ident:
-		return r.Name == "slog"
+		return r.Name == "slog" || r.Name == "logger"
 	case *ast.SelectorExpr:
 		return r.Sel.Name == "Logger" || r.Sel.Name == "logger"
 	case *ast.CallExpr:

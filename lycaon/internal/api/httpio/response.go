@@ -170,14 +170,10 @@ func (s *Responder) InvalidQuery(w http.ResponseWriter, err error) {
 func (s *Responder) ModelAssignmentError(w http.ResponseWriter, r *http.Request, err error) {
 	var unavailable *llm.ModelCatalogUnavailableError
 	var declined *llm.ModelAssignmentError
-	code := wire.ApiErrorCodeModelAssignmentRefused
 	switch {
 	case errors.As(err, &unavailable):
-		code = wire.ApiErrorCodeProviderCatalogUnavailable
-		declined = &llm.ModelAssignmentError{
-			Ref:  llm.ModelRef{ProviderID: unavailable.ProviderID, Model: unavailable.Model},
-			Role: unavailable.Role, Code: string(code), Reason: "Check the provider connection and try again.",
-		}
+		s.modelCatalogUnavailable(w, r, unavailable)
+		return
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		s.InternalError(w, r, err)
 		return
@@ -185,18 +181,21 @@ func (s *Responder) ModelAssignmentError(w http.ResponseWriter, r *http.Request,
 		s.Refuse(w, refusal.InvalidRequest{Reason: "The model settings are not valid."})
 		return
 	}
-	label := llm.PolicySlotLabel(declined.Role)
-	reason := fmt.Sprintf("Could not assign %q from %q as %s. %s", declined.Ref.Model, declined.Ref.ProviderID, label, declined.Reason)
 	s.Logger.InfoContext(r.Context(), "model assignment refused", "role", declined.Role, "reject_code", declined.Code)
-	if code == wire.ApiErrorCodeModelAssignmentRefused {
-		s.Refuse(w, refusal.ModelAssignmentRefused{
-			Model: declined.Ref.Model, ProviderID: declined.Ref.ProviderID, Role: label, Reason: declined.Reason,
-		})
-		return
-	}
+	s.Refuse(w, refusal.ModelAssignmentRefused{
+		Model: declined.Ref.Model, ProviderID: declined.Ref.ProviderID,
+		Role: llm.PolicySlotLabel(declined.Role), Reason: declined.Reason,
+	})
+}
+
+func (s *Responder) modelCatalogUnavailable(w http.ResponseWriter, r *http.Request, unavailable *llm.ModelCatalogUnavailableError) {
+	const code = wire.ApiErrorCodeProviderCatalogUnavailable
+	s.Logger.InfoContext(r.Context(), "model assignment refused", "role", unavailable.Role, "reject_code", string(code))
+	reason := fmt.Sprintf("Could not assign %q from %q as %s. Check the provider connection and try again.",
+		unavailable.Model, unavailable.ProviderID, llm.PolicySlotLabel(unavailable.Role))
 	s.FailDetails(w, code, map[string]any{
-		"provider_id": declined.Ref.ProviderID, "model": declined.Ref.Model, "role": declined.Role,
-		"reject_code": declined.Code, "reason": reason,
+		"provider_id": unavailable.ProviderID, "model": unavailable.Model, "role": unavailable.Role,
+		"reject_code": string(code), "reason": reason,
 	}, reason)
 }
 

@@ -9,16 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/usernotice"
 )
 
-// goFactTypes is the Go type of each kind of fact.
-var goFactTypes = map[usernotice.FactKind]string{
-	usernotice.FactText:    "string",
-	usernotice.FactInteger: "int",
-	usernotice.FactNumber:  "float64",
-	usernotice.FactBoolean: "bool",
-	usernotice.FactTexts:   "[]string",
-	usernotice.FactValue:   "any",
-}
-
 // renderRefusals emits one type per notice a handler can refuse a request with.
 func renderRefusals(cfg *usernotice.Config) ([]byte, error) {
 	var b strings.Builder
@@ -29,7 +19,7 @@ func renderRefusals(cfg *usernotice.Config) ([]byte, error) {
 		name := goNoticeName(code)
 		fmt.Fprintf(&b, "\n// %s refuses with %s.\ntype %s struct {\n", name, code, name)
 		for _, fact := range schema.Facts() {
-			fmt.Fprintf(&b, "\t%s %s\n", goFactName(fact), goFactTypes[schema.Kind(fact)])
+			fmt.Fprintf(&b, "\t%s %s\n", goFactName(fact), schema.Kind(fact).GoType())
 		}
 		fmt.Fprintf(&b, "}\n\nfunc (%s) Code() wire.ApiErrorCode { return wire.ApiErrorCode%s }\n", name, name)
 		if len(schema.Facts()) == 0 {

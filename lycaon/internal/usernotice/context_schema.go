@@ -19,7 +19,13 @@ const (
 	FactValue FactKind = "value"
 )
 
-var factKinds = []FactKind{FactText, FactInteger, FactNumber, FactBoolean, FactTexts, FactValue}
+// factGoTypes holds every kind and the Go type of its value.
+var factGoTypes = map[FactKind]string{
+	FactText: "string", FactInteger: "int", FactNumber: "float64", FactBoolean: "bool", FactTexts: "[]string", FactValue: "any",
+}
+
+// GoType is the Go type of a fact of this kind.
+func (k FactKind) GoType() string { return factGoTypes[k] }
 
 var factName = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
 
@@ -80,7 +86,7 @@ func validateContextSchema(code string, entry Entry) error {
 		if !slices.Contains(facts, fact) {
 			return fmt.Errorf("%s: kind of undeclared fact %q", label, fact)
 		}
-		if !slices.Contains(factKinds, kind) || kind == FactText {
+		if kind.GoType() == "" || kind == FactText {
 			return fmt.Errorf("%s: fact %q has unknown kind %q", label, fact, kind)
 		}
 	}

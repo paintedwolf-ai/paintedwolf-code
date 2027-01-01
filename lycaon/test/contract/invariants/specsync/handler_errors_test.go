@@ -229,7 +229,13 @@ func (s *Server) handleHoldWidget(w http.ResponseWriter, r *http.Request) {
 	s.responses.Refuse(w, heldBy(r))
 }
 
-func heldBy(r *http.Request) refusal.Refusal { return refusal.Held{Holder: r.URL.Path} }
+func heldBy(r *http.Request) refusal.Refusal {
+	held := refusal.Held{Holder: r.URL.Path}
+	if r.Method == http.MethodPut {
+		held.Note = r.Method
+	}
+	return held
+}
 
 func conflictDetails(r *http.Request) map[string]any {
 	details := map[string]any{"field": "name"}
@@ -316,7 +322,7 @@ func TestHandlerErrorScanResolvesEachPattern(t *testing.T) {
 			[]string{"listWidgets: " + h.handler + " emits rate_limited (429) but declares 200 400 default"}, violations)
 	}
 
-	for code, keys := range map[string][]string{"invalid_request": {"reason"}, "widget_conflict": {"field", "hint"}, "widget_held": {"holder"}} {
+	for code, keys := range map[string][]string{"invalid_request": {"reason"}, "widget_conflict": {"field", "hint"}, "widget_held": {"holder", "note"}} {
 		var gotKeys []string
 		for key := range details.keys[code] {
 			gotKeys = append(gotKeys, key)
@@ -327,7 +333,7 @@ func TestHandlerErrorScanResolvesEachPattern(t *testing.T) {
 		t.Errorf("sites that leave out a fact = %v, want the refusal without until", details.unresolved)
 	}
 	details.unresolved = nil
-	notices := map[string]map[string]bool{"invalid_request": {"reason": true}, "widget_conflict": {"field": true}, "widget_held": {"holder": true}}
+	notices := map[string]map[string]bool{"invalid_request": {"reason": true}, "widget_conflict": {"field": true}, "widget_held": {"holder": true, "note": true}}
 	contractcheck.FailSetEqual(t, "details violations",
 		[]string{"widget_conflict: details.hint is not declared by its notice context_schema"},
 		handlerMessages(t, undeclaredDetailViolations(details, func(code string) (map[string]bool, bool) {
