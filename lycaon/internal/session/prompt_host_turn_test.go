@@ -345,7 +345,7 @@ func TestWorkflowPhaseExitAllowsAnotherAsk(t *testing.T) {
 		PhaseExitKind:      "proof",
 	}})
 
-	if mgr.Runner.PostTurn.WorkflowExit(t.Context(), sess.ID, orchestration.ProfileCoordinator, []string{"ask_user"}) {
+	if mgr.Runner.PostTurn.WorkflowExit(t.Context(), sess.ID, orchestration.ProfileCoordinator, []string{"command"}) {
 		t.Fatal("another structured ask must keep coordinator intake open")
 	}
 }

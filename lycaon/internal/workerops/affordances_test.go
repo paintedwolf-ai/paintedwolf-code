@@ -147,7 +147,7 @@ func TestSessionAffordancesLiveWorkerControls(t *testing.T) {
 		}
 	})
 
-	t.Run("asking worker includes answer_decision wait and worker_cancel", func(t *testing.T) {
+	t.Run("asking worker keeps wait and worker_cancel", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
 		f.job(t, "job-1", api.WorkerStatusHeld, "")
@@ -157,7 +157,7 @@ func TestSessionAffordancesLiveWorkerControls(t *testing.T) {
 
 		aff, err := f.svc.Reader.SessionAffordances(ctx, f.coord, time.Time{})
 		testutil.FailErr(t, "asking affordances", err)
-		want := []string{"answer_decision", "wait", "worker_cancel", "worker_history"}
+		want := []string{"wait", "worker_cancel", "worker_history"}
 		if got := aff.ToolNames(); !slices.Equal(got, want) {
 			t.Fatalf("asking affordances = %v, want %v", got, want)
 		}

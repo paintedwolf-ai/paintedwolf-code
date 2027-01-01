@@ -53,7 +53,7 @@ func TestGatedCloseoutBlocksOnOpenGates(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
 	mgr.SetWorkflowDomains(workflowDomainFixture(gatedCloseoutView{state: gatedExecuteState()}))
 
-	reject, block := mgr.Coordinator.Guards.OpenGates(toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"ask_user"})), sess, true, true)
+	reject, block := mgr.Coordinator.Guards.OpenGates(toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command"})), sess, true, true)
 	if !block {
 		t.Fatal("expected the closeout to be held while the gated phase's gates are open")
 	}
@@ -64,8 +64,8 @@ func TestGatedCloseoutBlocksOnOpenGates(t *testing.T) {
 	if !strings.Contains(msg, "worker_cycle_ready") {
 		t.Fatalf("reject should name the open gate leaves, got %q", msg)
 	}
-	if !strings.Contains(msg, "ask_user") {
-		t.Fatalf("reject should name the ask_user exit, got %q", msg)
+	if !strings.Contains(msg, "INSERT INTO user_questions") {
+		t.Fatalf("reject should name the question to the person, got %q", msg)
 	}
 }
 

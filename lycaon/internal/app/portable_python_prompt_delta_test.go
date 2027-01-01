@@ -75,7 +75,7 @@ func requestOffersTool(req modelcall.CompletionRequest, name string) bool {
 }
 
 // Stock coordinator wording when the managed Python request and secure ask are both available.
-const managedRequestParagraph = "In `python`, pass the reference from `os.environ[\"NAME\"]` to `requests`. Never write a credential into code, even a local or test one—read its variable, or ask for it with `ask_user` and `response_type: secret`."
+const managedRequestParagraph = "In `python`, pass the reference from `os.environ[\"NAME\"]` to `requests`. Never write a credential into code, even a local or test one—read its variable, or ask for it with a question for a secret."
 
 type variantPromptMetrics struct {
 	standingWithoutManagedRequests [sha256.Size]byte

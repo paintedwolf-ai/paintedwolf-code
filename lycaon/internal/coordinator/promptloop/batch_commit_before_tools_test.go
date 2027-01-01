@@ -21,7 +21,7 @@ import (
 func TestExecuteToolCallsInTurnCommitsAssistantBeforeFirstTool(t *testing.T) {
 	var events []string
 	reg := toolstest.NewRegistry()
-	_ = reg.Register("answer_decision", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+	_ = reg.Register("instruct_worker", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 		events = append(events, "tool_run")
 		return `{"status":"resumed"}`, nil
 	})
@@ -37,9 +37,9 @@ func TestExecuteToolCallsInTurnCommitsAssistantBeforeFirstTool(t *testing.T) {
 		ID:         assistantID,
 		Role:       api.MessageRoleAssistant,
 		Visibility: api.MessageVisibilityInternal,
-		Content:    "Two workers need decisions.",
+		Content:    "Two workers need instructions.",
 		ToolCalls: []api.ToolCall{
-			{ID: "tc1", Name: "answer_decision", Args: map[string]any{"job_id": "job-1", "option": "1"}},
+			{ID: "tc1", Name: "instruct_worker", Args: map[string]any{"worker": "w-1"}},
 		},
 	}}
 
@@ -77,8 +77,8 @@ func TestExecuteToolCallsInTurnCommitsAssistantBeforeFirstTool(t *testing.T) {
 	)
 	turnTools := batchResult.turnTools
 	testutil.FailErr(t, "executeToolCallsInTurn", err)
-	if len(turnTools) != 1 || turnTools[0] != "answer_decision" {
-		t.Fatalf("turnTools = %v want [answer_decision]", turnTools)
+	if len(turnTools) != 1 || turnTools[0] != "instruct_worker" {
+		t.Fatalf("turnTools = %v want [instruct_worker]", turnTools)
 	}
 	if len(appended) != 1 || appended[0].Role != api.MessageRoleTool {
 		t.Fatalf("appended = %+v want one tool row", appended)

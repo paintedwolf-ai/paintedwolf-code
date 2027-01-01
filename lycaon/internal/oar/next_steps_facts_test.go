@@ -14,7 +14,7 @@ var errFactUnavailable = errors.New("fact unavailable")
 
 func failingFactContext(t *testing.T) (*GuardContext, *int) {
 	t.Helper()
-	gc := reachContext(toolreach.Offered([]string{"recall", "process_list", "ask_user"}))
+	gc := reachContext(toolreach.Offered([]string{"recall", "process_list", "web_search"}))
 	listedCalls := 0
 	gc.RegisterProvider("paintedwolf.session_role", func(*GuardContext) error { return errFactUnavailable })
 	gc.RegisterProvider("paintedwolf.listed", func(*GuardContext) error {
@@ -27,7 +27,7 @@ func failingFactContext(t *testing.T) (*GuardContext, *int) {
 func TestResolveNextStepsOmitsAStepWhoseFactsFail(t *testing.T) {
 	rule := stepRule(
 		NextStep{When: "paintedwolf.session_role == 'worker'", Tool: "recall", Say: "{% if load %}{{ load }}, then {% endif %}{{ call }}", Otherwise: "fallback",
-			Or: []NextStep{{Tool: "ask_user", Say: "{% if load %}{{ load }}, then {% endif %}{{ call }}"}}},
+			Or: []NextStep{{Tool: "web_search", Say: "{% if load %}{{ load }}, then {% endif %}{{ call }}"}}},
 		NextStep{When: "paintedwolf.listed", Tool: "process_list", Complete: true, Say: "{% if load %}{{ load }}, then {% endif %}{{ call }}", Otherwise: "{{ paintedwolf.listed }}"},
 	)
 	gc, listedCalls := failingFactContext(t)

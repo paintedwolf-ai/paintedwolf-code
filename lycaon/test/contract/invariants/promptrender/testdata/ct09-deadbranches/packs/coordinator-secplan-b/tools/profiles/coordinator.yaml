@@ -6,7 +6,6 @@ tools:
   scan_query: sticky
   fanout_plan: sticky
   workflow_advance: sticky
-  ask_user: sticky
 deny_tools:
   - command
 read_scope: coordinator_product_read

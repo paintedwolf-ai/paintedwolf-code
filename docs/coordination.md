@@ -122,7 +122,9 @@ The root checklist is the single human-visible account. Until the coordinator ac
 
 ## Decisions and human checkpoints
 
-The coordinator reaches the person through a tool checkpoint, `ask_user` or a workflow gate. An approval raised in a worker stays attached to the child session: the family roster exposes it to the parent, resolution goes to the original checkpoint, and the **Workers** tab counts only approvals that wait on the person.
+A worker asks its coordinator with a row of `decision_requests`. The row ends the round's turn and holds the round until an answer comes. The coordinator answers with a row of `decision_answers` that names the request by its id. Only an open request takes an answer, and only the first one: applying it removes the request and resumes the round in one transaction. An answer may name the person's answer that it passes on; the host then records the person as its source, and only after that question was answered.
+
+The coordinator reaches the person through a tool checkpoint, a question (a row of `user_questions`) or a workflow gate. An approval raised in a worker stays attached to the child session: the family roster exposes it to the parent, resolution goes to the original checkpoint, and the **Workers** tab counts only approvals that wait on the person.
 
 ## Awaiting a person vs. host-managed continuation
 
@@ -130,7 +132,7 @@ Painted Wolf Code separates holds that require a person, waits that the host own
 
 | State | Owner | What holds the session |
 |---|---|---|
-| **Awaiting a person (pending decision)** | Person | An explicit `ask_user` prompt, a tool approval checkpoint (including an approval raised by a worker), or a workflow gate. The host cannot satisfy these on its own; only the person's decision releases them. |
+| **Awaiting a person (pending decision)** | Person | An explicit question, a tool approval checkpoint (including an approval raised by a worker), or a workflow gate. The host cannot satisfy these on its own; only the person's decision releases them. |
 | **Host-managed continuation** | Host | Any runnable, running or parked worker round, an explicit `wait` lease (including `all_workers_idle`), an undelivered or unaccounted worker outcome, an unresolved overlay, or open required progress rows. An approval-waiting worker also stays outstanding for the host's round accounting, though the approval itself remains owned by the person. |
 | **Ordinary settled idle** | None (settled) | All required work, worker rounds, overlays and report eligibility checks have passed. No action is required from the person unless they choose to start new work. |
 
@@ -138,7 +140,7 @@ Painted Wolf Code separates holds that require a person, waits that the host own
 - **An unread instruction ends a parked worker's wait:** whether the instruction or the parked state is stored first, the worker resumes and reads it. A parked command stops first, and the worker resumes with the output it had produced.
 - **Turn settlement shares report eligibility:** when a host turn ends with open required progress, active or parked workers, unaccounted outcomes, unresolved overlays, or an unreadable/stale state version, turn settlement fails closed and never installs an awaiting-user idle sleep. A settled idle turn is installed only when the committed worker generation and progress document version still match the validated report eligibility.
 - **Side replies do not settle background work:** a direct user status question answered without adopting or mutating an active assignment settles its own reply visibly while preserving the running assignment's lease and queued continuation.
-- **Genuine holds stay protected:** a worker finish never replaces an active `ask_user`, approval checkpoint, workflow gate or host-owned observation; the completion stays owed and drains once the person resolves a pending user decision or the host-owned trigger releases.
+- **Genuine holds stay protected:** a worker finish never replaces an open question, approval checkpoint, workflow gate or host-owned observation; the completion stays owed and drains once the person resolves a pending user decision or the host-owned trigger releases.
 
 ## Worker result boundary
 

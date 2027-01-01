@@ -42,7 +42,9 @@ webE2e("rows of asking workers keep every part inside the row", async ({ page, r
         return childSessionId = workers.find((worker) => worker.worker_name === name)?.child_session_id;
       }, { timeout: 30_000 }).toBeTruthy();
       const worker = manualHarnessTools(request, childSessionId!);
-      await worker.completed(await worker.invoke("request_decision", { question: QUESTION }));
+      await worker.completed(await worker.invoke("command", {
+        command: `sqlite3 "$db/records.db" <<'SQL'\nINSERT INTO decision_requests(question) VALUES ('${QUESTION.replaceAll("'", "''")}');\nSQL`,
+      }));
     }
 
     await openBottomTab(page, "workers");

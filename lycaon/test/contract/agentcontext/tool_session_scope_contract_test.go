@@ -69,8 +69,6 @@ func outOfScopeRejectSelects(hints *guidance.HintConfig, tool, scope string) boo
 		switch tool {
 		case "complete_leg":
 			code = policycode.CompleteLegAddressedSession.String()
-		case "request_decision":
-			code = policycode.RequestDecisionAddressedSession.String()
 		case "message_coordinator":
 			code = policycode.MessageCoordinatorAddressedSession.String()
 		default:

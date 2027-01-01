@@ -13,7 +13,6 @@ tools:
   update_progress: sticky
   task: sticky
   worker_cancel: sticky
-  answer_decision: sticky
   instruct_worker: sticky
   worker_history: sticky
   promote_overlay: sticky
@@ -24,7 +23,6 @@ tools:
   workflow_compose_from_template: sticky
   workflow_catalog_summaries: sticky
   workflow_persist: sticky
-  ask_user: sticky
   workflow_advance: sticky
   workflow_transition: sticky
   fanout_plan: sticky

@@ -2,6 +2,10 @@ id: coordinator
 description: Coordinator that restores files and dispatches workers without a mutating command
 command_effects: [read_only]
 command_tokens: [session-owned-process-control]
+record_write_operations:
+  - decision_answers.insert
+  - user_questions.insert
+  - user_questions.insert_secret
 tools:
   inspect_source: sticky
   recall: sticky
@@ -11,10 +15,8 @@ tools:
   update_progress: sticky
   task: true
   worker_cancel: sticky
-  answer_decision: sticky
   instruct_worker: sticky
   worker_history: sticky
-  ask_user: sticky
   source_history: sticky
   restore_version: true
   wait: sticky
