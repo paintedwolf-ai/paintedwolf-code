@@ -153,7 +153,7 @@ func TestEarlyWorkerCloseoutExecutesCompleteLeg(t *testing.T) {
 	if completeCalls != 1 {
 		t.Fatalf("complete_leg calls = %d want 1", completeCalls)
 	}
-	if !workerCompletionAccepted(history, assistantID) {
+	if !workerTurnDecided(history, assistantID) {
 		t.Fatal("accepted complete_leg receipt missing from early closeout history")
 	}
 }

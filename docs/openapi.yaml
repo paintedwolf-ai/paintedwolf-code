@@ -24588,6 +24588,10 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerReportAcceptance'
           description: Report accepted against this worker job's observations and policy.
+        turn_effect:
+          x-go-pointer: true
+          $ref: '#/components/schemas/TurnEffect'
+          description: The applied record row that ended or parked the turn of this call. Absent when the turn goes on.
         file_edit_previews:
           type: array
           description: Transcript reads carry one summary and reference per recorded file edit, in order, in place of the edits' text.
@@ -34726,6 +34730,32 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/CitationGrounding'
       description: Host-accepted worker report retained with its successful submitting invocation.
+    TurnEffectKind:
+      type: string
+      enum:
+        - ends
+        - parks
+      description: Whether the turn is over, or waits for an answer.
+    TurnEffect:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - kind
+        - operation
+      properties:
+        kind:
+          $ref: '#/components/schemas/TurnEffectKind'
+        operation:
+          type: string
+          description: Declared record operation that wrote the row.
+        row_id:
+          type: string
+          description: ID of the row.
+        job_id:
+          type: string
+          description: Worker job whose round the row ended or parked. Absent for the coordinator's own turn.
+      description: What an applied record row did to the turn of the call that wrote it.
     FileEditCheckout:
       x-go-generate: true
       type: object

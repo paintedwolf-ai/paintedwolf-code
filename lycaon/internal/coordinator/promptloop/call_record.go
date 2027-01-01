@@ -47,6 +47,7 @@ type callRecord struct {
 	instruction     *api.WorkerInstructReceipt
 	workerReport    *api.WorkerReportAcceptance
 	completion      *api.ToolCompletion
+	turnEffect      *tools.TurnEffect
 }
 
 // returnedOutput describes the content the call returned and goes with it.
@@ -92,6 +93,7 @@ func toolCapturesFrom(tc tools.ToolContext) toolCaptures {
 		instruction:              out.Instruction,
 		workerReport:             out.WorkerReport,
 		completion:               out.Completion,
+		turnEffect:               out.TurnEffect,
 		recordNotices:            guidance.RenderRecordOutcomeNotices(out.Facts.RecordOutcomeNotices),
 	}
 	if unknown := guidance.RenderRecordOutcomeUnknown(out.Facts); unknown != "" {
