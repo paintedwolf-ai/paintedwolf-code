@@ -53,12 +53,10 @@ func TestResultsNameEveryFileThatPathRulesKeptOut(t *testing.T) {
 		states[state.Name] = state
 	}
 	seen, offers := map[string]map[string]bool{}, map[bool]bool{}
-	outcomes, err := h.RunLifecycleHookProducers(ctx, leftOutCells(all))
-	contractcheck.FailErr(t, "raise left-out files", err)
-	for _, out := range outcomes {
+	err = h.RunLifecycleHookProducers(ctx, leftOutCells(all), func(out oarproducers.FiredOutcome) {
 		_, label, ok := strings.Cut(out.EventLabel, policycode.PathRuleLeftOut.String()+":")
 		if !ok {
-			continue
+			return
 		}
 		tool, name, _ := strings.Cut(label, ":")
 		if seen[tool] == nil {
@@ -81,7 +79,8 @@ func TestResultsNameEveryFileThatPathRulesKeptOut(t *testing.T) {
 		if viols := checkClaimsOnce(stock, out.EventLabel, out.ActionCopy, out.Cell.Auth, out.Cell.Mode, out.Cell.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, false); len(viols) > 0 {
 			t.Errorf("%s (%s): %v", out.EventLabel, out.Cell.Label, viols)
 		}
-	}
+	})
+	contractcheck.FailErr(t, "raise left-out files", err)
 	if len(offers) != 2 {
 		t.Errorf("states with and without a command: %v", offers)
 	}
