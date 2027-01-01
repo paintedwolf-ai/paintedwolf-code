@@ -92,8 +92,12 @@ func checkOccurrenceAST(req AnalyzeRequest, ast *QueryAST, specs map[string]Rela
 		return
 	}
 	out.SinceOptions = spec.SinceOptions()
-	if spec.Kind != RelationOccurrence || req.Since != "" && !slices.Contains(out.SinceOptions, req.Since) {
+	if spec.Kind != RelationOccurrence {
 		rc.add(Refusal{Reason: RefusalOccurrenceSource, Relation: relName})
+		return
+	}
+	if req.Since != "" && !slices.Contains(out.SinceOptions, req.Since) {
+		rc.add(Refusal{Reason: RefusalSinceUnsupported, Relation: relName, SinceOptions: out.SinceOptions})
 		return
 	}
 	for _, inp := range spec.RevisionInputs {

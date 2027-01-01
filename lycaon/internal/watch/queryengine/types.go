@@ -118,24 +118,6 @@ const (
 	StateTerminal               SubscriptionState = "terminal"
 )
 
-// TerminalReason is the closed set of WATCH_TERMINAL reasons.
-type TerminalReason string
-
-const (
-	TerminalCompleted         TerminalReason = "completed"
-	TerminalExpired           TerminalReason = "expired"
-	TerminalCanceled          TerminalReason = "canceled"
-	TerminalAuthorityLost     TerminalReason = "authority_lost"
-	TerminalDefinitionChanged TerminalReason = "definition_changed"
-	TerminalRelationRemoved   TerminalReason = "relation_removed"
-	TerminalBudget            TerminalReason = "budget"
-	TerminalSQLError          TerminalReason = "sql_error"
-	// TerminalSessionStopped is the end that a person's stop of the session gives.
-	TerminalSessionStopped TerminalReason = "session_stopped"
-	// TerminalUnreadable ends a subscription whose stored state does not decode.
-	TerminalUnreadable TerminalReason = "stored_state_unreadable"
-)
-
 // losesRead reports whether the session may no longer read what a subscription
 // that ends for this reason read. Every fire that no message shows is taken back.
 func (r TerminalReason) losesRead() bool {

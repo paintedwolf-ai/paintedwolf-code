@@ -115,6 +115,7 @@ type RefusalReason string
 
 const (
 	RefusalInvalidSQL            RefusalReason = "invalid_sql"
+	RefusalWrites                RefusalReason = "writes"
 	RefusalNoChangeSource        RefusalReason = "no_change_source"
 	RefusalRelationNotWatchable  RefusalReason = "relation_not_watchable"
 	RefusalRelationRemoved       RefusalReason = "relation_removed"
@@ -134,6 +135,7 @@ const (
 	RefusalNeverDue              RefusalReason = "never_due"
 	RefusalTimeShape             RefusalReason = "time_shape"
 	RefusalOccurrenceSource      RefusalReason = "occurrence_source"
+	RefusalSinceUnsupported      RefusalReason = "since_unsupported"
 	RefusalOccurrenceShape       RefusalReason = "occurrence_shape"
 	RefusalOrderSensitive        RefusalReason = "order_sensitive"
 	RefusalUnprovable            RefusalReason = "unprovable"
@@ -149,6 +151,7 @@ const (
 // refusalPrecedence orders overlapping refusals, first match wins.
 var refusalPrecedence = []RefusalReason{
 	RefusalInvalidSQL,
+	RefusalWrites,
 	RefusalNoChangeSource,
 	RefusalRelationNotWatchable,
 	RefusalRelationRemoved,
@@ -169,6 +172,7 @@ var refusalPrecedence = []RefusalReason{
 	RefusalTargetUnbound,
 	RefusalNeverDue,
 	RefusalOccurrenceSource,
+	RefusalSinceUnsupported,
 	RefusalOccurrenceShape,
 	RefusalOrderSensitive,
 	RefusalUnprovable,
@@ -191,7 +195,6 @@ func RefusalRank(r RefusalReason) int {
 // Refusal is a structured admission refusal carrying WATCH_QUERY_UNWATCHABLE.
 // It carries typed facts only; packs own all user- and model-facing prose.
 type Refusal struct {
-	HorizonDays    int                `json:"horizon_days,omitempty"`
 	Reason         RefusalReason      `json:"reason"`
 	Relation       string             `json:"relation,omitempty"`
 	CatalogReason  NonWatchableReason `json:"catalog_reason,omitempty"`
@@ -201,6 +204,9 @@ type Refusal struct {
 	ExpectedParams int                `json:"expected_params,omitempty"`
 	GotParams      int                `json:"got_params,omitempty"`
 	Limit          string             `json:"limit,omitempty"`
+	SinceOptions   []Since            `json:"since_options,omitempty"`
+	// Until is the end of the time in which a generated relation has no row.
+	Until string `json:"until,omitempty"`
 	SQLError       string             `json:"sql_error,omitempty"`
 	Suggestion     string             `json:"suggestion,omitempty"`
 }
@@ -320,7 +326,9 @@ type AuthorizerFacts struct {
 	Compiled bool
 	// Stopped marks a statement whose compilation ended at a read or a function
 	// that Withheld or Functions names, so the rest of its reads is not known.
-	Stopped      bool
+	Stopped bool
+	// Writes marks a statement that changes data.
+	Writes       bool
 	CompileError string
 	Reads        []AuthorizerRead
 	Functions    []string

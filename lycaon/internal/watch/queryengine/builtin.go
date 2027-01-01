@@ -2,6 +2,7 @@ package queryengine
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +19,13 @@ const (
 	BuiltinSubscribe    BuiltinKind = "subscribe"
 	BuiltinSubscribeCtl BuiltinKind = "subscribe_control"
 )
+
+func (k BuiltinKind) command() string {
+	if k == BuiltinSubscribe {
+		return "subscribe"
+	}
+	return "wait"
+}
 
 // ParsedBuiltin is the typed result of parsing a `wait` or `subscribe` argv.
 type ParsedBuiltin struct {
@@ -43,6 +51,25 @@ type ParsedBuiltin struct {
 	Expires  string
 }
 
+// UsageError is an argument that a command does not take. It is empty when the
+// arguments as a whole do not fit the command's form.
+type UsageError struct {
+	Word     string
+	Expected string
+}
+
+func (e *UsageError) Error() string {
+	if e.Word == "" {
+		return "the arguments do not fit the command's form"
+	}
+	return fmt.Sprintf("%q: expected %s", e.Word, e.Expected)
+}
+
+// ExpiryForm is what --expires takes.
+const ExpiryForm = "a duration such as 30m, or a later time with its zone such as 2030-01-31T09:00:00Z"
+
+const sqlLiteralForm = "one SQL value, such as 5, 'text' or NULL"
+
 // DatabaseAddressPrefix starts the address under which a watch keeps a named
 // database. It holds in every program, unlike the path a shell expands it to.
 const DatabaseAddressPrefix = "$db/"
@@ -51,12 +78,12 @@ const DatabaseAddressPrefix = "$db/"
 const RecordsDatabase = DatabaseAddressPrefix + "records.db"
 
 // ParseWaitArgs parses the arguments following `wait` (argv[1:]).
-// Bash 5.1 forms (`wait`, `wait 123`, `wait -n`, `wait -n -p won 1 2`) return
+// Bash 5.1 forms (`wait`, `wait 123`, `wait -n`) return
 // BuiltinBashJobWait unchanged. Host SQL forms and `wait <handle>` return
 // BuiltinQueryWait or BuiltinHandleWait.
-func ParseWaitArgs(args []string, hasRecordsDB bool) (ParsedBuiltin, *sqlshape.Refusal, error) {
+func ParseWaitArgs(args []string, hasRecordsDB bool) (ParsedBuiltin, error) {
 	if len(args) == 0 {
-		return ParsedBuiltin{Kind: BuiltinBashJobWait}, nil, nil
+		return ParsedBuiltin{Kind: BuiltinBashJobWait}, nil
 	}
 	// Detect whether any query/subscription flags are present.
 	hasQueryFlag := false
@@ -70,69 +97,72 @@ func ParseWaitArgs(args []string, hasRecordsDB bool) (ParsedBuiltin, *sqlshape.R
 	if !hasQueryFlag && strings.HasPrefix(args[0], "-") && !strings.HasPrefix(args[0], "--") {
 		parsed, err := parseBashJobWait(args)
 		if err != nil {
-			return ParsedBuiltin{}, nil, err
+			return ParsedBuiltin{}, err
 		}
-		return parsed, nil, nil
+		return parsed, nil
 	}
 	if !hasQueryFlag {
 		// Single handle: `wait watch#1` or `wait w_<uuid>` (non-numeric, not starting with SELECT/WITH)
 		if len(args) == 1 && isWatchHandle(args[0]) {
-			return ParsedBuiltin{Kind: BuiltinHandleWait, Handle: args[0]}, nil, nil
+			return ParsedBuiltin{Kind: BuiltinHandleWait, Handle: args[0]}, nil
 		}
 		// All numeric or %jobspec args -> bash job wait
 		if allJobIDs(args) {
 			parsed, err := parseBashJobWait(args)
 			if err != nil {
-				return ParsedBuiltin{}, nil, err
+				return ParsedBuiltin{}, err
 			}
-			return parsed, nil, nil
+			return parsed, nil
 		}
 		// A single SELECT names no database.
 		if len(args) == 1 && looksLikeSQL(args[0]) {
 			if !hasRecordsDB {
-				return ParsedBuiltin{}, nil, fmt.Errorf("database operand is required when session has no records database")
+				return ParsedBuiltin{}, &UsageError{args[0], "a database before the query"}
 			}
 			return ParsedBuiltin{
 				Kind:     BuiltinQueryWait,
 				SQL:      args[0],
 				Mode:     sqlshape.ModeSatisfied,
 				Attached: map[string]string{},
-			}, nil, nil
+			}, nil
 		}
 	}
 	return parseQueryBuiltin(BuiltinQueryWait, args, hasRecordsDB)
 }
 
 // ParseSubscribeArgs parses the arguments following `subscribe` (argv[1:]).
-func ParseSubscribeArgs(args []string) (ParsedBuiltin, *sqlshape.Refusal, error) {
+func ParseSubscribeArgs(args []string) (ParsedBuiltin, error) {
 	if len(args) == 0 {
-		return ParsedBuiltin{}, nil, fmt.Errorf("subscribe requires arguments")
+		return ParsedBuiltin{}, &UsageError{}
 	}
 	// Effect forms: subscribe --stop|--pause|--resume <handle>, subscribe --deliver <mode> <handle>
 	switch args[0] {
 	case "--stop", "--pause", "--resume":
 		if len(args) != 2 {
-			return ParsedBuiltin{}, nil, fmt.Errorf("subscribe %s requires one handle", args[0])
+			return ParsedBuiltin{}, &UsageError{args[0], "one handle after it"}
 		}
 		return ParsedBuiltin{
 			Kind:      BuiltinSubscribeCtl,
 			ControlOp: strings.TrimPrefix(args[0], "--"),
 			Handle:    args[1],
-		}, nil, nil
+		}, nil
 	case "--deliver":
 		if len(args) == 3 && isWatchHandle(args[2]) {
+			if !DeliveryMode(args[1]).Valid() {
+				return ParsedBuiltin{}, &UsageError{args[1], "collect or wake"}
+			}
 			return ParsedBuiltin{
 				Kind:      BuiltinSubscribeCtl,
 				ControlOp: "deliver",
 				Deliver:   DeliveryMode(args[1]),
 				Handle:    args[2],
-			}, nil, nil
+			}, nil
 		}
 	}
 	return parseQueryBuiltin(BuiltinSubscribe, args, false)
 }
 
-func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool) (ParsedBuiltin, *sqlshape.Refusal, error) {
+func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool) (ParsedBuiltin, error) {
 	out := ParsedBuiltin{
 		Kind:     kind,
 		Mode:     sqlshape.ModeSatisfied,
@@ -146,19 +176,19 @@ func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool
 		switch a {
 		case "--new":
 			if modeSet {
-				return ParsedBuiltin{}, nil, fmt.Errorf("cannot combine --new with another mode flag")
+				return ParsedBuiltin{}, &UsageError{a, "only one of --new and --change"}
 			}
 			out.Mode = sqlshape.ModeOccurrence
 			modeSet = true
 		case "--change":
 			if modeSet {
-				return ParsedBuiltin{}, nil, fmt.Errorf("cannot combine --change with another mode flag")
+				return ParsedBuiltin{}, &UsageError{a, "only one of --new and --change"}
 			}
 			out.Mode = sqlshape.ModeChange
 			modeSet = true
 		case "--on":
 			if i+1 >= len(args) {
-				return ParsedBuiltin{}, nil, fmt.Errorf("--on requires a comma-separated transition list")
+				return ParsedBuiltin{}, &UsageError{a, "changes after it, such as added,removed"}
 			}
 			i++
 			for _, part := range strings.Split(args[i], ",") {
@@ -167,13 +197,13 @@ func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool
 					continue
 				}
 				if !t.Known() {
-					return ParsedBuiltin{}, nil, fmt.Errorf("invalid --on value %q", t)
+					return ParsedBuiltin{}, &UsageError{string(t), "added, removed or updated"}
 				}
 				out.On = append(out.On, t)
 			}
 		case "--key":
 			if i+1 >= len(args) {
-				return ParsedBuiltin{}, nil, fmt.Errorf("--key requires a comma-separated column list")
+				return ParsedBuiltin{}, &UsageError{a, "columns after it, such as id"}
 			}
 			i++
 			for _, part := range strings.Split(args[i], ",") {
@@ -184,90 +214,86 @@ func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool
 			}
 		case "--since":
 			if i+1 >= len(args) {
-				return ParsedBuiltin{}, nil, fmt.Errorf("--since requires start, retained, or open")
+				return ParsedBuiltin{}, &UsageError{a, "start, retained or open after it"}
 			}
 			i++
 			s := sqlshape.Since(strings.TrimSpace(args[i]))
 			if s != sqlshape.SinceStart && s != sqlshape.SinceRetained && s != sqlshape.SinceOpen {
-				return ParsedBuiltin{}, nil, fmt.Errorf("invalid --since value %q", args[i])
+				return ParsedBuiltin{}, &UsageError{args[i], "start, retained or open"}
 			}
 			out.Since = s
 		case "--param":
 			if i+1 >= len(args) {
-				return ParsedBuiltin{}, &sqlshape.Refusal{
-					Reason: sqlshape.RefusalParameters,
-				}, nil
+				return ParsedBuiltin{}, &UsageError{a, sqlLiteralForm}
 			}
 			i++
 			pv, err := sqlshape.ParseSQLLiteral(args[i])
 			if err != nil {
-				return ParsedBuiltin{}, &sqlshape.Refusal{
-					Reason: sqlshape.RefusalParameters,
-				}, nil
+				return ParsedBuiltin{}, &UsageError{args[i], sqlLiteralForm}
 			}
 			out.Params = append(out.Params, pv)
 		case "--attach":
 			if i+1 >= len(args) {
-				return ParsedBuiltin{}, nil, fmt.Errorf("--attach requires <alias>=<database>")
+				return ParsedBuiltin{}, &UsageError{a, "a name and a database after --attach, such as other=DATABASE"}
 			}
 			i++
 			alias, dbOp, ok := strings.Cut(args[i], "=")
 			alias = strings.TrimSpace(alias)
 			dbOp = strings.TrimSpace(dbOp)
 			if !ok || alias == "" || dbOp == "" {
-				return ParsedBuiltin{}, nil, fmt.Errorf("--attach requires <alias>=<database>")
+				return ParsedBuiltin{}, &UsageError{args[i], "a name and a database after --attach, such as other=DATABASE"}
 			}
 			if _, dup := out.Attached[alias]; dup {
-				return ParsedBuiltin{}, &sqlshape.Refusal{
-					Reason:   sqlshape.RefusalCrossDatabase,
-					Relation: alias,
-				}, nil
+				return ParsedBuiltin{}, &UsageError{args[i], "a name that no other --attach gives"}
 			}
 			out.Attached[alias] = dbOp
 		case "--preview":
 			out.Preview = true
 		case "--repeat":
 			if kind != BuiltinSubscribe {
-				return ParsedBuiltin{}, nil, fmt.Errorf("--repeat is valid only for subscribe")
+				return ParsedBuiltin{}, &UsageError{a, "an option of wait"}
 			}
 			out.Repeat = true
 		case "--deliver":
 			if kind != BuiltinSubscribe {
-				return ParsedBuiltin{}, nil, fmt.Errorf("--deliver is valid only for subscribe")
+				return ParsedBuiltin{}, &UsageError{a, "an option of wait"}
 			}
 			if i+1 >= len(args) {
-				return ParsedBuiltin{}, nil, fmt.Errorf("--deliver requires collect or wake")
+				return ParsedBuiltin{}, &UsageError{a, "collect or wake after it"}
 			}
 			i++
 			if !DeliveryMode(args[i]).Valid() {
-				return ParsedBuiltin{}, nil, fmt.Errorf("invalid --deliver mode %q", args[i])
+				return ParsedBuiltin{}, &UsageError{args[i], "collect or wake"}
 			}
 			out.Deliver = DeliveryMode(args[i])
 		case "--expires":
 			if kind != BuiltinSubscribe {
-				return ParsedBuiltin{}, nil, fmt.Errorf("--expires is valid only for subscribe")
+				return ParsedBuiltin{}, &UsageError{a, "an option of wait"}
 			}
 			if i+1 >= len(args) {
-				return ParsedBuiltin{}, nil, fmt.Errorf("--expires requires a timestamp or duration")
+				return ParsedBuiltin{}, &UsageError{a, "a duration or a time after it"}
 			}
 			i++
 			if !IsValidExpirySpec(args[i]) {
-				return ParsedBuiltin{}, nil, fmt.Errorf("invalid --expires value %q", args[i])
+				return ParsedBuiltin{}, &UsageError{args[i], ExpiryForm}
 			}
 			out.Expires = args[i]
 		default:
 			if strings.HasPrefix(a, "-") && len(positional) == 0 {
-				return ParsedBuiltin{}, nil, fmt.Errorf("unknown flag %q", a)
+				return ParsedBuiltin{}, &UsageError{a, "an option of " + kind.command()}
 			}
 			positional = append(positional, a)
 		}
 	}
 
 	if out.Mode != sqlshape.ModeChange && (len(out.On) > 0 || len(out.Keys) > 0) {
-		return ParsedBuiltin{}, nil, fmt.Errorf("--on and --key are valid only with --change")
+		return ParsedBuiltin{}, &UsageError{"--on", "--change beside --on or --key"}
+	}
+	if len(out.Keys) == 0 && slices.Contains(out.On, sqlshape.TransitionUpdated) {
+		return ParsedBuiltin{}, &UsageError{string(sqlshape.TransitionUpdated), "--key beside it, because the key tells which row was updated"}
 	}
 	if out.Mode != sqlshape.ModeOccurrence && out.Since != "" {
-		return ParsedBuiltin{}, nil, fmt.Errorf("--since is valid only with --new")
+		return ParsedBuiltin{}, &UsageError{"--since", "--new beside it"}
 	}
 
 	switch len(positional) {
@@ -278,12 +304,12 @@ func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool
 		if kind == BuiltinQueryWait && allowDefaultRecords {
 			out.SQL = positional[0]
 		} else {
-			return ParsedBuiltin{}, nil, fmt.Errorf("%s requires <database> \"<SELECT>\"", kind)
+			return ParsedBuiltin{}, &UsageError{}
 		}
 	default:
-		return ParsedBuiltin{}, nil, fmt.Errorf("%s requires <database> \"<SELECT>\"", kind)
+		return ParsedBuiltin{}, &UsageError{}
 	}
-	return out, nil, nil
+	return out, nil
 }
 
 // IsValidExpirySpec validates a subscribe --expires value: either a positive
@@ -325,7 +351,7 @@ func parseBashJobWait(args []string) (ParsedBuiltin, error) {
 			case "-n":
 				out.WaitNext = true
 			default:
-				return ParsedBuiltin{}, fmt.Errorf("unsupported wait option %q", a)
+				return ParsedBuiltin{}, &UsageError{a, "-n, a job or a handle"}
 			}
 			continue
 		}

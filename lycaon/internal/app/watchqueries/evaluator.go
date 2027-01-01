@@ -135,7 +135,7 @@ func prepareWatch(reader *watchReader, req sqlshape.AnalyzeRequest) (sqlshape.Au
 		return sqlshape.AuthorizerFacts{}, err
 	}
 	if plan.Writes || plan.DDL {
-		return sqlshape.AuthorizerFacts{CompileError: "watch statements only read"}, nil
+		return sqlshape.AuthorizerFacts{Writes: true}, nil
 	}
 	facts := sqlshape.AuthorizerFacts{Compiled: true, Schemas: plan.Schemas, TempObjects: plan.TempObjects, Functions: plan.Functions, Unserved: plan.Unserved, Roots: reader.roots}
 	for _, read := range plan.Reads {

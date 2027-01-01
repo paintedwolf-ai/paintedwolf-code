@@ -96,7 +96,7 @@ func TestAWaitForAJobEndsAtTheSessionsLimit(t *testing.T) {
 		return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted}, startErr
 	})
 	testutil.FailErr(t, "start job", err)
-	limited := waitBuiltin(jobs, watchcommand.Builtins{}, func(context.Context) time.Duration { return time.Millisecond })
+	limited := waitBuiltin(jobs, watchcommand.Builtins{}, func(context.Context) time.Duration { return time.Millisecond }, toolcontract.CommandSpecification{Name: "wait"})
 	for _, words := range [][]string{{"wait", handle}, {"wait", "-n", handle}, {"wait"}} {
 		var stderr bytes.Buffer
 		result, err := limited.Invoke(ctx, commandprogram.OperationRequest{Argv: argvFields(words...)}, commandprogram.Streams{Error: &stderr})
@@ -144,7 +144,7 @@ func TestTheFirstOfTwoBackgroundWaitsEndsAWaitForEither(t *testing.T) {
 	ctx, err := jobs.BeginProgram(t.Context(), ProgramJobOrigin{Tool: "command", ToolCallID: "call", RootSessionID: "session"})
 	testutil.FailErr(t, "begin program", err)
 	root := toolcontract.OperationInvocation{SessionID: "session", Identity: toolcontract.ExecutionIdentity{ProgramID: "call", ExecutionID: "call"}}
-	wait := waitBuiltin(jobs, watchcommand.Builtins{Port: port, Databases: func(operand string) (string, *toolrejection.ToolReject) { return operand, nil }}, nil)
+	wait := waitBuiltin(jobs, watchcommand.Builtins{Port: port, Databases: func(operand string) (string, *toolrejection.ToolReject) { return operand, nil }}, nil, toolcontract.CommandSpecification{Name: "wait"})
 	handles, outputs := map[string]string{}, map[string]*bytes.Buffer{}
 	_, err = supervisor.RunProgram(ctx, root, func(ctx context.Context) (toolcontract.ProducerResult, error) {
 		for _, state := range []string{"open", "fixed"} {

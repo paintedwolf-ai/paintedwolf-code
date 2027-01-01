@@ -2,6 +2,7 @@ package watchcommand
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -79,7 +81,7 @@ func (b Builtins) Wait(ctx context.Context, parsed queryengine.ParsedBuiltin, wa
 	}
 	if parsed.Kind == queryengine.BuiltinHandleWait {
 		res, err := b.Port.WaitHandle(ctx, parsed.Handle, wait, limit, tellUnknown(streams))
-		return b.tell(ctx, res, err, wait, streams)
+		return b.tell(ctx, res, err, wait, limit, streams)
 	}
 	if reject := b.Databases.name(&parsed); reject != nil {
 		return 0, reject
@@ -91,15 +93,15 @@ func (b Builtins) Wait(ctx context.Context, parsed queryengine.ParsedBuiltin, wa
 	if err := Refused(ctx, "wait", refusal, err); err != nil {
 		return 0, err
 	}
-	return b.tell(ctx, res, nil, wait, streams)
+	return b.tell(ctx, res, nil, wait, limit, streams)
 }
 
-func (b Builtins) tell(ctx context.Context, res WaitResult, err error, wait *commandprogram.ExecutionWait, streams commandprogram.Streams) (int, error) {
+func (b Builtins) tell(ctx context.Context, res WaitResult, err error, wait *commandprogram.ExecutionWait, limit time.Duration, streams commandprogram.Streams) (int, error) {
 	if err != nil {
 		return 0, err
 	}
 	if res.Capped {
-		return Capped(streams), nil
+		return Capped(streams, limit), nil
 	}
 	if res.Envelope != nil && res.Envelope.Untrusted && b.Untrusted != nil {
 		b.Untrusted(ctx)
@@ -107,9 +109,9 @@ func (b Builtins) tell(ctx context.Context, res WaitResult, err error, wait *com
 	return res.Status, res.print(ctx, wait.JobHandle(), orDiscard(streams.Output))
 }
 
-// Capped ends a wait at the session's limit.
-func Capped(streams commandprogram.Streams) int {
-	_, _ = fmt.Fprintln(orDiscard(streams.Error), "wait: reached coordinator_max_sleep_ms cap")
+// Capped ends a wait at the session's limit, and says so beside the output.
+func Capped(streams commandprogram.Streams, limit time.Duration) int {
+	_, _ = fmt.Fprintf(orDiscard(streams.Error), "{\"ended\":\"session_wait_limit\",\"limit\":%q}\n", limit)
 	return 124
 }
 
@@ -126,17 +128,15 @@ func (b Builtins) preview(ctx context.Context, cmd string, parsed queryengine.Pa
 	return err
 }
 
-// Subscribe starts, previews or controls a subscription.
-func (b Builtins) Subscribe(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) error {
+// Subscribe starts, previews or controls a subscription. form is the written form
+// of the command.
+func (b Builtins) Subscribe(ctx context.Context, form string, request commandprogram.OperationRequest, streams commandprogram.Streams) error {
 	if b.Port == nil {
 		return unavailable("subscribe")
 	}
-	parsed, refusal, err := queryengine.ParseSubscribeArgs(request.Argv.Values()[1:])
-	if refusal != nil {
-		return refusalRejection("subscribe", refusal)
-	}
+	parsed, err := queryengine.ParseSubscribeArgs(request.Argv.Values()[1:])
 	if err != nil {
-		return toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "subscribe", "reason": err.Error()})
+		return Usage("subscribe", form, err)
 	}
 	if parsed.Kind == queryengine.BuiltinSubscribeCtl {
 		res, err := b.Port.SubscribeControl(ctx, parsed)
@@ -197,42 +197,78 @@ func Refused(ctx context.Context, cmd string, refusal *sqlshape.Refusal, err err
 }
 
 func unavailable(cmd string) error {
-	return toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": cmd, "reason": "watch runtime unavailable"})
+	return queryRejection(QueryWatchesUnavailable, map[string]any{"command": cmd})
 }
 
-// refusalRejection rejects cmd. A query whose first answer could not be read is
-// not one that cannot be watched, so it has a code of its own.
-func refusalRejection(cmd string, ref *sqlshape.Refusal) error {
+// Usage rejects arguments that do not fit form, the written form of cmd.
+func Usage(cmd, form string, err error) error {
+	if wrong, ok := errors.AsType[*queryengine.UsageError](err); ok && wrong.Word != "" {
+		return projectpaths.RefuseOperandEarly(cmd, form, wrong.Word, wrong.Expected)
+	}
+	return projectpaths.RefuseArguments(cmd, form)
+}
+
+func queryRejection(reason QueryRefusal, data map[string]any) error {
+	data["reason"] = string(reason)
 	code := policycode.WatchQueryUnwatchable
-	if slices.Contains([]sqlshape.RefusalReason{sqlshape.RefusalBudget, sqlshape.RefusalRecordsUnavailable}, ref.Reason) {
+	if slices.Contains(QueryRefusalNoAnswerValues(), reason) {
+		// A query without a first answer may well be one that can be watched.
 		code = policycode.WatchQueryEvaluationFailed
 	}
-	data := map[string]any{
-		"command": cmd,
-		"reason":  string(ref.Reason),
-	}
-	if ref.Relation != "" {
-		data["relation"] = ref.Relation
-	}
-	if ref.Column != "" {
-		data["column"] = ref.Column
-	}
-	if ref.Function != "" {
-		data["function"] = ref.Function
-	}
-	if ref.Kind != "" {
-		data["kind"] = ref.Kind
-	}
-	if ref.CatalogReason != "" {
-		data["catalog_reason"] = ref.CatalogReason
-	}
-	if ref.Limit != "" {
-		data["limit"] = ref.Limit
-	}
-	if ref.SQLError != "" {
-		data["sql_error"] = ref.SQLError
-	}
 	return toolrejection.RejectInvalidArguments(code, data)
+}
+
+// notWatchable says why no query of a relation can be watched.
+var notWatchable = map[sqlshape.NonWatchableReason]QueryRefusal{
+	sqlshape.NonWatchableHistory:       QueryRelationHistory,
+	sqlshape.NonWatchableFeedsDelivery: QueryRelationFeedsDelivery,
+	sqlshape.NonWatchableHostOperation: QueryRelationHostOperation,
+	sqlshape.NonWatchableWithheld:      QueryRelationWithheld,
+	sqlshape.NonWatchableUndeclared:    QueryRelationUndeclared,
+}
+
+// queryRefusal names the reason that the policies explain. A reason that only a
+// watch already running can have, or a relation that no catalog holds, is other.
+func queryRefusal(ref *sqlshape.Refusal) QueryRefusal {
+	reason := QueryRefusal(ref.Reason)
+	switch ref.Reason {
+	case sqlshape.RefusalRelationNotWatchable:
+		reason = notWatchable[ref.CatalogReason]
+	case sqlshape.RefusalTimeShape:
+		if ref.Relation == string(recordrelations.Calendar) {
+			reason = QueryCalendarShape
+		}
+	}
+	if !slices.Contains(AllQueryRefusalValues(), reason) {
+		return QueryOther
+	}
+	return reason
+}
+
+// refusalRejection rejects cmd with the facts that the words of its reason name.
+func refusalRejection(cmd string, ref *sqlshape.Refusal) error {
+	reason, data := queryRefusal(ref), map[string]any{"command": cmd}
+	for fact, value := range map[string]string{
+		"watch_relation": ref.Relation, "watch_column": ref.Column, "watch_function": ref.Function, "watch_kind": ref.Kind,
+		"watch_limit": ref.Limit, "watch_sql_error": ref.SQLError, "watch_until": ref.Until,
+	} {
+		if value != "" {
+			data[fact] = value
+		}
+	}
+	switch reason {
+	case QueryParameters:
+		data["watch_parameters_needed"], data["watch_parameters_given"] = ref.ExpectedParams, ref.GotParams
+	case QueryCalendarShape:
+		data["watch_times_limit"] = sqlshape.MaxGeneratedTimes
+	case QuerySinceUnsupported:
+		options := make([]string, len(ref.SinceOptions))
+		for i, option := range ref.SinceOptions {
+			options[i] = string(option)
+		}
+		data["watch_since_options"] = options
+	}
+	return queryRejection(reason, data)
 }
 
 func orDiscard(w io.Writer) io.Writer {

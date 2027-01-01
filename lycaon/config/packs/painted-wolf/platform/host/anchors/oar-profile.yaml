@@ -1130,6 +1130,45 @@ host_facts:
  - name: paintedwolf.watch_invalid_fields
    type: list<string>
    diagnostic: true
+ - name: paintedwolf.watch_relation
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_column
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_function
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_kind
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_sql_error
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_limit
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_until
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_times_limit
+   type: int
+   diagnostic: true
+ - name: paintedwolf.watch_since_options
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.watch_parameters_needed
+   type: int
+   diagnostic: true
+ - name: paintedwolf.watch_parameters_given
+   type: int
+   diagnostic: true
+ - name: paintedwolf.watch_end
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_permission_unknown
+   type: bool
+   diagnostic: true
  - name: paintedwolf.watch_reclaimable_handles
    type: list<string>
    diagnostic: true

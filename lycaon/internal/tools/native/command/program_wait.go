@@ -9,13 +9,12 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/watchcommand"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 )
 
 // waitBuiltin waits for session jobs, or for what a watched query has to tell.
-func waitBuiltin(jobs *SessionJobs, watches watchcommand.Builtins, maxSleep func(context.Context) time.Duration) commandprogram.OperationDispatcher {
+func waitBuiltin(jobs *SessionJobs, watches watchcommand.Builtins, maxSleep func(context.Context) time.Duration, spec toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
 	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		var limit time.Duration
 		if maxSleep != nil {
@@ -28,23 +27,19 @@ func waitBuiltin(jobs *SessionJobs, watches watchcommand.Builtins, maxSleep func
 			limited, release := request.Wait.Expire(ctx, request.Wait.Now().Add(limit), strings.Join(request.Argv.Values(), " "))
 			result, err := waitForSessionJobs(limited, jobs, request, references, next)
 			if expired := release(); expired && err != nil && ctx.Err() == nil {
-				return readResult(watchcommand.Capped(streams)), nil
+				return readResult(watchcommand.Capped(streams, limit)), nil
 			}
 			return result, err
 		}
 		args := request.Argv.Values()[1:]
-		parsed, refusal, parseErr := queryengine.ParseWaitArgs(args, watches.HasRecords(ctx))
-		if refusal != nil {
-			err := watchcommand.Refused(ctx, "wait", refusal, nil)
-			return readFailure(err), err
-		}
+		parsed, parseErr := queryengine.ParseWaitArgs(args, watches.HasRecords(ctx))
 		if parseErr != nil {
 			// An operand that is no query names a job. An option that wait does not
 			// have names nothing.
 			if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 				return waitForJobs(args, false)
 			}
-			return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "wait", "reason": parseErr.Error()})
+			return refusedResult(policycode.CommandOperandInvalid), watchcommand.Usage(spec.Name, spec.Argv, parseErr)
 		}
 		if parsed.Kind != queryengine.BuiltinBashJobWait {
 			status, err := watches.Wait(ctx, parsed, request.Wait, limit, streams)
@@ -57,9 +52,9 @@ func waitBuiltin(jobs *SessionJobs, watches watchcommand.Builtins, maxSleep func
 	})
 }
 
-func subscribeBuiltin(watches watchcommand.Builtins) commandprogram.OperationDispatcher {
+func subscribeBuiltin(watches watchcommand.Builtins, spec toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
 	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-		if err := watches.Subscribe(ctx, request, streams); err != nil {
+		if err := watches.Subscribe(ctx, spec.Argv, request, streams); err != nil {
 			// What failed may have been changed or started.
 			return ownerFailure(err), err
 		}

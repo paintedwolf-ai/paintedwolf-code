@@ -23,7 +23,7 @@ func TestCalendarWatchKeepsRequestedZoneAndUsesResolvedEpoch(t *testing.T) {
 			preview, err := f.engine.Preview(t.Context(), f.route, req)
 			testutil.FailErr(t, "preview retained calendar", err)
 			_, refusal := f.register(t, queryengine.RegisterInput{WatchID: "retained", Request: req})
-			if refusal == nil || preview.Refusal == nil || refusal.Reason != sqlshape.RefusalOccurrenceSource || refusal.Reason != preview.Refusal.Reason {
+			if refusal == nil || preview.Refusal == nil || refusal.Reason != sqlshape.RefusalSinceUnsupported || refusal.Reason != preview.Refusal.Reason {
 				t.Fatalf("retained preview %v, registration %v", preview.Refusal, refusal)
 			}
 

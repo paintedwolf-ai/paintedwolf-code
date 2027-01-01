@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/watchcommand"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -49,8 +50,7 @@ func sleepOperation(spec toolcontract.CommandSpecification, maxSleep func(contex
 				return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
 			}
 			if capped {
-				_, _ = nonNilWriter(streams.Error).Write([]byte("sleep: reached coordinator_max_sleep_ms cap\n"))
-				return readResult(124), nil
+				return readResult(watchcommand.Capped(streams, effective)), nil
 			}
 			return readResult(0), nil
 		}, nil

@@ -89,6 +89,9 @@ func runOARNextStepsMatrix(
 	if err := runDatabaseOAR(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
+	if err := runWatchRefusals(ctx, s, harness, cells, sum); err != nil {
+		return err
+	}
 	if err := runScanRefusals(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}

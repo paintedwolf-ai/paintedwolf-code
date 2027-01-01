@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 )
 
@@ -126,6 +127,7 @@ func (p *EnginePort) register(ctx context.Context, in queryengine.RegisterInput)
 	res, refusal, err := p.Engine.Register(ctx, in)
 	if errors.Is(err, queryengine.ErrTooManySubscriptions) {
 		err = toolrejection.RejectInvalidArguments(policycode.WatchSubscriptionsFull, map[string]any{
+			"maximum":                   queryengine.MaxLiveSubscriptions,
 			"watch_reclaimable_handles": p.Engine.LiveHandles(in.Route.SessionID),
 		})
 	}
@@ -242,33 +244,48 @@ func (p *EnginePort) unreadable(ctx context.Context, handle string, cause error)
 func waitHandleFailure(ctx context.Context, handle string, err error) error {
 	switch {
 	case errors.Is(err, queryengine.ErrAuthorityUnavailable):
-		return waitHandleRejection(handle, "no subscription of this session has this handle")
+		return projectpaths.RefuseOperandEarly("wait", waitHandleForm, handle, "the handle of a subscription of this session")
 	case errors.Is(err, queryengine.ErrAuthorityRevoked):
 		slog.WarnContext(ctx, "watch query is no longer readable", "handle", handle, "error", err)
-		return waitHandleRejection(handle, "this session may no longer read what the subscription watches")
+		return projectpaths.RefuseOperandEarly("wait", waitHandleForm, handle, readableHandle)
 	case ctx.Err() != nil || toolrejection.AsToolReject(err) != nil:
 		return err
 	}
 	slog.WarnContext(ctx, "watch result could not be read", "handle", handle, "error", err)
-	return toolrejection.RejectInvalidArguments(policycode.WatchResultUnreadable, map[string]any{"command": "wait", "handle": handle})
+	return toolrejection.RejectInvalidArguments(policycode.WatchResultUnreadable, map[string]any{
+		"command": "wait", "handle": handle, "watch_permission_unknown": errors.Is(err, queryengine.ErrAuthorityOutage),
+	})
 }
 
-func waitHandleRejection(handle, reason string) error {
-	return toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
-		"command": "wait", "handle": handle, "reason": reason,
-	})
+const (
+	waitHandleForm = "wait HANDLE"
+	readableHandle = "the handle of a subscription whose records this session may still read"
+)
+
+// controlFailure refuses a handle that a change of a subscription cannot use.
+// Any other failure says nothing about the handle.
+func controlFailure(form, handle string, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, queryengine.ErrAuthorityUnavailable), errors.Is(err, queryengine.ErrSubscriptionTerminal):
+		return projectpaths.RefuseOperandEarly("subscribe", form, handle, "the handle of a subscription of this session that has not ended")
+	case errors.Is(err, queryengine.ErrAuthorityRevoked):
+		return projectpaths.RefuseOperandEarly("subscribe", form, handle, readableHandle)
+	}
+	return err
 }
 
 // drained refuses a wait on a subscription that ended and has told everything.
 func (p *EnginePort) drained(ctx context.Context, handle string, route queryengine.RouteContext) error {
-	drained, err := p.Arbiter.Drained(ctx, handle, route)
+	end, err := p.Arbiter.Drained(ctx, handle, route)
 	if err != nil {
 		return waitHandleFailure(ctx, handle, err)
 	}
-	if !drained {
+	if end == "" {
 		return nil
 	}
-	return toolrejection.RejectInvalidArguments(policycode.WaitHandleDrained, map[string]any{"command": "wait", "handle": handle})
+	return toolrejection.RejectInvalidArguments(policycode.WaitHandleDrained, map[string]any{"command": "wait", "handle": handle, "watch_end": string(end)})
 }
 
 // reserve holds the next fire of handle for this wait. A refusal leaves it
@@ -385,11 +402,7 @@ func (p *EnginePort) Subscribe(ctx context.Context, invocationID string, parsed 
 		} else if t, err := time.Parse(time.RFC3339, parsed.Expires); err == nil && t.After(p.Engine.Now()) {
 			expiresAt = t.UTC()
 		} else {
-			return SubscribeResult{}, nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
-				"command": "subscribe",
-				"expires": parsed.Expires,
-				"reason":  "--expires wants a duration or an RFC3339 timestamp in the future",
-			})
+			return SubscribeResult{}, nil, projectpaths.RefuseOperandEarly("subscribe", "--expires TIME", parsed.Expires, queryengine.ExpiryForm)
 		}
 	}
 
@@ -424,48 +437,27 @@ func (p *EnginePort) SubscribeControl(ctx context.Context, parsed queryengine.Pa
 	}
 	switch parsed.ControlOp {
 	case "stop":
-		if err := p.Engine.CancelForRoute(ctx, route, parsed.Handle); err != nil {
-			return ControlResult{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
-				"command": "subscribe",
-				"handle":  parsed.Handle,
-				"reason":  "subscription handle not found or not owned by session",
-			})
+		if err := controlFailure("subscribe --stop HANDLE", parsed.Handle, p.Engine.CancelForRoute(ctx, route, parsed.Handle)); err != nil {
+			return ControlResult{}, err
 		}
 		return ControlResult{Handle: parsed.Handle, Op: "stop", State: string(queryengine.StateTerminal)}, nil
 	case "pause":
-		if err := p.Engine.PauseForRoute(ctx, route, parsed.Handle); err != nil {
-			return ControlResult{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
-				"command": "subscribe",
-				"handle":  parsed.Handle,
-				"reason":  "cannot pause subscription handle",
-			})
+		if err := controlFailure("subscribe --pause HANDLE", parsed.Handle, p.Engine.PauseForRoute(ctx, route, parsed.Handle)); err != nil {
+			return ControlResult{}, err
 		}
 		return ControlResult{Handle: parsed.Handle, Op: "pause", State: "paused"}, nil
 	case "resume":
-		if err := p.Engine.ResumeForRoute(ctx, route, parsed.Handle); err != nil {
-			return ControlResult{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
-				"command": "subscribe",
-				"handle":  parsed.Handle,
-				"reason":  "cannot resume subscription handle",
-			})
+		if err := controlFailure("subscribe --resume HANDLE", parsed.Handle, p.Engine.ResumeForRoute(ctx, route, parsed.Handle)); err != nil {
+			return ControlResult{}, err
 		}
 		return ControlResult{Handle: parsed.Handle, Op: "resume", State: string(queryengine.StateArmed)}, nil
 	case "deliver":
-		if err := p.Engine.SetDeliveryModeForRoute(ctx, route, parsed.Handle, parsed.Deliver); err != nil {
-			return ControlResult{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
-				"command": "subscribe",
-				"handle":  parsed.Handle,
-				"reason":  "cannot update delivery mode for subscription handle",
-			})
+		if err := controlFailure("subscribe --deliver collect|wake HANDLE", parsed.Handle, p.Engine.SetDeliveryModeForRoute(ctx, route, parsed.Handle, parsed.Deliver)); err != nil {
+			return ControlResult{}, err
 		}
 		return ControlResult{Handle: parsed.Handle, Op: "deliver", State: string(parsed.Deliver)}, nil
-	default:
-		return ControlResult{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
-			"command": "subscribe",
-			"op":      parsed.ControlOp,
-			"reason":  "unsupported subscribe control operation",
-		})
 	}
+	return ControlResult{}, fmt.Errorf("subscribe has no change %q", parsed.ControlOp)
 }
 
 func analyzeReqFromParsed(parsed queryengine.ParsedBuiltin, dest string) sqlshape.AnalyzeRequest {

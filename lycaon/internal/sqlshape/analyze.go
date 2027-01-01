@@ -32,6 +32,9 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 		req.Since = SinceStart
 	}
 
+	if auth.Writes {
+		return nil, &Refusal{Reason: RefusalWrites}
+	}
 	// Judgment 1a: SQLite compilation must succeed first.
 	if !auth.Compiled {
 		return nil, &Refusal{Reason: RefusalInvalidSQL, SQLError: auth.CompileError}

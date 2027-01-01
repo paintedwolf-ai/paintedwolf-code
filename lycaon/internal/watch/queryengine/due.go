@@ -40,7 +40,7 @@ func neverDue(snap EvalSnapshot) *sqlshape.Refusal {
 	if snap.GeneratedUntil.IsZero() || !snap.NextGenerated.IsZero() || len(snap.Rows) > 0 {
 		return nil
 	}
-	return &sqlshape.Refusal{Reason: sqlshape.RefusalNeverDue, HorizonDays: int(math.Ceil(snap.GeneratedUntil.Sub(snap.WallClock).Hours() / 24))}
+	return &sqlshape.Refusal{Reason: sqlshape.RefusalNeverDue, Until: snap.GeneratedUntil.UTC().Format(time.RFC3339)}
 }
 
 // changesAt returns the first whole millisecond value at which a comparison

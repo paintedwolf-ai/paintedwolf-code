@@ -159,11 +159,11 @@ func argvFields(words ...string) commandprogram.Fields {
 func run(ctx context.Context, port Port, limit time.Duration, streams commandprogram.Streams, words ...string) (int, error) {
 	builtins := Builtins{Port: port, Databases: sameAddress}
 	if words[0] == "subscribe" {
-		return 0, builtins.Subscribe(ctx, commandprogram.OperationRequest{Argv: argvFields(words...)}, streams)
+		return 0, builtins.Subscribe(ctx, "subscribe DATABASE SELECT", commandprogram.OperationRequest{Argv: argvFields(words...)}, streams)
 	}
-	parsed, refusal, err := queryengine.ParseWaitArgs(words[1:], true)
-	if err := Refused(ctx, "wait", refusal, err); err != nil {
-		return 0, err
+	parsed, err := queryengine.ParseWaitArgs(words[1:], true)
+	if err != nil {
+		return 0, Usage("wait", "wait DATABASE SELECT", err)
 	}
 	return builtins.Wait(ctx, parsed, nil, limit, streams)
 }
@@ -180,8 +180,8 @@ func TestAWaitWithoutADatabaseReadsTheRecords(t *testing.T) {
 	}}
 	const query = "SELECT finding_id FROM scan_findings"
 	for _, words := range [][]string{{query}, {"--preview", query}, {"--change", query}} {
-		parsed, refusal, err := queryengine.ParseWaitArgs(words, true)
-		testutil.FailErr(t, "parse", Refused(t.Context(), "wait", refusal, err))
+		parsed, err := queryengine.ParseWaitArgs(words, true)
+		testutil.FailErr(t, "parse", err)
 		parsed.Preview = parsed.Preview || parsed.Mode == sqlshape.ModeChange
 		if _, err := builtins.Wait(t.Context(), parsed, nil, 0, commandprogram.Streams{}); err != nil {
 			t.Errorf("wait %q: %v", words, err)

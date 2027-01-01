@@ -493,29 +493,29 @@ func TestNonFiniteValuesAndResumeMetacharacters(t *testing.T) {
 
 func TestWaitJobSpecsOptionsAndMalformedExpiry(t *testing.T) {
 	// %1 %2 resolve as bash jobs.
-	p, ref, err := ParseWaitArgs([]string{"%1", "%2"}, true)
-	if err != nil || ref != nil || p.Kind != BuiltinBashJobWait || len(p.JobIDs) != 2 || p.JobIDs[0] != "%1" || p.JobIDs[1] != "%2" {
+	p, err := ParseWaitArgs([]string{"%1", "%2"}, true)
+	if err != nil || p.Kind != BuiltinBashJobWait || len(p.JobIDs) != 2 || p.JobIDs[0] != "%1" || p.JobIDs[1] != "%2" {
 		t.Fatalf("expected wait %%1 %%2 as bash job wait, got %+v ref=%v err=%v", p, ref, err)
 	}
-	p, ref, err = ParseWaitArgs([]string{"-n", "%1", "%2"}, true)
-	if err != nil || ref != nil || p.Kind != BuiltinBashJobWait || !p.WaitNext {
+	p, err = ParseWaitArgs([]string{"-n", "%1", "%2"}, true)
+	if err != nil || p.Kind != BuiltinBashJobWait || !p.WaitNext {
 		t.Fatalf("expected wait -n to parse, got %+v ref=%v err=%v", p, ref, err)
 	}
 	// Unsupported options rejected.
 	for _, bad := range [][]string{{"-f", "%1"}, {"-z"}, {"-p", "done_pid", "%1"}} {
-		if _, _, err := ParseWaitArgs(bad, true); err == nil {
+		if _, err := ParseWaitArgs(bad, true); err == nil {
 			t.Fatalf("expected ParseWaitArgs(%v) to reject unsupported/malformed option", bad)
 		}
 	}
 	// Malformed expiry rejected.
 	for _, badExp := range []string{"banana", "-5s", "0s", "0d", ""} {
-		if _, _, err := ParseSubscribeArgs([]string{"--expires", badExp, "$db/records.db", "SELECT 1 FROM items"}); err == nil {
+		if _, err := ParseSubscribeArgs([]string{"--expires", badExp, "$db/records.db", "SELECT 1 FROM items"}); err == nil {
 			t.Fatalf("expected ParseSubscribeArgs(--expires %q) to reject malformed expiry", badExp)
 		}
 	}
 	// Valid expiry accepted.
 	for _, goodExp := range []string{"30m", "2d", "2026-12-31T00:00:00Z"} {
-		if _, _, err := ParseSubscribeArgs([]string{"--expires", goodExp, "$db/records.db", "SELECT 1 FROM items"}); err != nil {
+		if _, err := ParseSubscribeArgs([]string{"--expires", goodExp, "$db/records.db", "SELECT 1 FROM items"}); err != nil {
 			t.Fatalf("expected ParseSubscribeArgs(--expires %q) to accept valid expiry, got %v", goodExp, err)
 		}
 	}

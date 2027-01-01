@@ -130,8 +130,8 @@ func checkTemporalFunc(fn FuncCallExpr, rc *refusalCollector) {
 	}
 }
 
-// maxGeneratedTimes is how many times of day one calendar statement may name.
-const maxGeneratedTimes = 8
+// MaxGeneratedTimes is how many times of day one calendar statement may name.
+const MaxGeneratedTimes = 8
 
 // checkBranchCalendar admits an occurrence statement that names its times of
 // day and at most one zone. SQLite applies every other condition to the
@@ -158,7 +158,7 @@ func checkBranchCalendar(req AnalyzeRequest, br *SelectBranch, aliases map[strin
 				}
 			}
 		}
-		if len(times) == 0 || len(times) > maxGeneratedTimes {
+		if len(times) == 0 || len(times) > MaxGeneratedTimes {
 			rc.add(Refusal{Reason: RefusalTimeShape, Relation: rel, Column: "time"})
 		}
 		if len(zones) > 1 {

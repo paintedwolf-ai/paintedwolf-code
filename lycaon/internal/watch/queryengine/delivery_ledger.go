@@ -270,22 +270,22 @@ func (a *SQLDeliveryArbiter) RegisterWaiter(handle string) (<-chan struct{}, fun
 	}
 }
 
-// Drained reports whether the subscription that caller has under handle ended
-// and owes nothing more. A subscription ends in the transaction of its last
+// Drained returns why the subscription that caller has under handle ended, when
+// it ended and owes nothing more, or else nothing. A subscription ends in the transaction of its last
 // fire, so one read decides. ErrAuthorityUnavailable says that caller has none,
 // also once its session was deleted.
-func (a *SQLDeliveryArbiter) Drained(ctx context.Context, handle string, caller RouteContext) (drained bool, err error) {
+func (a *SQLDeliveryArbiter) Drained(ctx context.Context, handle string, caller RouteContext) (end TerminalReason, err error) {
 	err = a.db.QueryRowContext(ctx, `
-SELECT state = 'terminal' AND NOT EXISTS (
+SELECT CASE WHEN state = 'terminal' AND NOT EXISTS (
     SELECT 1 FROM watch_query_deliveries fire WHERE fire.watch_id = sub.watch_id AND fire.shown_at IS NULL
       AND fire.presentation_id NOT IN (SELECT presentation_id FROM watch_fires_with_job)
-)
+) THEN terminal_reason ELSE '' END
 FROM watch_query_subscriptions sub
-WHERE handle = ?1 AND session_id = ?2 AND owner_id = ?3`, handle, caller.SessionID, caller.OwnerID).Scan(&drained)
+WHERE handle = ?1 AND session_id = ?2 AND owner_id = ?3`, handle, caller.SessionID, caller.OwnerID).Scan(&end)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, ErrAuthorityUnavailable
+		return "", ErrAuthorityUnavailable
 	}
-	return drained, err
+	return end, err
 }
 
 // LookAgain wakes the waits on handle.

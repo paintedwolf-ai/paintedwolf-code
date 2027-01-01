@@ -418,26 +418,26 @@ func TestDueTimeIsTheFirstChangeOfAComparison(t *testing.T) {
 }
 
 func TestBuiltinParsing(t *testing.T) {
-	b, ref, err := ParseWaitArgs([]string{"-n", "12", "34"}, true)
-	if err != nil || ref != nil || b.Kind != BuiltinBashJobWait || !b.WaitNext || len(b.JobIDs) != 2 {
+	b, err := ParseWaitArgs([]string{"-n", "12", "34"}, true)
+	if err != nil || b.Kind != BuiltinBashJobWait || !b.WaitNext || len(b.JobIDs) != 2 {
 		t.Fatalf("ParseWaitArgs bash -n: %+v ref=%+v err=%v", b, ref, err)
 	}
 
 	// Query wait with typed --param
-	q, ref, err := ParseWaitArgs([]string{"--param", "1", "$db/records.db", "SELECT count(*) FROM tasks WHERE kind = 'worker' HAVING count(*) >= ?"}, true)
-	if err != nil || ref != nil || q.Kind != BuiltinQueryWait || len(q.Params) != 1 || q.Params[0].Type != sqlshape.ParamInteger {
+	q, err := ParseWaitArgs([]string{"--param", "1", "$db/records.db", "SELECT count(*) FROM tasks WHERE kind = 'worker' HAVING count(*) >= ?"}, true)
+	if err != nil || q.Kind != BuiltinQueryWait || len(q.Params) != 1 || q.Params[0].Type != sqlshape.ParamInteger {
 		t.Fatalf("ParseWaitArgs query: %+v ref=%+v err=%v", q, ref, err)
 	}
 
 	for on, valid := range map[string]bool{"added,became_empty": true, "adde": false} {
-		if _, _, err := ParseWaitArgs([]string{"--change", "--on", on, "$db/records.db", "SELECT 1"}, true); (err == nil) != valid {
+		if _, err := ParseWaitArgs([]string{"--change", "--on", on, "$db/records.db", "SELECT 1"}, true); (err == nil) != valid {
 			t.Errorf("--on %s: %v", on, err)
 		}
 	}
 
 	// A flag of another mode would have no effect.
 	for _, flags := range [][]string{{"--on", "added"}, {"--key", "id"}, {"--since", "start"}, {"--new", "--key", "id"}, {"--change", "--since", "open"}} {
-		if parsed, _, err := ParseWaitArgs(append(flags, "$db/records.db", "SELECT 1"), true); err == nil {
+		if parsed, err := ParseWaitArgs(append(flags, "$db/records.db", "SELECT 1"), true); err == nil {
 			t.Errorf("%v gives %+v", flags, parsed)
 		}
 	}

@@ -37,11 +37,11 @@ var sessionBuiltins = map[string]func(sessionPorts, toolcontract.CommandSpecific
 	"ps": func(ports sessionPorts, spec toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
 		return psBuiltin(ports.jobs, spec)
 	},
-	"wait": func(ports sessionPorts, _ toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
-		return waitBuiltin(ports.jobs, ports.watches, ports.maxSleep)
+	"wait": func(ports sessionPorts, spec toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
+		return waitBuiltin(ports.jobs, ports.watches, ports.maxSleep, spec)
 	},
-	"subscribe": func(ports sessionPorts, _ toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
-		return subscribeBuiltin(ports.watches)
+	"subscribe": func(ports sessionPorts, spec toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
+		return subscribeBuiltin(ports.watches, spec)
 	},
 	"timeout": func(ports sessionPorts, spec toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
 		return timeoutBuiltin(spec, ports.clock)
