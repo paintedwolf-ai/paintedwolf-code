@@ -190,7 +190,7 @@ WHERE turn_attempts.status = 'running' AND turn_attempts.phase = 'finalizing' AN
 -- name: ListAnsweredTurns :many
 SELECT turn.session_id, turn.id AS turn_id, attempt.id AS attempt_id,
        CAST(COALESCE(json_extract(attempt.checkpoint_json, '$.final_output_id'), '') AS TEXT) AS output_id,
-       CAST(COALESCE(json_extract(attempt.checkpoint_json, '$.result.message_id'), '') AS TEXT) AS message_id
+       CAST(COALESCE(json_extract(attempt.checkpoint_json, '$.result.MessageID'), '') AS TEXT) AS message_id
 FROM session_turn_heads head
 JOIN turns turn ON turn.id = head.turn_id
 JOIN turn_attempts attempt ON attempt.id = turn.active_attempt_id

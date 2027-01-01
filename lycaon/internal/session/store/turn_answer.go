@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -24,13 +25,9 @@ type AnsweredTurn struct {
 }
 
 type finalizingCheckpoint struct {
-	FinalOutputID string            `json:"final_output_id,omitempty"`
-	Result        *finalizingResult `json:"result,omitempty"`
-	CloseoutOpen  bool              `json:"closeout_open,omitempty"`
-}
-
-type finalizingResult struct {
-	MessageID string `json:"message_id"`
+	FinalOutputID string               `json:"final_output_id,omitempty"`
+	Result        *promptresult.Result `json:"result,omitempty"`
+	CloseoutOpen  bool                 `json:"closeout_open,omitempty"`
 }
 
 // FinalizingCheckpoint is what a restart finishes a turn from.
@@ -41,7 +38,7 @@ func FinalizingCheckpoint(messageID, finalOutputID string) (string, error) {
 func encodeFinalizing(messageID, finalOutputID string, closeoutOpen bool) (string, error) {
 	checkpoint := finalizingCheckpoint{FinalOutputID: strings.TrimSpace(finalOutputID), CloseoutOpen: closeoutOpen}
 	if messageID = strings.TrimSpace(messageID); messageID != "" {
-		checkpoint.Result = &finalizingResult{MessageID: messageID}
+		checkpoint.Result = &promptresult.Result{MessageID: messageID}
 	}
 	raw, err := json.Marshal(checkpoint)
 	if err != nil {
