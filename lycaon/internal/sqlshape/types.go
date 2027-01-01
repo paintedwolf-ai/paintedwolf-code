@@ -145,12 +145,12 @@ const (
 	// RefusalSubqueryRows refuses a subquery used as one value that can have several rows.
 	RefusalSubqueryRows RefusalReason = "subquery_rows"
 	// RefusalUnreadRows refuses a statement whose rows cannot be read here.
-	RefusalUnreadRows RefusalReason = "unread_rows"
-	RefusalUnprovable            RefusalReason = "unprovable"
-	RefusalNondeterministic      RefusalReason = "nondeterministic"
-	RefusalUnstableOrder         RefusalReason = "unstable_order"
-	RefusalTransitionKey         RefusalReason = "transition_key"
-	RefusalBudget                RefusalReason = "budget"
+	RefusalUnreadRows       RefusalReason = "unread_rows"
+	RefusalUnprovable       RefusalReason = "unprovable"
+	RefusalNondeterministic RefusalReason = "nondeterministic"
+	RefusalUnstableOrder    RefusalReason = "unstable_order"
+	RefusalTransitionKey    RefusalReason = "transition_key"
+	RefusalBudget           RefusalReason = "budget"
 	// RefusalRecordsUnavailable refuses a query whose records the host cannot
 	// read now.
 	RefusalRecordsUnavailable RefusalReason = "records_unavailable"
