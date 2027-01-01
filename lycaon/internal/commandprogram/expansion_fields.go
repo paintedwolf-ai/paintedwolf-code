@@ -61,7 +61,7 @@ func (a *fieldAssembly) split(text string) error {
 			continue
 		}
 		if i > start {
-			if err := a.add(text[start:i], false); err != nil {
+			if err := a.add(text[start:i], HoldsSecretMark(text[start:i])); err != nil {
 				return err
 			}
 		}

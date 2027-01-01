@@ -2,9 +2,9 @@ package commandprogram
 
 import (
 	"context"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // controlFlow evaluates compound branching and loop statements on behalf of a frame.
@@ -169,10 +169,14 @@ func (cf controlFlow) caseStatement(ctx context.Context, s commandsurface.Statem
 	if prevented || err != nil {
 		return signal{}, err
 	}
-	if toolcontract.SecretReferenceTokenPattern.MatchString(subject) {
-		return signal{}, f.expansionRefusal(ctx, s.SyntaxLocation, opaqueSecretError(s.Span, "", "compare"))
+	if HoldsSecretMark(subject) {
+		for _, item := range c.Items {
+			if slices.ContainsFunc(item.Patterns, statesPattern) {
+				return signal{}, f.expansionRefusal(ctx, s.SyntaxLocation, opaqueSecretError(s.Span, "", "pattern"))
+			}
+		}
 	}
-	patterns := f.predicates().Patterns
+	predicates := f.predicates()
 	for _, item := range c.Items {
 		for _, word := range item.Patterns {
 			var value PredicateValue
@@ -184,7 +188,10 @@ func (cf controlFlow) caseStatement(ctx context.Context, s commandsurface.Statem
 			if prevented || err != nil {
 				return signal{}, err
 			}
-			matched, err := patterns.MatchPredicate(ctx, "glob", subject, value)
+			matched, err := predicates.equalText(ctx, subject, value, true)
+			if stop, stopped := f.unanswered(ctx, item.SyntaxLocation, err); stopped {
+				return signal{}, stop
+			}
 			if err != nil {
 				return signal{}, f.stateRefusal(ctx, item.SyntaxLocation, err)
 			}

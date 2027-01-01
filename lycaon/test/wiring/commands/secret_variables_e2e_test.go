@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -59,8 +60,16 @@ func runWithCreatedSecret(t *testing.T, name, variable, scope string, build func
 		}
 		card := pending[0]
 		res.cards = append(res.cards, card.ToolApproval.ToolCallID)
-		_, err = run.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(owner, run.session, card.ID, card.ToolApproval.Plan.RecommendedOptionID)
-		testutil.FailErr(t, "approve card", err)
+		secret := slices.Contains(card.ToolApproval.Plan.Reasons, wire.GateSecretOutbound)
+		if secret {
+			res.secretCards++
+		}
+		if secret && run.decline {
+			_, err = run.h.Sessions.Checkpoints.ResolveCheckpoint(owner, run.session, card.ID, kind, &hitl.DecisionResult{Approved: false}, nil)
+		} else {
+			_, err = run.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(owner, run.session, card.ID, card.ToolApproval.Plan.RecommendedOptionID)
+		}
+		testutil.FailErr(t, "answer card", err)
 	}
 
 	messages, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)
@@ -84,24 +93,22 @@ func TestSecretVariables_Card03(t *testing.T) {
 			return []wiring.CitableStep{
 				{Tool: "command", Args: map[string]any{"command": `curl -s -u admin:"$GRAFANA_PASS" ` + target + "/"}},
 				{Tool: "command", Args: map[string]any{"command": `Y="admin:$GRAFANA_PASS"; curl -s -u "$Y" ` + target + "/"}},
-				{Tool: "command", Args: map[string]any{"command": `IFS=:-; curl -s -u admin:$GRAFANA_PASS ` + target + "/"}},
 				{Tool: "command", Args: map[string]any{"command": `curl -s -H "Authorization: Bearer $GRAFANA_PASS" ` + target + "/"}},
 			}
 		})
 		if meta.Variable != "GRAFANA_PASS" {
 			t.Fatalf("meta.Variable = %q, want GRAFANA_PASS", meta.Variable)
 		}
-		if len(res.seen) != 4 {
-			t.Fatalf("expected 4 authenticated deliveries, got %d (%q); toolText=%q", len(res.seen), res.seen, res.toolText)
+		if len(res.seen) != 3 {
+			t.Fatalf("expected 3 authenticated deliveries, got %d (%q); toolText=%q", len(res.seen), res.seen, res.toolText)
 		}
 		if res.seen[0] != "Basic(decoded) admin:"+sinkSentinel ||
 			res.seen[1] != "Basic(decoded) admin:"+sinkSentinel ||
-			res.seen[2] != "Basic(decoded) admin:"+sinkSentinel ||
-			res.seen[3] != "Bearer "+sinkSentinel {
+			res.seen[2] != "Bearer "+sinkSentinel {
 			t.Fatalf("unexpected deliveries: %q", res.seen)
 		}
-		if res.useCount != 4 {
-			t.Fatalf("expected 4 recorded uses, got %d", res.useCount)
+		if res.useCount != 3 {
+			t.Fatalf("expected 3 recorded uses, got %d", res.useCount)
 		}
 		if res.sentinelLeaks {
 			t.Fatal("secret value leaked into transcript")
@@ -135,7 +142,8 @@ func TestSecretVariables_Card03(t *testing.T) {
 			{"pattern", `echo "${GRAFANA_PASS%:*}"`},
 			{"case", `echo "${GRAFANA_PASS^^}"`},
 			{"compare", `[[ "$GRAFANA_PASS" == *secret* ]] && echo yes`},
-			{"case_stmt", `case "$GRAFANA_PASS" in *) echo yes;; esac`},
+			{"case_stmt", `case "$GRAFANA_PASS" in s*) echo yes;; esac`},
+			{"word_split", `IFS=:-; echo admin:$GRAFANA_PASS`},
 			{"arithmetic", `echo "$((GRAFANA_PASS + 1))"`},
 			{"array_subscript", `arr=(a b); echo "${arr[$GRAFANA_PASS]}"`},
 			{"array_assign_subscript", `arr[$GRAFANA_PASS]=x`},
