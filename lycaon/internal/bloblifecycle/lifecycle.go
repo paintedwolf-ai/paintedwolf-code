@@ -49,6 +49,9 @@ func TryReclaim(dataDir string) (release func(), ok bool) {
 	return l.bodies.Unlock, true
 }
 
-// Folders orders the move or removal of a whole folder against the archives that read it. No
-// publication refers to such a folder any more, so none waits for it.
+// Folders orders the move or removal of a whole folder, and the collection of retained Git objects,
+// against the archives that read them. No publication refers to what is removed: the folders are
+// those of deleted projects, drafts and chats, and a worker's checkpoints are stored beside them
+// under worker-recovery or worker-branches, never inside. Whoever holds it may begin a database
+// transaction, so nobody asks for it inside one.
 func Folders(dataDir string) *sync.RWMutex { return &forDevice(dataDir).folders }

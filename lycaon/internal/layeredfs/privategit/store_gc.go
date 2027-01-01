@@ -72,17 +72,15 @@ func (s *RetainedObjectStore) HasObject(oid string) bool {
 }
 
 // CollectGarbage removes unreferenced loose objects and packfiles from the retained store
-// while preserving every object and pack reachable from any active lease. While something publishes
-// it removes nothing.
+// while preserving every object and pack reachable from any active lease. It waits for the archives
+// that read the store. An object is imported before its lease is written, so no import may be under way.
 func (s *RetainedObjectStore) CollectGarbage(ctx context.Context) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	release, ok := bloblifecycle.TryReclaim(storeLifecycleDataDir(s.rootDir))
-	if !ok {
-		return 0, nil
-	}
-	defer release()
+	folders := bloblifecycle.Folders(storeLifecycleDataDir(s.rootDir))
+	folders.Lock()
+	defer folders.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
