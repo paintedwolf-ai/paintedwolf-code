@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -92,7 +91,7 @@ func TestHostClosingDraftScopesEvidenceHandlesLookupFailureAndUsesStoredProgress
 					ToolCalls: []api.ToolCall{
 						{
 							ID:   "up-refused",
-							Name: toolcontract.ToolUpdateProgress,
+							Name: "update_progress",
 							Args: map[string]any{
 								"replace": []any{
 									map[string]any{"label": "Refused history edit", "state": "done"},
@@ -138,7 +137,7 @@ func TestHostClosingDraftScopesEvidenceHandlesLookupFailureAndUsesStoredProgress
 					ToolCalls: []api.ToolCall{
 						{
 							ID:   "up-1",
-							Name: toolcontract.ToolUpdateProgress,
+							Name: "update_progress",
 							Args: map[string]any{"content": "- [ ] Stale history checklist"},
 						},
 					},

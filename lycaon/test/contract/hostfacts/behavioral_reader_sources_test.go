@@ -60,7 +60,6 @@ var readerScalarBehavioralFamily = map[string]string{
 	"execution_mode":                      "derived_capability",
 	"command_on_floor":                    "derived_capability",
 	"has_file_tools":                      "derived_capability",
-	"recall_may_widen":                    "derived_capability",
 	"can_orient":                          "derived_capability",
 	"can_ask_user_secret":                 "derived_capability",
 	"can_name_secret_variable":            "derived_capability",
@@ -310,8 +309,6 @@ func TestReaderBehavioralCoverageReconcilesAllDeclaredScalarsAndFamilies(t *test
 	// Independent cross-role behavioral assertions.
 	assertScalar(t, "coordinator", coordVars, prompts.ReaderFactIsCoordinator, true)
 	assertScalar(t, "worker", workerVars, prompts.ReaderFactIsCoordinator, false)
-	assertScalar(t, "coordinator", coordVars, prompts.ReaderFactRecallMayWiden, true)
-	assertScalar(t, "worker", workerVars, prompts.ReaderFactRecallMayWiden, false)
 	for _, role := range []prompts.TurnProjection{
 		{ProfileID: prompts.CoordinatorProfileID, SurfaceID: exp.surfaceID, Declared: true},
 		{ProfileID: "explore_readonly", Declared: true},

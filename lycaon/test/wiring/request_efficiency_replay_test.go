@@ -755,7 +755,7 @@ waitPark:
 	if len(validBeforeClose.Continuation.Summary.Facts) != 8 {
 		t.Fatalf("durable continuation facts = %d, want 8", len(validBeforeClose.Continuation.Summary.Facts))
 	}
-	verifyDerivedRecentSeededSourceRecall(t, h, ownerCtx, sess, workspace, validBeforeClose.Continuation)
+	verifyDerivedRecentSeededSourceRecall(t, h, ownerCtx, sess, validBeforeClose.Continuation)
 	testutil.FailErr(t, "close initial host", h.Close())
 
 	reopen1 := BuildForTestAt(t, storeDir, WithLLMClient(client))

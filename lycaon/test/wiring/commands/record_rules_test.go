@@ -52,17 +52,15 @@ var recordRows = map[string]recordRow{
 
 // rowsOnly names the released tools that only their rows stand for now. Saved
 // rules for them still hold.
-var rowsOnly = []string{"handoff_reserve", "handoff_release"}
+var rowsOnly = []string{"handoff_reserve", "handoff_release", "update_progress", "record_finding"}
 
 // toolCalls gives the calls that the rows stand for. It is no variable, because
 // this binary also runs as the SSH helper of a confined command, where preparing
 // a task call would write the configuration folder.
 func toolCalls() map[string]map[string]any {
 	return map[string]map[string]any{
-		toolcontract.ToolUpdateProgress: {"update": []any{map[string]any{"id": "p1", "state": "done"}}},
-		toolcontract.ToolRecordFinding:  {"summary": "The notes have two lines.", "ref": "notes.txt"},
-		toolcontract.ToolWorkerCancel:   {"worker": "helper"},
-		toolcontract.ToolTask:           wiring.TaskToolArgs("path-explorer", "Read the notes"),
+		toolcontract.ToolWorkerCancel: {"worker": "helper"},
+		toolcontract.ToolTask:         wiring.TaskToolArgs("path-explorer", "Read the notes"),
 	}
 }
 
