@@ -37,7 +37,6 @@ var (
 	AskUserSecretMetadataRequired               = Code{"ASK_USER_SECRET_METADATA_REQUIRED", api.ToolResultUiVisibilityBenign}
 	BackgroundCapReached                        = Code{"BACKGROUND_CAP_REACHED", api.ToolResultUiVisibilityBenign}
 	BackgroundHandleNotFound                    = Code{"BACKGROUND_HANDLE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
-	BackgroundHandleRequired                    = Code{"BACKGROUND_HANDLE_REQUIRED", api.ToolResultUiVisibilityBenign}
 	BrowserEngineUnavailable                    = Code{"BROWSER_ENGINE_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	BrowserUnavailable                          = Code{"BROWSER_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	CaptureActionFailed                         = Code{"CAPTURE_ACTION_FAILED", api.ToolResultUiVisibilityBenign}
@@ -605,7 +604,6 @@ var (
 	VideoNotFound                               = Code{"VIDEO_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	VideoUndecodable                            = Code{"VIDEO_UNDECODABLE", api.ToolResultUiVisibilityBenign}
 	VideoWindowInvalid                          = Code{"VIDEO_WINDOW_INVALID", api.ToolResultUiVisibilityBenign}
-	WaitConditionNotAllowed                     = Code{"WAIT_CONDITION_NOT_ALLOWED", api.ToolResultUiVisibilityBenign}
 	WaitHandleDrained                           = Code{"WAIT_HANDLE_DRAINED", api.ToolResultUiVisibilityBenign}
 	WaitHiddenText                              = Code{"WAIT_HIDDEN_TEXT", api.ToolResultUiVisibilityBenign}
 	WaitProbeSecretUnsupported                  = Code{"WAIT_PROBE_SECRET_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
@@ -620,7 +618,6 @@ var (
 	WatchRepeatUnsupported                      = Code{"WATCH_REPEAT_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	WatchResultUnreadable                       = Code{"WATCH_RESULT_UNREADABLE", api.ToolResultUiVisibilityBenign}
 	WatchSubscriptionsFull                      = Code{"WATCH_SUBSCRIPTIONS_FULL", api.ToolResultUiVisibilityBenign}
-	WatchTerminal                               = Code{"WATCH_TERMINAL", api.ToolResultUiVisibilityBenign}
 	WatchWakeNotAllowed                         = Code{"WATCH_WAKE_NOT_ALLOWED", api.ToolResultUiVisibilityBenign}
 	WeakCredentialLiteral                       = Code{"WEAK_CREDENTIAL_LITERAL", api.ToolResultUiVisibilityBenign}
 	WebSearchDisabled                           = Code{"WEB_SEARCH_DISABLED", api.ToolResultUiVisibilityBenign}

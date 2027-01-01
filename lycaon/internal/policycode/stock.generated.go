@@ -734,7 +734,6 @@ var stock = map[string]Code{
 	"WATCH_REPEAT_UNSUPPORTED":                         {"WATCH_REPEAT_UNSUPPORTED", api.ToolResultUiVisibilityBenign},
 	"WATCH_RESULT_UNREADABLE":                          {"WATCH_RESULT_UNREADABLE", api.ToolResultUiVisibilityBenign},
 	"WATCH_SUBSCRIPTIONS_FULL":                         {"WATCH_SUBSCRIPTIONS_FULL", api.ToolResultUiVisibilityBenign},
-	"WATCH_TERMINAL":                                   {"WATCH_TERMINAL", api.ToolResultUiVisibilityBenign},
 	"WATCH_WAKE_NOT_ALLOWED":                           {"WATCH_WAKE_NOT_ALLOWED", api.ToolResultUiVisibilityBenign},
 	"WEAK_CREDENTIAL_LITERAL":                          {"WEAK_CREDENTIAL_LITERAL", api.ToolResultUiVisibilityBenign},
 	"WEB_SEARCH_DISABLED":                              {"WEB_SEARCH_DISABLED", api.ToolResultUiVisibilityBenign},

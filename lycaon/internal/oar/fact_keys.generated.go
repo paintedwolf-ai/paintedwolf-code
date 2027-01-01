@@ -81,7 +81,6 @@ var (
 	KeyCallRunUnknown                           = NewFactKey[bool]("paintedwolf.call_run_unknown", oarcore.TypeBool)
 	KeyCanCapturePage                           = NewFactKey[bool]("paintedwolf.can_capture_page", oarcore.TypeBool)
 	KeyCanCommand                               = NewFactKey[bool]("paintedwolf.can_command", oarcore.TypeBool)
-	KeyCanCommandOutput                         = NewFactKey[bool]("paintedwolf.can_command_output", oarcore.TypeBool)
 	KeyCanFetchURL                              = NewFactKey[bool]("paintedwolf.can_fetch_url", oarcore.TypeBool)
 	KeyCanFind                                  = NewFactKey[bool]("paintedwolf.can_find", oarcore.TypeBool)
 	KeyCanGrep                                  = NewFactKey[bool]("paintedwolf.can_grep", oarcore.TypeBool)
@@ -103,7 +102,6 @@ var (
 	KeyCanTerminalOpen                          = NewFactKey[bool]("paintedwolf.can_terminal_open", oarcore.TypeBool)
 	KeyCanTerminalRead                          = NewFactKey[bool]("paintedwolf.can_terminal_read", oarcore.TypeBool)
 	KeyCanViewImage                             = NewFactKey[bool]("paintedwolf.can_view_image", oarcore.TypeBool)
-	KeyCanWait                                  = NewFactKey[bool]("paintedwolf.can_wait", oarcore.TypeBool)
 	KeyCanWorkflowAdvance                       = NewFactKey[bool]("paintedwolf.can_workflow_advance", oarcore.TypeBool)
 	KeyCanWrite                                 = NewFactKey[bool]("paintedwolf.can_write", oarcore.TypeBool)
 	KeyCap                                      = NewFactKey[string]("paintedwolf.cap", oarcore.TypeString)
@@ -1056,7 +1054,6 @@ var (
 	KeyViewportMaxEdge                          = NewFactKey[int64]("paintedwolf.viewport_max_edge", oarcore.TypeInt)
 	KeyViewportMinEdge                          = NewFactKey[int64]("paintedwolf.viewport_min_edge", oarcore.TypeInt)
 	KeyViewportWidth                            = NewFactKey[int64]("paintedwolf.viewport_width", oarcore.TypeInt)
-	KeyWaitAllowedConditions                    = NewFactKey[[]string]("paintedwolf.wait_allowed_conditions", oarcore.TypeListString)
 	KeyWaitReached                              = NewFactKey[bool]("paintedwolf.wait_reached", oarcore.TypeBool)
 	KeyWatchColumn                              = NewFactKey[string]("paintedwolf.watch_column", oarcore.TypeString)
 	KeyWatchEnd                                 = NewFactKey[string]("paintedwolf.watch_end", oarcore.TypeString)
@@ -1109,7 +1106,6 @@ var (
 var generatedCanCallFactKeys = map[string]FactKey[bool]{
 	"can_capture_page":     KeyCanCapturePage,
 	"can_command":          KeyCanCommand,
-	"can_command_output":   KeyCanCommandOutput,
 	"can_fetch_url":        KeyCanFetchURL,
 	"can_find":             KeyCanFind,
 	"can_grep":             KeyCanGrep,
@@ -1131,7 +1127,6 @@ var generatedCanCallFactKeys = map[string]FactKey[bool]{
 	"can_terminal_open":    KeyCanTerminalOpen,
 	"can_terminal_read":    KeyCanTerminalRead,
 	"can_view_image":       KeyCanViewImage,
-	"can_wait":             KeyCanWait,
 	"can_workflow_advance": KeyCanWorkflowAdvance,
 	"can_write":            KeyCanWrite,
 }

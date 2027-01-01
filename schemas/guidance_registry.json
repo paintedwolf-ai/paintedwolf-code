@@ -151,16 +151,10 @@
       "summary": "This session's background-process capacity is full{% if paintedwolf.background_limit_known %} (limit {{ paintedwolf.background_limit }}){% endif %}."
     },
     "BACKGROUND_HANDLE_NOT_FOUND": {
-      "branch_instruction": "Resolve the intended job identity before polling or stopping it",
+      "branch_instruction": "Find out which job is meant before reading or stopping it",
       "category": "recoverable",
       "emit": "guard:tool",
       "summary": "Handle {{ paintedwolf.handle }} is unavailable to {{ tool }}. Running in this session: {{ paintedwolf.open_handles }}."
-    },
-    "BACKGROUND_HANDLE_REQUIRED": {
-      "branch_instruction": "Supply the intended returned handle, or use the completed result",
-      "category": "recoverable",
-      "emit": "guard:tool",
-      "summary": "{{ tool }} requires a handle."
     },
     "BROWSER_ENGINE_UNAVAILABLE": {
       "branch_instruction": "Report the missing browser prerequisite without claiming the page was tested or starting an unrelated server.",
@@ -533,7 +527,7 @@
     "COMMAND_OUTPUT_NO_LIVE_JOB": {
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "No live command job exists in this session, so handle {{ paintedwolf.handle }} cannot be polled or stopped."
+      "summary": "No live command job exists in this session, so handle {{ paintedwolf.handle }} cannot be waited for or stopped."
     },
     "COMMAND_PLAN_INVALID": {
       "category": "recoverable",
@@ -894,13 +888,13 @@
       "summary": "{{ paintedwolf.fruitless_search_run }} consecutive {{ tool }} searches for `{{ paintedwolf.pattern }}` returned nothing — if the scope was searched, that is the answer: nothing matched"
     },
     "DOOM_LOOP_REPEAT": {
-      "branch_instruction": "{% if paintedwolf.handle %}Wait on handle `{{ paintedwolf.handle }}`; after wake, continue from its terminal envelope or the last returned `next_cursor`. {% else %}{% if paintedwolf.worker_leg %}A partial leg with cited evidence is a result; more calls against this block are not.{% else %}Resume the current next action. {% if paintedwolf.code %}Correct the arguments or complete the named prerequisite before retrying.{% else %}Reuse the completed result. If all work is complete, send the final answer with no tool calls.{% endif %} {% endif %}{% endif %}",
+      "branch_instruction": "{% if paintedwolf.handle %}Wait on handle `{{ paintedwolf.handle }}`; its result then says how it ended. {% else %}{% if paintedwolf.worker_leg %}A partial leg with cited evidence is a result; more calls against this block are not.{% else %}Resume the current next action. {% if paintedwolf.code %}Correct the arguments or complete the named prerequisite before retrying.{% else %}Reuse the completed result. If all work is complete, send the final answer with no tool calls.{% endif %} {% endif %}{% endif %}",
       "category": "recoverable",
       "emit": "guard:doom_loop",
       "summary": "Identical {{ tool }} call blocked{% if paintedwolf.code %} — the previous attempts all rejected with Code: {{ paintedwolf.code }}, so unchanged retries remain blocked{% else %} after {{ paintedwolf.count }} repeats{% endif %}."
     },
     "DOOM_LOOP_REPEAT_WARN": {
-      "branch_instruction": "{% if paintedwolf.handle %}Wait on the existing process handle; do not reuse the previous output cursor. {% else %}Reuse existing evidence and resume the current next action. If that action is the active Phase exit, follow its structured `Code:` remedy and resubmit corrected arguments. Do not vary arguments merely to evade the repeat guard. {% if paintedwolf.worker_leg %}If that action is no longer reachable, finish the leg with `leg_status: partial` rather than spending the remaining rounds here.{% endif %}{% endif %}",
+      "branch_instruction": "{% if paintedwolf.handle %}Wait on the existing process handle; do not read the same output again. {% else %}Reuse existing evidence and resume the current next action. If that action is the active Phase exit, follow its structured `Code:` remedy and resubmit corrected arguments. Do not vary arguments merely to evade the repeat guard. {% if paintedwolf.worker_leg %}If that action is no longer reachable, finish the leg with `leg_status: partial` rather than spending the remaining rounds here.{% endif %}{% endif %}",
       "category": "expected_behavior",
       "emit": "guard:doom_loop",
       "summary": "Identical {{ tool }} call repeated {{ paintedwolf.repeat_count }} times — stop this tool arc and resume the current next action; identical tool+args hard-blocks after {{ paintedwolf.max }} repeats"
@@ -3456,12 +3450,6 @@
       "emit": "guard:view_video",
       "summary": "{{ tool }} was asked for a part of {% if paintedwolf.path %}{{ paintedwolf.path }}{% else %}the video{% endif %} that it does not have."
     },
-    "WAIT_CONDITION_NOT_ALLOWED": {
-      "branch_instruction": "Do not poll through an unrelated tool",
-      "category": "recoverable",
-      "emit": "guard:wait",
-      "summary": "Wait condition {{ paintedwolf.condition }} is unavailable in profile {{ paintedwolf.tool_profile }}."
-    },
     "WAIT_HANDLE_DRAINED": {
       "branch_instruction": "Do not wait on {{ paintedwolf.handle }} again",
       "category": "recoverable",
@@ -3487,10 +3475,10 @@
       "summary": "The `standing_watches` row was refused, because this chat already has the most proposals that can wait for the person. Nothing in this transaction was saved."
     },
     "WATCH_CONDITION_INVALID": {
-      "branch_instruction": "Do not guess field names or pass watch_match into watch",
+      "branch_instruction": "Do not guess a name",
       "category": "recoverable",
       "emit": "guard:watch",
-      "summary": "{{ tool }} rejected invalid field values: {{ paintedwolf.watch_invalid_fields }}."
+      "summary": "These values were refused: {{ paintedwolf.watch_invalid_fields }}."
     },
     "WATCH_DRAFT_DISMISSED": {
       "branch_instruction": "Do not propose the same conditions under another name or prompt",
@@ -3505,7 +3493,7 @@
       "summary": "The `standing_watches` row was refused at {{ paintedwolf.watch_invalid_fields }}: {{ paintedwolf.rejection_reason }}. Nothing in this transaction was saved."
     },
     "WATCH_EXPIRY_INVALID": {
-      "branch_instruction": "Do not pass past, sub-minute, or \u003e30-day expiry timestamps",
+      "branch_instruction": "Do not repeat the same time",
       "category": "recoverable",
       "emit": "guard:watch",
       "summary": "{{ paintedwolf.rejection_reason }}"
@@ -3529,10 +3517,10 @@
       "summary": "The command ended without watching the query."
     },
     "WATCH_REPEAT_UNSUPPORTED": {
-      "branch_instruction": "Do not mark one-shot completion conditions as repeating",
+      "branch_instruction": "Do not ask for more than one match here",
       "category": "recoverable",
       "emit": "guard:watch",
-      "summary": "Cannot set repeat=true when every condition alternative is terminal and cannot recur."
+      "summary": "The watch asks for more than one match, but what it watches can happen only once."
     },
     "WATCH_RESULT_UNREADABLE": {
       "branch_instruction": "Do not take this for a query without changes, and do not subscribe a second time",
@@ -3546,17 +3534,11 @@
       "emit": "guard:watch",
       "summary": "Nothing was started, because this session already watches {{ paintedwolf.maximum }} queries."
     },
-    "WATCH_TERMINAL": {
-      "branch_instruction": "Do not call `watch_control` with `operation=\"set_delivery\"` on an ended watch",
-      "category": "recoverable",
-      "emit": "guard:watch",
-      "summary": "Cannot change delivery on {{ paintedwolf.handle }} because the watch is already in a terminal state."
-    },
     "WATCH_WAKE_NOT_ALLOWED": {
-      "branch_instruction": "Do not request wake on worker watches, repeating timers, or standing drafts",
+      "branch_instruction": "Do not ask for a turn from this watch",
       "category": "recoverable",
       "emit": "guard:watch",
-      "summary": "{{ tool }} cannot set delivery=\"wake\" on this watch."
+      "summary": "This watch may not start a turn when it matches."
     },
     "WEAK_CREDENTIAL_LITERAL": {
       "branch_instruction": "Check whether this value is a credential. Use protected generation or input when needed; continue when the value is ordinary data or an intentionally weak fixture.",
