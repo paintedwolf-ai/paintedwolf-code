@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -62,6 +63,9 @@ func composeWorkerTaskAssignment(
 	}
 	if task.Scope != nil {
 		in.Scope = *task.Scope
+	}
+	if strings.TrimSpace(task.ChildSessionID) == "" {
+		in.HandedOver = worker.HandedOver(task.Files)
 	}
 	if child := strings.TrimSpace(task.ChildSessionID); child != "" {
 		in.RoundInstructions = strings.TrimSpace(task.Prompt)

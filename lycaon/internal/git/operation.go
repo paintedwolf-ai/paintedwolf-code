@@ -289,7 +289,7 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 	if repo.Root != gitrepo.CanonicalDir(root) {
 		return result, operationRefusal(RefusedRepositoryRootRequired)
 	}
-	deferBeforeWorktree := (req.Kind == "checkout" && req.Action == "paths") || (req.Kind == "reset" && req.Mode == "hard")
+	deferBeforeWorktree := req.overwrites()
 	var deferredPrepare func(context.Context) error
 	if deferBeforeWorktree && req.BeforeWorktree != nil {
 		deferredPrepare = req.BeforeWorktree
@@ -611,6 +611,17 @@ func UncommittedPaths(ctx context.Context, dir string) (map[string]bool, error) 
 		}
 	}
 	return out, nil
+}
+
+// UntrackedEntries returns what Git does not track below paths, or anywhere, and
+// with ignored only what it ignores. A folder with nothing tracked in it is one
+// entry and ends with a slash.
+func UntrackedEntries(ctx context.Context, dir string, ignored bool, paths ...string) ([]string, error) {
+	args := []string{"--literal-pathspecs", "ls-files", "--others", "--directory", "-z"}
+	if ignored {
+		args = append(args, "--ignored", "--exclude-standard")
+	}
+	return gitPaths(ctx, dir, append(append(args, "--"), paths...)...)
 }
 
 func gitPaths(ctx context.Context, dir string, args ...string) ([]string, error) {

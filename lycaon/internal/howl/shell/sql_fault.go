@@ -76,11 +76,10 @@ func StatementParameters(err error) (*ParameterError, bool) {
 	return errors.AsType[*ParameterError](err)
 }
 
-// compileError classifies why SQLite did not compile text, and finds the place.
+// compileError adds to a classified failure to compile text what is wrong and where.
 // A name that exists and is withheld was refused before, under its own kind.
-func (s *session) compileError(ctx context.Context, text string, tokens []string, err error) error {
-	classified := prepareError(tokens, err)
-	if form, ok := errors.AsType[*admit.ParameterFormError](err); ok {
+func (s *session) compileError(ctx context.Context, text string, tokens []string, classified error) error {
+	if form, ok := errors.AsType[*admit.ParameterFormError](classified); ok {
 		return classify(Syntax, &ParameterError{Missing: form.Parameter, Unsupported: true})
 	}
 	if kind := Kind(classified); kind != Syntax && kind != UnknownObject && kind != ValueCount {
@@ -105,13 +104,13 @@ func (s *session) compileError(ctx context.Context, text string, tokens []string
 			return classified
 		}
 		if found.Kind == sqlconn.FaultNone {
-			if secret {
-				return classify(UnknownObject, err)
+			if !secret {
+				fault = s.missingName(ctx, tokens)
 			}
-			if fault = s.missingName(ctx, tokens); fault == nil {
-				return classify(UnknownObject, err)
+			if secret || fault == nil {
+				return classify(UnknownObject, classified)
 			}
-			return classify(UnknownObject, errors.Join(fault, err))
+			return classify(UnknownObject, errors.Join(fault, classified))
 		}
 		fault.Kind = usedAs(text[found.Offset+len(found.Token):], found.Token)
 	}
@@ -131,7 +130,7 @@ func (s *session) compileError(ctx context.Context, text string, tokens []string
 	if found.Kind != sqlconn.FaultUse {
 		kind = Syntax
 	}
-	return classify(kind, errors.Join(fault, err))
+	return classify(kind, errors.Join(fault, classified))
 }
 
 func usedAs(rest, token string) SQLFaultKind {
@@ -195,7 +194,8 @@ func clip(text string, end bool) string {
 const maxNameChecks = 100
 
 // missingName finds the table, or the column that a write names, which this view
-// does not have. SQLite gives those errors no place.
+// does not have. SQLite gives those errors no place. It names nothing in a
+// statement with a table that access refuses, so that it tells nothing about one.
 func (s *session) missingName(ctx context.Context, tokens []string) *SQLFaultError {
 	target, tables := namedTables(tokens)
 	checks := 0
@@ -205,6 +205,9 @@ func (s *session) missingName(ctx context.Context, tokens []string) *SQLFaultErr
 	}
 	for _, table := range tables {
 		if !may() {
+			return nil
+		}
+		if s.refuses(ctx, table) {
 			return nil
 		}
 		if lacks, err := sqlconn.LacksTable(s.store.c, table); err == nil && lacks {
@@ -223,6 +226,13 @@ func (s *session) missingName(ctx context.Context, tokens []string) *SQLFaultErr
 		}
 	}
 	return nil
+}
+
+// refuses reports that access to a table is refused.
+func (s *session) refuses(ctx context.Context, table string) bool {
+	_, err := s.store.policy.Compile(ctx, s.store.c, "SELECT 1 FROM "+table, []string{"SELECT"})
+	_, refused := errors.AsType[*admit.Refusal](err)
+	return refused
 }
 
 // namedTables lists the tables that a statement names after the word that

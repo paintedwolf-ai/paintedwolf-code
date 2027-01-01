@@ -126,7 +126,8 @@ func (c *Core) EnumerateChanges(logicalOnly bool) ([]ChangeEntry, error) {
 }
 
 // EnumerateChangesReading is EnumerateChanges that reads only the files whose path in their root reads
-// reports: writes wait meanwhile. Any other file has no SHA256, and counts as changed once it was written.
+// reports: writes wait meanwhile. A file with remembered content is never read. Any other file has no
+// SHA256, and counts as changed once it was written.
 func (c *Core) EnumerateChangesReading(logicalOnly bool, reads func(rel string) bool) ([]ChangeEntry, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -260,7 +261,9 @@ func evaluateNodeLogicalChangeLocked(
 	base BaseCapture,
 	read bool,
 ) (logical, contentChanged, metaChanged bool, sha string, err error) {
-	if read && node.kind == EntryRegular && node.flags.backingName != "" {
+	if node.knownSHA != "" {
+		sha, read = node.knownSHA, true
+	} else if read && node.kind == EntryRegular && node.flags.backingName != "" {
 		sha, err = hashWorkingFileLocked(c, qp, node.flags.backingName, node.flags.backingPath)
 		if err != nil {
 			return false, false, false, "", err

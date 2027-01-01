@@ -125,7 +125,7 @@ func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) e
 		}
 	}
 	_, sequenceKind := sequenceKinds[r.Kind]
-	if len(state.Conflicts) > 0 && !((r.Kind == "merge" || sequenceKind) && r.continuing()) && !r.indexOnly() && !(r.Kind == "reset" && r.Mode == "hard") {
+	if len(state.Conflicts) > 0 && !((r.Kind == "merge" || sequenceKind) && r.continuing()) && !r.indexOnly() && !r.discards() {
 		return operationRefusal(RefusedUnresolvedConflicts, state.Conflicts...)
 	}
 	inProgress, err := sequenceInProgress(repo)
@@ -138,7 +138,7 @@ func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) e
 		if inProgress != r.Kind {
 			return stateRefusal(RefusedNothingInProgress, r.Kind)
 		}
-	case inProgress != "" && !r.indexOnly() && !(r.Kind == "reset" && r.Mode == "hard"):
+	case inProgress != "" && !r.indexOnly() && !r.discards():
 		return stateRefusal(RefusedOperationInProgress, inProgress)
 	}
 	return nil

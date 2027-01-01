@@ -157,7 +157,7 @@ func (r *Reader) openManyLocked(text string) (*ManyStmt, error) {
 	}
 	var plan *admit.Plan
 	err = sqlconn.MeterLimit(r.ctx, s.store.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
-		p, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
+		p, err := s.store.compile(ctx, text, toks)
 		if err != nil {
 			return s.compileError(ctx, text, toks, err)
 		}

@@ -150,7 +150,7 @@ func commandIOFor(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolConte
 	if err != nil {
 		return hostcmd.IOParams{}, err
 	}
-	return CommandIO(ctx, b, tctx, plan, nil, tool)
+	return CommandIO(ctx, b, tctx, plan, tool)
 }
 
 func TestCommandIOInlineReadResolveFailure(t *testing.T) {

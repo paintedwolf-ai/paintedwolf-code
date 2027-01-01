@@ -79,18 +79,12 @@ func (c ConfinedForeground) dispatch(
 	if _, ok := args["terminal_capture"]; ok {
 		return runCommandTerminalCapture(
 			ctx, c.Background, c.FailureTracker, c.Runner, c.Boundary,
-			args, tctx, nil, c.ToolName,
-		)
-	}
-	if _, ok := args["snapshot_capture"]; ok {
-		return runCommandSnapshotCapture(
-			ctx, c.Background, c.FailureTracker, c.Runner, c.Boundary,
-			args, tctx, nil, c.ToolName,
+			args, tctx, c.ToolName,
 		)
 	}
 	return runCommandForeground(
 		ctx, c.Background, c.FailureTracker, c.Runner, c.Boundary, args, tctx,
-		WaitBudget(args), true, nil, nil, c.ToolName,
+		WaitBudget(args), true, c.ToolName,
 	)
 }
 

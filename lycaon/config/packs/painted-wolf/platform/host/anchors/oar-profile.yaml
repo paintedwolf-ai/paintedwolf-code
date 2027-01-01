@@ -895,6 +895,9 @@ host_facts:
  - name: paintedwolf.brief_limit
    type: int
    diagnostic: true
+ - name: paintedwolf.record_columns
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.record_relation
    type: string
    diagnostic: true
@@ -3151,6 +3154,30 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.worker_cancels_round
    type: bool
+   diagnostic: true
+ - name: paintedwolf.handover_not_copyable
+   type: bool
+   observation: The named path is not a file or folder below the scratch folder that can be copied.
+   diagnostic: true
+ - name: paintedwolf.handover_missing
+   type: bool
+   observation: The named scratch path holds no file, folder or link.
+   diagnostic: true
+ - name: paintedwolf.handover_clashes_with
+   type: string
+   observation: The earlier named scratch path whose last name is that of the refused one, apart from upper and lower case.
+   diagnostic: true
+ - name: paintedwolf.handover_review
+   type: bool
+   observation: The worker would review a sealed subject.
+   diagnostic: true
+ - name: paintedwolf.handover_no_space
+   type: bool
+   observation: The disk ran out of space while copying scratch files for a worker.
+   diagnostic: true
+ - name: paintedwolf.handover_path
+   type: string
+   observation: The refused scratch path as the coordinator named it.
    diagnostic: true
  - name: paintedwolf.worker_takes_instructions
    type: bool
