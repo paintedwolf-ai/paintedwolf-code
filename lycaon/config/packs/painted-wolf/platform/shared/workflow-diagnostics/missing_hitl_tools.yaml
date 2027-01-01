@@ -1,5 +1,5 @@
 code: missing_hitl_tools
 message: |
-  Phase {{phase}} implies HITL tools but surface {{surface}} is missing {{tool}}.
+  Phase {{phase}} waits for an answer of the user, but on surface {{surface}} the coordinator cannot ask with {{operation}}.
 replacement: |
-  Add {{tool}} to the resolved surface tools (command, which asks the user, and wait are required when gates/on_enter imply tool-ask or intake).
+  Offer command on surface {{surface}} and grant {{operation}} in the coordinator's tool profile.
