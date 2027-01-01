@@ -16,4 +16,4 @@ fix: "Choose the matching supported response_type from the tool schema. Preserve
 instead: Correct the structured request without downgrading protected input
 x-paintedwolf-scenarios:
   - id: default
-    vars: {"response_type": "unsupported", "session_role": "coordinator", "tool": "ask_user"}
+    vars: {"response_type": "unsupported", "session_role": "coordinator", "tool": "command"}
