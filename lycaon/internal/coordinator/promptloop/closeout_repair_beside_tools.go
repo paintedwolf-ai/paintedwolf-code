@@ -74,7 +74,7 @@ func (l *PromptLoop) applyRepairBesideTools(ctx context.Context, sess *api.Sessi
 	}
 	st.history = append(st.history, report)
 	st.lastAssistantID, st.lastAssistantContent = report.ID, report.Content
-	refused := false
+	var refused bool
 	st.history, _, refused, err = l.Tools.tryRejectNoToolTurn(ctx, sess, st.history, report.Content, read.Draft, surfaceID, st.turnTools, sessionID, report.ID, st, true, nil)
 	if err != nil {
 		return out, err

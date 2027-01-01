@@ -72,7 +72,7 @@ func (m *Service) settleReached(ctx context.Context, sess *api.Session) error {
 		m.noteReached(sess.ID, scopes)
 		return ctx.Err()
 	}
-	m.rememberScopes(sess.ID, jurisdictions(manifest, err))
+	_ = m.rememberScopes(sess.ID, jurisdictions(manifest, err)) // The scope memory keeps the limit.
 	return nil
 }
 

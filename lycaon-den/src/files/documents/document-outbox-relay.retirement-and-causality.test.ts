@@ -59,7 +59,7 @@ describe("document outbox relay ownership and retirement", () => {
     }
   });
 
-  it("preserves fresh successor and same-ID rewritten records on EDITOR_DOCUMENT_NOT_FOUND", async () => {
+  it("keeps records that arrive while the edit of an ended document is delivered", async () => {
     const host = new DocumentFixture("base");
     const outbox = memoryDocumentOutbox();
     const client = stubClient({
@@ -97,18 +97,24 @@ describe("document outbox relay ownership and retirement", () => {
       sessionId: "",
     };
 
-    const failingClient = stubClient({
-      createEditorDocumentSnapshot: vi.fn(async () => {
-        // Both a brand-new successor record and a same-ID rewritten record arrive while snapshot fails.
-        await outbox.commit([rewrittenSameId, freshSuccessor]);
-        throw new LycaonApiError("Missing", 404, "editor_document_not_found");
-      }),
+    const successor = new DocumentFixture("base", { id: "document-2" });
+    const replace = vi.fn(async (_project: string, _id: string, request: { content: string }) => {
+      // Both a brand-new successor record and a same-ID rewritten record arrive while the edit is delivered.
+      await outbox.commit([rewrittenSameId, freshSuccessor]);
+      return successor.replace(request.content);
+    });
+    const endedClient = stubClient({
+      createEditorDocumentSnapshot: vi.fn(async () => { throw new LycaonApiError("Missing", 404, "editor_document_not_found"); }),
+      openEditorDocument: vi.fn(async () => successor.snapshot()),
+      replaceEditorDocument: replace,
+      leaveEditorDocument: vi.fn(async () => undefined),
     });
 
-    await relayDocumentOutbox(host.wire.project_id, failingClient, () => false, outbox, () => false);
+    await relayDocumentOutbox(host.wire.project_id, endedClient, () => false, outbox, () => false);
 
+    expect(successor.text.toString()).toBe("stale edit");
     const remaining = await outbox.read(host.wire.id);
-    // Exact pre-request checkpoint was retired, while both the same-ID rewritten update and fresh successor survived!
+    // The checkpoint read for the delivery was retired; both records that arrived during it survive.
     expect(remaining.some((r) => r.kind === "checkpoint")).toBe(false);
     expect(remaining.find((r) => r.kind === "update" && r.operationId === staleUpdate.operationId)).toEqual(rewrittenSameId);
     expect(remaining.find((r) => r.kind === "update" && r.operationId === "fresh-op-1")).toEqual(freshSuccessor);
@@ -133,6 +139,7 @@ describe("document outbox relay ownership and retirement", () => {
     const foreignRecord: PendingDocumentUpdate = { ...staleUpdate, documentId: "other-doc" };
     await expect(outbox.retireUnchanged(host.wire.id, [staleUpdate, foreignRecord])).rejects.toThrow("one document");
 
+    const successor = new DocumentFixture("base", { id: "document-2" });
     // Simulate a storage failure on first retirement attempt, then an intervening same-ID rewrite
     // right at the deletion boundary on retry.
     const origRetire = outbox.retireUnchanged.bind(outbox);
@@ -151,6 +158,9 @@ describe("document outbox relay ownership and retirement", () => {
       createEditorDocumentSnapshot: vi.fn(async () => {
         throw new LycaonApiError("Missing", 404, "editor_document_not_found");
       }),
+      openEditorDocument: vi.fn(async () => successor.snapshot()),
+      replaceEditorDocument: vi.fn(async (_project: string, _id: string, request: { content: string }) => successor.replace(request.content)),
+      leaveEditorDocument: vi.fn(async () => undefined),
     });
 
     // First attempt fails storage retirement -> attempt state is preserved with backoff (not wiped).
@@ -167,6 +177,9 @@ describe("document outbox relay ownership and retirement", () => {
       createEditorDocumentSnapshot: vi.fn(async () => {
         throw new LycaonApiError("Missing", 404, "editor_document_not_found");
       }),
+      openEditorDocument: vi.fn(async () => successor.snapshot()),
+      replaceEditorDocument: vi.fn(async (_project: string, _id: string, request: { content: string }) => successor.replace(request.content)),
+      leaveEditorDocument: vi.fn(async () => undefined),
     });
     await relayDocumentOutbox(host.wire.project_id, retryClient, () => false, outbox, () => false);
     expect(retireSpy).toHaveBeenCalledTimes(2);
@@ -179,7 +192,7 @@ describe("document outbox relay ownership and retirement", () => {
   it("retries on schedule without manual wake and stops scheduling after disposal", async () => {
     vi.useFakeTimers();
     const calls = vi.fn(() => null);
-    const stop = startDocumentOutboxRelay(calls, () => false);
+    const stop = startDocumentOutboxRelay(calls, { replica: () => undefined, at: () => undefined });
     await vi.advanceTimersByTimeAsync(0);
     expect(calls).toHaveBeenCalledTimes(1);
 

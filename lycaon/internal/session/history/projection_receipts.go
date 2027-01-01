@@ -76,15 +76,15 @@ func snapshotAnchored(rows []api.Message) []modelcall.HistoryAnchoredState {
 		if row.Ord > 0 {
 			after = row.Ord
 		}
-		switch row.RequestAssembly.Role {
-		case requestframe.SkillProcedure, requestframe.SkillPointer:
-			digest, _ := fittedMessageDigest(row)
-			out = append(out, modelcall.HistoryAnchoredState{
-				SourceID: modelcall.MessageSourceID(modelcall.PromptSourceTierHistory, 0, row),
-				AfterOrd: after,
-				Digest:   digest,
-			})
+		if role := row.RequestAssembly.Role; role != requestframe.SkillProcedure && role != requestframe.SkillPointer {
+			continue
 		}
+		digest, _ := fittedMessageDigest(row)
+		out = append(out, modelcall.HistoryAnchoredState{
+			SourceID: modelcall.MessageSourceID(modelcall.PromptSourceTierHistory, 0, row),
+			AfterOrd: after,
+			Digest:   digest,
+		})
 	}
 	return out
 }

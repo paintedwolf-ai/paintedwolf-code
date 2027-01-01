@@ -16,39 +16,50 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// RuledChange is one operand of a command that changes several. To is where it
-// will lie, or "" when it is removed.
+// RuledChange is one file or folder of a command that changes several. To is
+// where it will lie, or "" when it stays where it is or is removed.
 type RuledChange struct {
+	Op   api.SourceChangeOp
 	From projectpaths.Resolved
 	To   string
 	// Whole reports that a folder is taken with everything in it.
 	Whole bool
+	// Before and After are the contents, where the command has them before its
+	// first change.
+	Before, After []byte
 }
 
 // ReviewRuledChanges settles the path rules for every operand of one command
 // before the first of them changes. A rule that denies any file refuses the
 // whole command, and the files of rules that ask go on one card. The returned
 // context has the approved places open.
-func ReviewRuledChanges(ctx context.Context, tc tools.ToolContext, memory *toolcontract.ProgramMemory, op api.SourceChangeOp, changes []RuledChange) (tools.ToolContext, error) {
-	// The places that the command names are open for its own steps, each of
-	// which would ask about them alone. Here they are asked about together. What
-	// a copy reads was settled before the command started.
-	targets := pathrule.Close(tc.Files.PathRules)
-	sources := targets
-	if op == api.SourceChangeOpCreate {
-		sources = tc.Files.ClosedPlaces
+func ReviewRuledChanges(ctx context.Context, tc tools.ToolContext, memory *toolcontract.ProgramMemory, changes []RuledChange) (tools.ToolContext, error) {
+	if len(changes) == 0 || len(tc.Files.PathRules) == 0 {
+		return tc, nil
 	}
-	r := ruledReview{tc: tc, memory: memory, op: op, sources: sources, targets: targets}
+	// The places that the command names are open for its own steps, each of
+	// which would ask about them alone. Here they are asked about together.
+	targets := pathrule.Close(tc.Files.PathRules)
+	r := ruledReview{tc: tc, memory: memory, sources: targets, targets: targets}
 	defer r.release()
+	copies := false
 	for _, change := range changes {
-		info, err := os.Lstat(change.From.Abs)
-		if err != nil {
-			continue // The step for this operand reports it.
+		r.op, r.before, r.after = change.Op, change.Before, change.After
+		if change.Op == api.SourceChangeOpCreate && !copies {
+			// The files that a copy names were asked about before it started,
+			// and what it reads from them stays as the call has it.
+			copies, r.sources = true, tc.Files.ClosedPlaces
 		}
-		if info.IsDir() && !change.Whole && op == api.SourceChangeOpCreate {
+		// What a command writes need not exist. The step for any other missing
+		// operand reports it.
+		info, err := os.Lstat(change.From.Abs)
+		if err != nil && change.Op != api.SourceChangeOpWrite {
 			continue
 		}
-		if err = r.add(ctx, change.From.Abs, change.To, info); err == nil && info.IsDir() && change.Whole {
+		if info != nil && info.IsDir() && !change.Whole && change.Op == api.SourceChangeOpCreate {
+			continue
+		}
+		if err = r.add(ctx, change.From.Abs, change.To, info); err == nil && info != nil && info.IsDir() && change.Whole {
 			err = r.walk(ctx, change.From.EffectLocation(), change.From.Abs, change.To)
 		}
 		if errors.Is(err, errRuleDenies) {
@@ -59,6 +70,25 @@ func ReviewRuledChanges(ctx context.Context, tc tools.ToolContext, memory *toolc
 		}
 	}
 	return r.settle(ctx)
+}
+
+// OpenForReview opens the places a command names where a rule asks about them,
+// so that it can work out the change a person is shown. A rule that denies one
+// refuses the command here. The caller settles every place with
+// ReviewRuledChanges before it changes any or says what it read.
+func OpenForReview(ctx context.Context, tc tools.ToolContext, memory *toolcontract.ProgramMemory, paths []string) (tools.ToolContext, error) {
+	rules := pathrule.Close(tc.Files.PathRules)
+	for _, path := range paths {
+		rule, held := rules.At(path, pathrule.Write)
+		if !held {
+			continue
+		}
+		if !rule.Asks {
+			return ReviewRuledChanges(ctx, tc, memory, []RuledChange{{Op: api.SourceChangeOpWrite, From: projectpaths.Resolved{Abs: path}}})
+		}
+		tc.Files.ClosedPlaces = tc.Files.ClosedPlaces.Open(path, pathrule.Write)
+	}
+	return tc, nil
 }
 
 // reviewRuledTree settles the path rules inside folder before a change takes it
@@ -89,6 +119,7 @@ type ruledReview struct {
 	tc               tools.ToolContext
 	memory           *toolcontract.ProgramMemory
 	op               api.SourceChangeOp
+	before, after    []byte
 	sources, targets *pathrule.Closed
 
 	changes  []tools.FileChange
@@ -215,6 +246,9 @@ func (r *ruledReview) change(from, to string, info os.FileInfo) tools.FileChange
 		}
 	}
 	switch {
+	case r.before != nil || r.after != nil:
+		showContents(&change.Preview, r.tc, r.before, r.after)
+	case info == nil:
 	case info.IsDir():
 		change.Preview.PreviewNote = "This changes a directory."
 	case info.Mode().IsRegular():

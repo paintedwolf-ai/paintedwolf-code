@@ -324,8 +324,8 @@ func TestWriteRootBrokerReadsScratchFromTheAsk(t *testing.T) {
 		t.Fatalf("scratch without the invocation's scratch root: %+v, want a silent refusal", got)
 	}
 
-	broker.Rule = func(context.Context, hitl.ActionScope, string) (settings.ApprovalRule, bool) {
-		return settings.ApprovalRule{Effect: settings.ApprovalEffectDeny}, true
+	broker.Rules = func(context.Context, hitl.ActionScope, string) []settings.ApprovalRule {
+		return []settings.ApprovalRule{{Effect: settings.ApprovalEffectDeny}}
 	}
 	if got := ask(filepath.Join(own, "build"), own); got.Authorized || got.DenialCause != isolation.PathDenialApprovalRule {
 		t.Fatalf("own scratch under a deny rule: %+v, want the rule to refuse it", got)
@@ -347,8 +347,11 @@ func TestADenyRuleHoldsForReadsInTheChatsOwnFolders(t *testing.T) {
 		Checkpoints: unusedWriteRootCheckpoints{t: t},
 		ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(),
 		Authority:   settings.NewRuleApprovalGate(store, settingstest.EmptySources()),
-		Rule: func(_ context.Context, _ hitl.ActionScope, path string) (settings.ApprovalRule, bool) {
-			return rule, filepath.Base(path) == rule.Pattern
+		Rules: func(_ context.Context, _ hitl.ActionScope, path string) []settings.ApprovalRule {
+			if filepath.Base(path) != rule.Pattern {
+				return nil
+			}
+			return []settings.ApprovalRule{rule}
 		},
 	}
 	scratch, output := enginepaths.SessionScratchUnder(cfg, "chat-own"), filepath.Join(cfg, "outputs", "chat-own")
@@ -420,8 +423,8 @@ func TestWriteRootAndReadPathBrokerResults(t *testing.T) {
 	}
 
 	broker.ApprovalsDisabled = nil
-	broker.Rule = func(context.Context, hitl.ActionScope, string) (settings.ApprovalRule, bool) {
-		return settings.ApprovalRule{Effect: settings.ApprovalEffectDeny}, true
+	broker.Rules = func(context.Context, hitl.ActionScope, string) []settings.ApprovalRule {
+		return []settings.ApprovalRule{{Effect: settings.ApprovalEffectDeny}}
 	}
 	resDeny, err := broker.Authorize(ctx, command.SandboxWriteRootAsk{
 		SessionID: "sess", ProjectDir: projectDir, ProposedWriteRoot: "/opt/paintedwolf-broker-test-nonexistent/denied",
@@ -431,7 +434,7 @@ func TestWriteRootAndReadPathBrokerResults(t *testing.T) {
 		t.Fatalf("resDeny = %+v, want denied", resDeny)
 	}
 
-	broker.Rule = nil
+	broker.Rules = nil
 	broker.ApprovalsDisabled = func(string) bool { return true }
 	readRes, err := broker.AuthorizeRead(ctx, command.SandboxReadPathAsk{
 		SessionID: "sess", ProjectDir: projectDir, ProposedReadPath: filepath.Join(t.TempDir(), "read_any"),

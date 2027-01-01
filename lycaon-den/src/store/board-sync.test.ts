@@ -374,6 +374,14 @@ describe("createBoardCoalescer", () => {
       expect(appStore.state.board?.active_workflow_run?.id).toBe("run-b");
     });
 
+    it("selects the run a board names although that run reported while the board waited", () => {
+      const { appStore, coalescer } = setup();
+      coalescer.schedule(board(run("run-c")));
+      appStore.actions.applyWorkflowRunEvent({ run: run("run-c", 2) } as never);
+      vi.advanceTimersByTime(BOARD_COALESCE_MS);
+      expect(appStore.state.activeWorkflowRun).toMatchObject({ id: "run-c", revision: 2 });
+    });
+
     it("still takes a run that the refetch did not know yet", () => {
       const { appStore, refetch, coalescer } = setup();
       coalescer.schedule(board(run("run-c")));

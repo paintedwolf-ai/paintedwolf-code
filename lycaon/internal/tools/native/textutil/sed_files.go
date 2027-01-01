@@ -15,9 +15,11 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil/sedscript"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // openWrites stages every w file before any input is read, as GNU sed opens
@@ -68,6 +70,11 @@ func (r *sedRun) inPlace(files commandprogram.Fields, suffix string) error {
 		if operand.Value == "-" {
 			return inv.usage(operand, "a file; standard input cannot be edited in place")
 		}
+	}
+	if err := r.reviewInPlace(files, suffix); err != nil {
+		return err
+	}
+	for _, operand := range files {
 		// The destination is pinned first, so a change between the two
 		// captures conflicts at publication instead of being overwritten.
 		stage, err := inv.openDestination(operand)
@@ -92,6 +99,31 @@ func (r *sedRun) inPlace(files commandprogram.Fields, suffix string) error {
 		sourceview.ReportUnmatched(inv.ports.ToolContext, r.unmatched...)
 	}
 	return nil
+}
+
+// reviewInPlace settles the path rules for every file, and for each backup,
+// before the first is written.
+func (r *sedRun) reviewInPlace(files commandprogram.Fields, suffix string) error {
+	inv := r.inv
+	var changes []native.RuledChange
+	for _, operand := range files {
+		names := []string{operand.Value}
+		if suffix != "" {
+			names = append(names, backupName(operand.Value, suffix))
+		}
+		for _, name := range names {
+			bound, err := r.paths.Bind(inv.ctx, name, true)
+			if err != nil || bound.Null {
+				continue // The step for this file reports it.
+			}
+			changes = append(changes, native.RuledChange{Op: api.SourceChangeOpWrite, From: bound.Resolved})
+		}
+	}
+	if len(changes) < 2 {
+		return nil
+	}
+	_, err := native.ReviewRuledChanges(inv.ctx, inv.ports.ToolContext, inv.ports.Memory, changes)
+	return err
 }
 
 // noteSearch keeps whether the script found what it searched for in the file,

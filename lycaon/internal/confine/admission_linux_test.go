@@ -6,13 +6,14 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/confine/internal/admissionstate"
 	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestRequireAppliedRejectsUnavailableLinuxBoundary(t *testing.T) {
-	admissiontest.Enable(t)
+	previous := admissionstate.ProcessEnabled.Swap(true)
+	t.Cleanup(func() { admissionstate.ProcessEnabled.Store(previous) })
 	t.Setenv("LYCAON_SANDBOX", "")
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "")
 	restoreLinuxCapabilities(t)

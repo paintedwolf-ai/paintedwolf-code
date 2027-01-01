@@ -10,10 +10,11 @@ import (
 	"github.com/lycaon/lycaon/internal/pathrule"
 )
 
-// EvaluatePathRule returns the path rule that decides about path in the call's
-// folders: a deny over any ask, then the most specific pattern.
-func EvaluatePathRule(layers ApprovalRuleLayers, folders []pathrule.Folder, path string) (ApprovalRule, bool) {
-	var winners []ApprovalRule
+// EvaluatePathRules returns the path rules that decide about path in the call's
+// folders: one that denies, or every one that asks. The device's rules come
+// before the project's, and the most specific pattern of each comes first.
+func EvaluatePathRules(layers ApprovalRuleLayers, folders []pathrule.Folder, path string) []ApprovalRule {
+	var asks []ApprovalRule
 	for _, rules := range [][]ApprovalRule{layers.Device, layers.Project} {
 		var matches []ApprovalRule
 		for _, rule := range rules {
@@ -21,18 +22,21 @@ func EvaluatePathRule(layers ApprovalRuleLayers, folders []pathrule.Folder, path
 				matches = append(matches, rule)
 			}
 		}
-		if rule, ok := winningRule(matches); ok {
-			winners = append(winners, rule)
+		slices.SortStableFunc(matches, func(a, b ApprovalRule) int {
+			switch {
+			case rulePrecedenceLess(b, a):
+				return -1
+			case rulePrecedenceLess(a, b):
+				return 1
+			}
+			return 0
+		})
+		if len(matches) > 0 && matches[0].Effect == ApprovalEffectDeny {
+			return matches[:1]
 		}
+		asks = append(asks, matches...)
 	}
-	if len(winners) == 0 {
-		return ApprovalRule{}, false
-	}
-	// The device decides between two rules of one effect.
-	if i := slices.IndexFunc(winners, func(rule ApprovalRule) bool { return rule.Effect == ApprovalEffectDeny }); i >= 0 {
-		return winners[i], true
-	}
-	return winners[0], true
+	return asks
 }
 
 // actionFiles are the absolute places of an action's files: where each one

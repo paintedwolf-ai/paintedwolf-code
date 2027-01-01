@@ -142,7 +142,7 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 		roots = projectroot.WithPrimary(resolved, task.WorkspaceRootID)
 	}
 	if len(roots) == 0 {
-		return ErrWorkerBranchClaimFailed
+		return fmt.Errorf("%w: job %s names no usable folder", ErrWorkerBranchClaimFailed, task.ID)
 	}
 	if task.Scope != nil && len(task.Scope.Paths) > 0 {
 		ctx = workspace.WithWorkspaceSelection(ctx, adapter.WorkspaceSelection{}, task.Scope.Paths...)

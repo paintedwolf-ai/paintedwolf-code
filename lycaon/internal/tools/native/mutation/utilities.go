@@ -52,7 +52,7 @@ func runRm(inv *invocation) error {
 	if len(inv.operands()) == 0 && !force {
 		return inv.usage(inv.name(), "at least one PATH")
 	}
-	if err := inv.reviewRuledOperands(api.SourceChangeOpDelete, inv.operands(), recursive, removed); err != nil {
+	if err := inv.reviewRuledOperands(api.SourceChangeOpDelete, inv.operands(), recursive, inPlace); err != nil {
 		return err
 	}
 	return inv.each(inv.operands(), func(operand string) (int, error) {
@@ -89,6 +89,9 @@ func runRm(inv *invocation) error {
 func runRmdir(inv *invocation) error {
 	if len(inv.operands()) == 0 {
 		return inv.usage(inv.name(), "at least one PATH")
+	}
+	if err := inv.reviewRuledOperands(api.SourceChangeOpDelete, inv.operands(), false, inPlace); err != nil {
+		return err
 	}
 	return inv.each(inv.operands(), func(operand string) (int, error) {
 		bound, err := inv.bindStructured(operand)
@@ -202,6 +205,9 @@ func runMkdir(inv *invocation) error {
 		return inv.usage("-m", "an octal permission mode")
 	}
 	parents := inv.flag("-p")
+	if err := inv.reviewRuledOperands(api.SourceChangeOpWrite, inv.operands(), false, inPlace); err != nil {
+		return err
+	}
 	return inv.each(inv.operands(), func(operand string) (int, error) {
 		bound, err := inv.bind(operand, true)
 		if err != nil {
@@ -256,6 +262,9 @@ func runChmod(inv *invocation) error {
 		return inv.usage(inv.name(), "MODE PATH ...")
 	}
 	mode := operands[0]
+	if err := inv.reviewRuledOperands(api.SourceChangeOpWrite, operands[1:], false, inPlace); err != nil {
+		return err
+	}
 	return inv.each(operands[1:], func(operand string) (int, error) {
 		bound, err := inv.bind(operand, true)
 		if err != nil {
@@ -287,6 +296,9 @@ func runTouch(inv *invocation) error {
 		access = nil
 	}
 	noCreate := inv.flag("-c")
+	if err := inv.reviewRuledOperands(api.SourceChangeOpWrite, inv.operands(), false, inPlace); err != nil {
+		return err
+	}
 	return inv.each(inv.operands(), func(operand string) (int, error) {
 		bound, err := inv.bind(operand, true)
 		if err != nil {
@@ -393,6 +405,9 @@ func runChown(inv *invocation) error {
 	if !hasGroup {
 		gid = -1
 	}
+	if err := inv.reviewRuledOperands(api.SourceChangeOpWrite, operands[1:], false, inPlace); err != nil {
+		return err
+	}
 	return inv.each(operands[1:], func(operand string) (int, error) {
 		bound, err := inv.bind(operand, true)
 		if err != nil {
@@ -437,6 +452,9 @@ func runTee(inv *invocation) error {
 			return err
 		}
 		boundFiles, operands = append(boundFiles, bound.Resolved.Abs), append(operands, operand.Value)
+	}
+	if err := inv.reviewRuledOperands(api.SourceChangeOpWrite, operands, false, inPlace); err != nil {
+		return err
 	}
 	hasStreamWriters := len(streamWriters) > 0
 	_, hasDocs := tools.ProjectDocuments(inv.tc)

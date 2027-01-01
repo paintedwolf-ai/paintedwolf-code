@@ -249,7 +249,7 @@ func (file *storedFile) decl(d filefacts.Decl) decl {
 	out := decl{
 		id: nodeID(file.prefix, d.Index, n), file: file.Path, index: d.Index, node: n, kind: d.Kind, name: d.Name,
 		qualified: qualify(file.File, file.module, d.Index, d.Qualified), reach: d.Reach, static: d.Static, direct: d.Direct,
-		params: paramShape{count: d.Shape.Count, special: d.Shape.Special, labels: d.Shape.Labels, literal: d.Shape.Literal, exact: d.Shape.Exact, optional: uint8(d.Shape.Optional)},
+		params: paramShape{count: d.Shape.Count, special: d.Shape.Special, labels: d.Shape.Labels, literal: d.Shape.Literal, exact: d.Shape.Exact, optional: uint8(d.Shape.Optional)}, //nolint:gosec // The writer stores an uint8.
 	}
 	if d.Index == 0 {
 		out.name = out.qualified
@@ -585,6 +585,7 @@ func (s *Stored) bind(a *analysis, file *storedFile, stored filefacts.Reference)
 		key.test = isGoTest(file.Path)
 	case deferPythonChild, deferImport, deferModulePath, deferGoImport, deferNamed:
 		key.caller = file.Path
+	case deferNone:
 	}
 	if has(narrowedByArguments, ref.lang) {
 		key.args = fmt.Sprintf("%#v", stored.Arguments)

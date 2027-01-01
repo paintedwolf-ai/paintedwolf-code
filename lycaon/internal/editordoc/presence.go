@@ -170,13 +170,20 @@ func (a authorshipTracker) registerReplica(ctx context.Context, id, role, client
 		if clocks[replica] != 0 {
 			continue
 		}
-		result, err := s.store.db.ExecContext(ctx, `INSERT INTO editor_replicas (document_id,role,client_id,person_id,incarnation,replica_id,created_at)
+		var n int64
+		err = s.store.Tx(ctx, func(tx *sql.Tx) error {
+			if err := requireDocument(ctx, tx, id, ErrNotFound); err != nil {
+				return err
+			}
+			result, err := tx.ExecContext(ctx, `INSERT INTO editor_replicas (document_id,role,client_id,person_id,incarnation,replica_id,created_at)
 			SELECT ?,?,?,?,?,?,? WHERE ?<>(SELECT host_client FROM editor_replica_heads WHERE document_id=?) AND ?<>(SELECT filesystem_client FROM editor_replica_heads WHERE document_id=?)
 			ON CONFLICT(document_id,replica_id) DO NOTHING`, id, role, clientID, nullableString(personID), incarnation, replica, time.Now().UTC().Format(time.RFC3339Nano), replica, id, replica, id)
-		if err != nil {
-			return 0, err
-		}
-		n, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			n, err = result.RowsAffected()
+			return err
+		})
 		if err != nil {
 			return 0, err
 		}

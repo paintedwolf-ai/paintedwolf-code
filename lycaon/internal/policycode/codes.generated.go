@@ -443,6 +443,7 @@ var (
 	SandboxPathTooLong                          = Code{"SANDBOX_PATH_TOO_LONG", api.ToolResultUiVisibilityBenign}
 	SandboxProjectFolderRefused                 = Code{"SANDBOX_PROJECT_FOLDER_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxReadPathDenied                       = Code{"SANDBOX_READ_PATH_DENIED", api.ToolResultUiVisibilityBenign}
+	SandboxRecoveryStoreRefused                 = Code{"SANDBOX_RECOVERY_STORE_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxRefusedProgramFailed                 = Code{"SANDBOX_REFUSED_PROGRAM_FAILED", api.ToolResultUiVisibilityBenign}
 	SandboxRefusedProgramStopped                = Code{"SANDBOX_REFUSED_PROGRAM_STOPPED", api.ToolResultUiVisibilityBenign}
 	SandboxSocketPathChanged                    = Code{"SANDBOX_SOCKET_PATH_CHANGED", api.ToolResultUiVisibilityBenign}

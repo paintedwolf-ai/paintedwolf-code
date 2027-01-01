@@ -3,6 +3,8 @@
 //
 // A program is loaded once per target GOOS without tests. A function is dead
 // only when every GOOS that compiles it leaves it unreachable from the roots.
+// A GOOS whose cgo files this host cannot type-check is not loaded; a function
+// its own files name counts as reached.
 package reach
 
 import (
@@ -41,7 +43,9 @@ type Config struct {
 	// imports them, so a whole unimported package is reported too.
 	Scope []string
 	GOOS  []string
-	Tags  []string
+	// Unloaded platforms are supported but cannot be type-checked here.
+	Unloaded []string
+	Tags     []string
 	// Report limits findings to matching package paths; Skip removes
 	// test-support packages that only tests import.
 	Report *regexp.Regexp
@@ -88,9 +92,13 @@ func Run(cfg Config) ([]archlint.Finding, error) {
 		return nil, err
 	}
 	cfg.Dir = abs
+	named, err := namedByUnloaded(cfg)
+	if err != nil {
+		return nil, err
+	}
 	var passes []*pass
 	for _, goos := range cfg.GOOS {
-		p, err := load(cfg, goos)
+		p, err := load(cfg, goos, named)
 		if err != nil {
 			return nil, fmt.Errorf("reach: GOOS=%s: %w", goos, err)
 		}
@@ -139,8 +147,8 @@ func (cfg Config) reported(pkgPath string) bool {
 	return !slices.ContainsFunc(cfg.Skip, func(re *regexp.Regexp) bool { return re.MatchString(pkgPath) })
 }
 
-func load(cfg Config, goos string) (*pass, error) {
-	loaded, err := loadProgram(cfg, goos)
+func load(cfg Config, goos string, named namedFuncs) (*pass, error) {
+	loaded, err := loadProgram(cfg, goos, named)
 	if err != nil {
 		return nil, err
 	}
@@ -176,6 +184,9 @@ func load(cfg Config, goos string) (*pass, error) {
 			// module's own files can be edited.
 			if !strings.HasPrefix(pos.Filename, cfg.Dir+string(filepath.Separator)) {
 				continue
+			}
+			if named.has(s.fn) {
+				reachablePos[pos] = true
 			}
 			if !reachablePos[pos] && isUninstantiatedSiblingMethod(s.fn, pos, prog.Fset, loaded.pkgStructs[s.fn.Pkg()], loaded.repoInterfaces, liveIfaceMethods, &res.RuntimeTypes, reachablePos) {
 				continue

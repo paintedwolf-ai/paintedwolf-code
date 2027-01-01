@@ -376,7 +376,7 @@ var labelEscaper = strings.NewReplacer(
 )
 
 // labelEscape is a Markdown escape in a label.
-var labelEscape = regexp.MustCompile(`\\([!-/:-@\[-` + "`" + `{-~])`)
+var labelEscape = regexp.MustCompile(`\\([[:punct:]])`)
 
 // escapeLabel keeps a label literal text. Underscores inside a word open no emphasis
 // and stay as written: escaped, the text would spell a name no file has.

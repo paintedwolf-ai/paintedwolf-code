@@ -215,10 +215,11 @@ webE2e.describe("pending transcript time", () => {
     const stage = liveChatStage(page);
     const composer = await waitForChatComposerReady(page);
     const prompt = "Retry this message.";
-    let fail = true;
+    // A lost answer is repeated once by itself, so both attempts have to be lost.
+    let losses = 2;
     await page.route("**/v1/sessions/*/prompts", async (route) => {
-      if (fail) {
-        fail = false;
+      if (losses > 0) {
+        losses -= 1;
         await route.abort("failed");
       } else {
         await route.continue();

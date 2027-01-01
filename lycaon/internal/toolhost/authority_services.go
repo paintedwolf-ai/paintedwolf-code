@@ -86,14 +86,14 @@ func (r *AuthorityServices) ApprovalsDisabled(projectDir string) bool {
 	return cfg.NeverAsk != nil && *cfg.NeverAsk
 }
 
-// PathRule returns the path rule that decides about path for a call.
-func (r *AuthorityServices) PathRule(ctx context.Context, call hitl.ActionScope, path string) (settings.ApprovalRule, bool) {
+// PathRules returns the path rules that decide about path for a call.
+func (r *AuthorityServices) PathRules(ctx context.Context, call hitl.ActionScope, path string) []settings.ApprovalRule {
 	if r == nil || r.approvals == nil {
-		return settings.ApprovalRule{}, false
+		return nil
 	}
 	scope, ref := settings.ScopeForProjectRef(settings.ProjectRef{ID: call.ProjectID, Dir: call.ProjectDir})
 	layers := settings.EffectiveApprovalRuleLayers(ctx, r.approvals, r.approvalRules, scope, ref)
-	return settings.EvaluatePathRule(layers, pathrule.FoldersIn(call.Folders, call.ProjectDir), path)
+	return settings.EvaluatePathRules(layers, pathrule.FoldersIn(call.Folders, call.ProjectDir), path)
 }
 
 func (r *AuthorityServices) SetMCPToolPinSource(src settings.MCPToolPinSource) {

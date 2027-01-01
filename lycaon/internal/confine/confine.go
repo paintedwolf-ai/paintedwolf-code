@@ -572,7 +572,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	rules.add(denySpecRule(specs, FloorAgentPolicy))
 	rules.add(protectedGrantRule(c.PolicyWriteGrants))
 	addPolicyLookups(&rules, agentPolicyLookups(c.Roots, writeRoots), c.PolicyWriteGrants)
-	rules.add(denySpecRule(specs, FloorControlPlane))
+	rules.add(denySpecRule(specs, FloorControlPlane, FloorRecoveryStore))
 	// Raw disk devices stay unwritable under every grant.
 	rules.add(fsRule{op: opWrite, matches: []fsMatch{
 		{regex: "^/dev/disk", layer: FloorControlPlane},
@@ -587,6 +587,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	// An ordinary directory grant must not move a control-plane parent.
 	pins := controlPlaneAncestorPins(writeRoots, controlPlaneReadDenyRootsResolved())
 	rules.add(fsRule{op: opUnlink, matches: literalMatches(pins, FloorControlPlane)})
+	rules.add(fsRule{op: opUnlink, matches: heldOverlays(c.Roots, writeRoots, c.PolicyWriteGrants)})
 	if err := rules.checkStringLengths(); err != nil {
 		return rules, err
 	}

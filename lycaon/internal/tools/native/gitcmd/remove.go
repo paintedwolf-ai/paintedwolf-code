@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -13,6 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (r *fileMutation) remove() error {
@@ -49,6 +52,20 @@ func (r *fileMutation) remove() error {
 			expected[entry.path] = entry
 		}
 	}
+	if !has(r.p.Argv, "--cached") {
+		for _, entry := range entries {
+			// The shared delete removes regular files and directories only.
+			if info, err := os.Lstat(entryAbs(r.repo.Root, entry.path)); err == nil && info.Mode()&os.ModeSymlink != 0 {
+				return unsupportedFileForm(r.p, entry.path, "regular files; use --cached to untrack a symbolic link")
+			}
+		}
+		// Comparing a file with the index reads it, so its rules come first.
+		if !has(r.p.Argv, "-n") {
+			if err := r.reviewRemovals(entries); err != nil {
+				return err
+			}
+		}
+	}
 	if !has(r.p.Argv, "-f") {
 		problems := map[string][]string{}
 		for _, entry := range entries {
@@ -67,14 +84,6 @@ func (r *fileMutation) remove() error {
 		}
 		if r.status != 0 {
 			return nil
-		}
-	}
-	if !has(r.p.Argv, "--cached") {
-		for _, entry := range entries {
-			// The shared delete removes regular files and directories only.
-			if info, err := os.Lstat(entryAbs(r.repo.Root, entry.path)); err == nil && info.Mode()&os.ModeSymlink != 0 {
-				return unsupportedFileForm(r.p, entry.path, "regular files; use --cached to untrack a symbolic link")
-			}
 		}
 	}
 	if has(r.p.Argv, "-n") {
@@ -324,6 +333,26 @@ func (r *fileMutation) removeDiagnostic(problem string, names []string) {
 // root and the working directory. Each one goes through the same recoverable
 // delete as the files, deepest first so a parent is checked after its children.
 func (r *fileMutation) pruneEmptyParents(entries []trackedEntry) error {
+	for _, dir := range r.parentsToPrune(entries) {
+		children, err := os.ReadDir(dir)
+		if err != nil || len(children) > 0 {
+			continue
+		}
+		result, err := r.p.filesystem.Operations.Delete.Delete(r.ctx, native.DeleteInput{Memory: r.p.filesystem.Revisions.Memory, Paths: []string{dir}}, r.reviewContext(nil, nil))
+		r.effects = r.effects || len(result.Deleted) > 0
+		var reject *toolrejection.ToolReject
+		if errors.As(err, &reject) && (reject.Code == policycode.DeleteNotEmpty || reject.Code == policycode.DeleteNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// parentsToPrune are the folders above the entries, deepest first.
+func (r *fileMutation) parentsToPrune(entries []trackedEntry) []string {
 	root, cwd := filepath.Clean(r.repo.Root), filepath.Clean(r.dir)
 	candidates := map[string]bool{}
 	for _, entry := range entries {
@@ -341,20 +370,26 @@ func (r *fileMutation) pruneEmptyParents(entries []trackedEntry) error {
 		}
 		return dirs[i] < dirs[j]
 	})
-	for _, dir := range dirs {
+	return dirs
+}
+
+// reviewRemovals settles the path rules for the files, and for the folders
+// that are empty without them, before the first is removed.
+func (r *fileMutation) reviewRemovals(entries []trackedEntry) error {
+	gone := map[string]bool{}
+	changes := make([]native.RuledChange, 0, len(entries))
+	remove := func(place projectpaths.Resolved) {
+		gone[place.Abs] = true
+		changes = append(changes, native.RuledChange{Op: api.SourceChangeOpDelete, From: place})
+	}
+	for _, entry := range entries {
+		remove(r.entry(entry.path))
+	}
+	for _, dir := range r.parentsToPrune(entries) {
 		children, err := os.ReadDir(dir)
-		if err != nil || len(children) > 0 {
-			continue
-		}
-		result, err := r.p.filesystem.Operations.Delete.Delete(r.ctx, native.DeleteInput{Memory: r.p.filesystem.Revisions.Memory, Paths: []string{dir}}, r.reviewContext(nil, nil))
-		r.effects = r.effects || len(result.Deleted) > 0
-		var reject *toolrejection.ToolReject
-		if errors.As(err, &reject) && (reject.Code == policycode.DeleteNotEmpty || reject.Code == policycode.DeleteNotFound) {
-			continue
-		}
-		if err != nil {
-			return err
+		if err == nil && !slices.ContainsFunc(children, func(child os.DirEntry) bool { return !gone[filepath.Join(dir, child.Name())] }) {
+			remove(projectpaths.Resolved{Abs: dir})
 		}
 	}
-	return nil
+	return r.reviewRuled(changes)
 }

@@ -93,5 +93,3 @@ func (s *fsnotifyBackendStream) Close() error {
 func (s *fsnotifyBackendStream) Events() <-chan backendEvent { return s.events }
 func (s *fsnotifyBackendStream) Errors() <-chan error        { return s.fw.Errors }
 func (s *fsnotifyBackendStream) Lost() <-chan watchLoss      { return s.lost }
-
-const settleMarkerOrdered = false
