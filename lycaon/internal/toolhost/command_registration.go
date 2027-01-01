@@ -186,6 +186,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		return "", err
 	}
 	if tc.Effects.ReportTerminalStop != nil && terminalReject != nil {
+		p.programs.RecordShownSource(context.WithoutCancel(ctx), tc, terminalReject)
 		tc.Effects.ReportTerminalStop(terminalReject)
 	}
 	return string(encoded), nil

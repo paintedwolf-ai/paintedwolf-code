@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -486,6 +487,21 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 		run.tc.Effects.Out.AddUncreditedRecordRead(read)
 		recordUncredited(read)
 	}
+}
+
+// RecordShownSource records the lines of a file that the refusal of a tool outside
+// a program shows as read, by the same rules as the refusal of an operation.
+func (r *ProgramRuntime) RecordShownSource(ctx context.Context, tc tools.ToolContext, reject *toolrejection.ToolReject) {
+	if r == nil || r.Projector == nil || reject == nil || reject.Shown == nil {
+		return
+	}
+	screened, err := r.Projector.Text(ctx, captureprojection.Scope{ProjectID: tc.Identity.ProjectID, RootSessionID: tc.ChatSessionID(), SessionID: tc.Identity.SessionID}, reject.Shown.Path, tc.Effects.Secrets.ReferenceEchoes(reject.Shown.Text))
+	if err != nil {
+		slog.WarnContext(ctx, "the shown part of a file is not recorded as read", "error", err)
+		return
+	}
+	run := &programRun{tc: tc, parentReceipt: tc.Invocation.ID}
+	recordShownSource(ctx, run, r.SourceObserver, tc.Identity.ToolCallID, reject.Shown, "\n"+screened.Value)
 }
 
 // recordShownSource records the lines of a file that a refusal shows as read, up
