@@ -466,7 +466,7 @@ func workerAsked(t *testing.T, dump storeDump) bool {
 }
 
 // checkFireShownOnce holds a store to the rule that the worker's one end fired
-// the watch once, in the message that settled what the session was owed for it.
+// the watch once, and that a message told the session so.
 func checkFireShownOnce(t *testing.T, dump storeDump, sessionID string) {
 	t.Helper()
 	closed := map[any]any{}
@@ -480,8 +480,9 @@ func checkFireShownOnce(t *testing.T, dump storeDump, sessionID string) {
 		t.Errorf("one end fired the watch %d times and %d fires were owed", len(fires), len(closed))
 	}
 	for _, fire := range fires {
-		if fire["shown_ref"] == nil || fire["shown_ref"] != closed[fire["presentation_id"]] {
-			t.Errorf("fire %v was shown by %v and settled by %v", fire["presentation_id"], fire["shown_ref"], closed[fire["presentation_id"]])
+		// The message names the watch; the rows stay unread for a later wait.
+		if closed[fire["presentation_id"]] == nil || fire["shown_ref"] != nil {
+			t.Errorf("fire %v was told by %v and read by %v", fire["presentation_id"], closed[fire["presentation_id"]], fire["shown_ref"])
 		}
 	}
 }
