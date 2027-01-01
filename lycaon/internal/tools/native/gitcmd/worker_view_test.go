@@ -57,16 +57,13 @@ func TestWorkerGitRetainsOnceAfterTheCommandEvenOnFailure(t *testing.T) {
 		args []string
 		ends func(run, *toolrejection.ToolReject) bool
 	}{
-		{[]string{"status"}, func(got run, reject *toolrejection.ToolReject) bool {
-			return reject.Data["reason"] == "git_view_sync_failed" && got.result.EffectCertainty == toolcontract.EffectUnknown
-		}},
 		{[]string{"add", "new.txt"}, notKept},
 		{[]string{"commit", "-m", "worker", "--", "new.txt"}, notKept},
 		{[]string{"restore", "--", "a.txt"}, notKept},
 		{[]string{"checkout", "-b", "draft"}, notKept},
 		// The command's own refusal stands first, and it changed nothing.
 		{[]string{"checkout", "absent-branch"}, func(got run, reject *toolrejection.ToolReject) bool {
-			return reject.Code == policycode.GitOperationPrecondition && reject.Data["reason"] != "git_view_sync_failed" && got.result.EffectCertainty == toolcontract.EffectNone
+			return reject.Code == policycode.GitOperationPrecondition && got.result.EffectCertainty == toolcontract.EffectNone
 		}},
 	} {
 		calls = 0
@@ -75,6 +72,10 @@ func TestWorkerGitRetainsOnceAfterTheCommandEvenOnFailure(t *testing.T) {
 		if calls != 1 || !errors.Is(got.err, fault) || got.result.Status == 0 || got.result.PublicationEligible || reject == nil || !form.ends(got, reject) {
 			t.Errorf("%v: %d retention calls, result %+v, error %v", form.args, calls, got.result, got.err)
 		}
+	}
+	calls = 0
+	if got := h.exec("git", "status"); calls != 0 || got.err != nil || got.result.Status != 0 {
+		t.Errorf("a read: %d retention calls, result %+v, error %v", calls, got.result, got.err)
 	}
 	if branch := strings.TrimSpace(h.git("branch", "--show-current")); branch != "draft" {
 		t.Fatalf("checked out branch = %q", branch)

@@ -330,18 +330,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	if _, mutates := mutateForms[p.command.spec.Name]; mutates && !p.readsOnly() {
 		defer func() {
 			if keepErr := finish(); keepErr != nil {
-				var kept *privategit.KeepError
-				if errors.As(keepErr, &kept) {
-					result, err = p.settleNotKept(result, err, keepErr)
-					return
-				}
-				result, err = settleMutationError(errors.Join(keepErr, err), toolcontract.EffectUnknown)
-			}
-		}()
-	} else {
-		defer func() {
-			if syncErr := finish(); syncErr != nil {
-				result, err = settleMutationError(errors.Join(syncErr, err), toolcontract.EffectUnknown)
+				result, err = p.settleNotKept(result, err, keepErr)
 			}
 		}()
 	}
@@ -403,8 +392,7 @@ func (p Prepared) settleNotKept(result toolcontract.ProducerResult, err, keepErr
 	}
 	// Only a refused result has its message delivered.
 	result.Terminal, result.StopCode = toolcontract.ProducerRefused, policycode.GitObjectsNotKept
-	// The first refusal is the one delivered, and keepErr holds a less exact one.
-	return result, errors.Join(err, &toolrejection.ToolReject{Code: policycode.GitObjectsNotKept, Data: facts}, keepErr)
+	return result, errors.Join(err, keepErr, &toolrejection.ToolReject{Code: policycode.GitObjectsNotKept, Data: facts})
 }
 
 // refuseBorrowed names the folder a repository borrows objects from, when the project does not hold it.
