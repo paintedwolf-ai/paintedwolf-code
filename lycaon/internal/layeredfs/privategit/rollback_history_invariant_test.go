@@ -310,3 +310,20 @@ func TestCompactPackRejectsMissingDescendantObject(t *testing.T) {
 		t.Fatalf("expected rollback to leave 0 retained objects, got %d", got)
 	}
 }
+
+// A file name cannot pass for an object, even when one of its lines reads like one.
+func TestImportTakesNoObjectFromAFileName(t *testing.T) {
+	repo := t.TempDir()
+	gittest.Init(t, repo)
+	name := "line\n" + strings.Repeat("a", 40)
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(repo, name), []byte("content\n"), 0o644))
+	gittest.CommitAll(t, repo, "commit")
+	head := strings.TrimSpace(gittest.Run(t, repo, "rev-parse", "HEAD"))
+	store, err := NewRetainedObjectStoreContext(t.Context(), t.TempDir())
+	testutil.FailErr(t, "open store", err)
+	_, reachable, err := store.ImportRepositoryObjects(t.Context(), []string{filepath.Join(repo, ".git", "objects")}, []string{head})
+	testutil.FailErr(t, "import", err)
+	if len(reachable) != 3 {
+		t.Fatalf("reachable = %q, want the commit, its tree and its file", reachable)
+	}
+}

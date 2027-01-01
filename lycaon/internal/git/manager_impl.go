@@ -685,15 +685,19 @@ func (m *gitDiffStatusManager) DiffFromRef(ctx context.Context, projectDir, base
 	if err := validateGitRef(baseRef, "base ref"); err != nil {
 		return false, err
 	}
-	args := []string{"diff", gitargv.EndOfOptions, baseRef, "--", path}
+	args := []string{"diff", "--quiet", gitargv.EndOfOptions, baseRef, "--", path}
 	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
 	if err != nil {
 		return false, err
 	}
-	if code != 0 && code != 1 {
+	switch code {
+	case 0:
+		return false, nil
+	case 1:
+		return true, nil
+	default:
 		return false, fmt.Errorf("git diff failed: %s", strings.TrimSpace(string(out)))
 	}
-	return strings.TrimSpace(string(out)) != "", nil
 }
 
 // HeadSHA returns the current commit hash (in-process .git read; falls back to git).
