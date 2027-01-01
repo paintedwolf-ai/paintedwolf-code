@@ -67,7 +67,7 @@ func Revision5() Step {
 		RecoveryFormat(), ProgressVerification(), SecretVariables(), PythonReceipts(), FolderVariables(), SessionDeleteReclamations(),
 		WatchMatchReceipt(), CheckpointFamilyScopes(), PathGrantRecord(), LocalPortGrant(), CapabilityGrantStore(), AuthorityKinds(), WorkerRoundBrief(), SessionEntrySlots(), NoteCarrier(),
 		DeclaredVocabularyLists(), DraftStepVisibility(), WorkerChangeSummary(), ScanFindingLedgerView(), JournalDiscriminators(),
-		VerificationBindings(), WorkerRoundSettlement(), WorkerStoppingAndBounds(), WorkerParentGenerations(), PendingCompactionEnrichment(), CheckpointDecisionStamps(), QueueHolds(),
+		WorkerRoundSettlement(), WorkerStoppingAndBounds(), WorkerParentGenerations(), PendingCompactionEnrichment(), CheckpointDecisionStamps(), QueueHolds(),
 		PromotionRecoveryState(), WorkerReplyRequests(), WorkerAssignmentState(), ScanPassRequiredRoots(), SourceHistoryEpoch(), ProcessRuns(), WorkerHoldReasons(), WorkerIsolatedWorkspace(), WorkflowPausedChildID(),
 		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0), sqlPart(fullPassWorkflowEntrySQL, 0), sqlPart(undecidedWorkerOverlaysSQL, recoveryStorageWriteBytes), workerOutcomeReceipts(), sqlPart(scanWorkerSourceSQL, 0), sqlPart(dropSessionTitleIndexesSQL, 0), sqlPart(landingUndoneSQL, 0), DocumentEntries(), QuestionLedgers(), RecordCommits(), WorkerStartSources(), ReservationRoots(), sqlPart(workerJobRootsSQL, 0), OwedResults())
 }

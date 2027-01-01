@@ -67,14 +67,15 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	outConditionKindsAPIGo := flags.String("out-condition-kinds-api-go", "", "output path for pkg/api watch condition kinds")
 	outConditionKindsOpenAPI := flags.String("out-condition-kinds-openapi", "", "output path for the OpenAPI watch condition kind fragment")
 	outHTTPArgumentsGo := flags.String("out-http-arguments-go", "", "output path for http_arguments.generated.go")
+	outCheckLimitsGo := flags.String("out-check-limits-go", "", "output path for progress check_limits.generated.go")
 	retirementsPath := flags.String("retirements", "", "path to schemas/agent-public-retirements.json")
 	check := flags.Bool("check", false, "exit 1 if any output is stale")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *outGo == "" || *outContractGo == "" || *outHTTPArgumentsGo == "" || *retirementsPath == "" ||
+	if *outGo == "" || *outContractGo == "" || *outHTTPArgumentsGo == "" || *outCheckLimitsGo == "" || *retirementsPath == "" ||
 		*outConditionKindsGo == "" || *outConditionKindsAPIGo == "" || *outConditionKindsOpenAPI == "" {
-		return fmt.Errorf("--out-go, --out-contract-go, --out-condition-kinds-go, --out-condition-kinds-api-go, --out-condition-kinds-openapi, --out-http-arguments-go and --retirements are required")
+		return fmt.Errorf("--out-go, --out-contract-go, --out-condition-kinds-go, --out-condition-kinds-api-go, --out-condition-kinds-openapi, --out-http-arguments-go, --out-check-limits-go and --retirements are required")
 	}
 	retirements, err := loadToolRetirements(*retirementsPath)
 	if err != nil {
@@ -124,6 +125,14 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
+	limits, err := checkLimits(schemas)
+	if err != nil {
+		return err
+	}
+	checkLimitsBody, err := gofmtSource(renderCheckLimits(limits))
+	if err != nil {
+		return err
+	}
 	conditionKinds, err := loadConditionKindTable()
 	if err != nil {
 		return err
@@ -144,6 +153,7 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 		{*outConditionKindsAPIGo, conditionKindsAPIBody, "pkg/api condition kinds"},
 		{*outConditionKindsOpenAPI, renderConditionKindsOpenAPI(conditionKinds), "OpenAPI condition kinds"},
 		{*outHTTPArgumentsGo, httpArgumentsBody, "Go HTTP argument egress"},
+		{*outCheckLimitsGo, checkLimitsBody, "Go check limits"},
 	}
 	return writeOrCheckOutputs(outputs, *check, stdout)
 }

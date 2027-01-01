@@ -34,7 +34,7 @@ func (r *sqlEvidence) CommitDeliveredSource(ctx context.Context, sessionID strin
 	}
 	// The stored identity is the screened one.
 	fact := screenedEvidenceText(ctx, projectID, sessionID, rec).Index.SourceDelivery
-	roots, err := evidenceCitationRoots(ctx, q, sessionID)
+	roots, err := custodyRoots(ctx, s, q, sessionID)
 	if err != nil {
 		return "", err
 	}

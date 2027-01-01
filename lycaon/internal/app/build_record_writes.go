@@ -1,52 +1,76 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"maps"
 
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/catalogview"
+	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/planrows"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/reporting"
 	"github.com/lycaon/lycaon/internal/worker"
 )
 
-// bindRecordWrites makes the workers and path_reservations relations writable
-// through the services that the tools for them use.
-func (b *serveBuilder) bindRecordWrites(rows *worker.WorkerRows) error {
+// recordWriter is what one relation's writes run on: the service of the tools
+// that do the same, and the preparer of a tool call when a row needs one.
+type recordWriter struct {
+	relation recordrelations.Name
+	service  recordcommits.Service
+	preparer func(tools.ToolContext) recordcommits.Preparer
+}
+
+// bindRecordWrites makes the record relations writable.
+func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
+	plan := &planrows.Service{Plans: b.boards.Progress, Deliver: b.events.Outbox.Notify}
+	closure := b.sessions.Manager.Coordinator.ProgressClosure
 	reservations := call.NewReservationRows(b.boards.Calls, b.events.Agents)
-	preparers := map[string]func(tools.ToolContext) recordcommits.Preparer{}
-	for _, write := range []struct {
-		relation recordrelations.Name
-		service  recordcommits.Service
-		preparer func(tools.ToolContext) recordcommits.Preparer
-	}{
-		{recordrelations.Workers, rows, func(tc tools.ToolContext) recordcommits.Preparer {
-			return worker.WorkerRowPreparer{Rows: rows, Tool: tc}
+	writers := []recordWriter{
+		{relation: recordrelations.Workers, service: workers, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return worker.WorkerRowPreparer{Rows: workers, Tool: tc}
 		}},
-		{recordrelations.PathReservations, reservations, func(tc tools.ToolContext) recordcommits.Preparer {
+		{relation: recordrelations.PathReservations, service: reservations, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return call.ReservationRowPreparer{Rows: reservations, Tool: tc}
 		}},
-	} {
-		name, err := recordrelations.WriteService(write.relation)
-		if err != nil {
-			return err
-		}
-		if err := b.sessions.Records.Bind(name, write.service); err != nil {
-			return err
-		}
-		preparers[name] = write.preparer
+		{relation: recordrelations.Plan, service: plan, preparer: planRowPreparer},
+		{relation: recordrelations.ResultAcknowledgements, service: &progressclosure.AcknowledgementRows{Closure: closure}, preparer: func(tools.ToolContext) recordcommits.Preparer {
+			return progressclosure.AcknowledgementPreparer{Closure: closure, Database: b.storage.Database}
+		}},
+		{relation: recordrelations.SharedFindings, service: &findings.RowService{Store: b.boards.Findings}, preparer: b.findingRowPreparer},
 	}
-	b.execution.Host.Executor.Metadata.SetRecordServices(b.sessions.Records.Serves)
-	b.execution.Host.Executor.Records.SetWrites(toolexecution.RecordWrites{
+	writes := toolexecution.RecordWrites{
 		Store:     b.sessions.Records,
 		Profiles:  b.execution.Host.Boundary,
 		Current:   b.sessions.Manager.ToolContext.Current,
-		Preparers: preparers,
-	})
+		Preparers: map[string]func(tools.ToolContext) recordcommits.Preparer{},
+		Minters: map[recordrelations.Name]func(context.Context, string) (int64, error){
+			recordrelations.Plan:       b.boards.Progress.MintItem,
+			recordrelations.PlanChecks: b.boards.Progress.MintCheck,
+		},
+	}
+	for _, w := range writers {
+		name, err := recordrelations.WriteService(w.relation)
+		if err != nil {
+			return err
+		}
+		if err := b.sessions.Records.Bind(name, w.service); err != nil {
+			return err
+		}
+		if w.preparer != nil {
+			writes.Preparers[name] = w.preparer
+		}
+	}
+	b.execution.Host.Executor.Metadata.SetRecordServices(b.sessions.Records.Serves)
+	b.execution.Host.Executor.Records.SetWrites(writes)
 	return nil
 }
 
@@ -71,4 +95,22 @@ func validateWorkerRowTask(view *catalogview.View, args map[string]any) error {
 		return reject
 	}
 	return nil
+}
+
+func planRowPreparer(tc tools.ToolContext) recordcommits.Preparer {
+	return planrows.Preparer{TurnID: tc.Turn.UserIntentID, ReportTurn: progress.OnReportTurn(tc.Turn.TurnSurfaceID)}
+}
+
+func (b *serveBuilder) findingRowPreparer(tc tools.ToolContext) recordcommits.Preparer {
+	return findings.RowPreparer{
+		RootSession: tc.ChatSessionID(), Author: reporting.FindingAuthor(tc),
+		Ground: func(ctx context.Context, n findings.Note, again bool) error {
+			err := b.boards.Grounding.AuditFindingRow(ctx, n.Summary, n.Ref, again, tc)
+			var reject *toolrejection.ToolReject
+			if errors.As(err, &reject) {
+				return &findings.InvalidError{Code: reject.Code, Data: reject.Data}
+			}
+			return err
+		},
+	}
 }

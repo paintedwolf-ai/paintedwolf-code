@@ -163,7 +163,7 @@ func TestReservationRowsAreTheToolsReservations(t *testing.T) {
 		if toolErr != nil {
 			refused++
 			var invalid *recordrelations.RequestInvalidError
-			if !errors.Is(toolErr, call.ErrPathEscape) || !errors.As(rowErr, &invalid) || invalid.Reason != call.ErrPathEscape.Error() {
+			if !errors.Is(toolErr, call.ErrPathEscape) || !errors.As(rowErr, &invalid) || invalid.Reason != string(recordrelations.ReasonPathOutsideFolders) {
 				t.Fatalf("%s: tool refused with %v, row with %v", job, toolErr, rowErr)
 			}
 		}
@@ -198,20 +198,23 @@ func TestBlockedPathAnswersItsRow(t *testing.T) {
 	b := newReservationBench(t)
 	_, err := b.commit(t, "job-a", reserveRow("src/a.go"))
 	testutil.FailErr(t, "reserve", err)
-	rows, err := b.commit(t, "job-b", reserveRow("src/b.go"), reserveRow("src/a.go"), reserveRow("src/b.go"))
+	rows, err := b.commit(t, "job-b", reserveRow("src/b.go"), reserveRow("src/a.go"), reserveRow("src/b.go"), reserveRow("src"), reserveRow("src/a.go/part"))
 	testutil.FailErr(t, "reserve with a held path", err)
 	type answer struct {
-		path, outcome string
-		changed       bool
+		path, outcome, other string
+		changed              bool
 	}
 	var got []answer
 	for _, row := range rows {
 		if row.JobID != "job-b" {
 			t.Errorf("row %+v is not of the job that wrote it", row)
 		}
-		got = append(got, answer{row.RowID, row.Outcome, row.Changed})
+		got = append(got, answer{row.RowID, row.Outcome, row.Other, row.Changed})
 	}
-	if want := []answer{{"src/b.go", "reserved", true}, {"src/a.go", "blocked", false}, {"src/b.go", "reserved", false}}; !slices.Equal(got, want) {
+	if want := []answer{
+		{"src/b.go", "reserved", "", true}, {"src/a.go", "blocked", "", false}, {"src/b.go", "reserved", "", false},
+		{"src", "blocked_nested", "src/a.go", false}, {"src/a.go/part", "blocked_nested", "src/a.go", false},
+	}; !slices.Equal(got, want) {
 		t.Errorf("answers %+v, want %+v", got, want)
 	}
 	if held, want := b.held(t), []call.ActiveReservation{{RootID: "root", Path: "src/a.go", Agent: "job-a"}, {RootID: "root", Path: "src/b.go", Agent: "job-b"}}; !slices.Equal(held, want) {

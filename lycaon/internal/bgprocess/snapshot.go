@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -18,7 +19,9 @@ type Snapshot struct {
 	ExitCode          int
 	// SettledProcesses counts live processes the host ended when the launch
 	// settled after the command's own process exited.
-	SettledProcesses int
+	SettledProcesses osprocess.Ended
+	// OutputLeftOpen is exec.PipelineResult.OutputLeftOpen.
+	OutputLeftOpen bool
 	// Failure is the run error the exit status does not carry.
 	Failure *hostcmd.ExecFailure
 	Stages  []hostcmd.StageResult
@@ -73,6 +76,7 @@ func (r *Registry) Snapshot(ctx context.Context, sessionID, handle string, tailB
 		HasExit:           proc.hasExit,
 		ExitCode:          proc.exitCode,
 		SettledProcesses:  proc.settledProcesses,
+		OutputLeftOpen:    proc.outputLeftOpen,
 		Failure:           proc.failure,
 		Stages:            append([]hostcmd.StageResult(nil), proc.Stages...),
 	}
@@ -237,7 +241,7 @@ type OutputSnapshot struct {
 	TerminationReason TerminationReason
 	Output            RawOutput
 	Confinement       JobConfinement
-	SettledProcesses  int
+	SettledProcesses  osprocess.Ended
 	// Failure is the run error the exit status does not carry.
 	Failure *hostcmd.ExecFailure
 }
@@ -252,7 +256,7 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	r.jobs.mu.Lock()
 	running, hasExit, exitCode, failure := proc.running, proc.hasExit, proc.exitCode, proc.failure
 	liveness := proc.livenessLocked()
-	settledProcesses := 0
+	var settledProcesses osprocess.Ended
 	if hasExit {
 		settledProcesses = proc.settledProcesses
 	}

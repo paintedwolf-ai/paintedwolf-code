@@ -92,7 +92,7 @@ func (inv *invocation) publishCreated(operand string, data []byte, sources []str
 	if err != nil {
 		return false, err
 	}
-	target, err := inv.capture(bound.Resolved.Abs)
+	target, err := inv.capture(bound.Resolved.Abs, operand)
 	if err != nil {
 		return false, err
 	}

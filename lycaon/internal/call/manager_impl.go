@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
 // SQLManager implements CallManager against SQLite call_* tables.
@@ -42,12 +43,15 @@ func (m *SQLManager) reserve(ctx context.Context, tx *sql.Tx, sessionID, agent s
 	store := m.store.within(tx)
 	out := &ReservationResult{}
 	for _, file := range files {
-		holder, err := store.ReservationHolder(ctx, file.rootID, file.rel, agent)
+		holder, held, err := store.ReservationHolder(ctx, file.rootID, file.rel, agent)
 		if err != nil {
 			return nil, err
 		}
 		answer := FileReservation{RootID: file.rootID, Path: file.rel, Holder: holder}
 		if holder != "" {
+			if held != file.rel {
+				answer.Nested = projectroot.DisplayOverlapping(file.display, file.rel, held)
+			}
 			out.Blocked = append(out.Blocked, file.display)
 		} else {
 			if answer.Added, err = store.InsertReservation(ctx, sessionID, agent, file.rootID, file.rel); err != nil {

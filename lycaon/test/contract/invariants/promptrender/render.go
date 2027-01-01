@@ -117,12 +117,12 @@ type Text struct {
 	Resource bool
 }
 
-// SkillRender is one stock skill rendered for one reader authority.
+// SkillRender is one stock skill rendered for one reader authority, which the
+// renders of one recipient share.
 type SkillRender struct {
 	Skill     skills.Skill
 	Reader    string
-	State     prompts.Reader
-	Authority hoststate.TurnAuthority
+	Authority *hoststate.TurnAuthority
 	Parts     []Text
 }
 
@@ -175,28 +175,12 @@ func RenderStockSkills(stock *Stock) ([]SkillRender, error) {
 	return audit.Renders, nil
 }
 
-var cachedStockSkillAudit = sync.OnceValues(func() (SkillSurfaceAudit, error) {
-	ctx := context.Background()
-	s, err := LoadStock(ctx)
-	if err != nil {
-		return SkillSurfaceAudit{}, err
-	}
-	return auditStockSkillSurfacesUncached(ctx, s, hoststate.NewRenderCache())
-})
-
 // AuditStockSkillSurfaces evaluates skill admission, exclusion, discovery
 // listings, preloads, warm/cold projected-schema narrowing, and body/resource
-// renders across CoordinatorStates, WorkerStates and the editor turns.
+// renders across CoordinatorStates, WorkerStates and the editor turns. Its
+// renders hold recipient authorities, so a caller keeps them only while it
+// checks them.
 func AuditStockSkillSurfaces(ctx context.Context, stock *Stock, cache *hoststate.RenderCache) (SkillSurfaceAudit, error) {
-	if stock != nil && !hasSiteOverlayFiles(stock.Site) && pongoplain.ActiveBranchRecorder.Load() == nil {
-		if defaultStock, err := LoadStock(ctx); err == nil && defaultStock.Catalog.Revision == stock.Catalog.Revision {
-			return cachedStockSkillAudit()
-		}
-	}
-	return auditStockSkillSurfacesUncached(ctx, stock, cache)
-}
-
-func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *hoststate.RenderCache) (SkillSurfaceAudit, error) {
 	defer holdRecipients()()
 	var audit SkillSurfaceAudit
 	loaded, err := StockSkills(stock)
@@ -254,6 +238,7 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 		}
 		varsWithCfg["configuration"] = map[string]any{}
 
+		authority := auth
 		var admitted []skills.Skill
 		renderedBody := make(map[string]string, len(activeSkills))
 		for _, sk := range activeSkills {
@@ -299,8 +284,7 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 				audit.Renders = append(audit.Renders, SkillRender{
 					Skill:     sk,
 					Reader:    label,
-					State:     auth.Reader,
-					Authority: auth,
+					Authority: &authority,
 					Parts:     parts,
 				})
 			}

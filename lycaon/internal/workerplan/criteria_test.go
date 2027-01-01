@@ -20,7 +20,7 @@ import (
 
 func receipt(id, command string, verdict evidence.GateVerdict) workercompletion.WorkerInvocationReceipt {
 	return workercompletion.WorkerInvocationReceipt{
-		ID: id, CheckID: id, WorkerJobID: "job", Tool: "verify", Status: api.InvocationStatusCompleted,
+		ID: id, CheckID: id, WorkerJobID: "job", Tool: "command", IsCheck: true, Cwd: ".", Status: api.InvocationStatusCompleted,
 		Command: command, Verdict: string(verdict), SourceRevision: "rev", SourceRootDigest: "root",
 	}
 }
@@ -160,7 +160,7 @@ func TestRoundTestPassRequiresSettledChecks(t *testing.T) {
 	env.startRound(t, w.ID, "current")
 	check := workercompletion.WorkerInvocationReceipt{
 		ID: "pass", CheckID: "check", WorkerJobID: "current", Command: "go test ./pkg/...", Cwd: ".",
-		Tool: "verify", Status: api.InvocationStatusCompleted, Verdict: api.SourceVerdictPassed,
+		Tool: "command", IsCheck: true, Status: api.InvocationStatusCompleted, Verdict: api.SourceVerdictPassed,
 		SourceRevision: "revision", SourceRootDigest: "root",
 	}
 	prior, delayed := check, check
@@ -183,6 +183,9 @@ func TestRoundTestPassRequiresSettledChecks(t *testing.T) {
 		}
 	}
 	assertDelivery("settled pass", report, "", check)
+	stored := check
+	stored.Tool = verification.ProducerVerify
+	assertDelivery("pass stored by the retired tool", report, "", stored)
 	assertDelivery("previous job on same child", report, "run_missing", prior)
 	assertDelivery("absent revision", api.WorkerChangeReport{}, "run_missing", check)
 	other := report
@@ -348,9 +351,7 @@ func exerciseRoundCheck(t *testing.T, step, source string) {
 func TestRoundCriteriaSelectEachCommandFromSettledChecks(t *testing.T) {
 	env := newPlanEnv(t)
 	project := receipt("project", "go test ./...", evidence.GateVerdictPassed)
-	project.Cwd = "."
 	target := receipt("target", "go test ./pkg", evidence.GateVerdictPassed)
-	target.Cwd, target.Tool, target.IsCheck = ".", "command", true
 	env.source.declared = project.Command
 	env.source.runs = map[string][]workercompletion.WorkerInvocationReceipt{"child": {project, target}}
 	in := workerplan.DeliveryInput{

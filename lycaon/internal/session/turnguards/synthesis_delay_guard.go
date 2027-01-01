@@ -44,7 +44,8 @@ func (m *Service) openProgressForDecision(
 	reject, block := m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
 		gc.Workers.WorkersIdle = true
 		gc.Progress.ProgressOpenItems = int64(pending)
-		data := map[string]any{"pending": pending}
+		data := decision.RefusalFacts()
+		data["pending"] = pending
 		if len(decision.PendingRowIDs) > 0 {
 			data["pending_rows"] = decision.PendingRowIDs
 		}

@@ -58,3 +58,22 @@ func TestApprovedCreationTraversesUnreadableParentDirectories(t *testing.T) {
 		t.Fatalf("MkdirAll created = %d, want 1", created)
 	}
 }
+
+func TestMkdirAllMakesAFolderThatCannotBeSearched(t *testing.T) {
+	loc := fseffect.Location{Root: t.TempDir(), Rel: "private"}
+	for attempt, want := range []int{1, 0} {
+		created, err := fseffect.MkdirAll(loc, 0o600)
+		testutil.FailErr(t, "make folder without search permission", err)
+		info, statErr := os.Lstat(filepath.Join(loc.Root, loc.Rel))
+		testutil.FailErr(t, "stat folder", statErr)
+		if created != want || !info.IsDir() || info.Mode().Perm() != 0o600 {
+			t.Fatalf("attempt %d made %d folders, mode %v", attempt, created, info.Mode())
+		}
+	}
+	if os.Geteuid() == 0 {
+		return
+	}
+	if created, err := fseffect.MkdirAll(fseffect.Location{Root: loc.Root, Rel: "private/below"}, 0o755); err == nil || created != 0 {
+		t.Fatalf("made %d folders below one that cannot be searched: %v", created, err)
+	}
+}

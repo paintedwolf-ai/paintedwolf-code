@@ -39,7 +39,7 @@ func (d *Destinations) Capture(ctx context.Context, operand string) (Destination
 	if bound.Null {
 		return Destination{null: true}, nil
 	}
-	target, err := d.owners.captureDestination(ctx, d.tools, d.execution, bound.Resolved.Abs)
+	target, err := d.owners.captureDestination(ctx, d.tools, d.execution, bound.Resolved.Abs, operand)
 	if err != nil {
 		return Destination{}, err
 	}

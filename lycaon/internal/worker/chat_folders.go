@@ -17,6 +17,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+var errChatFoldersUnread = errors.New("the folders of the chat could not be read")
+
 // ChatFolders tells where the folders of a chat and its project are now.
 type ChatFolders struct {
 	Projects ProjectStore
@@ -52,8 +54,8 @@ func (c ChatFolders) describe(ctx context.Context, projectID, chatID string, roo
 }
 
 // current returns where the folders of the task's chat are now, or those
-// of its project without a chat. They are not known without either, and none are
-// returned for a chat that cannot use its folders.
+// of its project without a chat. They are not known without either. The error is
+// errChatFoldersUnread when those of the chat could not be read.
 func (c ChatFolders) current(ctx context.Context, task *api.WorkerTask) ([]projectroot.RootRef, bool, error) {
 	if task == nil {
 		return nil, false, nil
@@ -62,7 +64,7 @@ func (c ChatFolders) current(ctx context.Context, task *api.WorkerTask) ([]proje
 		roots, err := c.Sessions(ctx, chat)
 		if err != nil {
 			slog.WarnContext(ctx, "read the folders of a chat", "session_id", chat, "err", err)
-			return nil, true, nil
+			return nil, false, errChatFoldersUnread
 		}
 		return roots, true, nil
 	}
@@ -112,11 +114,11 @@ func (c ChatFolders) refuseTargets(ctx context.Context, task *api.WorkerTask, ta
 		return refuse(policycode.OverlayPromoteTargetUnavailable, root, data)
 	}
 	current, known, err := c.current(ctx, task)
+	if errors.Is(err, errChatFoldersUnread) {
+		return refuse(policycode.OverlayPromoteTargetUnavailable, targets[0], map[string]any{"chat_folders_unread": true})
+	}
 	if err != nil || !known {
 		return folderRefusal{}, err
-	}
-	if len(current) == 0 {
-		return refuse(policycode.OverlayPromoteTargetUnavailable, targets[0], map[string]any{"chat_folders_unread": true})
 	}
 	if equal, recorded, now := workerlane.SameRootSet(targets, current); !equal && recorded.ID != "" {
 		return refuse(policycode.OverlayPromoteTargetMismatch, recorded, map[string]any{"requested_path": now.Path})

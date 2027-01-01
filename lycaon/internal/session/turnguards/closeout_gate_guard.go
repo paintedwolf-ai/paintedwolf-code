@@ -182,7 +182,7 @@ func openWork(decision workeroutcomes.ReportEligibilityDecision) string {
 		return "results from workers have not been considered"
 	case workeroutcomes.EligibilityBlockSourceVerification:
 		return "a required check has not passed"
-	case workeroutcomes.EligibilityBlockUnknownWorkerRead, workeroutcomes.EligibilityBlockUnknownProgressRead:
+	case workeroutcomes.EligibilityBlockUnknownWorkerRead, workeroutcomes.EligibilityBlockUnknownProgressRead, workeroutcomes.EligibilityBlockUnknownCheckRead:
 		return "the state of the work could not be read"
 	default:
 		return "work on this request is still open"

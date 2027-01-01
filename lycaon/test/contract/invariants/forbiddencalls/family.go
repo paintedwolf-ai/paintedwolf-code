@@ -16,6 +16,7 @@ var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Conca
 	workerInventory,
 	workerRoundEvidence,
 	workerJobStart,
+	workerReservations,
 	workerTouches,
 	descriptorAdmission,
 	descriptorOpeningOrder(),

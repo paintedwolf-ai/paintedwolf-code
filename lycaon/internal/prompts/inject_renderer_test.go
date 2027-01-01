@@ -29,14 +29,15 @@ func TestInjectRenderer_RenderBoardOrientationStub(t *testing.T) {
 	if _, err := renderer.Render(context.Background(), "board-orientation", nil); err == nil {
 		t.Fatal("renderer.Render accepted reader-conditioned board-orientation without Reader")
 	}
-	out, err := renderer.RenderWithReader(context.Background(), reader, "board-orientation", map[string]any{
+	vars := map[string]any{
 		"pack_sentinel":       packboard.PackBoardSentinel,
 		"now_line":            "Now: 2026-05-31 12:00 UTC",
 		"include_scan_legend": true,
 		"lines": []map[string]any{
 			{"text": "Recon: go"},
 		},
-	})
+	}
+	out, err := renderer.RenderWithReader(context.Background(), reader, "board-orientation", vars)
 	testutil.FailErr(t, "renderer.RenderWithReader failed", err)
 	if !strings.Contains(out, "<!-- lycaon-board-orientation:v1 -->") {
 		t.Fatalf("missing board sentinel in:\n%s", out)
@@ -44,8 +45,11 @@ func TestInjectRenderer_RenderBoardOrientationStub(t *testing.T) {
 	if !strings.Contains(out, "pack-board:v1") {
 		t.Fatalf("missing heading or pack-board envelope:\n%s", out)
 	}
-	if !strings.Contains(out, "Scan`: background assessment") {
-		t.Fatalf("board-orientation must include pack-board-legend partial:\n%s", out)
+	vars["include_scan_legend"] = false
+	bare, err := renderer.RenderWithReader(context.Background(), reader, "board-orientation", vars)
+	testutil.FailErr(t, "renderer.RenderWithReader without the legend failed", err)
+	if bare == out {
+		t.Fatalf("the scan legend adds nothing:\n%s", out)
 	}
 }
 

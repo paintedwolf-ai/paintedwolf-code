@@ -152,7 +152,11 @@ func (f *askComposedFixture) catOperation() command.NativeOperation {
 		}
 		_, numberLines := bound.Last("-n")
 		operands := bound.Operands().Values()
-		return command.NativePrepared{Mode: "read", Review: bound.Review("read"), Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		review := bound.Review("read")
+		for _, op := range operands {
+			review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: op})
+		}
+		return command.NativePrepared{Mode: "read", Review: review, Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			var raw bytes.Buffer
 			if len(operands) == 0 {
 				if _, err := io.Copy(&raw, streams.Input); err != nil {
