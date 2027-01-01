@@ -7,6 +7,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/odvcencio/gotreesitter"
 )
 
 const (
@@ -115,5 +118,20 @@ func TestShownLinesAreScreened(t *testing.T) {
 	facts := written.Findings(t.Context(), func(string) string { return "screened" })
 	if got := fmt.Sprint(facts); strings.Contains(got, "func a(") || !strings.Contains(got, "screened") {
 		t.Fatalf("findings = %v", facts)
+	}
+}
+
+// Each reason for an unchecked text is told apart, so that the end of a call is
+// not taken for a slow check.
+func TestReasonsForAnUncheckedText(t *testing.T) {
+	for reason, want := range map[string]string{
+		string(gotreesitter.ParseStopTimeout): "syntax_unchecked_time", tsparse.ReasonCanceled: "syntax_unchecked_stopped",
+		tsparse.ReasonDeadline: "syntax_unchecked_stopped", string(gotreesitter.ParseStopCancelled): "syntax_unchecked_stopped",
+		string(gotreesitter.ParseStopMemoryBudget): "syntax_unchecked_limit", string(gotreesitter.ParseStopNodeLimit): "syntax_unchecked_limit",
+		tsparse.ReasonPanic: "syntax_unchecked_failed", tsparse.ReasonParserError: "syntax_unchecked_failed",
+	} {
+		if got := uncheckedFact(&tsparse.Failure{Reason: reason}); got != want {
+			t.Errorf("%q: %s, want %s", reason, got, want)
+		}
 	}
 }

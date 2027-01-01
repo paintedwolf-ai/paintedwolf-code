@@ -2572,7 +2572,7 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.syntax_unchecked_limit
    type: list<string>
-   observation: Changed files whose syntax check reached a limit on size or depth.
+   observation: Changed files whose syntax check reached a limit on size, depth or memory.
    diagnostic: true
  - name: paintedwolf.syntax_unchecked_stopped
    type: list<string>
