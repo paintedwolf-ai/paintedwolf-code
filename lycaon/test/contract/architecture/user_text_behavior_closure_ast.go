@@ -38,9 +38,17 @@ var coordinatorOccurrenceGates = map[string]bool{
 	"observed_handles_omitted": true,
 	"observed_paths_omitted":   true,
 	"observed_urls_omitted":    true,
-	"agent_skills":             true,
-	"rating_questions":         true,
-	"agent_host_resources":     true,
+	// A citation repair names the first open citation and the first open web link that an
+	// observed page can replace, whether an open citation has no observed place to offer,
+	// what the last reply changed nothing with, and whether the kept answer is shown in part.
+	"citation_directive":   true,
+	"link_directive":       true,
+	"source_needed":        true,
+	"refused_repairs":      true,
+	"retained_answer_cut":  true,
+	"agent_skills":         true,
+	"rating_questions":     true,
+	"agent_host_resources": true,
 	// Kick counts of results awaiting landing and of partial workers.
 	"pending_overlays": true,
 	"partial_workers":  true,
