@@ -149,7 +149,7 @@ func (s *Handler) UpdateProvider(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, llm.ErrProviderNotFound):
 			s.responses.Fail(w, wire.ApiErrorCodeProviderNotFound, "provider not found")
 		case errors.As(err, &fieldErr):
-			s.rejectProviderField(w, fieldErr.field, fieldErr.reason)
+			s.responses.InvalidField(w, fieldErr.field, fieldErr.reason)
 		default:
 			s.responses.InternalError(w, r, err)
 		}
@@ -228,7 +228,7 @@ func (s *Handler) buildUpdatedProviderEntry(
 		for _, m := range f.models {
 			modelID := strings.TrimSpace(m.ID)
 			if modelID == "" {
-				return llm.ProviderEntry{}, &providerFieldError{field: "models", reason: "every model needs an id"}
+				return llm.ProviderEntry{}, &providerFieldError{field: "models", reason: "must give every model an id"}
 			}
 			var capabilities modelinfo.ModelCapabilities
 			if m.Capabilities != nil {

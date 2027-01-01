@@ -64,7 +64,9 @@ func errorCodeInventory(r *invariants.Run) *errorCodes {
 				switch node := n.(type) {
 				case *ast.CompositeLit:
 					if refused, ok := node.Type.(*ast.SelectorExpr); ok && invariants.SelectorName(refused) == "refusal."+refused.Sel.Name {
-						add(inv.handlers, apiCodes["ApiErrorCode"+refused.Sel.Name])
+						if v, ok := apiCodes["ApiErrorCode"+refused.Sel.Name]; ok {
+							inv.handlers[v] = refused.Pos()
+						}
 					}
 					// View failures are resource state, not HTTP error codes.
 					if invariants.TypeName(node.Type) == "SourceViewFailure" {
