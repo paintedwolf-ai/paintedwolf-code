@@ -10,7 +10,6 @@ var compiledContracts = map[string]Contract{
 	"chown":                          {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"command":                        {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityHostResource | CapabilitySocket | CapabilityDirectIP | CapabilityProcessControl | CapabilityCredentialStore | CapabilityHostExecution | CapabilityLocalListen | CapabilityLoopbackConnect | CapabilityTerminalCapture | CapabilityWriteRoot | CapabilityReadPath | CapabilityPackageExecution, AskAllowed: true, SecretReferenceSurface: SecretSurfaceCommand},
 	"command_output":                 {Owner: "processes", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true},
-	"complete_leg":                   {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
 	"copy":                           {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"delete":                         {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"diff":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
@@ -110,7 +109,6 @@ const (
 	ToolChown                       = "chown"
 	ToolCommand                     = "command"
 	ToolCommandOutput               = "command_output"
-	ToolCompleteLeg                 = "complete_leg"
 	ToolCopy                        = "copy"
 	ToolDelete                      = "delete"
 	ToolDiff                        = "diff"
@@ -272,7 +270,6 @@ var compiledClasses = map[string]Class{
 	"capture_page":        ClassPageView | ClassProducesVisual,
 	"command":             ClassAskReadOnlySurface | ClassCommandSurface | ClassExecutionReceipt | ClassInlineSurvey | ClassProgramExecution,
 	"command_output":      ClassExecutionReceipt | ClassPollsWork,
-	"complete_leg":        ClassEndsWorkerCycle,
 	"instruct_worker":     ClassDelegation | ClassStartsWorkerRound,
 	"measure_page":        ClassStaticPageTarget,
 	"pack_board":          ClassInlineSurvey | ClassWorkerLifecycle,
@@ -314,7 +311,7 @@ var compiledClassMembers = map[Class][]string{
 	ClassCommandSurface:          {"command", "terminal_open"},
 	ClassDefersPhaseExit:         {"ask_user", "workflow_advance", "workflow_transition", "submit_verdict"},
 	ClassDelegation:              {"plan_from_blueprint", "instruct_worker"},
-	ClassEndsWorkerCycle:         {"complete_leg", "request_decision"},
+	ClassEndsWorkerCycle:         {"request_decision"},
 	ClassExecutionReceipt:        {"command", "terminal_open", "command_output", "terminal_read"},
 	ClassHeldTerminalView:        {"terminal_open", "terminal_snapshot"},
 	ClassInlineSurvey:            {"command", "pack_board"},
@@ -460,7 +457,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"chown":                          MultiRootPathConsume,
 	"command":                        MultiRootCommand,
 	"command_output":                 MultiRootNone,
-	"complete_leg":                   MultiRootNone,
 	"copy":                           MultiRootPathConsume,
 	"delete":                         MultiRootPathConsume,
 	"diff":                           MultiRootPathConsume,
@@ -568,6 +564,7 @@ var compiledRetirements = map[string]Retirement{
 	"chown":                       {Successors: []string{"command"}},
 	"code_rewrite":                {Successors: []string{"command", "python"}},
 	"command_stop":                {Successors: []string{"command"}},
+	"complete_leg":                {Successors: []string{"command"}},
 	"copy":                        {Successors: []string{"command"}},
 	"decline_worker_budget":       {Successors: []string{"worker_cancel"}},
 	"delegate_decompose":          {Successors: []string{"plan_from_blueprint", "fanout_plan"}},
@@ -618,7 +615,7 @@ var compiledRetirements = map[string]Retirement{
 	"process_signal":              {Successors: []string{"command"}},
 	"read":                        {Successors: []string{"command"}},
 	"replace_lines":               {Successors: []string{"command"}},
-	"request_budget":              {Successors: []string{"complete_leg"}},
+	"request_budget":              {Successors: []string{"command"}},
 	"stat":                        {Successors: []string{"command"}},
 	"state_close":                 {ContentContract: "paintedwolf.workflow_run_exit"},
 	"state_query":                 {ContentContract: "paintedwolf.workflow_run_context"},
