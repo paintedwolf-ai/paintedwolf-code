@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 1074 |
+| OAR host facts | 1075 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 89 |
 | Reader fact families | 8 |
@@ -1086,6 +1086,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.viewport_min_edge` | `int` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `CAPTURE_VIEWPORT_BOUNDS (copy)` |
 | `paintedwolf.viewport_width` | `int` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `CAPTURE_VIEWPORT_BOUNDS (copy)` |
 | `paintedwolf.wait_allowed_conditions` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `WAIT_CONDITION_NOT_ALLOWED (copy)` |
+| `paintedwolf.wait_reached` | `bool` | `internal/oar.SessionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `WAIT_HIDDEN_TEXT (copy)` |
 | `paintedwolf.watch_column` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `WATCH_QUERY_UNWATCHABLE (copy)` |
 | `paintedwolf.watch_end` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `WAIT_HANDLE_DRAINED (copy)` |
 | `paintedwolf.watch_function` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `WATCH_QUERY_UNWATCHABLE (copy)` |
