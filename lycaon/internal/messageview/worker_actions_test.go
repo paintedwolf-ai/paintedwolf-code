@@ -14,8 +14,8 @@ func TestWorkerActionSurvives5KiBBriefCompaction(t *testing.T) {
 	// Exceed InlineArgumentsBytes (4096) with a >5 KiB instruction payload.
 	largeInstructions := "Audit imports across all packages\n" + strings.Repeat("context line for worker instructions\n", 160)
 	args := map[string]any{
-		"worker":       "auditor",
-		"instructions": largeInstructions,
+		"name":  "auditor",
+		"brief": map[string]any{"goal": largeInstructions},
 	}
 	assistantMsg := api.Message{
 		ID:     "asst-1",
@@ -23,7 +23,7 @@ func TestWorkerActionSurvives5KiBBriefCompaction(t *testing.T) {
 		Origin: api.MessageOriginModel,
 		ToolCalls: []api.ToolCall{{
 			ID:   "call-1",
-			Name: "instruct_worker",
+			Name: "task",
 			Args: args,
 		}},
 	}
@@ -32,7 +32,7 @@ func TestWorkerActionSurvives5KiBBriefCompaction(t *testing.T) {
 		Role:   api.MessageRoleTool,
 		Origin: api.MessageOriginTool,
 		ToolResult: &api.ToolResult{
-			Tool:               "instruct_worker",
+			Tool:               "task",
 			ToolCallID:         "call-1",
 			AssistantMessageID: "asst-1",
 			ToolArgs:           args,
@@ -46,7 +46,7 @@ func TestWorkerActionSurvives5KiBBriefCompaction(t *testing.T) {
 	if call.ArgsRef == nil || len(call.Args) != 0 {
 		t.Fatalf("expected >5 KiB call args to compact: args=%+v ref=%+v", call.Args, call.ArgsRef)
 	}
-	if call.Action == nil || call.Action.Label != "Instruct worker" || call.Action.RowTarget != "auditor" || call.Action.Ran.Text != strings.TrimSpace(largeInstructions) || call.Action.Ran.Noun != "message" {
+	if call.Action == nil || call.Action.Label != "Start worker" || call.Action.RowTarget != "auditor" || call.Action.Ran.Text != strings.TrimSpace(largeInstructions) || call.Action.Ran.Noun != "brief" {
 		t.Fatalf("call action lost target or ran across compaction: %+v", call.Action)
 	}
 
@@ -54,7 +54,7 @@ func TestWorkerActionSurvives5KiBBriefCompaction(t *testing.T) {
 	if res.ToolArgsRef == nil || len(res.ToolArgs) != 0 {
 		t.Fatalf("expected >5 KiB result args to compact: args=%+v ref=%+v", res.ToolArgs, res.ToolArgsRef)
 	}
-	if res.Action == nil || res.Action.Label != "Instruct worker" || res.Action.RowTarget != "auditor" || res.Action.Ran.Text != strings.TrimSpace(largeInstructions) || res.Action.Ran.Noun != "message" {
+	if res.Action == nil || res.Action.Label != "Start worker" || res.Action.RowTarget != "auditor" || res.Action.Ran.Text != strings.TrimSpace(largeInstructions) || res.Action.Ran.Noun != "brief" {
 		t.Fatalf("result action lost target or ran across compaction: %+v", res.Action)
 	}
 	if !reflect.DeepEqual(projected, TranscriptMessagesWithContext(projected, nil, nil)) {

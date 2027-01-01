@@ -53,7 +53,8 @@ evidence_kinds:
   watch_match: { shape: structured_event, minted_for: command }
 
 # Every tool a model can call is listed: with the kind its results are cited
-# by, or with why they prove nothing by themselves.
+# by, or with why they prove nothing by themselves. Released tools stay, because
+# stored answers still cite their results.
 tools:
   task:          { produces_evidence: { kind: task } }
   read:          { produces_evidence: { kind: read } }
@@ -95,6 +96,11 @@ tools:
   git_show:      { produces_evidence: { kind: git } }
   git_blame:     { produces_evidence: { kind: git } }
   source_history: { produces_evidence: { kind: provenance } }
+  scan_pack:     { produces_evidence: { kind: scan } }
+  scan_list:     { produces_evidence: { kind: scan } }
+  scan_summary:  { produces_evidence: { kind: scan } }
+  scan_query:    { produces_evidence: { kind: scan } }
+  scan_compare:  { produces_evidence: { kind: scan } }
   survey_repo:   { produces_evidence: { kind: survey } }
   summarize:     { produces_evidence: { kind: summarize } }
   recall:        { produces_evidence: { kind: recall } }
