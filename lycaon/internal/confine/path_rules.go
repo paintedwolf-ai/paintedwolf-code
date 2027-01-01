@@ -59,20 +59,3 @@ func (r FilesystemRules) heldBy(access FilesystemAccess, path string) (FloorVerd
 	}
 	return FloorVerdict{Layer: asked.layer(access), PathRule: asked.Named}, true
 }
-
-// closePathRules adds the path rules to a macOS profile, after every allow. An
-// allow for one exact operation outranks a deny for all writes, so the deny
-// names those operations too.
-func (r *FilesystemRules) closePathRules() {
-	for _, rule := range r.pathRules {
-		expression := rule.compiled.Expression()
-		reads := []fsMatch{{regex: expression, except: rule.compiled.Approved(pathrule.Read), exceptEntries: rule.compiled.ApprovedEntries(pathrule.Read), layer: rule.layer(AccessRead)}}
-		writes := []fsMatch{{regex: expression, except: rule.compiled.Approved(pathrule.Write), exceptEntries: rule.compiled.ApprovedEntries(pathrule.Write), layer: rule.layer(AccessWrite)}}
-		r.add(fsRule{op: opRead, matches: reads})
-		r.add(fsRule{op: opStart, matches: reads})
-		for _, op := range []fsOperation{opWrite, opWriteData, opUnlink} {
-			r.add(fsRule{op: op, matches: writes})
-		}
-		r.add(fsRule{op: opUnlink, matches: literalMatches(rule.compiled.Folders(), rule.layer(AccessWrite))})
-	}
-}

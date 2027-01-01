@@ -153,6 +153,9 @@ func ActionConfineRequest(in ActionConfineInputs) confine.Request {
 		View:                 in.View,
 		ReadRoots:            append([]string(nil), in.ReadRoots...),
 		SocksProxyEnv:        in.SocksProxyEnv,
+		LocalListen:          in.LocalListen,
+		LoopbackConnect:      in.LoopbackConnect,
+		PathRules:            openedPathRules(in),
 	}
 	if in.DirectIP {
 		req.Egress = confine.EgressDirectIP
@@ -161,15 +164,12 @@ func ActionConfineRequest(in ActionConfineInputs) confine.Request {
 		req.SocksProxyEnv = false
 	}
 	if in.LocalListen {
-		req.LocalListen = true
 		req.LocalListenPorts = append([]uint16(nil), in.LocalListenPorts...)
 	}
 	if in.LoopbackConnect {
-		req.LoopbackConnect = true
 		req.LoopbackConnectPorts = append([]uint16(nil), in.LoopbackConnectPorts...)
 	}
 	applyPathGrantsToRequest(&req, in.PathGrants)
-	req.PathRules = openedPathRules(in)
 	return req
 }
 
