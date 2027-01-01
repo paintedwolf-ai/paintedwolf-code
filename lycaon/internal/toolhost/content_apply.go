@@ -351,7 +351,7 @@ func (r *preparedContentReview) requestApproval(ctx context.Context, payload hit
 		SessionID:    tctx.Identity.SessionID,
 		Kind:         api.CheckpointKindContentApply,
 		ProjectID:    tctx.Identity.ProjectID,
-		ContentApply: payload,
+		ContentApply: &payload,
 	})
 	if err != nil {
 		return nil, err

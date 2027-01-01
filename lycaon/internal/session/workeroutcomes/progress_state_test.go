@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -65,9 +66,11 @@ func TestCurrentProgressSnapshotUsesRootStoreIndependentlyOfHistory(t *testing.T
 		current := state.ForSession(t.Context(), &api.Session{ID: "child", ParentSessionID: "root", RootSessionID: "root"})
 		var snapshot progress.RequestSnapshot
 		testutil.FailErr(t, "decode authoritative snapshot", json.Unmarshal([]byte(current.ProgressSnapshot), &snapshot))
-		expected, err := store.Snapshot(t.Context(), "root")
+		stored, err := store.Snapshot(t.Context(), "root")
 		testutil.FailErr(t, "read stored snapshot", err)
-		if snapshot.ScopeSessionID != "root" || snapshot.InitializationRequired || !slices.Equal(snapshot.Rows, expected.Rows) || current.ProgressOpenCount != 2 || current.ProgressMissing {
+		expected, err := progress.ForRequest("root", stored)
+		testutil.FailErr(t, "format stored snapshot", err)
+		if snapshot.ScopeSessionID != "root" || snapshot.InitializationRequired || !reflect.DeepEqual(snapshot.Rows, expected.Rows) || current.ProgressOpenCount != 2 || current.ProgressMissing {
 			t.Fatalf("stored facts were lost: %+v / %+v", snapshot, current)
 		}
 		if len(snapshot.UnaccountedResults) != 1 || snapshot.UnaccountedResults[0].Handle != "scout#1" || strings.Contains(current.ProgressSnapshot, "worker-one") {
