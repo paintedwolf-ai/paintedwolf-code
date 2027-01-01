@@ -27,8 +27,8 @@ type RunningProgramResult struct {
 	ProgramID string                  `json:"program_id"`
 	State     api.CommandProgramState `json:"state"`
 	Handle    string                  `json:"handle"`
-	// ListeningPorts are the approved ports on which the program listened when
-	// this call returned.
+	// ListeningPorts are the approved ports on which the program was last seen to
+	// listen when this call returned.
 	ListeningPorts []uint16 `json:"listening_ports,omitempty"`
 	// Chunks are the output so far, up to OutputCursor. UnreadBytes of it stay
 	// for a read from there. Truncated says that the host dropped the start.

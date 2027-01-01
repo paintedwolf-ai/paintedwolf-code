@@ -1497,42 +1497,6 @@ func (q *Queries) ListAttentionCandidateSessions(ctx context.Context) ([]ListAtt
 	return items, nil
 }
 
-const listBusySessionIDs = `-- name: ListBusySessionIDs :many
-SELECT id
-FROM sessions
-WHERE status = 'busy' AND id > ?1
-ORDER BY id
-LIMIT ?2
-`
-
-type ListBusySessionIDsParams struct {
-	After    string `json:"after"`
-	PageSize int64  `json:"page_size"`
-}
-
-func (q *Queries) ListBusySessionIDs(ctx context.Context, arg ListBusySessionIDsParams) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listBusySessionIDs, arg.After, arg.PageSize)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listCommittedRewindOperationsForSweep = `-- name: ListCommittedRewindOperationsForSweep :many
 SELECT id, session_id, anchor_message_id, project_dir, checkpoint_anchor_ids_json, created_at
 FROM rewind_operations
@@ -3061,6 +3025,51 @@ func (q *Queries) ListSessions(ctx context.Context) ([]ListSessionsRow, error) {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionsLeftBusy = `-- name: ListSessionsLeftBusy :many
+SELECT id
+FROM sessions
+WHERE sessions.status = 'busy' AND sessions.id > ?1
+  AND NOT EXISTS (
+      SELECT 1 FROM turns
+      WHERE turns.session_id = sessions.id AND (
+          turns.status = 'running'
+          OR EXISTS (SELECT 1 FROM turn_attempts WHERE turn_attempts.turn_id = turns.id AND turn_attempts.status = 'running')
+      )
+  )
+ORDER BY id
+LIMIT ?2
+`
+
+type ListSessionsLeftBusyParams struct {
+	After    string `json:"after"`
+	PageSize int64  `json:"page_size"`
+}
+
+// A turn or an attempt that still runs was not recovered, so its chat is not
+// listed. A recovering turn runs again later and holds no chat until then.
+func (q *Queries) ListSessionsLeftBusy(ctx context.Context, arg ListSessionsLeftBusyParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionsLeftBusy, arg.After, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

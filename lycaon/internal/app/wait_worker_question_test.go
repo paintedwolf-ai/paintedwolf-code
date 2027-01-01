@@ -69,7 +69,7 @@ func TestAWorkersQuestionEndsAWaitOnWorkers(t *testing.T) {
 		Resume *commandprogram.Resume `json:"resume"`
 	}
 	testutil.FailErr(t, "decode "+winner.Report, json.Unmarshal([]byte(winner.Report), &result))
-	if status != "interrupted" || result.Stdout != "before\n" || result.Resume == nil || !strings.HasPrefix(result.Resume.Command, wait) {
+	if status != "resolved" || winner.Outcome != awaitstore.OutcomeInterrupted || result.Stdout != "before\n" || result.Resume == nil || !strings.HasPrefix(result.Resume.Command, wait) {
 		t.Fatalf("after the question: %s %+v", status, winner)
 	}
 

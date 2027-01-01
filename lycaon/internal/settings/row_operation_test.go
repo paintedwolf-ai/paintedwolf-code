@@ -84,7 +84,7 @@ func TestRulesAndAnswersReachEveryRowOperation(t *testing.T) {
 					if got := grantMatchesAction(offers[chat].Grant, other); got != covered {
 						t.Errorf("an answer about %s, asked by a rule for %s, holds for %s: %t", id, name, other.Invocation.Tool, got)
 					}
-					if named := strings.Contains(offers[chat].Coverage, other.Invocation.Row.Title); named != acts[other.Invocation.Row.Title] {
+					if named := strings.Contains(offers[chat].Coverage, "“"+other.Invocation.Row.Title+"”"); named != acts[other.Invocation.Row.Title] {
 						t.Errorf("the card for %s, asked by a rule for %s, names %q: %t in %q", id, name, other.Invocation.Row.Title, named, offers[chat].Coverage)
 					}
 				}

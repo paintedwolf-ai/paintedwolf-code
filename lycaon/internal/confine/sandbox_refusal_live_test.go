@@ -667,12 +667,14 @@ sys.stdin.read()
 	if complete {
 		testutil.Receive(t, "a report of the listener", began)
 	}
-	open := lease.Listening(t.Context())
+	open, err := lease.Listening(t.Context())
+	testutil.FailErr(t, "read the open ports", err)
 	_, err = io.WriteString(stdin, "close\n")
 	testutil.FailErr(t, "ask for the close", err)
 	_, err = lines.ReadString('\n')
 	testutil.FailErr(t, "wait for the close", err)
-	closed := lease.Listening(t.Context())
+	closed, err := lease.Listening(t.Context())
+	testutil.FailErr(t, "read the ports after the close", err)
 	testutil.FailErr(t, "end the server", stdin.Close())
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("server: %v\n%s", err, stderr.String())

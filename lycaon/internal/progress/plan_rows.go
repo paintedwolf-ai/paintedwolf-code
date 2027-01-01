@@ -203,7 +203,7 @@ func applyWrites(session string, before Snapshot, writes Writes) (plan, []WriteO
 	next := before.plan()
 	outcomes := make([]WriteOutcome, len(writes.Items))
 	placed := map[string]int64{}
-	removed := map[string]bool{}
+	removed, skipped := map[string]bool{}, map[string]bool{}
 	var added []Row
 	for i, w := range writes.Items {
 		id := ItemID(w.Number)
@@ -211,6 +211,7 @@ func applyWrites(session string, before Snapshot, writes Writes) (plan, []WriteO
 		if !w.Remove && validateAuthorLabel(label) != nil {
 			return plan{}, nil, &WriteRefusal{Reason: WriteLabelInvalid, Number: w.Number}
 		}
+		skipped[id] = w.State == ProgressStateNA
 		if w.Was == nil {
 			added = append(added, Row{ID: id, Label: label, State: w.State})
 			outcomes[i] = WriteAdded
@@ -220,7 +221,7 @@ func applyWrites(session string, before Snapshot, writes Writes) (plan, []WriteO
 			continue
 		}
 		at := slices.IndexFunc(next.rows, func(r Row) bool { return r.ID == id })
-		if at < 0 || w.stale(next.rows[at], at) {
+		if at < 0 || removed[id] || w.stale(next.rows[at], at) {
 			return plan{}, nil, &WriteRefusal{Reason: WriteStaleBasis, Number: w.Number}
 		}
 		if w.Remove {
@@ -239,9 +240,9 @@ func applyWrites(session string, before Snapshot, writes Writes) (plan, []WriteO
 	if err := applyCheckWrites(session, before, writes, &next); err != nil {
 		return plan{}, nil, err
 	}
-	for _, w := range writes.Items {
-		if w.State == ProgressStateNA && !w.Remove {
-			next.rows[slices.IndexFunc(next.rows, func(r Row) bool { return r.ID == ItemID(w.Number) })].skipCheck()
+	for i := range next.rows {
+		if skipped[next.rows[i].ID] {
+			next.rows[i].skipCheck()
 		}
 	}
 	return next, outcomes, checkPlan(writes.ReportTurn, before.Rows, next.rows)

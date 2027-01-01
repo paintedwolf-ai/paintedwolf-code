@@ -84,9 +84,7 @@ func renderReachBoundGuidance(
 ) error {
 	mints := auth.Reader.Mints()
 	var evHandles, readHandles12, readHandles3 []string
-	readHandle1 := ""
 	if mints["read"] {
-		readHandle1 = "read#1"
 		readHandles12 = []string{"read#1", "read#2"}
 		readHandles3 = []string{"read#3"}
 		evHandles = append(evHandles, "read#1")

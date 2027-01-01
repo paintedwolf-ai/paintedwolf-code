@@ -709,5 +709,9 @@ func runBoundedWorkerRejectionMatrix(
 	// 5. INSTRUCT_WORKER_RECOVERING across everything a worker recovers from.
 	runInstructRecoveringMatrix(ctx, harness, landingCells, checkRefusal)
 	// 7. TOOL_BATCH_NOT_RUN (static banner template) across what kept the call from starting.
-	return runBatchNotRunMatrix(s, formatter, cells, sum)
+	cfg, err := guidance.LoadHintConfigStock()
+	if err != nil {
+		return fmt.Errorf("load stock hints: %w", err)
+	}
+	return runBatchNotRunMatrix(s, guidance.NewStaticRejectFormatter(cfg), cells, sum)
 }
