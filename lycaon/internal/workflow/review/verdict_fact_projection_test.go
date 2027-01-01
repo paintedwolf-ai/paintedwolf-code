@@ -95,8 +95,8 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 				"observed_handles":  sc.observedHandles,
 			}
 			rawErr := refuseVerdict(
-			&api.WorkflowRun{CurrentPhase: "review-phase"},
-			policycode.SubmitVerdictInvalid,
+				&api.WorkflowRun{CurrentPhase: "review-phase"},
+				policycode.SubmitVerdictInvalid,
 				details,
 			)
 			reject := toolrejection.AsToolReject(rawErr)

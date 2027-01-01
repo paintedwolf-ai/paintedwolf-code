@@ -2,9 +2,10 @@ package definition
 
 import (
 	"fmt"
-	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"slices"
 	"strings"
+
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/pkg/api"

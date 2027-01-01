@@ -10,10 +10,11 @@ import (
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"gopkg.in/yaml.v3"
 )
 
 const ProjectWorkflowFormat = 2

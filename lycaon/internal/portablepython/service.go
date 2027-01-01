@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
+
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -37,7 +39,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
 
 const (

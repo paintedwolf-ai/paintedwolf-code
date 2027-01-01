@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -551,7 +552,7 @@ func newBoundWorkerFixture(t *testing.T) *boundWorkerFixture {
 	})
 	f.finishJob(t, sqlDB, f.second, "job-2", "sess-child-2", []string{"peer/other.go"})
 
-	findingsStore := findings.NewSQLStore(sqlDB)
+	findingsStore := findingstest.Over(sqlDB, findings.NewSQLStore(sqlDB))
 	_, err := findingsStore.Append(t.Context(), "sess-coord", "builder-a", "shared finding visible to team", "ref-1", "body")
 	testutil.FailErr(t, "append finding", err)
 

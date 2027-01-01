@@ -15,9 +15,10 @@ import (
 	"time"
 	"unicode"
 
+	"modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/workcount"
-	"modernc.org/sqlite"
 )
 
 // Work counts what store statements did: rows they changed, including rows

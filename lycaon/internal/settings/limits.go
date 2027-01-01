@@ -6,10 +6,11 @@ import (
 	"os"
 	"sync"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
-	"gopkg.in/yaml.v3"
 )
 
 // LimitsStore loads bundled session defaults and optional global/project overlays.

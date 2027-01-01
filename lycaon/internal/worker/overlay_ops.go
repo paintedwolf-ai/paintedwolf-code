@@ -62,6 +62,19 @@ func (s *MergeService) PromoteReviewedOverlay(ctx context.Context, sessionID, ov
 	}
 }
 
+// AuthoredResolutions are the files that a landing would write with content that
+// its caller supplies. Nothing lands.
+func (s *MergeService) AuthoredResolutions(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) ([]AuthoredResolution, error) {
+	_, err := s.promoteOverlay(gitexec.WithHostPurpose(ctx, mergeHostPurpose), sessionID, overlayID, in, func(authored []AuthoredResolution) error {
+		return &promoteReviewPending{authored: authored}
+	})
+	var pending *promoteReviewPending
+	if errors.As(err, &pending) {
+		return pending.authored, nil
+	}
+	return nil, err
+}
+
 type promoteReviewPending struct{ authored []AuthoredResolution }
 
 func (*promoteReviewPending) Error() string { return "promotion waits for review" }

@@ -8,8 +8,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 // EnsureCurrentFormat publishes the marker before a current-format artifact is written.

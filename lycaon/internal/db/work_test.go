@@ -11,9 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workcount"
-	"modernc.org/sqlite"
 )
 
 func TestWorkTallyCountsStatementsRowsAndPeaksOfItsContextOnly(t *testing.T) {

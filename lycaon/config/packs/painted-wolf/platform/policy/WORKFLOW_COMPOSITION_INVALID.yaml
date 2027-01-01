@@ -16,8 +16,11 @@ fix: '{{ paintedwolf.reason_fix }}'
 instead: 'Nothing of this transaction was applied.'
 x-paintedwolf-reasons:
   fact: paintedwolf.rejection_reason
-  values: [invalid, no_folder, not_composed, one_source, unknown_workflow]
+  values: [file_changed, invalid, no_folder, not_composed, one_source, unknown_workflow]
   words:
+    file_changed:
+      cause: 'The workflow file in the project changed after the host had read it for this save.'
+      fix: 'Write the row again. The host then reads the file as it is now.'
     invalid:
       cause: '{{ paintedwolf.composition_problems }}'
       fix: 'Correct these places and write the row again. What is not named here was right.'
@@ -34,6 +37,8 @@ x-paintedwolf-reasons:
       cause: 'The user has no workflow with this id and version to start.'
       fix: 'Read `SELECT id, version, source FROM workflows` and name one of them, or compose one first.'
 x-paintedwolf-scenarios:
+  - id: file_changed
+    vars: {reason: file_changed}
   - id: invalid
     vars: {reason: invalid, composition_problems: ['phases: a session workflow allows at most 4 phases; got 6']}
   - id: no_folder

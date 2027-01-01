@@ -3,6 +3,11 @@ package wiring
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -22,10 +27,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	workflowruntime "github.com/lycaon/lycaon/internal/workflow/runtime"
 	"github.com/lycaon/lycaon/pkg/api"
-	"slices"
-	"strings"
-	"sync/atomic"
-	"testing"
 )
 
 var errUnreadable = errors.New("store cannot be read")

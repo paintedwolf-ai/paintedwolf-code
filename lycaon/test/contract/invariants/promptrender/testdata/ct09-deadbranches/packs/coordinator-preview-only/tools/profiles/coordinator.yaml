@@ -1,8 +1,9 @@
 id: coordinator
-description: Coordinator that previews worker results; it never lands, instructs, dispatches or edits
+description: Coordinator that reads the changes of worker results; it never lands, instructs, dispatches or edits
 command_effects: [read_only]
 command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
 record_write_operations:
+  - workers.stop
   - rejections.insert
   - shelvings.insert
   - plan.insert
@@ -22,10 +23,6 @@ record_write_operations:
   - workflow_proposals.insert
   - blueprint_plans.insert
 tools:
-  inspect_source: sticky
-  recall: sticky
-  pack_board: sticky
-  worker_cancel: sticky
   web_search: sticky
   fetch_url: sticky
   command: sticky

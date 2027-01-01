@@ -10,10 +10,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
+
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // ParseOptions identifies one submitted or captured source unit. Sourced units

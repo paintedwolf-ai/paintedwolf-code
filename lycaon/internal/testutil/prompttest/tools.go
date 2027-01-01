@@ -16,7 +16,7 @@ func CoordinatorTools(_ context.Context, _ *api.Session, profileID string) ([]to
 	var metas []tools.ToolMeta
 	for _, name := range []string{
 		"task", "read", "grep", "write",
-		"state_start", "workflow_catalog_summaries",
+		"command",
 	} {
 		metas = append(metas, tools.ToolMeta{Name: name})
 	}

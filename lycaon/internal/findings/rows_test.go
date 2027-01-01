@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -25,7 +26,7 @@ const (
 
 type rowsFixture struct {
 	bench    *recordcommitstest.Bench
-	store    *findings.SQLStore
+	store    *findingstest.Store
 	preparer findings.RowPreparer
 	ops      int
 }
@@ -33,9 +34,9 @@ type rowsFixture struct {
 func newRowsFixture(t *testing.T) *rowsFixture {
 	t.Helper()
 	b := recordcommitstest.New(t, rowSession)
-	f := &rowsFixture{bench: b, store: findings.NewSQLStore(b.DB())}
+	f := &rowsFixture{bench: b, store: findingstest.Over(b.DB(), findings.NewSQLStore(b.DB()))}
 	f.store.SetEventOutbox(eventoutbox.New(b.DB(), events.NewMemoryHub()))
-	b.Services = map[string]recordcommits.Service{findingRows: &findings.RowService{Store: f.store}}
+	b.Services = map[string]recordcommits.Service{findingRows: &findings.RowService{Store: f.store.SQLStore}}
 	b.Open()
 	f.preparer = findings.RowPreparer{RootSession: rowSession, Author: "coordinator", Ground: func(context.Context, findings.Note, bool) error { return nil }}
 	return f

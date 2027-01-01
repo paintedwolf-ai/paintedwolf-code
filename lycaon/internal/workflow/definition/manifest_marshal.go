@@ -5,10 +5,11 @@ import (
 	"sort"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"gopkg.in/yaml.v3"
 )
 
 // MarshalManifestYAML serializes an effective manifest for session storage.

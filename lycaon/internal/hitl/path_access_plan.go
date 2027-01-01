@@ -55,6 +55,14 @@ type pathAccessPlanConfig struct {
 	quietOptions    []ApprovalOption
 	afterRefusal    bool
 	programRead     *OptionCopy
+	row             *RowOperation
+}
+
+// withPathRow states the row change that needs the access, if it is one.
+func withPathRow(row *RowOperation) PathAccessPlanOption {
+	return func(cfg *pathAccessPlanConfig) {
+		cfg.row = row
+	}
 }
 
 // WithPathProgramRead words "Allow once" for a read that the later commands of
@@ -221,6 +229,10 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 	}
 	options = append(options, cfg.quietOptions...)
 
+	ifWrong := ""
+	if cfg.row != nil {
+		targets, ifWrong = append(targets, cfg.row.target()), cfg.row.IfWrong
+	}
 	subject := ApprovalSubject{
 		Kind:    ApprovalSubjectPathAccess,
 		Title:   title,
@@ -231,6 +243,7 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 		Tool:            tool,
 		Command:         command,
 		Who:             "this chat and its workers",
+		IfWrong:         ifWrong,
 		Lead:            leadFact(primaryGate, cited),
 		Gate:            primaryGate,
 		Cited:           cited,

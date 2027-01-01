@@ -48,8 +48,6 @@ var conditionConstraints = []interactions.AtomConstraint{
 		Source: "test/contract/invariants/promptrender/condition_ledger.go:renderRecipient partitions renders by is_coordinator"},
 	{Atom: "is_coordinator", Recipient: interactions.RecipientWorker, Fixed: true, Value: independence.False,
 		Source: "test/contract/invariants/promptrender/condition_ledger.go:renderRecipient partitions renders by is_coordinator"},
-	{Atom: "profile_can_request.task", Implies: "profile_has_request_tools", Recipient: interactions.RecipientCoordinator,
-		Source: "prompts/requestable_tools.go:requestableToolSet admits deferred tools only when request_tools is offered"},
 	{Atom: "profile_command_external_exec", Implies: "profile_has_command", Recipient: interactions.RecipientCoordinator, Source: srcCommandEffects},
 	{Atom: "profile_command_external_exec", Implies: "profile_has_command", Recipient: interactions.RecipientWorker, Source: srcCommandEffects},
 	{Atom: "profile_command_mutation", Implies: "profile_has_command", Recipient: interactions.RecipientCoordinator, Source: srcCommandEffects},

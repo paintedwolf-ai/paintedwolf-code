@@ -26,18 +26,19 @@ func TestExecuteToolCallsInTurnHostDecoratedCycleTerminator(t *testing.T) {
 		name       string
 		tool       string
 		turn       *tools.TurnEffect
+		parks      bool
 		toolOutput string
 	}{
 		{name: "worker decision", tool: "command", turn: &tools.TurnEffect{Kind: recordrelations.TurnEnds, Operation: "decision_requests.insert"}, toolOutput: "asked"},
 		{name: "worker delivery", tool: "command", turn: &tools.TurnEffect{Kind: recordrelations.TurnEnds, Operation: "deliveries.insert"}, toolOutput: "delivered"},
 		{name: "question to the person", tool: "command", turn: &tools.TurnEffect{Kind: recordrelations.TurnParks, Operation: "user_questions.insert"}, toolOutput: "asked"},
-		{name: "wait", tool: "wait", toolOutput: `{"status":"sleeping"}`},
+		{name: "wait", tool: "command", parks: true, toolOutput: `{"status":"sleeping"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			reg := toolstest.NewRegistry()
 			err := reg.Register(tt.tool, func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-				if tt.tool == "wait" && tctx.Effects.Out != nil {
+				if tt.parks && tctx.Effects.Out != nil {
 					tctx.Effects.Out.Completion = &api.ToolCompletion{Operation: "wait", State: "parked", ResourceKind: "wait"}
 				}
 				if tt.turn != nil {
@@ -62,7 +63,7 @@ func TestExecuteToolCallsInTurnHostDecoratedCycleTerminator(t *testing.T) {
 				Tools: ToolsDeps{
 					PolicyCode: stockPolicyCode,
 					EnrichToolOutput: func(_ context.Context, sess *api.Session, tool string, args map[string]any, output string, _ guidance.ToolResultFacts, completion *api.ToolCompletion, _ int) (string, guidance.ToolResultFacts) {
-						if tt.tool == "wait" && (completion == nil || completion.State != "parked") {
+						if tt.parks && (completion == nil || completion.State != "parked") {
 							t.Fatalf("enrichment lost parked completion: %+v", completion)
 						}
 						hostArgs := make(map[string]any, len(args)+1)
@@ -100,7 +101,7 @@ func TestExecuteToolCallsInTurnHostDecoratedCycleTerminator(t *testing.T) {
 			breakLoop := batchResult.breakToolLoop
 			testutil.FailErr(t, "execute decorated cycle terminator", err)
 			if !breakLoop {
-				t.Fatalf("%s result did not end the tool cycle", tt.tool)
+				t.Fatalf("%s did not end the tool cycle", tt.name)
 			}
 		})
 	}

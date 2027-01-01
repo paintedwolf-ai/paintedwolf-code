@@ -3,8 +3,9 @@ package page
 import (
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/progress"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/progress"
 
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"

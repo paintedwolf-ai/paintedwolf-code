@@ -486,7 +486,7 @@ func TestDatabaseRedirectAuthorityEscalationFailsExecution(t *testing.T) {
 		if e.Tool != toolreach.LoaderTool {
 			continue
 		}
-		for _, cand := range []string{"web_search", "fetch_url", "python", "task", "write"} {
+		for _, cand := range []string{"web_search", "fetch_url", "python", "write"} {
 			if !s.Auth.Plan.Deferred(cand) && !slices.Contains(s.Auth.Offered, cand) {
 				loaderCell, loaderSpec, missingNeed = e, s, cand
 				break

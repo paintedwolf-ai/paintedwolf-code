@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -66,6 +67,21 @@ type Act struct {
 type ActFile struct {
 	Path  string
 	Write bool
+	// Change is what a write does to the content, where the service has prepared
+	// it. The person sees it, and an answer holds for this content alone.
+	Change *ContentChange
+}
+
+// ContentChange is the whole content of a file before and after a write.
+type ContentChange struct {
+	Before []byte
+	// Exists tells an empty file from an absent one.
+	Exists bool
+	// Size and SHA256 describe a file that is too large for Before. They are
+	// empty where Before is the whole content.
+	Size   int64
+	SHA256 string
+	After  []byte
 }
 
 // Owed is what earlier commits of a session still ask of one service.

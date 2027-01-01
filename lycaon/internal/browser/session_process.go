@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-rod/rod/lib/launcher"
 	"github.com/go-rod/rod/lib/launcher/flags"
+
 	"github.com/lycaon/lycaon/internal/confine"
 	execpkg "github.com/lycaon/lycaon/internal/exec"
 )

@@ -476,9 +476,6 @@ batch_concurrency_limit:
   fetch_url: 4
   web_search: 4
 
-# Execution-order exceptions for one assistant tool-call slice.
-turn_order: {}
-
 # Durability shape for each tool operation.
 lifecycle:
   command: effect_attempt

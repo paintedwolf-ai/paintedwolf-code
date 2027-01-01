@@ -109,3 +109,35 @@ func TestTheTurnIsJudgedBeforeAndAfterApproval(t *testing.T) {
 		t.Fatalf("late change: %v", err)
 	}
 }
+
+// A row whose effect lies outside the database is refused with any other
+// change beside it, and neither is applied.
+func TestARowThatCannotBeTakenBackStandsAlone(t *testing.T) {
+	save := finding("save")
+	save[0].Operation = "workflow_saves.insert"
+	for name, c := range map[string]struct {
+		requests []recordrelations.WriteRequest
+		applied  []string
+	}{
+		"alone":          {save, []string{"save"}},
+		"before another": {slices.Concat(save, finding("said")), nil},
+		"after another":  {slices.Concat(finding("said"), save), nil},
+		"two of them":    {slices.Concat(save, save), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := recordcommitstest.New(t, "s")
+			call := b.Store.Begin("s", "call", "worker")
+			p, err := call.Propose(t.Context(), "a", c.requests, recordcommits.Admission{})
+			if err == nil {
+				_, err = call.Commit(t.Context(), p)
+			}
+			var refused *recordrelations.RequestRefusedError
+			if c.applied == nil && (!errors.As(err, &refused) || refused.Code != policycode.RecordChangeNotAlone) || c.applied != nil && err != nil {
+				t.Fatalf("commit: %v", err)
+			}
+			if got := b.Effects(recordcommitstest.Findings, ""); !slices.Equal(got, c.applied) {
+				t.Fatalf("applied %v, want %v", got, c.applied)
+			}
+		})
+	}
+}

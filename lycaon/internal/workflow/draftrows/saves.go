@@ -22,6 +22,7 @@ type Saves struct {
 // Preparer checks the drafts that one tool call saves into projectDir.
 func (s *Saves) Preparer(projectDir string) Preparer {
 	return func(ctx context.Context, c recordcommits.Commit, requests []recordrelations.WriteRequest) ([]json.RawMessage, error) {
+		var prepared []composition.Publication
 		return prepareEach(requests, func(r recordrelations.WriteRequest) (composition.Publication, error) {
 			cols := rowcolumns.Reader{Row: r.Values}
 			req := composition.PersistRequest{
@@ -38,27 +39,44 @@ func (s *Saves) Preparer(projectDir string) Preparer {
 			if err != nil {
 				return composition.Publication{}, err
 			}
+			if err := publication.Beside(prepared); err != nil {
+				return composition.Publication{}, err
+			}
+			prepared = append(prepared, *publication)
 			return *publication, nil
 		})
 	}
 }
 
-// Act states the file and its content, so that the person's rules for workflow
-// files decide and an answer holds for these bytes alone.
+// Act states the file and what becomes of its content, so that the person's
+// rules for workflow files decide and an answer holds for this change alone.
 func (s *Saves) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
 	p, err := decode[composition.Publication](r)
 	if err != nil {
 		return recordcommits.Act{}, err
 	}
 	return recordcommits.Act{
-		Args:  map[string]any{"path": p.Path, "content": p.YAML},
-		Files: []recordcommits.ActFile{{Path: p.File(), Write: true}},
+		Args: map[string]any{"path": p.Path, "content": p.YAML},
+		Files: []recordcommits.ActFile{{
+			Path: p.File(), Write: true,
+			Change: &recordcommits.ContentChange{Before: p.Before, Exists: p.Exists, After: []byte(p.YAML)},
+		}},
 	}, nil
 }
 
-// Validate implements recordcommits.Service.
-func (s *Saves) Validate(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, _ recordcommits.Owed, requests []recordrelations.WriteRequest) error {
-	return validate[composition.Publication](requests)
+// Validate checks every file before the first is written, so that a commit
+// saves all of its workflows or none.
+func (s *Saves) Validate(ctx context.Context, _ *sql.Tx, _ recordcommits.Commit, _ recordcommits.Owed, requests []recordrelations.WriteRequest) error {
+	for _, r := range requests {
+		p, err := decode[composition.Publication](r)
+		if err != nil {
+			return err
+		}
+		if err := s.Persister.Check(ctx, p); err != nil {
+			return refusal(r, err)
+		}
+	}
+	return nil
 }
 
 // Apply writes the files and consumes the drafts. A commit that is applied again

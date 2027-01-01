@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
@@ -151,7 +152,7 @@ func TestCoordinatorParallelWorkersReplayPriorRunFindingsExcluded(t *testing.T) 
 
 func shareFinding(t *testing.T, ctx context.Context, h *wiring.Harness, author *wire.Session, jobID, summary, ref string) {
 	t.Helper()
-	_, err := findings.NewSQLStore(h.DB).Append(ctx, author.ParentSessionID, jobID, summary, ref, "")
+	_, err := findingstest.Over(h.DB, findings.NewSQLStore(h.DB)).Append(ctx, author.ParentSessionID, jobID, summary, ref, "")
 	testutil.FailErr(t, "share finding", err)
 }
 

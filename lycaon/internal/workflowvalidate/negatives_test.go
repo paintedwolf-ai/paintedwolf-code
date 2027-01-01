@@ -1,10 +1,11 @@
 package workflowvalidate_test
 
 import (
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/configlayout"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflowdiag"

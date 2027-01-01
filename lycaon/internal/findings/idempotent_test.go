@@ -1,27 +1,13 @@
-package findings
+package findings_test
 
 import (
 	"context"
 	"testing"
-
-	"github.com/lycaon/lycaon/internal/testdbfixture"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 )
-
-func appendFinding(t *testing.T, store *SQLStore, sessionID, agent, summary, ref string) bool {
-	t.Helper()
-	appended, err := store.Append(context.Background(), sessionID, agent, summary, ref, "")
-	if err != nil {
-		t.Fatalf("append finding: %v", err)
-	}
-	return appended
-}
 
 func TestAppendIsIdempotent(t *testing.T) {
 	const session = "root-1"
-	database := testdbfixture.Open(t, "findings.db")
-	testdbseed.InsertSession(t, database, session, testdbseed.DefaultProjectID)
-	store := NewSQLStore(database)
+	store := newFindingsStore(t, session)
 	if !appendFinding(t, store, session, "job-a", "same note", "pkg/foo.go") {
 		t.Fatal("first append should insert")
 	}

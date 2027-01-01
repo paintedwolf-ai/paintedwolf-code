@@ -5,11 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"

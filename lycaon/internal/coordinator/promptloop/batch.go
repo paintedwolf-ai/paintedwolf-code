@@ -85,29 +85,13 @@ func (l *PromptLoop) ExecuteBatchForContract(
 	return out.history, err
 }
 
-// toolBatch runs one assistant message's tool calls: ordering, concurrency, holds, and settlement.
+// toolBatch runs one assistant message's tool calls: concurrency, holds, and settlement.
 func registryContract(reg tools.ToolRegistry, name string) (toolcontract.Contract, bool) {
 	if reg == nil {
 		return toolcontract.Contract{}, false
 	}
 	def, ok := reg.Definition(name)
 	return def.Contract, ok
-}
-
-func reorderToolBatchExecution(reg tools.ToolRegistry, calls []api.ToolCall) []api.ToolCall {
-	if len(calls) < 2 {
-		return calls
-	}
-	var normal, terminal []api.ToolCall
-	for i := range calls {
-		contract, _ := registryContract(reg, calls[i].Name)
-		if contract.Order == toolcontract.TurnOrderTerminal {
-			terminal = append(terminal, calls[i])
-		} else {
-			normal = append(normal, calls[i])
-		}
-	}
-	return append(normal, terminal...)
 }
 
 func concurrentRunLimit(reg tools.ToolRegistry, run []api.ToolCall) int {
@@ -258,8 +242,10 @@ type toolBatchOutcome struct {
 	turnTools            []string
 	taskEnqueuedThisTurn int
 	breakToolLoop        bool
-	progress             batchProgressOutcome
-	planItemCompleted    bool
+	// parked means a wait of the last call holds the turn.
+	parked            bool
+	progress          batchProgressOutcome
+	planItemCompleted bool
 }
 
 func applyTurnStateToToolContext(
@@ -314,7 +300,6 @@ func (l *toolBatch) executeToolCallsInTurn(
 	if baseToolCtx.Turn.SpendWindDown {
 		toolCalls = filterSpendSoftStopToolCalls(toolCalls)
 	}
-	toolCalls = reorderToolBatchExecution(l.Context.Deps.Tools, toolCalls)
 	toolCalls = sanitizeToolCallsForExecution(toolCalls)
 	// Persist only storage-safe tool results.
 	result.history = patchAssistantToolCalls(result.history, assistantMessageID, toolCalls)
@@ -508,7 +493,6 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 		return true, err
 	}
 	result.turnTools = l.settleToolRow(ctx, sess, sessionID, out.toolName, out.operations, out.toolMsg.ToolResult, result.turnTools, st)
-	result.turnTools = append(result.turnTools, out.operations...)
 	if out.taskCommitted {
 		result.taskEnqueuedThisTurn++
 	}
@@ -516,7 +500,8 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 		*result, err = endBatch(out.endTurn)
 		return true, err
 	}
-	ends := out.breakToolLoop || loopwake.ParkedCompletionEndsCycle(out.completion) ||
+	result.parked = loopwake.ParkedCompletionEndsCycle(out.completion)
+	ends := out.breakToolLoop || result.parked ||
 		native.EndsTurn(out.toolMsg.ToolResult)
 	if !ends {
 		if ends, err = l.Control.hostHITLParked(ctx, sessionID, startHolds); err != nil {

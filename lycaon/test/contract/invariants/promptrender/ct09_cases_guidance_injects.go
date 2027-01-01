@@ -283,7 +283,7 @@ func (s scanListStub) ListBySessionID(context.Context, string) ([]api.CodeScan, 
 func scanFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps, func(coordRep) bool { return true },
 		func(cr coordRep) string {
-			return fmt.Sprint(offers(cr.auth, "wait"), cr.auth.Reader.Facts()["can_read"])
+			return fmt.Sprint(cr.auth.Reader.Facts()["can_read"])
 		})
 	statuses := api.CodeScanStatusTerminalValues()
 	names := make([]string, len(statuses))
@@ -642,6 +642,7 @@ func executionStateCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase,
 	knobs := []casegen.Knob{
 		{Name: "operations", Facts: []string{"operations", "operations_omitted"}, Values: []any{1, 0, 4}, Labels: []string{"one", "none", "over-cap"}},
 		{Name: "executions", Facts: []string{"executions", "executions_omitted"}, Values: []any{0, 1, 4}, Labels: []string{"none", "one", "over-cap"}},
+		indexKnob("ended", []string{"executions", "verdict_stated"}, []string{"no-check", "check"}),
 		indexKnob("declared", []string{"declared_command"}, []string{"none", "declared"}),
 	}
 	return []guidanceCase{{
@@ -660,12 +661,18 @@ func executionStateCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase,
 					api.InvocationReceipt{Status: api.InvocationStatusRejected, Invoked: new(i%2 == 1), Failure: &api.InvocationFailure{Code: "PATH_DENIED"}}))
 			}
 			for i := range knobValue[int](knobs, set, "executions") {
-				window = append(window, result("command", i, map[string]any{"command": fmt.Sprintf("go test ./pkg%d", i), "cwd": "@primary"},
+				message := result("command", i, map[string]any{"command": fmt.Sprintf("go test ./pkg%d", i), "cwd": "@primary", "verification": knobValue[int](knobs, set, "ended") == 1},
 					[]api.InvocationReceipt{
 						{Status: api.InvocationStatusCompleted, Invoked: new(true), SourceVerdict: api.SourceVerdictFailed},
 						{Status: api.InvocationStatusInterrupted},
 						{Status: api.InvocationStatusInterrupted, Invoked: new(false)},
-					}[i%3]))
+					}[i%3])
+				if receipt := message.ToolResult.Invocation; receipt.Status == api.InvocationStatusCompleted {
+					message.ToolResult.CommandProgram = &api.CommandProgramReceipt{
+						ID: "prog-" + receipt.ID, ParentReceiptID: receipt.ID, State: api.CommandProgramStateCompleted, StatusCode: new(1),
+					}
+				}
+				window = append(window, message)
 			}
 			declared := ""
 			if knobValue[int](knobs, set, "declared") == 1 {

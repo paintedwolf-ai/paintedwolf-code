@@ -437,6 +437,7 @@ var stock = map[string]Code{
 	"RECALL_UNAVAILABLE":                               {"RECALL_UNAVAILABLE", api.ToolResultUiVisibilityBenign},
 	"RECORDS_VALUE_UNKNOWN":                            {"RECORDS_VALUE_UNKNOWN", api.ToolResultUiVisibilityBenign},
 	"RECORD_AFTER_TURN_END":                            {"RECORD_AFTER_TURN_END", api.ToolResultUiVisibilityBenign},
+	"RECORD_CHANGE_NOT_ALONE":                          {"RECORD_CHANGE_NOT_ALONE", api.ToolResultUiVisibilityBenign},
 	"RECORD_TURN_END_NOT_ALONE":                        {"RECORD_TURN_END_NOT_ALONE", api.ToolResultUiVisibilityBenign},
 	"RECORD_TURN_END_REPEATED":                         {"RECORD_TURN_END_REPEATED", api.ToolResultUiVisibilityBenign},
 	"REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED":       {"REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED", api.ToolResultUiVisibilityBenign},

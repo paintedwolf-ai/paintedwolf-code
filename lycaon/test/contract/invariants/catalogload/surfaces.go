@@ -8,10 +8,11 @@ import (
 
 	"github.com/paintedwolf-ai/snib"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/executionmode"
 	"github.com/lycaon/lycaon/test/contract/invariants"
-	"gopkg.in/yaml.v3"
 )
 
 // skillFrontmatterKeys are the documented top-level SKILL.md keys.

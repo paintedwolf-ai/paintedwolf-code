@@ -5,11 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/sourceblob"
 	"hash"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/sourceblob"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 )

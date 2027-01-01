@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -69,16 +70,59 @@ func (d *ResultDecisionRows) Prepare(ctx context.Context, c recordcommits.Commit
 		if err != nil {
 			return nil, rowRefusal(r, err)
 		}
-		_, unlock, err := d.Results.Result(ctx, sessionCoordinator(c.SessionID), request.ResultID, decisionOperation(r.Relation))
+		ref, unlock, err := d.Results.Result(ctx, sessionCoordinator(c.SessionID), request.ResultID, decisionOperation(r.Relation))
 		if err != nil {
 			return nil, rowRefusal(r, ToolRejectFromError(string(r.Relation), "", "", err, request.ResultID))
 		}
+		request.Files, err = d.authoredFiles(ctx, c.SessionID, ref.JobID, r.Relation, request)
 		unlock()
+		if err != nil {
+			return nil, err
+		}
 		if out[i], err = json.Marshal(request); err != nil {
 			return nil, fmt.Errorf("encode the decision on a result: %w", err)
 		}
 	}
 	return out, nil
+}
+
+// authoredFiles are the files whose landing text the coordinator wrote. A
+// landing that cannot be planned yet names none and says why when it is tried.
+func (d *ResultDecisionRows) authoredFiles(ctx context.Context, sessionID, jobID string, relation recordrelations.Name, request resultdecisions.Request) ([]recordcommits.ActFile, error) {
+	if relation != recordrelations.Landings {
+		return nil, nil
+	}
+	resolutions, err := landingResolutions(request)
+	if err != nil || len(resolutions) == 0 {
+		return nil, err
+	}
+	authored, err := d.Merge.AuthoredResolutions(ctx, sessionID, jobID, api.PromoteOverlayInput{Detail: PromoteDetailHunks, Resolutions: resolutions})
+	if err != nil {
+		slog.InfoContext(ctx, "the text of a landing is not stated before it is tried", "job_id", jobID, "error", err)
+		return nil, ctx.Err()
+	}
+	return actFiles(authored), nil
+}
+
+func actFiles(authored []AuthoredResolution) []recordcommits.ActFile {
+	var out []recordcommits.ActFile
+	for _, file := range authored {
+		change := &recordcommits.ContentChange{Before: file.Before.Bytes, Exists: file.Before.Exists, After: file.After}
+		if file.Before.Size > int64(len(file.Before.Bytes)) {
+			change.Size, change.SHA256 = file.Before.Size, file.Before.SHA256
+		}
+		out = append(out, recordcommits.ActFile{Path: file.Path, Write: true, Change: change})
+	}
+	return out
+}
+
+// sameFiles reports whether the files are still the ones that the row stated.
+func sameFiles(stated, now []recordcommits.ActFile) bool {
+	return slices.EqualFunc(stated, now, func(a, b recordcommits.ActFile) bool {
+		return a.Path == b.Path && a.Change != nil && a.Change.Exists == b.Change.Exists &&
+			a.Change.Size == b.Change.Size && a.Change.SHA256 == b.Change.SHA256 &&
+			bytes.Equal(a.Change.Before, b.Change.Before) && bytes.Equal(a.Change.After, b.Change.After)
+	})
 }
 
 // shape checks a landing's columns, so a refusal names the exact field that is wrong.
@@ -170,8 +214,9 @@ func columnRefused(column, reason string) error {
 	return &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": column, "reason": reason}}
 }
 
-// Act is the decision as the person's rules judge it. The files of a landing
-// were judged when the worker wrote them.
+// Act is the decision as the person's rules judge it. The worker's own changes
+// were judged when it made them, so a landing names only the files for which the
+// coordinator wrote the text.
 func (d *ResultDecisionRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
 	request, err := preparedDecision(r)
 	if err != nil {
@@ -191,7 +236,7 @@ func (d *ResultDecisionRows) Act(r recordrelations.WriteRequest) (recordcommits.
 		}
 		args[name] = value
 	}
-	return recordcommits.Act{Args: args}, nil
+	return recordcommits.Act{Args: args, Files: request.Files}, nil
 }
 
 // Validate finds nothing to refuse: the act itself checks what it changes.
@@ -349,6 +394,10 @@ func (d *ResultDecisionRows) land(ctx context.Context, tc tools.ToolContext, dec
 	out, landErr := d.Merge.PromoteReviewedOverlay(ctx, decision.SessionID, jobID, api.PromoteOverlayInput{
 		Detail: PromoteDetailHunks, Resolutions: resolutions, ToolCallID: decision.ToolCallID, UserTurn: tc.Identity.UserTurn,
 	}, func(ctx context.Context, authored []AuthoredResolution) error {
+		// The rules have judged this text with the row.
+		if sameFiles(decision.Request.Files, actFiles(authored)) {
+			return nil
+		}
 		changes := make([]tools.FileChange, 0, len(authored))
 		for _, file := range authored {
 			changes = append(changes, tools.ContentChange(tc, file.Path, file.Before, file.After))

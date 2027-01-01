@@ -21,8 +21,9 @@ fix: |-
 
   ```sh
   sqlite3 "$db/records.db" <<'SQL'
-  UPDATE verdicts SET verdict = json_insert(verdict, '$.set_asides[#]',
-    json_object('reason', 'REASON', 'scanner', 'SCANNER', 'paths', json_array('PATH/**')))
+  UPDATE verdicts SET verdict = json_set(verdict, '$.set_asides',
+    json_insert(coalesce(json_extract(verdict, '$.set_asides'), '[]'), '$[#]',
+      json_object('reason', 'REASON', 'scanner', 'SCANNER', 'paths', json_array('PATH/**'))))
   WHERE id = '{{ paintedwolf.open_verdict }}';
   SQL
   ```{% endif %}

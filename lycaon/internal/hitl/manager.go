@@ -3,7 +3,12 @@ package hitl
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
+	"time"
+
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -15,9 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
-	"slices"
-	"strings"
-	"time"
 )
 
 // DecisionType is the kind of human decision requested.
@@ -129,6 +131,27 @@ func (t NativePathTarget) And(next NativePathTarget) NativePathTarget {
 	t.Result += "\n" + next.Result
 	t.RecoveryLoss = t.RecoveryLoss || next.RecoveryLoss
 	return t
+}
+
+// addFiles takes over the files of another action with all that is known of them.
+func (inv *ActionInvocation) addFiles(from ProposedAction) {
+	known := func(paths []string, i int) string {
+		if i < len(paths) {
+			return paths[i]
+		}
+		return ""
+	}
+	for i, target := range from.FileTargets() {
+		var places projectroot.FilePlaces
+		if i < len(from.Invocation.Places) {
+			places = from.Invocation.Places[i]
+		}
+		inv.NativePathTargets = append(inv.NativePathTargets, target)
+		inv.Files = append(inv.Files, target.Path)
+		inv.EntryFiles = append(inv.EntryFiles, known(from.Invocation.EntryFiles, i))
+		inv.ResolvedFiles = append(inv.ResolvedFiles, known(from.Invocation.ResolvedFiles, i))
+		inv.Places = append(inv.Places, places)
+	}
 }
 
 // OnTargets returns the action on those of its file operands that keep accepts.

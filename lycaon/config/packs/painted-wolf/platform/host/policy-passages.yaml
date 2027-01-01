@@ -12,4 +12,4 @@ paintedwolf.verdict_kept_open: |-
   SQL
   ```
 
-  Entries count from 0. `json_set` changes or adds a member, `json_insert(cited_evidence, '$[#]', json_object(...))` adds an entry, and `json_remove` takes one out. The column `verdict` is repaired in the same way. The whole row is judged again.{% endif %}
+  Entries count from 0. `json_set` changes or adds a member, `json_insert(cited_evidence, '$[#]', json_object(...))` adds an entry, and `json_remove` takes one out. The column `verdict` is repaired in the same way; `json_insert` adds nothing to a list that is not there yet, so set that list as a whole with `json_set`. The whole row is judged again.{% endif %}

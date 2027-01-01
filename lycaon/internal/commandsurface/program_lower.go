@@ -4,8 +4,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"mvdan.cc/sh/v3/syntax"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func (c *programCompiler) statements(stmts []*syntax.Stmt) []Statement {

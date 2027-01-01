@@ -37,7 +37,7 @@ func TestCommandGuidanceSnapshotFollowsOfferedCommand(t *testing.T) {
 		testutil.FailErr(t, "build snapshot", err)
 		return templates, facts
 	}
-	templates, facts := snapshot([]string{"command", "command_output", "wait", "request_tools"})
+	templates, facts := snapshot([]string{"command", "request_tools"})
 	// The runner unit follows command and includes the grammar partial.
 	for _, want := range []string{"tools/schemas/command.yaml", "partials/temporary-storage.md", "partials/capability-request-grammar.md", "units/runner-operating-procedure.md"} {
 		if !slices.Contains(templates, want) {
@@ -57,7 +57,7 @@ func TestCommandGuidanceSnapshotFollowsOfferedCommand(t *testing.T) {
 	if facts["profile_has_command"] != true {
 		t.Fatalf("profile_has_command = %#v with command offered", facts["profile_has_command"])
 	}
-	withoutTemplates, without := snapshot([]string{"wait", "request_tools"})
+	withoutTemplates, without := snapshot([]string{"web_search", "request_tools"})
 	if slices.Contains(withoutTemplates, "units/runner-operating-procedure.md") {
 		t.Fatalf("templates = %v without command", withoutTemplates)
 	}
@@ -118,8 +118,8 @@ func TestCommandGuidanceSnapshotConfinementFollowsAgentTemplate(t *testing.T) {
 	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_investigate",
-		Plan:      toolsurface.Compile([]string{"wait"}, nil),
-		Offered:   []string{"wait"},
+		Plan:      toolsurface.Compile([]string{"web_search"}, nil),
+		Offered:   []string{"web_search"},
 	})
 	testutil.FailErr(t, "new reader", err)
 	agents, err := agentdef.LoadEffective()

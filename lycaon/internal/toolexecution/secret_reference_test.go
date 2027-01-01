@@ -42,7 +42,7 @@ func TestSecretReferenceResolutionFollowsTheDeclaredSurface(t *testing.T) {
 	mcp := toolcontract.External("mcp:fixture")
 	mcp.SecretReferenceSurface = toolcontract.SecretSurfaceMCP
 	contracts := map[string]toolcontract.Contract{"mcp_fixture_post": mcp, "undeclared_dynamic": toolcontract.External("fixture")}
-	for _, tool := range []string{"read", "wait", "secret_generate", "secret_list", "secret_revoke"} {
+	for _, tool := range []string{"read", "secret_generate", "secret_list", "secret_revoke"} {
 		contracts[tool] = catalogContract(t, tool)
 	}
 	for _, tool := range accepting {
@@ -58,7 +58,7 @@ func TestSecretReferenceResolutionFollowsTheDeclaredSurface(t *testing.T) {
 			t.Errorf("%s: declared surface %q, resolution error %v", tool, contract.SecretReferenceSurface, err)
 		}
 	}
-	for _, tool := range []string{"read", "wait", "secret_generate", "secret_list", "secret_revoke"} {
+	for _, tool := range []string{"read", "secret_generate", "secret_list", "secret_revoke"} {
 		if contracts[tool].AcceptsSecretReferences() {
 			t.Errorf("%s must keep references as literal text", tool)
 		}
@@ -126,7 +126,7 @@ func TestSecretRevokeKeepsReferenceUnresolved(t *testing.T) {
 
 func TestLiteralReferenceTextDoesNotNeedAResolver(t *testing.T) {
 	const reference = "{{paintedwolf-secret:9451ac87-2ef0-4647-b55d-92fda6921ec9}}"
-	for _, tool := range []string{"read", "wait", "secret_revoke"} {
+	for _, tool := range []string{"read", "secret_revoke"} {
 		args := map[string]any{"content": reference, reference: "literal key"}
 		got, err := (NewExecutor(nil, nil, "")).Secrets.resolveSecretReferences(t.Context(), tool, args, invokedAs(catalogContract(t, tool)))
 		testutil.FailErr(t, "carry literal reference through "+tool, err)

@@ -525,7 +525,7 @@ func TestAParkedCommandAnswersForItsForeground(t *testing.T) {
 				var named []string
 				for _, handoff := range outcome.BackgroundJobs {
 					named = append(named, handoff.Handle)
-					if watched := watchStore.WatchedCommandHandles(t.Context(), f.Session)[handoff.Handle] != ""; watched == job.refuse {
+					if watched := watches.WatchedCommandHandles(t.Context(), f.Session)[handoff.Handle] != ""; watched == job.refuse {
 						t.Fatalf("the job is handed off as %+v", handoff)
 					}
 				}

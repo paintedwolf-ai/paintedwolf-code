@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -393,6 +394,8 @@ func publishTurnReaderScalars(
 		PublishReaderScalar(buildPub, ReaderFactSurfaceID, turn.SurfaceID),
 		PublishReaderScalar(buildPub, ReaderFactRunnerInlineWaitSeconds, int(toolcontract.ProgramInlineWait/time.Second)),
 		PublishReaderScalar(buildPub, ReaderFactRunnerParkSeconds, int(toolcontract.ProgramParkThreshold/time.Second)),
+		PublishReaderScalar(buildPub, ReaderFactFindingSummaryCharacters, findings.SummaryMaxChars),
+		PublishReaderScalar(buildPub, ReaderFactFindingBodyBytes, findings.BodyMaxBytes),
 		PublishReaderScalar(buildPub, ReaderFactPlanStubHeadings, conditions.PlanStubHeadings()),
 		PublishReaderScalar(buildPub, ReaderFactWorkerStartLimits, startLimits),
 		PublishReaderScalar(buildPub, ReaderFactPlanResearchDepths, researchDepths),

@@ -43,7 +43,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	} else if socks {
 		tc.Local.SocksProxyEnv = true
 	}
-	tc.Host.RecordRequests = e.Records.requests(tc)
+	tc.Host.RecordRequests = e.Records.serve(tool, args, tc)
 	tc.Host.ExecutableAlternates = e.Network.execAlternates
 	var hostResourceResolution *hostresources.ActionResolution
 	args, hostResourceResolution, err = e.Network.expandHostResourceConnections(ctx, tool, args, tc)
@@ -226,7 +226,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	} else if socks {
 		tc.Local.SocksProxyEnv = true
 	}
-	tc.Host.RecordRequests = e.Records.requests(tc)
+	tc.Host.RecordRequests = e.Records.serve(tool, args, tc)
 	tc.Host.ExecutableAlternates = e.Network.execAlternates
 	var hostResourceResolution *hostresources.ActionResolution
 	var err error
@@ -513,7 +513,7 @@ type policyAct struct {
 	answered string
 	// renew brings the act to what it would do now and where. It is nil for a tool
 	// call, whose arguments and folders stay the ones it was admitted with.
-	renew func(*policyAct) error
+	renew func(context.Context, *policyAct) error
 
 	eval     platform.PolicyContext
 	decision *platform.PolicyDecision
@@ -533,7 +533,7 @@ func (a *policyAct) refuse(err error) error {
 // person has reviewed counts as answered for the action that the person saw.
 func (b *Boundary) judge(ctx context.Context, act *policyAct) error {
 	if act.renew != nil {
-		if err := act.renew(act); err != nil {
+		if err := act.renew(ctx, act); err != nil {
 			return err
 		}
 	}

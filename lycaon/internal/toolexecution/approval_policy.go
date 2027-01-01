@@ -294,9 +294,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 		command = eval.NativeOperation.Command()
 	}
 	return hitl.ProposedAction{
-		Mutations: hitl.ActionMutations{
-			AgentPolicy: agentPolicyTargets(confReq, eval.Row, eval.ProjectDir),
-		},
+		Mutations: callMutations(confReq, eval.Row, eval.ProjectDir),
 		Invocation: hitl.ActionInvocation{
 			Row:                 eval.Row,
 			NativeInputs:        eval.NativeInputs,
@@ -474,6 +472,16 @@ func agentPolicyTargets(req confine.Request, row *hitl.RowOperation, projectDir 
 			out = append(out, target)
 		}
 	}
+	return out
+}
+
+// callMutations is what a call changes as far as it is known before the call runs.
+func callMutations(req confine.Request, row *hitl.RowOperation, projectDir string) hitl.ActionMutations {
+	var out hitl.ActionMutations
+	if row != nil {
+		out = row.Content
+	}
+	out.AgentPolicy = agentPolicyTargets(req, row, projectDir)
 	return out
 }
 

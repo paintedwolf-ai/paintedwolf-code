@@ -2,6 +2,7 @@ package hitl
 
 import (
 	"context"
+
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/pathrule"
 

@@ -64,24 +64,9 @@ func (c Config) ValidateToolContracts() error {
 			faults = append(faults, tool+" file_changes.when_arg on a tool whose every call changes files")
 		}
 	}
-	for _, tool := range c.FileChanges.LandsWorkerFiles {
-		if _, ok := c.Reversibility(tool); !ok {
-			faults = append(faults, tool+" file_changes.lands_worker_files without approval_reversibility")
-		}
-		if c.FileChanges.WhenArg[tool] != "" || slices.Contains(c.ExecutionCapabilities[tool], "file_change") {
-			faults = append(faults, tool+" declares its file changes twice")
-		}
-	}
 	for tool := range c.Lifecycle {
 		if _, ok := c.Reversibility(tool); !ok {
 			faults = append(faults, tool+" lifecycle without approval_reversibility")
-		}
-	}
-	for tool, order := range c.TurnOrder {
-		if _, ok := c.Reversibility(tool); !ok {
-			faults = append(faults, tool+" turn_order without approval_reversibility")
-		} else if !validTurnOrder(order) {
-			faults = append(faults, fmt.Sprintf("%s turn_order=%q", tool, order))
 		}
 	}
 	for tool, capabilities := range c.ExecutionCapabilities {
@@ -162,11 +147,9 @@ func (c Config) ToolContractRows() []ToolContractRow {
 			Reversibility:         tier,
 			Batch:                 c.BatchPolicy[tool],
 			BatchConcurrencyLimit: c.BatchConcurrencyLimit[tool],
-			TurnOrder:             c.TurnOrder[tool],
 			Lifecycle:             c.Lifecycle[tool],
 			AskAllowed:            slices.Contains(c.AskAllowed, tool),
 			Capabilities:          append([]string(nil), c.ExecutionCapabilities[tool]...),
-			LandsWorkerFiles:      slices.Contains(c.FileChanges.LandsWorkerFiles, tool),
 			FileChangeWhenArg:     strings.TrimSpace(c.FileChanges.WhenArg[tool]),
 
 			ChunkablePayload: chunkable[tool],
@@ -194,12 +177,9 @@ type ToolContractRow struct {
 	Batch         string
 	// BatchConcurrencyLimit caps a concurrent run below the host ceiling.
 	BatchConcurrencyLimit int
-	TurnOrder             string
 	Lifecycle             string
 	AskAllowed            bool
 	Capabilities          []string
-	// LandsWorkerFiles marks tools that land changes reviewed where a worker made them.
-	LandsWorkerFiles bool
 	// FileChangeWhenArg names the argument whose presence makes a call change files.
 	FileChangeWhenArg string
 	// ChunkablePayload marks a tool whose arguments can be split across calls.

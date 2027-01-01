@@ -66,6 +66,8 @@ type ProgramRuntime struct {
 	Provenance ProgramProvenance
 	// SourceObserver confirms delivered source windows into the evidence ledger.
 	SourceObserver invocation.ProgramSourceObserver
+	// RecordSources finds the source locations that delivered record rows come from.
+	RecordSources RecordSources
 	// UnreadMessages finds the worker messages a program's output may complete.
 	UnreadMessages messagereads.Unread
 	// Owners composes one program's host owner set from its root directory frame.

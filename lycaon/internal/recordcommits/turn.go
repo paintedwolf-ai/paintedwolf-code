@@ -59,6 +59,21 @@ func (c *Call) judgeTurn(ctx context.Context, q *db.Queries, requests []recordre
 		other := slices.IndexFunc(requests, func(r recordrelations.WriteRequest) bool { return r.Position != row.Position })
 		return refuseTurn(*row, policycode.RecordTurnEndNotAlone, string(requests[other].Relation))
 	}
+	return judgeAlone(requests)
+}
+
+// judgeAlone refuses a commit that holds another change beside a row whose
+// effect could not be taken back with it.
+func judgeAlone(requests []recordrelations.WriteRequest) error {
+	if len(requests) < 2 {
+		return nil
+	}
+	for i, r := range requests {
+		if op, _ := recordrelations.OperationNamed(r.Operation); op.Alone {
+			other := requests[(i+1)%len(requests)]
+			return refuseTurn(r, policycode.RecordChangeNotAlone, string(other.Relation))
+		}
+	}
 	return nil
 }
 
