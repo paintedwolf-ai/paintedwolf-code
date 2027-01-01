@@ -391,12 +391,6 @@
       "emit": "guard:coordinator_synthesis",
       "summary": "The report has {{ paintedwolf.offender_count }} malformed citation or directive(s): {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}."
     },
-    "COMMAND_ARGV_CONFLICT": {
-      "branch_instruction": "Retry with one explicit command form, not both",
-      "category": "recoverable",
-      "emit": "guard:command_composition_redirect",
-      "summary": "`{{ tool }}()` received conflicting explicit command forms."
-    },
     "COMMAND_ARGV_REQUIRED": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",

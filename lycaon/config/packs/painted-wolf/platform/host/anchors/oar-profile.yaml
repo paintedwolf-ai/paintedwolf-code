@@ -135,8 +135,6 @@ host_facts:
    type: string
  - name: paintedwolf.operation
    type: string
- - name: paintedwolf.command_form
-   type: string
  - name: paintedwolf.syntax_override_commands
    type: string
    observation: Catalog command forms accepting a scoped syntax override reason.
@@ -2696,9 +2694,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.redirection_issue
    type: string
-   diagnostic: true
- - name: paintedwolf.redirection_conflict
-   type: bool
    diagnostic: true
  - name: paintedwolf.redirection_pipe
    type: bool

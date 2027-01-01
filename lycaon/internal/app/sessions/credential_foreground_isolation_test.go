@@ -328,7 +328,7 @@ func startForegroundOptionalHolds(
 		releaseScopes := shared.catalog.SetScopes(incidentHoldingScopeProvider{onCatalog: func() { _ = h.block(t.Context()) }})
 		t.Cleanup(func() { _ = releaseScopes(context.Background()) })
 		go func() {
-			_, _, err := shared.catalog.ObserveWithin(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}}, time.Hour)
+			_, err := shared.catalog.Snapshot(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
 			h.done <- err
 		}()
 	}

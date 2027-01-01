@@ -190,7 +190,7 @@ func TestFP02RetiredVariableRefusesBeforeEffectAcrossAllThreeTools(t *testing.T)
 		t.Run(toolName+"/pipeline_stages", func(t *testing.T) {
 			host := newRetiredVariableHost(t)
 			rej := host.refuse(t, toolName, map[string]any{
-				"pipeline": []any{"touch " + host.marker, `cat "$my_app/config.json"`},
+				"command": "touch " + host.marker + ` | cat "$my_app/config.json"`,
 			})
 			if inCmd, _ := rej.Data["address_in_command"].(bool); !inCmd {
 				t.Fatalf("%s pipeline address_in_command = %v; want true", toolName, rej.Data["address_in_command"])
