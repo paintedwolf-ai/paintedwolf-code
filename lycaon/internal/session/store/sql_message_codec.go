@@ -120,10 +120,10 @@ type messageJSONColumn struct {
 	updatable bool
 }
 
-// messageJSONColumns is the one list of JSON columns the message codec reads
-// and writes; navigation_refs pairs two fields and has its own codec.
 const hostSecretRedactionColumn = "host_secret_redaction"
 
+// messageJSONColumns is the one list of JSON columns the message codec reads
+// and writes; navigation_refs pairs two fields and has its own codec.
 var messageJSONColumns = []messageJSONColumn{
 	{"tool_calls", func(m *api.Message) any { return &m.ToolCalls }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ToolCallsJson }, true},
 	{hostSecretRedactionColumn, func(m *api.Message) any { return &m.HostSecretRedaction }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.HostSecretRedactionJson }, true},
