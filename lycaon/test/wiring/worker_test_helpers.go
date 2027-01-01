@@ -290,6 +290,23 @@ func WaitForIntegrate(ctx context.Context, t testing.TB, h *Harness, sess *api.S
 	})
 }
 
+// waitForRunEnd waits until the workflow run ended and fails when it ended in
+// another way than want.
+func waitForRunEnd(ctx context.Context, t testing.TB, h *Harness, runID string, want api.WorkflowRunStatus) *api.WorkflowRun {
+	t.Helper()
+	var run *api.WorkflowRun
+	testutil.WaitFor(t, "the workflow run ends", func() bool {
+		var err error
+		run, err = h.Workflows.Manager.Store.Runs.Get(ctx, runID)
+		testutil.FailErr(t, "read the workflow run", err)
+		return run.Status.IsTerminal()
+	})
+	if run.Status != want {
+		t.Fatalf("workflow run ended %s in phase %s, want %s\n%s", run.Status, run.CurrentPhase, want, describeWorkers(ctx, h, run.ProjectID))
+	}
+	return run
+}
+
 // describeWorkers tells how each worker job of the project ended.
 func describeWorkers(ctx context.Context, h *Harness, projectID string) string {
 	tasks, err := h.Workers.Tasks.List(ctx, projectID)

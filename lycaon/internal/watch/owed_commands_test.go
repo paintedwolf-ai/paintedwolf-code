@@ -124,7 +124,7 @@ func closedEndSettlesTheWatch(t *testing.T, closeEnd func(context.Context, *db.S
 		t.Helper()
 		testutil.FailErr(t, "change owed results", db.InTx(ctx, database, db.New(database), nil, func(_ *db.Queries, tx *sql.Tx) error { return run(tx) }))
 	}
-	handoff, err := store.HandoffDerivedCommand(ctx, owner, Authority{}, handle, 0)
+	handoff, err := store.WatchDerivedCommand(ctx, owner, Authority{}, handle)
 	testutil.FailErr(t, "hand off command", err)
 	for attempt := range int64(2) {
 		inTx(func(tx *sql.Tx) error {
@@ -135,7 +135,7 @@ func closedEndSettlesTheWatch(t *testing.T, closeEnd func(context.Context, *db.S
 	testutil.FailErr(t, "record end", err)
 	for attempt, pending := range []int{1, 0} {
 		testutil.FailErr(t, "close the end", closeEnd(ctx, database, owner.SessionID, owedresults.Occurrence{Kind: owedresults.KindProcess, SourceID: handle, Attempt: int64(attempt) + 1}))
-		view, err := store.Inspect(ctx, owner, handoff.WatchHandle)
+		view, err := store.Inspect(ctx, owner, handoff.Handle)
 		testutil.FailErr(t, "inspect watch", err)
 		if view.PendingMatches != pending {
 			t.Fatalf("after attempt %d was closed the watch has %d ends to tell, want %d", attempt+1, view.PendingMatches, pending)

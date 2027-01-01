@@ -6,8 +6,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
 )
+
+func planFor(agent string) runstate.FanoutPlan {
+	return runstate.FanoutPlan{Legs: []runstate.FanoutPlanLeg{{AgentType: agent, Prompt: "survey"}}}
+}
 
 // For every catalog agent allowlisted for a read leg: the leg is refused
 // exactly when the agent declares the coordinator role, and the allowlist
@@ -22,12 +27,13 @@ func TestFanoutLegsFollowDeclaredCoordinatorRole(t *testing.T) {
 		if !coordinator {
 			workers = append(workers, agent.ID)
 		}
-		plan := runstate.FanoutPlan{Legs: []runstate.FanoutPlanLeg{{AgentType: agent.ID, Prompt: "survey"}}}
-		if refused := validateFanoutPlan(plan, []string{agent.ID}, nil, 1, false) != nil; refused != coordinator {
+		limits := legLimits{allowed: []string{agent.ID}, max: 1}
+		if refused := limits.check(planFor(agent.ID)) != nil; refused != coordinator {
 			t.Errorf("%s: leg refused = %v, declares coordinator role %v", agent.ID, refused, coordinator)
 		}
 	}
-	if got, want := formatWorkerAgentAllowlist(all), formatWorkerAgentAllowlist(workers); got != want {
-		t.Errorf("allowlist over every agent = %q, over workers only = %q", got, want)
+	reject := toolrejection.AsToolReject(legLimits{allowed: all, max: 1}.check(planFor("no-such-agent")))
+	if reject == nil || !slices.Equal(reject.Data["workflow_allowed_agents"].([]string), workers) {
+		t.Errorf("refusal = %+v, want the agents %v", reject, workers)
 	}
 }

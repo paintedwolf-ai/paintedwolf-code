@@ -850,10 +850,7 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 				}
 
 				if outcome.expectRunFailed {
-					testutil.WaitFor(t, "run fails after worker failure", func() bool {
-						got, getErr := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
-						return getErr == nil && got != nil && got.Status == api.WorkflowRunStatusFailed
-					})
+					waitForRunEnd(ctx, t, h, run.ID, api.WorkflowRunStatusFailed)
 					if outcome.expectFailedWorker {
 						tasks, listErr := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)
 						testutil.FailErr(t, "ListByWorkflowRunID", listErr)
@@ -868,11 +865,8 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 							t.Fatalf("expected at least one started worker to settle as failed, got %+v", tasks)
 						}
 					}
-				} else {
-					testutil.WaitFor(t, "run advances to done after workers finish", func() bool {
-						got, getErr := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
-						return getErr == nil && got != nil && got.CurrentPhase == "done" && got.Status == api.WorkflowRunStatusComplete
-					})
+				} else if got := waitForRunEnd(ctx, t, h, run.ID, api.WorkflowRunStatusComplete); got.CurrentPhase != "done" {
+					t.Fatalf("run completed in phase %s, want done", got.CurrentPhase)
 				}
 			})
 		}

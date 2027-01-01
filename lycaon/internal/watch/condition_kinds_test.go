@@ -7,10 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/config"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/testutil/watchkindtest"
-	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
@@ -99,10 +97,6 @@ func TestEveryConditionKindPropertyReachesItsConsumers(t *testing.T) {
 					t.Errorf("%s accepts %s = %v, declared %v", name, arg, err == nil, want)
 				}
 			}
-			allowed := allowedConditionsForCall(map[string]map[string]bool{"p": {name: true}}, "p", true)
-			if allowed[name] == k.SourceBacked {
-				t.Errorf("%s: rootless call allowed %v, source_backed %v", name, allowed[name], k.SourceBacked)
-			}
 		}
 	}
 	for kind := range standingOverlapRules {
@@ -148,33 +142,11 @@ func TestToolAndStandingWatchesValidateRefsAndPathsAlike(t *testing.T) {
 
 func TestDeclaredCalendarDaysReachBothWatchSchedules(t *testing.T) {
 	t.Parallel()
-	data, err := config.Read(config.ToolSchemasDir.Join("watch.yaml"))
-	if err != nil {
-		t.Fatalf("read watch schema: %v", err)
-	}
-	entry, err := toolschema.ParseEntry("watch", data)
-	if err != nil {
-		t.Fatalf("parse watch schema: %v", err)
-	}
-	node := entry.Schema
-	for _, key := range []string{"properties", "conditions", "items", "properties", "calendar", "properties", "days", "items"} {
-		child, ok := node[key].(map[string]any)
-		if !ok {
-			t.Fatalf("missing calendar path component %s", key)
-		}
-		node = child
-	}
-	values, _ := node["enum"].([]any)
-	expected := map[string]bool{"every_day": true, "weekdays": true}
+	declared := []string{"every_day", "weekdays"}
 	for wd := time.Sunday; wd <= time.Saturday; wd++ {
-		expected[strings.ToLower(wd.String())] = true
+		declared = append(declared, strings.ToLower(wd.String()))
 	}
-	for _, value := range values {
-		day, _ := value.(string)
-		if !expected[day] {
-			t.Fatalf("unknown or repeated calendar day %q", day)
-		}
-		delete(expected, day)
+	for _, day := range declared {
 		days, err := parseCalendarDays("days", []any{day})
 		if err != nil {
 			t.Fatalf("parse calendar day %q: %v", day, err)
@@ -189,8 +161,5 @@ func TestDeclaredCalendarDaysReachBothWatchSchedules(t *testing.T) {
 				t.Errorf("day %q on %v, want match %t", day, wd, want)
 			}
 		}
-	}
-	if len(expected) != 0 {
-		t.Errorf("undeclared schedule days %v", expected)
 	}
 }

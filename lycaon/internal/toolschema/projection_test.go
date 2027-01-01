@@ -34,8 +34,8 @@ func TestProjectionBranchAndPropertyShapes(t *testing.T) {
 	}
 }
 
-func TestSharedNarrowingPrimitivesPreserveSourceSchemas(t *testing.T) {
-	waitRaw := map[string]any{
+func TestSchemaAcceptsEnumValueReadsArrayItems(t *testing.T) {
+	schema := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"timeout_ms": map[string]any{"type": "integer"},
@@ -50,19 +50,10 @@ func TestSharedNarrowingPrimitivesPreserveSourceSchemas(t *testing.T) {
 			},
 		},
 	}
-	narrowedWait := PruneWaitConditionSchema(waitRaw, []string{"http_ready"})
-	if !SchemaAcceptsField(narrowedWait, "conditions.kind") {
-		t.Fatal("expected narrowed wait to retain conditions.kind")
-	}
-	timerOnlyWait := PruneWaitConditionSchema(waitRaw, nil)
-	if SchemaAcceptsField(timerOnlyWait, "conditions") {
-		t.Fatal("timer-only wait schema retained conditions")
-	}
-
-	if !SchemaAcceptsEnumValue(narrowedWait, "conditions.kind", "http_ready") || SchemaAcceptsEnumValue(narrowedWait, "conditions.kind", "port_ready") {
+	if !SchemaAcceptsField(schema, "conditions.kind") || !SchemaAcceptsEnumValue(schema, "conditions.kind", "http_ready") || SchemaAcceptsEnumValue(schema, "conditions.kind", "undeclared") {
 		t.Fatal("SchemaAcceptsEnumValue failed on nested array items enum")
 	}
-	if SchemaAcceptsEnumValue(nil, "conditions.kind", "http_ready") || SchemaAcceptsEnumValue(waitRaw, "missing_field", "http_ready") {
+	if SchemaAcceptsEnumValue(nil, "conditions.kind", "http_ready") || SchemaAcceptsEnumValue(schema, "missing_field", "http_ready") {
 		t.Fatal("SchemaAcceptsEnumValue accepted nil schema or missing field")
 	}
 }

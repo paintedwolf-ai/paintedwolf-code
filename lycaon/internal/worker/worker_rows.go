@@ -289,11 +289,32 @@ func unknownWorkerOperation(r recordrelations.WriteRequest) error {
 }
 
 // Enter admits the commit against a stop of the session, and checks what the
-// queue decides about each start.
+// queue decides about each start. It waits for a landing that still changes the
+// folder of an instructed worker.
 func (w *WorkerRows) Enter(ctx context.Context, c recordcommits.Commit, requests []recordrelations.WriteRequest) (func(), error) {
-	leave, err := w.queue.AdmitSession(ctx, c.SessionID)
+	var instructed []string
+	for _, r := range requests {
+		if r.Operation != insertInstructionRow {
+			continue
+		}
+		instruction, err := decodeInstruction(r)
+		if err != nil {
+			return nil, err
+		}
+		instructed = append(instructed, instruction.Plan.WorkerID)
+	}
+	release := func() {}
+	if len(instructed) > 0 {
+		release = w.rounds.Ops.HoldWorkers(instructed...)
+	}
+	admitted, err := w.queue.AdmitSession(ctx, c.SessionID)
 	if err != nil {
+		release()
 		return nil, rowRefusal(requests[0], err)
+	}
+	leave := func() {
+		admitted()
+		release()
 	}
 	for _, r := range requests {
 		task, err := preparedJob(r)

@@ -28,10 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
-	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -176,22 +173,17 @@ func TestCloseoutBoundedPerPrompt(t *testing.T) {
 
 func TestCloseoutPendingProgressDoesNotArmWorkerCompletionLatch(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register progress", native.RegisterUpdateProgressTool(reg, mgr.RewindRuntime.Progress, nil))
-	exec := toolexecution.NewExecutor(nil, reg, "coordinator")
-	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}
-	for attempt := 0; attempt < 2; attempt++ {
-		args := map[string]any{"replace": []any{map[string]any{"label": "Build feature"}}}
+	plans := mgr.RewindRuntime.Progress
+	progresstest.SeedRows(t, plans, sess.ID, progresstest.Item{Label: "Build feature"})
+	for attempt := range 2 {
 		if attempt > 0 {
-			args = map[string]any{"update": []any{map[string]any{"id": "p1", "label": "Build feature"}}}
+			progresstest.UpdateRows(t, plans, sess.ID, progresstest.Change{ID: "p1", Label: progresstest.Label("Build feature")})
 		}
-		_, err := exec.Invoke(t.Context(), "update_progress", args, tctx)
-		testutil.FailErr(t, "record pending work", err)
 		refusal, blocked := finishOpenProgress(t.Context(), mgr, sess, "implement_investigate", true)
 		if !blocked || refusal == nil || refusal.Code() != policycode.ProgressOpenBeforeCloseout {
 			t.Fatalf("pending closeout = %v, %v", refusal, blocked)
 		}
-		snap, err := mgr.RewindRuntime.Progress.Snapshot(t.Context(), sess.ID)
+		snap, err := plans.Snapshot(t.Context(), sess.ID)
 		testutil.FailErr(t, "snapshot", err)
 		if len(snap.Rows) != 1 || snap.Rows[0].State != progress.ProgressStatePending {
 			t.Fatalf("closeout recovery changed unfinished work: %+v", snap.Rows)
@@ -200,8 +192,7 @@ func TestCloseoutPendingProgressDoesNotArmWorkerCompletionLatch(t *testing.T) {
 			t.Fatal("pending work armed a worker-completion latch")
 		}
 	}
-	_, err := exec.Invoke(t.Context(), "update_progress", map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}, tctx)
-	testutil.FailErr(t, "record completed work", err)
+	progresstest.UpdateRows(t, plans, sess.ID, progresstest.Change{ID: "p1", State: progresstest.State("done")})
 	if _, blocked := finishOpenProgress(t.Context(), mgr, sess, "implement_investigate", true); blocked {
 		t.Fatal("completed work still blocks closeout")
 	}

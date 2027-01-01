@@ -111,7 +111,7 @@ func TestSW11IntegratedBuildFileWorkerAndRestartWalkthrough(t *testing.T) {
 	// Selecting the returned file condition delivers immediately while worker decision receipt remains independent.
 	selFile, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
-		Handles:   []string{fileWatch.WaitCondition.Handles[0]},
+		Handles:   []string{fileWatch.Handle},
 		AllowPark: false,
 	})
 	testutil.FailErr(t, "select file watch", err)

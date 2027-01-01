@@ -469,7 +469,7 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 	}
 	selImmediate, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     workerOwner,
-		Handles:   workerFileWatch.WaitCondition.Handles,
+		Handles:   []string{workerFileWatch.Handle},
 		AllowPark: true,
 		ParkLease: awaitstore.Lease{SessionID: workerOwner.SessionID, WorkerJobID: workerOwner.WorkerJobID, ProjectID: workerOwner.ProjectID, ToolCallID: "w-wait-1"},
 	})
@@ -479,7 +479,7 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 	}
 	selDec, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     coordOwner,
-		Handles:   coordDecWatch.WaitCondition.Handles,
+		Handles:   []string{coordDecWatch.Handle},
 		AllowPark: false,
 	})
 	testutil.FailErr(t, "select independent decision receipt", err)
@@ -506,7 +506,7 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 	})
 	parkedWorker, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     workerOwner,
-		Handles:   workerFileWatch2.WaitCondition.Handles,
+		Handles:   []string{workerFileWatch2.Handle},
 		AllowPark: true,
 		ParkLease: awaitstore.Lease{
 			SessionID:   workerOwner.SessionID,
@@ -514,7 +514,7 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 			ProjectID:   workerOwner.ProjectID,
 			ToolCallID:  "w-wait-2",
 			Deadline:    clock.Now().Add(5 * time.Minute),
-			Conditions:  []awaitstore.Condition{workerFileWatch2.WaitCondition},
+			Conditions:  []awaitstore.Condition{MatchOf(workerFileWatch2.Handle)},
 		},
 	})
 	testutil.FailErr(t, "park worker on re-armed watch", err)
