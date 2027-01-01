@@ -11,19 +11,13 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestShellVariablesSeededUnexportedAndFollowBashSemantics(t *testing.T) {
+func TestFolderVariablesReachProgramsAndFollowBashSemantics(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
 	run := func(program string) (*evalFixture, ProgramOutcome) {
 		f := newEvalFixture(t)
-		f.ports.Environment = []string{"SCRATCH_DIR=/state/scratch/s1"}
-		f.ports.ShellVariables = map[string]string{
-			"api":          "/work/payments-api",
-			"grafana_dash": "/work/Grafana Dash",
-			"scratch":      "/state/scratch/s1",
-			"output":       "/state/output/s1",
-		}
+		f.ports.Environment = []string{"api=/work/payments-api", "grafana_dash=/work/Grafana Dash", "scratch=/state/scratch/s1", "output=/state/output/s1"}
 		out, err := f.run(t, ctx, program)
 		testutil.FailErr(t, "run "+program, err)
 		return f, out
@@ -57,31 +51,26 @@ func TestShellVariablesSeededUnexportedAndFollowBashSemantics(t *testing.T) {
 		t.Fatalf("unquoted space split argv = %+v, want [echo /work/Grafana Dash/x]", f3.log.calls)
 	}
 
-	// 4. Child environment does NOT contain unexported folder variables, but DOES contain SCRATCH_DIR.
-	f4, _ := run(`fail 0`)
-	if len(f4.log.calls) != 1 {
-		t.Fatalf("expected 1 external call, got %d", len(f4.log.calls))
-	}
-	env4 := f4.log.calls[0].environment
-	if !slices.Contains(env4, "SCRATCH_DIR=/state/scratch/s1") {
-		t.Fatalf("expected SCRATCH_DIR in child env, got %v", env4)
-	}
-	for _, entry := range env4 {
-		if strings.HasPrefix(entry, "api=") || strings.HasPrefix(entry, "grafana_dash=") || strings.HasPrefix(entry, "scratch=") || strings.HasPrefix(entry, "output=") {
-			t.Fatalf("unexported folder variable leaked into child env: %q", entry)
+	// 4. A program finds every folder in its environment, as the program text
+	// does: a changed value is the changed one, an unset name is absent.
+	for program, want := range map[string][]string{
+		`fail 0`:                           {"api=/work/payments-api", "grafana_dash=/work/Grafana Dash", "output=/state/output/s1", "scratch=/state/scratch/s1"},
+		`api=/other; unset output; fail 0`: {"api=/other", "grafana_dash=/work/Grafana Dash", "scratch=/state/scratch/s1"},
+	} {
+		child, _ := run(program)
+		if len(child.log.calls) != 1 {
+			t.Fatalf("%q made %d external calls, want 1", program, len(child.log.calls))
+		}
+		got := slices.DeleteFunc(slices.Clone(child.log.calls[0].environment), func(entry string) bool {
+			name, _, _ := strings.Cut(entry, "=")
+			return !slices.Contains([]string{"api", "grafana_dash", "output", "scratch"}, name)
+		})
+		if !slices.Equal(got, want) {
+			t.Errorf("%q gave its program %q, want %q", program, got, want)
 		}
 	}
 
-	// 5. After `export api`, child environment DOES contain api=/work/payments-api.
-	f5, _ := run(`export api; fail 0`)
-	if len(f5.log.calls) != 1 {
-		t.Fatalf("expected 1 external call, got %d", len(f5.log.calls))
-	}
-	if !slices.Contains(f5.log.calls[0].environment, "api=/work/payments-api") {
-		t.Fatalf("expected exported api in child env, got %v", f5.log.calls[0].environment)
-	}
-
-	// 6. Custom IFS=/ splits unquoted $api on '/' (proving executable source
+	// 5. Custom IFS=/ splits unquoted $api on '/' (proving executable source
 	// was not pre-substituted with a literal path).
 	f6, _ := run(`IFS=/; echo $api`)
 	if len(f6.log.calls) != 1 || !slices.Equal(f6.log.calls[0].argv, []string{"echo", "work", "payments-api"}) {
@@ -91,7 +80,7 @@ func TestShellVariablesSeededUnexportedAndFollowBashSemantics(t *testing.T) {
 
 func TestShellFolderVariableTakesPrecedenceOverSameNamedSecret(t *testing.T) {
 	f := newEvalFixture(t)
-	f.ports.ShellVariables = map[string]string{"api": "/work/api"}
+	f.ports.Environment = []string{"api=/work/api"}
 	f.ports.SecretBindings = map[string]string{"api": "fixture-secret-reference", "API_KEY": "fixture-unshared-reference"}
 
 	result, err := f.run(t, t.Context(), `echo "$api"; echo "$API_KEY"`)
@@ -118,7 +107,9 @@ func TestResolvedProgramsExpandToTheSameFields(t *testing.T) {
 	run := func(t *testing.T, program string, variables map[string]string) observed {
 		t.Helper()
 		f := newEvalFixture(t)
-		f.ports.ShellVariables = variables
+		for name, folder := range variables {
+			f.ports.Environment = append(f.ports.Environment, name+"="+folder)
+		}
 		f.log.bindings.Input = fakeInput{variables["folder"]: "from the folder\n"}
 		out, err := f.run(t, t.Context(), program)
 		seen := observed{Output: f.stdout.String(), Published: f.publication.published, Status: out.Status, Failed: err != nil}

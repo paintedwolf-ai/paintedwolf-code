@@ -46,14 +46,6 @@ x-paintedwolf-scenarios:
       profile_id: implement
       reason: 'command contains unquoted shell metacharacters: `$`'
       shell_metacharacters: true
-  - id: scratch_variable
-    tool: terminal_open
-    vars:
-      command: cat $SCRATCH_DIR/notes.txt
-      profile_id: implement
-      reason: 'command contains unquoted shell metacharacters: `$`'
-      shell_metacharacters: true
-      scratch_var: true
   - id: background_operator
     tool: command
     vars:
