@@ -105,6 +105,10 @@ type programEnding struct {
 	encodeErr  error
 	shownOnce  sync.Once
 	shown      []api.ShownEnd
+	// feedback is what the program raised and its call's result did not tell.
+	feedback guidance.ToolResultFacts
+	// told is the part of feedback that the result of a promotion tells.
+	told []api.ToolFeedback
 }
 
 // shownEnds names the finished work whose end the program's result shows. It
@@ -205,6 +209,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	e.call.detach()
 	if out := e.callTC.Effects.Out; out != nil {
 		program := e.run.tc.Effects.Out
+		e.run.reported.Store(true)
 		out.MergeChild(context.WithoutCancel(callCtx), program, tools.MergeProgram)
 		out.CommandProgram, out.SourceRun = program.CommandProgram, program.SourceRun
 		out.ProgramRefusal = program.ProgramRefusal
@@ -340,7 +345,7 @@ func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, 
 		if content, err := ending.content(); err == nil {
 			return tools.ProgramReceipt{
 				State:  foregroundEnd(ending.settlement.outcome.State, ending.settlement.foreground),
-				Result: r.renderParkedResult(context.WithoutCancel(ctx), run, content, guidance.ToolResultFacts{}), Shown: ending.shownEnds(run),
+				Result: r.renderParkedResult(context.WithoutCancel(ctx), run, content, ending.feedback), Shown: ending.shownEnds(run),
 			}
 		}
 	}
@@ -387,7 +392,8 @@ func foregroundEnd(stored, seen api.CommandProgramState) api.CommandProgramState
 func (r *ProgramRuntime) recordDetachedSettlement(ctx context.Context, run *programRun, ending *programEnding) {
 	ending.recordOnce.Do(func() {
 		r.recordParkedRun(ctx, run)
-		recordDetachedEffects(ctx, r.Effects, run)
+		run.reported.Store(true)
+		ending.feedback = recordDetachedEffects(ctx, r.Effects, run, observationFact(run.window.fact()))
 		reviewProgramPathRefusals(ctx, r, run)
 	})
 }
@@ -410,16 +416,31 @@ func recordDetachedRun(ctx context.Context, sourceRuns SourceRunRecorder, sessio
 	sourceRuns.RecordSourceRunEvidence(ctx, sess.ID, sess, tool, *capture)
 }
 
-// Commit effects recorded after the program's tool result was published.
-func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink, run *programRun) {
+// recordDetachedEffects commits the effects recorded after the program's tool
+// result was published, and returns what the program raised meanwhile.
+func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink, run *programRun, observed *api.ActionFact) guidance.ToolResultFacts {
+	run.tc.StateSyntaxFindings(ctx)
+	raised := run.tc.Effects.Out.TakeFeedback()
 	late := run.tc.Effects.Out.TakeCommitted()
-	if effects == nil {
-		return
+	nothing := len(late.FileEdits) == 0 && late.FileEditsOmitted == 0 && late.SourceContext == nil && observed == nil
+	if effects == nil || nothing {
+		return raised
 	}
 	effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, tools.ProgramEffects{
 		FileEdits: late.FileEdits, Omitted: late.FileEditsOmitted, OmittedEdits: late.OmittedFileEdits(),
-		SourceContext: late.SourceContext, Observation: observationFact(run.window.fact()),
+		SourceContext: late.SourceContext, Observation: observed,
 	})
+	return raised
+}
+
+// lateJobFeedback commits what a program's job did after the program's own
+// result was taken, and returns what it raised. Before that, the program's
+// result tells it.
+func lateJobFeedback(ctx context.Context, effects tools.ProgramEffectSink, run *programRun) []api.ToolFeedback {
+	if !run.reported.Load() {
+		return nil
+	}
+	return recordDetachedEffects(ctx, effects, run, nil).Feedback
 }
 
 // ReceiptResult is how a program ended as its durable receipts record it, for

@@ -8,6 +8,7 @@ import (
 	"io"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -171,6 +172,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		}
 	case MergeProgram:
 		o.Facts = o.Facts.Merge(child.Facts)
+		child.Facts.Codes, child.Facts.Feedback = nil, nil
 		o.CommandStarted = o.CommandStarted || child.CommandStarted
 		if child.CommandDeliveryReject != nil {
 			o.CommandDeliveryReject = child.CommandDeliveryReject
@@ -204,6 +206,17 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	if o.planItemCompleted.Swap(false) {
 		taken.MarkPlanItemCompleted()
 	}
+	return taken
+}
+
+// TakeFeedback drains the observations raised so far, so that one result tells
+// each of them.
+func (o *ToolInvocationOut) TakeFeedback() guidance.ToolResultFacts {
+	var taken guidance.ToolResultFacts
+	o.WithLock(func(o *ToolInvocationOut) {
+		taken.Codes, o.Facts.Codes = o.Facts.Codes, nil
+		taken.Feedback, o.Facts.Feedback = o.Facts.Feedback, nil
+	})
 	return taken
 }
 

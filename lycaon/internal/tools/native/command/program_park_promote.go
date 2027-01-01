@@ -15,7 +15,7 @@ func settleParked(r *ProgramRuntime, ctx context.Context, run *programRun, endin
 	r.recordDetachedSettlement(ctx, run, ending)
 	content, err := ending.content()
 	if err == nil {
-		content = r.renderParkedResult(ctx, run, content, guidance.ToolResultFacts{})
+		content = r.renderParkedResult(ctx, run, content, ending.feedback)
 	}
 	parked.Settle(ctx, content, ending.shownEnds(run), err)
 }
@@ -31,11 +31,11 @@ func (r *ProgramRuntime) renderParkedResult(ctx context.Context, run *programRun
 	var facts guidance.ToolResultFacts
 	run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
 		facts = out.Facts
-		if extra.Confine.Applied {
-			facts.Confine = facts.Confine.WithoutStageReports()
-		}
-		facts = facts.Merge(extra)
 	})
+	if extra.Confine.Applied {
+		facts.Confine = facts.Confine.WithoutStageReports()
+	}
+	facts = facts.Merge(extra)
 	return r.PostTool(ctx, sess, run.tool, run.envelope, content, 0, facts)
 }
 
@@ -49,7 +49,13 @@ func (r *ProgramRuntime) promoteParked(ctx context.Context, e *programEvaluation
 		default:
 		}
 		delivery := make(chan bool, 1)
-		published := func(won bool) { delivery <- won }
+		var told []api.ToolFeedback
+		published := func(won bool) {
+			if won {
+				ending.told = told
+			}
+			delivery <- won
+		}
 		handle, stamped, err := r.startProgramJob(ctx, e, ending, e.call.started, delivery)
 		if err != nil {
 			published(false)
@@ -63,6 +69,7 @@ func (r *ProgramRuntime) promoteParked(ctx context.Context, e *programEvaluation
 			published(false)
 			return tools.PromotedProgram{}, err
 		}
+		e.run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) { told = out.Facts.Feedback })
 		facts := tools.ApplyRefusalFacts(guidance.ToolResultFacts{}, stamped)
 		content := r.renderParkedResult(ctx, e.run, string(body), facts)
 		return tools.PromotedProgram{Handle: handle, Result: content, Delivery: published}, nil

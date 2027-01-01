@@ -17,7 +17,7 @@ import (
 // Pending effects wait for the original result when the program ends first.
 type pendingProgramEffects struct {
 	mu   sync.Mutex
-	held map[string]map[string]tools.ProgramEffects
+	held map[string]map[string][]tools.ProgramEffects
 }
 
 // AppendProgramEffects adds a detached program's later file edits to the
@@ -43,12 +43,12 @@ func (m *Service) AppendProgramEffects(ctx context.Context, sessionID, toolCallI
 
 func (p *pendingProgramEffects) hold(sessionID, toolCallID string, late tools.ProgramEffects) {
 	if p.held == nil {
-		p.held = make(map[string]map[string]tools.ProgramEffects)
+		p.held = make(map[string]map[string][]tools.ProgramEffects)
 	}
 	if p.held[sessionID] == nil {
-		p.held[sessionID] = make(map[string]tools.ProgramEffects)
+		p.held[sessionID] = make(map[string][]tools.ProgramEffects)
 	}
-	p.held[sessionID][toolCallID] = late
+	p.held[sessionID][toolCallID] = append(p.held[sessionID][toolCallID], late)
 }
 
 // A person's next message releases effects for a result that never arrived.
@@ -70,7 +70,9 @@ func (m *Service) applyHeldProgramEffects(ctx context.Context, sessionID string,
 			}
 			if late, ok := held[msg.ToolResult.ToolCallID]; ok {
 				delete(held, msg.ToolResult.ToolCallID)
-				apply = append(apply, ready{messageID: msg.ID, late: late})
+				for _, effects := range late {
+					apply = append(apply, ready{messageID: msg.ID, late: effects})
+				}
 			}
 		}
 		if len(held) == 0 {

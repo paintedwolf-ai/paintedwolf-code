@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -14,8 +15,10 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -350,5 +353,126 @@ func TestBackgroundedProgramCarriesKnownFeedbackBeforeItsCallReturned(t *testing
 	testutil.FailErr(t, "join program", err)
 	if countFeedback(policycode.CommandDatabaseLimitedFiles) != 1 || countFeedback(policycode.GitNoRepositoryOnWriteLeg) != 1 {
 		t.Fatalf("feedback duplicated after background job settled: %+v", out.Facts.Feedback)
+	}
+}
+
+// writeBroken is a write with a fault and an edit that found no match.
+func writeBroken(ctx context.Context, tc tools.ToolContext, path string) {
+	recordEdit(tc, path)
+	tc.LandedText(ctx, path, syntaxhealth.Before{}, "package p\nfunc (")
+	tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		out.Facts = out.Facts.WithFeedback(policycode.EditDidNotMatch, map[string]any{"searched_all": []string{path}}, nil)
+	})
+}
+
+// raisedFiles are the files that each of the two findings names.
+func raisedFiles(feedback []api.ToolFeedback) map[string][]string {
+	files := map[string][]string{}
+	for _, item := range feedback {
+		for _, list := range []string{"searched_all", "syntax_found"} {
+			names, _ := item.Details[list].([]string)
+			files[item.Code] = append(files[item.Code], names...)
+		}
+	}
+	return files
+}
+
+// What a write raises after its call has returned is told once, at the end of
+// the work that wrote, whichever way the work outlives the call.
+func TestLateWritesAreToldAtTheEndOfTheirCommand(t *testing.T) {
+	want := map[string][]string{
+		policycode.EditDidNotMatch.String():     {"late.go"},
+		policycode.SyntaxCheckFindings.String(): {"late.go"},
+	}
+	for _, way := range []string{"continued program", "parked program", "job of an ended program"} {
+		t.Run(way, func(t *testing.T) {
+			release := make(chan struct{})
+			entered := make(chan struct{})
+			f, out := effectFixture(t, func(_ int, tc tools.ToolContext) error {
+				close(entered)
+				<-release
+				writeBroken(t.Context(), tc, "late.go")
+				return nil
+			})
+			clock, parking, effects := programtest.NewManualClock(), newRecordingParking(), &recordedEffects{}
+			f.Runtime.Clock, f.Runtime.Parking, f.Runtime.Effects = clock, parking, effects
+			var parkedFacts guidance.ToolResultFacts
+			f.Runtime.PostTool = func(_ context.Context, _ *api.Session, _ string, _ map[string]any, output string, _ int, raised guidance.ToolResultFacts) string {
+				parkedFacts = raised
+				return output
+			}
+			args := map[string]any{"command": "head"}
+			switch way {
+			case "parked program":
+				args["until_complete"] = true
+			case "job of an ended program":
+				args["command"] = "head &"
+			}
+			done := make(chan callResult, 1)
+			go func() {
+				s, e := f.CallArgs(t, t.Context(), args)
+				done <- callResult{s, e}
+			}()
+			<-entered
+			if way != "job of an ended program" {
+				clock.Advance(toolcontract.ProgramInlineWait)
+			}
+			got := <-done
+			testutil.FailErr(t, "return before the write", got.err)
+			close(release)
+
+			var told []api.ToolFeedback
+			if way == "parked program" {
+				settled := <-(<-parking.parked).settled
+				testutil.FailErr(t, "settle the parked program", settled.err)
+				told = parkedFacts.Feedback
+			} else {
+				var running command.RunningProgramResult
+				testutil.FailErr(t, "decode the result", json.Unmarshal([]byte(got.content), &running))
+				if way == "job of an ended program" {
+					jobs := decodeOutcome(t, got.content).BackgroundJobs
+					if len(jobs) != 1 {
+						t.Fatalf("result names %d jobs, want 1: %s", len(jobs), got.content)
+					}
+					running.Handle = jobs[0].Handle
+				}
+				_, _, err := f.Background.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
+				testutil.FailErr(t, "join the work", err)
+				completion, ok := f.Completion(running.Handle)
+				if !ok {
+					t.Fatal("the work's end was not reported")
+				}
+				told = completion.Feedback
+			}
+			if got := raisedFiles(told); !reflect.DeepEqual(got, want) {
+				t.Errorf("the end tells %v, want %v", got, want)
+			}
+			if early := raisedFiles(out.Facts.Feedback); len(early) != 0 {
+				t.Errorf("the call that had returned tells %v", early)
+			}
+			if stored := effects.recorded(); !slices.Equal(stored, []string{f.Session + "/model-call-1:late.go"}) {
+				t.Errorf("stored result received %v, want the late edit once", stored)
+			}
+		})
+	}
+}
+
+// A job that ends before its program leaves its findings to the program's result.
+func TestAJoinedJobsWritesAreToldByTheProgram(t *testing.T) {
+	f, out := effectFixture(t, func(_ int, tc tools.ToolContext) error {
+		writeBroken(t.Context(), tc, "a.go")
+		return nil
+	})
+	var call tools.ToolContext
+	f.Configure = func(tc *tools.ToolContext) {
+		tc.Effects.Out = out
+		call = *tc
+	}
+	raw, err := f.Call(t, t.Context(), "head & wait")
+	testutil.FailErr(t, "run program", err)
+	call.StateSyntaxFindings(t.Context())
+	want := map[string][]string{policycode.EditDidNotMatch.String(): {"a.go"}, policycode.SyntaxCheckFindings.String(): {"a.go"}}
+	if got := raisedFiles(out.Facts.Feedback); !reflect.DeepEqual(got, want) {
+		t.Errorf("the result tells %v, want %v: %s", got, want, raw)
 	}
 }
