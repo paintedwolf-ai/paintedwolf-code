@@ -155,6 +155,11 @@ func (s *HostDocumentStore) lookAt(ctx context.Context, target pythonruntime.Can
 	abs := filepath.Join(root.Dir, filepath.FromSlash(rel))
 	linfo, lstatErr := os.Lstat(abs)
 	dir := lstatErr == nil && linfo.IsDir()
+	if lstatErr == nil && linfo.Mode()&os.ModeSymlink != 0 {
+		// A link to a folder is one on the way to a file, like the folder.
+		at, err := os.Stat(abs)
+		dir = err == nil && at.IsDir()
+	}
 	if root.AdmitPath != nil && root.AdmitPath(ctx, rel, pathUseOf(ctx), dir) != nil {
 		return DocumentSnapshot{Target: target}, pythonruntime.ErrnoEACCES
 	}

@@ -41,6 +41,7 @@ func TestPythonChangesACredentialFileOnItsAnswer(t *testing.T) {
 		"with a rule for the folder":   {code: "open('.ssh/config', 'w').write('beta')", rules: folderRule, changed: ".ssh/config"},
 		"another file after an answer": {code: "open('.ssh/config', 'w').write('beta')\nprint(open('.ssh/known').read())"},
 		"read of a key":                {code: "print(open('.ssh/id_rsa').read())", shows: true},
+		"read of a key through a link": {code: "print(open('keys/ssh/id_rsa').read())", shows: true},
 		"whole folder":                 {code: "shutil.rmtree('.ssh')"},
 		"move of the whole folder":     {code: "os.rename('.ssh', 'moved')"},
 		"read after a move out":        {code: "os.rename('.ssh/config', 'moved')\nprint(open('moved').read())"},
@@ -63,6 +64,8 @@ func TestPythonChangesACredentialFileOnItsAnswer(t *testing.T) {
 				s.h.SeedProgress(t, t.Context(), s.session)
 				before := treeEntries(t, folder)
 				plans := answerEveryCard(t, s, decline, func() {})
+				messages, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
+				testutil.FailErr(t, "get messages", err)
 				var changed []string
 				for _, entry := range changedEntries("", before, treeEntries(t, folder)) {
 					if strings.Contains(entry, ".ssh") || strings.Contains(entry, "moved") {
@@ -74,10 +77,8 @@ func TestPythonChangesACredentialFileOnItsAnswer(t *testing.T) {
 					t.Errorf("changed %v after %d approvals: %v", changed, len(plans), asked(plans))
 				}
 				if want := map[bool]int{true: 1}[tc.changed != "" || tc.shows]; len(plans) != want {
-					t.Errorf("%d approvals, want %d: %v", len(plans), want, asked(plans))
+					t.Errorf("%d approvals, want %d: %v\n%+v", len(plans), want, asked(plans), messages)
 				}
-				messages, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
-				testutil.FailErr(t, "get messages", err)
 				shown := slices.ContainsFunc(messages, func(message wire.Message) bool {
 					return message.Role == wire.MessageRoleTool && message.ToolResult != nil && strings.Contains(message.ToolResult.Content, "canary of .ssh")
 				})
