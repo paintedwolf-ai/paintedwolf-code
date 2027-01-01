@@ -219,7 +219,7 @@ func TestToolProcedureInputsJudgesEachToolAlike(t *testing.T) {
 			t.Fatalf("%s alone = %v, together = %v", tool, alone, together)
 		}
 	}
-	unoffered, err := inject.ToolProcedureInputs(t.Context(), renderer, reader, []string{"wait"})
+	unoffered, err := inject.ToolProcedureInputs(t.Context(), renderer, reader, []string{"terminal_open"})
 	testutil.FailErr(t, "judge an unoffered tool", err)
 	if len(unoffered) != 0 {
 		t.Fatalf("unoffered tool participates: %v", unoffered)

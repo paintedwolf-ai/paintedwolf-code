@@ -141,7 +141,7 @@ func TestCoordinatorInternalToolsNeverGate(t *testing.T) {
 		"worker_cancel",
 		"instruct_worker", "worker_history",
 		"read_findings",
-		"pack_board", "wait",
+		"pack_board",
 	}
 	for _, tool := range internal {
 		if tier := settings.ClassifyTier(hitl.ProposedAction{
