@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourceref"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -236,8 +235,6 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 type CommandOutcome struct {
 	// Started records whether any operation started.
 	Started bool
-	// DeliveryReject records a refused output delivery after evaluation.
-	DeliveryReject *toolrejection.ToolReject
 	// Signaled lists the programs that kill and pkill signaled, in order.
 	Signaled []SignaledProgram
 }
