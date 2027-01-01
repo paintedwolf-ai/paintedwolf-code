@@ -91,7 +91,8 @@ func TestReviewRuleHoldsARestoredVersion(t *testing.T) {
 	} {
 		t.Run(string(tc.decision), func(t *testing.T) {
 			run := newReviewScopeRun(t, "", "a.txt", "old\n", "sed -i s/old/new/ a.txt")
-			run.script.Steps = append(run.script.Steps, wiring.CitableStep{Tool: "restore_version", Args: map[string]any{"path": "a.txt"}})
+			run.script.Steps = append(run.script.Steps, wiring.CitableStep{Command: "cat a.txt"},
+				wiring.CitableStep{Tool: "restore_version", Args: map[string]any{"path": "a.txt"}})
 			done := make(chan error, 1)
 			go func() {
 				_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "change it and restore it")
