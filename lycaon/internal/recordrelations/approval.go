@@ -1,0 +1,119 @@
+package recordrelations
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// ApprovalTier says how hard an operation is to undo.
+type ApprovalTier string
+
+const (
+	TierReversible   ApprovalTier = "reversible"
+	TierRecoverable  ApprovalTier = "recoverable"
+	TierIrreversible ApprovalTier = "irreversible"
+)
+
+var validTiers = []ApprovalTier{TierReversible, TierRecoverable, TierIrreversible}
+
+// RowApproval is what the approval gate and its card know an operation as:
+// either how the act is judged and shown, or why no rule can be about it.
+type RowApproval struct {
+	Tier  ApprovalTier `yaml:"tier,omitempty"`
+	Title string       `yaml:"title,omitempty"`
+	// Text names values of the row as {column}. A line whose columns are all
+	// empty is left out.
+	Text     string `yaml:"text,omitempty"`
+	Unjudged string `yaml:"unjudged,omitempty"`
+}
+
+var rowColumn = regexp.MustCompile(`\{([a-z_]+)\}`)
+
+func (a RowApproval) validate(cols map[string]WriteColumnSpec) error {
+	if strings.TrimSpace(a.Unjudged) != "" {
+		if a.Tier != "" || a.Title != "" || a.Text != "" {
+			return errors.New("approval that is unjudged states no tier, title or text")
+		}
+		return nil
+	}
+	if !slices.Contains(validTiers, a.Tier) {
+		return fmt.Errorf("approval has unknown tier %q", a.Tier)
+	}
+	if strings.TrimSpace(a.Title) == "" || strings.TrimSpace(a.Text) == "" {
+		return errors.New("approval needs a title and a text, or the reason why no rule can be about the operation")
+	}
+	for _, name := range rowColumn.FindAllStringSubmatch(a.Text, -1) {
+		if _, ok := cols[name[1]]; !ok {
+			return fmt.Errorf("approval text names undeclared column %q", name[1])
+		}
+	}
+	return nil
+}
+
+// Describe writes the act of r, a row with the columns cols, in plain words. A
+// further line of a value is indented, so that it cannot pass for one of the card.
+func (a RowApproval) Describe(cols map[string]WriteColumnSpec, r WriteRequest) string {
+	row := maps.Clone(r.Before)
+	if row == nil {
+		row = map[string]any{}
+	}
+	maps.Copy(row, r.Values)
+	var lines []string
+	for line := range strings.Lines(a.Text) {
+		line = strings.TrimRight(line, "\n")
+		named, filled := false, false
+		line = rowColumn.ReplaceAllStringFunc(line, func(name string) string {
+			column := name[1 : len(name)-1]
+			value := plainText(row[column], cols[column].Shape == ShapeJSON)
+			named, filled = true, filled || value != ""
+			return strings.ReplaceAll(value, "\n", "\n  ")
+		})
+		if filled || !named {
+			lines = append(lines, strings.TrimSpace(line))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// plainText writes a column's value, and JSON without the marks of its form.
+func plainText(value any, isJSON bool) string {
+	switch v := value.(type) {
+	case nil:
+		return ""
+	case []byte:
+		return plainText(string(v), isJSON)
+	case string:
+		var decoded any
+		if isJSON {
+			decoder := json.NewDecoder(strings.NewReader(v))
+			decoder.UseNumber()
+			if decoder.Decode(&decoded) == nil {
+				return plainText(decoded, false)
+			}
+		}
+		return v
+	case []any:
+		var parts []string
+		for _, part := range v {
+			if text := plainText(part, false); text != "" {
+				parts = append(parts, text)
+			}
+		}
+		return strings.Join(parts, ", ")
+	case map[string]any:
+		var parts []string
+		for _, key := range slices.Sorted(maps.Keys(v)) {
+			if text := plainText(v[key], false); text != "" {
+				parts = append(parts, strings.ReplaceAll(key, "_", " ")+": "+text)
+			}
+		}
+		return strings.Join(parts, "; ")
+	default:
+		return fmt.Sprint(v)
+	}
+}

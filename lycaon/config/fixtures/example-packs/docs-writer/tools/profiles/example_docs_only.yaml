@@ -5,9 +5,10 @@
 id: example_docs_only
 description: Docs writer — reads and edits project files with native commands; runs no programs
 command_effects: [read_only, mutation]
+record_write_operations:
+  - deliveries.insert
 tools:
   command: sticky
-  complete_leg: sticky
   update_progress: true
 deny_tools:
   - git_commit

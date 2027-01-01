@@ -3,6 +3,7 @@ description: Read-only exploration — command in read-only mode and metadata to
 command_effects: [read_only]
 command_tokens: [session-owned-process-control]
 record_write_operations:
+  - deliveries.insert
   - shared_findings.insert
 tools:
   command: sticky
@@ -15,7 +16,6 @@ tools:
   read_review: sticky
   request_decision: sticky
   message_coordinator: sticky
-  complete_leg: sticky
   source_history: true
   scan_list: true
   scan_summary: true

@@ -31,7 +31,6 @@ x-paintedwolf-scenarios:
       profile: explore_readonly
       tool: grep
       worker_leg: true
-      can_complete_leg: true
   - id: command_output
     vars:
       count: 8

@@ -2140,8 +2140,6 @@ host_facts:
    type: string
  - name: paintedwolf.can_task
    type: bool
- - name: paintedwolf.can_complete_leg
-   type: bool
  - name: paintedwolf.turn_surface
    type: string
    diagnostic: true
