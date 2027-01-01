@@ -75,6 +75,9 @@ func TestHostRefusesAtOnceWhatItCannotStartInTime(t *testing.T) {
 		crawler := NewCrawler(pacedSite("User-agent: *\nCrawl-delay: 10\n", nil))
 		_, err := crawler.robotsFor(t.Context(), pacedHost+"/")
 		testutil.FailErr(t, "read robots.txt", err)
+		if probe := probePages(t.Context(), crawler, 1)[0]; !probe.live {
+			t.Errorf("the first page was not read: %+v", probe)
+		}
 		start := time.Now()
 		for i, probe := range probePages(t.Context(), crawler, 3) {
 			if probe.live || !probe.unasked || !probe.inconclusive {
@@ -158,6 +161,9 @@ func TestUnreadRobotsIsNotRemembered(t *testing.T) {
 func TestPacedPageKeepsTheProvidersSnippet(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		crawler := NewCrawler(pacedSite("User-agent: *\nCrawl-delay: 10\n", nil))
+		if probe := probePages(t.Context(), crawler, 1)[0]; !probe.live {
+			t.Errorf("the first page was not read: %+v", probe)
+		}
 		scorer := newQueryScorer("widget frobnicator", nil, false, Period{})
 		picks := []indexCandidate{{
 			URL: pacedHost + "/widgets", Title: "Widget frobnicator", Source: sourceProviderSeed,

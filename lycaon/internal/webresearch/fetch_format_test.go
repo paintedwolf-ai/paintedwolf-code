@@ -380,8 +380,8 @@ func TestClassifyFetchMIMEPrefersContentTypeOverExtension(t *testing.T) {
 	if got, _ := classifyFetchMIME("text/plain", "/bundle.zip", nil); got != mimeTextual {
 		t.Fatalf("text/plain at .zip URL classified as %v, want mimeTextual", got)
 	}
-	if got, _ := classifyFetchMIME("application/octet-stream", "/report.pdf", nil); got != mimeUnsupported {
-		t.Fatalf("octet-stream at .pdf URL classified as %v, want mimeUnsupported", got)
+	if got, _ := classifyFetchMIME("application/octet-stream", "/report.pdf", nil); got != mimeDocument {
+		t.Fatalf("octet-stream at .pdf URL classified as %v, want mimeDocument", got)
 	}
 	if got, _ := classifyFetchMIME("", "/archive.zip", nil); got != mimeUnsupported {
 		t.Fatalf("empty Content-Type at .zip URL classified as %v, want mimeUnsupported", got)

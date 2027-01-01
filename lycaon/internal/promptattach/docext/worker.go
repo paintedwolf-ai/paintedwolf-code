@@ -119,7 +119,7 @@ func runExtractionWorker(input io.Reader) int {
 		return 2
 	}
 	result, err := extractBuiltInDirect(request)
-	response := workerResponse{Result: result}
+	response := workerResponse{Result: result.bounded(request.Input.Bounds.MaxExtractedBytes)}
 	if err != nil {
 		response.ErrorCode = attacherr.CodeOf(err)
 		if response.ErrorCode == "" {
@@ -184,7 +184,7 @@ func extractTabulaDirect(format docformat.Format, req boundedRequest, path strin
 	}
 	text = strings.TrimSpace(text)
 	scanned := text == "" && (format == docformat.PDF || format == docformat.PPTX)
-	return Result{Text: text, UnitCount: count, UnitsRead: read, ScannedNoText: scanned}.bounded(req.Bounds.MaxExtractedBytes), nil
+	return Result{Text: text, UnitCount: count, UnitsRead: read, ScannedNoText: scanned}, nil
 }
 
 // bounded cuts the text to maxBytes.

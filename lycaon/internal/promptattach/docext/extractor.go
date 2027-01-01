@@ -74,7 +74,7 @@ func (e *DocumentExtractor) Extract(ctx context.Context, req Request) (Result, e
 	if err := ctx.Err(); err != nil {
 		return Result{}, attacherr.TooLarge("document parse exceeded time bound")
 	}
-	return out.bounded(bounds.MaxExtractedBytes), nil
+	return out, nil
 }
 
 func extractDocument(ctx context.Context, format docformat.Format, req boundedRequest) (Result, error) {

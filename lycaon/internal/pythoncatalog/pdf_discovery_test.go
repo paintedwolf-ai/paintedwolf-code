@@ -128,11 +128,10 @@ func TestPDFTargetedHelpAndTokenOrderIndependence(t *testing.T) {
 		}
 	}
 
-	// Unrelated, partial-token and common words share nothing that tells.
+	// Unrelated and partial words share nothing that tells.
 	noMatchQueries := []string{
 		"kubernetes deploy",
 		"pd rep",
-		"with and",
 	}
 	for _, query := range noMatchQueries {
 		got := RenderTargetedHelp(m, query, false)

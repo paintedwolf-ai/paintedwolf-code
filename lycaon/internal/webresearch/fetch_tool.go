@@ -208,10 +208,6 @@ func mapFetchToolErr(err error) error {
 			},
 		}
 	}
-	var unreadable *unreadableTypeError
-	if errors.As(err, &unreadable) {
-		return fetchTypeReject(unreadable.contentType, unreadable.reason)
-	}
 	var invalidURL *InvalidURLError
 	if errors.As(err, &invalidURL) {
 		return &toolrejection.ToolReject{

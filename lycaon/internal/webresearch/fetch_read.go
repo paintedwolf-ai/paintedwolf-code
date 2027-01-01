@@ -11,11 +11,9 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/outboundhttp"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptattach/attacherr"
 	"github.com/lycaon/lycaon/internal/promptattach/docext"
 	"github.com/lycaon/lycaon/internal/promptattach/docformat"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // FetchReadLimits bounds what fetch_url takes into memory.
@@ -50,11 +48,6 @@ func (f fetchReadLimitsFile) limits() (FetchReadLimits, error) {
 	return out, out.Document.Validate()
 }
 
-// unreadableTypeError reports a response that fetch_url does not read.
-type unreadableTypeError struct{ contentType, reason string }
-
-func (e *unreadableTypeError) Error() string { return "fetch_url does not read " + e.contentType }
-
 // sniffBytes is how much of a body decides an undeclared type.
 const sniffBytes = 512
 
@@ -70,7 +63,7 @@ func readFetchBody(head outboundhttp.ResponseHead, contentType string, r io.Read
 	limit := limits.MaxBody
 	switch {
 	case class == mimeUnsupported || class == mimeBinary:
-		return out, &unreadableTypeError{contentType: mediaTypeOnly(contentType), reason: reason}
+		return out, fetchTypeReject(contentType, reason)
 	case class == mimeTextual && shouldExtractHTML(contentType, string(prefix)):
 		limit = limits.MaxHTML
 	}
@@ -134,9 +127,6 @@ func (crawler *Crawler) convert(ctx context.Context, raw fetchResponse, class mi
 func fetchDocumentResult(ctx context.Context, raw fetchResponse, bounds docext.Bounds) (FetchURLResult, error) {
 	format, _ := fetchDocumentFormat(raw.ContentType, rawURLPath(raw.URL), raw.Body)
 	mime := docformat.MIME(format)
-	unread := func(reason string) error {
-		return &toolrejection.ToolReject{Code: policycode.FetchUrlTypeUnsupported, Data: map[string]any{"content_type": mime, "reason": reason}}
-	}
 	doc, err := docext.New(bounds).Extract(ctx, docext.Request{
 		Filename: path.Base(rawURLPath(raw.URL)), MIME: mime, Bytes: raw.Body, LeadingPages: true,
 	})
@@ -144,11 +134,11 @@ func fetchDocumentResult(ctx context.Context, raw fetchResponse, bounds docext.B
 	case ctx.Err() != nil:
 		return FetchURLResult{}, ctx.Err()
 	case attacherr.CodeOf(err) == attacherr.CodeTooLarge:
-		return FetchURLResult{}, unread("document_too_complex")
+		return FetchURLResult{}, fetchTypeReject(mime, "document_too_complex")
 	case err != nil:
-		return FetchURLResult{}, unread("document_unreadable")
+		return FetchURLResult{}, fetchTypeReject(mime, "document_unreadable")
 	case doc.ScannedNoText:
-		return FetchURLResult{}, unread("document_without_text")
+		return FetchURLResult{}, fetchTypeReject(mime, "document_without_text")
 	}
 	extent := ""
 	switch {
