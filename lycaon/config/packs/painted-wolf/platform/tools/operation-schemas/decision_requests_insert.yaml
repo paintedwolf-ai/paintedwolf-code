@@ -5,6 +5,7 @@ schema:
   type: object
   properties:
     options:
+      description: Answers to choose from, none or at least two.
       anyOf:
         - {type: array, minItems: 2, items: {type: string}}
         - {type: array, maxItems: 0, items: {type: string}}

@@ -13,7 +13,8 @@ schema:
       type: object
       additionalProperties: false
       properties:
-        mode: {type: string, enum: [read]}
+        mode: {description: A planned worker reads; it changes nothing., type: string, enum: [read]}
         paths:
+          description: Files and folders to look at first.
           type: array
           items: {type: string}
