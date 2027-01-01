@@ -255,7 +255,7 @@ WHERE id = sqlc.arg(id) AND status = 'running'
 -- A stopped write round with changes keeps them pending on its branch.
 -- name: CancelWorkerJob :execrows
 UPDATE worker_jobs
-SET status = 'canceled', hold_reason = '', result_json = sqlc.arg(result_json), error = sqlc.narg(recovery_notice), failure_json = NULL,
+SET status = 'canceled', hold_reason = '', result_json = sqlc.arg(result_json), error = NULL, failure_json = NULL,
     completed_at = COALESCE(completed_at, sqlc.arg(completed_at)),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
     merge_status = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,

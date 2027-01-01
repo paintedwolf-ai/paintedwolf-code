@@ -489,6 +489,7 @@ func (s *SQLStore) saveWorkspaceChangesTx(ctx context.Context, tx *sql.Tx, saved
 	for _, id := range jobs {
 		if _, err := amendResultTx(ctx, q, id, func(result *api.WorkerResult) bool {
 			result.ChangeReport.ChangesInWorkspace = ""
+			dropUnsaved(result)
 			return true
 		}); err != nil {
 			return err

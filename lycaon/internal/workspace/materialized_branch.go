@@ -371,21 +371,13 @@ func (m *Manager) republishLostCheckpoint(ctx context.Context, branchRoot string
 	return err
 }
 
-// restoreCheckpoint publishes a lost checkpoint again under its own id, or fails with ErrContentChanged
-// and leaves nothing under that id.
+// restoreCheckpoint publishes a lost checkpoint again under its own id, or fails with ErrContentChanged.
 func restoreCheckpoint(ctx context.Context, stateRoot, branchRoot string, meta JobMeta) error {
 	view, handled, err := branchCaptureView(ctx, stateRoot, branchRoot)
 	if err != nil || !handled {
 		return err
 	}
-	id := meta.LastPublishedCheckpointID
-	_, err = publishLayeredCheckpoint(ctx, branchRoot, view, id, meta.LastPublishedCheckpointDigest, nil)
-	if errors.Is(err, checkpoint.ErrContentChanged) {
-		// The worker's Git objects were already exported beside the checkpoint that did not come back.
-		if discardErr := view.services.recovery.CheckpointStore().DiscardUnpublished(id); discardErr != nil {
-			return discardErr
-		}
-	}
+	_, err = publishLayeredCheckpoint(ctx, branchRoot, view, meta.LastPublishedCheckpointID, meta.LastPublishedCheckpointDigest, nil)
 	return err
 }
 

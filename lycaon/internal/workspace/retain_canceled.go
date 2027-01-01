@@ -119,22 +119,67 @@ func (m *Manager) ReleaseSpaceReserve() bool {
 	return m.recovery != nil && m.recovery.ReleaseSpaceReserve()
 }
 
-// RecoveredWork is what the recovery folder holds of one round.
-type RecoveredWork struct {
+// FilesPlace says where the files of a worker's round are.
+type FilesPlace string
+
+const (
+	// FilesInFolder are in the worker's folder, which can be read.
+	FilesInFolder FilesPlace = "folder"
+	// FilesMounted are in the worker's folder while its view is mounted. What no checkpoint holds goes to
+	// the recovery folder when it is unmounted, unless the worker continues.
+	FilesMounted FilesPlace = "mounted"
+	// FilesUnmounted are in our storage, and the worker's next round has them.
+	FilesUnmounted FilesPlace = "unmounted"
+	// FilesRecovered are in the recovery folder.
+	FilesRecovered FilesPlace = "recovered"
+	// FilesGone are in none of these.
+	FilesGone FilesPlace = "gone"
+)
+
+// WorkerFiles is where the files of a worker's round are.
+type WorkerFiles struct {
+	Place FilesPlace
+	// Folder can be read now if the files are in it. For a mounted view it is the recovery folder they
+	// would go to.
 	Folder string
-	Paths  []string
+	// Paths are the changed files the recovery folder has.
+	Paths []string
 }
 
-// RecoveredWork finds what is already preserved of a round in the recovery folder, for example by
-// settling its mounted view or by startup view recovery.
-func (m *Manager) RecoveredWork(root, jobID string) (RecoveredWork, bool) {
-	if m == nil || m.recovery == nil || strings.TrimSpace(jobID) == "" {
-		return RecoveredWork{}, false
+// WorkerFiles finds the files of round jobID of the worker whose folder is root.
+func (m *Manager) WorkerFiles(root, jobID string) WorkerFiles {
+	if m == nil || strings.TrimSpace(root) == "" {
+		return WorkerFiles{Place: FilesGone}
 	}
-	records, err := m.recovery.ListInterruptedRecordsForRound(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID))
-	if err != nil || len(records) == 0 {
-		return RecoveredWork{}, false
+	round := recovery.RoundID(jobID)
+	if m.recovery != nil && strings.TrimSpace(jobID) != "" {
+		if records, err := m.recovery.ListInterruptedRecordsForRound(recovery.WorkspaceID(BranchName(root)), round); err == nil && len(records) != 0 {
+			return recoveredFiles(records)
+		}
 	}
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+	if err == nil && meta.PreparationKind == adapter.PreparationMounted {
+		if meta.folderState() == folderMounted && m.recovery != nil {
+			return WorkerFiles{Place: FilesMounted, Folder: m.recovery.InterruptedRoundFolder(recovery.WorkspaceID(BranchName(root)), round)}
+		}
+		return WorkerFiles{Place: FilesUnmounted}
+	}
+	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+		return WorkerFiles{Place: FilesGone}
+	}
+	return WorkerFiles{Place: FilesInFolder, Folder: root}
+}
+
+// LastingFolder is the worker folder root if its files can be read there as long as it exists, and empty
+// for a view, which is unmounted between rounds.
+func LastingFolder(root string) string {
+	if meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root)); err != nil || meta.PreparationKind == adapter.PreparationMounted {
+		return ""
+	}
+	return root
+}
+
+func recoveredFiles(records []recovery.InterruptedWorkingRecord) WorkerFiles {
 	folder := records[0].QuarantineDir
 	if len(records) > 1 {
 		folder = filepath.Dir(folder)
@@ -143,28 +188,14 @@ func (m *Manager) RecoveredWork(root, jobID string) (RecoveredWork, bool) {
 	seen := make(map[string]struct{})
 	for _, rec := range records {
 		for _, p := range rec.AffectedPaths {
-			if p.Rel == "" {
+			if _, ok := seen[p.Rel]; p.Rel == "" || ok {
 				continue
 			}
-			if _, ok := seen[p.Rel]; !ok {
-				seen[p.Rel] = struct{}{}
-				paths = append(paths, p.Rel)
-			}
+			seen[p.Rel] = struct{}{}
+			paths = append(paths, p.Rel)
 		}
 	}
-	return RecoveredWork{Folder: folder, Paths: paths}, true
-}
-
-// MountedRecoveryFolder is where settling the mounted view of root keeps what no checkpoint holds.
-func (m *Manager) MountedRecoveryFolder(root, jobID string) (string, bool) {
-	if m == nil || m.recovery == nil {
-		return "", false
-	}
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
-	if err != nil || meta.folderState() != folderMounted {
-		return "", false
-	}
-	return m.recovery.InterruptedRoundFolder(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID)), true
+	return WorkerFiles{Place: FilesRecovered, Folder: folder, Paths: paths}
 }
 
 func changedWorkingFiles(ctx context.Context, root, baselinePath string, roots []projectroot.RootRef) ([]recovery.ChangedWorkingFile, error) {
