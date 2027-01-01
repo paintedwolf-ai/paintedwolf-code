@@ -24,6 +24,9 @@ func TestEveryQueryRefusalHasARealProducer(t *testing.T) {
 	ask := func(sql string, facts map[string]any) question {
 		return question{sqlshape.AnalyzeRequest{SQL: sql}, facts}
 	}
+	inRecords := func(sql string, facts map[string]any) question {
+		return question{sqlshape.AnalyzeRequest{SQL: sql, Database: "$db/records.db"}, facts}
+	}
 	occurrences := func(sql string, since sqlshape.Since, facts map[string]any) question {
 		return question{sqlshape.AnalyzeRequest{SQL: sql, Mode: sqlshape.ModeOccurrence, Since: since}, facts}
 	}
@@ -47,8 +50,8 @@ func TestEveryQueryRefusalHasARealProducer(t *testing.T) {
 		watchcommand.QuerySinceUnsupported:      occurrences("SELECT date FROM calendar WHERE time = '09:00'", sqlshape.SinceRetained, map[string]any{"watch_since_options": nil}),
 		watchcommand.QueryOccurrenceShape:       occurrences("SELECT seq FROM events WHERE kind = 'decision_opened' ORDER BY seq", "", nil),
 		watchcommand.QueryOrderSensitive:        ask("SELECT group_concat(id) FROM tasks WHERE kind = 'worker'", map[string]any{"watch_function": "group_concat"}),
-		watchcommand.QuerySubqueryRows:          ask("SELECT (SELECT id FROM shared_findings)", map[string]any{"watch_column": "id"}),
-		watchcommand.QueryUnreadRows:            ask("SELECT count(*) FROM (shared_findings a JOIN shared_findings b ON a.id = b.id)", nil),
+		watchcommand.QuerySubqueryRows:          inRecords("SELECT (SELECT id FROM shared_findings)", map[string]any{"watch_column": "id"}),
+		watchcommand.QueryUnreadRows:            inRecords("SELECT count(*) FROM (shared_findings a JOIN shared_findings b ON a.id = b.id)", nil),
 		watchcommand.QueryUnprovable:            ask("SELECT date(id) FROM tasks WHERE kind = 'worker'", map[string]any{"watch_function": "date"}),
 		watchcommand.QueryUnstableOrder:         {sqlshape.AnalyzeRequest{SQL: "SELECT id FROM tasks WHERE kind = 'worker' ORDER BY state LIMIT 1", Mode: sqlshape.ModeChange}, nil},
 		watchcommand.QueryTransitionKey:         {sqlshape.AnalyzeRequest{SQL: "SELECT id FROM tasks WHERE kind = 'worker'", Mode: sqlshape.ModeChange, Keys: []string{"state"}}, map[string]any{"watch_column": "state"}},
