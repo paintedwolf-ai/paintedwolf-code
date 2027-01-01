@@ -62,6 +62,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/testutil/scantest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -81,6 +82,7 @@ type Deps struct {
 	}
 	ApprovalGate      hitl.ApprovalGate
 	Database          db.Handle
+	UserNotices       *usernotice.Catalog
 	Store             *sessionstore.Repositories
 	Projects          project.Registry
 	Sessions          *session.Host
@@ -137,6 +139,11 @@ type Deps struct {
 // kept; the ones it builds share one disposable database.
 func Fill(t *testing.T, d *Deps) {
 	t.Helper()
+	if d.UserNotices == nil {
+		notices, err := usernotice.StockCatalog()
+		testutil.FailErr(t, "load user notices", err)
+		d.UserNotices = notices
+	}
 	if d.Database == nil && d.Store != nil {
 		d.Database = d.Store.DB()
 	}
