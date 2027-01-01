@@ -16,15 +16,15 @@ func TestAnEndAToolResultShowsStartsNoTurn(t *testing.T) {
 	type read struct {
 		kind  owedKind
 		name  string
-		args  func(scanID string) map[string]any
+		args  func(folder, scanID string) map[string]any
 		shows bool
 	}
-	rows := func(query string) func(string) map[string]any {
-		return func(scanID string) map[string]any {
-			return map[string]any{"command": fmt.Sprintf(query, `sqlite3 -readonly "$db/project.db"`, scanID)}
+	rows := func(query string) func(string, string) map[string]any {
+		return func(folder, scanID string) map[string]any {
+			return map[string]any{"command": fmt.Sprintf(query, `sqlite3 -readonly "$db/`+folder+`.db"`, scanID)}
 		}
 	}
-	report := func(string) map[string]any {
+	report := func(string, string) map[string]any {
 		return wiring.RowsCommand("SELECT task_id, leg_status, brief FROM worker_reports")
 	}
 	for _, read := range []read{
@@ -44,10 +44,12 @@ func TestAnEndAToolResultShowsStartsNoTurn(t *testing.T) {
 				h := wiring.BuildForTest(t, model.options()...)
 				h.Start(t)
 				session := startOwedWork(t, h, model)
-				var scanID string
+				var folder, scanID string
+				testutil.FailErr(t, "read the folder's name", h.DB.QueryRowContext(t.Context(),
+					`SELECT root.label FROM sessions chat JOIN project_roots root ON root.project_id = chat.project_id AND root.is_primary = 1 WHERE chat.id = ?`, session).Scan(&folder))
 				testutil.FailErr(t, "read the session's scan", h.DB.QueryRowContext(t.Context(),
 					`SELECT coalesce(min(scan_id), '') FROM session_scan_bindings WHERE session_id = ?`, session).Scan(&scanID))
-				model.read = &wire.ToolCall{ID: "read-end", Name: "command", Args: read.args(scanID)}
+				model.read = &wire.ToolCall{ID: "read-end", Name: "command", Args: read.args(folder, scanID)}
 				if ended {
 					model.work.Open()
 					testutil.WaitFor(t, "the end is owed", func() bool { return len(owedBeforeStart(t, h, session)) > 0 })
@@ -59,6 +61,12 @@ func TestAnEndAToolResultShowsStartsNoTurn(t *testing.T) {
 				}
 				waitForOwedShown(t, h, session, read.kind.last())
 
+				var outcome, shown string
+				testutil.FailErr(t, "read what the call showed", h.DB.QueryRowContext(t.Context(),
+					`SELECT json_extract(tool_result_json, '$.outcome'), content FROM messages WHERE session_id = ? AND tool_result_call_id = 'read-end'`, session).Scan(&outcome, &shown))
+				if ended && outcome != string(wire.ToolResultOutcomeCompleted) {
+					t.Fatalf("the read is %s: %s", outcome, shown)
+				}
 				var byRead, hostTurns int
 				testutil.FailErr(t, "count what the read settled", h.DB.QueryRowContext(t.Context(), `SELECT
 					(SELECT count(*) FROM owed_results owed JOIN messages shown ON shown.id = owed.closed_ref
@@ -73,9 +81,6 @@ func TestAnEndAToolResultShowsStartsNoTurn(t *testing.T) {
 						UNION ALL SELECT created_at || ' turn of ' || origin FROM turns WHERE session_id = ?1
 						UNION ALL SELECT opened_at || ' result owed' FROM owed_results WHERE session_id = ?1
 						ORDER BY line)`, session).Scan(&order))
-					var shown string
-					testutil.FailErr(t, "read what the call showed", h.DB.QueryRowContext(t.Context(),
-						`SELECT coalesce(max(content), '') FROM messages WHERE session_id = ? AND tool_result_call_id = 'read-end'`, session).Scan(&shown))
 					t.Fatalf("the read settled %d results and %d turns followed; it showed %q:\n%s", byRead, hostTurns, shown, order)
 				}
 			})

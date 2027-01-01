@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
+import plan_rows
 from capture_storage import ledger_path
 from portable_command import harness, reporting
 from portable_command.contracts import load_suite
@@ -24,14 +25,17 @@ class ChunkedOutputFakeApp(FakeApp):
     def request(self, path, body=None, missing=False, method=None):
         res = super().request(path, body=body, missing=missing, method=method)
         if path == '/harness/llm/pending' and isinstance(res, dict) and res.get('pending'):
-            res['tools'] = ['command', 'update_progress', 'wait', 'command_output']
+            res['tools'] = ['command', 'wait', 'command_output']
         return res
 
     def _handle_tool_calls(self, calls):
         db = sqlite3.connect(ledger_path(self.directory))
         for idx, tc in enumerate(calls, start=1):
             cid, name = tc['id'], tc['name']
-            if name == 'command':
+            if plan_rows.changes_plan(tc['args']):
+                db.execute("INSERT INTO invocation_receipts VALUES (?,?,?,'command','processes','completed',1)", (f'rcpt-{cid}', self.session_id, cid))
+                res = {'outcome': 'completed', 'content': '{}'}
+            elif name == 'command':
                 db.execute("INSERT INTO invocation_receipts VALUES ('rcpt-cmd',?,?,'command','processes','running',1)", (self.session_id, cid))
                 db.execute("INSERT INTO invocation_programs VALUES ('prog-1','rcpt-cmd','running',NULL,'')")
                 res = {'outcome': 'completed', 'content': '[command#1]\n' + json.dumps({'program_id': 'prog-1', 'state': 'running', 'handle': 'command-1'})}
@@ -49,9 +53,6 @@ class ChunkedOutputFakeApp(FakeApp):
                     if page.get('running') is False:
                         db.execute("UPDATE invocation_programs SET state='completed', status_code=? WHERE id='prog-1'", (page.get('exit_code', 0),))
                     res = {'outcome': 'completed', 'content': json.dumps(page)}
-            else:
-                db.execute("INSERT INTO invocation_receipts VALUES (?,?,?,'update_progress','progress','completed',1)", (f'rcpt-{cid}', self.session_id, cid))
-                res = {'outcome': 'completed', 'content': '{}'}
             db.execute("INSERT INTO messages VALUES (?,?,?,'tool',?,?)", (f'msg-{cid}', self.session_id, self.turn * 10 + idx, cid, json.dumps(res)))
         db.commit()
         db.close()
