@@ -55,10 +55,15 @@ func TestAnEndAToolResultShowsStartsNoTurn(t *testing.T) {
 					 WHERE owed.session_id = ?1 AND shown.tool_result_call_id = 'read-end'),
 					(SELECT count(*) FROM turns WHERE session_id = ?1 AND origin != 'user')`, session).Scan(&byRead, &hostTurns))
 				if settled := read.shows && ended; settled != (byRead == 1) || settled != (hostTurns == 0) {
-					var answer string
-					testutil.FailErr(t, "read the tool's answer", h.DB.QueryRowContext(t.Context(),
-						`SELECT content FROM messages WHERE session_id = ? AND tool_result_call_id = 'read-end'`, session).Scan(&answer))
-					t.Fatalf("the read settled %d results and %d turns followed; it answered %s", byRead, hostTurns, answer)
+					var order string
+					testutil.FailErr(t, "read what came first", h.DB.QueryRowContext(t.Context(), `SELECT group_concat(line, char(10)) FROM (
+						SELECT m.created_at || ' ' || m.role || ' ' || m.host_signal_id || ' ' || m.tool_result_call_id ||
+							iif(EXISTS (SELECT 1 FROM owed_results WHERE closed_ref = m.id), ' closes the result', '') AS line
+						FROM messages m WHERE m.session_id = ?1
+						UNION ALL SELECT created_at || ' turn of ' || origin FROM turns WHERE session_id = ?1
+						UNION ALL SELECT opened_at || ' result owed' FROM owed_results WHERE session_id = ?1
+						ORDER BY line)`, session).Scan(&order))
+					t.Fatalf("the read settled %d results and %d turns followed:\n%s", byRead, hostTurns, order)
 				}
 			})
 		}
