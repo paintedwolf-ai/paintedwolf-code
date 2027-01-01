@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts"
 
 	"github.com/lycaon/lycaon/internal/cost"
@@ -18,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -112,41 +110,6 @@ func (l *turnNudges) applySpendCeiling(
 		TasksDispatchedCount: st.tasksDispatchedCount,
 	}
 	return out, nil
-}
-
-// windDownWithholds names the tools the spend wind-down round withholds:
-// every tool that starts or resumes a worker.
-func windDownWithholds(tool string) bool {
-	return guidance.StartsWorkerRound(tool)
-}
-
-func filterSpendSoftStopToolCalls(calls []api.ToolCall) []api.ToolCall {
-	if len(calls) == 0 {
-		return calls
-	}
-	out := make([]api.ToolCall, 0, len(calls))
-	for _, call := range calls {
-		if windDownWithholds(call.Name) {
-			continue
-		}
-		out = append(out, call)
-	}
-	return out
-}
-
-func filterSpendSoftStopToolMetas(metas []tools.ToolMeta, selection modelcall.ToolSelection) []tools.ToolMeta {
-	if len(metas) == 0 {
-		return metas
-	}
-	out := make([]tools.ToolMeta, 0, len(metas))
-	for _, meta := range metas {
-		if windDownWithholds(meta.Name) {
-			selection.Withhold(meta.Name, modelcall.ToolSpend)
-			continue
-		}
-		out = append(out, meta)
-	}
-	return out
 }
 
 func (l *turnNudges) maybeSpendRunwayNudge(

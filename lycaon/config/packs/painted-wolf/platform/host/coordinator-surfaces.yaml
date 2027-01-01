@@ -338,4 +338,4 @@ observe_synthesis:
 # command reaches the host's records only.
 no_folder_allowlist:
   publishes_mid_turn_text: true
-  floor: [command, web_search, fetch_url]
+  floor: [command, request_tools, web_search, fetch_url]

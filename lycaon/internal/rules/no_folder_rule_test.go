@@ -40,7 +40,7 @@ func TestNoFolderPostureRuleOptInAgreesWithNoFolderSurface(t *testing.T) {
 	}
 
 	// Opt-in consumer with 0 roots: root-requiring tools are denied with PROJECT_HAS_NO_ROOTS.
-	for _, tool := range []string{"read", "write", "command", "terminal_open"} {
+	for _, tool := range []string{"read", "write", "terminal_open"} {
 		out, evalErr := engine.Evaluate(ctx, rules.EvalContext{
 			EvalContext: conditions.EvalContext{
 				SessionPosture:   api.SessionPostureBuild,

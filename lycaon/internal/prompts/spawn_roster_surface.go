@@ -144,7 +144,7 @@ func spawnAgentView(
 		CanEdit:      ToolProfileMutationCapable(prof),
 		CanCommand:   prof.Tools["command"],
 		RunsPrograms: command.externalExec,
-		ReadsProject: len(orderedEnabledTools(surveyToolDisplayOrder, prof.Tools)) > 0,
+		ReadsProject: commandReachesProject(prof) && len(orderedEnabledTools(surveyToolDisplayOrder, prof.Tools)) > 0,
 	}, nil
 }
 

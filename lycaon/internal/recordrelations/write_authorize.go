@@ -119,6 +119,14 @@ type WriteDecision struct {
 	Refusal error
 }
 
+// HostFills reports whether the host gives col its value for the owner that
+// writes, although another owner names it.
+func (d WriteDecision) HostFills(col string) bool {
+	return slices.ContainsFunc(d.Operation.Owner, func(rule WriteOwnerRule) bool {
+		return rule.Role == d.OwnerRole && slices.Contains(rule.HostColumns, col)
+	})
+}
+
 func refuseWrite(rel Name, reason WriteRefusalReason, col string) WriteDecision {
 	if reason == ReasonHostOwnedColumn {
 		return WriteDecision{Reason: reason, Refusal: &HostOwnedError{Table: string(rel), Column: col}}

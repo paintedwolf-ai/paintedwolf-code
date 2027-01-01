@@ -559,7 +559,7 @@ func newBoundWorkerFixture(t *testing.T) *boundWorkerFixture {
 	f.host = &serveBuilder{
 		sessions: &sessions.Runtime{Manager: &session.Host{}},
 		boards: &boards.Runtime{
-			Findings: findingsStore,
+			Findings: findingsStore.SQLStore,
 			Snapshot: &board.SnapshotBuilder{
 				NamedWorkers: func(_ context.Context, _ string) ([]api.BoardWorker, error) {
 					return []api.BoardWorker{

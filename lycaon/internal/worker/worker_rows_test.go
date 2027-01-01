@@ -73,6 +73,7 @@ func newRowsFixture(t *testing.T) *rowsFixture {
 			return f.guard(earlier)
 		},
 		Instruct: func(context.Context, string, map[string]any) error { return nil },
+		Rules:    allowsEveryRow.judge,
 	})
 	return f
 }

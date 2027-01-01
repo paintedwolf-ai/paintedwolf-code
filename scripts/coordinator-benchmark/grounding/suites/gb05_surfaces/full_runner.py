@@ -88,8 +88,6 @@ from .slots_repair import (
     _handle_s07_04,
 )
 from .slots_workers import (
-    _build_complete_progress_args as _build_complete_progress_args,
-    _extract_progress_snapshot as _extract_progress_snapshot,
     _handle_s03_01,
     _handle_s03_02,
     _handle_s03_03,

@@ -41,6 +41,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+import plan_rows
 from capture_storage import config_directory, ledger_path
 from vocab_catalog import session_active_statuses, session_settled_statuses
 from wea.evidence_records import CanarySummary
@@ -1133,8 +1134,8 @@ def run_tb09_sidecar_slots(
             _, progress, _ = _send_tool_call(
                 app,
                 sess_a1,
-                "update_progress",
-                {"replace": [{"label": "Run TB09 secret screening and custody checks"}]},
+                "command",
+                plan_rows.add("Run TB09 secret screening and custody checks"),
             )
             if progress.get("outcome") != "completed":
                 raise RuntimeError(f"TB09 progress was not accepted: {_extract_refusal_code(progress)}")

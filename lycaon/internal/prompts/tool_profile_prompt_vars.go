@@ -363,7 +363,7 @@ func ToolProfileMutationCapable(profile sandbox.ToolProfile) bool {
 // ProfileSurveysProjectTree reports whether a surface can survey the tree.
 func ProfileSurveysProjectTree(data AgentToolSurfaceData) bool {
 	enabled := toolNameSet(append(toolViewNames(data.Tools), requestableToolNames(data.Requestable)...))
-	return len(orderedEnabledTools(surveyToolDisplayOrder, enabled)) > 0
+	return data.CommandReachesProject && len(orderedEnabledTools(surveyToolDisplayOrder, enabled)) > 0
 }
 
 // AgentSurveysProjectTree resolves an agent's tree-survey capability.

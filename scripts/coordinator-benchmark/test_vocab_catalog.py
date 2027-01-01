@@ -35,10 +35,6 @@ class VocabCatalogTests(unittest.TestCase):
             frozenset({"attempted", "unknown"}),
         )
         self.assertEqual(
-            vc.require_declared_members("InvocationProgressRecordState", ("committed", "rejected", "unknown")),
-            frozenset({"committed", "rejected", "unknown"}),
-        )
-        self.assertEqual(
             vc.require_declared_members("WatchRunStatus", ("queued", "running", "completed")),
             frozenset({"queued", "running", "completed"}),
         )

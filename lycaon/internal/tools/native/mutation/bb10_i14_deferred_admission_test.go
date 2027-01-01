@@ -44,6 +44,8 @@ func (b *deferredWindowBarrier) OpenCommandWindow(ctx context.Context, _ sourcel
 	return nil, errors.New("deferred test window barrier")
 }
 
+func (*deferredWindowBarrier) PlaceScratch(context.Context, string, string, string) error { return nil }
+
 type printfBuiltin struct{}
 
 func (printfBuiltin) Invoke(_ context.Context, req commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {

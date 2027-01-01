@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -134,33 +134,34 @@ func batchOverCapTaskMock() *batchThenWait {
 	return &batchThenWait{calls: calls}
 }
 
+// requireDispatches checks that each job comes from one completed call, and
+// that wantRefused calls were refused for the cap.
 func requireDispatches(t *testing.T, msgs []api.Message, jobs []api.WorkerTask, wantRefused int) {
 	t.Helper()
-	dispatched := map[string]*api.WorkerDispatch{}
-	refused := 0
+	started := map[string]bool{}
+	for _, job := range jobs {
+		if started[job.SourceCall.ID] {
+			t.Fatalf("call %s started two workers", job.SourceCall.ID)
+		}
+		started[job.SourceCall.ID] = true
+	}
+	completed, refused := 0, 0
 	for _, msg := range msgs {
 		result := msg.ToolResult
-		if result == nil || result.Tool != "task" {
+		if result == nil || !strings.HasPrefix(result.ToolCallID, "tc") {
 			continue
 		}
-		if result.Outcome == api.ToolResultOutcomeRejected && result.Dispatch == nil && slices.Contains(result.Codes, policycode.CoordinatorWorkerInFlight.String()) {
+		switch {
+		case started[result.ToolCallID] && result.Outcome == api.ToolResultOutcomeCompleted:
+			completed++
+		case !started[result.ToolCallID] && strings.Contains(msg.Content, policycode.CoordinatorWorkerInFlight.String()):
 			refused++
-			continue
+		default:
+			t.Fatalf("unexpected result of a start: %+v", result)
 		}
-		if result.Outcome != api.ToolResultOutcomeCompleted || result.Dispatch == nil || dispatched[result.ToolCallID] != nil {
-			t.Fatalf("unexpected task result: %+v", result)
-		}
-		dispatched[result.ToolCallID] = result.Dispatch
 	}
-	if len(dispatched) != len(jobs) || refused != wantRefused {
-		t.Fatalf("dispatches/refusals = %d/%d, want %d/%d", len(dispatched), refused, len(jobs), wantRefused)
-	}
-	for _, job := range jobs {
-		d := dispatched[job.SourceCall.ID]
-		if d == nil || d.WorkerID != job.ID || d.AgentType != job.AgentType || d.ChildSessionID != job.ChildSessionID {
-			t.Fatalf("dispatch = %+v, pending job = %+v", d, job)
-		}
-		delete(dispatched, job.SourceCall.ID)
+	if completed != len(jobs) || refused != wantRefused {
+		t.Fatalf("started/refused = %d/%d, want %d/%d", completed, refused, len(jobs), wantRefused)
 	}
 }
 

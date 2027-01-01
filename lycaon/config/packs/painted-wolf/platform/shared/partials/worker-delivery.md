@@ -4,7 +4,7 @@ It delivers and ends your round, so finish edits and checks first. Nothing else 
 
 - `leg_status`: `complete` | `blocked` | `partial`
 - Source citations require an observed path, line, and verbatim excerpt. Cite the canonical path from the tool result (bare in the session folder, `@label/path` in other folders). `evidence` takes the handle of a tool result, never its text. For source claims, it must be the matching source observation{% if mints.read %} (for example `read#N`){% endif %}{% if mints.scan %}, never the scanner that led you there. Scanner-only findings use `evidence: "scan#N"` with no `path`, `line`, or `excerpt`; explain the result in `note`{% endif %}. Read the source before making a source claim.
-- Record unexamined or inconclusive scope in `coverage_gaps`, even without findings. Use `[]` when none remain.
+- Record unexamined or inconclusive scope in `coverage_gaps`, even without findings. Leave it `json_array()` when none remain.
 - Status: `complete` = delivery proved; `partial` = work remains; `blocked` = a required project or machine change exceeds your isolated copy. Name that change{% if can_write.decision_requests_insert %} and ask the coordinator, with `blocker_class` `sandbox`{% endif %}.
 - `findings`: strongest excerpts; counts and report-file requests belong in narrative fields. Optional: `adversary`, `precondition`, and `claim`: `vulnerability` (exploitable within scope), `hardening` (improvement without an in-scope exploit), `accepted_residual` (documented, accepted risk), or `model` (assets, entry points, trust boundaries). Only `vulnerability` retains `severity`: `high` | `medium` | `low`.
 - `excerpt` is verbatim file/diff/command text at `path`, never a count or “no result”.

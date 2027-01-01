@@ -39,11 +39,11 @@ class WorkflowEvidenceTests(unittest.TestCase):
         args = call["arguments"]
         self.serial += 1
         content = ""
-        if "replace" in args:
+        if "INSERT INTO plan" in args["command"]:
             self.db.execute("INSERT INTO session_progress VALUES ('abc',?,1)", (self.session,))
             self.db.execute("INSERT INTO session_progress_items VALUES (?,'p1','pending',?)",
-                            (self.session, args["replace"][0]["label"]))
-        elif "update" in args:
+                            (self.session, args["command"].split("'")[3]))
+        elif "UPDATE plan" in args["command"]:
             self.db.execute("UPDATE session_progress SET document_version=2")
             self.db.execute("UPDATE session_progress_items SET state='done'")
         else:

@@ -140,14 +140,6 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 		lim.CoordinatorLoop = &loop
 		cfg.TestSessionLimits = &lim
 	}
-	if o.maxToolResultBytes > 0 {
-		lim := settings.DefaultSessionLimits()
-		if cfg.TestSessionLimits != nil {
-			lim = *cfg.TestSessionLimits
-		}
-		lim.MaxToolResultBytes = o.maxToolResultBytes
-		cfg.TestSessionLimits = &lim
-	}
 	switch {
 	case o.scanRegistry != nil:
 		cfg.TestScanRegistry = o.scanRegistry
