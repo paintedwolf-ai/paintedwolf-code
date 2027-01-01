@@ -479,7 +479,7 @@ func (r Reader) resultFactsForRound(
 			if err != nil {
 				return workerstate.ResultFacts{}, err
 			}
-			if ok && (earlierJob.MergeStatus == api.WorkerMergeStatusApplying || earlierJob.MergeStatus == api.WorkerMergeStatusRebasing) {
+			if ok && earlierJob.MergeStatus == api.WorkerMergeStatusApplying {
 				inFlight = true
 			}
 		}

@@ -36,9 +36,6 @@ type CoordinatorFrames struct {
 	Repairs      ReviewRepairBlocker
 	SessionStore workflowdrafts.Store
 	ConfigRoot   string
-	// VerdictCatalog is a session's effective verdict schema, which a
-	// project pack may customize; a review phase composes the shape of its verdict from it.
-	VerdictCatalog func(ctx context.Context, sessionID string) map[string]any
 }
 
 // BuildCoordinatorTurnFrame loads one workflow revision.

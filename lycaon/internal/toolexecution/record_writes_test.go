@@ -444,7 +444,7 @@ func TestARuleRefusesAWholeCommitBeforeAnythingElse(t *testing.T) {
 	})
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session", Agent: "fixture"}}
 	admission := r.requests(tc).Admission()
-	admission.Approve = func(context.Context, []recordrelations.WriteRequest, func(context.Context, string) error) error {
+	admission.Approve = func(context.Context, []recordrelations.WriteRequest, recordcommits.Answered) error {
 		t.Error("a person was asked about a refused commit")
 		return nil
 	}

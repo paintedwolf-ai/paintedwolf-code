@@ -305,7 +305,7 @@ func securityPhaseKickCases(ctx context.Context, e *guidanceCaseEnv) ([]guidance
 func workerRoundNoticeCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps, func(coordRep) bool { return true },
 		func(cr coordRep) string {
-			return fmt.Sprint(cr.auth.Reader.Facts()["can_write"], cr.auth.Reader.Facts()["can_read"])
+			return fmt.Sprint(cr.auth.Reader.Facts()["can_write"], cr.auth.Reader.Facts()["can_read"], cr.auth.Reader.Facts()["can_read"], cr.auth.Reader.Facts()["can_write"])
 		})
 	inFlight := []string{kick.RoundInFlightModelCall, kick.RoundInFlightQueued, kick.RoundInFlightTools}
 	knobs := []casegen.Knob{

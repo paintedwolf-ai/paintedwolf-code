@@ -2,6 +2,8 @@ package workerops_test
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -51,15 +53,16 @@ func newOrderedFixture(t *testing.T) (*db.Store, worker.SQLServices, *workerreco
 }
 
 // Invariant I17: across deterministic and concurrent interleavings of a send
-// (Service.Instruct) and a settlement (SQLQueue.Complete) on one worker,
-// an instruction committed first is counted by the settlement, one committed
-// after goes to the round the settlement admitted or starts one, and the
-// send receipt's round always equals the stored message's round.
+// and a settlement (SQLQueue.Complete) on one worker, an instruction committed
+// first is counted by the settlement, one committed after goes to the round the
+// settlement admitted or starts one, and the send receipt's round always equals
+// the stored message's round. A send planned for the round that the settlement
+// ends is refused and stores nothing; planned again, it starts the next round.
 func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 	for _, legStatus := range []string{"complete", "partial"} {
 		for iter := range 12 {
 			t.Run(fmt.Sprintf("%s-iter-%d", legStatus, iter), func(t *testing.T) {
-				_, services, records, svc, coord, child, workerID := newOrderedFixture(t)
+				database, services, records, svc, coord, child, workerID := newOrderedFixture(t)
 				q := services.Queue
 
 				_, err := q.Enqueue(t.Context(), api.WorkerTask{
@@ -77,7 +80,16 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 				})
 				testutil.FailErr(t, "claim job-1", err)
 
-				enqueuer := orderedEnqueuer(q, fmt.Sprintf("job-started-%d", iter))
+				job := queuedJob(t, q, fmt.Sprintf("job-started-%d", iter))
+				send := func(operation string) (workerops.Receipt, error) {
+					plan, _, err := svc.PlanInstruction(t.Context(), coord, workerops.Instruction{
+						Worker: "surveyor", Instructions: "check edge case", Goal: "updated brief", Observed: onRound(1),
+					})
+					if err != nil {
+						return workerops.Receipt{}, err
+					}
+					return record(t.Context(), database, svc, coord, op(operation), plan, job)
+				}
 
 				res := api.WorkerResult{
 					Status:           string(api.WorkerSummaryStatusComplete),
@@ -94,18 +106,12 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 				switch iter % 3 {
 				case 0:
 					// Send before settlement.
-					receipt, sendErr = svc.Instruct(t.Context(), coord, workerrecords.Op{ID: "inst"}, workerops.Instruction{
-						Worker: "surveyor", Instructions: "check edge case", Goal: "updated brief",
-						RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
-					}, enqueuer)
+					receipt, sendErr = send("inst")
 					committed, compErr = q.Complete(t.Context(), claimed, res)
 				case 1:
 					// Settlement before send.
 					committed, compErr = q.Complete(t.Context(), claimed, res)
-					receipt, sendErr = svc.Instruct(t.Context(), coord, workerrecords.Op{ID: "inst"}, workerops.Instruction{
-						Worker: "surveyor", Instructions: "check edge case", Goal: "updated brief",
-						RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
-					}, enqueuer)
+					receipt, sendErr = send("inst")
 				default:
 					// Concurrent race between send and settlement.
 					start := make(chan struct{})
@@ -114,10 +120,7 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 					go func() {
 						defer wg.Done()
 						<-start
-						receipt, sendErr = svc.Instruct(t.Context(), coord, workerrecords.Op{ID: "inst"}, workerops.Instruction{
-							Worker: "surveyor", Instructions: "check edge case", Goal: "updated brief",
-							RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
-						}, enqueuer)
+						receipt, sendErr = send("inst")
 					}()
 					go func() {
 						defer wg.Done()
@@ -128,11 +131,20 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 					wg.Wait()
 				}
 
-				testutil.FailErr(t, "send", sendErr)
 				testutil.FailErr(t, "complete", compErr)
 				if !committed {
 					t.Fatal("completion did not commit")
 				}
+				var stale *workerops.StaleRoundError
+				if iter%3 == 2 && errors.As(sendErr, &stale) {
+					msgs, err := records.Messages.History(t.Context(), coord, workerID, 0, 10)
+					testutil.FailErr(t, "history after refusal", err)
+					if len(msgs) != 0 {
+						t.Fatalf("a refused send stored %+v", msgs)
+					}
+					receipt, sendErr = send("inst-again")
+				}
+				testutil.FailErr(t, "send", sendErr)
 
 				// Verify the stored message's round equals receipt.Round (I17).
 				msgs, err := records.Messages.History(t.Context(), coord, workerID, 0, 10)
@@ -176,30 +188,11 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 	}
 }
 
-type settlingOnSecondRead struct {
-	workerops.Jobs
-	mu     sync.Mutex
-	calls  int
-	settle func()
-}
-
-func (r *settlingOnSecondRead) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
-	t, ok, err := r.Jobs.ReadTask(ctx, jobID)
-	r.mu.Lock()
-	r.calls++
-	fire := r.calls == 2
-	r.mu.Unlock()
-	if fire {
-		r.settle()
-	}
-	return t, ok, err
-}
-
-// Invariant I17 (exact interleaving): when settlement commits between
-// Instruct's state read and AppendMessage, Instruct observes ErrNoRunningRound,
-// re-reads settled state, and starts round 2 with the receipt naming round 2.
-func TestInstructStartsRoundWhenSettlementCommitsBeforeAppend(t *testing.T) {
-	_, services, records, svc, coord, _, workerID := newOrderedFixture(t)
+// Invariant I17 (exact interleaving): when settlement commits between an
+// instruction's plan and its record, the instruction is refused and stores
+// nothing. Given again, it starts round 2 with the receipt naming round 2.
+func TestInstructionForARoundThatEndedMeanwhileIsRefused(t *testing.T) {
+	database, services, records, svc, coord, _, workerID := newOrderedFixture(t)
 	q := services.Queue
 
 	_, err := q.Enqueue(t.Context(), api.WorkerTask{
@@ -217,26 +210,30 @@ func TestInstructStartsRoundWhenSettlementCommitsBeforeAppend(t *testing.T) {
 	})
 	testutil.FailErr(t, "claim job-1", err)
 
-	var completeErr error
-	svc.Reader.Jobs = &settlingOnSecondRead{
-		Jobs: services.Tasks,
-		settle: func() {
-			_, completeErr = q.Complete(t.Context(), claimed, api.WorkerResult{
-				Status:           string(api.WorkerSummaryStatusComplete),
-				Provenance:       api.WorkerResultProvenanceCompleteLeg,
-				CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete", Brief: "done"},
-			})
-		},
+	in := workerops.Instruction{Worker: "surveyor", Instructions: "check fallback", Goal: "updated brief", Observed: onRound(1)}
+	plan, _, err := svc.PlanInstruction(t.Context(), coord, in)
+	testutil.FailErr(t, "plan for the running round", err)
+	_, err = q.Complete(t.Context(), claimed, api.WorkerResult{
+		Status:           string(api.WorkerSummaryStatusComplete),
+		Provenance:       api.WorkerResultProvenanceCompleteLeg,
+		CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete", Brief: "done"},
+	})
+	testutil.FailErr(t, "complete before the record", err)
+	job := queuedJob(t, q, "job-2")
+	_, err = record(t.Context(), database, svc, coord, op("inst-race"), plan, job)
+	var stale *workerops.StaleRoundError
+	if !errors.As(err, &stale) || stale.Reason != workerops.StaleRoundChanged {
+		t.Fatalf("instruction for an ended round = %v, want a changed round", err)
 	}
-
-	enqueuer := orderedEnqueuer(q, "job-2")
-
-	receipt, err := svc.Instruct(t.Context(), coord, workerrecords.Op{ID: "inst-race"}, workerops.Instruction{
-		Worker: "surveyor", Instructions: "check fallback", Goal: "updated brief",
-		RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
-	}, enqueuer)
-	testutil.FailErr(t, "complete during resolve", completeErr)
-	testutil.FailErr(t, "instruct after mid-call settle", err)
+	w, err := records.Worker(t.Context(), coord, workerID)
+	testutil.FailErr(t, "worker", err)
+	if w.Charter.Goal != "initial brief" {
+		t.Fatalf("a refused instruction changed the goal to %q", w.Charter.Goal)
+	}
+	plan, _, err = svc.PlanInstruction(t.Context(), coord, in)
+	testutil.FailErr(t, "plan after the round", err)
+	receipt, err := record(t.Context(), database, svc, coord, op("inst-again"), plan, job)
+	testutil.FailErr(t, "instruct after the round", err)
 	if receipt.Outcome != api.WorkerInstructOutcomeStarted || receipt.Round != 2 || receipt.JobID != "job-2" {
 		t.Fatalf("receipt = %+v, want started round 2 job-2", receipt)
 	}
@@ -247,15 +244,21 @@ func TestInstructStartsRoundWhenSettlementCommitsBeforeAppend(t *testing.T) {
 	}
 }
 
-func orderedEnqueuer(q *worker.SQLQueue, id string) workerops.Enqueuer {
-	return func(ctx context.Context, job workerops.RoundJob, write func(context.Context, string, string, workerops.JobTxHooks) error) (api.WorkerTask, error) {
-		return q.EnqueueWithTx(ctx, "", api.WorkerTask{
-			ID: id, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
-			AgentType: "repo-researcher", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
-			Prompt: job.Instructions, Brief: job.Worker.Charter.Goal, ExecutionTarget: api.ExecutionTargetLocal,
-			Status: api.WorkerStatusPending,
-		}, func(ctx context.Context, task api.WorkerTask, hooks worker.TxJobHooks) (string, error) {
-			return task.ID, write(ctx, task.ID, string(task.ExecutionTarget), workerops.JobTxHooks{Insert: hooks.Insert, Announce: hooks.Announce})
-		})
+// queuedJob gives the round a job of the queue.
+func queuedJob(t *testing.T, q *worker.SQLQueue, id string) roundJob {
+	t.Helper()
+	task := api.WorkerTask{
+		ID: id, ParentSessionID: "coord", ChildSessionID: "child", ProjectID: testdbseed.DefaultProjectID,
+		AgentType: "repo-researcher", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+		Prompt: "work", Brief: "initial brief", ExecutionTarget: api.ExecutionTargetLocal,
+		Status: api.WorkerStatusPending,
+	}
+	testutil.FailErr(t, "prepare "+id, q.PrepareEnqueue(t.Context(), "", &task))
+	return func(workerops.InstructionPlan) *workerops.RoundJob {
+		return &workerops.RoundJob{
+			ID: task.ID, ExecutionTarget: string(task.ExecutionTarget),
+			Insert:   func(ctx context.Context, tx *sql.Tx) error { return q.InsertTaskTx(ctx, tx, task) },
+			Announce: func(ctx context.Context, tx *sql.Tx) error { return q.AnnounceTaskTx(ctx, tx, task.ID) },
+		}
 	}
 }

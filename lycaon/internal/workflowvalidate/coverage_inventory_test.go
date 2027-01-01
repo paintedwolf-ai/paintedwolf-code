@@ -148,16 +148,16 @@ phases:
 	}
 }
 
-// requireMissingCommand checks a phase on a surface without command, which no
-// shipped surface is.
-func requireMissingCommand(t *testing.T, phase workflowdef.PhaseDef, want workflowdiag.Code) {
+// requireMissingWrite checks a phase whose coordinator can write no row, as no
+// shipped one is.
+func requireMissingWrite(t *testing.T, phase workflowdef.PhaseDef, want workflowdiag.Code) {
 	t.Helper()
-	for _, d := range workflowvalidation.ValidateResolvedSurfaceTools(workflowdef.Manifest{ID: "inv"}, phase, "fixture", nil) {
+	for _, d := range workflowvalidation.ValidateSurfaceExit(workflowdef.Manifest{ID: "inv"}, phase, "fixture", nil) {
 		if d.Code == string(want) {
 			return
 		}
 	}
-	t.Fatalf("surface without command did not report %s", want)
+	t.Fatalf("a coordinator without the row did not report %s", want)
 }
 
 // failClosedRequiredToolClasses covers phase policies that oblige a phase to
@@ -165,26 +165,26 @@ func requireMissingCommand(t *testing.T, phase workflowdef.PhaseDef, want workfl
 func failClosedRequiredToolClasses() []failClosedClass {
 	return []failClosedClass{
 		{
-			Name: "coordinator_advance_needs_command",
+			Name: "coordinator_advance_needs_its_row",
 			Code: workflowdiag.MustCode("missing_tool_for_advance_policy"),
 			Probe: func(t *testing.T) {
-				requireMissingCommand(t, workflowdef.PhaseDef{ID: "stub", AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator},
+				requireMissingWrite(t, workflowdef.PhaseDef{ID: "stub", AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator},
 					workflowdiag.MustCode("missing_tool_for_advance_policy"))
 			},
 		},
 		{
-			Name: "review_loop_needs_command",
+			Name: "review_loop_needs_its_row",
 			Code: workflowdiag.MustCode("missing_review_verdict_tool"),
 			Probe: func(t *testing.T) {
-				requireMissingCommand(t, workflowdef.PhaseDef{ID: "judge", ReviewLoop: &workflowdef.ReviewLoopDef{EvidenceKey: "inv_judge", IterationCap: 2}},
+				requireMissingWrite(t, workflowdef.PhaseDef{ID: "judge", ReviewLoop: &workflowdef.ReviewLoopDef{EvidenceKey: "inv_judge", IterationCap: 2}},
 					workflowdiag.MustCode("missing_review_verdict_tool"))
 			},
 		},
 		{
-			Name: "question_gate_needs_command",
+			Name: "question_gate_needs_its_row",
 			Code: workflowdiag.MustCode("missing_hitl_tools"),
 			Probe: func(t *testing.T) {
-				requireMissingCommand(t, workflowdef.PhaseDef{ID: "intake", Gates: []string{"hitl_consulted:intake"}},
+				requireMissingWrite(t, workflowdef.PhaseDef{ID: "intake", Gates: []string{"hitl_consulted:intake"}},
 					workflowdiag.MustCode("missing_hitl_tools"))
 			},
 		},

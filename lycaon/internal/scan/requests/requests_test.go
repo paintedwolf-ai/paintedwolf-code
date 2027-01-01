@@ -143,7 +143,8 @@ func TestARefusedRequestStoresAndStartsNothing(t *testing.T) {
 		code  policycode.Code
 		given breaks
 	}{
-		"no path":       {list(), policycode.ToolArgsInvalid, none},
+		"no path":       {"[]", policycode.ToolArgsInvalid, none},
+		"a null":        {"null", policycode.ToolArgsInvalid, none},
 		"no list":       {"file.go", policycode.ToolArgsInvalid, none},
 		"empty path":    {list(""), policycode.ToolArgsInvalid, none},
 		"a number":      {list("file.go", 7), policycode.ToolArgsInvalid, none},
@@ -175,8 +176,8 @@ func TestARefusedRequestStoresAndStartsNothing(t *testing.T) {
 	}
 }
 
-// Each folder is scanned by the scanners selected for it, from the bytes that
-// it had when the request was decided.
+// Each folder is scanned by the scanners selected for it, in the version that it
+// had when the request was decided.
 func TestNamedPathsAreScannedInTheirOwnFolders(t *testing.T) {
 	for _, form := range []string{"labels", "absolute"} {
 		t.Run(form, func(t *testing.T) {
@@ -188,10 +189,16 @@ func TestNamedPathsAreScannedInTheirOwnFolders(t *testing.T) {
 			service := b.service()
 			row, err := b.commit(t, service, map[string]any{"categories": list("sast"), "paths": list("file.go", other, "@root/file.go")})
 			testutil.FailErr(t, "request", err)
-			for _, root := range b.tool.Source.Roots {
-				testutil.FailErr(t, "change after the decision", os.WriteFile(filepath.Join(root.Path, "file.go"), []byte("later"), 0o600))
+			write := func(text func(projectroot.RootRef) string) {
+				t.Helper()
+				for _, root := range b.tool.Source.Roots {
+					testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root.Path, "file.go"), []byte(text(root)), 0o600))
+				}
 			}
+			write(func(projectroot.RootRef) string { return "later" })
 			service.Committed(t.Context(), recordcommits.Commit{}, []recordcommits.RowResult{row})
+			// Only the decided version can be read from these bytes.
+			write(func(root projectroot.RootRef) string { return root.ID })
 
 			got := b.row(t, service)
 			var ids []string

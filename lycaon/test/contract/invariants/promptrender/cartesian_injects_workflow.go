@@ -475,13 +475,13 @@ func executionStateVariants() []executionStateCase {
 		return message
 	}
 	// A command stopped before it ran, a change whose tool was not offered yet,
-	// and the failed result of a job, whose call names no command.
+	// and the failed end of a job that a later command waited for.
 	stoppedCommand := []api.Message{
 		user,
 		msg("write", "c-9", "b-1", map[string]any{"path": "c.go"}, rejected(false, "TOOL_NOT_OFFERED")),
 		stopped,
 		msg("request_tools", "c-request-2", "b-2", nil, completed()),
-		msg("command_output", "c-11", "b-2", map[string]any{"handle": "cmd-1"}, failedJob),
+		msg("command", "c-11", "b-2", map[string]any{"command": "wait cmd-1"}, failedJob),
 	}
 	return []executionStateCase{
 		{window: full, declared: "./task test:digest"},

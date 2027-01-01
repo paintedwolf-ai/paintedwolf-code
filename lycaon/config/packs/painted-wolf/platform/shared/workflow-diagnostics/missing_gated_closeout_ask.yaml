@@ -1,5 +1,5 @@
 code: missing_gated_closeout_ask
 message: |
-  Phase {{phase}} declares controls.closeout: gated but surface {{surface}} does not offer command.
+  Phase {{phase}} declares controls.closeout: gated, but on surface {{surface}} the coordinator cannot ask the user with {{operation}}.
 replacement: |
-  Add command, which asks the user with a row of user_questions, to the resolved surface tools, or drop controls.closeout from {{phase}}. A gated phase holds a bare-prose finish, so it must leave the coordinator a way to raise a human fork.
+  Offer command on surface {{surface}} and grant {{operation}} in the coordinator's tool profile, or drop controls.closeout from {{phase}}. A gated phase holds a finish in prose, so the coordinator needs a way to ask the user.
