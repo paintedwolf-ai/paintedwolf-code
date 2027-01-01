@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -474,7 +475,12 @@ type InvocationFiles struct {
 	// AnsweredPaths are the path grants among PathGrants that a person gave.
 	AnsweredPaths []pathgrant.Path
 	// PathGrantsSource queries live path grants for this invocation's session and project.
-	PathGrantsSource    func(session, project string) []pathgrant.Path `json:"-"`
+	PathGrantsSource func(session, project string) []pathgrant.Path `json:"-"`
+	// PathRules are the path rules that hold for a program of this call.
+	PathRules []pathrule.Rule
+	// ClosedPlaces are those rules for the files that the host itself opens,
+	// with what the person approved for this call.
+	ClosedPlaces        *pathrule.Closed
 	PolicyWriteGrants   []confine.ProtectedPathGrant
 	ControlPlanePermits []*confine.ControlPlanePermit
 	FileChangeReview    FileChangeReviewer
@@ -683,12 +689,33 @@ func (tc ToolContext) ApprovalScope(grantedWriteRoots ...string) hitl.ActionScop
 	return hitl.ActionScope{
 		ProjectID:          tc.Identity.ProjectID,
 		ProjectDir:         tc.ActiveRootPath(),
+		Folders:            tc.RuleFolders(),
 		SessionID:          tc.Identity.SessionID,
 		RootSessionID:      tc.ChatSessionID(),
 		SessionScratchRoot: tc.Host.SessionScratchDir,
 		SessionOutputRoot:  tc.Host.SessionOutputDir,
 		GrantedWriteRoots:  append([]string(nil), grantedWriteRoots...),
 	}
+}
+
+// RuleFolders are the project folders of the call and where it has each: in
+// the project, or in the worker's own copy.
+func (tc ToolContext) RuleFolders() []pathrule.Folder {
+	here := make([]string, 0, len(tc.Source.Roots))
+	for _, root := range tc.Source.Roots {
+		here = append(here, root.Path)
+	}
+	if branch := strings.TrimSpace(tc.Source.WorkerBranchRoot); branch != "" {
+		copies, err := projectroot.BranchRootPaths(branch, tc.Source.Roots)
+		if err == nil && len(copies) == len(here) {
+			here = copies
+		}
+	}
+	folders := make([]pathrule.Folder, 0, len(here))
+	for i, root := range tc.Source.Roots {
+		folders = append(folders, pathrule.Folder{Project: root.Path, Here: here[i]})
+	}
+	return folders
 }
 
 // ProfileID is the calling agent's tool profile, defaulting an unspecified

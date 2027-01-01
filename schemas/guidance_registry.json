@@ -1938,6 +1938,12 @@
       "emit": "guard:visual_page_session",
       "summary": "Page {{ paintedwolf.id }} was closed or the browser target ended."
     },
+    "PATH_RULE_LEFT_OUT": {
+      "branch_instruction": "Say which files were left out when you report the result",
+      "category": "control-plane",
+      "emit": "guard:path_rule_left_out",
+      "summary": "This call did not read {% if paintedwolf.left_out_denied %}{{ paintedwolf.left_out_denied }}{% if paintedwolf.left_out_asked %} or {% endif %}{% endif %}{{ paintedwolf.left_out_asked }}{% if paintedwolf.left_out_more %}, nor further files that path rules cover{% endif %}."
+    },
     "PENDING_USER_INPUT_TASK_FORBIDDEN": {
       "branch_instruction": "Wait for the pending ask to clear",
       "category": "recoverable",
@@ -2484,6 +2490,12 @@
       "category": "recoverable",
       "emit": "guard:sandbox_loopback_connect",
       "summary": "The local service connection request was invalid."
+    },
+    "SANDBOX_PATH_RULE_REFUSED": {
+      "branch_instruction": "Do not retry with another program, spelling, link or copy",
+      "category": "control-plane",
+      "emit": "guard:sandbox",
+      "summary": "The sandbox kept {{ paintedwolf.refused_rule_paths }} closed."
     },
     "SANDBOX_PATH_TOO_LONG": {
       "category": "recoverable",

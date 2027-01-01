@@ -131,6 +131,11 @@ func (a *OverlayAdapter) openWorkspaceLocked(ctx context.Context, parentOpID str
 		if truncate || isWrite && !req.Flags.ReadsExistingContent() {
 			origin = PinOriginBlindWrite
 		}
+		if req.Flags.ReadsExistingContent() && a.store != nil {
+			if errno := a.store.AdmitText(target); errno != pythonruntime.ErrnoSuccess {
+				return nil, errno
+			}
+		}
 		if !truncate {
 			a.pins.forgetAbsence(target)
 		}
@@ -168,6 +173,12 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(ctx context.Context, pare
 	}
 	if req.Flags&pythonruntime.OpenDirectory != 0 {
 		return nil, pythonruntime.ErrnoENOTDIR
+	}
+	// A rename takes the text along, so the file's first place decides.
+	if req.Flags.ReadsExistingContent() && a.store != nil && ov.host != nil && (ov.keptHostContent || ov.lazyHostTarget != nil) {
+		if errno := a.store.AdmitText(*ov.host); errno != pythonruntime.ErrnoSuccess {
+			return nil, errno
+		}
 	}
 	var readOpID string
 	if ov.lazyHostTarget != nil {

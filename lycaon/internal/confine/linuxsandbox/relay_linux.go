@@ -318,6 +318,9 @@ func Supervise(path string, argv, env []string, files []uintptr, afterStart func
 	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
 		return 0, 0, osprocess.Ended{}, fmt.Errorf("child subreaper: %w", err)
 	}
+	if err := askToStart(path); err != nil {
+		return 0, 0, osprocess.Ended{}, err
+	}
 	// A process that could read this one's memory or take its descriptors
 	// could speak for it on the control socket. The target's own dumpable
 	// flag is reset when it executes.
@@ -348,6 +351,20 @@ func Supervise(path string, argv, env []string, files []uintptr, afterStart func
 		ended.Count = -1
 	}
 	return code, sig, ended, nil
+}
+
+// askToStart opens the target's file while the supervisor can still read this
+// process's memory, so that a path rule can keep the file from starting. A file
+// that the user may run and not read has no content to keep.
+func askToStart(path string) error {
+	if unix.Access(path, unix.R_OK) != nil {
+		return nil
+	}
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	return unix.Close(fd)
 }
 
 // reapExitedZombies collects any already-exited adopted children so the

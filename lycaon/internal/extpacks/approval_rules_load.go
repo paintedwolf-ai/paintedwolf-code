@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/pathrule"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
@@ -88,6 +89,11 @@ func validateApprovalRuleBody(category wire.ApprovalCategory, pattern string, ef
 	}
 	if pattern == "" {
 		return fmt.Errorf("pattern is required")
+	}
+	if category == wire.ApprovalCategoryPath {
+		if err := pathrule.Readable(pattern); err != nil {
+			return err
+		}
 	}
 	switch effect {
 	case wire.ApprovalEffectAsk, wire.ApprovalEffectDeny:

@@ -31,7 +31,11 @@ func UtilityFailure(out *tools.ToolInvocationOut, operand string, err error) (st
 		return "", false
 	}
 	var pathErr *PathError
+	var ruled *PathRuleError
 	switch {
+	case errors.As(err, &ruled):
+		RecordLeftOut(out, ruled)
+		return UtilityMessage(syscall.EACCES), true
 	case errors.As(err, &pathErr):
 		return "", false
 	case errors.Is(err, fs.ErrNotExist):

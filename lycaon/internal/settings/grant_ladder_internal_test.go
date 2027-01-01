@@ -509,7 +509,7 @@ func TestWriteRootGrantOffersDespiteFilesystemPrimary(t *testing.T) {
 			if strings.Contains(offer.Coverage, hitl.DeviceCoverageSuffix) {
 				t.Fatalf("write-root device coverage is cross-project, got %q", offer.Coverage)
 			}
-			if offer.Grant.Witness != (hitl.ApprovalGrantWitness{}) {
+			if !hitl.WitnessEqual(offer.Grant.Witness, hitl.ApprovalGrantWitness{}) {
 				t.Fatalf("device write-root pinned a jail witness: %+v", offer.Grant.Witness)
 			}
 		}

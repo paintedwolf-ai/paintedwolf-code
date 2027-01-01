@@ -43,6 +43,10 @@ type ToolResultFacts struct {
 	Rendered []policycode.Code
 	// SystemRefusal is the first operating system refusal across native stages.
 	SystemRefusal *osrefusal.Refusal
+	// LeftOut are the first files that a path rule kept a walk from reading.
+	LeftOut []LeftOutPath
+	// LeftOutMore reports files left out beyond those LeftOut names.
+	LeftOutMore bool
 	// Confine is the post-invoke boundary observation.
 	Confine           confine.Observation
 	CommandExitedZero bool
@@ -215,6 +219,32 @@ func (f ToolResultFacts) WithSystemRefusal(ref *osrefusal.Refusal) ToolResultFac
 	return f
 }
 
+// maxLeftOutPaths bounds the files a result names.
+const maxLeftOutPaths = 20
+
+// LeftOutPath is a file that a built-in command did not read because of a path rule.
+type LeftOutPath struct {
+	Path string
+	// Rule is the pattern as the person wrote it.
+	Rule string
+	// Asks reports that the person can approve the file.
+	Asks bool
+}
+
+// WithLeftOut adds files that a path rule kept closed.
+func (f ToolResultFacts) WithLeftOut(paths ...LeftOutPath) ToolResultFacts {
+	for _, path := range paths {
+		switch {
+		case slices.Contains(f.LeftOut, path):
+		case len(f.LeftOut) == maxLeftOutPaths:
+			f.LeftOutMore = true
+		default:
+			f.LeftOut = append(slices.Clip(f.LeftOut), path)
+		}
+	}
+	return f
+}
+
 // Resolution returns completed for an unstated outcome.
 func (f ToolResultFacts) Resolution() api.ToolResultOutcome {
 	if f.Outcome == "" {
@@ -353,6 +383,8 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	next = next.WithPythonOutsidePaths(other.PythonOutsidePaths)
 	next = next.WithLostVersion(other.LostVersion)
 	next = next.WithSystemRefusal(other.SystemRefusal)
+	next = next.WithLeftOut(other.LeftOut...)
+	next.LeftOutMore = next.LeftOutMore || other.LeftOutMore
 	next = next.WithRecordOutcomeNotices(other.RecordOutcomeNotices...)
 	if other.RecordOutcomesUnknown {
 		next = next.WithRecordOutcomesUnknown(other.RecordOutcomeUnknownRelations...)

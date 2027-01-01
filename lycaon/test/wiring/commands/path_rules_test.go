@@ -1,0 +1,414 @@
+package commands
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+const (
+	plainText  = "the plain word"
+	closedText = "the closed word"
+)
+
+// boxFiles are a folder with one file that the rules of a test close.
+var boxFiles = map[string]string{"box/open.txt": plainText + "\n", "box/private/key.txt": closedText + "\n"}
+
+func (s *commandProgramSession) add(t *testing.T, files map[string]string) {
+	t.Helper()
+	for rel, text := range files {
+		path := filepath.Join(s.dir, filepath.FromSlash(rel))
+		testutil.FailErr(t, "make the folder of "+rel, os.MkdirAll(filepath.Dir(path), 0o755))
+		testutil.FailErr(t, "write "+rel, os.WriteFile(path, []byte(text), 0o600))
+	}
+}
+
+func (s *commandProgramSession) link(t *testing.T, links map[string]string) {
+	t.Helper()
+	for rel, target := range links {
+		testutil.FailErr(t, "link "+rel, os.Symlink(target, filepath.Join(s.dir, rel)))
+	}
+}
+
+func pathRule(pattern, effect string) string {
+	return fmt.Sprintf("  - category: path\n    pattern: %q\n    effect: %s\n", pattern, effect)
+}
+
+// A built-in command that walks a folder comes to files that it does not name.
+// A path rule holds for each of them: a reading walk leaves the file out and
+// says so, and a change to the whole folder is settled before it starts.
+func TestPathRulesHoldForFilesThatAWalkComesTo(t *testing.T) {
+	p := newProgramHost(t)
+	for _, tc := range []struct {
+		name, command string
+		// walks reads the folder without naming the file, so nobody is asked.
+		walks bool
+		// gone and made are what the command leaves behind once it is allowed.
+		gone, made string
+	}{
+		{name: "search", command: "grep -r word box", walks: true},
+		{name: "indexed search", command: "rg word box", walks: true},
+		{name: "named file", command: "cat box/private/key.txt"},
+		{name: "copy", command: "cp -r box copy", made: "copy/private/key.txt"},
+		{name: "remove", command: "rm -r box", gone: "box"},
+		{name: "move", command: "mv box moved", gone: "box", made: "moved/private/key.txt"},
+		{name: "copy of the file", command: "cp box/private/key.txt key.txt", made: "key.txt"},
+		{name: "move of the file", command: "mv box/private/key.txt key.txt", gone: "box/private/key.txt", made: "key.txt"},
+	} {
+		for _, pattern := range []string{"box/private", "key.txt", "**/private/*"} {
+			start := func(t *testing.T, effect string) ruledCall {
+				t.Helper()
+				s := p.program(t, tc.command, pathRule(pattern, effect))
+				s.add(t, boxFiles)
+				return ruledCall{s, func() error { return s.prompt(t.Context()) }}
+			}
+			unchanged := func(t *testing.T, c ruledCall) {
+				t.Helper()
+				for _, rel := range []string{"box/open.txt", "box/private/key.txt"} {
+					if _, err := os.Lstat(filepath.Join(c.dir, rel)); err != nil {
+						t.Errorf("%s is gone: %v", rel, err)
+					}
+				}
+				if tc.made != "" {
+					if _, err := os.Lstat(filepath.Join(c.dir, strings.Split(tc.made, "/")[0])); err == nil {
+						t.Errorf("%s was made", tc.made)
+					}
+				}
+			}
+			leftOut := func(t *testing.T, got string) {
+				t.Helper()
+				if !strings.Contains(got, plainText) || strings.Contains(got, closedText) {
+					t.Errorf("the search gave %s", got)
+				}
+				if !strings.Contains(got, policycode.PathRuleLeftOut.String()) || !strings.Contains(got, pattern) {
+					t.Errorf("the result does not say what was left out: %s", got)
+				}
+			}
+			t.Run(tc.name+"/"+pattern+"/denied", func(t *testing.T) {
+				c := start(t, "deny")
+				asked := 0
+				testutil.FailErr(t, "run", <-c.cards(t, func(card wire.CheckpointEvent) bool { asked++; c.decline(t, card); return true }))
+				got := c.result(t)
+				if asked != 0 {
+					t.Errorf("%d cards for a rule that denies", asked)
+				}
+				unchanged(t, c)
+				if tc.walks {
+					leftOut(t, got)
+				} else if !strings.Contains(got, policycode.ApprovalRuleDenied.String()) || !strings.Contains(got, filepath.Join(c.dir, "box", "private")) || !strings.Contains(got, pattern) || strings.Contains(got, closedText) {
+					t.Errorf("the refusal is %s", got)
+				}
+			})
+			for _, approve := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/asked/%t", tc.name, pattern, approve), func(t *testing.T) {
+					c := start(t, "ask")
+					var cards []string
+					done := c.cards(t, func(card wire.CheckpointEvent) bool {
+						raw, err := json.Marshal(card.ToolApproval)
+						testutil.FailErr(t, "encode the card", err)
+						cards = append(cards, string(raw))
+						unchanged(t, c)
+						c.answer(t, card, approve)
+						return true
+					})
+					testutil.FailErr(t, "run", <-done)
+					got := c.result(t)
+					if tc.walks {
+						if len(cards) != 0 {
+							t.Errorf("a search asked: %v", cards)
+						}
+						leftOut(t, got)
+						return
+					}
+					wanted := 1
+					if approve && tc.name == "copy of the file" && pattern == "key.txt" {
+						wanted = 2 // The rule covers the file it reads and the one it makes.
+					}
+					if len(cards) != wanted || !strings.Contains(cards[0], "private") {
+						t.Fatalf("%d cards, want %d that name the closed place: %v\nresult: %s", len(cards), wanted, cards, got)
+					}
+					if !approve {
+						unchanged(t, c)
+						if strings.Contains(got, closedText) {
+							t.Errorf("a declined command gave %s", got)
+						}
+						return
+					}
+					if tc.gone != "" {
+						if _, err := os.Lstat(filepath.Join(c.dir, tc.gone)); err == nil {
+							t.Errorf("%s is still there: %s", tc.gone, got)
+						}
+					}
+					if tc.made != "" {
+						if text, err := os.ReadFile(filepath.Join(c.dir, tc.made)); err != nil || string(text) != closedText+"\n" {
+							t.Errorf("%s holds %q, %v: %s", tc.made, text, err, got)
+						}
+					}
+					if tc.gone == "" && tc.made == "" && !strings.Contains(got, closedText) {
+						t.Errorf("the approved file was not read: %s", got)
+					}
+				})
+			}
+		}
+	}
+}
+
+// A worker works in its own copy of the project. A rule for a project file
+// holds for that copy as it does in the chat.
+func TestPathRulesHoldForFilesThatAWorkersWalkComesTo(t *testing.T) {
+	p := newProgramHost(t)
+	for _, tc := range []struct {
+		name, command string
+		walks         bool
+	}{
+		{name: "search", command: "grep -r word box", walks: true},
+		{name: "named file", command: "cat box/private/key.txt"},
+		{name: "copy", command: "cp -r box copy && cat copy/private/key.txt"},
+		{name: "remove", command: "rm -r box && ls"},
+	} {
+		for _, effect := range []string{"deny", "ask"} {
+			for _, approve := range []bool{false, true} {
+				if approve && (effect == "deny" || tc.walks) {
+					continue
+				}
+				t.Run(fmt.Sprintf("%s/%s/%t", tc.name, effect, approve), func(t *testing.T) {
+					c := p.inWorker(t, ruledAttempt{calls: toolcontract.ToolCommand, args: map[string]any{"command": tc.command}, files: boxFiles}, pathRule("box/private", effect))
+					cards := 0
+					done := c.cards(t, func(card wire.CheckpointEvent) bool {
+						cards++
+						c.answer(t, card, approve)
+						return true
+					})
+					testutil.FailErr(t, "run", <-done)
+					got := c.result(t)
+					wanted := 0
+					if effect == "ask" && !tc.walks {
+						wanted = 1
+					}
+					if cards != wanted {
+						t.Errorf("%d cards, want %d: %s", cards, wanted, got)
+					}
+					switch {
+					case tc.walks:
+						if !strings.Contains(got, plainText) || !strings.Contains(got, policycode.PathRuleLeftOut.String()) || strings.Contains(got, closedText) {
+							t.Errorf("the search gave %s", got)
+						}
+					case !approve:
+						if strings.Contains(got, closedText) || effect == "deny" && !strings.Contains(got, policycode.ApprovalRuleDenied.String()) {
+							t.Errorf("the refusal is %s", got)
+						}
+					case tc.name == "remove":
+						if strings.Contains(got, policycode.ApprovalRuleDenied.String()) || !strings.Contains(got, `"status":0`) {
+							t.Errorf("the approved removal gave %s", got)
+						}
+					default:
+						if !strings.Contains(got, closedText) {
+							t.Errorf("the approved command gave %s", got)
+						}
+					}
+					for rel, text := range boxFiles {
+						if kept, err := os.ReadFile(filepath.Join(c.dir, filepath.FromSlash(rel))); err != nil || string(kept) != text {
+							t.Errorf("the project's %s holds %q, %v", rel, kept, err)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// A rule is about a file, not about the way a command writes its path or the
+// program that opens it. Without the rule each of these commands works.
+func TestAPathRuleHoldsForEverySpellingAndProgram(t *testing.T) {
+	testutil.RequireConfinement(t, confine.Available())
+	p := newProgramHost(t)
+	// The sandbox holds a rule for an installed program.
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	service := p.h.Server.Admin.Settings.Service
+	save := func(t *testing.T, rules ...settings.ApprovalRule) {
+		t.Helper()
+		testutil.FailErr(t, "save the rules", service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureBalanced, Rules: rules}))
+	}
+	links := map[string]string{"linked": "box"}
+	for _, access := range []struct{ name, command string }{
+		{"built-in read", "cat %s"},
+		{"built-in write", "sed -i 's/closed/changed/' %s"},
+		{"redirect", "printf 'changed' > %s"},
+		{"installed read", "/bin/cat %s"},
+		{"installed write", "/bin/sh -c 'printf changed > \"$0\"' %s"},
+	} {
+		for _, spelling := range []struct{ name, path string }{
+			{"relative", "box/private/key.txt"},
+			{"absolute", `"$PWD/box/private/key.txt"`},
+			{"through a link", "linked/private/key.txt"},
+		} {
+			for _, place := range []string{"chat", "worker"} {
+				if place == "worker" && spelling.name == "through a link" && (access.name == "built-in write" || access.name == "redirect") {
+					continue // A worker's own commands never write through a link.
+				}
+				for _, form := range []string{"no rule", "folder", "full path"} {
+					t.Run(strings.Join([]string{access.name, spelling.name, place, form}, "/"), func(t *testing.T) {
+						save(t)
+						command := fmt.Sprintf(access.command, spelling.path) + " && printf 'it %s' worked"
+						var c ruledCall
+						if place == "worker" {
+							c = p.inWorker(t, ruledAttempt{calls: toolcontract.ToolCommand, args: map[string]any{"command": command}, files: boxFiles, links: links}, "")
+						} else {
+							s := p.program(t, command, "")
+							s.add(t, boxFiles)
+							s.link(t, links)
+							c = ruledCall{s, func() error { return s.prompt(t.Context()) }}
+						}
+						rule := settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: "box/private", Effect: settings.ApprovalEffectDeny}
+						if form == "full path" {
+							rule.Pattern = filepath.Join(c.dir, "box", "private", "key.txt")
+						}
+						if form != "no rule" {
+							save(t, rule)
+						}
+						testutil.FailErr(t, "run", c.run())
+						got := c.result(t)
+						if form == "no rule" {
+							if !strings.Contains(got, "it worked") {
+								t.Fatalf("without a rule the command gave %s", got)
+							}
+							return
+						}
+						if strings.Contains(got, "it worked") || strings.Contains(got, closedText) {
+							t.Errorf("the rule did not hold: %s", got)
+						}
+						if !strings.Contains(got, policycode.ApprovalRuleDenied.String()) && !strings.Contains(got, policycode.SandboxPathRuleRefused.String()) {
+							t.Errorf("the refusal does not name the rule: %s", got)
+						}
+						if kept, err := os.ReadFile(filepath.Join(c.dir, "box/private/key.txt")); err != nil || string(kept) != closedText+"\n" {
+							t.Errorf("the project's file holds %q, %v", kept, err)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// A command that takes several files, or a folder with a link in it, is settled
+// as a whole before it changes anything.
+func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
+	p := newProgramHost(t)
+	files := map[string]string{
+		"one/open.txt": plainText + "\n", "two/open.txt": plainText + "\n", "two/key.txt": closedText + "\n",
+		"first.txt": plainText + "\n", "second.txt": closedText + "\n", "into/kept.txt": plainText + "\n",
+	}
+	links := map[string]string{"one/linked.txt": "../second.txt", "alias.txt": "first.txt"}
+	for _, tc := range []struct {
+		name, command, pattern string
+		// named are on the one card, and result is the file the command makes
+		// once it is allowed, with the text it then has.
+		named        []string
+		result, text string
+	}{
+		{"link in a copied folder", "cp -r one copied", "./second.txt", []string{"linked.txt"}, "copied/linked.txt", closedText},
+		{"remove", "rm -r one two", "two", []string{"two"}, "", ""},
+		{"remove what is below", "rm -r one two", "two/key.txt", []string{"two/key.txt"}, "", ""},
+		{"remove both", "rm -r one two", "open.txt", []string{"one/open.txt", "two/open.txt"}, "", ""},
+		{"remove files", "rm first.txt second.txt", "second.txt", []string{"second.txt"}, "", ""},
+		{"move", "mv one two into", "two/key.txt", []string{"two/key.txt"}, "into/two/key.txt", closedText},
+		{"move files", "mv first.txt second.txt into", "second.txt", []string{"second.txt"}, "into/second.txt", closedText},
+		{"move to a closed place", "mv first.txt second.txt into", "into/second.txt", []string{"into/second.txt"}, "into/second.txt", closedText},
+		{"copy", "cp -r one two into", "two/key.txt", []string{"two/key.txt"}, "into/two/key.txt", closedText},
+		{"copy to a closed place", "cp first.txt second.txt into", "into/second.txt", []string{"into/second.txt"}, "into/second.txt", closedText},
+		{"copy two closed files", "cp one/open.txt two/key.txt into", "[ot][nw][eo]/*", []string{"one/open.txt", "two/key.txt"}, "into/key.txt", closedText},
+		{"link by its name", "cat alias.txt", "alias.txt", []string{"alias.txt"}, "", plainText},
+		{"link by its path", "cat ./alias.txt", "./alias.txt", []string{"alias.txt"}, "", plainText},
+		{"link by its full path", `cat "$PWD/alias.txt"`, "./alias.txt", []string{"alias.txt"}, "", plainText},
+	} {
+		for _, answer := range []string{"denied", "declined", "approved"} {
+			t.Run(tc.name+"/"+answer, func(t *testing.T) {
+				effect := "ask"
+				if answer == "denied" {
+					effect = "deny"
+				}
+				s := p.program(t, tc.command, pathRule(tc.pattern, effect))
+				s.add(t, files)
+				s.link(t, links)
+				c := ruledCall{s, func() error { return s.prompt(t.Context()) }}
+				before := s.entries(t)
+				var cards []string
+				done := c.cards(t, func(card wire.CheckpointEvent) bool {
+					raw, err := json.Marshal(card.ToolApproval)
+					testutil.FailErr(t, "encode the card", err)
+					cards = append(cards, string(raw))
+					if now := s.entries(t); !slices.Equal(now, before) {
+						t.Errorf("before the answer the project has %v, want %v", now, before)
+					}
+					c.answer(t, card, answer == "approved")
+					return true
+				})
+				testutil.FailErr(t, "run", <-done)
+				got := c.result(t)
+				wanted := 1
+				if answer == "denied" {
+					wanted = 0
+				}
+				if len(cards) != wanted {
+					t.Fatalf("%d cards, want %d: %v\nresult: %s", len(cards), wanted, cards, got)
+				}
+				for _, name := range tc.named {
+					if wanted == 1 && !strings.Contains(cards[0], name) {
+						t.Errorf("the card does not name %s: %s", name, cards[0])
+					}
+				}
+				now := s.entries(t)
+				if answer != "approved" {
+					if !slices.Equal(now, before) {
+						t.Errorf("the project has %v, want %v", now, before)
+					}
+					if answer == "denied" && !strings.Contains(got, policycode.ApprovalRuleDenied.String()) {
+						t.Errorf("the refusal is %s", got)
+					}
+					return
+				}
+				switch {
+				case tc.result != "":
+					if text, err := os.ReadFile(filepath.Join(c.dir, tc.result)); err != nil || string(text) != tc.text+"\n" {
+						t.Errorf("%s holds %q, %v: %s", tc.result, text, err, got)
+					}
+				case tc.text != "":
+					if !strings.Contains(got, tc.text) {
+						t.Errorf("the approved read gave %s", got)
+					}
+				case slices.Equal(now, before):
+					t.Errorf("the approved command changed nothing: %s", got)
+				}
+			})
+		}
+	}
+}
+
+// entries are the names in the project.
+func (s *commandProgramSession) entries(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	testutil.FailErr(t, "list the project", filepath.WalkDir(s.dir, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && entry.Name() == ".paintedwolf" {
+			return filepath.SkipDir
+		}
+		rel, _ := filepath.Rel(s.dir, path)
+		out = append(out, rel)
+		return err
+	}))
+	return out
+}

@@ -204,6 +204,7 @@ func withoutReviewedControlPlaneReads(ctx context.Context, action hitl.ProposedA
 	inv := action.Invocation
 	targets := make([]hitl.NativePathTarget, 0, len(inv.NativePathTargets))
 	files := make([]string, 0, len(inv.NativePathTargets))
+	entries := make([]string, 0, len(inv.EntryFiles))
 	resolved := make([]string, 0, len(inv.ResolvedFiles))
 	for i, target := range inv.NativePathTargets {
 		if !target.Write && exactControlPlaneRead(ctx, target.Path) {
@@ -214,9 +215,12 @@ func withoutReviewedControlPlaneReads(ctx context.Context, action hitl.ProposedA
 		if len(inv.ResolvedFiles) == len(inv.NativePathTargets) {
 			resolved = append(resolved, inv.ResolvedFiles[i])
 		}
+		if len(inv.EntryFiles) == len(inv.NativePathTargets) {
+			entries = append(entries, inv.EntryFiles[i])
+		}
 	}
 	if len(targets) != len(inv.NativePathTargets) {
-		inv.NativePathTargets, inv.Files, inv.ResolvedFiles = targets, files, resolved
+		inv.NativePathTargets, inv.Files, inv.EntryFiles, inv.ResolvedFiles = targets, files, entries, resolved
 		action.Invocation = inv
 	}
 	return action

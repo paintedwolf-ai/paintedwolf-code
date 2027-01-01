@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/pathrule"
 )
 
 // The performer's side of each call: it pins the parent of every name the
@@ -19,6 +21,47 @@ import (
 
 // perform decides and runs one call; it returns an opened descriptor, or -1.
 func (f creationFloors) perform(call pathCall, dirs []int) (pathResult, int) {
+	result, opened := f.performCall(call, dirs)
+	if call.Op == callOpen && len(f.rules) > 0 {
+		return f.withoutRuledReads(result, opened)
+	}
+	return result, opened
+}
+
+// withoutRuledReads gives up an opened file that a path rule keeps from being
+// read. It looks at what was opened, so no change to the name can pass it.
+func (f creationFloors) withoutRuledReads(result pathResult, opened int) (pathResult, int) {
+	fd := opened
+	if result.waiting != nil {
+		fd = max(result.waiting.pin, result.waiting.reader)
+	}
+	if fd < 0 {
+		return result, opened
+	}
+	where, err := objectPath(fd)
+	refusal := &Refusal{Operation: refusalRead, Target: where}
+	ruled := f.ruledName(fd, "", pathrule.Read)
+	switch {
+	case err != nil:
+		refusal = &Refusal{Unexamined: true}
+	case ruled != "":
+		refusal.Target = ruled
+	case !f.ruleHolds(where, pathrule.Read) && where != ownMemory():
+		return result, opened
+	}
+	if result.waiting != nil {
+		result.waiting.close()
+	} else {
+		_ = unix.Close(opened)
+	}
+	return pathResult{Errno: int(unix.EACCES), Refusal: refusal}, -1
+}
+
+// ownMemory is this process's memory file, which a link to /proc/self/mem
+// leads to when this process follows it for a caller.
+func ownMemory() string { return "/proc/" + strconv.Itoa(os.Getpid()) + "/mem" }
+
+func (f creationFloors) performCall(call pathCall, dirs []int) (pathResult, int) {
 	dir := func(i int) int {
 		if i < len(dirs) {
 			return dirs[i]
@@ -88,6 +131,9 @@ func (f creationFloors) createPlainName(dirfd int, call pathCall) (pathResult, i
 	}
 	switch call.Op {
 	case callOpen:
+		if ruled := f.ruledName(dirfd, base, pathrule.Write); ruled != "" {
+			return ruledRefusal(refusalCreate, ruled), -1, true
+		}
 		follows := call.Flags&unix.O_NOFOLLOW == 0 && call.Resolve&unix.RESOLVE_NO_SYMLINKS == 0
 		how := unix.OpenHow{Flags: call.Flags | unix.O_NOFOLLOW, Mode: uint64(call.Mode), Resolve: call.Resolve}
 		fd, waiting, err := openOrWait(dirfd, call.Path, how)
@@ -176,7 +222,7 @@ func folderPath(fd int) (string, error) {
 		where, err = objectPath(above)
 		if !errors.Is(err, unix.ENAMETOOLONG) {
 			_ = unix.Close(above)
-			return joinName(where, "..."), err
+			return joinName(where, unspelledFolder), err
 		}
 		at = above
 	}
@@ -281,6 +327,7 @@ func readOnlyMount(dirfd int, name string) bool {
 const (
 	refusalCreate = "file-write-create"
 	refusalUnlink = "file-write-unlink"
+	refusalRead   = "file-read-data"
 )
 
 func errnoResult(err error) pathResult {
@@ -351,6 +398,9 @@ func (f creationFloors) open(dirfd int, call pathCall) (pathResult, int) {
 	exists := unix.Fstatat(p.fd, p.base, &st, unix.AT_SYMLINK_NOFOLLOW) == nil
 	if (!exists || writes) && f.refuses(createEntry, p.path) {
 		return refusal(refusalCreate, p), -1
+	}
+	if ruled := f.ruledName(p.fd, p.base, pathrule.Write); writes && ruled != "" {
+		return ruledRefusal(refusalCreate, ruled), -1
 	}
 	// The final component was resolved above; a symlink swapped in since then
 	// fails rather than redirecting the open.
@@ -492,6 +542,8 @@ func (f creationFloors) rename(olddir, newdir int, call pathCall) pathResult {
 		return refusal(refusalUnlink, old)
 	case exchange && f.dirHoldsNamedFloor(target):
 		return refusal(refusalCreate, target)
+	case f.moveCarriesRuled(old, target.path), exchange && f.moveCarriesRuled(target, old.path):
+		return refusal(refusalUnlink, old)
 	}
 	err = unix.Renameat2(old.fd, old.base, target.fd, target.base, uint(call.Flags))
 	return f.writeResult(err, refusalCreate, target, old)
@@ -500,9 +552,22 @@ func (f creationFloors) rename(olddir, newdir int, call pathCall) pathResult {
 // dirHoldsNamedFloor reports whether p names an existing directory containing
 // any entry whose basename matches a NamedFloor.
 func (f creationFloors) dirHoldsNamedFloor(p parent) bool {
-	if len(f.names) == 0 {
-		return false
-	}
+	return len(f.names) > 0 && anyBelow(p, func(path string) bool {
+		return f.isNamedFloorBase(filepath.Base(path)) && !f.exactGrant(path)
+	})
+}
+
+// moveCarriesRuled reports whether p names a folder holding an entry that a
+// path rule keeps closed here or would keep closed below to.
+func (f creationFloors) moveCarriesRuled(p parent, to string) bool {
+	return f.moveChangesRules(p.path, to) && anyBelow(p, func(path string) bool {
+		return f.ruleHolds(path, pathrule.Write) || f.ruleHolds(to+strings.TrimPrefix(path, p.path), pathrule.Write)
+	})
+}
+
+// anyBelow reports whether p names an existing folder with an entry below it
+// that found accepts, or with more than it looks through.
+func anyBelow(p parent, found func(path string) bool) bool {
 	var st unix.Stat_t
 	if unix.Fstatat(p.fd, p.base, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
 		return false
@@ -541,7 +606,7 @@ func (f creationFloors) dirHoldsNamedFloor(p parent) bool {
 			}
 			name := entry.Name()
 			childPath := joinName(cur.path, name)
-			if f.isNamedFloorBase(name) && !f.exactGrant(childPath) {
+			if found(childPath) {
 				_ = dirFile.Close()
 				closeQueue()
 				return true
@@ -600,6 +665,9 @@ func (f creationFloors) truncate(dirfd int, call pathCall) pathResult {
 		return f.writeResult(err, refusalCreate, p)
 	}
 	defer func() { _ = unix.Close(fd) }()
+	if ruled := f.ruledName(fd, "", pathrule.Write); ruled != "" {
+		return ruledRefusal(refusalCreate, ruled)
+	}
 	return f.writeResult(unix.Ftruncate(fd, int64(call.Dev)), refusalCreate, p)
 }
 
@@ -629,13 +697,33 @@ func (f creationFloors) metadata(dir int, call pathCall) pathResult {
 	fd := dir
 	if call.Path != "" {
 		handle, err := unix.Openat(dir, call.Path, int(call.Flags)|unix.O_PATH|unix.O_CLOEXEC, 0)
+		if err != nil && len(f.rules) > 0 {
+			return errnoResult(err)
+		}
 		if err != nil {
 			return pathResult{}
 		}
 		defer func() { _ = unix.Close(handle) }()
 		fd = handle
 	}
-	if !readOnlyMount(fd, "") {
+	if len(f.rules) > 0 {
+		access := pathrule.Write
+		if call.Content == refusalRead {
+			access = pathrule.Read
+		}
+		if ruled := f.ruledName(fd, "", access); ruled != "" {
+			return ruledRefusal(call.Content, ruled)
+		}
+		path, err := entryPath(fd, dir, call.Path)
+		if err != nil {
+			// A rule cannot be decided for a file without a name.
+			return errnoResult(unix.EACCES)
+		}
+		if f.ruleHolds(path, access) {
+			return ruledRefusal(call.Content, path)
+		}
+	}
+	if call.Content == refusalRead || !readOnlyMount(fd, "") {
 		return pathResult{}
 	}
 	path, err := entryPath(fd, dir, call.Path)

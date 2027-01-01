@@ -80,7 +80,7 @@ func Enter(plan Plan) error {
 		if err := startPerformer(plan.Filesystem); err != nil {
 			return err
 		}
-		listener, err := applySeccomp()
+		listener, err := applySeccomp(plan.Filesystem.supervisesReads())
 		if err != nil {
 			return err
 		}

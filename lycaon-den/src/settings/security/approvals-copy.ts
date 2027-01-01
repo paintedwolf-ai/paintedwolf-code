@@ -209,6 +209,7 @@ export const APPROVALS_COPY = {
       alsoLabel: "Also",
       /** Verbatim host evidence. */
       observedLabel: "Observed",
+      unheldPathRuleLabel: "Path rule that won’t apply",
       declaredDestinationsLabel: "Declared destinations",
       directIPVisibilityLabel: "Visibility",
       directIPUnobserved:
