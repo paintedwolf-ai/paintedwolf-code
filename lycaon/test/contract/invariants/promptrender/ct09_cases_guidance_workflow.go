@@ -192,7 +192,7 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 			}
 			if knobValue[int](knobs, set, "fanout") == 1 {
 				// A stamped plan renders where the phase dispatches workers.
-				if !slices.Contains(cr.auth.Offered, "task") || !slices.Contains(cr.auth.Offered, "wait") {
+				if !writesRow(cr.auth.Reader, "workers_insert") {
 					return guidanceRender{}, nil
 				}
 				snap.FanoutPlan = "- leg-1: security-reviewer on the HTTP entry points"
@@ -305,11 +305,11 @@ func securityPhaseKickCases(ctx context.Context, e *guidanceCaseEnv) ([]guidance
 func workerRoundNoticeCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps, func(coordRep) bool { return true },
 		func(cr coordRep) string {
-			return offers(cr.auth, "worker_history", "wait", "worker_cancel") + fmt.Sprint(cr.auth.Reader.Facts()["coordination_records"])
+			return fmt.Sprint(cr.auth.Reader.Facts()["can_write"], cr.auth.Reader.Facts()["can_read"])
 		})
 	inFlight := []string{kick.RoundInFlightModelCall, kick.RoundInFlightQueued, kick.RoundInFlightTools}
 	knobs := []casegen.Knob{
-		repKnob([]string{"coordination_records", "profile_has_worker_history", "profile_has_wait", "profile_has_worker_cancel"}, len(reps), func(i int) string { return reps[i].state.ID }),
+		repKnob([]string{"coordination_records", "can_read.worker_rounds", "can_read.shared_findings", "can_read.workers", "can_write.workers_stop"}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("worker", []string{"worker"}, []string{"named", "unnamed"}),
 		indexKnob("round", []string{"round_ordinal"}, []string{"second", "none"}),
 		indexKnob("work", []string{"workflow_work_id"}, []string{"bound", "none"}),
@@ -384,8 +384,8 @@ var workerResultDispositions = []string{"none", "pending", "landed", "rejected",
 // RenderPendingNudgeParts.
 func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	// A device-owned coordinator profile keeps every stock pack, so its
-	// readers receive this kick too. Preserve offered vs requestable vs
-	// unavailable distinctions for every gated tool on the surface.
+	// readers receive this kick too. Each set of changes and
+	// tables that a reader reaches keeps a recipient.
 	reps := catalogRepsBy(e.cReps, func(cr coordRep) string {
 		return fmt.Sprintf("%s|%v|%v", toolReachKey(cr.auth, "command"), cr.auth.Reader.Facts()["can_write"], cr.auth.Reader.Facts()["can_read"])
 	})

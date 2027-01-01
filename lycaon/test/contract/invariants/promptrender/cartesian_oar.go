@@ -556,7 +556,7 @@ func selectBoundedWorkerRejectionCells(cells []oarproducers.AuthCell) []oarprodu
 			c.SurfaceID,
 			c.CoordinatingReadOnly,
 			c.DirectWorkReturns,
-			slices.Contains(c.Auth.Offered, "task"),
+			writesRow(c.Auth.Reader, "workers_insert"),
 			writesRow(c.Auth.Reader, "landings_insert"),
 		)
 		if seen[key] {
@@ -567,7 +567,7 @@ func selectBoundedWorkerRejectionCells(cells []oarproducers.AuthCell) []oarprodu
 	}
 	// Always keep every non-boundary CoordinatingReadOnly coordinator cell, plus
 	// representative coordinator cells covering DirectWorkReturns false/true and
-	// task reach and landing.
+	// starting a worker and landing.
 	for _, c := range cells {
 		if c.Role != "coordinator" || c.IsBoundary {
 			continue
@@ -630,14 +630,14 @@ func runBoundedWorkerRejectionMatrix(
 		var sweepCells []oarproducers.AuthCell
 		seenTask := map[bool]bool{}
 		for _, c := range matched {
-			hasTask := slices.Contains(c.Auth.Offered, "task")
+			hasTask := writesRow(c.Auth.Reader, "workers_insert")
 			if c.CoordinatingReadOnly || !seenTask[hasTask] {
 				seenTask[hasTask] = true
 				sweepCells = append(sweepCells, c)
 			}
 		}
 		for _, cell := range sweepCells {
-			canTask := slices.Contains(cell.Auth.Offered, "task")
+			canTask := writesRow(cell.Auth.Reader, "workers_insert")
 			for _, inFlight := range boundedWorkerCountDomain {
 				for _, pending := range boundedWorkerCountDomain {
 					data := map[string]any{
