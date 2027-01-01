@@ -328,9 +328,23 @@ func (a *citationGroundingAudit) recordUnobservedLines(cited []string) {
 	})
 }
 
-func (a *citationGroundingAudit) recordScoutSurveyCheck() (ok bool) {
-	if guidance.LedgerHasSurveyHandle(a.ev) {
-		a.passLifecycle("scout_survey", "Survey tool activity", "At least one successful survey handle in leg evidence")
+func (a *citationGroundingAudit) recordCitedRoundObservations(observed []string) {
+	if len(observed) == 0 {
+		return
+	}
+	a.addCheck(api.CitationGroundingCheck{
+		ID:      "cited_round_observations",
+		Label:   "Observations of this round",
+		Status:  api.CitationGroundingCheckStatusAdvisory,
+		Kind:    api.CitationGroundingCheckKindCitation,
+		Summary: fmt.Sprintf("%d of the cited results are observations of this round, not earlier results", len(observed)),
+		Matched: observed,
+	})
+}
+
+func (a *citationGroundingAudit) recordScoutSurveyCheck(surveyed bool) (ok bool) {
+	if surveyed {
+		a.passLifecycle("scout_survey", "Survey tool activity", "The worker has read the project")
 		return true
 	}
 	a.addCheck(api.CitationGroundingCheck{

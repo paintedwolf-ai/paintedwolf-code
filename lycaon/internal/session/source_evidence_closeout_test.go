@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/decisions/decisionstest"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
@@ -112,6 +113,12 @@ func (q sourceEvidenceWorkerQueue) ListBySession(context.Context, string, string
 }
 
 func workerSourceEvidenceCloseoutHarness(t *testing.T) (*Host, *api.Session, *api.WorkerTask, []api.Message) {
+	t.Helper()
+	mgr, child, task, _ := workerCloseoutHarness(t)
+	return mgr, child, task, nil
+}
+
+func workerCloseoutHarness(t *testing.T) (*Host, *api.Session, *api.WorkerTask, *sessionstore.Repositories) {
 	t.Helper()
 	mgr, parent, repositories := newSynthesisDelayManager(t)
 	mgr.Verification.SetRevisionSource(func(_ context.Context, root string) (string, string) {

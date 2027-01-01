@@ -8,6 +8,9 @@ record_write_operations:
   - workers.results_ahead
   - instructions.insert
   - notes.insert
+  - landings.insert
+  - rejections.insert
+  - shelvings.insert
   - plan.insert
   - plan.update
   - plan_checks.insert

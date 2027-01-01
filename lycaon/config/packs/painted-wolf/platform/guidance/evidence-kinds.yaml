@@ -144,7 +144,6 @@ tools:
   read_review: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
   record_finding: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
   submit_verdict: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
-  complete_leg: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
   ask_user: { without_evidence: "Carries a person's or coordinator's words, not an observation." }
   answer_decision: { without_evidence: "Carries a person's or coordinator's words, not an observation." }
   request_decision: { without_evidence: "Carries a person's or coordinator's words, not an observation." }

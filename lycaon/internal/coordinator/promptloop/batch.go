@@ -402,7 +402,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 		baseImplLoaded = st.turnImplStateLoaded
 	}
 	for _, run := range partitionToolBatchRuns(l.Context.Deps.Tools, toolCalls) {
-		waiting, err := l.Control.instructionWaiting(ctx, st, run[0].Name)
+		waiting, err := l.Control.instructionWaiting(ctx, st)
 		if err != nil {
 			return result, err
 		}
@@ -565,10 +565,10 @@ func (l *turnControl) hostHITLParked(ctx context.Context, sessionID string, hold
 }
 
 // instructionWaiting reports an instruction to the worker that came after the
-// request these calls answer. A report still goes out: settlement opens the
-// next round for the instruction.
-func (l *turnControl) instructionWaiting(ctx context.Context, st *promptLoopTurnState, tool string) (bool, error) {
-	if l == nil || l.Deps.WorkerInstructionWaiting == nil || st == nil || st.workerJobID == "" || tool == toolcontract.ToolCompleteLeg {
+// request these calls answer. A worker's last request still delivers:
+// settlement opens the next round for the instruction.
+func (l *turnControl) instructionWaiting(ctx context.Context, st *promptLoopTurnState) (bool, error) {
+	if l == nil || l.Deps.WorkerInstructionWaiting == nil || st == nil || st.workerJobID == "" || st.proseFinish {
 		return false, nil
 	}
 	waiting, err := l.Deps.WorkerInstructionWaiting(ctx, st.workerJobID)
@@ -765,6 +765,9 @@ func (l *toolBatch) executeOneToolCall(
 	limits settings.SessionLimits,
 	proseTurn bool,
 ) singleToolOutcome {
+	if proseTurn {
+		toolCtx.Source.AskMode, toolCtx.Turn.Closing = true, true
+	}
 	ctx, _ = withToolOccurrenceContext(ctx, sess, toolCtx)
 	if proseTurn && !workerProseAllowsTool(sess, tc.Name) {
 		return l.refuseToolCall(tc, assistantMessageID, l.Tools.rejectToolOccurrence(ctx, sess, tc, toolCtx, policycode.ToolInvokeProseTurn, nil))

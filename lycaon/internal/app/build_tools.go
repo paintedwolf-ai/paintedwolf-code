@@ -246,11 +246,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		b.workflows.Manager.Verdicts.WorkerJobsSettled = workerOps.Reader.Records.SettledJobs
 		b.workflows.Manager.Verdicts.OnVerdictWorkersAccounted = workerOps.AccountVerdictJobs
 	}
-	if err := worker.RegisterAnswerDecisionTool(b.execution.Host.Registry, worker.AnswerDecisionToolDeps{
-		Answer: b.boards.AnswerDecision, Workers: workerOps,
-	}); err != nil {
-		return fmt.Errorf("answer_decision tool: %w", err)
-	}
+	b.boards.DecisionAnswers.Workers = workerOps
 	if err := worker.RegisterWorkerTools(b.execution.Host.Registry, worker.WorkerToolDeps{Ops: workerOps}); err != nil {
 		return fmt.Errorf("worker tools: %w", err)
 	}
@@ -266,6 +262,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		DataDir: b.storage.Directory, Accounted: b.sessions.Manager.Coordinator.ProgressClosure.Release,
 	}
 	workerMergeSvc.Evidence = worker.SourceEvidenceContext{
+		Deliveries:  b.storage.Sessions.Deliveries,
 		Workspaces:  b.sessions.Manager.Workers.Workspaces,
 		JobMessages: b.storage.Sessions.Transcript.GetWorkerJobMessages,
 		SourceRuns:  b.sessions.Manager.Verification.WorkerSourceRuns,

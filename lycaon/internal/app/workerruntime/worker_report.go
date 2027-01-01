@@ -15,8 +15,10 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func (r *Runtime) DecodeCompleteLeg(ctx context.Context, args map[string]any, tctx tools.ToolContext, validateCoverage func(context.Context, *wire.WorkerTask, *wire.CoverageReview) error) (*wire.WorkerReportAcceptance, error) {
-	report, err := workercompletion.DecodeCompleteLegArgs(args)
+// CheckDelivery decides whether a worker's report, given as the arguments of a
+// deliveries row, is acceptable. It records nothing.
+func (r *Runtime) CheckDelivery(ctx context.Context, args map[string]any, tctx tools.ToolContext, validateCoverage func(context.Context, *wire.WorkerTask, *wire.CoverageReview) error) (*wire.WorkerReportAcceptance, error) {
+	report, err := workercompletion.DecodeReport(args)
 	if err != nil {
 		return nil, err
 	}
@@ -24,13 +26,18 @@ func (r *Runtime) DecodeCompleteLeg(ctx context.Context, args map[string]any, tc
 	if !ok {
 		return nil, fmt.Errorf("worker job %q unavailable", tctx.Identity.WorkerJobID)
 	}
+	input, err := r.workerReportInput(ctx, task, tctx, report)
+	if err != nil {
+		return nil, err
+	}
 	if len(report.CitedResults) > 0 {
 		actor := workerrecords.Actor{SessionID: tctx.Identity.SessionID, Role: workerrecords.RoleWorker, PrincipalID: tctx.Identity.SessionID}
 		earlier, err := r.Records.EarlierResults(ctx, actor)
 		if err != nil && !errors.Is(err, workerrecords.ErrWorkerNotFound) {
 			return nil, err
 		}
-		if err := workercompletion.CheckCitedResults(report.CitedResults, earlier); err != nil {
+		input.Report.CitedResults, input.CitedRoundObservations, err = workercompletion.SettleCitedResults(report.CitedResults, earlier, input.ChildMessages)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -38,10 +45,6 @@ func (r *Runtime) DecodeCompleteLeg(ctx context.Context, args map[string]any, tc
 		if err := validateCoverage(ctx, task, report.CoverageReview); err != nil {
 			return nil, err
 		}
-	}
-	input, err := r.workerReportInput(ctx, task, tctx, report)
-	if err != nil {
-		return nil, err
 	}
 	return workercompletion.AcceptWorkerReport(ctx, task.ID, input)
 }
@@ -89,7 +92,8 @@ func (r *Runtime) workerReportInput(ctx context.Context, task *wire.WorkerTask, 
 		ProjectRoots: projectRoots, ActiveRootID: child.WorkspaceRootID,
 		WorkspaceChanges: workspaceChanges,
 		WorkspaceCheck:   bounds.WorkspaceCheck, Ledger: workercloseout.LedgerForMessages(bounds.Ledger, messages),
-		Hints: bounds.WorkflowHints, Pipeline: bounds.Pipeline, Reach: toolreach.FromContext(ctx),
+		SessionLedger: bounds.Ledger,
+		Hints:         bounds.WorkflowHints, Pipeline: bounds.Pipeline, Reach: toolreach.FromContext(ctx),
 	}, nil
 }
 

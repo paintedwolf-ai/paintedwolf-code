@@ -116,7 +116,7 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 		contractcheck.FailErr(t, "native.RegisterUpdateProgressTool failed", err)
 	}
 	if err := native.RegisterCompleteLegTool(reg, func(_ context.Context, args map[string]any, tc tools.ToolContext) (*api.WorkerReportAcceptance, error) {
-		report, err := workercompletion.DecodeCompleteLegArgs(args)
+		report, err := workercompletion.DecodeReport(args)
 		if err != nil {
 			return nil, err
 		}

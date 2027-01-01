@@ -5,7 +5,6 @@ native:
   meta:
     - request_tools
     - skills_read
-    - complete_leg
     - recall
     - source_history
     - secret_generate
@@ -57,7 +56,6 @@ multi_root:
   none:
     - command_output
     - request_tools
-    - complete_leg
     - recall
     - wait
     - watch
@@ -391,7 +389,6 @@ tool_classes:
     - process_list
   # Worker tools whose completed call ends the current worker round.
   ends_worker_cycle:
-    - complete_leg
     - request_decision
   # Browser page tools that resolve static served-tree paths for approval review.
   static_page_target:
@@ -455,7 +452,6 @@ bounded_in_process:
 #   addressed_session — speaks to the user, so it runs where they are reading
 # Codegen: ./task codegen:native-tool-contracts
 session_scope:
-  complete_leg: worker_child
   request_decision: worker_child
 
 # Connected servers register these prefixes after boot.
@@ -486,7 +482,6 @@ approval_reversibility:
   ask_user: reversible
   command: recoverable
   command_output: reversible
-  complete_leg: reversible
   capture_page: recoverable
   fetch_url: recoverable
   fanout_plan: reversible
@@ -547,7 +542,6 @@ owner:
   ask_user: checkpoints
   command: processes
   command_output: processes
-  complete_leg: workers
   capture_page: browser
   fanout_plan: blueprints
   fetch_url: web_research
@@ -608,7 +602,6 @@ batch_policy:
   ask_user: serial
   command: serial
   command_output: serial
-  complete_leg: serial
   capture_page: serial
   fetch_url: shared
   fanout_plan: serial
@@ -670,7 +663,6 @@ batch_concurrency_limit:
 
 # Execution-order exceptions for one assistant tool-call slice.
 turn_order:
-  complete_leg: terminal
   request_decision: terminal
   wait: terminal
 
@@ -680,7 +672,6 @@ lifecycle:
   ask_user: db_transaction
   command: effect_attempt
   command_output: ephemeral_control
-  complete_leg: db_transaction
   capture_page: effect_attempt
   fetch_url: effect_attempt
   fanout_plan: db_transaction
@@ -741,7 +732,6 @@ ask_allowed:
   - ask_user
   - command
   - command_output
-  - complete_leg
   - fanout_plan
   - fetch_url
   - pack_board

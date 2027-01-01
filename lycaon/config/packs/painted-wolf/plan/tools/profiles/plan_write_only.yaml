@@ -3,13 +3,13 @@ description: Plan markdown writes only under plan_write scope
 command_effects: [read_only, mutation]
 command_tokens: [session-owned-process-control]
 record_write_operations:
+  - deliveries.insert
   - shared_findings.insert
   - notes.insert
 tools:
   command: sticky
   python: sticky
   command_output: sticky
-  complete_leg: sticky
   recall: sticky
   record_finding: sticky
   pack_board: sticky

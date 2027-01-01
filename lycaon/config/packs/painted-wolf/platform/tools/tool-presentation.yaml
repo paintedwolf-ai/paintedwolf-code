@@ -90,6 +90,11 @@ fallback_title_keys:
   - refs
 
 retired_tools:
+  complete_leg:
+    label: "Complete leg"
+    title_keys: [brief]
+    running_label: "Reporting round outcome…"
+    activity: {headline: "delegating work", salience: primary, role: coordination}
   jq_edit:
     label: "Edit JSON"
     running_label: "Updating document…"
@@ -242,11 +247,6 @@ tools:
     activity: {headline: "running commands", salience: primary, role: command}
     title_fallback: "Output from a command"
     noun: command
-  complete_leg:
-    label: "Complete leg"
-    title_keys: [brief]
-    running_label: "Reporting round outcome…"
-    activity: {headline: "delegating work", salience: primary, role: coordination}
   capture_page:
     label: "Capture page"
     title_keys: [caption, url, project_dir]
@@ -275,6 +275,11 @@ tools:
     title_keys: [paths]
     activity: {headline: "managing files", salience: defining, role: mutation}
     noun: path
+  deliveries_insert:
+    label: "Deliver result"
+    title_keys: [summary]
+    running_label: "Delivering the result…"
+    activity: {headline: "delegating work", salience: primary, role: coordination}
   diff:
     label: "Compare files"
     running_label: "Comparing files…"
