@@ -88,12 +88,16 @@ func TestARowStartsAScanThatItsRecordsFollow(t *testing.T) {
 		if len(fired.Rows) != 1 || fired.Rows[0][0] != "settled" {
 			t.Fatalf("the wait ends with %s", raw)
 		}
-		ran := s.runs(t, "runs-"+id, folder+`"SELECT scan_id, state, coverage_state FROM scan_runs ORDER BY created_at DESC LIMIT 1"`)
-		scanID, state, _ := strings.Cut(ran, "|")
-		if state != "complete|complete" || !strings.Contains(fmt.Sprint(fired.Rows[0][1]), scanID) {
-			t.Fatalf("scan %s, and the request names %v", ran, fired.Rows[0][1])
+		var scans []string
+		testutil.FailErr(t, "decode scan_ids", json.Unmarshal([]byte(fmt.Sprint(fired.Rows[0][1])), &scans))
+		if len(scans) != 1 {
+			t.Fatalf("one scanner looks for secrets, and the request names %v", scans)
 		}
-		return scanID
+		// The host scans changed files by itself, so the newest run can be another.
+		if ran := s.runs(t, "runs-"+id, folder+`"SELECT state, coverage_state FROM scan_runs WHERE scan_id = '`+scans[0]+`'"`); ran != "complete|complete" {
+			t.Fatalf("scan %s is %s", scans[0], ran)
+		}
+		return scans[0]
 	}
 	first := scan(t, "first")
 	found := s.runs(t, "findings", folder+`"SELECT path FROM scan_findings WHERE scan_id = '`+first+`' AND state = 'open'"`)
