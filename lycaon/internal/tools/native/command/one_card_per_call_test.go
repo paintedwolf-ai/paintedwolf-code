@@ -984,10 +984,10 @@ func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
 			for _, pattern := range tc.rules {
 				rules = append(rules, settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: pattern, Effect: settings.ApprovalEffectAsk})
 			}
-			af, mgr := newPipelineApprovalFixtureWith(t, rules, []string{"task"})
+			af, mgr := newPipelineApprovalFixtureWith(t, rules, nil)
 			mgr.once = true
 			boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
-				ID: "fixture", Tools: map[string]bool{"command": true, "read": true, "task": true}, CommandEffects: toolcontract.AllCommandEffects(),
+				ID: "fixture", Tools: map[string]bool{"command": true, "read": true}, CommandEffects: toolcontract.AllCommandEffects(),
 				RecordWriteOperations: recordcommitstest.Operations(),
 			}})
 			bench := recordcommitstest.New(t, af.Session)
