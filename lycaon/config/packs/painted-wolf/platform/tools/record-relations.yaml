@@ -667,7 +667,6 @@ relations:
           stable_key: [task_id]
           key_at_commit: true
           permanent_rows: true
-          immutable_rows: true
           approval:
             tier: reversible
             title: Deliver a worker's result
@@ -677,6 +676,24 @@ relations:
           released_tools: [complete_leg]
           released_calls:
             complete_leg: { columns: { summary: brief } }
+        - id: deliveries.repair
+          owner:
+            - role: worker_leg
+          forms: [update(leg_status, summary, findings, coverage_gaps, coverage_review, verification, cited_urls, cited_results, objectives_met, remaining_risk, suggested_next_task)]
+          settles: invocation_end
+          turn: ends
+          service: github.com/lycaon/lycaon/internal/session/workerdeliveries.(*Rows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [task_id]
+          permanent_rows: true
+          approval:
+            tier: reversible
+            title: Deliver a worker's repaired result
+            text: |-
+              State: {leg_status}
+              {summary}
+          released_tools: [complete_leg]
   worker_paths:
     database: records
     kind: coordination
@@ -756,6 +773,139 @@ relations:
     completeness: retained_body
     subject: workers
     reader: none
+  result_changes:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [path, worker_delta, project_delta, base, project, worker, resolution]
+    persistable: false
+    completeness: retained_body
+    requires:
+      - { column: overlay_id, from: { relation: worker_rounds, column: overlay_id, order: created_at } }
+    subject: workers
+    reader: none
+  landings:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [resolutions, dropped_paths]
+    persistable: false
+    completeness: retained_body
+    subject: workers
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        landing_id: host
+        overlay_id: agent
+        resolutions: { authority: agent, shape: json }
+        dropped_paths: { authority: agent, shape: json }
+        state: host
+        code: host
+        requested_at: host
+        settled_at: host
+      operations:
+        - id: landings.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: invocation_end
+          service: github.com/lycaon/lycaon/internal/worker.(*ResultDecisionRows).Apply
+          effect: workspace
+          stable_key: [landing_id]
+          id_column: landing_id
+          permanent_rows: true
+          immutable_rows: true
+          approval:
+            tier: reversible
+            title: Land a worker's result
+            text: |-
+              Result: {overlay_id}
+              Choices for conflicts: {resolutions}
+              Left as they are in the project: {dropped_paths}
+          released_tools: [promote_overlay]
+          released_calls:
+            promote_overlay: { columns: { dropped_paths: drop } }
+  rejections:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [reason]
+    persistable: false
+    completeness: retained_body
+    subject: workers
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        rejection_id: host
+        overlay_id: agent
+        reason: agent
+        state: host
+        code: host
+        requested_at: host
+        settled_at: host
+      operations:
+        - id: rejections.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: invocation_end
+          service: github.com/lycaon/lycaon/internal/worker.(*ResultDecisionRows).Apply
+          effect: host_state
+          stable_key: [rejection_id]
+          id_column: rejection_id
+          permanent_rows: true
+          immutable_rows: true
+          approval:
+            tier: reversible
+            title: Reject a worker's result
+            text: |-
+              Result: {overlay_id}
+              Reason: {reason}
+          released_tools: [reject_overlay]
+  shelvings:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [reason]
+    persistable: false
+    completeness: retained_body
+    subject: workers
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        shelving_id: host
+        overlay_id: agent
+        reason: agent
+        state: host
+        code: host
+        requested_at: host
+        settled_at: host
+      operations:
+        - id: shelvings.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: invocation_end
+          service: github.com/lycaon/lycaon/internal/worker.(*ResultDecisionRows).Apply
+          effect: host_state
+          stable_key: [shelving_id]
+          id_column: shelving_id
+          permanent_rows: true
+          immutable_rows: true
+          approval:
+            tier: reversible
+            title: Leave a worker's result unlanded
+            text: |-
+              Result: {overlay_id}
+              Reason: {reason}
+          released_tools: [shelve_overlay]
   shared_findings:
     database: records
     kind: coordination
