@@ -132,7 +132,8 @@ func snapshotJournal(c *Core) (JournalSnapshot, error) {
 	c.backing.snapshotMu.Lock()
 	defer c.backing.snapshotMu.Unlock()
 
-	changes, err := c.EnumerateChanges(false)
+	// The adapters take it while writes wait, and a clone below .git can have any size.
+	changes, err := c.EnumerateChangesReading(false, func(rel string) bool { return !IsGitMetadataPath(rel) })
 	if err != nil {
 		return JournalSnapshot{}, err
 	}

@@ -25,7 +25,7 @@ type capturedView struct {
 // heldChanges lists the view's changes, and apart from them those that are no files of the result. A
 // repository a worker created in its view is private nodes in Core. .git is never promoted as files.
 func (p *Publisher) heldChanges() (changes, left []layeredfs.ChangeEntry, err error) {
-	enumerated, err := p.cfg.Core.EnumerateChanges(true)
+	enumerated, err := p.cfg.Core.EnumerateChangesReading(true, func(rel string) bool { return !sandbox.OmitWorkerPath(rel) })
 	if err != nil {
 		return nil, nil, err
 	}

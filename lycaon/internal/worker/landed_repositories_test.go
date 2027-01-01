@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -75,5 +78,25 @@ func TestAResultSaysThatItsRepositoriesCouldNotBeRead(t *testing.T) {
 	unread := resultRepositories(t.Context(), task, "cp-lost")
 	if none := resultRepositories(t.Context(), task, ""); unread == "" || none != "" {
 		t.Fatalf("unread checkpoint says %q, a round without one %q", unread, none)
+	}
+}
+
+// A distribution can replace the text, and a text that cannot be rendered still leaves a result that says
+// there is something.
+func TestRepositoriesThatCannotBeListedAreStillSaid(t *testing.T) {
+	site := t.TempDir()
+	text := filepath.Join(site, "guidance", "enrich", "worker-repositories.md")
+	testutil.FailErr(t, "make folder", os.MkdirAll(filepath.Dir(text), 0o755))
+	testutil.FailErr(t, "write", os.WriteFile(text, []byte("{% if %}"), 0o644))
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{Site: site})))
+	t.Cleanup(func() { guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t)) })
+	for name, in := range map[string]guidance.WorkerRepositories{
+		"kept":    {Kept: []guidance.KeptRepository{{Path: "tool"}}},
+		"unsaved": {Unsaved: []guidance.UnsavedRepository{{Path: "tool", Reason: "unreadable"}}},
+		"unread":  {Unread: true},
+	} {
+		if said, err := guidance.RenderWorkerRepositories(t.Context(), in); said == "" || err == nil {
+			t.Errorf("%s: says %q, error %v", name, said, err)
+		}
 	}
 }
