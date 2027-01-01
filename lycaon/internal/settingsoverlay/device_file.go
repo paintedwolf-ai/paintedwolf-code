@@ -8,8 +8,9 @@ import (
 	"os"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 // DeviceFileRepairError refuses a save over a settings file the host cannot

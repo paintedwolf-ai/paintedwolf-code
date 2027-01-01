@@ -1541,6 +1541,11 @@ type RecoveryStorage struct {
 	State string `json:"state"`
 }
 
+type ReleasedFiles struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
 type ResultDecisions struct {
 	ID                   string         `json:"id"`
 	SessionID            string         `json:"session_id"`
@@ -1554,11 +1559,6 @@ type ResultDecisions struct {
 	ReportJson           string         `json:"report_json"`
 	RequestedAt          string         `json:"requested_at"`
 	SettledAt            sql.NullString `json:"settled_at"`
-}
-
-type ReleasedFiles struct {
-	Kind string `json:"kind"`
-	Name string `json:"name"`
 }
 
 type RewindOperations struct {

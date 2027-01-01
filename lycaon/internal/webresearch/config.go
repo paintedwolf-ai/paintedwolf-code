@@ -4,9 +4,10 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
-	"gopkg.in/yaml.v3"
 )
 
 const webResearchConfig = "web-research-config.yaml"
