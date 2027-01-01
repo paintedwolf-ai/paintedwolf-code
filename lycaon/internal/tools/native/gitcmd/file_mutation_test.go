@@ -235,23 +235,25 @@ func TestMoveForceAndSymbolicLink(t *testing.T) {
 	}
 }
 
-// The folder of a tracked file was replaced by a link to another folder.
+// The folder of a tracked file was replaced by a link to another folder. No
+// removal deletes the link or goes through it.
 func TestRemoveBehindLinkedFolder(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name            string
-		named           bool
+		operand         string
 		outside, filled bool
 		force           bool
 		status          int
+		code            string
 	}{
-		{name: "empty folder"},
-		{name: "empty folder, file named", named: true},
-		{name: "empty folder outside", outside: true},
-		{name: "empty folder outside, forced", outside: true, force: true},
-		{name: "same file", filled: true, status: 1},
-		{name: "same file outside", outside: true, filled: true, status: 1},
-		{name: "same file, forced", filled: true, force: true},
+		{name: "empty folder", operand: "s*/b.txt"},
+		{name: "empty folder, file named", operand: "sub/b.txt"},
+		{name: "empty folder outside", operand: "s*/b.txt", outside: true, code: "SURVEY_PATH_ESCAPE"},
+		{name: "empty folder outside, forced", operand: "s*/b.txt", outside: true, force: true, code: "SURVEY_PATH_ESCAPE"},
+		{name: "same file", operand: "s*/b.txt", filled: true, status: 1},
+		{name: "same file outside", operand: "s*/b.txt", outside: true, filled: true, status: 1},
+		{name: "same file, forced", operand: "s*/b.txt", filled: true, force: true, status: 128},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -270,25 +272,24 @@ func TestRemoveBehindLinkedFolder(t *testing.T) {
 			if test.force {
 				args = append(args, "-f")
 			}
-			// A pattern selects the tracked file without going through the link.
-			operand := "s*/b.txt"
-			if test.named {
-				operand = "sub/b.txt"
-			}
-			got := h.exec(append(args, "--", operand)...)
-			testutil.FailErr(t, "remove", got.err)
-			if got.result.Status != test.status {
-				t.Fatalf("remove %+v %q", got.result, got.stderr)
-			}
+			got := h.exec(append(args, "--", test.operand)...)
 			if info, err := os.Lstat(filepath.Join(h.root, "sub")); err != nil || info.Mode()&os.ModeSymlink == 0 {
-				t.Fatalf("the link is gone: %v %v", info, err)
+				t.Errorf("the link is gone: %v %v", info, err)
 			}
-			if tracked := h.git("ls-files", "--", "sub/b.txt") != ""; tracked != (test.status != 0) {
-				t.Fatalf("tracked = %v after status %d", tracked, test.status)
+			if test.code != "" {
+				got.refused(t, "remove", test.code)
+			} else {
+				testutil.FailErr(t, "remove", got.err)
+				if got.result.Status != test.status {
+					t.Errorf("remove %+v %q", got.result, got.stderr)
+				}
 			}
-			_, err := os.Lstat(filepath.Join(target, "b.txt"))
-			if kept := err == nil; kept != (test.filled && !test.force) {
-				t.Fatalf("file in the other folder kept = %v", kept)
+			untracked := test.status == 0 && test.code == ""
+			if tracked := h.git("ls-files", "--", "sub/b.txt") != ""; tracked == untracked {
+				t.Errorf("tracked = %v", tracked)
+			}
+			if _, err := os.Lstat(filepath.Join(target, "b.txt")); (err == nil) != test.filled {
+				t.Errorf("the other folder changed: %v", err)
 			}
 		})
 	}
