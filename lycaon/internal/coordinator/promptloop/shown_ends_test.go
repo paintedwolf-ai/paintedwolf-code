@@ -82,7 +82,7 @@ func TestAnEndTheStoredResultLostStaysOwed(t *testing.T) {
 func TestTakenEndsDoNotLast(t *testing.T) {
 	var out tools.ToolInvocationOut
 	out.AddLastingEnd(owedresults.KindProcess.End("command"))
-	if taken := out.TakeShownEnds(); len(taken) != 1 || len(lastingEnds(taken)) != 0 {
+	if taken := out.TakeShownEnds(); len(taken) != 1 || len(owedresults.StillShown(taken, api.ResultCut)) != 0 {
 		t.Fatalf("taken ends = %+v", taken)
 	}
 }

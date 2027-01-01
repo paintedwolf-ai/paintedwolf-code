@@ -296,6 +296,8 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 	if err != nil {
 		return "", scanbase.MapDrilldownReject(err, rejectFmt)
 	}
+	// Only this view names its scan in a value of its own.
+	tctx.Effects.Out.AddLastingEnd(owedresults.KindScan.End(scanID))
 	return marshalDrilldownJSON(resp)
 }
 

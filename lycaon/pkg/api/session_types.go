@@ -460,9 +460,25 @@ type Message struct {
 	// ModelReasoning holds provider-specific replay state outside HTTP and SSE.
 	ModelReasoning *ModelReasoning `json:"-"`
 	// ShownEnds lists the finished work whose end this message shows.
-	// Storing the message closes what the session is owed for them.
+	// Storing the message closes what the session is owed for those that its
+	// text still shows.
 	ShownEnds []ShownEnd `json:"-"`
+	// Loss says how much of the result's text this message lacks.
+	Loss ResultLoss `json:"-"`
 }
+
+// ResultLoss says how much of a result's text the model does not get. A later
+// step can only add to it.
+type ResultLoss int
+
+const (
+	// ResultWhole lacks nothing.
+	ResultWhole ResultLoss = iota
+	// ResultCut lacks a part that did not fit.
+	ResultCut
+	// ResultWithheld gives a refusal in place of the text.
+	ResultWithheld
+)
 
 // ShownEnd names one piece of finished work by its kind and its own id.
 type ShownEnd struct {

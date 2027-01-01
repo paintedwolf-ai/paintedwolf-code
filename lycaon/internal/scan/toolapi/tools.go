@@ -76,11 +76,8 @@ func RegisterScanTools(reg *tools.DefaultRegistry, coord scanbase.ScanCoordinato
 			return "", err
 		}
 		// A query answers for complete scans only.
-		ids := drilldownStringSliceArg(args, "scan_ids")
-		for _, id := range ids {
-			end := owedresults.KindScan.End(id)
-			end.Stays = len(ids) == 1
-			tctx.Effects.Out.AddShownEnd(end)
+		for _, id := range drilldownStringSliceArg(args, "scan_ids") {
+			tctx.Effects.Out.AddShownEnd(owedresults.KindScan.End(id))
 		}
 		return out, nil
 	}); err != nil {

@@ -199,7 +199,7 @@ func (l *toolBatch) fitMeasuredToolOutput(
 		}
 		if rawContent != projected.content {
 			run.captures.mcpEvidence = nil
-			run.captures.shownEnds = lastingEnds(run.captures.shownEnds)
+			run.captures.loss = max(run.captures.loss, api.ResultCut)
 		}
 		run.content = projected.content
 		run.facts = rawFacts.Merge(projected.facts)
@@ -297,27 +297,15 @@ func enforceCommittedToolWireCap(effectiveMaxBytes int, stored *api.Message, hos
 			break
 		}
 		body = prefix.String() + trimmedBody
-		stored.ShownEnds = lastingEnds(stored.ShownEnds)
+		stored.Loss = max(stored.Loss, api.ResultCut)
 	}
 	return refuseOversizedRow(stored, effectiveMaxBytes)
-}
-
-// lastingEnds lists the ends that a shortened result still shows. The session
-// stays owed the others.
-func lastingEnds(shown []api.ShownEnd) []api.ShownEnd {
-	var lasting []api.ShownEnd
-	for _, end := range shown {
-		if end.Stays {
-			lasting = append(lasting, end)
-		}
-	}
-	return lasting
 }
 
 func refuseOversizedRow(stored *api.Message, effectiveMaxBytes int) error {
 	refusal := fitCompactTruncationIndicator(policycode.ToolResultTooLarge.String(), effectiveMaxBytes)
 	stored.Content = refusal
-	stored.ShownEnds = nil
+	stored.Loss = api.ResultWithheld
 	if stored.ToolResult != nil {
 		stored.ToolResult.Outcome = api.ToolResultOutcomeRejected
 		stored.ToolResult.Content = refusal
@@ -362,7 +350,7 @@ func enforceTransientToolWireCap(
 		*transient = nil
 		return err
 	}
-	stored.ShownEnds = candidate.ShownEnds
+	stored.Loss = candidate.Loss
 	if candidate.ToolResult != nil && candidate.ToolResult.Outcome == api.ToolResultOutcomeRejected {
 		// Transient raw bytes could not fit within the wire cap; propagate the
 		// bounded refusal (which carries no raw secret) to stored and drop transient.

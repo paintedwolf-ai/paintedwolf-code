@@ -346,7 +346,7 @@ func (l *toolBatch) compactToolWireOnCommit(ctx context.Context, sess *api.Sessi
 	}
 	msg.CompactedChunk = meta
 	if meta != nil {
-		msg.ShownEnds = lastingEnds(msg.ShownEnds)
+		msg.Loss = max(msg.Loss, api.ResultCut)
 	}
 }
 
