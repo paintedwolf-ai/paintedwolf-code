@@ -72,7 +72,7 @@ func TestOversizedWorkerReportSpillsAndReadsBackThroughProjectPaths(t *testing.T
 		Envelope:       rawEnvelope,
 	}
 
-	const maxChars = 400
+	const maxChars = 600
 	testutil.FailErr(t, "project oversized report", cards.ProjectOccurrence(
 		ctx, "parent-1", "job-1", "", ws,
 		workerresults.WithReportBudget(maxChars, hostDataDir),
