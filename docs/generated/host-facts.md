@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 1038 |
+| OAR host facts | 1039 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 94 |
 | Reader fact families | 7 |
@@ -680,6 +680,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.path_empty` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SANDBOX_CAPABILITY_REQUEST_INVALID (copy)`, `SANDBOX_SOCKET_PATH_INVALID (copy)` |
 | `paintedwolf.path_escape` | `bool` | `internal/oar.RejectionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | 0 shipped consumers; available to extensions |
 | `paintedwolf.path_is_worker_branch` | `bool` | `internal/oar.WorkersFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `COORDINATOR_OVERLAY_PATH_READ_FORBIDDEN` |
+| `paintedwolf.path_no_session_folder` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SANDBOX_CAPABILITY_REQUEST_INVALID (copy)`, `SANDBOX_SOCKET_PATH_INVALID (copy)` |
 | `paintedwolf.path_not_text` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SANDBOX_CAPABILITY_REQUEST_INVALID (copy)`, `SANDBOX_SOCKET_PATH_INVALID (copy)` |
 | `paintedwolf.path_problem` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SANDBOX_CAPABILITY_REQUEST_INVALID (copy)`, `SANDBOX_SOCKET_PATH_INVALID (copy)` |
 | `paintedwolf.path_required` | `bool` | `internal/oar.RejectionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | 0 shipped consumers; available to extensions |

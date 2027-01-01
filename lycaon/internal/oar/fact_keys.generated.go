@@ -644,6 +644,7 @@ var (
 	KeyPathEmpty                                = NewFactKey[bool]("paintedwolf.path_empty", oarcore.TypeBool)
 	KeyPathEscape                               = NewFactKey[bool]("paintedwolf.path_escape", oarcore.TypeBool)
 	KeyPathIsWorkerBranch                       = NewFactKey[bool]("paintedwolf.path_is_worker_branch", oarcore.TypeBool)
+	KeyPathNoSessionFolder                      = NewFactKey[bool]("paintedwolf.path_no_session_folder", oarcore.TypeBool)
 	KeyPathNotText                              = NewFactKey[bool]("paintedwolf.path_not_text", oarcore.TypeBool)
 	KeyPathOutsideScope                         = NewProfileFactKey[bool]("path_outside_scope", oarcore.TypeBool, "filesystem")
 	KeyPathProblem                              = NewFactKey[string]("paintedwolf.path_problem", oarcore.TypeString)
