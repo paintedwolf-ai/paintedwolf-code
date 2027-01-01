@@ -13,7 +13,7 @@ message: socket grant changed before use
 what: The approval for the socket at {{ paintedwolf.path }} does not hold for this call.
 cause: The approval names one running socket. That socket has gone or another one stands at the path, as after a restart of its service or of this app.
 why: The person approved one service, and another program could listen at the same path.
-fix: Once the service is running, request {{ paintedwolf.path }} again with `capability_request.socket_paths` or the tool's socket argument; that asks the person again. Keep completed effects and repeat only the operation still needed.
+fix: Once the service is running, request {{ paintedwolf.path }} again the way this call did; that asks the person again. Keep completed effects and repeat only the operation still needed.
 instead: Request the socket again after its service has started
 x-paintedwolf-scenarios:
   - id: default
