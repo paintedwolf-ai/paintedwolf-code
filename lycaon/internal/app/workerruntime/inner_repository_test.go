@@ -348,6 +348,12 @@ func TestRepositoriesACheckpointLeavesOutAreNamed(t *testing.T) {
 	testutil.FailErr(t, "link a repository", os.Symlink(filepath.Join(outside, ".git"), filepath.Join(root, "behind", ".git")))
 	writeTreeFile(t, root, "broken/.git/HEAD", strings.Repeat("a", 40)+"\n")
 	gittest.Run(t, root, "clone", "-q", outside, "plain-clone")
+	makeRepository(t, filepath.Join(root, "headless"))
+	testutil.FailErr(t, "remove HEAD", os.Remove(filepath.Join(root, "headless", ".git", "HEAD")))
+	// Neither of these has a commit to lose.
+	writeTreeFile(t, root, "uncommitted/code.txt", "new\n")
+	gittest.Init(t, filepath.Join(root, "uncommitted"))
+	writeTreeFile(t, root, "hollow/.git/description", "no repository\n")
 	testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
 	git := f.checkpointOf(task).PrivateGit
@@ -355,7 +361,7 @@ func TestRepositoriesACheckpointLeavesOutAreNamed(t *testing.T) {
 	for _, unsaved := range git.Unsaved {
 		named[unsaved.Path.Rel] = unsaved.Reason
 	}
-	want := map[string]string{"node_modules": "cached", "linked": "outside", "behind": "not_followed", "broken": "unreadable"}
+	want := map[string]string{"node_modules": "cached", "linked": "outside", "behind": "not_followed", "broken": "unreadable", "headless": "unreadable"}
 	if !maps.Equal(named, want) {
 		t.Errorf("unsaved repositories %v, want %v", named, want)
 	}

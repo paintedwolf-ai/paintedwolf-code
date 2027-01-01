@@ -30,6 +30,7 @@ templates:
   enrich/overlay-ready-advisory: structural_guidance
   enrich/progress-receipt: structural_guidance
   enrich/worker-repositories: structural_guidance
+  enrich/worker-repositories-unlisted: structural_guidance
   reject/_reject: structural_guidance
   reject/spec-posture-block: structural_guidance
   utility/call-record: structural_guidance

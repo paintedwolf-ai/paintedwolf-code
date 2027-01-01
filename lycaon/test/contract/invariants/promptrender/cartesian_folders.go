@@ -158,3 +158,14 @@ func workerRepositoryStates() []map[string]any {
 	}
 	return out
 }
+
+// unlistedRepositories is state where the list itself cannot be rendered: it has only the numbers.
+func unlistedRepositories(state map[string]any) map[string]any {
+	out := map[string]any{"landed": state["landed"], "unread": state["unread"]}
+	for _, name := range []string{"missing", "kept", "unsaved"} {
+		rows, _ := state[name].([]map[string]any)
+		more, _ := state["more_"+name].(int)
+		out[name] = len(rows) + more
+	}
+	return out
+}

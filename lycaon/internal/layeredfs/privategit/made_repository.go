@@ -267,11 +267,15 @@ func (r *madeReader) read(ctx context.Context, rel string) (*MadeRepository, err
 			if pointer && r.source.Open != nil {
 				err = errNotFollowed
 			}
-			if pointer {
-				return made, r.giveUp(ctx, made, err)
+			if !pointer {
+				refs, refsErr := made.repo.refs()
+				if refsErr == nil && len(refs) == 0 {
+					// Nothing here names a commit.
+					made.Close()
+					return nil, nil
+				}
+				err = errors.Join(err, refsErr)
 			}
-			made.Close()
-			return nil, nil
 		}
 		return made, r.giveUp(ctx, made, err)
 	}
