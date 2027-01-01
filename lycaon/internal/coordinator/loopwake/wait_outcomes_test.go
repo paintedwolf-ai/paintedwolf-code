@@ -334,13 +334,15 @@ func (c *heldClock) AfterFunc(time.Duration, func()) func() bool {
 
 // A closed engine probes no longer, so it cannot end a wait that the next one takes up.
 func TestTheEnginesCloseJoinsItsConditionProbes(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
-	t.Cleanup(server.Close)
+	server, err := net.Listen("tcp", "127.0.0.1:0")
+	testutil.FailErr(t, "choose a port", err)
+	port := server.Addr().(*net.TCPAddr).Port
+	testutil.FailErr(t, "leave the port closed", server.Close())
 	f := newEndingFixture(t, false)
-	lease := f.lease(awaitstore.Condition{Kind: string(loopwake.WaitTriggerHTTPReady), URL: server.URL, Method: http.MethodGet, StatusMin: 200, StatusMax: 299})
-	lease.LoopbackPorts = []uint16{uint16(server.Listener.Addr().(*net.TCPAddr).Port)}
-	_, err := f.waits.Arm(t.Context(), lease)
-	testutil.FailErr(t, "wait on the server", err)
+	lease := f.lease(awaitstore.Condition{Kind: string(loopwake.WaitTriggerPortReady), Host: "127.0.0.1", Port: uint16(port)})
+	lease.LoopbackPorts = []uint16{uint16(port)}
+	_, err = f.waits.Arm(t.Context(), lease)
+	testutil.FailErr(t, "wait on the port", err)
 	clock := &heldClock{Clock: commandprogram.SystemClock(), armed: make(chan struct{})}
 	f.loop.Subscriptions.SetClock(clock)
 	testutil.FailErr(t, "take up the wait", loopwake.RecoverWaitLeases(t.Context(), f.loop.Subscriptions, f.waits))
