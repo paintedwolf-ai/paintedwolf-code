@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -211,15 +212,15 @@ func TestWorkerStartsWithCopiesFromTheCoordinatorsScratch(t *testing.T) {
 		"project paths only":    {args: map[string]any{"files": []any{"notes.md"}, "context_refs": []any{"src/main.go", "/elsewhere/file"}}},
 		"missing":               {args: map[string]any{"files": []any{"$scratch/absent.md"}}, refusal: handoverMissing},
 		"same last name":        {args: map[string]any{"files": []any{"$scratch/notes.md", "$scratch/other/notes.md"}}, refusal: handoverSameName},
-		"whole scratch":         {args: map[string]any{"files": []any{"$scratch/"}}, refusal: handoverWholeFolder},
-		"above the scratch":     {args: map[string]any{"files": []any{"$scratch/../someone-folder/private.md"}}, refusal: handoverOutside},
-		"another session":       {args: map[string]any{"files": []any{"LEAD/../someone-folder/private.md"}}, refusal: handoverOutside},
-		"through a link":        {args: map[string]any{"files": []any{"$scratch/elsewhere/private.md"}}, refusal: handoverOutside},
-		"output":                {args: map[string]any{"files": []any{"$output/program.stdout"}}, refusal: handoverOutside},
-		"temporary":             {args: map[string]any{"files": []any{"$scratch/.tmp/build.log"}}, refusal: handoverTemporary},
+		"whole scratch":         {args: map[string]any{"files": []any{"$scratch/"}}, refusal: handoverNotCopyable},
+		"above the scratch":     {args: map[string]any{"files": []any{"$scratch/../someone-folder/private.md"}}, refusal: handoverNotCopyable},
+		"another session":       {args: map[string]any{"files": []any{"LEAD/../someone-folder/private.md"}}, refusal: handoverNotCopyable},
+		"through a link":        {args: map[string]any{"files": []any{"$scratch/elsewhere/private.md"}}, refusal: handoverNotCopyable},
+		"output":                {args: map[string]any{"files": []any{"$output/program.stdout"}}, refusal: handoverNotCopyable},
+		"temporary":             {args: map[string]any{"files": []any{"$scratch/.tmp/build.log"}}, refusal: handoverNotCopyable},
 		"reviewer":              {args: map[string]any{"files": []any{"$scratch/notes.md"}}, reviewer: true, refusal: handoverReview},
 		"reviewer with project": {args: map[string]any{"files": []any{"notes.md"}}, reviewer: true},
-		"failed copy":           {args: map[string]any{"files": []any{"$scratch/notes.md"}}, blocked: true, refusal: handoverCopyFailed},
+		"failed copy":           {args: map[string]any{"files": []any{"$scratch/notes.md"}}, blocked: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newHandoverFixture(t, tc.reviewer)
@@ -228,10 +229,10 @@ func TestWorkerStartsWithCopiesFromTheCoordinatorsScratch(t *testing.T) {
 			}
 			before := tree(t, f.lead)
 			task, err := f.start(t, tc.args)
-			if tc.refusal != "" {
+			if tc.refusal != "" || tc.blocked {
 				var refused *recordrelations.RequestRefusedError
-				if !errors.As(err, &refused) || refused.Data["handover_refusal"] != string(tc.refusal) {
-					t.Fatalf("start = %v, want refusal %s", err, tc.refusal)
+				if !errors.As(err, &refused) || refused.Code != policycode.WorkerScratchHandoverRefused || (tc.refusal != "") != (refused.Data[string(tc.refusal)] == true) {
+					t.Fatalf("start = %v, want refusal %q", err, tc.refusal)
 				}
 				if !tc.blocked && len(f.staged(t)) != 0 {
 					t.Fatalf("a refused start left %v", f.staged(t))

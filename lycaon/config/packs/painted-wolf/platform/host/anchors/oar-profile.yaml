@@ -2952,9 +2952,25 @@ host_facts:
  - name: paintedwolf.worker_cancels_round
    type: bool
    diagnostic: true
- - name: paintedwolf.handover_refusal
-   type: string
-   observation: Why a scratch path named in a worker start was not copied for the worker.
+ - name: paintedwolf.handover_not_copyable
+   type: bool
+   observation: The named path is not a file or folder below the scratch folder that can be copied.
+   diagnostic: true
+ - name: paintedwolf.handover_missing
+   type: bool
+   observation: The named scratch path holds no file, folder or link.
+   diagnostic: true
+ - name: paintedwolf.handover_same_name
+   type: bool
+   observation: Two named scratch paths end in the same name.
+   diagnostic: true
+ - name: paintedwolf.handover_review
+   type: bool
+   observation: The worker would review a sealed subject.
+   diagnostic: true
+ - name: paintedwolf.handover_no_space
+   type: bool
+   observation: The disk ran out of space while copying scratch files for a worker.
    diagnostic: true
  - name: paintedwolf.handover_path
    type: string

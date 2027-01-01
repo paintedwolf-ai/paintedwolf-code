@@ -31,24 +31,27 @@ type ScratchHandover interface {
 	SweepHandovers(ctx context.Context, unwanted func(ctx context.Context, jobID string) (bool, error)) error
 }
 
-// handoverRefusal says why a named scratch path starts no worker.
+// handoverRefusal is the fact that says why a named scratch path starts no
+// worker. A copy that failed for any other reason carries none.
 type handoverRefusal string
 
 const (
-	handoverWholeFolder handoverRefusal = "whole_folder"
-	handoverOutside     handoverRefusal = "outside"
-	handoverTemporary   handoverRefusal = "temporary"
-	handoverMissing     handoverRefusal = "missing"
-	handoverSameName    handoverRefusal = "same_name"
-	handoverReview      handoverRefusal = "review"
-	handoverNoSpace     handoverRefusal = "no_space"
-	handoverCopyFailed  handoverRefusal = "copy_failed"
+	handoverNotCopyable handoverRefusal = "handover_not_copyable"
+	handoverMissing     handoverRefusal = "handover_missing"
+	handoverSameName    handoverRefusal = "handover_same_name"
+	handoverReview      handoverRefusal = "handover_review"
+	handoverNoSpace     handoverRefusal = "handover_no_space"
 )
 
 func refuseHandover(refusal handoverRefusal, named string) error {
-	return &toolrejection.ToolReject{Code: policycode.WorkerScratchHandoverRefused, Data: map[string]any{
-		"handover_refusal": string(refusal), "handover_path": named,
-	}}
+	data := map[string]any{}
+	if refusal != "" {
+		data[string(refusal)] = true
+	}
+	if named != "" {
+		data["handover_path"] = named
+	}
+	return &toolrejection.ToolReject{Code: policycode.WorkerScratchHandoverRefused, Data: data}
 }
 
 const workerScratchPrefix = "$" + projectroot.VirtualScratchLabel + "/"
@@ -159,13 +162,13 @@ func scratchOperand(scratchDir, named string) (rel string, refusal handoverRefus
 	area, rel, addressed := projectroot.SessionAddress(named)
 	switch {
 	case addressed && area != projectroot.VirtualScratchLabel:
-		return "", handoverOutside, true
+		return "", handoverNotCopyable, true
 	case addressed:
 		if scratchDir == "" {
 			return "", handoverMissing, true
 		}
 		if _, err := projectroot.SessionPath(scratchDir, rel); err != nil {
-			return "", handoverOutside, true
+			return "", handoverNotCopyable, true
 		}
 		return filepath.Clean(filepath.FromSlash(rel)), "", true
 	case scratchDir == "" || !filepath.IsAbs(named):
@@ -178,7 +181,7 @@ func scratchOperand(scratchDir, named string) (rel string, refusal handoverRefus
 	}
 	rel, err = filepath.Rel(scratchDir, filepath.Clean(named))
 	if err != nil || !filepath.IsLocal(rel) {
-		return "", handoverOutside, true
+		return "", handoverNotCopyable, true
 	}
 	return rel, "", true
 }
@@ -187,7 +190,7 @@ func scratchOperand(scratchDir, named string) (rel string, refusal handoverRefus
 // itself, and refuses one that leads out of the scratch.
 func inspectHandover(scratchDir, rel string) (scratch.HandoverEntry, handoverRefusal, error) {
 	if rel == "." {
-		return scratch.HandoverEntry{}, handoverWholeFolder, nil
+		return scratch.HandoverEntry{}, handoverNotCopyable, nil
 	}
 	base, err := filepath.EvalSymlinks(scratchDir)
 	if err != nil {
@@ -199,11 +202,11 @@ func inspectHandover(scratchDir, rel string) (scratch.HandoverEntry, handoverRef
 	}
 	source, err := filepath.Rel(base, filepath.Join(parent, filepath.Base(rel)))
 	if err != nil || !filepath.IsLocal(source) {
-		return scratch.HandoverEntry{}, handoverOutside, nil
+		return scratch.HandoverEntry{}, handoverNotCopyable, nil
 	}
 	source = filepath.ToSlash(source)
 	if top, _, _ := strings.Cut(source, "/"); top == enginepaths.ProgramTempDirName {
-		return scratch.HandoverEntry{}, handoverTemporary, nil
+		return scratch.HandoverEntry{}, handoverNotCopyable, nil
 	}
 	info, err := os.Lstat(filepath.Join(base, filepath.FromSlash(source)))
 	if err != nil {
@@ -246,7 +249,7 @@ func (s *WorkerStarts) stageHandover(ctx context.Context, p PreparedStart) error
 		return err
 	}
 	taskToolLog.Warn("copy scratch files for a worker", "job_id", p.Task.ID, "error", err)
-	refusal := handoverCopyFailed
+	var refusal handoverRefusal
 	if pagedview.StorageFull(err) {
 		refusal = handoverNoSpace
 	}

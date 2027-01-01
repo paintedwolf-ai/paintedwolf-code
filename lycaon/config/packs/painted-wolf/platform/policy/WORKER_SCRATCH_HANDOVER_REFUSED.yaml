@@ -3,61 +3,48 @@ id: WORKER_SCRATCH_HANDOVER_REFUSED
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.handover_path, paintedwolf.handover_refusal, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.handover_missing, paintedwolf.handover_no_space, paintedwolf.handover_not_copyable, paintedwolf.handover_path, paintedwolf.handover_review, paintedwolf.handover_same_name, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "WORKER_SCRATCH_HANDOVER_REFUSED"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-review-identity: [handover_path, handover_refusal]
+x-paintedwolf-review-identity: [handover_path, handover_not_copyable, handover_missing, handover_same_name, handover_review, handover_no_space]
 x-paintedwolf-emit: guard:coordinator
 message: A path in your scratch folder could not be copied for the worker.
-what: '{% if paintedwolf.handover_refusal == "whole_folder" %}`{{ paintedwolf.handover_path }}` is your whole scratch folder.{% elif paintedwolf.handover_refusal == "outside" %}`{{ paintedwolf.handover_path }}` is not in your scratch folder.{% elif paintedwolf.handover_refusal == "temporary" %}`{{ paintedwolf.handover_path }}` is in the temporary folder of your programs.{% elif paintedwolf.handover_refusal == "missing" %}Nothing to copy was found at `{{ paintedwolf.handover_path }}`.{% elif paintedwolf.handover_refusal == "same_name" %}Two of the named paths end in the same name; `{{ paintedwolf.handover_path }}` is the second.{% elif paintedwolf.handover_refusal == "review" %}`{{ paintedwolf.handover_path }}` is in your scratch folder, and a reviewer gets no files from there.{% elif paintedwolf.handover_refusal == "no_space" %}The disk has no space left for the copies from your scratch folder.{% elif paintedwolf.handover_refusal == "copy_failed" %}The copies from your scratch folder could not be completed.{% endif %} No worker was started.'
-cause: '{% if paintedwolf.handover_refusal == "whole_folder" %}A worker gets only the files and folders you name.{% elif paintedwolf.handover_refusal == "outside" %}Only files in your own scratch folder are copied for a worker.{% elif paintedwolf.handover_refusal == "temporary" %}The temporary folder holds throwaway files.{% elif paintedwolf.handover_refusal == "missing" %}Only an existing file, folder or link can be copied.{% elif paintedwolf.handover_refusal == "same_name" %}Each copy takes the last part of its path as its name.{% elif paintedwolf.handover_refusal == "review" %}A review reads the sealed subject and its sources.{% elif paintedwolf.handover_refusal == "no_space" %}Each worker needs its own copies.{% elif paintedwolf.handover_refusal == "copy_failed" %}A file may have changed or be unreadable.{% endif %}'
-why: A worker cannot read your scratch folder, so it starts with its own copies or not at all.
-fix: '{% if paintedwolf.handover_refusal == "whole_folder" %}Name the files or folders the worker needs.{% elif paintedwolf.handover_refusal == "outside" %}Name a path under `$scratch/`, or put the content there first.{% elif paintedwolf.handover_refusal == "temporary" %}Move the file out of `.tmp`, then name it there.{% elif paintedwolf.handover_refusal == "missing" %}Check the path and name it without a line number or pattern.{% elif paintedwolf.handover_refusal == "same_name" %}Rename one of them, or put both in one folder and name that.{% elif paintedwolf.handover_refusal == "review" %}Leave the path out; put what the review must know in the brief.{% elif paintedwolf.handover_refusal == "no_space" %}Name fewer files, or free space in your scratch folder.{% elif paintedwolf.handover_refusal == "copy_failed" %}Check that nothing is still writing these files and that you can read them, then start the worker again.{% endif %}'
+what: '{% if paintedwolf.handover_not_copyable %}`{{ paintedwolf.handover_path }}` is not a file or folder of your scratch folder that a worker can get.{% else %}{% if paintedwolf.handover_missing %}Nothing to copy was found at `{{ paintedwolf.handover_path }}`.{% else %}{% if paintedwolf.handover_same_name %}Two of the named paths end in the same name; `{{ paintedwolf.handover_path }}` is the second.{% else %}{% if paintedwolf.handover_review %}`{{ paintedwolf.handover_path }}` is in your scratch folder, and a reviewer gets no files from there.{% else %}{% if paintedwolf.handover_no_space %}The disk has no space left for the copies from your scratch folder.{% else %}The copies from your scratch folder could not be completed.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %} No worker was started.'
+cause: A worker starts with complete copies of what you name, or not at all.
+why: A worker cannot read your scratch folder, and a reviewer gets nothing from it.
+fix: '{% if paintedwolf.handover_not_copyable %}Name files or folders below `$scratch/`. The folder itself, its `.tmp` and `$output` are not copied.{% else %}{% if paintedwolf.handover_missing %}Check the path, and name it without a line number or pattern.{% else %}{% if paintedwolf.handover_same_name %}Rename one of them, or put both in one folder and name that.{% else %}{% if paintedwolf.handover_review %}Leave the path out, and put what the review must know in the brief.{% else %}{% if paintedwolf.handover_no_space %}Name fewer files, or free space in your scratch folder.{% else %}Check that you can read these files and that nothing is still writing them, then start the worker again.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}'
 x-paintedwolf-scenarios:
-  - id: whole-folder
-    vars:
-      session_role: coordinator
-      tool: command
-      handover_refusal: whole_folder
-      handover_path: $scratch
-  - id: outside
-    vars:
-      session_role: coordinator
-      tool: command
-      handover_refusal: outside
-      handover_path: $scratch/../notes.md
-  - id: temporary
-    vars:
-      session_role: coordinator
-      tool: command
-      handover_refusal: temporary
-      handover_path: $scratch/.tmp/build.log
   - id: default
     vars:
       session_role: coordinator
       tool: command
-      handover_refusal: missing
+      handover_missing: true
       handover_path: $scratch/notes.md
+  - id: not-copyable
+    vars:
+      session_role: coordinator
+      tool: command
+      handover_not_copyable: true
+      handover_path: $scratch/../notes.md
   - id: same-name
     vars:
       session_role: coordinator
       tool: command
-      handover_refusal: same_name
+      handover_same_name: true
       handover_path: $scratch/second/notes.md
   - id: review
     vars:
       session_role: coordinator
       tool: command
-      handover_refusal: review
+      handover_review: true
       handover_path: $scratch/notes.md
   - id: no-space
     vars:
       session_role: coordinator
       tool: command
-      handover_refusal: no_space
+      handover_no_space: true
   - id: copy-failed
     vars:
       session_role: coordinator
       tool: command
-      handover_refusal: copy_failed
