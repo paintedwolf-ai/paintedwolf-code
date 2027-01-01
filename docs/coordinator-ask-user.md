@@ -1,12 +1,12 @@
 # Coordinator ask user
 
-`ask_user` is the coordinator's host-mediated channel for a decision that must interrupt the current turn. It parks the coordinator, renders a bounded form in Den, and gives the person's answer to the model as a message of its own.
+A row of `user_questions` is the coordinator's host-mediated channel for a decision that must interrupt the current turn. It parks the coordinator, renders a bounded form in Den, and gives the person's answer to the model as a message of its own.
 
 **See also:** [Coordination](coordination.md) · [Workflows](workflows.md) · [Session](session.md) · [Authorization](authorization.md) · [Secrets and redaction](secrets.md#protected-user-responses) · [Den](den.md)
 
-**Machine truth:** tool schema [`ask_user.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/schemas/ask_user.yaml) · admission, modes, rejection codes and workspace image refs in [`lycaon/internal/workflow/inputs/`](../lycaon/internal/workflow/inputs) · answer endpoints in [`paths/workflows.yaml`](openapi/paths/workflows.yaml)
+**Machine truth:** relation `user_questions` in [`record-relations.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml) · admission, modes, rejection codes and workspace image refs in [`lycaon/internal/workflow/inputs/`](../lycaon/internal/workflow/inputs) · answer endpoints in [`paths/workflows.yaml`](openapi/paths/workflows.yaml)
 
-## Why the question is a tool
+## Why the question is a record
 
 A plain assistant question has no machine identity, validation or durable relation to the workflow state it blocks. A host-mediated ask has a stable identity, typed choices or bounded text, optional visual evidence, an explicit parked and running transition, one answer channel, and replay across reconnects. It is for information the coordinator cannot safely infer or find by in-scope investigation, not a way to narrate progress.
 
@@ -15,16 +15,24 @@ A plain assistant question has no machine identity, validation or durable relati
 ```mermaid
 stateDiagram-v2
     [*] --> Running
-    Running --> Parked: ask_user admitted
+    Running --> Parked: question row committed
     Parked --> Parked: reconnect / replay
     Parked --> Running: valid answer committed
     Parked --> Canceled: run canceled or superseded
     Running --> [*]
 ```
 
-Admission persists the request before the turn counts as parked. Each ask has one host-assigned identity, the key for admission, replay and answer routing. An answer is accepted only for that request while its run is active, with the revision the person reviewed; the durable answer is committed before the coordinator wakes. The call's result says that the question is pending and stays that way, because a request may already have carried it. A reconnect projects the existing request and never creates another, and only one ask may be pending at a time. A canceled or superseded request is terminal and is never rebased onto a newer workflow revision.
+Admission persists the request before the turn counts as parked. Each ask has one host-assigned identity, the key for admission, replay and answer routing. An answer is accepted only for that request while its run is active, with the revision the person reviewed; the durable answer is committed before the coordinator wakes. The call's result says that the row was written and stays that way, because a request may already have carried it. A reconnect projects the existing request and never creates another, and only one ask may be pending at a time. A canceled or superseded request is terminal and is never rebased onto a newer workflow revision.
 
-After a successful ask the coordinator's turn stops. It cannot issue more tools or give a final answer that implies the question was answered. The host enforces this from tool state, not from the assistant's prose.
+After a successful ask the coordinator's turn stops. It cannot issue more tools or give a final answer that implies the question was answered. The host enforces this from the committed row, not from the assistant's prose.
+
+### A question inside a program
+
+The row parks the turn of the call that wrote it, so what the same command does around it is settled by three rules, shared by every row that ends or parks a turn:
+
+- The row is the only change of its commit. Changes beside it are refused with it.
+- Nothing of the command starts after it. Later shell statements do not run and later database requests are refused; the result names them. Ordinary file writes of a Python program that is already running stay ordinary effects.
+- A second such row in the same call withdraws the first, so the person never sees a question that the command itself contradicted.
 
 ## One decision, three modes
 
@@ -32,7 +40,7 @@ An ask holds one concise decision: a prompt, a response type (text, single choic
 
 Artifacts select the mode. With none, the ask clarifies and the coordinator supplies any choices. With artifacts, it asks for review, and the host composes the choices (approve, request changes, reject) or takes free text. Comparing artifacts is never inferred; it is requested explicitly, and the host labels one choice per artifact. Review and compare answers are host-composed because the answer vocabulary must be predictable, so coordinator-supplied choices there are rejected.
 
-`ask_user` shares presentation with workflow checkpoints, not state. Authorization decisions enter the authorization ledger, checkpoint answers enter workflow human state, and an ask's answer returns to the coordinator that asked.
+A question shares presentation with workflow checkpoints, not state. Authorization decisions enter the authorization ledger, checkpoint answers enter workflow human state, and an ask's answer returns to the coordinator that asked.
 
 ## Artifact refs
 
