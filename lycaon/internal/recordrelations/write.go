@@ -280,26 +280,22 @@ type WriteOperation struct {
 	ImmutableRows      bool `yaml:"immutable_rows,omitempty"`
 	ReadBackStagedOnly bool `yaml:"read_back_staged_only,omitempty"`
 	OpensNewRound      bool `yaml:"opens_new_round,omitempty"`
+	// Approval is what the gate and the card know the operation as.
+	Approval RowApproval `yaml:"approval"`
 	// ReleasedTools declares the proven shipped/retiring tool names whose
-	// write permission this catalog operation supersedes. Overlay translation
-	// joins released selectors directly to these validated operation IDs. The
-	// first is the tool whose call one row stands for.
+	// write permission this catalog operation supersedes, and whose rules hold
+	// for it. Overlay translation joins released selectors directly to these
+	// validated operation IDs. The first is the tool whose call one row stands for.
 	ReleasedTools []string `yaml:"released_tools,omitempty"`
-}
-
-// Tool is the tool whose call a row of the operation stands for, or empty when
-// the declaration names none.
-func (op WriteOperation) Tool() string {
-	if len(op.ReleasedTools) == 0 {
-		return ""
-	}
-	return op.ReleasedTools[0]
+	// ReleasedCalls describes how a call of a released tool is written as the
+	// operation, where its arguments are not the inserted columns.
+	ReleasedCalls map[string]ReleasedCall `yaml:"released_calls,omitempty"`
 }
 
 // Request completes r, a row of the relation, with what the operation declares.
 func (op WriteOperation) Request(relation Name, r WriteRequest) WriteRequest {
 	r.Relation, r.Operation = relation, op.ID
-	r.Service, r.Settles, r.Effect, r.Tool = op.Service, op.Settles, op.Effect, op.Tool()
+	r.Service, r.Settles, r.Effect = op.Service, op.Settles, op.Effect
 	return r
 }
 
@@ -412,6 +408,21 @@ func (w *WriteSpec) OperationByID(id string) (WriteOperation, bool) {
 		}
 	}
 	return WriteOperation{}, false
+}
+
+// OperationOf returns the declaration that r was admitted by. A nil relations
+// stands for the compiled catalog.
+func OperationOf(relations []Relation, r WriteRequest) (*WriteSpec, WriteOperation, bool) {
+	if relations == nil {
+		relations = compiled
+	}
+	for _, relation := range relations {
+		if relation.Name == r.Relation {
+			op, ok := relation.Write.OperationByID(r.Operation)
+			return relation.Write, op, ok
+		}
+	}
+	return nil, WriteOperation{}, false
 }
 
 // ResolveReleasedToolOperations validates every WriteOperation.ReleasedTools
@@ -610,6 +621,9 @@ func (w *WriteSpec) validate() error {
 		if err := validateWriteOperation(op, w.Columns); err != nil {
 			return err
 		}
+		if err := op.validateReleasedCalls(w); err != nil {
+			return err
+		}
 		if seenID[op.ID] {
 			return fmt.Errorf("write operation %q is declared twice", op.ID)
 		}
@@ -751,6 +765,9 @@ func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec)
 		if _, hasLiteral := op.Defaults[col]; hasLiteral {
 			return fmt.Errorf("write operation %q column %q cannot appear in both defaults and host_defaults", op.ID, col)
 		}
+	}
+	if err := op.Approval.validate(op.Effect, cols); err != nil {
+		return fmt.Errorf("write operation %q: %w", op.ID, err)
 	}
 	return nil
 }

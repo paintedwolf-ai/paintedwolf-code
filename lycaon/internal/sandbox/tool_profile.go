@@ -38,8 +38,8 @@ type ToolProfile struct {
 	// Records narrows which of the five closed record kinds this profile reads.
 	// Nil (omitted in YAML) means all five kinds.
 	Records []recordrelations.Kind
-	// RecordWriteOperations lists catalog operation IDs this profile grants
-	// beside those that stand for its tools. WriteOperations has all of them.
+	// RecordWriteOperations lists the record operations this profile grants. A
+	// profile that grants a released tool grants the operations that stand for it.
 	RecordWriteOperations []string
 	// DenyRecordWriteOperations lists catalog operation IDs explicitly withheld
 	// from this profile (including operations translated at load from released
@@ -172,6 +172,17 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	if err != nil {
 		return ToolProfile{}, err
 	}
+	if err := validateRecordsContract(raw.ID, raw.Records, raw.RecordWriteOperations, raw.CommandScope, raw.RootRelations); err != nil {
+		return ToolProfile{}, err
+	}
+	granted, err := grantReleasedOperations(raw.Tools, raw.RecordWriteOperations)
+	if err != nil {
+		return ToolProfile{}, fmt.Errorf("profile %q: %w", raw.ID, err)
+	}
+	denied, err := TranslateReleasedSelectors(raw.DenyTools, nil, nil, nil)
+	if err != nil {
+		return ToolProfile{}, fmt.Errorf("profile %q: %w", raw.ID, err)
+	}
 	tools := make(map[string]bool, len(raw.Tools))
 	var sticky, deferred map[string]bool
 	for name, mode := range raw.Tools {
@@ -199,9 +210,6 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	if err != nil {
 		return ToolProfile{}, err
 	}
-	if err := validateRecordsContract(raw.ID, raw.Records, raw.RecordWriteOperations, raw.CommandScope, raw.RootRelations); err != nil {
-		return ToolProfile{}, err
-	}
 	// Deferred profiles require request_tools.
 	if len(deferred) > 0 && !tools["request_tools"] {
 		tools["request_tools"] = true
@@ -227,7 +235,9 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		Records:               slices.Clone(raw.Records),
 		CommandScope:          raw.CommandScope,
 		RootRelations:         slices.Clone(raw.RootRelations),
-		RecordWriteOperations: slices.Clone(raw.RecordWriteOperations),
+		RecordWriteOperations: granted,
+
+		DenyRecordWriteOperations: denied,
 	}, nil
 }
 

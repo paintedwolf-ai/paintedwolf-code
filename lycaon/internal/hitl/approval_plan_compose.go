@@ -47,7 +47,7 @@ func composeApprovals(action ProposedAction, reviews []*PreparedApproval, title,
 	}
 	decision := &gate.Decision{Posture: gate.PostureLight}
 	subject := ApprovalSubject{Kind: ApprovalSubjectActionSet, Title: title}
-	presentation := ApprovalPresentation{Action: act, Tool: action.Invocation.Tool, Command: action.Presentation.Command}
+	presentation := ApprovalPresentation{Action: act, Tool: presentedTool(action), Command: action.Presentation.Command}
 	var reasons []api.ApprovalGate
 	var reasonKeys []string
 	var held *HeldRelease
