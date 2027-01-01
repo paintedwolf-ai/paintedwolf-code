@@ -14,7 +14,7 @@ import (
 // generation is still running, but nothing newer is coming unless its epoch
 // asked for another pass.
 func TestRefreshingMeansANewerGenerationIsPending(t *testing.T) {
-	root := Root{ID: "r", Path: t.TempDir()}
+	root := Root{ID: "r", Path: repochange.PhysicalRoot(t.TempDir())}
 	pass := func() *storeCore {
 		core := &storeCore{root: root, building: true}
 		core.status = TreeStatus{State: StateWarming}
@@ -62,7 +62,7 @@ func newTailStore(t *testing.T) *tailStore {
 	t.Helper()
 	s := &tailStore{passes: make(chan repochange.Epoch, 4), tail: make(chan struct{})}
 	s.releaseTail = sync.OnceFunc(func() { close(s.tail) })
-	s.root = Root{ID: "r", Path: t.TempDir()}
+	s.root = Root{ID: "r", Path: repochange.PhysicalRoot(t.TempDir())}
 	s.status = TreeStatus{State: StateReady, Revision: 1, Complete: true}
 	t.Cleanup(func() {
 		s.releaseTail()
