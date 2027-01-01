@@ -199,7 +199,7 @@ func answerMessage(ask runstate.CoordinatorAsk) (api.Message, error) {
 		Purpose: ask.Purpose, ResolvedBy: ask.ResolvedBy, OffMenu: answeredAskOffMenu(ask),
 	}
 	if ask.SecretVariable != "" {
-		body.Usage = secretcap.Usage(ask.SecretVariable, nil).AnyTool
+		body.Usage = secretcap.UsageAnywhere(ask.SecretVariable)
 	}
 	answeredAt := ask.CreatedAt
 	if ask.AnsweredAt != nil {
