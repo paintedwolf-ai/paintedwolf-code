@@ -19,7 +19,7 @@ func (inv *invocation) reviewRuledOperands(op api.SourceChangeOp, operands []str
 // reviewRuledSteps is reviewRuledOperands for a command that changes more than
 // one file for a single operand.
 func (inv *invocation) reviewRuledSteps(op api.SourceChangeOp, operands []string, whole bool, target func(source string) (string, bool)) error {
-	if len(inv.tc.Files.PathRules) == 0 {
+	if !native.ReviewsTogether(inv.tc, op, whole) {
 		return nil
 	}
 	changes := make([]native.RuledChange, 0, len(operands))

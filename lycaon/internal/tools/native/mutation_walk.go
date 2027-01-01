@@ -16,6 +16,7 @@ import (
 // Each active directory retains at most one page; empty directories do not
 // accumulate in a plan. Descriptor-relative reads keep traversal in its root.
 // Leave names the entries the walk passes over; nil passes over none.
+// Unread says whether a folder that cannot be opened is passed over; nil fails the walk.
 func walkMutationTree(ctx context.Context, root *fseffect.ReadRoot, base, rel string, opened func(*os.File) error, leave func(rel string, link bool) bool, unread func(rel string) bool, visit, after func(string, os.FileInfo) error, memory *toolcontract.ProgramMemory) error {
 	// Retain the current page, its replacement page, entry metadata and recursive
 	// frame before ReadDir allocates. The enclosing program bounds total depth.
