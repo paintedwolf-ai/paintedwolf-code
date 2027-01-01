@@ -2,11 +2,13 @@ package sqlshape
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
 // QueryAST represents a parsed SELECT or compound SELECT statement.
 type QueryAST struct {
+	With      []NamedQuery
 	Branches  []*SelectBranch
 	Operators []string // "UNION ALL", "UNION", "INTERSECT", "EXCEPT"
 	RowOrder
@@ -29,6 +31,8 @@ type SelectBranch struct {
 	Joins       []JoinClause
 	Where       Expr
 	GroupBy     []ColumnRef
+	GroupExprs  []Expr // the other terms of GROUP BY
+	Windows     map[string]*Window
 	Having      Expr
 	RowOrder
 }
@@ -46,6 +50,7 @@ type TableRef struct {
 	Schema string
 	Name   string
 	Alias  string
+	Query  *QueryAST // a query in place of a table
 }
 
 // EffectiveName returns the alias if set, otherwise the table name.
@@ -151,6 +156,8 @@ type FuncCallExpr struct {
 	Distinct bool
 	Args     []Expr
 	OrderBy  []OrderItem
+	Filter   Expr
+	Over     *Window
 }
 
 func (FuncCallExpr) exprNode() {}
@@ -159,15 +166,17 @@ func (FuncCallExpr) exprNode() {}
 type parser struct {
 	tokens []Token
 	pos    int
-	// anyJoin accepts every ON condition.
-	anyJoin bool
+	full   bool // reads more than the strict grammar
 }
 
 // ParseStrict parses tokens under the strict allowlisted grammar.
 // Returns an error if the statement uses constructs outside the strict grammar
 // (CTEs, window functions, scalar subqueries, RIGHT/FULL/CROSS JOIN, CASE, etc.).
 func ParseStrict(tokens []Token) (*QueryAST, error) {
-	p := &parser{tokens: tokens}
+	return parseStatement(&parser{tokens: tokens})
+}
+
+func parseStatement(p *parser) (*QueryAST, error) {
 	q, err := p.parseQuery()
 	if err != nil {
 		return nil, err
@@ -215,11 +224,18 @@ func (p *parser) matchPunct(s string) bool {
 }
 
 func (p *parser) parseQuery() (*QueryAST, error) {
+	var with []NamedQuery
+	if p.full {
+		var err error
+		if with, err = p.parseWith(); err != nil {
+			return nil, err
+		}
+	}
 	first, err := p.parseSelectBranch()
 	if err != nil {
 		return nil, err
 	}
-	ast := &QueryAST{Branches: []*SelectBranch{first}}
+	ast := &QueryAST{With: with, Branches: []*SelectBranch{first}}
 	for p.peek().Kind == TokIdent {
 		op := p.peek().Upper
 		if op != "UNION" && op != "INTERSECT" && op != "EXCEPT" {
@@ -249,6 +265,9 @@ func (p *parser) parseQuery() (*QueryAST, error) {
 }
 
 func (p *parser) parseSelectBranch() (*SelectBranch, error) {
+	if p.full && p.matchKW("VALUES") {
+		return p.parseValues()
+	}
 	selTok := p.peek()
 	if !p.matchKW("SELECT") {
 		return nil, fmt.Errorf("expected SELECT, got %q", selTok.Raw)
@@ -291,6 +310,19 @@ func (p *parser) parseSelectBranch() (*SelectBranch, error) {
 			return nil, fmt.Errorf("expected BY after GROUP")
 		}
 		for {
+			if p.full {
+				e, err := p.parseExpr()
+				if err != nil {
+					return nil, err
+				}
+				if err = b.groupTerm(e); err != nil {
+					return nil, err
+				}
+				if !p.matchPunct(",") {
+					break
+				}
+				continue
+			}
 			e, err := p.parsePrimary()
 			if err != nil {
 				return nil, err
@@ -313,6 +345,9 @@ func (p *parser) parseSelectBranch() (*SelectBranch, error) {
 		}
 		b.Having = h
 	}
+	if p.full {
+		return b, p.parseWindowClause(b)
+	}
 	return b, nil
 }
 
@@ -324,7 +359,7 @@ func (p *parser) parseSources(b *SelectBranch) error {
 	}
 	b.From = &tbl
 	for {
-		join, ok, err := p.parseJoin()
+		join, ok, err := p.parseJoin(b)
 		if err != nil || !ok {
 			return err
 		}
@@ -388,11 +423,21 @@ func (p *parser) parseSelectItem() (SelectItem, error) {
 
 func (p *parser) parseTableRef() (TableRef, error) {
 	tok := p.next()
-	if tok.Kind != TokIdent && tok.Kind != TokQuotedIdent {
+	var query *QueryAST
+	if p.full && tok.Raw == "(" {
+		var err error
+		if query, err = p.parseInnerQuery(); err != nil {
+			return TableRef{}, err
+		}
+	} else if tok.Kind != TokIdent && tok.Kind != TokQuotedIdent {
 		return TableRef{}, fmt.Errorf("expected table name, got %q", tok.Raw)
 	}
 	ref := TableRef{Name: tok.Value}
-	if p.matchPunct(".") {
+	if query != nil {
+		// No table can have this name.
+		ref = TableRef{Name: "(" + strconv.Itoa(tok.Pos), Query: query}
+	}
+	if query == nil && p.matchPunct(".") {
 		t2 := p.next()
 		if t2.Kind != TokIdent && t2.Kind != TokQuotedIdent {
 			return TableRef{}, fmt.Errorf("expected table name after schema, got %q", t2.Raw)
@@ -412,7 +457,10 @@ func (p *parser) parseTableRef() (TableRef, error) {
 	return ref, nil
 }
 
-func (p *parser) parseJoin() (JoinClause, bool, error) {
+func (p *parser) parseJoin(b *SelectBranch) (JoinClause, bool, error) {
+	if p.full {
+		return p.parseFullJoin(b)
+	}
 	kind := ""
 	switch {
 	case p.matchKW("JOIN"):
@@ -442,7 +490,7 @@ func (p *parser) parseJoin() (JoinClause, bool, error) {
 	if err != nil {
 		return JoinClause{}, false, err
 	}
-	if !p.anyJoin && !isColumnEqualityConjunction(onExpr) {
+	if !isColumnEqualityConjunction(onExpr) {
 		return JoinClause{}, false, fmt.Errorf("JOIN ON in strict grammar must be a conjunction of column equalities")
 	}
 	return JoinClause{Kind: kind, Table: tbl, On: onExpr}, true, nil
@@ -478,6 +526,9 @@ func (p *parser) parseOrderList() ([]OrderItem, error) {
 		} else {
 			p.matchKW("ASC")
 		}
+		if p.full && p.matchKW("NULLS") {
+			p.pos++
+		}
 		items = append(items, OrderItem{Expr: e, Desc: desc})
 		if !p.matchPunct(",") {
 			break
@@ -486,7 +537,12 @@ func (p *parser) parseOrderList() ([]OrderItem, error) {
 	return items, nil
 }
 
-func (p *parser) parseExpr() (Expr, error) { return p.parseOr() }
+func (p *parser) parseExpr() (Expr, error) {
+	if p.full {
+		return p.parseFullExpr()
+	}
+	return p.parseOr()
+}
 
 func (p *parser) parseOr() (Expr, error) {
 	left, err := p.parseAnd()
@@ -831,7 +887,7 @@ func isClauseKeyword(upper string) bool {
 	switch upper {
 	case "FROM", "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET",
 		"UNION", "INTERSECT", "EXCEPT", "JOIN", "INNER", "LEFT", "RIGHT",
-		"FULL", "CROSS", "ON", "USING", "AND", "OR", "AS", "SET", "VALUES", "WINDOW":
+		"FULL", "CROSS", "ON", "USING", "AND", "OR", "AS", "SET", "VALUES", "WINDOW", "NATURAL":
 		return true
 	default:
 		return false

@@ -1,6 +1,7 @@
 package sqlshape
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -31,8 +32,13 @@ func (s rowScope) has(c ColumnRef) bool {
 	})
 }
 
+// complete reports whether the columns of every table are known.
+func (s rowScope) complete() bool {
+	return !slices.ContainsFunc(s.tables, func(tr TableRef) bool { return len(s.spec(tr).Columns) == 0 })
+}
+
 // resolve names a column by the table it comes from. The table stays empty when
-// that is not known.
+// that is not known, or when joined tables share the column.
 func (s rowScope) resolve(c ColumnRef) ColumnRef {
 	c.Table, c.Column = strings.ToLower(c.Table), strings.ToLower(c.Column)
 	if c.Table != "" {
@@ -41,7 +47,7 @@ func (s rowScope) resolve(c ColumnRef) ColumnRef {
 	for _, tr := range s.tables {
 		if len(s.tables) == 1 || slices.Contains(s.spec(tr).Columns, c.Column) {
 			if c.Table != "" {
-				return ColumnRef{}
+				return ColumnRef{Column: c.Column}
 			}
 			c.Table = tr.EffectiveName()
 		}
@@ -56,6 +62,9 @@ func (s rowScope) follow(known map[ColumnRef]bool) {
 	for changed := true; changed; {
 		changed = false
 		for _, join := range s.joins {
+			if join.Kind != "INNER" && join.Kind != "LEFT" {
+				continue
+			}
 			for _, term := range topLevelConjuncts(join.On) {
 				eq, ok := term.(BinaryExpr)
 				if !ok || eq.Op != "=" {
@@ -125,17 +134,22 @@ func orderColumns(items []OrderItem) []ColumnRef {
 // group.
 func checkRowChoice(br *SelectBranch, aliases map[string]string, specs map[string]RelationSpec, rc *refusalCollector) {
 	scope := branchScope(br, specs)
-	grouped := len(br.GroupBy) > 0 || br.Having != nil
+	grouped := len(br.GroupBy) > 0 || len(br.GroupExprs) > 0 || br.Having != nil
 	for _, e := range branchExprs(br) {
 		walk(e, func(node Expr) bool {
 			switch n := node.(type) {
-			case ExistsExpr:
+			case ExistsExpr, SubqueryExpr:
 				return false
 			case FuncCallExpr:
 				grouped = grouped || n.aggregates()
+				order, rows := n.OrderBy, false
+				if n.Over != nil {
+					order, rows = br.window(n.Over)
+				}
 				spec, _ := LookupFunction(n.Name)
 				integer := spec.OrderInsensitiveIfInt && len(n.Args) == 1 && isProvenIntegerExpr(n.Args[0], aliases, specs)
-				if spec.OrderSensitive && !integer && !scope.ordersEveryRow(orderColumns(n.OrderBy)) {
+				// A frame counted in rows cuts between equal ones. Ranks ignore the frame.
+				if (rows && spec.Aggregate || spec.OrderSensitive && !integer) && !scope.ordersEveryRow(orderColumns(order)) {
 					rc.add(Refusal{Reason: RefusalOrderSensitive, Function: n.Name})
 				}
 			}
@@ -145,6 +159,45 @@ func checkRowChoice(br *SelectBranch, aliases map[string]string, specs map[strin
 	if grouped {
 		checkGroupedColumns(br, scope, rc)
 	}
+}
+
+// window returns the order of a window and whether its frame is counted in rows,
+// with what it takes from a named one.
+func (br *SelectBranch) window(w *Window) (order []OrderItem, rows bool) {
+	for range len(br.Windows) + 1 {
+		if len(order) == 0 {
+			order = w.OrderBy
+		}
+		rows = rows || w.Rows
+		if w = br.Windows[strings.ToLower(w.Base)]; w == nil {
+			break
+		}
+	}
+	return order, rows
+}
+
+// rowOfExtreme returns the column whose greatest or least value picks the row that
+// SQLite reads the other columns from.
+func rowOfExtreme(br *SelectBranch) (c ColumnRef, found bool) {
+	calls := 0
+	for _, e := range branchExprs(br) {
+		walk(e, func(node Expr) bool {
+			switch node.(type) {
+			case ExistsExpr, SubqueryExpr:
+				return false
+			}
+			fn, ok := node.(FuncCallExpr)
+			if ok && fn.aggregates() && (fn.Name == "max" || fn.Name == "min") {
+				calls++
+				c, found = ColumnRef{}, false
+				if len(fn.Args) == 1 && fn.Filter == nil {
+					c, found = fn.Args[0].(ColumnRef)
+				}
+			}
+			return true
+		})
+	}
+	return c, found && calls == 1
 }
 
 // checkGroupedColumns refuses a column outside an aggregate that the groups do not
@@ -159,7 +212,7 @@ func checkGroupedColumns(br *SelectBranch, scope rowScope, rc *refusalCollector)
 	known, groupedItems := map[ColumnRef]bool{}, map[int]bool{}
 	for _, g := range br.GroupBy {
 		// SQLite reads a name here as a column before it reads it as an alias.
-		if i := alias(g); i >= 0 && !scope.has(g) {
+		if i := alias(g); i >= 0 && !scope.has(g) && scope.complete() {
 			groupedItems[i] = true
 			c, ok := br.Columns[i].Expr.(ColumnRef)
 			if !ok {
@@ -167,9 +220,10 @@ func checkGroupedColumns(br *SelectBranch, scope rowScope, rc *refusalCollector)
 			}
 			g = c
 		}
-		if g = scope.resolve(g); g.Table != "" {
-			known[g] = true
-		}
+		known[scope.resolve(g)] = true
+	}
+	if c, ok := rowOfExtreme(br); ok {
+		known[scope.resolve(c)] = true
 	}
 	scope.follow(known)
 	keyed := func(table string) bool {
@@ -179,19 +233,40 @@ func checkGroupedColumns(br *SelectBranch, scope rowScope, rc *refusalCollector)
 		})
 	}
 	var check func(e Expr, nested rowScope)
+	var checkInner func(query *QueryAST, nested rowScope)
+	checkInner = func(query *QueryAST, nested rowScope) {
+		for _, named := range query.With {
+			checkInner(named.Query, nested)
+		}
+		for _, sub := range query.Branches {
+			tables := branchTables(sub)
+			for _, tr := range tables {
+				if tr.Query != nil {
+					checkInner(tr.Query, nested)
+				}
+			}
+			inner := rowScope{tables: slices.Concat(nested.tables, tables), specs: scope.specs}
+			for _, e := range slices.Concat(branchExprs(sub), sub.GroupExprs) {
+				check(e, inner)
+			}
+		}
+	}
 	check = func(e Expr, nested rowScope) {
 		walk(e, func(node Expr) bool {
+			if len(nested.tables) == 0 && slices.ContainsFunc(br.GroupExprs, func(g Expr) bool { return reflect.DeepEqual(g, node) }) {
+				return false
+			}
 			switch n := node.(type) {
+			case SubqueryExpr:
+				checkInner(n.Query, nested)
+				return false
 			case ExistsExpr:
-				inner := rowScope{tables: slices.Concat(nested.tables, branchTables(n.Query)), specs: scope.specs}
-				for _, e := range branchExprs(n.Query) {
-					check(e, inner)
-				}
+				checkInner(&QueryAST{Branches: []*SelectBranch{n.Query}}, nested)
 				return false
 			case FuncCallExpr:
 				return len(nested.tables) > 0 || !n.aggregates()
 			case ColumnRef:
-				if nested.has(n) || !scope.has(n) && alias(n) >= 0 {
+				if nested.has(n) || !scope.has(n) && scope.complete() && (alias(n) >= 0 || len(nested.tables) > 0) {
 					return true
 				}
 				if c := scope.resolve(n); !known[c] && (c.Table == "" || !keyed(c.Table)) {
@@ -210,6 +285,11 @@ func checkGroupedColumns(br *SelectBranch, scope rowScope, rc *refusalCollector)
 		}
 	}
 	check(br.Having, rowScope{})
+	for _, w := range br.Windows {
+		for _, e := range w.exprs() {
+			check(e, rowScope{})
+		}
+	}
 	for _, item := range br.OrderBy {
 		if c, ok := item.Expr.(ColumnRef); !ok || alias(c) < 0 {
 			check(item.Expr, rowScope{})
