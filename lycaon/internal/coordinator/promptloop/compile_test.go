@@ -144,41 +144,35 @@ func TestCoordinatorToolsForTurnDefersSmallAutomaticMCPSet(t *testing.T) {
 	}
 }
 
-// Live jobs expose their control tools.
-func TestCoordinatorToolsForTurnPutsLiveJobControlsOnTheWire(t *testing.T) {
-	metas := []tools.ToolMeta{
-		{Name: "read"},
-		{Name: "request_tools"},
-		{Name: "command", Deferred: true},
-		{Name: "command_output", Deferred: true},
-
-		{Name: "wait", Deferred: true},
-	}
+// A job that starts or ends leaves the offered tools as they were.
+func TestCoordinatorToolsForTurnKeepJobControlsBesideTheirLauncher(t *testing.T) {
 	sess := &api.Session{ID: "s1", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/tmp/repo", Posture: api.SessionPostureBuild}
-
-	idle := NewPromptLoopForTest(PromptLoopDeps{
-		Context: ContextDeps{
-			Policy: registryTestPolicy{metas: metas},
-		},
-	})
-	got, _ := mustCoordinatorToolsForTurn(t, idle, sess, inject.CoordinatorTurnFrame{})
-	if containsMeta(got, "command_output") {
-		t.Fatalf("no live job should mean no control schema: %v", namesOf(got))
-	}
-
-	live := NewPromptLoopForTest(PromptLoopDeps{
-		Context: ContextDeps{
-			Policy: registryTestPolicy{metas: metas},
-			LiveResources: func(context.Context, string) toolcontract.ResourcePresence {
-				return toolcontract.ResourcePresence{CommandJobs: true}
+	var offered [][]string
+	for _, running := range []bool{false, true} {
+		loop := NewPromptLoopForTest(PromptLoopDeps{
+			Context: ContextDeps{
+				Policy: registryTestPolicy{metas: []tools.ToolMeta{
+					{Name: "read"},
+					{Name: "request_tools"},
+					{Name: "command", Deferred: true},
+					{Name: "command_output", Deferred: true},
+					{Name: "wait", Deferred: true},
+				}},
+				LiveResources: func(context.Context, string) toolcontract.ResourcePresence {
+					return toolcontract.ResourcePresence{CommandJobs: running}
+				},
 			},
-		},
-	})
-	got, _ = mustCoordinatorToolsForTurn(t, live, sess, inject.CoordinatorTurnFrame{})
-	for _, name := range []string{"command_output", "wait"} {
-		if !containsMeta(got, name) {
-			t.Fatalf("a live job must put %s on the wire: %v", name, namesOf(got))
+		})
+		got, _ := mustCoordinatorToolsForTurn(t, loop, sess, inject.CoordinatorTurnFrame{})
+		for _, name := range []string{"command", "command_output", "wait"} {
+			if !containsMeta(got, name) {
+				t.Fatalf("running=%v: %s is not offered: %v", running, name, namesOf(got))
+			}
 		}
+		offered = append(offered, namesOf(got))
+	}
+	if !slices.Equal(offered[0], offered[1]) {
+		t.Fatalf("a running job changed the offered tools: %v, then %v", offered[0], offered[1])
 	}
 }
 

@@ -427,7 +427,7 @@ tool_classes:
   # Command-surface tool pruned to read-only fields when running in Ask mode.
   ask_read_only_surface:
     - command
-  # Worker overlay promotion and review tools elided by compaction diet.
+  # Tools that review or land a worker's overlay.
   overlay_promote:
     - preview_overlay
     - promote_overlay

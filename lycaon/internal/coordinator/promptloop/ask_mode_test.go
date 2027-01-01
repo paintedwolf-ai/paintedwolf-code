@@ -301,7 +301,7 @@ func TestBetweenTurnUpgradeNoticeSurvivesSQLReopenAndFailedAppendRetry(t *testin
 	// another eligible round (including after another reopen) must not duplicate it.
 	turnState := &promptLoopTurnState{history: append([]api.Message(nil), historyAfterSecond...)}
 	compactedWindow, err := loop.Model.recoverFromContextOverflow(
-		ctx, reopenedSess, reopenedSess.ID, turnState.history, turnState, "", "test-provider", "test-model", 1000,
+		ctx, reopenedSess, reopenedSess.ID, turnState.history, turnState, "test-provider", "test-model", 1000,
 		&failure.ProviderContextTooSmallError{MaxContext: 100000},
 	)
 	testutil.FailErr(t, "recover from context overflow", err)
