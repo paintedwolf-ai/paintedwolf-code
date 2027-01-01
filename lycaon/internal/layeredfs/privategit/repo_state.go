@@ -36,7 +36,7 @@ type durableRepoRecord struct {
 	PrivateGitDir  string            `json:"private_git_dir,omitempty"`
 	LeaseID        string            `json:"lease_id,omitempty"`
 	InitialHeadOID string            `json:"initial_head_oid,omitempty"`
-	InitialRefs    map[string]string `json:"initial_refs,omitempty"`
+	InitialRefs    map[string]string `json:"initial_refs,omitzero"`
 }
 
 func durableRepoStatePath(mgr *Manager, viewID, repoRel string) string {

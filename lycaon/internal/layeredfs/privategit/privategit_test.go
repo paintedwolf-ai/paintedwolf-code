@@ -764,3 +764,43 @@ func TestExportCheckpointObjectsIncludesParentCommitsWhenTrunkUnreadable(t *test
 	testutil.FailErr(t, "write dangling ref", os.WriteFile(filepath.Join(srcDir, ".git", "refs", "heads", "missing"), []byte(parentOID+"\n"), 0o644))
 	t.Run("missing object", checkExport)
 }
+
+// A record of a repository that had no refs differs from one that did not say: its first commits may
+// be on a branch that HEAD does not name.
+func TestRefsChangedSeesTheFirstBranchOfAnEmptyRepository(t *testing.T) {
+	ctx := t.Context()
+	srcDir, backingDir := t.TempDir(), t.TempDir()
+	gittest.Init(t, srcDir)
+	const viewID = "view-empty"
+	mgr := newTestManager(t, backingDir)
+	core := newMountedViewWithManager(t, mgr, viewID, srcDir)
+	_, err := core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/HEAD"})
+	testutil.FailErr(t, "init private git", err)
+	gitDir, err := readyPrivateGitDir(ctx, mgr, viewID, ".")
+	testutil.FailErr(t, "find private git", err)
+	tree := gittest.Run(t, srcDir, "--git-dir="+gitDir, "hash-object", "-w", "-t", "tree", "--stdin")
+	commit := strings.TrimSpace(gittest.Run(t, srcDir, "--git-dir="+gitDir, "commit-tree", strings.TrimSpace(tree), "-m", "elsewhere"))
+	gittest.Run(t, srcDir, "--git-dir="+gitDir, "update-ref", "refs/heads/elsewhere", commit)
+
+	restarted := newTestManager(t, backingDir)
+	_ = newMountedViewWithManager(t, restarted, viewID, srcDir)
+	if moved, err := restarted.RefsChanged(ctx, viewID, nil); err != nil || !moved {
+		t.Fatalf("a commit on another branch: moved=%t err=%v", moved, err)
+	}
+}
+
+// Views that cannot be listed may hold repositories that nobody looked at.
+func TestRepositoriesMovedReportsViewsItCannotList(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root lists a closed folder")
+	}
+	backingDir := t.TempDir()
+	mgr := newTestManager(t, backingDir)
+	views := filepath.Join(backingDir, "views")
+	testutil.FailErr(t, "make the views", os.MkdirAll(views, 0o700))
+	testutil.FailErr(t, "close the views", os.Chmod(views, 0o300))
+	t.Cleanup(func() { _ = os.Chmod(views, 0o700) })
+	if _, err := mgr.RepositoriesMoved(t.Context(), "view"); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("views that cannot be listed: %v", err)
+	}
+}

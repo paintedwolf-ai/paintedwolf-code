@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -130,15 +132,14 @@ func preserveBeforeRelease(
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if errors.Is(err, errNoWorkingStorage) {
-		return nil, err
-	}
 	// What cannot be compared counts as unsaved and is kept whole: the same error would meet every
 	// later try, and the cancel would never end.
 	err = errors.Join(manifestErr, err)
 	if err != nil || !inspection.leavesNothing() {
 		diagnostic := "unsealed working data preserved on cancellation"
-		if err != nil {
+		if _, statErr := os.Lstat(backingDir); backingDir != "" && errors.Is(statErr, fs.ErrNotExist) {
+			diagnostic = fmt.Sprintf("the working folder is missing, so no file changes could be kept: %v", statErr)
+		} else if err != nil {
 			diagnostic = fmt.Sprintf("kept whole, because its changes could not be compared with what is saved: %v", err)
 		} else if inspection.proof != nil {
 			backingDir, inspection.paths, diagnostic = "", inspection.specials, onlySpecialsDiagnostic

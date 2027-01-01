@@ -3,6 +3,7 @@ package privategit
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -83,7 +84,7 @@ func establishedRefsChanged(ctx context.Context, m *Manager, view *managedView, 
 
 // tipsMoved compares a repository with the tips it was made with.
 func tipsMoved(head string, refs map[string]string, initialHead string, initialRefs map[string]string) bool {
-	// Older records retained the starting HEAD but no ref map.
+	// Older records retained the starting HEAD but no ref map; a repository without refs has an empty one.
 	return head != initialHead || (initialRefs != nil && !maps.Equal(refs, initialRefs)) ||
 		(initialRefs == nil && refs["refs/stash"] != "")
 }
@@ -115,8 +116,9 @@ func recordedRepositories(m *Manager, viewID string) ([]string, error) {
 // view of an earlier process. Repositories that cannot be read count as moved, and the error says why.
 func (m *Manager) RepositoriesMoved(ctx context.Context, viewID string) (map[string]string, error) {
 	moved := make(map[string]string)
-	var unread []error
-	for _, id := range m.recordedRootViews(viewID) {
+	ids, err := m.recordedRootViews(viewID)
+	unread := []error{err}
+	for _, id := range ids {
 		m.mu.RLock()
 		view := m.views[id]
 		m.mu.RUnlock()
@@ -152,15 +154,21 @@ func holdsNothing(dir string) bool {
 	return errors.Is(err, fs.ErrNotExist) || err == nil && len(entries) == 0
 }
 
-// recordedRootViews names the views on disk of every root of a mounted view. The primary root's is
-// always named, so that a folder that cannot be listed still meets its error there.
-func (m *Manager) recordedRootViews(viewID string) []string {
+// recordedRootViews names the views on disk of every root of a mounted view. If they cannot be
+// listed, it names those that this process knows.
+func (m *Manager) recordedRootViews(viewID string) ([]string, error) {
 	ids := []string{viewID}
-	entries, _ := os.ReadDir(filepath.Join(m.cfg.BackingDir, "views"))
+	entries, err := os.ReadDir(filepath.Join(m.cfg.BackingDir, "views"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return ids, nil
+	}
+	if err != nil {
+		return append(ids, m.SecondaryViews(viewID)...), fmt.Errorf("list the private repositories of view %s: %w", viewID, err)
+	}
 	for _, entry := range entries {
 		if entry.IsDir() && strings.HasPrefix(entry.Name(), SecondaryViewID(viewID, "")) {
 			ids = append(ids, entry.Name())
 		}
 	}
-	return ids
+	return ids, nil
 }

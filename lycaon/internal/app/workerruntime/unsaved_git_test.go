@@ -3,6 +3,7 @@ package workerruntime
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -256,6 +257,33 @@ func TestUnreadableGitDoesNotStopACancel(t *testing.T) {
 			record := onlyRecord(t, f.engine, task.ID)
 			if !record.UnknownScope || !heldFile(t, record.QuarantineDir, "", "edit\n") {
 				t.Fatalf("record %+v does not keep the work whole", record)
+			}
+		})
+	}
+}
+
+// A working folder that is gone would be gone at every later try too, so the cancel records that and
+// ends. One that is no folder is kept as it is.
+func TestALostWorkingFolderDoesNotStopACancel(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replaced=%t", replaced), func(t *testing.T) {
+			f := newEngineFixture(t)
+			task := f.claimMountedWorker()
+			view := f.liveView(task.WorkspaceRoot)
+			mutate(t, view, "edit\n")
+			testutil.FailErr(t, "lose the working folder", os.RemoveAll(view.BackingDir))
+			if replaced {
+				testutil.FailErr(t, "replace the working folder", os.WriteFile(view.BackingDir, []byte("not a folder\n"), 0o600))
+			}
+
+			testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+
+			if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+				t.Fatalf("status %s", got.Status)
+			}
+			record := onlyRecord(t, f.engine, task.ID)
+			if !record.UnknownScope || replaced != heldFile(t, record.QuarantineDir, "", "not a folder\n") {
+				t.Fatalf("record %+v", record)
 			}
 		})
 	}

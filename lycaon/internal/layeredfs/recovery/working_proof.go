@@ -52,11 +52,8 @@ func (i storageInspection) leavesNothing() bool {
 	return i.proof != nil && len(i.specials) == 0 && len(i.repositories) == 0
 }
 
-// errNoWorkingStorage means that the folder with a view's changes could not be found.
-var errNoWorkingStorage = errors.New("working storage is unavailable")
-
-// inspectWorkingStorage compares a view with its checkpoint. An error other than errNoWorkingStorage
-// leaves a result that names what to keep: all of the storage and every repository that moved.
+// inspectWorkingStorage compares a view with its checkpoint. An error leaves a result that names what
+// to keep: all of the storage and every repository that moved.
 func (c *Coordinator) inspectWorkingStorage(ctx context.Context, j WorkerLifecycleJournal, viewID, backing string, manifest checkpoint.Manifest) (storageInspection, error) {
 	if backing == "" {
 		// Materialized views have no separate working storage.
@@ -75,10 +72,10 @@ func (c *Coordinator) inspectWorkingStorage(ctx context.Context, j WorkerLifecyc
 func (c *Coordinator) compareWorkingStorage(ctx context.Context, j WorkerLifecycleJournal, viewID, backing string, manifest checkpoint.Manifest) (storageInspection, error) {
 	info, err := os.Lstat(backing)
 	if err != nil {
-		return storageInspection{}, fmt.Errorf("%w: %w", errNoWorkingStorage, err)
+		return storageInspection{}, err
 	}
 	if !info.IsDir() {
-		return storageInspection{}, fmt.Errorf("%w: %w: invalid backing folder %s", errNoWorkingStorage, ErrCorruptRecoveryMetadata, backing)
+		return storageInspection{}, fmt.Errorf("%w: invalid backing folder %s", ErrCorruptRecoveryMetadata, backing)
 	}
 	working, err := layeredfs.ReadWorkingChanges(backing)
 	if err != nil {
