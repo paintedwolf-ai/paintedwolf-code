@@ -98,7 +98,9 @@ type InsertCallReservationParams struct {
 	CreatedAt string         `json:"created_at"`
 }
 
-// Path reservations held by agents for the duration of a call.
+// Path reservations held by workers. A reservation ends with the call that
+// changed nothing under it. Otherwise it lasts as long as the worker's changes
+// can land.
 func (q *Queries) InsertCallReservation(ctx context.Context, arg InsertCallReservationParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, insertCallReservation,
 		arg.RootID,
@@ -152,4 +154,22 @@ func (q *Queries) ListActiveCallReservations(ctx context.Context, sessionID sql.
 		return nil, err
 	}
 	return items, nil
+}
+
+const moveCallReservations = `-- name: MoveCallReservations :exec
+INSERT INTO call_reservations (root_id, path, agent, session_id, created_at)
+SELECT r.root_id, r.path, CAST(?1 AS TEXT), r.session_id, r.created_at
+FROM call_reservations r WHERE r.agent = ?2
+ON CONFLICT(root_id, path, agent) DO NOTHING
+`
+
+type MoveCallReservationsParams struct {
+	ToAgent   string `json:"to_agent"`
+	FromAgent string `json:"from_agent"`
+}
+
+// MoveCallReservations gives the next round of a worker what an earlier one holds.
+func (q *Queries) MoveCallReservations(ctx context.Context, arg MoveCallReservationsParams) error {
+	_, err := q.db.ExecContext(ctx, moveCallReservations, arg.ToAgent, arg.FromAgent)
+	return err
 }
