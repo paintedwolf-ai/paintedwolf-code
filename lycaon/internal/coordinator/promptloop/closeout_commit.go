@@ -371,17 +371,18 @@ func (l *turnCloseout) invalidateCloseoutRepair(
 		st.lastAssistantID = ""
 		st.lastAssistantContent = ""
 	}
-	remedyCode := policycode.CoordinatorHostTurnRequiresWait
+	// An answer that may be given but is withdrawn was written about an older state.
+	remedyCode, facts := policycode.CoordinatorHostTurnRequiresWait, map[string]any{"closeout_state_changed": true}
 	if current != nil && l.Tools != nil {
 		if raw := strings.TrimSpace(current.RemedyCode); raw != "" {
 			if resolved := l.Tools.storedCode(ctx, sessionID, raw); !resolved.IsZero() {
-				remedyCode = resolved
+				remedyCode, facts = resolved, current.RefusalFacts
 			}
 		}
 	}
 	if assistantMessageID != "" {
 		if l.Tools != nil && l.Projection != nil && l.Projection.Deps.AppendDraftVersion != nil {
-			refusal := l.Tools.toolReject(remedyCode, nil)
+			refusal := l.Tools.toolReject(remedyCode, facts)
 			var err error
 			history, err = l.Tools.retractRejectedAssistantTurn(ctx, sessionID, history, assistantMessageID, closeoutDraftSlotID(st, assistantMessageID), refusal)
 			if err != nil {

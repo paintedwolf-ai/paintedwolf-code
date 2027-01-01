@@ -72,6 +72,7 @@ func TestDatabaseRouteTransitions(t *testing.T) {
 	if err := runDatabaseOAR(ctx, stock, h, append(transitions, boundaries...), &summary); err != nil {
 		contractcheck.FailErr(t, "runDatabaseOAR failed", err)
 	}
+	contractcheck.FailErr(t, "runPlanOAR failed", runPlanOAR(ctx, stock, h, append(transitions, boundaries...), &summary))
 	if len(summary.Violations) > 0 {
 		t.Fatal(summary.Violations)
 	}

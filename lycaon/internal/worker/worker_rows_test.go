@@ -508,7 +508,7 @@ func TestUnknownWorkerOperationIsRefused(t *testing.T) {
 			t.Fatalf("unknown worker operation: %v", err)
 		}
 	}
-	_, _, err := f.rows.Act(request)
+	_, err := f.rows.Act(request)
 	refused(err)
 	c := f.store().Begin("coord", "unknown", "coordinator")
 	p, err := c.Propose(t.Context(), "op", []recordrelations.WriteRequest{request}, f.admission("unknown"))
@@ -841,7 +841,7 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 				Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestInsert, Operation: "workers.insert",
 				Position: 1, Columns: tc.columns, Values: rowValues, Settles: recordrelations.SettleCommit,
 			}
-			actTool, actArgs, err := f.rows.Act(req)
+			actTool, actArgs, err := f.store().Act(req)
 			testutil.FailErr(t, "Act", err)
 			if actTool != "task" || !reflect.DeepEqual(actArgs, tc.args) {
 				t.Fatalf("Act = (%q, %#v), want (task, %#v)", actTool, actArgs, tc.args)
@@ -956,10 +956,10 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 			Position: 1, Columns: []string{"workflow_work_id", "results_ahead"},
 			Values: map[string]any{"workflow_work_id": "leg-1", "name": nil, "results_ahead": int64(5)},
 		}
-		_, actArgs, err := f.rows.Act(req)
+		act, err := f.rows.Act(req)
 		testutil.FailErr(t, "Act explicit results_ahead", err)
-		if actArgs["results_ahead"] != int64(5) {
-			t.Fatalf("Act results_ahead = %#v, want 5", actArgs["results_ahead"])
+		if act.Args["results_ahead"] != int64(5) {
+			t.Fatalf("Act results_ahead = %#v, want 5", act.Args["results_ahead"])
 		}
 		preparer := WorkerRowPreparer{Rows: f.rows, Tool: f.toolContext("call-explicit")}
 		fromRow, err := preparer.prepare(t.Context(), recordcommits.Commit{SessionID: "coord", OperationID: "op", Position: 1}, req, nil)
@@ -999,7 +999,7 @@ func TestWorkerRowBinaryStopAtApprovalAndRecovery(t *testing.T) {
 	call := f.store().Begin("coord", "stop", "coordinator")
 	_, err := call.Propose(ctx, "stop", []recordrelations.WriteRequest{r}, f.admission("stop"))
 	refused(err)
-	_, _, err = f.rows.Act(r)
+	_, err = f.rows.Act(r)
 	refused(err)
 
 	encoded, err := recordrelations.EncodeRequests([]recordrelations.WriteRequest{r})

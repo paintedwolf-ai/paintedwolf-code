@@ -20,8 +20,10 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -48,12 +50,19 @@ func (p *programHost) startsWorkers(t *testing.T, program string, request wire.C
 
 func (s *commandProgramSession) orientCoordinator(t *testing.T, request wire.CreateSessionRequest) {
 	t.Helper()
-	testutil.FailErr(t, "set agent type", s.h.Store.Sessions.UpdateSession(t.Context(), s.session, func(sess *wire.Session) { sess.AgentType = orchestration.ProfileCoordinator }))
+	s.coordinates(t)
 	// An Ask session has no workflow to hold a plan or an orientation.
 	if request.Mode == nil {
 		s.h.SeedProgress(t, t.Context(), s.session)
 		testutil.FailErr(t, "orient", s.h.Workflows.Manager.Fanout.RecordBoardOrientReady(t.Context(), s.session, "program-orient"))
 	}
+}
+
+// coordinates makes the session a coordinator, which has the tools for workers
+// and the plan. The default implementer has neither, nor their rows.
+func (s *commandProgramSession) coordinates(t *testing.T) {
+	t.Helper()
+	testutil.FailErr(t, "set agent type", s.h.Store.Sessions.UpdateSession(t.Context(), s.session, func(sess *wire.Session) { sess.AgentType = orchestration.ProfileCoordinator }))
 }
 
 const readScope = `{"mode":"read"}`
@@ -158,9 +167,9 @@ func TestRowsThatStartWorkersFollowTheTaskRules(t *testing.T) {
 	}
 }
 
-// An editor action has a profile without the tools for workers, so its rows
-// neither start a worker nor stop one of the same chat.
-func TestAnEditorActionWritesNoWorkers(t *testing.T) {
+// An editor action has a profile without the tools for workers and the plan, so
+// its rows change neither, also not those of the same chat.
+func TestAnEditorActionWritesNoWorkersAndNoPlan(t *testing.T) {
 	p := newProgramHost(t)
 	s := p.startsWorkers(t, insertsWorkers("path-explorer", readScope, "one"), wire.CreateSessionRequest{},
 		"  - category: tool\n    pattern: task\n    effect: allow\n  - category: tool\n    pattern: worker_cancel\n    effect: allow\n")
@@ -175,7 +184,10 @@ func TestAnEditorActionWritesNoWorkers(t *testing.T) {
 	}
 	for id, program := range map[string]string{
 		"start": insertsWorkers("path-explorer", readScope, "two"),
-		"stop":  `sqlite3 "$db/records.db" "UPDATE workers SET stop = 'requested' WHERE name = 'one'"`,
+		"stop":  recordsProgram("UPDATE workers SET stop = 'requested' WHERE name = 'one'"),
+		"plan":  recordsProgram("INSERT INTO plan(label) VALUES ('from the editor')"),
+		"done":  recordsProgram("UPDATE plan SET state = 'done' WHERE id = 1"),
+		"check": recordsProgram("INSERT INTO plan_checks(plan_id, kind, artifact_kind, artifact_identity, artifact_version, selector, expected) VALUES (1, 'suite', 'source_tree', 'tree', '1', './...', 'pass')"),
 	} {
 		p.models.use(s.session, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
 			Pattern:      "edit with " + id,
@@ -183,7 +195,7 @@ func TestAnEditorActionWritesNoWorkers(t *testing.T) {
 			FollowUpText: "Done.",
 		}}}))
 		_, err := s.h.Sessions.Manager.Submissions.Input(t.Context(), s.session, promptinput.Input{
-			TurnKind: turnkind.User, Text: "edit with " + id, ToolProfile: boundary.ToolProfile, WritePinGlobs: boundary.WritePins("notes.txt"),
+			TurnKind: turnkind.User, SubmissionID: testdbseed.InsertPromptReceipt(t, s.h.DB, s.session, string(store.TurnOriginUser)), Text: "edit with " + id, ToolProfile: boundary.ToolProfile, WritePinGlobs: boundary.WritePins("notes.txt"),
 		})
 		testutil.FailErr(t, id, err)
 		if got := s.toolTextOf(t, id); !strings.Contains(got, policycode.CommandRecordsReadOnly.String()) {
@@ -192,6 +204,9 @@ func TestAnEditorActionWritesNoWorkers(t *testing.T) {
 	}
 	if got := s.startedWorkers(t); !slices.Equal(got, []string{"one"}) {
 		t.Errorf("workers = %v, want only the one that the chat started", got)
+	}
+	if got := s.plan(t); !slices.Equal(got, []string{seededPlan}) {
+		t.Errorf("plan = %v, want the chat's own", got)
 	}
 }
 
@@ -260,10 +275,12 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 	const (
 		reserved = `SELECT path FROM call_reservations WHERE agent = (SELECT id FROM worker_jobs WHERE child_session_id = ?) ORDER BY path`
 		released = `SELECT 'one' WHERE NOT EXISTS (SELECT 1 FROM call_reservations WHERE agent = (SELECT id FROM worker_jobs WHERE child_session_id = ?) AND path = 'one')`
+		planned  = `SELECT label FROM session_progress_items WHERE session_id = ? AND label = 'one'`
 	)
 	cases := map[string]struct {
 		before, beforeTool, program, applied string
 		workerLeg                            bool
+		prepare                              func(*testing.T, *commandProgramSession)
 	}{
 		"workers.insert": {program: insertsWorkers("path-explorer", readScope, "one"), applied: started},
 		"workers.stop": {
@@ -282,6 +299,30 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 			beforeTool: "handoff_reserve",
 			program:    `sqlite3 "$db/records.db" "DELETE FROM path_reservations WHERE path = 'one'"`,
 			applied:    released,
+		},
+		"shared_findings.insert": {
+			workerLeg:  true,
+			before:     "cat -n notes.txt",
+			beforeTool: "command",
+			program:    recordsProgram("INSERT INTO shared_findings(summary, ref) VALUES ('one', 'notes.txt')"),
+			applied:    `SELECT summary FROM findings WHERE session_id = (SELECT root_session_id FROM sessions WHERE id = ?)`,
+		},
+		"plan.insert": {
+			program: recordsProgram("INSERT INTO plan(label) VALUES ('one')"),
+			applied: planned,
+		},
+		"plan.update": {
+			program: recordsProgram("UPDATE plan SET label = 'one' WHERE id = 1"),
+			applied: planned,
+		},
+		"plan_checks.insert": {
+			program: recordsProgram(recordRows["plan_checks.insert"].sql),
+			applied: `SELECT 'one' FROM event_log WHERE session_id = ? AND kind = 'objective_declared'`,
+		},
+		"result_acknowledgements.insert": {
+			prepare: func(t *testing.T, s *commandProgramSession) { s.helper(t, true) },
+			program: recordsProgram(recordRows["result_acknowledgements.insert"].sql),
+			applied: `SELECT 'one' FROM worker_result_dispositions d JOIN worker_results r ON r.id = d.result_id JOIN worker_jobs j ON j.id = r.worker_job_id WHERE j.parent_session_id = ? AND d.accounted_at IS NOT NULL`,
 		},
 	}
 	for _, relation := range recordrelations.All() {
@@ -342,6 +383,9 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 						s = p.startsWorkerLeg(t, first, rules)
 					} else {
 						s = p.startsWorkers(t, first, wire.CreateSessionRequest{}, rules)
+					}
+					if c.prepare != nil {
+						c.prepare(t, s)
 					}
 					if change.prepare != nil {
 						change.prepare(t, s)
@@ -580,4 +624,44 @@ func TestWorkerFocusApproval(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A command that has read records may still stop a worker or change how far it
+// runs ahead: neither value can carry what was read.
+func TestACommandReadsRecordsAndThenStopsAWorker(t *testing.T) {
+	const (
+		reads  = `SELECT id FROM tasks; SELECT brief FROM workers; SELECT name, outcome FROM workers; `
+		bounds = `UPDATE workers SET results_ahead = 3 WHERE name = 'helper'`
+		stops  = `UPDATE workers SET stop = 'requested' WHERE name = 'helper'`
+	)
+	stopped := func(t *testing.T, s *commandProgramSession, result string) {
+		t.Helper()
+		if got := s.column(t, `SELECT results_ahead || ' ' || EXISTS (SELECT 1 FROM worker_rounds r JOIN worker_stops s ON s.worker_job_id = r.job_id WHERE r.worker_id = workers.id) FROM workers WHERE session_id = ?`); !slices.Equal(got, []string{"3 1"}) {
+			t.Errorf("the worker is %v: %s", got, result)
+		}
+	}
+	t.Run("shell", func(t *testing.T) {
+		p := newProgramHost(t)
+		s := p.startsWorkers(t, recordsProgram(reads+bounds+"; "+stops), wire.CreateSessionRequest{}, "")
+		s.helper(t, false)
+		testutil.FailErr(t, "prompt", s.prompt(t.Context()))
+		stopped(t, s, s.toolText(t))
+	})
+	t.Run("python", func(t *testing.T) {
+		run, _ := newSecretSinkRun(t)
+		requirePythonHTTPRuntime(t, run)
+		s := &commandProgramSession{h: run.h, session: run.session}
+		s.coordinates(t)
+		s.helper(t, false)
+		results := runRecordSteps(t, run, recordScript(fmt.Sprintf(`import os, sqlite3
+con = sqlite3.connect(os.environ["db"] + "/records.db")
+for sql in %q.split(";")[:3]:
+    con.execute(sql).fetchall()
+for sql in (%q, %q):
+    con.execute("BEGIN")
+    con.execute(sql)
+    con.execute("COMMIT")
+`, reads, bounds, stops)))
+		stopped(t, s, results[0].Content)
+	})
 }

@@ -250,7 +250,7 @@ func (ev *sqlEvidence) CommitEvidenceToolOutput(ctx context.Context, sessionID, 
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := s.queries.WithTx(tx)
-	roots, err := sessionCitationRoots(ctx, qtx, sessionID, projectDir)
+	roots, err := sessionCitationRoots(ctx, s, qtx, sessionID, projectDir)
 	if err != nil {
 		return "", content, err
 	}

@@ -143,26 +143,12 @@ func resolveBoundStage(tokens []string) resolvedStage {
 	return resolvedStage{image: image, argv: argv}
 }
 
-// moreOptionsWithValue adds to the package execution catalog. There, env -S has
-// no place among the options to skip, because its value is a command.
-var moreOptionsWithValue = map[string][]string{
-	"sudo": {"-C", "-D", "-g", "-h", "-p", "-R", "-T", "-u", "--chdir", "--close-from", "--group", "--host",
-		"--prompt", "--role", "--type", "--user"},
-	"env":    {"-S", "--split-string"},
-	"stdbuf": {"-i", "-o", "-e"},
-	"xargs": {"--arg-file", "--delimiter", "--eof", "--max-args", "--max-chars", "--max-lines", "--max-procs",
-		"--replace"},
-}
-
 // optionsWithValue holds the options of each wrapper that take a value. The
 // engine does not start with a catalog that cannot be loaded.
 var optionsWithValue = sync.OnceValue(func() map[string][]string {
 	options, err := packageexec.WrapperValueFlags()
 	if err != nil {
-		return moreOptionsWithValue
-	}
-	for wrapper, more := range moreOptionsWithValue {
-		options[wrapper] = slices.Concat(options[wrapper], more)
+		return nil
 	}
 	return options
 })

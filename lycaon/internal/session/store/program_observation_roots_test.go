@@ -12,10 +12,14 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -218,6 +222,107 @@ func TestAnUnfinishedWriteKeepsItsFolderInEverySession(t *testing.T) {
 					}
 				}
 			}
+		})
+	}
+}
+
+// readHoldsOutsideContent reads token as the session does and reports whether the
+// record of it holds content from outside.
+func readHoldsOutsideContent(t *testing.T, sessions *Repositories, sessionID, projectDir, token string) bool {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"path": token, "content": "1|bytes\n", "offset": 1, "end_line": 1})
+	testutil.FailErr(t, "encode read", err)
+	handle, _, err := sessions.Evidence.CommitEvidenceToolOutput(t.Context(), sessionID, projectDir, "read", map[string]any{"path": token}, evidence.ToolOutput{Body: string(body)}, "", nil)
+	testutil.FailErr(t, "read "+token, err)
+	ledger, err := sessions.Evidence.LoadLedger(t.Context(), sessionID)
+	testutil.FailErr(t, "load ledger", err)
+	rec, ok := evidence.ResolveHandle(ledger, handle)
+	if !ok {
+		t.Fatalf("read record for %q missing", token)
+	}
+	return rec.UntrustedContent
+}
+
+// In a linked checkout every spelling of a file means the file of the checkout, for
+// the chat and for its worker. The file of the main checkout is another one.
+func TestALinkedCheckoutFindsItsFilesByAbsolutePath(t *testing.T) {
+	ctx := t.Context()
+	sessions, chat, main, _, _ := custodyRootsFixture(t)
+	gittestsetup.Enable()
+	gittest.Init(t, main)
+	checkout := filepath.Join(t.TempDir(), "checkout")
+	testutil.FailErr(t, "create checkout", os.MkdirAll(checkout, 0o755))
+	testutil.FailErr(t, "bind checkout", sessions.Sessions.PutWorktreeBinding(ctx, WorktreeBinding{
+		SessionID: chat.ID, ProjectID: testdbseed.DefaultProjectID, RepoID: "repo", Toplevel: fspath.CanonicalPath(main),
+		WorktreePath: checkout, Branch: "session/linked", BaseBranch: "main",
+	}))
+	worker, err := sessions.Sessions.CreateChild(ctx, chat, api.SpawnChildRequest{AgentType: "implementer"})
+	testutil.FailErr(t, "create worker", err)
+	for _, session := range []string{chat.ID, worker.ID} {
+		_, err := sessions.Evidence.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: session}, evidence.ProgramHTTPProvenance{
+			ProgramID: "program:" + session, Origins: []evidence.FileOrigin{{File: inFolder("page.txt"), External: true, URLs: []string{}}},
+		})
+		testutil.FailErr(t, "record the origin", err)
+		for token, want := range map[string]bool{
+			"page.txt": true, filepath.Join(checkout, "page.txt"): true,
+			filepath.Join(main, "page.txt"): false, filepath.Join(checkout, "own.txt"): false,
+		} {
+			if got := readHoldsOutsideContent(t, sessions, session, checkout, token); got != want {
+				t.Errorf("chat %t, %s: outside content %t, want %t", session == chat.ID, token, got, want)
+			}
+		}
+	}
+}
+
+// A worker that writes into a folder of its chat names it by absolute path. The chat
+// finds the file by its address too, and its own later replacement counts.
+func TestAChatFindsWhatItsWorkerWroteIntoItsFolders(t *testing.T) {
+	for area, under := range map[string]func(string, string) string{
+		"@scratch": enginepaths.SessionScratchUnder, "@output": enginepaths.SessionOutputUnder,
+	} {
+		t.Run(area, func(t *testing.T) {
+			ctx := t.Context()
+			sessions, chat, folder, _, _ := custodyRootsFixture(t)
+			worker, err := sessions.Sessions.CreateChild(ctx, chat, api.SpawnChildRequest{AgentType: "implementer"})
+			testutil.FailErr(t, "create worker", err)
+			name, found, err := sessions.Sessions.NameFor(ctx, chat.ID)
+			if err != nil || !found || name == "" {
+				t.Fatalf("folder name of the chat = %q, %t, %v", name, found, err)
+			}
+			abs := filepath.Join(under(fspath.CanonicalPath(filepath.Dir(folder)), name), "page.txt")
+			target := evidence.ProgramProvenanceTarget{SessionID: worker.ID, ChatSessionID: chat.ID}
+			change := evidence.ProgramHTTPProvenance{DirectWriteID: "save", Tool: "python", Origins: []evidence.FileOrigin{
+				{File: evidence.FileOutside(abs), External: true, URLs: []string{}},
+			}}
+			own := evidence.FileInSession(chat.ID, area+"/page.txt", abs)
+			check := func(phase string, want bool) {
+				t.Helper()
+				origins, err := sessions.Evidence.ExternalCustody(ctx, chat.ID, "")
+				testutil.FailErr(t, "read origins", err)
+				for _, file := range []evidence.OriginFile{own, evidence.FileOutside(abs)} {
+					if got := origins.Of(file, nil).Held; got != want {
+						t.Errorf("%s: %+v outside content %t, want %t", phase, file, got, want)
+					}
+				}
+				if origins.Of(evidence.FileInSession(chat.ID, area+"/other.txt", ""), nil).Held {
+					t.Errorf("%s: another file holds outside content", phase)
+				}
+				for _, token := range []string{area + "/page.txt", abs} {
+					if got := readHoldsOutsideContent(t, sessions, chat.ID, folder, token); got != want {
+						t.Errorf("%s: reading %s gives outside content %t, want %t", phase, token, got, want)
+					}
+				}
+			}
+			testutil.FailErr(t, "announce", sessions.Evidence.RecordProgramPublicationFallback(ctx, target, change))
+			check("announced", true)
+			_, err = sessions.Evidence.CommitProgramHTTPProvenance(ctx, target, change)
+			testutil.FailErr(t, "record", err)
+			check("recorded", true)
+			_, err = sessions.Evidence.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chat.ID}, evidence.ProgramHTTPProvenance{
+				DirectWriteID: "replace", Tool: "python", Origins: []evidence.FileOrigin{{File: own, URLs: []string{}}},
+			})
+			testutil.FailErr(t, "replace", err)
+			check("replaced", false)
 		})
 	}
 }

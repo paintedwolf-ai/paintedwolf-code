@@ -1,25 +1,22 @@
 package progress
 
 import (
-	"github.com/lycaon/lycaon/internal/policycode"
-	"slices"
-	"strconv"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 type rowEditOutcome struct {
-	rows       []Row
-	nextSeq    uint64
+	plan       plan
 	addedIDs   []string
 	removedIDs []string
 }
 
 func applyRowMutation(before Snapshot, m Mutation, basis PreparedProgressBasis) (rowEditOutcome, error) {
-	seq := before.NextItemSeq()
+	next := before.plan()
 	if !m.HasRowEdits() {
 		return rowEditOutcome{
-			rows:       slices.Clone(before.Rows),
-			nextSeq:    seq,
+			plan:       next,
 			addedIDs:   []string{},
 			removedIDs: []string{},
 		}, nil
@@ -38,8 +35,7 @@ func applyRowMutation(before Snapshot, m Mutation, basis PreparedProgressBasis) 
 		}
 		after = make([]Row, len(m.Replace))
 		for i, spec := range m.Replace {
-			id := "p" + strconv.FormatUint(seq, 10)
-			seq++
+			id := next.takeItemID()
 			state := strings.TrimSpace(spec.State)
 			if state == "" {
 				state = ProgressStatePending
@@ -78,8 +74,7 @@ func applyRowMutation(before Snapshot, m Mutation, basis PreparedProgressBasis) 
 		var defaultTail []Row
 		afterAnchor := make(map[string][]Row)
 		for _, spec := range m.Add {
-			id := "p" + strconv.FormatUint(seq, 10)
-			seq++
+			id := next.takeItemID()
 			state := strings.TrimSpace(spec.State)
 			if state == "" {
 				state = ProgressStatePending
@@ -113,30 +108,8 @@ func applyRowMutation(before Snapshot, m Mutation, basis PreparedProgressBasis) 
 		}
 	}
 
-	if len(after) > MaxAuthorProgressRows {
-		return rowEditOutcome{}, &MutationRejection{
-			Code: policycode.ProgressTooManyRows,
-			Data: map[string]any{"row_count": len(after), "max_rows": MaxAuthorProgressRows},
-		}
-	}
-	if len(before.Rows) == 0 && len(after) > 0 && OpenStepCount(after) == 0 {
-		return rowEditOutcome{}, &MutationRejection{
-			Code: policycode.ProgressNoOpenStep,
-			Data: map[string]any{},
-		}
-	}
-	if label, found := FirstPendingAfterOptional(after); found {
-		return rowEditOutcome{}, &MutationRejection{
-			Code: policycode.ProgressPendingAfterOptional,
-			Data: map[string]any{"label": PreviewLabel(label)},
-		}
-	}
-	return rowEditOutcome{
-		rows:       after,
-		nextSeq:    seq,
-		addedIDs:   addedIDs,
-		removedIDs: removedIDs,
-	}, nil
+	next.rows = after
+	return rowEditOutcome{plan: next, addedIDs: addedIDs, removedIDs: removedIDs}, nil
 }
 
 func checkTargetsAndBasis(before Snapshot, m Mutation, basis PreparedProgressBasis) error {

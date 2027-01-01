@@ -26,3 +26,15 @@ func CommandName(pid int) (string, bool) {
 	}
 	return record.Command, record.Command != ""
 }
+
+// ParentPID is the kernel-recorded parent of pid.
+func ParentPID(pid int) (int, bool) {
+	if pid <= 0 {
+		return 0, false
+	}
+	record, err := readLinuxStat(pid)
+	if err != nil {
+		return 0, false
+	}
+	return record.ParentPID, true
+}

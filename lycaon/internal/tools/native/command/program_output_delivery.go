@@ -168,7 +168,7 @@ func buildProgramOutcome(programID string, projection invocation.ProgramProjecti
 	var settledProcesses int
 	if run.tc.Effects.Out != nil {
 		run.tc.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
-			settledProcesses = o.Facts.Confine.SettledProcesses
+			settledProcesses = o.Facts.Confine.Settled.Count
 		})
 	}
 	out, err := projectProgramOutcome(programID, projection)

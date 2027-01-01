@@ -7,16 +7,17 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"os"
 	"os/exec"
+	"slices"
 	"sync"
 	"syscall"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // helperRefusalFDArg is the refusal pipe this helper was given, or -1.
@@ -141,56 +142,57 @@ func bindSettlePipe(cmd *exec.Cmd, pipe *settlementPipe) func() {
 
 const settledCountUnavailable uint32 = 0xffffffff
 
-// SettledProcesses reads the count of live processes the Linux launch helper
+// SettledProcesses reads the live processes the Linux launch helper
 // ended when the launch's PID namespace tore down. Call only after cmd.Wait
 // returns so every child copy of the write end is closed.
-func SettledProcesses(cmd *exec.Cmd) int {
+func SettledProcesses(cmd *exec.Cmd) osprocess.Ended {
 	if cmd == nil {
-		return 0
+		return osprocess.Ended{}
 	}
 	raw, ok := settlePipes.LoadAndDelete(cmd)
 	if !ok {
-		return 0
+		return osprocess.Ended{}
 	}
 	pipe := raw.(*settlementPipe)
-	var count int
+	var ended osprocess.Ended
 	pipe.once.Do(func() {
 		if pipe.write != nil {
 			_ = pipe.write.Close()
 		}
 		if pipe.read != nil {
-			var buf [4]byte
-			if _, err := io.ReadFull(pipe.read, buf[:]); err == nil {
+			var buf [maxSettlement]byte // written at once, so read at once
+			if n, err := pipe.read.Read(buf[:]); err == nil && n >= 4 {
 				value := binary.LittleEndian.Uint32(buf[:])
 				if value == settledCountUnavailable {
 					slog.Warn("confined launch settled process count unavailable", "component", "sandbox")
 				} else {
-					count = int(value)
+					ended = osprocess.Ended{Count: int(value), Names: linuxsandbox.SplitNames(buf[4:n])}
 				}
 			}
 			_ = pipe.read.Close()
 		}
 	})
-	return count
+	return ended
 }
 
-func writeSettlement(fd, count, code int, sig syscall.Signal) {
+// maxSettlement is what one atomic pipe write can hold.
+const maxSettlement = 4096
+
+func writeSettlement(fd int, ended osprocess.Ended, code int, sig syscall.Signal) {
 	if fd < 0 {
 		return
 	}
 	syscall.CloseOnExec(fd)
 	f := os.NewFile(uintptr(fd), "settle-report")
 	defer func() { _ = f.Close() }()
-	var value uint32
-	if count < 0 {
-		value = settledCountUnavailable
-	} else {
-		value = uint32(count) // #nosec G115 -- count >= 0
+	value := settledCountUnavailable
+	if ended.Count >= 0 {
+		value = uint32(ended.Count) // #nosec G115 -- count >= 0
 	}
-	var buf [6]byte
-	binary.LittleEndian.PutUint32(buf[:], value)
+	buf := make([]byte, 6, maxSettlement)
+	binary.LittleEndian.PutUint32(buf, value)
 	buf[4], buf[5] = byte(code), byte(sig) // #nosec G115 -- the kernel supplies an eight-bit status and a signal in 0..64
-	_, _ = f.Write(buf[:])
+	_, _ = f.Write(append(buf, linuxsandbox.JoinNames(ended.Names)...))
 }
 
 // ReportsSettlement identifies the launch by the host's pipe binding. A
@@ -202,7 +204,7 @@ func ReportsSettlement(cmd *exec.Cmd) bool {
 
 // RelaySettlement lets the supervisor distinguish the sandboxed target's
 // exit from a later signal to its helper. Only the helper holds the writer.
-// The engine still receives the count through its original pipe.
+// The engine still receives what was ended through its original pipe.
 func RelaySettlement(cmd *exec.Cmd) (func(int, syscall.Signal) (int, syscall.Signal), error) {
 	const slot = helperSettleFD - helperProfileFD
 	if !IsHelperInvocation(cmd.Args) || len(cmd.ExtraFiles) <= slot || cmd.ExtraFiles[slot] == nil {
@@ -222,12 +224,12 @@ func RelaySettlement(cmd *exec.Cmd) (func(int, syscall.Signal) (int, syscall.Sig
 		}()
 		// An incomplete stop can leave the helper alive. Never wait for
 		// its writer. A complete frame fits in one atomic pipe write.
-		var frame [6]byte
+		var frame [maxSettlement]byte
 		n, err := unix.Read(ends[0], frame[:])
-		if err != nil || n != len(frame) {
+		if err != nil || n < 6 {
 			return code, sig
 		}
-		_, _ = engine.Write(frame[:4])
+		_, _ = engine.Write(append(slices.Clone(frame[:4]), frame[6:n]...))
 		return int(frame[4]), syscall.Signal(frame[5])
 	}, nil
 }

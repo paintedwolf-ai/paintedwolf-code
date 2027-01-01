@@ -166,6 +166,30 @@ func TestSQLLifecycleMutationsRefuseBusyProjectInsideTransaction(t *testing.T) {
 	}
 }
 
+// A result waits for the folders it was made in, so neither they nor the one that
+// comes first change before it has landed or is given up.
+func TestProjectFoldersStayWhileAResultWaits(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "roots-result.db")
+	reg := project.NewSQLRegistry(sqlDB)
+	p, err := reg.Create(ctx, project.CreateParams{Roots: []project.AttachRootParams{{Path: t.TempDir()}, {Path: t.TempDir()}}})
+	testutil.FailErr(t, "create project", err)
+	_, err = sqlDB.ExecContext(ctx, `
+		INSERT INTO worker_jobs (id, project_id, agent_type, status, merge_status, prompt, brief, created_at)
+		VALUES ('finished', ?, 'implementer', 'complete', 'pending', 'fixture', 'fixture', '2026-01-01T00:00:00Z')
+	`, p.ID)
+	testutil.FailErr(t, "insert waiting result", err)
+	primary := true
+	for _, waiting := range []string{"pending", "applying", "rebasing", "rejected"} {
+		_, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET merge_status = ?`, waiting)
+		testutil.FailErr(t, "set state", err)
+		_, err = reg.PatchRoot(ctx, p.ID, p.Roots[1].ID, project.PatchRootParams{IsPrimary: &primary})
+		if ended := waiting == "rejected"; ended && err != nil || !ended && !errors.Is(err, project.ErrProjectBusy) {
+			t.Errorf("%s: change the first folder = %v", waiting, err)
+		}
+	}
+}
+
 func TestSQLLifecycleMutationsProtectUnsavedEditorText(t *testing.T) {
 	for name, unsaved := range map[string]func(*editordoc.Document){
 		"typed text": func(d *editordoc.Document) { d.Draft, d.Dirty = "unsaved", true },
