@@ -236,10 +236,12 @@ func renderReachBoundGuidance(
 		{"recall/body-missing", map[string]any{"handle": readHandle1, "message_id": "m-1", "after_ord": 1, "through_ord": 2}},
 		{"recall/history-continuation", map[string]any{"after_ord": 5, "through_ord": 10}},
 		{"recall/record-request", map[string]any{"message_id": "m-1", "after_ord": 1, "through_ord": 2}},
-		{"utility/command-output-omitted", map[string]any{"complete": true, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"complete": true, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": recordrelations.ReadRowCommand(readRelation, "worker-1", int64(5))}},
-		{"utility/command-output-omitted", map[string]any{"complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": recordrelations.ReadRowCommand(readRelation, "worker-1", int64(5))}},
+	}
+	for _, data := range commandOutputOmissions(readRelation) {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{guidance.UtilityCommandOutputOmittedRef, data})
 	}
 	for _, reason := range []string{"storage_full", "too_large", "write_failed"} {
 		cases = append(cases, struct {
@@ -716,4 +718,26 @@ func progressReceiptStates() []progress.UpdateReceipt {
 		}
 	}
 	return out
+}
+
+// commandOutputOmissions crosses what a command result leaves out: whole lines,
+// parts of one or two lines, or both, of a complete or an incomplete capture,
+// with and without a message that is cut.
+func commandOutputOmissions(readRelation recordrelations.Relation) []map[string]any {
+	var states []map[string]any
+	for _, complete := range []bool{true, false} {
+		for _, readCommand := range []string{"", recordrelations.ReadRowCommand(readRelation, "worker-1", int64(5))} {
+			for _, omitted := range []struct {
+				lines string
+				cut   []int
+			}{{"200", nil}, {"199", []int{101}}, {"199", []int{300}}, {"198", []int{101, 300}}, {"0", []int{101}}, {"0", []int{101, 102}}} {
+				states = append(states, map[string]any{
+					"complete": complete, "omitted_lines": omitted.lines, "omitted_size": "8,192 bytes", "cut_lines": omitted.cut, "only_cut_lines": omitted.lines == "0",
+					"total_lines": 400, "total_bytes": int64(16384), "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"",
+					"next_line": 101, "end_line": 200, "next_byte": int64(4097), "read_bytes": int64(8192), "read_command": readCommand,
+				})
+			}
+		}
+	}
+	return states
 }

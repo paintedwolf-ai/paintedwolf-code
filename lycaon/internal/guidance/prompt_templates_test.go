@@ -92,14 +92,17 @@ func TestRenderCommandOutputOmittedPairedWitnesses(t *testing.T) {
 	})
 	withoutCommand := promptstest.StockToolReach(t, "recall")
 
-	pos, err := RenderCommandOutputOmitted(t.Context(), sedAdmitted, "4,182", "184 KB", "$output/prog.stdout", 251, 400, 5000, 200000, true, "")
+	omission := func(path string) CommandOutputOmission {
+		return CommandOutputOmission{Lines: 4182, Bytes: 184000, OutputPath: path, Complete: true, TotalLines: 5000, TotalBytes: 200000, NextLine: 251, EndLine: 400}
+	}
+	pos, err := RenderCommandOutputOmitted(t.Context(), sedAdmitted, omission("$output/prog.stdout"))
 	testutil.FailErr(t, "render with sed admitted", err)
 	if !strings.Contains(pos, `(sed -n '251,400p' "$output/prog.stdout")`) {
 		t.Fatalf("positive witness missing sed command hint: %q", pos)
 	}
 
 	quotedPath := "$output/my file's.stdout"
-	quotedOut, err := RenderCommandOutputOmitted(t.Context(), sedAdmitted, "4,182", "184 KB", quotedPath, 251, 400, 5000, 200000, true, "")
+	quotedOut, err := RenderCommandOutputOmitted(t.Context(), sedAdmitted, omission(quotedPath))
 	testutil.FailErr(t, "render quoted path", err)
 	if !strings.Contains(quotedOut, quotedPath) {
 		t.Fatalf("quoted witness lost raw saved path: %q", quotedOut)
@@ -114,7 +117,7 @@ func TestRenderCommandOutputOmittedPairedWitnesses(t *testing.T) {
 		"narrowed no command": narrowedNoCommand,
 		"without command":     withoutCommand,
 	} {
-		neg, err := RenderCommandOutputOmitted(t.Context(), req, "4,182", "184 KB", quotedPath, 251, 400, 5000, 200000, true, "")
+		neg, err := RenderCommandOutputOmitted(t.Context(), req, omission(quotedPath))
 		testutil.FailErr(t, "render "+label, err)
 		if strings.Contains(neg, "sed -n") {
 			t.Fatalf("%s witness leaked sed command hint: %q", label, neg)

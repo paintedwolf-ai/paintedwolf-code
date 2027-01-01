@@ -178,18 +178,22 @@ func TestWindowStreamOutputQuotesPathAndFollowsConcreteSedReach(t *testing.T) {
 	}
 }
 
-func TestOutputWindowDoesNotSplitLongLinesAndNamesIncompleteCopy(t *testing.T) {
+// A long line beside a whole one shows what fits of it, is said to be cut, and
+// offers a read that works inside a line.
+func TestOutputWindowShowsPartOfALongLine(t *testing.T) {
 	data := strings.Repeat("x", 20000) + "\nsummary\n"
+	reach := promptstest.StockToolReach(t, toolreach.ProgramTool)
 	sample, err := Read(strings.NewReader(data), 12<<10)
 	testutil.FailErr(t, "sample long line", err)
-	rendered, window, parts, err := sample.Window(t.Context(), sedDeliveryReach(t), Stream{Name: "stdout", Ref: "output:fixture", Path: "$output/fixture.stdout", Complete: false})
+	rendered, window, parts, err := sample.Window(t.Context(), reach, Stream{Name: "stdout", Ref: "output:fixture", Path: "$output/fixture.stdout", Complete: false})
 	testutil.FailErr(t, "render long line", err)
-	if window.HeadEndByte != 0 || window.TailStartLine != 2 || window.OmittedLines != 1 || window.Complete || !strings.HasSuffix(rendered, "summary\n") || strings.Contains(rendered, "full output:") {
+	want := strings.Repeat("x", 6144) + "\n... 7,721 bytes omitted from line 1 of saved 2 lines (20009 bytes); saved output is incomplete: $output/fixture.stdout (tail -c +6145 \"$output/fixture.stdout\" | head -c 7721) ...\n" + data[20009-6144:]
+	if rendered != want || window.HeadEndByte != 6144 || window.HeadEndLine != 0 || window.TailStartLine != 2 || window.OmittedLines != 1 || window.Complete {
 		t.Fatalf("window=%+v rendered=%q", window, rendered)
 	}
 	for _, part := range parts {
-		if strings.Contains(string(part.Data), "x") {
-			t.Fatal("partial source line delivered")
+		if strings.Contains(string(part.WholeLines().Data), "x") {
+			t.Fatal("a line shown in part counts as whole")
 		}
 	}
 }
@@ -310,6 +314,9 @@ func TestWindowsDescribeAResultCutAgain(t *testing.T) {
 		"one line":               strings.Repeat("0123456789", 3000),
 		"a long first line":      strings.Repeat("x", 20000) + "\n" + numbered(2, 1500, "line %d\n"),
 		"a long last line":       numbered(1, 1500, "line %d\n") + strings.Repeat("x", 20000),
+		"a long line between":    numbered(1, 500, "line %d\n") + strings.Repeat("x", 90000) + "\n" + numbered(502, 900, "line %d\n"),
+		"two long lines":         strings.Repeat("x", 50000) + "\n" + strings.Repeat("y", 50000) + "\n",
+		"one line of records":    "[" + strings.Repeat(`{"name":"界","size":12},`, 4000) + "{}]\n",
 		"empty lines":            strings.Repeat("\n", 20000),
 		"bytes that are no text": strings.Repeat("\xff\xfe ok\n", 4000),
 	}
@@ -322,6 +329,7 @@ func TestWindowsDescribeAResultCutAgain(t *testing.T) {
 						testutil.FailErr(t, "sample", err)
 						stdout, window, _, err := sample.Window(t.Context(), reach, Stream{Name: evidence.StreamStdout, Path: "$output/prog-1.stdout", Complete: ended})
 						testutil.FailErr(t, "window", err)
+						describesDelivered(t, stream, stdout, window)
 						raw, err := json.Marshal(map[string]any{"program_id": "prog-1", "state": api.CommandProgramStateCompleted, "status": 0, "stdout": stdout, "stderr": "",
 							"outputs": []api.CommandProgramOutputWindow{window}})
 						testutil.FailErr(t, "encode outcome", err)
@@ -337,6 +345,38 @@ func TestWindowsDescribeAResultCutAgain(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// describesDelivered checks the first cut: the ends of the stream around a
+// notice, at least half of the room used, and a notice that says a line is cut
+// exactly when one is.
+func describesDelivered(t *testing.T, stream, stdout string, window api.CommandProgramOutputWindow) {
+	t.Helper()
+	if window.OmittedBytes == 0 {
+		if !strings.HasPrefix(stdout, stream) {
+			t.Fatal("an output that fits is not shown whole")
+		}
+		return
+	}
+	head, tail := stream[:window.HeadEndByte], stream[window.TailStartByte:]
+	notice, ok := strings.CutPrefix(stdout, head)
+	notice, tailOK := strings.CutSuffix(notice, tail)
+	if !ok || !tailOK || window.OmittedBytes != window.TailStartByte-window.HeadEndByte {
+		t.Fatalf("window %+v does not describe %q", window, stdout)
+	}
+	if shown := len(head) + len(tail); shown > window.InlineBudgetBytes || shown < window.InlineBudgetBytes/2-8 {
+		t.Fatalf("%d bytes shown in a room of %d", shown, window.InlineBudgetBytes)
+	}
+	printed := strings.SplitAfter(stream, "\n")
+	headWhole := strings.Join(printed[:window.HeadEndLine], "")
+	tailWhole := strings.Join(printed[window.TailStartLine-1:], "")
+	if !strings.HasPrefix(head, headWhole) || !strings.HasSuffix(tail, tailWhole) || window.OmittedLines != window.TailStartLine-window.HeadEndLine-1 {
+		t.Fatalf("lines in %+v", window)
+	}
+	cut := len(head) > len(headWhole) || len(tail) > len(tailWhole)
+	if stated := strings.Contains(notice, "omitted from line") || strings.Contains(notice, "and part of line"); stated != cut {
+		t.Fatalf("a line is cut: %v, notice %q", cut, notice)
 	}
 }
 

@@ -476,6 +476,8 @@ func (r *ProgramRuntime) recordProgramStreamDelivery(ctx context.Context, run *p
 	defer resolved.Close()
 	creditedRecords := map[string]bool{}
 	for _, part := range output.ranges {
+		// A line shown in part is no evidence of the line.
+		part = part.WholeLines()
 		r.commitStreamSourceDeliveries(ctx, run, program, window.Ref, part.Data, resolved.Mappings, [][2]int64{{part.Start, part.Start + int64(len(part.Data))}}, creditedRecords)
 	}
 	if window.Stream == "stdout" {

@@ -55,12 +55,18 @@ func shortenStream(text string, window api.CommandProgramOutputWindow, maxBytes 
 	}
 	mark := runeclamp.Marker + "\n"
 	room := max(0, maxBytes-len(mark))
+	tailBytes := len(tail)
 	head = runeclamp.CutBytes(head, max(room/2, room-len(tail)))
 	tail = runeclamp.CutBytesTail(tail, room-len(head))
 	// A tail that starts a line gets lines of its own. Otherwise its first line
 	// is a fragment and shares the line of the mark.
 	whole := tail
-	if start := len(source) - len(tail); start == 0 || source[start-1] != '\n' {
+	start := len(source) - len(tail)
+	startsLine := start > 0 && source[start-1] == '\n'
+	if window.OmittedBytes > 0 && len(tail) == tailBytes {
+		startsLine = textfile.CountLines(tail) == window.TotalLines-window.TailStartLine+1
+	}
+	if !startsLine {
 		mark = runeclamp.Marker
 		_, whole, _ = strings.Cut(tail, "\n")
 	}
