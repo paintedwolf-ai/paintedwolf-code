@@ -227,19 +227,12 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.deps.Sessions.Decisions = decisions.NewSQL(r.deps.Storage.Database)
 	r.deps.Sessions.Manager.SetDecisionStore(r.deps.Sessions.Decisions)
 	shown := workerroster.NewShownQuestions()
-	r.AnswerDecision = &worker.AnswerDecisionService{
+	r.DecisionAnswers = &worker.DecisionAnswerRows{
+		Database:  r.deps.Storage.Database,
 		Queue:     r.deps.Workers.Queue,
-		Tasks:     r.deps.Workers.Tasks,
 		Decisions: r.deps.Sessions.Decisions,
 		Resolver:  worker.NewSQLDecisionResolver(r.deps.Storage.Sessions, r.deps.Workers.Queue),
-		Reject:    r.deps.Execution.Rejections,
 		Shown:     shown,
-	}
-	if err := native.RegisterRequestDecisionTool(r.deps.Execution.Host.Registry, workertools.RequestDecisionDeps{
-		Recorder:  r.deps.Sessions.Decisions,
-		Artifacts: r.Visual,
-	}); err != nil {
-		return fmt.Errorf("request_decision tool: %w", err)
 	}
 	r.Calls = call.NewSQLManager(r.deps.Storage.Database)
 	r.deps.Sessions.Manager.Workers.Workspaces.SetCalls(r.Calls)

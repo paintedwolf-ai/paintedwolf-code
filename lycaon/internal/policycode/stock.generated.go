@@ -20,7 +20,6 @@ var stock = map[string]Code{
 	"ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN":           {"ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN", api.ToolResultUiVisibilityBenign},
 	"ASK_USER_MID_BATCH":                               {"ASK_USER_MID_BATCH", api.ToolResultUiVisibilityBenign},
 	"ASK_USER_NO_ACTIVE_RUN":                           {"ASK_USER_NO_ACTIVE_RUN", api.ToolResultUiVisibilityBenign},
-	"ASK_USER_OPERATION_CONFLICT":                      {"ASK_USER_OPERATION_CONFLICT", api.ToolResultUiVisibilityBenign},
 	"ASK_USER_OPTIONS_FORBIDDEN":                       {"ASK_USER_OPTIONS_FORBIDDEN", api.ToolResultUiVisibilityBenign},
 	"ASK_USER_OPTIONS_REQUIRED":                        {"ASK_USER_OPTIONS_REQUIRED", api.ToolResultUiVisibilityBenign},
 	"ASK_USER_OPTIONS_TOO_MANY":                        {"ASK_USER_OPTIONS_TOO_MANY", api.ToolResultUiVisibilityBenign},

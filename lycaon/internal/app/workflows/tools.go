@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -16,8 +15,8 @@ import (
 	workflowstatetools "github.com/lycaon/lycaon/internal/workflow/statetools"
 )
 
-// RegisterTools registers state_start, compose, ask_user, advance, transition, fanout, and verdict tools.
-func (r *Runtime) RegisterTools(reg *tools.DefaultRegistry, boundary *sandbox.Boundary, sessions sessionstore.SessionRepository, surfaceGate *settings.ProjectSurfaceGate) error {
+// RegisterTools registers state_start, compose, advance, transition, fanout, and verdict tools.
+func (r *Runtime) RegisterTools(reg *tools.DefaultRegistry, sessions sessionstore.SessionRepository, surfaceGate *settings.ProjectSurfaceGate) error {
 	if err := workflowstatetools.RegisterStateTools(reg, workflowstatetools.StateToolDeps{
 		Resolver: &r.Manager.Resolver,
 		Starts:   r.Manager.Starts,
@@ -47,9 +46,6 @@ func (r *Runtime) RegisterTools(reg *tools.DefaultRegistry, boundary *sandbox.Bo
 	}
 	if err := workflow.RegisterPersistTool(reg, r.Persister); err != nil {
 		return fmt.Errorf("workflow_persist tool: %w", err)
-	}
-	if err := workflowinputs.RegisterAskUserTool(reg, r.Manager.Asks, boundary); err != nil {
-		return fmt.Errorf("ask_user tool: %w", err)
 	}
 	if err := workflowphases.RegisterAdvanceTool(reg, r.Manager.Phases); err != nil {
 		return fmt.Errorf("workflow_advance tool: %w", err)

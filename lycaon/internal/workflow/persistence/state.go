@@ -22,6 +22,45 @@ type State struct {
 }
 
 func (s *State) UpdateVars(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any) error {
+	tx, err := s.transactions.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	err = s.updateVarsTx(ctx, tx, run, projectDir, vars, tx.Commit)
+	if errors.Is(err, errVarsMoved) {
+		_ = tx.Rollback()
+		return s.transactions.revisionConflict(ctx, run.ID, run.Revision)
+	}
+	if err != nil {
+		return err
+	}
+	s.transactions.outbox.Notify()
+	return nil
+}
+
+// ActiveVarsTx is ActiveStateInTx.
+func (s *State) ActiveVarsTx(ctx context.Context, tx *sql.Tx, sessionID string) (*api.WorkflowRun, map[string]any, error) {
+	return ActiveStateInTx(ctx, tx, sessionID)
+}
+
+// UpdateVarsTx is UpdateVars inside the caller's transaction. Its event is
+// delivered once the caller commits and wakes the outbox.
+func (s *State) UpdateVarsTx(ctx context.Context, tx *sql.Tx, run *api.WorkflowRun, vars map[string]any) error {
+	if run == nil {
+		return fmt.Errorf("workflow run required")
+	}
+	stored, err := db.New(tx).GetWorkflowRun(ctx, run.ID)
+	if err != nil {
+		return err
+	}
+	return s.updateVarsTx(ctx, tx, run, stored.ProjectDir, vars, func() error { return nil })
+}
+
+var errVarsMoved = errors.New("the run has another revision")
+
+// updateVarsTx stores vars and gives run its new revision once commit succeeds.
+func (s *State) updateVarsTx(ctx context.Context, tx *sql.Tx, run *api.WorkflowRun, projectDir string, vars map[string]any, commit func() error) error {
 	if run == nil {
 		return fmt.Errorf("workflow run required")
 	}
@@ -32,11 +71,6 @@ func (s *State) UpdateVars(ctx context.Context, run *api.WorkflowRun, projectDir
 	if err != nil {
 		return err
 	}
-	tx, err := s.transactions.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
 	now := time.Now().UTC()
 	n, err := db.New(tx).UpdateWorkflowRunVars(ctx, db.UpdateWorkflowRunVarsParams{
 		ProjectDir: projectDir,
@@ -49,8 +83,7 @@ func (s *State) UpdateVars(ctx context.Context, run *api.WorkflowRun, projectDir
 		return err
 	}
 	if n == 0 {
-		_ = tx.Rollback()
-		return s.transactions.revisionConflict(ctx, run.ID, run.Revision)
+		return errVarsMoved
 	}
 	next := *run
 	next.Revision++
@@ -58,11 +91,10 @@ func (s *State) UpdateVars(ctx context.Context, run *api.WorkflowRun, projectDir
 	if err := s.transactions.enqueueRunTx(ctx, tx, &next, api.WorkflowEventKindRunUpdated, ""); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := commit(); err != nil {
 		return err
 	}
 	*run = next
-	s.transactions.outbox.Notify()
 	return nil
 }
 

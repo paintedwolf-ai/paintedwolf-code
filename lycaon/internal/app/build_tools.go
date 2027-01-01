@@ -249,11 +249,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	if err := worker.RegisterTaskTool(b.execution.Host.Registry, taskDeps); err != nil {
 		return fmt.Errorf("task tool: %w", err)
 	}
-	if err := worker.RegisterAnswerDecisionTool(b.execution.Host.Registry, worker.AnswerDecisionToolDeps{
-		Answer: b.boards.AnswerDecision, Workers: workerOps,
-	}); err != nil {
-		return fmt.Errorf("answer_decision tool: %w", err)
-	}
+	b.boards.DecisionAnswers.Workers = workerOps
 	if err := worker.RegisterWorkerTools(b.execution.Host.Registry, worker.WorkerToolDeps{
 		Lanes: lanes, Ops: workerOps, Queue: b.workerRuntime.Queue, Tasks: b.workerRuntime.Tasks, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, Workflow: b.workflows.Manager.Fanout, ComposePrompt: b.composeWorkerAssignment,
 	}); err != nil {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,6 +28,8 @@ type ReleasedCall struct {
 	// Columns and Where map a column to its argument.
 	Columns map[string]string `yaml:"columns,omitempty"`
 	Where   map[string]string `yaml:"where,omitempty"`
+	// Expressions give a column as SQL, with {argument} for a value of the call.
+	Expressions map[string]string `yaml:"expressions,omitempty"`
 }
 
 // CallStatement is the SQL that does what a call of a released tool asked for.
@@ -183,6 +186,14 @@ func (op WriteOperation) callStatement(r Relation, call ReleasedCall, args map[s
 			columns, values = append(columns, column), append(values, SQLText(fixed))
 			continue
 		}
+		if expression := call.Expressions[column]; expression != "" {
+			value, ok := fillExpression(expression, args, used)
+			if !ok {
+				return "", false
+			}
+			columns, values = append(columns, column), append(values, value)
+			continue
+		}
 		argument := column
 		if renamed := call.Columns[column]; renamed != "" {
 			argument = renamed
@@ -235,6 +246,24 @@ func (call ReleasedCall) rowName(shape ColumnShape, value any) string {
 		}
 	}
 	return sqlValue(shape, value)
+}
+
+var expressionArgument = regexp.MustCompile(`\{([a-z_]+)\}`)
+
+// fillExpression puts the call's arguments into expression as SQL values. It
+// reports false when the call lacks one.
+func fillExpression(expression string, args map[string]any, used map[string]bool) (string, bool) {
+	whole := true
+	filled := expressionArgument.ReplaceAllStringFunc(expression, func(match string) string {
+		argument := match[1 : len(match)-1]
+		if args[argument] == nil {
+			whole = false
+			return match
+		}
+		used[argument] = true
+		return sqlValue(ShapeText, args[argument])
+	})
+	return filled, whole
 }
 
 func (op WriteOperation) hasForm(kind WriteFormKind) bool {
@@ -325,7 +354,7 @@ func (op WriteOperation) validateReleasedCalls(w *WriteSpec) error {
 				return fmt.Errorf("operation %q finds the row of a %s call by unknown column %q", op.ID, tool, column)
 			}
 		}
-		for _, column := range slices.Concat(slices.Collect(maps.Keys(call.Set)), slices.Collect(maps.Keys(call.Columns))) {
+		for _, column := range slices.Concat(slices.Collect(maps.Keys(call.Set)), slices.Collect(maps.Keys(call.Columns)), slices.Collect(maps.Keys(call.Expressions))) {
 			if spec, ok := w.Columns[column]; !ok || spec.Authority != ColumnAgent {
 				return fmt.Errorf("operation %q writes column %q of a %s call, which no agent writes", op.ID, column, tool)
 			}
