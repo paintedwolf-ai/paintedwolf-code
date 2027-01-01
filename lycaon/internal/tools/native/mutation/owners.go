@@ -43,6 +43,9 @@ type Owners struct {
 	Operations   Operations
 	Admission    tooloutput.SpillAdmission
 	ManagedTemps *ManagedTempTracker
+	// ReviewRead asks about a file outside the attached folders that only the
+	// command's input names.
+	ReviewRead projectpaths.ReadReview
 
 	catalog toolcontract.LanguageCatalog
 	specs   map[string]toolcontract.CommandSpecification

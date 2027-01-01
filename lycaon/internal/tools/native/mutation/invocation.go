@@ -116,10 +116,33 @@ func (inv *invocation) unsupportedForm(word, reason string) error {
 		"command": inv.name(), "word": word, "expected": reason, "expected_form": inv.spec.Argv}}
 }
 
+// resolve binds one operand. A place outside the attached folders that the
+// command's words did not name asks here when it is read, and at its change
+// when it is written.
+func (inv *invocation) resolve(operand string, write bool) (projectpaths.BoundPath, error) {
+	bound, err := inv.paths.Bind(inv.ctx, operand, write)
+	if err == nil {
+		return bound, nil
+	}
+	var paths *projectpaths.ProgramPaths
+	if write {
+		paths, err = inv.paths.PreparedForChange(inv.ctx, operand, err)
+	} else {
+		paths, err = inv.paths.Reviewed(inv.ctx, operand, err, inv.owners.ReviewRead)
+	}
+	if err != nil {
+		return projectpaths.BoundPath{}, err
+	}
+	inv.paths = paths
+	inv.tc.Files.ApprovedFileAccess = paths.ToolContext().Files.ApprovedFileAccess
+	inv.tc.Files.PreparedFileAccess = paths.ToolContext().Files.PreparedFileAccess
+	return inv.paths.Bind(inv.ctx, operand, write)
+}
+
 // bindStructured resolves a write path without saving any draft until the
 // command has selected its final target and checked its prerequisites.
 func (inv *invocation) bindStructured(operand string) (projectpaths.BoundPath, error) {
-	bound, err := inv.paths.Bind(inv.ctx, operand, true)
+	bound, err := inv.resolve(operand, true)
 	if err != nil {
 		return projectpaths.BoundPath{}, err
 	}
@@ -132,7 +155,7 @@ func (inv *invocation) bindStructured(operand string) (projectpaths.BoundPath, e
 // bindWritePath resolves one write operand without saving open editor drafts to
 // disk, so operations that review before writing/removing can ask first.
 func bindWritePath(inv *invocation, operand string) (projectpaths.BoundPath, error) {
-	bound, err := inv.paths.Bind(inv.ctx, operand, true)
+	bound, err := inv.resolve(operand, true)
 	if err != nil {
 		return projectpaths.BoundPath{}, err
 	}
@@ -145,7 +168,7 @@ func bindWritePath(inv *invocation, operand string) (projectpaths.BoundPath, err
 // bind resolves one operand through the invocation cwd under mutation or
 // read scope and returns the absolute address the owner re-resolves.
 func (inv *invocation) bind(operand string, write bool) (projectpaths.BoundPath, error) {
-	bound, err := inv.paths.Bind(inv.ctx, operand, write)
+	bound, err := inv.resolve(operand, write)
 	if err != nil {
 		return projectpaths.BoundPath{}, err
 	}

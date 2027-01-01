@@ -153,6 +153,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		mutationProgram.Revisions.Memory = memory
 		mutationProgram.Admission = admission
 		mutationProgram.ManagedTemps = mutation.NewManagedTempTracker()
+		mutationProgram.ReviewRead = t.reviewShellRead()
 		textProgram.Revisions.Memory = memory
 		literalOwners, searchOwners, queryOwners, mutationOwners, textOwners := literalProgram, &searchProgram, &queryProgram, &mutationProgram, &textProgram
 		program := mutation.Program{Paths: paths}

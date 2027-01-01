@@ -60,3 +60,37 @@ func TestAnOutsideFolderInReadPathAsksAndOpens(t *testing.T) {
 		}
 	}
 }
+
+// A patch names its files only in its text. One outside the project asks once,
+// at the change; a yes changes it and a no leaves it alone.
+func TestAPatchOfAnOutsideFileAsksAtTheChange(t *testing.T) {
+	p := newProgramHost(t)
+	for name, form := range map[string]string{
+		"its own path":   "patch -p0 <<'END'\n--- {outside}/notes.txt\n+++ {outside}/notes.txt\n@@ -1 +1 @@\n-old\n+new\nEND",
+		"through a link": "patch <<'END'\n--- linked/notes.txt\n+++ linked/notes.txt\n@@ -1 +1 @@\n-old\n+new\nEND",
+	} {
+		for _, approved := range []bool{true, false} {
+			t.Run(name+"/"+map[bool]string{false: "declined", true: "approved"}[approved], func(t *testing.T) {
+				outside, project := outsideCommandFolder(t), t.TempDir()
+				file := filepath.Join(outside, "notes.txt")
+				testutil.FailErr(t, "seed the file", os.WriteFile(file, []byte("old\n"), 0o600))
+				testutil.FailErr(t, "link the folder", os.Symlink(outside, filepath.Join(project, "linked")))
+				args := map[string]any{"command": strings.ReplaceAll(form, "{outside}", outside)}
+				s := p.withClientAt(t, project, programModel(args), wire.CreateSessionRequest{}, "")
+				s.h.SeedProgress(t, t.Context(), s.session)
+				plans := answerCards(t, s, func(_ string, plan wire.ApprovalPlan) string {
+					if !approved {
+						return ""
+					}
+					return plan.RecommendedOptionID
+				}, func() {})
+				got, err := os.ReadFile(file)
+				testutil.FailErr(t, "read the file", err)
+				want := map[bool]string{false: "old\n", true: "new\n"}[approved]
+				if len(plans) != 1 || string(got) != want {
+					t.Errorf("%d cards and %q, want 1 and %q: %+v", len(plans), got, want, s.outcome(t, "program-1"))
+				}
+			})
+		}
+	}
+}

@@ -3,9 +3,12 @@ package projectpaths
 import (
 	"context"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -14,18 +17,38 @@ import (
 type ReadReview func(ctx context.Context, tc tools.ToolContext, path string) (tools.ToolContext, error)
 
 // Reviewable reports a refused absolute path outside the attached folders that
-// an approval could open. Worker branches and engine state never ask.
+// an approval could open. Worker branches and the app's own storage never ask.
 func Reviewable(tc tools.ToolContext, err error, path string, write bool) bool {
 	reject := toolrejection.AsToolReject(err)
 	return reject != nil && reject.Code == policycode.SurveyPathEscape && filepath.IsAbs(path) &&
 		tc.Source.WorkerBranchRoot == "" &&
-		!confine.ControlPlanePathDenied(path, write, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir)
+		!appStorage(tc, path, write)
+}
+
+// appStorage reports a path in what the app keeps for itself, such as its
+// database and the recovery copies inside a project.
+func appStorage(tc tools.ToolContext, path string, write bool) bool {
+	return confine.ControlPlanePathDenied(path, write, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) ||
+		settingsoverlay.HasRecoverySegment(path) || settingsoverlay.IsRecoveryOnlyDir(path)
+}
+
+// PreparedForChange gives the frame in which a change outside the attached
+// folders can be prepared. The review of that change then asks about the place
+// together with what changes there.
+func (p *ProgramPaths) PreparedForChange(ctx context.Context, operand string, refusal error) (*ProgramPaths, error) {
+	path := p.Absolute(operand)
+	if p.context.Files.FileChangeReview == nil || !Reviewable(p.context, refusal, path, true) {
+		return nil, refusal
+	}
+	tc := p.context
+	tc.Files.PreparedFileAccess = append(slices.Clone(tc.Files.PreparedFileAccess), pathgrant.Path{Path: pathgrant.Canonical(path), Access: pathgrant.AccessWrite})
+	return p.Rebind(ctx, tc)
 }
 
 // Reviewed gives the frame that a yes about the refused operand opens. It
 // returns the refusal when no answer could open the place.
 func (p *ProgramPaths) Reviewed(ctx context.Context, operand string, refusal error, review ReadReview) (*ProgramPaths, error) {
-	path := p.absolute(operand)
+	path := p.Absolute(operand)
 	if review == nil || !Reviewable(p.context, refusal, path, false) {
 		return nil, refusal
 	}
@@ -36,7 +59,8 @@ func (p *ProgramPaths) Reviewed(ctx context.Context, operand string, refusal err
 	return p.Rebind(ctx, tc)
 }
 
-func (p *ProgramPaths) absolute(operand string) string {
+// Absolute places an operand in the working directory without following links.
+func (p *ProgramPaths) Absolute(operand string) string {
 	if filepath.IsAbs(operand) {
 		return operand
 	}
