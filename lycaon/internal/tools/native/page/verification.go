@@ -3,13 +3,14 @@ package page
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
+
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/tools"
-	"strings"
-	"time"
 )
 
 // A loader ID identifies the actual loaded document. Reload or navigation
@@ -90,11 +91,11 @@ func (p *pageTransition) finish(ctx context.Context) (*progress.VerificationDeci
 			p.observed.Observed = p.objective.Predicate.Expected
 		}
 	}
-	res, err := p.store.Apply(ctx, p.objective.SessionID, progress.Mutation{}, progress.ApplyOptions{Observation: &p.observed, CurrentArtifact: actual})
+	check, err := p.store.Observe(ctx, p.objective.SessionID, progress.Observed{Observation: p.observed, Artifact: actual})
 	if err != nil {
 		return nil, err
 	}
-	return &res.ObservedCheck.Record.Decision, nil
+	return &check.Record.Decision, nil
 }
 
 func (p *pageTransition) currentArtifact(ctx context.Context) progress.VerificationArtifact {

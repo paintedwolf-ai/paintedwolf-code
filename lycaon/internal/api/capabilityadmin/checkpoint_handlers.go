@@ -1,11 +1,13 @@
 package capabilityadmin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/projectview"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
@@ -120,7 +122,18 @@ func (s *CheckpointActions) HandleResolveCheckpoint(w http.ResponseWriter, r *ht
 		s.writeCheckpointResolveError(w, r, err)
 		return
 	}
+	if req.SkipReview != "" {
+		s.publishReviewSettings(r.Context(), sessionID)
+	}
 	httpio.WriteJSON(w, http.StatusOK, wireCheckpointResponse(sessionID, resp))
+}
+
+func (s *CheckpointActions) publishReviewSettings(ctx context.Context, sessionID string) {
+	sess, err := s.SessionStore.Get(ctx, sessionID)
+	if err != nil {
+		return
+	}
+	projectview.PublishSettings(s.Events, s.Projects, ctx, wire.SettingsAreaReview, string(wire.SettingsScopeProject), sess.ProjectID, "updated")
 }
 
 // HandleBeginUnlockChallenge binds presence to one option that sends values
@@ -223,6 +236,9 @@ func resolveFromRequest(req wire.ResolveCheckpointRequest) (*hitl.DecisionResult
 	if len(req.PathRungs) > 0 && (req.Kind != wire.CheckpointKindToolApproval || req.Action != wire.ApprovalActionApprove) {
 		return nil, nil, &resolveFieldError{"path_rungs", "path_rungs accompanies an approving tool_approval resolution"}
 	}
+	if req.SkipReview != "" && (req.Kind != wire.CheckpointKindContentApply || wire.ContentApplyDecision(req.Decision) != wire.ContentApplyApprove) {
+		return nil, nil, &resolveFieldError{"skip_review", "skip_review accompanies an approving content_apply resolution"}
+	}
 	switch req.Kind {
 	case wire.CheckpointKindToolApproval:
 		switch req.Action {
@@ -255,6 +271,7 @@ func resolveFromRequest(req wire.ResolveCheckpointRequest) (*hitl.DecisionResult
 			Decision:      decision,
 			ApprovedHunks: req.ApprovedHunks,
 			Guidance:      guidance,
+			SkipReview:    req.SkipReview,
 		}, nil
 	default:
 		return nil, nil, &resolveFieldError{"kind", "kind is not a supported checkpoint kind"}

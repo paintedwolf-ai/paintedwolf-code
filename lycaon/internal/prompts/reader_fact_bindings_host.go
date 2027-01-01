@@ -76,6 +76,7 @@ func sessionReaderRegistrations() []ReaderBindingRegistration {
 		NewReaderScalarBinding(ReaderFactSessionMode, sessionSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession),
 		NewReaderScalarBinding(ReaderFactSessionScratchDir, sessionSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession),
 		NewReaderScalarBinding(ReaderFactRootCount, sessionSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession),
+		NewReaderScalarBinding(ReaderFactClosedPersonalPlaces, sessionSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession),
 		NewReaderScalarBinding(ReaderFactCommandExternalHidden, sessionSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession),
 		NewReaderScalarBinding(ReaderFactCapsVision, ReaderFactSource{Symbol: readerSourceVision, Kind: ReaderSourceSession}, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession),
 	}
@@ -100,7 +101,6 @@ func turnCapabilityReaderRegistrations() []ReaderBindingRegistration {
 		NewReaderScalarBinding(ReaderFactExecutionMode, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactCommandOnFloor, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactHasFileTools, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-		NewReaderScalarBinding(ReaderFactRecallMayWiden, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactCanOrient, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactSessionRecords, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactCoordinationRecords, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
@@ -143,7 +143,6 @@ func profileAndRunnerReaderRegistrations() []ReaderBindingRegistration {
 		NewReaderScalarBinding(ReaderFactProfileMutationCapable, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactPrivateTmpPrograms, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactProgressGatedTools, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-		NewReaderScalarBinding(ReaderFactProgressUngatedLifecycleTools, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactRunnerCapabilityRequestTools, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactRunnerDirectIPTools, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactRunnerHostResourcesTools, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),

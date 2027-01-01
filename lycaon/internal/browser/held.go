@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
+
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/timelinearchive"
 )
@@ -51,8 +54,9 @@ type OpenOpts struct {
 	AdmitFile AdmitFile
 	// DownloadDir is the user-chosen destination for attachments; empty denies downloads.
 	DownloadDir string
-	// RecordDownload sees each saved attachment's path before the file appears there.
-	RecordDownload func(path string)
+	// AdmitDownloads reviews the attachments at their final paths before any
+	// file appears there.
+	AdmitDownloads AdmitDownloads
 }
 
 // SnapshotOpts configures one settled screenshot of a held page.
@@ -116,7 +120,7 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 		_ = proxy.Close()
 		return nil, err
 	}
-	downloads := watchDownloads(ctx, page, staging, opts.DownloadDir, opts.RecordDownload)
+	downloads := watchDownloads(ctx, page, staging, pool.holdRoot, opts.DownloadDir, opts.AdmitDownloads)
 	projector := pool.captureProjector()
 	evidence := attachPageEvidence(ctx, page, projector, opts.CaptureScope)
 	drive := newPageDrive(newRouteTable(opts.Routes))
@@ -444,52 +448,72 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 		URL: req.URL, ProjectDir: req.ProjectDir, Path: req.Path,
 		Width: req.Width, Height: req.Height, Wait: req.Wait,
 		Routes: req.Routes, CaptureScope: req.CaptureScope,
-		Loopback: req.Loopback, AdmitFile: req.AdmitFile, DownloadDir: req.DownloadDir, RecordDownload: req.RecordDownload,
+		Loopback: req.Loopback, AdmitFile: req.AdmitFile, DownloadDir: req.DownloadDir, AdmitDownloads: req.AdmitDownloads,
 	})
 	if err != nil {
 		return CaptureResult{}, err
 	}
-	defer func() { _ = held.Close(ctx) }()
-	// A failed drive still settles its attachments so no staged file outlives it.
-	defer held.downloads.finish(ctx)
+	// A person's review of the attachments can take long, and the page is closed by then.
+	out, downloads, err := held.captureAndClose(ctx, req)
+	defer downloads.close()
+	// A failure without details could not name the files, so none is saved.
+	err = settleCaptureDownloads(ctx, &out, downloads, err)
+	return out, err
+}
+
+func settleCaptureDownloads(ctx context.Context, out *CaptureResult, downloads *takenDownloads, err error) error {
+	if rejected := new(browserengine.RejectError); err == nil || errors.As(err, &rejected) {
+		out.Downloads = downloads.publish(ctx, fseffect.Replace)
+		return err
+	}
+	if dropped := downloads.completedNames(); len(dropped) > 0 {
+		return fmt.Errorf("%w (finished downloads not saved: %s)", err, strings.Join(dropped, ", "))
+	}
+	return err
+}
+
+// captureAndClose ends the page once its capture and its attachments are taken.
+func (h *HeldPage) captureAndClose(ctx context.Context, req CaptureRequest) (CaptureResult, *takenDownloads, error) {
+	defer func() { _ = h.Close(ctx) }()
+	out, err := h.captureDrive(ctx, req)
+	return out, h.downloads.take(), err
+}
+
+// captureDrive drives and captures the open page within the time for browser work.
+func (h *HeldPage) captureDrive(ctx context.Context, req CaptureRequest) (CaptureResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, RasterizeTimeout)
 	defer cancel()
 	if req.Preview != nil && req.Preview.Attach != nil {
-		req.Preview.Attach(held)
+		req.Preview.Attach(h)
 	}
 	if req.Preview != nil && req.Preview.Detach != nil {
 		defer req.Preview.Detach()
 	}
+	defer h.downloads.wait(ctx)
 
-	if mode == CaptureModeFilmstrip && len(req.Actions) > 0 {
+	if req.Mode == CaptureModeFilmstrip && len(req.Actions) > 0 {
 		onAction, finishDriving := previewActionObserver(req.Preview, true)
 		defer finishDriving()
-		out, err := held.filmstripWithObserver(ctx, req.Actions, req.Selector, req.Caption, onAction)
-		out.Downloads = held.downloads.finish(ctx)
-		return out, err
+		return h.filmstripWithObserver(ctx, req.Actions, req.Selector, req.Caption, onAction)
 	}
-	if mode == CaptureModeTimeline {
-		out, err := held.timelineCapture(ctx, req)
-		out.Downloads = held.downloads.finish(ctx)
-		return out, err
+	if req.Mode == CaptureModeTimeline {
+		return h.timelineCapture(ctx, req)
 	}
 	onAction, finishDriving := previewActionObserver(req.Preview, len(req.Actions) > 0)
 	defer finishDriving()
-	report, err := held.Act(ctx, req.Actions, onAction)
+	report, err := h.Act(ctx, req.Actions, onAction)
 	if err != nil {
-		return CaptureResult{Downloads: held.downloads.finish(ctx)}, err
+		return CaptureResult{}, err
 	}
 	// The only result of a one-shot capture covers the whole drive, across every document it loaded.
 	wholeDrive := func(ev *pageEvidence) PageEvidence { return ev.since(evidenceMark{}) }
-	out, err := held.snapshotWith(ctx, SnapshotOpts{Selector: req.Selector, Caption: req.Caption}, wholeDrive)
+	out, err := h.snapshotWith(ctx, SnapshotOpts{Selector: req.Selector, Caption: req.Caption}, wholeDrive)
 	if err != nil {
 		return CaptureResult{
 			ActionLog: report.Results,
-			Downloads: held.downloads.finish(ctx),
 		}, withCompleted(err, req.Actions, report.Results)
 	}
 	out.ActionLog = report.Results
-	out.Downloads = held.downloads.finish(ctx)
 	return out, nil
 }
 

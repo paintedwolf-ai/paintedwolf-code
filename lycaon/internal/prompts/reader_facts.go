@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -115,7 +114,7 @@ func IsProjectFileTool(name string) bool {
 		return false
 	}
 	switch contract.Owner {
-	case toolcontract.OwnerFilesystem, toolcontract.OwnerSourceLedger:
+	case toolcontract.OwnerFilesystem:
 		return true
 	default:
 		return false
@@ -296,7 +295,7 @@ func buildReaderFacts(
 		return nil, nil, nil, err
 	}
 
-	if err := publishRoleReaderScalars(pub, isCoordinator, host.Profiles, profile, surfaceID, offered, requestable, offeredSet, view.Effects, command, schemas, deps); err != nil {
+	if err := publishRoleReaderScalars(pub, isCoordinator, host.Profiles, profile, surfaceID, offered, requestable, offeredSet, view.Effects, view.RecordOperations, command, schemas, deps); err != nil {
 		return nil, nil, nil, err
 	}
 	if err := publishAllReaderFamilies(pub, readerBindings.Vocabulary(), host.WebSearch, offeredSet, rawCanRequest, view.Held, view.ReadableTables, view.RecordOperations, deps); err != nil {
@@ -404,7 +403,6 @@ func publishTurnReaderScalars(
 		PublishReaderScalar(buildPub, ReaderFactExecutionMode, mode),
 		PublishReaderScalar(buildPub, ReaderFactCommandOnFloor, deps.bool("command_on_floor", commandOnFloor, "command")),
 		PublishReaderScalar(buildPub, ReaderFactHasFileTools, deps.bool("has_file_tools", host.RootCount > 0 && len(projectFileTools) > 0, projectFileTools...)),
-		PublishReaderScalar(buildPub, ReaderFactRecallMayWiden, isCoordinator),
 		PublishReaderScalar(buildPub, ReaderFactCanOrient, deps.bool("can_orient", len(orientTools) > 0, orientTools...)),
 		PublishReaderScalar(buildPub, ReaderFactCanNameSecretVariable, deps.bool("can_name_secret_variable", len(canNameSecretVariableContributors) > 0, canNameSecretVariableContributors...)),
 		PublishReaderScalar(buildPub, ReaderFactCanCommandExternalSelector, deps.bool("can_command_external_selector", reachHeld[toolcontract.ReachCommandExternalExecSelector], "command")),
@@ -475,7 +473,6 @@ func publishProfileAndRunnerScalars(
 		PublishReaderScalar(buildPub, ReaderFactProfileMutationCapable, mutationCapable),
 		PublishReaderScalar(buildPub, ReaderFactPrivateTmpPrograms, privateTmpPrograms),
 		PublishReaderScalar(buildPub, ReaderFactProgressGatedTools, deps.tools("progress_gated_tools", progressGatedOfferedTools(offeredSet, command.mutation))),
-		PublishReaderScalar(buildPub, ReaderFactProgressUngatedLifecycleTools, deps.tools("progress_ungated_lifecycle_tools", progress.UngatedLifecycleTools(offeredSet))),
 		PublishReaderScalar(buildPub, ReaderFactRunnerCapabilityRequestTools, deps.tools("runner_capability_request_tools", projectedSchemaTools(offered, effectiveSchemas, "capability_request", true))),
 		PublishReaderScalar(buildPub, ReaderFactRunnerDirectIPTools, deps.tools("runner_direct_ip_tools", runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityDirectIP, "capability_request.direct_ip", connects))),
 		PublishReaderScalar(buildPub, ReaderFactRunnerHostResourcesTools, deps.tools("runner_host_resources_tools", projectedSchemaTools(offered, effectiveSchemas, "capability_request.host_resources", false))),
@@ -517,6 +514,7 @@ func publishRoleReaderScalars(
 	offered, requestable []string,
 	offeredSet map[string]bool,
 	effects toolcontract.CommandEffects,
+	writable []string,
 	command commandFlags,
 	schemas *toolschema.Config,
 	deps *factToolRecorder,
@@ -537,7 +535,7 @@ func publishRoleReaderScalars(
 		if err != nil {
 			return err
 		}
-		return publishCoordinatorReaderFacts(coordPub, profiles, surfaceID, offered, requestable, offeredSet, effects, schemas, deps)
+		return publishCoordinatorReaderFacts(coordPub, profiles, surfaceID, offered, requestable, offeredSet, effects, writable, schemas, deps)
 	}
 	workerPub, err := pub.ForSource(readerSourceWorkerFacts)
 	if err != nil {
@@ -577,6 +575,7 @@ func publishCoordinatorReaderFacts(
 	offered, requestable []string,
 	offeredSet map[string]bool,
 	effects toolcontract.CommandEffects,
+	writable []string,
 	schemas *toolschema.Config,
 	deps *factToolRecorder,
 ) error {
@@ -598,7 +597,10 @@ func publishCoordinatorReaderFacts(
 		if err != nil {
 			return err
 		}
-		cv = CoordinatorSurfaceCardVars(card, offered, SurfaceReach{
+		cv = CoordinatorSurfaceCardVars(card, SurfaceReach{
+			Dispatches: slices.ContainsFunc(writable, func(operation string) bool {
+				return toolcontract.IsClass(operation, toolcontract.ClassStartsWorkerRound)
+			}),
 			ChangesFiles: toolcontract.CanChangeFiles(func(name string) bool { return offeredSet[name] }, effects),
 			EveryPath:    toolcontract.SurfaceAdmitsProductWrites(surfaceID) || !sandbox.ScopeSet(scopeData.WriteGlobs),
 		})

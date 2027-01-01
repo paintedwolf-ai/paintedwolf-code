@@ -81,13 +81,9 @@ func verifyExecutionTurn(t *testing.T, r *conformanceRunner, sessionID string, c
 			} else {
 				t.Errorf("executions before the declaration = %+v", done)
 			}
-			return wire.ToolCall{ID: "declare-" + c.ID, Name: "update_progress", Args: map[string]any{
-				"add": []any{map[string]any{"label": "Read the file"}},
-				"objective": map[string]any{
-					"artifact":  map[string]any{"kind": "file", "identity": verifiedFile, "version": hex.EncodeToString(digest[:])},
-					"predicate": map[string]any{"kind": "exit_status", "selector": selector, "expected": "0"},
-				},
-			}}
+			return wire.ToolCall{ID: "declare-" + c.ID, Name: "command", Args: wiring.RowsCommand("BEGIN; INSERT INTO plan(label) VALUES ('Read the file'); " +
+				"INSERT INTO plan_checks(plan_id, kind, artifact_kind, artifact_identity, artifact_version, selector, expected) SELECT id, 'exit_status', 'file', '" +
+				verifiedFile + "', '" + hex.EncodeToString(digest[:]) + "', '" + strings.ReplaceAll(selector, "'", "''") + "', '0' FROM plan WHERE label = 'Read the file'; COMMIT")}
 		}},
 		{Command: read + "; " + read},
 		{Call: func() wire.ToolCall {

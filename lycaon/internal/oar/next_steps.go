@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/oarcopy"
@@ -19,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
-	"gopkg.in/yaml.v3"
 )
 
 // NextStepsFact is the host fact that carries an occurrence's reachable steps.
@@ -62,6 +63,9 @@ type NextStep struct {
 	// copy template, or a placeholder word the reader replaces.
 	Record string            `yaml:"record,omitempty"`
 	Where  map[string]string `yaml:"where,omitempty"`
+	// Columns are the columns a Record step reads, instead of all that identify
+	// and hold the evidence. With them it may list every row.
+	Columns []string `yaml:"columns,omitempty"`
 	// Set makes a Record step write instead: a new row with these columns, or
 	// the change of the row that Where names. Strings are copy templates.
 	Set map[string]any `yaml:"set,omitempty"`
@@ -222,16 +226,19 @@ func (l *Loader) validateNextStep(step NextStep, known map[string]bool, selector
 
 func (step NextStep) validateRecord() error {
 	if step.Record == "" {
-		if len(step.Where) > 0 || len(step.Set) > 0 {
-			return errors.New("where and set name the rows of a record step")
+		if len(step.Where) > 0 || len(step.Set) > 0 || len(step.Columns) > 0 {
+			return errors.New("where, set and columns describe a record step")
 		}
 		return nil
 	}
 	if step.Tool != "" || len(step.Args) > 0 || len(step.Pick) > 0 || len(step.Program) > 0 || len(step.Probe) > 0 {
 		return errors.New("record stands alone; it cannot combine with tool, args, pick, program or probe")
 	}
+	if len(step.Set) > 0 && len(step.Columns) > 0 {
+		return errors.New("a record step that writes reads no columns")
+	}
 	if len(step.Set) > 0 {
-		if _, ok := recordrelations.RowStatement(recordrelations.Name(step.Record), step.Set, anyValues(step.Where)); !ok {
+		if _, _, ok := recordrelations.RowStatement(recordrelations.Name(step.Record), step.Set, anyValues(step.Where)); !ok {
 			return fmt.Errorf("no operation of %s writes %v where %v", step.Record, slices.Sorted(maps.Keys(step.Set)), slices.Sorted(maps.Keys(step.Where)))
 		}
 		return nil
@@ -240,7 +247,7 @@ func (step NextStep) validateRecord() error {
 	for column := range step.Where {
 		sample[column] = "1"
 	}
-	if rel, ok := recordrelations.Lookup(step.Record); !ok || rel.Database != recordrelations.RecordsDatabase || schema.RecordRead(rel.Name, sample) == "" {
+	if rel, ok := recordrelations.Lookup(step.Record); !ok || rel.Database != recordrelations.RecordsDatabase || schema.RecordRead(rel.Name, sample, step.Columns...) == "" {
 		return fmt.Errorf("no session record %s is read by %v", step.Record, slices.Sorted(maps.Keys(step.Where)))
 	}
 	return nil
@@ -752,15 +759,15 @@ func recordCall(step NextStep, gc *GuardContext, facts map[string]any) (toolreac
 			}
 			set[column] = value
 		}
-		statement, ok := recordrelations.RowStatement(recordrelations.Name(step.Record), set, anyValues(where))
+		statement, operation, ok := recordrelations.RowStatement(recordrelations.Name(step.Record), set, anyValues(where))
 		if !ok {
 			return toolreach.Call{}, false
 		}
-		call, ok := gc.Reach.RecordWrite(statement)
+		call, ok := gc.Reach.RecordWrite(operation, statement)
 		call.Partial = !step.Complete
 		return call, ok
 	}
-	return gc.Reach.RecordCall(schema.RecordRead(recordrelations.Name(step.Record), where))
+	return gc.Reach.RecordCall(schema.RecordRead(recordrelations.Name(step.Record), where, step.Columns...))
 }
 
 // renderProgramWords renders each word; a word that renders empty leaves no program.

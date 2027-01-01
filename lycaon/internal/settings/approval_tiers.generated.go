@@ -5,33 +5,18 @@ package settings
 // Approval tiers come from platform/tools/native-tools.yaml.
 var (
 	reversibleTools = []string{
-		"command_output",
-		"message_coordinator",
-		"pack_board",
-		"preview_overlay",
-		"promote_overlay",
-		"recall",
-		"reject_overlay",
 		"request_tools",
 		"restore_version",
 		"secret_generate",
 		"secret_list",
-		"shelve_overlay",
 		"skills_read",
-		"source_history",
 		"view_image",
 		"view_video",
-		"wait",
-		"watch",
-		"watch_control",
-		"worker_cancel",
-		"worker_history",
 	}
 	recoverableTools = []string{
 		"capture_page",
 		"command",
 		"fetch_url",
-		"instruct_worker",
 		"measure_page",
 		"page_act",
 		"page_close",
@@ -39,7 +24,6 @@ var (
 		"page_snapshot",
 		"python",
 		"render_view",
-		"task",
 		"terminal_close",
 		"terminal_open",
 		"terminal_read",
@@ -114,27 +98,5 @@ var (
 		"terminal_open",
 		"view_image",
 		"view_video",
-	}
-
-	// Declared write targets undergo protected-sink checks.
-	pathMutatingTools = []string{
-		"capture_page",
-		"chmod",
-		"chown",
-		"content_apply",
-		"copy",
-		"delete",
-		"extract_archive",
-		"git_checkout",
-		"git_commit",
-		"git_merge",
-		"git_restore",
-		"git_stash",
-		"http_request",
-		"mkdir",
-		"move",
-		"render_view",
-		"restore_version",
-		"write",
 	}
 )

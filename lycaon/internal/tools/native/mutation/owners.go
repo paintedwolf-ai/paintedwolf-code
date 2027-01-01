@@ -43,6 +43,9 @@ type Owners struct {
 	Operations   Operations
 	Admission    tooloutput.SpillAdmission
 	ManagedTemps *ManagedTempTracker
+	// ReviewRead asks about a file outside the attached folders that only the
+	// command's input names.
+	ReviewRead projectpaths.ReadReview
 
 	catalog toolcontract.LanguageCatalog
 	specs   map[string]toolcontract.CommandSpecification
@@ -137,7 +140,7 @@ type Program struct {
 }
 
 // Prepare binds a reached command through the catalog option grammar. It
-// reads and writes nothing. The request names the catalog command.
+// opens and writes nothing. The request names the catalog command.
 func (o *Owners) Prepare(program Program, request commandprogram.OperationRequest) (Prepared, error) {
 	if err := request.Validate(); err != nil {
 		return Prepared{}, err

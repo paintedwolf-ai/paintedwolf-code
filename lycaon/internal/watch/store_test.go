@@ -50,9 +50,6 @@ func TestRegisterIdempotentRetryAndInitialProcessReconcile(t *testing.T) {
 	if first.Handle != "watch-1" || first.State != "matched" || first.PendingMatches != 1 {
 		t.Fatalf("unexpected first receipt: %+v", first)
 	}
-	if first.WaitCondition.Kind != ConditionWatchMatch || len(first.WaitCondition.Handles) != 1 || first.WaitCondition.Handles[0] != "watch-1" {
-		t.Fatalf("unexpected wait condition: %+v", first.WaitCondition)
-	}
 
 	replayed, err := store.Register(t.Context(), req)
 	testutil.FailErr(t, "replay register watch", err)
@@ -75,7 +72,7 @@ func TestSelectOrParkImmediateParkAndTerminalReceiptReference(t *testing.T) {
 		woke = append(woke, wokeLease{lease: lease, winner: winner})
 	})
 
-	parked, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parked, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{rcpt.Handle},
 		AllowPark: true,
@@ -83,7 +80,7 @@ func TestSelectOrParkImmediateParkAndTerminalReceiptReference(t *testing.T) {
 			SessionID: owner.SessionID, ProjectID: owner.ProjectID,
 			ToolCallID: "wait-call-1", ProfileID: "implement",
 			Deadline:   clock.Now().Add(60 * time.Second),
-			Conditions: []awaitstore.Condition{rcpt.WaitCondition},
+			Conditions: []awaitstore.Condition{MatchOf(rcpt.Handle)},
 			Reason:     "wait for cmd-1",
 		},
 	})
@@ -115,7 +112,7 @@ func TestSelectOrParkImmediateParkAndTerminalReceiptReference(t *testing.T) {
 	}
 
 	// Selecting an already-delivered completed one-shot returns its terminal receipt reference immediately.
-	late, err := store.SelectOrPark(t.Context(), SelectRequest{
+	late, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{rcpt.Handle},
 		AllowPark: true,
@@ -148,7 +145,7 @@ func TestCrashRecoveryTieBreakingAndLegacyWaitsIntact(t *testing.T) {
 	})
 	testutil.FailErr(t, "register w2", err)
 
-	parked, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parked, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{w1.Handle, w2.Handle},
 		AllowPark: true,
@@ -257,7 +254,7 @@ func TestProcessWatchEvidenceIsIndependentOfRegistrationTiming(t *testing.T) {
 			_, err := store.RecordProcessDone(t.Context(), owner.SessionID, fact)
 			testutil.FailErr(t, "complete after registration", err)
 		}
-		got, err := store.SelectOrPark(t.Context(), SelectRequest{Owner: owner, Handles: []string{rcpt.Handle}})
+		got, err := SelectOrPark(t.Context(), t, store, SelectRequest{Owner: owner, Handles: []string{rcpt.Handle}})
 		testutil.FailErr(t, "select completion", err)
 		if len(got.Matches) != 1 || got.Matches[0].OccurrenceID != "process_done:"+fact.Handle {
 			t.Fatalf("completed before registration=%t, matches=%+v", done, got.Matches)

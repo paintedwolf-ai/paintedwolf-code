@@ -2,15 +2,10 @@ package history
 
 import (
 	"context"
-	"encoding/json"
-	"maps"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -71,14 +66,8 @@ func projectToolBody(ctx context.Context, row api.Message) (api.Message, bool) {
 	if row.RequestAssembly.ModelProjected {
 		raw = row.ToolResult.Content
 	}
-	content, fitted, isHistory := raw, len(raw) <= 2048, false
-	if !fitted && row.ToolResult.Tool == toolcontract.ToolRecall {
-		content, fitted, isHistory = projectRecallHistoryPage(ctx, raw, 2048, row.ToolResult.ToolArgs)
-		if !fitted && !isHistory {
-			content, fitted = projectRecallSearch(raw, 2048)
-		}
-	}
-	if !fitted {
+	content := raw
+	if len(raw) > 2048 {
 		reference, err := guidance.RenderGuidanceWithReach(ctx, turnReach(ctx), "compaction/tool-result-reference", map[string]any{
 			"tool":             row.ToolResult.Tool,
 			"outcome":          row.ToolResult.Outcome,
@@ -89,10 +78,8 @@ func projectToolBody(ctx context.Context, row api.Message) (api.Message, bool) {
 			return row, false
 		}
 		content = reference
-		if !isHistory {
-			if partial, fitted := tooloutput.FitWireJSON(raw, 2048-len(content)-1); fitted {
-				content += "\n" + partial
-			}
+		if partial, fitted := tooloutput.FitWireJSON(raw, 2048-len(content)-1); fitted {
+			content += "\n" + partial
 		}
 	}
 	tiers := []api.ContentTrustTier{row.TrustTier}
@@ -108,116 +95,6 @@ func projectToolBody(ctx context.Context, row api.Message) (api.Message, bool) {
 	result.Content = content
 	row.ToolResult = &result
 	return row, true
-}
-
-func projectRecallHistoryPage(ctx context.Context, raw string, maxBytes int, originalArgs map[string]any) (string, bool, bool) {
-	prefix, body, suffix, ok := hostmarker.SplitToolJSONBody(raw)
-	if !ok {
-		return "", false, false
-	}
-	var root map[string]any
-	if err := json.Unmarshal([]byte(body), &root); err != nil {
-		return "", false, false
-	}
-	history, ok := root["history"].(map[string]any)
-	if !ok {
-		return "", false, false
-	}
-	entries, ok := history["entries"].([]any)
-	if !ok || len(entries) == 0 {
-		return "", false, true
-	}
-	if turnReach(ctx).Status(toolcontract.ToolRecall) == toolreach.Callable {
-		if action, err := guidance.RenderGuidanceWithReach(ctx, turnReach(ctx), "recall/history-continuation", nil); err == nil {
-			root["next_action"] = action
-		}
-	} else {
-		delete(root, "next_action")
-	}
-	if format, _ := history["format"].(string); len(entries) == 1 && format != "index" {
-		entry, ok := entries[0].(map[string]any)
-		if !ok {
-			return "", false, true
-		}
-		body, _ := entry["content"].(string)
-		runes := []rune(body)
-		if len(runes) == 0 {
-			return "", false, true
-		}
-		offset, totalRunes, prevNext := int(jsonInt(entry["offset"])), int(jsonInt(entry["runes"])), int(jsonInt(history["next_offset"]))
-		low, high, best := 1, len(runes), ""
-		for low <= high {
-			mid := (low + high) / 2
-			trimmed := string(runes[:mid])
-			entry["content"] = trimmed
-			if next := offset + mid; mid < len(runes) || totalRunes > next || prevNext > next {
-				history["next_offset"] = next
-				if coordinates := recallContinuationCoordinates(root, originalArgs); coordinates != nil {
-					coordinates["offset"] = next
-					if _, present := coordinates["source_seq"]; !present {
-						if seq, present := entry["seq"]; present {
-							coordinates["source_seq"] = seq
-						}
-					}
-				}
-				root["truncated"] = true
-			}
-			if receipt, ok := root["receipt"].(map[string]any); ok {
-				receipt["bytes_returned"] = len(trimmed)
-				receipt["truncated"] = true
-			}
-			if encoded, err := json.Marshal(root); err == nil && len(prefix)+len(encoded)+len(suffix) <= maxBytes {
-				best, low = prefix+string(encoded)+suffix, mid+1
-			} else {
-				high = mid - 1
-			}
-		}
-		return best, best != "", true
-	}
-	low, high, best := 1, len(entries), ""
-	for low <= high {
-		mid := (low + high) / 2
-		history["entries"] = entries[:mid]
-		if mid < len(entries) {
-			if last, ok := entries[mid-1].(map[string]any); ok {
-				history["next_after_ord"] = last["ord"]
-				if coordinates := recallContinuationCoordinates(root, originalArgs); coordinates != nil {
-					coordinates["after_ord"] = last["ord"]
-				}
-			}
-			root["truncated"] = true
-		}
-		if encoded, err := json.Marshal(root); err == nil && len(prefix)+len(encoded)+len(suffix) <= maxBytes {
-			best, low = prefix+string(encoded)+suffix, mid+1
-		} else {
-			high = mid - 1
-		}
-	}
-	return best, best != "", true
-}
-
-func recallContinuationCoordinates(root, originalArgs map[string]any) map[string]any {
-	request, ok := root["next_request"].(map[string]any)
-	if !ok {
-		coordinates, ok := originalArgs["history"].(map[string]any)
-		if !ok {
-			return nil
-		}
-		request = map[string]any{"history": maps.Clone(coordinates)}
-		if limit, ok := originalArgs["limit"]; ok {
-			request["limit"] = limit
-		}
-		root["next_request"] = request
-	}
-	coordinates, _ := request["history"].(map[string]any)
-	return coordinates
-}
-
-func jsonInt(v any) int64 {
-	if n, ok := v.(float64); ok {
-		return int64(n)
-	}
-	return 0
 }
 
 func hasOversizedToolBody(rows []api.Message) bool {

@@ -175,12 +175,12 @@ webE2e(
       if ((await activity.getAttribute("data-expanded")) === "false") {
         await activity.locator(":scope > .den-transcript-disclosure-header").click();
       }
-      // Append order keeps the marker after its ask_user chip.
+      // Append order keeps the marker after the row that asked.
       await expect
         .poll(async () =>
           page.evaluate((callId) => {
             const chip = document.querySelector(
-              `[data-tool="ask_user"][data-tool-call-id="${CSS.escape(callId)}"]`,
+              `[data-tool="command"][data-tool-call-id="${CSS.escape(callId)}"]`,
             );
             const marker = document.querySelector(
               '[data-testid="workflow-feedback-open-marker"]',

@@ -82,7 +82,6 @@ func operationForms(t *testing.T) map[string][]commandForm {
 // offer of its own. A definition no recipient can reach is dead: retire it.
 func TestRegisteredCapabilitiesJoinRecipientReach(t *testing.T) {
 	reg := toolfixture.ContractServeBootRegistry(t)
-	registerContractWorkerSurfaceTools(t, reg)
 	recipients := sweptRecipients(t)
 	if len(recipients) == 0 {
 		t.Fatal("production sweep produced no recipients")

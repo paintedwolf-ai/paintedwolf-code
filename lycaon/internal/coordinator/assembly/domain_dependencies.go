@@ -54,14 +54,14 @@ type turnContextDeps struct {
 }
 
 type promptProjection interface {
-	commandJobsReader(context.Context, *api.Session, bool, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (prompts.Reader, map[string]any, error)
 	coordinatorProfile(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (surface.TurnProfile, surface.ImplementSessionState)
 	invalidateState()
 	loadExecutionModeState(string) surface.ExecutionModeState
+	recipientReader(context.Context, *api.Session, bool, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (prompts.Reader, error)
 	resolveTurnRoster(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) *inject.AgentRoster
 	sessionState(context.Context, *api.Session) surface.ImplementSessionState
 	stampCurrentState(*inject.CoordinatorTurnFrame)
-	taskOffered(*api.Session, string, int) bool
+	startsWorkers(*api.Session, string, int) bool
 	turnReader(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (prompts.Reader, error)
 	workerTurnReader(context.Context, *api.Session, inject.CoordinatorTurnFrame, *TurnAssemblyScratch) (prompts.Reader, error)
 	withWorkspaceRoots(context.Context, *api.Session, prompts.Reader, *TurnAssemblyScratch) prompts.Reader

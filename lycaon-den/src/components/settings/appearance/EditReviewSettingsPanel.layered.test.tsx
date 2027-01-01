@@ -29,7 +29,8 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           scope: "project",
           review_paths: [{ tool: "write", path: "infra/**" }, ...(req.review_paths ?? [])],
           owned_review_paths: req.review_paths ?? [],
-          inherited_review_paths: [{ tool: "write", path: "infra/**" }],
+          inherited_review_paths: [{ rule: { tool: "write", path: "infra/**" }, origin: "global" }],
+          skips: [],
           revision: req.expected_revision === "rev-1" ? "rev-2" : "rev-3",
           merged_from: ["bundled", "global", "project"],
         }),
@@ -44,7 +45,8 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           { tool: "write", path: "src/a.ts" },
         ],
         owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
-        inherited_review_paths: [{ tool: "write", path: "infra/**" }],
+        inherited_review_paths: [{ rule: { tool: "write", path: "infra/**" }, origin: "global" }],
+        skips: [],
         revision: "rev-1",
         merged_from: ["bundled", "global", "project"],
       }, "proj-1");
@@ -102,6 +104,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       review_paths: [{ tool: "write", path: "src/a.ts", disabled_until_at: "2026-12-29T10:00:00Z" }],
       owned_review_paths: [{ tool: "write", path: "src/a.ts", disabled_until_at: "2026-12-29T10:00:00Z" }],
       inherited_review_paths: [],
+      skips: [],
       revision: "rev-after-skip",
       merged_from: ["bundled", "project"],
     };
@@ -117,6 +120,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       review_paths: [{ tool: "write", path: "src/a.ts" }],
       owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
       inherited_review_paths: [],
+      skips: [],
       revision: "rev-stale",
       merged_from: ["bundled", "project"],
     }, "proj-1");
@@ -164,6 +168,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [{ tool: "write", path: "src/project-only.ts" }],
         owned_review_paths: [{ tool: "write", path: "src/project-only.ts" }],
         inherited_review_paths: [],
+        skips: [],
         revision: "rev-p",
         merged_from: ["bundled", "project"],
       }, "proj-1");
@@ -192,6 +197,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [{ tool: "write", path: "global/**" }],
         owned_review_paths: [{ tool: "write", path: "global/**" }],
         inherited_review_paths: [],
+        skips: [],
         revision: "rev-g",
         merged_from: ["bundled", "global"],
       }, undefined);
@@ -219,6 +225,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           review_paths: req.review_paths ?? [],
           owned_review_paths: req.review_paths ?? [],
           inherited_review_paths: [],
+          skips: [],
           revision: "rev-3",
           merged_from: ["bundled", "project"],
         }),
@@ -231,6 +238,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       review_paths: [{ tool: "write", path: "src/a.ts" }],
       owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
       inherited_review_paths: [],
+      skips: [],
       revision: "rev-1",
       merged_from: ["bundled", "project"],
     }, "proj-1");
@@ -271,6 +279,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       review_paths: [{ tool: "write", path: "src/b.ts" }],
       owned_review_paths: [{ tool: "write", path: "src/b.ts" }],
       inherited_review_paths: [],
+      skips: [],
       revision: "rev-2",
       merged_from: ["bundled", "project"],
     });
@@ -302,6 +311,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [{ tool: "write", path: "src/a.ts" }],
         owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
         inherited_review_paths: [],
+        skips: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
       }, "proj-1");
@@ -360,7 +370,8 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           { tool: "write", path: "src/project-a.ts" },
         ],
         owned_review_paths: [{ tool: "write", path: "src/project-a.ts" }],
-        inherited_review_paths: [{ tool: "write", path: "global/**" }],
+        inherited_review_paths: [{ rule: { tool: "write", path: "global/**" }, origin: "global" }],
+        skips: [],
         revision: "rev-a",
         merged_from: ["bundled", "global", "project"],
       }, "proj-a");
@@ -398,6 +409,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [{ tool: "write", path: "src/project-b.ts" }],
         owned_review_paths: [{ tool: "write", path: "src/project-b.ts" }],
         inherited_review_paths: [],
+        skips: [],
         revision: "rev-b",
         merged_from: ["bundled", "project"],
       }, "proj-b");
@@ -422,6 +434,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           review_paths: [{ tool: "write", path: "src/c.ts" }],
           owned_review_paths: [{ tool: "write", path: "src/c.ts" }],
           inherited_review_paths: [],
+          skips: [],
           revision: "rev-2",
           merged_from: ["bundled", "project"],
         });
@@ -433,6 +446,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [{ tool: "write", path: "src/a.ts" }],
         owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
         inherited_review_paths: [],
+        skips: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
       }, "proj-1");
@@ -504,6 +518,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           review_paths: [{ tool: "write", path: "src/c.ts" }],
           owned_review_paths: [{ tool: "write", path: "src/c.ts" }],
           inherited_review_paths: [],
+          skips: [],
           revision: "rev-2",
           merged_from: ["bundled", "project"],
         });
@@ -515,6 +530,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [{ tool: "write", path: "src/a.ts" }],
         owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
         inherited_review_paths: [],
+        skips: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
       }, "proj-1");
@@ -576,6 +592,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           review_paths: [{ tool: "write", path: "src/c.ts" }],
           owned_review_paths: [{ tool: "write", path: "src/c.ts" }],
           inherited_review_paths: [],
+          skips: [],
           revision: "rev-3",
           merged_from: ["bundled", "project"],
         });
@@ -588,6 +605,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [{ tool: "write", path: "src/a.ts" }],
         owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
         inherited_review_paths: [],
+        skips: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
       }, "proj-1");
@@ -647,6 +665,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [{ tool: "write", path: "src/a.ts" }],
         owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
         inherited_review_paths: [],
+        skips: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
       }, "proj-1");
@@ -685,6 +704,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           { tool: "write", path: "src/from-other-window.ts" },
         ],
         inherited_review_paths: [],
+        skips: [],
         revision: "rev-2",
         merged_from: ["bundled", "project"],
       }, "proj-1");
@@ -707,6 +727,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [{ tool: "write", path: "src/updated.ts" }],
         owned_review_paths: [{ tool: "write", path: "src/updated.ts" }],
         inherited_review_paths: [],
+        skips: [],
         revision: "rev-a2",
         merged_from: ["bundled", "project"],
       });
@@ -718,6 +739,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [{ tool: "write", path: "src/a.ts" }],
         owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
         inherited_review_paths: [],
+        skips: [],
         revision: "rev-a1",
         merged_from: ["bundled", "project"],
       }, "proj-a");
@@ -779,6 +801,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           review_paths: [{ tool: "write", path: "src/second.ts" }],
           owned_review_paths: [{ tool: "write", path: "src/second.ts" }],
           inherited_review_paths: [],
+          skips: [],
           revision: "rev-3",
           merged_from: ["bundled", "project"],
         });
@@ -790,6 +813,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [{ tool: "write", path: "src/initial.ts" }],
         owned_review_paths: [{ tool: "write", path: "src/initial.ts" }],
         inherited_review_paths: [],
+        skips: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
       }, "proj-1");
@@ -833,6 +857,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [{ tool: "write", path: "src/first.ts" }],
         owned_review_paths: [{ tool: "write", path: "src/first.ts" }],
         inherited_review_paths: [],
+        skips: [],
         revision: "rev-2",
         merged_from: ["bundled", "project"],
       });
@@ -858,6 +883,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       review_paths: [{ tool: "write", path: "src/updated.ts" }],
       owned_review_paths: [{ tool: "write", path: "src/updated.ts" }],
       inherited_review_paths: [],
+      skips: [],
       revision: "rev-2",
       merged_from: ["bundled", "project"],
     });
@@ -898,6 +924,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       review_paths: [{ tool: "write", path: "src/late.ts" }],
       owned_review_paths: [{ tool: "write", path: "src/late.ts" }],
       inherited_review_paths: [],
+      skips: [],
       revision: "rev-1",
       merged_from: ["bundled", "project"],
     }, "proj-late");
@@ -938,6 +965,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
             review_paths: hostRules,
             owned_review_paths: hostRules,
             inherited_review_paths: [],
+            skips: [],
             revision: hostRev,
             merged_from: ["bundled", "project"],
           };
@@ -948,6 +976,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: hostRules,
         owned_review_paths: hostRules,
         inherited_review_paths: [],
+        skips: [],
         revision: hostRev,
         merged_from: ["bundled", "project"],
       }));
@@ -959,6 +988,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [...hostRules],
         owned_review_paths: [...hostRules],
         inherited_review_paths: [],
+        skips: [],
         revision: hostRev,
         merged_from: ["bundled", "project"],
       }, "proj-1");
@@ -1005,6 +1035,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [...hostRules],
         owned_review_paths: [...hostRules],
         inherited_review_paths: [],
+        skips: [],
         revision: hostRev,
         merged_from: ["bundled", "project"],
       }, "proj-1");
@@ -1029,7 +1060,8 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           scope: "project",
           review_paths: [...inherited, ...(req.review_paths ?? [])],
           owned_review_paths: [...(req.review_paths ?? [])],
-          inherited_review_paths: inherited,
+          inherited_review_paths: inherited.map((rule) => ({ rule, origin: "global" as const })),
+        skips: [],
           revision: req.expected_revision === "rev-empty" ? "rev-one" : "rev-empty-2",
           merged_from: ["bundled", "global", "project"],
         }),
@@ -1041,7 +1073,8 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         scope: "project",
         review_paths: inherited,
         owned_review_paths: [],
-        inherited_review_paths: inherited,
+        inherited_review_paths: inherited.map((rule) => ({ rule, origin: "global" as const })),
+        skips: [],
         revision: "rev-empty",
         merged_from: ["bundled", "global"],
       }, "proj-1");
@@ -1107,6 +1140,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
             review_paths: req.review_paths ?? [],
             owned_review_paths: req.review_paths ?? [],
             inherited_review_paths: [],
+            skips: [],
             revision: "rev-3",
             merged_from: ["bundled", "project"],
           }),
@@ -1119,6 +1153,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [{ tool: "write", path: "src/a.ts" }],
         owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
         inherited_review_paths: [],
+        skips: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
       }, "proj-1");
@@ -1158,6 +1193,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [{ tool: "write", path: "src/b.ts" }],
         owned_review_paths: [{ tool: "write", path: "src/b.ts" }],
         inherited_review_paths: [],
+        skips: [],
         revision: "rev-2",
         merged_from: ["bundled", "project"],
       });
@@ -1194,6 +1230,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
           review_paths: [{ tool: "write", path: "src/c.ts" }],
           owned_review_paths: [{ tool: "write", path: "src/c.ts" }],
           inherited_review_paths: [],
+          skips: [],
           revision: "rev-3",
           merged_from: ["bundled", "project"],
         });
@@ -1205,6 +1242,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [{ tool: "write", path: "src/a.ts" }],
         owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
         inherited_review_paths: [],
+        skips: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
       }, "proj-1");
@@ -1241,6 +1279,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [{ tool: "write", path: "src/remote.ts" }],
         owned_review_paths: [{ tool: "write", path: "src/remote.ts" }],
         inherited_review_paths: [],
+        skips: [],
         revision: "rev-2",
         merged_from: ["bundled", "project"],
       });
@@ -1278,6 +1317,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [{ tool: "write", path }],
         owned_review_paths: [{ tool: "write", path }],
         inherited_review_paths: [],
+        skips: [],
         revision,
         merged_from: ["bundled", "project"],
       });
@@ -1346,6 +1386,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         review_paths: [{ tool: "write", path }],
         owned_review_paths: [{ tool: "write", path }],
         inherited_review_paths: [],
+        skips: [],
         revision,
         merged_from: ["bundled", "project"],
       });

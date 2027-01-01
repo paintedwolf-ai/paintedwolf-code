@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -52,7 +53,7 @@ type roundsRoundsFixture struct {
 	records   *workerrecords.Store
 	decisions sessiondecisions.Store
 	ops       *workerops.Service
-	reg       *tools.DefaultRegistry
+	rows      RowHost
 	coord     workerrecords.Actor
 	rootDir   string
 	dataDir   string
@@ -99,77 +100,27 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 		Agents:           prompts.AgentMutationCapable,
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
-	reg := tools.NewDefaultRegistry()
 	plan := plantest.New(t, plantest.Deps(records))
-	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{Coordination: admissiontest.Allow(),
-		Lanes:         lanes,
-		Queue:         services.Queue,
-		Tasks:         services.Queue.reads,
-		Agents:        orchestrationtest.Registry(t),
-		Workers:       DefaultWorkersConfig(),
-		WorkerRecords: records,
-		Reviews:       ops,
-		Plan:          plan,
-		ComposePrompt: testComposePrompt,
-	}))
-	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{
-		Lanes:         lanes,
-		Ops:           ops,
-		Queue:         services.Queue,
-		Tasks:         services.Queue.reads,
-		Workers:       DefaultWorkersConfig(),
-		Plan:          plan,
-		ComposePrompt: testComposePrompt,
-	}))
-	testutil.FailErr(t, "register worker_cancel", RegisterWorkerCancelTool(reg, CancelToolDeps{
-		Cancel:  &CancelService{Queue: services.Queue, Tasks: services.Queue.reads},
-		Workers: ops,
-	}))
-	resolver := NewSQLDecisionResolver(sessionstore.NewSQL(database), services.Queue)
-	answers := &AnswerDecisionService{
-		Queue:     services.Queue,
-		Tasks:     services.Queue.reads,
-		Decisions: decisions,
-		Resolver:  resolver,
-		Shown:     &roundsShownTracker{shown: map[string]bool{}},
+	rows := RowHost{
+		DB: database, Queue: services.Queue,
+		Starts: StartDeps{
+			Coordination: admissiontest.Allow(), Lanes: lanes, Queue: services.Queue, Tasks: services.Queue.reads, Agents: orchestrationtest.Registry(t),
+			Workers: DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan, ComposePrompt: testComposePrompt,
+		},
+		Stops:  StopDeps{Cancel: &CancelService{Queue: services.Queue, Tasks: services.Queue.reads}, Workers: ops},
+		Rounds: &NextRounds{Lanes: lanes, Ops: ops, Queue: services.Queue, Tasks: services.Queue.reads, Workers: DefaultWorkersConfig(), Plan: plan, ComposePrompt: testComposePrompt},
 	}
-	testutil.FailErr(t, "register answer_decision", RegisterAnswerDecisionTool(reg, AnswerDecisionToolDeps{
-		Answer:  answers,
-		Workers: ops,
-	}))
-
 	return &roundsRoundsFixture{
 		db:        database,
 		queue:     services.Queue,
 		records:   records,
 		decisions: decisions,
 		ops:       ops,
-		reg:       reg,
+		rows:      rows,
 		coord:     workerrecords.Actor{SessionID: "rounds-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "rounds-coord"},
 		rootDir:   rootDir,
 		dataDir:   dataDir,
 	}
-}
-
-type roundsShownTracker struct {
-	mu    sync.Mutex
-	shown map[string]bool
-}
-
-func (s *roundsShownTracker) Take(_ string, jobID string, _ api.WorkerDecisionRequest) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.shown[jobID] {
-		return false
-	}
-	s.shown[jobID] = true
-	return true
-}
-
-func (s *roundsShownTracker) Hide(_, jobID string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.shown, jobID)
 }
 
 func (f *roundsRoundsFixture) insertChildSession(t *testing.T, childID, agentType string) {
@@ -181,31 +132,24 @@ func (f *roundsRoundsFixture) insertChildSession(t *testing.T, childID, agentTyp
 	testutil.FailErr(t, "insert child session", err)
 }
 
-func (f *roundsRoundsFixture) runTool(t *testing.T, tool, callID string, args map[string]any, askMode bool) (string, *tools.ToolInvocationOut, error) {
+func (f *roundsRoundsFixture) write(t *testing.T, operation, callID string, args map[string]any, askMode bool) (recordcommits.RowResult, error) {
 	t.Helper()
-	var roster tools.TurnWorkerRoster
-	if tool == InstructWorkerTool && f.ops != nil {
-		aff, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord, time.Time{})
-		testutil.FailErr(t, "observe worker roster", err)
-		roster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
-	}
-	return f.runToolWithRoster(t, tool, callID, args, askMode, roster)
+	aff, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord)
+	testutil.FailErr(t, "observe worker roster", err)
+	return f.writeSeeing(t, operation, callID, args, askMode, tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds})
 }
 
-func (f *roundsRoundsFixture) runToolWithRoster(t *testing.T, tool, callID string, args map[string]any, askMode bool, roster tools.TurnWorkerRoster) (string, *tools.ToolInvocationOut, error) {
+func (f *roundsRoundsFixture) writeSeeing(t *testing.T, operation, callID string, args map[string]any, askMode bool, roster tools.TurnWorkerRoster) (recordcommits.RowResult, error) {
 	t.Helper()
-	effects := &tools.ToolInvocationOut{}
-	out, err := f.reg.Run(t.Context(), tool, args, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "rounds-coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: callID},
+	return f.rows.Write(t, operation, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "rounds-coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: callID, Agent: "coordinator"},
 		Source: tools.InvocationSource{
 			ActiveRootID: "rounds-root",
 			Roots:        []projectroot.RootRef{{ID: "rounds-root", Label: "root", Path: f.rootDir, IsPrimary: true}},
 			AskMode:      askMode,
 		},
-		Turn:    tools.InvocationTurn{TurnWorkerRoster: roster},
-		Effects: tools.InvocationEffects{Out: effects},
-	})
-	return out, effects, err
+		Turn: tools.InvocationTurn{TurnWorkerRoster: roster},
+	}, args)
 }
 
 func (f *roundsRoundsFixture) countJobs(t *testing.T) int {
@@ -260,44 +204,29 @@ func TestDispatchIdentityAndIsolation(t *testing.T) {
 		"scope": map[string]any{"mode": "write", "paths": []any{"."}},
 		"brief": roundsBrief("edit alpha files"),
 	}
-	alphaOut, alphaEff, err := f.runTool(t, "task", "w01-alpha", alphaArgs, false)
+	alpha, err := f.write(t, StartRow, "w01-alpha", alphaArgs, false)
 	testutil.FailErr(t, "dispatch alpha", err)
-
-	// Idempotent replay of the exact same ToolCallID must not enqueue a second job.
-	alphaReplay, _, err := f.runTool(t, "task", "w01-alpha", alphaArgs, false)
-	testutil.FailErr(t, "replay alpha", err)
-	if alphaReplay != alphaOut || f.countJobs(t) != 1 {
-		t.Fatalf("alpha replay mismatch: replay=%s first=%s jobs=%d", alphaReplay, alphaOut, f.countJobs(t))
-	}
-
-	var alphaReceipt map[string]any
-	testutil.FailErr(t, "decode alpha receipt", json.Unmarshal([]byte(alphaOut), &alphaReceipt))
-	if alphaReceipt["worker"] != "alpha" || alphaReceipt["workspace_kind"] != "private_snapshot" || alphaReceipt["sibling_files_live"] != false {
-		t.Fatalf("alpha receipt = %+v", alphaReceipt)
-	}
-
-	betaOut, betaEff, err := f.runTool(t, "task", "w01-beta", map[string]any{
+	beta, err := f.write(t, StartRow, "w01-beta", map[string]any{
 		"agent_type": "implementer", "name": "beta",
 		"scope": map[string]any{"mode": "write", "paths": []any{"."}},
 		"brief": roundsBrief("edit beta files"),
 	}, false)
 	testutil.FailErr(t, "dispatch beta", err)
-	var betaReceipt map[string]any
-	testutil.FailErr(t, "decode beta receipt", json.Unmarshal([]byte(betaOut), &betaReceipt))
-	if betaReceipt["worker"] != "beta" || betaReceipt["workspace_kind"] != "private_snapshot" {
-		t.Fatalf("beta receipt = %+v", betaReceipt)
-	}
-
-	readOut, _, err := f.runTool(t, "task", "w01-scout", map[string]any{
+	scout, err := f.write(t, StartRow, "w01-scout", map[string]any{
 		"agent_type": "repo-researcher", "name": "scout",
 		"scope": map[string]any{"mode": "read"},
 		"brief": roundsBrief("survey repo"),
 	}, false)
 	testutil.FailErr(t, "dispatch scout", err)
-	var readReceipt map[string]any
-	testutil.FailErr(t, "decode scout receipt", json.Unmarshal([]byte(readOut), &readReceipt))
-	if readReceipt["workspace_kind"] != "primary" || readReceipt["scope_mode"] != "read" {
-		t.Fatalf("scout receipt = %+v, want primary/read", readReceipt)
+	for name, want := range map[string]struct {
+		row  recordcommits.RowResult
+		mode string
+	}{"alpha": {alpha, "write"}, "beta": {beta, "write"}, "scout": {scout, "read"}} {
+		var out StartOutcome
+		testutil.FailErr(t, "decode "+name, json.Unmarshal(want.row.Facts, &out))
+		if out.Worker != name || out.ScopeMode != want.mode || out.Outcome != workerStarted {
+			t.Fatalf("%s = %+v", name, out)
+		}
 	}
 
 	// Identity is committed in workerrecords before any worker claims its job.
@@ -305,8 +234,8 @@ func TestDispatchIdentityAndIsolation(t *testing.T) {
 		name  string
 		jobID string
 	}{
-		{"alpha", alphaEff.Dispatch.WorkerID},
-		{"beta", betaEff.Dispatch.WorkerID},
+		{"alpha", alpha.JobID},
+		{"beta", beta.JobID},
 	} {
 		w, err := f.records.Resolve(t.Context(), f.coord, tc.name)
 		testutil.FailErr(t, "resolve "+tc.name, err)
@@ -323,9 +252,9 @@ func TestDispatchIdentityAndIsolation(t *testing.T) {
 	if claim1.ID == claim2.ID {
 		t.Fatalf("claimed duplicate job %s", claim1.ID)
 	}
-	alphaBranch, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), alphaEff.Dispatch.WorkerID)
+	alphaBranch, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), alpha.JobID)
 	testutil.FailErr(t, "claim alpha branch", err)
-	betaBranch, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), betaEff.Dispatch.WorkerID)
+	betaBranch, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), beta.JobID)
 	testutil.FailErr(t, "claim beta branch", err)
 	if alphaBranch.WorkspaceRoot == betaBranch.WorkspaceRoot {
 		t.Fatalf("alpha and beta shared workspace root %s", alphaBranch.WorkspaceRoot)
@@ -361,7 +290,7 @@ func TestDispatchTypedRefusalsAndScopeEnforcement(t *testing.T) {
 	f := roundsNewRoundsFixture(t, 4)
 
 	// 1. Unknown agent_type -> WORKER_TYPE_UNAVAILABLE.
-	_, _, err := f.runTool(t, "task", "w01-bad-agent", map[string]any{
+	_, err := f.write(t, StartRow, "w01-bad-agent", map[string]any{
 		"agent_type": "nonexistent-agent-type",
 		"name":       "ghost",
 		"brief":      roundsBrief("impossible"),
@@ -369,14 +298,14 @@ func TestDispatchTypedRefusalsAndScopeEnforcement(t *testing.T) {
 	roundsAssertRejectCode(t, err, "WORKER_TYPE_UNAVAILABLE")
 
 	// 2. Missing agent_type on fresh dispatch -> TOOL_ARGS_INVALID.
-	_, _, err = f.runTool(t, "task", "w01-no-agent", map[string]any{
+	_, err = f.write(t, StartRow, "w01-no-agent", map[string]any{
 		"name":  "nameless",
 		"brief": roundsBrief("missing agent"),
 	}, false)
 	roundsAssertRejectCode(t, err, "TOOL_ARGS_INVALID")
 
 	// 3. Ask mode refuses write-scoped dispatch, admits read-scoped dispatch.
-	_, _, err = f.runTool(t, "task", "w01-ask-write", map[string]any{
+	_, err = f.write(t, StartRow, "w01-ask-write", map[string]any{
 		"agent_type": "implementer",
 		"name":       "ask-writer",
 		"scope":      map[string]any{"mode": "write", "paths": []any{"."}},
@@ -386,7 +315,7 @@ func TestDispatchTypedRefusalsAndScopeEnforcement(t *testing.T) {
 		t.Fatal("expected write-scoped task in ask mode to be refused")
 	}
 
-	_, _, err = f.runTool(t, "task", "w01-ask-read", map[string]any{
+	_, err = f.write(t, StartRow, "w01-ask-read", map[string]any{
 		"agent_type": "repo-researcher",
 		"name":       "ask-reader",
 		"scope":      map[string]any{"mode": "read"},
@@ -398,7 +327,7 @@ func TestDispatchTypedRefusalsAndScopeEnforcement(t *testing.T) {
 	}
 
 	// 4. Duplicate worker name -> TASK_WORKER_NAME_TAKEN (no extra job enqueued).
-	_, _, err = f.runTool(t, "task", "w01-dup-name", map[string]any{
+	_, err = f.write(t, StartRow, "w01-dup-name", map[string]any{
 		"agent_type": "repo-researcher",
 		"name":       "ask-reader",
 		"scope":      map[string]any{"mode": "read"},
@@ -414,19 +343,18 @@ func TestDispatchTypedRefusalsAndScopeEnforcement(t *testing.T) {
 // Multi-Round Reuse, Sequencing, History & State-Gated Refusals
 // ---------------------------------------------------------------------------
 
-func TestMultiRoundReuseSequencingAndHistory(t *testing.T) {
+func TestAWorkersRoundsKeepTheirOwnResults(t *testing.T) {
 	f := roundsNewRoundsFixture(t, 2)
 	f.insertChildSession(t, "rounds-child", "repo-researcher")
 
-	// Start round 1 via task tool.
-	_, eff1, err := f.runTool(t, "task", "w05-start", map[string]any{
+	eff1, err := f.write(t, StartRow, "w05-start", map[string]any{
 		"agent_type": "repo-researcher",
 		"name":       "investigator",
 		"scope":      map[string]any{"mode": "read"},
 		"brief":      roundsBrief("locate bug"),
 	}, false)
 	testutil.FailErr(t, "dispatch round 1", err)
-	job1ID := eff1.Dispatch.WorkerID
+	job1ID := eff1.JobID
 	testutil.FailErr(t, "bind child session", f.queue.SetChildSessionID(t.Context(), job1ID, "rounds-child"))
 
 	// Claim and complete round 1 through SQLQueue so round 1 settles with its own result handle.
@@ -445,36 +373,21 @@ func TestMultiRoundReuseSequencingAndHistory(t *testing.T) {
 	}
 	testutil.FailErr(t, "mark round 1 delivered", f.queue.MarkOutcomeDelivered(t.Context(), job1ID))
 
-	// Start round 2 on the SAME worker via instruct_worker, upgrading agent_type to implementer.
+	// Round 2 of the same worker, now as an implementer.
 	r2Args := map[string]any{
-		"worker":       "investigator",
-		"instructions": "implement the parser fix",
-		"agent_type":   "implementer",
+		"worker_id":  "investigator",
+		"text":       "implement the parser fix",
+		"agent_type": "implementer",
 	}
-	r2Out, eff2, err := f.runTool(t, InstructWorkerTool, "w05-r2", r2Args, false)
+	round2, err := f.write(t, InstructRow, "w05-r2", r2Args, false)
 	testutil.FailErr(t, "instruct round 2", err)
-	var r2Receipt map[string]any
-	testutil.FailErr(t, "decode r2 receipt", json.Unmarshal([]byte(r2Out), &r2Receipt))
-	if r2Receipt["outcome"] != string(api.WorkerInstructOutcomeStarted) || r2Receipt["round"] != float64(2) {
-		t.Fatalf("r2 receipt = %s", r2Out)
-	}
-	if eff2.Dispatch == nil || eff2.Dispatch.ChildSessionID != "rounds-child" || eff2.Dispatch.AgentType != "implementer" {
-		t.Fatalf("r2 dispatch = %+v, want reused child session + implementer", eff2.Dispatch)
-	}
-
-	// Idempotent replay of instruct_worker enqueues nothing new.
-	r2Replay, replayEffects, err := f.runTool(t, InstructWorkerTool, "w05-r2", r2Args, false)
-	testutil.FailErr(t, "replay r2", err)
-	if replayEffects.Dispatch == nil || *replayEffects.Dispatch != *eff2.Dispatch {
-		t.Fatalf("replayed dispatch = %+v, first = %+v", replayEffects.Dispatch, eff2.Dispatch)
-	}
-	if r2Replay != r2Out || f.countJobs(t) != 2 {
-		t.Fatalf("r2 replay mismatch: jobs=%d", f.countJobs(t))
+	if round2.Outcome != string(api.WorkerInstructOutcomeStarted) || round2.Round != 2 {
+		t.Fatalf("round 2 = %+v", round2)
 	}
 
 	// Claim and complete round 2.
 	claimed2 := roundsClaimNext(t, f.queue)
-	if claimed2.ID != eff2.Dispatch.WorkerID || claimed2.ChildSessionID != "rounds-child" {
+	if claimed2.ID != round2.JobID || claimed2.ChildSessionID != "rounds-child" || claimed2.AgentType != "implementer" {
 		t.Fatalf("claimed2 = %+v", claimed2)
 	}
 	won, err = f.queue.Complete(t.Context(), claimed2, api.WorkerResult{
@@ -487,38 +400,25 @@ func TestMultiRoundReuseSequencingAndHistory(t *testing.T) {
 		t.Fatal("round 2 completion did not commit")
 	}
 
-	// worker_history returns both settled rounds with distinct result handles and the coordinator instruction.
-	histOut, _, err := f.runTool(t, WorkerHistoryTool, "w05-hist", map[string]any{"worker": "investigator"}, false)
-	testutil.FailErr(t, "worker_history", err)
-	var hist struct {
-		State    string           `json:"state"`
-		Rounds   []map[string]any `json:"rounds"`
-		Messages []map[string]any `json:"messages"`
+	// Each settled round has its own result.
+	w, err := f.records.Resolve(t.Context(), f.coord, "investigator")
+	testutil.FailErr(t, "resolve", err)
+	rounds, err := f.records.Rounds(t.Context(), f.coord, w.ID)
+	testutil.FailErr(t, "rounds", err)
+	if len(rounds) != 2 || rounds[0].ResultID == rounds[1].ResultID {
+		t.Fatalf("rounds = %+v, want 2 with their own results", rounds)
 	}
-	testutil.FailErr(t, "decode history", json.Unmarshal([]byte(histOut), &hist))
-	if len(hist.Rounds) != 2 {
-		t.Fatalf("history rounds = %d, want 2 (%s)", len(hist.Rounds), histOut)
-	}
-	h1, _ := hist.Rounds[0]["overlay_id"].(string)
-	h2, _ := hist.Rounds[1]["overlay_id"].(string)
-	if h1 == "" || h2 == "" || h1 == h2 {
-		t.Fatalf("expected 2 distinct result handles, got h1=%q h2=%q", h1, h2)
-	}
-	if got1, ok := f.queue.reads.LookupByResult(t.Context(), h1); !ok || got1.ID != job1ID {
-		t.Fatalf("LookupByResult(%q) = (%+v, %v), want %s", h1, got1, ok, job1ID)
-	}
-	if got2, ok := f.queue.reads.LookupByResult(t.Context(), h2); !ok || got2.ID != eff2.Dispatch.WorkerID {
-		t.Fatalf("LookupByResult(%q) = (%+v, %v), want %s", h2, got2, ok, eff2.Dispatch.WorkerID)
-	}
-	if len(hist.Messages) != 1 || hist.Messages[0]["from"] != "coordinator" || hist.Messages[0]["text"] != "implement the parser fix" {
-		t.Fatalf("history messages = %+v", hist.Messages)
+	for i, job := range []string{job1ID, round2.JobID} {
+		if got, ok := f.queue.reads.LookupByResult(t.Context(), rounds[i].ResultID); !ok || got.ID != job {
+			t.Fatalf("LookupByResult(%q) = (%+v, %v), want %s", rounds[i].ResultID, got, ok, job)
+		}
 	}
 }
 
-func TestInstructWorkerStateGatedRefusals(t *testing.T) {
+func TestAnInstructionIsRefusedByTheWorkersState(t *testing.T) {
 	t.Run("WORKER_NAME_UNKNOWN", func(t *testing.T) {
 		f := roundsNewRoundsFixture(t, 1)
-		_, _, err := f.runTool(t, InstructWorkerTool, "ref-unknown", map[string]any{"worker": "nobody", "instructions": "go"}, false)
+		_, err := f.write(t, InstructRow, "ref-unknown", map[string]any{"worker_id": "nobody", "text": "go"}, false)
 		roundsAssertRejectCode(t, err, "WORKER_NAME_UNKNOWN")
 	})
 
@@ -528,7 +428,7 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 			Name: "planned-w", AgentType: "implementer", ScopeMode: "write", DelegationID: "del-1", LegID: "leg-1",
 		})
 		testutil.FailErr(t, "create planned worker", err)
-		_, _, err = f.runTool(t, InstructWorkerTool, "ref-planned", map[string]any{"worker": "planned-w", "instructions": "go"}, false)
+		_, err = f.write(t, InstructRow, "ref-planned", map[string]any{"worker_id": "planned-w", "text": "go"}, false)
 		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_PLANNED")
 	})
 
@@ -559,7 +459,7 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 				JobID: "job-wait", ExecutionTarget: "local",
 			})
 			testutil.FailErr(t, "admit wait round", err)
-			_, _, err = f.runTool(t, InstructWorkerTool, "ref-waiting", map[string]any{"worker": "waiting-w", "instructions": "go"}, false)
+			_, err = f.write(t, InstructRow, "ref-waiting", map[string]any{"worker_id": "waiting-w", "text": "go"}, false)
 			roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_WAITING")
 			var reject *toolrejection.ToolReject
 			if !errors.As(err, &reject) || reject.Data["reason"] != tc.reason || reject.Data["worker_run_paused"] != (tc.reason == "run_paused") {
@@ -589,7 +489,7 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 		}); putErr != nil {
 			testutil.FailErr(t, "put decision", putErr)
 		}
-		_, _, err = f.runTool(t, InstructWorkerTool, "ref-asking", map[string]any{"worker": "asking-w", "instructions": "go"}, false)
+		_, err = f.write(t, InstructRow, "ref-asking", map[string]any{"worker_id": "asking-w", "text": "go"}, false)
 		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_ASKING")
 	})
 
@@ -613,7 +513,7 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 		f.ops.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (workerstate.RecoveryCause, error) {
 			return workerstate.RecoveryNeeded, nil
 		}
-		_, _, err = f.runTool(t, InstructWorkerTool, "ref-rec", map[string]any{"worker": "recovering-w", "instructions": "go"}, false)
+		_, err = f.write(t, InstructRow, "ref-rec", map[string]any{"worker_id": "recovering-w", "text": "go"}, false)
 		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_RECOVERING")
 	})
 
@@ -636,7 +536,7 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 		f.settleJobWithCheckpoint(t, "job-dmg", "cp-dmg")
 		_, err = f.db.ExecContext(t.Context(), `UPDATE workers SET files_json = '{}' WHERE id = ?`, w.WorkerID)
 		testutil.FailErr(t, "damage worker instructions", err)
-		_, _, err = f.runTool(t, InstructWorkerTool, "ref-dmg", map[string]any{"worker": "damaged-w", "instructions": "go"}, false)
+		_, err = f.write(t, InstructRow, "ref-dmg", map[string]any{"worker_id": "damaged-w", "text": "go"}, false)
 		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_RECOVERING")
 		var reject *toolrejection.ToolReject
 		if !errors.As(err, &reject) {
@@ -672,13 +572,13 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 		f.settleJobWithCheckpoint(t, "job-closed", "")
 		// Capture the real turn roster before the worker closes, simulating a
 		// turn compiled while closed-w was still live on round 1.
-		affBeforeClose, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord, time.Time{})
+		affBeforeClose, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord)
 		testutil.FailErr(t, "observe roster before close", err)
 		_, err = f.db.ExecContext(t.Context(), `UPDATE workers SET child_session_id = NULL WHERE id = ?`, w.WorkerID)
 		testutil.FailErr(t, "clear child session", err)
-		_, _, err = f.runToolWithRoster(
-			t, InstructWorkerTool, "ref-closed",
-			map[string]any{"worker": "closed-w", "instructions": "go"},
+		_, err = f.writeSeeing(
+			t, InstructRow, "ref-closed",
+			map[string]any{"worker_id": "closed-w", "text": "go"},
 			false,
 			tools.TurnWorkerRoster{Known: true, Rounds: affBeforeClose.ObservedRounds},
 		)
@@ -702,8 +602,8 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 		})
 		testutil.FailErr(t, "admit open round", err)
 		f.settleJobWithCheckpoint(t, "job-open", "cp-open")
-		_, _, err = f.runTool(t, InstructWorkerTool, "ref-open-agent", map[string]any{
-			"worker": "open-changes-w", "instructions": "switch to reader", "agent_type": "repo-researcher",
+		_, err = f.write(t, InstructRow, "ref-open-agent", map[string]any{
+			"worker_id": "open-changes-w", "text": "switch to reader", "agent_type": "repo-researcher",
 		}, false)
 		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_AGENT_CHANGES_OPEN")
 	})
@@ -717,19 +617,18 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 	f := roundsNewRoundsFixture(t, 2)
 	f.insertChildSession(t, "rounds-child", "implementer")
 
-	_, eff, err := f.runTool(t, "task", "w07-start", map[string]any{
+	eff, err := f.write(t, StartRow, "w07-start", map[string]any{
 		"agent_type": "implementer",
 		"name":       "decider",
 		"scope":      map[string]any{"mode": "write", "paths": []any{"."}},
 		"brief":      roundsBrief("implement feature"),
 	}, false)
 	testutil.FailErr(t, "dispatch decider", err)
-	jobID := eff.Dispatch.WorkerID
+	jobID := eff.JobID
 	testutil.FailErr(t, "bind child", f.queue.SetChildSessionID(t.Context(), jobID, "rounds-child"))
 
-	// Answering before any decision is raised -> DecisionNotFoundCode.
-	_, _, err = f.runTool(t, "answer_decision", "w07-early-ans", map[string]any{"worker": "decider", "answer": "A"}, false)
-	roundsAssertRejectCode(t, err, policycode.DecisionNotFound.String())
+	answers := newAnswerBench(f.db, "rounds-coord", f.queue, f.ops)
+	wantReject(t, answers.answer(t, "never-asked", "A", ""), policycode.DecisionNotFound.String())
 
 	claimed := roundsClaimNext(t, f.queue)
 	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
@@ -760,17 +659,8 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 		t.Fatalf("held job = %+v, want status held", held)
 	}
 
-	// Answer via answer_decision tool: resumes the job to pending and clears the pending decision.
-	ansOut, _, err := f.runTool(t, "answer_decision", "w07-answer", map[string]any{
-		"worker": "decider",
-		"answer": "JSON",
-	}, false)
-	testutil.FailErr(t, "answer_decision", err)
-	var ansResp map[string]any
-	testutil.FailErr(t, "decode answer_decision", json.Unmarshal([]byte(ansOut), &ansResp))
-	if ansResp["status"] != "resumed" || ansResp["worker"] != "decider" || ansResp["answer"] != "JSON" {
-		t.Fatalf("answer response = %s", ansOut)
-	}
+	// The answer resumes the round and closes the question.
+	testutil.FailErr(t, "answer", answers.answer(t, savedDecision.DecisionID, "JSON", ""))
 	resumed, ok := f.queue.reads.Get(jobID)
 	if !ok || resumed.Status != api.WorkerStatusPending || resumed.ChildSessionID != "rounds-child" {
 		t.Fatalf("resumed job = %+v, want pending with same child session", resumed)
@@ -778,12 +668,11 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 	_, stillPending, err := f.decisions.Get(t.Context(), "rounds-child")
 	testutil.FailErr(t, "check cleared decision", err)
 	if stillPending {
-		t.Fatal("decision still pending after answer_decision")
+		t.Fatal("the question is still open after its answer")
 	}
 
-	// Second answer_decision when no longer asking -> DecisionNotFoundCode.
-	_, _, err = f.runTool(t, "answer_decision", "w07-dup-ans", map[string]any{"worker": "decider", "answer": "CBOR"}, false)
-	roundsAssertRejectCode(t, err, policycode.DecisionNotFound.String())
+	// A question takes one answer.
+	wantReject(t, answers.answer(t, savedDecision.DecisionID, "CBOR", ""), policycode.DecisionNotFound.String())
 
 	// Re-claim and complete the resumed job, then verify stale/changed resolution fails.
 	claimed2 := roundsClaimNext(t, f.queue)
@@ -826,26 +715,26 @@ func TestSiblingIsolationWhenOneAsksOrCancels(t *testing.T) {
 	f.insertChildSession(t, "child-asker", "implementer")
 	f.insertChildSession(t, "child-steady", "repo-researcher")
 
-	_, askerEff, err := f.runTool(t, "task", "w07-asker", map[string]any{
+	askerEff, err := f.write(t, StartRow, "w07-asker", map[string]any{
 		"agent_type": "implementer", "name": "asker",
 		"scope": map[string]any{"mode": "write", "paths": []any{"."}},
 		"brief": roundsBrief("needs decision"),
 	}, false)
 	testutil.FailErr(t, "dispatch asker", err)
-	_, steadyEff, err := f.runTool(t, "task", "w07-steady", map[string]any{
+	steadyEff, err := f.write(t, StartRow, "w07-steady", map[string]any{
 		"agent_type": "repo-researcher", "name": "steady",
 		"scope": map[string]any{"mode": "read"},
 		"brief": roundsBrief("independent survey"),
 	}, false)
 	testutil.FailErr(t, "dispatch steady", err)
 
-	testutil.FailErr(t, "bind asker child", f.queue.SetChildSessionID(t.Context(), askerEff.Dispatch.WorkerID, "child-asker"))
-	testutil.FailErr(t, "bind steady child", f.queue.SetChildSessionID(t.Context(), steadyEff.Dispatch.WorkerID, "child-steady"))
+	testutil.FailErr(t, "bind asker child", f.queue.SetChildSessionID(t.Context(), askerEff.JobID, "child-asker"))
+	testutil.FailErr(t, "bind steady child", f.queue.SetChildSessionID(t.Context(), steadyEff.JobID, "child-steady"))
 
 	c1 := roundsClaimNext(t, f.queue)
 	c2 := roundsClaimNext(t, f.queue)
 	askerClaim, steadyClaim := c1, c2
-	if c1.ID != askerEff.Dispatch.WorkerID {
+	if c1.ID != askerEff.JobID {
 		askerClaim, steadyClaim = c2, c1
 	}
 
@@ -871,7 +760,7 @@ func TestSiblingIsolationWhenOneAsksOrCancels(t *testing.T) {
 	}
 
 	// Cancel asker via worker_cancel while it is asking.
-	_, _, err = f.runTool(t, "worker_cancel", "w07-cancel-asker", map[string]any{"worker": "asker", "reason": "obsolete"}, false)
+	_, err = f.write(t, StopRow, "w07-cancel-asker", map[string]any{"worker": "asker", "reason": "obsolete"}, false)
 	testutil.FailErr(t, "cancel asker", err)
 
 	askerJob, _ := f.queue.reads.Get(askerClaim.ID)
@@ -884,8 +773,8 @@ func TestSiblingIsolationWhenOneAsksOrCancels(t *testing.T) {
 	}
 
 	// Steady can still start round 2 via instruct_worker.
-	_, _, err = f.runTool(t, InstructWorkerTool, "w07-steady-r2", map[string]any{
-		"worker": "steady", "instructions": "continue independent work",
+	_, err = f.write(t, InstructRow, "w07-steady-r2", map[string]any{
+		"worker_id": "steady", "text": "continue independent work",
 	}, false)
 	testutil.FailErr(t, "steady round 2 after sibling cancel", err)
 }
@@ -921,7 +810,7 @@ func TestReviewWorkerBindsSealedSnapshotAndRefusals(t *testing.T) {
 
 	// Round 1 has NO changes -> REVIEW_OF_NO_CHANGES.
 	noChangesHandle := admitAndSettle("w08-job-nochanges", "")
-	_, _, err = f.runTool(t, "task", "w08-rev-nochanges", map[string]any{
+	_, err = f.write(t, StartRow, "w08-rev-nochanges", map[string]any{
 		"agent_type": "repo-researcher", "name": "rev-nochanges",
 		"scope":     map[string]any{"mode": "read"},
 		"review_of": noChangesHandle,
@@ -933,7 +822,7 @@ func TestReviewWorkerBindsSealedSnapshotAndRefusals(t *testing.T) {
 	changedHandle := admitAndSettle("w08-job-changed", "cp-w08-2")
 
 	// Unknown handle -> RESULT_HANDLE_UNKNOWN.
-	_, _, err = f.runTool(t, "task", "w08-rev-unknown", map[string]any{
+	_, err = f.write(t, StartRow, "w08-rev-unknown", map[string]any{
 		"agent_type": "repo-researcher", "name": "rev-unknown",
 		"scope":     map[string]any{"mode": "read"},
 		"review_of": "result-does-not-exist",
@@ -942,7 +831,7 @@ func TestReviewWorkerBindsSealedSnapshotAndRefusals(t *testing.T) {
 	roundsAssertRejectCode(t, err, "RESULT_HANDLE_UNKNOWN")
 
 	// Write-scoped review -> TOOL_ARGS_INVALID.
-	_, _, err = f.runTool(t, "task", "w08-rev-write", map[string]any{
+	_, err = f.write(t, StartRow, "w08-rev-write", map[string]any{
 		"agent_type": "implementer", "name": "rev-write",
 		"scope":     map[string]any{"mode": "write"},
 		"review_of": changedHandle,
@@ -951,7 +840,7 @@ func TestReviewWorkerBindsSealedSnapshotAndRefusals(t *testing.T) {
 	roundsAssertRejectCode(t, err, "TOOL_ARGS_INVALID")
 
 	// Stacked review (base_overlay_id + review_of) -> TOOL_ARGS_INVALID.
-	_, _, err = f.runTool(t, "task", "w08-rev-stacked", map[string]any{
+	_, err = f.write(t, StartRow, "w08-rev-stacked", map[string]any{
 		"agent_type": "repo-researcher", "name": "rev-stacked",
 		"scope":     map[string]any{"mode": "read", "base_overlay_id": changedHandle},
 		"review_of": changedHandle,
@@ -965,19 +854,13 @@ func TestReviewWorkerBindsSealedSnapshotAndRefusals(t *testing.T) {
 	}
 
 	// Valid read-only review binds exact ReviewSubject and leaves primary tree untouched.
-	revOut, revEff, err := f.runTool(t, "task", "w08-rev-ok", map[string]any{
+	revEff, err := f.write(t, StartRow, "w08-rev-ok", map[string]any{
 		"agent_type": "repo-researcher", "name": "reviewer",
 		"scope":     map[string]any{"mode": "read"},
 		"review_of": changedHandle,
 		"brief":     roundsBrief("review cp-w08-2"),
 	}, false)
 	testutil.FailErr(t, "dispatch valid reviewer", err)
-	var revReceipt map[string]any
-	testutil.FailErr(t, "decode reviewer receipt", json.Unmarshal([]byte(revOut), &revReceipt))
-	if revReceipt["scope_mode"] != "read" {
-		t.Fatalf("reviewer receipt = %+v, want scope_mode=read", revReceipt)
-	}
-
 	reviewer, err := f.records.Resolve(t.Context(), f.coord, "reviewer")
 	testutil.FailErr(t, "resolve reviewer", err)
 	revRounds, err := f.records.Rounds(t.Context(), f.coord, reviewer.ID)
@@ -985,16 +868,16 @@ func TestReviewWorkerBindsSealedSnapshotAndRefusals(t *testing.T) {
 	wantSubject := workerrecords.ReviewSubject{
 		ResultID: changedHandle, WorkerID: prod.WorkerID, JobID: "w08-job-changed", CheckpointID: "cp-w08-2",
 	}
-	if sub, ok, err := revRounds[0].Subject(); err != nil || !ok || sub != wantSubject {
+	if sub, ok, err := revRounds[0].Subject(); err != nil || !ok || sub != wantSubject || reviewer.ScopeMode != "read" {
 		t.Fatalf("reviewer subject = %+v (ok=%v), want %+v", sub, ok, wantSubject)
 	}
 
 	// Producer starts a later round 3 while reviewer is running; reviewer's subject remains pinned to cp-w08-2,
 	// and reviewer's agent is sealed against switching to implementer.
-	testutil.FailErr(t, "bind rev child", f.queue.SetChildSessionID(t.Context(), revEff.Dispatch.WorkerID, "rounds-rev-child"))
-	f.settleJobWithCheckpoint(t, revEff.Dispatch.WorkerID, "")
-	_, _, err = f.runTool(t, InstructWorkerTool, "w08-rev-seal", map[string]any{
-		"worker": "reviewer", "instructions": "modify the code directly", "agent_type": "implementer",
+	testutil.FailErr(t, "bind rev child", f.queue.SetChildSessionID(t.Context(), revEff.JobID, "rounds-rev-child"))
+	f.settleJobWithCheckpoint(t, revEff.JobID, "")
+	_, err = f.write(t, InstructRow, "w08-rev-seal", map[string]any{
+		"worker_id": "reviewer", "text": "modify the code directly", "agent_type": "implementer",
 	}, false)
 	roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_AGENT_SEALED")
 
@@ -1009,7 +892,7 @@ func TestReviewWorkerBindsSealedSnapshotAndRefusals(t *testing.T) {
 	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_result_dispositions SET change_state = 'rejected', change_operation_id = 'rej-w08', changed_at = ? WHERE result_id = ?`,
 		timelayout.Format(time.Now().UTC()), changedHandle)
 	testutil.FailErr(t, "reject subject", err)
-	_, _, err = f.runTool(t, "task", "w08-rev-after-reject", map[string]any{
+	_, err = f.write(t, StartRow, "w08-rev-after-reject", map[string]any{
 		"agent_type": "repo-researcher", "name": "rev-after-reject",
 		"scope":     map[string]any{"mode": "read"},
 		"review_of": changedHandle,
@@ -1246,15 +1129,15 @@ func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *te
 			reviewHandle).Scan(&count))
 		return count > 0
 	}
-	callReview := func(callID, name string) (string, error) {
-		raw, _, err := f.runTool(t, "task", callID, map[string]any{
+	callReview := func(callID, name string) error {
+		_, err := f.write(t, StartRow, callID, map[string]any{
 			"agent_type": "repo-researcher",
 			"name":       name,
 			"scope":      map[string]any{"mode": "read"},
 			"review_of":  reviewHandle,
 			"brief":      roundsBrief("review producer changes"),
 		}, false)
-		return raw, err
+		return err
 	}
 
 	stored := func() (counts [4]int) {
@@ -1267,7 +1150,7 @@ func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *te
 	breaksOff := func(crash, callID, name string) {
 		t.Helper()
 		before := stored()
-		if _, err := callReview(callID, name); err == nil || !strings.Contains(err.Error(), crash) {
+		if err := callReview(callID, name); err == nil || !strings.Contains(err.Error(), crash) {
 			t.Fatalf("review task with injected %q = %v, want that failure", crash, err)
 		}
 		if after := stored(); after != before {
@@ -1317,7 +1200,7 @@ func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *te
 	// Step 4: once the transaction commits, rev-delta is immediately pending
 	// with no follow-up UPDATE to worker_jobs and the accounting preserved.
 	execSQL(`CREATE TEMP TRIGGER rev_forbid_job_update BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'unexpected post-commit update'); END;`)
-	if _, err := callReview("rev-call-release-1", "rev-delta"); err != nil {
+	if err := callReview("rev-call-release-1", "rev-delta"); err != nil {
 		t.Fatalf("review task failed when worker_jobs updates were forbidden: %v", err)
 	}
 	execSQL(`DROP TRIGGER rev_forbid_job_update;`)
@@ -1386,41 +1269,18 @@ func TestWorkflowWorkerReplacementRefusedOrBrokenLeavesExactBeforeOrAfter(t *tes
 	})
 	testutil.FailErr(t, "create taken-name worker", err)
 
-	plan := plantest.New(t, plantest.Deps(f.records))
-	wfReg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register workflow task", RegisterTaskTool(wfReg, TaskToolDeps{Coordination: admissiontest.Allow(),
-		Queue:         f.queue,
-		Agents:        orchestrationtest.Registry(t),
-		Workers:       DefaultWorkersConfig(),
-		WorkerRecords: f.records,
-		Reviews:       f.ops,
-		Plan:          plan,
-		ComposePrompt: testComposePrompt,
-		Workflow: testBindWorkflow(func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
-			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-replace", "implement", workID
-			return nil
-		}),
-	}))
+	f.rows.Starts.Workflow = testBindWorkflow(func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
+		task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-replace", "implement", workID
+		return nil
+	})
 	callWF := func(callID, name string) error {
-		tctx := tools.ToolContext{
-			Identity: tools.InvocationIdentity{
-				ProjectID:  testdbseed.DefaultProjectID,
-				SessionID:  "rounds-coord",
-				ToolCallID: callID,
-				Agent:      "coordinator",
-			},
-			Source: tools.InvocationSource{
-				ActiveRootID: "rounds-root",
-				Roots:        []projectroot.RootRef{{ID: "rounds-root", Label: "root", Path: f.rootDir, IsPrimary: true}},
-			},
-		}
-		_, err := wfReg.Run(ctx, "task", map[string]any{
+		_, err := f.write(t, StartRow, callID, map[string]any{
 			"agent_type":       "repo-researcher",
 			"name":             name,
 			"workflow_work_id": "leg-1",
 			"scope":            map[string]any{"mode": "read"},
 			"brief":            roundsBrief("fresh attempt"),
-		}, tctx)
+		}, false)
 		return err
 	}
 	execSQL := func(stmt string) {
@@ -1499,39 +1359,18 @@ func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.
 	planDeps := plantest.Deps(f.records)
 	planDeps.ActiveRuns = activeRunStub{run: &api.WorkflowRun{ID: "run-planned", CurrentPhase: "implement"}}
 	plan := plantest.New(t, planDeps)
-	wfReg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register planned task", RegisterTaskTool(wfReg, TaskToolDeps{Coordination: admissiontest.Allow(),
-		Queue:         f.queue,
-		Agents:        orchestrationtest.Registry(t),
-		Workers:       DefaultWorkersConfig(),
-		WorkerRecords: f.records,
-		Reviews:       f.ops,
-		Plan:          plan,
-		ComposePrompt: testComposePrompt,
-		Workflow: testBindWorkflow(func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
-			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-planned", "implement", workID
-			return nil
-		}),
-	}))
+	f.rows.Starts.Plan = plan
+	f.rows.Starts.Workflow = testBindWorkflow(func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
+		task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-planned", "implement", workID
+		return nil
+	})
 	callPlanned := func(callID, goal string) error {
-		tctx := tools.ToolContext{
-			Identity: tools.InvocationIdentity{
-				ProjectID:  testdbseed.DefaultProjectID,
-				SessionID:  "rounds-coord",
-				ToolCallID: callID,
-				Agent:      "coordinator",
-			},
-			Source: tools.InvocationSource{
-				ActiveRootID: "rounds-root",
-				Roots:        []projectroot.RootRef{{ID: "rounds-root", Label: "root", Path: f.rootDir, IsPrimary: true}},
-			},
-		}
-		_, err := wfReg.Run(ctx, "task", map[string]any{
+		_, err := f.write(t, StartRow, callID, map[string]any{
 			"agent_type":       "repo-researcher",
 			"workflow_work_id": "plan-leg-1",
 			"scope":            map[string]any{"mode": "read"},
 			"brief":            roundsBrief(goal),
-		}, tctx)
+		}, false)
 		return err
 	}
 	execSQL := func(stmt string) {
@@ -1622,8 +1461,8 @@ func TestInstructWorkerStartBrokenOffLeavesExactBeforeOrAfter(t *testing.T) {
 
 	// 1. Broken off before accounting: rolls back StartRound and cancels held job.
 	execSQL(`CREATE TEMP TRIGGER inst_crash_before_account BEFORE INSERT ON worker_result_dispositions BEGIN SELECT RAISE(ABORT, 'crash before account'); END;`)
-	if _, _, err := f.runTool(t, InstructWorkerTool, "inst-crash-1", map[string]any{
-		"worker": "steady", "instructions": "continue work",
+	if _, err := f.write(t, InstructRow, "inst-crash-1", map[string]any{
+		"worker_id": "steady", "text": "continue work",
 	}, false); err == nil {
 		t.Fatal("instruct_worker succeeded despite inst_crash_before_account")
 	}
@@ -1641,8 +1480,8 @@ func TestInstructWorkerStartBrokenOffLeavesExactBeforeOrAfter(t *testing.T) {
 	// 2. Committed instruct immediately leaves round 2 pending with the
 	// previous result accounted and no follow-up UPDATE to worker_jobs.
 	execSQL(`CREATE TEMP TRIGGER inst_forbid_job_update BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'unexpected post-commit update'); END;`)
-	if _, _, err := f.runTool(t, InstructWorkerTool, "inst-crash-2", map[string]any{
-		"worker": "steady", "instructions": "continue work committed",
+	if _, err := f.write(t, InstructRow, "inst-crash-2", map[string]any{
+		"worker_id": "steady", "text": "continue work committed",
 	}, false); err != nil {
 		t.Fatalf("instruct_worker failed when worker_jobs updates were forbidden: %v", err)
 	}

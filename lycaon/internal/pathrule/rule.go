@@ -18,6 +18,9 @@ type Rule struct {
 	Pattern string `json:"pattern"`
 	// Named is the pattern as the person wrote it.
 	Named string `json:"named,omitempty"`
+	// Folder is the attached folder that the rule comes from and holds in, or
+	// "" for a rule that holds in every one.
+	Folder string `json:"folder,omitempty"`
 	// Asks reports that the person can open places in the rule. Otherwise it
 	// stays closed.
 	Asks bool `json:"asks,omitempty"`
@@ -29,6 +32,18 @@ type Rule struct {
 	ReadEntries  []string `json:"read_entries,omitempty"`
 	WriteEntries []string `json:"write_entries,omitempty"`
 }
+
+// Key names the rule in the approvals given for it. Two folders can each have a
+// rule of the same pattern.
+func Key(folder, pattern string) string {
+	if folder == "" {
+		return pattern
+	}
+	return folder + ":" + pattern
+}
+
+// Key names the rule in the approvals given for it.
+func (r Rule) Key() string { return Key(r.Folder, r.Named) }
 
 // Readable reports why no rule can be made of a person's pattern.
 func Readable(pattern string) error {
@@ -81,7 +96,7 @@ func (r Rule) Compile() (Compiled, error) {
 // folder was not given for this rule and opens nothing in it.
 func (r Rule) Open(place string, access Access) Rule {
 	compiled, err := r.Compile()
-	if err != nil || !r.Asks || !compiled.cover.Covers(place) {
+	if err != nil || !r.Asks || !compiled.coversFolder(place) {
 		return r
 	}
 	if access == Write {
@@ -96,7 +111,7 @@ func (r Rule) Open(place string, access Access) Rule {
 // become a folder, and its approval was not for what is then put there.
 func (r Rule) OpenEntry(place string, access Access) Rule {
 	compiled, err := r.Compile()
-	if err != nil || !r.Asks || !compiled.cover.Covers(place) {
+	if err != nil || !r.Asks || !compiled.coversFolder(place) {
 		return r
 	}
 	if access == Write {
@@ -107,8 +122,42 @@ func (r Rule) OpenEntry(place string, access Access) Rule {
 	return r
 }
 
+// OpenEntries is OpenEntry for the places of one approved action that the rule
+// still keeps closed.
+func (r Rule) OpenEntries(reads, writes []string) Rule {
+	compiled, err := r.Compile()
+	if err != nil || !r.Asks {
+		return r
+	}
+	held := func(places []string, access Access) []string {
+		return slices.DeleteFunc(slices.Clone(places), func(place string) bool { return !compiled.Holds(place, access) })
+	}
+	r.ReadEntries = slices.Concat(r.ReadEntries, held(reads, Read))
+	r.WriteEntries = slices.Concat(r.WriteEntries, held(writes, Write))
+	return r
+}
+
+// LeaveCopy is the rule without what lies in folder, a copy of the person's
+// files that the host judges by where they come from. Only a rule that names an
+// entry wherever it lies would hold for the names in a copy.
+func (r Rule) LeaveCopy(folder string) Rule {
+	if compiled, err := r.Compile(); err != nil || !compiled.cover.Anywhere() {
+		return r
+	}
+	r.Writes = append(slices.Clone(r.Writes), folder)
+	return r
+}
+
 // At is how far path has come through the rule's pattern.
 func (c Compiled) At(path string) pathglob.Progress { return c.cover.At(path) }
+
+// anyName is a name that only a wildcard matches.
+const anyName = "\x00any"
+
+// coversFolder reports whether the rule covers place, or whatever is put in it.
+func (c Compiled) coversFolder(place string) bool {
+	return c.cover.Covers(place) || c.cover.Covers(strings.TrimSuffix(place, "/")+"/"+anyName)
+}
 
 // Exact is the one place the rule names, or "" for a pattern.
 func (c Compiled) Exact() string { return c.cover.Exact() }

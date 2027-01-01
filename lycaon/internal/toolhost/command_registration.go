@@ -238,7 +238,8 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		return command.PythonExecutionResponse{}, errors.New("portable python runtime is not configured")
 	}
 
-	req, layout := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
+	protected := newPythonProtectedPaths(cmdReq.ToolCtx)
+	req, layout := portablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, "command", cmdReq.ReadOnly, protected)
 	req.ExecutionID = cmdReq.ExecutionID
 	req.Mode = cmdReq.Mode
 	req.Code = cmdReq.Code
@@ -271,7 +272,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		}
 		cleanPath := filepath.Clean(cmdReq.RootPath)
 		root := pythondocuments.HostRootConfig{ID: rootID, Dir: cleanPath, ReadOnly: req.ReadOnly}
-		req.Roots = []pythondocuments.HostRootConfig{bindPythonRootPolicy(ctx, boundary, cmdReq.ToolCtx, root)}
+		req.Roots = []pythondocuments.HostRootConfig{bindPythonRootPolicy(ctx, boundary, cmdReq.ToolCtx, root, protected)}
 		req.RootSpecs = []pythondocuments.RootSpec{{
 			ID:          rootID,
 			Label:       rootID,
@@ -310,6 +311,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		out.ControlledHeader = resp.Stop.ControlledHeader
 		out.StopCode = resp.Stop.Code
 		out.StopMsg = resp.Stop.Reason
+		out.ReadRefused = resp.ReadRefused
 		out.Redirects = resp.Stop.Redirects
 		out.RedirectSecretReferences = resp.Stop.RedirectSecretReferences
 		out.SecretRequestPosition = resp.Stop.SecretRequestPosition
@@ -388,6 +390,19 @@ func buildPortablePythonRequest(
 	initiatingTool string,
 	readOnly bool,
 ) (portablepython.ToolRequest, projectpaths.PythonLayout) {
+	return portablePythonRequest(ctx, boundary, http, secrets, tc, initiatingTool, readOnly, newPythonProtectedPaths(tc))
+}
+
+func portablePythonRequest(
+	ctx context.Context,
+	boundary *sandbox.Boundary,
+	http pythonhttp.HTTPAuthority,
+	secrets *toolexecution.Secrets,
+	tc tools.ToolContext,
+	initiatingTool string,
+	readOnly bool,
+	protected *pythonProtectedPaths,
+) (portablepython.ToolRequest, projectpaths.PythonLayout) {
 	ctx = sandbox.WithSessionID(ctx, tc.Identity.SessionID)
 	allowedEffects, unresolvedProfile := resolvePythonAllowedEffects(ctx, boundary, tc)
 	source := toolcontract.PythonSource{
@@ -405,7 +420,7 @@ func buildPortablePythonRequest(
 		AllowExternalExec:  allowedEffects.Allows(pyEffectExternalExec),
 	}
 	layout := projectpaths.BuildPythonLayout(tc, readOnly)
-	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, layout)
+	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, layout, protected)
 
 	door := native.NewPythonMutationDoor(tc, roots)
 	editor := NewEditorDocumentsBridge(ctx, tc, roots)
@@ -424,7 +439,7 @@ func buildPortablePythonRequest(
 	http.Tool = tc
 	return portablepython.ToolRequest{
 		Databases:          portablepython.DatabaseAccess{Open: pythonDatabases(ctx, boundary, tc, roots, initiatingTool, !readOnly && runnerEffects.AllowMutation), Help: workspaceHelp},
-		Settlement:         pythonSettlement(tc, door, editorBridge),
+		Settlement:         pythonSettlement(tc, door, editorBridge, protected),
 		ManagedRequestHelp: authority.ResolvesSecrets,
 		HTTP:               http,
 		CallID:             tc.Identity.ToolCallID,
@@ -436,6 +451,8 @@ func buildPortablePythonRequest(
 		ReadOnly:           readOnly,
 		AllowedEffects:     runnerEffects,
 		Policy:             buildPythonSessionPolicy(tc, readOnly, unresolvedProfile),
+		ReadRules:          newPythonReadRules(ctx, tc, protected, roots),
+		FileAsks:           tc.Files.FileAsks,
 		Roots:              roots,
 		RootSpecs:          rootSpecs,
 		TempLayout: portablepython.TempLayoutConfig{
@@ -577,7 +594,6 @@ func registerCommandToolsWithPython(
 	pythonSvc *portablepython.Service,
 	commandTool **command.CommandTool,
 	checkObserver **native.CheckObserver,
-	commandOutputTool **command.CommandOutputTool,
 	pythonRunner **portablePythonRunner,
 ) error {
 	ft := command.NewCommandFailureTracker()
@@ -598,12 +614,8 @@ func registerCommandToolsWithPython(
 	*commandTool = &command.CommandTool{Runner: runner, Boundary: boundary, FailureTracker: ft, Programs: programs}
 	*checkObserver = &native.CheckObserver{Inputs: native.ExecutionRevisions{Boundary: boundary}}
 	programs.CheckObserver = *checkObserver
-	*commandOutputTool = &command.CommandOutputTool{}
 	if err := reg.Register("command", (*commandTool).Run); err != nil {
 		return err
 	}
-	if err := reg.Register("python", pyHandler.Run); err != nil {
-		return err
-	}
-	return reg.Register("command_output", (*commandOutputTool).Run)
+	return reg.Register("python", pyHandler.Run)
 }

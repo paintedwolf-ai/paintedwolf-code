@@ -6,11 +6,9 @@ record_write_operations:
 tools:
   restore_version: sticky
   pack_board: sticky
-  request_decision: sticky
   message_coordinator: sticky
   web_search: true
   fetch_url: true
-  source_history: sticky
   secret_generate: true
   secret_list: true
   secret_revoke: true
@@ -28,8 +26,5 @@ tools:
   terminal_read: true
   terminal_snapshot: true
   terminal_close: sticky
-  wait: sticky
 deny_tools:
-  - plan_from_blueprint
   - state_*
-wait_conditions: [process_done, http_ready, port_ready]

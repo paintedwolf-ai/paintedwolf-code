@@ -45,12 +45,10 @@ func TestDerivedWorkerAffordancesNeverPersistAndRespectSurfaceAndAskClamp(t *tes
 		Roster: tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{"rev-a": 1}},
 	}
 	allMetas := []tools.ToolMeta{
-		{Name: "ask_user", ReadOnlyHint: true},
 		{Name: "command", ReadOnlyHint: true},
 		{Name: "recall", ReadOnlyHint: true},
 		{Name: "request_tools", ReadOnlyHint: true},
 		{Name: "web_search", ReadOnlyHint: true},
-		{Name: "promote_overlay", ReadOnlyHint: false},
 		{Name: "secret_generate", ReadOnlyHint: false},
 		instructWorkerTestMeta(),
 		{Name: "worker_history", ReadOnlyHint: true, ArgsSchema: map[string]any{"type": "object"}},
@@ -63,7 +61,7 @@ func TestDerivedWorkerAffordancesNeverPersistAndRespectSurfaceAndAskClamp(t *tes
 		Context: ContextDeps{
 			Policy:      registryTestPolicy{metas: allMetas},
 			LoadedTools: ledger.Active,
-			WorkerAffordances: func(context.Context, *api.Session, []api.Message) WorkerToolAffordances {
+			WorkerAffordances: func(context.Context, *api.Session) WorkerToolAffordances {
 				return derived
 			},
 		},
@@ -126,7 +124,7 @@ func TestDerivedWorkerAffordancesNeverPersistAndRespectSurfaceAndAskClamp(t *tes
 	}
 
 	// Observe/vet surface promotes permitted worker controls and never mutating tools.
-	derived = WorkerToolAffordances{Tools: []string{"instruct_worker", "promote_overlay", "secret_generate", "wait", "worker_history"}, Roster: tools.TurnWorkerRoster{Known: true}}
+	derived = WorkerToolAffordances{Tools: []string{"instruct_worker", "secret_generate", "wait", "worker_history"}, Roster: tools.TurnWorkerRoster{Known: true}}
 	obsSess := &api.Session{ID: "s-obs", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/repo", Posture: api.SessionPostureVet}
 	obsTurn, err := loop.Context.coordinatorToolsForTurn(t.Context(), obsSess, prompts.CoordinatorProfileID, nil, 0, 8, inject.CoordinatorTurnFrame{}, nil)
 	testutil.FailErr(t, "observe_investigate tools", err)
@@ -136,7 +134,7 @@ func TestDerivedWorkerAffordancesNeverPersistAndRespectSurfaceAndAskClamp(t *tes
 	if !obsTurn.Plan.Immediate("instruct_worker") || !containsMeta(obsTurn.Metas, "instruct_worker") {
 		t.Fatalf("observe_investigate missing derived instruct_worker: metas=%v", namesOf(obsTurn.Metas))
 	}
-	if obsTurn.Plan.Addressable("promote_overlay") || obsTurn.Plan.Addressable("secret_generate") {
+	if obsTurn.Plan.Addressable("secret_generate") {
 		t.Fatalf("observe_investigate leaked non-read-only tools: %v", obsTurn.Plan.AddressableNames())
 	}
 
@@ -146,19 +144,19 @@ func TestDerivedWorkerAffordancesNeverPersistAndRespectSurfaceAndAskClamp(t *tes
 	}
 	reviewTurn, err := loop.Context.coordinatorToolsForTurn(t.Context(), sess, prompts.CoordinatorProfileID, nil, 0, 8, overlayReviewFrame, nil)
 	testutil.FailErr(t, "implement_overlay_review tools", err)
-	if !reviewTurn.Plan.Immediate("instruct_worker") || !reviewTurn.Plan.Immediate("promote_overlay") {
+	if !reviewTurn.Plan.Immediate("instruct_worker") {
 		t.Fatalf("implement_overlay_review missing expected floor tools: %v", reviewTurn.Plan.ImmediateNames())
 	}
 	if reviewTurn.Plan.Addressable("web_search") || containsMeta(reviewTurn.Metas, "web_search") {
 		t.Fatalf("implement_overlay_review leaked absent web_search: %v", reviewTurn.Plan.AddressableNames())
 	}
 
-	// Ask clamp must NOT promote non-Ask-allowed tools (e.g. promote_overlay).
+	// Ask clamp must NOT promote non-Ask-allowed tools (e.g. secret_generate).
 	askSess := &api.Session{ID: "s-ask", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/repo", Mode: api.SessionModeAsk}
 	askTurn, err := loop.Context.coordinatorToolsForTurn(t.Context(), askSess, prompts.CoordinatorProfileID, nil, 0, 8, inject.CoordinatorTurnFrame{}, nil)
 	testutil.FailErr(t, "ask mode tools", err)
-	if askTurn.Plan.Addressable("promote_overlay") || containsMeta(askTurn.Metas, "promote_overlay") {
-		t.Fatalf("Ask clamp failed to block non-Ask-allowed promote_overlay: plan=%v metas=%v", askTurn.Plan.AddressableNames(), namesOf(askTurn.Metas))
+	if askTurn.Plan.Addressable("secret_generate") || containsMeta(askTurn.Metas, "secret_generate") {
+		t.Fatalf("Ask clamp failed to block non-Ask-allowed secret_generate: plan=%v metas=%v", askTurn.Plan.AddressableNames(), namesOf(askTurn.Metas))
 	}
 }
 
@@ -243,7 +241,7 @@ func TestOneResponseBatchPropagatesObservedRosterAndEnforcesExactlyOnce(t *testi
 			BuildMessages: func(context.Context, *api.Session, []api.Message, *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return []api.Message{{Role: api.MessageRoleUser, Content: "continue remaining 5"}}, nil
 			},
-			WorkerAffordances: func(context.Context, *api.Session, []api.Message) WorkerToolAffordances {
+			WorkerAffordances: func(context.Context, *api.Session) WorkerToolAffordances {
 				return WorkerToolAffordances{
 					Tools: []string{"instruct_worker", "worker_history"},
 					Roster: tools.TurnWorkerRoster{
@@ -359,7 +357,7 @@ func TestFailedAffordanceReadBlocksStandingInstructWorkerInBatch(t *testing.T) {
 			BuildMessages: func(context.Context, *api.Session, []api.Message, *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return []api.Message{{Role: api.MessageRoleUser, Content: "continue"}}, nil
 			},
-			WorkerAffordances: func(context.Context, *api.Session, []api.Message) WorkerToolAffordances {
+			WorkerAffordances: func(context.Context, *api.Session) WorkerToolAffordances {
 				return WorkerToolAffordances{Roster: tools.TurnWorkerRoster{Unreadable: true}}
 			},
 		},

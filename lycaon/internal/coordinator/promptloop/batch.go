@@ -85,29 +85,13 @@ func (l *PromptLoop) ExecuteBatchForContract(
 	return out.history, err
 }
 
-// toolBatch runs one assistant message's tool calls: ordering, concurrency, holds, and settlement.
+// toolBatch runs one assistant message's tool calls: concurrency, holds, and settlement.
 func registryContract(reg tools.ToolRegistry, name string) (toolcontract.Contract, bool) {
 	if reg == nil {
 		return toolcontract.Contract{}, false
 	}
 	def, ok := reg.Definition(name)
 	return def.Contract, ok
-}
-
-func reorderToolBatchExecution(reg tools.ToolRegistry, calls []api.ToolCall) []api.ToolCall {
-	if len(calls) < 2 {
-		return calls
-	}
-	var normal, terminal []api.ToolCall
-	for i := range calls {
-		contract, _ := registryContract(reg, calls[i].Name)
-		if contract.Order == toolcontract.TurnOrderTerminal {
-			terminal = append(terminal, calls[i])
-		} else {
-			normal = append(normal, calls[i])
-		}
-	}
-	return append(normal, terminal...)
 }
 
 func concurrentRunLimit(reg tools.ToolRegistry, run []api.ToolCall) int {
@@ -129,6 +113,7 @@ type toolCallOutcome struct {
 	toolMsg            api.Message
 	presentation       toolPresentation
 	taskCommitted      bool
+	operations         []string
 	handleEligible     bool
 	deliveries         []tools.SourceDeliveryTag
 	taskMessageID      string
@@ -140,7 +125,6 @@ type toolCallOutcome struct {
 	// endTurn is a host fault that ends the turn once toolMsg is durable.
 	endTurn           error
 	planItemCompleted bool
-	operations        []string
 }
 
 func partitionToolBatchRuns(reg tools.ToolRegistry, calls []api.ToolCall) [][]api.ToolCall {
@@ -190,6 +174,7 @@ func (l *toolBatch) toolContextForCall(ctx context.Context, sess *api.Session, b
 	refreshed.Turn.WorkflowRunID = base.Turn.WorkflowRunID
 	refreshed.Turn.TurnToolPlan = base.Turn.TurnToolPlan
 	refreshed.Turn.CitationRepair = base.Turn.CitationRepair
+	refreshed.Turn.SpendWindDown = base.Turn.SpendWindDown
 	refreshed.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{
 		Known:      base.Turn.TurnWorkerRoster.Known,
 		Unreadable: base.Turn.TurnWorkerRoster.Unreadable,
@@ -309,10 +294,10 @@ func (l *toolBatch) executeToolCallsInTurn(
 	st *promptLoopTurnState,
 ) (toolBatchOutcome, error) {
 	result := toolBatchOutcome{history: history}
-	if st != nil && st.spendSoftStopGranted {
+	baseToolCtx.Turn.SpendWindDown = st != nil && st.spendSoftStopGranted
+	if baseToolCtx.Turn.SpendWindDown {
 		toolCalls = filterSpendSoftStopToolCalls(toolCalls)
 	}
-	toolCalls = reorderToolBatchExecution(l.Context.Deps.Tools, toolCalls)
 	toolCalls = sanitizeToolCallsForExecution(toolCalls)
 	// Persist only storage-safe tool results.
 	result.history = patchAssistantToolCalls(result.history, assistantMessageID, toolCalls)
@@ -505,7 +490,7 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 	if err != nil {
 		return true, err
 	}
-	result.turnTools = l.settleToolRow(ctx, sess, sessionID, out.toolName, out.toolMsg.ToolResult, result.turnTools, st)
+	result.turnTools = l.settleToolRow(ctx, sess, sessionID, out.toolName, out.operations, out.toolMsg.ToolResult, result.turnTools, st)
 	result.turnTools = append(result.turnTools, out.operations...)
 	if out.taskCommitted {
 		result.taskEnqueuedThisTurn++
@@ -657,12 +642,12 @@ func (l *toolBatch) runConcurrentToolBatch(
 				toolMsg:           out.toolMsg,
 				presentation:      out.presentation,
 				taskCommitted:     out.taskCommitted,
+				operations:        out.operations,
 				handleEligible:    out.handleEligible,
 				deliveries:        out.deliveries,
 				taskMessageID:     out.toolMsg.ID,
 				endTurn:           out.endTurn,
 				planItemCompleted: out.planItemCompleted,
-				operations:        out.operations,
 			}
 			l.appendParallelResult(ctx, commit, &outcomes[i])
 		}(idx, tc)
@@ -740,14 +725,15 @@ type singleToolOutcome struct {
 	presentation   toolPresentation
 	completion     *api.ToolCompletion
 	taskCommitted  bool
+	operations     []string
 	handleEligible bool
 	// deliveries states what each source read covered, for the row's tags.
 	deliveries    []tools.SourceDeliveryTag
 	breakToolLoop bool
-	// endTurn is a host fault that ends the turn once toolMsg is durable.
+	// endTurn is a host fault or a failed read that ends the turn once toolMsg is
+	// durable.
 	endTurn           error
 	planItemCompleted bool
-	operations        []string
 }
 
 func (l *toolBatch) executeOneToolCall(
@@ -763,7 +749,9 @@ func (l *toolBatch) executeOneToolCall(
 	runCtx api.CoordinatorRunContext,
 	limits settings.SessionLimits,
 	proseTurn bool,
-) singleToolOutcome {
+) (out singleToolOutcome) {
+	var rejectCause error
+	defer func() { out.endTurn = cmp.Or(out.endTurn, unreadReview(out.toolMsg.ToolResult, rejectCause)) }()
 	if proseTurn {
 		toolCtx.Source.AskMode, toolCtx.Turn.Closing = true, true
 	}
@@ -777,13 +765,16 @@ func (l *toolBatch) executeOneToolCall(
 	}
 
 	run := l.Tools.executeToolCall(ctx, sess, sessionID, userPrompt, history, tc, toolCtx, taskAllowlist, doomPreCount, assistantMessageID, runCtx)
+	if run.reject != nil {
+		rejectCause = run.reject
+	}
 	if !run.invoked && run.reject != nil {
 		settled, err := l.settlePreInvokeReject(ctx, run)
 		if err != nil {
 			return l.settlementHostFault(ctx, sess, sessionID, tc, assistantMessageID, run, err)
 		}
-		out := l.refusePreInvokeReject(ctx, sess, sessionID, tc, assistantMessageID, settled.reject)
-		return attachRejectReceipt(out, settled.receipt)
+		refused := l.refusePreInvokeReject(ctx, sess, sessionID, tc, assistantMessageID, settled.reject)
+		return attachRejectReceipt(refused, settled.receipt)
 	}
 	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
 		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)
@@ -833,16 +824,16 @@ func (l *toolBatch) executeOneToolCall(
 		toolMsg.ToolResult.Invocation = run.receipt
 	}
 	return singleToolOutcome{
-		advanced:          toolWorkflowAdvanced(tc.Name, run.facts),
+		advanced:          run.facts.WorkflowAdvanced == nil || *run.facts.WorkflowAdvanced,
 		toolName:          tc.Name,
 		toolMsg:           toolMsg,
 		presentation:      run.presentation(toolOrigin, tc.Name),
 		completion:        run.captures.completion,
-		taskCommitted:     run.startedWorker(tc.Name),
+		taskCommitted:     run.startedWorker(),
+		operations:        run.captures.operations,
 		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),
 		deliveries:        run.captures.sourceDeliveries,
 		planItemCompleted: run.captures.planItemCompleted,
-		operations:        run.captures.operations,
 	}
 }
 

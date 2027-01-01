@@ -27,7 +27,7 @@ func WithReviewAgents(extras map[string]any, agents []string) map[string]any {
 	return extras
 }
 
-// WithRequireThreatModel records whether the current phase requires a threat model in fanout_plan.
+// WithRequireThreatModel records whether the current phase requires a threat model in its plan.
 func WithRequireThreatModel(extras map[string]any, required bool) map[string]any {
 	if extras == nil {
 		extras = map[string]any{}

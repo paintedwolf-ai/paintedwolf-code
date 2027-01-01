@@ -42,7 +42,7 @@ func buildCheckerPairFixture(t *testing.T) checkerPairFixture {
 	testutil.FailErr(t, "backtick vocab", err)
 
 	cmdMeta, _ := schemas.ToolMeta("command")
-	waitMeta, _ := schemas.ToolMeta("wait")
+	scanMeta, _ := schemas.ToolMeta("scan_query")
 	recallMeta, _ := schemas.ToolMeta("recall")
 	reqMeta, _ := schemas.ToolMeta("request_tools")
 	pageMeta, _ := schemas.ToolMeta("page_open")
@@ -54,7 +54,7 @@ func buildCheckerPairFixture(t *testing.T) checkerPairFixture {
 		roProfiles[i].CommandEffects &= roEffects
 	}
 	roCmdSchema := toolschema.ProjectToolArgsSchema("command", cmdMeta.ArgsSchema, toolschema.ProjectOptions{CommandReadOnly: true})
-	narrowWaitSchema := map[string]any{
+	narrowScanSchema := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"until_complete": map[string]any{"type": "boolean"},
@@ -131,18 +131,18 @@ func buildCheckerPairFixture(t *testing.T) checkerPairFixture {
 		}
 	}
 
-	buildOffered := []string{"command", "recall", "request_tools", "wait"}
+	buildOffered := []string{"command", "recall", "request_tools", "scan_query"}
 	buildSchemas := map[string]map[string]any{
 		"command":       cmdMeta.ArgsSchema,
 		"recall":        recallMeta.ArgsSchema,
 		"request_tools": reqMeta.ArgsSchema,
-		"wait":          narrowWaitSchema,
+		"scan_query":    narrowScanSchema,
 	}
 	roSchemas := map[string]map[string]any{
 		"command":       roCmdSchema,
 		"recall":        recallMeta.ArgsSchema,
 		"request_tools": reqMeta.ArgsSchema,
-		"wait":          waitMeta.ArgsSchema,
+		"scan_query":    scanMeta.ArgsSchema,
 	}
 
 	return checkerPairFixture{
@@ -177,7 +177,7 @@ func TestCheckerRefinementsValidAndNearbyInvalidPairs(t *testing.T) {
 			ctxVal:  roGitCtx,
 			ctxInv:  roGitCtx,
 			valid:   "Do not call `recall` here.",
-			invalid: "Do not call `promote_overlay` here.",
+			invalid: "Do not call `secret_generate` here.",
 		},
 		{
 			name:    "a_bare_field_span_claims_nothing_but_a_call_argument_does",
@@ -190,8 +190,8 @@ func TestCheckerRefinementsValidAndNearbyInvalidPairs(t *testing.T) {
 			name:    "call_argument_enum_admitted_vs_narrowed",
 			ctxVal:  buildCtx,
 			ctxInv:  buildCtx,
-			valid:   "Call `wait(conditions=[{\"kind\":\"http_ready\"}], …)` for readiness.",
-			invalid: "Call `wait(conditions=[{\"kind\":\"process_done\"}], …)` for readiness.",
+			valid:   "Call `scan_query(conditions=[{\"kind\":\"http_ready\"}], …)` for readiness.",
+			invalid: "Call `scan_query(conditions=[{\"kind\":\"process_done\"}], …)` for readiness.",
 		},
 		{
 			name:    "angle_placeholder_vs_unquoted_output_redirect_on_readonly",

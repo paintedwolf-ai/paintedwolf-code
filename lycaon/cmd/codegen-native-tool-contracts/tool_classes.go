@@ -74,6 +74,7 @@ func renderToolClasses(b *bytes.Buffer, cfg nativemanifest.Config, rows []native
 		b.WriteString(strings.Join(idents, " | "))
 		b.WriteString(",\n")
 	}
+	renderUnlistedClasses(b, cfg.RowOperationClasses, "row operation")
 	renderUnlistedClasses(b, cfg.RetiredToolClasses, "retired")
 	b.WriteString("}\n\n")
 	b.WriteString("var compiledClassMembers = map[Class][]string{\n")

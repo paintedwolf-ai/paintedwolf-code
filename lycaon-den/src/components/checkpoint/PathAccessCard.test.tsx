@@ -66,6 +66,24 @@ function pathAccessCheckpoint(subjects: ApprovalPathSubject[]) {
 }
 
 describe("PathAccessCard (UA05 / D19)", () => {
+  it("shows everything the card asks about, whatever stands next to a path", () => {
+    const path = "/harness/pw-ua/notes.txt";
+    const cp = pathAccessCheckpoint([{ path, access: "write", folder: false }]);
+    cp.tool_approval!.plan.subject.kind = "action_set";
+    cp.tool_approval!.plan.subject.targets.push(
+      { kind: "action", label: "Start a worker\nwrites to `/harness/other.txt`" },
+      { kind: "socket", label: "/harness/service.sock" },
+    );
+    const view = render(() => (
+      <ApprovalCard checkpoint={cp} resolving={false} onToolApproval={vi.fn()} onContentApply={vi.fn()} />
+    ));
+    const shown = view.getByTestId("tool-approval-card").textContent;
+    expect(shown).toContain("Start a worker");
+    expect(shown).toContain("/harness/other.txt");
+    expect(shown).toContain("/harness/service.sock");
+    expect(view.getByTestId("approval-path-scope-0").textContent).toBe("notes.txt only");
+  });
+
   it("clicks each folder segment, updates scope & primary label, and sends matching path_rungs", () => {
     const onToolApproval = vi.fn();
     const cp = pathAccessCheckpoint([

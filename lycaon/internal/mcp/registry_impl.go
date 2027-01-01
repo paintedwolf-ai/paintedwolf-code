@@ -11,13 +11,14 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sony/gobreaker"
+
 	"github.com/lycaon/lycaon/internal/catalogruntime"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/sony/gobreaker"
 )
 
 const defaultBreakerThreshold = 5
@@ -422,11 +423,16 @@ func (r *ProviderCatalog) projectView(ctx context.Context, projectDir string) pr
 	// same file) reads straight through instead: the lock is not reentrant.
 	projectPath := projectMCPPath(dir)
 	var project *UserMCPConfig
+	read := func() error {
+		var err error
+		project, err = loadOverlay(settingsoverlay.ProjectFile(dir, settingsoverlay.BasenameMCP))
+		return err
+	}
 	var err error
 	if overlayLockAlreadyHeld(ctx, projectPath) {
-		project, err = LoadUserMCPConfig(projectPath)
+		err = read()
 	} else {
-		project, err = LoadUserMCPConfigLocked(ctx, r.statePath, projectPath)
+		err = catalogruntime.WithLock(ctx, r.statePath, projectPath, read)
 	}
 	if err != nil {
 		view.catalog = nil

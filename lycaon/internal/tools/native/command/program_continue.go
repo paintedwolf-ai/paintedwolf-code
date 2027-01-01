@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/oarcopy"
@@ -24,11 +24,9 @@ import (
 
 // RunningProgramResult identifies the original program; no statements are replayed.
 type RunningProgramResult struct {
-	ProgramID     string                  `json:"program_id"`
-	State         api.CommandProgramState `json:"state"`
-	Handle        string                  `json:"handle"`
-	WatchHandle   string                  `json:"watch_handle,omitempty"`
-	WaitCondition *awaitstore.Condition   `json:"wait_condition,omitempty"`
+	ProgramID string                  `json:"program_id"`
+	State     api.CommandProgramState `json:"state"`
+	Handle    string                  `json:"handle"`
 	// ListeningPorts are the approved ports on which the program listened when
 	// this call returned.
 	ListeningPorts []uint16 `json:"listening_ports,omitempty"`
@@ -70,10 +68,11 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 		}
 		out.Facts = tools.ApplyRefusalFacts(out.Facts, job.stamped)
 	}
+	run.tc.Effects.LeftOut.State(e.callTC.Effects.Out)
 	running := r.runningProgram(ctx, e, job)
 	if r.DerivedWatches != nil {
-		if handoff, ok, hErr := r.DerivedWatches.HandoffCommand(context.WithoutCancel(ctx), e.callTC, job.handle, running.OutputCursor); hErr == nil && ok {
-			running.WatchHandle, running.WaitCondition, running.OutputCursor = handoff.WatchHandle, &handoff.WaitCondition, handoff.OutputCursor
+		if watchErr := r.DerivedWatches.WatchCommand(context.WithoutCancel(ctx), e.callTC, job.handle); watchErr != nil {
+			slog.WarnContext(ctx, "a continued program is named without a watch", "handle", job.handle, "error", watchErr)
 		}
 	}
 	result, err := literaljson.Marshal(running)

@@ -15,6 +15,7 @@ func TestOptionalProtectedReadsAppearOncePerPathAndChat(t *testing.T) {
 		Confine: confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{
 			{Target: "/fixture/preferences", Recovery: confine.RecoverReadPath},
 			{Target: "/fixture/preferences", Recovery: confine.RecoverReadPath},
+			{Operation: "file-write-create", Target: "/fixture/cache", Recovery: confine.RecoverWriteRoot},
 			{Target: "/fixture/defaults", Recovery: confine.RecoverReadPath},
 		}}},
 	}

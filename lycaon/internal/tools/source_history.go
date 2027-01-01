@@ -12,13 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
-// OffersSourceHistory reports whether this turn's plan can resolve source_history,
-// so rejection copy names it only to an agent that can call it. A profile can
-// hold a tool the turn's surface leaves out.
-func OffersSourceHistory(tc ToolContext) bool {
-	return tc.Turn.TurnToolPlan.Addressable("source_history")
-}
-
 // SourceHistory supplies independent read services to a tool invocation.
 type SourceHistory struct {
 	Files      SourceFileHistory

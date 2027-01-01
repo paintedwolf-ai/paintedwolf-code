@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/timelayout"
+
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -170,6 +172,11 @@ func (s *SQLStore) resolveCheckpoint(ctx context.Context, row StoredCheckpoint, 
 	if rows != 1 {
 		return false, ErrCheckpointNotFound
 	}
+	if contentResult != nil && contentResult.skip != nil {
+		if err := storeContentReviewSkipTx(ctx, qtx, row.ProjectID, *contentResult.skip, resolvedAt); err != nil {
+			return false, err
+		}
+	}
 	committed := row
 	committed.Status = status
 	committed.Result = result
@@ -230,7 +237,8 @@ func (s *SQLStore) HasPending(ctx context.Context, sessionID string, kind api.Ch
 	return pending != 0, err
 }
 
-// ListPending returns pending checkpoints across sessions.
+// ListPending returns pending checkpoints across sessions, and an ItemError for
+// each that it could not read.
 func (s *SQLStore) ListPending(ctx context.Context) ([]StoredCheckpoint, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -239,15 +247,13 @@ func (s *SQLStore) ListPending(ctx context.Context) ([]StoredCheckpoint, error) 
 	if err != nil {
 		return nil, fmt.Errorf("list pending checkpoints: %w", err)
 	}
-	out := make([]StoredCheckpoint, 0, len(rows))
-	for _, stored := range rows {
-		row, err := checkpointFromRow(db.GetCheckpointRow(stored))
+	return bootrecovery.Read("checkpoint", rows, func(row db.ListPendingCheckpointsRow) string { return row.ID }, func(row db.ListPendingCheckpointsRow) (StoredCheckpoint, error) {
+		checkpoint, err := checkpointFromRow(db.GetCheckpointRow(row))
 		if err != nil {
-			return nil, err
+			return StoredCheckpoint{}, err
 		}
-		out = append(out, *row)
-	}
-	return out, nil
+		return *checkpoint, nil
+	})
 }
 
 // OldestPendingBySession reads the oldest checkpoint in each session's scope,

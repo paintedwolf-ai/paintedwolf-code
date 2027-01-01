@@ -6,10 +6,11 @@ import (
 	"os"
 	"sync"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
-	"gopkg.in/yaml.v3"
 )
 
 // LimitsStore loads bundled session defaults and optional global/project overlays.
@@ -52,7 +53,7 @@ func (s *LimitsStore) readProject(projectDir string) (projectLimitsFile, bool, *
 	if projectDir == "" {
 		return projectLimitsFile{}, false, nil
 	}
-	file, ok, rejected := readProjectFile(projectDir, settingsoverlay.BasenameLimits, loadProjectLimitsFile)
+	file, ok, rejected := readProjectFile(projectDir, settingsoverlay.BasenameLimits, decodeProjectLimits)
 	if ok {
 		rejected = file.rejection()
 	}

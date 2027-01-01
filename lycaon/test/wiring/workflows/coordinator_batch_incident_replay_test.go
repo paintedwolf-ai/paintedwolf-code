@@ -108,11 +108,11 @@ func TestStaleBatchSeqWakeDroppedAfterNewUserMessage(t *testing.T) {
 	}
 }
 
-// batchClosedRefusal runs the coordinator pre-invoke guard for a board report
+// batchClosedRefusal runs the coordinator pre-invoke guard for a command
 // and returns its typed refusal code, empty when admitted.
 func batchClosedRefusal(t *testing.T, h *wiring.Harness, ctx context.Context, sess *api.Session) string {
 	t.Helper()
-	_, _, err := h.Sessions.Manager.Coordinator.Guards.BeforeTool(ctx, sess, nil, "pack_board", map[string]any{})
+	_, _, err := h.Sessions.Manager.Coordinator.Guards.BeforeTool(ctx, sess, nil, "command", wiring.RowsCommand("SELECT count(*) FROM workers"))
 	var refusal *guidance.Refusal
 	if errors.As(err, &refusal) {
 		return refusal.Code().String()

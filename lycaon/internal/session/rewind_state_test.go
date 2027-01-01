@@ -10,8 +10,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/policycode"
+
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -163,7 +164,7 @@ func TestRewindRefusesWhileBusy(t *testing.T) {
 func TestRewindClearsTheProgressChecklist(t *testing.T) {
 	mgr, sessionID, _, repositories := newCheckpointTestSession(t)
 	testdbseed.InsertWorkflowRun(t, repositories.DB(), "run-"+sessionID, sessionID, testdbseed.DefaultProjectID)
-	store := progress.NewSQLStore(repositories.DB(), repositories)
+	store := progresstest.Over(repositories.DB(), progress.NewSQLStore(repositories.DB(), repositories))
 	mgr.SetProgressStore(store)
 	ctx := context.Background()
 
@@ -171,9 +172,9 @@ func TestRewindClearsTheProgressChecklist(t *testing.T) {
 	testutil.FailErr(t, "prompt", err)
 	anchor := visibleUserMessageIDs(t, mgr, sessionID)[0]
 
-	firstOutcome, err := store.Apply(ctx, sessionID, progress.Mutation{
-		Replace: []progress.RowSpec{{Label: "ship the thing", State: "done"}, {Label: "verify"}},
-	}, progress.ApplyOptions{})
+	firstOutcome, err := store.Apply(ctx, sessionID, progresstest.Edit{
+		Replace: []progresstest.Item{{Label: "ship the thing", State: "done"}, {Label: "verify"}},
+	}, progresstest.Turn{})
 	testutil.FailErr(t, "apply first plan", err)
 	if len(firstOutcome.Snapshot.Rows) != 2 || firstOutcome.Snapshot.Rows[0].ID != "p1" || firstOutcome.Snapshot.Rows[1].ID != "p2" {
 		t.Fatalf("first plan rows = %+v, want [p1 p2]", firstOutcome.Snapshot.Rows)
@@ -188,20 +189,16 @@ func TestRewindClearsTheProgressChecklist(t *testing.T) {
 		t.Fatalf("progress after rewind = %+v, want empty rows and bumped version > %d", cleared, firstOutcome.Snapshot.DocumentVersion())
 	}
 
-	secondOutcome, err := store.Apply(ctx, sessionID, progress.Mutation{
-		Replace: []progress.RowSpec{{Label: "new plan"}},
-	}, progress.ApplyOptions{})
+	secondOutcome, err := store.Apply(ctx, sessionID, progresstest.Edit{
+		Replace: []progresstest.Item{{Label: "new plan"}},
+	}, progresstest.Turn{})
 	testutil.FailErr(t, "apply second plan", err)
 	if len(secondOutcome.Snapshot.Rows) != 1 || secondOutcome.Snapshot.Rows[0].ID != "p3" {
 		t.Fatalf("post-rewind rows = %+v, want [p3]", secondOutcome.Snapshot.Rows)
 	}
 
-	done := progress.ProgressStateDone
-	var rejected *progress.MutationRejection
-	if _, err := store.Apply(ctx, sessionID, progress.Mutation{
-		Update: []progress.UpdateRowSpec{{ID: "p1", State: &done}},
-	}, progress.ApplyOptions{}); !errors.As(err, &rejected) || rejected.Code != policycode.ProgressItemNotFound {
-		t.Fatalf("pre-rewind p1 update err = %v, want PROGRESS_ITEM_NOT_FOUND", err)
+	if number, err := store.MintItem(ctx, sessionID); err != nil || number <= 3 {
+		t.Fatalf("number after the rewind = %d, %v, want one above 3", number, err)
 	}
 }
 

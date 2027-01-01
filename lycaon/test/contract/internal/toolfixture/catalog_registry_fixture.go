@@ -1,48 +1,31 @@
 package toolfixture
 
 import (
-	"context"
 	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/blobstore"
-	"github.com/lycaon/lycaon/internal/blueprint"
-	"github.com/lycaon/lycaon/internal/blueprint/blueprinttest"
-	"github.com/lycaon/lycaon/internal/board"
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/browser/renderhandle"
 	"github.com/lycaon/lycaon/internal/captureprojection"
-	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
-	"github.com/lycaon/lycaon/internal/orchestration"
-	"github.com/lycaon/lycaon/internal/recall"
-	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
-	repotest "github.com/lycaon/lycaon/internal/testsetup/repoinfo"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
-	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
-	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/webresearch"
-	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/worker/workertest"
-	"github.com/lycaon/lycaon/internal/workerops"
-	"github.com/lycaon/lycaon/internal/workerplan/plantest"
-	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -53,31 +36,8 @@ func contractRegistryStore(t *testing.T) *db.Store {
 	return sqlDB
 }
 
-func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *db.Store, queue *worker.SQLQueue, tasks *worker.TaskReads) {
+func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry) {
 	t.Helper()
-	blueprintMgr := blueprint.NewManager(blueprinttest.NewFileStore(t.TempDir()))
-	planDeps := plantest.Deps(workerrecords.New(sqlDB))
-	planDeps.Plans, planDeps.Approvals = blueprintMgr, blueprintMgr
-	planSvc := plantest.New(t, planDeps)
-	boardSnap := &board.SnapshotBuilder{Repo: repotest.NewProvider(t)}
-	if err := board.RegisterBoardTools(reg, board.ToolDeps{Builder: boardSnap}); err != nil {
-		contractcheck.FailErr(t, "board.RegisterBoardTools failed", err)
-	}
-	if err := native.RegisterMessageCoordinatorTool(reg, workertools.MessageCoordinatorDeps{}); err != nil {
-		contractcheck.FailErr(t, "native.RegisterMessageCoordinatorTool failed", err)
-	}
-	if err := worker.RegisterWorkerTools(reg, worker.WorkerToolDeps{
-		Ops:     &workerops.Service{},
-		Queue:   queue,
-		Tasks:   tasks,
-		Workers: worker.DefaultWorkersConfig(),
-		Plan:    planSvc,
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
-			return brief.Goal, nil
-		},
-	}); err != nil {
-		contractcheck.FailErr(t, "worker.RegisterWorkerTools failed", err)
-	}
 	webRT, err := webresearch.WireRuntime(t.Context(), nil)
 	contractcheck.FailErr(t, "webresearch.WireRuntime", err)
 	if err := webresearch.RegisterToolsWithFactory(reg, webresearch.ToolDeps{
@@ -99,8 +59,7 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 	contractcheck.FailErr(t, "toolhost.NewRuntime failed", err)
 	applyStockToolSchemas(t, rt)
 	sqlDB := contractRegistryStore(t)
-	queue, tasks := workertest.OnDatabase(t, sqlDB, 2)
-	registerCatalogToolsOnto(t, rt.Registry, sqlDB, queue, tasks)
+	registerCatalogToolsOnto(t, rt.Registry)
 	secretValues := credentialstoretest.Open(t, credentialstore.Slot{
 		Path:      filepath.Join(t.TempDir(), credentialstore.VaultBasename),
 		Namespace: credentialstore.NamespaceManagedSecrets,
@@ -113,44 +72,6 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 		contractcheck.FailErr(t, "bind HTTP owner", err)
 	}
 
-	agents := orchestration.NewMemoryAgentRegistry()
-	contractcheck.FailErr(t, "LoadRequiredAgentRegistry", orchestration.LoadRequiredAgentRegistry(context.Background(), agents))
-	planSvc := plantest.New(t, plantest.Deps(workerrecords.New(sqlDB)))
-	if err := worker.RegisterTaskTool(rt.Registry, worker.TaskToolDeps{
-		Queue:         queue,
-		Agents:        agents,
-		Workers:       worker.DefaultWorkersConfig(),
-		WorkerRecords: workerrecords.New(sqlDB),
-		Reviews:       &workerops.Service{},
-		Plan:          planSvc,
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
-			return brief.Goal, nil
-		},
-	}); err != nil {
-		contractcheck.FailErr(t, "worker.RegisterTaskTool failed", err)
-	}
-	if err := worker.RegisterWorkerTools(rt.Registry, worker.WorkerToolDeps{
-		Ops:     &workerops.Service{},
-		Queue:   queue,
-		Tasks:   tasks,
-		Workers: worker.DefaultWorkersConfig(),
-		Plan:    planSvc,
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
-			return brief.Goal, nil
-		},
-	}); err != nil {
-		contractcheck.FailErr(t, "worker.RegisterWorkerTools failed", err)
-	}
-	if err := loopwake.RegisterWaitTool(rt.Registry, loopwake.NewLoopEngine().Subscriptions, loopwake.WaitToolDeps{
-		WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil },
-	}); err != nil {
-		contractcheck.FailErr(t, "loopwake.RegisterWaitTool failed", err)
-	}
-	if err := watch.RegisterWatchTools(rt.Registry, watch.ToolDeps{
-		Store: watch.NewStore(sqlDB, nil, watch.ProjectRootAuthority(sqlDB)),
-	}); err != nil {
-		contractcheck.FailErr(t, "watch.RegisterWatchTools failed", err)
-	}
 	renderBudgets, err := browser.LoadRenderBudgets()
 	contractcheck.FailErr(t, "browser.LoadRenderBudgets failed", err)
 	raster := browser.NewRasterizer("", renderBudgets)
@@ -184,9 +105,6 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 		contractcheck.FailErr(t, "native.RegisterTerminalSessionTools failed", err)
 	}
 	wireContractProgramServices(t, rt, sqlDB)
-	if err := native.RegisterRecallTool(rt.Registry, recall.NewService(sqlDB, t.TempDir())); err != nil {
-		contractcheck.FailErr(t, "native.RegisterRecallTool failed", err)
-	}
 	return rt.Registry
 }
 
@@ -198,9 +116,7 @@ func RegisterCatalogToolsForContract(t *testing.T) *tools.DefaultRegistry {
 	contractcheck.FailErr(t, "LoadEffectiveRegistrySchemas", err)
 	reg, err := tools.NewCatalogRegistry(schemas)
 	contractcheck.FailErr(t, "NewCatalogRegistry", err)
-	sqlDB := contractRegistryStore(t)
-	queue, tasks := workertest.OnDatabase(t, sqlDB, 2)
-	registerCatalogToolsOnto(t, reg, sqlDB, queue, tasks)
+	registerCatalogToolsOnto(t, reg)
 	return reg
 }
 

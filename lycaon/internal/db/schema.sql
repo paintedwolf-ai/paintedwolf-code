@@ -5858,6 +5858,11 @@ CREATE TABLE worker_messages (
     sender_role TEXT NOT NULL CHECK (sender_role != '' AND sender_role NOT GLOB '*[^a-z_]*'),
     sender_id TEXT NOT NULL CHECK (sender_id != ''),
     recipient_role TEXT NOT NULL CHECK (recipient_role != '' AND recipient_role NOT GLOB '*[^a-z_]*'),
+    -- An instruction directs the worker. A note only informs, in either direction.
+    kind TEXT NOT NULL CHECK (kind IN (
+        -- values:internal/workerrecords.MessageKind
+        'instruction', 'note'
+    )),
     round_ordinal INTEGER,
     body TEXT NOT NULL DEFAULT '',
     artifact_ref TEXT NOT NULL DEFAULT '',
@@ -5865,6 +5870,7 @@ CREATE TABLE worker_messages (
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
     UNIQUE (worker_id, seq),
+    CHECK (kind = 'note' OR recipient_role = 'worker'),
     CHECK (body != '' OR artifact_ref != ''),
     FOREIGN KEY (worker_id, round_ordinal) REFERENCES worker_rounds(worker_id, ordinal)
 ) STRICT;
@@ -6972,6 +6978,19 @@ FROM (
     LEFT JOIN landed_changes l ON l.id = d.landed_change_id
 ) facts;
 
+-- One file a person chose to leave out of the edit review settings.
+CREATE TABLE content_review_skips (
+    id TEXT PRIMARY KEY CHECK (id != ''),
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    -- NULL for a file outside every attached folder; its path is absolute.
+    root_id TEXT REFERENCES project_roots(id) ON DELETE CASCADE,
+    path TEXT NOT NULL CHECK (path != ''),
+    -- NULL has no end.
+    ends_at TEXT
+) STRICT, WITHOUT ROWID;
+CREATE UNIQUE INDEX idx_content_review_skips_file ON content_review_skips(project_id, COALESCE(root_id, ''), path);
+CREATE INDEX idx_content_review_skips_root ON content_review_skips(root_id);
+
 -- Unified durable event store across all sessions. Internal global_seq is the
 -- single stable private occurrence identity used by delivery; it never leaves
 -- the host. An event lives as long as a session that may read it.
@@ -7339,3 +7358,21 @@ CREATE TABLE IF NOT EXISTS worker_deliveries (
     source_root_digest TEXT NOT NULL DEFAULT '',
     accepted_at TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
+-- What a coordinator asked to do with a worker's changes and what became of it.
+-- A row is requested when its command ends and settled by the act itself.
+CREATE TABLE IF NOT EXISTS result_decisions (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    relation TEXT NOT NULL CHECK (relation IN ('landings', 'rejections', 'shelvings')),
+    result_id TEXT NOT NULL,
+    request_json TEXT NOT NULL CHECK (json_valid(request_json)),
+    tool_call_id TEXT NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN ('requested', 'landed', 'rejected', 'shelved', 'conflicts', 'refused', 'interrupted')),
+    code TEXT NOT NULL DEFAULT '',
+    conflicting_paths_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(conflicting_paths_json)),
+    report_json TEXT NOT NULL DEFAULT '' CHECK (report_json = '' OR json_valid(report_json)),
+    requested_at TEXT NOT NULL,
+    settled_at TEXT,
+    CHECK ((outcome = 'requested') = (settled_at IS NULL))
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_result_decisions_session ON result_decisions(session_id, relation, requested_at);

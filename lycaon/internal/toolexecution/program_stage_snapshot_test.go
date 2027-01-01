@@ -32,7 +32,7 @@ func stateRefusal(err error) bool {
 }
 
 func TestNativeStageSnapshotAdmitsBeforeRetentionAndHoldsThroughProjection(t *testing.T) {
-	stages := []toolcontract.ExecutionStage{{ExecutionID: "child", OperationID: "read", Argv: []string{"cat", "fixture input"}, CommandLine: "cat 'fixture input'", PipelineCommandLine: "cat 'fixture input'"}}
+	stages := []toolcontract.ExecutionStage{{ExecutionID: "child", OperationID: "read", Argv: []string{"cat", "fixture input"}}}
 	if _, err := PrepareNativeStages(t.Context(), stageMemory(t, 1), stages); !stateRefusal(err) {
 		t.Fatalf("reservation refusal lost: %v", err)
 	}

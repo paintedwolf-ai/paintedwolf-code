@@ -5,7 +5,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // ObserveDoomLoopCodeRepeat reports the bounded rejected-response count and matching action.
@@ -44,7 +43,6 @@ func ObserveDoomLoopRepeat(gc *oar.GuardContext, count int, tool, repeatedCode s
 	if repeatedCode != "" {
 		data["code"] = repeatedCode
 	}
-	putCommandOutputRepeatData(data, tool, args)
 	gc.PutRejectData(policycode.DoomLoopRepeat.String(), data)
 }
 
@@ -58,11 +56,7 @@ func ObserveFruitlessSearch(gc *oar.GuardContext, run int, tool, pattern string)
 	gc.Invocation.Tool = tool
 	gc.DeriveToolClassFacts()
 	gc.SetFruitlessSearchRun(int64(run))
-	code := policycode.DoomLoopFruitlessSearch.String()
-	if strings.TrimSpace(tool) == toolcontract.ToolRecall {
-		code = policycode.DoomLoopFruitlessRecall.String()
-	}
-	gc.PutRejectData(code, map[string]any{
+	gc.PutRejectData(policycode.DoomLoopFruitlessSearch.String(), map[string]any{
 		"tool":    tool,
 		"pattern": pattern,
 		"count":   run,
@@ -83,16 +77,5 @@ func ObserveDoomLoopWarn(gc *oar.GuardContext, count, maxAttempts int, tool stri
 		"max":                  maxAttempts,
 		"deferred_unactivated": gc.Counters.DeferredUnactivated,
 	}
-	putCommandOutputRepeatData(data, tool, args)
 	gc.PutRejectData(policycode.DoomLoopRepeatWarn.String(), data)
-}
-
-func putCommandOutputRepeatData(data map[string]any, tool string, args map[string]any) {
-	if data == nil || strings.TrimSpace(tool) != toolcontract.ToolCommandOutput || args == nil {
-		return
-	}
-	handle, _ := args["handle"].(string)
-	if handle = strings.TrimSpace(handle); handle != "" {
-		data["handle"] = handle
-	}
 }

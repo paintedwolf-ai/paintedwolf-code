@@ -128,8 +128,7 @@ func securitySurveyPhaseSeeds(phaseIDs ...string) ([]hoststate.CustomizationSeed
 	return out, nil
 }
 
-// pendingOverlaySeed resolves to the promotion surface, the only floor that
-// lists preview_overlay.
+// pendingOverlaySeed resolves to the promotion surface.
 func pendingOverlaySeed() hoststate.CustomizationSeed {
 	return ambientSeed(api.SessionPostureBuild, hoststate.WorkflowPendingOverlays, hoststate.RootsSingleGit, hoststate.LoadingFloorOnly)
 }

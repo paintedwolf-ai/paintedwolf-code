@@ -44,7 +44,7 @@ func recordFileChangeMatch(t *testing.T, store *Store, watchID, occID, path, pos
 
 func parkRound1Wait(t *testing.T, store *Store, owner Owner, handle, leaseID, toolCallID string, deadline time.Time) {
 	t.Helper()
-	parked, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parked, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{handle},
 		AllowPark: true,
@@ -92,7 +92,7 @@ func TestTransferJobWatchesAcrossThreeRoundsNoGapAndExactOnce(t *testing.T) {
 	testutil.FailErr(t, "register round 1 subscription", err)
 
 	// Register a derived process handle and an explicit process_output watch in round 1.
-	derived, err := store.HandoffDerivedCommand(t.Context(), r1Owner, Authority{}, "cmd-r1", 0)
+	derived, err := store.WatchDerivedCommand(t.Context(), r1Owner, Authority{}, "cmd-r1")
 	testutil.FailErr(t, "handoff derived command", err)
 	procOut, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      r1Owner,
@@ -116,7 +116,7 @@ func TestTransferJobWatchesAcrossThreeRoundsNoGapAndExactOnce(t *testing.T) {
 		workerSessID, coordOwner.ProjectID)
 	testutil.FailErr(t, "insert armed blocking wait", err)
 
-	verifyRound1To2Transfer(t, store, database, workerSessID, subReceipt, []string{derived.WatchHandle, procOut.Handle}, expiry)
+	verifyRound1To2Transfer(t, store, database, workerSessID, subReceipt, []string{derived.Handle, procOut.Handle}, expiry)
 	verifyRound2And3DeliveryAndRetire(t, store, workerSessID, subReceipt, r1Owner, r2Owner, r3Owner)
 }
 

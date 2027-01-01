@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -169,51 +170,6 @@ func (q *SQLQueue) checkAdmission(ctx context.Context, task *api.WorkerTask) err
 		}
 	}
 	return nil
-}
-
-// AlreadyStartedError names the job an earlier call with the same identity and
-// arguments started.
-type AlreadyStartedError struct{ Task api.WorkerTask }
-
-func (e *AlreadyStartedError) Error() string {
-	return "tool call already started job " + e.Task.ID
-}
-
-func (q *SQLQueue) started(ctx context.Context, task api.WorkerTask) error {
-	prior, ok, err := q.idempotentTask(ctx, task)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return nil
-	}
-	if err := compareTaskReceipt(prior, task); err != nil {
-		return err
-	}
-	return &AlreadyStartedError{Task: *prior}
-}
-
-// CommitStart runs write in one transaction while the session admits work, and
-// wakes claimers once it has committed. write inserts the prepared task with
-// InsertTaskTx.
-func (q *SQLQueue) CommitStart(ctx context.Context, task api.WorkerTask, write func(tx *sql.Tx) error) error {
-	return q.WithTaskAdmission(ctx, task, func() error {
-		if err := q.started(ctx, task); err != nil {
-			return err
-		}
-		if err := q.checkAdmission(ctx, &task); err != nil {
-			return err
-		}
-		if err := q.store.inTx(ctx, func(_ *db.Queries, tx *sql.Tx) error { return write(tx) }); err != nil {
-			if prior := q.started(ctx, task); prior != nil {
-				return prior
-			}
-			return err
-		}
-		q.changes.board(ctx, task, task.ProjectID)
-		q.NotifyRunnable()
-		return nil
-	})
 }
 
 // CheckStart refuses a prepared job whose prerequisites or workflow no longer

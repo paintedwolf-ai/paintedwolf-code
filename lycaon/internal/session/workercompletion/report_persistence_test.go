@@ -1,26 +1,23 @@
 package workercompletion_test
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
-	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"reflect"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries/deliverytest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestCompleteLegFindingAccountingSurvivesParentDeliveryAndReload(t *testing.T) {
+func TestDeliveredFindingAccountingSurvivesParentDeliveryAndReload(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
 	db := testdbfixture.Open(t, "finding-accounting.db")
@@ -37,43 +34,31 @@ func TestCompleteLegFindingAccountingSurvivesParentDeliveryAndReload(t *testing.
 		rows = append(rows, map[string]any{"path": "fixture.go", "line": 1, "evidence": "read#1", "excerpt": "return nil", "note": fmt.Sprintf("distinct observation %d", i), "cite": "forged"})
 	}
 	rows = append(rows, map[string]any{"severity": "high"}, rows[2])
-	handler := workercontrol.CompleteLegHandler(func(ctx context.Context, args map[string]any, tc tools.ToolContext) (*api.WorkerReportAcceptance, error) {
-		report, err := workercompletion.DecodeReport(args)
-		if err != nil {
-			return nil, err
-		}
-		return workercompletion.AcceptWorkerReport(ctx, tc.Identity.WorkerJobID, workercompletion.WorkerSummaryEvalInput{Report: report, ChildSessionID: sess.ID, Ledger: writer.Evidence, ProjectDir: root})
-	})
-	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, ParentSessionID: "parent", WorkerJobID: "job"}}
-	tc.Effects.Out = &tools.ToolInvocationOut{}
-	raw, err := handler(ctx, map[string]any{"leg_status": "partial", "brief": "survey", "findings": rows, "finding_dispositions": []map[string]any{{"submitted_row": 1, "disposition": "invalid"}}}, tc)
-	testutil.FailErr(t, "complete_leg", err)
-	var ack struct {
-		Retained int                            `json:"findings_recorded"`
-		Verified int                            `json:"findings_verified"`
-		Rows     []api.WorkerFindingDisposition `json:"finding_dispositions"`
+	decoded, err := workercompletion.DecodeReport(map[string]any{"leg_status": "partial", "summary": "survey", "findings": rows, "finding_dispositions": []map[string]any{{"submitted_row": 1, "disposition": "invalid"}}})
+	testutil.FailErr(t, "decode the report", err)
+	accepted, err := workercompletion.AcceptWorkerReport(ctx, "job", workercompletion.WorkerSummaryEvalInput{Report: decoded, ChildSessionID: sess.ID, Ledger: writer.Evidence, ProjectDir: root})
+	testutil.FailErr(t, "accept the report", err)
+	settled := accepted.Report.FindingDispositions
+	if len(accepted.Report.Findings) != 8 || len(settled) != 10 {
+		t.Fatalf("report %+v; grounding %+v", accepted.Report, accepted.Grounding)
 	}
-	testutil.FailErr(t, "decode acknowledgement", json.Unmarshal([]byte(raw), &ack))
-	if ack.Retained != 8 || ack.Verified != 8 || len(ack.Rows) != 10 {
-		t.Fatalf("ack %s; grounding %+v", raw, tc.Effects.Out.WorkerReport.Grounding)
-	}
-	for i, row := range ack.Rows[:8] {
+	for i, row := range settled[:8] {
 		if row.SubmittedRow != i+1 || row.RetainedRow != i+1 || row.Disposition != "accepted" {
 			t.Fatalf("row %d = %+v", i, row)
 		}
 	}
-	if ack.Rows[8].Disposition != "invalid" || ack.Rows[8].Reason != "missing_claim_text" || ack.Rows[9].Disposition != "equivalent" || ack.Rows[9].RetainedRow != 3 {
-		t.Fatalf("omissions: %+v", ack.Rows[8:])
+	if settled[8].Disposition != "invalid" || settled[8].Reason != "missing_claim_text" || settled[9].Disposition != "equivalent" || settled[9].RetainedRow != 3 {
+		t.Fatalf("omissions: %+v", settled[8:])
 	}
 	testdbseed.InsertWorkerJob(t, db, "job", sess.ID)
-	testutil.FailErr(t, "record acceptance", workerdeliveries.New(db).Accept(ctx, workerdeliveries.Delivery{JobID: "job", Report: tc.Effects.Out.WorkerReport}))
+	deliverytest.Record(t, db, sess.ID, accepted)
 	reopened, ok, err := workerdeliveries.New(db).Get(ctx, "job")
 	testutil.FailErr(t, "reload", err)
-	if !ok || !reflect.DeepEqual(reopened.Report, tc.Effects.Out.WorkerReport) {
+	if !ok || !reflect.DeepEqual(reopened.Report, accepted) {
 		t.Fatalf("reopened report differs: %+v", reopened.Report)
 	}
-	parent := workercompletion.ReportFromWire(reopened.Report.Report).ParentReport()
-	if !reflect.DeepEqual(parent.FindingDispositions, ack.Rows) || len(parent.Findings) != 8 {
+	parent := workercompletion.ReportFromWire(reopened.Report.Report).ParentReport("")
+	if !reflect.DeepEqual(parent.FindingDispositions, settled[8:]) || len(parent.Findings) != 8 {
 		t.Fatalf("parent rows: %+v", parent)
 	}
 	for i, f := range parent.Findings {

@@ -1,8 +1,9 @@
 package invariants_test
 
 import (
-	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 	"testing"
+
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/catalogload"
@@ -56,6 +57,55 @@ func TestSkillFrontmatterRule(t *testing.T) {
 			t.Parallel()
 			files := map[string]string{packs + "implement/skills/x/SKILL.md": tc.body}
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), frontmatter), tc.want, 1)
+		})
+	}
+}
+
+func TestDetectionPackFileWriteRulesSelectWrittenFile(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, catalogload.Family, "detection-pack-file-write-rules-select-written-file")
+	const rulePath = packs + "security/host/detection-packs/demo/rules/sample.yml"
+	const floorRulePath = packs + "security/host/detection-packs/credential-stores/rules/sample.yml"
+	for name, tc := range map[string]struct {
+		path string
+		body string
+		want invariantstest.Outcome
+	}{
+		"written file": {
+			path: rulePath,
+			body: "detection:\n  selection:\n    WrittenFile|re: '^\\.env$'\n  condition: selection\n",
+			want: invariantstest.Passes,
+		},
+		"single tool with target file": {
+			path: rulePath,
+			body: "detection:\n  selection:\n    Tool: git_restore\n    TargetFile|re: '.+'\n  condition: selection\n",
+			want: invariantstest.Passes,
+		},
+		"tool list with target file": {
+			path: rulePath,
+			body: "detection:\n  selection:\n    Tool: [file_edit, file_write]\n    TargetFile|re: '^\\.env$'\n  condition: selection\n",
+			want: invariantstest.Violates,
+		},
+		"split tool list and target file": {
+			path: rulePath,
+			body: "detection:\n  sel_tool:\n    Tool: [file_edit, file_write]\n  sel_path:\n    TargetFile|re: '^\\.env$'\n  condition: sel_tool and sel_path\n",
+			want: invariantstest.Violates,
+		},
+		"floor pack rule with written file": {
+			path: floorRulePath,
+			body: "detection:\n  selection:\n    WrittenFile|contains: ['~/.aws/']\n  condition: selection\n",
+			want: invariantstest.Passes,
+		},
+		"floor pack rule with target file": {
+			path: floorRulePath,
+			body: "detection:\n  selection:\n    TargetFile|contains: ['~/.aws/']\n  condition: selection\n",
+			want: invariantstest.Violates,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{tc.path: tc.body}
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 1)
 		})
 	}
 }

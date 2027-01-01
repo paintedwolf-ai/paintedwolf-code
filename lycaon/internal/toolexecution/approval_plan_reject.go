@@ -2,10 +2,13 @@ package toolexecution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 
+	"github.com/lycaon/lycaon/pkg/api"
+
+	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -44,6 +47,15 @@ func isolationCheckpointReject(deniedCode policycode.Code, final *hitl.Checkpoin
 	return &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{
 		"reason": "capability approval ended with status " + string(final.Status),
 	}}
+}
+
+// reviewedAccessReject refuses access whose review ended without permission. It
+// keeps a person's decline apart from a request that ended on its own.
+func reviewedAccessReject(deniedCode policycode.Code, final *hitl.CheckpointResponse) *toolrejection.ToolReject {
+	if final != nil && final.Status == api.CheckpointStatusRejected && final.ResolvedBy != authzledger.ResolvedByHuman {
+		return approvalRefusalReject(deniedCode, isolation.PathDenialNonHumanRejected, final.ResolvedBy, "")
+	}
+	return isolationCheckpointReject(deniedCode, final)
 }
 
 // checkPolicyDecision requires an installed policy engine to return a non-nil

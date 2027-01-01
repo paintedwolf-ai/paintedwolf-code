@@ -1,11 +1,13 @@
 id: coordinator
 description: Coordinator tools — orchestration, scoped inline work, and worker integration
 command_effects: [read_only, mutation, external_exec, network_egress]
-command_tokens: [session-owned-process-control]
+command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
 record_write_operations:
   - workers.insert
   - workers.stop
   - workers.results_ahead
+  - instructions.insert
+  - notes.insert
   - landings.insert
   - rejections.insert
   - shelvings.insert
@@ -14,6 +16,10 @@ record_write_operations:
   - plan.remove
   - plan_checks.insert
   - result_acknowledgements.insert
+  - standing_watches.propose
+  - decision_answers.insert
+  - user_questions.insert
+  - user_questions.insert_secret
   - scan_requests.insert
   - fanout_legs.insert
   - phase_exits.insert
@@ -25,26 +31,11 @@ record_write_operations:
   - blueprint_plans.insert
 merge_reconcile_writes: true
 tools:
-  recall: sticky
-  pack_board: sticky
-  task: sticky
-  worker_cancel: sticky
-  instruct_worker: sticky
-  worker_history: sticky
-  promote_overlay: sticky
-  reject_overlay: sticky
-  preview_overlay: sticky
-  shelve_overlay: sticky
-  source_history: sticky
   restore_version: true
-  wait: sticky
-  watch: sticky
-  watch_control: true
   web_search: sticky
   fetch_url: sticky
   command: sticky
   python: sticky
-  command_output: true
   skills_read: sticky
   secret_generate: sticky
   secret_list: sticky
@@ -67,5 +58,3 @@ tools:
 deny_tools:
 read_scope: coordinator_product_read
 write_scope: coordinator_orchestration
-wait_conditions: [next_worker_done, all_workers_idle, overlay_promote_pending, scan_done, process_done, watch_match, http_ready, port_ready]
-watch_conditions: [next_worker_done, all_workers_idle, overlay_promote_pending, worker_decision_needed, worker_failed, scan_done, process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]

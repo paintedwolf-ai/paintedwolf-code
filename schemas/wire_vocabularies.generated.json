@@ -1244,6 +1244,12 @@
         ]
       }
     },
+    "ContentReviewSkipDuration": {
+      "values": [
+        "day",
+        "always"
+      ]
+    },
     "ContentTrustTier": {
       "values": [
         "trusted",
@@ -3818,6 +3824,7 @@
         "relation_removed",
         "budget",
         "sql_error",
+        "source_ended",
         "session_stopped",
         "stored_state_unreadable"
       ]

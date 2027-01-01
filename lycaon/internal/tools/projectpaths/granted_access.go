@@ -54,6 +54,23 @@ func resolveGranted(tctx tools.ToolContext, modelPath string, op sandbox.PathOp)
 	}, true
 }
 
+// resolveBeyondLink gives the file outside the attached folders that a link in
+// them leads to, where a grant opens it. A worker's links stay in its branch.
+func resolveBeyondLink(tctx tools.ToolContext, abs string, op sandbox.PathOp) (Resolved, bool, error) {
+	if tctx.Source.WorkerBranchRoot != "" {
+		return Resolved{}, false, nil
+	}
+	reached := pathgrant.LeadsOutside(abs, workspaceRoots(tctx), op != sandbox.PathOpRead)
+	if reached == "" {
+		return Resolved{}, false, nil
+	}
+	if reject := controlPlaneReject(tctx, reached, op); reject != nil {
+		return Resolved{}, false, reject
+	}
+	granted, ok := resolveGranted(tctx, reached, op)
+	return granted, ok, nil
+}
+
 func relativeUnderAnchor(anchor, abs string) (string, bool) {
 	if scopeRel, err := filepath.Rel(anchor, abs); err == nil && scopeRel != ".." && !strings.HasPrefix(scopeRel, ".."+string(filepath.Separator)) {
 		if scopeRel == "." {

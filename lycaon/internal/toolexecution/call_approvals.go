@@ -10,6 +10,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -35,8 +37,6 @@ type callApprovals struct {
 	// rules holds, by program, the rules an answer covers for its further
 	// stages.
 	rules map[string][]hitl.ApprovalRuleMatch
-	// stage holds what was approved for the stage this record stands for.
-	stage []*hitl.ApprovalResult
 }
 
 // toolPolicyApproval is one tool-policy reason of the pre-run card. Empty
@@ -53,6 +53,25 @@ type toolPolicyCapture struct {
 	// command is the command line the stage belongs to.
 	command  string
 	approval *hitl.ApprovalResult
+	// change is what a stage that changes files will ask at its change.
+	change *hitl.ApprovalResult
+}
+
+// answersChanges reports whether one answer about the whole command, asked for
+// by the person's own rules alone, spares the questions of several changes.
+func answersChanges(whole *hitl.ApprovalResult, changes []*hitl.ApprovalResult) bool {
+	if whole == nil || whole.Decision == nil || slices.ContainsFunc(whole.Decision.Gates(), func(gate api.ApprovalGate) bool { return gate != api.GateUserRule }) {
+		return false
+	}
+	spared := 0
+	for _, change := range changes {
+		if len(change.MatchedRules) > 0 && !slices.ContainsFunc(change.MatchedRules, func(match hitl.ApprovalRuleMatch) bool {
+			return !slices.ContainsFunc(whole.MatchedRules, match.SameRule)
+		}) {
+			spared++
+		}
+	}
+	return spared > 1
 }
 
 // StartProgramIn records the directory the program of this call starts in, to
@@ -107,18 +126,6 @@ func (c *callApprovals) addReached(action string, approval *hitl.ApprovalResult)
 	}
 }
 
-// addStage records what a person approved for the stage of this record. Its card
-// named the files the stage changes, so the same reasons do not ask again about
-// the changes.
-func (c *callApprovals) addStage(approval *hitl.ApprovalResult) {
-	if c == nil || approval == nil || approval.Decision == nil {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.stage = append(c.stage, approval)
-}
-
 // coversFurther reports whether an earlier answer in this call covers a stage
 // that only the same rules ask about.
 func (c *callApprovals) coversFurther(approval *hitl.ApprovalResult) bool {
@@ -133,12 +140,14 @@ func (c *callApprovals) coversFurther(approval *hitl.ApprovalResult) bool {
 }
 
 // furtherStages names the program of a reached stage whose card can cover the
-// program's further stages too: only the person's own rules ask about it, and
-// it stops no other program.
+// program's further stages too: only the person's own rules ask about it, and it
+// neither stops a program nor changes files. Those are reviewed one by one.
 func (c *callApprovals) furtherStages(tc tools.ToolContext, args map[string]any, approval *hitl.ApprovalResult) string {
 	if c == nil || c.action == tc.EffectActionID() || approval == nil || approval.Decision == nil || len(approval.MatchedRules) == 0 ||
 		len(tc.Invocation.NativeStages) != 1 || len(tc.Invocation.NativeStages[0].Argv) == 0 ||
-		len(approval.FileAccess) > 0 || approval.HostResourceApproval || approval.DetectionCitation != nil {
+		len(approval.FileAccess) > 0 || approval.HostResourceApproval || len(approval.Detections) > 0 ||
+		tc.Invocation.Contract.ChangesFiles() ||
+		slices.ContainsFunc(approval.Shown.Files, func(file hitl.ShownFile) bool { return file.Change != hitl.FileRead }) {
 		return ""
 	}
 	if _, stops := commandprogram.StopTargetLines(args); stops {
@@ -176,6 +185,7 @@ func (c *callApprovals) covering(tc tools.ToolContext, action string) ([]*hitl.A
 				continue
 			case item.words == "":
 				approval = wholeCallReasons(approval)
+				approval.FileAccess = sharedAccess(item.approval.FileAccess, tc.Invocation.NativeOperation)
 			case item.words != words || !c.runsIn(item.directory, directory):
 				continue
 			}
@@ -201,6 +211,51 @@ func (c *callApprovals) runsIn(written, reached string) bool {
 	return written == reached
 }
 
+// redirectApprovals returns the card's approvals as they hold for a file that a
+// redirect or a sourced script opens. The command's own part showed the files its
+// text redirects; a stage's part showed files for that stage, which also answers
+// for reading the same file where the opening sends nothing, or where only a rule
+// about a tool asked and not one about the file.
+func (c *callApprovals) redirectApprovals(onlyReads bool) []*hitl.ApprovalResult {
+	var out []*hitl.ApprovalResult
+	for ; c != nil; c = c.outer {
+		c.mu.Lock()
+		for _, item := range c.card {
+			if item.approval == nil {
+				continue
+			}
+			approval := *item.approval
+			approval.FileAccess = nil
+			if item.words != "" {
+				// Nothing asked about the file, so it is enough that the card named it.
+				anyUse := onlyToolRules(item.approval)
+				approval.Shown.Files = slices.DeleteFunc(slices.Clone(approval.Shown.Files), func(file hitl.ShownFile) bool {
+					switch file.Change {
+					case hitl.FileRead:
+						return !onlyReads && !anyUse
+					case hitl.FileNamed:
+						return !anyUse
+					default:
+						return true
+					}
+				})
+			}
+			out = append(out, &approval)
+		}
+		c.mu.Unlock()
+	}
+	return out
+}
+
+// onlyToolRules reports whether nothing but rules about a tool asked.
+func onlyToolRules(approval *hitl.ApprovalResult) bool {
+	return approval.Decision != nil && len(approval.MatchedRules) > 0 &&
+		!slices.ContainsFunc(approval.Decision.Gates(), func(gate api.ApprovalGate) bool { return gate != api.GateUserRule }) &&
+		!slices.ContainsFunc(approval.MatchedRules, func(match hitl.ApprovalRuleMatch) bool {
+			return match.Category != string(hitl.ApprovalGrantCategoryTool)
+		})
+}
+
 // wholeCallApprovals are what a person answered about the whole command, as it
 // stands for a change or a record write one of its stages makes. What asks
 // about the change or the write itself is not in it.
@@ -219,34 +274,28 @@ func (c *callApprovals) wholeCallApprovals() []*hitl.ApprovalResult {
 	return out
 }
 
-// wholeCallReview is the answer about the whole command, and about the stage
-// that acts, as a review of action.
-func (c *callApprovals) wholeCallReview(action hitl.ProposedAction) *hitl.CurrentActionReview {
-	review := &hitl.CurrentActionReview{SessionID: action.Scope.SessionID, ActionID: action.Invocation.ActionID}
-	approvals := c.wholeCallApprovals()
-	if c != nil {
-		c.mu.Lock()
-		approvals = append(approvals, c.stage...)
-		c.mu.Unlock()
-	}
-	for _, approval := range approvals {
-		review.Cited = append(review.Cited, approval.Decision.Cited...)
-		review.ReasonSegments = append(review.ReasonSegments, approval.Decision.ReasonSegments()...)
-		review.MatchedRules = append(review.MatchedRules, approval.MatchedRules...)
-	}
-	if len(review.Cited) == 0 {
-		return nil
-	}
-	review.ActionKey = hitl.ActionKeyForCurrentReview(action)
-	return review
-}
-
 // wholeCallReasons is a command's approval as its stages share it: the rules
-// that ask about the command. A detection names what one stage does.
+// that ask about the command. A detection names what one stage does, and a file
+// is shown for the stage that names it.
 func wholeCallReasons(approval *hitl.ApprovalResult) *hitl.ApprovalResult {
 	shared := *approval
-	shared.DetectionCitation = nil
+	shared.Detections = nil
+	shared.Shown.Files = nil
+	shared.WholeCommand = true
 	return &shared
+}
+
+// sharedAccess is the part of a command's file access that one of its stages
+// takes over. A stage that only reads gets no more than reading, and one that
+// may send what it reads gets it through the program's reads.
+func sharedAccess(access []pathgrant.Path, op *toolcontract.BoundOperation) []pathgrant.Path {
+	if op == nil || op.ReadUse().MaySend {
+		return nil
+	}
+	if !op.OnlyReads() {
+		return access
+	}
+	return slices.DeleteFunc(slices.Clone(access), func(path pathgrant.Path) bool { return path.Access != pathgrant.AccessRead })
 }
 
 func stageWords(argv []string) string { return "argv\x00" + strings.Join(argv, "\x00") }

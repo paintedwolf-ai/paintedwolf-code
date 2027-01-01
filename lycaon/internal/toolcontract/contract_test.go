@@ -12,7 +12,7 @@ func TestCompiledBatchContracts(t *testing.T) {
 			t.Fatalf("%q should be concurrent", name)
 		}
 	}
-	for _, name := range []string{"write", "command", "task", "workflow_advance"} {
+	for _, name := range []string{"write", "command", "task"} {
 		if mustContract(t, name).Concurrent() {
 			t.Fatalf("%q should be serial", name)
 		}
@@ -39,18 +39,12 @@ func TestUnknownToolFailsConservative(t *testing.T) {
 	}
 }
 
-func TestCompiledOrderAndLifecycle(t *testing.T) {
-	if got := mustContract(t, "wait").Order; got != toolcontract.TurnOrderTerminal {
-		t.Fatalf("wait order = %v", got)
-	}
+func TestCompiledLifecycle(t *testing.T) {
 	if got := mustContract(t, "write").Lifecycle; got != toolcontract.LifecycleEffectAttempt {
 		t.Fatalf("write lifecycle = %v", got)
 	}
 	if got := mustContract(t, "command").Lifecycle; got != toolcontract.LifecycleEffectAttempt {
 		t.Fatalf("command lifecycle = %v", got)
-	}
-	if got := mustContract(t, "promote_overlay").Lifecycle; got != toolcontract.LifecycleJournaledMutation {
-		t.Fatalf("promote_overlay lifecycle = %v", got)
 	}
 }
 

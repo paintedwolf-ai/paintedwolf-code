@@ -41,29 +41,6 @@ func TestCompiledSurfaceOffersCommandOnInvestigateFloor(t *testing.T) {
 			t.Fatalf("retired routine schema %s must not be offered on surface: %v", retired, plan.AddressableNames())
 		}
 	}
-	// The launcher brings its job's controls before any job runs.
-	if !plan.Immediate("command_output") {
-		t.Fatalf("command offered without command_output: %v", plan.ImmediateNames())
-	}
-}
-
-func TestCompiledSurfaceLiveResourceAddsWaitOnInvestigate(t *testing.T) {
-	loop := NewPromptLoop(PromptLoopDeps{
-		Context: ContextDeps{
-			LiveResources: func(context.Context, string) toolcontract.ResourcePresence {
-				return toolcontract.ResourcePresence{CommandJobs: true}
-			},
-		},
-	})
-	sess := &api.Session{ID: "s1", WorkspacePath: "/tmp/repo"}
-	plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: toolcontract.SurfaceImplementInvestigate}, 1)
-	testutil.FailErr(t, "compile tool plan", err)
-	plan = loop.Context.compileRuntimeToolPlan(t.Context(), newOfferSelection(), plan, api.CoordinatorRunContext{}, nil, nil, tools.MCPToolPlan{}, false, sess)
-	for _, name := range []string{"command_output", "wait"} {
-		if !plan.Immediate(name) {
-			t.Fatalf("investigate + live jobs missing immediate %s: %v", name, plan.ImmediateNames())
-		}
-	}
 }
 
 func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
@@ -83,11 +60,6 @@ func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
 	if !plan.Immediate("mcp_github_create_pr") {
 		t.Fatalf("activated MCP must bypass surface: %v", plan.ImmediateNames())
 	}
-	for _, name := range []string{"command_output"} {
-		if !plan.Immediate(name) {
-			t.Fatalf("park floor must offer %s without live jobs: %v", name, plan.ImmediateNames())
-		}
-	}
 	if plan.Addressable("request_tools") {
 		t.Fatalf("activated MCP must not open tool requests on park: %v", plan.AddressableNames())
 	}
@@ -97,11 +69,6 @@ func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
 	closed = loop.Context.compileRuntimeToolPlan(t.Context(), newOfferSelection(), closed, api.CoordinatorRunContext{}, permitted, active, tools.MCPToolPlan{}, false, sess)
 	if !closed.Immediate("mcp_github_create_pr") {
 		t.Fatalf("activated MCP must bypass workflow compose: %v", closed.ImmediateNames())
-	}
-	for _, name := range []string{"command_output"} {
-		if closed.Addressable(name) {
-			t.Fatalf("workflow compose without jobs admits %s: %v", name, closed.AddressableNames())
-		}
 	}
 }
 
@@ -146,7 +113,7 @@ func TestCoordinatorToolsForTurnDefersSmallAutomaticMCPSet(t *testing.T) {
 }
 
 // A job that starts or ends leaves the offered tools as they were.
-func TestCoordinatorToolsForTurnKeepJobControlsBesideTheirLauncher(t *testing.T) {
+func TestCoordinatorToolsForTurnStayWhileAJobRuns(t *testing.T) {
 	sess := &api.Session{ID: "s1", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/tmp/repo", Posture: api.SessionPostureBuild}
 	var offered [][]string
 	for _, running := range []bool{false, true} {
@@ -156,8 +123,6 @@ func TestCoordinatorToolsForTurnKeepJobControlsBesideTheirLauncher(t *testing.T)
 					{Name: "read"},
 					{Name: "request_tools"},
 					{Name: "command", Deferred: true},
-					{Name: "command_output", Deferred: true},
-					{Name: "wait", Deferred: true},
 				}},
 				LiveResources: func(context.Context, string) toolcontract.ResourcePresence {
 					return toolcontract.ResourcePresence{CommandJobs: running}
@@ -165,10 +130,8 @@ func TestCoordinatorToolsForTurnKeepJobControlsBesideTheirLauncher(t *testing.T)
 			},
 		})
 		got, _ := mustCoordinatorToolsForTurn(t, loop, sess, inject.CoordinatorTurnFrame{})
-		for _, name := range []string{"command", "command_output", "wait"} {
-			if !containsMeta(got, name) {
-				t.Fatalf("running=%v: %s is not offered: %v", running, name, namesOf(got))
-			}
+		if !containsMeta(got, "command") {
+			t.Fatalf("running=%v: command is not offered: %v", running, namesOf(got))
 		}
 		offered = append(offered, namesOf(got))
 	}
@@ -214,7 +177,7 @@ func TestEveryCoordinatorSurfaceProjectsItsCompiledImmediateSet(t *testing.T) {
 			for _, name := range plan.AddressableNames() {
 				metas = append(metas, tools.ToolMeta{Name: name, Deferred: true})
 			}
-			offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), plan, surfaceID, metas, nil, nil, nil)
+			offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), plan, surfaceID, metas, nil, nil)
 			for _, name := range plan.ImmediateNames() {
 				if !containsMeta(offered, name) {
 					t.Fatalf("immediate tool %q omitted when profile metadata marks it deferred", name)
@@ -239,7 +202,7 @@ func assertSpawnWithdrawal(t *testing.T, floor toolsurface.Plan, metas []tools.T
 		plan := selection.promote(floor, modelcall.ToolActivation, "task")
 		selection.withhold(plan, metas)
 		plan = filterToolPlanForPermitted(plan, metas, allowed, selection.decisions)
-		offered := trimCoordinatorToolMetasForPlan(selection, plan, "", metas, nil, allowed, nil)
+		offered := trimCoordinatorToolMetasForPlan(selection, plan, "", metas, nil, allowed)
 		if containsMeta(offered, "task") != (len(allowed) > 0) || plan.Addressable("task") != (len(allowed) > 0) {
 			t.Fatalf("spawn availability and projection disagree with roster %v", allowed)
 		}
@@ -280,7 +243,7 @@ func TestCommandSurfaceEffectsTransitionUsesUnprojectedInput(t *testing.T) {
 			{Name: "command", Description: projectedDesc, ArgsSchema: unprojected.ArgsSchema},
 			{Name: "update_progress", Description: "Update progress.", ArgsSchema: map[string]any{"type": "object"}},
 		}
-		offered := trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, all, rawLookup, nil, nil)
+		offered := trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, all, rawLookup, nil)
 		prov := modelcall.BuildPromptProvenance(nil, offered, "session", "coordinator", "same")
 		prov.ToolSelection = selection.decisions
 		return prov
@@ -419,7 +382,6 @@ func TestCoordinatorToolsForTurnIntersectsActiveSurface(t *testing.T) {
 				{Name: "read"},
 				{Name: "command"},
 				{Name: "task"},
-				{Name: "wait"},
 			}},
 			ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
 				return surface.ImplementSessionState{WorkersInFlight: 1}
@@ -431,7 +393,7 @@ func TestCoordinatorToolsForTurnIntersectsActiveSurface(t *testing.T) {
 	if containsMeta(got, "read") {
 		t.Fatalf("park wire must not leak off-surface profile tools: %v", namesOf(got))
 	}
-	if !containsMeta(got, "wait") || !containsMeta(got, "task") || !containsMeta(got, "command") {
+	if !containsMeta(got, "task") || !containsMeta(got, "command") {
 		t.Fatalf("park wire missing coordination or read-only command tools: %v", namesOf(got))
 	}
 }

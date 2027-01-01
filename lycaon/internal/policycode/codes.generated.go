@@ -37,13 +37,15 @@ var (
 	AskUserSecretMetadataRequired               = Code{"ASK_USER_SECRET_METADATA_REQUIRED", api.ToolResultUiVisibilityBenign}
 	BackgroundCapReached                        = Code{"BACKGROUND_CAP_REACHED", api.ToolResultUiVisibilityBenign}
 	BackgroundHandleNotFound                    = Code{"BACKGROUND_HANDLE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
-	BackgroundHandleRequired                    = Code{"BACKGROUND_HANDLE_REQUIRED", api.ToolResultUiVisibilityBenign}
 	BrowserEngineUnavailable                    = Code{"BROWSER_ENGINE_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	BrowserUnavailable                          = Code{"BROWSER_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	CaptureActionFailed                         = Code{"CAPTURE_ACTION_FAILED", api.ToolResultUiVisibilityBenign}
 	CaptureActionFieldsUnused                   = Code{"CAPTURE_ACTION_FIELDS_UNUSED", api.ToolResultUiVisibilityBenign}
 	CaptureActionsBounds                        = Code{"CAPTURE_ACTIONS_BOUNDS", api.ToolResultUiVisibilityBenign}
 	CaptureDownloadDirDenied                    = Code{"CAPTURE_DOWNLOAD_DIR_DENIED", api.ToolResultUiVisibilityBenign}
+	CaptureDownloadIncomplete                   = Code{"CAPTURE_DOWNLOAD_INCOMPLETE", api.ToolResultUiVisibilityBenign}
+	CaptureDownloadRefused                      = Code{"CAPTURE_DOWNLOAD_REFUSED", api.ToolResultUiVisibilityBenign}
+	CaptureDownloadUnconfirmed                  = Code{"CAPTURE_DOWNLOAD_UNCONFIRMED", api.ToolResultUiVisibilityBenign}
 	CaptureModeInvalid                          = Code{"CAPTURE_MODE_INVALID", api.ToolResultUiVisibilityBenign}
 	CaptureNavigationDenied                     = Code{"CAPTURE_NAVIGATION_DENIED", api.ToolResultUiVisibilityBenign}
 	CaptureOutputOversized                      = Code{"CAPTURE_OUTPUT_OVERSIZED", api.ToolResultUiVisibilityBenign}
@@ -129,7 +131,6 @@ var (
 	CoordinationRecordsProfileRequired          = Code{"COORDINATION_RECORDS_PROFILE_REQUIRED", api.ToolResultUiVisibilityBenign}
 	CoordinatorApprovalSealFailed               = Code{"COORDINATOR_APPROVAL_SEAL_FAILED", api.ToolResultUiVisibilityNormal}
 	CoordinatorBatchAlreadyClosed               = Code{"COORDINATOR_BATCH_ALREADY_CLOSED", api.ToolResultUiVisibilityBenign}
-	CoordinatorBatchWrongPhase                  = Code{"COORDINATOR_BATCH_WRONG_PHASE", api.ToolResultUiVisibilityBenign}
 	CoordinatorCloseoutNoAnswer                 = Code{"COORDINATOR_CLOSEOUT_NO_ANSWER", api.ToolResultUiVisibilityBenign}
 	CoordinatorCriteriaUnmet                    = Code{"COORDINATOR_CRITERIA_UNMET", api.ToolResultUiVisibilityBenign}
 	CoordinatorGroundingEscalated               = Code{"COORDINATOR_GROUNDING_ESCALATED", api.ToolResultUiVisibilityBenign}
@@ -165,7 +166,6 @@ var (
 	DesktopCaptureDisallowed                    = Code{"DESKTOP_CAPTURE_DISALLOWED", api.ToolResultUiVisibilityBenign}
 	DisallowedAgent                             = Code{"DISALLOWED_AGENT", api.ToolResultUiVisibilityNormal}
 	DoomLoopCodeRepeat                          = Code{"DOOM_LOOP_CODE_REPEAT", api.ToolResultUiVisibilityBenign}
-	DoomLoopFruitlessRecall                     = Code{"DOOM_LOOP_FRUITLESS_RECALL", api.ToolResultUiVisibilityBenign}
 	DoomLoopFruitlessSearch                     = Code{"DOOM_LOOP_FRUITLESS_SEARCH", api.ToolResultUiVisibilityBenign}
 	DoomLoopRepeat                              = Code{"DOOM_LOOP_REPEAT", api.ToolResultUiVisibilityBenign}
 	DoomLoopRepeatWarn                          = Code{"DOOM_LOOP_REPEAT_WARN", api.ToolResultUiVisibilityBenign}
@@ -199,6 +199,7 @@ var (
 	FetchUrlTypeUnsupported                     = Code{"FETCH_URL_TYPE_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	FileChangeApprovalUnavailable               = Code{"FILE_CHANGE_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	FileOriginUnreadable                        = Code{"FILE_ORIGIN_UNREADABLE", api.ToolResultUiVisibilityBenign}
+	FilesLeftOut                                = Code{"FILES_LEFT_OUT", api.ToolResultUiVisibilityBenign}
 	FindPathNotFound                            = Code{"FIND_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	FindingUngrounded                           = Code{"FINDING_UNGROUNDED", api.ToolResultUiVisibilityBenign}
 	FzfHistoryRefused                           = Code{"FZF_HISTORY_REFUSED", api.ToolResultUiVisibilityBenign}
@@ -286,9 +287,6 @@ var (
 	MeasureSelectorInvalid                      = Code{"MEASURE_SELECTOR_INVALID", api.ToolResultUiVisibilityBenign}
 	MeasureSelectorsBounds                      = Code{"MEASURE_SELECTORS_BOUNDS", api.ToolResultUiVisibilityBenign}
 	MeasureSelectorsRequired                    = Code{"MEASURE_SELECTORS_REQUIRED", api.ToolResultUiVisibilityBenign}
-	MessageCoordinatorAddressedSession          = Code{"MESSAGE_COORDINATOR_ADDRESSED_SESSION", api.ToolResultUiVisibilityBenign}
-	MessageCoordinatorNoWorker                  = Code{"MESSAGE_COORDINATOR_NO_WORKER", api.ToolResultUiVisibilityBenign}
-	MessageCoordinatorReplyUnknown              = Code{"MESSAGE_COORDINATOR_REPLY_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	MetadataTargetHardLinked                    = Code{"METADATA_TARGET_HARD_LINKED", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteArtifactUnknown                  = Code{"MID_TURN_NOTE_ARTIFACT_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteEvidenceUnreadable               = Code{"MID_TURN_NOTE_EVIDENCE_UNREADABLE", api.ToolResultUiVisibilityBenign}
@@ -308,6 +306,7 @@ var (
 	MoveNotFound                                = Code{"MOVE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	MovePathDenied                              = Code{"MOVE_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	MoveSymlinkEscape                           = Code{"MOVE_SYMLINK_ESCAPE", api.ToolResultUiVisibilityBenign}
+	NoteReplyUnknown                            = Code{"NOTE_REPLY_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	OperationAddressedSessionOnly               = Code{"OPERATION_ADDRESSED_SESSION_ONLY", api.ToolResultUiVisibilityBenign}
 	OptionalProtectedReadWithheld               = Code{"OPTIONAL_PROTECTED_READ_WITHHELD", api.ToolResultUiVisibilityBenign}
 	OrchestratePostureNoPlanWriter              = Code{"ORCHESTRATE_POSTURE_NO_PLAN_WRITER", api.ToolResultUiVisibilityNormal}
@@ -331,7 +330,6 @@ var (
 	OverlayPromotePreviewStale                  = Code{"OVERLAY_PROMOTE_PREVIEW_STALE", api.ToolResultUiVisibilityNormal}
 	OverlayPromoteResolutionsRequired           = Code{"OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSessionMismatch               = Code{"OVERLAY_PROMOTE_SESSION_MISMATCH", api.ToolResultUiVisibilityBenign}
-	OverlayPromoteSpill                         = Code{"OVERLAY_PROMOTE_SPILL", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteTargetMismatch                = Code{"OVERLAY_PROMOTE_TARGET_MISMATCH", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteTargetUnavailable             = Code{"OVERLAY_PROMOTE_TARGET_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	OverlayRebaseConflict                       = Code{"OVERLAY_REBASE_CONFLICT", api.ToolResultUiVisibilityBenign}
@@ -371,11 +369,8 @@ var (
 	ReadIsDirectory                             = Code{"READ_IS_DIRECTORY", api.ToolResultUiVisibilityBenign}
 	ReadOnlyWriteDenied                         = Code{"READ_ONLY_WRITE_DENIED", api.ToolResultUiVisibilityBenign}
 	ReadPathNotFound                            = Code{"READ_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
-	RecallHistoryInvalid                        = Code{"RECALL_HISTORY_INVALID", api.ToolResultUiVisibilityBenign}
 	RecallLiveCodeNotInScope                    = Code{"RECALL_LIVE_CODE_NOT_IN_SCOPE", api.ToolResultUiVisibilityBenign}
 	RecallQueryInvalid                          = Code{"RECALL_QUERY_INVALID", api.ToolResultUiVisibilityBenign}
-	RecallScopeNotPermitted                     = Code{"RECALL_SCOPE_NOT_PERMITTED", api.ToolResultUiVisibilityBenign}
-	RecallUnavailable                           = Code{"RECALL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	RecordAfterTurnEnd                          = Code{"RECORD_AFTER_TURN_END", api.ToolResultUiVisibilityBenign}
 	RecordTurnEndNotAlone                       = Code{"RECORD_TURN_END_NOT_ALONE", api.ToolResultUiVisibilityBenign}
 	RecordTurnEndRepeated                       = Code{"RECORD_TURN_END_REPEATED", api.ToolResultUiVisibilityBenign}
@@ -417,6 +412,9 @@ var (
 	ReviewVerdictMissingBeforeCloseout          = Code{"REVIEW_VERDICT_MISSING_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	RootNotAttached                             = Code{"ROOT_NOT_ATTACHED", api.ToolResultUiVisibilityBenign}
 	RowSecretReplaced                           = Code{"ROW_SECRET_REPLACED", api.ToolResultUiVisibilityBenign}
+	SandboxAccessApproved                       = Code{"SANDBOX_ACCESS_APPROVED", api.ToolResultUiVisibilityBenign}
+	SandboxAccessDeclined                       = Code{"SANDBOX_ACCESS_DECLINED", api.ToolResultUiVisibilityBenign}
+	SandboxAccessPending                        = Code{"SANDBOX_ACCESS_PENDING", api.ToolResultUiVisibilityBenign}
 	SandboxApprovalUnavailable                  = Code{"SANDBOX_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SandboxBoundaryRefused                      = Code{"SANDBOX_BOUNDARY_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxCapabilityRequestInvalid             = Code{"SANDBOX_CAPABILITY_REQUEST_INVALID", api.ToolResultUiVisibilityBenign}
@@ -511,14 +509,11 @@ var (
 	SnapshotFileNotProduced                     = Code{"SNAPSHOT_FILE_NOT_PRODUCED", api.ToolResultUiVisibilityBenign}
 	SnapshotProgramRunning                      = Code{"SNAPSHOT_PROGRAM_RUNNING", api.ToolResultUiVisibilityBenign}
 	SourceEvidenceUnmetBeforeCloseout           = Code{"SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
-	SourceHistoryModeInvalid                    = Code{"SOURCE_HISTORY_MODE_INVALID", api.ToolResultUiVisibilityBenign}
-	SourceHistoryUnavailable                    = Code{"SOURCE_HISTORY_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SourceRecoveryApprovalUnavailable           = Code{"SOURCE_RECOVERY_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SourceVersionBaseMismatch                   = Code{"SOURCE_VERSION_BASE_MISMATCH", api.ToolResultUiVisibilityBenign}
 	SourceVersionNoPredecessor                  = Code{"SOURCE_VERSION_NO_PREDECESSOR", api.ToolResultUiVisibilityBenign}
 	SourceVersionNotFound                       = Code{"SOURCE_VERSION_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	SourceVersionPathMismatch                   = Code{"SOURCE_VERSION_PATH_MISMATCH", api.ToolResultUiVisibilityBenign}
-	SourceVersionRequired                       = Code{"SOURCE_VERSION_REQUIRED", api.ToolResultUiVisibilityBenign}
 	SourceVersionUnavailable                    = Code{"SOURCE_VERSION_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SpecPostureDelegationForbidden              = Code{"SPEC_POSTURE_DELEGATION_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	SpecPostureImplementForbidden               = Code{"SPEC_POSTURE_IMPLEMENT_FORBIDDEN", api.ToolResultUiVisibilityNormal}
@@ -529,6 +524,7 @@ var (
 	SpecPostureStateForbidden                   = Code{"SPEC_POSTURE_STATE_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	SpecPostureStubRequired                     = Code{"SPEC_POSTURE_STUB_REQUIRED", api.ToolResultUiVisibilityNormal}
 	SpecPostureUnresolved                       = Code{"SPEC_POSTURE_UNRESOLVED", api.ToolResultUiVisibilityNormal}
+	SpendLimitHoldsWorkers                      = Code{"SPEND_LIMIT_HOLDS_WORKERS", api.ToolResultUiVisibilityBenign}
 	SshAgentIdentitiesRequested                 = Code{"SSH_AGENT_IDENTITIES_REQUESTED", api.ToolResultUiVisibilityBenign}
 	SshAgentUnavailable                         = Code{"SSH_AGENT_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SshHostKeyChanged                           = Code{"SSH_HOST_KEY_CHANGED", api.ToolResultUiVisibilityBenign}
@@ -602,7 +598,6 @@ var (
 	VideoNotFound                               = Code{"VIDEO_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	VideoUndecodable                            = Code{"VIDEO_UNDECODABLE", api.ToolResultUiVisibilityBenign}
 	VideoWindowInvalid                          = Code{"VIDEO_WINDOW_INVALID", api.ToolResultUiVisibilityBenign}
-	WaitConditionNotAllowed                     = Code{"WAIT_CONDITION_NOT_ALLOWED", api.ToolResultUiVisibilityBenign}
 	WaitHandleDrained                           = Code{"WAIT_HANDLE_DRAINED", api.ToolResultUiVisibilityBenign}
 	WaitHiddenText                              = Code{"WAIT_HIDDEN_TEXT", api.ToolResultUiVisibilityBenign}
 	WaitProbeSecretUnsupported                  = Code{"WAIT_PROBE_SECRET_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
@@ -617,7 +612,6 @@ var (
 	WatchRepeatUnsupported                      = Code{"WATCH_REPEAT_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	WatchResultUnreadable                       = Code{"WATCH_RESULT_UNREADABLE", api.ToolResultUiVisibilityBenign}
 	WatchSubscriptionsFull                      = Code{"WATCH_SUBSCRIPTIONS_FULL", api.ToolResultUiVisibilityBenign}
-	WatchTerminal                               = Code{"WATCH_TERMINAL", api.ToolResultUiVisibilityBenign}
 	WatchWakeNotAllowed                         = Code{"WATCH_WAKE_NOT_ALLOWED", api.ToolResultUiVisibilityBenign}
 	WeakCredentialLiteral                       = Code{"WEAK_CREDENTIAL_LITERAL", api.ToolResultUiVisibilityBenign}
 	WebSearchDisabled                           = Code{"WEB_SEARCH_DISABLED", api.ToolResultUiVisibilityBenign}
@@ -641,7 +635,6 @@ var (
 	WorkerProgramsLeftRunning                   = Code{"WORKER_PROGRAMS_LEFT_RUNNING", api.ToolResultUiVisibilityNormal}
 	WorkerReportRequired                        = Code{"WORKER_REPORT_REQUIRED", api.ToolResultUiVisibilityBenign}
 	WorkerResultStatusMissing                   = Code{"WORKER_RESULT_STATUS_MISSING", api.ToolResultUiVisibilityNormal}
-	WorkerRoundCanceled                         = Code{"WORKER_ROUND_CANCELED", api.ToolResultUiVisibilityBenign}
 	WorkerScoutNoSurveyEvidence                 = Code{"WORKER_SCOUT_NO_SURVEY_EVIDENCE", api.ToolResultUiVisibilityBenign}
 	WorkerSpendLimitReached                     = Code{"WORKER_SPEND_LIMIT_REACHED", api.ToolResultUiVisibilityBenign}
 	WorkerSummaryNoArtifact                     = Code{"WORKER_SUMMARY_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}
@@ -669,6 +662,7 @@ var (
 	WorkflowReportPhaseRequiredBeforeCloseout   = Code{"WORKFLOW_REPORT_PHASE_REQUIRED_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	WorkflowReviewCapReached                    = Code{"WORKFLOW_REVIEW_CAP_REACHED", api.ToolResultUiVisibilityNormal}
 	WorkflowReviewRoundContinues                = Code{"WORKFLOW_REVIEW_ROUND_CONTINUES", api.ToolResultUiVisibilityBenign}
+	WorkflowReviewUnread                        = Code{"WORKFLOW_REVIEW_UNREAD", api.ToolResultUiVisibilityNormal}
 	WorkflowRunChanged                          = Code{"WORKFLOW_RUN_CHANGED", api.ToolResultUiVisibilityBenign}
 	WorkflowSessionComposeRequired              = Code{"WORKFLOW_SESSION_COMPOSE_REQUIRED", api.ToolResultUiVisibilityNormal}
 	WorkflowTransitionActorDenied               = Code{"WORKFLOW_TRANSITION_ACTOR_DENIED", api.ToolResultUiVisibilityBenign}

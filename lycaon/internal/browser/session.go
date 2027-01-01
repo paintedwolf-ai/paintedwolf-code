@@ -12,6 +12,7 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/launcher"
 	"github.com/go-rod/rod/lib/proto"
+
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -68,7 +69,8 @@ func launchHeadless(ctx context.Context, opts LaunchOptions) (*launchedBrowser, 
 		return nil, err
 	}
 
-	profileDir, err := os.MkdirTemp(profileParent(cacheDir), "profile-*")
+	parent, _ := profileParent(cacheDir)
+	profileDir, err := os.MkdirTemp(parent, "profile-*")
 	if err != nil {
 		return nil, browserengine.Reject(policycode.BrowserUnavailable, map[string]any{
 			"reason": "profile_dir_failed",
@@ -163,16 +165,16 @@ func newHeadlessLauncher(ctx context.Context, browserPath, profileDir string, di
 	return l
 }
 
-func profileParent(cacheDir string) string {
+func profileParent(cacheDir string) (string, bool) {
 	cacheDir = strings.TrimSpace(cacheDir)
 	if cacheDir == "" {
-		return os.TempDir()
+		return os.TempDir(), false
 	}
 	dir := filepath.Join(cacheDir, "profiles")
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301 — ephemeral rod profile dir
-		return os.TempDir()
+		return os.TempDir(), false
 	}
-	return dir
+	return dir, true
 }
 
 func nonEmptyRoots(paths ...string) []string {
@@ -198,6 +200,7 @@ func trimBuf(s string) string {
 type Pool struct {
 	mu           sync.Mutex
 	cacheDir     string
+	holdRoot     string
 	browser      *rod.Browser
 	cleanup      func()
 	downloads    string
@@ -224,9 +227,15 @@ func (p *Pool) captureProjector() *captureprojection.Projector {
 	return p.projector
 }
 
-// NewPool returns a browser pool that lazy-launches on first use.
+// NewPool returns a browser pool that lazy-launches on first use, clearing any
+// held downloads left behind in the host's own folder by a previous process.
 func NewPool(cacheDir string) *Pool {
-	return &Pool{cacheDir: cacheDir}
+	parent, owned := profileParent((LaunchOptions{CacheDir: cacheDir}).resolvedCacheDir())
+	holdRoot := filepath.Join(parent, heldDownloadsDirName)
+	if owned {
+		clearHeldDownloads(holdRoot)
+	}
+	return &Pool{cacheDir: cacheDir, holdRoot: holdRoot}
 }
 
 // Browser returns a connected JS-enabled browser, launching if needed.

@@ -2,19 +2,15 @@ package worker
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
-	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // ChangeReportDeps loads host observations for worker reports.
@@ -150,62 +146,9 @@ func (g SourceEvidenceContext) command(ctx context.Context, task *api.WorkerTask
 	return g.DeclaredCommand(ctx, task)
 }
 
-// CancelToolDeps wires the coordinator worker_cancel tool.
-type CancelToolDeps struct {
+// StopDeps is what stopping a worker runs on.
+type StopDeps struct {
 	Cancel *CancelService
-	// Workers resolves the worker a call names and what stopping it means.
+	// Workers decides what stopping a worker means.
 	Workers *workerops.Service
-}
-
-// RegisterWorkerCancelTool registers worker_cancel(worker, reason?) for coordinator sessions.
-func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) error {
-	if reg == nil || deps.Cancel == nil {
-		return fmt.Errorf("registry and cancel service required")
-	}
-	return reg.Register("worker_cancel", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		name := strings.TrimSpace(stringArg(args["worker"]))
-		if name == "" {
-			return "", fmt.Errorf("worker is required")
-		}
-		reason, _ := args["reason"].(string)
-		if deps.Workers == nil {
-			return "", fmt.Errorf("worker operations not configured")
-		}
-		op, err := toolOp("worker_cancel", tctx)
-		if err != nil {
-			return "", err
-		}
-		result := map[string]any{}
-		outcome := api.ActionResultOutcomeCanceled
-		cancel := func(ctx context.Context, jobID string) error {
-			captureWorkerSubject(tctx, deps.Cancel.Tasks, jobID)
-			out, err := deps.Cancel.CancelForSession(ctx, tctx.Identity.SessionID, jobID, reason)
-			if err != nil {
-				return err
-			}
-			if !out.Status.IsTerminal() {
-				outcome = api.ActionResultOutcomeCancellationRequested
-			}
-			result["status"] = out.Status
-			result["change_report"] = workerresults.PublicReport(out.Report)
-			result["result"] = workerresults.PublicResult(&out.Result)
-			return nil
-		}
-		stop, err := deps.Workers.Stop(ctx, coordinatorActor(tctx), op, name, reason, cancel)
-		if err != nil {
-			return "", ToolRejectFromError("worker_cancel", name, "", err)
-		}
-		if tctx.Effects.Out != nil {
-			tctx.Effects.Out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: outcome})
-		}
-		result["worker"] = stop.Worker
-		if stop.Withdrawn {
-			result["withdrawn"] = true
-		}
-		raw, err := literaljson.Marshal(result)
-		if err != nil {
-			return "", err
-		}
-		return string(raw), nil
-	})
 }

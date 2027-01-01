@@ -199,6 +199,7 @@ var gitChanges = []invariants.Invariant{{
 	},
 	Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "internal/git:prepareLeasedOperation", Reason: "reads for the review; apply makes the change"},
+		{Call: "check", Finding: "violation", Key: "internal/git/operation.go:(*preparedOperation).validateOutsideApply", Reason: "validates repository state before apply; apply makes the change"},
 		{Call: "check", Finding: "violation", Key: "internal/git:prepareRestoreReview", Reason: "reads and prepares files beside the checkout; Restore makes the change"},
 		{Call: "check", Finding: "violation", Key: "internal/git:restoreReview.resolveTargets", Reason: "rehearses before/after trees in a private temporary directory; Restore makes the change"},
 		{Call: "check", Finding: "violation", Key: "internal/git:restoreReview.prepareFiles", Reason: "rehearses before/after trees in a private temporary directory; Restore makes the change"},

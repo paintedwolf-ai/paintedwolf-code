@@ -53,14 +53,6 @@
     "title": "Superseded"
   },
   {
-    "tool": "answer_decision",
-    "args": {
-      "worker": "parser-fix",
-      "answer": "Use local data"
-    },
-    "title": "Use local data"
-  },
-  {
     "tool": "scan_summary",
     "args": {
       "scan_ids": [

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -250,7 +251,7 @@ func (m *Verdicts) resolveVerdictReplay(ctx context.Context, operationID, inputD
 		return verdictReplay{}, err
 	}
 	if existing.InputDigest != inputDigest {
-		return verdictReplay{}, fmt.Errorf("submit_verdict tool call %s: %w", operationID, runstate.ErrOperationConflict)
+		return verdictReplay{}, fmt.Errorf("verdict %s: %w", operationID, runstate.ErrOperationConflict)
 	}
 	switch {
 	case existing.Status == runstate.VerdictOperationCommitted:
@@ -266,7 +267,7 @@ func (m *Verdicts) resolveVerdictReplay(ctx context.Context, operationID, inputD
 		}
 		return verdictReplay{Outcome: replayed, Replayed: true}, nil
 	case existing.Status == runstate.VerdictOperationDiverged:
-		return verdictReplay{}, fmt.Errorf("submit_verdict tool call %s can no longer apply: %s", operationID, existing.Error)
+		return verdictReplay{}, fmt.Errorf("verdict %s can no longer apply: %s", operationID, existing.Error)
 	case existing.Status.Pending():
 		return verdictReplay{Pending: existing}, nil
 	}

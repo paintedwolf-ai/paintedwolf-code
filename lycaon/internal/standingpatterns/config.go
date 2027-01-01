@@ -4,13 +4,15 @@ package standingpatterns
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
 func configRelPath() string {
@@ -49,10 +51,9 @@ func Load(ctx context.Context, projectDir string) (Config, error) {
 	if root == "" {
 		return Config{}, nil
 	}
-	path := filepath.Join(root, filepath.FromSlash(configRelPath()))
-	data, err := os.ReadFile(path)
+	data, err := settingsoverlay.ReadProjectFile(root, settingsoverlay.BasenameStandingPatterns)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return Config{}, nil
 		}
 		return Config{}, fmt.Errorf("standing patterns: read %s: %w", configRelPath(), err)

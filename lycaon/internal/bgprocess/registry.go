@@ -115,6 +115,7 @@ type Output struct {
 	projector       *captureprojection.Projector
 	screenMemory    func() (*toolcontract.ProgramMemory, error)
 	watchOutput     func(ctx context.Context, sessionID, handle string)
+	changed         func(sessionID string, beyondOutput bool)
 	mono            func() time.Duration
 	// epoch identifies this store. Its sequences and offsets end with it.
 	epoch string

@@ -400,6 +400,18 @@ func toolReachKey(auth hoststate.TurnAuthority, tools ...string) string {
 	return b.String()
 }
 
+// writesRow reports whether the reader can make the named change of the session
+// records.
+func writesRow(r prompts.Reader, operation string) bool {
+	can, _ := r.Facts()["can_write"].(map[string]bool)
+	return can[operation]
+}
+
+func readsTable(r prompts.Reader, table string) bool {
+	can, _ := r.Facts()["can_read"].(map[string]bool)
+	return can[table]
+}
+
 func readerFact(r prompts.Reader, name string) bool {
 	v, _ := r.Facts()[name].(bool)
 	return v
@@ -443,8 +455,6 @@ func init() {
 const (
 	srcAbsentMember  = "a member of an absent template value resolves empty, so a test on the member holds only when the value is present"
 	srcScanOnlyKind  = "internal/app/build_workflows.go registers only the scan obligation kind, and internal/workflow/obligation.go stamps obligations.<kind> only for a registered kind"
-	srcRecallFields  = "config/packs/painted-wolf/platform/tools/schemas/recall.yaml declares query beside history, no projection drops history, and prompts.GuidanceRenderer.RenderWithReach derives both facts from the one recall reach"
-	srcReadsHistory  = "toolreach.Request.ReadsHistory is true for every request whose RecordsDatabase(messages) is set, and prompts.GuidanceRenderer.RenderWithReach derives both facts from that request"
 	srcNonBlockLevel = "a warn or nudge effect is not block"
 )
 
@@ -456,8 +466,6 @@ var guidanceConditionConstraints = []interactions.AtomConstraint{
 	{Atom: "review_verdict.survey_challenged", Implies: "review_verdict", Recipient: interactions.RecipientCoordinator, Source: srcAbsentMember},
 	{Atom: "obligations.scan", Implies: "obligations", Recipient: interactions.RecipientCoordinator, Source: srcAbsentMember},
 	{Atom: "obligations", Implies: "obligations.scan", Recipient: interactions.RecipientCoordinator, Source: srcScanOnlyKind},
-	{Atom: "can_recall_query", Implies: "can_recall_history", Recipient: unscopedRecipient, Source: srcRecallFields},
-	{Atom: "session_records", Implies: "can_read_history", Recipient: unscopedRecipient, Source: srcReadsHistory},
 	{Atom: `effect == "warn"`, Implies: `effect != "block"`, Recipient: unscopedRecipient, Source: srcNonBlockLevel},
 	{Atom: `effect == "nudge"`, Implies: `effect != "block"`, Recipient: unscopedRecipient, Source: srcNonBlockLevel},
 }

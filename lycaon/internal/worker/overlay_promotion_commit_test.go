@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries/deliverytest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -971,7 +972,9 @@ func TestRestartBoundaryAroundReportValidation(t *testing.T) {
 
 	persistAcceptedReport := func(t *testing.T, sqlDB *db.Store, jobID string, receipt *api.WorkerReportAcceptance) {
 		t.Helper()
-		testutil.FailErr(t, "accept report", workerdeliveries.New(sqlDB).Accept(ctx, workerdeliveries.Delivery{JobID: jobID, Report: receipt}))
+		var child string
+		testutil.FailErr(t, "read the worker's session", sqlDB.QueryRowContext(ctx, `SELECT child_session_id FROM worker_jobs WHERE id = ?`, jobID).Scan(&child))
+		deliverytest.Record(t, sqlDB, child, receipt)
 	}
 
 	t.Run("restart_before_report_validation_persists", func(t *testing.T) {

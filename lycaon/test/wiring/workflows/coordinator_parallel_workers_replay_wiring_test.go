@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
@@ -30,12 +31,8 @@ import (
 
 func TestCoordinatorParallelWorkersReplaySiblingNotes(t *testing.T) {
 	fix := workerpeercoord.Load(t)
-	h, ctx, _, childA, childB, overlayA := parallelWorkersHarness(t, fix)
-	_, err := h.ToolRegistry.Run(ctx, "record_finding", map[string]any{
-		"summary": fix.NoteSummary,
-		"ref":     fix.NoteRef,
-	}, wiring.WiringWorkerToolContext(childA, overlayA, fix.WorkerA.JobID))
-	testutil.FailErr(t, "record_finding", err)
+	h, ctx, _, childA, childB, _ := parallelWorkersHarness(t, fix)
+	shareFinding(t, ctx, h, childA, fix.WorkerA.JobID, fix.NoteSummary, fix.NoteRef)
 
 	notes, _, err := h.Sessions.Manager.Workers.Notes.RecentSiblingNotes(workercontext.WithJob(ctx, fix.WorkerB.JobID), childB.ID, 0, 5)
 	testutil.FailErr(t, "read sibling notes", err)
@@ -47,11 +44,7 @@ func TestCoordinatorParallelWorkersReplaySiblingNotes(t *testing.T) {
 func TestCoordinatorParallelWorkersReplayRootSessionKeyParity(t *testing.T) {
 	fix := workerpeercoord.Load(t)
 	h, ctx, _, childA, _, overlayA := parallelWorkersHarness(t, fix)
-	_, err := h.ToolRegistry.Run(ctx, "record_finding", map[string]any{
-		"summary": "root session parity",
-		"ref":     "pkg/foo.go",
-	}, wiring.WiringWorkerToolContext(childA, overlayA, fix.WorkerA.JobID))
-	testutil.FailErr(t, "record_finding", err)
+	shareFinding(t, ctx, h, childA, fix.WorkerA.JobID, "root session parity", "pkg/foo.go")
 
 	root := childA.ParentSessionID
 	store := findings.NewSQLStore(h.DB)
@@ -132,7 +125,7 @@ func TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection(t *testing.T) 
 
 func TestCoordinatorParallelWorkersReplayPriorRunFindingsExcluded(t *testing.T) {
 	fix := workerpeercoord.Load(t)
-	h, ctx, _, childA, childB, overlayA := parallelWorkersHarness(t, fix)
+	h, ctx, _, childA, childB, _ := parallelWorkersHarness(t, fix)
 	root := childB.ParentSessionID
 	oldTime := time.Now().UTC().Add(-2 * time.Hour)
 	_, err := h.DB.ExecContext(t.Context(),
@@ -148,17 +141,19 @@ func TestCoordinatorParallelWorkersReplayPriorRunFindingsExcluded(t *testing.T) 
 		t.Fatalf("prior-run notes = %+v want none", notes)
 	}
 
-	_, err = h.ToolRegistry.Run(ctx, "record_finding", map[string]any{
-		"summary": "fresh batch note",
-		"ref":     "pkg/new.go",
-	}, wiring.WiringWorkerToolContext(childA, overlayA, fix.WorkerA.JobID))
-	testutil.FailErr(t, "record_finding fresh", err)
+	shareFinding(t, ctx, h, childA, fix.WorkerA.JobID, "fresh batch note", "pkg/new.go")
 
 	notes2, _, err := h.Sessions.Manager.Workers.Notes.RecentSiblingNotes(workerBCtx, childB.ID, 0, 5)
 	testutil.FailErr(t, "read fresh notes", err)
 	if len(notes2) != 1 || notes2[0].Summary != "fresh batch note" {
 		t.Fatalf("post-spawn notes = %+v", notes2)
 	}
+}
+
+func shareFinding(t *testing.T, ctx context.Context, h *wiring.Harness, author *wire.Session, jobID, summary, ref string) {
+	t.Helper()
+	_, err := findingstest.Over(h.DB, findings.NewSQLStore(h.DB)).Append(ctx, author.ParentSessionID, jobID, summary, ref, "")
+	testutil.FailErr(t, "share finding", err)
 }
 
 func parallelWorkersHarness(t *testing.T, fix workerpeercoord.ParallelWorkersReplayFixture) (

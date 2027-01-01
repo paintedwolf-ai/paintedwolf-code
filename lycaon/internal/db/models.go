@@ -410,6 +410,14 @@ type ContentBlobReclaimQueue struct {
 	Sha256    string `json:"sha256"`
 }
 
+type ContentReviewSkips struct {
+	ID        string         `json:"id"`
+	ProjectID string         `json:"project_id"`
+	RootID    sql.NullString `json:"root_id"`
+	Path      string         `json:"path"`
+	EndsAt    sql.NullString `json:"ends_at"`
+}
+
 type CoordinatorCompletionCues struct {
 	SessionID          string `json:"session_id"`
 	IntentID           string `json:"intent_id"`
@@ -1549,6 +1557,21 @@ type RecordCommits struct {
 type RecoveryStorage struct {
 	Owner string `json:"owner"`
 	State string `json:"state"`
+}
+
+type ResultDecisions struct {
+	ID                   string         `json:"id"`
+	SessionID            string         `json:"session_id"`
+	Relation             string         `json:"relation"`
+	ResultID             string         `json:"result_id"`
+	RequestJson          string         `json:"request_json"`
+	ToolCallID           string         `json:"tool_call_id"`
+	Outcome              string         `json:"outcome"`
+	Code                 string         `json:"code"`
+	ConflictingPathsJson string         `json:"conflicting_paths_json"`
+	ReportJson           string         `json:"report_json"`
+	RequestedAt          string         `json:"requested_at"`
+	SettledAt            sql.NullString `json:"settled_at"`
 }
 
 type RewindOperations struct {
@@ -3046,6 +3069,7 @@ type WorkerMessages struct {
 	SenderRole    string        `json:"sender_role"`
 	SenderID      string        `json:"sender_id"`
 	RecipientRole string        `json:"recipient_role"`
+	Kind          string        `json:"kind"`
 	RoundOrdinal  sql.NullInt64 `json:"round_ordinal"`
 	Body          string        `json:"body"`
 	ArtifactRef   string        `json:"artifact_ref"`

@@ -11,9 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workcount"
-	"modernc.org/sqlite"
 )
 
 func TestWorkTallyCountsStatementsRowsAndPeaksOfItsContextOnly(t *testing.T) {
@@ -520,5 +521,16 @@ func TestWorkTallyChargesInterleavedWriteOnceWithOpenCursor(t *testing.T) {
 
 	if w := tally.Work(); w.RowsChanged != 1 {
 		t.Fatalf("interleaved write charged %d rows, want 1 (work=%+v)", w.RowsChanged, w)
+	}
+}
+
+func TestLongHoldsNameWhatTheTransactionWrote(t *testing.T) {
+	var holds holdTimes
+	holds.note("notes", longHold)
+	holds.note("notes", 2*longHold)
+	holds.note("audit", longHold-1)
+	holds.note("", longHold)
+	if got, want := holds.snapshot(), map[string]time.Duration{"notes": 3 * longHold}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("holds = %v, want %v", got, want)
 	}
 }

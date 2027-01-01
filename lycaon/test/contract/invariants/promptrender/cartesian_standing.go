@@ -59,8 +59,8 @@ func runCoordinatorPromptAndProcedureMatrix(
 			checkPythonFloor("coordinator:"+st.ID, auth, sum)
 		}
 		if st.SessionMode == api.SessionModeAgent && st.RootCount == 0 && st.WorkflowState == hoststate.WorkflowWorkersInFlight {
-			if st.TurnProfile.SurfaceID != "implement_park" || auth.Reader.Held()["pack_board"] || auth.Reader.Held()["command"] {
-				sum.Violations = append(sum.Violations, fmt.Sprintf("0-root WorkflowWorkersInFlight resolved to surface=%q pack_board=%t command=%t", st.TurnProfile.SurfaceID, auth.Reader.Held()["pack_board"], auth.Reader.Held()["command"]))
+			if st.TurnProfile.SurfaceID != "implement_park" || auth.Reader.Held()["command"] {
+				sum.Violations = append(sum.Violations, fmt.Sprintf("0-root WorkflowWorkersInFlight resolved to surface=%q command=%t", st.TurnProfile.SurfaceID, auth.Reader.Held()["command"]))
 			} else {
 				sum.FolderlessParkVerified = true
 			}
@@ -745,7 +745,7 @@ func runWorkerPersonaAndInjectMatrix(
 				withResources["agent_host_resources"] = []map[string]any{
 					{"category": "Runtime", "resources": []map[string]any{{"id": "python3", "access": "allow"}}},
 				}
-				withResources["finish_note"] = "Return evidence handles in complete_leg."
+				withResources["finish_note"] = "Name the evidence handles in your result."
 				variants = append(variants, withResources)
 			}
 			if readerFact(auth.Reader, "can_request_command_verify") {

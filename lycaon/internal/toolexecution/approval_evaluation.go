@@ -41,14 +41,14 @@ func approvalGrantDelta(result *hitl.ApprovalResult) string {
 	return result.GrantDelta
 }
 
-// detectionOf returns the ledger citation when a detection contributed.
+// detectionOf returns the most severe match, for the ledger, when a detection contributed.
 func detectionOf(result *hitl.ApprovalResult) *hitl.DetectionMatch {
-	if result == nil || result.Decision == nil {
+	if result == nil || result.Decision == nil || len(result.Detections) == 0 {
 		return nil
 	}
 	for _, g := range result.Decision.Gates() {
 		if g == api.GateAuthorityMisuse {
-			return result.DetectionCitation
+			return &result.Detections[0]
 		}
 	}
 	return nil

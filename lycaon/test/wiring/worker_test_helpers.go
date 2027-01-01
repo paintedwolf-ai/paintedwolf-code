@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -24,7 +25,7 @@ import (
 func ObserveTurnWorkerRoster(t *testing.T, ctx context.Context, h *Harness, sessionID string) tools.TurnWorkerRoster {
 	t.Helper()
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
-	aff, err := h.Boards.WorkerReader().SessionAffordances(ctx, actor, time.Time{})
+	aff, err := h.Boards.WorkerReader().SessionAffordances(ctx, actor)
 	testutil.FailErr(t, "observe turn worker roster", err)
 	return tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
 }
@@ -90,7 +91,7 @@ func MockWorkerCompletionJSON(legStatus, brief string, objectives []string) stri
 }
 
 // PromotePendingWriteOverlays lands completed write workers as the coordinator does, by their result handles.
-func PromotePendingWriteOverlays(ctx context.Context, h *Harness, projectID, parentSessionID string) error {
+func PromotePendingWriteOverlays(t testing.TB, ctx context.Context, h *Harness, projectID, parentSessionID string) error {
 	if h == nil || h.Workers.Queue == nil || h.Sessions.Manager == nil || strings.TrimSpace(parentSessionID) == "" {
 		return nil
 	}
@@ -120,7 +121,7 @@ func PromotePendingWriteOverlays(ctx context.Context, h *Harness, projectID, par
 		}
 		call := WiringToolContext(parentSessionID, job.WorkspacePath)
 		call.Identity.ToolCallID = "promote-" + job.ID
-		if _, err := h.ToolRegistry.Run(ctx, "promote_overlay", map[string]any{"overlay_id": names.Handle, "detail": "hunks"}, call); err != nil {
+		if _, err := h.Decide(t, call, recordrelations.Landings, map[string]any{"overlay_id": names.Handle}); err != nil {
 			return err
 		}
 	}
@@ -287,6 +288,23 @@ func WaitForIntegrate(ctx context.Context, t testing.TB, h *Harness, sess *api.S
 		}
 		return false
 	})
+}
+
+// waitForRunEnd waits until the workflow run ended and fails when it ended in
+// another way than want.
+func waitForRunEnd(ctx context.Context, t testing.TB, h *Harness, runID string, want api.WorkflowRunStatus) *api.WorkflowRun {
+	t.Helper()
+	var run *api.WorkflowRun
+	testutil.WaitFor(t, "the workflow run ends", func() bool {
+		var err error
+		run, err = h.Workflows.Manager.Store.Runs.Get(ctx, runID)
+		testutil.FailErr(t, "read the workflow run", err)
+		return run.Status.IsTerminal()
+	})
+	if run.Status != want {
+		t.Fatalf("workflow run ended %s in phase %s, want %s\n%s", run.Status, run.CurrentPhase, want, describeWorkers(ctx, h, run.ProjectID))
+	}
+	return run
 }
 
 // describeWorkers tells how each worker job of the project ended.

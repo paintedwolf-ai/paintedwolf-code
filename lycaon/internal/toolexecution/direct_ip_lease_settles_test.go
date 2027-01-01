@@ -2,8 +2,9 @@ package toolexecution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/tools"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/tools"
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -20,6 +21,10 @@ type decisionGate struct {
 
 func (g decisionGate) Evaluate(_ context.Context, _ hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return &hitl.ApprovalResult{Decision: g.decision}, nil
+}
+
+func (decisionGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
 }
 
 func (decisionGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {

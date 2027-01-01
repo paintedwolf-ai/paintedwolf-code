@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-rod/rod/lib/launcher"
 	"github.com/go-rod/rod/lib/launcher/flags"
+
 	"github.com/lycaon/lycaon/internal/confine"
 	execpkg "github.com/lycaon/lycaon/internal/exec"
 )
@@ -17,8 +18,9 @@ import (
 // newHeadlessLauncher selects Chromium's own sandbox flags before this point.
 func launchBrowserProcess(ctx context.Context, l *launcher.Launcher, chromePath string, boundary *confine.Confinement, tempDir string) (string, func(), error) {
 	l = l.Delete(flags.Leakless)
+	// On macOS Chromium reads its own variable and ignores TMPDIR.
 	plan := execpkg.AgentLaunch(execpkg.LaunchManagedBrowser, "chrome", boundary).WithReducedEnvironment().
-		WithExtraEnv("TMPDIR="+tempDir, "TMP="+tempDir, "TEMP="+tempDir)
+		WithExtraEnv("TMPDIR="+tempDir, "TMP="+tempDir, "TEMP="+tempDir, "MAC_CHROMIUM_TMPDIR="+tempDir)
 	plan.CurrentAuthority = func(context.Context) error { return ctx.Err() }
 	cmd, cleanup, err := execpkg.PrepareCommand(context.WithoutCancel(ctx), chromePath, l.FormatArgs(), execpkg.ExecOpts{
 		Launch: plan,

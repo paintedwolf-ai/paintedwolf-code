@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/detectionpack"
@@ -13,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"gopkg.in/yaml.v3"
 )
 
 // stubDetectionSource verifies that matches cannot alter floor decisions.
@@ -22,8 +23,11 @@ type stubDetectionSource struct {
 	ok    bool
 }
 
-func (s stubDetectionSource) MatchAction(hitl.ProposedAction, gate.Posture) (hitl.DetectionMatch, bool) {
-	return s.match, s.ok
+func (s stubDetectionSource) ActionMatches(hitl.ProposedAction, gate.Posture) []hitl.ActionDetection {
+	if !s.ok {
+		return nil
+	}
+	return []hitl.ActionDetection{{DetectionMatch: s.match}}
 }
 
 // gateWithDetection stages the approval rules under test as the bundled default.

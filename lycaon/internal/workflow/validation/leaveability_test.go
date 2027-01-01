@@ -1,9 +1,10 @@
 package validation_test
 
 import (
-	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
 
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -47,11 +48,11 @@ func TestRequiredSurfaceToolsFromAdvancePolicy(t *testing.T) {
 	})
 	p := m.PhaseDefs[0]
 	tools := workflowvalidation.RequiredSurfaceToolsForPhase(m, p)
-	if !containsStr(tools, toolcontract.ToolWorkflowAdvance) {
-		t.Fatalf("coordinator advance requires workflow_advance; got %v", tools)
+	if !containsStr(tools, toolcontract.ToolCommand) {
+		t.Fatalf("the exit row of a coordinator needs a command; got %v", tools)
 	}
-	if containsStr(tools, toolcontract.ToolAskUser) {
-		t.Fatalf("human_approval alone must not require ask_user; got %v", tools)
+	if containsStr(tools, toolcontract.ToolCommand) {
+		t.Fatalf("human_approval alone must not require command; got %v", tools)
 	}
 }
 
@@ -73,21 +74,21 @@ func TestValidateResolvedSurfaceToolsHITL(t *testing.T) {
 		switch d.Code {
 		case string(workflowdiag.MustCode("missing_hitl_tools")):
 			hasHITL = true
-			if !strings.Contains(d.Message, "ask_user") && !strings.Contains(d.Replacement, "ask_user") {
-				t.Fatalf("missing_hitl_tools should name ask_user; got message=%q replacement=%q", d.Message, d.Replacement)
+			if !strings.Contains(d.Message, "command") && !strings.Contains(d.Replacement, "command") {
+				t.Fatalf("missing_hitl_tools should name command; got message=%q replacement=%q", d.Message, d.Replacement)
 			}
 		case string(workflowdiag.MustCode("missing_tool_for_advance_policy")):
 			hasAdvance = true
 		}
 	}
 	if !hasHITL {
-		t.Fatalf("expected missing_hitl_tools for ask_user; diags=%v", diags)
+		t.Fatalf("expected missing_hitl_tools for command; diags=%v", diags)
 	}
 	if !hasAdvance {
 		t.Fatalf("expected missing_tool_for_advance_policy; diags=%v", diags)
 	}
 	// No surface-name fork: complete tool set passes on an arbitrary surface id.
-	diags2 := workflowvalidation.ValidateResolvedSurfaceTools(m, p, "not_await_user", []string{"ask_user", "wait", "workflow_advance"})
+	diags2 := workflowvalidation.ValidateResolvedSurfaceTools(m, p, "not_await_user", []string{"command", "wait"})
 	if len(diags2) != 0 {
 		t.Fatalf("complete tool set should pass on any surface id: %v", diags2)
 	}

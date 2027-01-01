@@ -3,7 +3,6 @@ package promptloop
 import (
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -76,7 +75,7 @@ func trimCoordinatorToolMetasForPlan(
 				input = raw
 			}
 		}
-		outMeta, schema, option := projectCoordinatorOffer(plan, surfaceID, meta, taskAllowlist)
+		outMeta, schema, option := projectCoordinatorOffer(surfaceID, meta, taskAllowlist)
 		selection.offer(input, outMeta, schema, option, unprojected)
 		out = append(out, outMeta)
 	}
@@ -84,14 +83,11 @@ func trimCoordinatorToolMetasForPlan(
 }
 
 // Immediate and deferred offers share the same schema authority.
-func projectCoordinatorOffer(plan toolsurface.Plan, surfaceID string, meta tools.ToolMeta, taskAllowlist []string) (tools.ToolMeta, modelcall.ToolAuthority, any) {
+func projectCoordinatorOffer(surfaceID string, meta tools.ToolMeta, taskAllowlist []string) (tools.ToolMeta, modelcall.ToolAuthority, any) {
 	var schema modelcall.ToolAuthority
 	var option any
 	outMeta := tools.ProjectProviderToolMeta(meta)
 	switch meta.Name {
-	case toolcontract.ToolTask, toolcontract.ToolInstructWorker:
-		schema, option = modelcall.ToolSpawnScope, taskAllowlist
-		outMeta = guard.ApplySpawnAllowlistSchema(outMeta, taskAllowlist)
 	case toolcontract.ToolCommand:
 		if strings.TrimSpace(surfaceID) != "" {
 			effects, err := surfacecatalog.CommandEffects(surfaceID)

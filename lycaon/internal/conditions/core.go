@@ -215,7 +215,7 @@ func registerCoreTools(reg *ConditionRegistry) error {
 		}},
 		// The compiled facts avoid a tools → guidance → conditions import cycle.
 		{"tool_is_write", func(ec EvalContext) (bool, error) {
-			return recordrelations.InvocationClassesOf(ec.ToolName).WritesContent, nil
+			return recordrelations.InvocationClassesOf(ec.ToolName).WritesContent || toolIsWrite(ec), nil
 		}},
 		{"tool_is_command", func(ec EvalContext) (bool, error) {
 			return ec.ToolName == toolcontract.ToolCommand, nil
@@ -238,6 +238,11 @@ func registerCoreTools(reg *ConditionRegistry) error {
 		agent, _ := ec.ToolArgs["agent_type"].(string)
 		return strings.EqualFold(strings.TrimSpace(agent), want), nil
 	})
+}
+
+// toolIsWrite reads the call's declared effect from toolcontract.WritesFiles.
+func toolIsWrite(ec EvalContext) bool {
+	return toolcontract.WritesFiles(ec.ToolName, ec.ToolArgs)
 }
 
 func registerCoreSpawnGuards(reg *ConditionRegistry) error {

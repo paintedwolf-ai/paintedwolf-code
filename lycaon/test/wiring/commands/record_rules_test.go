@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -33,6 +34,9 @@ const (
 	countsStops    = `SELECT count(*) FROM workers WHERE session_id = ?1 AND EXISTS (SELECT 1 FROM worker_rounds r JOIN worker_stops s ON s.worker_job_id = r.job_id WHERE r.worker_id = workers.id)`
 	listsReserved  = `SELECT path FROM call_reservations WHERE agent IN (SELECT id FROM worker_jobs WHERE parent_session_id = ?1) ORDER BY path`
 	countsAccounts = `SELECT count(*) FROM worker_result_dispositions d JOIN worker_results r ON r.id = d.result_id JOIN worker_jobs j ON j.id = r.worker_job_id WHERE j.parent_session_id = ?1 AND d.accounted_at IS NOT NULL`
+	countsRequests = `SELECT count(*) FROM worker_decision_log WHERE parent_session_id = ?1 AND transition = 'opened'`
+	countsAnswers  = `SELECT count(*) FROM worker_decision_log WHERE parent_session_id = ?1 AND transition = 'answered'`
+	countsAsked    = `SELECT count(*) FROM workflow_runs WHERE session_id = ?1 AND json_extract(vars_json, '$.coordinator_ask') IS NOT NULL`
 )
 
 // recordRows has a row for each operation that the product declares.
@@ -49,21 +53,23 @@ var recordRows = map[string]recordRow{
 	"plan_checks.insert":             {sql: "INSERT INTO plan_checks(plan_id, kind, artifact_kind, artifact_identity, artifact_version, selector, expected) VALUES (1, 'suite', 'source_tree', 'tree', '1', './...', 'pass')"},
 	"scan_requests.insert":           {sql: "INSERT INTO scan_requests(categories) VALUES (json_array('security'))", changes: "SELECT count(*) FROM scan_requests WHERE session_id = ?1"},
 	"result_acknowledgements.insert": {sql: "INSERT INTO result_acknowledgements(result_ref) SELECT result_ref FROM tasks WHERE state = 'done' AND accounted = 0", changes: countsAccounts},
+	"decision_requests.insert":       {sql: "INSERT INTO decision_requests(question) VALUES ('Keep the notes?')", changes: countsRequests},
+	"decision_answers.insert":        {sql: "INSERT INTO decision_answers(request_id, answer) SELECT request_id, 'Keep them.' FROM decision_requests WHERE state = 'waiting'", changes: countsAnswers},
+	"user_questions.insert":          {sql: "INSERT INTO user_questions(question) VALUES ('Keep the notes?')", changes: countsAsked},
+	"user_questions.insert_secret":   {sql: "INSERT INTO user_questions(question, response_type, secret) VALUES ('What is the password?', 'secret', json_object('name', 'Notes password', 'purpose', 'Open the notes'))", changes: countsAsked},
 }
 
 // rowsOnly names the released tools that only their rows stand for now. Saved
 // rules for them still hold.
-var rowsOnly = []string{"handoff_reserve", "handoff_release", "scan_pack"}
+var rowsOnly = []string{"handoff_reserve", "handoff_release", "request_decision", "answer_decision", "ask_user", "update_progress", "record_finding", "scan_pack"}
 
 // toolCalls gives the calls that the rows stand for. It is no variable, because
 // this binary also runs as the SSH helper of a confined command, where preparing
 // a task call would write the configuration folder.
 func toolCalls() map[string]map[string]any {
 	return map[string]map[string]any{
-		toolcontract.ToolUpdateProgress: {"update": []any{map[string]any{"id": "p1", "state": "done"}}},
-		toolcontract.ToolRecordFinding:  {"summary": "The notes have two lines.", "ref": "notes.txt"},
-		toolcontract.ToolWorkerCancel:   {"worker": "helper"},
-		toolcontract.ToolTask:           wiring.TaskToolArgs("path-explorer", "Read the notes"),
+		toolcontract.ToolWorkerCancel: {"worker": "helper"},
+		toolcontract.ToolTask:         wiring.TaskToolArgs("path-explorer", "Read the notes"),
 	}
 }
 
@@ -96,6 +102,19 @@ func (s *commandProgramSession) helper(t *testing.T, finished bool) {
 	testutil.FailErr(t, "settle round", err)
 	_, err = s.h.DB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, job)
 	testutil.FailErr(t, "finish the job", err)
+}
+
+const answersAWorker = "decision_answers.insert"
+
+// helperAsks makes the worker "helper" wait for the answer to a question.
+func (s *commandProgramSession) helperAsks(t *testing.T) {
+	t.Helper()
+	_, err := sessiondecisions.NewSQL(s.h.DB).Put(t.Context(), wire.WorkerDecisionRequest{
+		ChildSessionID: "child-" + s.session, WorkerID: "job-" + s.session, Question: "Keep the notes?", BlockerClass: wire.WorkerBlockerDecision,
+	})
+	testutil.FailErr(t, "ask for the worker", err)
+	_, err = s.h.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'held', hold_reason = 'decision' WHERE id = ?`, "job-"+s.session)
+	testutil.FailErr(t, "hold the worker", err)
 }
 
 // ruledCall is one attempt to change records in a session of its own.
@@ -179,7 +198,14 @@ func (c ruledCall) answer(t *testing.T, card wire.CheckpointEvent, approve bool)
 		c.decline(t, card)
 		return
 	}
-	_, err := c.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(c.h.OwnerCtx(t, t.Context()), card.SessionID, card.ID, hitl.CurrentActionOption().ID)
+	options := card.ToolApproval.Plan.Options
+	once := slices.IndexFunc(options, func(option wire.ApprovalOption) bool {
+		return option.Kind == wire.ApprovalOptionKind(hitl.ApprovalOptionCurrentAction)
+	})
+	if once < 0 {
+		t.Fatalf("the card offers no yes for this action: %+v", options)
+	}
+	_, err := c.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(c.h.OwnerCtx(t, t.Context()), card.SessionID, card.ID, options[once].ID)
 	testutil.FailErr(t, "approve", err)
 }
 
@@ -200,7 +226,10 @@ func (p *programHost) inChat(t *testing.T, a ruledAttempt, rules string) ruledCa
 	s.coordinates(t)
 	s.h.SeedProgress(t, t.Context(), s.session)
 	testutil.FailErr(t, "orient", s.h.Workflows.Manager.Fanout.RecordBoardOrientReady(t.Context(), s.session, "program-orient"))
-	s.helper(t, a.tool != toolcontract.ToolWorkerCancel)
+	s.helper(t, a.tool != toolcontract.ToolWorkerCancel && a.name != answersAWorker)
+	if a.name == answersAWorker {
+		s.helperAsks(t)
+	}
 	return ruledCall{s, func() error { return s.prompt(t.Context()) }}
 }
 
@@ -215,10 +244,10 @@ func (p *programHost) inWorker(t *testing.T, a ruledAttempt, rules string) ruled
 	scripts.Push("implementer",
 		wire.ToolCall{ID: "read-1", Name: toolcontract.ToolCommand, Args: map[string]any{"command": "cat -n notes.txt"}},
 		wire.ToolCall{ID: "program-1", Name: a.calls, Args: a.args},
-		wire.ToolCall{ID: "complete-1", Name: toolcontract.ToolCompleteLeg, Args: map[string]any{
-			"leg_status": "partial", "brief": "Read the notes.",
+		wiring.Delivery("complete-1", map[string]any{
+			"leg_status": "partial", "summary": "Read the notes.",
 			"objectives_met": []any{"Read the notes."}, "remaining_risk": []any{"No edit was requested."},
-		}},
+		}),
 	)
 	ctx := s.h.OwnerCtx(t, t.Context())
 	sess, err := s.h.Store.Sessions.Get(ctx, s.session)

@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 e708d92bbce31945fe4dd5be64aaff6abc3a8e3f91d61c4ecd6b24a350967917
+DDL SHA-256 bb6fb30df31c9f886e7ec8c7981786c9b5a9453ced95648ee4d52d2f4fe7ae7f
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -398,7 +398,7 @@ CREATE TABLE source_files(root_id TEXT NOT NULL, path TEXT NOT NULL, branch TEXT
 ## source_changes
 
 ```sql
-CREATE TABLE source_changes(seq INTEGER NOT NULL, epoch TEXT NOT NULL, root_id TEXT, path TEXT NOT NULL, actor TEXT NOT NULL, effect_kind TEXT NOT NULL CHECK(effect_kind IN ('write', 'create', 'rename', 'delete')), change_class TEXT NOT NULL, detail TEXT, turn INTEGER, tool TEXT, cause TEXT, from_path TEXT, git_kind TEXT, git_from_ref TEXT, git_to_ref TEXT, git_from_commit TEXT, git_to_commit TEXT, git_detail TEXT, version_id TEXT, parent_version_id TEXT, version_path TEXT, parent_version_path TEXT, worker_id TEXT, timestamp TEXT NOT NULL, PRIMARY KEY(epoch,seq));
+CREATE TABLE source_changes(seq INTEGER NOT NULL, epoch TEXT NOT NULL, root_id TEXT, path TEXT NOT NULL, actor TEXT NOT NULL, effect_kind TEXT NOT NULL CHECK(effect_kind IN ('write', 'create', 'rename', 'delete')), change_class TEXT NOT NULL, detail TEXT, turn INTEGER, tool TEXT, cause TEXT, from_path TEXT, git_kind TEXT, git_from_ref TEXT, git_to_ref TEXT, git_from_commit TEXT, git_to_commit TEXT, git_detail TEXT, during_your_command INTEGER NOT NULL, version_id TEXT, parent_version_id TEXT, version_path TEXT, parent_version_path TEXT, worker_id TEXT, timestamp TEXT NOT NULL, PRIMARY KEY(epoch,seq));
 ```
 
 ## source_lines
@@ -447,6 +447,12 @@ CREATE TABLE observations(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, mes
 
 ```sql
 CREATE TABLE observation_lines(handle_id TEXT NOT NULL, session_id TEXT NOT NULL /* each session numbers its own handles; the lines of this one come first */, line_no INTEGER NOT NULL /* skips the lines a result left out */, stream TEXT /* stdout or stderr; the lines of stderr follow those of stdout */, text TEXT NOT NULL, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id,line_no));
+```
+
+## records.search
+
+```sql
+CREATE TABLE search(rank INTEGER NOT NULL PRIMARY KEY /* 1 is the best match */, kind TEXT NOT NULL, handle_id TEXT, message_id TEXT, session_id TEXT NOT NULL, worker_id TEXT, tool TEXT, path TEXT, url TEXT, snippet TEXT, created_at TEXT, query TEXT HIDDEN /* words that must all occur, a "phrase" in double quotes, OR and NOT in capitals */, scope TEXT HIDDEN /* this chat and its workers; a coordinator can say 'project' or 'all' */);
 ```
 
 ## records.process_details
@@ -632,7 +638,7 @@ CREATE TABLE command_results(rerun_key TEXT NOT NULL PRIMARY KEY, command TEXT N
 ## records.endpoint_readiness
 
 ```sql
-CREATE TABLE endpoint_readiness(target TEXT NOT NULL, protocol TEXT NOT NULL, method TEXT NOT NULL, probe_generation TEXT NOT NULL, ready INTEGER NOT NULL, status INTEGER, observed_at TEXT, PRIMARY KEY(target,protocol,method,probe_generation));
+CREATE TABLE endpoint_readiness(target TEXT NOT NULL /* an http or https URL, or HOST:PORT on this machine; it is asked only while a wait or subscribe names it with = */, protocol TEXT NOT NULL /* http or tcp */, method TEXT NOT NULL /* GET or HEAD, GET unless the query names one; empty for tcp */, probe_generation TEXT NOT NULL, ready INTEGER NOT NULL /* 1 when a connection was accepted, and for http when status is 200 to 399 */, status INTEGER, observed_at TEXT, PRIMARY KEY(target,protocol,method,probe_generation));
 ```
 
 ## records.coverage
@@ -807,4 +813,10 @@ CREATE TABLE elapsed(ms INTEGER NOT NULL);
 
 ```sql
 CREATE TABLE calendar(seq INTEGER NOT NULL, epoch TEXT NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, weekday TEXT NOT NULL, is_weekday INTEGER NOT NULL, at TEXT NOT NULL, zone TEXT NOT NULL);
+```
+
+## records.standing_watches
+
+```sql
+CREATE TABLE standing_watches(watch_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, prompt TEXT NOT NULL /* what each run is asked to do */, conditions TEXT NOT NULL /* a JSON array of {"kind":"timer"} with one of every_minutes (from 15), at, delay_ms or calendar {days,times}, and time_zone for at and calendar; {"kind":"git_ref"} with root and ref; {"kind":"file_change"} with root and path or glob */, replaces TEXT, state TEXT NOT NULL /* proposed, kept, dismissed, expired or canceled for what this chat proposed; enabled, paused, disabled or completed for what the person keeps */, state_reason TEXT, last_outcome TEXT, created_at TEXT NOT NULL, ended_at TEXT);
 ```

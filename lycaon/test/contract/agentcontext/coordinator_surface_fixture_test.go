@@ -18,8 +18,7 @@ const (
 
 // orchestrationLifecycleTools remain callable on pinned implement surfaces.
 var orchestrationLifecycleTools = []string{
-	"answer_decision",
-	"update_progress",
+	"command",
 	"worker_cancel",
 	"wait",
 }

@@ -295,7 +295,7 @@ func TestEnricher_WorkflowGateStructuredFeedback(t *testing.T) {
 
 func TestEnricher_WorkflowPhaseExitRequired(t *testing.T) {
 	hints := &HintConfig{HintCodes: map[string]HintEntry{
-		"WORKFLOW_PHASE_EXIT_REQUIRED": {Message: "phase {{ paintedwolf.phase }} — call workflow_advance now"},
+		"WORKFLOW_PHASE_EXIT_REQUIRED": {Message: "phase {{ paintedwolf.phase }} — leave it now"},
 	}}
 	e := NewToolOutputEnricher(hints, nil, nil)
 	out := e.Enrich(t.Context(), EnrichInput{
@@ -315,7 +315,7 @@ func TestEnricher_WorkflowPhaseExitRequired(t *testing.T) {
 		},
 	}).Facts.HostNote
 	if !strings.Contains(out, "Code: WORKFLOW_PHASE_EXIT_REQUIRED") ||
-		!strings.Contains(out, "workflow_advance") {
+		!strings.Contains(out, "leave it now") {
 		t.Fatalf("missing phase-exit recovery:\n%s", out)
 	}
 }

@@ -15,7 +15,7 @@ func SubjectTitle(tool string, args map[string]any, subject string) string {
 	if subject == "" {
 		return detail
 	}
-	if tool == toolcontract.ToolWait {
+	if tool == waitTool {
 		detail = waitReason(args)
 	}
 	if SuppressSubjectDetail(tool) || detail == titleFallbacks[tool] || detail == subject {

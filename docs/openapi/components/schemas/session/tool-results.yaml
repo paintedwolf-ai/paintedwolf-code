@@ -145,7 +145,7 @@ components:
         instruction:
           x-go-pointer: true
           $ref: "#/components/schemas/WorkerInstructReceipt"
-          description: What an instruct_worker call did.
+          description: What an instruction to a worker did.
         completion:
           x-go-pointer: true
           $ref: "#/components/schemas/ToolCompletion"

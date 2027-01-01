@@ -40,11 +40,14 @@ type ProgramReceipt struct {
 // ProgramPark is one waiting program to park.
 type ProgramPark struct {
 	ProgramID string
-	// Reason is the waiting statement, e.g. `sleep 30` or `wait %1`.
+	// Reason says for the person what the program waits for.
 	Reason string
 	// Claim takes the park if the program still waits where it asked to park.
 	// The park arms nothing once Claim refuses.
 	Claim func() bool
+	// OnWorkers reports whether the program waits now for records about the
+	// session's workers, whose questions then end the wait.
+	OnWorkers func() bool
 	// Resume is the program owner's own record, after Claim, of how to continue
 	// the program if the host loses it. The lease keeps it for that owner, and
 	// ParkedProgram.KeepResume replaces it as the program goes on.

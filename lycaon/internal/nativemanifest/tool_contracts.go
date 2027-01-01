@@ -53,16 +53,20 @@ func (c Config) ValidateToolContracts() error {
 			faults = append(faults, fmt.Sprintf("%s batch_concurrency_limit=%d", tool, limit))
 		}
 	}
+	for tool, arg := range c.FileChanges.WhenArg {
+		if _, ok := c.Reversibility(tool); !ok {
+			faults = append(faults, tool+" file_changes.when_arg without approval_reversibility")
+		}
+		if strings.TrimSpace(arg) == "" {
+			faults = append(faults, tool+" has empty file_changes.when_arg")
+		}
+		if slices.Contains(c.ExecutionCapabilities[tool], "file_change") {
+			faults = append(faults, tool+" file_changes.when_arg on a tool whose every call changes files")
+		}
+	}
 	for tool := range c.Lifecycle {
 		if _, ok := c.Reversibility(tool); !ok {
 			faults = append(faults, tool+" lifecycle without approval_reversibility")
-		}
-	}
-	for tool, order := range c.TurnOrder {
-		if _, ok := c.Reversibility(tool); !ok {
-			faults = append(faults, tool+" turn_order without approval_reversibility")
-		} else if !validTurnOrder(order) {
-			faults = append(faults, fmt.Sprintf("%s turn_order=%q", tool, order))
 		}
 	}
 	for tool, capabilities := range c.ExecutionCapabilities {
@@ -143,10 +147,10 @@ func (c Config) ToolContractRows() []ToolContractRow {
 			Reversibility:         tier,
 			Batch:                 c.BatchPolicy[tool],
 			BatchConcurrencyLimit: c.BatchConcurrencyLimit[tool],
-			TurnOrder:             c.TurnOrder[tool],
 			Lifecycle:             c.Lifecycle[tool],
 			AskAllowed:            slices.Contains(c.AskAllowed, tool),
 			Capabilities:          append([]string(nil), c.ExecutionCapabilities[tool]...),
+			FileChangeWhenArg:     strings.TrimSpace(c.FileChanges.WhenArg[tool]),
 
 			ChunkablePayload: chunkable[tool],
 			SurveyNeutral:    neutral[tool],
@@ -173,10 +177,11 @@ type ToolContractRow struct {
 	Batch         string
 	// BatchConcurrencyLimit caps a concurrent run below the host ceiling.
 	BatchConcurrencyLimit int
-	TurnOrder             string
 	Lifecycle             string
 	AskAllowed            bool
 	Capabilities          []string
+	// FileChangeWhenArg names the argument whose presence makes a call change files.
+	FileChangeWhenArg string
 	// ChunkablePayload marks a tool whose arguments can be split across calls.
 	ChunkablePayload bool
 	// SurveyNeutral marks a bookkeeping tool that neither observes nor acts.
@@ -206,7 +211,7 @@ func (c Config) ValidateToolClasses(known func(string) bool) error {
 		if !snakeCaseName(class) {
 			return fmt.Errorf("tool_classes: class name %q is not snake_case", class)
 		}
-		if len(c.ToolClasses[class]) == 0 && !c.hasRetiredMember(class) {
+		if len(c.ToolClasses[class]) == 0 && !hasMember(c.RetiredToolClasses, class) && !hasMember(c.RowOperationClasses, class) {
 			return fmt.Errorf("tool_classes: class %s lists no tools", class)
 		}
 		if err := validateToolList("tool_classes."+class, c.ToolClasses[class], known); err != nil {
@@ -216,13 +221,29 @@ func (c Config) ValidateToolClasses(known func(string) bool) error {
 	return c.validateExecutionReceipts()
 }
 
-func (c Config) hasRetiredMember(class string) bool {
-	for _, classes := range c.RetiredToolClasses {
+func hasMember(declared map[string][]string, class string) bool {
+	for _, classes := range declared {
 		if slices.Contains(classes, class) {
 			return true
 		}
 	}
 	return false
+}
+
+// ValidateRowOperationClasses requires each row_operation_classes entry to name
+// a declared write operation and declared classes.
+func (c Config) ValidateRowOperationClasses(operation func(string) bool) error {
+	for op, classes := range c.RowOperationClasses {
+		if !operation(op) {
+			return fmt.Errorf("row_operation_classes: %s is not a record write operation", op)
+		}
+		for _, class := range classes {
+			if _, ok := c.ToolClasses[class]; !ok {
+				return fmt.Errorf("row_operation_classes.%s: unknown class %q", op, class)
+			}
+		}
+	}
+	return nil
 }
 
 // ValidateRetiredToolClasses requires each retired_tool_classes entry to name

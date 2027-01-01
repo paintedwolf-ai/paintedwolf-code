@@ -35,14 +35,13 @@ import (
 
 // CommandServices owns native command configuration and background lifecycle.
 type CommandServices struct {
-	owners            programOwnerTools
-	bgRegistry        *bgprocess.Registry
-	commandTool       *command.CommandTool
-	checkObserver     *native.CheckObserver
-	commandOutputTool *command.CommandOutputTool
-	pythonRunner      *portablePythonRunner
-	reviews           *toolexecution.Approvals
-	paths             *toolexecution.Boundary
+	owners        programOwnerTools
+	bgRegistry    *bgprocess.Registry
+	commandTool   *command.CommandTool
+	checkObserver *native.CheckObserver
+	pythonRunner  *portablePythonRunner
+	reviews       *toolexecution.Approvals
+	paths         *toolexecution.Boundary
 }
 
 // SetPortablePython attaches a live Portable Python service to the direct `python` tool.
@@ -122,9 +121,6 @@ func (r *CommandServices) SetBackgroundRegistry(reg *bgprocess.Registry) {
 	if r.commandTool != nil {
 		r.commandTool.Background = reg
 	}
-	if r.commandOutputTool != nil {
-		r.commandOutputTool.Registry = reg
-	}
 	if programs := r.programs(); programs != nil {
 		programs.Supervisor.Background = reg
 		if programs.Executor != nil {
@@ -189,6 +185,7 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 				ToolName: tool, Command: commandsurface.PrimaryCommandLine(args, nil), ProposedReadPath: path,
 				ExecutionID:        executionID,
 				ReadDenyPaths:      inputs.ReadDenyPaths,
+				PersonalPlaces:     inputs.PersonalPlaces.Closed,
 				ControlPlaneScope:  scope,
 				SessionScratchRoot: tc.Host.SessionScratchDir,
 				SessionOutputRoot:  tc.Host.SessionOutputDir,
@@ -320,6 +317,14 @@ func (r *CommandServices) SetDerivedWatches(registrar command.DerivedWatchRegist
 func (r *CommandServices) SetWatchBuiltins(fn func(tools.ToolContext) watchcommand.Port) {
 	if programs := r.programs(); programs != nil {
 		programs.WatchBuiltins = fn
+	}
+}
+
+// SetBeforeWait binds the check that a wait for something of the host passes
+// before it begins.
+func (r *CommandServices) SetBeforeWait(fn func(ctx context.Context, sessionID, callID string) error) {
+	if programs := r.programs(); programs != nil {
+		programs.BeforeWait = fn
 	}
 }
 

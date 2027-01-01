@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/capability"
-	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -19,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
@@ -201,13 +199,7 @@ func TestAskModeWithholdsCommandUtilities(t *testing.T) {
 		narrowedProfiles[i].CommandEffects &= roEffects
 	}
 
-	askMeta, ok := schemas.ToolMeta("ask_user")
-	if !ok {
-		t.Fatal("missing ask_user schema")
-	}
-	askMetas := promptloop.ProjectAskToolMetas([]tools.ToolMeta{{Name: "ask_user", ArgsSchema: askMeta.ArgsSchema}})
-
-	plan := toolsurface.Compile([]string{"recall", "source_history", "ask_user"}, nil)
+	plan := toolsurface.Compile([]string{"skills_read"}, nil)
 	reader, rErr := prompts.NewReader(prompts.HostFacts{
 		SessionMode: string(api.SessionModeAsk),
 		Profiles:    narrowedProfiles,
@@ -218,20 +210,20 @@ func TestAskModeWithholdsCommandUtilities(t *testing.T) {
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "observe_investigate",
 		Plan:      plan,
-		Offered:   []string{"recall", "source_history", "ask_user"},
+		Offered:   []string{"skills_read"},
 	})
 	contractcheck.FailErr(t, "ask reader", rErr)
 	evalCtx := toolvocabtest.ClaimEvaluationContext{
 		Catalog:     catalog,
 		Prunable:    prunable,
 		Vocab:       vocab,
-		Self:        toolvocabtest.AuthorityFromReaderAndMetas(reader, nil, askMetas),
+		Self:        toolvocabtest.AuthorityFromReaderAndMetas(reader, nil, nil),
 		SessionMode: api.SessionModeAsk,
 		Posture:     api.SessionPostureBuild,
 	}
 	if got := toolvocabtest.EvaluateClaimBlock(evalCtx, toolvocabtest.ClaimBlock{
 		Label: "ask-valid", Subject: toolvocabtest.SubjectSelfNow(),
-		Text: "Use `source_history` to inspect recorded changes and `ask_user(prompt=\"Clarify?\")` when needed.",
+		Text: "Use `skills_read` to open a skill.",
 	}); len(got) > 0 {
 		t.Fatalf("unexpected Ask violations: %+v", got)
 	}

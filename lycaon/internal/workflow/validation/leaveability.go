@@ -138,7 +138,6 @@ func RequiredSurfaceToolsForPhase(m workflowdef.Manifest, p workflowdef.PhaseDef
 	if PhaseImpliesHITLTools(p) {
 		// A question to the user is a record that command writes.
 		add(toolcontract.ToolCommand)
-		add(toolcontract.ToolWait)
 	}
 	// A review phase is left with a verdict, and both are rows that a command writes.
 	if p.ReviewLoop != nil {
@@ -179,10 +178,6 @@ func ValidateResolvedSurfaceTools(m workflowdef.Manifest, p workflowdef.PhaseDef
 			if PhaseImpliesHITLTools(p) {
 				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_hitl_tools"), field+".gates", facts))
 			}
-		case toolcontract.ToolWait:
-			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_hitl_tools"),
-				field+".gates",
-				map[string]any{"phase": p.ID, "tool": tool, "surface": surfaceID}))
 		}
 	}
 	out = append(out, ValidateReviewSpawnRoster(m, p, surfaceID)...)

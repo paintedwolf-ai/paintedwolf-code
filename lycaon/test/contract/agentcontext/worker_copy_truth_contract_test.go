@@ -33,12 +33,12 @@ func TestWorkerCopyInterpolationSensitivity(t *testing.T) {
 
 	m1, err := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s1", "coordinator", []inject.WorkerMessageLine{
 		{Worker: "scout-alpha", Seq: 11, NeedsReply: true, Body: "payload-alpha"},
-	}, false)
+	}, false, 0)
 	contractcheck.FailErr(t, "render the first messages", err)
 	m2, err := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s2", "coordinator", []inject.WorkerMessageLine{
 		{Worker: "scout-beta", Seq: 22, NeedsReply: true, Body: "payload-beta"},
 		{Worker: "scout-beta", Seq: 23, Body: "second-beta"},
-	}, true)
+	}, true, 0)
 	contractcheck.FailErr(t, "render the second messages", err)
 	if m1.Header == m2.Header || m1.Messages == m2.Messages || !strings.Contains(m1.Messages, "scout-alpha") || strings.Contains(m1.Messages, "scout-beta") {
 		t.Fatalf("worker-messages interpolation failed:\nm1=%+v\nm2=%+v", m1, m2)

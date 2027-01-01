@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
@@ -19,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -133,42 +133,12 @@ func (s *clockedSession) toolContext(callID string) tools.ToolContext {
 	}}
 }
 
-func (s *clockedSession) runWaitTool(t *testing.T, timeoutMS int) {
-	t.Helper()
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register wait", RegisterWaitTool(reg, s.loop.Subscriptions, WaitToolDeps{
-		Store: s.store, WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil },
-	}))
-	_, err := reg.Run(t.Context(), "wait", map[string]any{"timeout_ms": timeoutMS}, s.toolContext("wait-"+uuid.NewString()))
-	testutil.FailErr(t, "wait", err)
-}
-
-// resolveByWatch settles the session's durable lease on a watch match and
-// hands it to delivery, as watch selection does.
-func resolveByWatch(t *testing.T, s *clockedSession) {
-	t.Helper()
-	lease, ok, err := s.store.ForSession(t.Context(), s.id)
-	testutil.FailErr(t, "read lease", err)
-	if !ok {
-		t.Fatal("no durable lease to resolve")
-	}
-	winner := awaitstore.Condition{Kind: watch.ConditionWatchMatch, Outcome: "matched"}
-	won, err := s.store.SettleLease(t.Context(), lease.ID, "resolved", winner)
-	testutil.FailErr(t, "settle lease", err)
-	if !won {
-		t.Fatal("watch match lost the lease")
-	}
-	s.loop.Deliveries.NotifyWatchLeaseResolved(t.Context(), s.id, lease.ID, winner)
-}
-
 // waitSource arms one kind of wait inside the turn's first run and, when it
 // can end on its own, ends it.
 type waitSource struct {
 	name    string
 	mover   SleepMover
 	durable bool
-	// timed waits end on their own timer and admit no other ending.
-	timed   bool
 	arm     func(t *testing.T, s *clockedSession)
 	resolve func(t *testing.T, s *clockedSession)
 }
@@ -192,16 +162,6 @@ func waitSources() []waitSource {
 				parked, _ := programs.Load(s.id)
 				parked.(tools.ParkedProgram).Settle(t.Context(), `{"state":"completed","status":0}`, nil, nil)
 			},
-		},
-		{
-			name: "wait tool ended by watch selection", mover: SleepMoverHost, durable: true,
-			arm:     func(t *testing.T, s *clockedSession) { s.runWaitTool(t, 600_000) },
-			resolve: resolveByWatch,
-		},
-		{
-			name: "wait tool timer expiry", mover: SleepMoverHost, durable: true, timed: true,
-			arm:     func(t *testing.T, s *clockedSession) { s.runWaitTool(t, MinWaitSeconds*1000) },
-			resolve: func(*testing.T, *clockedSession) {},
 		},
 		{
 			name: "workflow obligation sleep", mover: SleepMoverHost,
@@ -243,7 +203,7 @@ func turnClockEndings() []turnClockEnding {
 		},
 		{
 			name:    "re-armed outside a run, then resolved",
-			applies: func(w waitSource) bool { return w.resolve != nil && !w.timed },
+			applies: func(w waitSource) bool { return w.resolve != nil },
 			end: func(t *testing.T, s *clockedSession, w waitSource) *clockedSession {
 				s.loop.Waits.rearmSleepAfterSkip(t.Context(), s.id)
 				assertParkedClock(t, "re-armed", s, []bool{true})
@@ -254,7 +214,7 @@ func turnClockEndings() []turnClockEnding {
 		},
 		{
 			name:    "broken by a person's prompt",
-			applies: func(w waitSource) bool { return !w.timed },
+			applies: func(w waitSource) bool { return true },
 			end: func(t *testing.T, s *clockedSession, _ waitSource) *clockedSession {
 				finish := s.clocks.Begin(t.Context(), s.id, false)
 				s.loop.Waits.InterruptSleep(t.Context(), s.id)
@@ -264,7 +224,7 @@ func turnClockEndings() []turnClockEnding {
 		},
 		{
 			name:    "stopped",
-			applies: func(w waitSource) bool { return !w.timed },
+			applies: func(w waitSource) bool { return true },
 			end: func(t *testing.T, s *clockedSession, _ waitSource) *clockedSession {
 				s.loop.StopSession(t.Context(), s.id)
 				return s
@@ -272,7 +232,7 @@ func turnClockEndings() []turnClockEnding {
 		},
 		{
 			name:    "recovered after a restart, then resolved",
-			applies: func(w waitSource) bool { return w.durable && !w.timed },
+			applies: func(w waitSource) bool { return w.durable },
 			end: func(t *testing.T, s *clockedSession, w waitSource) *clockedSession {
 				after := newClockedSessionOn(t, s.database, s.id)
 				testutil.FailErr(t, "recover wait leases", RecoverWaitLeases(t.Context(), after.loop.Subscriptions, after.store))

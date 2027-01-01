@@ -140,6 +140,9 @@ func (inv *invocation) run() error {
 	if inv.opts.location {
 		// curl follows up to 50 redirects; the owner's ceiling is lower.
 		limits.RedirectLimit = outboundhttp.MaxRedirectLimit
+		if inv.opts.redirectLimit > 0 {
+			limits.RedirectLimit = min(inv.opts.redirectLimit, limits.RedirectLimit)
+		}
 	}
 	inv.started = time.Now()
 	// The connection card and its detections name this curl command, not the

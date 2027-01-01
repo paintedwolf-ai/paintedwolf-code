@@ -102,7 +102,7 @@ func (h *Harness) runDoomLoopRejectedProducers(ctx context.Context, cells []Auth
 		if idx > 8 && !cell.IsBoundary && cell.Role != oar.SessionRoleWorker && idx%5 != 0 {
 			continue
 		}
-		tool := "recall"
+		tool := "command"
 		if len(cell.Auth.Offered) > 0 {
 			tool = cell.Auth.Offered[0]
 		}
@@ -252,15 +252,6 @@ func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthC
 			h.recordRefusal(emit, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/progress_reconcile", cell, refPR, gatedTool != "")
 		}
 
-		if slices.Contains(cell.Auth.Offered, "pack_board") || cell.IsBoundary {
-			refB, _, _ := h.Policy.Block(cctx, oar.AnchorCoordinatorPreInvoke, sess, "pack_board", nil, func(gc *oar.GuardContext) error {
-				gc.Workflow.BatchPhase = "synthesize"
-				gc.Workflow.BatchClosed = false
-				return nil
-			})
-			h.EvalCount++
-			h.recordRefusal(emit, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/batch_wrong_phase", cell, refB, slices.Contains(cell.Auth.Offered, "pack_board"))
-		}
 		if slices.Contains(cell.Auth.Offered, "command") || cell.IsBoundary {
 			refO, _, _ := h.Policy.Block(cctx, oar.AnchorCoordinatorPreInvoke, sess, "command", nil, func(gc *oar.GuardContext) error {
 				gc.Workers.PathIsWorkerBranch = true
@@ -315,7 +306,7 @@ func (h *Harness) waitAfterUnpublishedUpdate(ctx context.Context, emit func(Fire
 }
 
 func pickProgressGatedTool(cell AuthCell) string {
-	for _, cand := range []string{"task", "promote_overlay"} {
+	for _, cand := range []string{"task"} {
 		if slices.Contains(cell.Auth.Offered, cand) {
 			return cand
 		}
@@ -328,8 +319,8 @@ func pickProgressGatedTool(cell AuthCell) string {
 
 func (h *Harness) runContentOutputHook(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
 	obsVariants := []oar.ContentObservation{
-		{TextAction: actionenvelope.Observation{Tools: []string{"recall", "read", "command"}, Fenced: true}},
-		{TextAction: actionenvelope.Observation{Tools: []string{"ask_user", "task", "command"}, Fenced: false}},
+		{TextAction: actionenvelope.Observation{Tools: []string{"read", "command"}, Fenced: true}},
+		{TextAction: actionenvelope.Observation{Tools: []string{"web_search", "task", "command"}, Fenced: false}},
 		{TextAction: actionenvelope.Observation{Tools: []string{"nonexistent_tool"}, Fenced: true}},
 	}
 	cleanObs := oar.ContentObservation{Segments: []oar.ContentSegment{{Content: "Done.", Role: "assistant", Origin: "model", Authority: "none", TrustTier: "trusted"}}}
@@ -433,6 +424,19 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell, emit fu
 				}
 			}
 		}
+		if hasCapRunner || cell.IsBoundary {
+			for rIdx, reviews := range AccessReviewSets {
+				if len(reviews) == 0 {
+					continue
+				}
+				observed := confine.Observation{Applied: true, Reviews: reviews, Refusals: confine.SandboxRefusals{Refusals: slices.Concat(refusalSets...)}}
+				endRefusedProgram(&observed, "failed")
+				_ = h.takeAdvisories()
+				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "run"}, "ok", 1, guidance.ToolResultFacts{Confine: observed})
+				h.EvalCount++
+				h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/access_review[%d]", rIdx), cell, hasCapRunner)
+			}
+		}
 		for _, tool := range []string{"command", "command_output"} {
 			if !slices.Contains(cell.Auth.Offered, tool) {
 				continue
@@ -460,6 +464,12 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell, emit fu
 			h.drainAdvisoriesTo(emit, oar.AnchorToolPost, "tool.post_invoke/"+tool+" navigation pending", cell, true)
 		}
 		if hasCmd || cell.IsBoundary {
+			for lIdx, facts := range LeftOutFacts() {
+				_ = h.takeAdvisories()
+				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "run"}, "ok", 1, facts)
+				h.EvalCount++
+				h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/left_out[%d]", lIdx), cell, hasCmd)
+			}
 			for _, code := range []policycode.Code{policycode.GitNoRepositoryOnWriteLeg, policycode.HttpRequestWebPage, policycode.GitChangeNotInHistory} {
 				_ = h.takeAdvisories()
 				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "ls"}, "ok", 1, guidance.ToolResultFacts{
@@ -763,7 +773,7 @@ func (h *Harness) runWorkerReportHook(ctx context.Context, cells []AuthCell, emi
 		}
 		for _, wc := range workerChecks {
 			_ = h.takeAdvisories()
-			ref, _, _ := h.Policy.Block(cctx, oar.AnchorWorkerReportCheck, sess, "complete_leg", nil, func(gc *oar.GuardContext) error {
+			ref, _, _ := h.Policy.Block(cctx, oar.AnchorWorkerReportCheck, sess, "command", nil, func(gc *oar.GuardContext) error {
 				gc.ObserveWorkerSessionRole()
 				gc.Grounding.WorkerSummaryPresent = true
 				return wc.fn(gc)

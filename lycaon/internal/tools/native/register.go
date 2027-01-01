@@ -14,12 +14,12 @@ import (
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/browser/renderhandle"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
-	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -170,12 +170,4 @@ func RegisterTerminalSessionTools(reg *tools.DefaultRegistry, bg *bgprocess.Regi
 		return err
 	}
 	return reg.Register(terminal.CloseToolName, terminal.CloseHandler(bg))
-}
-
-// RegisterMessageCoordinatorTool registers message_coordinator.
-func RegisterMessageCoordinatorTool(reg *tools.DefaultRegistry, deps workertools.MessageCoordinatorDeps) error {
-	if reg == nil {
-		return fmt.Errorf("registry required")
-	}
-	return reg.Register(workertools.MessageCoordinatorTool, workertools.MessageCoordinatorHandler(deps))
 }

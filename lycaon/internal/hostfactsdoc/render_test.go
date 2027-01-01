@@ -27,7 +27,7 @@ func TestSymbolResolverResolvesCompiledDeclarationsAndRejectsMissing(t *testing.
 	good := []string{
 		"github.com/lycaon/lycaon/internal/oar.CounterStore",
 		"github.com/lycaon/lycaon/internal/oar.publishOccurrenceAnchor",
-		"github.com/lycaon/lycaon/internal/workflow/review.rejectSubmitVerdict",
+		"github.com/lycaon/lycaon/internal/workflow/review.refuseVerdict",
 		"github.com/lycaon/lycaon/internal/session/readerfacts.Derive",
 		"github.com/lycaon/lycaon/internal/prompts.buildReaderFacts",
 	}

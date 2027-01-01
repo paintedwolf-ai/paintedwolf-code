@@ -3,6 +3,7 @@ package promptrender
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -174,7 +175,7 @@ func runCoordinatorInjectRenders(
 			if jIdx > 0 && !firstOfReader[idx] {
 				continue
 			}
-			cmdBlock := inject.RenderCommandJobsBlock(ctx, injRenderer, jobAuth.Reader, jobAuth.Schemas["wait"], "sess-inj", jobs, now, "coordinator")
+			cmdBlock := inject.RenderCommandJobsBlock(ctx, injRenderer, jobAuth.Reader, "sess-inj", jobs, now, "coordinator")
 			if cmdBlock != "" {
 				sum.InjectAndGuidanceCount++
 				lbl := "inject/command-jobs (" + cr.state.ID + ")"
@@ -395,7 +396,7 @@ func renderRemainingCoordInjectsForRep(
 				Truncated: true, OwnTruncated: true, OtherFiles: 5, OtherEffects: 9,
 				Files: []inject.SourceChangeFile{
 					{Handle: fileHandle, Path: "a.go", Actor: "agent", Detail: "w1", Op: "modify", At: "14:00 UTC", Effects: 3, WorkingSet: true},
-					{Path: "b.go", Actor: "user", Op: "create", At: "14:01 UTC", Effects: 1, WorkingSet: false, DuringYourCommand: true},
+					{Path: "b.go", Actor: "external", Op: "create", At: "14:01 UTC", Effects: 1, WorkingSet: false, DuringYourCommand: true},
 				},
 				Git: gitLines,
 			},
@@ -407,6 +408,15 @@ func renderRemainingCoordInjectsForRep(
 				OtherFiles: 2, OtherEffects: 2, OtherWorkingSet: true,
 				Files: []inject.SourceChangeFile{{Path: "seen.go", Actor: "user", Op: "modify", At: "14:00 UTC", Effects: 1, WorkingSet: true}},
 			},
+			{
+				Files: []inject.SourceChangeFile{{Handle: fileHandle, Path: "made.go", Actor: "external", Op: "create", At: "14:00 UTC", Effects: 2, DuringYourCommand: true}},
+			},
+			{Unread: true},
+		}
+		// Each shape also stands with part of the record unread.
+		for _, br := range slices.Clone(scBriefs) {
+			br.Unread = true
+			scBriefs = append(scBriefs, br)
 		}
 		for _, br := range scBriefs {
 			scText := inject.RenderSourceChangesBlock(ctx, injRenderer, cr.auth.Reader, "sess-sc", br)

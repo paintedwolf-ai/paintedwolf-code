@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -70,13 +69,11 @@ func MutationSizeReject(tool, path string, size int64) error {
 	return AccessMutate.SizeReject(tool, path, size, readcaps.MaxMutationBytes)
 }
 
-// ReadContentWithStatCapped binds content and identity to the same opened descriptor.
-func ReadContentWithStatCapped(tool string, access Access, loc fseffect.Location, displayPath string, compressed bool, maxBytes int64) ([]byte, FileStatFacts, error) {
-	f, err := fseffect.OpenRead(loc)
-	if err != nil {
-		return nil, FileStatFacts{}, err
-	}
-	defer func() { _ = f.Close() }()
+// ReadOpened loads one bounded regular file and binds its content and identity
+// to the open descriptor. compressed marks a file that blobstore.Store wrote as
+// a zstd frame, set only from projectpaths.Resolved.Compressed and never from
+// the file's bytes.
+func ReadOpened(tool string, access Access, f *os.File, displayPath string, compressed bool, maxBytes int64) ([]byte, FileStatFacts, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return nil, FileStatFacts{}, err

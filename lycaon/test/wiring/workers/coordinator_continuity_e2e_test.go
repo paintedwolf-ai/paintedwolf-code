@@ -90,13 +90,13 @@ type workerRoundCounters struct {
 	sawInstructTool atomic.Bool
 }
 
-func ackHandles(t *testing.T, ctx context.Context, h *wiring.Harness, projectID, sessID string) []any {
+func ackHandles(t *testing.T, ctx context.Context, h *wiring.Harness, projectID, sessID string) []string {
 	t.Helper()
 	reading, err := h.Sessions.Manager.Workers.State.ReadParent(ctx, &api.Session{ID: sessID, ProjectID: projectID})
 	testutil.FailErr(t, "read parent worker state for durable unaccounted handles", err)
 	recStore := workerrecords.New(h.DB)
 	seen := map[string]bool{}
-	var handles []any
+	var handles []string
 	for _, jobID := range reading.Obligations().UnaccountedJobIDs {
 		names, ok, nameErr := recStore.NamesByJob(ctx, jobID)
 		testutil.FailErr(t, "resolve result handle for job "+jobID, nameErr)
@@ -187,8 +187,8 @@ func buildWorkerRoundCoordinatorStep(
 				},
 				{
 					ID:   uuid.NewString(),
-					Name: "update_progress",
-					Args: (*h).ProgressUpdateArgs(t, ctx, sessID, planFiveOpen),
+					Name: "command",
+					Args: (*h).PlanCommand(t, ctx, sessID, planFiveOpen),
 				},
 			}}
 		case 1:
@@ -219,7 +219,6 @@ func buildWorkerRoundCoordinatorStep(
 			}}}
 		case 3:
 			stage.Store(4)
-			args := (*h).ProgressUpdateArgs(t, ctx, sessID, planOneDone)
 			handles := ackHandles(t, ctx, *h, projectID, sessID)
 			wantHandles := 7
 			if idleLeaseSettledEarly {
@@ -230,13 +229,10 @@ func buildWorkerRoundCoordinatorStep(
 					len(handles), wantHandles, len((*h).Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sessID)))
 			}
 			assertHandlesVisibleInRequest(t, "stage 3", req, handles)
-			if len(handles) > 0 {
-				args["acknowledge_results"] = handles
-			}
 			return modelcall.Completion{ToolCalls: []api.ToolCall{{
 				ID:   uuid.NewString(),
-				Name: "update_progress",
-				Args: args,
+				Name: "command",
+				Args: (*h).PlanCommand(t, ctx, sessID, planOneDone, handles...),
 			}}}
 		case 4:
 			// Verify durable and closure accounting and 4 pending rows from persisted progress before early bad draft.
@@ -294,7 +290,6 @@ func buildWorkerRoundCoordinatorStep(
 			}}}
 		case 7:
 			stage.Store(8)
-			args := (*h).ProgressUpdateArgs(t, ctx, sessID, planAllDone)
 			handles := ackHandles(t, ctx, *h, projectID, sessID)
 			wantStage7 := 5
 			if idleLeaseSettledEarly {
@@ -304,12 +299,9 @@ func buildWorkerRoundCoordinatorStep(
 				t.Errorf("stage 7 durable unaccounted handles = %d, want %d", len(handles), wantStage7)
 			}
 			assertHandlesVisibleInRequest(t, "stage 7", req, handles)
-			if len(handles) > 0 {
-				args["acknowledge_results"] = handles
-			}
 			return modelcall.Completion{ToolCalls: []api.ToolCall{
 				reads("notes.txt"),
-				{ID: uuid.NewString(), Name: "update_progress", Args: args},
+				{ID: uuid.NewString(), Name: "command", Args: (*h).PlanCommand(t, ctx, sessID, planAllDone, handles...)},
 			}}
 		default:
 			if rem := ackHandles(t, ctx, *h, projectID, sessID); len(rem) != 0 {
@@ -740,7 +732,7 @@ func pendingSessionResumes(ctx context.Context, store *await.Store, sessID strin
 	return count, nil
 }
 
-func assertHandlesVisibleInRequest(t *testing.T, label string, req modelcall.CompletionRequest, handles []any) {
+func assertHandlesVisibleInRequest(t *testing.T, label string, req modelcall.CompletionRequest, handles []string) {
 	t.Helper()
 	var buf strings.Builder
 	for _, m := range req.Messages {
@@ -748,10 +740,9 @@ func assertHandlesVisibleInRequest(t *testing.T, label string, req modelcall.Com
 		buf.WriteByte('\n')
 	}
 	combined := buf.String()
-	for _, raw := range handles {
-		h, ok := raw.(string)
-		if !ok || strings.TrimSpace(h) == "" {
-			t.Errorf("%s: non-string or empty handle %#v", label, raw)
+	for _, h := range handles {
+		if strings.TrimSpace(h) == "" {
+			t.Errorf("%s: empty handle", label)
 			continue
 		}
 		if !strings.Contains(combined, h) {

@@ -238,6 +238,7 @@ type phaseControlsYAML struct {
 }
 
 type contentReviewYAML struct {
+	None  bool     `yaml:"none,omitempty" extension_api:"1.2.0"`
 	Tools []string `yaml:"tools"`
 	Paths []string `yaml:"paths"`
 }

@@ -2,10 +2,10 @@ package app
 
 import (
 	"context"
-	"errors"
 	"maps"
 
 	"github.com/lycaon/lycaon/internal/recordcommits"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -17,18 +17,8 @@ import (
 func (b *serveBuilder) deliveryRowPreparer(tc tools.ToolContext) recordcommits.Preparer {
 	return workerdeliveries.RowPreparer{Submit: func(ctx context.Context, columns map[string]any) (*wire.WorkerReportAcceptance, error) {
 		view := b.sessions.Manager.Catalog.ViewForSessionID(ctx, tc.Identity.SessionID)
-		if view == nil {
-			return nil, errors.New("session tool catalog unavailable")
-		}
-		if view.Unavailable != nil {
-			return nil, view.Unavailable
-		}
-		meta, ok := view.ToolSchemas.ToolMeta(workerdeliveries.InsertSchema)
-		if !ok || !tools.SchemaRequiresValidation(meta.ArgsSchema) {
-			return nil, errors.New("the shape of a delivery is unavailable")
-		}
-		if reject := tools.ValidateCallArguments(workerdeliveries.InsertSchema, columns, meta.ArgsSchema, tools.ToolContext{}); reject != nil {
-			return nil, reject
+		if err := validateRow(view, workerdeliveries.InsertSchema, recordrelations.Deliveries, columns); err != nil {
+			return nil, err
 		}
 		report := maps.Clone(columns)
 		if summary, given := report["summary"]; given {

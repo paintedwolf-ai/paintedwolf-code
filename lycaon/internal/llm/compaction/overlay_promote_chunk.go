@@ -25,7 +25,7 @@ const (
 const OverlayPromoteSpillCode = "OVERLAY_PROMOTE_SPILL"
 
 // IsOverlayPromoteConflictProtected reports tool output that must not be LLM-summarized
-// (preview_overlay / promote_overlay assessments that spilled, or carry conflicts or spill_path).
+// (stored assessments of a landing that spilled, or carry conflicts or spill_path).
 func IsOverlayPromoteConflictProtected(content string, codes []string) bool {
 	return slices.Contains(codes, OverlayPromoteSpillCode) || inspectOverlayPromoteToolContent(content).protected
 }

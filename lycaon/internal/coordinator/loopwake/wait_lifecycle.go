@@ -291,39 +291,6 @@ func (l *Waits) disarmTimerOnClosedBatch(ctx context.Context, sessionID string, 
 	l.DisarmTimerBackstop(ctx, sessionID)
 	l.Policy.dropClosedBatchPendingKicks(ctx, sessionID, live)
 }
-func (l *Waits) runtimeWaitSubscription(sessionID string) (waitSubscription, bool) {
-	value, found := l.sleep.Load(sessionID)
-	if !found {
-		return waitSubscription{}, false
-	}
-	state := value.(*sessionSleep)
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	if len(state.watchHandles) > 0 {
-		return waitSubscription{}, false
-	}
-	if len(state.waitTriggers) == 0 {
-		return waitSubscription{}, false
-	}
-	for _, trigger := range state.waitTriggers {
-		// Readiness parameters are retained only in the durable lease.
-		if trigger == WaitTriggerHTTPReady || trigger == WaitTriggerPortReady {
-			return waitSubscription{}, false
-		}
-	}
-	subscription := waitSubscription{
-		UntilComplete:  state.untilComplete,
-		Triggers:       append([]WaitTrigger(nil), state.waitTriggers...),
-		ProcessHandles: append([]string(nil), state.processHandles...),
-		WorkerHandles:  append([]string(nil), state.workerHandles...),
-	}
-	if len(state.conditions) > 0 {
-		subscription.Conditions = cloneConditions(state.conditions)
-	} else {
-		subscription.Conditions = conditionsFromTriggers(subscription.Triggers, subscription.ProcessHandles, subscription.WorkerHandles)
-	}
-	return subscription, true
-}
 func (l *Waits) SessionSleepingOnProcess(sessionID, handle string) bool {
 	if l == nil || !l.IsSleeping(sessionID) {
 		return false

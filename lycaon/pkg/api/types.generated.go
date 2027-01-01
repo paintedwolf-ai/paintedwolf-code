@@ -2957,6 +2957,10 @@ type ContentApplyPayload struct {
 	Path       string  `json:"path"`
 	Before     *string `json:"before,omitempty"`
 	After      string  `json:"after"`
+	// Name of the workflow whose content review asks. Absent when a review rule asks.
+	Workflow string `json:"workflow,omitempty"`
+	// True when this change can only be approved or rejected as a whole, such as a removal or binary change.
+	WholeOnly bool `json:"whole_only,omitempty"`
 	// Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition.
 	Hunks []ContentApplyHunk `json:"hunks"`
 }
@@ -2976,8 +2980,14 @@ type ContentReviewRule struct {
 	Tool   string `json:"tool,omitempty"`
 	Path   string `json:"path"`
 	Reason string `json:"reason,omitempty"`
-	// Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again. Set by the edit-review card's time-boxed skip.
+	// Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again.
 	DisabledUntilAt *time.Time `json:"disabled_until_at,omitempty"`
+}
+
+// ContentReviewSkip
+type ContentReviewSkip struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
 }
 
 // ContinuationNotice
@@ -5982,6 +5992,15 @@ type IndexWarmingMeta struct {
 	SkipReason string               `json:"skip_reason,omitempty"`
 }
 
+// InheritedContentReviewRule
+type InheritedContentReviewRule struct {
+	Rule ContentReviewRule `json:"rule"`
+	// The settings layer that holds the rule.
+	Origin string `json:"origin"`
+	// Host path of the file that holds a global rule.
+	File string `json:"file,omitempty"`
+}
+
 // InvocationEvidence
 type InvocationEvidence struct {
 	Kind     string `json:"kind"`
@@ -8495,12 +8514,15 @@ type RevertEditorDocumentChangeRequest struct {
 
 // ReviewSettingsResponse
 type ReviewSettingsResponse struct {
-	Scope       SettingsScope       `json:"scope"`
+	Scope SettingsScope `json:"scope"`
+	// Effective review rules for this scope.
 	ReviewPaths []ContentReviewRule `json:"review_paths"`
 	// Rules owned directly by the requested scope (editable layer).
 	OwnedReviewPaths []ContentReviewRule `json:"owned_review_paths"`
-	// Read-only rules inherited from lower layers (bundled or global).
-	InheritedReviewPaths []ContentReviewRule `json:"inherited_review_paths"`
+	// Rules of the layers below, which also apply.
+	InheritedReviewPaths []InheritedContentReviewRule `json:"inherited_review_paths"`
+	// Files a person left out of review from an edit's card. Empty on global scope.
+	Skips []ContentReviewSkip `json:"skips"`
 	// Canonical digest of owned_review_paths for optimistic concurrency on PATCH.
 	Revision   string   `json:"revision,omitempty"`
 	MergedFrom []string `json:"merged_from"`
@@ -8519,7 +8541,10 @@ func (v ReviewSettingsResponse) MarshalJSON() ([]byte, error) {
 		value.OwnedReviewPaths = []ContentReviewRule{}
 	}
 	if value.InheritedReviewPaths == nil {
-		value.InheritedReviewPaths = []ContentReviewRule{}
+		value.InheritedReviewPaths = []InheritedContentReviewRule{}
+	}
+	if value.Skips == nil {
+		value.Skips = []ContentReviewSkip{}
 	}
 	if value.MergedFrom == nil {
 		value.MergedFrom = []string{}
@@ -10003,13 +10028,6 @@ type SkillActivation struct {
 	Compatibility string `json:"compatibility,omitempty"`
 	// Author's allowed-tools frontmatter. Shown so a skill that declares tool limits reads honestly; this host never honors it as a permission.
 	AllowedTools string `json:"allowed_tools,omitempty"`
-}
-
-// SkipReviewPathRequest
-type SkipReviewPathRequest struct {
-	Path string `json:"path"`
-	Tool string `json:"tool,omitempty"`
-	Mode string `json:"mode"`
 }
 
 // SourceAttributedText Character range in UTF-16 code units after CRLF is normalized to LF. The comparison endpoints retain their original text and saved hashes.
@@ -12290,7 +12308,7 @@ type ToolResult struct {
 	UiVisibility ToolResultUiVisibility `json:"ui_visibility,omitempty"`
 	// Producer-stated worker dispatch identity.
 	Dispatch *WorkerDispatch `json:"dispatch,omitempty"`
-	// What an instruct_worker call did.
+	// What an instruction to a worker did.
 	Instruction *WorkerInstructReceipt `json:"instruction,omitempty"`
 	// Producer-stated asynchronous or lifecycle completion fact.
 	Completion *ToolCompletion `json:"completion,omitempty"`
@@ -12965,7 +12983,7 @@ type ViewSelection struct {
 type ViewWorkerFile struct {
 	// Worker workspace key addressing the worker workspace.
 	WorkspaceKey string `json:"workspace_key"`
-	// Worker session name (the board name, matching instruct_worker).
+	// Worker session name (the board name, as its instructions name it).
 	WorkerName string `json:"worker_name"`
 	RootID     string `json:"root_id"`
 	// Root-relative slash path.
@@ -13549,7 +13567,7 @@ type WorkerJobChangedFile struct {
 }
 
 // WorkerJobChangesResponse Files a worker job has changed on its own overlay. These have not landed
-// on the project roots — the coordinator lands them with promote_overlay,
+// on the project roots — the coordinator lands them,
 // and only then do they appear on the project's change lens.
 type WorkerJobChangesResponse struct {
 	Files []WorkerJobChangedFile `json:"files"`

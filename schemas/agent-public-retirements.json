@@ -375,6 +375,9 @@
       "paintedwolf.can_command_stop": [
         "paintedwolf.next_steps"
       ],
+      "paintedwolf.cited_handle_ranges": [
+        "paintedwolf.citation_faults"
+      ],
       "paintedwolf.can_edit": [
         "paintedwolf.can_command"
       ],
@@ -382,9 +385,6 @@
         "paintedwolf.next_steps"
       ],
       "paintedwolf.replacement_calls_available": [
-        "paintedwolf.next_steps"
-      ],
-      "paintedwolf.source_history_offered": [
         "paintedwolf.next_steps"
       ],
       "paintedwolf.task_loadable": [
@@ -903,9 +903,24 @@
       "paintedwolf.git_addressed_session_required": {
         "content_contract": "paintedwolf.git_addressed_session_required",
         "version": 1
-      }
+      },
+      "paintedwolf.wait_allowed_conditions": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.can_command_output": [
+        "paintedwolf.next_steps"
+      ]
     },
     "tools": {
+      "task": [
+        "command"
+      ],
+      "worker_cancel": [
+        "command"
+      ],
+      "source_history": [
+        "command"
+      ],
       "chmod": [
         "command"
       ],
@@ -1028,10 +1043,10 @@
         "command"
       ],
       "extend_worker_budget": [
-        "worker_cancel"
+        "command"
       ],
       "decline_worker_budget": [
-        "worker_cancel"
+        "command"
       ],
       "delegate_init": [
         "command"
@@ -1040,10 +1055,10 @@
         "command"
       ],
       "delegate_dispatch": [
-        "task"
+        "command"
       ],
       "delegate_status": [
-        "pack_board"
+        "command"
       ],
       "parse_decomposition": [
         "command"
@@ -1055,7 +1070,7 @@
         "command"
       ],
       "handoff_health": [
-        "pack_board"
+        "command"
       ],
       "parse_extract_json": {
         "content_contract": "paintedwolf.command_json_programs",
@@ -1115,6 +1130,15 @@
       "answer_decision": [
         "command"
       ],
+      "preview_overlay": [
+        "command"
+      ],
+      "promote_overlay": [
+        "command"
+      ],
+      "reject_overlay": [
+        "command"
+      ],
       "handoff_reserve": [
         "command"
       ],
@@ -1128,6 +1152,18 @@
         "command"
       ],
       "record_finding": [
+        "command"
+      ],
+      "command_output": [
+        "command"
+      ],
+      "wait": [
+        "command"
+      ],
+      "recall": [
+        "command"
+      ],
+      "pack_board": [
         "command"
       ],
       "scan_pack": [

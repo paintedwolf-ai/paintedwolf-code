@@ -3,11 +3,13 @@ package commandprogram
 import (
 	"context"
 	"errors"
+	"maps"
 	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -164,6 +166,9 @@ func (f *frame) simple(ctx context.Context, s commandsurface.Statement, c comman
 	}
 	if fn, ok := f.state.functions[fields[0].Value]; ok {
 		return signal{}, f.call(ctx, s, fn, fields, assigns)
+	}
+	if scope := f.io.scope; scope != nil && scope.statementID == s.ID {
+		scope.reader, scope.readerStreams = fields, f.io.RequiredEffects()
 	}
 	return signal{}, f.dispatch(ctx, s, fields, assigns)
 }
@@ -404,7 +409,7 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	if len(fields) > 0 && fields[0].Value != "" {
 		child.displayName = f.e.ports.SecretMarks.Shown(fields[0].Value)
 	}
-	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: streams,
+	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, Exported: exportedText(f.state.vars.values, f.prefix, assigns), EffectMode: effectMode(spec, native), Pipeline: f.pipelinePosition, Gap: gap, StreamPreparation: streams,
 		Process: ChildProcess{Limits: f.state.limits.pinned(), Times: f.times}, Check: f.judged}
 	request.Marks = f.e.ports.SecretMarks
 	if f.producerPipe != nil {
@@ -653,9 +658,7 @@ func (f *frame) call(ctx context.Context, s commandsurface.Statement, fn declare
 	}
 	if len(assigns) > 0 {
 		g.prefix = make(map[string]scalarAssignment, len(f.prefix)+len(assigns))
-		for name, value := range f.prefix {
-			g.prefix[name] = value
-		}
+		maps.Copy(g.prefix, f.prefix)
 		for _, a := range assigns {
 			g.prefix[a.name] = a.scalar()
 		}

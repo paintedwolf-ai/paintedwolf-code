@@ -19,6 +19,6 @@ fix: Complete the plan, obtain approval and hand it off
 instead: While planning, start a new worker for each research question or critique
 x-paintedwolf-scenarios:
   - id: spec_posture_delegation_smoke
-    tool: instruct_worker
+    tool: command
     vars:
-      tool: instruct_worker
+      tool: command

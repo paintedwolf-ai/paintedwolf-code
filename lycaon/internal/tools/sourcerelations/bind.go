@@ -27,7 +27,7 @@ const (
 	VersionSelectorBaseline = "baseline"
 	// VersionSelectorHead names a file's latest recorded state on the caller's branch.
 	VersionSelectorHead = "head"
-	// StampTimeLayout matches the source_history reader's RFC 3339 UTC timestamp format.
+	// StampTimeLayout writes the times of the source relations.
 	StampTimeLayout = time.RFC3339
 )
 
@@ -280,19 +280,6 @@ func (b *rootBinder) pathGap(ctx context.Context, relPath string) ([]recordrelat
 		return nil, fmt.Errorf("recorded file %s: %w", relPath, err)
 	}
 	return nil, nil
-}
-
-// treeGap reports a worker folder that could not be compared with its start.
-// A cancelled statement fails instead; deadline exceeded reports budget; any
-// other read or starting-state failure reports ledger_unavailable on subject.
-func treeGap(ctx context.Context, err error, subject string) ([]recordrelations.Incomplete, error) {
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: subject, Count: 1}}, nil
-	}
-	return []recordrelations.Incomplete{{Reason: recordrelations.ReasonLedgerUnavailable, Subject: subject, Count: 1}}, nil
 }
 
 func (b *rootBinder) sessionFloor(ctx context.Context) (int64, bool, error) {

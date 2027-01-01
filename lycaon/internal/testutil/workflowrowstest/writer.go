@@ -12,7 +12,9 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -25,6 +27,10 @@ import (
 type Writer struct {
 	// Ask makes each call part of an Ask round.
 	Ask bool
+	// Stop ends the host after a commit, before what follows from it.
+	Stop bool
+	// BeforeApply runs between the decision about the rows and their commit.
+	BeforeApply func()
 
 	t        *testing.T
 	database db.Handle
@@ -97,12 +103,17 @@ func (w *Writer) commit(ctx context.Context, sessionID string, requests []record
 	if err != nil {
 		return nil, err
 	}
+	if w.BeforeApply != nil {
+		w.BeforeApply()
+	}
 	results, err := w.apply(ctx, c, requests)
 	leave()
 	if err != nil {
 		return nil, err
 	}
-	w.service.Committed(ctx, c, results)
+	if !w.Stop {
+		w.service.Committed(ctx, c, results)
+	}
 	return results, nil
 }
 
@@ -116,6 +127,16 @@ func (w *Writer) apply(ctx context.Context, c recordcommits.Commit, requests []r
 		return nil, errors.Join(err, tx.Rollback())
 	}
 	return results, tx.Commit()
+}
+
+// RequireRefusal returns the refusal that err is, which must have that code.
+func RequireRefusal(t *testing.T, err error, code policycode.Code) *toolrejection.ToolReject {
+	t.Helper()
+	reject := Refusal(err)
+	if reject == nil || reject.Code != code {
+		t.Fatalf("row refusal = %v, want %s", err, code)
+	}
+	return reject
 }
 
 // Refusal is the refusal of a row, or nil.

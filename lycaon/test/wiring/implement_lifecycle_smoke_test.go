@@ -40,20 +40,13 @@ func newImplementLifecycleMock(state *implementLifecycleState) *llmtest.KickDriv
 				state.workerTaskFinishedCount.Add(1)
 				if state.stage.CompareAndSwap(1, 2) {
 					return modelcall.Completion{ToolCalls: []wire.ToolCall{
-						{ID: "p1", Name: "update_progress", Args: map[string]any{
-							"replace": []any{
-								map[string]any{"label": "build stub", "state": "done"},
-								map[string]any{"label": "resolve TODO", "state": "pending"},
-							},
-						}},
+						{ID: "p1", Name: "command", Args: RowsCommand("DELETE FROM plan; INSERT INTO plan(label, state) VALUES ('build stub', 'done'), ('resolve TODO', 'pending')")},
 						{ID: "t2", Name: "task", Args: TaskToolArgs("implementer", "Resolve the TODO marker.")},
 					}}
 				}
 				if state.stage.CompareAndSwap(2, 3) {
 					return modelcall.Completion{ToolCalls: []wire.ToolCall{{
-						ID: "p2", Name: "update_progress", Args: map[string]any{
-							"update": []any{map[string]any{"id": "p3", "state": "done"}},
-						},
+						ID: "p2", Name: "command", Args: RowsCommand("UPDATE plan SET state = 'done' WHERE label = 'resolve TODO'"),
 					}}}
 				}
 			}
@@ -275,7 +268,7 @@ func completeWorkerWrite(t *testing.T, h *Harness, sess *wire.Session, job wire.
 	_, _, err = h.Store.Evidence.CommitEvidenceToolOutput(ctx, child.ID, dir, "write", map[string]any{"path": "main.go", "content": content}, evidence.ToolOutput{Body: note}, "", nil)
 	testutil.FailErr(t, "CommitEvidenceToolResult "+callID, err)
 	testutil.FailErr(t, "DrainPendingWorkerJobs "+callID, DrainPendingWorkerJobs(ctx, h, sess.ProjectID, sess.ID))
-	testutil.FailErr(t, "PromotePendingWriteOverlays "+callID, PromotePendingWriteOverlays(ctx, h, sess.ProjectID, sess.ID))
+	testutil.FailErr(t, "PromotePendingWriteOverlays "+callID, PromotePendingWriteOverlays(t, ctx, h, sess.ProjectID, sess.ID))
 	h.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Nudges.DrainPending(ctx, sess.ID)
 }
 

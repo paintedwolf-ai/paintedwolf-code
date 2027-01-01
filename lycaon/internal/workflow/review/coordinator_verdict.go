@@ -2,11 +2,14 @@ package review
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/argdiag"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
@@ -127,17 +130,21 @@ func (m *Verdicts) decideCoordinatorVerdict(ctx context.Context, q CoordinatorVe
 		}
 	}
 	rl := *def.ReviewLoop
-	outline := verdictOutline(rl, manifest.ReportBrief())
+	schema := verdictSchema(rl, manifest.ReportBrief())
+	outline := verdictOutline(rl, schema)
+	invalid := func(err error) error {
+		return refuse(policycode.SubmitVerdictInvalid, verdictInvalidDetails(outline, writingDefect(schema, q.Submission, err)))
+	}
 	verdict, cited, citedURLs, err := ParseSubmission(rl, q.Submission)
 	if err != nil {
-		return nil, refuse(policycode.SubmitVerdictInvalid, verdictInvalidDetails(outline, err))
+		return nil, invalid(err)
 	}
 	rules, err := m.VerdictRulesFor(ctx, run)
 	if err != nil {
 		return nil, err
 	}
 	if err := workflowvalidation.ValidateReviewLoopVerdict(rl, verdict, rules); err != nil {
-		return nil, refuse(policycode.SubmitVerdictInvalid, verdictInvalidDetails(outline, err))
+		return nil, invalid(err)
 	}
 	groups, err := CheckScanGroups(ctx, m.Coverage.Inventory, run.ID, VerdictScanGroups(rl, verdict))
 	if err != nil {
@@ -222,12 +229,46 @@ func refuseVerdict(run *api.WorkflowRun, code policycode.Code, details map[strin
 	return &toolrejection.ToolReject{Code: code, Data: data, ReviewDetails: review}
 }
 
-// verdictOutline names the members of the verdict that a phase accepts.
-func verdictOutline(rl workflowdef.ReviewLoopDef, brief *workflowdef.Brief) string {
-	if catalog, err := verdictcall.Shipped(); err == nil {
-		if verdict, err := catalog.Compose(rl, brief); err == nil {
-			return verdictcall.Outline(verdict)
+// verdictSchema is the schema of the column `verdict` in a phase, or nil when it
+// cannot be composed.
+func verdictSchema(rl workflowdef.ReviewLoopDef, brief *workflowdef.Brief) map[string]any {
+	catalog, err := verdictcall.Shipped()
+	if err != nil {
+		return nil
+	}
+	schema, err := catalog.Compose(rl, brief)
+	if err != nil {
+		return nil
+	}
+	return schema
+}
+
+// verdictOutline is the short form of what the column `verdict` takes.
+func verdictOutline(rl workflowdef.ReviewLoopDef, schema map[string]any) string {
+	if schema == nil {
+		return "{verdict: " + strings.Join(rl.Decisions(), "|") + "}"
+	}
+	return verdictcall.Outline(schema)
+}
+
+// writingDefect is the mistake in how a refused verdict was written that
+// explains err: text that is no JSON, or members under the wrong object. Without
+// one it is err.
+func writingDefect(schema, submission map[string]any, err error) error {
+	if toolrejection.AsToolReject(err) != nil {
+		return err
+	}
+	columns := map[string]any{"type": "object", "properties": map[string]any{workflowdef.VerdictDecisionKey: schema}}
+	found := argdiag.Diagnose(columns, submission, func(_, _ map[string]any) error { return err })
+	if found.JSONText == nil && len(found.Misplaced) == 0 {
+		return err
+	}
+	reason := found.Reason(err, submission)
+	if found.JSONText != nil {
+		for _, m := range found.JSONText.Misplaced {
+			reason += fmt.Sprintf("; close %s before %s, since %s belong under %s",
+				m.FoundUnder, m.CloseBefore, strings.Join(m.Fields, ", "), m.BelongsUnder)
 		}
 	}
-	return "{verdict: " + strings.Join(rl.Decisions(), "|") + "}"
+	return errors.New(reason)
 }

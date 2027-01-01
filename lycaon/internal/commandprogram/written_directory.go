@@ -43,13 +43,11 @@ func (d *writtenDirectory) change(cd BoundArgv, undecided bool) {
 
 // walkWrittenDirectories visits every simple command with the directory it is
 // written to run in. A part that runs apart keeps its changes to itself.
-func walkWrittenDirectories(statements []commandsurface.Statement, visit func(commandsurface.SimpleCommand, *writtenDirectory)) {
+func walkWrittenDirectories(statements []commandsurface.Statement, visit func(commandsurface.Statement, commandsurface.SimpleCommand, *writtenDirectory)) {
 	var directory writtenDirectory
 	commandsurface.WalkPlan(statements, commandsurface.PlanVisitor{
-		Command: func(command commandsurface.CommandNode) {
-			if simple, ok := command.(commandsurface.SimpleCommand); ok {
-				visit(simple, &directory)
-			}
+		Simple: func(statement commandsurface.Statement, command commandsurface.SimpleCommand) {
+			visit(statement, command, &directory)
 		},
 		Apart: func(walk func()) {
 			before := directory

@@ -94,7 +94,7 @@ func TestACheckSavedByTheRetiredToolStillPasses(t *testing.T) {
 				ID: "receipt", Tool: "verify", Status: api.InvocationStatusCompleted, SourceVerdict: api.SourceVerdictPassed,
 				SourceRevision: "rev", SourceRootDigest: "root",
 			}},
-		}}, workercompletion.SourceRevision{Revision: "rev", RootDigest: "root"})
+		}}, nil, workercompletion.SourceRevision{Revision: "rev", RootDigest: "root"})
 		proof.Changed, proof.DeclaredCommand = &api.ChangedPathSummary{Files: 1}, &declared
 		if status, _, refs := workercompletion.SourceEvidenceView(proof); status != workercompletion.EvidenceStatusSatisfied || !slices.Equal(refs, []string{"receipt"}) {
 			t.Errorf("%s: %s with %v", name, status, refs)

@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
@@ -35,15 +36,18 @@ func TestHarnessAskUserRetainsOriginalQuestionArguments(t *testing.T) {
 			}
 			testutil.FailErr(t, "activate fixture workflow", runstatetest.Start(ctx, ctrl.Workflow.Store, run, dir, nil))
 			args := map[string]any{"session_id": sess.ID, "prompt": "Provide input", "response_type": rt}
-			wantArgs := map[string]any{"prompt": "Provide input", "artifacts": []any{}}
+			wants := []string{"INSERT INTO user_questions", "Provide input"}
 			switch rt {
 			case "text":
-				args["purpose"], wantArgs["purpose"] = "clarify", "clarify"
+				args["purpose"] = "clarify"
+				wants = append(wants, "clarify")
 			case "single_choice":
 				args["options"] = []string{"First", "Second"}
+				wants = append(wants, "First", "Second")
 			case "secret":
 				secret := map[string]any{"name": "Key", "purpose": "Sign in", "scope": "chat"}
-				args["secret"], wantArgs["secret"], wantArgs["response_type"] = secret, secret, rt
+				args["secret"] = secret
+				wants = append(wants, rt, "Sign in")
 			}
 			data, err := json.Marshal(args)
 			testutil.FailErr(t, "encode fixture request", err)
@@ -66,15 +70,18 @@ func TestHarnessAskUserRetainsOriginalQuestionArguments(t *testing.T) {
 			testutil.FailErr(t, "read original question", err)
 			for _, msg := range msgs {
 				for _, call := range msg.ToolCalls {
-					if call.Name == "ask_user" && call.ID == opened.ToolCallID {
-						if !reflect.DeepEqual(call.Args, wantArgs) {
-							t.Fatalf("stored arguments = %#v, want %#v", call.Args, wantArgs)
+					if call.ID == opened.ToolCallID {
+						program, _ := call.Args["command"].(string)
+						for _, want := range wants {
+							if !strings.Contains(program, want) {
+								t.Errorf("the stored call omits %q: %s", want, program)
+							}
 						}
 						return
 					}
 				}
 			}
-			t.Fatal("original ask_user tool call missing")
+			t.Fatal("original question call missing")
 		})
 	}
 }

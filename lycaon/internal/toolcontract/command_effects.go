@@ -21,10 +21,22 @@ const (
 // file and starts no process.
 type CommandToken string
 
-// TokenSessionProcessControl stops the session's own jobs and their processes.
-const TokenSessionProcessControl CommandToken = "session-owned-process-control"
+const (
+	// TokenSessionProcessControl stops the session's own jobs and their processes.
+	TokenSessionProcessControl CommandToken = "session-owned-process-control"
+	// TokenAwaitHostCondition waits for a watched query or for what a watch has
+	// to tell.
+	TokenAwaitHostCondition CommandToken = "await-host-condition"
+	// TokenLoopbackProbe lets the host ask an endpoint of this machine whether it
+	// is ready.
+	TokenLoopbackProbe CommandToken = "loopback-probe"
+	// TokenRegisterSubscription starts and changes the session's own watches.
+	TokenRegisterSubscription CommandToken = "register-subscription"
+)
 
-var commandTokens = []CommandToken{TokenSessionProcessControl}
+var commandTokens = []CommandToken{
+	TokenSessionProcessControl, TokenAwaitHostCondition, TokenLoopbackProbe, TokenRegisterSubscription,
+}
 
 // CommandEffects is the set of effect classes and tokens an operation requires
 // or a reader allows, so a stage requiring both mutation and egress must
@@ -145,6 +157,27 @@ func (effects CommandEffects) Classes() []CommandEffectClass {
 	return classes
 }
 
+// listRequirement declares access to names and attributes, never to content.
+const listRequirement = "list"
+
+// NamesOnly reports whether the mode shows names and attributes of files and
+// reads no content. What a child it runs reads is not part of the answer.
+func (r EffectRequirement) NamesOnly() bool {
+	return slices.Contains(r.Requires, listRequirement) && !r.ReadsContent()
+}
+
+// ReadsContent reports whether the mode may read what a file holds, apart from
+// what a child it runs reads. Only requirements known to need no content say no.
+func (r EffectRequirement) ReadsContent() bool {
+	return len(r.Requires) == 0 || slices.ContainsFunc(r.Requires, func(requirement string) bool {
+		switch requirement {
+		case "pure", listRequirement, "write", "recovery", "review", "revision", "platform-metadata-capability", "bound-child-effect-set":
+			return false
+		}
+		return true
+	})
+}
+
 // Tokens returns the set's tokens in declaration order.
 func (effects CommandEffects) Tokens() []CommandToken {
 	var tokens []CommandToken
@@ -182,7 +215,7 @@ func (r EffectRequirement) CommandEffects(child *CommandEffects) (CommandEffects
 	var effects CommandEffects
 	for _, requirement := range r.Requires {
 		switch requirement {
-		case "pure", "child-dispatch", "read", "read-request-inputs", "platform-metadata-capability", "session-resource-read", "await-owned-job", "confinement", "recovery", "review", "revision", "secret-disclosure":
+		case "pure", "child-dispatch", "read", listRequirement, "read-request-inputs", "platform-metadata-capability", "session-resource-read", "await-owned-job", "confinement", "recovery", "review", "revision", "secret-disclosure":
 			// These obligations remain with the existing execution/effect boundary.
 		case "write", "managed-jar-write":
 			effects |= commandEffectBit(CommandMutation)

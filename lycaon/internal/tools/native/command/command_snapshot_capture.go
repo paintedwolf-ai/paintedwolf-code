@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/hostcmd"
@@ -35,6 +36,11 @@ type SnapshotCaptureResult struct {
 	SizeBytes int64  `json:"size_bytes"`
 	Caption   string `json:"caption,omitempty"`
 }
+
+const (
+	snapshotEnvScale = "APP_SNAPSHOT_SCALE"
+	snapshotEnvView  = "APP_SNAPSHOT_VIEW"
+)
 
 // noteSnapshotProgramRunning says what a snapshot program that has not exited
 // has left at the path it was given.
@@ -74,6 +80,13 @@ func runCommandSnapshotCapture(
 	if v, ok := cfg["env_var"].(string); ok && strings.TrimSpace(v) != "" {
 		envVar = strings.TrimSpace(v)
 	}
+	if envVar == snapshotEnvScale || envVar == snapshotEnvView {
+		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
+			"reason":  "snapshot_capture_reserved_env_var",
+			"field":   "snapshot_capture.env_var",
+			"env_var": envVar,
+		})
+	}
 	scale := 2.0
 	if v, ok := cfg["scale"].(float64); ok && v > 0 {
 		scale = v
@@ -97,9 +110,9 @@ func runCommandSnapshotCapture(
 		extraWriteRoots = append(extraWriteRoots, filepath.Dir(outPath))
 	}
 
-	hostEnv := map[string]string{envVar: outPath, "APP_SNAPSHOT_SCALE": fmt.Sprintf("%.1f", scale)}
+	hostEnv := map[string]string{envVar: outPath, snapshotEnvScale: fmt.Sprintf("%.1f", scale)}
 	if strings.TrimSpace(view) != "" {
-		hostEnv["APP_SNAPSHOT_VIEW"] = strings.TrimSpace(view)
+		hostEnv[snapshotEnvView] = strings.TrimSpace(view)
 	}
 
 	argsCopy := make(map[string]any, len(args))

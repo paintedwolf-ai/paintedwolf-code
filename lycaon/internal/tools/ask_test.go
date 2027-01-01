@@ -54,14 +54,14 @@ func TestAskCatalogHasOnlyReadAndReviewedCoordinationTools(t *testing.T) {
 func TestAskRegistryStopsProtectedToolsBeforeHandler(t *testing.T) {
 	registry := tools.NewDefaultRegistry()
 	var calls []string
-	for _, name := range []string{"secret_generate", "promote_overlay", "restore_version", "command", "python", "command_output", "recall"} {
+	for _, name := range []string{"secret_generate", "restore_version", "command", "python", "command_output", "recall"} {
 		testutil.FailErr(t, "register "+name, registry.Register(name, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 			calls = append(calls, name)
 			return "", nil
 		}))
 	}
 	tc := tools.ToolContext{Source: tools.InvocationSource{AskMode: true}}
-	for _, name := range []string{"secret_generate", "promote_overlay", "restore_version"} {
+	for _, name := range []string{"secret_generate", "restore_version"} {
 		_, err := registry.Run(t.Context(), name, nil, tc)
 		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SessionAskModeActive {
 			t.Errorf("%s reject = %v", name, err)

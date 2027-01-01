@@ -19,7 +19,7 @@ x-paintedwolf-scenarios:
   - id: missing_checklist_task
     vars:
       session_posture: build
-      tool: task
+      tool: command
   - id: missing_checklist_write
     vars:
       session_posture: build

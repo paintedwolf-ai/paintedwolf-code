@@ -3,6 +3,7 @@ package settings
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -245,12 +246,7 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 		if key == "" {
 			return false
 		}
-		for _, allowed := range grant.ExactActionSet {
-			if allowed == key {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(grant.ExactActionSet, key) || slices.Contains(grant.ExactActionSet, hitl.ExactApprovalKey(action))
 	}
 	rule := ApprovalRule{Category: ApprovalCategory(grant.Predicate.Category), Pattern: grant.Predicate.Pattern, Effect: ApprovalEffectAsk}
 	if rule.Category == ApprovalCategoryMCP {
@@ -362,50 +358,54 @@ func grantedPathGrantCovers(g *RuleApprovalGate, durable []ApprovalGrant, action
 }
 
 func grantedPathCoversTarget(
-	g *RuleApprovalGate, durable []ApprovalGrant, action hitl.ProposedAction, target *gate.FileTarget,
+	g *RuleApprovalGate, durable []ApprovalGrant, action hitl.ProposedAction, target *gate.FileTarget, rules ...string,
 ) bool {
 	targetPath := pathgrant.Canonical(target.Path)
 	if targetPath == "" {
 		return false
 	}
-	now := time.Now()
 	reqAccess := pathgrant.AccessRead
 	if target.Mode == gate.ModeWrite {
 		reqAccess = pathgrant.AccessWrite
 	}
-	matches := func(grant hitl.ApprovalGrant) bool {
-		p := grant.Predicate.Path
-		if p == nil || strings.TrimSpace(p.Path) == "" {
-			return false
+	for _, saved := range g.pathGrants(durable, action) {
+		grant := *saved.Predicate.Path
+		if !grant.Answers(rules) {
+			continue
 		}
-		if grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
-			return false
-		}
-		if !GrantScopeApplies(grant, action) {
-			return false
-		}
-		// Sensitive targets require an exact path grant.
-		if target.Sensitive || target.ProtectedSubject {
-			if p.Tree {
-				return false
-			}
-			return pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: p.Path, Access: p.Access, Tree: false}, targetPath, reqAccess)
-		}
-		return pathgrant.CoversCanonicalTarget(*p, targetPath, reqAccess)
-	}
-	if g.grants != nil {
-		for _, grant := range g.grants.live(action.Scope.ChatSession()) {
-			if matches(grant) {
-				return true
+		// Changing a sensitive target requires an exact path grant.
+		if (target.Sensitive || target.ProtectedSubject) && grant.Tree {
+			if reqAccess == pathgrant.AccessWrite || !g.folderOpens(pathgrant.Canonical(grant.Path), targetPath) {
+				continue
 			}
 		}
-	}
-	for _, grant := range durable {
-		if matches(grant.ToDomain()) {
+		if pathgrant.CoversCanonicalTarget(grant, targetPath, reqAccess) {
 			return true
 		}
 	}
 	return false
+}
+
+// pathGrants lists the live and the lasting path grants that apply to action.
+func (g *RuleApprovalGate) pathGrants(durable []ApprovalGrant, action hitl.ProposedAction) []hitl.ApprovalGrant {
+	now := time.Now()
+	var paths []hitl.ApprovalGrant
+	add := func(grant hitl.ApprovalGrant) {
+		p := grant.Predicate.Path
+		if p == nil || strings.TrimSpace(p.Path) == "" || grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) || !GrantScopeApplies(grant, action) {
+			return
+		}
+		paths = append(paths, grant)
+	}
+	if g.grants != nil {
+		for _, grant := range g.grants.live(action.Scope.ChatSession()) {
+			add(grant)
+		}
+	}
+	for _, grant := range durable {
+		add(grant.ToDomain())
+	}
+	return paths
 }
 
 func writeRootGrantCovers(g *RuleApprovalGate, durable []ApprovalGrant, action hitl.ProposedAction) bool {

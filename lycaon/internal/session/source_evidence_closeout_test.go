@@ -183,7 +183,7 @@ func TestWorkerDecisionPauseAllowsHandoff(t *testing.T) {
 	if _, putErr := decisions.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child.ID, WorkerID: task.ID, Question: "Choose the contract", Options: []string{"A", "B"}}); putErr != nil {
 		testutil.FailErr(t, "record worker decision", putErr)
 	}
-	reject, blocked := mgr.Coordinator.Guards.BeforeFinish(ctx, child, history, "Waiting for a decision", guidance.CloseoutDraft{}, "", true, []string{"request_decision"}, true)
+	reject, blocked := mgr.Coordinator.Guards.BeforeFinish(ctx, child, history, "Waiting for a decision", guidance.CloseoutDraft{}, "", true, []string{"command"}, true)
 	if blocked || reject != nil {
 		t.Fatalf("accepted decision forced worker closeout: blocked=%v reject=%v", blocked, reject)
 	}
@@ -212,7 +212,7 @@ func TestUnreadableWorkerDecisionStopsTheAttempt(t *testing.T) {
 	testutil.FailErr(t, "record worker decision", err)
 
 	mgr.SetDecisionStore(&unreadableDecisions{SQL: stored, failing: 1})
-	reject, blocked := mgr.Coordinator.Guards.BeforeFinish(ctx, child, history, "Waiting for a decision", guidance.CloseoutDraft{}, "", true, []string{"request_decision"}, true)
+	reject, blocked := mgr.Coordinator.Guards.BeforeFinish(ctx, child, history, "Waiting for a decision", guidance.CloseoutDraft{}, "", true, []string{"command"}, true)
 	if !blocked || !errors.Is(reject, guidance.ErrCloseoutStopped) {
 		t.Fatalf("finish: blocked = %v, reject = %v, want the turn stopped", blocked, reject)
 	}

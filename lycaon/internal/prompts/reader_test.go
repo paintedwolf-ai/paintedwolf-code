@@ -144,16 +144,16 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 			name:            "worker explore_readonly with command offered",
 			profileID:       "explore_readonly",
 			offered:         []string{"command"},
-			requestable:     []string{"source_history"},
-			wantRequestable: []string{"source_history"},
+			requestable:     []string{"scan_query"},
+			wantRequestable: []string{"scan_query"},
 			wantHeld: map[string]bool{
 				"command": true,
 				stopsJobs: true,
 			},
 			wantReachable: map[string]bool{
-				"command":        true,
-				stopsJobs:        true,
-				"source_history": true,
+				"command":    true,
+				stopsJobs:    true,
+				"scan_query": true,
 			},
 		},
 		{
@@ -382,9 +382,9 @@ func TestReaderTellsARecordsOnlyCommandApart(t *testing.T) {
 				t.Errorf("scope %q: %s = %v, want %t", scope, name, facts[name], programs)
 			}
 		}
-		for _, program := range toolcontract.DeclaredCommandPrograms() {
-			if _, records := recordrelations.LookupRecordsCommandForm(program); reader.CanReachProgram(program) != (programs || records) {
-				t.Errorf("scope %q: %s is reachable = %t", scope, program, reader.CanReachProgram(program))
+		for program, records := range map[string]bool{"sqlite3": true, "cat": true, "rg": false, "git": false, "python3": false} {
+			if got := reader.CanReachProgram(program); got != (programs || records) {
+				t.Errorf("scope %q: %s is reachable = %t", scope, program, got)
 			}
 		}
 		if got := (promptunit.Unit{Attaches: []string{"command"}}).AttachedTo(reader.Held()); got != programs {

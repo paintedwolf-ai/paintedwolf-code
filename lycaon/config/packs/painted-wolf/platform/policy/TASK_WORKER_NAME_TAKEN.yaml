@@ -2,14 +2,12 @@ spec_version: "1.0"
 id: TASK_WORKER_NAME_TAKEN
 kind: schema
 on: tool.rejected
-selector:
-  tools:
-    - task
+selector: {}
 requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.state, paintedwolf.worker, paintedwolf.worker_takes_instructions]
 when: paintedwolf.rejection_code == "TASK_WORKER_NAME_TAKEN"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:task
+x-paintedwolf-emit: guard:tool
 message: Worker {{ paintedwolf.worker }} already exists in this session.
 what: 'Worker {{ paintedwolf.worker }} already exists in this session{% if paintedwolf.state %} and is {{ paintedwolf.state }}{% endif %}. No worker was started.'
 cause: Worker names are unique in their session and never change.
@@ -21,34 +19,34 @@ x-paintedwolf-scenarios:
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: task
+      tool: command
       state: idle
       worker_takes_instructions: true
   - id: working
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: task
+      tool: command
       state: working
       worker_takes_instructions: true
   - id: asking
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: task
+      tool: command
       state: asking
       worker_takes_instructions: false
   - id: closed
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: task
+      tool: command
       state: closed
       worker_takes_instructions: false
   - id: unreadable
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: task
+      tool: command
       state: ""
       worker_takes_instructions: false

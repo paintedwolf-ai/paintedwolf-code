@@ -6,13 +6,14 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"gopkg.in/yaml.v3"
 )
 
 // TestDetectionPackBundledPackAskOnly: Evaluate against a bundled GateSource.
@@ -44,8 +45,8 @@ func TestDetectionPackBundledPackAskOnly(t *testing.T) {
 	if !res.Required() || res.Gate() != api.GateOutsideRootsWrite {
 		t.Fatalf("native path escape must ask outside_roots (not a detection card): %+v", res)
 	}
-	if res.DetectionCitation != nil {
-		t.Fatalf("path escape must not cite a detection: %+v", res.DetectionCitation)
+	if len(res.Detections) != 0 {
+		t.Fatalf("path escape must not cite a detection: %+v", res.Detections)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/api/sourceapi"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/workcount"
@@ -490,7 +491,7 @@ func (s *Server) registerSettingsRoutes(r chi.Router) {
 	s.registerV1Operation(r, operationUpdateLimitsSettings, s.Admin.Settings.HandleUpdateLimits)
 	s.registerV1Operation(r, operationGetReviewSettings, s.Admin.Settings.HandleGetReview)
 	s.registerV1Operation(r, operationUpdateReviewSettings, s.Admin.Settings.HandleUpdateReview)
-	s.registerV1Operation(r, operationSkipReviewPath, s.Admin.Settings.HandleSkipReviewPath)
+	s.registerV1Operation(r, operationDeleteReviewSkip, s.Admin.Settings.HandleDeleteReviewSkip)
 	s.registerV1Operation(r, operationGetFileSummariesSettings, s.Admin.Settings.HandleGetFileSummariesSettings)
 	s.registerV1Operation(r, operationUpdateFileSummariesSettings, s.Admin.Settings.HandleUpdateFileSummariesSettings)
 	s.registerV1Operation(r, operationGetPowerSettings, s.Admin.Settings.HandleGetPowerSettings)

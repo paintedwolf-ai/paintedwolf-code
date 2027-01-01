@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -427,7 +428,7 @@ func (p *Publisher) PublishGrounding(ctx context.Context, projectIDOrDir, sessio
 	}))
 }
 
-// PublishProgress emits progress.updated (session-keyed) after an update_progress write.
+// PublishProgress emits progress.updated (session-keyed) after the plan changed.
 func (p *Publisher) PublishProgress(ctx context.Context, sessionID string, revision uint64) {
 	if p == nil || p.Hub == nil {
 		return

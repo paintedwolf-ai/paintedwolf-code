@@ -4,12 +4,13 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func newBootstrapStore(t *testing.T, sessionID string, runIDs ...string) *progress.SQLStore {
+func newBootstrapStore(t *testing.T, sessionID string, runIDs ...string) *progresstest.Store {
 	t.Helper()
 	database := testdbfixture.Open(t, "progress.db")
 	for i, runID := range runIDs {
@@ -19,7 +20,7 @@ func newBootstrapStore(t *testing.T, sessionID string, runIDs ...string) *progre
 			testutil.FailErr(t, "mark prior run complete", err)
 		}
 	}
-	return progress.NewSQLStore(database)
+	return progresstest.Over(database, progress.NewSQLStore(database))
 }
 
 func TestEnsureBootstrapStaleRunResetsItemsAndPreservesSeq(t *testing.T) {
@@ -29,14 +30,14 @@ func TestEnsureBootstrapStaleRunResetsItemsAndPreservesSeq(t *testing.T) {
 		newRun    = "run-survey"
 	)
 	store := newBootstrapStore(t, sessionID, priorRun, newRun)
-	_, err := store.Apply(t.Context(), sessionID, progress.Mutation{
-		Replace: []progress.RowSpec{{Label: "stale step", State: progress.ProgressStatePending}},
-	}, progress.ApplyOptions{RunID: priorRun})
+	_, err := store.Apply(t.Context(), sessionID, progresstest.Edit{
+		Replace: []progresstest.Item{{Label: "stale step", State: progress.ProgressStatePending}},
+	}, progresstest.Turn{RunID: priorRun})
 	testutil.FailErr(t, "seed prior plan", err)
 	done := progress.ProgressStateDone
-	_, err = store.Apply(t.Context(), sessionID, progress.Mutation{
-		Update: []progress.UpdateRowSpec{{ID: "p1", State: &done}},
-	}, progress.ApplyOptions{})
+	_, err = store.Apply(t.Context(), sessionID, progresstest.Edit{
+		Update: []progresstest.Change{{ID: "p1", State: &done}},
+	}, progresstest.Turn{})
 	testutil.FailErr(t, "complete prior plan", err)
 
 	refreshed, err := progress.EnsureBootstrap(t.Context(), store, sessionID, newRun)
@@ -56,9 +57,9 @@ func TestEnsureBootstrapSameRunOpenPlanNoOp(t *testing.T) {
 		runID     = "run-1"
 	)
 	store := newBootstrapStore(t, sessionID, runID)
-	seeded, err := store.Apply(t.Context(), sessionID, progress.Mutation{
-		Replace: []progress.RowSpec{{Label: "step", State: progress.ProgressStatePending}},
-	}, progress.ApplyOptions{RunID: runID})
+	seeded, err := store.Apply(t.Context(), sessionID, progresstest.Edit{
+		Replace: []progresstest.Item{{Label: "step", State: progress.ProgressStatePending}},
+	}, progresstest.Turn{RunID: runID})
 	testutil.FailErr(t, "seed open plan", err)
 
 	refreshed, err := progress.EnsureBootstrap(t.Context(), store, sessionID, runID)
@@ -78,14 +79,14 @@ func TestEnsureBootstrapSameRunTerminalPlanResets(t *testing.T) {
 		runID     = "run-ambient"
 	)
 	store := newBootstrapStore(t, sessionID, runID)
-	_, err := store.Apply(t.Context(), sessionID, progress.Mutation{
-		Replace: []progress.RowSpec{{Label: "open", State: progress.ProgressStatePending}},
-	}, progress.ApplyOptions{RunID: runID})
+	_, err := store.Apply(t.Context(), sessionID, progresstest.Edit{
+		Replace: []progresstest.Item{{Label: "open", State: progress.ProgressStatePending}},
+	}, progresstest.Turn{RunID: runID})
 	testutil.FailErr(t, "seed open plan", err)
 	done := progress.ProgressStateDone
-	_, err = store.Apply(t.Context(), sessionID, progress.Mutation{
-		Update: []progress.UpdateRowSpec{{ID: "p1", State: &done}},
-	}, progress.ApplyOptions{})
+	_, err = store.Apply(t.Context(), sessionID, progresstest.Edit{
+		Update: []progresstest.Change{{ID: "p1", State: &done}},
+	}, progresstest.Turn{})
 	testutil.FailErr(t, "complete plan", err)
 
 	refreshed, err := progress.EnsureBootstrap(t.Context(), store, sessionID, runID)
@@ -128,9 +129,9 @@ func TestAdoptActiveRunBindsUnboundAndResetsDistinctRun(t *testing.T) {
 		childRun  = "run-implement"
 	)
 	store := newBootstrapStore(t, sessionID, priorRun, childRun)
-	_, err := store.Apply(t.Context(), sessionID, progress.Mutation{
-		Replace: []progress.RowSpec{{Label: "draft blueprint", State: progress.ProgressStatePending}},
-	}, progress.ApplyOptions{RunID: priorRun})
+	_, err := store.Apply(t.Context(), sessionID, progresstest.Edit{
+		Replace: []progresstest.Item{{Label: "draft blueprint", State: progress.ProgressStatePending}},
+	}, progresstest.Turn{RunID: priorRun})
 	testutil.FailErr(t, "seed prior run plan", err)
 
 	if refreshed, err := progress.AdoptActiveRun(t.Context(), store, sessionID, priorRun); err != nil || refreshed {

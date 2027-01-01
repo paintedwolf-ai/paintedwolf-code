@@ -48,7 +48,7 @@ Each message records what the person had in view: open editors and selections, t
 
 ## Human checkpoints vs workflow gates
 
-A workflow gate asks whether a declared phase obligation is satisfied; a tool checkpoint asks whether a concrete effect may proceed; a worker decision and `ask_user` carry questions to the coordinator and the person. A gate grants no authority, a tool approval advances no phase, and rewind is separate from both.
+A workflow gate asks whether a declared phase obligation is satisfied; a tool checkpoint asks whether a concrete effect may proceed; a worker's decision request and a question carry a choice to the coordinator and the person. A gate grants no authority, a tool approval advances no phase, and rewind is separate from both.
 
 Parked requests are durable and fail closed; restart rehydrates them rather than guessing an answer from later prose. Checkpoint events share the ordered outbox with worker registration, so Den learns a child's parent before its approval, and a parent's attention includes its workers' checkpoints.
 

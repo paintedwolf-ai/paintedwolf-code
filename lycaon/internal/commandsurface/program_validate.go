@@ -260,9 +260,9 @@ func (c *programCompiler) validateTrap(call *syntax.CallExpr) {
 		return
 	}
 	if c.traps == nil {
-		c.traps = make(map[*syntax.CallExpr]*syntax.File)
+		c.traps = make(map[*syntax.CallExpr]trapUnit)
 	}
-	c.traps[call] = file
+	c.traps[call] = trapUnit{file: file, source: []byte(handler)}
 }
 
 // validateSet admits literal -e, -u, -o errexit, -o nounset, -o pipefail and

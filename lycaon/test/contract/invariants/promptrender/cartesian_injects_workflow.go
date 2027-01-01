@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -114,14 +115,14 @@ func workflowFrameCompatibleWithAuthority(fr inject.CoordinatorTurnFrame, auth h
 	if pe == nil {
 		return true
 	}
-	if pe.Kind == "review_loop" && !auth.Plan.Addressable("submit_verdict") {
+	if pe.Kind == "review_loop" && !auth.Reader.CanChangeRecord(runrows.GiveVerdict) {
 		return false
 	}
-	if pe.CoordinatorAdvances && !auth.Plan.Addressable("workflow_advance") {
+	if pe.CoordinatorAdvances && !auth.Reader.CanChangeRecord(runrows.LeavePhase) {
 		return false
 	}
 	for _, arm := range pe.ChoiceTransitions {
-		if arm.CoordinatorMayFire && !auth.Plan.Addressable("workflow_transition") {
+		if arm.CoordinatorMayFire && !auth.Reader.CanChangeRecord(runrows.LeavePhase) {
 			return false
 		}
 	}
@@ -447,7 +448,7 @@ func executionStateVariants() []executionStateCase {
 		msg("write", "c-1", "b-1", map[string]any{"path": "a.go"}, rejected(true, "MUTATION_BROKE_PARSE")),
 		msg("write", "c-2", "b-1", map[string]any{"path": "b.go"}, rejected(false, "PROGRESS_MISSING")),
 		msg("write", "c-3", "b-1", nil, rejected(false, "PATH_DENIED")),
-		msg("update_progress", "c-progress", "b-2", nil, completed()),
+		msg("skills_read", "c-skill", "b-2", nil, completed()),
 		msg("request_tools", "c-request", "b-2", nil, completed()),
 		msg("command", "c-4", "b-2", map[string]any{"command": "echo 0"}, completed()),
 		msg("command", "c-5", "b-2", map[string]any{"command": "./task test:short", "cwd": "@primary"}, &api.InvocationReceipt{
@@ -498,8 +499,7 @@ func runWorkerInjectRenders(
 		firstOfReader[i] = true
 	}
 	for idx, wr := range wReps {
-		waitSchema := wr.auth.Schemas["wait"]
-		wCmd := inject.RenderCommandJobsBlock(ctx, injRenderer, wr.auth.Reader, waitSchema, "wsess", jobs, now, "worker")
+		wCmd := inject.RenderCommandJobsBlock(ctx, injRenderer, wr.auth.Reader, "wsess", jobs, now, "worker")
 		if wCmd != "" {
 			sum.WorkerArtifactCount++
 			viols := checkClaimsOnce(s, "worker/command-jobs ("+wr.ws.ID+")", wCmd, wr.auth, wr.ws.ParentSessionMode, wr.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)

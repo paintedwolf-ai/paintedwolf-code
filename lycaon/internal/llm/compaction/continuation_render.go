@@ -224,7 +224,7 @@ func recoverySources(rows []messageview.ContinuationSource, limit int) []Compact
 					}
 					row := rows[i]
 					hasHandles := hasUnusedHandle(row.Handles, seenHandles)
-					isRecall := row.Tool == toolcontract.ToolRecall
+					isRecall := row.Tool == toolcontract.RecordedRecall
 					if seen[row.MessageID] || row.MessageID == "" || isRecall != allowRecall || hasHandles != wantHandles || (!hasHandles && row.Tool == "" && !row.HasRecordedDetail()) {
 						continue
 					}

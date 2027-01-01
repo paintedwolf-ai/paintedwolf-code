@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"io"
 	"net"
 	"net/http"
@@ -14,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/testutil/oartest"
+
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/events"
@@ -21,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -179,7 +179,6 @@ func workflowDomainFixture(v any) *WorkflowDomains {
 	d.Reports, _ = v.(WorkflowReports)
 	d.Recovery, _ = v.(WorkflowRecovery)
 	d.Cleanup, _ = v.(WorkflowCleanup)
-	d.Reviews, _ = v.(WorkflowReviews)
 	return d
 }
 
@@ -281,7 +280,7 @@ func TestTaskPolicyRejectsPendingPhaseObligation(t *testing.T) {
 func TestBeforeToolResolvesTaskIdentityAndRendersRejects(t *testing.T) {
 	ctx := context.Background()
 	mgr, sess, _ := newSynthesisDelayManager(t)
-	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progress.RowSpec{Label: "active item"})
+	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progresstest.Item{Label: "active item"})
 
 	resolver := workeradmission.TaskIdentityResolver{
 		WorkflowWork: func(_ context.Context, _, workID string) (spawn.WorkflowWork, bool, error) {

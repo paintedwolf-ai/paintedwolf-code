@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -274,7 +275,7 @@ func harnessQuestionArgs(question string, req harnessAskUserReq, artifacts []str
 			"name": req.Secret.Name, "variable": req.Secret.Variable, "purpose": req.Secret.Purpose, "scope": req.Secret.Scope,
 		}
 	}
-	statement, ok := recordrelations.RowStatement(recordrelations.UserQuestions, row, nil)
+	statement, _, ok := recordrelations.RowStatement(recordrelations.UserQuestions, row, nil)
 	if !ok {
 		return nil, fmt.Errorf("no statement writes this question")
 	}

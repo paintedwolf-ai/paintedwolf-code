@@ -150,6 +150,7 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 		}
 		return refuseReplacingIgnored(ctx, dir, writes)
 	}
+	changing := ctx
 	if opts.Review != nil {
 		if err := refuseIgnored(); err != nil {
 			return result, err
@@ -160,6 +161,9 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 		}
 		defer prepared.close()
 		if err := opts.Review(ctx, prepared.files); err != nil {
+			return result, err
+		}
+		if changing, err = openReviewed(ctx, opts.Approved, dir, prepared.files, false); err != nil {
 			return result, err
 		}
 		release, err := gitlease.Repository(ctx, dir)
@@ -186,7 +190,7 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	if err := refuseIgnored(); err != nil {
 		return result, err
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(changing, dir, nil)
 	if err != nil {
 		return result, err
 	}

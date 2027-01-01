@@ -1,6 +1,7 @@
 package definition
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -76,7 +77,7 @@ type ParallelTask struct {
 	MaxWriteWorkers int
 }
 
-// FanoutOptions is phase-level policy for fanout_plan.
+// FanoutOptions is phase-level policy for the plan of its workers.
 type FanoutOptions struct {
 	RequireThreatModel bool
 	RequireTaskCharter bool
@@ -207,21 +208,49 @@ type PhaseTransitionDef struct {
 }
 
 // PhaseAdvancePolicy selects who may advance workflow phases. The zero value is
-// the default: the coordinator calls workflow_advance when gates allow.
+// the default: the coordinator leaves the phase when gates allow.
 type PhaseAdvancePolicy string
 
-// PhaseAdvanceHost: host auto-advances on gate satisfaction; workflow_advance
-// stays off the tool surface.
+// PhaseAdvanceHost: host auto-advances on gate satisfaction, and
+// the coordinator has no exit of its own.
 const PhaseAdvanceHost PhaseAdvancePolicy = "host"
 
 func (p PhaseAdvancePolicy) HostOnly() bool {
 	return p == PhaseAdvanceHost
 }
 
-// PhaseContentReview enables content_apply for tools/paths while in this phase.
+// PhaseContentReview names the changes a person reviews before they land. No
+// tools means every tool, and no paths means every path.
 type PhaseContentReview struct {
+	// None states that no change needs review.
+	None  bool `yaml:"none,omitempty"`
 	Tools []string
 	Paths []string
+}
+
+func (r *PhaseContentReview) clone() *PhaseContentReview {
+	if r == nil {
+		return nil
+	}
+	return &PhaseContentReview{None: r.None, Tools: slices.Clone(r.Tools), Paths: slices.Clone(r.Paths)}
+}
+
+// ContentReview is the review in force in a phase: the phase's own, or the
+// workflow's when the phase states none. Nil means neither states one.
+func (m Manifest) ContentReview(phase PhaseDef) *PhaseContentReview {
+	if phase.ContentReview != nil {
+		return phase.ContentReview.clone()
+	}
+	return m.workflowReview().clone()
+}
+
+// workflowReview is the review of the whole workflow. A definition the host
+// attaches to chats by itself has none, because nobody chose that workflow.
+func (m Manifest) workflowReview() *PhaseContentReview {
+	if m.Attach.Policy == AttachPolicySessionCreate {
+		return nil
+	}
+	return m.Controls.ContentReview
 }
 
 // CloseoutPolicy selects how a phase treats a bare-prose coordinator finish
@@ -334,10 +363,7 @@ func MergePhaseDef(parent, child PhaseDef) PhaseDef {
 		out.BindParallelGroup = append([]string(nil), child.BindParallelGroup...)
 	}
 	if child.ContentReview != nil {
-		out.ContentReview = &PhaseContentReview{
-			Tools: append([]string(nil), child.ContentReview.Tools...),
-			Paths: append([]string(nil), child.ContentReview.Paths...),
-		}
+		out.ContentReview = child.ContentReview.clone()
 	}
 	if child.Closeout != "" {
 		out.Closeout = child.Closeout

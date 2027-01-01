@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
@@ -117,16 +118,22 @@ func (s *stubMergeStore) ReleaseDisposedBranch(context.Context, string, worker.W
 // post-execution lifecycle is exercised end-to-end.
 type tb11ApprovalGate struct{}
 
+func (tb11ApprovalGate) RulesForPath(context.Context, hitl.ActionScope, string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	return nil, nil, nil
+}
+
+func (tb11ApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds { return nil }
+
 func (tb11ApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return &hitl.ApprovalResult{
 		Decision: &gate.Decision{
 			Primary: api.GateAuthorityMisuse,
 			Cited:   []gate.Fact{{Gate: api.GateAuthorityMisuse, Key: "detection.rule", Value: "tb11 authority check", Source: "detection_pack"}},
 		},
-		DetectionCitation: &hitl.DetectionMatch{
+		Detections: []hitl.DetectionMatch{{
 			PackID: "tb11-pack", RuleID: "tb11-rule", RuleTitle: "tb11 authority check", Level: "critical",
 			External: true, Unrecoverable: true, Tagged: true,
-		},
+		}},
 	}, nil
 }
 func (tb11ApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {

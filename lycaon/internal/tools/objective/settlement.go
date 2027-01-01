@@ -104,9 +104,9 @@ func (s Settler) RecordPreSpawnRefusal(
 	if binding.RunDisposition != api.VerificationRunDispositionExact || s.ProgressStore == nil {
 		return s.Recorder.VerificationBindings().EndRun(settleCtx, binding, end)
 	}
-	_, err := s.ProgressStore.Apply(settleCtx, binding.Objective.SessionID, progress.Mutation{}, progress.ApplyOptions{
-		CurrentArtifact: progress.VerificationArtifact{Kind: binding.Objective.Artifact.Kind, Identity: rootDigest, Version: rev},
-		Observation: &progress.VerificationObservation{
+	_, err := s.ProgressStore.Observe(settleCtx, binding.Objective.SessionID, progress.Observed{
+		Artifact: progress.VerificationArtifact{Kind: binding.Objective.Artifact.Kind, Identity: rootDigest, Version: rev},
+		Observation: progress.VerificationObservation{
 			CheckID:     binding.CheckID,
 			ReceiptID:   tc.Identity.ToolCallID,
 			Objective:   binding.Objective,
@@ -290,16 +290,12 @@ func (s Settler) recordExact(ctx context.Context, ran progress.VerificationArtif
 			end.ObservedVerdict = api.VerificationObservedVerdictUnverifiable
 		}
 	}
-	applied, err := s.ProgressStore.Apply(ctx, o.SessionID, progress.Mutation{}, progress.ApplyOptions{
-		CurrentArtifact: ran,
-		Observation:     &obs,
-		Run:             &end,
-	})
+	check, err := s.ProgressStore.Observe(ctx, o.SessionID, progress.Observed{Artifact: ran, Observation: obs, Run: &end})
 	if err != nil {
 		return "", err
 	}
 	// A decision that an earlier run made is not this run's.
-	if decision := applied.ObservedCheck.Record.Decision; decision.ReceiptID == obs.ReceiptID {
+	if decision := check.Record.Decision; decision.ReceiptID == obs.ReceiptID {
 		return decision.Status, nil
 	}
 	return "", nil

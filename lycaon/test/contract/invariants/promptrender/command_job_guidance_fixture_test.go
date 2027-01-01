@@ -7,102 +7,42 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/toolvocab"
-	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
 
-type outputReaderRoute string
-
-const (
-	routeCallable    outputReaderRoute = "callable"
-	routeLoadable    outputReaderRoute = "loadable"
-	routeUnavailable outputReaderRoute = "unavailable"
-)
-
-func classifyOutputReaderRoute(auth hoststate.TurnAuthority) outputReaderRoute {
-	if slices.Contains(auth.Offered, "command_output") {
-		return routeCallable
-	}
-	if slices.Contains(auth.Reader.Requestable(), "command_output") && slices.Contains(auth.Offered, "request_tools") {
-		return routeLoadable
-	}
-	return routeUnavailable
-}
-
-// verifyJobGuidanceActions derives the expected job actions from the job
-// snapshots and the recipient's offered, requestable and projected schemas, and
-// compares them with the calls parsed from the delivered host blocks.
+// verifyJobGuidanceActions compares the delivered blocks with the job
+// snapshots and with what the recipient can do with a job.
 func verifyJobGuidanceActions(
-	cat *toolvocab.Catalog,
 	hostBlocks []string,
 	jobs []bgprocess.JobSnapshot,
 	auth hoststate.TurnAuthority,
 ) error {
-	hasRunning := false
-	for _, j := range jobs {
-		if !j.Exited {
-			hasRunning = true
-		}
-	}
-	route := classifyOutputReaderRoute(auth)
-	waitAdmitted := slices.Contains(auth.Offered, "wait") && inject.WaitSchemaAllowsProcessDone(auth.Schemas["wait"])
-
+	running := slices.ContainsFunc(jobs, func(j bgprocess.JobSnapshot) bool { return !j.Exited })
 	joined := strings.Join(hostBlocks, "\n")
-	directCalls := parsedCallsForTool(cat, hostBlocks, "command_output")
-	hasOutputLoader := slices.ContainsFunc(parsedCallsForTool(cat, hostBlocks, "request_tools"), func(ex toolvocabtest.CallExample) bool {
-		return fmt.Sprint(ex.Args["need"]) == "command_output"
-	})
-	hasWaitProcessDone := slices.ContainsFunc(parsedCallsForTool(cat, hostBlocks, "wait"), func(ex toolvocabtest.CallExample) bool {
-		return strings.Contains(ex.Raw, "process_done")
-	})
-
-	if len(jobs) == 0 {
-		if len(directCalls) > 0 || hasOutputLoader || hasWaitProcessDone {
-			return fmt.Errorf("no job, yet job actions delivered (direct=%d, loader=%t, wait=%t)", len(directCalls), hasOutputLoader, hasWaitProcessDone)
-		}
-		return nil
-	}
 	for _, j := range jobs {
-		if !strings.Contains(joined, j.Handle) {
+		if !strings.Contains(joined, "handle="+j.Handle) {
 			return fmt.Errorf("job handle %s not delivered", j.Handle)
 		}
 	}
-	if hasRunning {
-		if (len(directCalls) > 0) != (route == routeCallable) {
-			return fmt.Errorf("running job command_output call=%t, route=%s", len(directCalls) > 0, route)
+	for _, action := range []struct {
+		call    string
+		offered bool
+	}{
+		{"`kill <handle>`", running && auth.Reader.Facts()["token_session_owned_process_control"] == true},
+		{"FROM output WHERE task_id", len(jobs) > 0 && auth.Reader.CanQueryTable("output")},
+	} {
+		if got := strings.Contains(ledgerBlocks(hostBlocks), action.call); got != action.offered {
+			return fmt.Errorf("%s delivered=%t, recipient can=%t", action.call, got, action.offered)
 		}
-		validHandles := map[string]bool{"<handle>": true}
-		for _, j := range jobs {
-			if !j.Exited {
-				validHandles[j.Handle] = true
-			}
-		}
-		for _, call := range directCalls {
-			handle := fmt.Sprint(call.Args["handle"])
-			if !validHandles[handle] {
-				return fmt.Errorf("running job command_output call has unexpected handle %q in %q", handle, call.Raw)
-			}
-		}
-		if hasOutputLoader != (route == routeLoadable) {
-			return fmt.Errorf("running job request_tools(need=\"command_output\")=%t, route=%s", hasOutputLoader, route)
-		}
-		if hasWaitProcessDone != waitAdmitted {
-			return fmt.Errorf("running job wait(process_done)=%t, wait admitted=%t", hasWaitProcessDone, waitAdmitted)
-		}
-		return nil
-	}
-	if hasWaitProcessDone {
-		return fmt.Errorf("exited job delivered wait(process_done)")
-	}
-	if len(directCalls) > 0 {
-		return fmt.Errorf("exited job delivered a live command_output call")
-	}
-	if hasOutputLoader != (route == routeLoadable) {
-		return fmt.Errorf("exited job request_tools(need=\"command_output\")=%t, route=%s", hasOutputLoader, route)
 	}
 	return nil
+}
+
+// ledgerBlocks keeps the blocks that list jobs.
+func ledgerBlocks(blocks []string) string {
+	return strings.Join(slices.DeleteFunc(slices.Clone(blocks), func(block string) bool {
+		return !strings.Contains(block, "## Live handles")
+	}), "\n")
 }
 
 type jobOccKind string

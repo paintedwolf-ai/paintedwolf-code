@@ -1,10 +1,11 @@
 package workflowvalidate_test
 
 import (
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/configlayout"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflowdiag"
@@ -42,33 +43,6 @@ phases:
     gates: [hitl_consulted:only]
     terminal: true
 `, workflowdiag.MustCode("terminal_requires_orchestration_complete"))
-}
-
-func TestNegativeMissingAdvanceTool(t *testing.T) {
-	// plan_stub surface (from coordinator-surfaces) should not include workflow_advance.
-	assertPathsCode(t, `id: bad-advance
-version: 1.0.0
-agents:
-  - { id: implementer, tools: profile }
-phases:
-  - id: stub
-    activity_label: Drafting the stub
-    coordinator_surface: plan_stub
-    surface_template: agents/coordinator-surface-plan.md
-    mode_refs: [plan-stub]
-    complete_when: gates_satisfied
-    gates: [hitl_consulted:stub]
-    advance:
-      when_gate_met: coordinator
-    next: done
-  - id: done
-    activity_label: Done
-    coordinator_surface: await_user
-    surface_template: agents/coordinator-surface-plan.md
-    mode_refs: [await-user-input]
-    terminal: true
-    complete_when: orchestration_complete
-`, workflowdiag.MustCode("missing_tool_for_advance_policy"))
 }
 
 func TestNegativeReachablePhaseCycle(t *testing.T) {

@@ -49,6 +49,9 @@ type GlobEntry struct {
 	Name string
 	Dir  bool
 	Link bool
+	// Refused is why a walk may not pass through the entry, where an answer
+	// could open what lies behind it.
+	Refused error
 }
 
 // GlobFiles is the filesystem view of one walk. Paths keep the pattern's own
@@ -275,8 +278,11 @@ func (g *globber) component(base, component string, last bool) ([]string, error)
 	case !GlobActive(component):
 		candidate := joinGlob(base, unescapeGlob(component))
 		entry, found, err := g.files.Entry(g.ctx, candidate)
-		if err != nil || !found || (!last && !entry.Dir) {
+		if err != nil || !found {
 			return nil, err
+		}
+		if !last && !entry.Dir {
+			return nil, entry.Refused
 		}
 		return g.admitted(nil, candidate)
 	}

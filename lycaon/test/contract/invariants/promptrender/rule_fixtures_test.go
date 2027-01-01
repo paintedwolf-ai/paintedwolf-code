@@ -59,7 +59,7 @@ func TestSkillAdmissionFollowsHeldToolsAndProjectedSchemas(t *testing.T) {
 	cmdSkill := skills.Parse("command-skill", []byte(
 		"---\nname: command-skill\ndescription: Names command.\n---\nRun it in `command`.\n",
 	)).Skill
-	if skillOffered(t, cmdSkill, map[string]bool{"recall": true}) {
+	if skillOffered(t, cmdSkill, map[string]bool{"skills_read": true}) {
 		t.Fatal("skill naming `command` admitted without `command` held")
 	}
 	readOnlyCommandHeld := map[string]bool{"command": true}
@@ -101,7 +101,7 @@ func TestPromptInputs(t *testing.T) {
 	const manifest = "id: demo\nversion: 1.0.0\nrequest: {question: Start}\nphases:\n  - id: work\n    activity_label: Working\n    surface_template: agents/coordinator-surface-orchestrate.md\n    coordinator_surface: "
 	const surfaces = cfg + "host/coordinator-surfaces.yaml"
 	const kick = guidanceDir + "coordinator-roots-changed.md"
-	const card = "tools: [ask_user]\nwhat: 'Call `ask_user(prompt=question"
+	const card = "tools: [web_search]\nwhat: 'Call `web_search(query=question"
 	for _, tc := range []struct {
 		rule, file, key string
 		line            int

@@ -1,6 +1,7 @@
 package confine
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -312,6 +313,12 @@ type BoundaryPath struct {
 	Operations []string
 }
 
+// RouteRefusal classifies a kernel refusal against the run's applied filesystem rules.
+// Paths already allowed by the run's rules route to RecoverNone.
+func (r FilesystemRules) RouteRefusal(operation, target string) SandboxRefusal {
+	return routeRefusal(r, operation, target, false)
+}
+
 // routeRefusal derives recovery from applied rules; truncated targets get no path grant.
 func routeRefusal(rules FilesystemRules, operation, target string, truncated bool) SandboxRefusal {
 	r := routeOperation(rules, operation, target)
@@ -368,6 +375,9 @@ func routeFilesystemRefusal(rules FilesystemRules, r SandboxRefusal, access File
 		return r
 	}
 	r.Layer, r.PathRule = verdict.Layer, verdict.PathRule
+	if rules.staging != "" && PathAtOrUnder(r.Target, rules.staging) {
+		return r
+	}
 	recovery := verdict.Layer.Recovery()
 	if recovery.Terminal() {
 		return routeControlPlaneFileRefusal(r, access)
@@ -427,4 +437,77 @@ func operationAccess(operation string) FilesystemAccess {
 	default:
 		return ""
 	}
+}
+
+// AccessReviewAnswer is how a review of refused access stands.
+type AccessReviewAnswer string
+
+const (
+	AccessApproved AccessReviewAnswer = "approved"
+	AccessDeclined AccessReviewAnswer = "declined"
+	AccessPending  AccessReviewAnswer = "pending"
+)
+
+// AccessReview is the answer to the review of one refused path. A review that
+// ended without a decision has none.
+type AccessReview struct {
+	Access FilesystemAccess
+	// Path is the refusal's ReviewPath.
+	Path   string
+	Answer AccessReviewAnswer
+	// Guidance is direction the person attached to a declined review.
+	Guidance string
+}
+
+// ReviewPath is the path a review of the refusal names; empty when no
+// after-refusal review covers it.
+func (r SandboxRefusal) ReviewPath() string {
+	if r.Recovery != RecoverWriteRoot && r.Recovery != RecoverReadPath ||
+		!filepath.IsAbs(r.Target) || strings.HasSuffix(r.Target, " (deleted)") {
+		return ""
+	}
+	switch r.Layer {
+	case FloorReadConfigured, FloorReadKeyMaterial, FloorProtected, FloorPathRuleRead, FloorPathRuleWrite:
+		return r.Target
+	case FloorOutsideWriteRoots, FloorBaseline:
+		if r.ReviewsDirectoryCreation() {
+			return r.Target
+		}
+		return r.Layer.Recovery().GrantPath(r.Target)
+	default:
+		return ""
+	}
+}
+
+// ReviewAccess is the access a review of the refusal grants.
+func (r SandboxRefusal) ReviewAccess() FilesystemAccess {
+	if r.Recovery == RecoverReadPath {
+		return AccessRead
+	}
+	return AccessWrite
+}
+
+// Unanswered leaves out the refusals that an answered review covers.
+func (o Observation) Unanswered(refusals SandboxRefusals) SandboxRefusals {
+	if len(o.Reviews) == 0 {
+		return refusals
+	}
+	out := refusals
+	out.Refusals = slices.DeleteFunc(slices.Clone(refusals.Refusals), func(refusal SandboxRefusal) bool {
+		path := refusal.ReviewPath()
+		return path != "" && slices.ContainsFunc(o.Reviews, func(review AccessReview) bool {
+			return review.Path == path && review.Access == refusal.ReviewAccess()
+		})
+	})
+	return out
+}
+
+func mergeReviews(a, b []AccessReview) []AccessReview {
+	out := slices.Clone(a)
+	for _, review := range b {
+		if !slices.Contains(out, review) {
+			out = append(out, review)
+		}
+	}
+	return out
 }

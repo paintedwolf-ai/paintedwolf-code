@@ -95,6 +95,9 @@ type ProgramRuntime struct {
 	DerivedWatches  DerivedWatchRegistrar
 	// WatchBuiltins binds the watched questions of a call for `wait` and `subscribe`.
 	WatchBuiltins func(tools.ToolContext) watchcommand.Port
+	// BeforeWait refuses a wait for something of the host that a call may not
+	// begin now.
+	BeforeWait func(ctx context.Context, sessionID, callID string) error
 	// MaxSleep returns how long a session lets a command wait; zero sets no limit.
 	MaxSleep func(ctx context.Context, sessionID string) time.Duration
 	// PortablePython executes managed pytest and markdown-it
@@ -310,6 +313,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	ports.Cwd, _ = args["cwd"].(string)
 	callTC := tc
 	run.isolateEvaluationEffects(programOut)
+	run.tc.Effects.LeftOut = &tools.LeftOutRecord{}
 	park := call.park
 	ports.Waits = park
 	sources := checks.readSources(tc)
@@ -444,7 +448,7 @@ func (r *ProgramRuntime) bindProgramFrame(ctx context.Context, run *programRun, 
 		Kind: toolcontract.ProgramChildInvocation, Identity: toolcontract.ExecutionIdentity{ProgramID: uuid.NewString(), NodeID: "program", ExecutionID: uuid.NewString()},
 		ActorID: session.OwnerPersonID, SessionID: tc.Identity.SessionID,
 		Scope:        toolcontract.OperationScope{Kind: toolcontract.ProjectOperationScope, ProjectID: tc.Identity.ProjectID, RootID: tc.Source.ActiveRootID, BranchID: branch.String(), Directory: cwd},
-		SourceUnitID: "submitted", Span: toolcontract.SourceSpan{Line: 1, Column: 1}, CatalogDigest: catalogDigest,
+		SourceUnitID: commandprogram.SubmittedSourceUnit, Span: toolcontract.SourceSpan{Line: 1, Column: 1}, CatalogDigest: catalogDigest,
 	}
 	if scratchOnly || (len(tc.Source.Roots) == 0 && tc.Host.Databases != nil && tc.Source.WorkerBranchRoot == "") {
 		root.Scope.RootID, root.Scope.BranchID = "", ""
@@ -542,6 +546,11 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	}
 	if r.WatchBuiltins != nil {
 		ports.watches.Port = r.WatchBuiltins(resultTC)
+	}
+	if r.BeforeWait != nil {
+		ports.watches.Before = func(ctx context.Context) error {
+			return r.BeforeWait(ctx, tc.Identity.SessionID, tc.Identity.ToolCallID)
+		}
 	}
 	if r.MaxSleep != nil {
 		ports.maxSleep = func(ctx context.Context) time.Duration { return r.MaxSleep(ctx, tc.Identity.SessionID) }
@@ -763,16 +772,16 @@ func (r *ProgramRuntime) beginProgram(ctx context.Context, run *programRun, outp
 	sourceRef := invocation.ProgramSourceReference(run.root.Identity.ProgramID)
 	var nodes []toolcontract.ProgramNode
 	for _, location := range commandsurface.ExecutionLocations(plan.Statements) {
-		nodes = append(nodes, toolcontract.ProgramNode{ID: string(location.ID), SourceUnitID: "submitted", Span: location.Span})
+		nodes = append(nodes, toolcontract.ProgramNode{ID: string(location.ID), SourceUnitID: commandprogram.SubmittedSourceUnit, Span: location.Span})
 	}
 	spill, redacted, err := r.retainScreened(ctx, run.memory, run.root.Identity.ProgramID, []byte(run.source), false, scope, screening)
 	if err != nil {
 		return err
 	}
 	start := toolcontract.ProgramStart{
-		Version:       toolcontract.ProgramVersion{ProgramID: run.root.Identity.ProgramID, ParentReceiptID: run.parentReceipt, RootExecutionID: run.root.Identity.ExecutionID, LanguageVersion: plan.Version, CatalogDigest: plan.CatalogDigest, SourceUnitID: "submitted", SourceDigest: plan.SourceDigest, SourceReference: sourceRef},
+		Version:       toolcontract.ProgramVersion{ProgramID: run.root.Identity.ProgramID, ParentReceiptID: run.parentReceipt, RootExecutionID: run.root.Identity.ExecutionID, LanguageVersion: plan.Version, CatalogDigest: plan.CatalogDigest, SourceUnitID: commandprogram.SubmittedSourceUnit, SourceDigest: plan.SourceDigest, SourceReference: sourceRef},
 		PlanReference: sourceRef, SourceExact: !redacted, SyntaxValidated: true,
-		Sources: []toolcontract.ProgramSource{{UnitID: "submitted", Pin: toolcontract.SourcePin{SourceID: "submitted", Revision: plan.SourceDigest, Representation: toolcontract.UTF8SourceBytes, SHA256: plan.SourceDigest, EndByte: int64(len(run.source))}, DetailReference: sourceRef}},
+		Sources: []toolcontract.ProgramSource{{UnitID: commandprogram.SubmittedSourceUnit, Pin: toolcontract.SourcePin{SourceID: commandprogram.SubmittedSourceUnit, Revision: plan.SourceDigest, Representation: toolcontract.UTF8SourceBytes, SHA256: plan.SourceDigest, EndByte: int64(len(run.source))}, DetailReference: sourceRef}},
 		Nodes:   nodes,
 	}
 	if err := errors.Join(outputs.BeginProgram(ctx, start, spill, redacted), spill.Close()); err != nil {
@@ -986,7 +995,7 @@ func (r *programRun) nativeArguments(base map[string]any, contract toolcontract.
 }
 
 func (r *programRun) sourceText(unitID string) string {
-	if unitID == "" || unitID == "submitted" {
+	if unitID == "" || unitID == commandprogram.SubmittedSourceUnit {
 		return r.source
 	}
 	r.sourcesMu.RLock()

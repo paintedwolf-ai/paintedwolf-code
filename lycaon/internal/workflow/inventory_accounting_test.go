@@ -4,29 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
-	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/configlayout"
-	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/prompts"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
-	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolschema"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
-	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -198,10 +184,9 @@ func TestAccountingFollowsTheReadersInventory(t *testing.T) {
 	}
 }
 
-// With 65 unaccounted groups, the refusal reports omitted rows and omitted ids
-// via real host next-steps, and following the advised scan_query accounting and
-// groups calls finds the 65th group id and its full row.
-func TestSubmitVerdictInventoryUnaccountedLookupFinds65thGroup(t *testing.T) {
+// The scan lists that an inventory refusal points to show every group, also one
+// that the refusal had no room for.
+func TestTheScanListsShowEveryUnaccountedGroup(t *testing.T) {
 	mgr, run, dir := startInventoryReview(t)
 	const total = 65
 	findings := make([]api.SecurityFinding, 0, total)
@@ -221,47 +206,6 @@ func TestSubmitVerdictInventoryUnaccountedLookupFinds65thGroup(t *testing.T) {
 	if len(groups) != total {
 		t.Fatalf("inventory groups = %d, want %d", len(groups), total)
 	}
-	schemas, err := toolschema.LoadSchemaDir(filepath.Join(configlayout.FindModuleRoot(), "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
-	testutil.FailErr(t, "load shipped tool schemas", err)
-	verdictReg, err := tools.NewCatalogRegistry(schemas)
-	testutil.FailErr(t, "build catalog registry", err)
-	testutil.FailErr(t, "register verdict", workflowreview.RegisterSubmitVerdictTool(verdictReg, mgr.Verdicts))
-	_, submitErr := verdictReg.Run(t.Context(), "submit_verdict", map[string]any{
-		"verdict": map[string]any{"verdict": "SELECTED", "claims": []any{}, "set_asides": []any{}},
-	}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{Agent: "coordinator", SessionID: run.SessionID},
-		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}}, ActiveRootID: "r1"},
-	})
-	reject := toolrejection.AsToolReject(submitErr)
-	if reject == nil || reject.Code != policycode.SubmitVerdictInventoryUnaccounted {
-		t.Fatalf("submit_verdict err = %v, want SubmitVerdictInventoryUnaccounted", submitErr)
-	}
-	details := reject.Data
-	listedIDs, _ := details["unaccounted_group_ids"].([]string)
-	if len(listedIDs) != 64 || details["unaccounted_omitted"] != 1 || details["unaccounted_groups_omitted"] != 41 {
-		t.Fatalf("unexpected bounds: ids=%d omitted=%v rows_omitted=%v", len(listedIDs), details["unaccounted_omitted"], details["unaccounted_groups_omitted"])
-	}
 	omittedGroup := groups[64]
 
-	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
-	hints, err := guidance.LoadHintConfigStock()
-	testutil.FailErr(t, "load stock hints", err)
-	loader, err := oar.NewLoader(filepath.Join("..", "..", "..", "schemas"))
-	testutil.FailErr(t, "oar.NewLoader", err)
-	rs, err := loader.LoadEffectivePolicy()
-	testutil.FailErr(t, "LoadEffectivePolicy", err)
-
-	data := maps.Clone(details)
-	data["rejection_code"] = reject.Code.String()
-	data["rejection_reason"] = details["reason"]
-	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"scan_query"}))
-	rendered := guidance.EnvelopeHintMessage(ctx, hints, tools.HintNextStepsResolver(rs), policycode.SubmitVerdictInventoryUnaccounted.String(), data)
-	if strings.Contains(rendered, "Account for exactly the listed ids") {
-		t.Fatalf("refusal must not say 'Account for exactly the listed ids' when ids are omitted:\n%s", rendered)
-	}
-	for _, want := range []string{"41 rows omitted", `view="accounting"`, `view="groups"`, "scan_ids"} {
-		if !strings.Contains(rendered, want) {
-			t.Fatalf("refusal missing %q:\n%s", want, rendered)
-		}
-	}
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/events"
@@ -19,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -235,11 +235,7 @@ func TestRecoveredWaitFailureOnDamagedStateRoutesWithDurableProjectOnFaultedSess
 	var resumes atomic.Int32
 	fresh := loopwake.NewLoopEngine()
 	reports := workeroutcomes.WaitReports{RecoveryRequired: "repair required"}
-	err = loopwake.RegisterWaitTool(tools.NewDefaultRegistry(), fresh.Subscriptions, loopwake.WaitToolDeps{
-		Store: awaitDB, WaitReports: reports, RuntimeContext: t.Context(),
-		WorkerKnown: func(context.Context, string, string) (bool, error) { return false, nil },
-	})
-	testutil.FailErr(t, "register wait", err)
+	fresh.Subscriptions.Connect(loopwake.WaitDeps{Store: awaitDB, WaitReports: reports})
 	fresh.SetDeps(loopwake.LoopDeps{
 		GetSession: st.Sessions.Get,
 		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {

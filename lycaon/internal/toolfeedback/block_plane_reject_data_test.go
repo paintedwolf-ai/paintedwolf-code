@@ -2,14 +2,15 @@ package toolfeedback
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/testutil/testpath"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -206,41 +207,6 @@ func TestArgumentCheckFactsExcludeOperationalFailures(t *testing.T) {
 	err := bp.RejectFromObservation(t.Context(), oar.AnchorToolRejected, "http_request", "implement", nil, operational)
 	if err == nil || toolrejection.AsToolReject(err) != operational || !strings.Contains(err.Error(), "response transfer interrupted") {
 		t.Fatalf("lost operational diagnostics or typed cause: %v", err)
-	}
-}
-
-func TestRecallRejectionsRenderRecoveryForTheActualField(t *testing.T) {
-	bp := stockBlockPlane(t)
-	for _, tc := range []struct {
-		name   string
-		code   policycode.Code
-		field  string
-		want   string
-		absent string
-	}{
-		{"time", policycode.RecallQueryInvalid, "after", "time filter", "Correct the reported field"},
-		{"unknown query", policycode.RecallQueryInvalid, "mystery", "current filter fields", "is a time filter"},
-		{"history bounds", policycode.RecallHistoryInvalid, "history.after_ord", "no ordinal bound is needed", "time filter"},
-		{"body identity", policycode.RecallHistoryInvalid, "history.message_id", "returned message_id", "Use a positive through_ord"},
-		{"mixed scope", policycode.RecallHistoryInvalid, "history", "omit query and widen", "widen: project"},
-		{"literal search", policycode.RecallHistoryInvalid, "history.search", "at most eight literal terms", "time filter"},
-		{"fallback", policycode.RecallHistoryInvalid, "", "rejected history arguments", "Correct  using"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			facts := map[string]any{"field": tc.field, "reason": "invalid request", "recall_allowed_fields": []string{"after", "handle", "path"}}
-			flag := map[string]string{"after": "recall_query_time_invalid", "history.after_ord": "recall_history_bounds_invalid", "history.message_id": "recall_history_body_missing", "history": "recall_history_mode_invalid", "history.search": "recall_history_search_invalid"}[tc.field]
-			if flag != "" {
-				facts[flag] = true
-			}
-			reject := bp.RejectFromObservation(t.Context(), oar.AnchorToolRejected, "recall", "coordinator", nil, &toolrejection.ToolReject{Code: tc.code, Data: facts})
-			if reject == nil {
-				t.Fatal("recall rejection was lost")
-			}
-			text := reject.Error()
-			if !strings.Contains(text, tc.want) || strings.Contains(text, tc.absent) || !strings.Contains(text, "Code: "+tc.code.String()) {
-				t.Fatalf("incorrect contextual recovery: %s", text)
-			}
-		})
 	}
 }
 

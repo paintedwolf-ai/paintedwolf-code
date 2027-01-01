@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -20,18 +21,14 @@ func TestRunsThatEndedUnrecordedAreToldFromTheirPrograms(t *testing.T) {
 	storeDB := testdbfixture.OpenPath(t, dbPath)
 
 	testdbseed.InsertWorkflowRun(t, storeDB, "run-1", "sess-1", testdbseed.DefaultProjectID)
-	store := progress.NewSQLStore(storeDB)
+	store := progresstest.Over(storeDB, progress.NewSQLStore(storeDB))
 	bindings := invocation.NewSQLRecorder(storeDB).VerificationBindings()
 
-	mut, err := progress.PrepareMutation(map[string]any{
-		"add": []any{map[string]any{"label": "Full gate"}},
-		"objective": map[string]any{
-			"artifact":  map[string]any{"kind": "source_tree", "identity": "root-digest", "version": "rev-1"},
-			"predicate": map[string]any{"kind": "suite", "checker": "go test -json ./...", "selector": "pkg", "expected": "pass"},
-		},
-	})
-	testutil.FailErr(t, "prepare objective", err)
-	added, err := store.Apply(t.Context(), "sess-1", mut, progress.ApplyOptions{TurnID: "turn-1"})
+	mut := progresstest.Edit{Add: []progresstest.Item{{Label: "Full gate", Objective: &progress.ObjectiveSpec{
+		Artifact:  progress.VerificationArtifact{Kind: "source_tree", Identity: "root-digest", Version: "rev-1"},
+		Predicate: progress.VerificationPredicate{Kind: "suite", Checker: "go test -json ./...", Selector: "pkg", Expected: "pass"},
+	}}}}
+	added, err := store.Apply(t.Context(), "sess-1", mut, progresstest.Turn{ID: "turn-1"})
 	testutil.FailErr(t, "apply objective", err)
 	obj := added.Snapshot.Rows[0].Verification.Objective
 	declared := added.Snapshot.Rows[0].Verification.DeclaredAt
@@ -41,9 +38,7 @@ func TestRunsThatEndedUnrecordedAreToldFromTheirPrograms(t *testing.T) {
 		ReceiptID: "unrelated-earlier-child", CheckID: 1, Objective: obj, Method: "child_exit",
 		Selector: "pkg", Observed: "1", Executed: true,
 	}
-	_, err = store.Apply(t.Context(), "sess-1", progress.Mutation{}, progress.ApplyOptions{
-		CurrentArtifact: obj.Artifact, Observation: &priorFail,
-	})
+	_, err = store.See(t.Context(), "sess-1", progress.Observed{Artifact: obj.Artifact, Observation: priorFail})
 	testutil.FailErr(t, "seed unrelated earlier failure", err)
 
 	// Simulate interrupted writes: three terminal invocation_programs rows

@@ -93,29 +93,6 @@ func TestSomeNonIsolatedProfileKeepsEveryGitTool(t *testing.T) {
 		"history and revision recovery are unreachable", gitTools)
 }
 
-// source_history keeps change history available to every isolated profile that
-// may write anywhere in the source tree. A profile whose writes are confined by
-// write globs (a plan writer) edits no source and runs without it by design.
-func TestIsolatedImplementerKeepsSourceHistory(t *testing.T) {
-	t.Parallel()
-	profiles := toolProfilesByID(t)
-	isolated := isolatedLegProfiles(t)
-	checked := 0
-	for _, profileID := range sortedProfileIDs(isolated) {
-		profile, ok := profiles[profileID]
-		if !ok || !prompts.ToolProfileMutationCapable(profile) || len(profile.WriteGlobs) > 0 {
-			continue
-		}
-		checked++
-		if !profile.ToolAllowed("source_history") {
-			t.Errorf("%s runs isolated on profile %q without source_history", isolated[profileID], profileID)
-		}
-	}
-	if checked == 0 {
-		t.Fatal("no isolated profile writes the source tree")
-	}
-}
-
 // isolatedLegProfiles derives profiles from worker and topology isolation.
 func isolatedLegProfiles(t *testing.T) map[string]string {
 	t.Helper()
@@ -180,9 +157,6 @@ func manifestGitTools(t *testing.T) []string {
 	group := append(cfg.Group("git"), cfg.OperationGroup("git")...)
 	if len(group) == 0 {
 		t.Fatal("native.git group is empty — this test would assert nothing")
-	}
-	if slices.Contains(group, "source_history") {
-		t.Fatal("source_history joined the git group; it reads the host ledger, not a repository")
 	}
 	return group
 }

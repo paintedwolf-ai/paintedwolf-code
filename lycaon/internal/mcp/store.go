@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -10,10 +9,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/catalogruntime"
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
-	"gopkg.in/yaml.v3"
 )
 
 const mcpFileMode = 0o600
@@ -42,7 +41,7 @@ func projectMCPPath(projectDir string) string {
 	return settingsoverlay.ProjectOverlayPath(projectDir, settingsoverlay.BasenameMCP)
 }
 
-// LoadUserMCPConfig reads a user or project MCP overlay file.
+// LoadUserMCPConfig reads the device MCP overlay.
 // Missing file or empty path → empty config. Duplicate ids → DuplicateIDError.
 func LoadUserMCPConfig(path string) (*UserMCPConfig, error) {
 	if strings.TrimSpace(path) == "" {
@@ -58,18 +57,14 @@ func LoadUserMCPConfig(path string) (*UserMCPConfig, error) {
 	return parseUserMCPConfig(data)
 }
 
-// LoadUserMCPConfigLocked reads an overlay under the catalog transaction lock.
-// Readers observe only committed contents.
-func LoadUserMCPConfigLocked(ctx context.Context, lockRoot, path string) (*UserMCPConfig, error) {
-	if strings.TrimSpace(path) == "" {
+// loadOverlay is called with the catalog lock held.
+func loadOverlay(loc fseffect.Location) (*UserMCPConfig, error) {
+	data, err := fseffect.ReadRegular(loc)
+	if errors.Is(err, os.ErrNotExist) {
 		return &UserMCPConfig{}, nil
 	}
-	data, existed, err := catalogruntime.ReadFile(ctx, lockRoot, path)
 	if err != nil {
 		return nil, err
-	}
-	if !existed {
-		return &UserMCPConfig{}, nil
 	}
 	return parseUserMCPConfig(data)
 }
@@ -147,16 +142,18 @@ func dereferenceYAMLNode(node *yaml.Node) *yaml.Node {
 	return node
 }
 
-func saveUserMCPConfig(path string, cfg UserMCPConfig) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+func saveUserMCPConfig(path fseffect.Location, cfg UserMCPConfig) error {
+	if filepath.Base(path.Rel) == path.Rel {
+		if err := os.MkdirAll(path.Root, 0o700); err != nil {
+			return err
+		}
 	}
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
 		return err
 	}
 	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.PathLocation(path),
+		Location: path,
 		Source:   bytes.NewReader(data),
 		Mode:     mcpFileMode,
 		DirMode:  0o700,
@@ -182,15 +179,15 @@ func ProfilesForProvider(distro *DistroMCPConfig, providerID string) []string {
 	return out
 }
 
-func setProviderEnabled(path, providerID string, enabled bool) error {
+func setProviderEnabled(path fseffect.Location, providerID string, enabled bool) error {
 	return patchProviderOverlay(path, providerID, func(ov *MCPProviderOverlay) {
 		e := enabled
 		ov.Enabled = &e
 	})
 }
 
-func patchProviderOverlay(path, providerID string, mut func(*MCPProviderOverlay)) error {
-	cfg, err := LoadUserMCPConfig(path)
+func patchProviderOverlay(path fseffect.Location, providerID string, mut func(*MCPProviderOverlay)) error {
+	cfg, err := loadOverlay(path)
 	if err != nil {
 		return err
 	}
@@ -245,9 +242,9 @@ func removeProviderOverlayRow(cfg *UserMCPConfig, providerID string) {
 	cfg.Providers = next
 }
 
-func writeOrRemoveUserMCPConfig(path string, cfg UserMCPConfig) error {
+func writeOrRemoveUserMCPConfig(path fseffect.Location, cfg UserMCPConfig) error {
 	if len(cfg.Providers) == 0 {
-		if _, err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: fseffect.PathLocation(path)}); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if _, err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: path}); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		return nil

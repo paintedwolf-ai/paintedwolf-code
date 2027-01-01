@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -166,7 +168,7 @@ func (p *EnginePort) WaitQuery(ctx context.Context, parsed queryengine.ParsedBui
 	}
 	res, err := awaitFire(ctx, offers, func() (WaitResult, bool, error) {
 		return p.reserve(ctx, handle)
-	}, p.tellUnknown(handle, unknown), execWait, capDuration, fmt.Sprintf("wait %q %q", parsed.Database, parsed.SQL))
+	}, p.beginWait(handle, unknown, fmt.Sprintf("wait %q %q", parsed.Database, parsed.SQL)), execWait, capDuration)
 	// Nobody else can receive from this watch. It has ended already when its
 	// condition was met, and a notice such as a changed basis leaves it live. A
 	// fire offered as the wait ended has no reader.
@@ -208,16 +210,22 @@ func (p *EnginePort) WaitHandle(ctx context.Context, handle string, execWait *co
 			return WaitResult{}, false, waitHandleFailure(ctx, handle, err)
 		}
 		return p.reserve(ctx, handle)
-	}, p.tellUnknown(handle, unknown), execWait, capDuration, "wait "+handle)
+	}, p.beginWait(handle, unknown, "wait "+handle), execWait, capDuration)
 }
 
-// tellUnknown returns what a wait does before it blocks: it says why the query
-// of handle has no answer, when it has none.
-func (p *EnginePort) tellUnknown(handle string, unknown Unknown) func() {
-	return func() {
+// beginWait returns what a wait does before it blocks: it says why the query of
+// handle has no answer, when it has none, and returns what the wait is on.
+func (p *EnginePort) beginWait(handle string, unknown Unknown, statement string) func() commandprogram.WaitState {
+	return func() commandprogram.WaitState {
 		if undecided := p.Engine.Undecided(handle); undecided != nil && unknown != nil {
 			unknown(*undecided)
 		}
+		state := commandprogram.WaitState{Statement: statement, Records: true}
+		for relation, kinds := range p.Engine.Reads(handle) {
+			state.Relations = append(state.Relations, relation)
+			state.Workers = state.Workers || recordrelations.AboutWorkers(relation, kinds)
+		}
+		return state
 	}
 }
 
@@ -327,33 +335,35 @@ func (p *EnginePort) taken(ctx context.Context, handle string, route queryengine
 		return p.Arbiter.LeaveWithJob(ctx, fire.ID, job)
 	}}
 	res := WaitResult{Envelope: &fire.Envelope, Output: output, fire: shown, shown: p.Shown}
-	if fire.Envelope.Reason == queryengine.DeliveryTerminal && fire.Envelope.TerminalReason != queryengine.TerminalCompleted {
-		res.Status = 1
+	if end := fire.Envelope.TerminalReason; fire.Envelope.Reason == queryengine.DeliveryTerminal && end != queryengine.TerminalCompleted {
+		// Reading on to the end of something succeeds, as it does for a file.
+		if end != queryengine.TerminalSourceEnded || fire.Envelope.Mode != sqlshape.ModeOccurrence {
+			res.Status = 1
+		}
 	}
 	return res, true, nil
 }
 
 // awaitFire returns what take reserves, now or after a later offer. It calls
-// blocked once before it waits for one.
+// begin once before it waits for one.
 func awaitFire(
 	ctx context.Context,
 	offers <-chan struct{},
 	take func() (WaitResult, bool, error),
-	blocked func(),
+	begin func() commandprogram.WaitState,
 	execWait *commandprogram.ExecutionWait,
 	capDuration time.Duration,
-	statement string,
 ) (WaitResult, error) {
 	if res, ok, err := take(); ok || err != nil {
 		return res, err
 	}
-	blocked()
+	state := begin()
 	limited, release := ctx, func() bool { return false }
 	if capDuration > 0 {
-		limited, release = execWait.Expire(ctx, execWait.Now().Add(capDuration), statement)
+		limited, release = execWait.Expire(ctx, execWait.Now().Add(capDuration), state.Statement)
 	}
 	defer release()
-	unblock, err := execWait.Block(ctx, commandprogram.WaitState{Statement: statement})
+	unblock, err := execWait.Block(ctx, state)
 	if err != nil {
 		return WaitResult{}, err
 	}

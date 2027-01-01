@@ -3,100 +3,26 @@ package loopwake
 import (
 	"context"
 	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"sync/atomic"
+	"testing"
+	"time"
+
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
-	"net"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"reflect"
-	"strconv"
-	"sync/atomic"
-	"testing"
-	"time"
 )
-
-func TestParseReadinessConditions(t *testing.T) {
-	subscription, err := resolveConditions([]any{
-		map[string]any{"kind": "http_ready", "url": "https://example.test/health", "method": "head", "status_min": 204, "status_max": 299},
-		map[string]any{"kind": "port_ready", "host": "localhost", "port": 8080},
-	})
-	if err != nil {
-		t.Fatalf("resolve readiness conditions: %v", err)
-	}
-	if len(subscription.Conditions) != 2 || subscription.Conditions[0].Method != "HEAD" || subscription.Conditions[0].StatusMin != 204 || subscription.Conditions[0].StatusMax != 299 ||
-		subscription.Conditions[1].Host != "localhost" || subscription.Conditions[1].Port != 8080 {
-		t.Fatalf("conditions = %+v", subscription.Conditions)
-	}
-	if !hasWaitTrigger(subscription.Triggers, WaitTriggerTimer) || !hasWaitTrigger(subscription.Triggers, WaitTriggerHTTPReady) || !hasWaitTrigger(subscription.Triggers, WaitTriggerPortReady) {
-		t.Fatalf("triggers = %v", subscription.Triggers)
-	}
-}
-
-func TestParseReadinessConditionsRejectsUnsafeShapes(t *testing.T) {
-	cases := []any{
-		[]any{map[string]any{"kind": "http_ready", "url": "file:///tmp/ready"}},
-		[]any{map[string]any{"kind": "http_ready", "url": "https://example.test/health#fragment"}},
-		[]any{map[string]any{"kind": "http_ready", "url": "https://example.test", "status_min": 500, "status_max": 200}},
-		[]any{map[string]any{"kind": "http_ready", "url": "https://example.test:8080", "port": 443}},
-		[]any{map[string]any{"kind": "port_ready", "host": "localhost:8080", "port": 8080}},
-		[]any{map[string]any{"kind": "port_ready", "host": "localhost"}},
-		[]any{map[string]any{"kind": "next_worker_done", "url": "https://example.test"}},
-	}
-	for _, raw := range cases {
-		if _, err := resolveConditions(raw); err == nil {
-			t.Fatalf("unsafe condition accepted: %#v", raw)
-		}
-	}
-}
-
-func TestParseReadinessConditions_HTTPReadyPort(t *testing.T) {
-	matching := []any{map[string]any{"kind": "http_ready", "url": "http://127.0.0.1:8765/healthz", "port": 8765}}
-	sub, err := resolveConditions(matching)
-	if err != nil {
-		t.Fatalf("expected valid condition with matching port: %v", err)
-	}
-	if len(sub.Conditions) != 1 || sub.Conditions[0].URL != "http://127.0.0.1:8765/healthz" {
-		t.Fatalf("unexpected conds: %+v", sub.Conditions)
-	}
-
-	implicit := []any{map[string]any{"kind": "http_ready", "url": "http://127.0.0.1/healthz", "port": 8765}}
-	subImplicit, err := resolveConditions(implicit)
-	if err != nil {
-		t.Fatalf("expected valid condition with inferred port: %v", err)
-	}
-	if len(subImplicit.Conditions) != 1 || subImplicit.Conditions[0].URL != "http://127.0.0.1:8765/healthz" {
-		t.Fatalf("unexpected conds: %+v", subImplicit.Conditions)
-	}
-}
-
-func TestValidateProfileConditionsUsesRoleContract(t *testing.T) {
-	profiles := map[string]map[string]bool{
-		"implement":       {"process_done": true, "http_ready": true, "port_ready": true},
-		"worker_readonly": {"http_ready": true, "port_ready": true},
-	}
-	if err := validateProfileConditions("implement", []awaitstore.Condition{{Kind: "process_done"}}, profiles); err != nil {
-		t.Fatalf("implement process_done: %v", err)
-	}
-	err := validateProfileConditions("worker_readonly", []awaitstore.Condition{{Kind: "process_done"}}, profiles)
-	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != policycode.WaitConditionNotAllowed {
-		t.Fatalf("error = %v, want WAIT_CONDITION_NOT_ALLOWED", err)
-	}
-	if !reflect.DeepEqual(reject.Data["wait_allowed_conditions"], []string{"http_ready", "port_ready"}) {
-		t.Fatalf("active allowed conditions lost: %v", reject.Data)
-	}
-}
 
 func TestReadinessChecksRequireExactLoopbackAuthority(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

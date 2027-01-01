@@ -1,13 +1,14 @@
 package security
 
 import (
-	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"

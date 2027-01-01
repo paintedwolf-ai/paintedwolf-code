@@ -20,14 +20,8 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/skills"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolschema"
-	"github.com/lycaon/lycaon/internal/watch"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
-	"github.com/lycaon/lycaon/test/contract/internal/toolfixture"
 )
 
 func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
@@ -42,8 +36,8 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 	// 1. Coordinator surface placement matrix (with and without folders).
 	planWithFolder, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 1)
 	contractcheck.FailErr(t, "compile implement_investigate with folder", err)
-	if !slices.Contains(planWithFolder.ImmediateNames(), "watch") || !slices.Contains(planWithFolder.ImmediateNames(), "watch_control") {
-		t.Fatalf("implement_investigate must offer watch with its control before any watch is live, got immediate=%v", planWithFolder.ImmediateNames())
+	if !slices.Contains(planWithFolder.ImmediateNames(), "command") {
+		t.Fatalf("implement_investigate must offer command, got immediate=%v", planWithFolder.ImmediateNames())
 	}
 	planNoFolder, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 0)
 	contractcheck.FailErr(t, "compile implement_investigate no folder", err)
@@ -51,31 +45,21 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 		t.Fatalf("0-folder surface must omit command: immediate=%v deferred=%v", planNoFolder.ImmediateNames(), planNoFolder.DeferredNames())
 	}
 
-	// Verify locked web_research worker profile excludes watch and watch_control.
-	for _, prof := range profiles {
-		if prof.ID == "web_research" {
-			if prof.Tools["watch"] || prof.Tools["watch_control"] {
-				t.Fatalf("locked web_research profile must not include watch tools: %+v", prof.Tools)
-			}
-		}
-	}
-
-	// 2. Render command-jobs, process-finished, process-refused, and bundled skills with watch offered vs absent.
+	// 2. Render command-jobs, process-finished, process-refused, and bundled skills for each kind of reader.
 	roots := []projectroot.RootRef{{ID: "r1", Label: "repo", Path: "/workspace/repo", IsPrimary: true}}
 	for _, tc := range []struct {
 		name      string
 		profileID string
 		surfaceID string
-		wantWatch bool
 	}{
-		{name: "coordinator_investigate", profileID: prompts.CoordinatorProfileID, surfaceID: "implement_investigate", wantWatch: true},
-		{name: "coordinator_orchestrate", profileID: prompts.CoordinatorProfileID, surfaceID: "implement_routing", wantWatch: true},
-		{name: "worker_implement", profileID: "implement", wantWatch: true},
-		{name: "worker_web_research_restricted", profileID: "web_research", wantWatch: false},
+		{name: "coordinator_investigate", profileID: prompts.CoordinatorProfileID, surfaceID: "implement_investigate"},
+		{name: "coordinator_orchestrate", profileID: prompts.CoordinatorProfileID, surfaceID: "implement_routing"},
+		{name: "worker_implement", profileID: "implement"},
+		{name: "worker_web_research_restricted", profileID: "web_research"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reader, rErr := prompts.NewReader(prompts.HostFacts{
-				Profiles:  profiles,
+				Profiles:  sandbox.ProfilesFor(profiles, len(roots) > 0),
 				RootCount: len(roots),
 				HasGit:    true,
 				WebSearch: true,
@@ -88,29 +72,14 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 			prompts.MergeWorkspaceRootsVars(baseVars, roots, "r1")
 			vars, vErr := prompts.Vars(reader, baseVars)
 			contractcheck.FailErr(t, "merge vars", vErr)
-			if got, _ := vars["profile_has_watch"].(bool); got != tc.wantWatch {
-				t.Fatalf("profile_has_watch = %v, want %v", got, tc.wantWatch)
-			}
-
 			now := time.Now().UTC()
 			jobs := []bgprocess.JobSnapshot{{
 				Handle: "cmd-1", Mode: bgprocess.JobModeBackground, OriginTool: "command",
-				StartedAt: now.Add(-3 * time.Second), WatchHandle: "watch-1",
+				StartedAt: now.Add(-3 * time.Second),
 			}}
-			waitSchema := reader.ProjectedSchema("wait")
-			jobsRendered := inject.RenderCommandJobsBlock(t.Context(), renderer, reader, waitSchema, "sess-1", jobs, now, tc.surfaceID)
-			if !strings.Contains(jobsRendered, "handle=cmd-1") || !strings.Contains(jobsRendered, "watch=watch-1") {
-				t.Fatalf("missing watched job ledger row:\n%s", jobsRendered)
-			}
-			wantWait := slices.Contains(reader.Offered(), "wait") &&
-				toolschema.SchemaAcceptsField(waitSchema, "until_complete") &&
-				toolschema.SchemaAcceptsField(waitSchema, "conditions.handles") &&
-				toolschema.SchemaAcceptsEnumValue(waitSchema, "conditions.kind", "watch_match")
-			if got := strings.Contains(jobsRendered, "watch_match"); got != wantWait {
-				t.Fatalf("watch_match guidance = %t, projected offer = %t:\n%s", got, wantWait, jobsRendered)
-			}
-			if got, want := strings.Contains(jobsRendered, "watch_control"), slices.Contains(reader.Offered(), "watch_control"); got != want {
-				t.Fatalf("watch_control guidance = %t, projected offer = %t:\n%s", got, want, jobsRendered)
+			jobsRendered := inject.RenderCommandJobsBlock(t.Context(), renderer, reader, "sess-1", jobs, now, tc.surfaceID)
+			if !strings.Contains(jobsRendered, "handle=cmd-1") {
+				t.Fatalf("missing job ledger row:\n%s", jobsRendered)
 			}
 
 			vars["command_completion"], vars["commands_finished"] = "handle=cmd-1 exit_code=0", true
@@ -153,56 +122,7 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 		t.Fatalf("android reference must retain sys.boot_completed readiness requirement")
 	}
 
-	// 3. Exercise normal and rejected watch calls plus OAR policy rules and host-turn closeout invariants.
-	sqlDB := testdbfixture.Open(t, "sw11-guidance.db")
-	testdbseed.InsertSession(t, sqlDB, "sess-1", testdbseed.DefaultProjectID)
-	watchStore := watch.NewStore(sqlDB, nil, watch.ProjectRootAuthority(sqlDB))
-	catReg := toolfixture.RegisterCatalogToolsForContract(t)
-	contractcheck.FailErr(t, "register watch tools", watch.RegisterWatchTools(catReg, watch.ToolDeps{
-		Store: watchStore,
-		ProfileConditions: map[string]map[string]bool{
-			"coordinator": {"timer": true, "file_change": true, "git_ref": true},
-			"implement":   {"timer": true, "file_change": true},
-		},
-		ProjectChat: func(_ context.Context, p string) bool { return p == testdbseed.DefaultProjectID },
-	}))
-	watchDef, ok := catReg.Definition("watch")
-	if !ok {
-		t.Fatal("missing watch tool in catalog registry")
-	}
-	okOut, err := watchDef.Handler(context.Background(), map[string]any{
-		"conditions": []any{map[string]any{"kind": "timer", "delay_ms": 60000}},
-	}, tools.ToolContext{
-		Source:   tools.InvocationSource{Roots: roots, ActiveRootID: "r1"},
-		Identity: tools.InvocationIdentity{Agent: "coordinator", ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-1", ToolCallID: "tc-ok"},
-	})
-	contractcheck.FailErr(t, "invoke normal watch tool", err)
-	if !strings.Contains(okOut, "When you need this result, pass this condition to wait.") {
-		t.Fatalf("watch receipt missing canonical wait hint: %s", okOut)
-	}
-
-	_, wakeErr := watchDef.Handler(context.Background(), map[string]any{
-		"conditions": []any{map[string]any{"kind": "timer", "delay_ms": 60000}},
-		"delivery":   "wake",
-	}, tools.ToolContext{
-		Source:   tools.InvocationSource{Roots: roots, ActiveRootID: "r1"},
-		Identity: tools.InvocationIdentity{Agent: "implement", WorkerJobID: "job-1", ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-1"},
-	})
-	if wakeErr == nil || !strings.Contains(wakeErr.Error(), "WATCH_WAKE_NOT_ALLOWED") {
-		t.Fatalf("expected WATCH_WAKE_NOT_ALLOWED, got %v", wakeErr)
-	}
-
-	_, draftErr := watchDef.Handler(context.Background(), map[string]any{
-		"conditions": []any{map[string]any{"kind": "timer", "delay_ms": 60000}},
-		"standing":   map[string]any{"name": "Worker draft", "prompt": "Disallowed on worker"},
-	}, tools.ToolContext{
-		Source:   tools.InvocationSource{Roots: roots, ActiveRootID: "r1"},
-		Identity: tools.InvocationIdentity{Agent: "implement", WorkerJobID: "job-1", ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-1"},
-	})
-	if draftErr == nil || !strings.Contains(draftErr.Error(), "WATCH_DRAFT_INVALID") {
-		t.Fatalf("expected WATCH_DRAFT_INVALID, got %v", draftErr)
-	}
-
+	// 3. OAR policy rules and host-turn closeout invariants.
 	// Verify all WATCH_* OAR policy rules load, every declared fact/function has a
 	// validated typed host binding, and conformance passes.
 	contractcheck.FailErr(t, "install bundled anchors", anchorcatalog.InstallBundled())
@@ -223,7 +143,6 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 		"WATCH_EXPIRY_INVALID",
 		"WATCH_HANDLE_UNKNOWN",
 		"WATCH_REPEAT_UNSUPPORTED",
-		"WATCH_TERMINAL",
 		"WATCH_WAKE_NOT_ALLOWED",
 		"COORDINATOR_HOST_TURN_REQUIRES_WAIT",
 	} {

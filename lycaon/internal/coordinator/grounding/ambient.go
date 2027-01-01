@@ -3,6 +3,7 @@ package coordgrounding
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/events"
@@ -75,9 +76,7 @@ func (g *SimpleAmbientGroundingGate) CheckTurn(_ context.Context, in AmbientGrou
 		}
 		return grounding.GroundingVerdict{OK: true}
 	}
-	if containsTool(in.LastTurnTools, "task") ||
-		containsTool(in.LastTurnTools, "instruct_worker") ||
-		containsTool(in.LastTurnTools, "wait") {
+	if startedRound(in.LastTurnTools) {
 		return grounding.GroundingVerdict{OK: true}
 	}
 	if ambientLedgerSatisfied(in.Jobs, in.SummaryTags) {
@@ -204,12 +203,17 @@ func (g *AmbientGroundingCoordinator) Reset(sessionID string) {
 	}
 }
 
+// startedRound reports whether a tool or a row of the turn gave a worker work.
+func startedRound(names []string) bool {
+	return slices.ContainsFunc(names, guidance.StartsWorkerRound)
+}
+
 // AfterPrompt runs post-turn escalation and ambient grounding checks.
 func (g *AmbientGroundingCoordinator) AfterPrompt(ctx context.Context, sessionID string, lastTools []string) error {
 	if g == nil || g.Gate == nil {
 		return nil
 	}
-	if containsTool(lastTools, "task") || containsTool(lastTools, "instruct_worker") {
+	if startedRound(lastTools) {
 		g.Reset(sessionID)
 	}
 	in, err := g.buildInput(ctx, sessionID, lastTools)

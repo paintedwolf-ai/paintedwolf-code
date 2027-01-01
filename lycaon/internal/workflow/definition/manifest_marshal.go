@@ -5,10 +5,11 @@ import (
 	"sort"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"gopkg.in/yaml.v3"
 )
 
 // MarshalManifestYAML serializes an effective manifest for session storage.
@@ -248,7 +249,7 @@ func contentReviewToYAML(review *PhaseContentReview) *contentReviewYAML {
 	if review == nil {
 		return nil
 	}
-	return &contentReviewYAML{Tools: append([]string(nil), review.Tools...), Paths: append([]string(nil), review.Paths...)}
+	return &contentReviewYAML{None: review.None, Tools: append([]string(nil), review.Tools...), Paths: append([]string(nil), review.Paths...)}
 }
 
 func manifestAgentYAML(m Manifest) []agentYAML {

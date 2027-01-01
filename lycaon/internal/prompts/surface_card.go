@@ -1,12 +1,6 @@
 package prompts
 
-import (
-	"strings"
-
-	"github.com/lycaon/lycaon/internal/toolcontract"
-)
-
-var surfaceCardDispatchTools = toolcontract.ClassMembers(toolcontract.ClassStartsWorkerRound)
+import "strings"
 
 // SurfaceCard is one surface's catalog row as the turn prompt reads it.
 type SurfaceCard struct {
@@ -42,12 +36,15 @@ type SurfaceReach struct {
 	ChangesFiles bool
 	// EveryPath says that the enforced write scope covers every project path.
 	EveryPath bool
+	// Dispatches says that the turn may start or instruct a worker.
+	Dispatches bool
 }
 
 // CoordinatorSurfaceCardVars derives what a turn may do. A missing label
 // suppresses the card even when tools are available.
-func CoordinatorSurfaceCardVars(card SurfaceCard, offered []string, reach SurfaceReach) SurfaceCardVars {
+func CoordinatorSurfaceCardVars(card SurfaceCard, reach SurfaceReach) SurfaceCardVars {
 	out := SurfaceCardVars{
+		MayDispatch:   reach.Dispatches,
 		Label:         strings.TrimSpace(card.Label),
 		Rule:          strings.TrimSpace(card.Rule),
 		PublishesText: card.PublishesText,
@@ -58,15 +55,5 @@ func CoordinatorSurfaceCardVars(card SurfaceCard, offered []string, reach Surfac
 	case reach.ChangesFiles:
 		out.Writes = StepWritesNamed
 	}
-	out.MayDispatch = anyPresent(surfaceCardDispatchTools, toolNameSet(offered))
 	return out
-}
-
-func anyPresent(names []string, set map[string]bool) bool {
-	for _, name := range names {
-		if set[name] {
-			return true
-		}
-	}
-	return false
 }

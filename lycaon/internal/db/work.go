@@ -7,15 +7,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode"
+
+	"modernc.org/sqlite"
 
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/workcount"
-	"modernc.org/sqlite"
 )
 
 // Work counts what store statements did: rows they changed, including rows
@@ -93,6 +96,40 @@ var processWork WorkTally
 
 // ProcessWork is the work of every store statement since the process started.
 func ProcessWork() Work { return processWork.Work() }
+
+// longHold is how long a write transaction lasts before other writers notice it.
+const longHold = 100 * time.Millisecond
+
+// holdTimes sums the long write transactions of the host store by the first
+// table each one wrote, which tells what the writers behind it waited for.
+type holdTimes struct {
+	mu      sync.Mutex
+	byTable map[string]time.Duration
+}
+
+var processHolds holdTimes
+
+func (h *holdTimes) note(table string, held time.Duration) {
+	if table == "" || held < longHold {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.byTable == nil {
+		h.byTable = map[string]time.Duration{}
+	}
+	h.byTable[table] += held
+}
+
+func (h *holdTimes) snapshot() map[string]time.Duration {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return maps.Clone(h.byTable)
+}
+
+// LongHolds is the total time of long write transactions since the process
+// started, by the first table each one wrote.
+func LongHolds() map[string]time.Duration { return processHolds.snapshot() }
 
 type workTallyKey struct{}
 
@@ -250,6 +287,9 @@ func (c workConnector) Connect(ctx context.Context) (driver.Conn, error) {
 			return
 		}
 		conn.changed++
+		if conn.firstWrite == "" {
+			conn.firstWrite = d.TableName
+		}
 		if conn.observe != nil || conn.revTracker != nil {
 			conn.writes = append(conn.writes, TableWrite{Table: d.TableName, Op: preUpdateOps[d.Op]})
 		}
@@ -293,6 +333,8 @@ type workConn struct {
 	unobservedWriteAborted bool
 	// writes are the open transaction's table writes, kept only when observed.
 	writes []TableWrite
+	// firstWrite is the first table the open transaction wrote.
+	firstWrite string
 	// places are where the open transaction's watched rows can be seen.
 	places       map[string]*touchedPlaces
 	placeColumns placeColumns
@@ -559,8 +601,8 @@ func (c *workConn) begin(ctx context.Context, opts driver.TxOptions) (*workTx, e
 	if err != nil {
 		return nil, err
 	}
-	c.inTx, c.settled, c.txTally = true, c.changed, contextTally(ctx)
-	return &workTx{inner: tx, conn: c, ctx: ctx}, nil
+	c.inTx, c.settled, c.txTally, c.firstWrite = true, c.changed, contextTally(ctx), ""
+	return &workTx{inner: tx, conn: c, ctx: ctx, began: time.Now()}, nil
 }
 
 // workTx ends the connection's transaction when Commit or Rollback returns. SQLite
@@ -569,6 +611,7 @@ type workTx struct {
 	inner driver.Tx
 	conn  *workConn
 	ctx   context.Context
+	began time.Time
 }
 
 func (t *workTx) Commit() error {
@@ -581,7 +624,13 @@ func (t *workTx) Rollback() error {
 	return t.inner.Rollback()
 }
 
-func (t *workTx) end() { t.conn.inTx, t.conn.txTally = false, nil }
+func (t *workTx) end() {
+	if !t.conn.inTx {
+		return
+	}
+	processHolds.note(t.conn.firstWrite, time.Since(t.began))
+	t.conn.inTx, t.conn.txTally = false, nil
+}
 
 func (c *workConn) Begin() (driver.Tx, error) {
 	return c.BeginTx(context.Background(), driver.TxOptions{})

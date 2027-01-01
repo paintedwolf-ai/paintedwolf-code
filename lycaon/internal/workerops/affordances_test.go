@@ -5,9 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -39,144 +37,6 @@ func admitAndSettleForWorker(t *testing.T, f *fixture, workerID, childID, jobID,
 	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-" + jobID}, workerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit "+jobID, err)
 	f.settle(t, jobID, legStatus, "")
-}
-
-func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-
-	t.Run("no workers yields empty affordances", func(t *testing.T) {
-		t.Parallel()
-		f := newFixture(t)
-		// Close the default fixture worker so the session has no active/reusable workers.
-		_, err := f.records.Close(ctx, f.coord, op("close-default"), f.workerID, "done")
-		testutil.FailErr(t, "close default", err)
-		aff, err := f.svc.Reader.SessionAffordances(ctx, f.coord, time.Time{})
-		testutil.FailErr(t, "affordances", err)
-		if got := aff.ToolNames(); len(got) != 0 {
-			t.Fatalf("empty session affordances = %v, want none", got)
-		}
-	})
-
-	t.Run("a worker keeps both tools through the request it ran in and no longer", func(t *testing.T) {
-		t.Parallel()
-		for _, leg := range []string{"complete", "partial", "blocked"} {
-			t.Run(leg, func(t *testing.T) {
-				t.Parallel()
-				f := newFixture(t)
-				before := time.Now().UTC().Add(-time.Second)
-				f.round(t, "job-1", leg, "")
-				_, err := f.records.AccountResult(ctx, f.coord, op("acct-1"), "result-job-1")
-				testutil.FailErr(t, "account", err)
-
-				current, err := f.svc.Reader.SessionAffordances(ctx, f.coord, before)
-				testutil.FailErr(t, "affordances in the same request", err)
-				if got := current.ToolNames(); !slices.Equal(got, []string{"instruct_worker", "worker_history"}) || current.ObservedRounds["surveyor"] != 1 {
-					t.Fatalf("same request offers %v with rounds %v", got, current.ObservedRounds)
-				}
-
-				later := time.Now().UTC().Add(time.Millisecond)
-				next, err := f.svc.Reader.SessionAffordances(ctx, f.coord, later)
-				testutil.FailErr(t, "affordances in the next request", err)
-				if got := next.ToolNames(); len(got) != 0 {
-					t.Fatalf("next request offers %v, want none", got)
-				}
-			})
-		}
-	})
-
-	// The host's advice names every worker that needs the coordinator, so the
-	// request must offer the tool that advice uses, whatever the user asked since.
-	t.Run("a worker that needs the coordinator can be instructed until its result is accounted", func(t *testing.T) {
-		t.Parallel()
-		later := time.Now().UTC().Add(time.Hour)
-		for ending, leg := range map[string]string{"no report": "", "blocked": "blocked", "partial": "partial"} {
-			for request, requestedAt := range map[string]time.Time{"unknown request": {}, "newer request": later} {
-				t.Run(ending+"/"+request, func(t *testing.T) {
-					t.Parallel()
-					f := newFixture(t)
-					f.round(t, "job-1", leg, "")
-					before, err := f.svc.Reader.SessionAffordances(ctx, f.coord, requestedAt)
-					testutil.FailErr(t, "affordances", err)
-					if !before.InstructWorker || !before.WorkerHistory {
-						t.Fatalf("unaccounted worker offers %v, want instruct_worker and worker_history", before.ToolNames())
-					}
-					_, err = f.records.AccountResult(ctx, f.coord, op("acct"), "result-job-1")
-					testutil.FailErr(t, "account", err)
-					after, err := f.svc.Reader.SessionAffordances(ctx, f.coord, requestedAt)
-					testutil.FailErr(t, "affordances after accounting", err)
-					if got := after.ToolNames(); len(got) != 0 {
-						t.Fatalf("accounted worker of an earlier request offers %v, want none", got)
-					}
-				})
-			}
-		}
-	})
-
-	t.Run("closed worker clears affordances and is excluded from observed rounds", func(t *testing.T) {
-		t.Parallel()
-		f := newFixture(t)
-		f.round(t, "job-1", "partial", "")
-		_, err := f.records.Close(ctx, f.coord, op("close-1"), f.workerID, "done")
-		testutil.FailErr(t, "close worker", err)
-
-		aff, err := f.svc.Reader.SessionAffordances(ctx, f.coord, time.Now().UTC().Add(-time.Hour))
-		testutil.FailErr(t, "closed affordances", err)
-		if got := aff.ToolNames(); len(got) != 0 || len(aff.ObservedRounds) != 0 {
-			t.Fatalf("closed worker affordances = %+v, want empty", aff)
-		}
-	})
-}
-
-func TestSessionAffordancesLiveWorkerControls(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-
-	t.Run("parked working worker includes wait and worker_cancel", func(t *testing.T) {
-		t.Parallel()
-		f := newFixture(t)
-		f.job(t, "job-1", api.WorkerStatusWaiting, "")
-		_, err := f.records.AdmitRound(ctx, f.coord, op("admit-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
-		testutil.FailErr(t, "admit", err)
-
-		aff, err := f.svc.Reader.SessionAffordances(ctx, f.coord, time.Time{})
-		testutil.FailErr(t, "parked affordances", err)
-		want := []string{"instruct_worker", "wait", "worker_cancel", "worker_history"}
-		if got := aff.ToolNames(); !slices.Equal(got, want) {
-			t.Fatalf("parked affordances = %v, want %v", got, want)
-		}
-	})
-
-	t.Run("asking worker includes answer_decision wait and worker_cancel", func(t *testing.T) {
-		t.Parallel()
-		f := newFixture(t)
-		f.job(t, "job-1", api.WorkerStatusHeld, "")
-		_, err := f.records.AdmitRound(ctx, f.coord, op("admit-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
-		testutil.FailErr(t, "admit", err)
-		f.dec["child"] = api.WorkerDecisionRequest{WorkerID: "job-1"}
-
-		aff, err := f.svc.Reader.SessionAffordances(ctx, f.coord, time.Time{})
-		testutil.FailErr(t, "asking affordances", err)
-		want := []string{"answer_decision", "wait", "worker_cancel", "worker_history"}
-		if got := aff.ToolNames(); !slices.Equal(got, want) {
-			t.Fatalf("asking affordances = %v, want %v", got, want)
-		}
-	})
-
-	t.Run("prerequisite held worker offers cancel and history but not wait or instruct", func(t *testing.T) {
-		t.Parallel()
-		f := newFixture(t)
-		f.waitingJob(t, "job-1")
-		_, err := f.records.AdmitRound(ctx, f.coord, op("admit-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
-		testutil.FailErr(t, "admit", err)
-
-		aff, err := f.svc.Reader.SessionAffordances(ctx, f.coord, time.Time{})
-		testutil.FailErr(t, "held affordances", err)
-		want := []string{"worker_cancel", "worker_history"}
-		if got := aff.ToolNames(); !slices.Equal(got, want) {
-			t.Fatalf("held affordances = %v, want %v", got, want)
-		}
-	})
 }
 
 func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t *testing.T) {
@@ -296,7 +156,7 @@ func TestInstructObservationContractEnforcesFailClosedAndPreservesDurableState(t
 
 	// 1. Legitimate newly created roundless worker (ordinal 0) is observed with
 	// ExpectedRound=0 and allowed to start round 1.
-	aff0, err := f.svc.Reader.SessionAffordances(ctx, f.coord, time.Time{})
+	aff0, err := f.svc.Reader.SessionAffordances(ctx, f.coord)
 	testutil.FailErr(t, "affordances roundless", err)
 	if got, ok := aff0.ObservedRounds["surveyor"]; !ok || got != 0 {
 		t.Fatalf("roundless worker ObservedRounds = %+v, want surveyor:0", aff0.ObservedRounds)
@@ -446,7 +306,7 @@ func TestInstructRefusalPrecedenceClosedStaleAndAbsent(t *testing.T) {
 	testutil.FailErr(t, "settle job-wait", err)
 	_, err = f.records.Close(ctx, f.coord, op("close-surveyor"), f.workerID, "withdrawn")
 	testutil.FailErr(t, "close surveyor", err)
-	aff, err := f.svc.Reader.SessionAffordances(ctx, f.coord, time.Time{})
+	aff, err := f.svc.Reader.SessionAffordances(ctx, f.coord)
 	testutil.FailErr(t, "affordances after close", err)
 	if _, observed := aff.ObservedRounds["surveyor"]; observed {
 		t.Fatalf("closed worker should be omitted from ObservedRounds: %+v", aff.ObservedRounds)

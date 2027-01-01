@@ -34,8 +34,8 @@ func TestProjectionBranchAndPropertyShapes(t *testing.T) {
 	}
 }
 
-func TestSharedNarrowingPrimitivesPreserveSourceSchemas(t *testing.T) {
-	waitRaw := map[string]any{
+func TestSchemaAcceptsEnumValueReadsArrayItems(t *testing.T) {
+	schema := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"timeout_ms": map[string]any{"type": "integer"},
@@ -50,40 +50,10 @@ func TestSharedNarrowingPrimitivesPreserveSourceSchemas(t *testing.T) {
 			},
 		},
 	}
-	narrowedWait := PruneWaitConditionSchema(waitRaw, []string{"http_ready"})
-	if !SchemaAcceptsField(narrowedWait, "conditions.kind") {
-		t.Fatal("expected narrowed wait to retain conditions.kind")
-	}
-	timerOnlyWait := PruneWaitConditionSchema(waitRaw, nil)
-	if SchemaAcceptsField(timerOnlyWait, "conditions") {
-		t.Fatal("timer-only wait schema retained conditions")
-	}
-
-	askRaw := map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"prompt":        map[string]any{"type": "string"},
-			"response_type": map[string]any{"type": "string", "enum": []any{"text", "single_choice", "multi_choice", "secret"}},
-			"secret":        map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}}},
-		},
-	}
-	narrowedAsk := PruneAskUserSchema(askRaw)
-	if SchemaAcceptsField(narrowedAsk, "secret") || !SchemaAcceptsField(askRaw, "secret") {
-		t.Fatalf("PruneAskUserSchema mismatch: narrowed=%v raw=%v", narrowedAsk, askRaw)
-	}
-	rt := narrowedAsk["properties"].(map[string]any)["response_type"].(map[string]any)
-	if !reflect.DeepEqual(rt["enum"], []any{"text", "single_choice", "multi_choice"}) {
-		t.Fatalf("ask_user response_type enum = %v", rt["enum"])
-	}
-	if !SchemaAcceptsEnumValue(askRaw, "response_type", "secret") || SchemaAcceptsEnumValue(narrowedAsk, "response_type", "secret") {
-		t.Fatalf("SchemaAcceptsEnumValue secret mismatch: raw=%t narrowed=%t",
-			SchemaAcceptsEnumValue(askRaw, "response_type", "secret"),
-			SchemaAcceptsEnumValue(narrowedAsk, "response_type", "secret"))
-	}
-	if !SchemaAcceptsEnumValue(narrowedWait, "conditions.kind", "http_ready") || SchemaAcceptsEnumValue(narrowedWait, "conditions.kind", "port_ready") {
+	if !SchemaAcceptsField(schema, "conditions.kind") || !SchemaAcceptsEnumValue(schema, "conditions.kind", "http_ready") || SchemaAcceptsEnumValue(schema, "conditions.kind", "undeclared") {
 		t.Fatal("SchemaAcceptsEnumValue failed on nested array items enum")
 	}
-	if SchemaAcceptsEnumValue(nil, "response_type", "secret") || SchemaAcceptsEnumValue(askRaw, "missing_field", "secret") {
+	if SchemaAcceptsEnumValue(nil, "conditions.kind", "http_ready") || SchemaAcceptsEnumValue(schema, "missing_field", "http_ready") {
 		t.Fatal("SchemaAcceptsEnumValue accepted nil schema or missing field")
 	}
 }

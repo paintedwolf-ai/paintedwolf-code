@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -230,7 +231,7 @@ func TestWH08OwnerRetirementAndExpiryPublishOnce(t *testing.T) {
 		handles = append(handles, reg.Handle)
 	}
 	clock.Advance(time.Hour)
-	_, err := s.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: handles})
+	_, err := SelectOrPark(ctx, t, s, SelectRequest{Owner: owner, Handles: handles})
 	testutil.FailErr(t, "select expired", err)
 	_, err = s.db.ExecContext(ctx, "CREATE TRIGGER reject_retire BEFORE INSERT ON event_outbox BEGIN SELECT RAISE(ABORT,'outbox full'); END")
 	testutil.FailErr(t, "fail outbox", err)

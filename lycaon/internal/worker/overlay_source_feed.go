@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -202,7 +203,7 @@ func promotedSourceFacts(
 			ProjectID:      projectID,
 			Op:             op, Origin: api.SourceChangeOriginAgent,
 			SessionID: sessionID, JobID: task.ID, ToolCallID: toolCallID,
-			ToolName: "promote_overlay",
+			ToolName: toolcontract.ToolCommand,
 			Turn:     userTurn, OperationID: txID,
 			Cause:        sourceledger.CauseOverlayPromote,
 			BeforeSHA256: before.sha, AfterSHA256: after.sha,
@@ -215,7 +216,7 @@ func promotedSourceFacts(
 			documents.syncs = append(documents.syncs, editordoc.PromotedDocumentSync{
 				RootID: target.rootID, Path: target.relPath,
 				SessionID: sessionID, JobID: task.ID, Turn: userTurn,
-				ToolCallID: toolCallID, ToolName: "promote_overlay",
+				ToolCallID: toolCallID, ToolName: toolcontract.ToolCommand,
 				Deleted: op == api.SourceChangeOpDelete,
 			})
 		}

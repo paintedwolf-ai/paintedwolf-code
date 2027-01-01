@@ -76,7 +76,7 @@ func (p AcknowledgementPreparer) results(ctx context.Context, c recordcommits.Co
 	return out, nil
 }
 
-// Act states the update_progress call that accounts for the task's result.
+// Act states the acknowledgement that accounts for the task's result.
 func (a *AcknowledgementRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
 	return recordcommits.Act{Args: map[string]any{"acknowledge_results": []any{r.Values["result_ref"]}}}, nil
 }

@@ -25,18 +25,18 @@ import (
 
 func TestAskFinalPlanClampsLoadedAndImpliedCalls(t *testing.T) {
 	metas := []tools.ToolMeta{
-		{Name: "command"}, {Name: "command_output"}, {Name: "request_tools"},
-		{Name: "terminal_open"}, {Name: "restore_version"}, {Name: "promote_overlay"},
+		{Name: "command"}, {Name: "request_tools"},
+		{Name: "terminal_open"}, {Name: "restore_version"},
 		{Name: "mcp_doc_lookup", Source: tools.ToolSourceMCP, SourceID: "docs", ReadOnlyHint: true},
 		{Name: "mcp_doc_update", Source: tools.ToolSourceMCP, SourceID: "docs"},
-		{Name: "workflow_advance"}, {Name: "unknown_dynamic"},
+		{Name: "unknown_dynamic"},
 	}
 	loop := NewPromptLoopForTest(PromptLoopDeps{Context: ContextDeps{
 		Policy:             registryTestPolicy{metas: metas},
 		ContextSurfaceDeps: ContextSurfaceDeps{MCPAlwaysLoad: func(context.Context, *api.Session) map[string]bool { return map[string]bool{"docs": false} }},
 		LoadedTools: func(string) map[string]bool {
 			return map[string]bool{
-				"terminal_open": true, "restore_version": true, "promote_overlay": true,
+				"terminal_open": true, "restore_version": true,
 				"mcp_doc_lookup": true, "mcp_doc_update": true, "unknown_dynamic": true,
 			}
 		},
@@ -48,12 +48,12 @@ func TestAskFinalPlanClampsLoadedAndImpliedCalls(t *testing.T) {
 		sess := &api.Session{ID: "session", Mode: api.SessionModeAsk, Posture: posture, WorkspacePath: "/project", AgentType: "coordinator"}
 		frame := inject.CoordinatorTurnFrame{RunContext: api.CoordinatorRunContext{AdvanceWhenGateMet: "coordinator"}}
 		meta, plan := mustCoordinatorToolsForTurn(t, loop, sess, frame)
-		for _, name := range []string{"command", "command_output", "mcp_doc_lookup", "request_tools", "workflow_advance"} {
+		for _, name := range []string{"command", "mcp_doc_lookup", "request_tools"} {
 			if !containsMeta(meta, name) {
 				t.Errorf("%s: missing %s", posture, name)
 			}
 		}
-		for _, name := range []string{"terminal_open", "restore_version", "promote_overlay", "mcp_doc_update", "unknown_dynamic"} {
+		for _, name := range []string{"terminal_open", "restore_version", "mcp_doc_update", "unknown_dynamic"} {
 			if plan.Addressable(name) {
 				t.Errorf("%s: prohibited %s is addressable", posture, name)
 			}

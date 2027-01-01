@@ -145,7 +145,7 @@ func TestWorkerGitPreservesEditsAndResult(t *testing.T) {
 				}
 			}
 			checkGitResults(t, f, f.worker("builder").Worker.ChildSessionID, expected)
-			f.run("promote_overlay", map[string]any{"overlay_id": result.ResultID})
+			f.land(result.ResultID, nil)
 			f.wantPrimary("a.go", tc.want)
 		})
 	}
@@ -187,6 +187,6 @@ func TestWorkerGitAfterRestartAndInASealedReview(t *testing.T) {
 	checkGitResults(t, f, f.worker("reviewer").Worker.ChildSessionID, map[string]string{"inspect": "+var Version = 1"})
 	checkGitResults(t, f, f.worker("builder").Worker.ChildSessionID, map[string]string{"inspect": "+var Version = 2"})
 	f.wantPrimary("a.go", original)
-	f.run("promote_overlay", map[string]any{"overlay_id": f.result("builder", 2).ResultID})
+	f.land(f.result("builder", 2).ResultID, nil)
 	f.wantPrimary("a.go", second)
 }

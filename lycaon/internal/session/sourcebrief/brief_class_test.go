@@ -3,10 +3,14 @@ package sourcebrief
 import (
 	"fmt"
 	"math"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -19,9 +23,10 @@ import (
 
 // briefLedger is a real ledger with windows w1 (session s1) and w2 (session s2).
 type briefLedger struct {
-	t      *testing.T
-	ledger *sourceledger.Store
-	next   int
+	t       *testing.T
+	ledger  *sourceledger.Store
+	outside string
+	next    int
 }
 
 func newBriefLedger(t *testing.T) *briefLedger {
@@ -39,7 +44,10 @@ func newBriefLedger(t *testing.T) *briefLedger {
  VALUES (?,'p1',?,'command','npm run build','ended',?,?)`, fmt.Sprintf("w%d", i+1), session, i+1, now)
 		testutil.FailErr(t, "seed window", err)
 	}
-	return &briefLedger{t: t, ledger: sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})}
+	var outside string
+	testutil.FailErr(t, "read outside namespace", sqlDB.QueryRowContext(t.Context(),
+		`SELECT id FROM project_roots WHERE project_id = 'p1' AND kind = 'outside'`).Scan(&outside))
+	return &briefLedger{t: t, ledger: sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{}), outside: outside}
 }
 
 func (l *briefLedger) checkpoint(turn int) {
@@ -55,6 +63,9 @@ func (l *briefLedger) record(path string, in sourceledger.RecordInput) {
 	l.t.Helper()
 	l.next++
 	in.RecordLocation = sourceledger.RecordLocation{RootID: "r1", Path: path}
+	if rel, ok := projectroot.OutsideRel(path); ok {
+		in.RecordLocation = sourceledger.RecordLocation{RootID: l.outside, Path: rel}
+	}
 	in.ProjectID, in.Op = "p1", api.SourceChangeOpWrite
 	in.Before, in.After = []byte(fmt.Sprint(l.next)), []byte(fmt.Sprint(l.next+1))
 	testutil.FailErr(l.t, "record effect", l.ledger.Record(l.t.Context(), in))
@@ -72,9 +83,46 @@ func (l *briefLedger) person(path string) {
 
 func (l *briefLedger) build() inject.SourceChangeBrief {
 	l.t.Helper()
-	service := New(briefWindowStore{turn: 2}, briefWindowStore{turn: 2}, briefWindowStore{turn: 2}, briefRootList(briefRoots()))
+	service := New(briefWindowStore{turn: 2}, briefWindowStore{turn: 2}, briefWindowStore{turn: 2}, briefRootList(append(briefRoots(), projectroot.OutsideRef(l.outside))))
 	service.SetSources(tools.SourceHistory{Files: l.ledger.History, Git: l.ledger.Git, Authorship: l.ledger.Walk}, l.ledger.Checkpoints)
 	return service.Build(l.t.Context(), &api.Session{ID: "s1", ProjectID: "p1"})
+}
+
+// Files in the engine's own folders are no source change, whichever chat's
+// command wrote them and however many there are. A project folder the engine
+// manages and a file elsewhere on the computer still are, under their host path.
+func TestBriefLeavesOutTheEnginesOwnFolders(t *testing.T) {
+	engine := confine.CurrentControlPlane()
+	if len(engine.Tops) == 0 || len(engine.Workspaces) == 0 {
+		t.Fatalf("engine folders = %+v, want a state tree with workspaces", engine)
+	}
+	other := sourceledger.RecordInput{Origin: api.SourceChangeOriginExternal, SessionID: "s2", CommandWindowID: "w2"}
+	l := newBriefLedger(t)
+	l.checkpoint(1)
+	elsewhere, managed := "/srv/tool/settings.conf", filepath.Join(engine.Workspaces[0], "project", "a.go")
+	l.ownCommand(elsewhere)
+	l.ownCommand(managed)
+	l.ownCommand("made.go")
+	l.record(filepath.Join(engine.Tops[0], "scratch", "chat-2", "cache"), other)
+	for i := range sourceChangeBriefEffectCap + 5 {
+		l.ownCommand(filepath.Join(engine.Tops[0], "scratch", "chat-1", fmt.Sprintf("cache_%03d", i)))
+	}
+	l.checkpoint(2)
+	brief := l.build()
+	if got, want := briefPaths(brief), []string{"made.go", managed, elsewhere}; !slices.Equal(got, want) {
+		t.Errorf("rows = %v, want %v", got, want)
+	}
+	if brief.OtherFiles != 0 || brief.Truncated || brief.OwnTruncated {
+		t.Errorf("brief = %+v, want no scratch file counted", brief)
+	}
+}
+
+func briefPaths(brief inject.SourceChangeBrief) []string {
+	paths := make([]string, 0, len(brief.Files))
+	for _, file := range brief.Files {
+		paths = append(paths, file.Path)
+	}
+	return paths
 }
 
 // A build past the effect cap, newer than a person's edit, must not hide it.

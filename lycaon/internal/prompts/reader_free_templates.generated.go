@@ -16,7 +16,6 @@ var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
 	"enrich/overlay-conflict-cause":       readerfactspec.ReaderFreeKind("structural_guidance"),
 	"enrich/overlay-parent-rejected":      readerfactspec.ReaderFreeKind("structural_guidance"),
 	"enrich/overlay-ready-advisory":       readerfactspec.ReaderFreeKind("structural_guidance"),
-	"enrich/progress-receipt":             readerfactspec.ReaderFreeKind("structural_guidance"),
 	"enrich/sqlite3-incomplete":           readerfactspec.ReaderFreeKind("structural_guidance"),
 	"enrich/worker-repositories":          readerfactspec.ReaderFreeKind("structural_guidance"),
 	"execution-state":                     readerfactspec.ReaderFreeKind("structural_inject"),
@@ -49,6 +48,5 @@ var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
 	"utility/worker-result-user":          readerfactspec.ReaderFreeKind("utility"),
 	"view-context":                        readerfactspec.ReaderFreeKind("structural_inject"),
 	"worker-charter":                      readerfactspec.ReaderFreeKind("structural_inject"),
-	"worker-messages":                     readerfactspec.ReaderFreeKind("structural_inject"),
 	"worker-round":                        readerfactspec.ReaderFreeKind("structural_inject"),
 }
