@@ -1391,6 +1391,18 @@ relations:
           permanent_rows: true
           immutable_rows: true
           released_tools: [fanout_plan]
+          released_calls:
+            fanout_plan: { each: legs }
+          approval:
+            tier: reversible
+            title: Plan workers
+            text: |
+              {agent_type}: {subject}
+              {prompt}
+              Done when: {done_when}
+              Scope: {scope}
+              Reason: {rationale}
+              Threat model: {threat_model}
   phase_exits:
     database: records
     kind: session
@@ -1421,6 +1433,15 @@ relations:
           immutable_rows: true
           read_back_staged_only: true
           released_tools: [workflow_advance, workflow_transition]
+          released_calls:
+            workflow_advance: { set: { transition_id: next } }
+            workflow_transition: { columns: { transition_id: transition_id } }
+          approval:
+            tier: reversible
+            title: Leave the workflow phase
+            text: |
+              Leave the current phase of the workflow.
+              Exit: {transition_id}
   verdicts:
     database: records
     kind: session
@@ -1454,8 +1475,189 @@ relations:
           stable_key: [id]
           id_column: id
           permanent_rows: true
-          immutable_rows: true
           released_tools: [submit_verdict]
+          released_calls:
+            submit_verdict: {}
+          approval:
+            tier: reversible
+            title: Record a review verdict
+            text: |
+              Verdict: {verdict}
+              Evidence: {cited_evidence}
+              Links: {cited_urls}
+        # A refused verdict stays as an open row until one is accepted.
+        - id: verdicts.repair
+          owner:
+            - role: coordinator_session
+          forms: ["update(verdict,cited_evidence,cited_urls)"]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          permanent_rows: true
+          released_tools: [submit_verdict]
+          approval:
+            tier: reversible
+            title: Record a review verdict
+            text: |-
+              Verdict: {verdict}
+              Evidence: {cited_evidence}
+              Links: {cited_urls}
+  workflow_compositions:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: [manifest, params, effective_summary]
+    persistable: false
+    completeness: retained_body
+    subject: workflows
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        workflow_id: host
+        workflow_version: host
+        name: host
+        manifest: agent
+        template_id: agent
+        params: { authority: agent, shape: json }
+        check_only: { authority: agent, shape: integer }
+        effective_summary: host
+      operations:
+        - id: workflow_compositions.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          effect: host_state
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          immutable_rows: true
+          released_tools: [workflow_compose, workflow_compose_from_template]
+          released_calls:
+            workflow_compose: { columns: { manifest: manifest_yaml, check_only: dry_run } }
+            workflow_compose_from_template: { columns: { check_only: dry_run } }
+          approval:
+            tier: reversible
+            title: Write a workflow for this chat
+            text: |-
+              Template: {template_id}
+              Values: {params}
+              {manifest}
+  workflow_saves:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: workflows
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        workflow_id: agent
+        workflow_version: agent
+        trigger_label: agent
+      operations:
+        - id: workflow_saves.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          effect: workspace
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          immutable_rows: true
+          read_back_staged_only: true
+          released_tools: [workflow_persist]
+          released_calls:
+            workflow_persist: { columns: { workflow_version: version, trigger_label: trigger } }
+          approval:
+            tier: recoverable
+            title: Save a workflow in the project
+            text: |-
+              Workflow: {workflow_id} {workflow_version}
+              Started with: {trigger_label}
+  workflow_proposals:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: [blueprint_path, blueprint_title]
+    persistable: false
+    completeness: delivery_only
+    subject: workflows
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        workflow_id: agent
+        workflow_version: agent
+        blueprint_path: agent
+        blueprint_title: agent
+      operations:
+        - id: workflow_proposals.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          effect: host_state
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          immutable_rows: true
+          released_tools: [state_start]
+          approval:
+            tier: reversible
+            title: Propose a workflow
+            text: |-
+              Workflow: {workflow_id} {workflow_version}
+              Blueprint: {blueprint_title} {blueprint_path}
+  blueprint_plans:
+    database: records
+    kind: session
+    owner: blueprints
+    evidence: { kind: none }
+    untrusted: [blueprint_path]
+    persistable: false
+    completeness: delivery_only
+    subject: workers
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        blueprint_path: agent
+      operations:
+        - id: blueprint_plans.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workerplan.(*Blueprints).Apply
+          effect: host_state
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          immutable_rows: true
+          read_back_staged_only: true
+          released_tools: []
+          approval:
+            tier: reversible
+            title: Plan workers from a Blueprint
+            text: 'Blueprint: {blueprint_path}'
   secrets:
     database: records
     kind: sandbox
