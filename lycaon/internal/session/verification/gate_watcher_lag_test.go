@@ -57,9 +57,9 @@ func TestGateStateWatcherLag(t *testing.T) {
 	m.SetSourceObservations(ledger.Inventory)
 
 	// 1. Capture initial snapshot and record a passing verify receipt.
-	initRev, initRoot := m.SettledRevision(ctx, root)
+	initRev, initRoot := m.Revision(ctx, root)
 	if initRev == "" || initRoot == "" {
-		t.Fatalf("initial SettledRevision empty: rev=%q root=%q", initRev, initRoot)
+		t.Fatalf("initial Revision empty: rev=%q root=%q", initRev, initRoot)
 	}
 	when := time.Now().UTC()
 	m.RecordSourceRunTerminal(ctx, sess, sess.ID, ProducerVerify, tools.SourceRunCapture{
@@ -160,9 +160,9 @@ func TestGateStateNoSentinelFallbackVerifiesContentDirectly(t *testing.T) {
 	t.Cleanup(func() { _ = ledger.Snapshots.Close() })
 	m.SetSourceObservations(ledger.Inventory)
 
-	initRev, initRoot := m.SettledRevision(ctx, root)
+	initRev, initRoot := m.Revision(ctx, root)
 	if initRev == "" || initRoot == "" {
-		t.Fatalf("initial SettledRevision empty under VerifyContent fallback: rev=%q root=%q", initRev, initRoot)
+		t.Fatalf("initial Revision empty under VerifyContent fallback: rev=%q root=%q", initRev, initRoot)
 	}
 	when := time.Now().UTC()
 	m.RecordSourceRunTerminal(ctx, sess, sess.ID, ProducerVerify, tools.SourceRunCapture{
@@ -236,9 +236,9 @@ func TestGateStateSecondaryStreamFallbackVerifiesContentDirectly(t *testing.T) {
 	t.Cleanup(func() { _ = ledger.Snapshots.Close() })
 	m.SetSourceObservations(ledger.Inventory)
 
-	initRev, initRoot := m.SettledRevision(ctx, root)
+	initRev, initRoot := m.Revision(ctx, root)
 	if initRev == "" || initRoot == "" {
-		t.Fatalf("initial SettledRevision empty: rev=%q root=%q", initRev, initRoot)
+		t.Fatalf("initial Revision empty: rev=%q root=%q", initRev, initRoot)
 	}
 	when := time.Now().UTC()
 	m.RecordSourceRunTerminal(ctx, sess, sess.ID, ProducerVerify, tools.SourceRunCapture{

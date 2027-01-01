@@ -478,14 +478,14 @@ func TestAuthoritativeBoundariesDoNotReuseStaleInventoryOnDelayedEvent(t *testin
 
 	// 3. VerificationState (authoritative boundary) must observe a further
 	// delayed edit even when ChangeToken has not moved.
-	revBefore, rootDigest := SettledVerificationState(ctx, store.Inventory, root)
+	revBefore, rootDigest := VerificationState(ctx, store.Inventory, root)
 	if revBefore == "" || rootDigest == "" {
-		t.Fatalf("SettledVerificationState before delayed edit = (%q, %q), want non-empty", revBefore, rootDigest)
+		t.Fatalf("VerificationState before delayed edit = (%q, %q), want non-empty", revBefore, rootDigest)
 	}
 	edit("delayed_verify.go", "package delayed // verify\n")
-	revAfter, rootDigestAfter := SettledVerificationState(ctx, store.Inventory, root)
+	revAfter, rootDigestAfter := VerificationState(ctx, store.Inventory, root)
 	if revAfter == "" || revAfter == revBefore || rootDigestAfter != rootDigest {
-		t.Fatalf("SettledVerificationState after delayed edit = (%q, %q), want new revision on %q (before=%q)",
+		t.Fatalf("VerificationState after delayed edit = (%q, %q), want new revision on %q (before=%q)",
 			revAfter, rootDigestAfter, rootDigest, revBefore)
 	}
 

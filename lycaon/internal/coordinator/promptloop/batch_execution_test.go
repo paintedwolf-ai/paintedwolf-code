@@ -172,9 +172,9 @@ func TestCompleteLegSettleToolResultFailsClosedOnWatcherLag(t *testing.T) {
 	ledger := sourceledger.New(testdbfixture.Open(t, "store.db"), t.TempDir(), sourceledger.Timing{})
 	t.Cleanup(func() { _ = ledger.Snapshots.Close() })
 
-	initRev, initRoot := sourceledger.SettledVerificationState(ctx, ledger.Inventory, root)
+	initRev, initRoot := sourceledger.VerificationState(ctx, ledger.Inventory, root)
 	if initRev == "" || initRoot == "" {
-		t.Fatalf("initial SettledVerificationState empty: rev=%q root=%q", initRev, initRoot)
+		t.Fatalf("initial VerificationState empty: rev=%q root=%q", initRev, initRoot)
 	}
 
 	batch := &toolBatch{Tools: &toolInvocations{}}

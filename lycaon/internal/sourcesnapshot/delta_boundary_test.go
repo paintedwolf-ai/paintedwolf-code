@@ -52,7 +52,7 @@ func publishControlledDelta(t *testing.T, store *Store, root string, scope *sour
 	cand, err := store.candidate(t.Context(), req, Root{Path: root}, plan)
 	testutil.FailErr(t, "apply controlled delta", err)
 	defer cand.close(t.Context(), store)
-	snap, _, _, err := store.publishCandidates(t.Context(), req, []rootCapture{{candidate: cand, plan: plan}}, CaptureExact, time.Now())
+	snap, err := store.publishCandidates(t.Context(), req, []rootCapture{{candidate: cand, plan: plan}}, CaptureExact, time.Now())
 	testutil.FailErr(t, "publish controlled delta", err)
 	return snap
 }
