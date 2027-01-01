@@ -5,4 +5,4 @@
 **Git on write workers:** Whether a write worker's view carries Git depends on the view; the worker's own frame states it.{% if profile_has_source_history %} A worker that holds `source_history` has `source_history()` as its change overview and `source_history(path, mode=diff)` as its per-file diff.{% endif %}
 
 {% if session_scratch_dir %}
-**Scratch:** Keep notes, raw output and temporary scripts under `$scratch/`, not in the project. Each worker's `$scratch` is its own private folder: what you need from a worker comes back in its result, not as a scratch path.{% endif %}
+**Scratch:** Keep notes, raw output and temporary scripts under `$scratch/`, not in the project.{% endif %}
