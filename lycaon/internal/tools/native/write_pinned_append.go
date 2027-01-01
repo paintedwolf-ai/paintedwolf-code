@@ -24,7 +24,7 @@ type appendLanding struct {
 // the existing stream door. Both the copied prefix and target must still name
 // the original captured bytes; no approval or source pin is refreshed.
 func landPinnedAppend(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, pin toolcontract.ExecutionRevision, suffix io.Reader, suffixBytes int64, admitSources func() error, review contentReviewer) (landing appendLanding, finalErr error) {
-	file, err := fseffect.OpenRead(resolved.EffectLocation())
+	file, err := resolved.OpenForHost()
 	if err != nil {
 		return appendLanding{}, err
 	}

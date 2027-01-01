@@ -56,8 +56,9 @@ func (q endingQueue) PrepareEnqueue(ctx context.Context, projectID string, task 
 	return err
 }
 
-// A run can end between the preparation of a start and its transaction. The coordinator hears what every other refusal of an ended run says,
-// and nothing stays behind.
+// A run can end between the preparation of a start and its transaction. The
+// coordinator hears what every other refusal of an ended run says, and nothing
+// stays behind.
 func TestAStartForARunThatJustEndedLeavesNothing(t *testing.T) {
 	dir := t.TempDir()
 	sqlDB := taskStore(t, dir)

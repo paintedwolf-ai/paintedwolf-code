@@ -35,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -614,6 +615,7 @@ func registerCommandToolsWithPython(
 		Ports:          hostprocess.New(),
 		FailureTracker: ft,
 		PortablePython: pyHandler,
+		SavesDuring:    sourceview.ReportSavesDuring,
 	}
 	pyHandler.programs = programs
 	*commandTool = &command.CommandTool{Runner: runner, Boundary: boundary, FailureTracker: ft, Programs: programs}

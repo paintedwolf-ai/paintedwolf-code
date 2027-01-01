@@ -34,6 +34,18 @@ func ReviewRead(ctx context.Context, tc tools.ToolContext, named, reached string
 	return tc.ReviewProgramReads(ctx, openedPaths(named, reached)...)
 }
 
+// OpenForHost opens rel under root for the host's own work: to prepare, check or
+// record a change that has a review of its own, or to read what it produced. It
+// asks nobody, so none of the bytes may reach the agent.
+func OpenForHost(root, rel string) (*os.File, error) {
+	return fseffect.OpenRead(fseffect.Location{Root: root, Rel: rel})
+}
+
+// OpenForHost is the function OpenForHost for a resolved file.
+func (r Resolved) OpenForHost() (*os.File, error) {
+	return OpenForHost(r.Root.Path, filepath.FromSlash(r.ScopeRel))
+}
+
 // OpenFolder opens a folder under root to list it. A name is not a file's
 // content, so no path rule is asked.
 func OpenFolder(root *fseffect.ReadRoot, rel string) (*os.File, error) {

@@ -15,7 +15,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -23,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -136,7 +136,7 @@ func runCommandSnapshotCapture(
 		return outcome, nil
 	}
 
-	f, err := fseffect.OpenRead(fseffect.Location{Root: filepath.Dir(outPath), Rel: filepath.Base(outPath)})
+	f, err := projectpaths.OpenForHost(filepath.Dir(outPath), filepath.Base(outPath))
 	if err != nil {
 		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.SnapshotFileNotProduced, map[string]any{
 			"path":    outPath,

@@ -37,6 +37,7 @@ type endingWatch struct {
 	revoked   bool
 	removed   bool
 	redefined bool
+	final     bool
 	fails     error
 }
 
@@ -90,10 +91,12 @@ func (w *endingWatch) Evaluate(ctx context.Context, route queryengine.RouteConte
 	if w.fails != nil {
 		return queryengine.EvalSnapshot{}, w.fails
 	}
+	snap := findingsAt(w.position)
 	if w.holds {
-		return findingsAt(w.position, "open"), nil
+		snap = findingsAt(w.position, "open")
 	}
-	return findingsAt(w.position), nil
+	snap.Final = w.final
+	return snap, nil
 }
 
 func (w *endingWatch) ValidateBasis(context.Context, queryengine.RouteContext, queryengine.EvalSnapshot) (bool, error) {
@@ -217,6 +220,10 @@ func watchEnds() []watchEnd {
 		}},
 		{name: "a limit is exceeded", reason: queryengine.TerminalBudget, told: true, end: failing(&queryengine.EvalError{Code: queryengine.EvalErrBudget, Limit: "rows"})},
 		{name: "the statement keeps failing", reason: queryengine.TerminalSQLError, told: true, end: failing(errors.New("no such column"))},
+		{name: "its rows can never change again", reason: queryengine.TerminalSourceEnded, told: true, end: func(t *testing.T, w *endingWatch, _ string) {
+			w.change(func() { w.final = true })
+			w.settle(t)
+		}},
 		{name: "a person stops the session", reason: queryengine.TerminalSessionStopped, told: true, end: func(t *testing.T, w *endingWatch, _ string) {
 			tx, err := w.database.BeginTx(t.Context(), nil)
 			testutil.FailErr(t, "begin the stop", err)

@@ -239,7 +239,7 @@ func restoreAbsentVersion(
 	} else if os.IsNotExist(err) {
 		return fmt.Sprintf("File %s is already absent (matches version %s)", path, targetVersionID), nil
 	} else if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == policycode.ReadBinaryDenied {
-		f, readErr := fseffect.OpenRead(fseffect.Location{Root: resolved.Root.Path, Rel: resolved.ScopeRel})
+		f, readErr := resolved.OpenForHost()
 		if os.IsNotExist(readErr) {
 			return fmt.Sprintf("File %s is already absent (matches version %s)", path, targetVersionID), nil
 		}
