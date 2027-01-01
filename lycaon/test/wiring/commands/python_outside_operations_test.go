@@ -57,10 +57,9 @@ func completedProbeStdout(t *testing.T, out *api.ToolResult, tool string) string
 func TestPythonOutsideOperationsCountEachReachedStageOnce(t *testing.T) {
 	run, _ := pythonRecordSession(t)
 	script := func(n int) string {
-		return fmt.Sprintf(`import os
-for i in range(%d):
-    try: os.stat(%q)
-    except FileNotFoundError: continue
+		return fmt.Sprintf(`for i in range(%d):
+    try: open(%q)
+    except PermissionError: continue
     raise AssertionError("unmounted path reached")
 print("checked", %d)`, n, "/"+uuid.NewString(), n)
 	}

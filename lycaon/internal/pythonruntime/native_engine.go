@@ -679,15 +679,6 @@ func (r *NativeEngineRuntime) buildPreopens(
 			}
 		}
 	}
-	if refusingRoot != nil {
-		activeMounts := make([]string, 0, len(out))
-		for _, preopen := range out {
-			if preopen.guestPath != "/" {
-				activeMounts = append(activeMounts, preopen.guestPath)
-			}
-		}
-		refusingRoot.setActiveMounts(activeMounts)
-	}
 	return out, nil
 }
 
