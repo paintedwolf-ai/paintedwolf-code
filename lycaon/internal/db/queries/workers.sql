@@ -648,11 +648,12 @@ ORDER BY created_at DESC, id DESC LIMIT 1;
 -- name: CountUnreadWorkerNotes :one
 SELECT COUNT(*)
 FROM worker_messages m
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
 WHERE m.worker_id = sqlc.arg(worker_id) AND m.recipient_role = 'worker' AND m.kind = 'note'
-  AND NOT EXISTS (SELECT 1 FROM worker_message_reads r
-                  WHERE r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id))
-  AND NOT EXISTS (SELECT 1 FROM worker_message_blocks b
-                  WHERE b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id))
+  AND r.seq IS NULL AND b.seq IS NULL
   AND m.seq <= COALESCE((SELECT MAX(s.message_seq) FROM worker_rounds u JOIN worker_stops s ON s.worker_job_id = u.job_id
                          WHERE u.worker_id = m.worker_id AND u.settled_at IS NULL), m.seq);
 

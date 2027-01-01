@@ -131,6 +131,9 @@ type ToolFilter struct {
 	// RecordsDatabase is the quoted command word by which the turn addresses the
 	// session records, or empty when it cannot.
 	RecordsDatabase string
+	// RootDatabases are the quoted command words by which the turn addresses the
+	// database of each folder, by root id.
+	RootDatabases map[string]string
 	// RecordTopology is the turn's session position, which decides the record
 	// relations it can have rows of.
 	RecordTopology recordrelations.Topology

@@ -67,6 +67,8 @@ type Config struct {
 	// RowOperationClasses declares the classes of record write operations. Host
 	// code that judges a call by its class judges a row the same way.
 	RowOperationClasses map[string][]string `yaml:"row_operation_classes"`
+	// RowOwners are subsystem owners that act only through record rows.
+	RowOwners []string `yaml:"row_owners"`
 	// RetiredToolClasses declares the classes a retired tool held when a
 	// published build shipped it, so replayed rows keep their meaning.
 	RetiredToolClasses map[string][]string `yaml:"retired_tool_classes"`

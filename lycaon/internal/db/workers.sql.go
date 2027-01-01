@@ -259,17 +259,23 @@ func (q *Queries) CountUnreadCoordinatorWorkerMessages(ctx context.Context, arg 
 const countUnreadWorkerNotes = `-- name: CountUnreadWorkerNotes :one
 SELECT COUNT(*)
 FROM worker_messages m
-WHERE m.worker_id = ?1 AND m.recipient_role = 'worker' AND m.kind = 'note'
-  AND NOT EXISTS (SELECT 1 FROM worker_message_reads r
-                  WHERE r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id))
-  AND NOT EXISTS (SELECT 1 FROM worker_message_blocks b
-                  WHERE b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id))
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?1
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?1
+WHERE m.worker_id = ?2 AND m.recipient_role = 'worker' AND m.kind = 'note'
+  AND r.seq IS NULL AND b.seq IS NULL
   AND m.seq <= COALESCE((SELECT MAX(s.message_seq) FROM worker_rounds u JOIN worker_stops s ON s.worker_job_id = u.job_id
                          WHERE u.worker_id = m.worker_id AND u.settled_at IS NULL), m.seq)
 `
 
-func (q *Queries) CountUnreadWorkerNotes(ctx context.Context, workerID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countUnreadWorkerNotes, workerID)
+type CountUnreadWorkerNotesParams struct {
+	ReaderSessionID string `json:"reader_session_id"`
+	WorkerID        string `json:"worker_id"`
+}
+
+func (q *Queries) CountUnreadWorkerNotes(ctx context.Context, arg CountUnreadWorkerNotesParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countUnreadWorkerNotes, arg.ReaderSessionID, arg.WorkerID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err

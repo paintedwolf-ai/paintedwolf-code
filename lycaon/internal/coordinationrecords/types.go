@@ -237,7 +237,7 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 		target.PathReservations = deps.readPathReservations
 	}
 	if deps.Deliveries != nil {
-		target.Deliveries = recordrelations.CompleteReader(deps.readDeliveries)
+		target.Deliveries = deps.readDeliveries
 	}
 	if deps.Results != nil {
 		target.ResultChanges = recordrelations.CompleteReader(deps.readResultChanges)

@@ -3,6 +3,7 @@ package workerops
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"

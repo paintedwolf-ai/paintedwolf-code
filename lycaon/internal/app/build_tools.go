@@ -301,8 +301,10 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		},
 		Instruct: guards.BeforeInstructionRow,
 	}
+	rows := worker.NewWorkerRows(starts, stops, b.workerRuntime.Queue, rounds, guard)
+	rows.OnStart(b.sessions.Manager.Coordinator.Batch.TaskEnqueued)
 	decided := &worker.ResultDecisionRows{Store: b.storage.Sessions.ResultDecisions, Merge: workerMergeSvc, Results: workerOps}
-	if err := b.bindRecordWrites(worker.NewWorkerRows(starts, stops, b.workerRuntime.Queue, rounds, guard), decided); err != nil {
+	if err := b.bindRecordWrites(rows, decided); err != nil {
 		return err
 	}
 	b.sessions.Manager.ProjectControl.SetOpenChanges(workerMergeSvc)

@@ -121,9 +121,27 @@ func checkProfileRecordReach(t *testing.T, app *ServeApp, sess *wire.Session, ho
 		}},
 		{"worker_cancel", "workers.stop", map[string]any{"worker": "w", "reason": "done"}},
 	} {
-		call, ok := recordrelations.StatementForCall(released.tool, released.args)
+		call, ok := recordrelations.StatementForCall(released.tool, released.args, nil)
 		want := slices.Contains(profile.RecordWriteOperations, released.operation)
 		if got := turn.ProgramInvocation(ctx, "sqlite3", `"$db/records.db"`, call.SQL); !ok || len(call.Unplaced) > 0 || got != want {
+			t.Errorf("%s: may run %q = %v (without %v), want %v", profile.ID, call.SQL, got, call.Unplaced, want)
+		}
+	}
+	// A retired read comes back as a query that runs where its rows are granted.
+	folder := func(path string) (string, string, bool) { return `"$db/app.db"`, path, true }
+	for _, args := range []map[string]any{
+		{},
+		{"path": "a.go", "limit": float64(5), "before_ordinal": float64(9)},
+		{"mode": "mine"},
+		{"mode": "version", "path": "a.go", "version_id": "v2"},
+		{"mode": "lines", "path": "a.go", "start_line": float64(2), "end_line": float64(4)},
+		{"mode": "diff", "path": "a.go"},
+		{"mode": "diff", "path": "a.go", "version_id": "v2"},
+		{"mode": "diff", "path": "a.go", "version_id": "v2", "base_version_id": "current"},
+	} {
+		call, ok := recordrelations.StatementForCall("source_history", args, folder)
+		want := turn.RecordRelation(string(call.Relation), "root-1", nil)
+		if got := turn.ProgramInvocation(ctx, "sqlite3", call.Database, call.SQL); !ok || len(call.Unplaced) > 0 || got != want {
 			t.Errorf("%s: may run %q = %v (without %v), want %v", profile.ID, call.SQL, got, call.Unplaced, want)
 		}
 	}

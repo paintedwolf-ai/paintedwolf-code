@@ -42,6 +42,8 @@ type WorkerRows struct {
 	stops  StopDeps
 	rounds *NextRounds
 	guard  RowGuard
+	// onStart hears about each started worker.
+	onStart func(ctx context.Context, sessionID, agentType string)
 }
 
 // RowGuard applies what the host checks before a worker gets work.
@@ -53,10 +55,15 @@ type RowGuard struct {
 	Instruct func(ctx context.Context, sessionID string, args map[string]any) error
 }
 
-// NewWorkerRows binds the relation's writes to what the task and worker_cancel
-// tools run on, and to what the host checks before the task tool.
+// NewWorkerRows binds the writes of workers and instructions to the services
+// they run on, and to what the host checks before them.
 func NewWorkerRows(starts StartDeps, stops StopDeps, queue *SQLQueue, rounds *NextRounds, guard RowGuard) *WorkerRows {
 	return &WorkerRows{starts: &WorkerStarts{deps: starts, identity: starts.IdentityResolver()}, stops: stops, queue: queue, rounds: rounds, guard: guard}
+}
+
+// OnStart sets what hears about each started worker, by session and agent type.
+func (w *WorkerRows) OnStart(notify func(ctx context.Context, sessionID, agentType string)) {
+	w.onStart = notify
 }
 
 var (
@@ -439,6 +446,15 @@ func (w *WorkerRows) cancelStopped(ctx context.Context, c recordcommits.Commit, 
 
 func (w *WorkerRows) announceStarted(ctx context.Context, c recordcommits.Commit, row recordcommits.RowResult) error {
 	w.queue.PublishEnqueued(ctx, row.JobID)
+	if w.onStart != nil {
+		task, ok, err := w.starts.deps.Tasks.ReadTask(ctx, row.JobID)
+		if err != nil {
+			return err
+		}
+		if ok {
+			w.onStart(ctx, c.SessionID, task.AgentType)
+		}
+	}
 	round, ok, err := w.starts.deps.WorkerRecords.RoundByJob(ctx, row.JobID)
 	if err != nil || !ok {
 		return err
