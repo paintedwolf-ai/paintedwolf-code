@@ -9,7 +9,7 @@ schema:
       type: string
       minLength: 1
       description: >-
-        Use handle:read#3, AND (default), OR, NOT and parentheses. Filters: worker, agent, leg,
+        Use handle:read#3, AND (default), OR, NOT and parentheses. Filters: worker (name), agent, leg,
         session, tool, after/before (date), kind, path (glob), url, untrusted, verified, run.
     history:
       type: object

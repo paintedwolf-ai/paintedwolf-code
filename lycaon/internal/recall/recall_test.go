@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -385,21 +386,67 @@ func seedSourceChange(t *testing.T, sqlDB db.Handle, path, op string, at time.Ti
 		Before: []byte("before"), After: []byte("after"), TS: at}))
 }
 
-func TestWorkerFilterAttributesAcrossRoundsAndRoleChanges(t *testing.T) {
-	f := newFixture(t)
+func (f *fixture) nameWorker(t *testing.T, name, sessionID string) {
+	t.Helper()
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := f.db.ExecContext(t.Context(), `INSERT INTO workers (
 		id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id, operation_id, created_at, updated_at
-	) VALUES ('w-survey', ?, ?, 'surveyor', 'repo-researcher', 'read', '{"goal":"survey"}', ?, 'op-ws', ?, ?)`,
-		projectID, coordinatorSession, workerSession, now, now)
+	) VALUES ('w-' || ?1, ?2, ?3, ?1, 'repo-researcher', 'read', '{"goal":"survey"}', ?4, 'op-' || ?1, ?5, ?5)`,
+		name, projectID, coordinatorSession, sessionID, now)
 	testutil.FailErr(t, "insert worker", err)
+}
+
+// A coordinator knows its workers by name. Both filters for one worker's rows
+// take it, and a name no worker has is an answer of its own.
+func TestAWorkersNameFindsItsRowsOrIsSaidToBeUnknown(t *testing.T) {
+	f := newFixture(t)
+	if got := f.answer(t, coordinator(), "worker:surveyor", recall.WidenDefault); got.Resolution != recall.ResolutionUnknownWorker || len(got.Workers) != 0 {
+		t.Fatalf("with no worker: %+v", got)
+	}
+	f.nameWorker(t, "surveyor", workerSession)
+	f.nameWorker(t, "fixer", siblingSession)
+	leg := evidenceRow("e-leg", workerSession, "read#2", "b.go", "a finding of the leg")
+	leg.LegID = "review"
+	f.seed(t, evidenceRow("e1", workerSession, "read#1", "a.go", "a finding"), leg, evidenceRow("e2", siblingSession, "read#3", "c.go", "a finding"))
+	for query, want := range map[string]int{
+		"worker:surveyor": 2, "leg:surveyor": 2, "leg:surveyor kind:read": 2, "leg:review": 1, "leg:fixer finding": 1, "finding NOT leg:surveyor": 1,
+	} {
+		if got := f.answer(t, coordinator(), query, recall.WidenDefault); got.Resolution != recall.ResolutionMatched || len(got.Hits) != want {
+			t.Errorf("%s: %s with %d rows, want %d", query, got.Resolution, len(got.Hits), want)
+		}
+	}
+	for query, unknown := range map[string][]string{
+		"leg:surveyor absent": nil, "leg:review absent": nil, "absent NOT leg:scout": nil,
+		"leg:scout": {"scout"}, "worker:scout finding": {"scout"}, "worker:review": {"review"}, "leg:scout OR worker:audit": {"scout", "audit"},
+	} {
+		got := f.answer(t, coordinator(), query, recall.WidenDefault)
+		want := recall.ResolutionNoMatchInScope
+		if unknown != nil {
+			want = recall.ResolutionUnknownWorker
+			if slices.Sort(got.Workers); !slices.Equal(got.Workers, []string{"fixer", "surveyor"}) {
+				t.Errorf("%s offers %v", query, got.Workers)
+			}
+		}
+		if got.Resolution != want || !slices.Equal(got.UnknownWorkers, unknown) {
+			t.Errorf("%s: %s naming %v, want %s naming %v", query, got.Resolution, got.UnknownWorkers, want, unknown)
+		}
+	}
+	// A worker reaches its own rows alone, so a peer's name is unknown to it.
+	if got := f.answer(t, worker(workerSession), "worker:fixer", recall.WidenDefault); got.Resolution != recall.ResolutionUnknownWorker || !slices.Equal(got.Workers, []string{"surveyor"}) {
+		t.Errorf("a peer's name: %+v", got)
+	}
+}
+
+func TestWorkerFilterAttributesAcrossRoundsAndRoleChanges(t *testing.T) {
+	f := newFixture(t)
+	f.nameWorker(t, "surveyor", workerSession)
 
 	f.seed(t,
 		evidenceRow("e-r1", workerSession, "read#1", "pkg/a.go", "round one finding"),
 		evidenceRow("e-sib", siblingSession, "read#2", "pkg/b.go", "round one sibling finding"),
 	)
 	// Role changes from scout to implementer on round 2; worker:surveyor still finds both rounds.
-	_, err = f.db.ExecContext(t.Context(), `UPDATE sessions SET agent_type = 'implementer' WHERE id = ?`, workerSession)
+	_, err := f.db.ExecContext(t.Context(), `UPDATE sessions SET agent_type = 'implementer' WHERE id = ?`, workerSession)
 	testutil.FailErr(t, "update role", err)
 	f.seed(t, evidenceRow("e-r2", workerSession, "read#3", "pkg/a.go", "round two finding"))
 
