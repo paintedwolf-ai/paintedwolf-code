@@ -40769,7 +40769,7 @@ index a191d63abf36e01e43941a47141aa975a1152bf0..2e16d1475ef6ab848c6f1db98496a02f
  		t.Fatal("resetSnippetParser did not clear fullArenaHint")
  	}
 diff --git a/parser_big3_incremental_correctness_test.go b/parser_big3_incremental_correctness_test.go
-index a9ac52215d70d0ef4aafb2b933857cbee24c9ee4..6c211cc556d7cb331bc92a7cb8e35156c136d321 100644
+index a9ac52215d70d0ef4aafb2b933857cbee24c9ee4..86ba677844304827a5c0aa9c4c04c4f99fc0ee31 100644
 --- a/parser_big3_incremental_correctness_test.go
 +++ b/parser_big3_incremental_correctness_test.go
 @@ -3,8 +3,8 @@ package gotreesitter_test
@@ -40819,17 +40819,6 @@ index a9ac52215d70d0ef4aafb2b933857cbee24c9ee4..6c211cc556d7cb331bc92a7cb8e35156
  		StartPoint:  pointForOffset(source, offset),
  		OldEndPoint: pointForOffset(source, offset+1),
  		NewEndPoint: pointForOffset(edited, offset),
-@@ -146,8 +147,8 @@ func TestPythonLengthChangingEditUsesDedentCheckpoints(t *testing.T) {
- 	if profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "" || !profile.OldTreeReuseRoute {
- 		t.Fatalf("Python length-changing edit did not use authenticated scanner reuse: %+v", profile)
- 	}
--	if profile.ReusedSubtrees == 0 || profile.ReusedBytes == 0 || profile.ReuseRejectScannerUnquiescent == 0 {
--		t.Fatalf("Python length-changing edit did not preserve reuse or report invalidated scanner boundaries: %+v", profile)
-+	if profile.ReusedSubtrees == 0 || profile.ReusedBytes == 0 {
-+		t.Fatalf("Python length-changing edit did not preserve reuse: %+v", profile)
- 	}
- 
- 	fresh, err := newProductionBig3Parser(lang).Parse(edited)
 diff --git a/parser_csharp_namespace_recovery_test.go b/parser_csharp_namespace_recovery_test.go
 index 96bfde7584698a2ff86acf3d2932c8e29bf248a5..0f86a94afb1b48d12f6ab3696b2f67284615703a 100644
 --- a/parser_csharp_namespace_recovery_test.go
@@ -46492,21 +46481,17 @@ index 6bf2fdb2f662e3cd86b49b7453907f3729a863c8..8d40c2b439e79adb385f5927d59cfbc9
 +  ]
  }
 diff --git a/testdata/result_compat_ownership_v1.json b/testdata/result_compat_ownership_v1.json
-index 1a9b1552a542270fe05c3e39ecfc794edffa9ec9..2572b4bb3de22a11f0a09a2dfac13229ad3a0069 100644
+index 1a9b1552a542270fe05c3e39ecfc794edffa9ec9..ca54ca84b00151c9fa223770a2110c7b97949cb6 100644
 --- a/testdata/result_compat_ownership_v1.json
 +++ b/testdata/result_compat_ownership_v1.json
-@@ -2098,8 +2098,10 @@
+@@ -2098,6 +2098,7 @@
        "functions": [
          "normalizePowerShellProgramShape",
          "normalizePowerShellErrorProgramRoot",
 +        "normalizePowerShellCommentOnlyProgram",
          "normalizePowerShellPathCommandNameVariables",
--        "normalizePowerShellEnumStatementKeywordSpans"
-+        "normalizePowerShellEnumStatementKeywordSpans",
-+        "normalizePowerShellCommentOnlyProgram"
+         "normalizePowerShellEnumStatementKeywordSpans"
        ],
-       "files": [
-         "parser_result_powershell.go"
 diff --git a/tree.go b/tree.go
 index 690b6c763d55c127f7b06bbc372cf780be9ea86f..dc71c5216c250f7be7d0ee349a15ac324f721c58 100644
 --- a/tree.go
