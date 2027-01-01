@@ -6,20 +6,16 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
-	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
 // A diagnostic can identify missing evidence but only the frozen request can
-// make a read of the session records available to its reader. Where a repair
-// reads an observation, recall takes its place for a reader without the records.
+// make a read of the session records available to its reader.
 func TestStockRecordRepairsFollowFrozenRequest(t *testing.T) {
 	t.Parallel()
 	root := contractcheck.RepoRoot(t)
@@ -31,26 +27,20 @@ func TestStockRecordRepairsFollowFrozenRequest(t *testing.T) {
 	contractcheck.FailErr(t, "load stock policy", err)
 	withheld := recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}
 	readers := []struct {
-		name           string
-		reach          toolreach.Request
-		reads, recalls bool
+		name  string
+		reach toolreach.Request
+		reads bool
 	}{
-		{"records and recall", promptstest.RecordsReach(t, recordrelations.Reach{}, toolreach.ProgramTool, "recall"), true, false},
-		{"records without recall", promptstest.RecordsReach(t, recordrelations.Reach{}, toolreach.ProgramTool), true, false},
-		{"records withheld, recall", promptstest.RecordsReach(t, withheld, toolreach.ProgramTool, "recall"), false, true},
-		{"no command, recall", promptstest.StockToolReach(t, "read", "recall"), false, true},
-		{"neither", promptstest.RecordsReach(t, withheld, toolreach.ProgramTool), false, false},
+		{"records", promptstest.RecordsReach(t, recordrelations.Reach{}, toolreach.ProgramTool), true},
+		{"records withheld", promptstest.RecordsReach(t, withheld, toolreach.ProgramTool), false},
+		{"no command", promptstest.StockToolReach(t, "read"), false},
 	}
-	var checked, readsLines int
+	var checked int
 	for _, rule := range rules.All() {
 		if rule.NextSteps == nil || !slices.ContainsFunc(rule.NextSteps.Steps, func(s oar.NextStep) bool { return s.Record != "" }) {
 			continue
 		}
 		checked++
-		lines := slices.ContainsFunc(rule.NextSteps.Steps, func(s oar.NextStep) bool { return s.Record == string(recordrelations.ObservationLines) })
-		if lines {
-			readsLines++
-		}
 		t.Run(rule.ID, func(t *testing.T) {
 			t.Parallel()
 			for _, reader := range readers {
@@ -67,38 +57,10 @@ func TestStockRecordRepairsFollowFrozenRequest(t *testing.T) {
 				if got != reader.reads {
 					t.Fatalf("%s: a record query offered = %t, want %t", reader.name, got, reader.reads)
 				}
-				recalls := slices.ContainsFunc(result.Calls, func(call toolreach.Call) bool { return call.Tool == "recall" })
-				if want := lines && reader.recalls; recalls != want {
-					t.Fatalf("%s: recall offered = %t, want %t", reader.name, recalls, want)
-				}
 			}
 		})
 	}
-	if checked == 0 || readsLines == 0 {
-		t.Fatal("no stock rule reads a record, or none reads an observation, in its next steps")
-	}
-}
-
-// Repairs can only point at recall where every turn offers it.
-func TestRecallStickyOnEveryProfileAndSurface(t *testing.T) {
-	t.Parallel()
-	profiles, err := sandbox.LoadToolProfiles()
-	contractcheck.FailErr(t, "LoadToolProfiles", err)
-	if len(profiles) == 0 {
-		t.Fatal("no tool profiles loaded")
-	}
-	for _, prof := range profiles {
-		if !prof.ToolAllowed("recall") || !prof.ToolSticky("recall") {
-			t.Errorf("profile %s does not keep recall sticky", prof.ID)
-		}
-	}
-	catalog, err := surfacecatalog.Load()
-	contractcheck.FailErr(t, "load surface catalog", err)
-	for _, surfaceID := range catalog.SurfaceIDs() {
-		plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: surfaceID}, 1)
-		contractcheck.FailErr(t, "CompileToolPlan "+surfaceID, err)
-		if !slices.Contains(plan.ImmediateNames(), "recall") {
-			t.Errorf("surface %s does not offer recall immediately", surfaceID)
-		}
+	if checked == 0 {
+		t.Fatal("no stock rule reads a record in its next steps")
 	}
 }

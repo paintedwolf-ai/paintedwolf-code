@@ -800,7 +800,7 @@ func workerRepsBy(reps []workerRep, keep func(workerRep) bool, key func(workerRe
 func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
 		func(wr workerRep) string {
-			return fmt.Sprintf("%t|%s|%v", wr.auth.Reader.Held()["command_mutation"], offers(wr.auth, "read_review", "scan_query", "record_finding", "read_findings"), wr.auth.Reader.Facts()["can_write"])
+			return fmt.Sprintf("%t|%s|%v", wr.auth.Reader.Held()["command_mutation"], offers(wr.auth, "read_review", "scan_query"), wr.auth.Reader.Facts()["can_write"])
 		})
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
@@ -882,7 +882,7 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
 		func(wr workerRep) string {
-			return offers(wr.auth, "record_finding", "read_findings") + fmt.Sprint(wr.auth.Reader.Facts()["coordination_records"]) +
+			return fmt.Sprint(wr.auth.Reader.Facts()["coordination_records"]) +
 				fmt.Sprintf("|res=%v", wr.auth.Reader.CanWriteRecordRelation(recordrelations.PathReservations, recordrelations.WriteFormInsert, "path") &&
 					wr.auth.Reader.CanWriteRecordRelation(recordrelations.PathReservations, recordrelations.WriteFormDelete))
 		})

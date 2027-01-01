@@ -207,7 +207,7 @@ func TestAskModeWithholdsCommandUtilities(t *testing.T) {
 	}
 	askMetas := promptloop.ProjectAskToolMetas([]tools.ToolMeta{{Name: "ask_user", ArgsSchema: askMeta.ArgsSchema}})
 
-	plan := toolsurface.Compile([]string{"recall", "source_history", "ask_user"}, nil)
+	plan := toolsurface.Compile([]string{"skills_read", "source_history", "ask_user"}, nil)
 	reader, rErr := prompts.NewReader(prompts.HostFacts{
 		SessionMode: string(api.SessionModeAsk),
 		Profiles:    narrowedProfiles,
@@ -218,7 +218,7 @@ func TestAskModeWithholdsCommandUtilities(t *testing.T) {
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "observe_investigate",
 		Plan:      plan,
-		Offered:   []string{"recall", "source_history", "ask_user"},
+		Offered:   []string{"skills_read", "source_history", "ask_user"},
 	})
 	contractcheck.FailErr(t, "ask reader", rErr)
 	evalCtx := toolvocabtest.ClaimEvaluationContext{

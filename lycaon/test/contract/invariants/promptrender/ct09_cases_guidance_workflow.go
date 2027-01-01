@@ -385,13 +385,13 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 	// readers receive this kick too. Preserve offered vs requestable vs
 	// unavailable distinctions for every gated tool on the surface.
 	reps := catalogRepsBy(e.cReps, func(cr coordRep) string {
-		return toolReachKey(cr.auth, "promote_overlay", "instruct_worker", "preview_overlay", "worker_history", "update_progress", "wait", "answer_decision", "task")
+		return toolReachKey(cr.auth, "promote_overlay", "instruct_worker", "preview_overlay", "worker_history", "wait", "answer_decision", "task")
 	})
 	knobs := []casegen.Knob{
 		repKnob([]string{
 			"profile_has_promote_overlay", "profile_has_instruct_worker", "profile_can_request.instruct_worker",
 			"profile_has_preview_overlay", "profile_has_worker_history", "profile_can_request.worker_history",
-			"profile_has_update_progress", "profile_has_wait", "profile_can_request.wait",
+			"profile_has_wait", "profile_can_request.wait",
 			"profile_has_answer_decision", "profile_can_request.answer_decision",
 			"profile_has_task", "profile_can_request.task", casegen.AnyFact,
 		}, len(reps), func(i int) string { return reps[i].state.ID }),

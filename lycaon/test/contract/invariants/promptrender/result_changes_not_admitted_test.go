@@ -48,14 +48,14 @@ func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
 	var coordCell oarproducers.AuthCell
 	var foundCell bool
 	for _, c := range selectBoundedWorkerRejectionCells(cells) {
-		if c.Role == "coordinator" && slices.Contains(c.Auth.Offered, "worker_cancel") && slices.Contains(c.Auth.Offered, "pack_board") {
+		if c.Role == "coordinator" && slices.Contains(c.Auth.Offered, "worker_cancel") {
 			coordCell = c
 			foundCell = true
 			break
 		}
 	}
 	if !foundCell {
-		t.Fatal("no coordinator AuthCell with worker_cancel and pack_board")
+		t.Fatal("no coordinator AuthCell with worker_cancel")
 	}
 
 	workerCases := []struct {

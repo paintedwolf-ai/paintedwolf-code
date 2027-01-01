@@ -106,8 +106,8 @@ func TestRenderedCoordinatorPromptsNameOnlyReachableTools(t *testing.T) {
 			}
 		}
 		if st.SessionMode == api.SessionModeAgent && st.RootCount == 0 && st.WorkflowState == hoststate.WorkflowWorkersInFlight {
-			if st.TurnProfile.SurfaceID != "implement_park" || auth.Reader.Held()["pack_board"] {
-				t.Fatalf("0-root WorkflowWorkersInFlight resolved to surface=%q pack_board=%t", st.TurnProfile.SurfaceID, auth.Reader.Held()["pack_board"])
+			if st.TurnProfile.SurfaceID != "implement_park" {
+				t.Fatalf("0-root WorkflowWorkersInFlight resolved to surface=%q", st.TurnProfile.SurfaceID)
 			}
 			verifiedFolderlessPark = true
 		}
