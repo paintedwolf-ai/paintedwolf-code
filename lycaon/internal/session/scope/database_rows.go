@@ -3,6 +3,7 @@ package scope
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -26,6 +27,11 @@ func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
 		m.databaseViews.workers = workers
 	}
 }
+
+// errNoRound is the workspace.ErrStale of a caller that speaks for no round of
+// the worker. A frame captured in an earlier round is stale; a new one has
+// nothing to open.
+var errNoRound = fmt.Errorf("the worker runs no round: %w", workspace.ErrStale)
 
 type databaseAssignment struct {
 	id      string
@@ -67,6 +73,9 @@ func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (da
 		return databaseAssignment{}, workspace.ErrUnavailable
 	}
 	id, attempt, err := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID)
+	if errors.Is(err, workspace.ErrStale) && workercontext.Job(ctx) == "" {
+		return databaseAssignment{}, errNoRound
+	}
 	if err != nil {
 		return databaseAssignment{}, err
 	}
