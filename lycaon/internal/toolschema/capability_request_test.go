@@ -47,7 +47,7 @@ func TestDeclaredCapabilityRequestReceivesTheContractFields(t *testing.T) {
 }
 
 func TestDeclaredFieldKeysMergeOverTheSharedSchema(t *testing.T) {
-	raw := []byte(`description: wait
+	raw := []byte(`description: capture
 schema:
   type: object
   properties:
@@ -59,7 +59,7 @@ schema:
           properties: {ports: {description: Ports the probe dials.}}
       required: [loopback_connect]
 `)
-	entry, err := toolschema.ParseEntry("wait", raw)
+	entry, err := toolschema.ParseEntry("capture_page", raw)
 	if err != nil {
 		t.Fatalf("ParseEntry: %v", err)
 	}
@@ -73,7 +73,7 @@ schema:
 		t.Fatalf("shared ports constraints lost: %v", ports)
 	}
 
-	again, err := toolschema.ParseEntry("wait", raw)
+	again, err := toolschema.ParseEntry("capture_page", raw)
 	if err != nil {
 		t.Fatalf("ParseEntry again: %v", err)
 	}
@@ -85,9 +85,9 @@ schema:
 }
 
 func TestDeclaringAFieldOutsideTheContractFails(t *testing.T) {
-	raw := []byte("description: wait\nschema:\n  type: object\n  properties:\n    capability_request:\n      properties:\n        host_execution: {description: x}\n")
-	if _, err := toolschema.ParseEntry("wait", raw); err == nil {
-		t.Fatal("wait accepted a host_execution field its execution contract lacks")
+	raw := []byte("description: capture\nschema:\n  type: object\n  properties:\n    capability_request:\n      properties:\n        host_execution: {description: x}\n")
+	if _, err := toolschema.ParseEntry("capture_page", raw); err == nil {
+		t.Fatal("capture_page accepted a host_execution field its execution contract lacks")
 	}
 }
 

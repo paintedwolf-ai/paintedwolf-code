@@ -3,7 +3,6 @@ package confine
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"net/netip"
 	"slices"
 	"strings"
@@ -174,14 +173,13 @@ func (l *ActionLease) OnListening(changed func()) (complete bool) {
 
 // Listening are the ports of the action's listener grant on which its processes
 // listen now. A listener the system does not show is left out.
-func (l *ActionLease) Listening(ctx context.Context) []uint16 {
+func (l *ActionLease) Listening(ctx context.Context) ([]uint16, error) {
 	if l == nil || l.refusals == nil || l.line == nil || l.closed.Load() {
-		return nil
+		return nil, nil
 	}
 	sockets, err := lineage.OwnedSockets(ctx, l.line.ID())
 	if err != nil {
-		slog.DebugContext(ctx, "read the listeners of an action", "error", err)
-		return nil
+		return nil, fmt.Errorf("read the listeners of an action: %w", err)
 	}
 	var ports []uint16
 	for _, socket := range sockets {
@@ -196,7 +194,7 @@ func (l *ActionLease) Listening(ctx context.Context) []uint16 {
 		ports = append(ports, port)
 	}
 	slices.Sort(ports)
-	return slices.Compact(ports)
+	return slices.Compact(ports), nil
 }
 
 // SettledRefusals waits for the kernel's last reports of an ended action, then

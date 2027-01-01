@@ -66,7 +66,7 @@ func (r WriteRequest) Texts(column string) ([]string, error) {
 	if r.Values[column] == nil {
 		return nil, nil
 	}
-	if json.Unmarshal([]byte(r.Text(column)), &texts) != nil {
+	if json.Unmarshal([]byte(r.Text(column)), &texts) != nil || texts == nil {
 		return nil, r.RefuseValue(column, "json_array_of_texts_required")
 	}
 	return texts, nil

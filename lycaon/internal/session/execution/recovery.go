@@ -33,7 +33,9 @@ func (m *Recovery) ClearContinuationHandoff(ctx context.Context, sessionID strin
 
 // RecoverOrphanedTurns idles sessions left busy by process death. Still busy at
 // boot means the engine went away under a live turn. A chat that cannot be
-// repaired is reported and keeps no other from being recovered.
+// repaired is reported and keeps no other from being recovered. While its turn
+// still runs in the record it stays busy, so that no prompt starts a second one.
+// The person's stop frees it.
 func (m *Recovery) RecoverOrphanedTurns(ctx context.Context) error {
 	if m == nil || (m.sessionStore == nil) {
 		return nil
@@ -58,7 +60,7 @@ func (m *Recovery) recoverOrphanedChats(ctx context.Context) error {
 		return errors.Join(turnsErr, draftsErr, err)
 	}
 	return errors.Join(turnsErr, draftsErr, bootrecovery.EachPage(ctx, "chat", func(ctx context.Context, after string) ([]string, error) {
-		return m.sessionStore.ListBusySessionIDs(ctx, after, sessionRecoveryPageSize)
+		return m.sessionStore.ListSessionsLeftBusy(ctx, after, sessionRecoveryPageSize)
 	}, bootrecovery.Self, m.idleLeftBusy))
 }
 

@@ -373,8 +373,6 @@ func emitActionsFromText(
 				if need, ok := ex.Args["need"].(string); ok && need != "" {
 					action = "request_tools(need=" + need + ")"
 				}
-			} else if ex.Tool == "wait" && strings.Contains(ex.Raw, "process_done") {
-				action = "wait(process_done)"
 			}
 			actions[action] = true
 		}
