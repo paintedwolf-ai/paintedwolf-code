@@ -572,7 +572,7 @@ func TestCheckTemplateVocabularyRejectsCapabilitySetDerivations(t *testing.T) {
 		},
 		{
 			name: "literal string finish note",
-			src:  `{% set finish_note = "complete_leg" %}{{ finish_note }}`,
+			src:  `{% set finish_note = "update_progress" %}{{ finish_note }}`,
 		},
 	}
 	for _, tc := range allowed {

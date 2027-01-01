@@ -186,7 +186,6 @@ func TestListForPromptFiltersBySessionScope(t *testing.T) {
 	inv := listInvoker{metas: []tools.ToolMeta{
 		{Name: "read"},         // unscoped
 		{Name: "git_checkout"}, // addressed_session
-		{Name: "complete_leg"}, // worker_child
 	}}
 	eng := NewEngine(EngineDeps{ToolLister: inv})
 
@@ -202,7 +201,7 @@ func TestListForPromptFiltersBySessionScope(t *testing.T) {
 	}
 
 	worker := list(&api.Session{ID: "s2", ParentSessionID: "s1"})
-	wantWorker := []string{"read", "complete_leg"}
+	wantWorker := []string{"read"}
 	if !reflect.DeepEqual(worker, wantWorker) {
 		t.Fatalf("worker child listed %v want %v", worker, wantWorker)
 	}

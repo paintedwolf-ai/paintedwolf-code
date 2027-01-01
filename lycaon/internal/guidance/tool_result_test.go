@@ -98,7 +98,7 @@ func TestApplyInstructWorkerDispatchMetadata(t *testing.T) {
 		t.Fatalf("result = %+v", tr)
 	}
 	other := &api.ToolResult{}
-	ApplyTaskDispatchMetadata("shelve_overlay", other, &api.WorkerDispatch{WorkerID: "x"})
+	ApplyTaskDispatchMetadata("reject_overlay", other, &api.WorkerDispatch{WorkerID: "x"})
 	if other.Dispatch != nil {
 		t.Fatalf("a tool that starts no round took a dispatch: %+v", other)
 	}

@@ -106,13 +106,12 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 		"command":        readOnlyCommand,
 		"web_search":     baseSchema("web_search"),
 		"wait":           webWait,
-		"complete_leg":   baseSchema("complete_leg"),
 		"page_open":      baseSchema("page_open"),
 		"source_history": baseSchema("source_history"),
 	}
 	offered := map[string]bool{
 		"command": true, "web_search": true, "wait": true,
-		"complete_leg": true, "page_open": true, "source_history": true,
+		"page_open": true, "source_history": true,
 	}
 	lookup := func(tool string) (map[string]any, bool) {
 		s, ok := projected[tool]
@@ -132,8 +131,8 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 			text: "Park with `wait(conditions=[{\"kind\":\"process_done\"}], …)`.",
 		},
 		{
-			name: "conflicting verification boolean on complete_leg",
-			text: "Finish with `complete_leg(leg_status=\"complete\", brief=\"done\", verification=true)`.",
+			name: "boolean for an object argument",
+			text: "Open with `page_open(url=\"http://127.0.0.1:3000\", capability_request=true)`.",
 		},
 		{
 			name: "cross-tool capability_request attributed to page_open rejects local_listen",
@@ -161,7 +160,7 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 		},
 		{
 			name: "call to a tool the turn does not offer",
-			text: "Call `promote_overlay(overlay_id=\"j1\")`.",
+			text: "Call `secret_generate(name=\"j1\")`.",
 		},
 		{
 			name: "pruned argument in a prohibited call",
@@ -184,10 +183,6 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 		{
 			name: "admitted wait http_ready condition with placeholder",
 			text: "Park with `wait(timeout_ms=30000, conditions=[{\"kind\":\"http_ready\",\"url\":\"http://127.0.0.1:8080/health\"}])`.",
-		},
-		{
-			name: "complete_leg accepts verification object",
-			text: "Finish via `complete_leg(leg_status=\"complete\", brief=\"done\", verification={\"method\":\"targeted\",\"reason\":\"unit tests passed\"})`.",
 		},
 		{
 			name: "complete call with its required field",

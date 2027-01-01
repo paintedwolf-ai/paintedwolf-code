@@ -2,7 +2,6 @@ package guidance
 
 import (
 	"context"
-	"maps"
 	"strings"
 	"testing"
 
@@ -192,58 +191,28 @@ func TestRecallNoticesFollowProjectedArguments(t *testing.T) {
 	}
 }
 
-func TestRenderOverlayRebaseConflictProjectedArgumentWitnesses(t *testing.T) {
+func TestConflictAfterRebaseShowsHowToLookWhereItCan(t *testing.T) {
 	setTestRenderer(t)
-	offered := []string{"preview_overlay", "promote_overlay", "instruct_worker"}
-	full := promptstest.ProjectedToolSchemas(t, offered...)
 	outcomes := []api.OverlayRebaseOutcome{{
 		OverlayID: "ov-child",
 		Status:    api.WorkerMergeStatusRebasing,
 		Conflicts: []string{"pkg/main.go"},
 	}}
-
-	narrowPromote := maps.Clone(full)
-	narrowPromoteSchema := cloneNestedSchemaMap(full["promote_overlay"])
-	resItemsProps := narrowPromoteSchema["properties"].(map[string]any)["resolutions"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
-	delete(resItemsProps, "content")
-	narrowPromote["promote_overlay"] = narrowPromoteSchema
-
-	emptyNestedPromote := maps.Clone(full)
-	emptyNestedPromoteSchema := cloneNestedSchemaMap(full["promote_overlay"])
-	emptyNestedPromoteSchema["properties"].(map[string]any)["resolutions"].(map[string]any)["items"] = map[string]any{"type": "object"}
-	emptyNestedPromote["promote_overlay"] = emptyNestedPromoteSchema
-
-	missingInstruct := maps.Clone(full)
-	delete(missingInstruct, "instruct_worker")
-
-	for _, tc := range []struct {
-		name         string
-		schemas      map[string]map[string]any
-		wantPreview  bool
-		wantPromote  bool
-		wantInstruct bool
+	for name, tc := range map[string]struct {
+		reach toolreach.Request
+		looks bool
 	}{
-		{"all schemas admitted", full, true, true, true},
-		{"promote_overlay narrowed omits content", narrowPromote, true, false, true},
-		{"promote_overlay empty nested items object", emptyNestedPromote, true, false, true},
-		{"instruct_worker missing schema", missingInstruct, true, true, false},
-		{"all schemas missing", nil, false, false, false},
+		"reads the records": {promptstest.RecordsWriteReach(t, []string{"landings.insert"}, "command"), true},
+		"no records":        {toolreach.Offered([]string{"command"}), false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := toolreach.Offered(offered).WithSchemas(tc.schemas)
-			out, err := RenderOverlayRebaseConflictBanners(t.Context(), req, "ov-parent", outcomes)
-			testutil.FailErr(t, "RenderOverlayRebaseConflictBanners", err)
+		t.Run(name, func(t *testing.T) {
+			out, err := RenderOverlayRebaseConflictBanners(t.Context(), tc.reach, "ov-parent", outcomes)
+			testutil.FailErr(t, "render the conflict", err)
 			if !strings.Contains(out, "Code: OVERLAY_REBASE_CONFLICT") || !strings.Contains(out, "`pkg/main.go`") {
-				t.Fatalf("conflict header/code missing:\n%s", out)
+				t.Fatalf("conflict header or code missing:\n%s", out)
 			}
-			if strings.Contains(out, "`preview_overlay`") != tc.wantPreview {
-				t.Fatalf("preview_overlay = %v, want %v:\n%s", !tc.wantPreview, tc.wantPreview, out)
-			}
-			if strings.Contains(out, "`promote_overlay`") != tc.wantPromote {
-				t.Fatalf("promote_overlay = %v, want %v:\n%s", !tc.wantPromote, tc.wantPromote, out)
-			}
-			if strings.Contains(out, "`instruct_worker`") != tc.wantInstruct {
-				t.Fatalf("instruct_worker = %v, want %v:\n%s", !tc.wantInstruct, tc.wantInstruct, out)
+			if strings.Contains(out, "result_changes") != tc.looks {
+				t.Fatalf("names the changes = %v, want %v:\n%s", !tc.looks, tc.looks, out)
 			}
 		})
 	}

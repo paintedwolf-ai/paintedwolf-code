@@ -86,8 +86,7 @@ func RecordsWriteReach(t testing.TB, operations []string, names ...string) toolr
 	for _, operation := range operations {
 		writes[operation] = true
 	}
-	reach := recordrelations.NewReach([]recordrelations.Kind{"session", "root", "coordination"}, recordrelations.ActorCoordinator)
-	reach.WriteOperations = writes
+	reach := recordrelations.Reach{WriteOperations: writes}
 	return StockToolReach(t, names...).WithProgramTable(DatabasePrograms(reach,
 		map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}).WithRecordWrites(writes))
 }

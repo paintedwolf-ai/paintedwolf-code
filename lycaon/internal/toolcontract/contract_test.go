@@ -52,9 +52,6 @@ func TestCompiledOrderAndLifecycle(t *testing.T) {
 	if got := mustContract(t, "command").Lifecycle; got != toolcontract.LifecycleEffectAttempt {
 		t.Fatalf("command lifecycle = %v", got)
 	}
-	if got := mustContract(t, "promote_overlay").Lifecycle; got != toolcontract.LifecycleJournaledMutation {
-		t.Fatalf("promote_overlay lifecycle = %v", got)
-	}
 }
 
 func TestCompiledBoundedInProcess(t *testing.T) {
