@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -157,7 +159,8 @@ func TestParkedProgramEndResumesTheTurnWithItsResult(t *testing.T) {
 	f := newParkFixture(t)
 	call := f.park(t, "program-1", "")
 	const result = `{"program_id":"program-1","state":"completed","status":0,"stdout":"done\n"}`
-	call.parked.Settle(t.Context(), result, nil)
+	job := owedresults.KindProcess.End("job-1")
+	call.parked.Settle(t.Context(), result, []api.ShownEnd{job}, nil)
 	status, winner := f.lease(t, call.parked.LeaseID())
 	if status != "resolved" || winner.Kind != "program_done" || winner.Outcome != "completed" || winner.ProgramID != "program-1" || winner.Report != result {
 		t.Fatalf("lease %s winner %+v", status, winner)
@@ -166,10 +169,15 @@ func TestParkedProgramEndResumesTheTurnWithItsResult(t *testing.T) {
 	if delivery.LeaseID != call.parked.LeaseID() || WaitEndedText(delivery.Condition) != "Wait ended: program_done (completed)\n\n"+result {
 		t.Fatalf("resume delivery %+v", delivery)
 	}
+	for how, winner := range map[string]awaitstore.Condition{"delivered": delivery.Condition, "stored": winner} {
+		if shown := WaitShows(winner)[owedresults.KindProcess]; !slices.Equal(shown, []string{job.SourceID}) {
+			t.Fatalf("the %s result shows the ends of %v, want %s", how, shown, job.SourceID)
+		}
+	}
 	if f.loop.Waits.IsSleeping(parkSession) {
 		t.Fatal("a resolved program lease left the session asleep")
 	}
-	call.parked.Settle(t.Context(), "again", nil)
+	call.parked.Settle(t.Context(), "again", nil, nil)
 	if status, winner := f.lease(t, call.parked.LeaseID()); status != "resolved" || winner.Report != result {
 		t.Fatalf("a second settlement rewrote the lease: %s %+v", status, winner)
 	}
@@ -178,7 +186,7 @@ func TestParkedProgramEndResumesTheTurnWithItsResult(t *testing.T) {
 func TestParkedProgramHostErrorResolvesAsFailed(t *testing.T) {
 	f := newParkFixture(t)
 	call := f.park(t, "program-1", "")
-	call.parked.Settle(t.Context(), "", errors.New("program receipt transition refused"))
+	call.parked.Settle(t.Context(), "", nil, errors.New("program receipt transition refused"))
 	if status, winner := f.lease(t, call.parked.LeaseID()); status != "resolved" || winner.Outcome != "failed" || winner.Report != "program receipt transition refused" {
 		t.Fatalf("lease %s winner %+v", status, winner)
 	}
@@ -223,7 +231,7 @@ func TestParkedProgramInterruptions(t *testing.T) {
 			if again := takeEndedWaits(t, f.loop, parkSession); len(again) != 0 {
 				t.Fatalf("ended waits delivered twice: %+v", again)
 			}
-			call.parked.Settle(t.Context(), "late result", nil)
+			call.parked.Settle(t.Context(), "late result", nil, nil)
 			if status, winner := f.lease(t, call.parked.LeaseID()); status != "interrupted" || winner.Report != partial {
 				t.Fatalf("the program's late end rewrote its interruption: %s %+v", status, winner)
 			}
@@ -251,12 +259,14 @@ func TestRestartResolvesAParkedProgramFromItsReceipts(t *testing.T) {
 	before := newParkFixture(t)
 	call := before.park(t, "program-1", "")
 	leaseID := call.parked.LeaseID()
+	const resume = `{"plan":{"parts":[{"text":"true"}]},"executions":2}`
+	testutil.FailErr(t, "replace the first wait's record", call.parked.KeepResume(t.Context(), json.RawMessage(resume)))
 
 	after := newParkFixtureOn(t, before.database)
 	const receipts = `{"program_id":"program-1","state":"interrupted","status":130,"stop_code":"TOOL_OWNER_INTERRUPTED"}`
-	after.loop.Subscriptions.SetLostProgramResult(func(_ context.Context, sessionID, programID string) (tools.ProgramReceipt, error) {
-		if sessionID != parkSession || programID != "program-1" {
-			t.Errorf("lost program %s/%s", sessionID, programID)
+	after.loop.Subscriptions.SetLostProgramResult(func(_ context.Context, sessionID, programID string, stored json.RawMessage) (tools.ProgramReceipt, error) {
+		if sessionID != parkSession || programID != "program-1" || string(stored) != resume {
+			t.Errorf("lost program %s/%s with %s", sessionID, programID, stored)
 		}
 		return tools.ProgramReceipt{State: api.CommandProgramStateInterrupted, Result: receipts}, nil
 	})
@@ -294,7 +304,7 @@ func TestRestartResolvesAParkedProgramWithoutUsableReceipts(t *testing.T) {
 			before := newParkFixture(t)
 			leaseID := before.park(t, "program-1", "").parked.LeaseID()
 			after := newParkFixtureOn(t, before.database)
-			after.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string) (tools.ProgramReceipt, error) {
+			after.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string, json.RawMessage) (tools.ProgramReceipt, error) {
 				return tools.ProgramReceipt{}, fmt.Errorf("read the receipts: %w", answer)
 			})
 			testutil.FailErr(t, "recover wait leases", RecoverWaitLeases(t.Context(), after.loop.Subscriptions, after.store))
@@ -344,7 +354,7 @@ func TestParkedRefusalPromotionResolvesTheOriginalLease(t *testing.T) {
 		winner.Handle != "job" || winner.ProgramID != "program" || winner.Report != "refused command result" || !delivered {
 		t.Fatalf("promotion status %q winner %+v, delivered %v", status, winner, delivered)
 	}
-	call.parked.Settle(t.Context(), "later end", nil)
+	call.parked.Settle(t.Context(), "later end", nil, nil)
 	if _, retained := f.loop.Subscriptions.parkedPrograms.Load(parkSession); retained {
 		t.Fatal("resolved park still owns its slot")
 	}
@@ -379,7 +389,7 @@ func TestParkedPromotionSerializesAnInterruptionOrProgramEnd(t *testing.T) {
 						t.Fatalf("interruption during a promotion = %v, want deferred", answer)
 					}
 				case "end":
-					call.parked.Settle(t.Context(), "complete result", nil)
+					call.parked.Settle(t.Context(), "complete result", nil, nil)
 				}
 				f.loop.Subscriptions.retireWaits(t.Context(), parkSession, "canceled", "session closed")
 				status, winner := f.lease(t, call.parked.LeaseID())
@@ -451,7 +461,7 @@ func TestRecoveryKeepsUnacknowledgedProgramDelivery(t *testing.T) {
 	// Hold the first admission open as recovery proceeds to the second program.
 	var programs int
 	var first WaitDelivery
-	after.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string) (tools.ProgramReceipt, error) {
+	after.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string, json.RawMessage) (tools.ProgramReceipt, error) {
 		programs++
 		if programs == 2 {
 			first = testutil.Receive(t, "first parked program's admission", started)

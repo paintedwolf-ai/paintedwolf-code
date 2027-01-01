@@ -29,6 +29,25 @@ func (q *Queries) BumpSessionTranscriptSeq(ctx context.Context, id string) error
 	return err
 }
 
+const cancelQueuedHostPromptSubmissionsBySession = `-- name: CancelQueuedHostPromptSubmissionsBySession :execrows
+UPDATE prompt_submissions
+SET status = 'canceled', error = 'session stopped before the host turn ran', completed_at = ?
+WHERE session_id = ? AND status = 'queued' AND origin != 'user'
+`
+
+type CancelQueuedHostPromptSubmissionsBySessionParams struct {
+	CompletedAt sql.NullString `json:"completed_at"`
+	SessionID   string         `json:"session_id"`
+}
+
+func (q *Queries) CancelQueuedHostPromptSubmissionsBySession(ctx context.Context, arg CancelQueuedHostPromptSubmissionsBySessionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, cancelQueuedHostPromptSubmissionsBySession, arg.CompletedAt, arg.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const cancelQueuedPromptSubmission = `-- name: CancelQueuedPromptSubmission :execrows
 UPDATE prompt_submissions
 SET status = 'canceled', error = 'removed from the next-turn queue before it ran', completed_at = ?
@@ -1246,6 +1265,26 @@ func (q *Queries) InsertSessionEntry(ctx context.Context, arg InsertSessionEntry
 	return err
 }
 
+const interruptLostTurnSubmissions = `-- name: InterruptLostTurnSubmissions :exec
+UPDATE prompt_submissions
+SET status = 'interrupted', completed_at = ?, error = 'host stopped during prompt execution'
+WHERE status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND origin = 'user' AND EXISTS (
+    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.submission_id = prompt_submissions.id
+      AND turn.status = 'interrupted' AND turn.stopped_by = 'app_loss'
+)
+`
+
+// The prompts of a turn that recovery left to the person do not run again.
+func (q *Queries) InterruptLostTurnSubmissions(ctx context.Context, completedAt sql.NullString) error {
+	_, err := q.db.ExecContext(ctx, interruptLostTurnSubmissions, completedAt)
+	return err
+}
+
 const interruptRecoveringHostPromptSubmissions = `-- name: InterruptRecoveringHostPromptSubmissions :exec
 UPDATE prompt_submissions
 SET status = 'interrupted', error = 'host stopped during a host-initiated turn',
@@ -1254,9 +1293,22 @@ WHERE status IN (
     -- codegen:PromptSubmissionStatus.pending:start
     'queued', 'running'
     -- codegen:PromptSubmissionStatus.pending:end
-) AND origin != 'user'
+) AND origin != 'user' AND NOT (origin = 'loop_wake' AND (EXISTS (
+    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.submission_id = prompt_submissions.id
+      AND turn.origin = 'loop_wake' AND turn.status = 'recovering'
+) OR (NOT EXISTS (
+    SELECT 1 FROM turn_submissions link WHERE link.submission_id = prompt_submissions.id
+) AND NOT EXISTS (
+    SELECT 1 FROM watch_runs run WHERE run.run_id = prompt_submissions.id
+) AND EXISTS (
+    SELECT 1 FROM sessions chat WHERE chat.id = prompt_submissions.session_id AND chat.parent_session_id IS NULL
+))))
 `
 
+// Host prompts that do not run again. A wake runs again when its turn recovers,
+// or when it never opened one, since nothing of it has happened yet. The
+// recovery of a watch run or of a worker's round decides about theirs.
 func (q *Queries) InterruptRecoveringHostPromptSubmissions(ctx context.Context, completedAt sql.NullString) error {
 	_, err := q.db.ExecContext(ctx, interruptRecoveringHostPromptSubmissions, completedAt)
 	return err
@@ -1922,42 +1974,6 @@ func (q *Queries) ListQueuedUserPromptSubmissionsBySession(ctx context.Context, 
 	return items, nil
 }
 
-const listQueuedUserPrompts = `-- name: ListQueuedUserPrompts :many
-SELECT p.id, p.session_id, s.root_session_id FROM prompt_submissions p
-JOIN sessions s ON s.id = p.session_id
-WHERE p.status = 'queued' AND p.origin = 'user'
-ORDER BY p.session_id, p.admission_seq
-`
-
-type ListQueuedUserPromptsRow struct {
-	ID            string `json:"id"`
-	SessionID     string `json:"session_id"`
-	RootSessionID string `json:"root_session_id"`
-}
-
-func (q *Queries) ListQueuedUserPrompts(ctx context.Context) ([]ListQueuedUserPromptsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listQueuedUserPrompts)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListQueuedUserPromptsRow
-	for rows.Next() {
-		var i ListQueuedUserPromptsRow
-		if err := rows.Scan(&i.ID, &i.SessionID, &i.RootSessionID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listRewindOperationsForRecovery = `-- name: ListRewindOperationsForRecovery :many
 SELECT id, session_id, anchor_message_id, input_digest, project_dir, status, error,
        COALESCE(response_json, '') AS response_json, checkpoint_anchor_ids_json
@@ -2061,6 +2077,122 @@ func (q *Queries) ListRewindOperationsForRecoverySession(ctx context.Context, se
 			&i.ResponseJson,
 			&i.CheckpointAnchorIdsJson,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunnablePromptSubmissionsBySession = `-- name: ListRunnablePromptSubmissionsBySession :many
+SELECT id, session_id, admission_seq, project_id, input_digest, input_json, status,
+       COALESCE(claim_token, '') AS claim_token,
+       COALESCE(result_json, '') AS result_json,
+       error, error_code, created_at, started_at, completed_at, origin,
+       COALESCE(submitted_by, '') AS submitted_by
+FROM prompt_submissions
+WHERE session_id = ? AND status = 'queued' AND origin IN (
+    -- codegen:TurnOrigin.resumable:start
+    'user', 'loop_wake', 'worker'
+    -- codegen:TurnOrigin.resumable:end
+)
+ORDER BY admission_seq
+`
+
+type ListRunnablePromptSubmissionsBySessionRow struct {
+	ID           string         `json:"id"`
+	SessionID    string         `json:"session_id"`
+	AdmissionSeq int64          `json:"admission_seq"`
+	ProjectID    string         `json:"project_id"`
+	InputDigest  string         `json:"input_digest"`
+	InputJson    string         `json:"input_json"`
+	Status       string         `json:"status"`
+	ClaimToken   string         `json:"claim_token"`
+	ResultJson   string         `json:"result_json"`
+	Error        string         `json:"error"`
+	ErrorCode    string         `json:"error_code"`
+	CreatedAt    string         `json:"created_at"`
+	StartedAt    sql.NullString `json:"started_at"`
+	CompletedAt  sql.NullString `json:"completed_at"`
+	Origin       string         `json:"origin"`
+	SubmittedBy  string         `json:"submitted_by"`
+}
+
+// What the session's queue runs next: person prompts and host wakes.
+func (q *Queries) ListRunnablePromptSubmissionsBySession(ctx context.Context, sessionID string) ([]ListRunnablePromptSubmissionsBySessionRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRunnablePromptSubmissionsBySession, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRunnablePromptSubmissionsBySessionRow
+	for rows.Next() {
+		var i ListRunnablePromptSubmissionsBySessionRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.AdmissionSeq,
+			&i.ProjectID,
+			&i.InputDigest,
+			&i.InputJson,
+			&i.Status,
+			&i.ClaimToken,
+			&i.ResultJson,
+			&i.Error,
+			&i.ErrorCode,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.Origin,
+			&i.SubmittedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunnablePrompts = `-- name: ListRunnablePrompts :many
+SELECT p.id, p.session_id, s.root_session_id FROM prompt_submissions p
+JOIN sessions s ON s.id = p.session_id
+WHERE p.status = 'queued' AND p.origin IN (
+    -- codegen:TurnOrigin.resumable:start
+    'user', 'loop_wake', 'worker'
+    -- codegen:TurnOrigin.resumable:end
+)
+ORDER BY p.session_id, p.admission_seq
+`
+
+type ListRunnablePromptsRow struct {
+	ID            string `json:"id"`
+	SessionID     string `json:"session_id"`
+	RootSessionID string `json:"root_session_id"`
+}
+
+// Person prompts and host wakes that wait to run, each with its chat.
+func (q *Queries) ListRunnablePrompts(ctx context.Context) ([]ListRunnablePromptsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRunnablePrompts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRunnablePromptsRow
+	for rows.Next() {
+		var i ListRunnablePromptsRow
+		if err := rows.Scan(&i.ID, &i.SessionID, &i.RootSessionID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -3556,15 +3688,21 @@ func (q *Queries) PromptAttachmentBlobRetained(ctx context.Context, arg PromptAt
 	return retained, err
 }
 
-const requeueRunningUserPromptSubmissions = `-- name: RequeueRunningUserPromptSubmissions :exec
+const requeueRecoveredPromptSubmissions = `-- name: RequeueRecoveredPromptSubmissions :exec
 UPDATE prompt_submissions
 SET status = 'queued', claim_token = NULL, started_at = NULL,
-    error = '', completed_at = NULL
-WHERE status = 'running' AND origin = 'user'
+    error = '', error_code = '', completed_at = NULL
+WHERE status = 'running' OR (origin = 'loop_wake' AND status = 'interrupted' AND EXISTS (
+    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.submission_id = prompt_submissions.id
+      AND turn.origin = 'loop_wake' AND turn.status = 'recovering'
+))
 `
 
-func (q *Queries) RequeueRunningUserPromptSubmissions(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, requeueRunningUserPromptSubmissions)
+// What recovery left running waits again, and so does the prompt of a recovering
+// host turn whose receipt had already ended.
+func (q *Queries) RequeueRecoveredPromptSubmissions(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, requeueRecoveredPromptSubmissions)
 	return err
 }
 

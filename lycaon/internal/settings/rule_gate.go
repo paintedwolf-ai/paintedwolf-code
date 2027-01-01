@@ -421,6 +421,15 @@ func matchedToolName(pattern string, invocation hitl.ActionInvocation) string {
 // commandIdentity is the tool a command runs as and the command's own name.
 type commandIdentity struct{ tool, command string }
 
+// launchCommands are the commands an action may run as: the one bound, or each
+// that the installed programs of an external launch may be.
+func launchCommands(invocation hitl.ActionInvocation) []commandIdentity {
+	if installed := installedIdentities(invocation); len(installed) > 0 {
+		return installed
+	}
+	return []commandIdentity{{strings.TrimSpace(invocation.Tool), invocation.NativeCommand}}
+}
+
 // installedIdentities are those of the host's own commands that the installed
 // programs of an external launch may run as. Any other program has none: its
 // name is not a host tool's, whatever it spells.

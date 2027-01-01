@@ -5,6 +5,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/docedit"
 	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
 )
@@ -45,7 +46,40 @@ func (inv *invocation) openDocument(displayPath, format, text string) (*nativejq
 	if err := work.resize(2*int64(len(text)) + (64 << 10)); err != nil {
 		return nil, err
 	}
-	return nativejq.OpenDocument(displayPath, format, text)
+	doc, err := nativejq.OpenDocument(displayPath, format, text)
+	if err != nil {
+		return nil, err
+	}
+	doc.SpellWith(inv.fileQuoter())
+	return doc, nil
+}
+
+// fileQuoter spells managed secrets, those this command resolved and those a
+// file already held, so that later screens find them in the written file.
+func (inv *invocation) fileQuoter() docedit.Quoter {
+	resolved, stored := inv.tc.Effects.Secrets, inv.owners.SecretMatcher.FileQuoter(inv.ctx)
+	if resolved == nil && stored == nil {
+		return nil
+	}
+	return func(text string) (string, error) {
+		quoted, err := resolved.QuoteForFile(text)
+		if quoted != "" || err != nil || stored == nil {
+			return quoted, err
+		}
+		return stored(text)
+	}
+}
+
+// respelled is a printed document with its managed secrets in that spelling.
+func (inv *invocation) respelled(displayPath, format, text string) (string, error) {
+	if inv.fileQuoter() == nil {
+		return text, nil
+	}
+	doc, err := inv.openDocument(displayPath, format, text)
+	if err != nil {
+		return "", err
+	}
+	return doc.Respelled()
 }
 
 // publishedOperation names jq-edit's own identity; yq -i publishes as a plain

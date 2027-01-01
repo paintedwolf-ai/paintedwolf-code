@@ -345,6 +345,9 @@ replace github.com/dlclark/regexp2/v2 => ../third_party/regexp2
 
 replace github.com/willscott/go-nfs => ../third_party/go-nfs
 
+// Language tables built at first use; provenance and patch in third_party/README.md.
+replace github.com/go-enry/go-enry/v2 => ../third_party/go-enry
+
 // Isolated fzf scoring, option parsing, and field transforms; provenance and patch in third_party/README.md.
 replace github.com/junegunn/fzf => ../third_party/fzf
 

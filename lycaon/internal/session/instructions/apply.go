@@ -2,10 +2,13 @@ package instructions
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -18,10 +21,16 @@ func (m *Service) Apply(ctx context.Context, id string, in promptinput.Input) (s
 	if err := m.deliverWaitEnds(ctx, id); err != nil {
 		return "", err
 	}
-	if err := m.deliverKicks(ctx, id); err != nil {
-		return "", err
+	empty := visibleContent == "" && len(in.ArtifactIDs) == 0 && len(in.ContentParts) == 0
+	if err := m.deliverKicks(ctx, id, in.ShowsResults); err != nil {
+		// What cannot be read stays owed. It keeps back only a turn that has
+		// nothing else to act on.
+		if empty && strings.TrimSpace(in.WorkerJobID) == "" || !errors.Is(err, owedresults.ErrUnread) {
+			return "", err
+		}
+		slog.WarnContext(ctx, "a turn opens without results or notices that cannot be read", "session_id", id, "error", err)
 	}
-	if visibleContent == "" && len(in.ArtifactIDs) == 0 && len(in.ContentParts) == 0 {
+	if empty {
 		// A worker's first round runs on the assignment its session was
 		// created with; it still starts from a checkpoint.
 		if strings.TrimSpace(in.WorkerJobID) != "" {
@@ -73,7 +82,7 @@ func (m *Service) Apply(ctx context.Context, id string, in promptinput.Input) (s
 		return "", err
 	}
 	// The admission ID makes a replayed append idempotent.
-	if err := m.transcript.AppendOnce(ctx, id, userMsg); err != nil {
+	if err := m.appendShowing(ctx, id, userMsg, in.ShowsResults); err != nil {
 		return "", err
 	}
 	if userPrompt != "" {

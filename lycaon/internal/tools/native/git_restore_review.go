@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -95,6 +96,14 @@ func resolveGitWriteTarget(
 	allowBlockedParent bool,
 	deny func(string) error,
 ) (projectpaths.Resolved, error) {
+	if tc.Source.WorkerBranchRoot != "" && len(tc.Source.Roots) > 1 {
+		dir, err := projectroot.BranchDirForID(tc.Source.ActiveRootID)
+		if err != nil {
+			return projectpaths.Resolved{}, err
+		}
+		// Joined as written, so a path that leaves its project folder is still refused.
+		relPath = dir + "/" + relPath
+	}
 	resolved, err := projectpaths.ResolveWriteRootRelative(ctx, boundary, tc, relPath, allowBlockedParent, func(r projectpaths.Resolved) error {
 		return assertResolvedProfileWriteGlobs(ctx, boundary, tc, r, r.ScopeRel, tool)
 	})

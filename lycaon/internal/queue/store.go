@@ -4,7 +4,9 @@ package queue
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,12 +25,22 @@ type Store struct {
 	awaiting sync.Map // session ID -> map[item ID]struct{}
 }
 
+// HoldState is the stored queue hold for one session: an explicit pause, the
+// window client IDs holding arranging holds, or both.
+type HoldState struct {
+	Paused           bool
+	ArrangingClients []string
+}
+
 type draft struct {
 	items        []api.QueueItem
 	admissionSeq map[string]int64
-	hold         bool
-	sending      []string
-	revision     uint64
+	// hold and arranging project the stored pause and per-window arranging holds;
+	// holdRead reports that both were read or cleared since the app started.
+	hold, holdRead bool
+	arranging      map[string]struct{}
+	sending        []string
+	revision       uint64
 	// taken lists the prompts of the latest claimed turn in its order.
 	taken []string
 }
@@ -169,7 +181,7 @@ func (s *Store) AwaitsPerson(sessionID, itemID string) bool {
 // finishMutation publishes committed hold state for lock-free reads from SQL events.
 func (s *Store) finishMutation(sessionID string) {
 	d := s.sessions[sessionID]
-	if d == nil || !d.hold || len(d.sending) > 0 || len(d.items) == 0 {
+	if d == nil || !d.held() || len(d.sending) > 0 || len(d.items) == 0 {
 		s.awaiting.Delete(sessionID)
 	} else {
 		ids := make(map[string]struct{}, len(d.items))
@@ -267,10 +279,13 @@ func (s *Store) setGroup(sessionID string, expectedRevision uint64, ids []string
 }
 
 // Remove commits receipt changes before publishing the draft revision.
-func (s *Store) Remove(sessionID string, expectedRevision uint64, ids []string, commit func() error) (api.QueueDraft, error) {
+// commit reports whether the same transaction released the stored queue pause
+// because no queued prompt remained in storage; memory takes over that answer.
+func (s *Store) Remove(sessionID string, expectedRevision uint64, ids []string, commit func() (bool, error)) (api.QueueDraft, error) {
 	if commit == nil {
 		return s.Snapshot(sessionID), fmt.Errorf("queue: removal commit required")
 	}
+	var target *draft
 	return s.mutateCommitted(sessionID, expectedRevision, false, func(d *draft) error {
 		if err := d.requireEditable(); err != nil {
 			return err
@@ -296,8 +311,18 @@ func (s *Store) Remove(sessionID string, expectedRevision uint64, ids []string, 
 			delete(d.admissionSeq, id)
 		}
 		d.normalizeGroups()
+		target = d
 		return nil
-	}, commit)
+	}, func() error {
+		released, err := commit()
+		if err != nil {
+			return err
+		}
+		if released {
+			target.hold, target.holdRead, target.arranging = false, true, nil
+		}
+		return nil
+	})
 }
 
 // UpdateText commits receipt input before publishing the draft revision.
@@ -349,36 +374,132 @@ func (s *Store) MoveFront(sessionID string, expectedRevision uint64, ids []strin
 	}, commit)
 }
 
-// SetHold toggles the drain-hold flag, suppressing round-end draining while the user edits.
-func (s *Store) SetHold(sessionID string, expectedRevision uint64, hold bool) (api.QueueDraft, error) {
-	return s.mutate(sessionID, expectedRevision, true, func(d *draft) error {
+// SetHold toggles the stored drain-hold flag, suppressing round-end draining
+// across restarts. Ending the pause clears every window's arranging hold as
+// well so resume always unblocks the queue. commit stores the change first.
+func (s *Store) SetHold(sessionID string, expectedRevision uint64, hold bool, commit func() error) (api.QueueDraft, error) {
+	return s.mutateCommitted(sessionID, expectedRevision, true, func(d *draft) error {
 		if err := d.requireEditable(); err != nil {
 			return err
 		}
 		d.hold = hold
+		if !hold {
+			d.holdRead, d.arranging = true, nil
+		}
 		return nil
-	})
+	}, commit)
+}
+
+// SetTransientHold toggles one window's stored arranging hold without touching
+// the explicit pause, other windows' holds, or the caller's list revision.
+// Allowed while a head reservation is in flight so remaining waiting items stay
+// held when the turn ends. commit stores the change first.
+func (s *Store) SetTransientHold(sessionID, clientID string, hold bool, commit func() error) (api.QueueDraft, error) {
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" {
+		return s.Snapshot(sessionID), fmt.Errorf("queue: arranging hold requires client_id")
+	}
+	s.mu.Lock()
+	defer s.finishMutation(sessionID)
+	d := s.ensure(sessionID)
+	_, has := d.arranging[clientID]
+	if has == hold && d.holdRead {
+		return d.snapshot(), nil
+	}
+	if commit != nil {
+		if err := commit(); err != nil {
+			return d.snapshot(), err
+		}
+	}
+	if hold {
+		if d.arranging == nil {
+			d.arranging = make(map[string]struct{}, 1)
+		}
+		d.arranging[clientID] = struct{}{}
+	} else {
+		delete(d.arranging, clientID)
+		if len(d.arranging) == 0 {
+			d.arranging = nil
+		}
+	}
+	if has == hold {
+		return d.snapshot(), nil
+	}
+	return d.bump(), nil
+}
+
+// Held reports whether the queue waits for the person. The first call after the
+// app started reads both stored hold flags; while that fails, the queue counts
+// as held.
+func (s *Store) Held(sessionID string, read func() (HoldState, error)) (bool, error) {
+	s.mu.Lock()
+	defer s.finishMutation(sessionID)
+	d := s.ensure(sessionID)
+	if d.holdRead {
+		return d.held(), nil
+	}
+	changed, err := d.syncHold(read)
+	if changed {
+		d.revision++
+	}
+	return d.held(), err
+}
+
+func (d *draft) syncHold(read func() (HoldState, error)) (bool, error) {
+	state, err := read()
+	if err != nil {
+		state.Paused = true
+	}
+	nextArranging := make(map[string]struct{}, len(state.ArrangingClients))
+	for _, id := range state.ArrangingClients {
+		if id != "" {
+			nextArranging[id] = struct{}{}
+		}
+	}
+	if len(nextArranging) == 0 {
+		nextArranging = nil
+	}
+	changed := d.hold != state.Paused || !maps.Equal(d.arranging, nextArranging)
+	d.hold = state.Paused
+	d.arranging = nextArranging
+	d.holdRead = err == nil
+	return changed, err
 }
 
 // TakeBack ends what a stopped session had begun with its draft. The reserved
 // prompts are editable again. Those of a turn that never opened are back at the
-// front, as one turn in the order it was taken in, and hold the draft, so that
-// only the person starts it again. commit records that none of them belongs to
-// the stopped turn any more; its error leaves the draft taken back.
-func (s *Store) TakeBack(sessionID string, unopened []string, commit func([]api.QueueItem) error) (api.QueueDraft, error) {
+// front, as one turn in the order it was taken in. readHold refreshes the
+// stored holds under the same lock so TakeBack neither misses a pause stored
+// by Stop nor restores one the person ended in between; if readHold fails, the
+// queue counts as held. commit records that none of the present drafts belongs
+// to the stopped turn any more; its error leaves the draft taken back.
+func (s *Store) TakeBack(
+	sessionID string,
+	unopened []string,
+	commit func([]api.QueueItem) error,
+	readHold func() (HoldState, error),
+) (api.QueueDraft, error) {
 	s.mu.Lock()
 	defer s.finishMutation(sessionID)
 	d := s.ensure(sessionID)
+	var holdChanged bool
+	var holdErr error
+	if readHold != nil {
+		holdChanged, holdErr = d.syncHold(readHold)
+	}
 	begun := d.itemsByID(slices.Concat(unopened, d.sending))
 	if len(begun) == 0 {
-		return d.snapshot(), nil
+		if holdChanged {
+			return d.bump(), holdErr
+		}
+		return d.snapshot(), holdErr
 	}
 	err := commit(begun)
 	d.sending = nil
 	if len(unopened) > 0 {
 		d.returnTurn(unopened)
 	}
-	return d.bump(), err
+	return d.bump(), errors.Join(err, holdErr)
 }
 
 func (d *draft) returnTurn(ids []string) {
@@ -394,7 +515,6 @@ func (d *draft) returnTurn(ids []string) {
 	}
 	rest := slices.DeleteFunc(d.items, func(item api.QueueItem) bool { return slices.Contains(ids, item.ID) })
 	d.items = slices.Concat(turn, rest)
-	d.hold = true
 	d.normalizeGroups()
 }
 
@@ -415,7 +535,7 @@ func (s *Store) RequestSend(
 		if len(d.items) == 0 {
 			return ErrNothingToSend
 		}
-		d.hold = false
+		d.hold, d.holdRead, d.arranging = false, true, nil
 		d.sending = d.nextRequest()
 		reserved = d.itemsByID(d.sending)
 		return nil
@@ -464,7 +584,7 @@ func (s *Store) TakeNextTurn(sessionID string, commit func([]api.QueueItem) erro
 	s.mu.Lock()
 	defer s.finishMutation(sessionID)
 	d, exists := s.sessions[sessionID]
-	if !exists || len(d.items) == 0 || (d.hold && len(d.sending) == 0) {
+	if !exists || len(d.items) == 0 || (d.held() && len(d.sending) == 0) {
 		return nil, false, nil
 	}
 	if len(d.sending) > 0 {
@@ -473,14 +593,15 @@ func (s *Store) TakeNextTurn(sessionID string, commit func([]api.QueueItem) erro
 	return d.takeIDs(d.nextRequest(), commit)
 }
 
-// CancelAll empties a live draft and advances its observer revision.
+// CancelAll empties a live draft and advances its observer revision. It clears
+// the cached hold-read flag so any later Held check reads the stored hold.
 func (s *Store) CancelAll(sessionID string) api.QueueDraft {
 	s.mu.Lock()
 	defer s.finishMutation(sessionID)
 	d := s.ensure(sessionID)
 	d.items = nil
 	d.admissionSeq = make(map[string]int64)
-	d.hold = false
+	d.hold, d.holdRead, d.arranging = false, false, nil
 	d.sending = nil
 	d.revision++
 	return d.snapshot()
@@ -538,9 +659,13 @@ func (d *draft) clone() *draft {
 	for id, seq := range d.admissionSeq {
 		admissionSeq[id] = seq
 	}
+	var arranging map[string]struct{}
+	if len(d.arranging) > 0 {
+		arranging = maps.Clone(d.arranging)
+	}
 	return &draft{
 		items: append([]api.QueueItem(nil), d.items...), admissionSeq: admissionSeq,
-		hold: d.hold, sending: append([]string(nil), d.sending...), taken: d.taken, revision: d.revision,
+		hold: d.hold, holdRead: d.holdRead, arranging: arranging, sending: append([]string(nil), d.sending...), taken: append([]string(nil), d.taken...), revision: d.revision,
 	}
 }
 
@@ -633,10 +758,24 @@ func (d *draft) normalizeGroups() {
 	}
 }
 
+func (d *draft) held() bool { return d.hold || len(d.arranging) > 0 }
+
+func (d *draft) arrangingClients() []string {
+	if len(d.arranging) == 0 {
+		return nil
+	}
+	clients := make([]string, 0, len(d.arranging))
+	for id := range d.arranging {
+		clients = append(clients, id)
+	}
+	slices.Sort(clients)
+	return clients
+}
+
 func (d *draft) snapshot() api.QueueDraft {
 	items := make([]api.QueueItem, len(d.items))
 	copy(items, d.items)
-	return api.QueueDraft{QueueItems: items, Hold: d.hold, Sending: len(d.sending) > 0, Revision: d.revision}
+	return api.QueueDraft{QueueItems: items, Hold: d.held(), ArrangingClients: d.arrangingClients(), Sending: len(d.sending) > 0, Revision: d.revision}
 }
 
 // bump increments the revision and returns the post-mutation snapshot.

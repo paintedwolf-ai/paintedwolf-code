@@ -205,23 +205,28 @@ func TestOverlayPathsNameAnUnreadableWorkerBesideTheOthers(t *testing.T) {
 	f := newOverlayFixture(t)
 	f.unreadable = []string{"builder-b"}
 	named := recordrelations.Incomplete{Reason: recordrelations.ReasonUnreadable, Subject: "builder-b", Count: 1}
+	isWithheld := func(gap recordrelations.Incomplete) bool { return gap.Reason == recordrelations.ReasonWithheld }
 	for name, tc := range map[string]struct {
-		worker bool
-		equal  map[string]any
-		rows   int
-		gap    bool
+		worker   bool
+		equal    map[string]any
+		rows     int
+		gap      bool
+		withheld bool
 	}{
-		"coordinator":    {rows: 3, gap: true},
-		"peer":           {worker: true, rows: 3},
+		"coordinator":    {rows: 3, gap: true, withheld: true}, // one path is in a hidden folder
+		"peer":           {worker: true, equal: map[string]any{"root_id": "root-vis"}, rows: 3},
+		"peer by worker": {worker: true, equal: map[string]any{"worker_id": f.second}, withheld: true},
+		"peer by result": {worker: true, equal: map[string]any{"overlay_id": "res-2"}, withheld: true},
+		"own result":     {worker: true, equal: map[string]any{"overlay_id": "res-1-missing"}},
 		"that worker":    {equal: map[string]any{"worker_id": f.second}, gap: true},
-		"another worker": {equal: map[string]any{"worker_id": f.first}, rows: 3},
-		"another result": {equal: map[string]any{"overlay_id": "res-1"}, rows: 3},
+		"another worker": {equal: map[string]any{"worker_id": f.first}, rows: 3, withheld: true},
+		"another result": {equal: map[string]any{"overlay_id": "res-1"}, rows: 3, withheld: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rows, gaps, err := f.overlayPaths(t, tc.worker, recordrelations.Request{Equal: tc.equal}, api.OverlayMergePlanEntry{OverlayID: "res-1"})
 			testutil.FailErr(t, "read overlay paths", err)
-			if len(rows) != tc.rows || slices.Contains(gaps, named) != tc.gap {
-				t.Fatalf("%d rows, gaps %v; want %d rows and the gap %v", len(rows), gaps, tc.rows, tc.gap)
+			if len(rows) != tc.rows || slices.Contains(gaps, named) != tc.gap || slices.ContainsFunc(gaps, isWithheld) != tc.withheld {
+				t.Fatalf("%d rows, gaps %v; want %d rows, the named gap %v and withheld %v", len(rows), gaps, tc.rows, tc.gap, tc.withheld)
 			}
 		})
 	}

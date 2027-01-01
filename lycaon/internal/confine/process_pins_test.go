@@ -308,6 +308,11 @@ func TestHelperReportDecidesTheLaunch(t *testing.T) {
 		var folder *StartFolderError
 		return errors.As(err, &folder) && folder.Cause == nil
 	}
+	denied := func(err error) bool {
+		var denial *ExecDeniedError
+		return errors.As(err, &denial) && denial.Path == "true" && errors.Is(err, syscall.EACCES)
+	}
+	setup := func(err error) bool { return errors.Is(err, syscall.EACCES) && !asExecDenied(err) }
 	noExec := func(err error) bool { return errors.Is(err, syscall.ENOEXEC) }
 	unreadable := func(err error) bool { return err != nil && !hidden(err) && !noExec(err) }
 	line, err := lineage.Open("command:call_1", "helper-session")
@@ -327,6 +332,8 @@ func TestHelperReportDecidesTheLaunch(t *testing.T) {
 		"refusal without its reason":       {execFailed[:2], unreadable, "not prepared"},
 		"program refused at the start":     {append([]byte{launchReady}, execFailed...), noExec, ""},
 		"unknown report at the start":      {[]byte{launchReady, 9}, unreadable, "unconfirmed"},
+		"setup access error":               {binary.LittleEndian.AppendUint32([]byte{launchReady, launchExecFailed}, uint32(syscall.EACCES)), setup, ""},
+		"kernel exec denied":               {binary.LittleEndian.AppendUint32([]byte{launchReady, launchExecReturned}, uint32(syscall.EACCES)), denied, ""},
 		"program started":                  {[]byte{launchReady}, started, "committed"},
 		"sandboxed program started":        {append(slices.Clone(helpers), launchReady), started, "committed"},
 		"helpers without a program":        {helpers, unreadable, "not prepared"},

@@ -1,16 +1,20 @@
 package editordoc
 
 import (
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -204,5 +208,50 @@ func TestOpenDiscardsDocumentIdentityChangedWhileWaiting(t *testing.T) {
 				t.Fatalf("observed open returned stale or invalid document %+v", got.doc)
 			}
 		})
+	}
+}
+
+// beforeInsert runs a step just before a new document's row is written.
+type beforeInsert struct {
+	db.Handle
+	step func()
+}
+
+func (h *beforeInsert) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if step := h.step; step != nil && strings.HasPrefix(query, "INSERT INTO editor_documents ") {
+		h.step = nil
+		step()
+	}
+	return h.Handle.ExecContext(ctx, query, args...)
+}
+
+// The record of an outside move can bring the typed text to a path while that
+// path is being opened. The open then shows that document.
+func TestOpenTakesTheDocumentThatMovesHereMeanwhile(t *testing.T) {
+	f := newStepFixture(t)
+	testutil.FailErr(t, "move the file", os.Rename(filepath.Join(f.root, "a.txt"), filepath.Join(f.root, "b.txt")))
+	database := f.store.db
+	handle := &beforeInsert{Handle: database}
+	handle.step = func() {
+		place := db.EditorPlace{ProjectID: f.project.ID, BranchID: f.project.BranchForRoot(f.rootID).String(), RootID: f.rootID, Path: "a.txt"}
+		to := place
+		to.Path = "b.txt"
+		_, err := db.MoveEditorDocuments(t.Context(), db.New(database), db.EditorDocumentMove{From: place, To: to, At: time.Now()})
+		testutil.FailErr(t, "record the move", err)
+	}
+	f.store.db = handle
+
+	opened, err := f.service.Open(t.Context(), f.project, "b.txt", f.rootID, "", "window", nil)
+	testutil.FailErr(t, "open the new path", err)
+	if handle.step != nil {
+		t.Fatal("the open wrote no row, so the move did not fall inside it")
+	}
+	if opened.ID != f.id || opened.Path != "b.txt" || opened.Draft != "base\nmine\n" || !opened.Dirty || opened.Absent {
+		t.Fatalf("opened = %+v, want the typed document %s at b.txt", opened, f.id)
+	}
+	documents, err := f.store.ListProject(t.Context(), f.project.ID, f.rootID)
+	testutil.FailErr(t, "list the documents", err)
+	if len(documents) != 1 {
+		t.Fatalf("%d documents, want one", len(documents))
 	}
 }

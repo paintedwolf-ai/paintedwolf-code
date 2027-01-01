@@ -179,6 +179,11 @@ func waitBuiltin(jobs *SessionJobs) commandprogram.OperationDispatcher {
 				exact[i] = handle
 			}
 		}
+		if named {
+			defer request.HoldJobs(request.Argv[1:], exact)()
+		} else if len(exact) > 0 {
+			defer request.HoldBareWait(request.Argv[0], exact)()
+		}
 		last := readResult(0)
 		for _, handle := range exact {
 			result, err := jobs.Wait(ctx, handle, request.Wait, strings.Join(request.Argv.Values(), " "))
@@ -191,7 +196,7 @@ func waitBuiltin(jobs *SessionJobs) commandprogram.OperationDispatcher {
 				if result.Terminal == toolcontract.ProducerRefused {
 					return result, err
 				}
-				return ownerFailure(err), err
+				return readFailure(err), err
 			}
 			// Only a named job's status is reported; a bare wait is status 0
 			// unless a job's refusal or host failure returned above.
@@ -207,8 +212,9 @@ func readResult(status int) toolcontract.ProducerResult {
 	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: status == 0, EffectCertainty: toolcontract.EffectNone}
 }
 
-// readFailure is a read-only builtin whose output could not be written: it
-// changed nothing, so a reader that finished first settles it as a closed pipe.
+// readFailure is a read-only builtin that failed or was interrupted. It changed
+// nothing, so a reader that finished first settles it as a closed pipe, and an
+// interrupted wait can be continued.
 func readFailure(err error) toolcontract.ProducerResult {
 	result := ownerFailure(err)
 	result.EffectCertainty = toolcontract.EffectNone

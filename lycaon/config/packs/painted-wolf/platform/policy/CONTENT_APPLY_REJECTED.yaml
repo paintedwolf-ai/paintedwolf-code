@@ -3,7 +3,7 @@ id: CONTENT_APPLY_REJECTED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.user_guidance]
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.user_guidance, paintedwolf.worker_leg]
 when: paintedwolf.rejection_code == "CONTENT_APPLY_REJECTED"
 effect: block
 x-paintedwolf-category: recoverable
@@ -13,7 +13,7 @@ what: The user reviewed the proposed edit to `{{ paintedwolf.path }}` and reject
 cause: A review_paths rule pauses edits at this path for human review; the user chose No.
 why: The bytes were never written. Retrying the identical edit re-raises the same review and blocks the user.
 fix: >-
-  {% if paintedwolf.user_guidance %}Follow the user's direction instead: {{ paintedwolf.user_guidance }} {% else %}Propose a different edit, or ask the user what they want changed at this path before editing it again.{% endif %}
+  {% if paintedwolf.user_guidance %}Follow the user's direction instead: {{ paintedwolf.user_guidance }} {% else %}Propose a different edit, or ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} what they want changed at this path before editing it again.{% endif %}
 instead: Branch on Code; revise the edit or ask — do not resubmit the same bytes
 x-paintedwolf-scenarios:
   - id: default
@@ -27,3 +27,9 @@ x-paintedwolf-scenarios:
       path: src/api/client.ts
       profile: implement
       user_guidance: Keep the timeout at 5 seconds and add the abort signal only.
+  - id: worker_leg
+    vars:
+      tool: edit
+      path: src/api/client.ts
+      profile: implement
+      worker_leg: true

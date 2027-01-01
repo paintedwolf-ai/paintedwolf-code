@@ -171,6 +171,11 @@ func (s *brokerAgent) serveBroker(broker *os.File) {
 			continue
 		}
 		switch request.Kind {
+		case launchbroker.KindExecutable:
+			s.checkFile(fds[0], func() launchbroker.Event {
+				ok := executableCandidate(request.Argv[0])
+				return launchbroker.Event{Executable: &ok}
+			})
 		case launchbroker.KindInspectPeer:
 			s.inspectPeer(request.PeerQuery, fds[0])
 		case launchbroker.KindVerifyGitHelper:
@@ -236,6 +241,14 @@ func (s *brokerAgent) verifyGitHelper(query *launchbroker.GitHelperQuery, channe
 		_ = unix.Close(channel)
 		return
 	}
+	s.checkFile(channel, func() launchbroker.Event {
+		err := peerproc.Verify(query.PeerPID, query.ServedPID, query.ServedStart, query.HelperPath, query.GitBinary)
+		return launchbroker.Event{GitHelper: &launchbroker.GitHelperMatch{Verified: err == nil}}
+	})
+}
+
+// A lookup on an unresponsive filesystem must not block other launches.
+func (s *brokerAgent) checkFile(channel int, check func() launchbroker.Event) {
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
@@ -245,7 +258,7 @@ func (s *brokerAgent) verifyGitHelper(query *launchbroker.GitHelperQuery, channe
 	}
 	if s.helperVerifications >= maxConcurrentHelperVerifications {
 		s.mu.Unlock()
-		launchbroker.SendEvent(channel, launchbroker.Event{Error: "broker git helper verification limit reached"})
+		launchbroker.SendEvent(channel, launchbroker.Event{Error: "broker file verification limit reached"})
 		_ = unix.Close(channel)
 		return
 	}
@@ -259,10 +272,7 @@ func (s *brokerAgent) verifyGitHelper(query *launchbroker.GitHelperQuery, channe
 			s.helperVerifications--
 			s.mu.Unlock()
 		}()
-		err := peerproc.Verify(query.PeerPID, query.ServedPID, query.ServedStart, query.HelperPath, query.GitBinary)
-		launchbroker.SendEvent(channel, launchbroker.Event{
-			GitHelper: &launchbroker.GitHelperMatch{Verified: err == nil},
-		})
+		launchbroker.SendEvent(channel, check())
 	}()
 }
 

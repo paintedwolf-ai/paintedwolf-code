@@ -40,10 +40,14 @@ type recordingParking struct {
 type recordedPark struct {
 	park    tools.ProgramPark
 	settled chan settledProgram
+
+	mu     sync.Mutex
+	resume json.RawMessage
 }
 
 type settledProgram struct {
 	result string
+	shown  []api.ShownEnd
 	err    error
 }
 
@@ -76,7 +80,7 @@ func (p *recordingParking) ParkProgram(_ context.Context, _ tools.ToolContext, p
 		p.refused <- struct{}{}
 		return nil, tools.ErrWaitEnded
 	}
-	parked := &recordedPark{park: park, settled: make(chan settledProgram, 1)}
+	parked := &recordedPark{park: park, settled: make(chan settledProgram, 1), resume: park.Resume()}
 	p.parked <- parked
 	return parked, nil
 }
@@ -90,7 +94,7 @@ func (p *recordingParking) count() int {
 func (p *recordedPark) Promote(ctx context.Context, start func() (tools.PromotedProgram, error)) error {
 	promoted, err := start()
 	if err == nil {
-		p.Settle(ctx, promoted.Result, nil)
+		p.Settle(ctx, promoted.Result, nil, nil)
 		if promoted.Delivery != nil {
 			promoted.Delivery(true)
 		}
@@ -98,9 +102,22 @@ func (p *recordedPark) Promote(ctx context.Context, start func() (tools.Promoted
 	return err
 }
 
+func (p *recordedPark) KeepResume(_ context.Context, resume json.RawMessage) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.resume = resume
+	return nil
+}
+
+func (p *recordedPark) kept() json.RawMessage {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.resume
+}
+
 func (p *recordedPark) LeaseID() string { return "lease-" + p.park.ProgramID }
-func (p *recordedPark) Settle(_ context.Context, result string, err error) {
-	p.settled <- settledProgram{result: result, err: err}
+func (p *recordedPark) Settle(_ context.Context, result string, shown []api.ShownEnd, err error) {
+	p.settled <- settledProgram{result: result, shown: shown, err: err}
 }
 
 type recordedRuns struct {

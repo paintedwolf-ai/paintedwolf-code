@@ -3,14 +3,17 @@ package command
 import (
 	"context"
 	"errors"
+	"io"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func TestProgramSessionDisposalDrainsAndRefusesRetainedAdmission(t *testing.T) {
@@ -225,4 +228,90 @@ func TestProgramJobsKeepOriginAcrossLaterAdmission(t *testing.T) {
 func startJob(ctx context.Context, s *ProgramSupervisor, root toolcontract.OperationInvocation, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (string, error) {
 	started, err := s.StartJob(ctx, root, "background job", nil, run)
 	return started.ID, err
+}
+
+func TestShellJoinPreservesDeliveryUntilWaitSucceeds(t *testing.T) {
+	publishing, release := make(chan struct{}), make(chan struct{})
+	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
+		Complete: func(context.Context, bgprocess.Completion) {
+			close(publishing)
+			<-release
+		},
+	})
+	t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
+	resume := sync.OnceFunc(func() { close(release) })
+	defer resume()
+	supervisor := &ProgramSupervisor{Background: registry}
+	jobs := supervisor.Jobs("session", "project")
+	origin := ProgramJobOrigin{Tool: "command", ToolCallID: "call", RootSessionID: jobs.SessionID}
+	out := &tools.ToolInvocationOut{}
+	origin.ToolContext.Effects.Out = out
+	ctx, err := jobs.BeginProgram(t.Context(), origin)
+	testutil.FailErr(t, "begin program", err)
+	root := toolcontract.OperationInvocation{SessionID: jobs.SessionID, Identity: toolcontract.ExecutionIdentity{ProgramID: "program", ExecutionID: "root"}}
+	var handle string
+	_, err = supervisor.RunProgram(ctx, root, func(runCtx context.Context) (toolcontract.ProducerResult, error) {
+		job, startErr := supervisor.StartJob(runCtx, root, "job", nil, func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error) {
+			return toolcontract.ProducerResult{Status: 23, Terminal: toolcontract.ProducerCompleted}, nil
+		})
+		handle = job.Handle
+		return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted}, startErr
+	})
+	testutil.FailErr(t, "start job", err)
+	supervisor.AfterJobs("program", func(bool) {})
+	testutil.AwaitClosed(t, "result stored before registry settlement", publishing)
+	numbered := func() bool {
+		got, err := jobs.Resolve("%1")
+		return err == nil && got == handle
+	}
+	checkPending := func() {
+		t.Helper()
+		pending := jobs.UnjoinedFromCall(ctx)
+		if len(pending) != 1 || pending[0] != handle || !numbered() || len(out.ShownEnds) != 0 {
+			t.Fatalf("premature join: pending=%v numbered=%t shown=%v", pending, numbered(), out.ShownEnds)
+		}
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := jobs.Wait(cancelled, handle, nil, "wait"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled wait: %v", err)
+	}
+	checkPending()
+	resume()
+	for _, ref := range []string{"%1", handle} {
+		result, err := jobs.Wait(ctx, ref, nil, "wait")
+		testutil.FailErr(t, "join retained job", err)
+		shown := out.ShownEnds
+		if result.Status != 23 || numbered() || len(jobs.UnjoinedFromCall(ctx)) != 0 ||
+			len(shown) != 1 || shown[0] != owedresults.KindProcess.End(handle) {
+			t.Fatalf("join %s: status=%d numbered=%t pending=%v shown=%v", ref, result.Status, numbered(), jobs.UnjoinedFromCall(ctx), shown)
+		}
+	}
+}
+
+func TestContinuedJobKeepsItsStatusWhenJoined(t *testing.T) {
+	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
+	supervisor := &ProgramSupervisor{Background: registry}
+	jobs := supervisor.Jobs("session", "project")
+	handle, err := registry.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID: jobs.SessionID, ProjectID: jobs.ProjectID, CommandLine: "work", Continued: true,
+		Run: func(context.Context, io.Writer, io.Writer) (bgprocess.ProgramJobResult, error) {
+			return bgprocess.ProgramJobResult{ExitCode: 23}, nil
+		},
+	})
+	testutil.FailErr(t, "continue program", err)
+	for _, call := range []string{"join", "repeat"} {
+		out := &tools.ToolInvocationOut{}
+		origin := ProgramJobOrigin{Tool: "command", ToolCallID: call, RootSessionID: jobs.SessionID}
+		origin.ToolContext.Effects.Out = out
+		ctx, err := jobs.BeginProgram(t.Context(), origin)
+		testutil.FailErr(t, "begin wait", err)
+		result, err := jobs.Wait(ctx, handle, nil, "wait")
+		shown := out.ShownEnds
+		testutil.FailErr(t, call, err)
+		if result.Status != 23 || len(shown) != 1 || shown[0] != owedresults.KindProcess.End(handle) {
+			t.Fatalf("%s: result=%+v shown=%v", call, result, shown)
+		}
+	}
 }

@@ -3,7 +3,7 @@ id: SANDBOX_WRITE_ROOT_DENIED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.user_guidance]
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.user_guidance, paintedwolf.worker_leg]
 when: paintedwolf.rejection_code == "SANDBOX_WRITE_ROOT_DENIED"
 effect: block
 x-paintedwolf-category: user-decision
@@ -13,10 +13,15 @@ message: this command cannot write outside the sandbox write roots
 what: '{{ tool }} was not granted write access to {{ paintedwolf.path }}.'
 cause: Write authority is not on this invocation.
 why: Retrying the same write_root request loops on the same refusal.
-fix: '{% if paintedwolf.user_guidance %}Follow the user’s direction before requesting approval for a corrected action: {{ paintedwolf.user_guidance }}{% else %}Preserve the intended destination; report any blocked writes. Wait for new user direction before requesting approval again.{% endif %}'
+fix: '{% if paintedwolf.user_guidance %}Follow the user’s direction before requesting approval for a corrected action: {{ paintedwolf.user_guidance }}{% else %}Preserve the intended destination; report any blocked writes. {% if paintedwolf.worker_leg %}Ask your coordinator for{% else %}Wait for{% endif %} new user direction before requesting approval again.{% endif %}'
 instead: Respect this rejection; fresh user direction permits a new approval request
 x-paintedwolf-scenarios:
   - id: command_write_root_denied
     vars:
       tool: command
       path: /fixture/protected-output
+  - id: worker_leg
+    vars:
+      tool: command
+      path: /fixture/protected-output
+      worker_leg: true

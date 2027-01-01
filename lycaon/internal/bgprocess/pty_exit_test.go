@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/exec"
@@ -41,6 +42,7 @@ func TestPTYCompletionWaitsForTerminalOutput(t *testing.T) {
 			t.Fatal("terminal completed before its output drained")
 		default:
 		}
+		reg.Lifecycle.killProcess(proc, TerminationStoppedByUser)
 		proc.screen.Write([]byte("READY\r\n"))
 		close(proc.ptyOutputDone)
 		synctest.Wait()
@@ -48,6 +50,9 @@ func TestPTYCompletionWaitsForTerminalOutput(t *testing.T) {
 		case <-proc.done:
 		default:
 			t.Fatal("terminal did not complete after output drained")
+		}
+		if proc.reason != TerminationExited || proc.stopped || proc.exitCode != 0 {
+			t.Fatalf("late stop replaced PTY exit: %q, stopped=%t, status=%d", proc.reason, proc.stopped, proc.exitCode)
 		}
 		if proc.finalScreen == nil || !strings.Contains(strings.Join(proc.finalScreen.Lines, "\n"), "READY") {
 			t.Fatalf("final screen lost terminal output: %+v", proc.finalScreen)
@@ -336,4 +341,88 @@ func TestUnconfirmedPTYClosePreservesSettlementAcrossDelayedProjectHook(t *testi
 			t.Fatalf("project events = %+v, want ended with higher revision than delayed liveness_changed", projEvents)
 		}
 	})
+}
+
+type leftoverPTY struct{ exitedPTY }
+
+func (leftoverPTY) Close() error { return exec.ErrStopIncomplete }
+
+func TestPTYCloseReportsWhatTheStopLeftRunning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reg := NewRegistry(DefaultConfig(), Hooks{})
+		reg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+		proc := &Process{
+			Handle: "pty-1", SessionID: "sess-leftover", RootSessionID: "sess-leftover",
+			kind: processKindPTY, mode: JobModeBackground, running: true,
+			processRuntimeState: processRuntimeState{done: make(chan struct{})},
+			processIOState: processIOState{
+				buffer: newRingBuffer(DefaultRingBufferBytes, &outputSequence{}, func() time.Duration { return 0 }), pty: leftoverPTY{},
+				ptyOutputDone: make(chan struct{}), screen: newPTYScreen(80, 24),
+			},
+		}
+		reg.jobs.sessions[proc.SessionID] = map[string]*Process{proc.Handle: proc}
+		close(proc.ptyOutputDone)
+		go reg.Terminal.waitPTY(t.Context(), proc)
+		synctest.Wait()
+		closed, err := reg.Terminal.ClosePTY(proc.SessionID, proc.Handle)
+		testutil.FailErr(t, "close the terminal", err)
+		if closed.Failure == nil || closed.Failure.Detail != exec.ErrStopIncomplete.Error() {
+			t.Fatalf("close reported %+v, want what is left running", closed.Failure)
+		}
+	})
+}
+
+type capturePTY struct {
+	exec.PTY
+	wait chan struct{}
+	stop sync.Once
+}
+
+func (p *capturePTY) Wait() error {
+	<-p.wait
+	return errors.New("terminal failed")
+}
+
+func (p *capturePTY) Close() error {
+	p.stop.Do(func() { close(p.wait) })
+	return nil
+}
+
+func TestSealedCaptureTimeoutDependsOnWhichEventWon(t *testing.T) {
+	for _, timeout := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			reg := NewRegistry(DefaultConfig(), Hooks{})
+			reg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+			pty := &capturePTY{wait: make(chan struct{})}
+			proc := &Process{
+				Handle: "held", SessionID: "session", kind: processKindPTY, running: true, silent: true,
+				processRuntimeState: processRuntimeState{done: make(chan struct{})},
+				processIOState: processIOState{
+					buffer: testBuffer(DefaultRingBufferBytes), pty: pty,
+					ptyOutputDone: make(chan struct{}), screen: newPTYScreen(80, 24),
+				},
+			}
+			reg.jobs.sessions[proc.SessionID] = map[string]*Process{proc.Handle: proc}
+			if !timeout {
+				testutil.FailErr(t, "exit before drain", pty.Close())
+			}
+			go reg.Terminal.waitPTY(t.Context(), proc)
+			synctest.Wait()
+			go func() {
+				// Hold the final read across both the budget and the pre-stop screen.
+				if timeout {
+					time.Sleep(3 * DefaultPTYIdle)
+				} else {
+					time.Sleep(3 * time.Second)
+					proc.screen.Write([]byte("final output\r\n"))
+				}
+				close(proc.ptyOutputDone)
+			}()
+			got, err := reg.Terminal.finishPTYCapture(t.Context(), proc.SessionID, proc.Handle, DefaultPTYIdle)
+			testutil.FailErr(t, "finish capture", err)
+			if got.TimedOut != timeout || got.ExitCode != -1 || !timeout && !strings.Contains(strings.Join(got.Screen.Lines, "\n"), "final output") {
+				t.Fatalf("timeout=%t: %+v", timeout, got)
+			}
+		})
+	}
 }

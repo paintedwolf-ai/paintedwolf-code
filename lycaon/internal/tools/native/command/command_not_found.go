@@ -8,21 +8,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
-
-// rejectCommandNotFound maps unresolved executable failures into agent-facing rejects.
-func rejectCommandNotFound(res *hostcmd.Result, args map[string]any) error {
-	if res == nil || !confine.ReportsCommandNotFound(res.ExitCode, res.Tail) {
-		return nil
-	}
-	return commandNotFoundReject(commandArgv0(args))
-}
 
 func commandNotFoundReject(name string) error {
 	name = strings.TrimSpace(name)
@@ -89,24 +79,6 @@ func resolvableNeighbours(name string) []string {
 		out = out[:neighbourLimit]
 	}
 	return out
-}
-
-func commandArgv0(args map[string]any) string {
-	plan, err := commandsurface.ParsePlan(args)
-	if err == nil && len(plan.Stages) > 0 {
-		if name := strings.TrimSpace(plan.Stages[0].Name); name != "" {
-			return name
-		}
-	}
-	line := commandsurface.PrimaryCommandLine(args, nil)
-	if line == "" {
-		return ""
-	}
-	fields := strings.Fields(line)
-	if len(fields) == 0 {
-		return ""
-	}
-	return fields[0]
 }
 
 func rejectStartCommandNotFound(err error) error {

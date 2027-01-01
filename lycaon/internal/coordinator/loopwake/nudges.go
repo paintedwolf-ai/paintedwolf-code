@@ -3,12 +3,10 @@ package loopwake
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -46,6 +44,7 @@ type Nudges struct {
 	Subscriptions *WaitSubscriptions
 	Waits         *Waits
 	Cycles        *WorkerCycles
+	Owed          *OwedTurns
 }
 
 func (l *Nudges) setDeps(deps NudgesDeps) { l.depsMu.Lock(); l.deps = deps; l.depsMu.Unlock() }
@@ -59,15 +58,6 @@ func (l *Nudges) loopDeps() NudgesDeps {
 }
 func (l *Nudges) Nudge(ctx context.Context, sessionID string, wake, inform anchor.ID, legID string, env anchor.Envelope) *actionoutcome.Ticket {
 	return l.nudgeNow(ctx, sessionID, pendingLoopWake{wake: wake, inform: inform, legID: legID, env: env}, false)
-}
-func (l *Nudges) NudgeAfterWorkerJobTerminal(
-	ctx context.Context,
-	sessionID, completingJobID string,
-	wake, inform anchor.ID,
-	legID string,
-	env anchor.Envelope,
-) *actionoutcome.Ticket {
-	return l.nudgeNow(ctx, sessionID, pendingLoopWake{wake: wake, inform: inform, legID: legID, completingJobID: completingJobID, env: env}, false)
 }
 
 // The workflow caller registers the action. Only an async owner may run the prompt.
@@ -164,6 +154,23 @@ func (l *Nudges) nudgeNow(ctx context.Context, sessionID string, pending pending
 	return ticket
 }
 
+// nudgeOwed wakes the session for a result it is owed. The wake carries no
+// guidance: the turn's opening shows every open row.
+func (l *Nudges) nudgeOwed(ctx context.Context, sessionID string, result OwedResult) {
+	finish, open := l.lifetimes.enter(sessionID)
+	if !open {
+		return
+	}
+	defer finish()
+	seq := l.nextSequence()
+	ticket := l.outcomes.For(sessionID).Receive(ctx, sessionID, seq, string(result.Wake))
+	pending := pendingLoopWake{
+		queue: l.sessionPendingQueue(sessionID), ticket: ticket, seq: seq, raisedAt: l.Waits.nowUTC(), runID: l.Facts.activeRunID(ctx, sessionID),
+		owed: true, dedupKey: wakeDedupKey{owner: sessionID, owed: true},
+	}
+	l.deliverNudge(ctx, sessionID, pending.aimedAt(result))
+}
+
 func wakeWorkerJob(wake anchor.ID, subject, completingJobID string) string {
 	if id := strings.TrimSpace(completingJobID); id != "" {
 		return id
@@ -193,18 +200,17 @@ func buildWakeDedupKey(sessionID, runID string, wake anchor.ID, legID, completin
 // reports whether that is all the wake is for.
 func (l *Nudges) retryWaitWork(ctx context.Context, sessionID string, pending pendingLoopWake) bool {
 	switch {
-	case pending.recoverOwedOnRetry:
-		if err := recoverOwedWorkerWakesForSession(ctx, l.Subscriptions, l.Subscriptions.durableWaitStore(), sessionID); err != nil {
+	case pending.asksOwed:
+		pending.ticket.QueuedRetry()
+		if err := l.Owed.ask(ctx, sessionID); err != nil {
 			l.holdUnread(ctx, sessionID, pending, err)
-			return true
 		}
-		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
 	case pending.recoveredWait != nil:
 		pending.ticket.QueuedRetry()
 		l.Subscriptions.recheckRecoveredWait(ctx, sessionID, pending)
 	case pending.endsWaitOnly:
 		pending.ticket.QueuedRetry()
-		l.Subscriptions.resolveSubscribedWorkerWait(ctx, sessionID, pending)
+		l.Cycles.endSettledWorkerWait(ctx, sessionID, pending)
 	default:
 		return false
 	}
@@ -227,13 +233,6 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		return
 	}
 	if l.retryWaitWork(ctx, sessionID, pending) {
-		return
-	}
-	if owed, err := l.Subscriptions.checkWorkerCompletion(ctx, sessionID, wake, completingJobID); err != nil {
-		l.holdUnread(ctx, sessionID, pending, err)
-		return
-	} else if !owed {
-		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
 		return
 	}
 	deps := l.loopDeps()
@@ -263,9 +262,6 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		return
 	}
 	if l.Observations.wakeConsumed(ctx, sessionID, pending) || l.Subscriptions.routeWaitWake(ctx, sessionID, pending) {
-		return
-	}
-	if wake == anchor.WorkerTaskFinished && l.Deliveries.retainBatchCompletion(sessionID, pending) {
 		return
 	}
 	blocked := l.Turns.hostTurnBlocked(ctx, sessionID)
@@ -308,6 +304,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		Inform:          inform,
 		CompletingJobID: completingJobID,
 		Env:             env,
+		Owed:            pending.owed,
 	}
 	// Prompt execution defers actionability until the wake drains.
 	if !busy && !blocked {
@@ -339,7 +336,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	if shouldKick && deps.QueueInform != nil {
 		emitEnv := env
 		// A per-subject fact queues beside the same kick for other subjects.
-		emitEnv.Subject = kickSubject(inform, legID, completingJobID, env)
+		emitEnv.Subject = kickSubject(inform, legID, completingJobID)
 		if liveBatch.Seq > 0 {
 			emitEnv.BatchSeq = liveBatch.Seq
 			emitEnv.BatchSeqSet = true
@@ -377,14 +374,21 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	l.enqueuePending(sessionID, pending)
 	l.schedulePendingDrain(ctx, sessionID, false)
 }
-func (l *Nudges) NudgeScanFinished(ctx context.Context, sessionID, scanID string, env anchor.Envelope) {
-	_ = l.Nudge(ctx, sessionID, anchor.ScanFinished, anchor.ScanFinished, scanID, env)
-}
 func (l *Nudges) NudgeProcessFinished(ctx context.Context, sessionID, handle string, env anchor.Envelope) {
 	_ = l.Nudge(ctx, sessionID, anchor.ProcessFinished, anchor.ProcessFinished, handle, env)
 }
-func (l *Nudges) NudgeProcessRefused(ctx context.Context, sessionID, handle string, env anchor.Envelope) {
-	_ = l.Nudge(ctx, sessionID, anchor.ProcessRefused, anchor.ProcessRefused, handle, env)
+
+// NudgeProcessRefused routes a refusal to a matching process wait and returns
+// the wake ticket describing what became of it. It returns nil when the session
+// is neither stopped nor sleeping on a matching wait.
+func (l *Nudges) NudgeProcessRefused(ctx context.Context, sessionID, handle string, env anchor.Envelope) *actionoutcome.Ticket {
+	if l == nil || strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	if !l.Waits.isExplicitlyStopped(sessionID) && !l.Waits.SessionSleepingOnRefusal(sessionID, handle) {
+		return nil
+	}
+	return l.Nudge(ctx, sessionID, anchor.ProcessRefused, anchor.ProcessRefused, handle, env)
 }
 func (l *Nudges) NudgeWorkerRoundNotice(ctx context.Context, sessionID, jobID string, env anchor.Envelope) {
 	_ = l.Nudge(ctx, sessionID, anchor.WorkerRoundNotice, anchor.WorkerRoundNotice, jobID, env)
@@ -398,27 +402,6 @@ func (l *Nudges) NudgeWorkerPrerequisiteBlocked(ctx context.Context, sessionID, 
 // coordinator on its next request's message page.
 func (l *Nudges) NudgeWorkerMessage(ctx context.Context, sessionID, jobID string) {
 	_ = l.Nudge(ctx, sessionID, anchor.WorkerMessageReceived, "", jobID, anchor.Envelope{})
-}
-func (l *Nudges) NudgeLegFinished(ctx context.Context, parentID string, completedAt time.Time, legID string, round int, resultID string, legFinished bool) {
-	env := anchor.Envelope{}
-	if !completedAt.IsZero() {
-		t := completedAt
-		env.CompletedAt = &t
-	}
-	// The kick names the leg, round, result, and whether the assignment finished
-	// so two results of one leg are distinct notices.
-	vars := map[string]any{"leg_finished": legFinished}
-	if id := strings.TrimSpace(legID); id != "" {
-		vars["leg_id"] = id
-	}
-	if round > 0 {
-		vars["round"] = round
-	}
-	if rid := strings.TrimSpace(resultID); rid != "" {
-		vars["result_id"] = rid
-	}
-	env.Vars = vars
-	_ = l.Nudge(ctx, parentID, anchor.LegFinished, anchor.LegFinished, legID, env)
 }
 func (l *Nudges) ClearPending(sessionID string, reason api.WakeReason) {
 	if l == nil {
@@ -632,6 +615,11 @@ func (l *Nudges) deferNudge(ctx context.Context, sessionID string, d pendingLoop
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
+	if d.owed {
+		// The worker that ends the cycle asks again.
+		d.recordPolicySkip(api.WakeReasonTurnRearm)
+		return
+	}
 	if d.seq == 0 {
 		d.seq = l.nextSequence()
 	}
@@ -788,18 +776,10 @@ func newSettlementWake(runID string) pendingLoopWake {
 
 func (l *Nudges) nextSequence() uint64 { return l.nudgeSeq.Add(1) }
 
-func kickSubject(inform anchor.ID, legID, completingJobID string, env anchor.Envelope) string {
+func kickSubject(inform anchor.ID, legID, completingJobID string) string {
 	if inform == anchor.WorkerTaskFinished {
 		if jobID := strings.TrimSpace(completingJobID); jobID != "" {
 			return jobID
-		}
-	}
-	if inform == anchor.LegFinished && env.Vars != nil {
-		round, _ := env.Vars["round"].(int)
-		resultID, _ := env.Vars["result_id"].(string)
-		resultID = strings.TrimSpace(resultID)
-		if round > 0 || resultID != "" {
-			return fmt.Sprintf("%s:r%d:%s", strings.TrimSpace(legID), round, resultID)
 		}
 	}
 	return legID

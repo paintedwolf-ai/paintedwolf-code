@@ -101,7 +101,7 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 				r.recordDetachedSettlement(context.WithoutCancel(ctx), run, ending)
 				settled := ending.jobResult(run)
 				if delivery != nil {
-					settled.ExitAlreadyObserved = !<-delivery
+					settled.EndReturned = !<-delivery
 				}
 				return settled, errors.Join(ending.err, attachErr)
 			},
@@ -177,6 +177,8 @@ func programReceiptCertainty(outcome ProgramOutcome) toolcontract.EffectCertaint
 	return certainty
 }
 
+// jobResult names no shown ends: a job whose end the program waited for stays
+// owed until a result names it.
 func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 	outcome := e.settlement.outcome
 	status := outcome.Status

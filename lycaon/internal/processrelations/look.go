@@ -6,9 +6,25 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
+
+// OpenSnapshot attaches live command facts to the same database read as
+// other relations. Only a reader outside a read scope owns its transaction.
+func OpenSnapshot(ctx context.Context, database db.Handle, jobs *bgprocess.Registry) (processruns.Moment, func(), error) {
+	var view db.ReadSnapshot
+	at, err := jobs.Moment(ctx, func() (*sql.Tx, error) {
+		var err error
+		view, err = db.OpenReadSnapshot(ctx, database)
+		return view.Tx, err
+	})
+	if err != nil {
+		return processruns.Moment{}, nil, err
+	}
+	return at, func() { _ = view.Release() }, nil
+}
 
 // look is what one statement knows of the session's commands. SQLite reads the
 // relations of a statement one after the other, in an order it chooses, while
@@ -17,16 +33,10 @@ import (
 type look struct {
 	tasks   []processruns.Task
 	details []processruns.Details
-	// live has the commands this host held a job of.
-	live map[string]processruns.Live
 	// confinements is what the held commands reached and were refused.
 	confinements   []bgprocess.TaskConfinement
 	confinementErr error
-	// output is the number of the last output the statement reads.
-	output    uint64
-	forgotten map[string]uint64
-	// running holds one entry per command known to the statement.
-	running map[string]bool
+	output         bgprocess.OutputWindow
 }
 
 // source shares one look among the relations of a statement.
@@ -47,27 +57,26 @@ func (s *source) look(ctx context.Context) (look, error) {
 	if scope != nil && s.scope == scope {
 		return s.seen, nil
 	}
-	s.Jobs.Output.RecordOwedEnds(ctx)
-	live, now := s.Jobs.LiveRuns(s.SessionID)
-	seen := look{live: live}
-	err := s.Snapshot(ctx, func(tx *sql.Tx) (err error) {
-		if seen.tasks, err = processruns.Tasks(ctx, tx, s.SessionID, live); err != nil {
-			return err
-		}
-		seen.details, err = processruns.ReadDetails(ctx, tx, s.SessionID, live, now)
-		return err
-	})
+	at, release, err := OpenSnapshot(ctx, s.Database, s.Jobs)
 	if err != nil {
+		return look{}, err
+	}
+	defer release()
+	var seen look
+	if seen.tasks, err = processruns.Tasks(ctx, at, s.SessionID, ""); err != nil {
+		return look{}, err
+	}
+	running := make(map[string]bool, len(seen.tasks))
+	for _, task := range seen.tasks {
+		running[task.ID] = task.State == processruns.TaskRunning
+	}
+	seen.output = s.Jobs.Output.Window(s.SessionID, running, at.Output[s.SessionID])
+	if seen.details, err = processruns.ReadDetails(ctx, at, s.SessionID); err != nil {
 		return look{}, err
 	}
 	// What a command writes, reaches or is refused is whole before its end can be
 	// seen, so these follow the ends.
-	seen.output, seen.forgotten = s.Jobs.Output.Position(s.SessionID)
-	seen.running = make(map[string]bool, len(seen.tasks))
-	for _, task := range seen.tasks {
-		seen.running[task.ID] = task.State == processruns.TaskRunning
-	}
-	seen.confinements, seen.confinementErr = s.Jobs.Output.Confinements(ctx, s.SessionID)
+	seen.confinements, seen.confinementErr = s.Jobs.Output.Confinements(ctx, s.SessionID, running)
 	// A running command's number is that of the rows read here.
 	for i := range seen.details {
 		if d := &seen.details[i]; d.EndedAt == nil {

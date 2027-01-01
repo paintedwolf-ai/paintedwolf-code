@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type waitStateParking struct{ parked chan *waitStatePark }
@@ -45,8 +46,12 @@ func (p *waitStatePark) Promote(context.Context, func() (tools.PromotedProgram, 
 	return tools.ErrWaitEnded
 }
 
-func (p *waitStatePark) LeaseID() string                                  { return "fixture-wait" }
-func (p *waitStatePark) Settle(_ context.Context, result string, _ error) { p.settled <- result }
+func (p *waitStatePark) LeaseID() string                                   { return "fixture-wait" }
+func (p *waitStatePark) KeepResume(context.Context, json.RawMessage) error { return nil }
+
+func (p *waitStatePark) Settle(_ context.Context, result string, _ []api.ShownEnd, _ error) {
+	p.settled <- result
+}
 
 type observedProgramWaits struct {
 	port   commandprogram.ProgramWaits

@@ -329,7 +329,7 @@ func (f *overlayFile) TruncateMetered(size int64, reserve func(int64) bool) pyth
 }
 
 // Sync flushes guest staging durability only; host publication occurs strictly
-// during clean-success Settle.
+// when the program ends cleanly.
 func (f *overlayFile) Sync() pythonruntime.Errno {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -40,6 +40,8 @@ const (
 	KindInspectPeer = "inspect_peer"
 	// KindVerifyGitHelper requests executable and ancestry verification.
 	KindVerifyGitHelper = "verify_git_helper"
+	// KindExecutable checks one absolute candidate without launching it.
+	KindExecutable = "executable"
 	// MaxRequest bounds one request's JSON.
 	MaxRequest = 256 << 10
 	// RequiredFiles are the call channel and the three standard streams.
@@ -76,7 +78,7 @@ func ControlSpace() int {
 	return unix.CmsgSpace((RequiredFiles+MaxExtraFiles)*4) + controlSlack
 }
 
-// Request asks the broker to start one program or answer one narrow peer query.
+// Request asks the broker to start one program or answer one lookup.
 type Request struct {
 	Version        int             `json:"version"`
 	Kind           string          `json:"kind,omitempty"`
@@ -104,6 +106,13 @@ func (r Request) Validate() error {
 		return errors.New("unsupported broker request version")
 	}
 	switch r.Kind {
+	case KindExecutable:
+		if len(r.Argv) != 1 || !filepath.IsAbs(r.Argv[0]) || strings.ContainsRune(r.Argv[0], 0) ||
+			r.PeerQuery != nil || r.GitHelperQuery != nil || len(r.Environment) > 0 || r.Dir != "" ||
+			r.Terminal || r.Detach || r.ExtraFiles != 0 || r.ExtraFileLayout != "" {
+			return errors.New("executable lookup requires only one absolute path")
+		}
+		return nil
 	case KindStart:
 		if r.PeerQuery != nil || r.GitHelperQuery != nil {
 			return errors.New("start broker request cannot carry a peer query")
@@ -232,7 +241,7 @@ func Decode(payload, control []byte) (Request, []int, error) {
 		return fail(err)
 	}
 	wantFDs := RequiredFiles + request.ExtraFiles
-	if request.Kind == KindInspectPeer || request.Kind == KindVerifyGitHelper {
+	if request.Kind != KindStart {
 		wantFDs = 1
 	}
 	if len(fds) != wantFDs {
@@ -312,7 +321,7 @@ func InspectPeer(socket *os.File, local, remote netip.AddrPort, handles []uint64
 			Handles: handles,
 		},
 	}
-	event, err := peerQuery(socket, request)
+	event, err := queryBroker(socket, request)
 	if err != nil || event.Peer == nil {
 		return PeerMatch{}, err
 	}
@@ -322,7 +331,7 @@ func InspectPeer(socket *os.File, local, remote netip.AddrPort, handles []uint64
 // VerifyGitHelper asks the broker to verify an identified helper's executable
 // and ancestry in the initial user namespace.
 func VerifyGitHelper(socket *os.File, query GitHelperQuery) (bool, error) {
-	event, err := peerQuery(socket, Request{
+	event, err := queryBroker(socket, Request{
 		Version:        Version,
 		Kind:           KindVerifyGitHelper,
 		GitHelperQuery: &query,
@@ -333,7 +342,19 @@ func VerifyGitHelper(socket *os.File, query GitHelperQuery) (bool, error) {
 	return event.GitHelper.Verified, nil
 }
 
-func peerQuery(socket *os.File, request Request) (Event, error) {
+// Executable checks a candidate with the identity and mount view used for launch.
+func Executable(socket *os.File, path string) (bool, error) {
+	event, err := queryBroker(socket, Request{Version: Version, Kind: KindExecutable, Argv: []string{path}})
+	if err != nil {
+		return false, err
+	}
+	if event.Executable == nil {
+		return false, errors.New("broker did not report executable access")
+	}
+	return *event.Executable, nil
+}
+
+func queryBroker(socket *os.File, request Request) (Event, error) {
 	if socket == nil {
 		return Event{}, errors.New("broker socket is unavailable")
 	}

@@ -14,19 +14,28 @@ func (l *turnProjection) appendStorageSafeMessages(
 	history []api.Message,
 	stored []api.Message,
 	transient []*api.Message,
+	shownEnds []api.ShownEnd,
 	st *promptLoopTurnState,
 ) ([]api.Message, error) {
-	if err := l.persistStorageSafeMessages(ctx, sessionID, stored); err != nil {
+	if err := l.persistStorageSafeMessages(ctx, sessionID, stored, shownEnds); err != nil {
 		return history, err
 	}
 	return foldStorageSafeMessages(history, stored, transient, st), nil
 }
 
-func (l *turnProjection) persistStorageSafeMessages(ctx context.Context, sessionID string, stored []api.Message) error {
+// persistStorageSafeMessages stores the rows. shownEnds names the finished work
+// whose end the first row shows.
+func (l *turnProjection) persistStorageSafeMessages(ctx context.Context, sessionID string, stored []api.Message, shownEnds []api.ShownEnd) error {
 	if l == nil || l.Deps.AppendMessages == nil {
 		return fmt.Errorf("append messages not configured")
 	}
-	if err := l.Deps.AppendMessages(ctx, sessionID, stored...); err != nil {
+	var err error
+	if len(shownEnds) == 0 {
+		err = l.Deps.AppendMessages(ctx, sessionID, stored...)
+	} else {
+		err = l.Deps.AppendShowingEnds(ctx, sessionID, shownEnds, stored...)
+	}
+	if err != nil {
 		return err
 	}
 	for _, m := range stored {

@@ -115,7 +115,7 @@ func (oneSession) Get(_ context.Context, id string) (*api.Session, error) {
 	return &api.Session{ID: id, ProjectID: "project"}, nil
 }
 
-func (oneSession) ListQueuedUserPromptSubmissions(context.Context, string) ([]store.PromptSubmission, error) {
+func (oneSession) ListRunnablePromptSubmissions(context.Context, string) ([]store.PromptSubmission, error) {
 	return nil, nil
 }
 

@@ -105,6 +105,7 @@ var declaredReaderFactScalarNames = []string{
 	"visual_show_terminal_needs_request",
 	"web_search_enabled",
 	"worker_check_ins",
+	"worker_leg",
 	"write_globs",
 	"write_scope_set",
 }
@@ -171,7 +172,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"progress_ungated_lifecycle_tools":    {Name: "progress_ungated_lifecycle_tools", Type: "[]string", States: "Offered worker-lifecycle tools that run without an active progress checklist item."},
 	"python_resolves_secrets":             {Name: "python_resolves_secrets", Type: "bool", States: "Python is offered in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch."},
 	"read_globs":                          {Name: "read_globs", Type: "[]string", States: "Readable path globs for this coordinator surface."},
-	"read_scope_set":                      {Name: "read_scope_set", Type: "bool", States: "The profile limits the project paths it can read. Without a limit it can read every project path."},
+	"read_scope_set":                      {Name: "read_scope_set", Type: "bool", States: "The profile names the project paths it can read. Without names, every project path is in its read scope."},
 	"recall_may_widen":                    {Name: "recall_may_widen", Type: "bool", States: "Recall supports widening beyond the current leg."},
 	"reject_codes":                        {Name: "reject_codes", Type: "[]map[string]any", States: "Recoverable rejection codes reachable by this reader's tools."},
 	"requestable_capabilities":            {Name: "requestable_capabilities", Type: "[]string", States: "Capability group labels for tools loadable via request_tools."},
@@ -210,8 +211,9 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"visual_show_terminal_needs_request":  {Name: "visual_show_terminal_needs_request", Type: "bool", States: "Held terminal capture is loadable via request_tools alongside write reach."},
 	"web_search_enabled":                  {Name: "web_search_enabled", Type: "bool", States: "Web search and fetch are enabled for this session."},
 	"worker_check_ins":                    {Name: "worker_check_ins", Type: "[]map[string]any", States: "Worker tools, offered or loadable, that reach the coordinator, each with the chat item its presentation catalog entry declares (note or question); empty for coordinators."},
+	"worker_leg":                          {Name: "worker_leg", Type: "bool", States: "The session was started by a coordinator and reports to it."},
 	"write_globs":                         {Name: "write_globs", Type: "[]string", States: "Writable path globs for this reader scope."},
-	"write_scope_set":                     {Name: "write_scope_set", Type: "bool", States: "The profile or surface limits the project paths that can be written. Without a limit no project path is outside the write scope."},
+	"write_scope_set":                     {Name: "write_scope_set", Type: "bool", States: "The profile or surface names the project paths that can be written. Without names, every project path is in the write scope."},
 }
 
 var readerFactFamilies = []readerfactspec.Family{
@@ -346,6 +348,7 @@ var (
 	ReaderFactVisualShowTerminalNeedsRequest  = ReaderScalarKey[bool]{Name: "visual_show_terminal_needs_request", Type: "bool"}
 	ReaderFactWebSearchEnabled                = ReaderScalarKey[bool]{Name: "web_search_enabled", Type: "bool"}
 	ReaderFactWorkerCheckIns                  = ReaderScalarKey[[]map[string]any]{Name: "worker_check_ins", Type: "[]map[string]any"}
+	ReaderFactWorkerLeg                       = ReaderScalarKey[bool]{Name: "worker_leg", Type: "bool"}
 	ReaderFactWriteGlobs                      = ReaderScalarKey[[]string]{Name: "write_globs", Type: "[]string"}
 	ReaderFactWriteScopeSet                   = ReaderScalarKey[bool]{Name: "write_scope_set", Type: "bool"}
 )

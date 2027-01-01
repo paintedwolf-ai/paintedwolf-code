@@ -12,19 +12,6 @@ func asExecDenied(err error) bool {
 	return errors.As(err, &denied)
 }
 
-func TestReportsExecDeniedReadsTheHelperMarker(t *testing.T) {
-	line := HelperFailureLine(&ExecDeniedError{Path: "./ntp_check.py"})
-	if !ReportsExecDenied(HelperFailureExit, "earlier output\n"+line) {
-		t.Fatalf("helper line %q not reported", line)
-	}
-	if ReportsExecDenied(HelperFailureExit, HelperStderrPrefix+"empty sandbox profile") {
-		t.Fatal("another helper failure reported as exec denied")
-	}
-	if ReportsExecDenied(1, line) {
-		t.Fatal("exit status other than the helper's reported as exec denied")
-	}
-}
-
 func TestClassifyExecErrorAccessDenied(t *testing.T) {
 	got := ClassifyExecError("./script", syscall.EACCES)
 	if !asExecDenied(got) {

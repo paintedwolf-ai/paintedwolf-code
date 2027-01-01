@@ -12,10 +12,6 @@ import (
 )
 
 func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request) ([]recordrelations.OverlayPathsRow, []recordrelations.Incomplete, error) {
-	if d.IsWorker && strings.TrimSpace(d.WorkerID) == "" {
-		// Fail closed: missing worker identity never broadens overlay reach.
-		return nil, nil, nil
-	}
 	filterOverlay, _ := req.Equal["overlay_id"].(string)
 	filterWorker, _ := req.Equal["worker_id"].(string)
 	filterRoot, _ := req.Equal["root_id"].(string)
@@ -34,6 +30,12 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		overlayID := strings.TrimSpace(e.OverlayID)
 		workerID := strings.TrimSpace(e.WorkerID)
 		rootID := strings.TrimSpace(e.RootID)
+		if !d.topology().CanSeeCoordinationRow(recordrelations.OverlayPaths, workerID, "") {
+			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.OverlayPaths, req, overlayID, workerID) {
+				excludedByID = true
+			}
+			continue
+		}
 		if overlayID == "" {
 			unreadable = true
 			continue
@@ -42,12 +44,6 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 			continue
 		}
 		if filterWorker != "" && workerID != filterWorker {
-			continue
-		}
-		if d.IsWorker && workerID != d.WorkerID {
-			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.OverlayPaths, req, overlayID, workerID) {
-				excludedByID = true
-			}
 			continue
 		}
 		if workerID == "" {

@@ -81,6 +81,9 @@ type WorkerQueue interface {
 	SetChildSessionID(ctx context.Context, jobID, childSessionID string) error
 	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
 	RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error)
+	// TurnLostAgain reports a job whose recovered turn the app lost a second
+	// time. Its turn does not run again by itself.
+	TurnLostAgain(ctx context.Context, jobID string) (bool, error)
 	RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error)
 	MarkOutcomeDeliveredFor(ctx context.Context, jobID string, kind OutcomeKind, outcomeID string) (bool, error)
 	MarkOutcomeDelivered(ctx context.Context, jobID string) error

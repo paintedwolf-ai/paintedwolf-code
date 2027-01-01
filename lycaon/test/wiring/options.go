@@ -33,6 +33,7 @@ type options struct {
 	replaceManifests        map[string]workflowdef.Manifest
 	useBundledScanners      bool
 	scanRegistry            scan.CodeScannerRegistry
+	scanner                 scan.CodeScanner
 	coordinatorLoopDisabled bool
 	productionCostPricer    bool
 	secretMatcher           *secretmatch.Matcher
@@ -178,6 +179,11 @@ func WithFailingLegs() Option {
 	return func(o *options) {
 		o.failLegs = true
 	}
+}
+
+// WithScanner replaces the harness's mock scanner.
+func WithScanner(scanner scan.CodeScanner) Option {
+	return func(o *options) { o.scanner = scanner }
 }
 
 // WithBundledScanners uses the bundled registry in security end-to-end tests.

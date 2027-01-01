@@ -220,7 +220,6 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 	var out []coordinationrecords.OverlayPathEntry
 	var gaps []recordrelations.Incomplete
 	top := recordrelations.Topology{IsWorker: s.isWorker, WorkerID: s.workerID}
-	hidden := false
 	named := slices.ContainsFunc(plan.Entries, func(entry api.OverlayMergePlanEntry) bool { return entry.OverlayID == filterOverlay })
 	for _, name := range plan.UnreadableWorkers {
 		if filterOverlay != "" && named {
@@ -234,7 +233,12 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 			continue
 		}
 		if !top.CanSeeCoordinationRow(recordrelations.OverlayPaths, w.ID, "") {
-			hidden = true
+			// An id that no readable record places may be this peer's.
+			peer := coordinationrecords.OverlayPathEntry{WorkerID: w.ID}
+			if placed, ok := peerOwners[filterOverlay]; !authorizedHandles[filterOverlay] && (!ok || placed == w.ID) {
+				peer.OverlayID = filterOverlay
+			}
+			out = append(out, peer)
 			continue
 		}
 		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnreadable, Subject: name, Count: 1})
@@ -259,7 +263,7 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 			continue
 		}
 		if err == nil && !top.CanSeeCoordinationRow(recordrelations.OverlayPaths, ref.WorkerID, "") {
-			hidden = true
+			out = append(out, coordinationrecords.OverlayPathEntry{OverlayID: id, WorkerID: ref.WorkerID})
 			continue
 		}
 		var changes []workspacebaseline.Change
@@ -283,9 +287,6 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 				Path: change.ScopeRel, ChangeKind: kind, Complete: true,
 			})
 		}
-	}
-	if hidden {
-		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonWithheld, Subject: sessionID, Count: 1})
 	}
 	return out, gaps, nil
 }

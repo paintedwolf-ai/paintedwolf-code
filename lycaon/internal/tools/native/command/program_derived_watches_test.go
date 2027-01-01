@@ -2,8 +2,12 @@ package command_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,7 +20,9 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -35,7 +41,6 @@ type derivedWatchTestEnv struct {
 	mu          sync.Mutex
 	workerChild bool
 	emitted     []string
-	dropped     []string
 }
 
 func (e *derivedWatchTestEnv) setWorkerChild(v bool) {
@@ -67,25 +72,6 @@ func (e *derivedWatchTestEnv) Emit(_ context.Context, _ string, id anchor.ID, en
 	e.emitted = append(e.emitted, string(id)+":"+env.Subject)
 }
 
-func (e *derivedWatchTestEnv) DropSubject(_ string, _ anchor.ID, subject string) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	var kept []string
-	removed := false
-	for _, item := range e.emitted {
-		if strings.HasSuffix(item, ":"+subject) {
-			removed = true
-			continue
-		}
-		kept = append(kept, item)
-	}
-	e.emitted = kept
-	if removed {
-		e.dropped = append(e.dropped, subject)
-	}
-	return removed
-}
-
 func (e *derivedWatchTestEnv) activeKicks() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -115,30 +101,21 @@ func (testDerivedAdapter) HandoffBound(commandHandle string, outputCursor int64)
 	return command.DerivedCommandHandoff{Handle: h.Handle, WatchHandle: h.WatchHandle, WaitCondition: h.WaitCondition, OutputCursor: h.OutputCursor}
 }
 
-func (a testDerivedAdapter) ReconcileShellJoin(ctx context.Context, tc tools.ToolContext, commandHandle string) error {
-	owner := watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID)
-	return a.store.ReconcileShellJoin(ctx, owner, commandHandle)
-}
-
 func newDerivedWatchProgramHarness(t *testing.T) (*programtest.Fixture, *watch.Store, *processcontrol.Service, *derivedWatchTestEnv, *testutil.FakeClock) {
 	t.Helper()
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	env := &derivedWatchTestEnv{}
 	var procSvc *processcontrol.Service
-
-	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
-		Complete: func(ctx context.Context, completion bgprocess.Completion) {
-			procSvc.HandleCommandCompletion(ctx, completion)
-		},
-		Refused: func(ctx context.Context, notice bgprocess.RefusalNotice) {
-			procSvc.HandleCommandRefusal(ctx, notice)
-		},
-	})
-	registry.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
-	t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
-	f := programtest.New(t, programtest.Options{Background: registry})
-	procSvc = processcontrol.New(f.Database, env, env, env, env)
-	procSvc.Background = registry
+	f := programtest.New(t, programtest.Options{Processes: func(database *db.Store) *bgprocess.Registry {
+		procSvc = processcontrol.New(database, env, env, env, env)
+		registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
+			Complete: procSvc.HandleCommandCompletion, Refused: procSvc.HandleCommandRefusal, Runs: procSvc.Runs,
+		})
+		registry.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+		t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
+		procSvc.Background = registry
+		return registry
+	}})
 	clock := testutil.NewFakeClock(time.Date(2026, 11, 23, 18, 0, 0, 0, time.UTC))
 	watchStore := watch.NewStore(f.Database, clock, watch.ProjectRootAuthority(f.Database))
 	procSvc.SetWatches(watchStore)
@@ -203,7 +180,7 @@ func TestBashDerivedWatchesFastExitSameCallAndLaterJoins(t *testing.T) {
 	}
 	testutil.FailErr(t, "commit fast batch", watch.CommitCollectBatch(t.Context(), watchStore, f.Session, batch.DeliveryID))
 
-	// 3. Later-call shell wait on a previously handed-off job preserves shell exit code and reconciles watch delivery.
+	// 3. Later-call shell wait on a previously handed-off job preserves shell exit code, and storing its result settles the watch.
 	rawUnjoined, err := f.CallArgs(t, t.Context(), map[string]any{
 		"command": `{ sleep 0.05; false; } &`,
 	})
@@ -224,11 +201,57 @@ func TestBashDerivedWatchesFastExitSameCallAndLaterJoins(t *testing.T) {
 	if waitOutcome.Status != 1 {
 		t.Fatalf("later shell wait status = %d, want 1", waitOutcome.Status)
 	}
+	showCommandEnd(t, f, laterJob.Handle)
 	if _, hasAfterJoin, err := watch.ReserveCollectBatch(t.Context(), watchStore, owner, inject.WatchDestination{Key: "req:after-join:1"}); err != nil || hasAfterJoin {
-		t.Fatalf("later shell join failed to reconcile derived watch: has=%v err=%v", hasAfterJoin, err)
+		t.Fatalf("a shown end was told again by its watch: has=%v err=%v", hasAfterJoin, err)
 	}
 	if kicks := env.activeKicks(); len(kicks) != 0 {
 		t.Fatalf("later shell join leaked fallback kicks: %v", kicks)
+	}
+}
+
+// showCommandEnd closes what the session is owed for the command, as storing the
+// result that shows its end does.
+func showCommandEnd(t *testing.T, f *programtest.Fixture, handle string) {
+	t.Helper()
+	testutil.FailErr(t, "store the shown end", db.InTx(t.Context(), f.Database, db.New(f.Database), nil, func(_ *db.Queries, tx *sql.Tx) error {
+		return owedresults.CloseShownTx(t.Context(), tx, f.Session, "result", []api.ShownEnd{owedresults.KindProcess.End(handle)})
+	}))
+}
+
+// A background job that waits for another shows its end to nobody, so every
+// watch on the finished job still tells of it.
+func TestABackgroundWaitLeavesTheEndToTheWatches(t *testing.T) {
+	f, watchStore, _, _, _ := newDerivedWatchProgramHarness(t)
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: f.Session}
+	background := func(source string) command.ProgramBackgroundJob {
+		t.Helper()
+		raw, err := f.CallArgs(t, t.Context(), map[string]any{"command": source})
+		testutil.FailErr(t, "start background job", err)
+		var out command.ProgramOutcome
+		testutil.FailErr(t, "decode outcome", json.Unmarshal([]byte(raw), &out))
+		if len(out.BackgroundJobs) != 1 {
+			t.Fatalf("want one background job, got %+v", out.BackgroundJobs)
+		}
+		return out.BackgroundJobs[0]
+	}
+	job := background("until test -e go; do sleep 0.01; done &")
+	asked, err := watchStore.Register(t.Context(), watch.RegisterRequest{
+		Owner: owner, Delivery: watch.DeliveryWake,
+		Conditions: []awaitstore.Condition{{Kind: watch.ConditionProcessDone, Handles: []string{job.Handle}}},
+	})
+	testutil.FailErr(t, "watch the job", err)
+	waiter := background(fmt.Sprintf("wait %s &", job.Handle))
+	testutil.FailErr(t, "let the job end", os.WriteFile(filepath.Join(f.Dir, "go"), nil, 0600))
+	_, _, err = f.Background.Lifecycle.Wait(t.Context(), f.Session, waiter.Handle)
+	testutil.FailErr(t, "await the waiting job", err)
+
+	batch, _, err := watch.ReserveCollectBatch(t.Context(), watchStore, owner, inject.WatchDestination{Key: "req:after"})
+	testutil.FailErr(t, "collect", err)
+	for _, want := range []string{job.WatchHandle, asked.Handle} {
+		if !slices.ContainsFunc(batch.Matches, func(m watch.RecordedMatch) bool { return m.Handle == want }) {
+			t.Fatalf("watch %s lost the end nobody was shown: %+v", want, batch.Matches)
+		}
 	}
 }
 

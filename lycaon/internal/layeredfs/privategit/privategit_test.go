@@ -210,7 +210,7 @@ func TestSecurityConfinementGitlinksConfigAndNativeTools(t *testing.T) {
 	}
 
 	// Pointing gitlink at another worker's private .git directory must also be refused.
-	worker1GitDir, err := readyPrivateGitDir(mgr, "view-sec", ".")
+	worker1GitDir, err := readyPrivateGitDir(t.Context(), mgr, "view-sec", ".")
 	testutil.FailErr(t, "readyPrivateGitDir view-sec", err)
 	testutil.FailErr(t, "write cross-worker .git file", os.WriteFile(filepath.Join(badRoot, ".git"), []byte("gitdir: "+worker1GitDir+"\n"), 0o644))
 	if _, err := badCore.Stat(qp(".git")); !errors.Is(err, ErrUnauthorizedGitTarget) {
@@ -361,7 +361,7 @@ func TestPrivateGitFallbackDistinguishesNoSourceRepoFromEstablishedAndFailed(t *
 		if rErr != nil || !ok || rec.Status != repoStatusNoSourceRepo {
 			t.Fatalf("expected durable status %q for nested, got rec=%+v ok=%v err=%v", repoStatusNoSourceRepo, rec, ok, rErr)
 		}
-		if _, gErr := readyPrivateGitDir(mgr, "view-nonrepo", "nested"); !errors.Is(gErr, ErrNoSourceRepository) {
+		if _, gErr := readyPrivateGitDir(t.Context(), mgr, "view-nonrepo", "nested"); !errors.Is(gErr, ErrNoSourceRepository) {
 			t.Fatalf("expected ErrNoSourceRepository from readyPrivateGitDir, got %v", gErr)
 		}
 	})
@@ -470,7 +470,7 @@ func TestHasDivergenceDetectsRefAndCommitChanges(t *testing.T) {
 	}
 
 	// Adding a new branch ref without moving HEAD counts as divergence.
-	privGitDir, err := readyPrivateGitDir(mgr, "view-div", ".")
+	privGitDir, err := readyPrivateGitDir(t.Context(), mgr, "view-div", ".")
 	testutil.FailErr(t, "readyPrivateGitDir", err)
 	headOID := strings.TrimSpace(gittest.Run(t, srcDir, "rev-parse", "HEAD"))
 	refPath := filepath.Join(privGitDir, "refs", "heads", "extra-branch")
@@ -558,7 +558,7 @@ func TestHasDivergenceMatrixAcrossViewKindsRestartsAndActions(t *testing.T) {
 						core := newMountedViewWithManager(t, mgr, viewID, srcDir)
 						_, err := core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/HEAD"})
 						testutil.FailErr(t, "init mounted private git", err)
-						gitDir, err = readyPrivateGitDir(mgr, viewID, ".")
+						gitDir, err = readyPrivateGitDir(t.Context(), mgr, viewID, ".")
 						testutil.FailErr(t, "readyPrivateGitDir", err)
 					} else {
 						worktree = t.TempDir()
@@ -599,7 +599,7 @@ func TestHasDivergenceMatrixAcrossViewKindsRestartsAndActions(t *testing.T) {
 					}
 					if restart && kind == "mounted" {
 						// Also verify after opening .git on the restarted mounted view.
-						_, err = readyPrivateGitDir(checkMgr, viewID, ".")
+						_, err = readyPrivateGitDir(t.Context(), checkMgr, viewID, ".")
 						testutil.FailErr(t, "readyPrivateGitDir after restart", err)
 						gotAfterOpen, err := checkMgr.RefsChanged(ctx, viewID, nil)
 						testutil.FailErr(t, "HasDivergence after open", err)
@@ -649,7 +649,7 @@ func TestHasDivergenceLegacyRecordWithoutInitialRefs(t *testing.T) {
 	}
 
 	// A commit on the legacy record must still report true.
-	gitDir, err := readyPrivateGitDir(restarted, viewID, ".")
+	gitDir, err := readyPrivateGitDir(t.Context(), restarted, viewID, ".")
 	testutil.FailErr(t, "readyPrivateGitDir legacy", err)
 	wt := t.TempDir()
 	gittest.Run(t, wt, "--git-dir="+gitDir, "--work-tree="+wt, "commit", "--allow-empty", "-m", "legacy commit")
@@ -675,7 +675,7 @@ func TestHasDivergenceAfterCommitLandedAndRefreshed(t *testing.T) {
 	core1 := newMountedViewWithManager(t, mgr, "view-round-1", srcDir)
 	_, err := core1.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/HEAD"})
 	testutil.FailErr(t, "init round 1", err)
-	gitDir1, err := readyPrivateGitDir(mgr, "view-round-1", ".")
+	gitDir1, err := readyPrivateGitDir(t.Context(), mgr, "view-round-1", ".")
 	testutil.FailErr(t, "readyPrivateGitDir round 1", err)
 	wt1 := t.TempDir()
 	gittest.Run(t, wt1, "--git-dir="+gitDir1, "--work-tree="+wt1, "commit", "--allow-empty", "-m", "round 1 commit")
@@ -716,7 +716,7 @@ func TestExportCheckpointObjectsIncludesParentCommitsWhenTrunkUnreadable(t *test
 	_, err := core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/HEAD"})
 	testutil.FailErr(t, "init private git", err)
 
-	gitDir, err := readyPrivateGitDir(mgr, viewID, ".")
+	gitDir, err := readyPrivateGitDir(t.Context(), mgr, viewID, ".")
 	testutil.FailErr(t, "readyPrivateGitDir", err)
 	wt := t.TempDir()
 	// The child inherits a commit that the project has never held.

@@ -25,6 +25,7 @@ export function applySessionSnapshotToDraft(
 ): void {
   setDraftSession(draft, params.nextSession);
   draft.queueDraft = params.queueDraft;
+  if (params.queueDraft) draft.queueDrafts[params.sessionId] = params.queueDraft;
   draft.transcript = params.transcript;
   draft.messages = params.messages;
   draft.transcriptToolCallRows = params.transcriptToolCallRows;

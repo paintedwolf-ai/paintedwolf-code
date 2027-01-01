@@ -36,7 +36,7 @@ func Edit(ctx context.Context, req EditRequest, quote docedit.Quoter) (string, e
 	if err != nil {
 		return "", err
 	}
-	doc.doc.Quote = quote
+	doc.SpellWith(quote)
 	program, err := CompileProgram(req.Query, ProgramOptions{Variables: req.Variables})
 	if err != nil {
 		return "", safecmd.Reject(policycode.JqQueryInvalid, map[string]any{

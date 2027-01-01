@@ -136,14 +136,13 @@ func TestResultStandingReadersAgree(t *testing.T) {
 	for id := range want {
 		ids = append(ids, id)
 	}
-	got, err := readStandings(t, database, ids...)
-	testutil.FailErr(t, "read standings", err)
+	got := readStandings(t, database, ids...)
 	if len(got) != len(want) {
 		t.Fatalf("%d standings for %d finished jobs", len(got), len(want))
 	}
 	for id, standing := range want {
-		if got[id] != standing {
-			t.Fatalf("%s: stored standing %q, want %q", id, got[id], standing)
+		if got[id].Err != nil || got[id].Standing != standing {
+			t.Fatalf("%s: stored standing %+v, want %q", id, got[id], standing)
 		}
 	}
 }
@@ -167,21 +166,28 @@ func TestResultStandingsNeverGuess(t *testing.T) {
 		}
 	}
 	insert("finished", api.WorkerStatusComplete, `{"status":"complete"}`)
-	got, err := readStandings(t, database, append(unfinished, "finished")...)
-	testutil.FailErr(t, "read standings", err)
-	if len(got) != 1 || got["finished"] != workerstate.StandingComplete {
-		t.Fatalf("standings = %v, want only the finished job", got)
+	got := readStandings(t, database, append(unfinished, "finished")...)
+	if got["finished"] != (workeroutcomes.JobStanding{Kind: workeroutcomes.StandingKnown, Standing: workerstate.StandingComplete}) {
+		t.Fatalf("finished job reads %+v", got["finished"])
+	}
+	for _, id := range unfinished {
+		if got[id].Kind != workeroutcomes.StandingRunning {
+			t.Fatalf("unfinished job %s reads %+v", id, got[id])
+		}
 	}
 
 	insert("unreadable", api.WorkerStatusComplete, `[]`)
 	insert("unsettled", api.WorkerStatusComplete, `{"status":"complete"}`)
-	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, operation_id, created_at)
+	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, operation_id, created_at)
 		VALUES ('worker', 1, 'unsettled', 'local', 'op', '2026-05-01T10:00:00Z')`)
 	testutil.FailErr(t, "insert unsettled round", err)
-	for _, id := range []string{"unreadable", "unsettled", "missing"} {
-		got, err := readStandings(t, database, "finished", id)
-		if !errors.Is(err, workeroutcomes.ErrResultStandingUnknown) || len(got) != 1 || got["finished"] != workerstate.StandingComplete {
-			t.Fatalf("%s: standings %v, err %v", id, got, err)
+	got = readStandings(t, database, "finished", "unreadable", "unsettled", "missing")
+	if got["finished"].Kind != workeroutcomes.StandingKnown || got["missing"].Kind != workeroutcomes.StandingGone {
+		t.Fatalf("other jobs hide these: %+v", got)
+	}
+	for _, id := range []string{"unreadable", "unsettled"} {
+		if got[id].Kind != workeroutcomes.StandingUnreadable || !errors.Is(got[id].Err, workeroutcomes.ErrResultStandingUnknown) {
+			t.Fatalf("%s reads %+v", id, got[id])
 		}
 	}
 }
@@ -205,12 +211,14 @@ func TestParentReadingRefusesMalformedSettledResult(t *testing.T) {
 	}
 }
 
-func readStandings(t *testing.T, database *db.Store, ids ...string) (map[string]workerstate.ResultStanding, error) {
+func readStandings(t *testing.T, database *db.Store, ids ...string) map[string]workeroutcomes.JobStanding {
 	t.Helper()
 	tx, err := database.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
 	testutil.FailErr(t, "begin", err)
 	defer func() { _ = tx.Rollback() }()
-	return workeroutcomes.ResultStandings(t.Context(), tx, ids)
+	standings, err := workeroutcomes.ReadResultStandings(t.Context(), tx, ids)
+	testutil.FailErr(t, "read standings", err)
+	return standings
 }
 
 func seedStandingWorker(t *testing.T, database *db.Store) {

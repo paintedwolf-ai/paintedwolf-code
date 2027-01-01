@@ -97,12 +97,21 @@ func (s *Store) scanDocument(ctx context.Context, row rowScanner) (*Document, er
 	return &d, nil
 }
 
+// Insert adds a document, or returns errPlaceTaken if its path has one.
 func (s *Store) Insert(ctx context.Context, d *Document) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO editor_documents (`+documentColumns+`, opened_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	res, err := s.db.ExecContext(ctx, `INSERT INTO editor_documents (`+documentColumns+`, opened_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ ON CONFLICT(project_id, branch_id, root_id, path) DO NOTHING`,
 		d.ID, d.ProjectID, d.BranchID, d.FileID, d.RootID, d.Path, s.text(ctx, &d.ID, "draft", &d.Draft), s.text(ctx, &d.ID, "base_content", &d.BaseContent),
 		d.BaseSHA256, d.Encoding, d.SizeBytes, d.EOL, d.BaseEOL, d.MixedEOL, d.BaseMixedEOL,
 		d.Revision, d.Dirty, d.Diverged, d.CreatedAt.Format(time.RFC3339Nano), d.UpdatedAt.Format(time.RFC3339Nano),
 		d.HeldAgentVersionID, d.Absent, d.OutsideParentBinding, d.CreatedAt.Format(time.RFC3339Nano))
+	if err != nil {
+		return err
+	}
+	inserted, err := res.RowsAffected()
+	if err == nil && inserted == 0 {
+		return errPlaceTaken
+	}
 	return err
 }
 

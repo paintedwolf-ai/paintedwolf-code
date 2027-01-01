@@ -70,7 +70,7 @@ func TestCurrentFileOnlyReads(t *testing.T) {
 
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true},
 		[]sandbox.ToolProfile{{ID: "coordinator", Tools: map[string]bool{"command": true}}})
-	scope, ok := scanRoots{projects: projects, host: &toolhost.Runtime{Boundary: boundary}}.scope(ctx, tools.ToolContext{
+	scope, ok, err := scanRoots{projects: projects, host: &toolhost.Runtime{Boundary: boundary}}.scope(ctx, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "sess-1", ProjectID: proj.ID, Agent: "coordinator"},
 		Source: tools.InvocationSource{
 			Roots:               []projectroot.RootRef{{ID: root.ID, Path: root.Path}},
@@ -78,6 +78,7 @@ func TestCurrentFileOnlyReads(t *testing.T) {
 			EditorDocuments:     NewEditorDocumentsAdapter(editor),
 		},
 	}, root.ID, "")
+	testutil.FailErr(t, "read the scan scope", err)
 	if !ok {
 		t.Fatal("the project's folder has no scan scope")
 	}

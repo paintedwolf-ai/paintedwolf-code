@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/boot"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/captureprojection"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
@@ -203,15 +202,6 @@ func wireCoordinatorWatchDelivery(
 					return err
 				})
 			},
-		})
-	}
-	if mgr.Coordinator.Guidance != nil {
-		mgr.Coordinator.Guidance.SetKickAdmittedObserver(func(ctx context.Context, sessionID, kickID, subject, receiptID string) {
-			if anchor.SameInform(kickID, anchor.ProcessFinished) && subject != "" {
-				watchStore.RecordOrHold(ctx, watch.Happening{Key: "mark_presentation:" + sessionID + ":" + subject + ":" + receiptID, Record: func(ctx context.Context) error {
-					return watch.MarkPresentationAdmittedByHandle(ctx, watchStore, sessionID, subject, receiptID)
-				}})
-			}
 		})
 	}
 	if mgr.Submissions != nil && mgr.Submissions.Gate != nil {
@@ -541,12 +531,4 @@ func (a derivedCommandWatchAdapter) HandoffCommand(
 func (derivedCommandWatchAdapter) HandoffBound(commandHandle string, outputCursor int64) command.DerivedCommandHandoff {
 	h := watch.DerivedCommandHandoffBound(commandHandle, outputCursor)
 	return command.DerivedCommandHandoff{Handle: h.Handle, WatchHandle: h.WatchHandle, WaitCondition: h.WaitCondition, OutputCursor: h.OutputCursor}
-}
-
-func (a derivedCommandWatchAdapter) ReconcileShellJoin(ctx context.Context, tc tools.ToolContext, commandHandle string) error {
-	if !a.store.Configured() {
-		return nil
-	}
-	owner := watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID)
-	return a.store.ReconcileShellJoin(ctx, owner, commandHandle)
 }

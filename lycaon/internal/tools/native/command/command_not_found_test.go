@@ -10,37 +10,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
-
-func TestRejectCommandNotFoundFromConfineExit(t *testing.T) {
-	// Built from confine's own writer, so the fixture cannot drift from it.
-	res := &hostcmd.Result{
-		ExitCode: confine.CommandNotFoundExit,
-		Tail:     confine.HelperStderrPrefix + (&confine.CommandNotFoundError{Name: "missing-tool"}).Error(),
-		OK:       false,
-	}
-	err := rejectCommandNotFound(res, map[string]any{"command": "missing-tool --help"})
-	tr := toolrejection.AsToolReject(err)
-	if tr == nil {
-		t.Fatalf("want ToolReject, got %v", err)
-	}
-	if tr.Code != policycode.CommandNotFound {
-		t.Fatalf("code = %q", tr.Code)
-	}
-	if got, _ := tr.Data["command"].(string); got != "missing-tool" {
-		t.Fatalf("command = %q", got)
-	}
-}
-
-func TestRejectCommandNotFoundIgnoresOtherExit127(t *testing.T) {
-	res := &hostcmd.Result{ExitCode: 127, Tail: "some other failure", OK: false}
-	if err := rejectCommandNotFound(res, map[string]any{"command": "tool"}); err != nil {
-		t.Fatalf("non-confine 127 must not reject: %v", err)
-	}
-}
 
 func TestRejectStartCommandNotFoundLookPath(t *testing.T) {
 	err := rejectStartCommandNotFound(&confine.CommandNotFoundError{Name: "nope"})
@@ -77,13 +49,6 @@ func TestRejectStartCommandNotFoundPreservesWrappedExecName(t *testing.T) {
 func TestRejectStartCommandNotFoundIgnoresOther(t *testing.T) {
 	if err := rejectStartCommandNotFound(errors.New("boom")); err != nil {
 		t.Fatalf("unexpected reject: %v", err)
-	}
-}
-
-func TestCommandArgv0FromCommandLine(t *testing.T) {
-	got := commandArgv0(map[string]any{"command": "mybin sub --flag"})
-	if got != "mybin" {
-		t.Fatalf("argv0 = %q", got)
 	}
 }
 
@@ -195,5 +160,22 @@ func TestCommandNotFoundPrefersCatalogAlternates(t *testing.T) {
 	}
 	if nameCatalogAlternates(nil, catalog) != nil {
 		t.Fatal("nil error changed")
+	}
+}
+
+func TestRejectStartCommandExecDenied(t *testing.T) {
+	err := rejectStartCommandExecDenied(&confine.ExecDeniedError{Path: "./script"})
+	tr := toolrejection.AsToolReject(err)
+	if tr == nil || tr.Code != policycode.CommandExecDenied {
+		t.Fatalf("got %v", err)
+	}
+	if got, _ := tr.Data["path"].(string); got != "./script" {
+		t.Fatalf("path = %q", got)
+	}
+}
+
+func TestRejectStartCommandExecDeniedIgnoresOther(t *testing.T) {
+	if err := rejectStartCommandExecDenied(errors.New("boom")); err != nil {
+		t.Fatalf("unexpected reject: %v", err)
 	}
 }
