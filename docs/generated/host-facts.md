@@ -1085,7 +1085,7 @@ Each Reader family key domain is listed once below and referenced by the familie
 <a id="domain-evidence_kinds"></a>
 ### Evidence kinds (`evidence_kinds`)
 
-36 members: `command`, `delete`, `diff`, `edit`, `find`, `git`, `git_receipt`, `grep`, `held`, `http_response`, `list`, `overlay_receipt`, `page`, `page_geometry`, `provenance`, `read`, `recall`, `render`, `replace`, `restore`, `rewrite`, `scan`, `secret_lifecycle`, `skill`, `source_change`, `stat`, `summarize`, `survey`, `task`, `terminal_session`, `tui`, `view`, `watch_match`, `wc`, `web`, `write`
+35 members: `command`, `delete`, `diff`, `edit`, `find`, `git`, `git_receipt`, `grep`, `http_response`, `list`, `overlay_receipt`, `page`, `page_geometry`, `provenance`, `read`, `recall`, `render`, `replace`, `restore`, `rewrite`, `scan`, `secret_lifecycle`, `skill`, `source_change`, `stat`, `summarize`, `survey`, `task`, `terminal_session`, `tui`, `view`, `watch_match`, `wc`, `web`, `write`
 
 <a id="domain-skills"></a>
 ### Skills (`skills`)
