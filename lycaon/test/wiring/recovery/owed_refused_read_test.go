@@ -14,9 +14,11 @@ import (
 // turn shows the end it asked for.
 func TestAnEndInARefusedResultIsShownByTheNextTurn(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
-	const limit = 3000
+	// A goal has at most 1000 characters. These take three bytes each, so the
+	// goal alone is longer than a result may be.
+	const limit = 2800
 	model := newOwedModel(owedWorker, owedBusy)
-	model.goal = "Read main.go. " + strings.Repeat("Look closely. ", limit/14)
+	model.goal = "Read main.go. " + strings.Repeat("読", 980)
 	h := wiring.BuildForTest(t, model.options(wiring.WithMaxToolResultBytes(limit))...)
 	h.Start(t)
 	session := startOwedWork(t, h, model)
