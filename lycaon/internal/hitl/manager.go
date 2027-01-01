@@ -612,13 +612,16 @@ func (review *CurrentActionReview) coversReasons(result *ApprovalResult) bool {
 
 // coversCommand reports whether only rules about the command itself ask, and it
 // was answered. They concern no file, so the answer holds for each one a stage
-// changes; a rule about a program holds for the files its card showed.
+// changes; a rule about a program holds for the files its card showed. A
+// detection that names files is about those files.
 func (review *CurrentActionReview) coversCommand(result *ApprovalResult) bool {
-	return len(result.MatchedRules) > 0 &&
-		!slices.ContainsFunc(result.Decision.Gates(), func(gate api.ApprovalGate) bool { return gate != api.GateUserRule }) &&
-		!slices.ContainsFunc(result.MatchedRules, func(match ApprovalRuleMatch) bool {
-			return !slices.Contains(review.CommandRules, match)
-		})
+	return !slices.ContainsFunc(result.Decision.Gates(), func(asks api.ApprovalGate) bool {
+		return asks != api.GateUserRule && asks != api.GateAuthorityMisuse
+	}) && !slices.ContainsFunc(result.Decision.Cited, func(fact gate.Fact) bool {
+		return fact.Key == gate.FactKeyFilePath && fact.Source != gate.SourceActionFiles && fact.Source != gate.SourceApprovalRules
+	}) && !slices.ContainsFunc(result.MatchedRules, func(match ApprovalRuleMatch) bool {
+		return !slices.Contains(review.CommandRules, match)
+	})
 }
 
 // sameRule ignores the correlation id, which only groups related alerts.

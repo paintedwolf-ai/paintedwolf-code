@@ -140,12 +140,12 @@ func TestPathRulesHoldForFilesThatAWalkComesTo(t *testing.T) {
 						leftOut(t, got)
 						return
 					}
-					wanted := 1
-					if approve && tc.name == "copy of the file" && pattern == "key.txt" {
-						wanted = 2 // The rule covers the file it reads and the one it makes.
+					if len(cards) != 1 || !strings.Contains(cards[0], "private") {
+						t.Fatalf("%d cards, want one that names the closed place: %v\nresult: %s", len(cards), cards, got)
 					}
-					if len(cards) != wanted || !strings.Contains(cards[0], "private") {
-						t.Fatalf("%d cards, want %d that name the closed place: %v\nresult: %s", len(cards), wanted, cards, got)
+					// The name rule covers the file a command reads and the one it makes.
+					if made := filepath.Join(c.dir, "key.txt"); pattern == "key.txt" && tc.made == "key.txt" && !strings.Contains(cards[0], made) {
+						t.Errorf("the card does not name %s: %s", made, cards[0])
 					}
 					if !approve {
 						unchanged(t, c)
@@ -343,7 +343,9 @@ func TestANameRuleCountsFromTheProjectFolder(t *testing.T) {
 // A command that takes several files, or a folder with a link in it, is settled
 // as a whole before it changes anything.
 func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
+	testutil.RequireConfinement(t, confine.Available())
 	p := newProgramHost(t)
+	admissiontest.Require(t)
 	files := map[string]string{
 		"one/open.txt": plainText + "\n", "two/open.txt": plainText + "\n", "two/key.txt": closedText + "\n",
 		"first.txt": plainText + "\n", "second.txt": closedText + "\n", "into/kept.txt": plainText + "\n",
@@ -461,6 +463,29 @@ func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A detection that concerns the command and none of its files is answered with
+// the command, whatever files the command then comes to.
+func TestADetectedCommandIsAskedOnce(t *testing.T) {
+	p := newProgramHost(t)
+	for _, approve := range []bool{true, false} {
+		t.Run(fmt.Sprint(approve), func(t *testing.T) {
+			s := p.program(t, "find one two -name '*.txt' -delete", "")
+			s.add(t, map[string]string{"one/a.txt": plainText, "two/b.txt": plainText, "two/c.txt": plainText})
+			c, before, cards := ruledCall{s, func() error { return s.prompt(t.Context()) }}, s.entries(t), 0
+			testutil.FailErr(t, "run", <-c.cards(t, func(card wire.CheckpointEvent) bool {
+				if cards++; !slices.Equal(s.entries(t), before) {
+					t.Errorf("before the answer the project has %v", s.entries(t))
+				}
+				c.answer(t, card, approve)
+				return true
+			}))
+			if now := s.entries(t); cards != 1 || slices.Equal(now, before) == approve {
+				t.Errorf("%d cards, and the project has %v: %s", cards, now, c.result(t))
+			}
+		})
 	}
 }
 
