@@ -104,6 +104,9 @@ func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness
 			if variant.refusal != nil {
 				cause = errors.Join(cause, variant.refusal)
 			}
+			if variant.progress != nil {
+				cause = errors.Join(cause, variant.progress)
+			}
 			if variant.coded != nil {
 				cause = errors.Join(cause, variant.coded)
 				if _, ok := shell.RecoveryTarget(shell.Kind(cause), cause); !ok {
@@ -406,7 +409,10 @@ type databaseStopCase struct {
 	// coded is what a record relation refused the read with.
 	coded   recordrelations.CodedError
 	refusal error
-	tools   []string
+	// progress is how far a read came, or the limit that ended it. No recovery
+	// follows from it.
+	progress error
+	tools    []string
 	// fallback simulates a recovery projection that fell back to another root
 	// (Discovery set, Relation cleared).
 	fallback bool
@@ -467,9 +473,9 @@ func databaseStops(queries map[string][]string) ([]databaseStopCase, error) {
 	)
 	limit := errors.New("limit")
 	cases = append(cases,
-		databaseStopCase{kind: shell.BudgetExceeded, refusal: &recordrelations.WorkLimitError{Relation: recordrelations.SourceChanges, NarrowBy: []string{"path"}, Err: limit}},
-		databaseStopCase{kind: shell.BudgetExceeded, refusal: &recordrelations.WorkLimitError{Relation: recordrelations.SourceChanges, NarrowBy: []string{"path", "version"}, Err: limit}},
-		databaseStopCase{kind: shell.Filling, refusal: &relation.Filling{Read: 1, Total: 3}},
+		databaseStopCase{kind: shell.BudgetExceeded, progress: &recordrelations.WorkLimitError{Relation: recordrelations.SourceChanges, NarrowBy: []string{"path"}, Err: limit}},
+		databaseStopCase{kind: shell.BudgetExceeded, progress: &recordrelations.WorkLimitError{Relation: recordrelations.SourceChanges, NarrowBy: []string{"path", "version"}, Err: limit}},
+		databaseStopCase{kind: shell.Filling, progress: &relation.Filling{Read: 1, Total: 3}},
 	)
 	records, err := recordsStops()
 	if err != nil {
