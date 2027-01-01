@@ -353,7 +353,6 @@ var (
 	KeyFoundUnder                               = NewFactKey[string]("paintedwolf.found_under", oarcore.TypeString)
 	KeyFruitlessSearchRun                       = NewFactKey[int64]("paintedwolf.fruitless_search_run", oarcore.TypeInt)
 	KeyGhCredentialStoreRefused                 = NewFactKey[bool]("paintedwolf.gh_credential_store_refused", oarcore.TypeBool)
-	KeyGitAddressedSessionRequired              = NewFactKey[bool]("paintedwolf.git_addressed_session_required", oarcore.TypeBool)
 	KeyGitChangeUnrecorded                      = NewFactKey[bool]("paintedwolf.git_change_unrecorded", oarcore.TypeBool)
 	KeyGitChangedPathCount                      = NewFactKey[int64]("paintedwolf.git_changed_path_count", oarcore.TypeInt)
 	KeyGitCheckFailed                           = NewFactKey[bool]("paintedwolf.git_check_failed", oarcore.TypeBool)

@@ -1532,9 +1532,6 @@ host_facts:
  - name: paintedwolf.fetch_budget_retry_after_seconds
    type: int
    diagnostic: true
- - name: paintedwolf.git_addressed_session_required
-   type: bool
-   diagnostic: true
  - name: paintedwolf.git_command_succeeded
    type: bool
    diagnostic: true
