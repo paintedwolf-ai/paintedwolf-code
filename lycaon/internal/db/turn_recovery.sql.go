@@ -481,7 +481,7 @@ SELECT t.id AS turn_id, a.id AS attempt_id,
                  AND length(json_extract(a.checkpoint_json, '$.provider_completed_output_id')) > 0
             THEN 1 ELSE 0 END AS provider_completed
 FROM turns t JOIN turn_attempts a ON a.turn_id = t.id AND a.id = t.active_attempt_id
-WHERE t.session_id = ?1
+WHERE (?1 = '' OR t.session_id = ?1)
   AND t.origin = 'user' AND a.phase = 'model'
   AND ((t.status = 'running' AND a.status = 'running')
        OR (t.status = 'recovering' AND a.status = 'interrupted'
@@ -500,8 +500,9 @@ type ListUnpublishedTurnAttemptsRow struct {
 	ProviderCompleted int64  `json:"provider_completed"`
 }
 
-func (q *Queries) ListUnpublishedTurnAttempts(ctx context.Context, sessionID string) ([]ListUnpublishedTurnAttemptsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listUnpublishedTurnAttempts, sessionID)
+// The recovery of prompts asks for every chat with an empty filter.
+func (q *Queries) ListUnpublishedTurnAttempts(ctx context.Context, sessionFilter interface{}) ([]ListUnpublishedTurnAttemptsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUnpublishedTurnAttempts, sessionFilter)
 	if err != nil {
 		return nil, err
 	}
