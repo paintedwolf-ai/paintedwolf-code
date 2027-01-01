@@ -141,7 +141,7 @@ func TestWorkerAcknowledgementDoesNotRequireClosingUnfinishedRows(t *testing.T) 
 
 	var result progress.UpdateReceipt
 	testutil.FailErr(t, "decode result", json.Unmarshal([]byte(body), &result))
-	if result.Status != "unchanged" || !slices.Equal(result.AcknowledgedResults, []string{handle}) || len(result.Snapshot.Rows) != 3 {
+	if result.Status != "unchanged" || !slices.Equal(result.AcknowledgedResults, []string{handle}) || len(result.ChangedRows) != 0 || len(result.OpenRows) != 2 {
 		t.Fatalf("acknowledgement result = %+v", result)
 	}
 	if len(unaccountedHandles(f.closure, "session")) != 0 {

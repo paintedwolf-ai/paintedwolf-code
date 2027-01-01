@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (l *promptContext) compileRuntimeToolPlan(
+func (l *promptContext) compilePlan(
 	plan toolsurface.Plan,
 	runCtx api.CoordinatorRunContext,
 	metas []tools.ToolMeta,
@@ -40,11 +40,9 @@ func TestCompiledSurfaceOffersCommandOnInvestigateFloor(t *testing.T) {
 			t.Fatalf("retired routine schema %s must not be offered on surface: %v", retired, plan.AddressableNames())
 		}
 	}
-	// Job controls follow a live command job, not the command schema.
-	for _, control := range []string{"command_output"} {
-		if slices.Contains(plan.AddressableNames(), control) && !plan.Deferred(control) {
-			t.Fatalf("%s offered without a live job: %v", control, plan.AddressableNames())
-		}
+	// The launcher brings its job's controls before any job runs.
+	if !plan.Immediate("command_output") {
+		t.Fatalf("command offered without command_output: %v", plan.ImmediateNames())
 	}
 }
 
@@ -328,13 +326,13 @@ func TestCompiledTurnPlanIncludesMCPOnInvestigate(t *testing.T) {
 	testutil.FailErr(t, "compile investigate plan", err)
 	metas := reg.List()
 	mcpPlan := tools.PlanMCPTools(metas, nil)
-	plan = loop.Context.compileRuntimeToolPlan(plan, api.CoordinatorRunContext{}, metas, nil, mcpPlan, true, sess)
+	plan = loop.Context.compilePlan(plan, api.CoordinatorRunContext{}, metas, nil, mcpPlan, true, sess)
 	if !plan.Addressable("mcp_coropa_intel_search") {
 		t.Fatalf("investigate must allow MCP invoke without request_tools: %v", plan.AddressableNames())
 	}
 	park, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_park"}, 1)
 	testutil.FailErr(t, "compile park plan", err)
-	park = loop.Context.compileRuntimeToolPlan(park, api.CoordinatorRunContext{}, metas, nil, mcpPlan, false, sess)
+	park = loop.Context.compilePlan(park, api.CoordinatorRunContext{}, metas, nil, mcpPlan, false, sess)
 	if park.Addressable("mcp_coropa_intel_search") {
 		t.Fatalf("park must not allow MCP: %v", park.AddressableNames())
 	}
