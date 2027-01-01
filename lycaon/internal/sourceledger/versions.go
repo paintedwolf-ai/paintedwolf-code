@@ -378,3 +378,14 @@ type historyComparisonsPort interface {
 	versionTextState(ctx context.Context, versionID string) (*TextState, error)
 	savedTextAttribution(ctx context.Context, projectID, versionID string, fallback AttributionResult) (AttributionResult, bool, error)
 }
+
+// SessionPathsUnder names the files in one folder that a session changed on a
+// branch. An empty folder is the whole root.
+func (s *History) SessionPathsUnder(ctx context.Context, projectID, sessionID string, branch sourcebranch.ID, rootID, folder string) ([]string, error) {
+	if s == nil {
+		return nil, fmt.Errorf("ledger not configured")
+	}
+	return s.queries.ListSessionEffectPathsUnder(ctx, db.ListSessionEffectPathsUnderParams{
+		ProjectID: projectID, SessionID: sessionID, BranchID: branch.String(), RootID: rootID, Folder: folder,
+	})
+}

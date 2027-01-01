@@ -474,7 +474,7 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell, emit fu
 				h.drainAdvisoriesTo(emit, oar.AnchorToolPost, "tool.post_invoke/doom_warn_handle", cell, slices.Contains(cell.Auth.Offered, "command_output"))
 			}
 		}
-		h.runUnmatchedEdits(cctx, sess, cell, emit)
+		h.runWriteReports(cctx, sess, cell, emit)
 		h.runSyntaxFindings(cctx, sess, cell, emit)
 		h.runLeftOutFiles(cctx, sess, cell, emit)
 		if slices.Contains(cell.Auth.Offered, "python") || hasCmd || cell.IsBoundary {

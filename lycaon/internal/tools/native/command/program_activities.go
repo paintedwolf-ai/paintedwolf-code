@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/observability/cmddiag"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -75,6 +76,7 @@ func bindProgramRunOwners(
 	paths *projectpaths.ProgramPaths,
 	memory *toolcontract.ProgramMemory,
 ) (context.Context, ProgramOwners, *commandFailureAttempt, error) {
+	ctx = evidence.WithProgramReads(ctx)
 	ctx = tools.WithCommandReadObserver(ctx, func(ctx context.Context, path string) error {
 		run.observeProvenanceFileRead(ctx, path)
 		return nil

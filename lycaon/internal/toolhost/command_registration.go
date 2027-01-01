@@ -404,6 +404,9 @@ func buildPortablePythonRequest(
 	door := native.NewPythonMutationDoor(tc, roots)
 	editor := NewEditorDocumentsBridge(ctx, tc, roots)
 	editorBridge, _ := editor.(*editorDocumentsBridge)
+	if editorBridge != nil {
+		editorBridge.taken = door.Taken()
+	}
 
 	var workspaceHelp func(context.Context, string, string, bool) (string, error)
 	if f := tc.Host.Databases; f != nil {

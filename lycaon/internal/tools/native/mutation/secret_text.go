@@ -52,7 +52,7 @@ func (s *fileStage) publishSecretText(ctx context.Context, reader io.Reader) (pu
 		}
 	}
 	published, err = s.admission.PublishText(ctx, tools.CommandOutputText{Text: text, Place: place}, func(ctx context.Context, tc tools.ToolContext, resolved string) (commandprogram.OutputPublished, error) {
-		result, err := s.owners.applyWrite(ctx, tc, native.WriteInput{Path: s.target.abs, Exact: true, Bytes: []byte(resolved), Append: appends, Memory: s.owners.Revisions.Memory, Admission: native.WriteExecutionPinned, Destination: s.target.pin, Mode: secretFileMode}, nil)
+		result, err := s.owners.applyWrite(ctx, tc, native.WriteInput{Path: s.target.abs, Exact: true, Replaces: !appends, Bytes: []byte(resolved), Append: appends, Memory: s.owners.Revisions.Memory, Admission: native.WriteExecutionPinned, Destination: s.target.pin, Mode: secretFileMode}, nil)
 		saved := commandprogram.OutputPublished{PublishedRevision: result.PublishedSHA256}
 		if result.AcceptedRevision > 0 {
 			saved.AcceptedRevision = strconv.FormatInt(result.AcceptedRevision, 10)

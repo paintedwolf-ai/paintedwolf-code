@@ -279,6 +279,7 @@ type SourceFacts struct {
 	GitNoRepositoryOnWriteLeg bool
 	SyntaxChecked             bool
 	EditUnmatched             bool
+	UnreadChangeReplaced      bool
 	ReproducedSourceLines     int64
 	ReproducedSourceFileLines int64
 	ReproducedSourcePath      string

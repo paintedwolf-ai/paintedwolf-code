@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"os"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -20,6 +21,17 @@ func (d *PythonMutationDoor) Preview(ctx context.Context, change pythondocuments
 		return nil, err
 	}
 	target := d.mutationTargetFor(root, change.Target.RelPath)
+	switch change.Operation {
+	case pythonruntime.WorkspaceCreate, pythonruntime.WorkspaceWrite, pythonruntime.WorkspaceDelete, pythonruntime.WorkspaceMove:
+		if change.Source != nil && sameEntry(d.mutationTargetFor(root, change.Source.RelPath).Abs, target.Abs) {
+			break
+		}
+		taken, err := checkTaken(ctx, d.tctx, nil, change.Operation == pythonruntime.WorkspaceDelete, target)
+		if err != nil {
+			return nil, err
+		}
+		d.taken.Hold(target.Abs, taken)
+	}
 	switch change.Operation {
 	case pythonruntime.WorkspaceCreate, pythonruntime.WorkspaceWrite:
 		return d.previewWrite(ctx, target, change.Data)
@@ -117,4 +129,15 @@ func (d *PythonMutationDoor) previewRename(ctx context.Context, from, to mutatio
 		out = append(out, d.describe(displaced, to.Location, fseffect.Location{}, true))
 	}
 	return out, nil
+}
+
+// sameEntry reports whether two paths name one entry, as on a file system that
+// ignores case.
+func sameEntry(a, b string) bool {
+	first, err := os.Lstat(a)
+	if err != nil {
+		return false
+	}
+	second, err := os.Lstat(b)
+	return err == nil && os.SameFile(first, second)
 }

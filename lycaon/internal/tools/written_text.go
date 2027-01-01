@@ -14,7 +14,7 @@ import (
 // WroteText checks the syntax of a text that is in place, for the call's
 // result. It never stops the write.
 func (c ToolContext) WroteText(ctx context.Context, abs string, before syntaxhealth.Before, after string) {
-	c.wroteTextAt(ctx, c.writtenPath(abs), before, after)
+	c.wroteTextAt(ctx, c.WrittenPath(abs), before, after)
 }
 
 // LandedText is WroteText for a file that the caller already names as the model
@@ -42,22 +42,22 @@ func (c ToolContext) MovedText(ctx context.Context, from, to string, text, repla
 	if c.Effects.Out == nil {
 		return
 	}
-	moved := syntaxhealth.CheckMove(ctx, c.writtenPath(from), c.writtenPath(to), text, replaced)
+	moved := syntaxhealth.CheckMove(ctx, c.WrittenPath(from), c.WrittenPath(to), text, replaced)
 	c.Effects.Out.WithLock(func(o *ToolInvocationOut) { o.written.Merge(moved) })
 }
 
 // MovedFolder records that a folder took another path.
 func (c ToolContext) MovedFolder(from, to string) {
-	c.Effects.Out.WithLock(func(o *ToolInvocationOut) { o.written.Moved(c.writtenPath(from), c.writtenPath(to)) })
+	c.Effects.Out.WithLock(func(o *ToolInvocationOut) { o.written.Moved(c.WrittenPath(from), c.WrittenPath(to)) })
 }
 
 // RemovedPath records that a file or folder is gone.
 func (c ToolContext) RemovedPath(abs string) {
-	c.Effects.Out.WithLock(func(o *ToolInvocationOut) { o.written.Gone(c.writtenPath(abs)) })
+	c.Effects.Out.WithLock(func(o *ToolInvocationOut) { o.written.Gone(c.WrittenPath(abs)) })
 }
 
-// writtenPath names a host path as the model addresses it.
-func (c ToolContext) writtenPath(abs string) string {
+// WrittenPath names a host path as the model addresses it.
+func (c ToolContext) WrittenPath(abs string) string {
 	if root, rel, ok := c.SourceLocation(abs); ok && rel != "" {
 		return projectroot.DisplayPath(c.Source.Roots, c.Source.ActiveRootID, root.ID, rel)
 	}

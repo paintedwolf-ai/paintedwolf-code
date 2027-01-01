@@ -192,7 +192,7 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(ctx context.Context, pare
 			return nil, snapErrno
 		}
 		if req.Flags&pythonruntime.OpenRead != 0 || !isWrite {
-			readOpID = a.recordDocumentReadWitnessLocked(parentOpID, snap, req.OriginFrame)
+			readOpID = a.recordDocumentReadWitnessLocked(ctx, parentOpID, snap, req.OriginFrame)
 		}
 		now := a.now().UTC()
 		baseAt := snapshotAccessTime(snap, now)
@@ -356,7 +356,7 @@ func openHostSnapshotLocked(ctx context.Context, a *OverlayAdapter, parentOpID s
 	var readOpID string
 	if req.Flags.ReadsExistingContent() {
 		evidence.ReportContentRead(ctx, snap.HostPath)
-		readOpID = a.recordDocumentReadWitnessLocked(parentOpID, snap, req.OriginFrame)
+		readOpID = a.recordDocumentReadWitnessLocked(ctx, parentOpID, snap, req.OriginFrame)
 	}
 	if !isWrite {
 		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {

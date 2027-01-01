@@ -152,24 +152,26 @@ func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation a
 
 type agentMutation struct {
 	// Begin, when set, is called immediately before the first change on disk.
-	Begin           func()
-	Memory          *toolcontract.ProgramMemory
-	MetadataChange  string
-	ChangeClass     string
-	Op              api.SourceChangeOp
-	AbsPath         string
-	FromAbsPath     string
-	MovedToAbsPath  string
-	After           []byte
-	Before          []byte
-	BeforeSHA256    string
-	AfterSHA256     string
-	BeforeSize      int64
-	AfterSize       int64
-	IsDir           bool
-	IsLink          bool
-	Recursive       bool
-	Unrecoverable   bool
+	Begin          func()
+	Memory         *toolcontract.ProgramMemory
+	MetadataChange string
+	ChangeClass    string
+	Op             api.SourceChangeOp
+	AbsPath        string
+	FromAbsPath    string
+	MovedToAbsPath string
+	After          []byte
+	Before         []byte
+	BeforeSHA256   string
+	AfterSHA256    string
+	BeforeSize     int64
+	AfterSize      int64
+	IsDir          bool
+	IsLink         bool
+	Recursive      bool
+	Unrecoverable  bool
+	// Replaces is set when After is no edit of Before.
+	Replaces        bool
 	RemovalSnapshot *sourceeffect.RemovalSnapshot
 	RemovalIdentity string
 	ReviewedFiles   []sourceeffect.ReviewedFile
@@ -297,6 +299,9 @@ func agentCommitInputsWithWorkspace(tctx tools.ToolContext, m agentMutation, wor
 		Turn:         tctx.Identity.UserTurn,
 		BeforeSHA256: m.BeforeSHA256, AfterSHA256: m.AfterSHA256, Before: m.Before, After: m.After,
 		BeforeSize: max(m.BeforeSize, int64(len(m.Before))), AfterSize: max(m.AfterSize, int64(len(m.After)))}
+	if m.Replaces {
+		in.Cause = sourceledger.CauseAgentReplacement
+	}
 	if m.Op == api.SourceChangeOpRename {
 		// The approval previews the overwritten target; history follows the moved entry.
 		in.Before, in.BeforeSHA256, in.BeforeSize = in.After, in.AfterSHA256, in.AfterSize

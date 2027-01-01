@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -144,9 +145,19 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 		if in.NoClobber {
 			destination.noReplace = true
 		}
+		taken, err := checkTaken(ctx, tctx, in.Memory, false, destination)
+		if err != nil {
+			return result, err
+		}
+		var replaced syntaxhealth.Before
+		if !srcInfo.IsDir() {
+			replaced = textBeforeMove(ctx, destination, in.Memory)
+		}
 		if err := moveAgentEntry(ctx, tctx, resolvedMutationTarget(srcResolved), destination, srcInfo.IsDir(), summary, in.Memory); err != nil {
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
+		captureReplacement(ctx, tctx, dstResolved, replaced, in.Memory)
+		sourceview.ReportReplaced(ctx, tctx, taken...)
 		result.Moved = append(result.Moved, FilePair{From: fromSlash, To: toSlash})
 		afterSuccessfulMutationLocations(ctx, tctx, resolvedMutationLocation(srcResolved), resolvedMutationLocation(dstResolved))
 	}

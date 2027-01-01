@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/url"
 	"path/filepath"
+	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -21,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command/messagereads"
 )
@@ -482,4 +486,33 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 		run.tc.Effects.Out.AddUncreditedRecordRead(read)
 		recordUncredited(read)
 	}
+}
+
+// recordShownSource records the lines of a file that a refusal shows as read, up
+// to the first byte that screening changed.
+func (r *ProgramRuntime) recordShownSource(ctx context.Context, run *programRun, operationID string, shown *toolrejection.ShownSource, rendered string) {
+	if shown == nil || r.SourceObserver == nil {
+		return
+	}
+	size := sort.Search(len(shown.Text), func(n int) bool { return !strings.Contains(rendered, "\n"+shown.Text[:n+1]) })
+	for size > 0 && !utf8.ValidString(shown.Text[:size]) {
+		size--
+	}
+	responseID := run.parentReceipt
+	if responseID == "" {
+		responseID = operationID
+	}
+	obs, err := evidence.ConfirmDeliveredSource(shown.Path, shown.Source, shown.Captured, []byte(shown.Text[:size]), toolcontract.StreamSourceMapping{
+		Source: shown.Source, SourceStartByte: int64(shown.Start), SourceEndByte: int64(shown.Start + size), OutputEndByte: int64(size),
+	}, responseID, "refusal:"+operationID)
+	if err != nil {
+		slog.WarnContext(ctx, "the shown part of a file is not recorded as read", "error", err)
+		return
+	}
+	reference, err := r.SourceObserver.CommitDeliveredSource(ctx, run.tc.Identity.SessionID, obs)
+	if err != nil {
+		slog.WarnContext(ctx, "the shown part of a file is not recorded as read", "error", err)
+		return
+	}
+	tagDelivery(run, reference, shown.Path, obs)
 }

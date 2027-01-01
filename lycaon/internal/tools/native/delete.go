@@ -53,6 +53,8 @@ type DeleteInput struct {
 	DirectoriesOnly bool
 	Recursive       bool
 	Force           bool
+	// Matched is set when the caller compared the content with what it removes.
+	Matched bool
 	// movedTo is where the one selected entry was copied before its removal.
 	movedTo string
 }
@@ -117,6 +119,12 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, tctx tools.
 	if in.DirectoriesOnly && !info.IsDir() {
 		return syscall.ENOTDIR
 	}
+	var taken []sourceview.UnseenChange
+	if in.movedTo == "" && !in.Matched && (!info.IsDir() || in.Recursive && !in.FilesOnly) {
+		if taken, err = checkTaken(ctx, tctx, in.Memory, true, target); err != nil {
+			return err
+		}
+	}
 	if info.IsDir() {
 		if in.FilesOnly {
 			return &toolrejection.ToolReject{Code: policycode.DeleteIsDirectory, Data: map[string]any{"path": relSlash}}
@@ -149,6 +157,7 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, tctx tools.
 			if err != nil {
 				return fmt.Errorf("delete %s: %w", relSlash, err)
 			}
+			sourceview.ReportReplaced(ctx, tctx, taken...)
 			result.Deleted = append(result.Deleted, summary.deleted...)
 			result.Deleted = append(result.Deleted, relSlash)
 			afterSuccessfulMutationResolved(ctx, tctx, resolved)
@@ -167,6 +176,7 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, tctx tools.
 	if err != nil {
 		return fmt.Errorf("delete %s: %w", relSlash, err)
 	}
+	sourceview.ReportReplaced(ctx, tctx, taken...)
 	if removed != nil {
 		captureFileEdit(tctx, resolved, textEdit{before: removed, deleted: true})
 	}
