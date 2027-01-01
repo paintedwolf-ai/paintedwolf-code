@@ -95,20 +95,20 @@ func (m *Manager) layered() (*layeredServices, error) {
 }
 
 func (m *Manager) openLayeredServices() (*layeredServices, error) {
-	if strings.TrimSpace(m.branchRoot) == "" {
+	if strings.TrimSpace(m.placement.branchRoot) == "" {
 		return nil, fmt.Errorf("worker branch root is unavailable")
 	}
 	gitManager := m.privateGit
 	if gitManager == nil {
 		var err error
-		gitManager, err = OpenPrivateGit(m.branchRoot)
+		gitManager, err = OpenPrivateGit(m.placement.branchRoot)
 		if err != nil {
 			return nil, err
 		}
 	}
 	claims := m.recovery
 	if claims == nil {
-		recoveryDir := filepath.Join(m.branchRoot, adapterRuntimeDirName, "recovery")
+		recoveryDir := filepath.Join(m.placement.branchRoot, adapterRuntimeDirName, "recovery")
 		store, err := checkpoint.NewStore(filepath.Join(recoveryDir, "checkpoints"))
 		if err != nil {
 			return nil, err
@@ -122,7 +122,7 @@ func (m *Manager) openLayeredServices() (*layeredServices, error) {
 		}
 	}
 	return &layeredServices{
-		stateRoot: m.stateRoot, privateGit: gitManager, recovery: claims, retention: durableRetention{claims: claims},
+		stateRoot: m.placement.stateRoot, privateGit: gitManager, recovery: claims, retention: durableRetention{claims: claims},
 		coordinator: claim.NewCoordinator(),
 	}, nil
 }

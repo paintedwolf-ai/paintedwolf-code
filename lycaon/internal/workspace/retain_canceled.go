@@ -60,13 +60,13 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 	unread := "changes of a canceled worker could not be listed"
 	if err == nil {
 		if manifest || meta.RequiresCopyBase() {
-			changed, err = materializedChangedWorkingFiles(ctx, m.stateRoot, root)
+			changed, err = materializedChangedWorkingFiles(ctx, m.placement.stateRoot, root)
 		} else {
 			changed, err = changedWorkingFiles(ctx, root, baselinePath, roots)
 		}
 	}
 	if err == nil {
-		if repositories, err = unsavedRepositories(ctx, m.stateRoot, root, roots, meta); err != nil {
+		if repositories, err = unsavedRepositories(ctx, m.placement.stateRoot, root, roots, meta); err != nil {
 			unread = "Git state of a canceled worker could not be read"
 		}
 	}
@@ -107,7 +107,7 @@ func (m *Manager) RecordUnkeptSpecials(ctx context.Context, jobID, root string) 
 	if manifest, err := adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root)); err != nil || !manifest {
 		return err
 	}
-	specials, err := materializedSpecials(ctx, m.stateRoot, root)
+	specials, err := materializedSpecials(ctx, m.placement.stateRoot, root)
 	if err != nil {
 		return err
 	}
