@@ -63,13 +63,14 @@ type databaseProjection struct {
 	revision, profile            string
 	mode                         api.SessionMode
 	command, query, save, folder bool
+	code, search                 bool
 }
 
 func databaseCellCount() int { return len(databaseTopologies) }
 func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEngine, label, revision string, mode api.SessionMode, auth hoststate.TurnAuthority, cache *hoststate.RenderCache, sum *CartesianSummary) error {
 	read := auth.Reach.Status("command") == toolreach.Callable && auth.Reach.AcceptsField("command", "command") && auth.Reach.ProgramMode("sqlite3", "query")
 	save := read && mode != api.SessionModeAsk && auth.Reach.ProgramMode("sqlite3", "session")
-	pk := databaseProjection{revision, auth.Reader.ProfileID(), mode, auth.Reader.Held()["command"], read, save, auth.PythonRuntime && auth.Reach.Status("python") == toolreach.Callable && auth.Reach.AcceptsField("python", "code")}
+	pk := databaseProjection{revision, auth.Reader.ProfileID(), mode, auth.Reader.Held()["command"], read, save, auth.PythonRuntime && auth.Reach.Status("python") == toolreach.Callable && auth.Reach.AcceptsField("python", "code"), auth.Reader.QueriesCode(), auth.Reader.CanReachProgram("rg")}
 	if sum.databaseProjections == nil {
 		sum.databaseProjections = map[databaseProjection]bool{}
 	}
@@ -152,8 +153,8 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 			if pk.folder && folderKey == "" && !roots[i].hidden {
 				folderKey = refs[i].Variable
 			}
-			if claim.Index && !auth.Reach.ProgramInvocation(ctx, "sqlite3", "@"+roots[i].namespace+"/"+roots[i].basename, ".tables") {
-				return fmt.Errorf("%s: discovery denied", label)
+			if claim.Code != (claim.Index && pk.code) || claim.TextSearch != (claim.Code && pk.search) {
+				return fmt.Errorf("%s: axis %d root %d claims code=%t search=%t", label, axis, i, claim.Code, claim.TextSearch)
 			}
 			if strings.Contains(rendered, roots[i].operand) != shown {
 				return fmt.Errorf("database operand mismatch %s axis %d root %d", label, axis, i)
@@ -194,7 +195,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 		if err := checkPythonFolder(withScratch, folderKey, true); err != nil {
 			return fmt.Errorf("%s with scratch: %w", label, err)
 		}
-		if err := checkDatabasePrograms(rendered, roots, read, !first); err != nil {
+		if err := checkDatabasePrograms(ctx, auth.Reach, rendered, roots, read, !first); err != nil {
 			return fmt.Errorf("database commands %s axis %d: %w", label, axis, err)
 		}
 		if n := len(pythonPrograms(rendered)); n != 0 {
@@ -306,7 +307,7 @@ func databaseChangeNotice(ctx context.Context, engine *prompts.FileTemplateEngin
 			return fmt.Errorf("root %d visibility disagrees with attachment", i)
 		}
 	}
-	return checkDatabasePrograms(rendered, roots, disclose, hasOperand)
+	return checkDatabasePrograms(ctx, auth.Reach, rendered, roots, disclose, hasOperand)
 }
 
 // PythonProgram is one distinct taught program with the operand facts it

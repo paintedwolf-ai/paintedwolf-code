@@ -55,11 +55,21 @@ type DatabaseCandidate struct {
 // DatabaseClaim is the only database fact exposed on a workspace row.
 // Operand and Records, the chat's records database, are already quoted for
 // the command runtime. Index marks the one row that carries the discovery
-// command.
+// command. On that row, Code reports that the reader can query every table the
+// code lesson names, and TextSearch that it can run rg.
 type DatabaseClaim struct {
-	Operand         string
-	Records         string
-	Index, Writable bool
+	Operand          string
+	Records          string
+	Index, Writable  bool
+	Code, TextSearch bool
+}
+
+// codeTables are the tables named beside the code query.
+var codeTables = []string{"definitions", "refs", "calls", "imports", "capabilities"}
+
+// QueriesCode reports whether r can query the tables of the code lesson.
+func (r Reader) QueriesCode() bool {
+	return !slices.ContainsFunc(codeTables, func(name string) bool { return !r.CanQueryTable(name) })
 }
 
 // RecordsClaim is the row of the session records. Subjects name what they hold
@@ -103,6 +113,7 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 	out := make([]map[string]any, len(rows))
 	python := reader.Valid() && reader.view.PythonRuntime && slices.Contains(reader.view.Offered, "python") &&
 		toolschema.SchemaAcceptsField(reader.ProjectedSchema("python"), "code")
+	code, search := visible && reader.QueriesCode(), reader.CanReachProgram("rg")
 	first := true
 	for i, src := range rows {
 		row := maps.Clone(src)
@@ -127,7 +138,7 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 			c.RootGeneration != src["database_root_generation"] || c.Operand == "" {
 			continue
 		}
-		row["database"] = DatabaseClaim{Operand: c.Operand, Records: c.Records, Index: first, Writable: writable && c.Writable}
+		row["database"] = DatabaseClaim{Operand: c.Operand, Records: c.Records, Index: first, Writable: writable && c.Writable, Code: first && code, TextSearch: first && code && search}
 		first = false
 	}
 	return out

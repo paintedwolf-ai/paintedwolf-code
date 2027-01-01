@@ -179,7 +179,7 @@ func TestPortablePythonMatchedModelRequestDelta(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s: no coordinator CompletionRequest captured", variant)
 			}
-			wantDescription := python.Description
+			wantDescription := python.Description + " " + strings.TrimSpace(python.DescriptionEffects["mutation"])
 			// The offered session has a writable project, the stock resolver and network authority.
 			hasManagedRequests := variant == "offered" && appInst.Commands.PortablePythonAvailable()
 			if hasManagedRequests {

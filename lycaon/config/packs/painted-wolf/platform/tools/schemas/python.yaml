@@ -1,7 +1,8 @@
 tags: [process]
 description: >-
-  Python: data and PDF scripts. Fixed packages, no subprocesses; paths in os.environ.
+  Bundled Python; needs no installed Python. For scripts, data and documents such as PDFs. Fixed packages, no subprocesses; paths in os.environ.
 description_effects:
+  mutation: Scripts can create and change files.
   python_resolves_secrets: In os.environ, secret references resolve in requests calls.
 path_arguments: []
 schema:
