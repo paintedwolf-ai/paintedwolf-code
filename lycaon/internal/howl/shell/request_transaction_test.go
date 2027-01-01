@@ -695,6 +695,38 @@ func TestRecordsTransactionAuthorizesEachRow(t *testing.T) {
 	}
 }
 
+// Once a call has written the row that decides its turn, no statement runs on a
+// database, and the row stands unless a second one of its kind is sent.
+func TestNothingRunsAfterTheRowThatDecidesTheTurn(t *testing.T) {
+	relations := recordcommitstest.Relations(func(specs map[recordrelations.Name]*recordrelations.WriteSpec) {
+		specs[recordrelations.HostResources].Operations[0].Turn = recordrelations.TurnParks
+	})
+	const row = "INSERT INTO host_resources(name) VALUES ('asked')"
+	for _, c := range []struct {
+		name, after string
+		code        policycode.Code
+		applied     []string
+	}{
+		{"nothing", "", policycode.Code{}, []string{"asked"}},
+		{"a read", "SELECT finding_id FROM shared_findings", policycode.RecordAfterTurnEnd, []string{"asked"}},
+		{"a change to records", "INSERT INTO shared_findings(summary) VALUES ('late')", policycode.RecordAfterTurnEnd, []string{"asked"}},
+		{"a second one", "INSERT INTO host_resources(name) VALUES ('again')", policycode.RecordTurnEndRepeated, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newRecordsHost(t)
+			_, _, err := h.run("op", relations, recordsPath, row+"; "+c.after)
+			coded, refused := RecordsCodedReject(err)
+			if refused != !c.code.IsZero() || (err != nil) != refused || refused && coded.RejectCode() != c.code {
+				t.Fatalf("got %v, want %q", err, c.code)
+			}
+			got := slices.Concat(h.bench.Effects(recordcommitstest.Findings, ""), h.bench.Effects(recordcommitstest.Resources, ""))
+			if !slices.Equal(got, c.applied) {
+				t.Fatalf("applied %v, want %v", got, c.applied)
+			}
+		})
+	}
+}
+
 // Without a grant, or in a call or a mode that writes nothing, every record
 // relation is read-only.
 func TestRecordsAreReadOnlyWithoutWriteAuthority(t *testing.T) {

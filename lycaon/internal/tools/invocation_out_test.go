@@ -43,6 +43,7 @@ var invocationOutRules = map[string]mergeRule{
 	"ShownEnds":        shownByResult,
 	"Listener":         committedEffect,
 	"ExternalAccess":   committedEffect,
+	"TurnEffect":       committedEffect,
 	"Facts":            advisoryFact,
 	"DisplaySubject":   outerEnvelope,
 	"OwnerInvoked":     outerEnvelope,

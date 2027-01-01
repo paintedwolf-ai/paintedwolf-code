@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -171,6 +172,9 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	if child.ExternalAccess != nil {
 		o.ExternalAccess = child.ExternalAccess
 	}
+	if o.TurnEffect == nil {
+		o.TurnEffect = child.TurnEffect
+	}
 	if child.PlanItemCompleted() {
 		o.MarkPlanItemCompleted()
 	}
@@ -229,6 +233,7 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.WorkerReport, o.WorkerReport = o.WorkerReport, nil
 	taken.Listener, o.Listener = o.Listener, nil
 	taken.ExternalAccess, o.ExternalAccess = o.ExternalAccess, nil
+	taken.TurnEffect, o.TurnEffect = o.TurnEffect, nil
 	if o.planItemCompleted.Swap(false) {
 		taken.MarkPlanItemCompleted()
 	}
@@ -563,6 +568,23 @@ func (o *ToolInvocationOut) RecordChangedDatabase(name string) {
 // RecordWritten names a relation in which the call changed a record.
 func (o *ToolInvocationOut) RecordWritten(relation string) {
 	o.WithLock(func(o *ToolInvocationOut) { o.recordsWritten = appendNew(o.recordsWritten, relation) })
+}
+
+// TurnEffect is the applied record row that ends the turn of its call or parks it.
+type TurnEffect struct {
+	Kind recordrelations.TurnRule
+	// Operation is the declared write, RowID the row, and JobID the worker's job.
+	Operation, RowID, JobID string
+}
+
+// SetTurnEffect records the row that decides how the call's turn goes on. The
+// first one holds, because a call has at most one.
+func (o *ToolInvocationOut) SetTurnEffect(effect TurnEffect) {
+	o.WithLock(func(o *ToolInvocationOut) {
+		if o.TurnEffect == nil {
+			o.TurnEffect = &effect
+		}
+	})
 }
 
 func appendNew(names []string, name string) []string {

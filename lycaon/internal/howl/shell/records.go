@@ -33,6 +33,8 @@ type RecordRequestHost struct {
 	Applied func(recordcommits.Record)
 	// Settled hears what became of the work a call left for its end.
 	Settled func(context.Context, []recordcommits.Record) error
+	// Ended is told of each commit whose end part changed records.
+	Ended func(recordcommits.Record)
 	// OnOutcomeNotices receives declared outcome notices collected at the end
 	// of a writing tool call, together with records settled at invocation end.
 	OnOutcomeNotices func(recordcommits.CallOutcomeNoticesResult)
@@ -125,6 +127,9 @@ func (r *RecordRequests) End(ctx context.Context) ([]recordcommits.Record, error
 	}
 	records, err := r.call.End(ctx)
 	for _, rec := range records {
+		if rec.EndOutcome != nil && rec.EndOutcome.Status == recordcommits.StatusApplied && r.host.Ended != nil {
+			r.host.Ended(rec)
+		}
 		err = errors.Join(err, rec.Err())
 	}
 	if len(records) > 0 && r.host.Settled != nil {

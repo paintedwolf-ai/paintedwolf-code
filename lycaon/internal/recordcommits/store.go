@@ -201,6 +201,8 @@ type liveCall struct {
 	wrote bool
 	// stopped means the session was stopped while the call ran.
 	stopped bool
+	// turn is the relation of the row that ends or parks the call's turn.
+	turn recordrelations.Name
 }
 
 // New binds a store to the main database.
