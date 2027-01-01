@@ -267,8 +267,8 @@ func TestACheckpointHoldsTheRepositoryAMountedWorkerMade(t *testing.T) {
 	}
 }
 
-// A clone can have any size and the worker's writes wait during the hold, so the checkpoint uses the
-// objects it copied before. Here the view's own files of them are unusable from the start of the hold.
+// A clone can have any size and the worker's writes wait during the hold, so the checkpoint uses the files
+// and objects it copied before. Here the view's own ones are unusable from the start of the hold.
 func TestTheHoldOfACheckpointReadsNothingOfACloneCopiedBefore(t *testing.T) {
 	f := newEngineFixture(t)
 	projectWithInnerRepository(f)
