@@ -751,6 +751,12 @@ func (t *ToolResult) ChangedFiles() bool {
 	return len(t.FileEdits) > 0 || t.FileEditsOmitted > 0
 }
 
+// MayHaveChangedFiles reports whether the call changed a file, or lost the
+// record of whether it did.
+func (t *ToolResult) MayHaveChangedFiles() bool {
+	return t.ChangedFiles() || t != nil && t.FilesChangedUnknown
+}
+
 // HasDurableEffect reports whether the result records an effect that
 // outlives the call: a worker dispatch, an overlay promotion, a recorded
 // verdict, or file changes and their previews. Failed calls can still carry

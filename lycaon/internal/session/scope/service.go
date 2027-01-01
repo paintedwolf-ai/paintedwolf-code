@@ -36,11 +36,18 @@ type Service struct {
 	trust         *settings.TrustSurfacesStore
 	// history records attachment changes; tool contexts capture its view.
 	history projectroot.History
+	// folders narrows a project's folders to those that a chat's calls reach.
+	folders func(context.Context, *api.Session, []projectroot.RootRef) ([]projectroot.RootRef, error)
 }
 
 func New(store Store) *Service                                 { return &Service{store: store} }
 func (m *Service) SetProjects(projects Projects)               { m.projects = projects }
 func (m *Service) SetTrust(trust *settings.TrustSurfacesStore) { m.trust = trust }
+
+// SetFolders sets what narrows the folders that a prompt lists.
+func (m *Service) SetFolders(folders func(context.Context, *api.Session, []projectroot.RootRef) ([]projectroot.RootRef, error)) {
+	m.folders = folders
+}
 
 // RootHistory is the engine's attachment change record shared by the
 // handlers that change roots and the tool contexts that resolve them.

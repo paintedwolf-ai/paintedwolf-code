@@ -22,6 +22,7 @@ var engineProcess = []invariants.Invariant{{
 		{Call: "check", Finding: "violation", Key: "internal/logscli/config.go:editConfig:write", Reason: "connects the configuration editor to the command terminal"},
 		{Call: "check", Finding: "violation", Key: "internal/logscli/logs.go:Run:write", Reason: "log viewer command output"},
 		{Call: "check", Finding: "violation", Key: "internal/promptattach/docext/worker.go:runExtractionWorker:write", Reason: "returns the document extraction result"},
+		{Call: "check", Finding: "violation", Key: "internal/fzfprogram/program.go:run:write", Reason: "fzf's own output, in a process that is started as fzf and ends before the engine would start"},
 		{Call: "check", Finding: "violation", Key: "internal/sshproxy/proxycommand.go:RunProxyCommand:write", Reason: "forwards the SSH proxy stream"},
 		{Call: "check", Finding: "violation", Key: "internal/launchguard/bootstrap_linux.go:RunBootstrap:write", Reason: "passes the bootstrap streams to the protected launcher"},
 		{Call: "check", Finding: "violation", Key: "internal/launchguard/stage_linux.go:runStage:write", Reason: "passes the inherited streams to the entry process"},

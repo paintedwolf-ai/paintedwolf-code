@@ -458,6 +458,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	}
 	closeCommittedPromoteTransaction(ctx, tx, work.overlayID)
 	out.OverlayPromotion = facts.overlayPromotion()
+	out.LandedPaths = facts.landed
 	sayRepositories(ctx, &out, tx)
 	out.LandedTexts = landedTexts(plans.all)
 	s.reviews.replace(work.overlayID, nil, nil)

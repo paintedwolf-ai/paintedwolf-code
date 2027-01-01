@@ -9,7 +9,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -170,7 +172,8 @@ func (r *fileMutation) removable(entry trackedEntry) (string, error) {
 		return "", nil
 	}
 	workMatches := false
-	if err == nil {
+	// Git takes a file that is reached through a linked folder for a changed one.
+	if err == nil && !r.behindLink(filepath.Dir(abs)) {
 		var saved []byte
 		if info.Mode()&os.ModeSymlink != 0 {
 			var target string
@@ -191,7 +194,7 @@ func (r *fileMutation) removable(entry trackedEntry) (string, error) {
 			mode = "100755"
 		}
 		workMatches = bytes.Equal(saved, content) && entry.mode == mode
-	} else if !os.IsNotExist(err) {
+	} else if err != nil && !missing {
 		return "", err
 	}
 	if has(r.p.Argv, "--cached") && workMatches {
@@ -334,14 +337,13 @@ func (r *fileMutation) removeDiagnostic(problem string, names []string) {
 // delete as the files, deepest first so a parent is checked after its children.
 func (r *fileMutation) pruneEmptyParents(entries []trackedEntry) error {
 	for _, dir := range r.parentsToPrune(entries) {
-		children, err := os.ReadDir(dir)
-		if err != nil || len(children) > 0 {
+		if !r.holdsOnly(dir, nil) {
 			continue
 		}
-		result, err := r.p.filesystem.Operations.Delete.Delete(r.ctx, native.DeleteInput{Memory: r.p.filesystem.Revisions.Memory, Paths: []string{dir}}, r.reviewContext(nil, nil))
+		result, err := r.p.filesystem.Operations.Delete.Delete(r.ctx, native.DeleteInput{Memory: r.p.filesystem.Revisions.Memory, Paths: []string{dir}, DirectoriesOnly: true}, r.reviewContext(nil, nil))
 		r.effects = r.effects || len(result.Deleted) > 0
 		var reject *toolrejection.ToolReject
-		if errors.As(err, &reject) && (reject.Code == policycode.DeleteNotEmpty || reject.Code == policycode.DeleteNotFound) {
+		if errors.Is(err, syscall.ENOTDIR) || errors.As(err, &reject) && (reject.Code == policycode.DeleteNotEmpty || reject.Code == policycode.DeleteNotFound) {
 			continue
 		}
 		if err != nil {
@@ -373,6 +375,33 @@ func (r *fileMutation) parentsToPrune(entries []trackedEntry) []string {
 	return dirs
 }
 
+// behindLink reports whether dir, or a folder above it in the repository, is a symbolic link.
+func (r *fileMutation) behindLink(dir string) bool {
+	root := filepath.Clean(r.repo.Root)
+	for ; dir != root && strings.HasPrefix(dir, root+string(filepath.Separator)); dir = filepath.Dir(dir) {
+		if info, err := os.Lstat(dir); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsOnly reports whether dir is a folder of the repository itself that can
+// be read and every entry in it is among gone.
+func (r *fileMutation) holdsOnly(dir string, gone map[string]bool) bool {
+	rel, err := filepath.Rel(r.repo.Root, dir)
+	if err != nil || r.behindLink(dir) {
+		return false
+	}
+	folder, err := fseffect.OpenRead(fseffect.Location{Root: r.repo.Root, Rel: rel})
+	if err != nil {
+		return false
+	}
+	defer func() { _ = folder.Close() }()
+	children, err := folder.ReadDir(-1)
+	return err == nil && !slices.ContainsFunc(children, func(child os.DirEntry) bool { return !gone[filepath.Join(dir, child.Name())] })
+}
+
 // reviewRemovals settles the path rules for the files, and for the folders
 // that are empty without them, before the first is removed.
 func (r *fileMutation) reviewRemovals(entries []trackedEntry) error {
@@ -386,8 +415,7 @@ func (r *fileMutation) reviewRemovals(entries []trackedEntry) error {
 		remove(r.entry(entry.path))
 	}
 	for _, dir := range r.parentsToPrune(entries) {
-		children, err := os.ReadDir(dir)
-		if err == nil && !slices.ContainsFunc(children, func(child os.DirEntry) bool { return !gone[filepath.Join(dir, child.Name())] }) {
+		if r.holdsOnly(dir, gone) {
 			remove(projectpaths.Resolved{Abs: dir})
 		}
 	}

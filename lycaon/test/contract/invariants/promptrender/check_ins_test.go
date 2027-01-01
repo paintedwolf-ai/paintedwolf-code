@@ -59,11 +59,11 @@ func profileTools(p sandbox.ToolProfile) []string {
 	return out
 }
 
-// rosterRows maps each agent id to its roster row and the lines under it.
+// rosterRows maps each agent id to the rows that name it and the lines under them.
 func rosterRows(text string, agents map[string]bool) map[string]string {
 	rows := map[string]string{}
 	for _, b := range toolvocabtest.SplitRosterClaims(text, agents).Rows {
-		rows[b.AgentID] = b.Row + "\n" + b.Under
+		rows[b.AgentID] += b.Row + "\n" + b.Under + "\n"
 	}
 	return rows
 }

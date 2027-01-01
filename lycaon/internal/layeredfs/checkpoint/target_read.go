@@ -177,6 +177,28 @@ func observeEntry(root entryReader, name string, info fs.FileInfo, qpath layered
 	return obs, nil
 }
 
+// observedContent is what an observed file holds. A large body stays in the project until it lands.
+func (tree *promotionTargets) observedContent(observed TargetObservation) (Content, error) {
+	if observed.Size <= MaxMergeBytes {
+		body, err := tree.readObservedTarget(observed)
+		return HeldContent(body), err
+	}
+	return Content{SHA256: observed.SHA256, Large: true, Source: func(to io.Writer) error {
+		root, err := tree.openTargetRoot(observed.target.RootID)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = root.Close() }()
+		file, err := root.root.Open(observed.target.Rel)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = file.Close() }()
+		_, err = io.Copy(to, file)
+		return err
+	}}, nil
+}
+
 func (tree *promotionTargets) readObservedTarget(observed TargetObservation) ([]byte, error) {
 	root, err := tree.openTargetRoot(observed.target.RootID)
 	if err != nil {

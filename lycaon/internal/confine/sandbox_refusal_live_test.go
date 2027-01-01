@@ -1,12 +1,14 @@
 package confine_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -613,5 +615,59 @@ func TestAProjectBringsItsOrdinaryFoldersInAtMostTwoRuns(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The sandbox tells of a granted port when a process listens on it, and not of
+// one that is only bound.
+func TestAnActionTellsOfThePortItListensOn(t *testing.T) {
+	self := requireLiveBoundary(t)
+	python := requirePython(t)
+	confinefixture.RequireRefusalReports(t)
+	ports := make([]uint16, 2)
+	for i := range ports {
+		free, err := net.Listen("tcp4", "127.0.0.1:0")
+		testutil.FailErr(t, "find a free port", err)
+		defer free.Close()
+		ports[i] = uint16(free.Addr().(*net.TCPAddr).Port)
+		testutil.FailErr(t, "free the port", free.Close())
+	}
+	c := confine.Confinement{Roots: liveBoundaryRoots(t.TempDir()), Network: confine.NetworkDeny, LocalListen: true, LocalListenPorts: ports}
+	lease, err := confine.BindAction(&c, confine.EgressCommand{SessionID: "listen-live", ToolName: "command", CommandLine: "server"})
+	testutil.FailErr(t, "bind action", err)
+	defer lease.Close(t.Context())
+	listening := make(chan uint16, 2)
+	look := lease.OnListening(func(port uint16) { listening <- port })
+	source := fmt.Sprintf(`
+import socket, sys
+bound, server = socket.socket(), socket.socket()
+bound.bind(("127.0.0.1", %d))
+server.bind(("127.0.0.1", %d))
+server.listen()
+print("up", flush=True)
+sys.stdin.read()
+`, ports[0], ports[1])
+	cmd, cleanup, err := confinetest.Command(t.Context(), self, python, []string{"-c", source}, c)
+	testutil.FailErr(t, "build confined command", err)
+	defer cleanup()
+	stdin, err := cmd.StdinPipe()
+	testutil.FailErr(t, "open stdin", err)
+	stdout, err := cmd.StdoutPipe()
+	testutil.FailErr(t, "open stdout", err)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	testutil.FailErr(t, "start server", cmd.Start())
+	_, err = bufio.NewReader(stdout).ReadString('\n')
+	testutil.FailErr(t, "wait for the server", err)
+	look(t.Context())
+	look(t.Context())
+	port := testutil.Receive(t, "a listening port", listening)
+	testutil.FailErr(t, "end the server", stdin.Close())
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("server: %v\n%s", err, stderr.String())
+	}
+	lease.SettledRefusals(t.Context())
+	if port != ports[1] || len(listening) != 0 {
+		t.Fatalf("told of port %d and %d more, want only %d", port, len(listening), ports[1])
 	}
 }

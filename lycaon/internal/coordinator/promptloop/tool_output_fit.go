@@ -173,6 +173,9 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 	projected := l.fitMeasuredToolOutput(ctx, sess, tc, run, framing, effectiveMaxBytes, limits, measureProjected)
 	if projected.reject != nil {
 		*run = l.Tools.refuseOutputDelivery(ctx, sess, tc, toolCtx, *run, projected.reject.Code, projected.reject.Data)
+		if run.interruption != nil {
+			return singleToolOutcome{}, false
+		}
 	} else if run.facts.Resolution() != api.ToolResultOutcomeRejected {
 		return singleToolOutcome{}, false
 	}

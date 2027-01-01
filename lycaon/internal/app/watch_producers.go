@@ -43,7 +43,7 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 		}})
 	})
 	if b.startup.resources != nil {
-		b.startup.resources.Track("watch-source-observers", 90, func(context.Context) error {
+		b.startup.resources.TrackInput("watch-source-observers", 90, func(context.Context) error {
 			unsubRepo()
 			unsubSource()
 			return nil

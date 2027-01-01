@@ -17,7 +17,8 @@ import (
 
 // sessionPrepareWorkerJobWorkspace asks for the workspace of a write worker
 // bound to its own branch on the workflow chat. The worker is canceled once
-// bound, so no pending writer holds the project's roots for later probes.
+// bound, so no pending writer holds the project's roots for later probes. The
+// file in its branch keeps the folder, which an unchanged branch would lose.
 func sessionPrepareWorkerJobWorkspace(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
 	chat, err := sessionWorkflowChat(ctx, s)
 	if err != nil {
@@ -83,5 +84,9 @@ func sessionBranchWorker(ctx context.Context, s *conformanceSweep, chat string) 
 	if !bound {
 		return "", errors.New("the worker branch was not bound")
 	}
-	return id, nil
+	folders, err := workspace.BranchRootAddresses(branch)
+	if err != nil {
+		return "", err
+	}
+	return id, os.WriteFile(filepath.Join(folders[0].Path, "conformance.txt"), []byte("worker\n"), 0o600)
 }

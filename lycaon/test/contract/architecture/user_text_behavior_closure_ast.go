@@ -29,6 +29,8 @@ var coordinatorOccurrenceGates = map[string]bool{
 	"workflow_work_id":    true,
 	"tools":               true,
 	"tools_minutes":       true,
+	// A watched query's notice counts its unread results.
+	"watch_unread": true,
 	// Prerequisite-blocked notice names the blocking producer worker when resolved.
 	"producer": true,
 	// Bounded grounding repair samples carry host-populated sample strings, truthy when non-empty.

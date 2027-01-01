@@ -8,13 +8,6 @@ Schemas define arguments, capabilities and limits.
 {% include "partials/command-surface.md" %}
 {% endif %}
 
-{% if agent_tools %}
-### Tools
-
-{% for t in agent_tools %}- `{{ t.name }}`{% if t.required_args %}: {{ t.required_args|join:", " }}{% endif %}
-{% endfor %}
-{% endif %}
-
 {% include "partials/requestable-tools.md" %}{% set skills_heading = "###" %}{% include "partials/agent-skills.md" %}{% if agent_host_resources %}{% include "partials/host-resources.md" %}{% endif %}{% include "partials/tool-outcomes.md" %}
 
 {% if write_globs %}

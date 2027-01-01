@@ -6007,21 +6007,22 @@ type InvocationIsolation struct {
 
 // InvocationReceipt
 type InvocationReceipt struct {
-	ID             string               `json:"id"`
-	Tool           string               `json:"tool"`
-	ToolCallID     string               `json:"tool_call_id"`
-	ContractDigest string               `json:"contract_digest"`
-	ArgsDigest     string               `json:"args_digest"`
-	Owner          string               `json:"owner"`
-	Lifecycle      string               `json:"lifecycle"`
-	Reversibility  string               `json:"reversibility"`
-	EvidencePolicy string               `json:"evidence_policy"`
-	RecoveryPolicy string               `json:"recovery_policy"`
-	Status         InvocationStatus     `json:"status"`
-	Invoked        bool                 `json:"invoked"`
-	Evidence       InvocationEvidence   `json:"evidence"`
-	Failure        *InvocationFailure   `json:"failure,omitempty"`
-	Isolation      *InvocationIsolation `json:"isolation,omitempty"`
+	ID             string           `json:"id"`
+	Tool           string           `json:"tool"`
+	ToolCallID     string           `json:"tool_call_id"`
+	ContractDigest string           `json:"contract_digest"`
+	ArgsDigest     string           `json:"args_digest"`
+	Owner          string           `json:"owner"`
+	Lifecycle      string           `json:"lifecycle"`
+	Reversibility  string           `json:"reversibility"`
+	EvidencePolicy string           `json:"evidence_policy"`
+	RecoveryPolicy string           `json:"recovery_policy"`
+	Status         InvocationStatus `json:"status"`
+	// Whether the tool ran. Null means the host does not know, because the call was interrupted after it was given to the tool.
+	Invoked   *bool                `json:"invoked"`
+	Evidence  InvocationEvidence   `json:"evidence"`
+	Failure   *InvocationFailure   `json:"failure,omitempty"`
+	Isolation *InvocationIsolation `json:"isolation,omitempty"`
 	// Source revision recorded when this invocation settled; a content digest for verification checks, or a host worktree generation for other tools.
 	SourceRevision string `json:"source_revision,omitempty"`
 	// SHA-256 identity of the workspace root, without exposing its local path.
@@ -12296,8 +12297,10 @@ type ToolResult struct {
 	// Transcript reads carry one summary and reference per recorded file edit, in order, in place of the edits' text.
 	FileEditPreviews  []FileEditPreview `json:"file_edit_previews,omitempty"`
 	PromotionPreviews []FileEditPreview `json:"promotion_previews,omitempty"`
-	// True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Absent on a result stored before the host recorded it; file_edits and file_edits_omitted are then the only sign.
+	// True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Changes in the chat's scratch folder do not count, so file_edits can list one while this is false. Absent when the host did not record it; file_edits and file_edits_omitted are then the only sign, unless files_changed_unknown is set.
 	FilesChanged *bool `json:"files_changed,omitempty"`
+	// True when the call may have changed files and its own record of that is lost, such as after a stop of the host. Absent otherwise.
+	FilesChangedUnknown bool `json:"files_changed_unknown,omitempty"`
 	// Text changes the call made, one per file, from the text before its first write to the text after its last, in the order the files were first written.
 	FileEdits []FileEditSnapshot `json:"file_edits,omitempty"`
 	// Further text changes the call made that file_edits does not hold because the result reached its bound. Source history holds them.

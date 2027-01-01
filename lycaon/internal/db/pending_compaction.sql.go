@@ -10,6 +10,36 @@ import (
 	"database/sql"
 )
 
+const advancePendingCompactionSource = `-- name: AdvancePendingCompactionSource :exec
+UPDATE pending_compaction_enrichments SET source_seq = ?1
+WHERE pending_compaction_enrichments.session_id = ?2
+  AND pending_compaction_enrichments.covered_through_ord >= ?3
+  AND pending_compaction_enrichments.source_seq >= ?4
+  AND (
+    SELECT COUNT(*) FROM messages INDEXED BY idx_messages_session_seq_unique
+    WHERE messages.session_id = pending_compaction_enrichments.session_id AND messages.seq > 0
+      AND messages.seq > pending_compaction_enrichments.source_seq
+      AND messages.ord <= pending_compaction_enrichments.covered_through_ord
+  ) <= 1
+`
+
+type AdvancePendingCompactionSourceParams struct {
+	Seq         int64  `json:"seq"`
+	SessionID   string `json:"session_id"`
+	Ord         int64  `json:"ord"`
+	PreviousSeq int64  `json:"previous_seq"`
+}
+
+func (q *Queries) AdvancePendingCompactionSource(ctx context.Context, arg AdvancePendingCompactionSourceParams) error {
+	_, err := q.db.ExecContext(ctx, advancePendingCompactionSource,
+		arg.Seq,
+		arg.SessionID,
+		arg.Ord,
+		arg.PreviousSeq,
+	)
+	return err
+}
+
 const deletePendingCompactionEnrichment = `-- name: DeletePendingCompactionEnrichment :exec
 DELETE FROM pending_compaction_enrichments WHERE session_id = ?
 `
@@ -108,6 +138,25 @@ type InsertPendingCompactionSpillRefParams struct {
 func (q *Queries) InsertPendingCompactionSpillRef(ctx context.Context, arg InsertPendingCompactionSpillRefParams) error {
 	_, err := q.db.ExecContext(ctx, insertPendingCompactionSpillRef, arg.SessionID, arg.ProjectID, arg.RelPath)
 	return err
+}
+
+const invalidateMessagePendingCompaction = `-- name: InvalidateMessagePendingCompaction :execrows
+DELETE FROM pending_compaction_enrichments
+WHERE pending_compaction_enrichments.session_id = ?1
+  AND pending_compaction_enrichments.covered_through_ord >= ?2
+`
+
+type InvalidateMessagePendingCompactionParams struct {
+	SessionID string `json:"session_id"`
+	Ord       int64  `json:"ord"`
+}
+
+func (q *Queries) InvalidateMessagePendingCompaction(ctx context.Context, arg InvalidateMessagePendingCompactionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, invalidateMessagePendingCompaction, arg.SessionID, arg.Ord)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const listSessionPendingCompactionSpillRefs = `-- name: ListSessionPendingCompactionSpillRefs :many

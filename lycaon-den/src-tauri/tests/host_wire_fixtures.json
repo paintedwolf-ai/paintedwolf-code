@@ -67,6 +67,7 @@
           "code": 1,
           "error": "error",
           "error_code": "error_code",
+          "executable": true,
           "exited": true,
           "git_helper": {
             "verified": true

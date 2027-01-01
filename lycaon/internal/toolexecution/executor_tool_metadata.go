@@ -155,7 +155,7 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 	case toolcontract.ToolPython:
 		effects := e.commandEffectsForFilter(ctx, filter)
 		authority := filter.PythonSession.RequestAuthority(true, e.PythonServices(), effects)
-		meta = tools.ProjectPythonDescription(meta, authority.ResolvesSecrets)
+		meta = tools.ProjectPythonDescription(meta, authority)
 	case "command":
 		if len(meta.DescriptionEffects) == 0 {
 			if cfg := e.schemasFor(ctx, ""); cfg != nil {

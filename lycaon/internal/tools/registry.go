@@ -94,14 +94,6 @@ type Retrieval struct {
 	MCP    *evidence.MCPContent
 }
 
-// CommandOutcome says what a program that was evaluated did.
-type CommandOutcome struct {
-	// Started records whether any operation started.
-	Started bool
-	// DeliveryReject records a refused output delivery after evaluation.
-	DeliveryReject *toolrejection.ToolReject
-}
-
 // ToolInvocationOut collects host-side invocation outputs.
 type ToolInvocationOut struct {
 	// DisplaySubject names the resolved target before durable secret screening.
@@ -117,6 +109,10 @@ type ToolInvocationOut struct {
 	// capped in memory at MaxChangedFiles with overflow spilled to an anonymous spool.
 	ChangedFiles ChangedFilesState
 	filesChanged bool
+	// changedDatabases and recordsWritten name the databases the call changed and
+	// the relations it wrote records in.
+	changedDatabases []string
+	recordsWritten   []string
 	// OwnerInvoked is set at the handler boundary.
 	OwnerInvoked bool
 	// OwnerRef identifies a concrete resource of the selected subsystem.
@@ -882,6 +878,39 @@ type Invocation struct {
 	TextPlace secretcap.TextPlace
 	// SubmittedCommand is the whole command this operation is a step of.
 	SubmittedCommand string
+	// markStarted records on the receipt that the call reaches its handler.
+	markStarted func(context.Context) error
+}
+
+// StartMarker records that a begun receipt's call is being handed to its tool.
+type StartMarker interface {
+	MarkStarted(ctx context.Context, id string) error
+}
+
+// RecordedInvocation binds a begun receipt to its call. The registry marks the
+// receipt before the handler runs, so a receipt without the mark proves that
+// the tool did not run.
+func RecordedInvocation(
+	receipt *api.InvocationReceipt, marker StartMarker,
+	projectID, sessionID, messageID, toolCallID, toolName, argsDigest string,
+	contract toolcontract.Contract,
+) Invocation {
+	inv := Invocation{
+		ProjectID: projectID, SessionID: sessionID, MessageID: messageID,
+		ToolCallID: toolCallID, ToolName: toolName, ArgsDigest: argsDigest,
+		ContractDigest: contract.Digest(), Contract: contract,
+	}
+	if receipt == nil {
+		return inv
+	}
+	inv.ID = receipt.ID
+	inv.markStarted = func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return marker.MarkStarted(context.WithoutCancel(ctx), receipt.ID)
+	}
+	return inv
 }
 
 // Definition is one atomically published registry entry.

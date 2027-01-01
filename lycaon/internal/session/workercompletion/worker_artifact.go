@@ -94,10 +94,14 @@ func childHadImplementerArtifact(ctx context.Context, projectDir, baseRevision s
 		}
 		return artifactAbsent
 	}
+	unknown := slices.ContainsFunc(msgs, func(msg api.Message) bool { return msg.ToolResult.MayHaveChangedFiles() })
 	if wc == nil || strings.TrimSpace(projectDir) == "" {
+		if unknown {
+			return artifactUndetermined
+		}
 		return artifactAbsent
 	}
-	if !childHadAnySuccessfulTool(msgs) {
+	if !unknown && !childHadAnySuccessfulTool(msgs) {
 		return artifactAbsent
 	}
 	changed, err := wc.HasChanges(ctx, projectDir, baseRevision)

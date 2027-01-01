@@ -32,7 +32,7 @@ const (
 // carry identity for linkage.
 type executionStateRow struct {
 	Tool, CallID, Status, ArgsDigest, Code, SourceVerdict string
-	Invoked                                               bool
+	Invoked                                               *bool
 	Path, Command, Cwd, Resolvable                        string
 	SourceRevision, SourceRootDigest                      string
 	ChecklistAfter, ToolRequestAfter                      bool
@@ -48,6 +48,10 @@ type executionStateRow struct {
 	completed, failed, check bool
 	Age                      int
 	State                    reminderState
+}
+
+func (r executionStateRow) wasInvoked() bool {
+	return r.Invoked != nil && *r.Invoked
 }
 
 // executionStateProjection is what one prompt may say about recent receipts.
@@ -76,11 +80,12 @@ func projectExecutionState(ctx context.Context, window []api.Message, scope Exec
 		row := newExecutionStateRow(ctx, result, ages[executionBatchID(result)], scope)
 		row.lastFileChangeSettledAt = latestFileChangeSettledAt
 		row.missingFileChangeTime = missingFileChangeTime
-		if row.completed && row.Invoked {
+		if row.completed && row.wasInvoked() {
 			notePrerequisite(operations, result.Tool)
 		}
 		// A change that landed counts, also when a later stage of its call failed.
-		if result.ChangedFiles() {
+		// One that nobody knows of counts too: a check before it proves nothing.
+		if result.MayHaveChangedFiles() {
 			if row.settledAt.IsZero() {
 				missingFileChangeTime = true
 			} else if row.settledAt.After(latestFileChangeSettledAt) {
@@ -145,18 +150,18 @@ func newExecutionStateRow(ctx context.Context, result *api.ToolResult, age int, 
 	if program, ok := rejectedCommandProgram(result); ok && receipt.Status == api.InvocationStatusCompleted {
 		row.Status = string(api.InvocationStatusRejected)
 		row.completed = false
-		row.Invoked = commandProgramHadEffects(program)
+		row.Invoked = new(commandProgramHadEffects(program))
 		if row.Code == "" {
 			row.Code = program.StopCode
 		}
 	}
 	row.rawPath, _ = result.ToolArgs["path"].(string)
-	if row.completed && row.Invoked && toolcontract.ChangesFiles(row.Tool) && row.rawPath != "" {
+	if row.completed && row.wasInvoked() && toolcontract.ChangesFiles(row.Tool) && row.rawPath != "" {
 		row.editedPaths = append(row.editedPaths, path.Clean(row.rawPath))
 	}
 	for _, edit := range result.FileEdits {
 		if edit.RootID == scope.RootID {
-			row.editedPaths = append(row.editedPaths, edit.Path)
+			row.editedPaths = append(row.editedPaths, path.Clean(edit.Path))
 		}
 	}
 	row.rawCommand, _ = result.ToolArgs["command"].(string)
@@ -195,7 +200,7 @@ func failedExecution(result *api.ToolResult) bool {
 	if isPollTool(result.Tool) && receipt.SourceVerdict == "" {
 		return false
 	}
-	return !receipt.Invoked || receipt.Status != api.InvocationStatusCompleted || receipt.Failure != nil || receipt.SourceVerdict == api.SourceVerdictFailed
+	return !receipt.WasInvoked() || receipt.Status != api.InvocationStatusCompleted || receipt.Failure != nil || receipt.SourceVerdict == api.SourceVerdictFailed
 }
 
 // notePrerequisite marks rows whose code names tool as the call that clears it.
@@ -230,7 +235,7 @@ func refreshedOperations(operations []executionStateRow, repeated executionState
 // withoutRetiredOperations resolves rows that a later call answers: the same
 // operation completed, by tool and argument digest, or the same file changed.
 func withoutRetiredOperations(operations []executionStateRow, later executionStateRow) (kept, resolved []executionStateRow) {
-	completed := later.completed && later.Invoked
+	completed := later.completed && later.wasInvoked()
 	kept = operations[:0]
 	for _, row := range operations {
 		samePath := toolcontract.ChangesFiles(row.Tool) && row.rawPath != "" && slices.Contains(later.editedPaths, path.Clean(row.rawPath))
@@ -287,7 +292,7 @@ func refreshedExecutions(executions []executionStateRow, repeated executionState
 }
 
 func resolvesExecution(failed, later executionStateRow) bool {
-	if later.failed || !later.completed || !later.Invoked {
+	if later.failed || !later.completed || !later.wasInvoked() {
 		return false
 	}
 	if failed.check {

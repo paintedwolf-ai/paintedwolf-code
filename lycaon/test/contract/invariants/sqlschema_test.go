@@ -250,8 +250,7 @@ func (Reader) EnqueueJobEventTx(q db.Queries) { q.WorkerPrerequisiteStates() }
 `,
 		"lycaon/internal/app/build.go": `package app
 import "github.com/lycaon/lycaon/internal/db"
-type serveBuilder struct{}
-func (serveBuilder) blockedPrerequisites(q db.Queries) { _ = q.WorkerPrerequisiteStates }
+func newBlockedPrerequisites(q db.Queries) { _ = q.WorkerPrerequisiteStates }
 `,
 		"lycaon/internal/worker/report.go": `package worker
 import "github.com/lycaon/lycaon/internal/db"

@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // windowPositions are the facts of an output window that say which part of the
@@ -24,7 +25,7 @@ func streamWindow(object map[string]any, key string) (api.CommandProgramOutputWi
 		if !ok || item["stream"] != key {
 			continue
 		}
-		raw, err := json.Marshal(item)
+		raw, err := literaljson.Marshal(item)
 		var window api.CommandProgramOutputWindow
 		if err != nil || json.Unmarshal(raw, &window) != nil {
 			return window, false

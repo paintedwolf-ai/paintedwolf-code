@@ -7,7 +7,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workflow/inputs"
 	"github.com/lycaon/lycaon/internal/workflow/lifecycle"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,10 +19,12 @@ func (s startSessions) Get(context.Context, string) (*api.Session, error) {
 	return &api.Session{WorkspacePath: s.root}, nil
 }
 
+type unusedProposals struct{ runstate.ScaffoldRepository }
+
 func registerStart(t *testing.T, root string) *tools.DefaultRegistry {
 	t.Helper()
 	reg := tools.NewDefaultRegistry()
-	if err := RegisterStateTools(reg, StateToolDeps{Starts: &lifecycle.Admission{}, Sessions: startSessions{root}}); err != nil {
+	if err := RegisterStateTools(reg, StateToolDeps{Starts: &lifecycle.Admission{}, Scaffold: &inputs.Scaffold{Store: unusedProposals{}}, Sessions: startSessions{root}}); err != nil {
 		t.Fatalf("RegisterStateTools failed: %v", err)
 	}
 	return reg
@@ -55,8 +59,14 @@ func TestStateStartRefusesUnboundInvocation(t *testing.T) {
 	}
 }
 
-func TestStateToolsRequireWorkflowAdmission(t *testing.T) {
-	if err := RegisterStateTools(tools.NewDefaultRegistry(), StateToolDeps{}); err == nil {
-		t.Fatal("registered state_start without workflow admission")
+func TestStateToolsRequireAdmissionAndProposalStore(t *testing.T) {
+	for name, deps := range map[string]StateToolDeps{
+		"admission": {Scaffold: &inputs.Scaffold{Store: unusedProposals{}}},
+		"scaffold":  {Starts: &lifecycle.Admission{}},
+		"store":     {Starts: &lifecycle.Admission{}, Scaffold: &inputs.Scaffold{}},
+	} {
+		if err := RegisterStateTools(tools.NewDefaultRegistry(), deps); err == nil {
+			t.Errorf("registered state_start without its %s", name)
+		}
 	}
 }

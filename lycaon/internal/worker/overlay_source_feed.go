@@ -62,6 +62,8 @@ type promotionSourceFacts struct {
 	filesOmitted int
 	omittedFiles fileedit.Omitted
 	documents    *promotedDocuments
+	// landed names every file and link the promotion changed, also one whose text it does not hold.
+	landed []string
 }
 
 func (f *promotionSourceFacts) recordFile(edit api.FileEditSnapshot) {
@@ -184,6 +186,7 @@ func promotedSourceFacts(
 		if before.kind == after.kind && before.sha == after.sha {
 			continue
 		}
+		facts.landed = append(facts.landed, target.abs)
 		kind := after.kind
 		op := api.SourceChangeOpWrite
 		switch {

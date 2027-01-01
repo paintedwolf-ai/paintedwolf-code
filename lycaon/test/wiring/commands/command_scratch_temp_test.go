@@ -32,7 +32,7 @@ func TestScratchWorkIsOneChatLocation(t *testing.T) {
 func TestProgramTempStaysOutOfHistory(t *testing.T) {
 	admissiontest.Enable(t)
 	t.Setenv("LYCAON_SANDBOX", "on")
-	program := `sh -c 'i=0; while [ $i -lt 3000 ]; do : > "$TMPDIR/t$i"; i=$((i+1)); done; printf kept > "$SCRATCH_DIR/result.txt"; printf "%s" "$TMPDIR"'`
+	program := `sh -c 'i=0; while [ $i -lt 3000 ]; do : > "$TMPDIR/t$i"; i=$((i+1)); done; printf kept > "$scratch/result.txt"; printf "%s" "$TMPDIR"'`
 	s := newProgramHost(t).program(t, program, "")
 	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
 	outcome := s.outcome(t, "program-1")
