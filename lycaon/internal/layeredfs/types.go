@@ -152,6 +152,14 @@ type GitInterceptOutcome struct {
 	RedirectRel  string
 }
 
+// GitPreparingError is an access to a private repository that is still being prepared. Done closes when
+// it no longer is.
+type GitPreparingError struct{ Done <-chan struct{} }
+
+func (*GitPreparingError) Error() string {
+	return "layeredfs: private git repository is being prepared"
+}
+
 type GitInterceptor interface {
 	InterceptGitAccess(viewID string, qpath QualifiedPath, writeIntent bool) (GitInterceptOutcome, error)
 }
@@ -215,13 +223,17 @@ type Config struct {
 	BarrierHoldBound time.Duration
 	// FoldingProbe reads a root's name folding where its spec leaves it unset; nil uses
 	// ProbeNameFolding.
-	FoldingProbe        func(dir string) NameFolding
-	ViewID              string
-	BackingDir          string
-	Roots               []RootSpec
-	ActiveRootID        string
-	ParentLayers        []ParentLayer
-	GitInterceptor      GitInterceptor
+	FoldingProbe   func(dir string) NameFolding
+	ViewID         string
+	BackingDir     string
+	Roots          []RootSpec
+	ActiveRootID   string
+	ParentLayers   []ParentLayer
+	GitInterceptor GitInterceptor
+	// MaxGitWaiters bounds the operations that wait for a private repository that is being prepared,
+	// for a server whose requests share its places. Any further one, and every write, returns
+	// GitPreparingError, for the server to have asked again. Zero is no bound.
+	MaxGitWaiters       int64
 	GitAllowPassthrough bool
 	ObservationSink     ObservationSink
 	MaxCaptureRetries   int
@@ -333,9 +345,12 @@ func MapErrno(err error) syscall.Errno {
 	if errors.As(err, &errno) {
 		return errno
 	}
+	var preparing *GitPreparingError
 	switch {
 	case errors.Is(err, ErrStaleHandle), errors.Is(err, ErrViewReleased):
 		return syscall.ESTALE
+	case errors.As(err, &preparing):
+		return syscall.EAGAIN
 	case errors.Is(err, ErrPathEscape), errors.Is(err, ErrSymlinkEscape), errors.Is(err, ErrGitPending):
 		return syscall.EACCES
 	case errors.Is(err, ErrSourceChangedDuringCapture), errors.Is(err, ErrBarrierActive):
