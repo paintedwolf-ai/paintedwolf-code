@@ -286,9 +286,6 @@ var (
 	MeasureSelectorInvalid                      = Code{"MEASURE_SELECTOR_INVALID", api.ToolResultUiVisibilityBenign}
 	MeasureSelectorsBounds                      = Code{"MEASURE_SELECTORS_BOUNDS", api.ToolResultUiVisibilityBenign}
 	MeasureSelectorsRequired                    = Code{"MEASURE_SELECTORS_REQUIRED", api.ToolResultUiVisibilityBenign}
-	MessageCoordinatorAddressedSession          = Code{"MESSAGE_COORDINATOR_ADDRESSED_SESSION", api.ToolResultUiVisibilityBenign}
-	MessageCoordinatorNoWorker                  = Code{"MESSAGE_COORDINATOR_NO_WORKER", api.ToolResultUiVisibilityBenign}
-	MessageCoordinatorReplyUnknown              = Code{"MESSAGE_COORDINATOR_REPLY_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	MetadataTargetHardLinked                    = Code{"METADATA_TARGET_HARD_LINKED", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteArtifactUnknown                  = Code{"MID_TURN_NOTE_ARTIFACT_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteEvidenceUnreadable               = Code{"MID_TURN_NOTE_EVIDENCE_UNREADABLE", api.ToolResultUiVisibilityBenign}
@@ -577,6 +574,8 @@ var (
 	TaskScopeReadMutationDenied                 = Code{"TASK_SCOPE_READ_MUTATION_DENIED", api.ToolResultUiVisibilityBenign}
 	TaskScopeWriteRequired                      = Code{"TASK_SCOPE_WRITE_REQUIRED", api.ToolResultUiVisibilityBenign}
 	TaskWorkerNameTaken                         = Code{"TASK_WORKER_NAME_TAKEN", api.ToolResultUiVisibilityBenign}
+	SpendLimitHoldsWorkers                      = Code{"SPEND_LIMIT_HOLDS_WORKERS", api.ToolResultUiVisibilityBenign}
+	NoteReplyUnknown                            = Code{"NOTE_REPLY_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	TerminalCapReached                          = Code{"TERMINAL_CAP_REACHED", api.ToolResultUiVisibilityBenign}
 	TerminalControlUnknown                      = Code{"TERMINAL_CONTROL_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	TerminalIdRequired                          = Code{"TERMINAL_ID_REQUIRED", api.ToolResultUiVisibilityBenign}
@@ -656,7 +655,6 @@ var (
 	WorkerProgramsLeftRunning                   = Code{"WORKER_PROGRAMS_LEFT_RUNNING", api.ToolResultUiVisibilityNormal}
 	WorkerReportRequired                        = Code{"WORKER_REPORT_REQUIRED", api.ToolResultUiVisibilityBenign}
 	WorkerResultStatusMissing                   = Code{"WORKER_RESULT_STATUS_MISSING", api.ToolResultUiVisibilityNormal}
-	WorkerRoundCanceled                         = Code{"WORKER_ROUND_CANCELED", api.ToolResultUiVisibilityBenign}
 	WorkerScoutNoSurveyEvidence                 = Code{"WORKER_SCOUT_NO_SURVEY_EVIDENCE", api.ToolResultUiVisibilityBenign}
 	WorkerSpendLimitReached                     = Code{"WORKER_SPEND_LIMIT_REACHED", api.ToolResultUiVisibilityBenign}
 	WorkerSummaryNoArtifact                     = Code{"WORKER_SUMMARY_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}
