@@ -67,7 +67,7 @@ func attachOutcomeNotices(tc tools.ToolContext, res recordcommits.CallOutcomeNot
 	}
 	notices := make([]guidance.RecordOutcomeNotice, len(res.Notices))
 	for i, n := range res.Notices {
-		notices[i] = guidance.RecordOutcomeNotice{Relation: n.Relation, RowID: n.RowID, Outcome: n.Outcome}
+		notices[i] = guidance.RecordOutcomeNotice{Relation: n.Relation, RowID: n.RowID, Outcome: n.Outcome, Other: n.Other}
 	}
 	tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
 		out.Facts = out.Facts.WithRecordOutcomeNotices(notices...)

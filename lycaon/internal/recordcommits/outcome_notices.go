@@ -12,6 +12,8 @@ type OutcomeNotice struct {
 	Relation recordrelations.Name `json:"relation"`
 	RowID    string               `json:"row"`
 	Outcome  string               `json:"outcome"`
+	// Other is the row of somebody else that the notice names.
+	Other string `json:"other,omitempty"`
 }
 
 // OutcomeNoticesState distinguishes the three outcomes of reading declared
@@ -82,13 +84,14 @@ func OutcomeNotices(records []Record) []OutcomeNotice {
 					continue
 				}
 				rel, ok := recordrelations.Lookup(string(row.Relation))
-				if !ok || rel.Write == nil || rel.Write.OutcomeNotice(row.Outcome) == "" {
+				if !ok || rel.Write == nil || rel.Write.OutcomeNotice(row.Outcome, row.Other) == "" {
 					continue
 				}
 				out = append(out, OutcomeNotice{
 					Relation: row.Relation,
 					RowID:    row.RowID,
 					Outcome:  row.Outcome,
+					Other:    row.Other,
 				})
 			}
 		}

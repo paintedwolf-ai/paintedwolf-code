@@ -5,7 +5,6 @@ import (
 	"errors"
 	"path/filepath"
 
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/git"
@@ -50,9 +49,8 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 			return git.OperationResult{}, err
 		}
 	}
-	req.Review = func(ctx context.Context, files []git.RestoreFile) error {
-		return reviewGitFiles(ctx, tc, m.Boundary, tool, files)
-	}
+	review := gitReview{tc: tc, boundary: m.Boundary, tool: tool}
+	req.Review = review.review
 	ctx, historyErr := tools.GitHistoryContext(ctx, tc, cwd)
 	if historyErr != nil {
 		return git.OperationResult{}, historyErr
@@ -63,6 +61,7 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 	}
 	req.BeforeWorktree = m.BeforeWorktree
 	result, err = m.Git.Operate(ctx, target, req)
+	review.keepReservations(result)
 	if err != nil && !result.Attempted {
 		return result, preconditionReject(err, tool)
 	}
@@ -82,13 +81,4 @@ func preconditionReject(err error, tool string) error {
 	data := precondition.Data()
 	data["tool"] = tool
 	return &toolrejection.ToolReject{Code: precondition.Code(), Data: data}
-}
-
-// workerGitPrecondition admits a worker's Git only through its managed prepared view. A session has
-// no such constraint: its repository effects run in its own addressed root.
-func workerGitPrecondition(tc tools.ToolContext, managed bool) error {
-	if tc.Identity.WorkerJobID == "" || managed {
-		return nil
-	}
-	return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "addressed_session_required", "git_addressed_session_required": true}}
 }

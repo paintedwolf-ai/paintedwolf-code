@@ -49,27 +49,38 @@ func (q *Queries) DeleteCallReservation(ctx context.Context, arg DeleteCallReser
 }
 
 const getCallReservationHolder = `-- name: GetCallReservationHolder :one
-SELECT r.agent
+SELECT r.agent, r.path, CAST(r.path = ?1 AS INTEGER) AS same_path
 FROM call_reservations r
-WHERE r.root_id = ?1 AND r.path = ?2 AND r.agent != ?3
+WHERE r.root_id = ?2 AND r.agent != ?3
+  AND (r.path = ?1
+    OR substr(r.path, 1, length(?1) + 1) = ?1 || '/'
+    OR substr(?1, 1, length(r.path) + 1) = r.path || '/')
   -- A worker's earlier rounds hold for the worker, never against it.
   AND r.agent NOT IN (SELECT mine.job_id FROM worker_rounds mine
     JOIN worker_rounds own ON own.worker_id = mine.worker_id
     WHERE own.job_id = ?3)
+ORDER BY same_path DESC, r.path, r.agent
 LIMIT 1
 `
 
 type GetCallReservationHolderParams struct {
-	RootID      string `json:"root_id"`
 	Path        string `json:"path"`
+	RootID      string `json:"root_id"`
 	ExceptAgent string `json:"except_agent"`
 }
 
-func (q *Queries) GetCallReservationHolder(ctx context.Context, arg GetCallReservationHolderParams) (string, error) {
-	row := q.db.QueryRowContext(ctx, getCallReservationHolder, arg.RootID, arg.Path, arg.ExceptAgent)
-	var agent string
-	err := row.Scan(&agent)
-	return agent, err
+type GetCallReservationHolderRow struct {
+	Agent    string `json:"agent"`
+	Path     string `json:"path"`
+	SamePath int64  `json:"same_path"`
+}
+
+// A folder and everything below it hold against each other.
+func (q *Queries) GetCallReservationHolder(ctx context.Context, arg GetCallReservationHolderParams) (GetCallReservationHolderRow, error) {
+	row := q.db.QueryRowContext(ctx, getCallReservationHolder, arg.Path, arg.RootID, arg.ExceptAgent)
+	var i GetCallReservationHolderRow
+	err := row.Scan(&i.Agent, &i.Path, &i.SamePath)
+	return i, err
 }
 
 const insertCallReservation = `-- name: InsertCallReservation :execrows
@@ -87,7 +98,9 @@ type InsertCallReservationParams struct {
 	CreatedAt string         `json:"created_at"`
 }
 
-// Path reservations held by agents for the duration of a call.
+// Path reservations held by workers. A reservation ends with the call that
+// changed nothing under it. Otherwise it lasts as long as the worker's changes
+// can land.
 func (q *Queries) InsertCallReservation(ctx context.Context, arg InsertCallReservationParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, insertCallReservation,
 		arg.RootID,
@@ -141,4 +154,22 @@ func (q *Queries) ListActiveCallReservations(ctx context.Context, sessionID sql.
 		return nil, err
 	}
 	return items, nil
+}
+
+const moveCallReservations = `-- name: MoveCallReservations :exec
+INSERT INTO call_reservations (root_id, path, agent, session_id, created_at)
+SELECT r.root_id, r.path, CAST(?1 AS TEXT), r.session_id, r.created_at
+FROM call_reservations r WHERE r.agent = ?2
+ON CONFLICT(root_id, path, agent) DO NOTHING
+`
+
+type MoveCallReservationsParams struct {
+	ToAgent   string `json:"to_agent"`
+	FromAgent string `json:"from_agent"`
+}
+
+// MoveCallReservations gives the next round of a worker what an earlier one holds.
+func (q *Queries) MoveCallReservations(ctx context.Context, arg MoveCallReservationsParams) error {
+	_, err := q.db.ExecContext(ctx, moveCallReservations, arg.ToAgent, arg.FromAgent)
+	return err
 }

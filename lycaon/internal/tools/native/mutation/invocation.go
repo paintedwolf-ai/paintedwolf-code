@@ -285,6 +285,11 @@ func (inv *invocation) sourcesAndDestination() ([]string, transferDestination, e
 	if err != nil {
 		return nil, transferDestination{}, selectionError(dest, err)
 	}
+	if !found {
+		if err := missingFolder(bound.Resolved.Abs, dest); err != nil {
+			return nil, transferDestination{}, err
+		}
+	}
 	directory := found && info.Mode.IsDir()
 	if !directory && strings.HasSuffix(dest, "/") {
 		return nil, transferDestination{}, selectionError(dest, syscall.ENOENT)

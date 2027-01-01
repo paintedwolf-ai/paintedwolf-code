@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -164,23 +165,41 @@ func TestSubcommandRulesFollowWhatTheInstalledGitRuns(t *testing.T) {
 	}
 }
 
-// A rule on a command holds when an installed program starts it.
+// A rule on a command holds when an installed program starts it, and not when
+// the command's name is only among that program's words.
 func TestToolRulesHoldForAProgramAnotherOneStarts(t *testing.T) {
-	for _, tc := range []struct {
-		rule   string
-		argv   []string
-		denied bool
-	}{
-		{"rg", []string{"/usr/bin/env", "-C", "sub", "A=b", "rg", "text"}, true},
-		{"env", []string{"env", "-C", "sub", "rg", "text"}, true},
-		{"git push", []string{"timeout", "-k", "1", "5", "env", "git", "-P", "push"}, true},
-		{"git push", []string{"bash", "-c", "cd sub && git push"}, true},
-		{"git push", []string{"env", "git", "status"}, false},
-		{"rg", []string{"env", "-C", "rg", "ls"}, false},
-		{"rg", []string{"cat", "rg"}, false},
+	for rule, lines := range map[string]map[string][]string{
+		"rg": {
+			"asks": {
+				`/usr/bin/env -C sub A=b rg x`, `env -- A=1 rg x`, `env -iC sub rg x`, `env -S 'rg x'`, `env '--split-string=A=1 rg x'`, `env -iS 'rg x'`,
+				`bash -c 'A=1; rg x'`, `bash -c 'A=1 rg x'`, `bash -c 'if true; then rg x; fi'`, `bash -c 'echo "$(rg x)"'`, `bash -c '\rg x'`,
+				`bash -c -- 'rg x'`, `bash -c -e 'rg x'`, `bash -eo pipefail -c 'rg x'`, `bash --rcfile f -c 'rg x'`, `sh -c 'rg "$1"' sh x`,
+				`timeout -vk 1 5 rg x`, `timeout -k1 5 rg x`, `nice -n5 rg x`, `xargs --max-args 1 rg x`, `xargs --max-procs=4 rg x`, `xargs --replace rg {}`,
+				`command -p rg x`, `sudo -u me A=1 rg x`, `sudo -nu me rg x`, `setsid -w rg x`, `stdbuf -oL rg x`, `stdbuf --output L rg x`,
+				`find . -exec rg x {} ';'`, `find . -name a -exec echo {} + -ok rg x {} ';'`, `pwsh -NoProfile -Command rg x`,
+			},
+			"does not ask": {
+				`env -C rg ls`, `env -u rg ls`, `env -S 'ls rg'`, `cat rg`, `timeout -s rg 5 ls`,
+				`python3 script.py -m rg`, `python3 -c code -m rg`, `python3 -m rg`, `python3 -W ignore script.py -m rg`,
+				`bash script.sh -c 'rg x'`, `bash script.sh -check rg`, `bash -- script.sh -c 'rg x'`, `bash -o pipefail script.sh -c 'rg x'`, `bash -c 'ls rg'`, `bash -c ls 'rg x'`,
+				`command -v rg`, `command -pV rg`, `sudo -l rg`, `find . -name rg`, `find . -exec ls rg ';'`, `pwsh -File script.ps1 -c rg`,
+			},
+		},
+		"env":  {"asks": {`env -C sub rg x`}},
+		"stat": {"does not ask": {`python3 -m stat`}},
+		"git push": {
+			"asks":         {`timeout -k 1 5 env git -P push`, `bash -c 'cd sub && git push'`, `bash -c 'git "$X"'`},
+			"does not ask": {`env git status`, `bash -c 'git status; echo push'`},
+		},
 	} {
-		if denied := installedProgramDenied(t, tc.rule, tc.argv...); denied != tc.denied {
-			t.Errorf("a rule on %s for %q: denied %v, want %v", tc.rule, tc.argv, denied, tc.denied)
+		for want, commands := range lines {
+			for _, line := range commands {
+				stage, err := exec.StagesFromCommandLine(line)
+				testutil.FailErr(t, "read "+line, err)
+				if denied := installedProgramDenied(t, rule, append([]string{stage[0].Name}, stage[0].Args...)...); denied != (want == "asks") {
+					t.Errorf("a rule on %s for %q: matched %v", rule, line, denied)
+				}
+			}
 		}
 	}
 }
