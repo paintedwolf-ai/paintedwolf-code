@@ -32,6 +32,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -1186,7 +1187,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 					var ackHandles []string
 					var missingWire []string
 					if hCur != nil && sCur != "" {
-						unaccounted := hCur.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sCur)
+						unaccounted := progresstest.Unaccounted(hCur.Sessions.Manager.Coordinator.ProgressClosure, sCur)
 						seen := make(map[string]struct{}, len(unaccounted))
 						ackHandles = make([]string, 0, len(unaccounted))
 						for _, u := range unaccounted {
@@ -1338,7 +1339,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 			pendingWakes := loop.Nudges.HasPendingLoopWakes(sess.ID)
 			promptActive := loop.Admission.PromptExecutionActive(sess.ID)
 			turnActive := loop.Turns.Active(sess.ID)
-			unacc := len(h.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sess.ID))
+			unacc := len(progresstest.Unaccounted(h.Sessions.Manager.Coordinator.ProgressClosure, sess.ID))
 			sessStatus := "<err>"
 			if gs, gErr := h.Store.Sessions.Get(context.Background(), sess.ID); gErr == nil && gs != nil {
 				sessStatus = string(gs.Status)
@@ -1432,7 +1433,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 			if outstandingLeases != 0 {
 				return false
 			}
-			if len(h.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sess.ID)) != 0 {
+			if len(progresstest.Unaccounted(h.Sessions.Manager.Coordinator.ProgressClosure, sess.ID)) != 0 {
 				return false
 			}
 			gotSess, sErr := h.Store.Sessions.Get(ctx, sess.ID)
