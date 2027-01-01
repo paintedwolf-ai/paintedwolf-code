@@ -286,9 +286,6 @@ var (
 	MeasureSelectorInvalid                      = Code{"MEASURE_SELECTOR_INVALID", api.ToolResultUiVisibilityBenign}
 	MeasureSelectorsBounds                      = Code{"MEASURE_SELECTORS_BOUNDS", api.ToolResultUiVisibilityBenign}
 	MeasureSelectorsRequired                    = Code{"MEASURE_SELECTORS_REQUIRED", api.ToolResultUiVisibilityBenign}
-	MessageCoordinatorAddressedSession          = Code{"MESSAGE_COORDINATOR_ADDRESSED_SESSION", api.ToolResultUiVisibilityBenign}
-	MessageCoordinatorNoWorker                  = Code{"MESSAGE_COORDINATOR_NO_WORKER", api.ToolResultUiVisibilityBenign}
-	MessageCoordinatorReplyUnknown              = Code{"MESSAGE_COORDINATOR_REPLY_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	MetadataTargetHardLinked                    = Code{"METADATA_TARGET_HARD_LINKED", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteArtifactUnknown                  = Code{"MID_TURN_NOTE_ARTIFACT_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteEvidenceUnreadable               = Code{"MID_TURN_NOTE_EVIDENCE_UNREADABLE", api.ToolResultUiVisibilityBenign}
@@ -308,6 +305,7 @@ var (
 	MoveNotFound                                = Code{"MOVE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	MovePathDenied                              = Code{"MOVE_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	MoveSymlinkEscape                           = Code{"MOVE_SYMLINK_ESCAPE", api.ToolResultUiVisibilityBenign}
+	NoteReplyUnknown                            = Code{"NOTE_REPLY_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	OperationAddressedSessionOnly               = Code{"OPERATION_ADDRESSED_SESSION_ONLY", api.ToolResultUiVisibilityBenign}
 	OptionalProtectedReadWithheld               = Code{"OPTIONAL_PROTECTED_READ_WITHHELD", api.ToolResultUiVisibilityBenign}
 	OrchestratePostureNoPlanWriter              = Code{"ORCHESTRATE_POSTURE_NO_PLAN_WRITER", api.ToolResultUiVisibilityNormal}
@@ -646,7 +644,6 @@ var (
 	WorkerProgramsLeftRunning                   = Code{"WORKER_PROGRAMS_LEFT_RUNNING", api.ToolResultUiVisibilityNormal}
 	WorkerReportRequired                        = Code{"WORKER_REPORT_REQUIRED", api.ToolResultUiVisibilityBenign}
 	WorkerResultStatusMissing                   = Code{"WORKER_RESULT_STATUS_MISSING", api.ToolResultUiVisibilityNormal}
-	WorkerRoundCanceled                         = Code{"WORKER_ROUND_CANCELED", api.ToolResultUiVisibilityBenign}
 	WorkerScoutNoSurveyEvidence                 = Code{"WORKER_SCOUT_NO_SURVEY_EVIDENCE", api.ToolResultUiVisibilityBenign}
 	WorkerSpendLimitReached                     = Code{"WORKER_SPEND_LIMIT_REACHED", api.ToolResultUiVisibilityBenign}
 	WorkerSummaryNoArtifact                     = Code{"WORKER_SUMMARY_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}

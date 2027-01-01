@@ -1392,55 +1392,55 @@
     "INSTRUCT_WORKER_AGENT_BETWEEN_ROUNDS": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "A worker changes agent only between rounds."
     },
     "INSTRUCT_WORKER_AGENT_CHANGES_OPEN": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "The worker still has changes that are not landed or rejected."
     },
     "INSTRUCT_WORKER_AGENT_SEALED": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "This worker's agent cannot change."
     },
     "INSTRUCT_WORKER_ASKING": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "The worker is waiting on its question."
     },
     "INSTRUCT_WORKER_CLOSED": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "The worker is closed."
     },
     "INSTRUCT_WORKER_PLANNED": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "The worker is a planned leg that has not started."
     },
     "INSTRUCT_WORKER_RECOVERING": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "{% if paintedwolf.worker_result_unreadable %}{% if paintedwolf.unaccounted_handles %}Worker `{{ paintedwolf.worker }}` has results that cannot be read: {{ paintedwolf.unaccounted_handles }}.{% else %}A saved result of worker `{{ paintedwolf.worker }}` cannot be read and cannot be named.{% endif %}{% else %}{% if paintedwolf.worker_round_unreadable %}The saved record of the unfinished round of worker `{{ paintedwolf.worker }}` cannot be read.{% else %}{% if paintedwolf.worker_instructions_unreadable %}The saved instructions of worker `{{ paintedwolf.worker }}` cannot be read.{% else %}The workspace of worker `{{ paintedwolf.worker }}` needs recovery first.{% endif %}{% endif %}{% endif %}"
     },
     "INSTRUCT_WORKER_STALE_ROUND": {
       "branch_instruction": "Wait for a fresh roster before retrying.",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "The instruction was not sent."
     },
     "INSTRUCT_WORKER_WAITING": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "{% if paintedwolf.worker_run_paused %}The worker is held; its workflow run is paused.{% else %}The worker has not started; it is waiting on a prerequisite.{% endif %}"
     },
     "INVEST_CITATIONS_REQUIRED": {
@@ -1593,24 +1593,6 @@
       "emit": "guard:visual_capture",
       "summary": "querySelectorAll rejected selector {{ paintedwolf.measure_selector }}."
     },
-    "MESSAGE_COORDINATOR_ADDRESSED_SESSION": {
-      "branch_instruction": "Tell the user directly, do not retry here",
-      "category": "recoverable",
-      "emit": "guard:message_coordinator",
-      "summary": "There is no coordinator above this session to message."
-    },
-    "MESSAGE_COORDINATOR_NO_WORKER": {
-      "branch_instruction": "Put what you wanted to say in your leg report, or ask for a decision if you cannot proceed",
-      "category": "recoverable",
-      "emit": "guard:message_coordinator",
-      "summary": "This leg is not a worker, so it has no message history with the coordinator."
-    },
-    "MESSAGE_COORDINATOR_REPLY_UNKNOWN": {
-      "branch_instruction": "Use the number shown beside the coordinator message, or omit reply_to",
-      "category": "recoverable",
-      "emit": "guard:message_coordinator",
-      "summary": "reply_to names no message in your history with the coordinator."
-    },
     "METADATA_TARGET_HARD_LINKED": {
       "branch_instruction": "Replace the link with a copy before changing metadata",
       "category": "recoverable",
@@ -1723,6 +1705,12 @@
       "category": "recoverable",
       "emit": "guard:move",
       "summary": "The link at {{ paintedwolf.path }} does not resolve within the allowed move scope."
+    },
+    "NOTE_REPLY_UNKNOWN": {
+      "branch_instruction": "Use the number shown beside the message, or leave reply_to out",
+      "category": "recoverable",
+      "emit": "guard:tool",
+      "summary": "reply_to names no message of this worker that you can answer. Nothing was sent."
     },
     "OPERATION_ADDRESSED_SESSION_ONLY": {
       "branch_instruction": "Report the needed operation, do not retry here",
@@ -1945,7 +1933,7 @@
       "branch_instruction": "Wait for the pending ask to clear",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "`{{ tool }}` cannot start workers while a question, workflow feedback request, or decision is still open."
+      "summary": "No worker can start while a question, workflow feedback request, or decision is still open."
     },
     "PLAN_FINAL_ITEM_COVERAGE": {
       "category": "informational",
@@ -2335,19 +2323,19 @@
     "REVIEW_OF_NOT_ADMITTED": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:task",
+      "emit": "guard:tool",
       "summary": "{% if paintedwolf.merge_status %}The changes in that result from worker `{{ paintedwolf.worker }}` were already {{ paintedwolf.merge_status }}; there is nothing left to review.{% else %}Worker `{{ paintedwolf.worker }}` is {{ paintedwolf.state }}, so its result admits no review now.{% endif %}"
     },
     "REVIEW_OF_NO_CHANGES": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:task",
+      "emit": "guard:tool",
       "summary": "That result changed nothing, so there is nothing to review."
     },
     "REVIEW_SOURCE_UNAVAILABLE": {
       "branch_instruction": "For a fresh review, give the worker another round if available or assign the work to a new worker.",
       "category": "recoverable",
-      "emit": "guard:task",
+      "emit": "guard:tool",
       "summary": "Result `{{ paintedwolf.overlay_id }}` has no sealed copy for a reviewer."
     },
     "REVIEW_VERDICT_MISSING_BEFORE_CLOSEOUT": {
@@ -3226,7 +3214,7 @@
     "TASK_WORKER_NAME_TAKEN": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:task",
+      "emit": "guard:tool",
       "summary": "Worker {{ paintedwolf.worker }} already exists in this session{% if paintedwolf.state %} and is {{ paintedwolf.state }}{% endif %}. No worker was started."
     },
     "TERMINAL_CAP_REACHED": {
@@ -3629,7 +3617,7 @@
     "WORKER_CANCEL_NOT_RUNNING": {
       "branch_instruction": "Do not retry",
       "category": "recoverable",
-      "emit": "guard:worker_cancel",
+      "emit": "guard:tool",
       "summary": "The worker is {{ paintedwolf.state }}, so there is nothing to stop."
     },
     "WORKER_CANCEL_SESSION_MISMATCH": {
@@ -3684,7 +3672,7 @@
     "WORKER_NAME_UNKNOWN": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "No worker in this session has that name."
     },
     "WORKER_PROGRAMS_LEFT_RUNNING": {
@@ -3701,12 +3689,6 @@
       "branch_instruction": "State that the round settled without a status. Do not present it as complete or rerun completed work merely to obtain a report.",
       "category": "recoverable",
       "summary": "The worker round ended with a result that declared no status the host recognizes."
-    },
-    "WORKER_ROUND_CANCELED": {
-      "branch_instruction": "Do not repeat the same call.",
-      "category": "recoverable",
-      "emit": "guard:instruct_worker",
-      "summary": "The round this call opened was canceled."
     },
     "WORKER_SCOUT_NO_SURVEY_EVIDENCE": {
       "branch_instruction": "Do not mark the leg complete without its required survey evidence; preserve any existing work and report the unresolved scope.",
