@@ -46,7 +46,7 @@ func parseTaskCharter(args map[string]any) (api.WorkerTaskCharter, error) {
 		return api.WorkerTaskCharter{}, &toolrejection.ToolReject{
 			Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{
-				"field": "brief." + field, "tool": "task", "reason": "brief_list_too_long",
+				"field": "brief." + field, "reason": "brief_list_too_long",
 				"count": count, "max_items": spawn.MaxTaskCharterItems,
 			},
 		}
@@ -55,7 +55,7 @@ func parseTaskCharter(args map[string]any) (api.WorkerTaskCharter, error) {
 		return api.WorkerTaskCharter{}, &toolrejection.ToolReject{
 			Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{
-				"field": "brief", "tool": "task", "reason": "brief_too_long",
+				"field": "brief", "reason": "brief_too_long",
 				"max_runes": spawn.MaxTaskCharterRunes,
 			},
 		}
@@ -126,7 +126,7 @@ func taskCharterStrings(raw map[string]any, field string, required bool) ([]stri
 func InvalidTaskArgument(field, reason string) error {
 	return &toolrejection.ToolReject{
 		Code: policycode.ToolArgsInvalid,
-		Data: map[string]any{"field": field, "tool": "task", "reason": reason},
+		Data: map[string]any{"field": field, "reason": reason},
 	}
 }
 
@@ -139,7 +139,7 @@ func plannedTaskCharter(planned *api.WorkerTaskCharter, args map[string]any) (ap
 		return charter, &toolrejection.ToolReject{
 			Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{
-				"field": "brief." + field, "tool": "task", "reason": "brief_list_too_long",
+				"field": "brief." + field, "reason": "brief_list_too_long",
 				"count": count, "max_items": spawn.MaxTaskCharterItems,
 			},
 		}
@@ -200,7 +200,7 @@ func workerNameArg(args map[string]any) (string, error) {
 	name, ok := raw.(string)
 	name = strings.TrimSpace(name)
 	if !ok || name == "" || len([]rune(name)) > 64 {
-		return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "task", "field": "name", "reason": "invalid_worker_name"}}
+		return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": "name", "reason": "invalid_worker_name"}}
 	}
 	return name, nil
 }

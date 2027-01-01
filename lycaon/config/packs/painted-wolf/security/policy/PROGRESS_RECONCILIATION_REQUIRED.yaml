@@ -19,7 +19,7 @@ x-paintedwolf-scenarios:
   - id: not_closed
     vars:
       pending: 3
-      tool: task
+      tool: command
       unaccounted_handles:
         - res-1
       settled_work:

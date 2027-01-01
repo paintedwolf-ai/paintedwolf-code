@@ -51,18 +51,8 @@ type Actor struct {
 	PrincipalID string
 }
 
-// InstructionRequest identifies a send across retries. The observed round,
-// assigned job and delivery route can change after the first send.
-type InstructionRequest struct {
-	WorkerID, Body, Goal, AgentType string
-	AskMode                         bool
-}
-
 // Op identifies one mutation.
-type Op struct {
-	ID          string
-	Instruction *InstructionRequest
-}
+type Op struct{ ID string }
 
 // RefusalError is an answer of the store about a request; any other error of
 // the store leaves the answer open.
@@ -183,9 +173,6 @@ func runInTx[R any](ctx context.Context, q *db.Queries, stamp string, actor Acto
 	}
 	if strings.TrimSpace(op.ID) == "" {
 		return zero, ErrOperationRequired
-	}
-	if op.Instruction != nil {
-		request = op.Instruction
 	}
 	digest, err := requestDigest(kind, actor, request)
 	if err != nil {
@@ -337,15 +324,6 @@ func (s *Store) Operation(ctx context.Context, actor Actor, op Op) (kind string,
 	}
 	if prior.SessionID != actor.SessionID {
 		return "", nil, false, ErrOperationConflict
-	}
-	if op.Instruction != nil {
-		digest, err := requestDigest(prior.Kind, actor, op.Instruction)
-		if err != nil {
-			return "", nil, false, err
-		}
-		if digest != prior.RequestDigest {
-			return "", nil, false, ErrOperationConflict
-		}
 	}
 	return prior.Kind, json.RawMessage(prior.ReceiptJson), true, nil
 }

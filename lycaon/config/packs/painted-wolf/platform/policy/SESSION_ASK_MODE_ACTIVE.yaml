@@ -24,7 +24,7 @@ x-paintedwolf-scenarios:
       agent_type: implementer
       scope_mode: write
       can_task: true
-      tool: task
+      tool: command
   - id: write_scope_worker
     vars:
       session_mode: ask
@@ -32,7 +32,7 @@ x-paintedwolf-scenarios:
       profile_mutation_capable: false
       scope_mode: write
       can_task: true
-      tool: task
+      tool: command
   - id: hidden_command_field
     vars:
       session_mode: ask

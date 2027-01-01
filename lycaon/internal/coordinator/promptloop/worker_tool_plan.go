@@ -229,7 +229,7 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 	floor := plan
 	openWorld := plan.Immediate("request_tools")
 	mcpPlan := tools.PlanMCPTools(all, activated)
-	workerAff := l.derivedWorkerAffordances(ctx, sess, history)
+	workerAff := l.derivedWorkerAffordances(ctx, sess)
 	plan = l.compileRuntimeToolPlan(ctx, selection, plan, frame.RunContext, all, activated, mcpPlan, openWorld, sess, workerAff.Tools...)
 	plan = filterToolPlanForRootCount(plan, rootCount)
 	if ask {
@@ -301,10 +301,6 @@ func filterToolPlanForPermitted(plan toolsurface.Plan, all []tools.ToolMeta, tas
 			decisions.Withhold(name, modelcall.ToolExcluded)
 			plan = plan.Without(name)
 		}
-	}
-	if taskAllowlist != nil && len(taskAllowlist) == 0 {
-		decisions.Withhold("task", modelcall.ToolSpawnScope)
-		plan = plan.Without("task")
 	}
 	return plan
 }
@@ -448,11 +444,11 @@ func (l *promptContext) liveResources(ctx context.Context, sess *api.Session) to
 	return l.Deps.LiveResources(ctx, sess.ID)
 }
 
-func (l *promptContext) derivedWorkerAffordances(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances {
+func (l *promptContext) derivedWorkerAffordances(ctx context.Context, sess *api.Session) WorkerToolAffordances {
 	if l == nil || l.Deps.WorkerAffordances == nil || sess == nil || sess.IsWorkerChild() {
 		return WorkerToolAffordances{}
 	}
-	return l.Deps.WorkerAffordances(ctx, sess, history)
+	return l.Deps.WorkerAffordances(ctx, sess)
 }
 
 // taskSpawnAllowlistForTurn returns nil for no roster and empty for no agents.

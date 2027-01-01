@@ -7,6 +7,7 @@ root_relations: [scans]
 record_write_operations:
   - deliveries.insert
   - shared_findings.insert
+  - notes.insert
 tools:
   recall: sticky
   record_finding: sticky
@@ -14,7 +15,6 @@ tools:
   read_findings: sticky
   read_review: sticky
   request_decision: sticky
-  message_coordinator: sticky
   web_search: sticky
   fetch_url: sticky
   scan_query: sticky
@@ -29,5 +29,4 @@ deny_tools:
   - plan_from_blueprint
   - state_*
   - scan_pack
-  - task
 wait_conditions: [http_ready, port_ready]

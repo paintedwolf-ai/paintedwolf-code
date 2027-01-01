@@ -1,19 +1,15 @@
 steps:
-  - tool: "preview_overlay"
-    args:
-      overlay_id: "{{ paintedwolf.overlay_id }}"
+  - record: "result_changes"
+    where: {overlay_id: "{{ paintedwolf.overlay_id }}"}
     complete: true
     say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} to inspect the changes if needed."
-  - tool: "promote_overlay"
-    args:
-      overlay_id: "{{ paintedwolf.overlay_id }}"
+  - record: "landings"
+    set: {overlay_id: "{{ paintedwolf.overlay_id }}"}
     complete: true
     say: "Call {% if load %}{{ load }}, then {% endif %}{{ call }} to land accepted work."
-  - tool: "reject_overlay"
-    args:
-      overlay_id: "{{ paintedwolf.overlay_id }}"
+  - record: "rejections"
+    set: {overlay_id: "{{ paintedwolf.overlay_id }}", reason: "WHY"}
     say: "Call {% if load %}{{ load }}, then {% endif %}{{ call }} with a reason if the work should be discarded."
-  - tool: "shelve_overlay"
-    args:
-      overlay_id: "{{ paintedwolf.overlay_id }}"
+  - record: "shelvings"
+    set: {overlay_id: "{{ paintedwolf.overlay_id }}", reason: "WHY"}
     say: "Call {% if load %}{{ load }}, then {% endif %}{{ call }} with a reason to keep the changes unlanded for later."

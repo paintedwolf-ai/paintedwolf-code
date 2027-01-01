@@ -2,14 +2,12 @@ spec_version: "1.0"
 id: INSTRUCT_WORKER_STALE_ROUND
 kind: schema
 on: tool.rejected
-selector:
-  tools:
-    - instruct_worker
+selector: {}
 requires_facts: [paintedwolf.rejection_code, paintedwolf.expected_round, paintedwolf.actual_round]
 when: paintedwolf.rejection_code == "INSTRUCT_WORKER_STALE_ROUND"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:instruct_worker
+x-paintedwolf-emit: guard:tool
 message: The current worker round could not be confirmed.
 what: The instruction was not sent.
 cause: The worker is on round {{ paintedwolf.actual_round }}.{% if paintedwolf.expected_round %} This turn observed round {{ paintedwolf.expected_round }}.{% else %} This turn did not observe that round.{% endif %}
@@ -22,4 +20,4 @@ x-paintedwolf-scenarios:
       expected_round: 1
       actual_round: 2
       session_role: coordinator
-      tool: instruct_worker
+      tool: command

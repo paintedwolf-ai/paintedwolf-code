@@ -906,6 +906,12 @@
       }
     },
     "tools": {
+      "task": [
+        "command"
+      ],
+      "worker_cancel": [
+        "command"
+      ],
       "chmod": [
         "command"
       ],
@@ -1028,10 +1034,10 @@
         "command"
       ],
       "extend_worker_budget": [
-        "worker_cancel"
+        "command"
       ],
       "decline_worker_budget": [
-        "worker_cancel"
+        "command"
       ],
       "delegate_init": [
         "plan_from_blueprint"
@@ -1041,7 +1047,7 @@
         "fanout_plan"
       ],
       "delegate_dispatch": [
-        "task"
+        "command"
       ],
       "delegate_status": [
         "pack_board"
@@ -1108,6 +1114,15 @@
         "command"
       ],
       "complete_leg": [
+        "command"
+      ],
+      "preview_overlay": [
+        "command"
+      ],
+      "promote_overlay": [
+        "command"
+      ],
+      "reject_overlay": [
         "command"
       ],
       "handoff_reserve": [

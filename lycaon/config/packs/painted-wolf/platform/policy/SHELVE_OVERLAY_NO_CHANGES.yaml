@@ -2,14 +2,12 @@ spec_version: "1.0"
 id: SHELVE_OVERLAY_NO_CHANGES
 kind: schema
 on: tool.rejected
-selector:
-  tools:
-    - shelve_overlay
-requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code]
+selector: {}
+requires_facts: [paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SHELVE_OVERLAY_NO_CHANGES"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:shelve_overlay
+x-paintedwolf-emit: guard:tool
 message: That result changed nothing, so there is nothing to shelve.
 what: That result changed nothing, so there is nothing to shelve.
 cause: 'The result''s round published no changes.'
@@ -20,4 +18,5 @@ x-paintedwolf-scenarios:
   - id: default
     vars:
       session_role: coordinator
-      tool: shelve_overlay
+      tool: command
+      overlay_id: result-1

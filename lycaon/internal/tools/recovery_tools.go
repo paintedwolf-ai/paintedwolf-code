@@ -70,7 +70,7 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 		_, hasSchema := request.ToolSchema("ask_user")
 		return !askMode(target) && request.Status("ask_user") == toolreach.Loadable && !hasSchema
 	})
-	oar.RegisterRecoveryProvider(gc, oar.KeyTaskCallable, func(*oar.GuardContext) bool { return request.Status("task") == toolreach.Callable })
+	oar.RegisterRecoveryProvider(gc, oar.KeyTaskCallable, func(*oar.GuardContext) bool { return request.WritesRecord("workers.insert") })
 	oar.RegisterRecoveryProvider(gc, oar.KeySurfaceSnapshotHandles, func(*oar.GuardContext) []string { return mintableSurfaceSnapshotHandles(request) })
 	registerCommandFormRecoveryFacts(ctx, gc, request)
 	for _, fact := range oar.CanCallFacts() {

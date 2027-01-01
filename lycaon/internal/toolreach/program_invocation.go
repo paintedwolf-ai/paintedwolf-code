@@ -18,6 +18,7 @@ type ProgramTable struct {
 	databaseCommands    DatabaseCommands
 	redirectPublication bool
 	recordsDatabase     string
+	recordWrites        map[string]bool
 }
 
 // NewProgramTable builds a frozen program and effect-mode table from admitted maps.
@@ -58,6 +59,17 @@ func (t *ProgramTable) WithRecordsDatabase(operand string) *ProgramTable {
 	}
 	cp := *t
 	cp.recordsDatabase = operand
+	return &cp
+}
+
+// WithRecordWrites returns a copy of t with the record operations that the
+// turn's profile grants.
+func (t *ProgramTable) WithRecordWrites(operations map[string]bool) *ProgramTable {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	cp.recordWrites = maps.Clone(operations)
 	return &cp
 }
 
