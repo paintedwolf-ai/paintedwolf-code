@@ -248,7 +248,7 @@ func (e *OperationError) Code() policycode.Code { return policycode.GitOperation
 func (e *OperationError) Data() map[string]any {
 	return map[string]any{
 		"reason": e.Reason, "paths": e.Paths, "path": strings.Join(e.Paths[:min(len(e.Paths), 80)], ", "),
-		"git_ignored_files_in_the_way": e.Reason == ReasonIgnoredFilesInTheWay,
+		"git_ignored_files_in_the_way": slices.Contains(ignoredFileReasons, e.Reason),
 		"git_lfs_content_missing":      e.Reason == ReasonLFSContentMissing,
 	}
 }

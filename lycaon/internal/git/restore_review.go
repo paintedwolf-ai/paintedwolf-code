@@ -74,9 +74,11 @@ func gitFileMode(mode os.FileMode) os.FileMode {
 
 type restoreReview struct {
 	source, indexTree, scratch string
-	files                      []RestoreFile
-	inputs                     map[string]RestoreContent
-	previewBytes               int64
+	// prefix leads from the repository's root to the project.
+	prefix       string
+	files        []RestoreFile
+	inputs       map[string]RestoreContent
+	previewBytes int64
 	// changed lists each file the restore changes once; a replaced blocker that
 	// neither side records is only in files.
 	changed []string
@@ -88,6 +90,14 @@ type restoreReview struct {
 	replaced string
 	// unstaged is the last such blocker whose index entry was looked up.
 	unstaged string
+}
+
+// shows reports whether the review lists the file at path, relative to the
+// repository's root.
+func (r *restoreReview) shows(path string) bool {
+	return slices.ContainsFunc(r.files, func(file RestoreFile) bool {
+		return !file.IndexOnly && filepath.ToSlash(filepath.Join(r.prefix, file.Path)) == path
+	})
 }
 
 // worktreePaths names each worktree file the restore writes or removes.
@@ -214,6 +224,7 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, mode resto
 	if err != nil {
 		return err
 	}
+	r.prefix = prefix
 	selected := make([]string, 0, len(paths))
 	for _, path := range paths {
 		selected = append(selected, filepath.ToSlash(filepath.Join(prefix, path)))

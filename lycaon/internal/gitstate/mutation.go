@@ -21,8 +21,26 @@ type MutationObserver func(context.Context, string, MutationPaths) (func(context
 
 type (
 	mutationObserverKey struct{}
+	contentKeeperKey    struct{}
 	unrecordedKey       struct{}
 )
+
+// ContentKeeper reports whether the history stores the content of the file at
+// path, relative to dir, when a Git effect names it.
+type ContentKeeper func(ctx context.Context, dir, path string) (bool, error)
+
+func WithContentKeeper(ctx context.Context, keeper ContentKeeper) context.Context {
+	return context.WithValue(ctx, contentKeeperKey{}, keeper)
+}
+
+// KeepsContent asks the keeper in ctx. Without one, nothing is kept.
+func KeepsContent(ctx context.Context, dir, path string) (bool, error) {
+	keeper, ok := ctx.Value(contentKeeperKey{}).(ContentKeeper)
+	if !ok {
+		return false, nil
+	}
+	return keeper(ctx, dir, path)
+}
 
 func WithMutationObserver(ctx context.Context, observer MutationObserver) context.Context {
 	return context.WithValue(ctx, mutationObserverKey{}, observer)

@@ -11,7 +11,10 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -171,8 +174,65 @@ func TestRestoreBringsBackADeletedFolder(t *testing.T) {
 	}
 }
 
-// Git removes a file or link that stands where a restored folder belongs; an
-// ignored file stops the restore.
+// keptContent is a history that keeps each file but the withheld one.
+type keptContent struct{ withheld string }
+
+func (k keptContent) GitMutationContext(ctx context.Context, _ string, _ []sourceledger.RootSpec, _ sourceledger.Contributor) context.Context {
+	return gitstate.WithContentKeeper(ctx, func(_ context.Context, _, path string) (bool, error) { return path != k.withheld, nil })
+}
+
+// An ignored file is replaced only if the review shows it and a rewind can
+// return it.
+func TestRestoreRefusesToLoseAnIgnoredFile(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		place  func(t *testing.T, path string)
+		kept   keptContent
+		reason string
+	}{
+		"folder": {reason: git.ReasonIgnoredFilesNotShown, place: func(t *testing.T, path string) {
+			testutil.FailErr(t, "folder", os.MkdirAll(path, 0o755))
+			testutil.FailErr(t, "write", os.WriteFile(filepath.Join(path, "private"), []byte("typed\n"), 0o600))
+		}},
+		"too large": {reason: git.ReasonIgnoredFilesTooLarge, place: func(t *testing.T, path string) {
+			testutil.FailErr(t, "write", os.WriteFile(path, make([]byte, sourceblob.MaxRevisionContentBytes+1), 0o600))
+		}},
+		"withheld": {reason: git.ReasonIgnoredFilesNotKept, kept: keptContent{withheld: "sub/b.txt"}, place: func(t *testing.T, path string) {
+			testutil.FailErr(t, "write", os.WriteFile(path, []byte("typed\n"), 0o600))
+		}},
+		"unreadable": {reason: git.ReasonIgnoredFilesUnreadable, place: func(t *testing.T, path string) {
+			if os.Geteuid() == 0 {
+				t.Skip("root reads every file")
+			}
+			testutil.FailErr(t, "write", os.WriteFile(path, []byte("typed\n"), 0o000))
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.git("reset", "-q", "--hard")
+			h.git("rm", "-q", "--cached", "sub/b.txt")
+			h.write(".git/info/exclude", "/sub/b.txt\n")
+			target := filepath.Join(h.root, "sub", "b.txt")
+			testutil.FailErr(t, "make room", os.Remove(target))
+			tc.place(t, target)
+			before, err := os.Lstat(target)
+			testutil.FailErr(t, "read what is in the way", err)
+			h.tc.Source.GitMutations = tc.kept
+			reviewed := h.reviewed()
+			r := h.exec("git", "restore", "-s", "HEAD", "sub/b.txt")
+			reject := toolrejection.AsToolReject(r.err)
+			if reject == nil || reject.Data["reason"] != tc.reason || len(*reviewed) != 0 {
+				t.Fatalf("restore: %+v err=%v, reviewed %q, want %s", r.result, r.err, *reviewed, tc.reason)
+			}
+			if after, err := os.Lstat(target); err != nil || !os.SameFile(before, after) || before.ModTime() != after.ModTime() {
+				t.Fatalf("a refused restore changed the file: %v", err)
+			}
+		})
+	}
+}
+
+// Git removes a file or link that stands where a restored folder belongs.
 func TestRestoreReviewsWhatStandsInTheFoldersPlace(t *testing.T) {
 	t.Parallel()
 	const deleted, unlinked = string(api.SourceChangeOpDelete), "delete symbolic link"
@@ -185,12 +245,12 @@ func TestRestoreReviewsWhatStandsInTheFoldersPlace(t *testing.T) {
 		shallow bool
 	}{
 		{name: "untracked over files", shallow: true, argv: []string{"restore", "sub"}, back: "sub/b.txt", operation: deleted, before: "typed\n"},
-		{name: "ignored over files", shallow: true, ignored: "/sub\n", argv: []string{"restore", "sub"}},
+		{name: "ignored over files", shallow: true, ignored: "/sub\n", argv: []string{"restore", "sub"}, back: "sub/b.txt", operation: deleted, before: "typed\n"},
 		{name: "link over files", shallow: true, argv: []string{"restore", "sub"}, back: "sub/b.txt", operation: unlinked, before: "a.txt"},
 		{name: "untracked", argv: []string{"restore", "sub"}, back: "sub/deep/c.txt", operation: deleted, before: "typed\n"},
 		{name: "one file", argv: []string{"restore", "sub/b.txt"}, back: "sub/b.txt", operation: deleted, before: "typed\n"},
 		{name: "everything", argv: []string{"restore", "-s", "HEAD", "."}, back: "sub/deep/c.txt", operation: deleted, before: "typed\n"},
-		{name: "ignored", ignored: "/sub\n", argv: []string{"restore", "sub"}},
+		{name: "ignored", ignored: "/sub\n", argv: []string{"restore", "sub"}, back: "sub/deep/c.txt", operation: deleted, before: "typed\n"},
 		{name: "link", argv: []string{"restore", "sub"}, back: "sub/deep/c.txt", operation: unlinked, before: "a.txt"},
 		{name: "folder below", argv: []string{"restore", "sub/deep"}, back: "sub/deep/c.txt", operation: deleted, before: "typed\n"},
 	} {
@@ -211,6 +271,7 @@ func TestRestoreReviewsWhatStandsInTheFoldersPlace(t *testing.T) {
 			}
 			h.git("reset", "-q")
 			h.write(".gitignore", tc.ignored)
+			h.tc.Source.GitMutations = keptContent{}
 			var shown []tools.FileChange
 			h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
 				for _, change := range changes {
@@ -221,13 +282,6 @@ func TestRestoreReviewsWhatStandsInTheFoldersPlace(t *testing.T) {
 				return nil
 			}
 			r := h.exec(append([]string{"git"}, tc.argv...)...)
-			if tc.ignored != "" {
-				reject := toolrejection.AsToolReject(r.err)
-				if reject == nil || reject.Data["reason"] != git.ReasonIgnoredFilesInTheWay || len(shown) != 0 || h.read("sub") != "typed\n" {
-					t.Fatalf("restore: %+v err=%v, shown %+v", r.result, r.err, shown)
-				}
-				return
-			}
 			if r.err != nil || r.result.Status != 0 || h.absent(tc.back) {
 				t.Fatalf("restore: %+v err=%v stderr=%q", r.result, r.err, r.stderr)
 			}

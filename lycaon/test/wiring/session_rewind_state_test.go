@@ -227,8 +227,10 @@ func TestRewindBringsBackTheFileAGitRestoreReplaced(t *testing.T) {
 	for name, tc := range map[string]struct {
 		restore string
 		place   func(path string) error
+		ignored bool
 	}{
 		"untracked":    {restore: "sub", place: typed},
+		"ignored":      {restore: "sub", place: typed, ignored: true},
 		"link":         {restore: "sub", place: func(path string) error { return os.Symlink("note.txt", path) }},
 		"folder below": {restore: "sub/deep", place: typed},
 	} {
@@ -265,6 +267,9 @@ func TestRewindBringsBackTheFileAGitRestoreReplaced(t *testing.T) {
 			blocker := filepath.Join(dir, "sub")
 			testutil.FailErr(t, "remove folder", os.RemoveAll(blocker))
 			testutil.FailErr(t, "place file", tc.place(blocker))
+			if tc.ignored {
+				testutil.FailErr(t, "ignore file", os.WriteFile(filepath.Join(dir, ".git", "info", "exclude"), []byte("/sub\n"), 0o600))
+			}
 			before, err := os.Lstat(blocker)
 			testutil.FailErr(t, "read placed file", err)
 			content, err := os.ReadFile(blocker)

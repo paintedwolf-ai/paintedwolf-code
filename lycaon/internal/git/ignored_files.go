@@ -14,11 +14,24 @@ import (
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 )
 
-// ReasonIgnoredFilesInTheWay refuses a change that would replace files only
-// this folder holds.
-const ReasonIgnoredFilesInTheWay = "ignored_files_in_the_way"
+// These reasons refuse a change that would replace files only this folder holds.
+// A change that shows each file may still replace it if the history keeps its
+// content; the later reasons say why that is not so.
+const (
+	ReasonIgnoredFilesInTheWay   = "ignored_files_in_the_way"
+	ReasonIgnoredFilesNotShown   = "ignored_files_not_shown"
+	ReasonIgnoredFilesUnreadable = "ignored_files_unreadable"
+	ReasonIgnoredFilesTooLarge   = "ignored_files_too_large"
+	ReasonIgnoredFilesNotKept    = "ignored_files_not_kept"
+)
+
+var ignoredFileReasons = []string{
+	ReasonIgnoredFilesInTheWay, ReasonIgnoredFilesNotShown, ReasonIgnoredFilesUnreadable, ReasonIgnoredFilesTooLarge, ReasonIgnoredFilesNotKept,
+}
 
 // folderWrites is what a change will do to the files in a folder.
 type folderWrites struct {
@@ -27,19 +40,90 @@ type folderWrites struct {
 	// left reads what the change leaves at the given paths. It is nil when that
 	// is unknown, or when the change may still be taken back.
 	left func(ctx context.Context, paths []string) (operationIndex, error)
+	// shows reports whether the review lists the file at a path. It is nil for a
+	// change that may replace no ignored file at all.
+	shows func(path string) bool
+}
+
+// names reports whether the change writes path or a file below it.
+func (w folderWrites) names(path string) bool {
+	return slices.ContainsFunc(w.paths, func(written string) bool {
+		return written == path || strings.HasPrefix(written, path+"/")
+	})
 }
 
 // refuseReplacingIgnored stops a change before it begins when it would take an
-// ignored file from the folder. Git replaces such a file without asking.
+// ignored file from the folder and the person could not get it back. Git
+// replaces such a file without asking.
 func refuseReplacingIgnored(ctx context.Context, dir string, writes folderWrites) error {
 	replaced, err := replacedIgnoredFiles(ctx, dir, writes)
 	if err != nil {
 		return err
 	}
-	if len(replaced) > 0 {
-		return operationRefusal(ReasonIgnoredFilesInTheWay, replaced...)
+	lost := map[string][]string{}
+	for _, path := range replaced {
+		reason := ReasonIgnoredFilesInTheWay
+		if writes.shows != nil {
+			if reason, err = ignoredFileLoss(ctx, dir, path, writes.shows); err != nil {
+				return err
+			}
+		}
+		if reason != "" {
+			lost[reason] = append(lost[reason], path)
+		}
+	}
+	for _, reason := range ignoredFileReasons {
+		if len(lost[reason]) > 0 {
+			return operationRefusal(reason, lost[reason]...)
+		}
 	}
 	return nil
+}
+
+// ignoredFileLoss says why the person could not get back the file at path,
+// relative to the repository's root, or nothing when a rewind returns it.
+func ignoredFileLoss(ctx context.Context, dir, path string, shows func(string) bool) (string, error) {
+	repo, err := gitrepo.Discover(dir)
+	if err != nil {
+		return "", err
+	}
+	full := filepath.Join(repo.Root, filepath.FromSlash(path))
+	info, err := os.Lstat(full)
+	if err != nil {
+		return "", err
+	}
+	link := info.Mode()&os.ModeSymlink != 0
+	if !link && !info.Mode().IsRegular() || !shows(path) {
+		return ReasonIgnoredFilesNotShown, nil
+	}
+	if !link {
+		if info.Size() > sourceblob.MaxRevisionContentBytes {
+			return ReasonIgnoredFilesTooLarge, nil
+		}
+		if readable, err := canRead(full); err != nil || !readable {
+			return ReasonIgnoredFilesUnreadable, err
+		}
+	}
+	rel, err := filepath.Rel(gitrepo.CanonicalDir(dir), filepath.Join(gitrepo.CanonicalDir(repo.Root), filepath.FromSlash(path)))
+	if err != nil {
+		return "", err
+	}
+	kept, err := gitstate.KeepsContent(ctx, dir, filepath.ToSlash(rel))
+	if err != nil || kept {
+		return "", err
+	}
+	return ReasonIgnoredFilesNotKept, nil
+}
+
+func canRead(path string) (bool, error) {
+	file, err := gitrepo.File(path).Open()
+	if errors.Is(err, fs.ErrPermission) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, file.Close()
 }
 
 // replacedIgnoredFiles are the ignored files the change replaces with other
@@ -99,8 +183,14 @@ func withoutUnchanged(ctx context.Context, root string, writes folderWrites, rep
 		}
 		// git hash-object reads one path a line.
 		if err == nil && info.Mode().IsRegular() && !strings.Contains(path, "\n") && slices.Contains(writes.paths, path) {
-			regular = append(regular, path)
-			modes[path] = gitFileMode(info.Mode())
+			readable, err := canRead(filepath.Join(root, filepath.FromSlash(path)))
+			if err != nil {
+				return nil, err
+			}
+			if readable {
+				regular = append(regular, path)
+				modes[path] = gitFileMode(info.Mode())
+			}
 		}
 	}
 	if writes.left == nil || len(regular) == 0 {

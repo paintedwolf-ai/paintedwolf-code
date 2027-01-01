@@ -139,6 +139,7 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 			return result, err
 		}
 	}
+	var prepared *restoreReview
 	refuseIgnored := func() error {
 		if !worktree {
 			return nil
@@ -147,12 +148,18 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 		if err != nil {
 			return err
 		}
+		if opts.Review != nil {
+			writes.shows = writes.names
+			if prepared != nil {
+				writes.shows = prepared.shows
+			}
+		}
 		return refuseReplacingIgnored(ctx, dir, writes)
 	}
 	if err := refuseIgnored(); err != nil {
 		return result, err
 	}
-	prepared, err := prepareRestoreReview(ctx, dir, source, restoreMode{staged: staged, worktree: worktree, checkout: opts.Checkout}, opts.Paths)
+	prepared, err = prepareRestoreReview(ctx, dir, source, restoreMode{staged: staged, worktree: worktree, checkout: opts.Checkout}, opts.Paths)
 	if err != nil {
 		return result, err
 	}

@@ -281,6 +281,7 @@ type Git struct {
 	sqlDB           db.Handle
 	commands        gitCommandsPort
 	inventory       gitInventoryPort
+	withheld        func(ctx context.Context, projectID, rootID, rel string) (bool, error)
 }
 
 type gitCommandsPort interface {
