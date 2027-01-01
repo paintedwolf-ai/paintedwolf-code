@@ -78,7 +78,7 @@ A review exception applies only to the file the person named. For a folder opera
 
 ### `rules/*.yaml` — refusals
 
-A rule names the calls it refuses in `when`. One that matches because a call changes files (`tool_is_write`) holds for every way of changing them: commands, Python, started programs, restored versions, and files taken over from a worker. Files stay readable, and what Git records in `.git` stays open. Nobody is asked about a refused change, and no approval opens it. When a condition cannot be read, the call is refused. `phase_required` has no effect.
+A rule names the calls it refuses in `when`. One that matches because a call changes files (`tool_is_write`) holds for every way of changing them: commands, Python, started programs, restored versions, and files taken over from a worker. Started programs are held by the sandbox ([limit](security.md#trust-boundaries)). Files stay readable, and what Git records in `.git` stays open. Nobody is asked about a refused change, and no approval opens it. When a condition cannot be read, the call is refused. `phase_required` has no effect.
 
 ### `approvals.yaml` — additive tightening
 
