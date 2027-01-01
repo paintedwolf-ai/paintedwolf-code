@@ -49,7 +49,7 @@ func cleanIgnored(ctx context.Context, p Prepared, tc tools.ToolContext, repo gi
 	if len(removed) > 0 {
 		places := make([]string, len(removed))
 		for i, entry := range removed {
-			places[i] = entryAbs(repo.Root, strings.TrimSuffix(entry, "/"))
+			places[i] = native.GitEntryAbs(repo.Root, strings.TrimSuffix(entry, "/"))
 		}
 		result, err := p.filesystem.Operations.Delete.Delete(ctx, native.DeleteInput{Memory: p.filesystem.Revisions.Memory, Paths: places, Recursive: true, Force: true, SaveDraftsAfterReview: true}, tc)
 		if len(result.Deleted) > 0 {
