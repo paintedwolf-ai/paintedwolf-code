@@ -14,7 +14,6 @@ import (
 const (
 	BatchSerial       = "serial"
 	BatchShared       = "shared"
-	BatchSameTool     = "same_tool"
 	TurnOrderNormal   = "normal"
 	TurnOrderTerminal = "terminal"
 )
@@ -460,7 +459,7 @@ func validTurnOrder(value string) bool {
 
 func validBatchPolicy(value string) bool {
 	switch value {
-	case BatchSerial, BatchShared, BatchSameTool:
+	case BatchSerial, BatchShared:
 		return true
 	default:
 		return false

@@ -53,11 +53,6 @@ func (c Config) ValidateToolContracts() error {
 			faults = append(faults, fmt.Sprintf("%s batch_concurrency_limit=%d", tool, limit))
 		}
 	}
-	for tool, batch := range c.BatchPolicy {
-		if batch == BatchSameTool && c.BatchConcurrencyLimit[tool] < 2 {
-			faults = append(faults, tool+" same_tool batch_policy missing batch_concurrency_limit")
-		}
-	}
 	for tool := range c.Lifecycle {
 		if _, ok := c.Reversibility(tool); !ok {
 			faults = append(faults, tool+" lifecycle without approval_reversibility")

@@ -40,19 +40,6 @@ func TestBundledToolContractsAreClosed(t *testing.T) {
 	}
 }
 
-func TestValidateToolContractsRejectsSameToolBatchWithoutLimit(t *testing.T) {
-	cfg := nativemanifest.Config{
-		ApprovalReversibility: map[string]string{"fetch_url": nativemanifest.TierRecoverable},
-		Owner:                 map[string]string{"fetch_url": "web_research"},
-		BatchPolicy:           map[string]string{"fetch_url": nativemanifest.BatchSameTool},
-		Lifecycle:             map[string]string{"fetch_url": nativemanifest.LifecycleEffectAttempt},
-		Families:              map[string][]string{"web": {"fetch_url"}},
-	}
-	if err := cfg.ValidateToolContracts(); err == nil || !strings.Contains(err.Error(), "missing batch_concurrency_limit") {
-		t.Fatalf("ValidateToolContracts error = %v", err)
-	}
-}
-
 func TestBundledGrantTargetScopesValid(t *testing.T) {
 	cfg, err := nativemanifest.Load()
 	testutil.FailErr(t, "nativemanifest.Load", err)

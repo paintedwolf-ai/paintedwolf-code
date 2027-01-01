@@ -28,21 +28,6 @@ func TestCompiledBatchContracts(t *testing.T) {
 	}
 }
 
-func TestSameToolBatchIsolation(t *testing.T) {
-	sameOnly := toolcontract.Contract{Owner: "fixture", Batch: toolcontract.BatchSameTool}
-	read := mustContract(t, "read")
-	grep := mustContract(t, "grep")
-	if !toolcontract.BatchGroupableCalls("same_only", sameOnly, "same_only", sameOnly) {
-		t.Fatal("same-tool batch should group with itself")
-	}
-	if toolcontract.BatchGroupableCalls("same_only", sameOnly, "read", read) {
-		t.Fatal("same-tool batch must not group with read")
-	}
-	if !toolcontract.BatchGroupableCalls("read", read, "grep", grep) {
-		t.Fatal("shared reads should group")
-	}
-}
-
 func TestUnknownToolFailsConservative(t *testing.T) {
 	if _, ok := toolcontract.Lookup("future_dynamic_tool"); ok {
 		t.Fatal("unknown tool must not acquire a contract")

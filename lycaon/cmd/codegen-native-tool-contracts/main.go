@@ -533,8 +533,6 @@ func batchConstant(value string) (string, error) {
 		return "BatchSerial", nil
 	case nativemanifest.BatchShared:
 		return "BatchShared", nil
-	case nativemanifest.BatchSameTool:
-		return "BatchSameTool", nil
 	default:
 		return "", fmt.Errorf("unknown batch %q", value)
 	}

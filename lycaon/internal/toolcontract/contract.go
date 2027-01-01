@@ -16,7 +16,6 @@ type BatchPolicy uint8
 const (
 	BatchSerial BatchPolicy = iota
 	BatchShared
-	BatchSameTool
 )
 
 // String returns the catalog batch value.
@@ -24,8 +23,6 @@ func (p BatchPolicy) String() string {
 	switch p {
 	case BatchShared:
 		return nativemanifest.BatchShared
-	case BatchSameTool:
-		return nativemanifest.BatchSameTool
 	default:
 		return nativemanifest.BatchSerial
 	}
@@ -404,15 +401,6 @@ func External(owner string) Contract {
 }
 
 // BatchGroupableCalls reports whether two calls may execute together.
-func BatchGroupableCalls(aName string, a Contract, bName string, b Contract) bool {
-	if aName == "" || bName == "" {
-		return false
-	}
-	if !a.Concurrent() || !b.Concurrent() {
-		return false
-	}
-	if a.Batch == BatchSameTool || b.Batch == BatchSameTool {
-		return aName == bName && a.Batch == BatchSameTool && b.Batch == BatchSameTool
-	}
+func BatchGroupableCalls(a, b Contract) bool {
 	return a.Batch == BatchShared && b.Batch == BatchShared
 }

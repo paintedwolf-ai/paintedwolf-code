@@ -61,31 +61,6 @@ func TestReorderToolBatchExecutionRunsTerminalCallsLast(t *testing.T) {
 	}
 }
 
-func TestPartitionToolBatchRuns_sameToolIsolatedFromReads(t *testing.T) {
-	reg := batchTestRegistry(t, "read", "grep")
-	testutil.FailErr(t, "register same_only", reg.RegisterDefinition(tools.Definition{
-		Meta:     tools.ToolMeta{Name: "same_only", ArgsSchema: map[string]any{"type": "object"}},
-		Contract: toolcontract.Contract{Owner: "test", Batch: toolcontract.BatchSameTool, BatchConcurrencyLimit: 4},
-		Handler:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil },
-	}))
-	calls := []api.ToolCall{
-		{Name: "read", Args: map[string]any{"path": "a.go"}},
-		{Name: "grep", Args: map[string]any{"pattern": "foo"}},
-		{Name: "same_only", Args: map[string]any{"path": "pkg/"}},
-		{Name: "same_only", Args: map[string]any{"path": "README.md"}},
-	}
-	runs := partitionToolBatchRuns(reg, calls)
-	if len(runs) != 2 {
-		t.Fatalf("runs = %d want 2 (%v)", len(runs), runs)
-	}
-	if !slices.Equal(toolCallNames(runs[0]), []string{"read", "grep"}) {
-		t.Fatalf("run0 = %v want [read grep]", toolCallNames(runs[0]))
-	}
-	if !slices.Equal(toolCallNames(runs[1]), []string{"same_only", "same_only"}) {
-		t.Fatalf("run1 = %v want [same_only same_only]", toolCallNames(runs[1]))
-	}
-}
-
 func TestConcurrentRunLimit_readGrepUncapped(t *testing.T) {
 	reg := batchTestRegistry(t, "read", "grep")
 	if got := concurrentRunLimit(reg, []api.ToolCall{{Name: "read"}, {Name: "grep"}}); got != spawn.MaxConcurrentToolCalls {
