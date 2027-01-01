@@ -449,6 +449,69 @@ func TestCloseJoinsForwardedConnectionStillClosing(t *testing.T) {
 	testutil.FailErr(t, "close broker", <-closed)
 }
 
+func TestForwardedAnswerArrivesPieceByPiece(t *testing.T) {
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = http.NewResponseController(w).Flush()
+		for _, piece := range []string{"first", "last"} {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = io.WriteString(w, piece)
+			_ = http.NewResponseController(w).Flush()
+		}
+	}))
+	defer upstream.Close()
+	p := brokerWith(func(context.Context, string, egressproxy.Endpoint) bool { return true }, leasedPeer("cmd"))
+	addrs, err := p.Start(egressproxy.Options{DialEndpoint: dialLocalEndpoint})
+	testutil.FailErr(t, "start HTTP broker", err)
+	defer p.Close()
+
+	client := clientVia(addrs.HTTP)
+	client.Timeout = testutil.WaitTimeout(t)
+	resp, err := client.Get(upstream.URL)
+	testutil.FailErr(t, "receive the head before any content", err)
+	defer func() { _ = resp.Body.Close() }()
+	for _, piece := range []string{"first", "last"} {
+		release <- struct{}{}
+		got := make([]byte, len(piece))
+		_, err := io.ReadFull(resp.Body, got)
+		testutil.FailErr(t, "receive a piece before the next one is sent", err)
+		if string(got) != piece {
+			t.Fatalf("received %q, want %q", got, piece)
+		}
+	}
+	rest, err := io.ReadAll(resp.Body)
+	testutil.FailErr(t, "receive the end", err)
+	if len(rest) != 0 {
+		t.Fatalf("received %q after the last piece", rest)
+	}
+}
+
+func TestForwardedAnswerThatBreaksOffIsNotComplete(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "half")
+		_ = http.NewResponseController(w).Flush()
+		panic(http.ErrAbortHandler)
+	}))
+	defer upstream.Close()
+	p := brokerWith(func(context.Context, string, egressproxy.Endpoint) bool { return true }, leasedPeer("cmd"))
+	addrs, err := p.Start(egressproxy.Options{DialEndpoint: dialLocalEndpoint})
+	testutil.FailErr(t, "start HTTP broker", err)
+	defer p.Close()
+
+	resp, err := clientVia(addrs.HTTP).Get(upstream.URL)
+	if err != nil {
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if got, err := io.ReadAll(resp.Body); err == nil {
+		t.Fatalf("a broken answer was passed on as complete: %q", got)
+	}
+}
+
 func TestCommandTunnelOwnsSocketsUntilHalfClosedResponseFinishes(t *testing.T) {
 	controller := descriptors.Process()
 	before := controller.Snapshot()

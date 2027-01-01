@@ -488,7 +488,31 @@ func (b *Broker) forwardHTTP(w http.ResponseWriter, r *http.Request, lineage str
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, resp.Body)
+	out := promptWriter{writer: w, controller: http.NewResponseController(w)}
+	err = out.controller.Flush()
+	if err == nil {
+		_, err = io.Copy(out, resp.Body)
+	}
+	if err != nil {
+		// A normal return would end a broken answer as if it were complete.
+		if conn, _, hijackErr := out.controller.Hijack(); hijackErr == nil {
+			_ = conn.Close()
+		}
+	}
+}
+
+// promptWriter passes each piece of an answer on as it arrives.
+type promptWriter struct {
+	writer     io.Writer
+	controller *http.ResponseController
+}
+
+func (w promptWriter) Write(piece []byte) (int, error) {
+	n, err := w.writer.Write(piece)
+	if err != nil {
+		return n, err
+	}
+	return n, w.controller.Flush()
 }
 
 // forwardedConn is an upstream connection of a plain HTTP request. The transport
