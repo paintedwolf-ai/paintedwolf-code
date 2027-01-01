@@ -3,10 +3,12 @@ package guidance
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
+	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/evidence"
 )
 
@@ -71,7 +73,7 @@ func (d CloseoutDraft) CitationCount() int {
 		switch occurrence.Kind {
 		case citationmd.KindCitation, citationmd.KindWorkspaceLink, citationmd.KindWebLink:
 			count++
-		case citationmd.KindArtifact, citationmd.KindRepair:
+		case citationmd.KindArtifact, citationmd.KindRepair, citationmd.KindReaderAddress:
 		}
 	}
 	return count
@@ -131,6 +133,7 @@ func (d *WorkflowRunReportDocument) normalize() {
 
 // ParseCloseoutDraft parses Markdown into a typed draft. See DraftParseOptions.
 func ParseCloseoutDraft(markdown string, opts citationmd.Options) CloseoutDraft {
+	opts.ReaderAddress = namesThisMachine
 	parsed := citationmd.Parse(markdown, opts)
 	draft := CloseoutDraft{Synthesis: markdown, Issues: parsed.Issues, Parsed: parsed}
 	var cited []CoordinatorCitedEvidence
@@ -147,7 +150,7 @@ func ParseCloseoutDraft(markdown string, opts citationmd.Options) CloseoutDraft 
 			urls = append(urls, occurrence.Link.Destination)
 		case citationmd.KindArtifact:
 			artifacts = append(artifacts, occurrence.Artifact)
-		case citationmd.KindRepair:
+		case citationmd.KindRepair, citationmd.KindReaderAddress:
 		}
 		draft.Occurrences = append(draft.Occurrences, item)
 	}
@@ -155,6 +158,13 @@ func ParseCloseoutDraft(markdown string, opts citationmd.Options) CloseoutDraft 
 	draft.CitedURLs = normalizeReportStringList(urls, maxCoordinatorReportListItems)
 	draft.ArtifactIDs = normalizeReportStringList(artifacts, maxCoordinatorReportListItems)
 	return draft
+}
+
+// namesThisMachine reports a web destination only the reader's own machine serves. It
+// tells the reader what to open and is no source for a claim.
+func namesThisMachine(destination string) bool {
+	u, err := url.Parse(strings.TrimSpace(destination))
+	return err == nil && egress.LocalTargetHost(u.Hostname())
 }
 
 func citedEvidenceFrom(c citationmd.Citation) CoordinatorCitedEvidence {

@@ -3,11 +3,12 @@
 Keep the answer and its valid citations. Repair the listed citations. Attempt {{ attempt }}/{{ max_attempts }}.
 
 Rejected: {{ offenders_sample }}
-{% if repair_targets %}Citations to replace:
-{% for target in repair_targets %}- {{ target.id }}: `{{ target.token }}` ({{ target.defect }}){% if target.body_unavailable %}; stored evidence body is unavailable — re-observe this source before citing it{% endif %}{% if target.web_link %}, a web link: give an observed URL{% endif %}{% if target.candidates %}; more than one observed path ends this way, so name one: {{ target.candidates }}{% endif %}{% if target.use %}; sendable: `[cite: {{ target.id }} => {{ target.use }}]`{% endif %}{% if target.worker_output %}, because that worker's output does not hold these lines and you cannot re-read for it{% endif %}
+{% if narrative_changed %}The last response changed words outside these citations{% if not retained_answer_cut %}: a returned answer holds the retained answer and nothing before or after it{% endif %}.
+{% endif %}{% if repair_targets %}Citations to replace:
+{% for target in repair_targets %}- {{ target.id }}: `{{ target.token }}` ({{ target.defect }}){% if target.body_unavailable %}; stored evidence body is unavailable — re-observe this source before citing it{% endif %}{% if target.web_link %}, a web link: {% if observed_urls_sample %}give an observed URL that supports it{% if not retained_answer_cut %}, or {% endif %}{% endif %}{% if not retained_answer_cut %}{% if target.address %}show the address as inline code in the returned answer: `{{ target.address }}`{% else %}keep only its text in the returned answer{% endif %}{% elif not observed_urls_sample %}no observed page can replace it{% endif %}{% endif %}{% if target.candidates %}; more than one observed path ends this way, so name one: {{ target.candidates }}{% endif %}{% if target.use %}; sendable: `[cite: {{ target.id }} => {{ target.use }}]`{% endif %}{% if target.worker_output %}, because that worker's output does not hold these lines and you cannot re-read for it{% endif %}
 {% endfor %}{% endif %}
 {% if mints.command %}A coordinate from a pipeline holds only its `command#` handle:{% if profile_has_command %} re-read with {% if can_run.cat %}`cat -n` or {% endif %}`grep -n`,{% endif %} quote the line as `[command#3 "text"]`, or cite the bare handle.{% endif %}
-Send one directive per citation and nothing else, such as `[cite: c1 => path/to/file:42]`, `[cite: c1 => path/to/file]`,{% if mints.command %} `[cite: c1 => command#1]`,{% endif %} or `[cite: c2 => <https://example.test/observed-page>]` for a web link. A link keeps its label. Or return the exact retained answer text with only its citations corrected.
+{% if citation_directive or link_directive %}Send one directive per citation and nothing else, such as {% if citation_directive %}`[cite: {{ citation_directive }} => path/to/file:42]`{% if mints.command %}, `[cite: {{ citation_directive }} => path/to/file]` or `[cite: {{ citation_directive }} => command#1]`{% else %} or `[cite: {{ citation_directive }} => path/to/file]`{% endif %}{% endif %}{% if link_directive %}{% if citation_directive %}, and {% endif %}`[cite: {{ link_directive }} => <{{ link_directive_url }}>]` for a web link, which keeps its label{% endif %}.{% endif %}{% if retained_answer_cut %} The retained answer is too long to show whole, so it cannot be returned as text.{% else %}{% if citation_directive or link_directive %} Or return{% else %}Return{% endif %} the exact retained answer text with only its citations corrected.{% endif %}
 {% if document_citation_targets %}Report fence citations to replace:
 {% for target in document_citation_targets %}- {{ target }}
 {% endfor %}
@@ -28,9 +29,9 @@ Copy exact handles; do not construct a handle from a tool name or call count. An
 Observed repair choices (not inferred support for your report). Cite a choice without `lines` by its bare handle, with no line number:
 {{ repair_observations }}
 {% endif %}
-{% if resume_work_allowed %}A tool that only reads keeps the retained answer, so you can still send directives after it. If the report needs more work, use a tool with effects, then write a fresh report reflecting its results: this retires the retained answer, and directives no longer apply. Otherwise repair citations using existing observations.{% else %}Repair citations using existing observations.{% endif %} Do not repeat an effect to obtain citations. A citation you cannot support can be left out of a corrected answer.
+{% if resume_work_allowed %}A tool that only reads keeps the retained answer, so you can still repair it afterwards. If the report needs more work, use a tool with effects, then write a fresh report reflecting its results: this retires the retained answer. Otherwise repair citations using existing observations.{% else %}Repair citations using existing observations.{% endif %} Do not repeat an effect to obtain citations.{% if not retained_answer_cut %} A citation you cannot support can be left out of a corrected answer.{% endif %}
 {% if drafted_synthesis %}
-Retained answer:
+{% if retained_answer_cut %}Start of the retained answer{% else %}Retained answer{% endif %}:
 `````
 {{ drafted_synthesis }}
 `````

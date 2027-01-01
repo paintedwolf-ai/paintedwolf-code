@@ -46,6 +46,9 @@ type Options struct {
 	// CodeCitation reports whether the evidence supports a citation written as a
 	// standalone code span. Nil, or false, leaves the span literal code.
 	CodeCitation func(Citation) bool
+	// ReaderAddress reports whether a web destination is somewhere for the reader to
+	// go rather than a source. Nil means every web destination is a source.
+	ReaderAddress func(destination string) bool
 	// MaxSourceBytes and MaxOccurrences override the declared budgets.
 	MaxSourceBytes int
 	MaxOccurrences int
@@ -87,8 +90,10 @@ type Span struct {
 type NodeKind string
 
 const (
-	KindCitation      NodeKind = "citation"
-	KindWebLink       NodeKind = "web_link"
+	KindCitation NodeKind = "citation"
+	KindWebLink  NodeKind = "web_link"
+	// KindReaderAddress is a web link that cites nothing. See Options.ReaderAddress.
+	KindReaderAddress NodeKind = "reader_address"
 	KindWorkspaceLink NodeKind = "workspace_link"
 	KindArtifact      NodeKind = "artifact"
 	KindRepair        NodeKind = "repair"

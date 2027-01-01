@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
+	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
@@ -28,7 +30,8 @@ const citationRepairKeyField = "citation_repair_key"
 // CloseoutRepairHintData names the rejected occurrences by repair ID and offers
 // observed choices. Valid occurrences need no mention: the host retains them.
 func CloseoutRepairHintData(roots evidence.CitationRoots, draft CloseoutDraft, resolved DraftCitationResolution, ev CloseoutEvidence, offenders []string) map[string]any {
-	data := GroundingHintData(offenders, ev.Ledger)
+	data := draftHintData(offenders, ev.Ledger)
+	links := linkableURLs(ev.Ledger)
 	outcomes := make(map[int]OccurrenceResolution, len(resolved.Occurrences))
 	for _, outcome := range resolved.Occurrences {
 		outcomes[outcome.OccurrenceIndex] = outcome
@@ -65,6 +68,16 @@ func CloseoutRepairHintData(roots evidence.CitationRoots, draft CloseoutDraft, r
 					}
 				}
 			}
+			if occurrence.Kind == citationmd.KindWebLink {
+				if occurrence.Link.Form == citationmd.LinkAutolink {
+					target["address"] = occurrence.Link.Destination
+				}
+				if _, named := data["link_directive"]; !named && len(links) > 0 {
+					data["link_directive"], data["link_directive_url"] = occurrence.RepairID, links[0]
+				}
+			} else if _, named := data["citation_directive"]; !named {
+				data["citation_directive"] = occurrence.RepairID
+			}
 			targets = append(targets, target)
 		case occurrence.Owner != DraftFieldSynthesis:
 			document = append(document, occurrence.Owner+": "+occurrence.Token)
@@ -73,10 +86,29 @@ func CloseoutRepairHintData(roots evidence.CitationRoots, draft CloseoutDraft, r
 	data["repair_targets"] = targets
 	data["document_citation_targets"] = document
 	data["retained_document"] = ReportDocumentFence(draft)
-	if raw, err := json.Marshal(citationRepairObservations(roots, ev.Ledger, rejected)); err == nil {
-		data["repair_observations"] = string(raw)
+	if choices := citationRepairObservations(roots, ev.Ledger, rejected); len(choices) > 0 {
+		if raw, err := json.Marshal(choices); err == nil {
+			data["repair_observations"] = string(raw)
+		}
 	}
 	return data
+}
+
+// draftHintData is GroundingHintData for Markdown, where a web citation is a link the
+// reader can follow.
+func draftHintData(offenders []string, ev evidence.Ledger) map[string]any {
+	data := GroundingHintData(offenders, ev)
+	report := FormatOffenderReport(linkableURLs(ev))
+	data["observed_urls_count"], data["observed_urls_sample"], data["observed_urls_omitted"] = report.Count, report.Sample, report.Omitted
+	return data
+}
+
+// linkableURLs lists the observed URLs a link can cite. A page on this machine is
+// cited by its handle, as is a capture of a project file, which has no address.
+func linkableURLs(ev evidence.Ledger) []string {
+	return slices.DeleteFunc(evidence.ObservedURLsSorted(ev), func(observed string) bool {
+		return namesThisMachine(observed) || strings.HasPrefix(observed, egress.StaticCaptureOrigin)
+	})
 }
 
 // citedFileOperand is the command word that opens the file a citation names, or
@@ -239,6 +271,7 @@ func CitationRepairRefusalData(defects []RepairDefect) map[string]any {
 	}
 	data := OffenderHintData(offenders)
 	data[citationRepairKeyField] = strings.Join(keys, ",")
+	data["narrative_changed"] = slices.ContainsFunc(defects, func(d RepairDefect) bool { return d.Reason == RepairNarrativeChange })
 	return data
 }
 

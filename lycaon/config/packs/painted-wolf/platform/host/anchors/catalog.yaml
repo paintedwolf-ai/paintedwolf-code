@@ -323,6 +323,11 @@ anchors:
         retained_document: { type: string }
         document_citation_targets: { type: "object[]" }
         repair_targets: { type: "object[]" }
+        citation_directive: { type: string }
+        link_directive: { type: string }
+        link_directive_url: { type: string }
+        narrative_changed: { type: bool }
+        retained_answer_cut: { type: bool }
         repair_observations: { type: string }
         offenders_sample: { type: string }
         observed_handles_sample: { type: string }

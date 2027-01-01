@@ -123,7 +123,7 @@ func applyRetainedRepair(next CloseoutDraft, document *WorkflowRunReportDocument
 		}
 	// What counts as a citation depends on what was observed, and that may have grown
 	// since the draft was kept, so both texts are read by the same facts.
-	case narrative == citationmd.Narrative(ParseCloseoutDraft(base.Synthesis, opts).Parsed):
+	case citationmd.SameNarrative(ParseCloseoutDraft(base.Synthesis, opts).Parsed, next.Parsed):
 		kept := base.Document
 		base = withRetainedDirectives(next, base, opts)
 		base.Document = kept
@@ -237,7 +237,7 @@ func repairText(doc citationmd.Document, occurrence DraftOccurrence, repair cita
 			return citationmd.LabelWithCitation(doc, occurrence.Occurrence, *repair.Citation), true
 		}
 		return citationmd.RetargetWorkspaceLink(doc, occurrence.Occurrence, *repair.Citation), true
-	case citationmd.KindArtifact, citationmd.KindRepair:
+	case citationmd.KindArtifact, citationmd.KindRepair, citationmd.KindReaderAddress:
 	}
 	return "", false
 }

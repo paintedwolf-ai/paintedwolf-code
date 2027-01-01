@@ -103,7 +103,7 @@ func AuditMidTurnNote(in MidTurnNoteInput) MidTurnNoteAudit {
 		if len(draft.CitedEvidence) == 0 && !CloseoutLedgerHasCitableEvidence(in.Evidence) {
 			return audit.withhold(policycode.MidTurnNoteUrlOnlyUnground.String(), OffenderHintData(unresolved))
 		}
-		out := audit.withhold(policycode.MidTurnNoteHandleUnground.String(), midTurnHandleData(GroundingHintData(unresolved, in.Evidence.Ledger), in.RecentHandles))
+		out := audit.withhold(policycode.MidTurnNoteHandleUnground.String(), midTurnHandleData(draftHintData(unresolved, in.Evidence.Ledger), in.RecentHandles))
 		out.Offenders = append([]string(nil), unresolved...)
 		return out
 	}
@@ -113,7 +113,7 @@ func AuditMidTurnNote(in MidTurnNoteInput) MidTurnNoteAudit {
 		_, attached = in.Received.BindCurrentSample(CoordinatorCompletionReport{}, in.Roots)
 	}
 	if !cited && in.CitationsRequired && len(attached.CitedEvidence) == 0 && len(attached.CitedURLs) == 0 {
-		return audit.withhold(policycode.MidTurnNoteUngrounded.String(), midTurnHandleData(GroundingHintData(nil, in.Evidence.Ledger), in.RecentHandles))
+		return audit.withhold(policycode.MidTurnNoteUngrounded.String(), midTurnHandleData(draftHintData(nil, in.Evidence.Ledger), in.RecentHandles))
 	}
 	content := strings.TrimSpace(PresentCloseoutMarkdown(draft, resolved))
 	if content == "" && len(draft.ArtifactIDs) == 0 {
@@ -155,7 +155,7 @@ func midTurnCitationCount(doc citationmd.Document) int {
 		switch occurrence.Kind {
 		case citationmd.KindCitation, citationmd.KindWorkspaceLink, citationmd.KindWebLink:
 			count++
-		case citationmd.KindArtifact, citationmd.KindRepair:
+		case citationmd.KindArtifact, citationmd.KindRepair, citationmd.KindReaderAddress:
 		}
 	}
 	return count
@@ -179,7 +179,7 @@ func midTurnSyntaxOffenders(draft CloseoutDraft) []string {
 // midTurnStructuralOptions parse text with no ledger at hand: registered handle
 // kinds are attempts, as in the audit, and bare paths stay prose.
 func midTurnStructuralOptions() citationmd.Options {
-	return citationmd.Options{KnownHandleKind: KnownEvidenceKind(evidence.Ledger{})}
+	return citationmd.Options{KnownHandleKind: KnownEvidenceKind(evidence.Ledger{}), ReaderAddress: namesThisMachine}
 }
 
 // MidTurnTextHasSpeech reports whether text says anything once markers and
