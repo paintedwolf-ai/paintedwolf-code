@@ -68,8 +68,8 @@ const (
 	QueryOccurrenceShape QueryRefusal = "occurrence_shape"
 	// QueryOrderSensitive is a value that depends on which row is read first.
 	QueryOrderSensitive QueryRefusal = "order_sensitive"
-	// QuerySubqueryRows is a nested SELECT used as one value that can have several
-	// rows.
+	// QuerySubqueryRows is a nested SELECT used as one value whose first row is
+	// not certain.
 	QuerySubqueryRows QueryRefusal = "subquery_rows"
 	// QueryUnreadRows is a statement in a form that the host cannot check for the
 	// order of its rows.
