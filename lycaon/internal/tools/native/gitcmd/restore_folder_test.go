@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,11 +38,12 @@ func TestRestoringAFileOverAFolderShowsWhatTheFolderHolds(t *testing.T) {
 	t.Parallel()
 	for _, args := range placeForms {
 		for _, recorded := range []bool{false, true} {
+			// An index that holds the folder has no file to restore.
+			if recorded && !slices.Contains(args, "old") {
+				continue
+			}
 			t.Run(fmt.Sprintf("%s|recorded %v", strings.Join(args, " "), recorded), func(t *testing.T) {
 				t.Parallel()
-				if recorded && args[len(args)-2] != "old" && args[len(args)-2] != "--" && args[len(args)-2] != "-W" {
-					t.Skip("the index holds the folder, so it has no file to restore")
-				}
 				setup := func() *harness {
 					h := placeHarness(t)
 					h.write("place/deep/known.txt", "known\n")
@@ -55,9 +57,7 @@ func TestRestoringAFileOverAFolderShowsWhatTheFolderHolds(t *testing.T) {
 					return h
 				}
 				want, got := setup(), setup()
-				if _, stderr, code := want.direct(want.root, args...); code != 0 {
-					t.Skipf("Git refuses this too: %s", stderr)
-				}
+				want.git(args...)
 				shown := map[string]string{}
 				got.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
 					for _, change := range changes {
