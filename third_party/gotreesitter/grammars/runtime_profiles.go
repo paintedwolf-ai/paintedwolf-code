@@ -309,7 +309,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// converged-path split mechanism itself needs its own repair lane
 	// before this grant is reconsidered.
 	"kotlin": {
-		blobSHA256:                     mustRuntimeProfileSHA256("889f80a89627e413b5f80b71fb6d445ceaa4b8ec474637cec791c2f317eecd6a"),
+		blobSHA256:                     mustRuntimeProfileSHA256("0c9fbaea785f1b41f552ce9efee9d7fdc270233e6c8d8dda953b1ccf0d3d2de5"),
 		externalScannerFullParseRetry:  gotreesitter.ExternalScannerFullParseRetrySkipRepeat,
 		nativeResultCompatibility:      gotreesitter.ResultCompatibilityNativeCollapsedChildren,
 		compactPrimaryAcceptDerivation: true,
