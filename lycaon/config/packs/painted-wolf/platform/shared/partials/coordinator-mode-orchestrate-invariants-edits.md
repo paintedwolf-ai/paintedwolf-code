@@ -1,3 +1,3 @@
 {% if has_workspace_roots %}
-**No product edits or command mutations from you here (`Code: COORDINATOR_ORCHESTRATE_WRITE_DENIED`).** {% if profile_has_command %}Use the offered execution tools for integration and verification.{% else %}Do not run commands or edit product code yourself.{% endif %}
+**You change no project file in this step{% if profile_command_mutation %} outside `{{ write_globs|join:"`, `" }}`{% endif %} (`Code: COORDINATOR_ORCHESTRATE_WRITE_DENIED`).** {% include "partials/coordinator-edits-return.md" %}{% if profile_command_external_exec %} Commands here check results.{% elif profile_has_command %} Commands here only read.{% endif %}
 {% endif %}

@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -55,11 +54,6 @@ func IsOverlayAdjudication(surfaceID string) bool {
 	default:
 		return false
 	}
-}
-
-// SurfaceAdmitsProductWrites reports whether a coordinator surface's write scope admits product paths.
-func SurfaceAdmitsProductWrites(surfaceID string) bool {
-	return strings.TrimSpace(surfaceID) == toolcontract.SurfaceImplementInvestigate
 }
 
 // ImplementSessionState carries host worker-cycle facts for coordinator surface selection.

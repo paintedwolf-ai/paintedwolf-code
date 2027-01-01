@@ -55,10 +55,10 @@ facts:
     states: The surface card can dispatch worker tasks.
   - name: card_may_edit
     type: bool
-    states: The surface card can reach edit tools.
+    states: This step can change project files.
   - name: card_may_run
     type: bool
-    states: The surface card can reach command mutation or terminal execution.
+    states: This step can run commands that do more than read.
   - name: card_only_tools
     type: "[]string"
     states: Surface card tool list when the surface offers a fixed read-only floor.
