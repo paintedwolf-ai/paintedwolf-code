@@ -649,7 +649,7 @@ func (h *Harness) observeFindingBreaker(ctx context.Context, cells []AuthCell, e
 		cctx := cell.Context(ctx, session)
 		tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: session}}
 		for attempt := 1; attempt <= 3; attempt++ {
-			auditErr := service.AuditFinding(cctx, "", "grep#99", tc)
+			auditErr := service.AuditFinding(cctx, "", "grep#99", false, tc)
 			tr := toolrejection.AsToolReject(auditErr)
 			if tr == nil {
 				return fmt.Errorf("finding audit attempt %d: expected tool rejection, got %w", attempt, auditErr)
