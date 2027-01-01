@@ -157,13 +157,13 @@ func renderReachBoundGuidance(
 			"level": "summary", "through_ord": 10, "summary_through_ord": 0, "unsummarized_from_ord": 1, "unsummarized_through_ord": 10,
 		}},
 		{"enrich/overlay-rebase-conflict", map[string]any{"overlay_id": "ov-1", "worker": "impl-1", "conflict_paths": []string{"a.go", "b.go"}}},
+		{guidance.UtilityWorkerReportShortenedRef, map[string]any{"chars": 348_000, "shown_chars": 131_070, "left_out_chars": 216_930, "message_id": "m-1"}},
 	}
 	for _, data := range commandOutputOmissions(readRelation) {
 		cases = append(cases, struct {
 			ref  string
 			data map[string]any
 		}{guidance.UtilityCommandOutputOmittedRef, data})
-		{guidance.UtilityWorkerReportShortenedRef, map[string]any{"chars": 348_000, "shown_chars": 131_070, "left_out_chars": 216_930, "message_id": "m-1"}},
 	}
 	for _, reason := range []string{"storage_full", "too_large", "write_failed"} {
 		cases = append(cases, struct {
