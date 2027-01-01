@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // OverlayToolDeps provides overlay merge operations.
@@ -164,7 +164,7 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		if projErr != nil {
 			return "", projErr
 		}
-		raw, err := json.Marshal(projected)
+		raw, err := literaljson.Marshal(projected)
 		if err != nil {
 			return "", err
 		}

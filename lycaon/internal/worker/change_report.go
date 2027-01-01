@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // ChangeReportDeps loads host observations for worker reports.
@@ -191,7 +191,7 @@ func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) e
 		if stop.Withdrawn {
 			result["withdrawn"] = true
 		}
-		raw, err := json.Marshal(result)
+		raw, err := literaljson.Marshal(result)
 		if err != nil {
 			return "", err
 		}
@@ -232,7 +232,7 @@ func RegisterAnswerDecisionTool(reg *tools.DefaultRegistry, deps AnswerDecisionT
 			}
 			tctx.SetDisplaySubject(subject + out.Option)
 		}
-		raw, _ := json.Marshal(map[string]any{
+		raw, _ := literaljson.Marshal(map[string]any{
 			"status":      "resumed",
 			"worker":      name,
 			"answer":      out.Option,
