@@ -603,3 +603,34 @@ func TestAnUnreadableFolderKeepsItsInterruptedStart(t *testing.T) {
 		t.Fatalf("starts left = %d", left)
 	}
 }
+
+// Content that was never kept is gone for good. The next start records the change
+// without it and lets go of the file list, rather than trying again for ever.
+func TestAnInterruptedStartWithoutItsContentIsSettledOnce(t *testing.T) {
+	ledger := openDiskLedger(t)
+	store, ctx, root := ledger.store, t.Context(), ledger.root
+	insertChat(t, store, ctx, "s1", "")
+	dir := outsideDir(t)
+	writeRootFile(t, dir, "edit.txt", "one\n")
+	writeRootFile(t, dir, "gone.txt", "one\n")
+	store.Commands.retention.files = 0
+	stopped := openOutsideWindow(t, store, ctx, root, dir)
+	writeRootFile(t, dir, "edit.txt", "two\n")
+	testutil.FailErr(t, "remove a file", os.Remove(filepath.Join(dir, "gone.txt")))
+
+	restarted := New(ledger.sqlDB, ledger.contentDir, Timing{})
+	testutil.FailErr(t, "record the change", restarted.Commands.RecordInterruptedFolders(ctx))
+	if left := heldStarts(t, restarted, ctx, stopped.ID); left != 0 {
+		t.Fatalf("starts left = %d", left)
+	}
+	effects := newestEffects(t, restarted, ctx)
+	for _, name := range []string{"edit.txt", "gone.txt"} {
+		rel := outsideRel(t, filepath.Join(dir, name))
+		wantOutsideEffect(t, effects, rel)
+		comparison, err := restarted.Comparisons.CompareEffect(ctx, "p1", effects[rel].ID)
+		testutil.FailErr(t, "compare "+name, err)
+		if before := comparison.Before; before.Content != "" || before.Availability == api.SourceContentAvailabilityAvailable {
+			t.Errorf("%s before the command = %+v, want content that is not available", name, before)
+		}
+	}
+}

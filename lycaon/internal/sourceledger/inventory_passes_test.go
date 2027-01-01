@@ -114,8 +114,8 @@ func TestHeadMovedSincePassComparesTheCheckoutsOwnPosition(t *testing.T) {
 	}
 }
 
-// A file that is written without pause keeps every pass inexact. News about
-// other branches must not answer that with one pass after another.
+// A file that is written without pause keeps every pass inexact. That alone must
+// not make each notice start another one.
 func TestHeadMovedSincePassAfterAFileThatNeverRests(t *testing.T) {
 	st, ctx, root := openLedgerOnDisk(t)
 	position := gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: "aaa", HeadRef: "main"}
