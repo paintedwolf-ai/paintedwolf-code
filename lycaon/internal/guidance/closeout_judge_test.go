@@ -84,28 +84,35 @@ func TestTheHostNarrowsOnlyWithinTheCitedSource(t *testing.T) {
 	}
 }
 
-// readOf is one numbered line that a session read from its copy of src/board.go.
-func readOf(session string, ordinal, line int, revision, text string) (string, evidence.Record) {
+// readOf is one line that a session read from its copy of src/board.go, printed with
+// its number or, as sed does, without.
+func readOf(session string, ordinal, line int, revision, text string, numbered bool) (string, evidence.Record) {
+	if numbered {
+		text = fmt.Sprintf("%d\t%s", line, text)
+	}
 	return session, evidence.Record{
 		Handle: evidence.FormatHandle("read", ordinal), Kind: "read", Shape: evidence.ShapeFileRegion, Path: "src/board.go",
-		Body: []string{fmt.Sprintf("%d\t%s", line, text)}, LineRanges: []evidence.LineRange{{Start: line, End: line}},
-		SourceDelivery: &evidence.SourceDelivery{ResponseID: "response", DeliveryID: "delivery", Source: toolcontract.SourcePin{SourceID: session + "/src/board.go", Revision: revision}, StartLine: line, EndLine: line, LineNumbered: true},
+		Body: []string{text}, LineRanges: []evidence.LineRange{{Start: line, End: line}},
+		SourceDelivery: &evidence.SourceDelivery{ResponseID: "response", DeliveryID: "delivery", Source: toolcontract.SourcePin{SourceID: session + "/src/board.go", Revision: revision}, StartLine: line, EndLine: line, LineNumbered: numbered},
 	}
 }
 
 // A file can be read before and after a change, and by a worker in its own copy. A
-// citation of a line that any of them observed is settled, and its receipt is the
-// answering session's own last reading when it has one. Whatever the host offers for
+// citation of a line that any of them showed is settled. Its receipt is a reading that
+// shows the line, the answering session's own before a worker's, and the last of those.
+// Whatever the host offers for
 // one that is not settled is settled when it is sent back, so it is never the
 // reference the host just refused.
 func TestAnObservedLineSettlesAndEveryOfferIsAccepted(t *testing.T) {
 	type reading struct {
 		session, revision, text string
 		ordinal, line           int
+		unnumbered              bool
 	}
-	before, after := reading{"", "r1", "old prompt", 1, 108}, reading{"", "r2", "new prompt", 2, 108}
-	worker, second := reading{"leg-a", "r1", "old prompt", 1, 108}, reading{"leg-b", "r3", "third prompt", 1, 108}
-	elsewhere := reading{"leg-b", "r3", "describe", 2, 40}
+	before, after := reading{"", "r1", "old prompt", 1, 108, false}, reading{"", "r2", "new prompt", 2, 108, false}
+	worker, second := reading{"leg-a", "r1", "old prompt", 1, 108, false}, reading{"leg-b", "r3", "third prompt", 1, 108, false}
+	counted := reading{"", "r2", "new prompt", 2, 108, true}
+	elsewhere := reading{"leg-b", "r3", "describe", 2, 40, false}
 	for name, tc := range map[string]struct {
 		readings []reading
 		receipt  string
@@ -114,13 +121,14 @@ func TestAnObservedLineSettlesAndEveryOfferIsAccepted(t *testing.T) {
 		"a worker's copy beside both":    {[]reading{before, after, worker}, "read#2"},
 		"the worker's copies come first": {[]reading{worker, second, before, after}, "read#2"},
 		"two workers' copies":            {[]reading{worker, second}, "leg-b:read#1"},
+		"the last one without numbers":   {[]reading{before, counted, worker}, "read#2"},
 		"another line elsewhere":         {[]reading{after, elsewhere}, "read#2"},
-		"the chat read another line":     {[]reading{worker, {"", "r1", "describe", 1, 40}}, "leg-a:read#1"},
+		"the chat read another line":     {[]reading{worker, {"", "r1", "describe", 1, 40, false}}, "leg-a:read#1"},
 		"only another line":              {[]reading{elsewhere}, ""},
 	} {
 		ledger := evidence.InitLedger()
 		for _, r := range tc.readings {
-			session, rec := readOf(r.session, r.ordinal, r.line, r.revision, r.text)
+			session, rec := readOf(r.session, r.ordinal, r.line, r.revision, r.text, !r.unnumbered)
 			evidence.MergeLedger(&ledger, evidence.NamespaceLedger(evidence.AssembleLedger([]evidence.Record{rec}), session))
 		}
 		judge := func(source string) (DraftCitationResolution, CloseoutDraft) {
@@ -128,11 +136,11 @@ func TestAnObservedLineSettlesAndEveryOfferIsAccepted(t *testing.T) {
 			return ResolveDraftCitations(evidence.CitationRoots{}, "implement_investigate", draft, CloseoutEvidence{Ledger: ledger}, nil), draft
 		}
 		for _, source := range []string{
-			"[src/board.go:108]", "[src/board.go:108](src/board.go#L108)", "[board.go:108]", "[src/board.go:107-109]", "[src/board.go:40]",
+			"[src/board.go:108]", "[src/board.go:108](src/board.go#L108)", "[src/board.go:108-108]", "[board.go:108]", "[src/board.go:107-109]", "[src/board.go:40]",
 			`[src/board.go:108 "nowhere in it"]`, "[read#1/src/board.go:109]", "[read#9/src/board.go:108]", "[src/board.go:500]",
 		} {
 			resolved, draft := judge("It starts there " + source + ".")
-			if strings.HasPrefix(source, "[src/board.go:108]") {
+			if strings.HasPrefix(source, "[src/board.go:108]") || source == "[src/board.go:108-108]" {
 				if rejected := len(resolved.Rejected()); (rejected == 0) != (tc.receipt != "") {
 					t.Errorf("%s: %s leaves %d references open", name, source, rejected)
 				} else if rejected == 0 && resolved.Occurrences[0].Resolution.Handle != tc.receipt {

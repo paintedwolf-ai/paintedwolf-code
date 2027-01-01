@@ -1,7 +1,6 @@
 package evidence
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -171,50 +170,51 @@ func NormalizeResolvePath(roots CitationRoots, raw string) string {
 	return CustodyKey(roots, token)
 }
 
-// showsLine reports whether a record holds the text of the cited line, or any text
-// when no line is cited.
-func showsLine(rec Record, claimPath string, line int) bool {
+// placeSupport ranks how a record stands behind a cited place: 2 when it holds the
+// text there, 1 when it changed the file without reporting lines, 0 when it says
+// nothing about the place.
+func placeSupport(rec Record, path string, line int) int {
 	if line <= 0 {
-		return len(rec.Body) > 0
+		return min(len(rec.Body), 1)
 	}
-	if _, ok := lineContentIndex(rec, claimPath)[line]; ok {
-		return true
+	switch CoordinateSupport(rec, path, line, line) {
+	case CoordinateObserved, CoordinateDelivered:
+		return 2
+	case CoordinateOnMutatedPath:
+		return 1
+	default:
+		return 0
 	}
-	if len(rec.LineRanges) != 1 {
-		return false
-	}
-	index := line - rec.LineRanges[0].Start
-	return index >= 0 && index < len(rec.Body)
 }
 
 // matchedHandleForPath is the record behind a citation that names a place in a file.
-// Several current records can hold that place with different text, because the file
-// changed between them or a worker read its own copy. Each observed it, so the
-// citation stands, on a reading by this session before one by a worker, and on the
-// last of those.
+// Several current records can match it, even with different text at that place,
+// because the file changed between them or a worker read its own copy. The citation
+// stands on the one that says most about the place: a reading that shows the line,
+// then a change of the file, then any other match. Among equals this session's own
+// comes before a worker's, and the last before an earlier one.
 func matchedHandleForPath(ev Ledger, path string, line int, excerpt string, handleHint string) string {
-	matches := func(handle string) bool { return ExcerptMatchesHandle(ev, handle, path, line, excerpt) }
-	if handleHint != "" && matches(handleHint) {
+	if handleHint != "" && ExcerptMatchesHandle(ev, handleHint, path, line, excerpt) {
 		return handleHint
 	}
 	handles := ev.byPathOrder[path]
 	if len(handles) == 0 {
 		handles = ev.ByPath[path]
 	}
-	best, byWorker := "", false
-	for _, handle := range slices.Backward(handles) {
-		if best != "" && (!byWorker || IsLegNamespacedHandle(handle)) || !matches(handle) || !showsLine(ev.Handles[handle], path, line) {
+	best, bestRank := "", -1
+	for _, handle := range handles {
+		if !ExcerptMatchesHandle(ev, handle, path, line, excerpt) {
 			continue
 		}
-		best, byWorker = handle, IsLegNamespacedHandle(handle)
+		rank := 2 * placeSupport(ev.Handles[handle], path, line)
+		if !IsLegNamespacedHandle(handle) {
+			rank++
+		}
+		if rank >= bestRank {
+			best, bestRank = handle, rank
+		}
 	}
-	if best != "" {
-		return best
-	}
-	if i := slices.IndexFunc(ev.ByPath[path], matches); i >= 0 {
-		return ev.ByPath[path][i]
-	}
-	return ""
+	return best
 }
 
 func excerptMatchesOtherPath(ev Ledger, citedPath string, line int, excerpt string) bool {
