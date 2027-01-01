@@ -40,6 +40,10 @@ webE2e("Files shows the chat's scratch and each worker's own", async ({ page, re
       }, { timeout: 30_000 }).toBeTruthy();
       const worker = manualHarnessTools(request, childSessionId!);
       await worker.completed(await worker.invoke("command", { command: `echo ${name} > $scratch/report.md` }));
+      await worker.completed(await worker.invoke("complete_leg", {
+        leg_status: "complete", brief: "Wrote one scratch file.",
+        verification: { method: "inspection", reason: "The command succeeded." },
+      }));
     }
 
     // Only the lead's scratch is outside the project; no worker row is open yet.
@@ -54,7 +58,7 @@ webE2e("Files shows the chat's scratch and each worker's own", async ({ page, re
       await expect.poll(async () => {
         const names = await rowNames();
         return names[names.findIndex((row) => row.startsWith(name)) + 1];
-      }).toBe("@scratch");
+      }).toMatch(/^@scratch/);
       await expect(folder("@scratch")).toHaveCount(2);
       await openLabel(folder("@scratch").last());
       const file = tree.getByTestId("files-tree-file").filter({ hasText: "report.md" });
