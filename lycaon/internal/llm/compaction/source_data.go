@@ -154,7 +154,11 @@ func formatExecutionPayload(exec *messageview.ContinuationExecution) string {
 	appendField("receipt_id", exec.ReceiptID)
 	appendField("outcome", exec.Outcome)
 	appendField("status", exec.Status)
-	fmt.Fprintf(&b, " invoked=%t", exec.Invoked)
+	if exec.Invoked == nil {
+		b.WriteString(" invoked=unknown")
+	} else {
+		fmt.Fprintf(&b, " invoked=%t", *exec.Invoked)
+	}
 	appendField("source_revision", exec.SourceRevision)
 	appendField("source_verdict", exec.SourceVerdict)
 	appendField("process_handle", exec.ProcessHandle)

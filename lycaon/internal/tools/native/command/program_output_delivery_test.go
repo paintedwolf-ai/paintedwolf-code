@@ -373,7 +373,7 @@ func TestCommandEffectsEndToEndSessionFolderAmbiguityTrimmedFailureAndUncertain(
 				ToolCallID: callID,
 				Content:    string(raw),
 				Outcome:    api.ToolResultOutcomeCompleted,
-				Invocation: &api.InvocationReceipt{ID: "inv-" + callID, Tool: "command", ToolCallID: callID, Invoked: true},
+				Invocation: &api.InvocationReceipt{ID: "inv-" + callID, Tool: "command", ToolCallID: callID, Invoked: new(true)},
 				CommandProgram: &api.CommandProgramReceipt{
 					ID:              progID,
 					ParentReceiptID: "inv-" + callID,

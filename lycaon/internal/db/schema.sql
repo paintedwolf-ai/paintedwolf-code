@@ -1944,7 +1944,7 @@ CREATE TABLE IF NOT EXISTS invocation_receipts (
         'running', 'completed', 'rejected', 'error', 'interrupted'
         -- codegen:InvocationStatus:end
     )),
-    invoked INTEGER NOT NULL DEFAULT 0 CHECK (invoked IN (0,1)),
+    invoked INTEGER CHECK (invoked IN (0,1)),
     evidence_kind TEXT NOT NULL DEFAULT '',
     evidence_ref TEXT NOT NULL DEFAULT '',
     owner_ref TEXT NOT NULL DEFAULT '',

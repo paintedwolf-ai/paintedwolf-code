@@ -828,6 +828,39 @@ type Invocation struct {
 	ContractDigest       string
 	Contract             toolcontract.Contract
 	DeferredManagedWrite *FileSecretWriteRequest
+	// markStarted records on the receipt that the call reaches its handler.
+	markStarted func(context.Context) error
+}
+
+// StartMarker records that a begun receipt's call is being handed to its tool.
+type StartMarker interface {
+	MarkStarted(ctx context.Context, id string) error
+}
+
+// RecordedInvocation binds a begun receipt to its call. The registry marks the
+// receipt before the handler runs, so a receipt without the mark proves that
+// the tool did not run.
+func RecordedInvocation(
+	receipt *api.InvocationReceipt, marker StartMarker,
+	projectID, sessionID, messageID, toolCallID, toolName, argsDigest string,
+	contract toolcontract.Contract,
+) Invocation {
+	inv := Invocation{
+		ProjectID: projectID, SessionID: sessionID, MessageID: messageID,
+		ToolCallID: toolCallID, ToolName: toolName, ArgsDigest: argsDigest,
+		ContractDigest: contract.Digest(), Contract: contract,
+	}
+	if receipt == nil {
+		return inv
+	}
+	inv.ID = receipt.ID
+	inv.markStarted = func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return marker.MarkStarted(context.WithoutCancel(ctx), receipt.ID)
+	}
+	return inv
 }
 
 // Definition is one atomically published registry entry.

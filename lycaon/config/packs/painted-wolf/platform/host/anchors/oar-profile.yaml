@@ -661,6 +661,18 @@ host_facts:
    type: (string) -> int
  - name: paintedwolf.tool_arg_bool
    type: (string) -> bool
+ - name: paintedwolf.call_did_not_run
+   type: bool
+   observation: True when an interrupted tool call never reached its tool.
+   diagnostic: true
+ - name: paintedwolf.call_result_lost
+   type: bool
+   observation: True when an interrupted tool call ran and its result was not kept.
+   diagnostic: true
+ - name: paintedwolf.call_run_unknown
+   type: bool
+   observation: True when the host does not know whether an interrupted tool call ran.
+   diagnostic: true
  - name: paintedwolf.changes_conflicted
    type: list<string>
    diagnostic: true

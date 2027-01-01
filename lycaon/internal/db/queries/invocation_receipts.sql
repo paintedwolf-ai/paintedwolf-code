@@ -5,6 +5,9 @@ INSERT INTO invocation_receipts (
     evidence_policy, recovery_policy, status, invoked, started_at
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', 0, ?);
 
+-- name: MarkInvocationReceiptStarted :execrows
+UPDATE invocation_receipts SET invoked = NULL WHERE id = ? AND status = 'running';
+
 -- name: GetInvocationReceipt :one
 SELECT
     id, project_id, session_id, assistant_message_id, tool_call_id, tool_name,
@@ -145,11 +148,11 @@ WHERE id = ? AND status = 'running';
 -- name: InterruptRunningInvocationReceipts :execrows
 UPDATE invocation_receipts
 SET status = 'interrupted', evidence_kind = 'recovery', failure_code = 'TOOL_OWNER_INTERRUPTED',
-	failure_class = 'interrupted', failure_retryable = 1, failure_owner_ref = owner, settled_at = ?
+	failure_class = 'interrupted', failure_retryable = CASE WHEN invoked = 0 THEN 1 ELSE 0 END, failure_owner_ref = owner, settled_at = ?
 WHERE status = 'running';
 
 -- name: InterruptRunningSessionInvocationReceipts :execrows
 UPDATE invocation_receipts
 SET status = 'interrupted', evidence_kind = 'user_stop', failure_code = 'TOOL_OWNER_INTERRUPTED',
-	failure_class = 'interrupted', failure_retryable = 1, failure_owner_ref = owner, settled_at = ?
+	failure_class = 'interrupted', failure_retryable = CASE WHEN invoked = 0 THEN 1 ELSE 0 END, failure_owner_ref = owner, settled_at = ?
 WHERE session_id = ? AND status = 'running';

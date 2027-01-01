@@ -45,3 +45,33 @@ func TestProgramBootRecoverySettlesParentAndChildrenAtomically(t *testing.T) {
 		t.Fatalf("repeated interruption=%d", count)
 	}
 }
+
+// A command is safe to repeat only while nothing in it has started.
+func TestInterruptedProgramIsRepeatableOnlyBeforeItsFirstStart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reach func(*testing.T, programReceiptFixture)
+		ran   bool
+	}{
+		"nothing reached": {reach: func(*testing.T, programReceiptFixture) {}},
+		"waiting for approval": {reach: func(t *testing.T, f programReceiptFixture) {
+			child := f.childFor(t, "write")
+			testutil.FailErr(t, "hold child", f.recorder.WaitChild(t.Context(), child.Invocation().Identity.ExecutionID, "approval:1"))
+		}},
+		"started": {reach: func(t *testing.T, f programReceiptFixture) { f.start(t, f.childFor(t, "write")) }, ran: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newProgramReceiptFixture(t)
+			tc.reach(t, f)
+			_, err := f.recorder.InterruptRunningSession(t.Context(), f.session)
+			testutil.FailErr(t, "interrupt", err)
+			receipts, err := f.recorder.ListSession(t.Context(), f.session)
+			testutil.FailErr(t, "list receipts", err)
+			if len(receipts) != 1 || receipts[0].Failure == nil {
+				t.Fatalf("receipts = %+v", receipts)
+			}
+			if got := receipts[0]; got.NotInvoked() == tc.ran || (got.Invoked == nil) != tc.ran || got.Failure.Retryable == tc.ran {
+				t.Fatalf("invoked = %v, retryable = %v after %s", got.Invoked, got.Failure.Retryable, name)
+			}
+		})
+	}
+}

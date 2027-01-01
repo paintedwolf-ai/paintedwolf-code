@@ -128,7 +128,7 @@ func TestFailedEffectEvidenceRetainsOutcomeWithoutInventingFileProof(t *testing.
 		}
 		run := toolInvocation{contract: contract, hostAnswered: tc.hostAnswered,
 			facts:   guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError},
-			receipt: &api.InvocationReceipt{Invoked: tc.invoked, Status: tc.status}}
+			receipt: &api.InvocationReceipt{Invoked: new(tc.invoked), Status: tc.status}}
 		if got := toolEvidenceEligible(run, tc.tool, nil); got != tc.want {
 			t.Fatalf("case %+v: eligible=%v", tc, got)
 		}

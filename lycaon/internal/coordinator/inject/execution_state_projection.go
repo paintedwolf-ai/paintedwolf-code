@@ -30,7 +30,7 @@ const (
 // carry identity for linkage.
 type executionStateRow struct {
 	Tool, CallID, Status, ArgsDigest, Code, SourceVerdict string
-	Invoked                                               bool
+	Invoked                                               *bool
 	Path, Command, Cwd, Resolvable                        string
 	SourceRevision, SourceRootDigest                      string
 	ChecklistAfter, ToolRequestAfter                      bool
@@ -44,6 +44,10 @@ type executionStateRow struct {
 	completed, failed, check bool
 	Age                      int
 	State                    reminderState
+}
+
+func (r executionStateRow) wasInvoked() bool {
+	return r.Invoked != nil && *r.Invoked
 }
 
 // executionStateProjection is what one prompt may say about recent receipts.
@@ -72,7 +76,7 @@ func projectExecutionState(ctx context.Context, window []api.Message, declared s
 		row := newExecutionStateRow(ctx, result, ages[executionBatchID(result)], declared)
 		row.lastFileChangeSettledAt = latestFileChangeSettledAt
 		row.missingFileChangeTime = missingFileChangeTime
-		if row.completed && row.Invoked {
+		if row.completed && row.wasInvoked() {
 			notePrerequisite(operations, result.Tool)
 			if toolcontract.ChangesFiles(row.Tool) {
 				if row.settledAt.IsZero() {
@@ -84,7 +88,7 @@ func projectExecutionState(ctx context.Context, window []api.Message, declared s
 		}
 		if rejectedChange(result) {
 			operations = append(refreshedOperations(operations, row), row)
-		} else if row.completed && row.Invoked {
+		} else if row.completed && row.wasInvoked() {
 			var resolved []executionStateRow
 			operations, resolved = withoutRetiredOperations(operations, row)
 			retired = append(retired, resolved...)
@@ -141,7 +145,7 @@ func newExecutionStateRow(ctx context.Context, result *api.ToolResult, age int, 
 	if program, ok := rejectedCommandProgram(result); ok && receipt.Status == api.InvocationStatusCompleted {
 		row.Status = string(api.InvocationStatusRejected)
 		row.completed = false
-		row.Invoked = commandProgramHadEffects(program)
+		row.Invoked = new(commandProgramHadEffects(program))
 		if row.Code == "" {
 			row.Code = program.StopCode
 		}
@@ -183,7 +187,7 @@ func failedExecution(result *api.ToolResult) bool {
 	if isPollTool(result.Tool) && receipt.SourceVerdict == "" {
 		return false
 	}
-	return !receipt.Invoked || receipt.Status != api.InvocationStatusCompleted || receipt.Failure != nil || receipt.SourceVerdict == api.SourceVerdictFailed
+	return !receipt.WasInvoked() || receipt.Status != api.InvocationStatusCompleted || receipt.Failure != nil || receipt.SourceVerdict == api.SourceVerdictFailed
 }
 
 // notePrerequisite marks rows whose code names tool as the call that clears it.
@@ -274,7 +278,7 @@ func refreshedExecutions(executions []executionStateRow, repeated executionState
 }
 
 func resolvesExecution(failed, later executionStateRow) bool {
-	if later.failed || !later.completed || !later.Invoked {
+	if later.failed || !later.completed || !later.wasInvoked() {
 		return false
 	}
 	if failed.check {

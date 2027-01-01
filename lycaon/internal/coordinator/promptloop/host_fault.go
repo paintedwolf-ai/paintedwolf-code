@@ -36,12 +36,12 @@ func (e *HostFaultError) NoticeHostFault() (tool string, callRan bool) { return 
 // its outcome from the ledger. The owner's content is withheld: it has not
 // crossed the delivery policy that a recorded result crosses.
 func (l *toolBatch) settlementHostFault(tc api.ToolCall, assistantMessageID string, run toolInvocation, cause error) singleToolOutcome {
-	fault := &HostFaultError{Tool: tc.Name, CallRan: run.invoked, Cause: cause}
+	fault := &HostFaultError{Tool: tc.Name, CallRan: run.invoked || run.invokedUnknown, Cause: cause}
 	var receipt *api.InvocationReceipt
 	var refused *invocation.SettlementRefusedError
 	if errors.As(cause, &refused) && refused.Receipt != nil {
 		receipt = refused.Receipt
-		fault.CallRan = receipt.Invoked
+		fault.CallRan = !receipt.NotInvoked()
 	}
 	reject := l.Tools.toolReject(policycode.InvocationSettlementRefused, map[string]any{"tool": tc.Name})
 	// The copy renders as a refusal; the call failed rather than being refused.

@@ -175,17 +175,20 @@ func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.Un
 	rec := item.Receipt
 	var toolResult *api.ToolResult
 	if rec.Status == api.InvocationStatusInterrupted {
-		code := policycode.ToolOwnerInterrupted
-		content := code.String()
+		reject := &toolrejection.ToolReject{
+			Code: policycode.ToolOwnerInterrupted,
+			Data: map[string]any{"tool": rec.Tool, interruptedCallFact(rec): true},
+		}
 		if m.changes != nil {
 			changed, err := m.changes.InterruptedChanges(ctx, rec.Tool, item.SessionID, rec.ToolCallID)
 			if err != nil {
 				return api.Message{}, err
 			}
 			if changed != nil {
-				content, code = toolrejection.RenderReject(changed, m.rejects).Error(), changed.Code
+				reject = changed
 			}
 		}
+		content, code := toolrejection.RenderReject(reject, m.rejects).Error(), reject.Code
 		toolResult = guidance.ComposeToolResult(content, guidance.ToolResultFacts{
 			Outcome: api.ToolResultOutcomeError,
 			Codes:   []policycode.Code{code},
@@ -204,6 +207,18 @@ func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.Un
 		ToolResult: toolResult,
 		CreatedAt:  time.Now().UTC(),
 	}, nil
+}
+
+// interruptedCallFact names what the receipt knows about an interrupted call.
+func interruptedCallFact(rec api.InvocationReceipt) string {
+	switch {
+	case rec.NotInvoked():
+		return "call_did_not_run"
+	case rec.WasInvoked():
+		return "call_result_lost"
+	default:
+		return "call_run_unknown"
+	}
 }
 
 // storedCode resolves a persisted receipt's failure code against the

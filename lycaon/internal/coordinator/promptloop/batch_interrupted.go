@@ -84,15 +84,22 @@ func (l *toolBatch) invocationSettlement(
 	if program != nil && program.State == api.CommandProgramStateRejected {
 		status = api.InvocationStatusRejected
 		evidenceKind = "rejection"
-		run.invoked = run.captures.commandStarted
+		run.invoked, run.invokedUnknown = run.captures.commandStarted, false
 		run.failure = rejectionFailure(program.StopCode, "host_rejection", invocationFailureOwner(run.contract, run.captures), run.facts.FeedbackFor(l.Tools.storedCode(ctx, toolCtx.Identity.SessionID, program.StopCode)).Details)
 	} else if (program != nil && program.State == api.CommandProgramStateInterrupted) ||
 		(run.failure != nil && run.failure.Code == policycode.ToolOwnerInterrupted.String()) {
 		status = api.InvocationStatusInterrupted
 		evidenceKind = "interrupted"
-		if run.failure == nil {
-			run.failure = &api.InvocationFailure{Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted", Retryable: true, OwnerRef: invocationFailureOwner(run.contract, run.captures)}
+		if program != nil {
+			// The program's own records state whether anything in it started.
+			run.invoked, run.invokedUnknown = run.captures.commandStarted || run.captures.programProgressPublished, false
 		}
+		failure := api.InvocationFailure{Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted", OwnerRef: invocationFailureOwner(run.contract, run.captures)}
+		if run.failure != nil {
+			failure = *run.failure
+		}
+		failure.Retryable = !run.invoked && !run.invokedUnknown
+		run.failure = &failure
 	} else if !run.succeeded() {
 		status = api.InvocationStatusError
 		evidenceKind = "error"
@@ -110,6 +117,7 @@ func (l *toolBatch) invocationSettlement(
 	return run, invocation.Settlement{
 		Status:           status,
 		Invoked:          run.invoked,
+		InvokedUnknown:   run.invokedUnknown,
 		EvidenceKind:     evidenceKind,
 		Failure:          run.failure,
 		Isolation:        invocationIsolationOf(run),
