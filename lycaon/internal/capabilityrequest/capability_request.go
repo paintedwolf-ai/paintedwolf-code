@@ -270,12 +270,6 @@ func placed(value any, place func(string) (string, bool)) any {
 			out[i] = placed(entry, place)
 		}
 		return out
-	case []string:
-		out := make([]string, len(value))
-		for i, entry := range value {
-			out[i], _ = placed(entry, place).(string)
-		}
-		return out
 	}
 	return value
 }

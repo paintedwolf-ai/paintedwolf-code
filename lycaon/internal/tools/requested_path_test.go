@@ -60,7 +60,7 @@ func TestRequestedPathsAreThoseOfTheCallsFolder(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			place := func(entry string) (string, bool) { return tools.RequestedPath(tc.tc, tc.cwd, entry) }
-			for shape, value := range map[string]any{"text": tc.entry, "list": []any{tc.entry}, "strings": []string{tc.entry}} {
+			for shape, value := range map[string]any{"text": tc.entry, "list": []any{tc.entry}} {
 				for _, field := range []string{"read_path", "write_root", "socket_paths"} {
 					if field == "socket_paths" && shape == "text" {
 						continue
