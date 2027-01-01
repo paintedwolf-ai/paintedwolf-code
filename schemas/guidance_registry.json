@@ -2449,7 +2449,7 @@
     "SANDBOX_CAPABILITY_REQUEST_INVALID": {
       "category": "recoverable",
       "emit": "guard:sandbox_capability",
-      "summary": "The structured execution capability request was invalid{% if paintedwolf.rejection_reason %} — {{ paintedwolf.rejection_reason }}{% endif %}{% if paintedwolf.rejection_field %} (field {{ paintedwolf.rejection_field }}){% endif %}{% if paintedwolf.capability %} ({{ paintedwolf.capability }}){% endif %}."
+      "summary": "{% if paintedwolf.path_problem %}An entry of `{{ paintedwolf.rejection_field }}` is not a usable path{% if paintedwolf.requested_path %}: `{{ paintedwolf.requested_path }}`{% endif %}.{% else %}The structured execution capability request was invalid{% if paintedwolf.rejection_reason %} — {{ paintedwolf.rejection_reason }}{% endif %}{% if paintedwolf.rejection_field %} (field {{ paintedwolf.rejection_field }}){% endif %}{% if paintedwolf.capability %} ({{ paintedwolf.capability }}){% endif %}.{% endif %}"
     },
     "SANDBOX_CONTROL_PLANE_DENIED": {
       "branch_instruction": "Ask the person{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to export the needed content or change the app settings.",
@@ -2563,7 +2563,7 @@
     "SANDBOX_SOCKET_PATH_INVALID": {
       "category": "recoverable",
       "emit": "guard:sandbox_socket",
-      "summary": "The requested socket (`capability_request.socket_paths` or a tool's socket argument) was rejected before use because one or more paths failed host validation. Raw model paths never reach the sandbox profile."
+      "summary": "{% if paintedwolf.path_problem %}An entry of `{{ paintedwolf.rejection_field }}` is not a usable path{% if paintedwolf.requested_path %}: `{{ paintedwolf.requested_path }}`{% endif %}.{% else %}The requested socket (`capability_request.socket_paths` or a tool's socket argument) was rejected before use because one or more paths failed host validation. Raw model paths never reach the sandbox profile.{% endif %}"
     },
     "SANDBOX_SOCKET_PATH_LIMIT": {
       "branch_instruction": "Bound the actual request list without dropping required service access",
