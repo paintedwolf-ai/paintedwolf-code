@@ -66,7 +66,7 @@ webE2e("Files shows the chat's scratch and each worker's own", async ({ page, re
       await expect(page.locator(".den-files-editor__document-stage").filter({ visible: true })).toContainText(name);
       await webE2e.info().attach(name, { body: await page.screenshot(), contentType: "image/png" });
       // One worker at a time keeps each file name unique on screen.
-      await label.click();
+      await tree.getByRole("button", { name: `Collapse ${name}`, exact: true }).click();
       await expect(label).toHaveAttribute("aria-expanded", "false");
     }
   } finally {
