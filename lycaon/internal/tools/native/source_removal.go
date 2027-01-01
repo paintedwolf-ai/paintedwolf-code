@@ -3,8 +3,9 @@ package native
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"os"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/guidance"

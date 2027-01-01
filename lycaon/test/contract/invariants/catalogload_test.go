@@ -1,8 +1,9 @@
 package invariants_test
 
 import (
-	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 	"testing"
+
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/catalogload"

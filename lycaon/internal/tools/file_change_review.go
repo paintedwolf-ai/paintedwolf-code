@@ -231,12 +231,8 @@ func reviewFileChanges(ctx context.Context, tc ToolContext, changes []FileChange
 	if err := tc.checkChangeTargets(ctx, changes...); err != nil {
 		return err
 	}
-	if len(changes) > 0 {
-		changes = filterApprovedFileChanges(ctx, changes)
-		if len(changes) == 0 {
-			return nil
-		}
-	} else if !tc.Invocation.Contract.LandsWorkerFiles {
+	changes = filterApprovedFileChanges(ctx, changes)
+	if len(changes) == 0 {
 		return nil
 	}
 	if tc.Files.FileChangeReview != nil {

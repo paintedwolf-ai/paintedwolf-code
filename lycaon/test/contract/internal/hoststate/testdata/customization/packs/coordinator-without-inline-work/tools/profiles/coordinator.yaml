@@ -1,7 +1,9 @@
 id: coordinator
-description: Coordinator tools without inline commands, landing tools, questions, answers or worker instructions
+description: Coordinator tools without inline commands, landings, questions, answers or worker instructions
 command_effects: [read_only, mutation, external_exec, network_egress]
 record_write_operations:
+  - workers.insert
+  - workers.stop
   - plan.insert
   - plan.update
   - plan.remove
@@ -18,11 +20,6 @@ record_write_operations:
 tools:
   restore_version: true
   terminal_open: sticky
-  recall: sticky
-  pack_board: sticky
-  task: sticky
-  worker_cancel: sticky
-  worker_history: sticky
   web_search: sticky
   fetch_url: sticky
   skills_read: sticky

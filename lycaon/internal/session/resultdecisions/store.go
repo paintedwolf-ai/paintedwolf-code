@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/timelayout"
 )
@@ -38,6 +39,9 @@ type Request struct {
 	Resolutions  json.RawMessage `json:"resolutions,omitempty"`
 	DroppedPaths json.RawMessage `json:"dropped_paths,omitempty"`
 	Reason       string          `json:"reason,omitempty"`
+	// Files are the files for which the coordinator wrote text, as they would
+	// land when it asked.
+	Files []recordcommits.ActFile `json:"files,omitempty"`
 }
 
 // Decision is one attempt.

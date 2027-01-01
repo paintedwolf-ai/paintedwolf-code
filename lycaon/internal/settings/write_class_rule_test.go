@@ -26,11 +26,6 @@ func TestWriteClassRuleFollowsTheCall(t *testing.T) {
 			t.Errorf("%s with %s did not match write", tool, arg)
 		}
 	}
-	for _, tool := range cfg.FileChanges.LandsWorkerFiles {
-		if !matches(tool, nil) {
-			t.Errorf("%s did not match write", tool)
-		}
-	}
 	for _, tool := range cfg.MutatesContent {
 		if !matches(tool, nil) {
 			t.Errorf("%s did not match write", tool)

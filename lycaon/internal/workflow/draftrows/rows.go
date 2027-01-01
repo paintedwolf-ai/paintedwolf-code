@@ -35,6 +35,8 @@ func refusal(r recordrelations.WriteRequest, err error) error {
 			}
 		}
 		return refuse(r, "invalid", map[string]any{"composition_problems": problems})
+	case errors.Is(err, composition.ErrManifestMoved):
+		return refuse(r, "file_changed", nil)
 	case errors.Is(err, drafts.ErrNotFound):
 		return refuse(r, "not_composed", nil)
 	case errors.Is(err, workflowdef.ErrUnknownWorkflow):

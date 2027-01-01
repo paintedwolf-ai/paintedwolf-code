@@ -390,7 +390,7 @@ func (s *Service) SupersedeSettledWorkflowWorkerTx(
 // under none when no run is active; the active phase decides between several.
 // Refused, each with its own reason: a Blueprint worker that already ran,
 // whose next round is started by an instruction; a Blueprint worker planned
-// under another run, which plan_from_blueprint moves to this one; and a work
+// under another run, which a blueprint_plans row moves to this one; and a work
 // ID that still names several workers.
 func (s *Service) findPlannedWorker(ctx context.Context, actor workerrecords.Actor, workID string) (workerrecords.Worker, bool, error) {
 	if workID == "" {

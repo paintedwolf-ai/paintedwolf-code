@@ -19,7 +19,16 @@ const (
 	TierIrreversible ApprovalTier = "irreversible"
 )
 
+// validTiers are in order, the hardest to undo last.
 var validTiers = []ApprovalTier{TierReversible, TierRecoverable, TierIrreversible}
+
+// Harder returns the one of two tiers that is harder to undo.
+func (t ApprovalTier) Harder(other ApprovalTier) ApprovalTier {
+	if slices.Index(validTiers, other) > slices.Index(validTiers, t) {
+		return other
+	}
+	return t
+}
 
 // RowApproval is what the approval gate and its card know an operation as:
 // either how the act is judged and shown, or why no rule can be about it.
