@@ -15,7 +15,7 @@ what: '{{ tool }} was asked for a part of {% if paintedwolf.path %}{{ paintedwol
 cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }} {% endif %}A crop must lie inside the video{% if paintedwolf.width %}''s {{ paintedwolf.width }}x{{ paintedwolf.height }} pixels{% endif %}, and start_ms must come before the end of the video.'
 why: Every frame in a view comes from a moment and region that exist in the recording.
 fix: Read duration_ms, width, and height from the attachment's fence or an earlier view, and keep the request inside them.
-instead: Branch on Code VIDEO_WINDOW_INVALID; correct the times, window, or crop
+instead: Correct the times, window, or crop
 x-paintedwolf-reasons:
   fact: paintedwolf.rejection_reason
   values: [crop_outside_video, window_outside_video]

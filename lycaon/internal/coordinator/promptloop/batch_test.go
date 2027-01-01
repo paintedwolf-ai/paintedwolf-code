@@ -61,31 +61,6 @@ func TestReorderToolBatchExecutionRunsTerminalCallsLast(t *testing.T) {
 	}
 }
 
-func TestPartitionToolBatchRuns_sameToolIsolatedFromReads(t *testing.T) {
-	reg := batchTestRegistry(t, "read", "grep")
-	testutil.FailErr(t, "register same_only", reg.RegisterDefinition(tools.Definition{
-		Meta:     tools.ToolMeta{Name: "same_only", ArgsSchema: map[string]any{"type": "object"}},
-		Contract: toolcontract.Contract{Owner: "test", Batch: toolcontract.BatchSameTool, BatchConcurrencyLimit: 4},
-		Handler:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil },
-	}))
-	calls := []api.ToolCall{
-		{Name: "read", Args: map[string]any{"path": "a.go"}},
-		{Name: "grep", Args: map[string]any{"pattern": "foo"}},
-		{Name: "same_only", Args: map[string]any{"path": "pkg/"}},
-		{Name: "same_only", Args: map[string]any{"path": "README.md"}},
-	}
-	runs := partitionToolBatchRuns(reg, calls)
-	if len(runs) != 2 {
-		t.Fatalf("runs = %d want 2 (%v)", len(runs), runs)
-	}
-	if !slices.Equal(toolCallNames(runs[0]), []string{"read", "grep"}) {
-		t.Fatalf("run0 = %v want [read grep]", toolCallNames(runs[0]))
-	}
-	if !slices.Equal(toolCallNames(runs[1]), []string{"same_only", "same_only"}) {
-		t.Fatalf("run1 = %v want [same_only same_only]", toolCallNames(runs[1]))
-	}
-}
-
 func TestConcurrentRunLimit_readGrepUncapped(t *testing.T) {
 	reg := batchTestRegistry(t, "read", "grep")
 	if got := concurrentRunLimit(reg, []api.ToolCall{{Name: "read"}, {Name: "grep"}}); got != spawn.MaxConcurrentToolCalls {
@@ -118,32 +93,18 @@ func TestConcurrentRunLimitUsesTightestContract(t *testing.T) {
 	}
 }
 
-func TestPartitionToolBatchRuns_webResearchRequiresExplicitOptIn(t *testing.T) {
-	reg := batchTestRegistry(t, "web_search", "fetch_url")
-	serial := []api.ToolCall{
-		{Name: "web_search", Args: map[string]any{"query": "one"}},
-		{Name: "web_search", Args: map[string]any{"query": "two"}},
-	}
-	if runs := partitionToolBatchRuns(reg, serial); len(runs) != 2 {
-		t.Fatalf("serial runs = %v want two singleton runs", runs)
-	}
-	parallel := []api.ToolCall{
-		{Name: "web_search", Args: map[string]any{"query": "one", "parallel": true}},
-		{Name: "web_search", Args: map[string]any{"query": "two", "parallel": true}},
-	}
-	runs := partitionToolBatchRuns(reg, parallel)
-	if len(runs) != 1 || len(runs[0]) != 2 {
-		t.Fatalf("parallel runs = %v want one two-call run", runs)
+// Calls of one response cannot read each other's results, so reads of the web
+// run together with any other reads.
+func TestPartitionToolBatchRunsReadsTheWebTogether(t *testing.T) {
+	reg := batchTestRegistry(t, "web_search", "fetch_url", "read", "write")
+	runs := partitionToolBatchRuns(reg, []api.ToolCall{
+		{Name: "web_search"}, {Name: "web_search"}, {Name: "fetch_url"}, {Name: "read"}, {Name: "write"},
+	})
+	if len(runs) != 2 || len(runs[0]) != 4 {
+		t.Fatalf("runs = %v, want the four reads together", runs)
 	}
 	if got := concurrentRunLimit(reg, runs[0]); got != 4 {
-		t.Fatalf("web_search concurrency = %d want 4", got)
-	}
-	fetches := []api.ToolCall{
-		{Name: "fetch_url", Args: map[string]any{"url": "https://example.test/a", "parallel": true}},
-		{Name: "fetch_url", Args: map[string]any{"url": "https://example.test/b", "parallel": true}},
-	}
-	if runs := partitionToolBatchRuns(reg, fetches); len(runs) != 1 {
-		t.Fatalf("independent fetch runs = %v want one parallel run", runs)
+		t.Fatalf("concurrency = %d, want 4", got)
 	}
 }
 

@@ -13,7 +13,7 @@ what: '[HOST: MESSAGE WITHHELD FROM USER] The update used {{ paintedwolf.offende
 cause: 'A bare artifact id in Markdown image syntax is not resolved and renders as a broken image.'
 why: 'Unpublished draft: the user has not received this text as an assistant update. The tools in this response already ran and their results appear above; do not re-run them.'
 fix: 'Present an observed image with [artifact:<uuid>] instead. Continue from the tool results above without re-running completed tool calls. Publish a brief update with valid inline citations, or include the relevant explanation in your final reply.'
-instead: 'Branch on Code MID_TURN_NOTE_MARKDOWN_EMBED; continue from the tool results above and use the artifact directive'
+instead: 'Continue from the tool results above and use the artifact directive'
 x-paintedwolf-scenarios:
   - id: default
     vars:

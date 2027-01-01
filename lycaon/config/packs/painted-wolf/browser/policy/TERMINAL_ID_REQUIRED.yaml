@@ -15,7 +15,7 @@ what: id was missing or empty.
 cause: Handle tools operate on an existing terminal_open id only.
 why: Without an id the host cannot address a pty process.
 fix: Pass id from a prior terminal_open result.
-instead: Branch on Code TERMINAL_ID_REQUIRED; pass id from terminal_open
+instead: Pass id from terminal_open
 x-paintedwolf-scenarios:
   - id: default
     vars:

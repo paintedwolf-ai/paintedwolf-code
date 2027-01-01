@@ -110,7 +110,7 @@ func TestReadFetchCacheTTLExpiry(t *testing.T) {
 func TestEvictFetchCacheBoundsSize(t *testing.T) {
 	testutil.IsolateHome(t)
 	dir, _ := fetchCacheDir()
-	big := strings.Repeat("x", 1<<20)
+	big := strings.Repeat("x", 16<<20)
 	for i := 0; i < (fetchCacheMaxBytes/len(big))+8; i++ {
 		url := "https://example.com/page" + strings.Repeat("z", i+1)
 		if err := WriteFetchCache(url, FetchCacheEntry{URL: url, Status: 200, Body: big, Ext: "txt"}); err != nil {

@@ -94,7 +94,7 @@ func TestCompactionSyncPathAvoidsSummarizer(t *testing.T) {
 	release := holdCompaction(t, m, sess.ID)
 	rows, err := st.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "read history", err)
-	_, _, err = m.Fit(t.Context(), sess, rows, "")
+	_, _, err = m.Fit(t.Context(), sess, rows)
 	testutil.FailErr(t, "fit request", err)
 	if got := summarizer.calls.Load(); got != 0 {
 		t.Errorf("request fit called the summarizer %d times", got)

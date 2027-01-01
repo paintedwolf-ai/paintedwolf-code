@@ -50,9 +50,6 @@ var agentLoadedCases = []agentLoadedCase{
 	{agent: "security-reviewer", loaded: []string{"scan_query", "scan_summary"}},
 	{agent: "security-reviewer", loaded: []string{"scan_list", "scan_summary"}},
 	{agent: "security-reviewer", loaded: []string{"scan_list", "scan_query"}},
-	// tool-turn-batch guards on web_search or fetch_url.
-	{agent: "implementer", loaded: []string{"fetch_url"}},
-	{agent: "implementer", loaded: []string{"web_search"}},
 }
 
 const projectAgentsProjectID = "ct09-project"

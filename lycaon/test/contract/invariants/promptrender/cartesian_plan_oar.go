@@ -29,9 +29,10 @@ func runPlanOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []
 		})
 	}
 	return runCellSweeps(ctx, cells, sum, func(ctx context.Context, _ int, cell oarproducers.AuthCell, sum *CartesianSummary) error {
+		recipient := cell.RefusalRecipient()
 		texts := map[string]string{}
-		for _, stop := range stops {
-			obs := h.ObserveRejectedTool(ctx, cell, toolcontract.ToolUpdateProgress, map[string]any{}, &stop)
+		for i, stop := range stops {
+			obs := h.ObserveRejectedToolOnce(ctx, cell, recipient, fmt.Sprintf("plan/%d", i), toolcontract.ToolUpdateProgress, map[string]any{}, &stop)
 			label := fmt.Sprintf("plan/%s/%v/%s", stop.Code, stop.Data, cell.Label)
 			if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != stop.Code.String() || obs.Historical == "" {
 				return fmt.Errorf("%s: unexpected refusal delivery %+v", label, obs)

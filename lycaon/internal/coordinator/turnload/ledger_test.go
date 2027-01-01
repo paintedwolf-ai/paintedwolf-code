@@ -353,9 +353,7 @@ func TestRestoreOfferOrderPreservesRecordedAndAdoptsPresentWhenUnrecorded(t *tes
 		l.Activate("s1", []string{"zeta"}, "need zeta")
 		// Record an explicit prior offer order where joined tool zeta precedes alpha.
 		wantBefore := []string{"beta", "delta", "zeta", "alpha"}
-		if got := l.OfferOrder("s1", wantBefore); !slices.Equal(got, wantBefore) {
-			t.Fatalf("pre-restart OfferOrder = %v, want %v", got, wantBefore)
-		}
+		l.RecordOffered("s1", wantBefore)
 
 		recorded := l.Standing("s1")
 		if !slices.Equal(recorded.Offered, wantBefore) {
@@ -389,7 +387,8 @@ func TestRestoreOfferOrderPreservesRecordedAndAdoptsPresentWhenUnrecorded(t *tes
 		if got := restarted.OfferOrder("s1", present); !slices.Equal(got, present) {
 			t.Fatalf("first OfferOrder after unrecorded restore = %v, want %v", got, present)
 		}
-		// Subsequent turns preserve that recorded order.
+		// Subsequent turns preserve the order that was sent.
+		restarted.RecordOffered("s1", present)
 		next := restarted.OfferOrder("s1", []string{"alpha", "beta", "delta", "omega", "zeta"})
 		wantNext := []string{"beta", "delta", "alpha", "zeta", "omega"}
 		if !slices.Equal(next, wantNext) {
@@ -403,8 +402,11 @@ func TestRestoreOfferOrderPreservesRecordedAndAdoptsPresentWhenUnrecorded(t *tes
 func TestNextTurnKeepsTheOrderLastOffered(t *testing.T) {
 	l := NewLedger()
 	receipt := l.Standing("s1")
-	sent := l.OfferOrder("s1", []string{"zeta", "alpha"})
+	sent := []string{"zeta", "alpha"}
+	l.RecordOffered("s1", sent)
 	l.Restore("s1", receipt, nil)
+	// A plan that is only projected, here without zeta, moves nothing.
+	l.OfferOrder("s1", []string{"alpha"})
 	if got := l.OfferOrder("s1", []string{"alpha", "beta", "zeta"}); !slices.Equal(got, append(sent, "beta")) {
 		t.Fatalf("next turn's order = %v, want %v and then beta", got, sent)
 	}

@@ -11,7 +11,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -202,7 +201,6 @@ func (c *pathCache[T]) get(key string, load func(string) (T, error)) (T, error) 
 var (
 	personaContractCache pathCache[*PersonaContract]
 	toolSchemaCache      pathCache[*toolschema.Config]
-	hintCodeRowsCache    pathCache[map[string]hintCodeRow]
 	toolProfilesCache    pathCache[[]sandbox.ToolProfile]
 	readerFactVocabCache pathCache[ReaderFactVocabulary]
 	templateVocabCache   pathCache[[]string]
@@ -235,16 +233,6 @@ func catalogRevisionKey(eff *extpacks.EffectiveCatalog) string {
 		return fmt.Sprintf("fp:%s:%d", rev, len(eff.Loaded))
 	}
 	return catalogCacheKey(eff)
-}
-
-func loadHintCodeRowsCached(eff *extpacks.EffectiveCatalog) (map[string]hintCodeRow, error) {
-	return hintCodeRowsCache.get(catalogRevisionKey(eff), func(string) (map[string]hintCodeRow, error) {
-		entries, err := hintregistry.ListEffectiveWithCatalog(eff)
-		if err != nil {
-			return nil, err
-		}
-		return LoadHintCodeRowsFromEntries(entries)
-	})
 }
 
 // Rows come from the catalog, so the cache keys on its revision.

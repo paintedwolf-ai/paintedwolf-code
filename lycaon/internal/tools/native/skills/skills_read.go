@@ -3,6 +3,8 @@ package skills
 import (
 	"context"
 	"fmt"
+	"path"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
@@ -39,7 +41,9 @@ func (t *SkillsReadTool) Run(ctx context.Context, args map[string]any, tctx tool
 	need := ""
 	if args != nil {
 		if raw, ok := args["resource"].(string); ok {
-			resource = strings.TrimSpace(raw)
+			if resource = strings.TrimSpace(raw); resource != "" {
+				resource = path.Clean(resource)
+			}
 		}
 		if raw, ok := args["need"].(string); ok {
 			need = strings.TrimSpace(raw)
@@ -62,10 +66,17 @@ func (t *SkillsReadTool) Run(ctx context.Context, args map[string]any, tctx tool
 	if isSkillEntryPath(exact, resource) {
 		resource = ""
 	}
+	roster := catalog
 	if resource != "" && exact == "" {
-		return "", skillUnknown(need)
+		// Only a skill that lists the file can answer, so it narrows the need.
+		if listing := skillsListing(resource, catalog); len(listing) > 0 {
+			roster = listing
+		}
+		if len(roster) == 1 {
+			exact, need = roster[0].Name, roster[0].Name
+		}
 	}
-	outcome := t.lookup(ctx, tctx, need, catalog)
+	outcome := t.lookup(ctx, tctx, need, roster)
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -208,6 +219,17 @@ func (t *SkillsReadTool) catalog(ctx context.Context, tctx tools.ToolContext) []
 		return nil
 	}
 	return t.Skills(ctx, tctx)
+}
+
+// skillsListing returns the skills that list resource among their files.
+func skillsListing(resource string, catalog []skills.Skill) []skills.Skill {
+	var out []skills.Skill
+	for _, sk := range catalog {
+		if slices.Contains(sk.Resources, resource) {
+			out = append(out, sk)
+		}
+	}
+	return out
 }
 
 func isSkillEntryPath(skillName, resource string) bool {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // TurnStateInjectInput carries variables for inject.turn_state.
@@ -39,34 +40,17 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 	}
 	// Each state present on the roster gates the guidance for it, and each
 	// result's admitted operations gate the result-action tools offered.
+	ask := reader.Facts()["session_mode"] == string(api.SessionModeAsk)
 	for _, w := range in.Workers {
 		state, _ := w["state"].(string)
 		if state != "" {
 			occ["workers_"+state] = true
 		}
-		if rawOps, hasOps := w["result_ops"]; hasOps {
-			ops, _ := rawOps.([]string)
-			for _, op := range ops {
-				switch op {
-				case "preview":
-					occ["has_admitted_result_changes"] = true
-				case "promote":
-					occ["result_admits_promote"] = true
-					occ["has_admitted_result_changes"] = true
-				case "reject":
-					occ["result_admits_reject"] = true
-					occ["has_admitted_result_changes"] = true
-				case "shelve":
-					occ["result_admits_shelve"] = true
-					occ["has_admitted_result_changes"] = true
-				}
-			}
-		} else if state == "delivered" {
-			occ["result_admits_promote"] = true
-			occ["result_admits_reject"] = true
-			occ["result_admits_shelve"] = true
-			occ["has_admitted_result_changes"] = true
+		changes := addResultActions(occ, w, state)
+		if awaits, _ := w["awaits_acknowledgement"].(bool); awaits && !changes {
+			occ["delivered_nothing_to_land"] = true
 		}
+		addInstructable(occ, w, state, changes, ask)
 	}
 	block, err := anchor.RenderInformWithReader(ctx, anchor.InjectTurnState, anchor.MatchContext{
 		Surface:   "coordinator",
@@ -76,4 +60,66 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 		return "", err
 	}
 	return strings.TrimSpace(block), nil
+}
+
+// addResultActions records the operations admitted on a worker's latest result
+// and reports whether any of them concerns changes.
+func addResultActions(occ map[string]any, w map[string]any, state string) bool {
+	rawOps, hasOps := w["result_ops"]
+	ops, _ := rawOps.([]string)
+	if !hasOps && state == string(api.WorkerStateDelivered) {
+		ops = []string{"promote", "reject", "shelve"}
+	}
+	changes := false
+	for _, op := range ops {
+		switch op {
+		case "preview":
+		case "promote", "reject", "shelve":
+			occ["result_admits_"+op] = true
+		default:
+			continue
+		}
+		changes = true
+		occ["has_admitted_result_changes"] = true
+	}
+	return changes
+}
+
+// addInstructable names a worker between rounds in each list that an
+// instruction to it serves. Ask mode refuses one to a write worker. Only a
+// worker with a conversation knows the work it did; a read worker that just
+// delivered is listed for corrections alone, because its result is read first.
+func addInstructable(occ map[string]any, w map[string]any, state string, changes, ask bool) {
+	takes, _ := w["takes_instruction"].(bool)
+	reads := w["scope_mode"] == string(api.TaskScopeModeRead)
+	if !takes || (ask && !reads) {
+		return
+	}
+	add := func(key string) {
+		names, _ := occ[key].([]string)
+		name, _ := w["name"].(string)
+		occ[key] = append(names, name)
+	}
+	known, _ := w["has_conversation"].(bool)
+	switch api.WorkerState(state) {
+	case api.WorkerStateFailed:
+		add("failed_workers_to_send_on")
+		return
+	case api.WorkerStateDelivered:
+		if changes {
+			add("workers_to_correct_changes")
+		} else {
+			add("workers_to_correct_findings")
+		}
+		known = known && !reads
+	case api.WorkerStateIdle:
+	default:
+		return
+	}
+	switch {
+	case known && reads:
+		add("read_workers_to_return_to")
+	case known:
+		add("write_workers_to_return_to")
+	}
 }

@@ -78,8 +78,11 @@ type HistoryCutState struct {
 	Summaries                   []HistorySummaryState
 	ShortenedOrds               []int64
 	RetainedDigests             map[int64][sha256.Size]byte
-	LastRetainedOrd             int64
-	MaxCanonicalOrd             int64
+	// RetainedOrds lists those rows in the order the request sent them. A
+	// settled answer can stand after rows with a higher ord.
+	RetainedOrds    []int64
+	LastRetainedOrd int64
+	MaxCanonicalOrd int64
 }
 
 // Clone returns an independent copy of s suitable for request detachment and
@@ -93,6 +96,7 @@ func (s HistoryCutState) Clone() HistoryCutState {
 	out.Summaries = slices.Clone(s.Summaries)
 	out.ShortenedOrds = slices.Clone(s.ShortenedOrds)
 	out.RetainedDigests = maps.Clone(s.RetainedDigests)
+	out.RetainedOrds = slices.Clone(s.RetainedOrds)
 	return out
 }
 
@@ -700,6 +704,16 @@ func ordInNoticeStates(ord int64, notices []HistoryCoverageNoticeState) bool {
 	return false
 }
 
+// addedAtEnd returns the rows that cur sent after every row prev sent.
+func addedAtEnd(prev, cur HistoryCutState) []int64 {
+	for i := len(cur.RetainedOrds) - 1; i >= 0; i-- {
+		if _, existed := prev.RetainedDigests[cur.RetainedOrds[i]]; existed {
+			return cur.RetainedOrds[i+1:]
+		}
+	}
+	return nil
+}
+
 // diffRetainedRows separates retained-suffix mutations/unexplained removals or
 // insertions, rows that reappear because an earlier cut or summary moved back,
 // and previously preserved rows (such as a prior user intent) that folded back
@@ -730,11 +744,12 @@ func diffRetainedRows(prev, cur HistoryCutState, summaryCoveredFrom, summaryCove
 		}
 	}
 	prevWatermark := max(prev.LastRetainedOrd, prev.CoveredThroughOrd)
+	added := addedAtEnd(prev, cur)
 	for ord := range cur.RetainedDigests {
 		if ord > prevWatermark {
 			continue
 		}
-		if _, existed := prev.RetainedDigests[ord]; existed {
+		if _, existed := prev.RetainedDigests[ord]; existed || slices.Contains(added, ord) {
 			continue
 		}
 		prevCut := ord <= prev.CoveredThroughOrd ||

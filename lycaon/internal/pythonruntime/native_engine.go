@@ -661,7 +661,7 @@ func (r *NativeEngineRuntime) buildPreopens(
 	if gate != nil || httpBridgeFS != nil {
 		out = append(out, nativePreopen{
 			guestPath: GuestControlBridgeMount,
-			fs:        newControlBridgeFS(gate, httpBridgeFS, latch),
+			fs:        newControlBridgeFS(gate, outsideRecorder, httpBridgeFS, latch),
 		})
 	}
 	if len(inv.ExtraSysMounts) > 0 {
@@ -678,15 +678,6 @@ func (r *NativeEngineRuntime) buildPreopens(
 				out = append(out, nativePreopen{guestPath: guestMount, fs: fsMount})
 			}
 		}
-	}
-	if refusingRoot != nil {
-		activeMounts := make([]string, 0, len(out))
-		for _, preopen := range out {
-			if preopen.guestPath != "/" {
-				activeMounts = append(activeMounts, preopen.guestPath)
-			}
-		}
-		refusingRoot.setActiveMounts(activeMounts)
 	}
 	return out, nil
 }

@@ -108,6 +108,9 @@ type sessionLoads struct {
 	// offered is the order the tools offered beyond the floor joined the
 	// session's requests.
 	offered []string
+	// controls are the resource controls and worker tools requests were offered
+	// since the cache was last cold.
+	controls map[string]bool
 	// requested and used are what the chat has shown it needs; the engine
 	// reads them as state.
 	requested map[string]string
@@ -282,6 +285,26 @@ func (l *Ledger) StandingActivations(sessionID string) []ActivationRecord {
 	return out
 }
 
+// JoinControls adds the controls of live resources and the worker tools of
+// this step to those the chat's requests were offered and returns all of them,
+// sorted. A tool stays when its resource or its workers end, until the prompt
+// cache goes cold.
+func (l *Ledger) JoinControls(sessionID string, live []string) []string {
+	if l == nil || strings.TrimSpace(sessionID) == "" {
+		return live
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s := l.session(sessionID)
+	if s.controls == nil {
+		s.controls = make(map[string]bool, len(live))
+	}
+	for _, name := range live {
+		s.controls[name] = true
+	}
+	return sortedKeys(s.controls)
+}
+
 // Use records a tool the chat called.
 func (l *Ledger) Use(sessionID, name string) {
 	if l == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(name) == "" {
@@ -351,6 +374,9 @@ func (s *sessionLoads) open(opening TurnOpening) {
 	s.request = strings.TrimSpace(opening.Request)
 	s.applySurface(opening.Surface())
 	s.epoch = opening.HistoryEpoch
+	if opening.Boundary.Cold() {
+		s.controls = nil
+	}
 	s.preload = nil
 	s.pointer = nil
 	s.toolEvent = ""

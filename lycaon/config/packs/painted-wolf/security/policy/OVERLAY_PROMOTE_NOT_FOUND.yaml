@@ -13,7 +13,7 @@ what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% el
 cause: 'The handle is from an earlier result, its changes were already landed or rejected, or it was mistyped.'
 why: 'There are no changes to act on; repeating the call will keep failing.'
 fix: 'Use the result handle the roster shows for the worker, or treat the work as finished.'
-instead: 'Branch on Code; check the handle against the roster'
+instead: 'Check the handle against the roster'
 x-paintedwolf-scenarios:
   - id: default
     vars:

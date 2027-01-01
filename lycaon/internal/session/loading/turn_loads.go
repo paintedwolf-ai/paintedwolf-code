@@ -60,6 +60,15 @@ func (m *Service) RequiredLoadedTools(sessionID string) map[string]bool {
 	return m.Ledger.RequiredActive(sessionID)
 }
 
+// JoinControls adds live resources' controls to those the chat was offered.
+func (m *Service) JoinControls(sessionID string, live []string) []string {
+	var ledger *turnload.Ledger
+	if m != nil {
+		ledger = m.Ledger
+	}
+	return ledger.JoinControls(sessionID, live)
+}
+
 // OfferOrder preserves the relative order of surviving tools a session offers
 // across floor/joined membership changes.
 func (m *Service) OfferOrder(sessionID string, present []string) []string {
@@ -68,6 +77,13 @@ func (m *Service) OfferOrder(sessionID string, present []string) []string {
 		ledger = m.Ledger
 	}
 	return ledger.OfferOrder(sessionID, present)
+}
+
+// RecordOffered stores the tools of a request as the session's offer order.
+func (m *Service) RecordOffered(sessionID string, offered []string) {
+	if m != nil {
+		m.Ledger.RecordOffered(sessionID, offered)
+	}
 }
 
 // StandingActivations returns the loads whose tools still stand, with what

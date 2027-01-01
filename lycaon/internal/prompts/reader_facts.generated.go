@@ -38,7 +38,6 @@ var declaredReaderFactScalarNames = []string{
 	"has_workspace_roots",
 	"is_coordinator",
 	"lane_s_sync_tools",
-	"more_tools_loadable",
 	"multi_root",
 	"on_worker_branch",
 	"plan_research_depths",
@@ -64,7 +63,6 @@ var declaredReaderFactScalarNames = []string{
 	"read_globs",
 	"read_scope_set",
 	"recall_may_widen",
-	"reject_codes",
 	"requestable_capabilities",
 	"reviews_confined_writes",
 	"root_count",
@@ -89,9 +87,6 @@ var declaredReaderFactScalarNames = []string{
 	"surface_id",
 	"surface_publishes_text",
 	"token_session_owned_process_control",
-	"tool_check_scan_drilldown_tools",
-	"tool_check_survey_tools",
-	"tool_check_write_tools",
 	"tool_profile",
 	"visual_review_cadence",
 	"visual_show_available",
@@ -140,7 +135,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"has_workspace_roots":                 {Name: "has_workspace_roots", Type: "bool", States: "At least one workspace root is attached to the session."},
 	"is_coordinator":                      {Name: "is_coordinator", Type: "bool", States: "The reader is a coordinator surface rather than a worker."},
 	"lane_s_sync_tools":                   {Name: "lane_s_sync_tools", Type: "[]string", States: "Offered tools that synchronize on the serial lane."},
-	"more_tools_loadable":                 {Name: "more_tools_loadable", Type: "bool", States: "Deferred tools remain loadable via request_tools on this turn."},
 	"multi_root":                          {Name: "multi_root", Type: "bool", States: "More than one workspace root is attached to the session."},
 	"on_worker_branch":                    {Name: "on_worker_branch", Type: "bool", States: "The workspace is on an isolated worker branch."},
 	"plan_research_depths":                {Name: "plan_research_depths", Type: "[]map[string]any", States: "Research depths a plan may declare, each with its id and when to choose it."},
@@ -166,7 +160,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"read_globs":                          {Name: "read_globs", Type: "[]string", States: "Readable path globs for this coordinator surface."},
 	"read_scope_set":                      {Name: "read_scope_set", Type: "bool", States: "The profile names the project paths it can read. Without names, every project path is in its read scope."},
 	"recall_may_widen":                    {Name: "recall_may_widen", Type: "bool", States: "Recall supports widening beyond the current leg."},
-	"reject_codes":                        {Name: "reject_codes", Type: "[]map[string]any", States: "Recoverable rejection codes reachable by this reader's tools."},
 	"requestable_capabilities":            {Name: "requestable_capabilities", Type: "[]string", States: "Capability group labels for tools loadable via request_tools."},
 	"reviews_confined_writes":             {Name: "reviews_confined_writes", Type: "bool", States: "Declared writes outside attached workspace roots and session scratch require review."},
 	"root_count":                          {Name: "root_count", Type: "int", States: "Workspace roots attached to the session."},
@@ -191,9 +184,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"surface_id":                          {Name: "surface_id", Type: "string", States: "Active coordinator surface identifier."},
 	"surface_publishes_text":              {Name: "surface_publishes_text", Type: "bool", States: "The active coordinator surface publishes direct assistant text."},
 	"token_session_owned_process_control": {Name: "token_session_owned_process_control", Type: "bool", States: "The executor admits command programs that stop the session's own jobs and processes."},
-	"tool_check_scan_drilldown_tools":     {Name: "tool_check_scan_drilldown_tools", Type: "[]string", States: "Offered scan drill-down tools."},
-	"tool_check_survey_tools":             {Name: "tool_check_survey_tools", Type: "[]string", States: "Offered repository survey tools."},
-	"tool_check_write_tools":              {Name: "tool_check_write_tools", Type: "[]string", States: "Offered workspace write tools."},
 	"tool_profile":                        {Name: "tool_profile", Type: "string", States: "Active tool profile identifier."},
 	"visual_review_cadence":               {Name: "visual_review_cadence", Type: "string", States: "Visual review cadence for this reader's offered capture and edit tools."},
 	"visual_show_available":               {Name: "visual_show_available", Type: "bool", States: "Page or terminal visual capture is offered on this turn."},
@@ -222,7 +212,6 @@ var reservedReaderFactPrefixes = []string{
 	"profile_",
 	"mints",
 	"receipt_kind",
-	"tool_check_",
 	"runner_",
 	"agent_has_skill_",
 	"visual_show_",
@@ -273,7 +262,6 @@ var (
 	ReaderFactHasWorkspaceRoots               = ReaderScalarKey[bool]{Name: "has_workspace_roots", Type: "bool"}
 	ReaderFactIsCoordinator                   = ReaderScalarKey[bool]{Name: "is_coordinator", Type: "bool"}
 	ReaderFactLaneSSyncTools                  = ReaderScalarKey[[]string]{Name: "lane_s_sync_tools", Type: "[]string"}
-	ReaderFactMoreToolsLoadable               = ReaderScalarKey[bool]{Name: "more_tools_loadable", Type: "bool"}
 	ReaderFactMultiRoot                       = ReaderScalarKey[bool]{Name: "multi_root", Type: "bool"}
 	ReaderFactOnWorkerBranch                  = ReaderScalarKey[bool]{Name: "on_worker_branch", Type: "bool"}
 	ReaderFactPlanResearchDepths              = ReaderScalarKey[[]map[string]any]{Name: "plan_research_depths", Type: "[]map[string]any"}
@@ -299,7 +287,6 @@ var (
 	ReaderFactReadGlobs                       = ReaderScalarKey[[]string]{Name: "read_globs", Type: "[]string"}
 	ReaderFactReadScopeSet                    = ReaderScalarKey[bool]{Name: "read_scope_set", Type: "bool"}
 	ReaderFactRecallMayWiden                  = ReaderScalarKey[bool]{Name: "recall_may_widen", Type: "bool"}
-	ReaderFactRejectCodes                     = ReaderScalarKey[[]map[string]any]{Name: "reject_codes", Type: "[]map[string]any"}
 	ReaderFactRequestableCapabilities         = ReaderScalarKey[[]string]{Name: "requestable_capabilities", Type: "[]string"}
 	ReaderFactReviewsConfinedWrites           = ReaderScalarKey[bool]{Name: "reviews_confined_writes", Type: "bool"}
 	ReaderFactRootCount                       = ReaderScalarKey[int]{Name: "root_count", Type: "int"}
@@ -324,9 +311,6 @@ var (
 	ReaderFactSurfaceID                       = ReaderScalarKey[string]{Name: "surface_id", Type: "string"}
 	ReaderFactSurfacePublishesText            = ReaderScalarKey[bool]{Name: "surface_publishes_text", Type: "bool"}
 	ReaderFactTokenSessionOwnedProcessControl = ReaderScalarKey[bool]{Name: "token_session_owned_process_control", Type: "bool"}
-	ReaderFactToolCheckScanDrilldownTools     = ReaderScalarKey[[]string]{Name: "tool_check_scan_drilldown_tools", Type: "[]string"}
-	ReaderFactToolCheckSurveyTools            = ReaderScalarKey[[]string]{Name: "tool_check_survey_tools", Type: "[]string"}
-	ReaderFactToolCheckWriteTools             = ReaderScalarKey[[]string]{Name: "tool_check_write_tools", Type: "[]string"}
 	ReaderFactToolProfile                     = ReaderScalarKey[string]{Name: "tool_profile", Type: "string"}
 	ReaderFactVisualReviewCadence             = ReaderScalarKey[string]{Name: "visual_review_cadence", Type: "string"}
 	ReaderFactVisualShowAvailable             = ReaderScalarKey[bool]{Name: "visual_show_available", Type: "bool"}

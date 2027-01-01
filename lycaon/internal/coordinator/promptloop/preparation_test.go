@@ -55,7 +55,7 @@ func TestPreparationProjectsCallableToolsFromTheLivePlan(t *testing.T) {
 			t.Fatal("preparation omitted the callable tools' standing procedures")
 		}
 		actual, _ := mustCoordinatorToolsForTurn(t, loop, sess, frame)
-		if !reflect.DeepEqual(projected, actual) || containsMeta(projected, "command_output") != active {
+		if !reflect.DeepEqual(projected, actual) || !containsMeta(projected, "command_output") {
 			t.Fatalf("projected schemas differ from live plan: projected=%v actual=%v active=%v", namesOf(projected), namesOf(actual), active)
 		}
 	}

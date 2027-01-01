@@ -15,7 +15,7 @@ what: 'cited_results lists handles that are not results of your earlier rounds: 
 cause: 'cited_results takes only the results of your own settled rounds.'
 why: 'A cited result is kept as the provenance of this report, so it must be one the host can trace to you.'
 fix: '{% if paintedwolf.earlier_results %}Your earlier results are {{ paintedwolf.earlier_results }}; cite only those{% else %}You have no earlier results yet; leave cited_results empty{% endif %}, keep the rest of the report, and send it again.'
-instead: 'Branch on Code; cite only results your round lists'
+instead: 'Cite only results your round lists'
 x-paintedwolf-scenarios:
   - id: default
     vars:

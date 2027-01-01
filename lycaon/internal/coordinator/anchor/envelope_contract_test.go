@@ -225,6 +225,9 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 		allowed[k] = true
 	}
 
+	// The kick engine sets this one itself when it renders.
+	allowed["split_parts"] = true
+
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
 
 	entries, err := config.List(config.PlatformGuidance)

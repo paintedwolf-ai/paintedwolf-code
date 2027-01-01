@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"path"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/promptattach/docformat"
 )
 
 // mimeClass distinguishes readable source bodies from non-document assets.
@@ -13,6 +15,7 @@ type mimeClass string
 const (
 	mimeVisual      mimeClass = "visual"
 	mimeTextual     mimeClass = "textual"
+	mimeDocument    mimeClass = "document"
 	mimeBinary      mimeClass = "binary"
 	mimeUnsupported mimeClass = "unsupported"
 )
@@ -36,7 +39,7 @@ var textualExt = map[string]struct{}{
 var unsupportedExt = map[string]struct{}{
 	".zip": {}, ".tar": {}, ".gz": {}, ".tgz": {}, ".bz2": {}, ".7z": {}, ".rar": {},
 	".mp4": {}, ".webm": {}, ".mov": {}, ".mp3": {}, ".wav": {}, ".ogg": {},
-	".pdf": {}, ".wasm": {}, ".exe": {}, ".dll": {}, ".so": {}, ".dmg": {},
+	".wasm": {}, ".exe": {}, ".dll": {}, ".so": {}, ".dmg": {},
 }
 
 // classifyFetchMIME classifies the declared type and bounded content prefix.
@@ -44,11 +47,15 @@ func classifyFetchMIME(contentType, urlPath string, body []byte) (mimeClass, str
 	ct := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
 	ext := strings.ToLower(path.Ext(strings.TrimSpace(urlPath)))
 
+	if _, ok := fetchDocumentFormat(contentType, urlPath, body); ok {
+		return mimeDocument, "document"
+	}
+
 	switch {
 	case ct == "application/zip", ct == "application/x-tar",
 		ct == "application/gzip", ct == "application/x-gzip",
 		strings.HasPrefix(ct, "video/"), strings.HasPrefix(ct, "audio/"),
-		ct == "application/pdf", ct == "application/wasm":
+		ct == "application/wasm":
 		return mimeUnsupported, "content_type"
 	}
 
@@ -107,6 +114,17 @@ func classifyFetchMIME(contentType, urlPath string, body []byte) (mimeClass, str
 		return mimeUnsupported, "content_type"
 	}
 	return mimeUnsupported, "unknown"
+}
+
+// fetchDocumentFormat names the document format of a response. A declared type
+// outranks the address: a page about a missing report is a page.
+func fetchDocumentFormat(contentType, urlPath string, body []byte) (docformat.Format, bool) {
+	ct := mediaTypeOnly(contentType)
+	switch ct {
+	case "", "application/octet-stream", "application/zip", "application/x-zip-compressed":
+		return docformat.Detect(urlPath, "", body)
+	}
+	return docformat.Detect("", ct, body)
 }
 
 func hasNUL(b []byte) bool {

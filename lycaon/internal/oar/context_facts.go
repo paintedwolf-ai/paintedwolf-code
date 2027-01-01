@@ -28,6 +28,7 @@ type InvocationFacts struct {
 	HTTPRequestLoopbackOtherSession bool
 	GitChangeUnrecorded             bool
 	PythonOutsideAttempts           int64
+	PythonOutsideLooks              int64
 	PythonOutsideReadRoute          PythonOutsideReadRoute
 	compiledClasses                 toolcontract.InvocationClasses
 	compiledClassesTool             string
@@ -248,6 +249,7 @@ type SourceFacts struct {
 	EditorConfigMismatch      bool
 	GitNoRepositoryOnWriteLeg bool
 	SyntaxCheckOverridden     bool
+	EditUnmatched             bool
 	ReproducedSourceLines     int64
 	ReproducedSourceFileLines int64
 	ReproducedSourcePath      string

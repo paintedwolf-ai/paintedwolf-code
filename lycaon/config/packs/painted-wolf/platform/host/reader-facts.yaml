@@ -95,9 +95,6 @@ facts:
   - name: lane_s_sync_tools
     type: "[]string"
     states: Offered tools that synchronize on the serial lane.
-  - name: more_tools_loadable
-    type: bool
-    states: Deferred tools remain loadable via request_tools on this turn.
   - name: multi_root
     type: bool
     states: More than one workspace root is attached to the session.
@@ -167,9 +164,6 @@ facts:
   - name: recall_may_widen
     type: bool
     states: Recall supports widening beyond the current leg.
-  - name: reject_codes
-    type: "[]map[string]any"
-    states: Recoverable rejection codes reachable by this reader's tools.
   - name: requestable_capabilities
     type: "[]string"
     states: Capability group labels for tools loadable via request_tools.
@@ -251,15 +245,6 @@ facts:
   - name: surface_publishes_text
     type: bool
     states: The active coordinator surface publishes direct assistant text.
-  - name: tool_check_scan_drilldown_tools
-    type: "[]string"
-    states: Offered scan drill-down tools.
-  - name: tool_check_survey_tools
-    type: "[]string"
-    states: Offered repository survey tools.
-  - name: tool_check_write_tools
-    type: "[]string"
-    states: Offered workspace write tools.
   - name: tool_profile
     type: string
     states: Active tool profile identifier.
@@ -331,7 +316,6 @@ reserved_prefixes:
   - profile_
   - mints
   - receipt_kind
-  - tool_check_
   - runner_
   - agent_has_skill_
   - visual_show_

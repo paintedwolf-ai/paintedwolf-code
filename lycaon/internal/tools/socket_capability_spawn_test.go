@@ -162,6 +162,8 @@ func (r *memorySocketRuntime) AppliedGrants(string) []confine.SocketGrant {
 	return append([]confine.SocketGrant(nil), r.task...)
 }
 
+func (*memorySocketRuntime) ReplacedSockets(string, []confine.SocketGrant) []string { return nil }
+
 func (r *memorySocketRuntime) AuthorizedGrants(_ string, identity hitl.EffectPermitIdentity, actionDigest string, requested []confine.SocketGrant) []confine.SocketGrant {
 	if !identity.Valid() || len(requested) == 0 {
 		return nil

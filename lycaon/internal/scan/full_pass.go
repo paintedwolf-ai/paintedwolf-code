@@ -737,34 +737,37 @@ func summaryScanFromRow(r db.CodeScans, passID string) (api.CodeScan, error) {
 	scan.StartedAt, dates[1] = db.TimePtrFromNull(r.StartedAt)
 	scan.CompletedAt, dates[2] = db.TimePtrFromNull(r.CompletedAt)
 	if err := errors.Join(dates[:]...); err != nil {
-		return api.CodeScan{}, fmt.Errorf("scan %s: %w", r.ID, err)
+		return scan, fmt.Errorf("scan %s: %w", r.ID, err)
 	}
 	return scan, nil
 }
 
+// summaryScansFromRows keeps what a damaged scan still holds beside the error.
 func summaryScansFromRows(passID string, rows []db.CodeScans) ([]api.CodeScan, error) {
-	out := make([]api.CodeScan, 0, len(rows))
-	for _, row := range rows {
-		scan, err := summaryScanFromRow(row, passID)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, scan)
+	out := make([]api.CodeScan, len(rows))
+	damaged := make([]error, len(rows))
+	for i, row := range rows {
+		out[i], damaged[i] = summaryScanFromRow(row, passID)
 	}
-	return out, nil
+	return out, errors.Join(damaged...)
 }
 
+// hydratePassScanRows keeps what a damaged scan still holds beside the error.
 func hydratePassScanRows(ctx context.Context, qtx *db.Queries, passID string, rows []db.CodeScans, hydrateFindings bool) ([]api.CodeScan, error) {
 	out := make([]api.CodeScan, 0, len(rows))
+	var damaged []error
 	for _, row := range rows {
 		scan := codeScanFromRow(row)
 		if _, err := hydrateStoredScan(ctx, qtx, scan, hydrateFindings); err != nil {
-			return nil, err
+			if !db.IsDamaged(err) {
+				return nil, err
+			}
+			damaged = append(damaged, fmt.Errorf("scan %s: %w", row.ID, err))
 		}
 		scan.AssessmentID = passID
 		out = append(out, *scan)
 	}
-	return out, nil
+	return out, errors.Join(damaged...)
 }
 
 func (s *FullPassStore) passScansWith(ctx context.Context, qtx *db.Queries, passID string) ([]api.CodeScan, error) {
