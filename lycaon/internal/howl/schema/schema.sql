@@ -279,7 +279,7 @@ CREATE TABLE records.plan_checks(id INTEGER NOT NULL PRIMARY KEY, plan_id INTEGE
 'verified', 'failed', 'unverified', 'skipped'
 -- codegen:VerificationDecision:end
 )), reason TEXT, receipt_id TEXT, same_content INTEGER);
-CREATE TABLE records.result_acknowledgements(task_id TEXT NOT NULL PRIMARY KEY);
+CREATE TABLE records.result_acknowledgements(result_ref TEXT NOT NULL PRIMARY KEY);
 CREATE TABLE records.worker_details(id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, worker TEXT NOT NULL, round INTEGER, brief TEXT, review_of TEXT, root_id TEXT, workflow_run_id TEXT, workflow_phase TEXT, workflow_work_id TEXT, spawn_reason TEXT, execution_target TEXT CHECK(execution_target IN (
 -- codegen:ExecutionTarget:start
 'local', 'runner'

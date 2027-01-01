@@ -668,7 +668,7 @@ CREATE TABLE plan_checks(id INTEGER NOT NULL PRIMARY KEY, plan_id INTEGER NOT NU
 ## records.result_acknowledgements
 
 ```sql
-CREATE TABLE result_acknowledgements(task_id TEXT NOT NULL PRIMARY KEY);
+CREATE TABLE result_acknowledgements(result_ref TEXT NOT NULL PRIMARY KEY);
 ```
 
 ## records.worker_details

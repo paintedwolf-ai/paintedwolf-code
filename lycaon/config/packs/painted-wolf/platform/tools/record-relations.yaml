@@ -1564,7 +1564,7 @@ relations:
     write:
       own_rows: true
       columns:
-        task_id: { authority: agent, references: { relation: tasks, column: id } }
+        result_ref: { authority: agent, references: { relation: tasks, column: result_ref } }
       operations:
         - id: result_acknowledgements.insert
           owner:
@@ -1574,7 +1574,7 @@ relations:
           service: github.com/lycaon/lycaon/internal/session/progressclosure.(*AcknowledgementRows).Apply
           effect: host_state
           ask: allowed
-          stable_key: [task_id]
+          stable_key: [result_ref]
           permanent_rows: true
           immutable_rows: true
           read_back_staged_only: true
@@ -1582,8 +1582,10 @@ relations:
             tier: reversible
             title: Note that a result was read
             text: |-
-              Result: {task_id}
+              Result: {result_ref}
           released_tools: [update_progress]
+          released_calls:
+            update_progress: { each: acknowledge_results, columns: { result_ref: acknowledge_results } }
   events:
     database: records
     kind: session

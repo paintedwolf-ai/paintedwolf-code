@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/catalogview"
@@ -17,12 +18,11 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/reporting"
 	"github.com/lycaon/lycaon/internal/worker"
 )
 
-// recordWriter is what one relation's writes run on: the service of the tools
-// that do the same, and the preparer of a tool call when a row needs one.
+// recordWriter is what one relation's writes run on: their service, and the
+// preparer of a call when a row needs one.
 type recordWriter struct {
 	relation recordrelations.Name
 	service  recordcommits.Service
@@ -106,9 +106,9 @@ func (b *serveBuilder) planRowPreparer(tc tools.ToolContext) recordcommits.Prepa
 
 func (b *serveBuilder) findingRowPreparer(tc tools.ToolContext) recordcommits.Preparer {
 	return findings.RowPreparer{
-		RootSession: tc.ChatSessionID(), Author: reporting.FindingAuthor(tc),
+		RootSession: tc.ChatSessionID(), Author: findingAuthor(tc),
 		Ground: func(ctx context.Context, n findings.Note, again bool) error {
-			err := b.boards.Grounding.AuditFindingRow(ctx, n.Summary, n.Ref, again, tc)
+			err := b.boards.Grounding.AuditFinding(ctx, n.Summary, n.Ref, again, tc)
 			var reject *toolrejection.ToolReject
 			if errors.As(err, &reject) {
 				return &findings.InvalidError{Code: reject.Code, Data: reject.Data}
@@ -116,4 +116,12 @@ func (b *serveBuilder) findingRowPreparer(tc tools.ToolContext) recordcommits.Pr
 			return err
 		},
 	}
+}
+
+// findingAuthor names who records a finding: a worker's job, or the agent.
+func findingAuthor(tc tools.ToolContext) string {
+	if job := strings.TrimSpace(tc.Identity.WorkerJobID); job != "" {
+		return job
+	}
+	return strings.TrimSpace(tc.Identity.Agent)
 }
