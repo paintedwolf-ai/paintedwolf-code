@@ -169,6 +169,12 @@ func (fs Filesystem) hidesReadPath(path string) bool {
 	return hidesReadPath(path, fs.Hidden, fs.Restored, fs.WriteRoots)
 }
 
+// closesFolder reports whether a placeholder at path stands for a folder that
+// refuses to be listed.
+func (fs Filesystem) closesFolder(path string) bool {
+	return slices.ContainsFunc(fs.Closed, func(folder string) bool { return atOrUnderFold(path, folder) })
+}
+
 func (f creationFloors) hidesReadPath(path string) bool {
 	return hidesReadPath(path, f.hidden, f.restored, f.writeRoots)
 }
