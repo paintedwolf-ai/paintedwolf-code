@@ -215,7 +215,7 @@ func TestGateFailureDoesNotStrandDeadlines(t *testing.T) {
 	var woke int
 	h.store.SetLeaseWakeHandler(func(context.Context, awaitstore.Lease, awaitstore.Condition) { woke++ })
 	parked, err := SelectOrPark(ctx, t, h.store, SelectRequest{Owner: owner, Handles: []string{waiting.Handle}, AllowPark: true, ParkLease: awaitstore.Lease{
-		SessionID: owner.SessionID, ProjectID: owner.ProjectID, ToolCallID: "deadline", ProfileID: "implement", Deadline: h.clock.Now().Add(15 * time.Minute), Conditions: []awaitstore.Condition{waiting.WaitCondition}, Reason: "pending",
+		SessionID: owner.SessionID, ProjectID: owner.ProjectID, ToolCallID: "deadline", ProfileID: "implement", Deadline: h.clock.Now().Add(15 * time.Minute), Conditions: []awaitstore.Condition{MatchOf(waiting.Handle)}, Reason: "pending",
 	}})
 	testutil.FailErr(t, "park", err)
 	if !parked.Parked {

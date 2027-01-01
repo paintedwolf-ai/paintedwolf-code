@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/await/awaittest"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
@@ -83,23 +84,12 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 	})
 	testutil.FailErr(t, "register live watch", err)
 
-	parkSessionRes, err := ws.SelectOrPark(t.Context(), watch.SelectRequest{
-		Owner:     owner,
-		Handles:   []string{liveReceipt.Handle},
-		AllowPark: true,
-		ParkLease: awaitstore.Lease{
-			ID:         "lease-sess",
-			SessionID:  "sess-1",
-			ProjectID:  testdbseed.DefaultProjectID,
-			ToolCallID: "call-sess",
-			Deadline:   time.Now().Add(5 * time.Minute),
-			Conditions: []awaitstore.Condition{{Kind: watch.ConditionWatchMatch, Handles: []string{liveReceipt.Handle}}},
-		},
-	})
-	testutil.FailErr(t, "park session lease", err)
-	if !parkSessionRes.Parked {
-		t.Fatal("expected session lease to park")
-	}
+	waits := &awaitstore.Store{DB: database}
+	awaittest.ArmOnWatches(t, waits, awaitstore.Lease{
+		ID: "lease-sess", SessionID: "sess-1", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-sess",
+		Deadline:   time.Now().Add(5 * time.Minute),
+		Conditions: []awaitstore.Condition{{Kind: watch.ConditionWatchMatch, Handles: []string{liveReceipt.Handle}}},
+	}, liveReceipt.Handle)
 
 	testdbseed.InsertChildSession(t, database, "sess-worker-1", "sess-1")
 	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_jobs
@@ -115,21 +105,11 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 		Conditions:   []awaitstore.Condition{{Kind: "process_done", Handles: []string{"cmd-worker-1"}}},
 	})
 	testutil.FailErr(t, "register worker watch", err)
-	_, err = ws.SelectOrPark(t.Context(), watch.SelectRequest{
-		Owner:     workerOwner,
-		Handles:   []string{workerWatch.Handle},
-		AllowPark: true,
-		ParkLease: awaitstore.Lease{
-			ID:          "lease-worker",
-			SessionID:   "sess-worker-1",
-			WorkerJobID: "job-w1",
-			ProjectID:   testdbseed.DefaultProjectID,
-			ToolCallID:  "call-worker",
-			Deadline:    time.Now().Add(5 * time.Minute),
-			Conditions:  []awaitstore.Condition{{Kind: watch.ConditionWatchMatch, Handles: []string{workerWatch.Handle}}},
-		},
-	})
-	testutil.FailErr(t, "park worker lease", err)
+	awaittest.ArmOnWatches(t, waits, awaitstore.Lease{
+		ID: "lease-worker", SessionID: "sess-worker-1", WorkerJobID: "job-w1", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-worker",
+		Deadline:   time.Now().Add(5 * time.Minute),
+		Conditions: []awaitstore.Condition{{Kind: watch.ConditionWatchMatch, Handles: []string{workerWatch.Handle}}},
+	}, workerWatch.Handle)
 
 	_, err = ws.Cancel(t.Context(), owner, liveReceipt.Handle)
 	testutil.FailErr(t, "cancel session watch", err)
@@ -240,7 +220,7 @@ func TestBuildWiresWatchProducers(t *testing.T) {
 	t.Run("worker lifecycle", func(t *testing.T) {
 		assertBuiltWatchWorkerProducers(t, built, probe)
 	})
-	probe.checkInventory(t, built)
+	probe.checkInventory(t)
 }
 
 func assertBuiltWatchProcessProducer(t *testing.T, built *ServeApp, probe watchIngressProbe) {

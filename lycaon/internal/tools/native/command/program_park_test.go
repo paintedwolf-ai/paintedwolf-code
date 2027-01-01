@@ -428,8 +428,8 @@ func TestProgramReceiptResultReportsALostProgram(t *testing.T) {
 // refusedWatches cannot register the watch of a job.
 type refusedWatches struct{ testDerivedAdapter }
 
-func (refusedWatches) HandoffCommand(context.Context, tools.ToolContext, string, int64) (command.DerivedCommandHandoff, bool, error) {
-	return command.DerivedCommandHandoff{}, false, errors.New("the store does not answer")
+func (refusedWatches) WatchCommand(context.Context, tools.ToolContext, string) error {
+	return errors.New("the store does not answer")
 }
 
 // A parked command's receipt says how its foreground ended, whatever its & job
@@ -525,7 +525,7 @@ func TestAParkedCommandAnswersForItsForeground(t *testing.T) {
 				var named []string
 				for _, handoff := range outcome.BackgroundJobs {
 					named = append(named, handoff.Handle)
-					if (handoff.WatchHandle == "") != job.refuse || (handoff.WaitCondition == nil) != job.refuse {
+					if watched := watchStore.WatchedCommandHandles(t.Context(), f.Session)[handoff.Handle] != ""; watched == job.refuse {
 						t.Fatalf("the job is handed off as %+v", handoff)
 					}
 				}

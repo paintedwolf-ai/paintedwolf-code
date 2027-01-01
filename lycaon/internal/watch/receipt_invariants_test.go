@@ -29,7 +29,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -194,48 +193,12 @@ func TestWatchMatchReceiptInvariantI6(t *testing.T) {
 						t.Fatal("immediate-wait match was not inserted")
 					}
 
-					loop := loopwake.NewLoopEngine()
-					t.Cleanup(func() { loop.ForgetSession(context.Background(), sessID) })
-					toolReg := tools.NewDefaultRegistry()
-					testutil.FailErr(t, "register wait tool", loopwake.RegisterWaitTool(toolReg, loop.Subscriptions, loopwake.WaitToolDeps{
-						Store:   &awaitstore.Store{DB: ws.Database()},
-						Watches: ws,
-						ProfileConditions: map[string]map[string]bool{
-							"implement": {"watch_match": true},
-						},
-						RuntimeContext: t.Context(),
-						WorkerKnown:    func(context.Context, string, string) (bool, error) { return true, nil },
-					}))
-					invoker, _ := toolReg.Definition("wait")
-					outCap := &tools.ToolInvocationOut{}
-					rawWait, err := invoker.Handler(t.Context(), map[string]any{
-						"conditions": []any{map[string]any{"kind": "watch_match", "handles": []any{reg2.Handle}}},
-					}, tools.ToolContext{
-						Identity: tools.InvocationIdentity{
-							SessionID: sessID, ProjectID: testdbseed.DefaultProjectID,
-							ToolCallID: "wait-imm-1", Agent: "implement",
-						},
-						Effects: tools.InvocationEffects{Out: outCap},
-					})
-					testutil.FailErr(t, "invoke immediate wait", err)
-					if len(outCap.SourceDeliveries) != 1 {
-						t.Fatalf("expected 1 SourceDeliveryTag on immediate wait, got %+v", outCap.SourceDeliveries)
+					selected, err := watch.SelectOrPark(t.Context(), t, ws, watch.SelectRequest{Owner: owner, Handles: []string{reg2.Handle}})
+					testutil.FailErr(t, "take the match", err)
+					if len(selected.Matches) != 1 || selected.Matches[0].ReceiptHandle == "" || !slices.Equal(selected.Winner.ReceiptHandles, []string{selected.Matches[0].ReceiptHandle}) {
+						t.Fatalf("taken match %+v of %+v", selected.Matches, selected.Winner)
 					}
-					waitHandle := outCap.SourceDeliveries[0].Handle
-					if !strings.HasPrefix(rawWait, "["+waitHandle+"]\n") {
-						t.Fatalf("immediate wait output did not lead with [%s]:\n%s", waitHandle, rawWait)
-					}
-					jsonPayload := strings.TrimPrefix(rawWait, "["+waitHandle+"]\n")
-					var waitRes loopwake.WaitToolResult
-					testutil.FailErr(t, "unmarshal wait result", json.Unmarshal([]byte(jsonPayload), &waitRes))
-					var report struct {
-						Matches []watch.RecordedMatch `json:"matches"`
-					}
-					testutil.FailErr(t, "unmarshal wait winner report", json.Unmarshal([]byte(waitRes.Conditions[0].Report), &report))
-					if len(report.Matches) != 1 || report.Matches[0].ReceiptHandle != waitHandle {
-						t.Fatalf("unexpected wait report matches: %+v", report.Matches)
-					}
-					verifyLedgerWatchMatch(t, repos, sessID, waitHandle, report.Matches[0])
+					verifyLedgerWatchMatch(t, repos, sessID, selected.Matches[0].ReceiptHandle, selected.Matches[0])
 
 				case watch.DestinationLease:
 					verifyParkedWatchReceipt(t, ws, repos, owner, reg, clock.Now().Add(time.Minute), matchInput)

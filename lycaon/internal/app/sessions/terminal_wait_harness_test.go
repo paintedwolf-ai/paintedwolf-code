@@ -3,7 +3,6 @@ package sessions
 import (
 	"context"
 	"io"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -12,12 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
-	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
@@ -29,71 +24,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-type gatedCredentialFiles struct {
-	mu      sync.Mutex
-	entered chan struct{}
-	release chan struct{}
-}
-
-func (*gatedCredentialFiles) Start(string)                                  {}
-func (*gatedCredentialFiles) Current(context.Context, string) (bool, error) { return true, nil }
-
-func (g *gatedCredentialFiles) Await(ctx context.Context, _ tools.CredentialWait) error {
-	g.mu.Lock()
-	entered, release := g.entered, g.release
-	g.mu.Unlock()
-	if entered != nil {
-		close(entered)
-	}
-	if release != nil {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-release:
-		}
-	}
-	return nil
-}
-func (*gatedCredentialFiles) ForgetProject(context.Context, string) error               { return nil }
-func (*gatedCredentialFiles) Delivered(context.Context, tools.CredentialFileRead) error { return nil }
-func (*gatedCredentialFiles) Authored(context.Context, tools.AuthoredCredentialValues) error {
-	return nil
-}
-
-type scriptedWaitLLM struct {
-	mu    sync.Mutex
-	turns []*modelcall.Completion
-	seen  []modelcall.CompletionRequest
-}
-
-func (c *scriptedWaitLLM) Complete(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.seen = append(c.seen, req)
-	if len(c.turns) == 0 {
-		return &modelcall.Completion{Content: "settled"}, nil
-	}
-	next := c.turns[0]
-	c.turns = c.turns[1:]
-	return next, nil
-}
-
-func (c *scriptedWaitLLM) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	comp, err := c.Complete(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	ch := make(chan modelcall.StreamChunk, 2)
-	ch <- modelcall.StreamChunk{Content: comp.Content, ToolCalls: comp.ToolCalls, Done: true}
-	close(ch)
-	return ch, nil
-}
 
 type noopTurnPolicy struct{ metas []tools.ToolMeta }
 
@@ -115,9 +48,6 @@ type terminalWaitHarness struct {
 	bg          *bgprocess.Registry
 	procCtrl    *processcontrol.Service
 	loop        *loopwake.LoopEngine
-	executor    *toolexecution.Executor
-	execReg     *tools.ExecutorRegistry
-	credGate    *gatedCredentialFiles
 	clock       *programtest.ManualClock
 	parkCalls   atomic.Int32
 	resumeDone  chan awaitstore.Condition
@@ -142,7 +72,6 @@ func newTerminalWaitHarness(t *testing.T) *terminalWaitHarness {
 		storage:    storage,
 		sess:       sess,
 		waitStore:  &awaitstore.Store{DB: database},
-		credGate:   &gatedCredentialFiles{},
 		clock:      programtest.NewManualClock(),
 		resumeDone: make(chan awaitstore.Condition, 8),
 	}
@@ -164,17 +93,7 @@ func newTerminalWaitHarness(t *testing.T) *terminalWaitHarness {
 	h.procCtrl.SetLoop(h.loop.Waits, h.loop.Nudges)
 	t.Cleanup(func() { h.loop.ForgetSession(context.Background(), sess.ID) })
 
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register wait", loopwake.RegisterWaitTool(reg, h.loop.Subscriptions, loopwake.WaitToolDeps{
-		Store:       h.waitStore,
-		Clock:       h.clock,
-		WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil },
-	}))
-	outTool := &command.CommandOutputTool{Registry: h.bg}
-	testutil.FailErr(t, "register command_output", reg.Register("command_output", outTool.Run))
-
-	h.executor = toolexecution.NewExecutor(nil, reg, "coordinator")
-	h.execReg = tools.NewExecutorRegistry(h.executor, reg)
+	h.loop.Subscriptions.Connect(loopwake.WaitDeps{Store: h.waitStore})
 	return h
 }
 
@@ -231,52 +150,15 @@ func firstHandle(handles []string) string {
 	return ""
 }
 
-func (h *terminalWaitHarness) runAgentToolTurn(ctx context.Context, call api.ToolCall) []api.Message {
+// takeUp stores a wait for a job's end and lets the host go on with it.
+func (h *terminalWaitHarness) takeUp(ctx context.Context, toolCallID, handle string) {
 	h.t.Helper()
-	llmClient := &scriptedWaitLLM{turns: []*modelcall.Completion{
-		{ToolCalls: []api.ToolCall{call}},
-		{Content: "done"},
-	}}
-	pl := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
-		Context: promptloop.ContextDeps{
-			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
-				return settings.DefaultSessionLimits(), nil
-			},
-			Tools:                h.execReg,
-			Policy:               &noopTurnPolicy{metas: h.execReg.List()},
-			LoadedTools:          func(string) map[string]bool { return map[string]bool{"wait": true, "command_output": true} },
-			ResolveEffectiveMode: h.storage.ResolveEffectiveMode,
-			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
-				return history, nil
-			},
-			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
-		},
-		Model: promptloop.ModelDeps{LLM: llmClient},
-		Projection: promptloop.ProjectionDeps{
-			AppendMessages: h.storage.Transcript.AppendMessages,
-			UpdateMessage:  func(context.Context, string, string, api.Message) error { return nil },
-		},
-		Closeout: promptloop.CloseoutDeps{
-			EvaluateCloseoutBlock: func(context.Context, *api.Session, *oar.GuardContext) (*oar.Decision, error) { return nil, nil },
-		},
+	_, err := h.waitStore.Arm(ctx, awaitstore.Lease{
+		SessionID: h.sess.ID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: toolCallID, ProfileID: "coordinator", UntilComplete: true,
+		Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{handle}}},
 	})
-	_, err := pl.Run(ctx, promptloop.PromptRunInput{
-		SessionID: h.sess.ID,
-		Session:   h.sess,
-		History:   []api.Message{{ID: "u-" + call.ID, Role: api.MessageRoleUser, Content: "check job"}},
-		ProfileID: "coordinator",
-		ToolCtx: tools.ToolContext{
-			Identity: tools.InvocationIdentity{
-				SessionID: h.sess.ID, RootSessionID: h.sess.ID,
-				ProjectID: testdbseed.DefaultProjectID, Agent: "coordinator",
-			},
-			Effects: tools.InvocationEffects{CredentialFiles: h.credGate},
-		},
-	})
-	testutil.FailErr(h.t, "run promptloop turn "+call.ID, err)
-	msgs, err := h.storage.Transcript.GetMessages(h.t.Context(), h.sess.ID)
-	testutil.FailErr(h.t, "read transcript", err)
-	return msgs
+	testutil.FailErr(h.t, "store the wait "+toolCallID, err)
+	testutil.FailErr(h.t, "take up the wait "+toolCallID, loopwake.RecoverWaitLeases(ctx, h.loop.Subscriptions, h.waitStore))
 }
 
 func (h *terminalWaitHarness) startAndSettleJob(sessionID, stdoutText, stderrText string) (string, bgprocess.Completion) {
@@ -303,5 +185,3 @@ func (h *terminalWaitHarness) completionOf(handle string) bgprocess.Completion {
 	}
 	return completion
 }
-
-func (*gatedCredentialFiles) RetryCoverage(string) {}
