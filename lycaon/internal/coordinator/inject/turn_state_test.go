@@ -264,4 +264,9 @@ func TestTurnStateOrientationFollowsPerResultOps(t *testing.T) {
 			t.Fatalf("delivered turn-state missing %q:\n%s", want, deliveredBlock)
 		}
 	}
+	for _, line := range strings.Split(deliveredBlock, "\n") {
+		if strings.Contains(line, "INTO landings") && !strings.Contains(line, "'result-job-2'") {
+			t.Fatalf("the landing statement does not name the result:\n%s", line)
+		}
+	}
 }
