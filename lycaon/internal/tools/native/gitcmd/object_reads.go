@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 )
 
 // objectPlaces binds each pinned object to its holders for review and filtering.
@@ -45,7 +46,7 @@ func (p Prepared) reviewObjects(ctx context.Context, tc tools.ToolContext, root 
 			return nil, err
 		}
 		for i, name := range names {
-			names[i] = entryAbs(root, name)
+			names[i] = native.GitEntryAbs(root, name)
 		}
 		if unknown != "" {
 			files = append(files, gitrepo.StoredObjectFile(root, unknown))
@@ -68,7 +69,7 @@ func leaveTreeEntry(files sandbox.LeftOutFiles, folders []string, name string) b
 	if files == nil {
 		return false
 	}
-	at := func(dir string) string { return entryAbs(dir, name) }
+	at := func(dir string) string { return native.GitEntryAbs(dir, name) }
 	if len(folders) == 1 {
 		return files.Leave(at(folders[0]))
 	}
@@ -103,7 +104,7 @@ func (r leavingRead) heldDifference(name string) string {
 			return name
 		}
 	}
-	if len(r.diffSides) == 1 && r.files.Leave(entryAbs(r.root, name)) {
+	if len(r.diffSides) == 1 && r.files.Leave(native.GitEntryAbs(r.root, name)) {
 		return name
 	}
 	return ""

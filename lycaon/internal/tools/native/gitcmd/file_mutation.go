@@ -138,7 +138,7 @@ func (r *fileMutation) reviewRuled(changes []native.RuledChange) error {
 
 // entry is a path of the repository as a place of the change.
 func (r *fileMutation) entry(rel string) projectpaths.Resolved {
-	return projectpaths.Resolved{Abs: entryAbs(r.repo.Root, rel), ScopeRel: rel, Root: projectroot.RootRef{Path: r.repo.Root}}
+	return projectpaths.Resolved{Abs: native.GitEntryAbs(r.repo.Root, rel), ScopeRel: rel, Root: projectroot.RootRef{Path: r.repo.Root}}
 }
 
 func (r *fileMutation) fail(code int, format string, args ...any) {

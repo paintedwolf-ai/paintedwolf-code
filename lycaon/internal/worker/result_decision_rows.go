@@ -79,7 +79,7 @@ func (d *ResultDecisionRows) Prepare(ctx context.Context, c recordcommits.Commit
 		if err != nil {
 			return nil, err
 		}
-		if out[i], err = json.Marshal(request); err != nil {
+		if out[i], err = literaljson.Marshal(request); err != nil {
 			return nil, fmt.Errorf("encode the decision on a result: %w", err)
 		}
 	}

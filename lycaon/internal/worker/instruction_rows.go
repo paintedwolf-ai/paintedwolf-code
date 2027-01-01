@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const insertInstructionRow = "instructions.insert"
@@ -170,7 +171,7 @@ func (w *WorkerRows) instruct(ctx context.Context, tx *sql.Tx, c recordcommits.C
 	if err != nil {
 		return recordcommits.RowResult{}, instructionReject(p.Plan.Worker, p.Plan.AgentType, err)
 	}
-	facts, err := json.Marshal(receipt)
+	facts, err := literaljson.Marshal(receipt)
 	if err != nil {
 		return recordcommits.RowResult{}, fmt.Errorf("encode instruction outcome: %w", err)
 	}
@@ -192,7 +193,7 @@ func (w *WorkerRows) instructed(ctx context.Context, c recordcommits.Commit, row
 }
 
 func rowDigest(args any, row string) (string, error) {
-	raw, err := json.Marshal(args)
+	raw, err := literaljson.Marshal(args)
 	if err != nil {
 		return "", err
 	}

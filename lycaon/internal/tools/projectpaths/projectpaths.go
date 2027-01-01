@@ -547,11 +547,8 @@ func mapResolveErr(tctx tools.ToolContext, err error, modelPath string) error {
 
 // surveyPathEscapeReject refuses a path outside the attached folders.
 func surveyPathEscapeReject(tctx tools.ToolContext, modelPath string) error {
-	place := modelPath
-	if !filepath.IsAbs(place) {
-		place = filepath.Join(tctx.ActiveRootPath(), place)
-	}
-	return pathEscapeReject(modelPath, appStorage(tctx, place, false))
+	place := projectroot.Place(tctx.Source.Roots, tctx.Source.ActiveRootID, modelPath)
+	return pathEscapeReject(modelPath, place != "" && appStorage(tctx, place, false))
 }
 
 // appStorageReject refuses a path already found in the app's own storage,

@@ -105,6 +105,17 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 			effect: recordrelations.EffectHostState,
 			want:   invariantstest.Violates,
 		},
+		"host_state_follows_a_recursion_that_passes_its_callback_on": {
+			body:   "package fx\n\nfunc walk(depth int, visit func() error) error { if depth == 0 { return visit() }; return walk(depth-1, visit) }\nfunc Apply() error { return walk(3, func() error { return nil }) }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Passes,
+		},
+		"host_state_reaches_workspace_behind_a_recursion_that_wraps_its_callback": {
+			body:   "package fx\n\nimport \"os\"\n\nfunc walk(depth int, visit func() error) error { if depth == 0 { return visit() }; return walk(depth-1, func() error { return visit() }) }\nfunc clean() error { return nil }\nfunc writer() error { return os.WriteFile(\"x\", nil, 0o600) }\nfunc Apply() error { if err := walk(3, clean); err != nil { return err }; return walk(3, writer) }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+			routes: 2,
+		},
 		"host_state_follows_a_copied_function_field": {
 			body:   "package fx\n\ntype svc struct { now func() int }\nfunc open() svc { now := func() int { return 1 }; return svc{now: now} }\nfunc (s svc) bound() svc { return svc{now: s.now} }\nfunc Apply() error { _ = open().bound().now(); return nil }\n",
 			effect: recordrelations.EffectHostState,

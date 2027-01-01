@@ -475,11 +475,11 @@ func TestAuthoritativeBoundariesDoNotReuseStaleInventoryOnDelayedEvent(t *testin
 	}
 	now := afterClose.CompletedAt
 	store.Inventory.inventoryNow = func() time.Time { return now }
-	if !store.Inventory.inventoryStateReusable(afterClose, roots) {
+	if !store.Inventory.epochReusable(afterClose.CompletedAt, roots) {
 		t.Fatal("expected bounded scheduling-hint reuse within CoverageRevalidationInterval")
 	}
 	now = afterClose.CompletedAt.Add(repochange.CoverageRevalidationInterval + time.Second)
-	if store.Inventory.inventoryStateReusable(afterClose, roots) {
+	if store.Inventory.epochReusable(afterClose.CompletedAt, roots) {
 		t.Fatal("an unproven watch reused inventory past CoverageRevalidationInterval")
 	}
 }

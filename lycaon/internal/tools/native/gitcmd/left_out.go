@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/tools/native"
 )
 
 // nameListing is how a read form lists the files its output shows, one record
@@ -225,7 +226,7 @@ func (r leavingRead) held(name string) string {
 	if len(r.diffSides) > 0 {
 		return r.heldDifference(name)
 	}
-	at := func(rel string) string { return entryAbs(r.root, rel) }
+	at := func(rel string) string { return native.GitEntryAbs(r.root, rel) }
 	if name == "" || !r.files.Holds(at(name)) {
 		return ""
 	}

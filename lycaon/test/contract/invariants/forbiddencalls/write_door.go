@@ -278,6 +278,7 @@ var runVars = []invariants.Invariant{{
 		{Call: "check", Finding: "violation", Key: "internal/workflow/approval_service.go:Approvals.recordHumanApproval", Reason: "the approval transaction commits vars and the approval record together"},
 	},
 	Check: func(r *invariants.Run) {
+		held := runVarsLockHolders(r)
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			for _, w := range runVarsWritingFuncs(f.Syntax(), f.Rel == runVarsHome && loadsBeforeItsWrite(f.Syntax())) {
 				site := f.Rel + ":" + invariants.FuncName(w.decl)
@@ -300,7 +301,7 @@ var runVars = []invariants.Invariant{{
 						return true
 					}
 					switch {
-					case sel.Sel.Name == "Lock":
+					case sel.Sel.Name == "Lock" || held.named(sel.Sel.Name) && held[r.ResolveCall(f, call).Object]:
 						if !lockPos.IsValid() {
 							lockPos = call.Pos()
 						}
@@ -334,6 +335,67 @@ var runVars = []invariants.Invariant{{
 		})
 	},
 }}
+
+// runVarsHolders are the functions that return with the lock held, together with
+// what releases it.
+type runVarsHolders map[invariants.Identity]bool
+
+func (h runVarsHolders) named(name string) bool {
+	for id := range h {
+		if id.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func runVarsLockHolders(r *invariants.Run) runVarsHolders {
+	held := runVarsHolders{}
+	for _, f := range r.GoFiles(invariants.Production, "internal/workflow") {
+		f.Funcs(func(fn *ast.FuncDecl) {
+			if fn.Body != nil && returnsRelease(fn) && locksRunVars(r, f, fn) {
+				held[invariants.Identity{Pkg: f.Pkg, Recv: invariants.ReceiverType(fn), Name: fn.Name.Name}] = true
+			}
+		})
+	}
+	return held
+}
+
+// returnsRelease reports a result of type func(), and nothing deferred that
+// could release the lock on return.
+func returnsRelease(fn *ast.FuncDecl) bool {
+	if fn.Type.Results == nil {
+		return false
+	}
+	released := slices.ContainsFunc(fn.Type.Results.List, func(result *ast.Field) bool {
+		release, ok := result.Type.(*ast.FuncType)
+		return ok && len(release.Params.List) == 0 && release.Results == nil
+	})
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if _, deferred := n.(*ast.DeferStmt); deferred {
+			released = false
+		}
+		return true
+	})
+	return released
+}
+
+func locksRunVars(r *invariants.Run, f *invariants.GoFile, fn *ast.FuncDecl) bool {
+	locks := false
+	lock := invariants.Identity{Pkg: internalPath + "workflow/runstate", Recv: "Variables", Name: "Lock"}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if _, later := n.(*ast.FuncLit); later {
+			return false
+		}
+		if call, ok := n.(*ast.CallExpr); ok {
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == lock.Name && r.ResolveCall(f, call).Object == lock {
+				locks = true
+			}
+		}
+		return true
+	})
+	return locks
+}
 
 type runVarsWriter struct {
 	decl     *ast.FuncDecl

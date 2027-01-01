@@ -85,6 +85,25 @@ func TestWriteBoundaries(t *testing.T) {
 			},
 		}
 		tc.checkKey(t, forbiddencalls.Family, tc.file+":probe")
+
+		// Another function may take the lock and hand over its release.
+		for name, enter := range map[string]string{
+			"no lock":         "func (Asks) enter(v runstate.Variables) func() { return func() {} }",
+			"lock on release": "func (Asks) enter(v runstate.Variables) func() { return func() { v.Lock() } }",
+			"lock given back": "func (Asks) enter(v runstate.Variables) func() { defer v.Lock()(); return func() {} }",
+			"no release":      "func (Asks) enter(v runstate.Variables) { v.Lock() }",
+		} {
+			t.Run(name, func(t *testing.T) {
+				handed := argumentCase{
+					tc.rule, "internal/workflow/handed.go",
+					"package workflow\nimport \"github.com/lycaon/lycaon/internal/workflow/runstate\"\ntype Asks struct{}\n$\nfunc probe(a Asks, v runstate.Variables) { a.enter(v); v.StampLocked() }\n",
+					enter, "func (Asks) enter(v runstate.Variables) func() { return v.Lock() }", 5, map[string]string{
+						"lycaon/internal/workflow/runstate/variables.go": "package runstate\ntype Variables struct{}\nfunc (Variables) Lock() func() { return nil }\nfunc (Variables) StampLocked() {}\nfunc (Variables) stampLocked() {}\n",
+					},
+				}
+				handed.checkKey(t, forbiddencalls.Family, handed.file+":probe:stamp-lock")
+			})
+		}
 	})
 	t.Run("run-vars-primitive-takes-no-run", func(t *testing.T) {
 		t.Parallel()

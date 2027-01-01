@@ -1,8 +1,11 @@
 package forbiddencalls
 
 import (
+	"fmt"
 	"go/ast"
 	"go/types"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -239,6 +242,33 @@ type callableTarget struct {
 	unproved bool
 }
 
+// key names a function or literal together with every callback that it can reach
+// through what it captured. A recursion that wraps its callback again on every
+// call therefore has finitely many keys.
+func (t callableTarget) key() string {
+	captured := map[string]bool{}
+	seen := map[string]bool{}
+	var capture func(env map[*types.Var][]callableTarget)
+	capture = func(env map[*types.Var][]callableTarget) {
+		place := fmt.Sprintf("%p", env)
+		if seen[place] {
+			return
+		}
+		seen[place] = true
+		for v, targets := range env {
+			captured[fmt.Sprintf("%p", v)] = true
+			for _, target := range targets {
+				captured[fmt.Sprintf("%p=%s", v, target.name())] = true
+				capture(target.env)
+			}
+		}
+	}
+	capture(t.env)
+	return t.name() + "{" + strings.Join(slices.Sorted(maps.Keys(captured)), ";") + "}"
+}
+
+func (t callableTarget) name() string { return fmt.Sprintf("%p/%p/%t", t.fn, t.lit, t.unproved) }
+
 // CheckServiceEffectClass verifies that the type-checked call graph rooted at
 // service reaches no side-effect sink outside effect, tracing through direct
 // calls, callbacks, function-typed struct fields, interface dispatch, process
@@ -262,22 +292,23 @@ func CheckServiceEffectClass(
 	namedTypes := indexNamedTypes(prog)
 	fieldTargets := indexFieldFuncTargets(prog)
 
-	visitedFn := map[*types.Func]bool{}
+	visitedFn := map[string]bool{}
 	visitedLit := map[*ast.FuncLit]bool{}
-	activeLit := map[*ast.FuncLit]bool{}
+	activeLit := map[string]bool{}
 
 	var walkBody func(pkg *invariants.TypedPackage, body *ast.BlockStmt, bindings map[*types.Var][]callableTarget, chain []string)
 	var walkFunc func(fn *types.Func, bindings map[*types.Var][]callableTarget, chain []string)
 
 	// walkLit follows a literal once, and again for each set of callbacks that it
-	// captured.
+	// captured, but never inside itself.
 	walkLit := func(pkg *invariants.TypedPackage, lit *ast.FuncLit, env map[*types.Var][]callableTarget, chain []string) {
-		if activeLit[lit] || (visitedLit[lit] && len(env) == 0) {
+		key := callableTarget{lit: lit, env: env}.key()
+		if activeLit[key] || (visitedLit[lit] && len(env) == 0) {
 			return
 		}
-		visitedLit[lit], activeLit[lit] = true, true
+		visitedLit[lit], activeLit[key] = true, true
 		walkBody(pkg, lit.Body, env, chain)
-		activeLit[lit] = false
+		activeLit[key] = false
 	}
 
 	checkFuncRef := func(pos ast.Node, callee *types.Func, argBindings map[*types.Var][]callableTarget, chain []string) {
@@ -382,13 +413,12 @@ func CheckServiceEffectClass(
 		if fn == nil {
 			return
 		}
-		// Allow re-walking when called with fresh callback bindings.
-		if len(bindings) == 0 {
-			if visitedFn[fn] {
-				return
-			}
-			visitedFn[fn] = true
+		// A function is followed again for each new set of callbacks.
+		key := callableTarget{fn: fn, env: bindings}.key()
+		if visitedFn[key] {
+			return
 		}
+		visitedFn[key] = true
 		decl, hasBody := funcDecls[fn]
 		if !hasBody || decl.body == nil {
 			return
