@@ -248,7 +248,7 @@ func (v verifyCommand) judgeUpstream(ctx context.Context, judged *CheckRun) (int
 		}
 		if err != nil {
 			// A stage that ended early says so itself; its result is the answer.
-			if !errors.Is(err, errStageIncomplete) {
+			if !errors.Is(err, ErrStageIncomplete) {
 				return 1, true, err
 			}
 			break
