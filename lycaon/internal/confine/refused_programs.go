@@ -65,6 +65,16 @@ func (p RefusedPrograms) Refusals() SandboxRefusals {
 	return out
 }
 
+// RefusedRecovery reports whether the named program, or a process it started,
+// was refused something that recovery would open.
+func (p RefusedPrograms) RefusedRecovery(name string, recovery RefusalRecovery) bool {
+	return slices.ContainsFunc(p, func(program RefusedProgram) bool {
+		return program.Program == name && slices.ContainsFunc(program.Refusals.Refusals, func(refusal SandboxRefusal) bool {
+			return refusal.Recovery == recovery
+		})
+	})
+}
+
 // Commands are the command lines of these programs.
 func (p RefusedPrograms) Commands() []string {
 	var out []string
