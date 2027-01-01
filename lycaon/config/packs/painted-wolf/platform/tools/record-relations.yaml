@@ -1298,6 +1298,109 @@ relations:
     completeness: delivery_only
     subject: workflows
     reader: none
+  fanout_legs:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: [subject, prompt, done_when, scope, rationale, threat_model]
+    persistable: false
+    completeness: retained_body
+    subject: workflows
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        run_id: host
+        phase_id: host
+        workflow_work_id: host
+        agent_type: agent
+        subject: agent
+        prompt: agent
+        done_when: { authority: agent, shape: json }
+        scope: { authority: agent, shape: json }
+        rationale: agent
+        threat_model: agent
+      operations:
+        - id: fanout_legs.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          effect: host_state
+          ask: read_scope
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          immutable_rows: true
+          released_tools: [fanout_plan]
+  phase_exits:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: workflows
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        transition_id: agent
+      operations:
+        - id: phase_exits.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          immutable_rows: true
+          read_back_staged_only: true
+          released_tools: [workflow_advance, workflow_transition]
+  verdicts:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: [verdict, cited_evidence, cited_urls]
+    persistable: false
+    completeness: retained_body
+    subject: workflows
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        run_id: host
+        phase_id: host
+        verdict: { authority: agent, shape: json }
+        cited_evidence: { authority: agent, shape: json }
+        cited_urls: { authority: agent, shape: json }
+        outcome: host
+        attempt: host
+      operations:
+        - id: verdicts.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          immutable_rows: true
+          released_tools: [submit_verdict]
   secrets:
     database: records
     kind: sandbox

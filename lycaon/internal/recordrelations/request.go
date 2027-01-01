@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
 )
 
 // RequestOp is the row operation a request asks for.
@@ -185,6 +186,8 @@ type RequestRefusedError struct {
 	Position int             `json:"position"`
 	Code     policycode.Code `json:"code"`
 	Data     map[string]any  `json:"data,omitempty"`
+	// Review is what a refused review verdict lacks, as its policies read it.
+	Review *reviewdetails.Details `json:"-"`
 }
 
 func (e *RequestRefusedError) Error() string {

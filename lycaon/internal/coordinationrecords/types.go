@@ -176,6 +176,10 @@ type CostSource interface {
 type WorkflowRunSource interface {
 	Runs(ctx context.Context, sessionID string) ([]api.WorkflowRun, error)
 	Phases(ctx context.Context, runID string) ([]WorkflowPhaseRecord, error)
+	// Latest is the session's run that started last, also when it has ended, or nil.
+	Latest(ctx context.Context, sessionID string) (*api.WorkflowRun, error)
+	Plans(ctx context.Context, runID string) ([]runstate.FanoutPlan, error)
+	Verdicts(ctx context.Context, runID string) ([]runstate.VerdictReceipt, error)
 }
 
 // SecretListSource lists managed secret metadata for a project/chat.
@@ -255,6 +259,12 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 	if deps.WorkflowRuns != nil {
 		target.WorkflowRunDetails = deps.readWorkflowRunDetails
 		target.WorkflowPhases = deps.readWorkflowPhases
+		target.FanoutLegs = deps.readFanoutLegs
+		target.Verdicts = deps.readVerdicts
+		// An exit is read back from workflow_phases.
+		target.PhaseExits = func(context.Context, recordrelations.Request) ([]recordrelations.PhaseExitsRow, []recordrelations.Incomplete, error) {
+			return nil, nil, nil
+		}
 	}
 	if deps.Secrets != nil {
 		target.Secrets = deps.readSecrets

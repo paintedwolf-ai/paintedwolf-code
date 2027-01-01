@@ -646,8 +646,36 @@ type appWorkflowRunSource struct {
 	store interface {
 		ActiveBySession(context.Context, string) (*api.WorkflowRun, error)
 		Get(context.Context, string) (*api.WorkflowRun, error)
+		ListBySession(ctx context.Context, sessionID string, limit int, statusFilter []api.WorkflowRunStatus) ([]api.WorkflowRun, error)
+		GetScaffoldVars(context.Context, string) (map[string]any, error)
+	}
+	verdicts interface {
+		ReadVerdictReceipts(context.Context, string) ([]runstate.VerdictReceipt, error)
 	}
 	resolver *workflowcatalog.Resolver
+}
+
+func (s appWorkflowRunSource) Latest(ctx context.Context, sessionID string) (*api.WorkflowRun, error) {
+	if active, err := s.store.ActiveBySession(ctx, sessionID); err != nil || active != nil {
+		return active, err
+	}
+	runs, err := s.store.ListBySession(ctx, sessionID, 1, nil)
+	if err != nil || len(runs) == 0 {
+		return nil, err
+	}
+	return &runs[0], nil
+}
+
+func (s appWorkflowRunSource) Plans(ctx context.Context, runID string) ([]runstate.FanoutPlan, error) {
+	vars, err := s.store.GetScaffoldVars(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	return runstate.FanoutPlans(vars), nil
+}
+
+func (s appWorkflowRunSource) Verdicts(ctx context.Context, runID string) ([]runstate.VerdictReceipt, error) {
+	return s.verdicts.ReadVerdictReceipts(ctx, runID)
 }
 
 func (s appWorkflowRunSource) Runs(ctx context.Context, sessionID string) ([]api.WorkflowRun, error) {
