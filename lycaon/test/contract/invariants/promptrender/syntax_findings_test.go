@@ -45,8 +45,8 @@ func TestSyntaxFindingsNameEveryPlace(t *testing.T) {
 		}
 		seen[tool][name] = true
 		for _, text := range states[name].Named {
-			if !strings.Contains(out.ActionCopy, text) {
-				t.Errorf("%s (%s): the result does not show %q: %s", out.EventLabel, out.Cell.Label, text, out.ActionCopy)
+			if !strings.Contains(out.WhatCopy, text) {
+				t.Errorf("%s (%s): the result does not show %q: %s", out.EventLabel, out.Cell.Label, text, out.WhatCopy)
 			}
 		}
 		if viols := checkClaimsOnce(stock, out.EventLabel, out.ActionCopy, out.Cell.Auth, out.Cell.Mode, out.Cell.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, false); len(viols) > 0 {
