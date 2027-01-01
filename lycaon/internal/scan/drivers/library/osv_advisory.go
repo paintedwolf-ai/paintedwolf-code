@@ -26,6 +26,9 @@ const maliciousPackageOriginsField = "malicious-packages-origins"
 func packageAdvisory(pv *inventory.PackageVuln) (*api.AdvisoryRef, api.FindingLevel) {
 	v := pv.Vulnerability
 	ref := advisory.BuildAdvisoryRef(v.Id, v.Aliases...)
+	if ref == nil {
+		ref = &api.AdvisoryRef{}
+	}
 	ref.Kind = api.AdvisoryKindVulnerability
 	severities := append([]*osv.Severity(nil), v.Severity...)
 	if p := pv.Package; p != nil {

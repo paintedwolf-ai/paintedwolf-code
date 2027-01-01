@@ -191,7 +191,7 @@ func (p *Provider) owedWork(ctx context.Context, view PassReadSession, scope Roo
 	}
 	return slices.DeleteFunc(work, func(s api.CodeScan) bool {
 		underway := running(s) && !neverBegan(s)
-		return s.Status != api.CodeScanStatusComplete && !underway && !slices.Contains(selected, s.ScannerID)
+		return scanbase.EndedEarly(s) && !underway && !slices.Contains(selected, s.ScannerID)
 	}), nil
 }
 

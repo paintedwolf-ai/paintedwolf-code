@@ -182,7 +182,7 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 		}
 		updated = job
 	}
-	r.recordFindingHistoryWithBase(ctx, updated, worker, baseDelta)
+	r.recordFindingHistoryWithBase(ctx, updated, result, worker, baseDelta)
 	r.notifyTerminalForWorker(ctx, updated, worker)
 }
 

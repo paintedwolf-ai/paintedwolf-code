@@ -97,11 +97,27 @@ func projectIntroduced(ctx context.Context, qtx *db.Queries, scan *api.CodeScan,
 	})
 }
 
-func projectFixed(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string) error {
-	fingerprint := FindingIdentity(finding)
-	if fingerprint == "" {
-		return nil
+// projectReturned opens a finding that never left as far as any scan proved.
+func projectReturned(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string) error {
+	if err := qtx.ReturnScanFindingLedgerUnseen(ctx, db.ReturnScanFindingLedgerUnseenParams{
+		CanonicalPath: scan.CanonicalPath, ScannerID: scan.ScannerID, Fingerprint: FindingIdentity(finding),
+	}); err != nil {
+		return err
 	}
+	return projectIntroduced(ctx, qtx, scan, finding, observedAt)
+}
+
+// projectFixed records full coverage of the finding, whether the scan covered
+// everything or only the finding's files.
+func projectFixed(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string) error {
+	return projectAbsent(ctx, qtx, scan, finding, observedAt, api.ScanCoverageComplete)
+}
+
+func projectUnseen(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string) error {
+	return projectAbsent(ctx, qtx, scan, finding, observedAt, scan.CoverageStatus)
+}
+
+func projectAbsent(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string, coverage api.ScanCoverageStatus) error {
 	switch scan.CoverageStatus {
 	case "", api.ScanCoverageComplete, api.ScanCoverageBounded, api.ScanCoveragePartial, api.ScanCoverageUnavailable:
 	default:
@@ -111,10 +127,10 @@ func projectFixed(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, find
 		ObservedAt:     observedAt,
 		ScanID:         scan.ID,
 		LeftTargetKind: string(scan.TargetKind),
-		LeftCoverage:   string(scan.CoverageStatus),
+		LeftCoverage:   string(coverage),
 		LeftExecution:  scan.ExecutionFingerprint,
 		CanonicalPath:  scan.CanonicalPath,
 		ScannerID:      scan.ScannerID,
-		Fingerprint:    fingerprint,
+		Fingerprint:    FindingIdentity(finding),
 	})
 }

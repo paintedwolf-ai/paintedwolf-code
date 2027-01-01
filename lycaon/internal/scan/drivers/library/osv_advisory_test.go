@@ -91,11 +91,14 @@ func TestMapPackageVulnsFoldsTwinRecordsAndKeepsUnrelatedApart(t *testing.T) {
 	ghsaRecord := &osv.Vulnerability{Id: "GHSA-6vm3-jj99-7229", Aliases: []string{"CVE-2020-36567", "GO-2020-0001"}, Summary: "example.org/a vulnerable to log injection",
 		Severity: []*osv.Severity{{Type: osv.Severity_CVSS_V3, Score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"}}}
 	other := &osv.Vulnerability{Id: "GO-2021-0002", Aliases: []string{"CVE-2021-1"}, Summary: "Another bug in example.org/a"}
-	findings := mapPackageVulns([]*inventory.PackageVuln{
+	findings, gaps := mapPackageVulns([]*inventory.PackageVuln{
 		{Vulnerability: goRecord, Package: pkg},
 		{Vulnerability: ghsaRecord, Package: pkg},
 		{Vulnerability: other, Package: pkg},
 	}, "/proj", "lycaon-sca")
+	if len(gaps) > 0 {
+		t.Fatalf("complete records left gaps: %+v", gaps)
+	}
 	if len(findings) != 2 {
 		t.Fatalf("findings = %d, want twins folded and the unrelated record kept", len(findings))
 	}
@@ -108,6 +111,43 @@ func TestMapPackageVulnsFoldsTwinRecordsAndKeepsUnrelatedApart(t *testing.T) {
 	}
 	if findings[1].RuleID != "osv:CVE-2021-1" || findings[1].Level != api.FindingLevelUnknown {
 		t.Fatalf("unrelated record = %s %s", findings[1].RuleID, findings[1].Level)
+	}
+}
+
+// No matched record disappears: it is a finding, or the scan says what it lacks.
+func TestIncompleteAdvisoriesAreNeverSkipped(t *testing.T) {
+	const cve = "CVE-2020-36567"
+	pkg := goPackage("example.org/a")
+	tests := map[string]struct {
+		record *inventory.PackageVuln
+		rule   string
+		gap    bool
+	}{
+		"complete":               {record: &inventory.PackageVuln{Vulnerability: &osv.Vulnerability{Id: cve}, Package: pkg}, rule: "osv:" + cve},
+		"no package":             {record: &inventory.PackageVuln{Vulnerability: &osv.Vulnerability{Id: cve}}, rule: "osv:" + cve},
+		"no id, but an alias":    {record: &inventory.PackageVuln{Vulnerability: &osv.Vulnerability{Aliases: []string{cve}}, Package: pkg}, rule: "osv:" + cve},
+		"no id":                  {record: &inventory.PackageVuln{Vulnerability: &osv.Vulnerability{Summary: "x"}, Package: pkg}, rule: "sca:finding", gap: true},
+		"blank id":               {record: &inventory.PackageVuln{Vulnerability: &osv.Vulnerability{Id: " "}, Package: pkg}, rule: "sca:finding", gap: true},
+		"neither id nor package": {record: &inventory.PackageVuln{Vulnerability: &osv.Vulnerability{}}, rule: "sca:finding", gap: true},
+		"no advisory record":     {record: &inventory.PackageVuln{Package: pkg}, gap: true},
+		"nothing":                {gap: true},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			findings, gaps := mapPackageVulns([]*inventory.PackageVuln{test.record}, "/proj", "sca")
+			if (len(gaps) > 0) != test.gap {
+				t.Errorf("gaps = %+v, want any: %t", gaps, test.gap)
+			}
+			if test.rule == "" {
+				if len(findings) > 0 {
+					t.Errorf("findings = %+v, want none", findings)
+				}
+				return
+			}
+			if len(findings) != 1 || findings[0].RuleID != test.rule {
+				t.Errorf("findings = %+v, want one named %s", findings, test.rule)
+			}
+		})
 	}
 }
 

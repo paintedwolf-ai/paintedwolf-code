@@ -62,7 +62,7 @@ func TestLedgerRecordsOpenFixedAndReopened(t *testing.T) {
 	first := ledgerScan(t, store, "scan-1", root, "sast", api.ScanTargetPaths, api.ScanCoverageComplete, kept, gone)
 	first.ExecutionFingerprint = execution
 	at := time.Date(2026, 9, 10, 10, 0, 0, 0, time.UTC)
-	testutil.FailErr(t, "introduce", store.Findings.RecordFindingEvents(t.Context(), &first, []api.SecurityFinding{kept, gone}, nil, at))
+	testutil.FailErr(t, "introduce", store.Findings.RecordFindingHistory(t.Context(), &first, scanbase.FindingHistory{Introduced: []api.SecurityFinding{kept, gone}}, at))
 
 	states := ledgerStates(t, store, root)
 	if states["rule-kept"] != api.FindingLedgerOpen || states["rule-gone"] != api.FindingLedgerOpen {
@@ -71,7 +71,7 @@ func TestLedgerRecordsOpenFixedAndReopened(t *testing.T) {
 
 	second := ledgerScan(t, store, "scan-2", root, "sast", api.ScanTargetPaths, api.ScanCoverageComplete, kept)
 	second.ExecutionFingerprint = execution
-	testutil.FailErr(t, "fix", store.Findings.RecordFindingEvents(t.Context(), &second, nil, []api.SecurityFinding{gone}, at.Add(time.Minute)))
+	testutil.FailErr(t, "fix", store.Findings.RecordFindingHistory(t.Context(), &second, scanbase.FindingHistory{Fixed: []api.SecurityFinding{gone}}, at.Add(time.Minute)))
 
 	states = ledgerStates(t, store, root)
 	if states["rule-gone"] != api.FindingLedgerFixed {
@@ -80,7 +80,7 @@ func TestLedgerRecordsOpenFixedAndReopened(t *testing.T) {
 
 	third := ledgerScan(t, store, "scan-3", root, "sast", api.ScanTargetPaths, api.ScanCoverageComplete, kept, gone)
 	third.ExecutionFingerprint = execution
-	testutil.FailErr(t, "reintroduce", store.Findings.RecordFindingEvents(t.Context(), &third, []api.SecurityFinding{gone}, nil, at.Add(2*time.Minute)))
+	testutil.FailErr(t, "reintroduce", store.Findings.RecordFindingHistory(t.Context(), &third, scanbase.FindingHistory{Introduced: []api.SecurityFinding{gone}}, at.Add(2*time.Minute)))
 
 	states = ledgerStates(t, store, root)
 	if states["rule-gone"] != api.FindingLedgerReopened {
@@ -111,11 +111,11 @@ func TestLedgerBoundedFullPassLeavesNotObserved(t *testing.T) {
 	first := ledgerScan(t, store, "scan-1", root, "sast", api.ScanTargetFull, api.ScanCoverageComplete, finding)
 	first.ExecutionFingerprint = execution
 	at := time.Date(2026, 9, 10, 10, 0, 0, 0, time.UTC)
-	testutil.FailErr(t, "introduce", store.Findings.RecordFindingEvents(t.Context(), &first, []api.SecurityFinding{finding}, nil, at))
+	testutil.FailErr(t, "introduce", store.Findings.RecordFindingHistory(t.Context(), &first, scanbase.FindingHistory{Introduced: []api.SecurityFinding{finding}}, at))
 
 	bounded := ledgerScan(t, store, "scan-2", root, "sast", api.ScanTargetFull, api.ScanCoverageBounded)
 	bounded.ExecutionFingerprint = execution
-	testutil.FailErr(t, "bounded pass", store.Findings.RecordFindingEvents(t.Context(), &bounded, nil, []api.SecurityFinding{finding}, at.Add(time.Minute)))
+	testutil.FailErr(t, "bounded pass", store.Findings.RecordFindingHistory(t.Context(), &bounded, scanbase.FindingHistory{Unseen: []api.SecurityFinding{finding}}, at.Add(time.Minute)))
 
 	states := ledgerStates(t, store, root)
 	if states["rule-a"] != api.FindingLedgerNotObserved {
@@ -132,11 +132,11 @@ func TestLedgerPartialPathScanLeavesNotObserved(t *testing.T) {
 	first := ledgerScan(t, store, "scan-1", root, "sast", api.ScanTargetPaths, api.ScanCoverageComplete, finding)
 	first.ExecutionFingerprint = execution
 	at := time.Date(2026, 9, 10, 10, 0, 0, 0, time.UTC)
-	testutil.FailErr(t, "introduce", store.Findings.RecordFindingEvents(t.Context(), &first, []api.SecurityFinding{finding}, nil, at))
+	testutil.FailErr(t, "introduce", store.Findings.RecordFindingHistory(t.Context(), &first, scanbase.FindingHistory{Introduced: []api.SecurityFinding{finding}}, at))
 
 	moved := ledgerScan(t, store, "scan-2", root, "sast", api.ScanTargetPaths, api.ScanCoveragePartial)
 	moved.ExecutionFingerprint = execution
-	testutil.FailErr(t, "partial delta", store.Findings.RecordFindingEvents(t.Context(), &moved, nil, []api.SecurityFinding{finding}, at.Add(time.Minute)))
+	testutil.FailErr(t, "partial delta", store.Findings.RecordFindingHistory(t.Context(), &moved, scanbase.FindingHistory{Unseen: []api.SecurityFinding{finding}}, at.Add(time.Minute)))
 
 	states := ledgerStates(t, store, root)
 	if states["rule-a"] != api.FindingLedgerNotObserved {
@@ -152,11 +152,11 @@ func TestLedgerMovedExecutionLeavesUnverified(t *testing.T) {
 	first := ledgerScan(t, store, "scan-1", root, "sast", api.ScanTargetPaths, api.ScanCoverageComplete, finding)
 	first.ExecutionFingerprint = "execution-1"
 	at := time.Date(2026, 9, 10, 10, 0, 0, 0, time.UTC)
-	testutil.FailErr(t, "introduce", store.Findings.RecordFindingEvents(t.Context(), &first, []api.SecurityFinding{finding}, nil, at))
+	testutil.FailErr(t, "introduce", store.Findings.RecordFindingHistory(t.Context(), &first, scanbase.FindingHistory{Introduced: []api.SecurityFinding{finding}}, at))
 
 	second := ledgerScan(t, store, "scan-2", root, "sast", api.ScanTargetPaths, api.ScanCoverageComplete)
 	second.ExecutionFingerprint = "execution-1"
-	testutil.FailErr(t, "fix under the old identity", store.Findings.RecordFindingEvents(t.Context(), &second, nil, []api.SecurityFinding{finding}, at.Add(time.Minute)))
+	testutil.FailErr(t, "fix under the old identity", store.Findings.RecordFindingHistory(t.Context(), &second, scanbase.FindingHistory{Fixed: []api.SecurityFinding{finding}}, at.Add(time.Minute)))
 
 	states := ledgerStates(t, store, root)
 	if states["rule-a"] != api.FindingLedgerUnverified {
@@ -181,11 +181,11 @@ func TestLedgerFiltersPagesAndCounts(t *testing.T) {
 	first := ledgerScan(t, store, "scan-1", root, "sast", api.ScanTargetPaths, api.ScanCoverageComplete, high, low, gone)
 	first.ExecutionFingerprint = execution
 	at := time.Date(2026, 9, 10, 10, 0, 0, 0, time.UTC)
-	testutil.FailErr(t, "introduce", store.Findings.RecordFindingEvents(t.Context(), &first, []api.SecurityFinding{high, low, gone}, nil, at))
+	testutil.FailErr(t, "introduce", store.Findings.RecordFindingHistory(t.Context(), &first, scanbase.FindingHistory{Introduced: []api.SecurityFinding{high, low, gone}}, at))
 
 	second := ledgerScan(t, store, "scan-2", root, "sast", api.ScanTargetPaths, api.ScanCoverageComplete, high, low)
 	second.ExecutionFingerprint = execution
-	testutil.FailErr(t, "fix", store.Findings.RecordFindingEvents(t.Context(), &second, nil, []api.SecurityFinding{gone}, at.Add(time.Minute)))
+	testutil.FailErr(t, "fix", store.Findings.RecordFindingHistory(t.Context(), &second, scanbase.FindingHistory{Fixed: []api.SecurityFinding{gone}}, at.Add(time.Minute)))
 
 	all, err := store.Ignores.FindingLedger(t.Context(), root, api.FindingLedgerQueryRequest{Limit: 100})
 	testutil.FailErr(t, "read ledger", err)
@@ -245,7 +245,7 @@ func TestLedgerScopesToSelectedScanners(t *testing.T) {
 	scan := ledgerScan(t, store, "scan-1", root, "sast", api.ScanTargetPaths, api.ScanCoverageComplete, finding)
 	scan.ExecutionFingerprint = "execution-1"
 	at := time.Date(2026, 9, 10, 10, 0, 0, 0, time.UTC)
-	testutil.FailErr(t, "introduce", store.Findings.RecordFindingEvents(t.Context(), &scan, []api.SecurityFinding{finding}, nil, at))
+	testutil.FailErr(t, "introduce", store.Findings.RecordFindingHistory(t.Context(), &scan, scanbase.FindingHistory{Introduced: []api.SecurityFinding{finding}}, at))
 
 	testutil.FailErr(t, "deselect scanner", store.Series.DeleteSeries(t.Context(), root, "sast"))
 	page, err := store.Ignores.FindingLedger(t.Context(), root, api.FindingLedgerQueryRequest{Limit: 100})
@@ -274,10 +274,10 @@ func TestLedgerSortOrdersPersistedFindings(t *testing.T) {
 	secondFinding := findingstest.Finding("second", api.FindingLevelHigh, "alpha", "A.go", 10)
 	first := ledgerScan(t, store, "sort-first", root, "sast", api.ScanTargetFull, api.ScanCoverageComplete, firstFinding)
 	at := time.Date(2026, 9, 10, 10, 0, 0, 0, time.UTC)
-	testutil.FailErr(t, "introduce first finding", store.Findings.RecordFindingEvents(t.Context(), &first, []api.SecurityFinding{firstFinding}, nil, at))
+	testutil.FailErr(t, "introduce first finding", store.Findings.RecordFindingHistory(t.Context(), &first, scanbase.FindingHistory{Introduced: []api.SecurityFinding{firstFinding}}, at))
 	second := ledgerScan(t, store, "sort-second", root, "sast", api.ScanTargetFull, api.ScanCoverageComplete, secondFinding)
-	testutil.FailErr(t, "introduce second finding", store.Findings.RecordFindingEvents(t.Context(), &second, []api.SecurityFinding{secondFinding}, nil, at.Add(time.Minute)))
-	testutil.FailErr(t, "fix first finding", store.Findings.RecordFindingEvents(t.Context(), &second, nil, []api.SecurityFinding{firstFinding}, at.Add(2*time.Minute)))
+	testutil.FailErr(t, "introduce second finding", store.Findings.RecordFindingHistory(t.Context(), &second, scanbase.FindingHistory{Introduced: []api.SecurityFinding{secondFinding}}, at.Add(time.Minute)))
+	testutil.FailErr(t, "fix first finding", store.Findings.RecordFindingHistory(t.Context(), &second, scanbase.FindingHistory{Fixed: []api.SecurityFinding{firstFinding}}, at.Add(2*time.Minute)))
 	for _, tc := range []struct {
 		sort  api.FindingLedgerSort
 		order string

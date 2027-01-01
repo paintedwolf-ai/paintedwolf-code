@@ -9,8 +9,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// A path scan only fixes findings in the paths it named.
-func TestDiffAgainstOpenScopesFixesToScannedPaths(t *testing.T) {
+// A path scan only misses findings in the paths it named.
+func TestDiffAgainstOpenScopesAbsenceToScannedPaths(t *testing.T) {
 	held := findingstest.Finding("rule-a", api.FindingLevelHigh, "a", "a.go", 1)
 	elsewhere := findingstest.Finding("rule-b", api.FindingLevelHigh, "b", "b.go", 1)
 	open := map[string]api.SecurityFinding{
@@ -18,16 +18,16 @@ func TestDiffAgainstOpenScopesFixesToScannedPaths(t *testing.T) {
 		scanbase.FindingIdentity(elsewhere): elsewhere,
 	}
 
-	introduced, fixed := diffAgainstOpen(open, nil, []string{"a.go"})
+	introduced, missing := diffAgainstOpen(open, nil, []string{"a.go"})
 	if len(introduced) != 0 {
 		t.Fatalf("introduced = %d, want 0", len(introduced))
 	}
-	if len(fixed) != 1 || fixed[0].RuleID != "rule-a" {
-		t.Fatalf("fixed = %+v, want only the finding under the scanned path", fixed)
+	if len(missing) != 1 || missing[0].RuleID != "rule-a" {
+		t.Fatalf("missing = %+v, want only the finding under the scanned path", missing)
 	}
 
-	_, fullFixed := diffAgainstOpen(open, nil, nil)
-	if len(fullFixed) != 2 {
-		t.Fatalf("a full pass fixed %d, want both", len(fullFixed))
+	_, fullMissing := diffAgainstOpen(open, nil, nil)
+	if len(fullMissing) != 2 {
+		t.Fatalf("a full pass misses %d, want both", len(fullMissing))
 	}
 }

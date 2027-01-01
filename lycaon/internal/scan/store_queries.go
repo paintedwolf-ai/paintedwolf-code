@@ -68,7 +68,7 @@ func (s *ReadStore) FindReusableByPathScanner(ctx context.Context, canonicalPath
 	if canonicalPath == "" || scannerID == "" {
 		return nil, nil
 	}
-	return s.readOne(ctx, func(q *db.Queries) (db.CodeScans, error) {
+	scan, err := s.readOne(ctx, func(q *db.Queries) (db.CodeScans, error) {
 		return q.FindReusableScanByPathScanner(ctx, db.FindReusableScanByPathScannerParams{
 			CanonicalPath:    canonicalPath,
 			ScannerID:        db.NullString(scannerID),
@@ -76,6 +76,10 @@ func (s *ReadStore) FindReusableByPathScanner(ctx context.Context, canonicalPath
 			ReuseKey:         strings.TrimSpace(reuseKey),
 		})
 	})
+	if err != nil || !AnswersRequest(scan) {
+		return nil, err
+	}
+	return scan, nil
 }
 
 // OpenScansForPath returns pending or running scans for a path across all triggers.

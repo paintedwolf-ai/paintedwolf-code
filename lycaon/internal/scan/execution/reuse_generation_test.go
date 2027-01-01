@@ -27,7 +27,7 @@ func TestReturningToEarlierSourceGetsAFreshLedgerObservation(t *testing.T) {
 		job := completeNextScan(t, store, findings...)
 		job.CoverageStatus = api.ScanCoverageComplete
 		job.ExecutionFingerprint = "execution-1"
-		runner.recordFindingHistory(t.Context(), &job)
+		runner.recordFindingHistory(t.Context(), &job, nil)
 		open, err := store.Findings.OpenFindings(t.Context(), root, "sast")
 		testutil.FailErr(t, "read current presence", err)
 		if _, found := open[scanbase.FindingIdentity(finding)]; found != present {

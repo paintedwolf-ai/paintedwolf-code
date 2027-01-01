@@ -72,7 +72,7 @@ func setupScopedHistoryFixture(t *testing.T, dbName string) (ResultViews, *scanb
 				"findings_merged": 0,
 			},
 		}))
-		testutil.FailErr(t, "record finding events "+id, sqlStore.Findings.RecordFindingEvents(ctx, claimed, introduced, fixed, at))
+		testutil.FailErr(t, "record finding events "+id, sqlStore.Findings.RecordFindingHistory(ctx, claimed, scanbase.FindingHistory{Introduced: introduced, Fixed: fixed}, at))
 	}
 
 	fOld := api.SecurityFinding{
@@ -291,7 +291,7 @@ func TestScanGroupsAndFixedFindingsKeepFolderAndReportCounts(t *testing.T) {
 				"findings_stored": len(findings),
 			},
 		}))
-		testutil.FailErr(t, "events "+id, store.Findings.RecordFindingEvents(t.Context(), claimed, findings, fixed, at))
+		testutil.FailErr(t, "events "+id, store.Findings.RecordFindingHistory(t.Context(), claimed, scanbase.FindingHistory{Introduced: findings, Fixed: fixed}, at))
 	}
 
 	t0 := time.Date(2026, 8, 1, 10, 0, 0, 0, time.UTC)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -106,8 +107,13 @@ type ScannerEntry struct {
 	Env                 []string      `yaml:"env,omitempty"`
 	Label               string        `yaml:"label,omitempty"`
 	Description         string        `yaml:"description,omitempty"`
-	// OkExitCodes lists completed-run exit codes. Empty accepts every code.
+	// OkExitCodes lists completed-run exit codes. Empty declares only zero.
 	OkExitCodes []int `yaml:"ok_exit_codes,omitempty"`
+	// FindingsExitCodes are the completed-run codes that state findings.
+	FindingsExitCodes []int `yaml:"findings_exit_codes,omitempty"`
+	// ErrorsOnStderr declares that the command writes nothing but errors to
+	// its error output.
+	ErrorsOnStderr bool `yaml:"errors_on_stderr,omitempty"`
 	// ClaimLast queues this scanner's pending jobs after every other
 	// scanner's. Only the bundled catalog may set it.
 	ClaimLast bool `yaml:"claim_last,omitempty"`
@@ -133,15 +139,33 @@ func (e ScannerEntry) SkipIfBinaryMissingOrDefault() bool {
 
 // ExitCodeAllowed reports whether an exit code denotes a completed run.
 func (e ScannerEntry) ExitCodeAllowed(code int) bool {
-	if len(e.OkExitCodes) == 0 {
-		return true
+	return slices.Contains(completedExitCodes(e.OkExitCodes), code)
+}
+
+// StatesFindings reports whether an exit code says the run found something.
+func (e ScannerEntry) StatesFindings(code int) bool {
+	return slices.Contains(e.FindingsExitCodes, code)
+}
+
+func completedExitCodes(declared []int) []int {
+	if len(declared) == 0 {
+		return []int{0}
 	}
-	for _, ok := range e.OkExitCodes {
-		if ok == code {
-			return true
+	return declared
+}
+
+func validateExitCodes(ok, findings []int) error {
+	for _, code := range ok {
+		if code < 0 {
+			return fmt.Errorf("ok_exit_codes must be non-negative, got %d", code)
 		}
 	}
-	return false
+	for _, code := range findings {
+		if !slices.Contains(completedExitCodes(ok), code) {
+			return fmt.Errorf("findings_exit_codes names %d, which ok_exit_codes does not", code)
+		}
+	}
+	return nil
 }
 
 // WorkdirOrDefault returns project when workdir is empty.
@@ -228,10 +252,8 @@ func validateScannerEntry(s ScannerEntry) error {
 	if !IsSlotCategory(primary) {
 		return fmt.Errorf("scanner %q: primary category %q maps to no scanner slot", s.ID, primary)
 	}
-	for _, code := range s.OkExitCodes {
-		if code < 0 {
-			return fmt.Errorf("scanner %q: ok_exit_codes must be non-negative, got %d", s.ID, code)
-		}
+	if err := validateExitCodes(s.OkExitCodes, s.FindingsExitCodes); err != nil {
+		return fmt.Errorf("scanner %q: %w", s.ID, err)
 	}
 	runtime := s.Runtime.Normalized()
 	if err := ValidateRuntimePolicy(runtime); err != nil {

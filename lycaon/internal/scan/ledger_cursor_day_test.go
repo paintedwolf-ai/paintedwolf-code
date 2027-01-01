@@ -22,7 +22,7 @@ func TestFindingLedgerCursorPreservesAsOfDateAcrossMidnight(t *testing.T) {
 	done := completeNextScan(t, store, f1, f2)
 	day1 := time.Date(2026, 9, 9, 23, 59, 0, 0, time.UTC)
 	day2 := time.Date(2026, 9, 10, 0, 1, 0, 0, time.UTC)
-	testutil.FailErr(t, "record events", store.Findings.RecordFindingEvents(ctx, &done, []api.SecurityFinding{f1, f2}, nil, day1))
+	testutil.FailErr(t, "record events", store.Findings.RecordFindingHistory(ctx, &done, FindingHistory{Introduced: []api.SecurityFinding{f1, f2}}, day1))
 	testutil.FailErr(t, "upsert series", store.Series.UpsertSeries(ctx, SeriesRow{
 		CanonicalPath:                   root,
 		ScannerID:                       "sast",

@@ -6,6 +6,8 @@ const (
 	OutputParserOpengrepJSON = "opengrep_json"
 	// OutputParserFindingsJSON is the BYOK-facing findings envelope (format 1).
 	OutputParserFindingsJSON = "lycaon_findings_json"
+	// OutputParserGosecJSON is gosec's own report, which lists its errors.
+	OutputParserGosecJSON = "gosec_json"
 	// OutputParserMapJSON maps arbitrary JSON via a device mapper file.
 	OutputParserMapJSON = "map/json"
 )
@@ -13,7 +15,7 @@ const (
 // IsUserExternalParserAllowed reports whether user scanners may declare parserID.
 func IsUserExternalParserAllowed(parserID string) bool {
 	switch parserID {
-	case OutputParserSARIF, OutputParserFindingsJSON, OutputParserMapJSON:
+	case OutputParserSARIF, OutputParserFindingsJSON, OutputParserGosecJSON, OutputParserMapJSON:
 		return true
 	default:
 		return false

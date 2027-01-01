@@ -97,7 +97,7 @@ func seedCompletedLedgerScan(
 	}
 	completed, err := store.Reads.Get(t.Context(), claimed.ID)
 	testutil.FailErr(t, "get "+id, err)
-	testutil.FailErr(t, "record events "+id, store.Findings.RecordFindingEvents(t.Context(), completed, findings, nil, at))
+	testutil.FailErr(t, "record events "+id, store.Findings.RecordFindingHistory(t.Context(), completed, scan.FindingHistory{Introduced: findings}, at))
 }
 
 func extractSARIFRuleIDs(t *testing.T, body []byte) []string {

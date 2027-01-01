@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/advisory"
 	"github.com/lycaon/lycaon/internal/evidence"
+	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/scan/testfixture"
@@ -72,7 +73,7 @@ func TestScanQueryMultiScanAndGroupsApplyIntroducedFixedAndOffset(t *testing.T) 
 			},
 		})
 		testutil.FailErr(t, "save ingest "+id, err)
-		err = store.Findings.RecordFindingEvents(t.Context(), claimed, introduced, fixed, at)
+		err = store.Findings.RecordFindingHistory(t.Context(), claimed, scanbase.FindingHistory{Introduced: introduced, Fixed: fixed}, at)
 		testutil.FailErr(t, "record finding events "+id, err)
 	}
 
@@ -228,7 +229,7 @@ func TestScanQueryMergeEarliestDateBeforeFilteringBothOrdersAndViews(t *testing.
 				"findings_stored": len(findings),
 			},
 		}))
-		testutil.FailErr(t, "record events "+id, store.Findings.RecordFindingEvents(t.Context(), claimed, introduced, nil, at))
+		testutil.FailErr(t, "record events "+id, store.Findings.RecordFindingHistory(t.Context(), claimed, scanbase.FindingHistory{Introduced: introduced}, at))
 	}
 
 	// scanner-a first saw the advisory at t0 (before cutoff t1);
