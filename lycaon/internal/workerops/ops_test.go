@@ -166,7 +166,7 @@ func record(ctx context.Context, database *db.Store, svc *workerops.Service, act
 	if err != nil {
 		return workerops.Receipt{}, err
 	}
-	svc.Instructed(ctx, actor.SessionID, receipt)
+	svc.Instructed(ctx, receipt)
 	return receipt, nil
 }
 

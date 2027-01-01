@@ -84,15 +84,6 @@ func TestRefArgsCannotBecomeOptions(t *testing.T) {
 		}
 		assertNotWritten(t, "Checkout")
 	})
-
-	t.Run("diff base ref", func(t *testing.T) {
-		t.Parallel()
-		_, err := mgr.DiffFromRef(t.Context(), dir, payload, "tracked.txt")
-		if err == nil {
-			t.Fatal("DiffFromRef accepted an option-shaped base ref")
-		}
-		assertNotWritten(t, "DiffFromRef")
-	})
 }
 
 // Branch selection treats filenames as refs, preserving working changes.

@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/descriptors"
 )
 
 // PlatformWatcher is the fsnotify surface the registry needs, so macOS can use
@@ -27,6 +28,15 @@ func deliveryProven(watcher PlatformWatcher) bool {
 		return w.DeliveryProven()
 	}
 	return PlatformBarrierOrdered
+}
+
+// watchesRecursively reports whether one registration of the root observes every
+// folder below it. A watcher can say so on a platform whose own streams do not.
+func watchesRecursively(watcher PlatformWatcher) bool {
+	if w, ok := watcher.(interface{ Recursive() bool }); ok {
+		return w.Recursive()
+	}
+	return descriptors.RecursiveWatch
 }
 
 // WatcherFactoryForTest returns nil for roots using the platform stream.
