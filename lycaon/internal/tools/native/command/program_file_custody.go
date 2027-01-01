@@ -31,6 +31,18 @@ func (r *programRun) lookupCustody(ctx context.Context, files []evidence.OriginF
 	return r.provenance.origins.ofAll(files, stored), nil
 }
 
+// loadedCustody is the record as it was last read, without asking for newer ones.
+func (r *programRun) loadedCustody(ctx context.Context) (evidence.RecordedOrigins, error) {
+	r.provenance.storedMu.Lock()
+	stored := r.provenance.stored
+	r.provenance.storedMu.Unlock()
+	if stored != nil {
+		return stored, nil
+	}
+	stored, _, err := r.storedCustody(ctx)
+	return stored, err
+}
+
 // storedCustody reads what the session and its chat have recorded about files.
 // After the initial pre-effect read, it checks each session's latest ledger
 // version and reloads the full custody map only when new records were written.
