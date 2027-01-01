@@ -330,21 +330,6 @@ func TestIntentWindowObservations(t *testing.T) {
 	}
 }
 
-func TestIntentWindowWorkerFactsReadOnlyStructuredRows(t *testing.T) {
-	t.Parallel()
-	history := []api.Message{
-		{Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "go"},
-		{Role: api.MessageRoleAssistant, Content: "All workers succeeded."},
-		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "task", Dispatch: &api.WorkerDispatch{WorkerID: "w1", AgentType: "explore"}}},
-		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "task", Dispatch: &api.WorkerDispatch{WorkerID: "w2", AgentType: "implement"}}},
-		{Role: api.MessageRoleUser, Visibility: api.MessageVisibilityInternal, WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "w1", AgentType: "explore", Status: "completed"}},
-	}
-	got := guidance.IntentWindowWorkerFacts(history)
-	if len(got) != 2 || got[0] != (guidance.MidTurnWorkerFact{AgentType: "explore", Status: "completed"}) || got[1].Status != "started" {
-		t.Fatalf("facts = %+v", got)
-	}
-}
-
 func TestMidTurnTextHasSpeech(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]bool{

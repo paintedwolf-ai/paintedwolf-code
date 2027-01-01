@@ -559,13 +559,14 @@ func observedLabels(msgs []db.ListSessionMessagesRow, openingMessageID string, l
 	}
 	loadableSet := nameSet(loadable)
 	out := rowLabels{Tools: []string{}, Requests: []rowRequest{}, RequestedNames: []string{}, RequestedGroups: []string{}, Skills: []string{}}
-	called, changed, mayHaveChanged := map[string]bool{}, false, false
+	called, did, mayHaveChanged := map[string]bool{}, turnload.Observed{}, false
 	for _, m := range msgs[start+1:] {
 		if visibleUserRow(m) {
 			break
 		}
 		result := rowResult(m)
-		changed, mayHaveChanged = changed || result.ChangedFiles(), mayHaveChanged || result.MayHaveChangedFiles()
+		did.Note(result)
+		mayHaveChanged = mayHaveChanged || result.MayHaveChangedFiles()
 		if m.Role != string(api.MessageRoleAssistant) || !m.ToolCallsJson.Valid {
 			continue
 		}
@@ -583,8 +584,8 @@ func observedLabels(msgs []db.ListSessionMessagesRow, openingMessageID string, l
 			}
 		}
 	}
-	if changed || !mayHaveChanged {
-		kind := turnload.ObservedKind(out.Tools, changed)
+	if did.ChangedFiles || !mayHaveChanged {
+		kind := turnload.ObservedKind(out.Tools, did)
 		out.Kind = &kind
 	}
 	sort.Strings(out.Tools)

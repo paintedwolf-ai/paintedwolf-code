@@ -247,7 +247,7 @@ func TestDispatchToolsRecordTaskEvidence(t *testing.T) {
 	t.Parallel()
 	for _, tool := range []string{"task"} {
 		rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, tool, map[string]any{"path": "ignored.go"}, evidence.ToolOutput{Body: `{"job_id":"w1","status":"enqueued"}`})
-		if rec.Kind != evidence.KindTask || rec.Shape != evidence.ShapeStructuredEvent || rec.Survey || rec.Path != "" {
+		if rec.Kind != "task" || rec.Shape != evidence.ShapeStructuredEvent || rec.Survey || rec.Path != "" {
 			t.Fatalf("%s record = %+v", tool, rec)
 		}
 		if body := strings.Join(rec.Body, "\n"); !strings.Contains(body, `"job_id":"w1"`) || !strings.Contains(body, `"status":"enqueued"`) {

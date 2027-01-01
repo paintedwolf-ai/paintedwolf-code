@@ -8,4 +8,4 @@ tier: builtin
 invariants:
   trigger_class: host_api
   fires_in:
-  - visibility repair is exhausted before wait and dispatch or result facts exist
+  - visibility repair is exhausted before wait and a worker of the chat runs

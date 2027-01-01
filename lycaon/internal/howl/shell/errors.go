@@ -365,6 +365,9 @@ func prepareError(tokens []string, err error) error {
 	if depth != 0 {
 		return classify(Syntax, err)
 	}
+	if count := miscounted(tokens); count != nil {
+		return classify(ValueCount, errors.Join(count, err))
+	}
 	return classify(UnknownObject, err)
 }
 

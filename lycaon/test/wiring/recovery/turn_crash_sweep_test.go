@@ -651,9 +651,6 @@ func checkInterruptedReceipts(t *testing.T, run crashRun) {
 			began[parents[execution["program_id"]]] = true
 		}
 	}
-	for _, progress := range rowsOf(t, run.crashed, "invocation_program_progress") {
-		began[parents[progress["program_id"]]] = true
-	}
 	for _, cut := range rowsOf(t, run.crashed, "invocation_receipts") {
 		if cut["status"] != "running" {
 			continue

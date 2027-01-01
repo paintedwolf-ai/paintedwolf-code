@@ -150,7 +150,13 @@ func copyTestReaders() *recordrelations.Readers {
 	}
 }
 
+// runSQL runs statements that the command itself contains.
 func runSQL(t *testing.T, broker Broker, cs *CopyState, opID, operand string, stmts ...string) (Result, string, error) {
+	t.Helper()
+	return runWritten(t, true, broker, cs, opID, operand, stmts...)
+}
+
+func runWritten(t *testing.T, writtenOut bool, broker Broker, cs *CopyState, opID, operand string, stmts ...string) (Result, string, error) {
 	t.Helper()
 	var out, errBuf bytes.Buffer
 	args := append([]string{operand}, stmts...)
@@ -162,6 +168,7 @@ func runSQL(t *testing.T, broker Broker, cs *CopyState, opID, operand string, st
 		Budget:      copyBudget{},
 		OperationID: opID,
 		CopyState:   cs,
+		WrittenOut:  writtenOut,
 	})
 	return res, out.String(), err
 }
@@ -225,6 +232,16 @@ func TestSavedCopyOneStatementAndIndirectRoutes(t *testing.T) {
 			wantTarget: "notes",
 		},
 		{
+			name:       "updated-temp-row",
+			sql:        "ATTACH 'records.db' AS records; CREATE TEMP TABLE tmp(body); INSERT INTO tmp VALUES ('x'); UPDATE tmp SET body = (SELECT body FROM records.messages LIMIT 1); INSERT INTO notes SELECT body FROM tmp",
+			wantTarget: "notes",
+		},
+		{
+			name:       "temp-table-of-a-temp-table",
+			sql:        "ATTACH 'records.db' AS records; CREATE TEMP TABLE a AS SELECT body FROM records.messages; CREATE TEMP TABLE b(body); INSERT INTO b SELECT body FROM a; INSERT INTO notes SELECT body FROM b",
+			wantTarget: "notes",
+		},
+		{
 			name:       "indirect-temp-table",
 			sql:        "ATTACH 'records.db' AS records; CREATE TEMP TABLE tmp AS SELECT body FROM records.messages; INSERT INTO notes SELECT body FROM tmp",
 			wantTarget: "notes",
@@ -261,8 +278,9 @@ func TestSavedCopyOneStatementAndIndirectRoutes(t *testing.T) {
 	}
 }
 
-// What one connection of an invocation read, another may not save.
-func TestACopyIsRefusedAcrossConnections(t *testing.T) {
+// Of a statement that a program put together the host cannot tell whether it
+// holds what another connection read. What the command itself says, it can.
+func TestAComputedStatementMayHoldWhatAnotherConnectionRead(t *testing.T) {
 	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
 	if _, _, err := runSQL(t, broker, nil, "seed", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -279,15 +297,20 @@ func TestACopyIsRefusedAcrossConnections(t *testing.T) {
 	testutil.FailErr(t, "close cursor", cur.Close())
 	testutil.FailErr(t, "close reader", conn.Close())
 
-	if _, _, err := runSQL(t, broker, cs, "insert", "root.db", "INSERT INTO notes VALUES ('fetched')"); Kind(err) != RecordsCopyRefused {
+	_, _, err = runSQL(t, broker, cs, "written", "root.db", "INSERT INTO notes VALUES ('my own words')")
+	testutil.FailErr(t, "insert of the command's own text after the read", err)
+	if _, _, err := runWritten(t, false, broker, cs, "computed", "root.db", "INSERT INTO notes VALUES ('fetched')"); Kind(err) != RecordsCopyRefused {
 		t.Fatalf("insert after the read: kind=%q err=%v, want %q", Kind(err), err, RecordsCopyRefused)
+	}
+	if refused, _ := cs.Refused(); !refused.Unseen {
+		t.Fatalf("refusal %+v does not say that its values were not seen", refused)
 	}
 	if !cs.Untrusted() {
 		t.Fatal("the invocation lost the mark of the untrusted row it read")
 	}
-	_, out, err := runSQL(t, broker, nil, "check", "root.db", "SELECT count(*) FROM notes")
-	if err != nil || strings.TrimSpace(out) != "0" {
-		t.Fatalf("notes: out=%q err=%v, want none", out, err)
+	_, out, err := runSQL(t, broker, nil, "check", "root.db", "SELECT val FROM notes")
+	if err != nil || out != "my own words\n" {
+		t.Fatalf("notes: out=%q err=%v, want only the command's own text", out, err)
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
-	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/limits"
@@ -141,10 +140,7 @@ func holdWait(gc *oar.GuardContext, visibility WaitVisibility, history []api.Mes
 	gc.Session.MidTurnCitationAttempted = visibility.CitationAttempted
 	gc.Session.MidTurnCitationsRequired = !visibility.CitationAttempted
 	handles := guidance.IntentWindowHandles(history, waitHandleSampleSize)
-	gc.Session.MidTurnDispatchObserved = slices.ContainsFunc(handles, func(handle string) bool {
-		kind, _ := evidence.ParseHandleOrdinal(handle)
-		return kind == evidence.KindTask
-	})
+	gc.Session.MidTurnDispatchObserved = guidance.WorkersWithoutResult(history)
 	gc.PutRejectData(policycode.WaitHiddenText.String(), map[string]any{
 		"observed_handles_sample": strings.Join(handles, ", "),
 	})
