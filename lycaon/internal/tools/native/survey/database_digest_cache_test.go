@@ -103,6 +103,7 @@ func TestDatabaseDigestCacheRereadsAnotherFile(t *testing.T) {
 	t.Parallel()
 
 	t.Run("changed content with size and mtime restored rereads", func(t *testing.T) {
+		t.Parallel()
 		root := t.TempDir()
 		target := filepath.Join(root, "a.go")
 		v1 := "package p\nfunc A() {}\n"
@@ -130,6 +131,7 @@ func TestDatabaseDigestCacheRereadsAnotherFile(t *testing.T) {
 	})
 
 	t.Run("file replaced by another rereads", func(t *testing.T) {
+		t.Parallel()
 		root := t.TempDir()
 		target := filepath.Join(root, "a.go")
 		v1 := "package p\nfunc A() {}\n"
@@ -156,6 +158,7 @@ func TestDatabaseDigestCacheRereadsAnotherFile(t *testing.T) {
 	})
 
 	t.Run("two files exchanged reread", func(t *testing.T) {
+		t.Parallel()
 		root := t.TempDir()
 		aPath := filepath.Join(root, "a.go")
 		bPath := filepath.Join(root, "b.go")
@@ -190,6 +193,7 @@ func TestDatabaseDigestCacheRereadsWhatAMappingWrote(t *testing.T) {
 	t.Parallel()
 
 	t.Run("write through mapping after settle rereads", func(t *testing.T) {
+		t.Parallel()
 		root := t.TempDir()
 		target := filepath.Join(root, "a.go")
 		initial := "package p\nfunc A() {}\n"
@@ -224,6 +228,7 @@ func TestDatabaseDigestCacheRereadsWhatAMappingWrote(t *testing.T) {
 	})
 
 	t.Run("write through earlier mapping rereads", func(t *testing.T) {
+		t.Parallel()
 		root := t.TempDir()
 		target := filepath.Join(root, "a.go")
 		initial := "package p\nfunc A() {}\n"
@@ -268,6 +273,7 @@ func TestDatabaseDigestCacheKeepsNoUnsettledRead(t *testing.T) {
 	t.Parallel()
 
 	t.Run("write during read is not kept and next command rereads", func(t *testing.T) {
+		t.Parallel()
 		root := t.TempDir()
 		target := filepath.Join(root, "a.go")
 		v1 := "package p\nfunc A() {}\n"
@@ -302,6 +308,7 @@ func TestDatabaseDigestCacheKeepsNoUnsettledRead(t *testing.T) {
 	})
 
 	t.Run("unsettled filesystem rereads", func(t *testing.T) {
+		t.Parallel()
 		root := t.TempDir()
 		target := filepath.Join(root, "a.go")
 		text := "package p\nfunc A() {}\n"
