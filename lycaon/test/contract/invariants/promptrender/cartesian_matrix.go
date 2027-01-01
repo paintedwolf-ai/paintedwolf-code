@@ -205,6 +205,9 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 			if err := runOARNextStepsMatrix(ctx, s, oarBundle, coordStates, workerStates, part); err != nil {
 				return err
 			}
+			if err := checkSteadyRequests(ctx, s, coordStates, part); err != nil {
+				return err
+			}
 			return checkWatchProjection(ctx, coordStates, part)
 		},
 		func(ctx context.Context, part *CartesianSummary) error {
