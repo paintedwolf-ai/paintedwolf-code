@@ -43,3 +43,19 @@ func TestEveryLanguageReadsItsOrdinarySource(t *testing.T) {
 		})
 	}
 }
+
+// TestAMissingNameIsReported covers grammars whose name token is hidden: the
+// parser supplies the missing token, and the fault has to stay in the tree.
+func TestAMissingNameIsReported(t *testing.T) {
+	for language, source := range map[string]string{
+		"kotlin": "fun f() { val x = }\n",
+		"julia":  "a, = b\n",
+	} {
+		t.Run(language, func(t *testing.T) {
+			report := Analyze(t.Context(), language, "", []byte(source), tsparse.Validation)
+			if report.Status != StatusBroken || len(report.Diagnostics) == 0 {
+				t.Fatalf("%q is not reported: %+v", source, report)
+			}
+		})
+	}
+}

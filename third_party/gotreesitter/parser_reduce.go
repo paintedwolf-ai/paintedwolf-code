@@ -6241,6 +6241,12 @@ func symbolMarked(table []bool, sym Symbol) bool {
 	return idx < len(table) && table[idx]
 }
 
+// nodeStructuralForHiddenFlattening keeps a missing token that is hidden, so that
+// dropMissingSeparators can decide about it beside its siblings.
+func nodeStructuralForHiddenFlattening(n *Node, symbolMeta []SymbolMetadata, preservedHidden []bool) bool {
+	return n.isMissing() || symbolStructuralForHiddenFlattening(n.symbol, symbolMeta, preservedHidden)
+}
+
 func symbolStructuralForHiddenFlattening(sym Symbol, symbolMeta []SymbolMetadata, preservedHidden []bool) bool {
 	if symbolMarked(preservedHidden, sym) {
 		return true
@@ -6342,6 +6348,43 @@ type reduceBuildScratch struct {
 	repeatEpoch       uint32
 	transientParents  *transientParentScratch
 	transientChildren *transientChildScratch
+}
+
+// dropMissingSeparators takes out missing hidden tokens beside other children:
+// a separator that the grammar asks for and the language does not, such as the
+// semicolon before a closing brace. Alone, the token is all its parent has, a
+// name that is not there, and dropping it would hide the fault and its cost.
+func (s *reduceBuildScratch) dropMissingSeparators(symbolMeta []SymbolMetadata) {
+	dropped := func(n *Node) bool {
+		return n.isMissing() && !symbolVisibleForPending(n.symbol, symbolMeta)
+	}
+	kept := 0
+	for _, n := range s.nodes {
+		if !dropped(n) {
+			kept++
+		}
+	}
+	if kept == 0 || kept == len(s.nodes) {
+		return
+	}
+	out := 0
+	for i, n := range s.nodes {
+		if dropped(n) {
+			continue
+		}
+		s.nodes[out] = n
+		if s.trackFields {
+			s.fieldIDs[out] = s.fieldIDs[i]
+			s.fieldSources[out] = s.fieldSources[i]
+		}
+		out++
+	}
+	clear(s.nodes[out:])
+	s.nodes = s.nodes[:out]
+	if s.trackFields {
+		s.fieldIDs = s.fieldIDs[:out]
+		s.fieldSources = s.fieldSources[:out]
+	}
 }
 
 func (s *reduceBuildScratch) reset() {
@@ -6451,7 +6494,7 @@ func appendFlattenedHiddenChildrenToScratch(scratch *reduceBuildScratch, n *Node
 	if scratch == nil || n == nil {
 		return
 	}
-	if symbolStructuralForHiddenFlattening(n.symbol, symbolMeta, preservedHidden) {
+	if nodeStructuralForHiddenFlattening(n, symbolMeta, preservedHidden) {
 		scratch.appendNode(n)
 		return
 	}
@@ -6470,7 +6513,7 @@ func appendFlattenedHiddenChildrenWithFieldScratch(scratch *reduceBuildScratch, 
 	if scratch == nil || n == nil {
 		return
 	}
-	if symbolStructuralForHiddenFlattening(n.symbol, symbolMeta, preservedHidden) {
+	if nodeStructuralForHiddenFlattening(n, symbolMeta, preservedHidden) {
 		scratch.appendNode(n)
 		return
 	}
@@ -6700,6 +6743,7 @@ func (p *Parser) buildReduceChildrenWithPath(entries []stackEntry, start, end, c
 
 	scratch := p.newReduceBuildScratch(rawFieldIDs)
 	p.appendReduceChildrenToScratch(scratch, entries, start, end, aliasSeq, rawFieldIDs, rawInherited, parentVisible, symbolMeta, arena)
+	scratch.dropMissingSeparators(symbolMeta)
 	if scratch.trackFields {
 		p.suppressReducedChildFields(scratch.nodes, scratch.fieldIDs, scratch.fieldSources)
 		if parentVisible {
@@ -6747,10 +6791,7 @@ func (p *Parser) buildReduceChildrenNoAliasNoFieldsPlanned(entries []stackEntry,
 		if n == nil {
 			continue
 		}
-		visible := true
-		if idx := int(n.symbol); idx < len(symbolMeta) {
-			visible = symbolMeta[n.symbol].Visible
-		}
+		visible := symbolVisibleForPending(n.symbol, symbolMeta)
 		if visible {
 			visibleCount++
 			continue
@@ -6801,10 +6842,7 @@ func (p *Parser) buildReduceChildrenNoAliasNoFieldsPlanned(entries []stackEntry,
 		if n == nil {
 			continue
 		}
-		visible := true
-		if idx := int(n.symbol); idx < len(symbolMeta) {
-			visible = symbolMeta[n.symbol].Visible
-		}
+		visible := n.isMissing() || symbolVisibleForPending(n.symbol, symbolMeta)
 		if visible {
 			if havePendingPadding && flattenedHiddenSiblingPaddingTarget(n, pendingPaddingSource, symbolMeta) && pendingPaddingStart < n.startByte {
 				n = cloneNodeInArena(arena, n)
@@ -6831,6 +6869,7 @@ func (p *Parser) buildReduceChildrenNoAliasNoFieldsPlanned(entries []stackEntry,
 	if perfCountersEnabled {
 		perfRecordReduceScratchNoAlias(len(scratch.nodes))
 	}
+	scratch.dropMissingSeparators(symbolMeta)
 	arena.recordReduceChildSliceScratchNoAlias(len(scratch.nodes))
 	children := p.materializeNoFieldReduceChildrenFromScratch(scratch, arena)
 	path := reduceChildPathNone
@@ -6886,7 +6925,7 @@ func (p *Parser) appendReduceChildrenToScratch(scratch *reduceBuildScratch, entr
 			}
 			structuralChildIndex++
 		}
-		visible := symbolVisibleForPending(item.node.symbol, symbolMeta)
+		visible := item.node.isMissing() || symbolVisibleForPending(item.node.symbol, symbolMeta)
 		spanStart, spanEnd := p.appendReduceChildItemToScratch(scratch, item, visible, parentVisible, symbolMeta, havePendingPadding, pendingPaddingStart, pendingPaddingPoint, pendingPaddingSource, arena)
 		if !visible {
 			pendingPaddingStart, pendingPaddingPoint, havePendingPadding = flattenedHiddenEntryPadding(item.node, scratch.nodes, spanStart, spanEnd)
@@ -7076,7 +7115,7 @@ func countFlattenedHiddenChildren(n *Node, symbolMeta []SymbolMetadata, preserve
 	if n == nil {
 		return 0
 	}
-	if symbolStructuralForHiddenFlattening(n.symbol, symbolMeta, preservedHidden) {
+	if nodeStructuralForHiddenFlattening(n, symbolMeta, preservedHidden) {
 		return 1
 	}
 	count := 0
@@ -7148,7 +7187,7 @@ func appendFlattenedHiddenChildrenWithFieldsScratch(scratch *hiddenFieldRepeatSc
 	if n == nil {
 		return out
 	}
-	if symbolStructuralForHiddenFlattening(n.symbol, symbolMeta, preservedHidden) {
+	if nodeStructuralForHiddenFlattening(n, symbolMeta, preservedHidden) {
 		dst[out] = n
 		return out + 1
 	}
