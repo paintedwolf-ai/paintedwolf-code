@@ -108,7 +108,7 @@ func roundEndings() map[string]roundEnding {
 func (e roundEnding) start(t *testing.T) (*observedChain, func()) {
 	t.Helper()
 	database, services, records, svc, coord, child, workerID := newOrderedFixture(t)
-	c := &observedChain{queue: services.Queue, tasks: services.Tasks, records: records, svc: svc, coord: coord, child: child, worker: workerID}
+	c := &observedChain{db: database, queue: services.Queue, tasks: services.Tasks, records: records, svc: svc, coord: coord, child: child, worker: workerID}
 	if e.held {
 		c.admitStatus(t, "job-1", api.WorkerStatusHeld)
 	} else {
