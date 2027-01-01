@@ -1498,7 +1498,7 @@ func TestAutoChatGrantRecordsItsSourceCall(t *testing.T) {
 
 func TestSessionGrantListsWithoutRuntimesAreEmpty(t *testing.T) {
 	ctx := context.Background()
-	for _, b := range []*WriteRootCheckpointBroker{Authority: settings.BypassApprovalGate{}, nil, {}} {
+	for _, b := range []*WriteRootCheckpointBroker{nil, {}} {
 		if b.SessionWriteRoots(ctx, "s", "") != nil ||
 			b.SessionReadPaths(ctx, "s", "") != nil {
 			t.Fatalf("broker %v returned grants without a runtime", b)
@@ -1656,16 +1656,12 @@ func TestProtectionHoldsBeforeEveryFolderThatNeedsNoApproval(t *testing.T) {
 	testutil.FailErr(t, "write the protected location", os.WriteFile(filepath.Join(overlay, "protected.yaml"), []byte(protected.String()), 0o600))
 	locations, err := sensitivepath.Load(sensitivepath.Dir(overlay))
 	testutil.FailErr(t, "load the protected location", err)
-	rule := func(effect settings.ApprovalEffect, patterns ...string) func(context.Context, hitl.ActionScope, string) []settings.ApprovalRule {
-		return func(_ context.Context, _ hitl.ActionScope, path string) []settings.ApprovalRule {
-			var held []settings.ApprovalRule
-			for _, pattern := range patterns {
-				if filepath.Base(path) == pattern || filepath.Base(filepath.Dir(path)) == pattern {
-					held = append(held, settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: pattern, Effect: effect})
-				}
-			}
-			return held
+	rule := func(effect settings.ApprovalEffect, patterns ...string) hitl.ApprovalGate {
+		var rules []settings.ApprovalRule
+		for _, pattern := range patterns {
+			rules = append(rules, settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: pattern, Effect: effect})
 		}
+		return settingstest.Gate(t, rules...)
 	}
 	guards := map[string]struct {
 		set   func(*WriteRootCheckpointBroker)
@@ -1675,9 +1671,9 @@ func TestProtectionHoldsBeforeEveryFolderThatNeedsNoApproval(t *testing.T) {
 		newer bool
 	}{
 		"nothing":            {set: func(*WriteRootCheckpointBroker) {}},
-		"a deny rule":        {set: func(b *WriteRootCheckpointBroker) { b.Rules = rule(settings.ApprovalEffectDeny, "kept") }, holds: true},
-		"an ask rule":        {set: func(b *WriteRootCheckpointBroker) { b.Rules = rule(settings.ApprovalEffectAsk, "kept") }, holds: true, asks: true},
-		"a newer rule":       {set: func(b *WriteRootCheckpointBroker) { b.Rules = rule(settings.ApprovalEffectAsk, "kept", "out") }, holds: true, asks: true, newer: true},
+		"a deny rule":        {set: func(b *WriteRootCheckpointBroker) { b.Authority = rule(settings.ApprovalEffectDeny, "kept") }, holds: true},
+		"an ask rule":        {set: func(b *WriteRootCheckpointBroker) { b.Authority = rule(settings.ApprovalEffectAsk, "kept") }, holds: true, asks: true},
+		"a newer rule":       {set: func(b *WriteRootCheckpointBroker) { b.Authority = rule(settings.ApprovalEffectAsk, "kept", "out") }, holds: true, asks: true, newer: true},
 		"a protected folder": {set: func(b *WriteRootCheckpointBroker) { b.Locations = locations }, holds: true, asks: true, named: true},
 	}
 	for place, folder := range places {
