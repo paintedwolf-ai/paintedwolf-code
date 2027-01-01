@@ -41,7 +41,7 @@ func TestDetachWaitsForARunningRewind(t *testing.T) {
 	f := newRewindFixture(t)
 	target, _, _, request := f.changeNote(t)
 	var rootID string
-	testutil.FailErr(t, "find the root", f.h.DB.QueryRowContext(t.Context(), `SELECT id FROM project_roots WHERE project_id=?`, f.projectID).Scan(&rootID))
+	testutil.FailErr(t, "find the root", f.h.DB.QueryRowContext(t.Context(), `SELECT id FROM project_roots WHERE project_id=? AND is_primary=1`, f.projectID).Scan(&rootID))
 
 	body := &heldBody{Reader: strings.NewReader(request), reached: make(chan struct{}), send: make(chan struct{})}
 	rewind := AuthedRequest(t, http.MethodPost, "/v1/sessions/"+f.sessionID+"/rewind", nil)
