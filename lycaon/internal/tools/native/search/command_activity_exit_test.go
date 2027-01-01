@@ -32,8 +32,8 @@ func TestProgramActivitiesUseSearchPipelineExitSemantics(t *testing.T) {
 		nonzero     map[int]int
 		closed      map[int]int
 	}{
-		{"comparison pipeline", "printf 'needle\\n' | grep absent", 1, true, 0, map[int]int{1: 2}, map[int]int{}},
-		{"external and native closure", "external -- /usr/bin/yes y | grep y | head -1; external -- /bin/sh -c 'exit 1'", 1, true, 1, map[int]int{1: 1, 2: 1, 141: 1}, map[int]int{2: 1, 141: 1}},
+		{"comparison pipeline", "printf 'needle\\n' | grep absent", 1, true, 0, map[int]int{1: 1}, map[int]int{}},
+		{"external and native closure", "external -- /usr/bin/yes y | grep y | head -1; external -- /bin/sh -c 'exit 1'", 1, true, 1, map[int]int{1: 1}, map[int]int{2: 1, 141: 1}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newActivityExitFixture(t)

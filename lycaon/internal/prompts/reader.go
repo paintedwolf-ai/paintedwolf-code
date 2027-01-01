@@ -42,6 +42,7 @@ type HostFacts struct {
 	ReviewsConfinedWrites bool
 	PythonServices        toolcontract.PythonServices
 	CommandExternalHidden bool
+	ClosedPersonalPlaces  []string
 	SessionScratchDir     string
 	// SpawnAllowlist is the declared dispatch roster; the reader applies the
 	// turn's lane, mode, root and web-search exclusions.
@@ -109,6 +110,8 @@ type readerView struct {
 	Effects     toolcontract.CommandEffects
 	// ReadableTables are the tables the reader can query with sqlite3.
 	ReadableTables []string
+	// RecordOperations are the record changes the reader can ask for.
+	RecordOperations []string
 	// RecordReach and RecordServices decide which record statements it can run.
 	RecordReach     recordrelations.Reach
 	RecordServices  []string
@@ -209,6 +212,11 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	if err != nil {
 		return Reader{}, err
 	}
+	if profile.CommandScope == recordrelations.CommandScopeRecords {
+		if effects, err = toolcontract.NewCommandEffects(toolcontract.CommandReadOnly); err != nil {
+			return Reader{}, err
+		}
+	}
 	offered, requestable := projectReach(plan, offeredNames, host, profile)
 	commandOnFloor := plan.Immediate("command") && slices.Contains(offered, "command")
 	if hostKind == promptunit.HostWorker {
@@ -259,6 +267,11 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		view.RecordReach = sandbox.ProfileReach(profile, nil,
 			recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker, ReviewAssignments: host.ReviewAssignments})
 		view.RecordServices = slices.Sorted(slices.Values(host.RecordServices))
+		if host.RecordsDatabase != "" {
+			view.RecordOperations = view.RecordReach.Operations(recordWriteMode(host), func(service string) bool {
+				return slices.Contains(view.RecordServices, service)
+			})
+		}
 		view.ReadableTables = readableTables(view.RecordReach, map[recordrelations.Database]bool{
 			recordrelations.RootDatabase:    host.FolderDatabase,
 			recordrelations.RecordsDatabase: host.RecordsDatabase != "",
@@ -440,6 +453,12 @@ func readerProfileHeldSet(
 			held[mark] = true
 		}
 	}
+	if profile.CommandScope == recordrelations.CommandScopeRecords {
+		maps.Copy(held, toolcontract.NarrowedCommandMarks(held["command"], func(form string) bool {
+			_, ok := recordrelations.LookupRecordsCommandForm(form)
+			return ok
+		}))
+	}
 	if externalHidden {
 		delete(held, toolcontract.ReachCommandExternalExecSelector)
 	}
@@ -560,11 +579,21 @@ func (r Reader) CanWriteRecordRelation(name recordrelations.Name, form recordrel
 	if !r.CanQueryTable(string(name)) {
 		return false
 	}
-	mode := recordrelations.WriteModeFor(r.origin.host.SessionMode == string(api.SessionModeAsk))
+	mode := recordWriteMode(r.origin.host)
 	rel, _ := recordrelations.Lookup(string(name))
 	return r.view.RecordReach.MayState(rel, form, columns, mode, func(service string) bool {
 		return slices.Contains(r.view.RecordServices, service)
 	})
+}
+
+// CanChangeRecord reports whether the reader can ask for the record change that
+// the operation id names.
+func (r Reader) CanChangeRecord(id string) bool {
+	return slices.Contains(r.view.RecordOperations, id)
+}
+
+func recordWriteMode(host HostFacts) recordrelations.WriteMode {
+	return recordrelations.WriteModeFor(host.SessionMode == string(api.SessionModeAsk))
 }
 
 // CanReachProgram reports whether r can execute name as a command program.
@@ -577,11 +606,12 @@ func (r Reader) Mints() map[string]bool { return maps.Clone(r.view.Mints) }
 
 // Selection returns the promptunit.Selection for this reader.
 func (r Reader) Selection() promptunit.Selection {
-	return promptunit.Selection{
-		Host: r.view.Host,
-		Mode: r.view.Mode,
-		Held: maps.Clone(r.view.Held),
+	held := make(map[string]bool, len(r.view.Held)+len(r.view.RecordOperations))
+	maps.Copy(held, r.view.Held)
+	for _, id := range r.view.RecordOperations {
+		held[id] = true
 	}
+	return promptunit.Selection{Host: r.view.Host, Mode: r.view.Mode, Held: held}
 }
 
 // Facts returns a copy of the template variable map describing this reader.

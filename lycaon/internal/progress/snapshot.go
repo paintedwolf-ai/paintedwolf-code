@@ -125,38 +125,3 @@ func snapshotFromDB(runID string, rows []Row, updatedAt string, docVersion, next
 	snap.nextItemSeq, snap.nextCheckSeq = nextSeq, nextCheck
 	return snap
 }
-
-// Transitions distinguish deliverable state changes from non-state edits.
-type Transitions struct {
-	Changed          bool
-	ClosedItemIDs    []string
-	CompletedItemIDs []string
-}
-
-// ClassifyTransitions compares rows sharing the same ID across snapshots.
-func ClassifyTransitions(before, after Snapshot) Transitions {
-	if len(before.Rows) == 0 || len(after.Rows) == 0 {
-		return Transitions{}
-	}
-	prevByID := make(map[string]Row, len(before.Rows))
-	for _, r := range before.Rows {
-		if r.ID != "" {
-			prevByID[r.ID] = r
-		}
-	}
-	var out Transitions
-	for _, next := range after.Rows {
-		prev, ok := prevByID[next.ID]
-		if !ok || prev.State == next.State {
-			continue
-		}
-		out.Changed = true
-		if prev.State == ProgressStatePending && (next.State == ProgressStateDone || next.State == ProgressStateNA) {
-			out.ClosedItemIDs = append(out.ClosedItemIDs, next.ID)
-			if next.State == ProgressStateDone {
-				out.CompletedItemIDs = append(out.CompletedItemIDs, next.ID)
-			}
-		}
-	}
-	return out
-}

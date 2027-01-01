@@ -3,8 +3,9 @@ package page
 import (
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/progress"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/progress"
 
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
@@ -56,7 +57,7 @@ func ActHandler(pages *pagesession.Registry, live LivePreview, objectives ...pro
 				Coverage: rec.Coverage, Timeline: rec.Report(),
 			}
 			if err != nil {
-				return "", recordedFailure(tctx, recorded, err)
+				return "", recordedFailure(ctx, tctx, recorded, err)
 			}
 			attachPageVisual(tctx, recorded)
 			result.ActionResults, result.PageEvidence, result.RoutesActive = rec.Results, rec.Evidence, rec.RoutesActive

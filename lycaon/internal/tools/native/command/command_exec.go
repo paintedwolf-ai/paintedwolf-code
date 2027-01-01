@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -12,14 +11,10 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/osprocess"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -154,9 +149,6 @@ func runCommandForeground(
 	if err := tools.ValidateWorkerBranch(ctx, tctx); err != nil {
 		return RunOutcome{}, err
 	}
-	if tr := rejectPwdEnvMismatch(tctx, hostEnv, CanonicalCommandKey(tctx, args), cwd, cwdDisplay); tr != nil {
-		return RunOutcome{}, tr
-	}
 	cmdKey := CanonicalCommandKey(tctx, args)
 	approach := commandFailureApproachKey(CanonicalToolArgs(tctx, args))
 	observeSource := commandSourceReader(ctx, tctx, commandFailureSourceRoot(tctx, cwd))
@@ -180,7 +172,7 @@ func runCommandForeground(
 		return RunOutcome{}, fmt.Errorf("background registry not configured")
 	}
 	req := hostcmd.Request{
-		Launch:     agentCommandLaunch(tctx, toolName, confinement, bound.lease, cmdKey),
+		Launch:     projectpaths.WithFolderVariables(tctx, agentCommandLaunch(tctx, toolName, confinement, bound.lease, cmdKey)),
 		ProjectDir: cwd,
 		RootID:     tctx.FolderID(cwd),
 		ProfileID:  profile,
@@ -511,77 +503,7 @@ func bindCommandForegroundConfine(
 	return bound, nil
 }
 
-// rejectPwdEnvMismatch rejects conflicting working-directory inputs.
-func rejectPwdEnvMismatch(tctx tools.ToolContext, env map[string]string, canonicalCommand, cwd, cwdDisplay string) *toolrejection.ToolReject {
-	pwd := env["PWD"]
-	if pwd == "" {
-		return nil
-	}
-	if !filepath.IsAbs(pwd) {
-		pwd = filepath.Join(cwd, pwd)
-	}
-	pwd = filepath.Clean(pwd)
-	if pwd == filepath.Clean(cwd) {
-		return nil
-	}
-	return &toolrejection.ToolReject{
-		Code: policycode.CommandPwdNotCwd,
-		Data: map[string]any{
-			"command": canonicalCommand,
-			"cwd":     commandDirDisplay(tctx, cwdDisplay),
-			"pwd":     pwd,
-		},
-	}
-}
-
 // commandFolder places a command for the removal of attached folders.
 func commandFolder(tctx tools.ToolContext, dir string) bgprocess.Folder {
 	return bgprocess.Folder{RootID: tctx.FolderID(dir), Dir: dir}
-}
-
-// commandDirDisplay renders a process directory in command display form:
-// worker-branch copies stay relative, session areas use $scratch/$output
-// variables, attached-root paths qualify by @label off the session folder, and
-// a path no folder answers for stays as spelled. A display that is already
-// relative passes through unchanged.
-func commandDirDisplay(tctx tools.ToolContext, dir string) string {
-	if dir == "" || !filepath.IsAbs(dir) {
-		return dir
-	}
-	if rel := enginepaths.RewriteWorkerBranchPaths(dir); rel != "" && !filepath.IsAbs(rel) {
-		return rel
-	}
-	if display := sessionAreaDisplay(tctx, dir); display != "" {
-		return display
-	}
-	if root, _, ok := projectroot.MatchRoot(tctx.Source.Roots, dir); ok {
-		return projectroot.Qualify(tctx.Source.Roots, tctx.Source.ActiveRootID, root, dir)
-	}
-	return dir
-}
-
-// sessionAreaDisplay renders an absolute path under the session's scratch or
-// output folder as $scratch/... or $output/..., or "" when it belongs to none.
-func sessionAreaDisplay(tctx tools.ToolContext, dir string) string {
-	canonical := fspath.CanonicalPath(dir)
-	if canonical == "" {
-		return ""
-	}
-	display, _ := canonicalSessionAreas(tctx).DisplayAbs(canonical, "$")
-	return display
-}
-
-func canonicalSessionAreas(tctx tools.ToolContext) projectroot.SessionAreas {
-	return projectroot.SessionAreas{
-		Scratch: canonicalSessionDir(tctx.Host.SessionScratchDir),
-		Output:  canonicalSessionDir(tctx.Host.SessionOutputDir),
-	}
-}
-
-func canonicalSessionDir(dir string) string {
-	trimmed := strings.TrimSpace(dir)
-	if trimmed == "" {
-		return ""
-	}
-	return fspath.CanonicalPath(trimmed)
 }

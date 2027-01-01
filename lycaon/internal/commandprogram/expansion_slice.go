@@ -34,6 +34,7 @@ func (e *WordExpander) EvaluateArithmeticNode(ctx context.Context, scope Expansi
 }
 
 func scopeArrayElement(scope ExpansionScope, name string, index int64) (string, bool) {
+
 	if indexed, ok := scope.(interface {
 		VariableElement(string, int64) (string, bool)
 	}); ok {
@@ -56,6 +57,7 @@ func scopeArrayElement(scope ExpansionScope, name string, index int64) (string, 
 }
 
 func scopeArrayElements(scope ExpansionScope, name string) ([]string, bool) {
+
 	if indexed, ok := scope.(interface {
 		VariableElements(string) ([]string, bool)
 	}); ok {

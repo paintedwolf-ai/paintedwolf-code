@@ -677,7 +677,6 @@ var knownUncoveredForms = map[string]bool{
 	"curl:-F":                             true,
 	"curl:-G":                             true,
 	"curl:-I":                             true,
-	"curl:-L":                             true,
 	"curl:-b":                             true,
 	"curl:-c":                             true,
 	"curl:-d":                             true,

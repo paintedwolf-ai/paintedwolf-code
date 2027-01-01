@@ -13,11 +13,11 @@ what: Security scanners are disabled for this device.
 cause: '{{ paintedwolf.detail }}'
 why: '{{ paintedwolf.detail }}'
 fix: The user can enable Security scanners in Settings when scanning is intended. Report the disabled capability and any unmet assessment; do not present a disabled scan as a clean result.
-instead: Retry scan tools only after the user enables Security scanners in Settings
+instead: Request a scan again only after the user enables Security scanners in Settings
 x-paintedwolf-scenarios:
   - id: default
     vars:
       detail: Security scanners is off — turn it on in Settings → Security scanners
       path: src/main.go
       profile: coordinator
-      tool: scan_pack
+      tool: command

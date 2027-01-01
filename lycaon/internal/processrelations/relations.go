@@ -28,6 +28,7 @@ func Bind(readers *recordrelations.Readers, commands Source) {
 	s := &source{Source: commands}
 	readers.ProcessDetails = s.processDetails
 	readers.Output = s.output
+	readers.OutputBounds = s.outputBounds
 	readers.Network = confinementReader(s, networkRows, func(task bgprocess.TaskConfinement) int { return task.NetworkOmitted })
 	readers.Confinement = confinementReader(s, confinementRow, func(bgprocess.TaskConfinement) int { return 0 })
 	readers.SandboxRefusals = confinementReader(s, refusalRows, unlistedRefusals)
@@ -40,6 +41,9 @@ func (s *source) processDetails(ctx context.Context, req recordrelations.Request
 	rows := make([]recordrelations.ProcessDetailsRow, len(seen.details))
 	var gaps []recordrelations.Incomplete
 	wanted := pinned(req, "id")
+	if err == nil {
+		seen.report(ctx, recordrelations.ProcessDetails, "id", wanted, true)
+	}
 	for i, d := range seen.details {
 		rows[i] = recordrelations.ProcessDetailsRow{
 			Id: d.ID, Incarnation: d.Incarnation, Mode: d.Mode, Command: d.Command,
@@ -74,6 +78,8 @@ func (s *source) output(ctx context.Context, req recordrelations.Request) ([]rec
 		// Only the host start that wrote an epoch held it.
 		return nil, []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnrecordedHistory, Subject: epoch, Count: 1}}, nil
 	}
+	seen.report(ctx, recordrelations.Output, "task_id", pinned(req, "task_id"),
+		!slices.ContainsFunc(got.Tasks, func(task bgprocess.OutputTask) bool { return task.HeldSeq > 0 }))
 	if number, one := req.Equal["seq"].(int64); one && slices.ContainsFunc(got.Rows, func(row bgprocess.OutputRow) bool { return int64(row.Seq) == number }) { //nolint:gosec // A count of chunks fits.
 		return outputRows(got), nil, nil
 	}
@@ -87,6 +93,43 @@ func (s *source) output(ctx context.Context, req recordrelations.Request) ([]rec
 		gaps = append(gaps, outputGaps(req, task)...)
 	}
 	return outputRows(got), append(gaps, seen.notRetained(req, retained, seen.outputMissing(req))...), nil
+}
+
+// outputBounds reads how far the numbering of the session's output reaches. A
+// number in between may belong to a job that no longer holds it; the read of
+// that job says so.
+func (s *source) outputBounds(ctx context.Context) (recordrelations.Bounds, error) {
+	seen, err := s.look(ctx)
+	if err != nil {
+		return recordrelations.Bounds{}, err
+	}
+	got, err := s.Jobs.Output.Rows(ctx, s.SessionID, seen.output)
+	if err != nil {
+		return recordrelations.Bounds{}, err
+	}
+	latest := int64(got.Through) //nolint:gosec // A count of chunks fits.
+	bounds := recordrelations.Bounds{Epoch: got.Epoch, Oldest: latest + 1, Latest: latest}
+	if len(got.Rows) > 0 {
+		bounds.Oldest = min(bounds.Oldest, int64(got.Rows[0].Seq)) //nolint:gosec // A count of chunks fits.
+	}
+	return bounds, nil
+}
+
+// report tells a waiting statement what is known of the command that it names in
+// column: that it ended, so that whole rows are final, or that this session has
+// no such command.
+func (l look) report(ctx context.Context, relation recordrelations.Name, column string, named []string, whole bool) {
+	final := whole && len(named) > 0
+	for _, id := range named {
+		i := slices.IndexFunc(l.tasks, func(task processruns.Task) bool { return task.ID == id })
+		if i < 0 {
+			recordrelations.ReportUnbound(ctx, relation, column)
+			return
+		}
+		final = final && l.tasks[i].State == processruns.TaskDone
+	}
+	unrecorded := slices.ContainsFunc(l.details, func(d processruns.Details) bool { return d.Unrecorded && slices.Contains(named, d.ID) })
+	recordrelations.ReportFinal(ctx, relation, final && !unrecorded)
 }
 
 func outputRows(got bgprocess.OutputRows) []recordrelations.OutputRow {

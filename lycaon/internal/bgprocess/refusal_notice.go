@@ -39,8 +39,14 @@ func (r *Registry) ProgramWentOn(ctx context.Context, sessionID, handle string) 
 		return
 	}
 	r.jobs.mu.Lock()
+	before := proc.program.passed
 	proc.program.passed, proc.noticeCtx = proc.program.refused.Failed.Count(), ctx
+	more := proc.program.passed > before
 	r.jobs.mu.Unlock()
+	if more {
+		// A query may wait for the number of refusals.
+		r.Output.notifyChanged(ctx, sessionID, handle, true)
+	}
 	r.Output.offerRefusals(ctx, proc)
 }
 

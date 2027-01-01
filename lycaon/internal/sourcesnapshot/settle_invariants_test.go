@@ -105,8 +105,8 @@ func TestSettledCaptureContainsEveryEarlierWrite(t *testing.T) {
 			}
 		}
 
-		// Issue Ensure immediately with no pause, alternating ordinary and authoritative.
-		req := Request{Roots: []Root{{Path: root}}, Settle: round%2 == 1}
+		// Issue Ensure immediately with no pause.
+		req := Request{Roots: []Root{{Path: root}}}
 		snap, err := store.Ensure(t.Context(), req)
 		testutil.FailErr(t, fmt.Sprintf("round %d Ensure", round), err)
 		if snap.Quality != CaptureExact {
@@ -127,81 +127,79 @@ func TestSettledCaptureContainsEveryEarlierWrite(t *testing.T) {
 }
 
 // TestUnprovableAndUnsettledBarrierBehaviour verifies:
-//   - On SettleUnproven, BOTH ordinary and authoritative captures take zero
-//     timed waits, verify admitted content directly with a confirming survey
+//   - On SettleUnproven, captures take zero timed waits and verify admitted content
+//     directly, with a confirming survey where the file system promises nothing
 //     (catching delayed creates, renames, and same-size restored-mtime edits),
 //     never promote an untrusted delta baseline, and degrade to CaptureObserved
 //     on a continuously changing tree.
-//   - On SettleUnsettled (blocked observer delivery), both ordinary and
-//     authoritative captures publish CaptureObserved, never CaptureExact.
+//   - On SettleUnsettled (blocked observer delivery), captures publish CaptureObserved, never CaptureExact.
 func TestUnprovableAndUnsettledBarrierBehaviour(t *testing.T) {
-	for _, authoritative := range []bool{false, true} {
-		t.Run(fmt.Sprintf("unproven settle=%v verifies content directly without timed wait", authoritative), func(t *testing.T) {
-			repochangetest.DisableSentinel(t)
-			store := openSnapshotStore(t)
-			root := t.TempDir()
-			writeSource(t, root, "a.go", "package a // v1\n")
-			writeSource(t, root, "rename_src.go", "package r // src\n")
-			coverRoot(t, root)
+	t.Run("unproven delivery verifies content directly without timed wait", func(t *testing.T) {
+		repochangetest.DisableSentinel(t)
+		store := openSnapshotStore(t)
+		promiseNothing(store)
+		root := t.TempDir()
+		writeSource(t, root, "a.go", "package a // v1\n")
+		writeSource(t, root, "rename_src.go", "package r // src\n")
+		coverRoot(t, root)
 
-			initial, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Settle: authoritative})
-			testutil.FailErr(t, "initial Ensure", err)
-			if initial.Quality != CaptureExact {
-				t.Fatalf("initial quality = %q, want exact", initial.Quality)
-			}
+		initial, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
+		testutil.FailErr(t, "initial Ensure", err)
+		if initial.Quality != CaptureExact {
+			t.Fatalf("initial quality = %q, want exact", initial.Quality)
+		}
 
-			// Hold debounce so edits are not delivered while testing unproven fallback.
-			restoreDebounce := repochange.UseDebounce(t.Context(), 10*time.Second)
-			t.Cleanup(restoreDebounce)
+		// Hold debounce so edits are not delivered while testing unproven fallback.
+		restoreDebounce := repochange.UseDebounce(t.Context(), 10*time.Second)
+		t.Cleanup(restoreDebounce)
 
-			surveys := surveyCount(t, store)
+		surveys := surveyCount(t, store)
 
-			// Exercise same-size edit with restored mtime, rename, and delayed create.
-			aPath := filepath.Join(root, "a.go")
-			beforeInfo, err := os.Stat(aPath)
-			testutil.FailErr(t, "stat a.go", err)
-			writeSource(t, root, "a.go", "package a // v2\n")
-			testutil.FailErr(t, "restore a.go mtime", os.Chtimes(aPath, beforeInfo.ModTime(), beforeInfo.ModTime()))
-			movedPath := filepath.Join(root, "moved", "rename_dst.go")
-			testutil.FailErr(t, "mkdir moved", os.MkdirAll(filepath.Dir(movedPath), 0o755))
-			testutil.FailErr(t, "rename file", os.Rename(filepath.Join(root, "rename_src.go"), movedPath))
-			writeSource(t, root, "created.go", "package c\n")
+		// Exercise same-size edit with restored mtime, rename, and delayed create.
+		aPath := filepath.Join(root, "a.go")
+		beforeInfo, err := os.Stat(aPath)
+		testutil.FailErr(t, "stat a.go", err)
+		writeSource(t, root, "a.go", "package a // v2\n")
+		testutil.FailErr(t, "restore a.go mtime", os.Chtimes(aPath, beforeInfo.ModTime(), beforeInfo.ModTime()))
+		movedPath := filepath.Join(root, "moved", "rename_dst.go")
+		testutil.FailErr(t, "mkdir moved", os.MkdirAll(filepath.Dir(movedPath), 0o755))
+		testutil.FailErr(t, "rename file", os.Rename(filepath.Join(root, "rename_src.go"), movedPath))
+		writeSource(t, root, "created.go", "package c\n")
 
-			snap, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Settle: authoritative})
-			testutil.FailErr(t, "Ensure under unproven barrier", err)
-			if snap.Quality != CaptureExact {
-				t.Fatalf("quality = %q, want exact", snap.Quality)
+		snap, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
+		testutil.FailErr(t, "Ensure under unproven barrier", err)
+		if snap.Quality != CaptureExact {
+			t.Fatalf("quality = %q, want exact", snap.Quality)
+		}
+		if got := surveys(); got < 2 {
+			t.Fatalf("surveys = %d, want >= 2 (direct content survey + confirming survey)", got)
+		}
+		got := snapshotContentHashes(t, store, snap)
+		want := diskContentHashes(t, root)
+		if len(got) != len(want) {
+			t.Fatalf("file count = %d, want %d\ngot=%v\nwant=%v", len(got), len(want), got, want)
+		}
+		for path, wantHash := range want {
+			if got[path] != wantHash {
+				t.Fatalf("path %q hash = %q, want %q", path, got[path], wantHash)
 			}
-			if got := surveys(); got < 2 {
-				t.Fatalf("surveys = %d, want >= 2 (direct content survey + confirming survey)", got)
-			}
-			got := snapshotContentHashes(t, store, snap)
-			want := diskContentHashes(t, root)
-			if len(got) != len(want) {
-				t.Fatalf("file count = %d, want %d\ngot=%v\nwant=%v", len(got), len(want), got, want)
-			}
-			for path, wantHash := range want {
-				if got[path] != wantHash {
-					t.Fatalf("path %q hash = %q, want %q", path, got[path], wantHash)
-				}
-			}
+		}
 
-			// The unproven fallback must not promote an untrusted delta baseline:
-			// a subsequent quiet Ensure must resurvey rather than trusting deltas.
-			store.watcher.settle = func(context.Context, string, time.Duration) repochange.SettleStatus {
-				return repochange.SettleQuiet
-			}
-			afterSurveys := surveyCount(t, store)
-			next, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Settle: authoritative})
-			testutil.FailErr(t, "Ensure after unproven fallback", err)
-			if next.Quality != CaptureExact {
-				t.Fatalf("next quality = %q, want exact", next.Quality)
-			}
-			if got := afterSurveys(); got == 0 {
-				t.Fatal("unproven fallback promoted an untrusted delta baseline")
-			}
-		})
-	}
+		// The unproven fallback must not promote an untrusted delta baseline:
+		// a subsequent quiet Ensure must resurvey rather than trusting deltas.
+		store.watcher.settle = func(context.Context, string, time.Duration) repochange.SettleStatus {
+			return repochange.SettleQuiet
+		}
+		afterSurveys := surveyCount(t, store)
+		next, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
+		testutil.FailErr(t, "Ensure after unproven fallback", err)
+		if next.Quality != CaptureExact {
+			t.Fatalf("next quality = %q, want exact", next.Quality)
+		}
+		if got := afterSurveys(); got == 0 {
+			t.Fatal("unproven fallback promoted an untrusted delta baseline")
+		}
+	})
 
 	t.Run("unproven barrier publishes observed quality on a continuously changing tree", func(t *testing.T) {
 		store := openSnapshotStore(t)
@@ -234,22 +232,20 @@ func TestUnprovableAndUnsettledBarrierBehaviour(t *testing.T) {
 			t.Fatalf("initial Ensure: %v", err)
 		}
 
-		for _, authoritative := range []bool{false, true} {
-			for _, verify := range []Verify{VerifyStat, VerifyContent} {
-				entered, release := repochangetest.HoldDeliverySynced(t, root)
+		for _, verify := range []Verify{VerifyStat, VerifyContent} {
+			entered, release := repochangetest.HoldDeliverySynced(t, root)
 
-				writeSource(t, root, "a.go", fmt.Sprintf("package a // settle=%v verify=%s\n", authoritative, verify))
-				repochange.NotifyWorktreeDebounced(t.Context(), root, []string{"a.go"}, repochange.SourceWatcher)
-				repochangetest.AwaitDeliveryHeld(t, entered, release)
-				snap, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Settle: authoritative, Verify: verify})
-				release()
-				// Drain any trailing event before next subcase.
-				repochange.SettleRootStatus(t.Context(), root, 2*time.Second)
+			writeSource(t, root, "a.go", fmt.Sprintf("package a // verify=%s\n", verify))
+			repochange.NotifyWorktreeDebounced(t.Context(), root, []string{"a.go"}, repochange.SourceWatcher)
+			repochangetest.AwaitDeliveryHeld(t, entered, release)
+			snap, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Verify: verify})
+			release()
+			// Drain any trailing event before next subcase.
+			repochange.SettleRootStatus(t.Context(), root, 2*time.Second)
 
-				testutil.FailErr(t, fmt.Sprintf("Ensure(Settle=%v Verify=%s)", authoritative, verify), err)
-				if snap.Quality != CaptureObserved {
-					t.Fatalf("Settle=%v Verify=%s: quality = %q, want %q (never exact when unsettled)", authoritative, verify, snap.Quality, CaptureObserved)
-				}
+			testutil.FailErr(t, fmt.Sprintf("Ensure(Verify=%s)", verify), err)
+			if snap.Quality != CaptureObserved {
+				t.Fatalf("Verify=%s: quality = %q, want %q (never exact when unsettled)", verify, snap.Quality, CaptureObserved)
 			}
 		}
 	})
@@ -258,6 +254,7 @@ func TestUnprovableAndUnsettledBarrierBehaviour(t *testing.T) {
 func TestUnprovenExplicitVerifyContentAndUnwatchedDirectReads(t *testing.T) {
 	t.Run("explicit VerifyContent under unproven barrier confirms, degrades on mutation, and never promotes delta baseline", func(t *testing.T) {
 		store := openSnapshotStore(t)
+		promiseNothing(store)
 		root := t.TempDir()
 		writeSource(t, root, "a.go", "package a // v0\n")
 		coverRoot(t, root)
@@ -309,6 +306,7 @@ func TestUnprovenExplicitVerifyContentAndUnwatchedDirectReads(t *testing.T) {
 
 	t.Run("unwatched root permits independent direct reads without promoting delta baseline", func(t *testing.T) {
 		store := openSnapshotStore(t)
+		promiseNothing(store)
 		root := t.TempDir()
 		writeSource(t, root, "direct.go", "package direct\n")
 

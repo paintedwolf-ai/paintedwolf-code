@@ -167,8 +167,12 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	if len(prepared.named) == 0 {
 		return result, nil
 	}
+	changing := ctx
 	if opts.Review != nil {
 		if err := opts.Review(ctx, prepared.files); err != nil {
+			return result, err
+		}
+		if changing, err = openReviewed(ctx, opts.Approved, dir, prepared.files, false); err != nil {
 			return result, err
 		}
 	}
@@ -184,7 +188,7 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	if err := refuseIgnored(); err != nil {
 		return result, err
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{Exact: prepared.worktreePaths()})
+	effect, finish, err := gitstate.BeginMutation(changing, dir, gitstate.MutationPaths{Exact: prepared.worktreePaths()})
 	if err != nil {
 		return result, err
 	}

@@ -12,9 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/repoinfo"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workercontext"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workertopology"
@@ -23,13 +23,17 @@ import (
 
 // Runtime manages worker queues, records, executors, cancellations, and workspaces.
 type Runtime struct {
-	Queue        *worker.SQLQueue
-	Tasks        *worker.TaskReads
-	Promotions   *worker.PromotionStore
-	Outcomes     *worker.OutcomeDelivery
-	Executor     *worker.LocalWorkerExecutor
-	Cancel       *worker.CancelService
-	Merge        *worker.MergeService
+	Queue      *worker.SQLQueue
+	Tasks      *worker.TaskReads
+	Promotions *worker.PromotionStore
+	Outcomes   *worker.OutcomeDelivery
+	Executor   *worker.LocalWorkerExecutor
+	Cancel     *worker.CancelService
+	Merge      *worker.MergeService
+	// Ops decides what can be done with a worker and its results.
+	Ops *workerops.Service
+	// Rows starts, stops and instructs workers by rows.
+	Rows         *worker.WorkerRows
 	Workspace    *workspace.Manager
 	Incarnations *branchgen.Registry
 	Recovery     *recovery.Coordinator
@@ -100,11 +104,6 @@ func (r *Runtime) SandboxSettler() workspace.SandboxSettler {
 		return nil
 	}
 	return r.Workspace.PrepareFolderRelease
-}
-
-// RegisterPlanTools registers coordinator blueprint planning tools.
-func (r *Runtime) RegisterPlanTools(reg *tools.DefaultRegistry) error {
-	return workerplan.RegisterPlanFromBlueprintTool(reg, r.Plan)
 }
 
 // RecoverWorkerViews runs once at engine startup, before the poller can claim. Collection runs

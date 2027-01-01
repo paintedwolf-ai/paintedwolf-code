@@ -96,26 +96,6 @@ func TestALiveDraftIsStampedAndSettlesThroughTheOutbox(t *testing.T) {
 	}
 }
 
-func collectMessageOps(t *testing.T, ch <-chan api.EventEnvelope) map[api.MessageChangeOp]int {
-	t.Helper()
-	got := map[api.MessageChangeOp]int{}
-	for {
-		select {
-		case env := <-ch:
-			if env.Topic != api.EventTopicMessage {
-				continue
-			}
-			var ev api.MessageEvent
-			if err := json.Unmarshal(env.Data, &ev); err != nil {
-				testutil.FailErr(t, "decode message event", err)
-			}
-			got[ev.Op]++
-		default:
-			return got
-		}
-	}
-}
-
 func waitOutboxEmpty(t *testing.T, database db.Handle) {
 	t.Helper()
 	testutil.WaitFor(t, "the event outbox drains", func() bool {

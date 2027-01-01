@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/requestframe"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -42,11 +41,7 @@ func captureRealCoordinatorRequest(t *testing.T, agentsMD, planStep string) (str
 	wiring.AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 	_, err = h.Workflows.Manager.Ambient.EnsureSessionWorkflow(t.Context(), sess.ID)
 	testutil.FailErr(t, "bind session workflow", err)
-	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}
-	_, err = h.ToolRegistry.Run(t.Context(), "update_progress", map[string]any{
-		"replace": []any{map[string]any{"label": planStep, "state": "pending"}},
-	}, tc)
-	testutil.FailErr(t, "seed progress", err)
+	h.WritePlan(t, t.Context(), sess.ID, "- [ ] "+planStep)
 	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "inspect policy and progress")
 	testutil.FailErr(t, "prompt", err)
 	for _, req := range h.Recording.AllRequests() {

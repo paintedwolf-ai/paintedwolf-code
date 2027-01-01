@@ -303,30 +303,12 @@ func (e *Approvals) recordToolDenied(
 	if e == nil || e.authzRecorder == nil {
 		return
 	}
-	action := hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{
-			Tool:          eval.ToolName,
-			Args:          eval.ToolArgs,
-			Files:         filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments, eval.NativeOperation),
-			EntryFiles:    eval.EntryFiles,
-			ResolvedFiles: eval.ResolvedFiles,
-		},
-		Scope: hitl.ActionScope{
-			ProjectID:          eval.ProjectID,
-			ProjectDir:         eval.ProjectDir,
-			Folders:            eval.Folders,
-			SessionID:          eval.SessionID,
-			RootSessionID:      eval.ChatSessionID(),
-			SessionScratchRoot: eval.ConfineRequest.SessionScratchRoot,
-			SessionOutputRoot:  eval.ConfineRequest.SessionOutputRoot,
-		},
-	}
 	record := authzledger.ToolDeniedRecord{
 		SessionID:       eval.SessionID,
 		ParentSessionID: eval.ParentSessionID,
 		Tool:            eval.ToolName,
 		Args:            eval.ToolArgs,
-		Files:           action.Invocation.Files,
+		Files:           filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments, eval.NativeOperation),
 		ProjectDir:      eval.ProjectDir,
 	}
 	if decision != nil {

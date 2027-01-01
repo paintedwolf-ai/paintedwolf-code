@@ -130,14 +130,22 @@ func runJqProgram(inv *invocation, dialect jqDialect) error {
 		inv.status = jqUsage
 		return nil
 	}
-	program, err := nativejq.CompileProgram(args.query, nativejq.ProgramOptions{Variables: variables, Inputs: stream, Environ: inv.request.Environment, Stderr: inv.stderr, Position: stream.current})
+	environ := inv.request.Environment
+	if inv.request.Marked != nil {
+		environ = inv.request.Marked.Environment
+	}
+	query, secrets, err := inv.placeSecrets(args.query, variables)
+	if err != nil {
+		return err
+	}
+	program, err := nativejq.CompileProgram(query, nativejq.ProgramOptions{Variables: variables, Inputs: stream, Environ: environ, Functions: secrets.functions(), Stderr: inv.stderr, Position: stream.current})
 	if err != nil {
 		_, _ = fmt.Fprintf(inv.stderr, "jq: error: %s\njq: 1 compile error\n", err)
 		inv.status = jqCompile
 		return nil
 	}
 	run := &jqRun{inv: inv, program: program, stream: stream, exitStatus: inv.flag("-e"), ret: jqOK, last: jqLastUnseen,
-		emitter: &emitter{inv: inv, stream: stream, layout: layout, edit: dialect.edit, maxOutputs: inv.owners.limit("query_outputs"), maxValue: inv.owners.limit("query_value_bytes")}}
+		emitter: &emitter{inv: inv, secrets: secrets, stream: stream, layout: layout, edit: dialect.edit, maxOutputs: inv.owners.limit("query_outputs"), maxValue: inv.owners.limit("query_value_bytes")}}
 	if err := run.evaluateAll(); err != nil {
 		return err
 	}
@@ -475,6 +483,7 @@ func (l outputLayout) plain() bool {
 
 // emitter writes each result in jq's encoding within the output budgets.
 type emitter struct {
+	secrets              *jqSecrets
 	inv                  *invocation
 	stream               *inputs
 	layout               outputLayout
@@ -500,7 +509,7 @@ func (e *emitter) emit(v any) error {
 	if e.edit != nil {
 		e.edit.results = append(e.edit.results, nativejq.Output{Value: v, Input: e.stream.yamlDoc - 1})
 	}
-	encoded, err := e.encode(v)
+	encoded, err := e.encode(e.secrets.spell(v, e.layout))
 	if err != nil {
 		return err
 	}

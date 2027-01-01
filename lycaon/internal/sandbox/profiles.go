@@ -38,8 +38,6 @@ func (p ToolProfile) clone() ToolProfile {
 	p.MCPDeny = slices.Clone(p.MCPDeny)
 	p.ReadGlobs = slices.Clone(p.ReadGlobs)
 	p.WriteGlobs = slices.Clone(p.WriteGlobs)
-	p.WaitConditions = slices.Clone(p.WaitConditions)
-	p.WatchConditions = slices.Clone(p.WatchConditions)
 	p.Records = slices.Clone(p.Records)
 	p.RecordWriteOperations = slices.Clone(p.RecordWriteOperations)
 	p.DenyRecordWriteOperations = slices.Clone(p.DenyRecordWriteOperations)
@@ -97,13 +95,6 @@ func LoadToolProfilesWithCatalog(catalog *extpacks.EffectiveCatalog) ([]ToolProf
 		p, err := ParseToolProfile(content, scopes)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", at, err)
-		}
-		if len(p.DenyTools) > 0 {
-			deniedOps, err := TranslateReleasedSelectors(p.DenyTools, nil, nil, nil)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", at, err)
-			}
-			p.DenyRecordWriteOperations = deniedOps
 		}
 		id := strings.TrimSpace(p.ID)
 		if id == "" {

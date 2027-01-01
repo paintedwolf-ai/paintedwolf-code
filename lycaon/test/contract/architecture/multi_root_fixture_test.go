@@ -28,7 +28,6 @@ var multiRootProbeExempt = map[string]string{
 	"git_show":       "no path args; active-root scoped git surface (git manager contract tests)",
 	"git_ref":        "no path args; active-root scoped git surface (git manager contract tests)",
 	"git_branches":   "no path args; active-root scoped git surface (git manager contract tests)",
-	"pack_board":     "no path args; board snapshot multi-root covered in internal/board/multi_root_snapshot_test.go",
 	// The probe plants a .txt path, so this tool answers about the format before
 	// it ever looks at the root label — a correct answer to the question asked,
 	// and not the one the label probe is testing.

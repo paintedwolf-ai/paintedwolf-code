@@ -6,8 +6,8 @@ missing_signals:
   - id: plan_missing
     when: "true"
     detail: "No fanout plan is recorded for this phase."
-    fix: "Call fanout_plan with the required legs{% if context.require_threat_model %} and threat model{% endif %}."
+    fix: "Write one row for each leg into `fanout_legs`{% if context.require_threat_model %}, with its `threat_model`{% endif %}."
 satisfy_coordinator:
-  - "Call fanout_plan with the required legs{% if context.require_threat_model %} and threat model{% endif %}."
+  - "Write one row for each leg into `fanout_legs`{% if context.require_threat_model %}, with its `threat_model`{% endif %}."
 satisfy:
-  - "Record the phase fanout with fanout_plan."
+  - "Record the plan of the phase as rows in `fanout_legs`."

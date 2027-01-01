@@ -46,7 +46,7 @@ func acquireCoordinatorSources(m *Host, store *sessionstore.Repositories, client
 			Guidance: m.Coordinator.Guidance, Policy: m.ToolPolicy, WorkerState: m.Workers.State},
 		Catalog: &m.Catalog, Folders: m.Coordinator.Closeout, Scratch: m.ToolContext, DataDir: m.Workspace.DataDir, Feedback: m.Coordinator.Feedback, Guards: m.Coordinator.Guards,
 		History: m.Runner.History, Naming: m.Chats.Naming, Processes: m.Processes,
-		SessionStore: store.Sessions, EvidenceStore: store.Evidence, Verification: m.Verification, Workspace: m.Workspace,
+		SessionStore: store.Sessions, EvidenceStore: store.Evidence, Deliveries: store.Deliveries, Verification: m.Verification, Workspace: m.Workspace,
 	}
 	m.Coordinator.Control = &promptsource.Control{Batch: m.Coordinator.Batch, Stops: m.WorkerRecords, Instructions: m.WorkerRecords, Approvals: nil, Obligations: nil, Processes: m.Processes, Runtime: nil, Workflow: nil}
 	m.Coordinator.Inbox = &promptsource.Inbox{Decisions: persondecisions.New(store.Transcript, m.Runner.Transcript), Guidance: m.Coordinator.Guidance, Submissions: m.Submissions}
@@ -117,7 +117,6 @@ func bindCoordinatorRuntime(m *Host, store *sessionstore.Repositories) {
 	m.Coordinator.Nudges.SetSurface(runtime)
 	m.ReaderFacts.Bind(m.Coordinator.Context.WebSearchEnabled, m.Coordinator.Context.AllowedAgents)
 	m.Coordinator.Guidance.SetRequestReader(m.Coordinator.Context.NextRequestReader)
-	m.Coordinator.Guidance.SetCanResumeWait(runtime.CoordinatorLoop().Waits.HasInterruptedWait)
 	m.Workers.SetRequestReader(m.Coordinator.Context.NextRequestReader)
 	m.Coordinator.Guards.SetSurface(runtime)
 	m.Coordinator.Batch.SetLoop(runtime.CoordinatorLoop().Waits)

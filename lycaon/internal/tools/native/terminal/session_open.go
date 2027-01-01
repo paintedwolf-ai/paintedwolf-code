@@ -128,7 +128,7 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		}
 		profile := tctx.ProfileID()
 		hostRunner := hostcmd.NewRunner()
-		launch := tools.AgentCommandLaunch(tctx, "terminal_open", confinement, egressLease, egress)
+		launch := projectpaths.WithFolderVariables(tctx, tools.AgentCommandLaunch(tctx, "terminal_open", confinement, egressLease, egress))
 		req := hostcmd.Request{
 			Launch:     launch,
 			ProjectDir: cwd,

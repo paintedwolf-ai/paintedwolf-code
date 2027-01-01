@@ -111,13 +111,14 @@ func buildMatcherTemplate(units []catalogUnit) (*Matcher, gconfig.Config, ocrCon
 	m.ocr = newOCRState(cfg, ocrConfusions)
 	built := detect.NewDetector(cfg)
 	built.MaxDecodeDepth = 2
-	m.detector = built
+	m.detector, m.begun = built, &begunCatalog{}
 	return m, cfg, ocrConfusions, nil
 }
 
 func cloneMatcherTemplate(tpl *Matcher, cfg gconfig.Config, ocrConfusions ocrConfusionCatalog) *Matcher {
 	return &Matcher{
 		detector:       tpl.detector,
+		begun:          tpl.begun,
 		titles:         tpl.titles,
 		severities:     tpl.severities,
 		localIDs:       tpl.localIDs,

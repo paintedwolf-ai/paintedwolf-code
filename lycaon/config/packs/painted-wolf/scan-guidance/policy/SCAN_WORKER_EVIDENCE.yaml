@@ -4,9 +4,7 @@ category: informational
 severity: info
 message: |-
   ## Scan evidence
-  {% if paintedwolf.scan_inspection_tools %}Read completed results by scan_ids with {{ paintedwolf.scan_inspection_tools }}.{% endif %}
+  Read the findings of these scans by `scan_id` from `scan_findings` in the folder's database.
 scenarios:
   - id: available
-    vars: {scan_inspection_tools: scan_query}
-  - id: unavailable
-    vars: {scan_inspection_tools: ''}
+    vars: {}

@@ -44,11 +44,20 @@ func refusalCells(t *testing.T, tools []string, programs ...[]string) (*Stock, *
 }
 
 // The full sweep owns every state. This test delivers the scan refusals to one
-// recipient for each combination of the calls that can raise them.
-func TestScanRefusalsFollowTheWayThatWasCalled(t *testing.T) {
-	stock, h, cells := refusalCells(t, []string{"command", "scan_compare", "scan_pack", "scan_query", "scan_summary", "scan_list"})
+// recipient for each way a command reaches it.
+func TestScanRefusalsReachTheReader(t *testing.T) {
+	stock, h, cells := refusalCells(t, []string{"command"})
 	var summary CartesianSummary
 	contractcheck.FailErr(t, "deliver scan refusals", runScanRefusals(t.Context(), stock, h, cells, &summary))
+	if len(summary.Violations) > 0 {
+		t.Fatal(summary.Violations)
+	}
+}
+
+func TestInterruptedCallsReadAsWhatTheHostKnows(t *testing.T) {
+	stock, h, cells := refusalCells(t, []string{"command"})
+	var summary CartesianSummary
+	contractcheck.FailErr(t, "deliver interrupted calls", runInterruptedCalls(t.Context(), stock, h, cells, &summary))
 	if len(summary.Violations) > 0 {
 		t.Fatal(summary.Violations)
 	}
@@ -65,7 +74,7 @@ func TestSecretRefusalsNameOnlyFormsTheReaderCanRun(t *testing.T) {
 }
 
 func TestPathRefusalsNameThePlaceAndAReachableStep(t *testing.T) {
-	stock, h, cells := refusalCells(t, []string{"command", "view_image", "scan_pack"})
+	stock, h, cells := refusalCells(t, []string{"command", "view_image"})
 	var summary CartesianSummary
 	contractcheck.FailErr(t, "deliver path refusals", runPathRefusals(t.Context(), stock, h, cells, &summary))
 	if len(summary.Violations) > 0 {

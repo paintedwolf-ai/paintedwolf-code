@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/questionrelations"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -22,18 +23,14 @@ import (
 func TestUnrecordedVerificationEndMatchesTasksAndDetails(t *testing.T) {
 	storeDB := openTestDB(t)
 	testdbseed.InsertWorkflowRun(t, storeDB, "run-1", "sess-1", testdbseed.DefaultProjectID)
-	store := progress.NewSQLStore(storeDB)
+	store := progresstest.Over(storeDB, progress.NewSQLStore(storeDB))
 	bindings := invocation.NewSQLRecorder(storeDB).VerificationBindings()
 
-	mut, err := progress.PrepareMutation(map[string]any{
-		"add": []any{map[string]any{"label": "Gate"}},
-		"objective": map[string]any{
-			"artifact":  map[string]any{"kind": "source_tree", "identity": "root-digest", "version": "rev-1"},
-			"predicate": map[string]any{"kind": "suite", "checker": "go test ./...", "selector": "pkg", "expected": "pass"},
-		},
-	})
-	testutil.FailErr(t, "prepare objective", err)
-	added, err := store.Apply(t.Context(), "sess-1", mut, progress.ApplyOptions{TurnID: "turn-1"})
+	mut := progresstest.Edit{Add: []progresstest.Item{{Label: "Gate", Objective: &progress.ObjectiveSpec{
+		Artifact:  progress.VerificationArtifact{Kind: "source_tree", Identity: "root-digest", Version: "rev-1"},
+		Predicate: progress.VerificationPredicate{Kind: "suite", Checker: "go test ./...", Selector: "pkg", Expected: "pass"},
+	}}}}
+	added, err := store.Apply(t.Context(), "sess-1", mut, progresstest.Turn{ID: "turn-1"})
 	testutil.FailErr(t, "apply objective", err)
 	obj := added.Snapshot.Rows[0].Verification.Objective
 	declared := added.Snapshot.Rows[0].Verification.DeclaredAt

@@ -47,7 +47,7 @@ func TestOutputDeliveryRefusalRetainsExecutionAndEvaluatesOnce(t *testing.T) {
 		for _, outcome := range []api.ToolResultOutcome{api.ToolResultOutcomeCompleted, api.ToolResultOutcomeError} {
 			t.Run(code.String()+"/"+string(outcome), func(t *testing.T) {
 				sess := &api.Session{ID: t.Name()}
-				run := toolInvocation{invoked: true, facts: (guidance.ToolResultFacts{Outcome: outcome}).WithCode(policycode.ToolOutputTruncated), captures: toolCaptures{ownerRef: "existing-operation"}}
+				run := toolInvocation{invoked: true, facts: (guidance.ToolResultFacts{Outcome: outcome}).WithCode(policycode.ToolOutputTruncated), captures: toolCaptures{callRecord: callRecord{ownerRef: "existing-operation"}}}
 				if outcome == api.ToolResultOutcomeError {
 					run.failure = &api.InvocationFailure{Code: "ORIGINAL_FAILURE", Class: api.FailureClassOwnerError}
 				}

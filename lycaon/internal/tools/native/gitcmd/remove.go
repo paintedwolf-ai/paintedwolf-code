@@ -9,10 +9,13 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -95,31 +98,35 @@ func (r *fileMutation) remove() error {
 		return nil
 	}
 	if !has(r.p.Argv, "--cached") {
+		var present []trackedEntry
+		onDisk := map[string]bool{}
 		for _, entry := range entries {
-			abs := entryAbs(r.repo.Root, entry.path)
-			if _, err := os.Lstat(abs); os.IsNotExist(err) {
-				continue
-			} else if err != nil {
-				return err
-			}
-			result, err := r.p.filesystem.Operations.Delete.Delete(r.ctx, native.DeleteInput{Memory: r.p.filesystem.Revisions.Memory, Paths: []string{abs}, FilesOnly: true}, r.reviewContext(map[string]trackedEntry{entry.path: entry}, func() error {
-				if has(r.p.Argv, "-f") {
-					return nil
-				}
-				problem, err := r.removable(entry)
-				if err != nil {
-					return err
-				}
-				if problem != "" {
-					return preconditionReject(git.Refusal(git.RefusedRepositoryChanged, entry.path))
-				}
-				return nil
-			}))
-			r.effects = r.effects || len(result.Deleted) > 0
-			if err != nil {
+			if _, err := os.Lstat(entryAbs(r.repo.Root, entry.path)); err == nil {
+				present = append(present, entry)
+				onDisk[entry.path] = true
+			} else if !os.IsNotExist(err) {
 				return err
 			}
 		}
+		removals := make([]tools.FileChange, len(entries))
+		for i, entry := range entries {
+			path := entryAbs(r.repo.Root, entry.path)
+			removals[i] = tools.FileChange{Path: path, Removes: true, Preview: api.ApprovalFileChange{Path: path, Operation: string(api.SourceChangeOpDelete)}}
+		}
+		if err := r.tc.AskAboutFolder(r.ctx, removals...); err != nil {
+			return err
+		}
+		ctx, err := native.ReviewBatch(r.ctx, r.tc, present, r.removeFile)
+		if err != nil {
+			return err
+		}
+		r.ctx = ctx
+		for _, entry := range present {
+			if err := r.removeFile(r.tc, entry); err != nil {
+				return err
+			}
+		}
+		r.followed = onDisk
 		if err := r.pruneEmptyParents(entries); err != nil {
 			return err
 		}
@@ -153,6 +160,27 @@ func (r *fileMutation) remove() error {
 	return nil
 }
 
+// removeFile deletes the working file of a selected entry under tc's review.
+func (r *fileMutation) removeFile(tc tools.ToolContext, entry trackedEntry) error {
+	step := *r
+	step.tc = tc
+	result, err := r.p.filesystem.Operations.Delete.Delete(r.ctx, native.DeleteInput{Memory: r.p.filesystem.Revisions.Memory, Paths: []string{entryAbs(r.repo.Root, entry.path)}, FilesOnly: true}, step.reviewContext(map[string]trackedEntry{entry.path: entry}, func() error {
+		if has(r.p.Argv, "-f") {
+			return nil
+		}
+		problem, err := r.removable(entry)
+		if err != nil {
+			return err
+		}
+		if problem != "" {
+			return preconditionReject(git.Refusal(git.RefusedRepositoryChanged, entry.path))
+		}
+		return nil
+	}))
+	r.effects = r.effects || len(result.Deleted) > 0
+	return err
+}
+
 // --cached may discard the index when either the saved file or HEAD still
 // contains its content. A normal removal must preserve both comparisons.
 func (r *fileMutation) removable(entry trackedEntry) (string, error) {
@@ -170,7 +198,8 @@ func (r *fileMutation) removable(entry trackedEntry) (string, error) {
 		return "", nil
 	}
 	workMatches := false
-	if err == nil {
+	// Git takes a file that is reached through a linked folder for a changed one.
+	if err == nil && !r.behindLink(filepath.Dir(abs)) {
 		var saved []byte
 		if info.Mode()&os.ModeSymlink != 0 {
 			var target string
@@ -191,7 +220,7 @@ func (r *fileMutation) removable(entry trackedEntry) (string, error) {
 			mode = "100755"
 		}
 		workMatches = bytes.Equal(saved, content) && entry.mode == mode
-	} else if !os.IsNotExist(err) {
+	} else if err != nil && !missing {
 		return "", err
 	}
 	if has(r.p.Argv, "--cached") && workMatches {
@@ -334,13 +363,13 @@ func (r *fileMutation) removeDiagnostic(problem string, names []string) {
 // delete as the files, deepest first so a parent is checked after its children.
 func (r *fileMutation) pruneEmptyParents(entries []trackedEntry) error {
 	for _, dir := range r.parentsToPrune(entries) {
-		if !holdsOnly(dir, nil) {
+		if !r.holdsOnly(dir, nil) {
 			continue
 		}
-		result, err := r.p.filesystem.Operations.Delete.Delete(r.ctx, native.DeleteInput{Memory: r.p.filesystem.Revisions.Memory, Paths: []string{dir}}, r.reviewContext(nil, nil))
+		result, err := r.p.filesystem.Operations.Delete.Delete(r.ctx, native.DeleteInput{Memory: r.p.filesystem.Revisions.Memory, Paths: []string{dir}, DirectoriesOnly: true}, r.reviewContext(nil, nil))
 		r.effects = r.effects || len(result.Deleted) > 0
 		var reject *toolrejection.ToolReject
-		if errors.As(err, &reject) && (reject.Code == policycode.DeleteNotEmpty || reject.Code == policycode.DeleteNotFound) {
+		if errors.Is(err, syscall.ENOTDIR) || errors.As(err, &reject) && (reject.Code == policycode.DeleteNotEmpty || reject.Code == policycode.DeleteNotFound) {
 			continue
 		}
 		if err != nil {
@@ -372,9 +401,30 @@ func (r *fileMutation) parentsToPrune(entries []trackedEntry) []string {
 	return dirs
 }
 
-// holdsOnly reports whether a folder can be read and every entry in it is among gone.
-func holdsOnly(dir string, gone map[string]bool) bool {
-	children, err := os.ReadDir(dir)
+// behindLink reports whether dir, or a folder above it in the repository, is a symbolic link.
+func (r *fileMutation) behindLink(dir string) bool {
+	root := filepath.Clean(r.repo.Root)
+	for ; dir != root && strings.HasPrefix(dir, root+string(filepath.Separator)); dir = filepath.Dir(dir) {
+		if info, err := os.Lstat(dir); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsOnly reports whether dir is a folder of the repository itself that can
+// be read and every entry in it is among gone.
+func (r *fileMutation) holdsOnly(dir string, gone map[string]bool) bool {
+	rel, err := filepath.Rel(r.repo.Root, dir)
+	if err != nil || r.behindLink(dir) {
+		return false
+	}
+	folder, err := fseffect.OpenRead(fseffect.Location{Root: r.repo.Root, Rel: rel})
+	if err != nil {
+		return false
+	}
+	defer func() { _ = folder.Close() }()
+	children, err := folder.ReadDir(-1)
 	return err == nil && !slices.ContainsFunc(children, func(child os.DirEntry) bool { return !gone[filepath.Join(dir, child.Name())] })
 }
 
@@ -391,7 +441,7 @@ func (r *fileMutation) reviewRemovals(entries []trackedEntry) error {
 		remove(r.entry(entry.path))
 	}
 	for _, dir := range r.parentsToPrune(entries) {
-		if holdsOnly(dir, gone) {
+		if r.holdsOnly(dir, gone) {
 			remove(projectpaths.Resolved{Abs: dir})
 		}
 	}

@@ -28,7 +28,7 @@ type SourceContext struct {
 	SHA256Short string `json:"sha256_12"`
 	// Recorded is true when the ledger's tracked head is exactly these bytes.
 	Recorded bool `json:"recorded"`
-	// VersionID addresses the recorded state (source_history, versions, Walk).
+	// VersionID addresses the state in the source ledger.
 	VersionID string `json:"version_id,omitempty"`
 	// Note explains a Recorded false: what the ledger could not place.
 	Note string `json:"note,omitempty"`

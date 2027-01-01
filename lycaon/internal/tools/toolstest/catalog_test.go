@@ -17,7 +17,7 @@ func TestParseCatalogToolIDs(t *testing.T) {
 	for _, id := range ids {
 		found[id] = true
 	}
-	for _, want := range []string{"plan_from_blueprint", "state_start", "pack_board"} {
+	for _, want := range []string{"command", "python", "web_search"} {
 		if !found[want] {
 			t.Fatalf("missing catalog id %q", want)
 		}

@@ -33,6 +33,7 @@ type Compaction interface {
 	store.HistorySnapshotReader
 	CompactionPrefixStable(ctx context.Context, sessionID string, throughOrd int64, throughID string, sinceSeq int64) (bool, error)
 	CompactionViewCurrent(ctx context.Context, sessionID string, coveredThroughOrd int64, coveredThroughID string, sourceSeq int64) (bool, error)
+	CompactionSourceChanges(ctx context.Context, sessionID string, view store.CompactionView) ([]string, bool, error)
 	TranscriptSeq(ctx context.Context, sessionID string) (int64, error)
 	GetChunkProjection(ctx context.Context, sessionID, messageID string) (messageview.ChunkProjection, bool, error)
 	GetCompactionAttempt(ctx context.Context, sessionID string) (messageview.CompactionAttempt, bool, error)
@@ -80,7 +81,7 @@ func (m *Service) SetScratch(folders *scratch.Folders) { m.scratch = folders }
 func (m *Service) ForgetSessionState(sessionID string) {
 	m.calibration.Delete(sessionID)
 	m.synthesisAttempts.Delete(sessionID)
-	m.enrichment.forget(sessionID)
+	m.enrichment.prefixReplaced(sessionID)
 	m.cutoffs.forget(sessionID)
 	m.continuity.forget(sessionID)
 	if m.Runner != nil {

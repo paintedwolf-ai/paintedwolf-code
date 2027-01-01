@@ -2,8 +2,10 @@ components:
   schemas:
     WorkerWorkspaceState:
       type: string
-      enum: [preparing, recovering, volume_unavailable, ready, cleared, gone]
-      description: Lifecycle state of a worker's own copy of the project in a session family.
+      enum: [preparing, recovering, volume_unavailable, ready, cleared, gone, none]
+      description: >
+        Lifecycle state of a worker's own copy of the project in a session family.
+        A worker in state none has no copy; its row holds only its scratch folder.
     WorkerWorkspaceChangeKind:
       type: string
       enum: [added, changed, renamed]

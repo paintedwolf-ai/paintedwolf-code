@@ -78,16 +78,14 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	if occID == "" {
 		occID = "process_done:" + handle + ":" + completion.FinishedAt.UTC().Format(time.RFC3339Nano)
 	}
-	outcome := awaitstore.OutcomeSatisfied
-	if verification.BackgroundOutcome(completion) != api.SourceVerdictPassed {
-		outcome = awaitstore.OutcomeFailed
-	}
 	fact := watch.ProcessCompletionFact{
 		OccurrenceID: occID,
 		Handle:       handle,
-		Outcome:      outcome,
-		Code:         completion.ProgramStop.Code,
+		Outcome:      endOutcome(completion),
 		Report:       digest,
+	}
+	if !completion.InterruptedByStop() {
+		fact.Code = completion.ProgramStop.Code
 	}
 	published, tell := false, m.tellEnd(completion.SessionID, fact, anchor.Envelope{Subject: handle, CommandCompletionDigest: digest})
 	m.recordOrHold(ctx, completion.SessionID, fact, func(ctx context.Context) error {
@@ -100,6 +98,19 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		}
 		return tell(ctx)
 	})
+}
+
+// endOutcome says how a command ended. Who stopped one is its termination. An
+// end that came from outside the command, the host's own included, says nothing
+// about its work, so only the command's own end or its time limit can fail it.
+func endOutcome(completion bgprocess.Completion) awaitstore.Outcome {
+	switch {
+	case completion.TerminationReason.IsStopped():
+		return awaitstore.OutcomeStopped
+	case verification.BackgroundOutcome(completion) == api.SourceVerdictPassed:
+		return awaitstore.OutcomeSatisfied
+	}
+	return awaitstore.OutcomeFailed
 }
 
 // tellEnd returns what tells the session's wait and watches of an end whose
@@ -350,14 +361,21 @@ func CommandCompletionDigest(completion bgprocess.Completion) string {
 	if len(completion.Stages) > 0 {
 		digest += "\ncommand=" + truncateUTF8Head(hostcmd.CommandLine(completion.Stages), maxCommandBytes)
 	}
-	if stop := completion.ProgramStop; stop.Code != "" {
+	if stop := completion.ProgramStop; completion.InterruptedByStop() {
+		if stop.ChangesSaved > 0 {
+			digest += fmt.Sprintf("\nchanges_saved=%d", stop.ChangesSaved)
+		}
+		if stop.JobsStopped > 0 {
+			digest += fmt.Sprintf("\njobs_stopped=%d", stop.JobsStopped)
+		}
+	} else if stop.Code != "" {
 		digest += "\nprogram_stop_code=" + stop.Code
 		if stop.Feedback != "" {
 			digest += "\n" + truncateUTF8Head(stop.Feedback, maxTailBytes)
 		}
 	}
 	// Rendered feedback already names them.
-	if rest := completion.ProgramStop.Unstarted; rest.Count > 0 && completion.ProgramStop.Feedback == "" {
+	if rest := completion.ProgramStop.Unstarted; rest.Count > 0 && (completion.ProgramStop.Feedback == "" || completion.InterruptedByStop()) {
 		digest += fmt.Sprintf("\nnot_started_count=%d not_started=%s", rest.Count, rest.First)
 	}
 	if receipt := completion.ProgramReceipt; receipt != nil {

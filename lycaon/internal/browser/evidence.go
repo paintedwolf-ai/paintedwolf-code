@@ -26,6 +26,7 @@ const (
 	maxRetainedErrors      = 100
 	MaxReportedNetwork     = 60
 	MaxReportedErrors      = 20
+	maxOpenRequests        = 5
 	maxEvidenceURLBytes    = 512
 	maxErrorMessageBytes   = 1024
 	maxErrorStackFrames    = 6
@@ -91,6 +92,13 @@ type PageEvidence struct {
 
 // PendingNavigation is a request for the page's next document that has not led there yet.
 type PendingNavigation struct {
+	Method string `json:"method"`
+	URL    string `json:"url"`
+}
+
+// OpenRequest is a request of the shown document that has not ended: one that is not answered
+// yet, or whose answer is still arriving.
+type OpenRequest struct {
 	Method string `json:"method"`
 	URL    string `json:"url"`
 }
@@ -468,6 +476,19 @@ func (ev *pageEvidence) ofShownDocument() PageEvidence {
 	return ev.report(
 		ofDocument(ev.console, ev.shown), ofDocument(ev.network, ev.shown), ofDocument(ev.errors, ev.shown), *ev.shown,
 	)
+}
+
+// openRequests names the newest requests of the shown document that have not ended.
+func (ev *pageEvidence) openRequests() []OpenRequest {
+	ev.mu.Lock()
+	defer ev.mu.Unlock()
+	var open []OpenRequest
+	for i := len(ev.network) - 1; i >= 0 && len(open) < maxOpenRequests; i-- {
+		if r := ev.network[i]; r.document == ev.shown && r.value.Pending {
+			open = append(open, OpenRequest{Method: r.value.Method, URL: r.value.URL})
+		}
+	}
+	return open
 }
 
 func (ev *pageEvidence) pendingNavigation() *PendingNavigation {

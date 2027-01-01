@@ -61,6 +61,65 @@ func Each[T any](ctx context.Context, kind string, items []T, id func(T) string,
 	return pass.Err()
 }
 
+// Read decodes stored rows. It returns those it could read and, as the error,
+// an ItemError for each of the others.
+func Read[R, T any](kind string, rows []R, id func(R) string, decode func(R) (T, error)) ([]T, error) {
+	unread := Items{Kind: kind}
+	out := make([]T, 0, len(rows))
+	for _, row := range rows {
+		item, err := decode(row)
+		if err != nil {
+			unread.Fail(id(row), err)
+			continue
+		}
+		out = append(out, item)
+	}
+	return out, unread.Err()
+}
+
+// EachListed settles the items that list could read and reports them together
+// with those it could not.
+func EachListed[T any](ctx context.Context, kind string, list func(context.Context) ([]T, error), id func(T) string, settle func(context.Context, T) error) error {
+	items, err := list(ctx)
+	if _, fault := SplitItems(err); fault != nil {
+		return err
+	}
+	return errors.Join(err, Each(ctx, kind, items, id, settle))
+}
+
+// EachPage settles the items of every page. page lists, in the order of their
+// IDs, items after the one it is given, and may return an ItemError for each that
+// it could not read. An item that fails stays listed, so the next page starts
+// after the last ID seen and not at the first open item.
+func EachPage[T any](ctx context.Context, kind string, page func(ctx context.Context, after string) ([]T, error), id func(T) string, settle func(context.Context, T) error) error {
+	pass := Items{Kind: kind}
+	after := ""
+	for {
+		items, err := page(ctx, after)
+		unread, fault := SplitItems(err)
+		if fault != nil || len(items)+len(unread) == 0 {
+			return errors.Join(pass.Err(), err)
+		}
+		if err != nil {
+			pass.failed = append(pass.failed, err)
+		}
+		for _, item := range items {
+			if err := pass.Settle(ctx, id(item), func(ctx context.Context) error { return settle(ctx, item) }); err != nil {
+				return errors.Join(pass.Err(), err)
+			}
+		}
+		for _, item := range unread {
+			after = max(after, item.ID)
+		}
+		if len(items) != 0 {
+			after = max(after, id(items[len(items)-1]))
+		}
+	}
+}
+
+// Self is the ID of an item that is listed by its ID alone.
+func Self(id string) string { return id }
+
 // SplitItems separates the items that failed from a fault of the step itself.
 func SplitItems(err error) ([]*ItemError, error) {
 	if err == nil {

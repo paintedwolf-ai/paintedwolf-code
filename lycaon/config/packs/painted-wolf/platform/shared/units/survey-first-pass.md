@@ -9,14 +9,14 @@ hosts: [coordinator, worker]
 ---
 **Choose the next read from the question and existing evidence.**
 
-{% if profile_has_command %}
+{% if command_runs_programs %}
 - **Locate an unfamiliar area** → `ls` or `find . -maxdepth 2 -type d` in `command` (`.` walks every attached folder), then scope the next read.
 {% endif %}
-{% if profile_has_command %}
+{% if command_runs_programs %}
 - **Path in hand is JSON or YAML and you need fields** → `jq '.field' file`{% if can_run.yq %} or `yq`{% endif %} in `command`; print raw lines only for a verbatim anchor.
 {% endif %}
-{% if profile_has_scan_drilldown %}
-{% if profile_has_scan_summary and profile_has_scan_query %}- **Board shows `Scan: complete`** and the question is those findings → **`scan_summary`** then **`scan_query`**.{% if profile_has_scan_list %} Do not start a threat-model from `scan_list`.{% endif %}
-{% endif %}{% endif %}
+{% if can_read.scan_findings %}
+- **Board shows `Scan: complete`** and the question is those findings → `scan_totals('<scan_id>')`, then `scan_findings`, on the folder's database. A list of scans is no start for a threat model.
+{% endif %}
 
-Cite what a numbered read or drill tool returned; a summary or digest orients only.
+Cite what a numbered read or a query returned; a summary or digest orients only.

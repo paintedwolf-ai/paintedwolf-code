@@ -570,6 +570,9 @@ func TestRecoveryAnswersACompletedCallOnce(t *testing.T) {
 				if len(results) != 1 || results[0].ToolCallID != "call" || results[0].Outcome != api.ToolResultOutcomeCompleted || len(results[0].Codes) != 0 {
 					t.Fatalf("results = %+v, want one completed result", results)
 				}
+				if results[0].FilesChanged != nil || !results[0].MayHaveChangedFiles() {
+					t.Fatalf("result = %+v, want the command's file changes unknown", results[0])
+				}
 				if output != "" && results[0].Content != output {
 					t.Fatalf("result = %q, want the stored output", results[0].Content)
 				}

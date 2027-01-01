@@ -38,7 +38,10 @@ type PredicateRuntime struct {
 	Patterns        PredicatePatterns
 	Memory          PredicateMemory
 	LocalBoundsOnly bool
-	quota           *predicateQuota
+	// Secrets compares texts that hold Marks; nil refuses them.
+	Secrets SecretComparison
+	Marks   *SecretMarks
+	quota   *predicateQuota
 }
 
 // BooleanBuiltin evaluates the scalar true/false/: builtins. Arbitrary operands

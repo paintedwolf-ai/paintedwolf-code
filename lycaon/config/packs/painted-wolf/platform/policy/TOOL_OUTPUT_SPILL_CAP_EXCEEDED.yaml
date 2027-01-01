@@ -10,7 +10,7 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
 message: structured tool output is {{ paintedwolf.bytes }} bytes; spill cap is {{ paintedwolf.cap }}
 what: 'Structured {{ tool }} output is {{ paintedwolf.bytes }} bytes, above the {{ paintedwolf.cap }}-byte spill cap; the oversized spill was not written.'
-cause: 'Execution returned {{ paintedwolf.execution_outcome }} before spill admission. Refusing this output does not undo completed changes.'
+cause: 'The call ended before its output was stored, with the outcome {{ paintedwolf.execution_outcome }}. Refusing this output does not undo completed changes.'
 why: Structured output must remain valid JSON; cutting it to fit would corrupt the stored result.
 fix: >-
   Inspect existing results and current state before another operation. Do not repeat a mutation just to reshape its output. Use an independent bounded observation or pagination supported by its actual schema. No new spill is available from this failed write. Retain any earlier results and report the unavailable payload as a limitation.
@@ -23,4 +23,4 @@ x-paintedwolf-scenarios:
       cap: 67108864
       profile: coordinator
       reason: structured_spill_cap
-      tool: scan_query
+      tool: command

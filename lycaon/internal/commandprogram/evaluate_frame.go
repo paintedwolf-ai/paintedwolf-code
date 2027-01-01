@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"sort"
 	"strings"
 	"sync"
 	"unicode"
@@ -82,6 +81,8 @@ type frame struct {
 	inStatement       bool
 	producerPipe      *BytePipe
 	pipelineRedirects *[]*descriptorScope
+	// pipelinePosition is what a pipe connects this frame's commands to.
+	pipelinePosition toolcontract.PipelinePosition
 	// times is the account of the innermost time clause this frame runs in.
 	times      *ProcessTimes
 	loops      int
@@ -195,26 +196,16 @@ func (e *evaluation) rootVariables(ctx context.Context) (*Variables, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(e.ports.ShellVariables) > 0 {
-		names := make([]string, 0, len(e.ports.ShellVariables))
-		for name := range e.ports.ShellVariables {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			if err := vars.Assign(ctx, name, e.ports.ShellVariables[name]); err != nil {
-				vars.Close()
-				return nil, err
-			}
-		}
-	}
 	if len(e.ports.SecretBindings) > 0 {
-		if err := vars.SeedSecrets(ctx, e.ports.SecretBindings); err != nil {
+		if err := vars.SeedSecrets(ctx, e.ports.SecretMarks.bindings(e.ports.SecretBindings)); err != nil {
 			vars.Close()
 			return nil, err
 		}
 	} else if e.ports.SecretBindingLoader != nil {
-		vars.SetSecretBindingLoader(e.ports.SecretBindingLoader)
+		vars.SetSecretBindingLoader(func() (map[string]string, error) {
+			loaded, err := e.ports.SecretBindingLoader()
+			return e.ports.SecretMarks.bindings(loaded), err
+		})
 	}
 	return vars, nil
 }
@@ -267,10 +258,13 @@ func (f *frame) isolate(ctx context.Context, latch *OutcomeLatch) (*frame, func(
 	if err != nil {
 		return nil, nil, err
 	}
-	for name, value := range f.prefix {
-		err := value.apply(ctx, vars, name, false)
+	for name, a := range f.prefix {
+		err := a.apply(ctx, vars, name, false)
 		if err == nil {
 			err = vars.Export(ctx, name)
+		}
+		if err == nil {
+			err = vars.describe(ctx, name, a.text)
 		}
 		if err != nil {
 			vars.Close()
@@ -350,12 +344,14 @@ type assignment struct {
 	missingFolder string
 	loc           commandsurface.SyntaxLocation
 	name, value   string
-	unset         []UnsetExpansion
-	index         int64
-	hasIndex      bool
-	appendMode    bool
-	array         bool
-	items         []scalarAssignment
+	// text is the assignment's source text.
+	text       string
+	unset      []UnsetExpansion
+	index      int64
+	hasIndex   bool
+	appendMode bool
+	array      bool
+	items      []scalarAssignment
 }
 
 // syncWriter serializes concurrent stage writes to one shared stream.

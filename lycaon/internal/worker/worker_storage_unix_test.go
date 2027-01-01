@@ -8,13 +8,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/overlayplan"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/backup"
 	"github.com/lycaon/lycaon/internal/db"
@@ -35,7 +36,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
-	"golang.org/x/sys/unix"
 )
 
 // A claim on a second volume stores only its logical address, survives the
@@ -761,12 +761,6 @@ func (h promoteCaptureHook) RecordPromotedPrimaryPaths(context.Context, string, 
 	if h != nil {
 		h()
 	}
-}
-
-type promoteSessionHook struct{}
-
-func (promoteSessionHook) OpenResults(context.Context, string, string, string) ([]overlayplan.LatestResult, error) {
-	return nil, nil
 }
 
 func TestLiveNoopAndDropObservedAcrossLanding(t *testing.T) {

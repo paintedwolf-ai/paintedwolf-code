@@ -2,6 +2,7 @@ package llm
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -112,9 +113,9 @@ func validatePolicyShape(p ModelPolicy) error {
 	return nil
 }
 
-// loadPolicyOverlay reads a host overlay layer (global or project).
+// loadPolicyOverlay reads the device overlay.
 func loadPolicyOverlay(path string) (ModelPolicy, error) {
-	data, err := os.ReadFile(path) // #nosec G304 -- user/project settings path
+	data, err := os.ReadFile(path) // #nosec G304 -- device settings path
 	if err != nil {
 		return ModelPolicy{}, err
 	}
@@ -346,12 +347,16 @@ func (s *PolicyStore) projectPolicy(projectDir string) (ModelPolicy, bool, error
 	projectDir = policyProjectKey(projectDir)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	proj, err := loadPolicyOverlay(projectModelPolicyPath(projectDir))
+	data, err := settingsoverlay.ReadProjectFile(projectDir, settingsoverlay.BasenameModelPolicy)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			delete(s.projectCache, projectDir)
 			return ModelPolicy{}, false, nil
 		}
+		return ModelPolicy{}, false, err
+	}
+	proj, err := decodePolicy(data, projectModelPolicyPath(projectDir))
+	if err != nil {
 		return ModelPolicy{}, false, err
 	}
 	s.projectCache[projectDir] = proj

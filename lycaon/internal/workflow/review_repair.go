@@ -5,11 +5,12 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/jsonvalue"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
@@ -21,92 +22,58 @@ import (
 // ReviewRepairs accounts for refused verdicts and pauses a review whose repair
 // cannot converge, retaining the evidence an incomplete report needs.
 type ReviewRepairs struct {
-	Runs            runstate.RunsRepository
-	Vars            *runstate.Variables
-	Resolver        *workflowcatalog.Resolver
-	TranscriptStore reviewTranscript
-	Coverage        *workflowreview.Coverage
-	Verdicts        *workflowreview.Verdicts
-	Journal         *runstate.Journal
-	Publication     reviewPublication
-}
-
-type reviewTranscript interface {
-	GetMessages(context.Context, string) ([]api.Message, error)
+	Runs        runstate.RunsRepository
+	Vars        *runstate.Variables
+	Resolver    *workflowcatalog.Resolver
+	Coverage    *workflowreview.Coverage
+	Verdicts    *workflowreview.Verdicts
+	Journal     *runstate.Journal
+	Publication reviewPublication
 }
 
 type reviewPublication interface {
 	PublishSession(context.Context, *api.WorkflowRun)
 }
 
-// RecordReviewToolResult accounts for schema and semantic refusals alike, after the
-// screened result is durable. Transcript replay uses the same response id.
-func (m *ReviewRepairs) RecordReviewToolResult(ctx context.Context, sessionID string, msg api.Message) error {
-	result := msg.ToolResult
-	if result == nil || result.Tool != toolcontract.ToolSubmitVerdict || result.Outcome != api.ToolResultOutcomeRejected {
-		return nil
+// RecordRefused counts a verdict that was not accepted. It pauses the run once
+// the repair of its review does not converge. It returns the id under which the
+// verdict stays open.
+func (m *ReviewRepairs) RecordRefused(ctx context.Context, refused workflowreview.RefusedVerdict) (string, error) {
+	if refused.ResponseID == "" || refused.AttemptID == "" {
+		return "", fmt.Errorf("review repair requires durable attempt and response identities")
 	}
-	if !runstate.RepairableVerdictCodes(result.Codes) {
-		return nil
-	}
-	run, err := m.Runs.ActiveBySession(ctx, sessionID)
-	if err != nil || run == nil {
-		return err
-	}
-	unlock := m.Vars.Lock(run.ID)
+	unlock := m.Vars.Lock(refused.RunID)
 	defer unlock()
-	run, err = m.Runs.Get(ctx, run.ID)
+	run, err := m.Runs.Get(ctx, refused.RunID)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if run.Status != api.WorkflowRunStatusRunning || (msg.WorkflowRunID != "" && msg.WorkflowRunID != run.ID) {
-		return nil
-	}
-	for _, feedback := range result.Feedback {
-		if offeredPhase, ok := feedback.Details["workflow_phase"].(string); ok && offeredPhase != run.CurrentPhase {
-			return nil
-		}
-	}
-	if m.TranscriptStore == nil {
-		return fmt.Errorf("review repair requires transcript storage")
-	}
-	messages, err := m.TranscriptStore.GetMessages(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	settled, err := finalReviewResponseResult(messages, msg)
-	if err != nil || !settled {
-		return err
+	if run.Status != api.WorkflowRunStatusRunning || run.CurrentPhase != refused.Phase {
+		return "", nil
 	}
 	manifest, err := m.Resolver.ForRun(ctx, run)
 	if err != nil {
-		return err
+		return "", err
 	}
 	phase, err := manifest.CurrentPhase(run)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if phase.ReviewLoop == nil {
-		return nil
+		return "", nil
 	}
 	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	rows, err := runstate.ReadReviewRepairs(vars)
 	if err != nil {
-		return err
+		return "", err
 	}
-	response := result.AssistantMessageID
-	if response == "" {
-		response = result.ToolCallID
-	}
-	if response == "" || msg.ID == "" {
-		return fmt.Errorf("review repair requires durable result and response identities")
-	}
+	response, feedback := refused.ResponseID, []api.ToolFeedback{refused.Feedback}
 	for _, prior := range rows {
 		if slices.ContainsFunc(prior.Responses, func(r runstate.ReviewRepairResponse) bool { return r.ID == response }) && (prior.Phase != run.CurrentPhase || prior.State != runstate.ReviewRepairRepairing) {
-			return nil
+			return "", nil
 		}
 	}
 	now := time.Now().UTC()
@@ -114,17 +81,17 @@ func (m *ReviewRepairs) RecordReviewToolResult(ctx context.Context, sessionID st
 		rows = append(rows, runstate.ReviewRepair{ID: uuid.NewString(), Phase: run.CurrentPhase, State: runstate.ReviewRepairRepairing, CreatedAt: now})
 	}
 	episode := &rows[len(rows)-1]
-	if !episode.ObserveResponse(response, msg.ID, runstate.ReviewIssueFingerprint(result.Feedback)) {
-		return nil
+	if !episode.ObserveResponse(response, refused.AttemptID, runstate.ReviewIssueFingerprint(feedback)) {
+		return episode.OpenVerdict(), nil
 	}
-	episode.CandidateMessageID = msg.ID
-	episode.Diagnostics = result.Feedback
+	episode.CandidateMessageID, episode.Candidate = "", repairable(*phase.ReviewLoop, refused.Submission)
+	episode.Diagnostics = feedback
 	episode.UpdatedAt = now
 	blocked := episode.Repeated >= runstate.ReviewRepairMaxRepeated || len(episode.Responses) >= runstate.ReviewRepairMaxAttempts
 	var boundary *api.Message
 	if blocked {
 		episode.State = "blocked"
-		snapshot := m.CaptureSnapshot(ctx, run, manifest, vars, result.ToolArgs)
+		snapshot := m.CaptureSnapshot(ctx, run, manifest, vars, refused.Submission)
 		episode.Snapshot = &snapshot
 		if phase.ReviewLoop.CarriesCoverage() && len(snapshot.Unavailable) == 0 {
 			facts := workflowreview.BuildCoverageFacts(manifest, vars, snapshot.Workers, snapshot.Scans)
@@ -140,83 +107,29 @@ func (m *ReviewRepairs) RecordReviewToolResult(ctx context.Context, sessionID st
 	run.UpdatedAt = now
 	vars = maps.Clone(vars)
 	vars[runstate.ReviewRepairsKey] = rows
-	if err := m.Journal.Commit(ctx, run, "review_repair", struct{ MessageID string }{msg.ID}, vars, boundary, "", runstate.WorkerMutation{HoldPending: blocked}, nil); err != nil {
-		return err
+	if err := m.Journal.Commit(ctx, run, "review_repair", struct{ AttemptID string }{refused.AttemptID}, vars, boundary, "", runstate.WorkerMutation{HoldPending: blocked}, nil); err != nil {
+		return "", err
 	}
 	m.Publication.PublishSession(ctx, run)
-	return nil
+	return episode.OpenVerdict(), nil
 }
 
-// Recover closes the crash window between transcript commit and repair
-// accounting. Accepted submissions delimit the current repair sequence.
-func (m *ReviewRepairs) Recover(ctx context.Context) error {
-	if m.TranscriptStore == nil {
-		return nil
+// repairable is the verdict as its open row shows it. The list of set-asides is
+// there even when the verdict had none, so that one statement adds to it.
+func repairable(rl workflowdef.ReviewLoopDef, submission map[string]any) map[string]any {
+	verdict, ok := submission["verdict"].(map[string]any)
+	if !ok {
+		return submission
 	}
-	runs, err := m.Runs.ListRunning(ctx)
-	if err != nil {
-		return err
-	}
-	for _, run := range runs {
-		messages, err := m.TranscriptStore.GetMessages(ctx, run.SessionID)
-		if err != nil {
-			return err
-		}
-		start := 0
-		for i, msg := range messages {
-			if msg.WorkflowRunID == run.ID && msg.ToolResult != nil && msg.ToolResult.Tool == toolcontract.ToolSubmitVerdict && msg.ToolResult.Outcome == api.ToolResultOutcomeCompleted {
-				start = i + 1
-			}
-		}
-		for _, msg := range messages[start:] {
-			if msg.WorkflowRunID != run.ID {
-				continue
-			}
-			if err := m.RecordReviewToolResult(ctx, run.SessionID, msg); err != nil {
-				return err
-			}
+	verdict = maps.Clone(verdict)
+	for field, kind := range rl.VerdictSchema {
+		if _, given := verdict[field]; !given && strings.TrimSpace(kind) == workflowdef.VerdictSetAsidesType {
+			verdict[field] = []any{}
 		}
 	}
-	return nil
-}
-
-// A response can submit multiple calls. Repair admission waits for every
-// verdict result, so an earlier rejection cannot interrupt a later correction.
-func finalReviewResponseResult(messages []api.Message, candidate api.Message) (bool, error) {
-	response := candidate.ToolResult.AssistantMessageID
-	expected := map[string]bool{}
-	found := false
-	for _, msg := range messages {
-		if msg.ID != response || msg.Role != api.MessageRoleAssistant {
-			continue
-		}
-		found = true
-		for _, call := range msg.ToolCalls {
-			if call.Name == toolcontract.ToolSubmitVerdict {
-				expected[call.ID] = true
-			}
-		}
-	}
-	if !found || len(expected) == 0 {
-		return false, fmt.Errorf("review repair requires the durable assistant call batch")
-	}
-	last := ""
-	for _, msg := range messages {
-		result := msg.ToolResult
-		if result == nil || result.AssistantMessageID != response || result.Tool != toolcontract.ToolSubmitVerdict {
-			continue
-		}
-		if _, exists := expected[result.ToolCallID]; exists {
-			expected[result.ToolCallID] = false
-			last = msg.ID
-		}
-	}
-	for _, pending := range expected {
-		if pending {
-			return false, nil
-		}
-	}
-	return last == candidate.ID, nil
+	out := maps.Clone(submission)
+	out["verdict"] = verdict
+	return out
 }
 
 // CaptureSnapshot retains the inputs shared by review assignments and refusal accounting.

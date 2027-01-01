@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -37,7 +38,7 @@ const (
 )
 
 // truncationCodes are the receipts a fitted result may carry.
-var truncationCodes = []policycode.Code{policycode.ToolOutputTruncated, policycode.ToolOutputSpillCapped, policycode.ToolSurveyByteClamped, policycode.OverlayPromoteSpill}
+var truncationCodes = []policycode.Code{policycode.ToolOutputTruncated, policycode.ToolOutputSpillCapped, policycode.ToolSurveyByteClamped}
 
 // refusalCodes are the typed refusals a result past its limits may earn.
 var refusalCodes = []policycode.Code{policycode.ToolResultTooLarge, policycode.ToolOutputSpillCapExceeded, policycode.ToolOutputSpillUnavailable}
@@ -90,9 +91,6 @@ func capPropertyViolation(tool, content string, got toolResultProjection, hostDi
 		return ""
 	}
 	limit := capPropertyResultBytes
-	if tooloutput.IsOverlayPromoteTool(tool) {
-		limit = tooloutput.OverlayToolResultMaxBytes(capPropertyResultBytes)
-	}
 	code := policycode.Code{}
 	for _, candidate := range truncationCodes {
 		if got.facts.HasCode(candidate) {
@@ -438,7 +436,7 @@ func TestEnforceCommittedToolWireCapPreRejectedMetadata(t *testing.T) {
 					Tool:           "command",
 					ToolCallID:     "tc-" + id,
 					Status:         api.InvocationStatusRejected,
-					Invoked:        false,
+					Invoked:        new(false),
 					SourceRevision: rev,
 					Failure:        &api.InvocationFailure{Code: policycode.ToolResultTooLarge.String()},
 				},
@@ -501,13 +499,13 @@ func TestCommandResultProjectedWireFitConverges(t *testing.T) {
 		run := toolInvocation{
 			content: string(payload),
 			facts:   guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeCompleted},
-			captures: toolCaptures{
+			captures: toolCaptures{callRecord: callRecord{
 				commandProgram: &api.CommandProgramReceipt{
 					ID:         "prog-utf8-fit",
 					State:      "completed",
 					StatusCode: &statusZero,
 				},
-			},
+			}},
 		}
 		_, refused := loop.Batch.fitToolOutputToProjectedWire(
 			t.Context(), sess, sess.ID, tc, "asst-cmd-fit", api.MessageOriginTool, tools.ToolContext{}, settings.SessionLimits{MaxToolResultBytes: capBytes, MaxToolSpillBytes: capPropertySpillBytes}, &run,
@@ -521,7 +519,7 @@ func TestCommandResultProjectedWireFitConverges(t *testing.T) {
 			Tool:       tc.Name,
 			ToolCallID: tc.ID,
 			Status:     api.InvocationStatusCompleted,
-			Invoked:    true,
+			Invoked:    new(true),
 		}
 		tagged := guidance.PrependHandleTag(msg.Content, "command#9999")
 		msg.Content = tagged

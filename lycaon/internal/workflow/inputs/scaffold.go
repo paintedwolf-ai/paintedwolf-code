@@ -3,23 +3,15 @@ package inputs
 import (
 	"context"
 	"database/sql"
-	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"strings"
 
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 )
 
-// NoteWorkflowStartProposal records the catalog workflow the coordinator recommended.
-func (m *Scaffold) NoteWorkflowStartProposal(ctx context.Context, sessionID, workflowID, version string) error {
-	if m == nil || m.Store == nil {
-		return nil
-	}
-	workflowID = strings.TrimSpace(workflowID)
-	version = strings.TrimSpace(version)
-	if workflowID == "" || version == "" {
-		return workflowdef.ErrUnknownWorkflow
-	}
-	return m.Store.ChangeVars(ctx, sessionID, func(vars map[string]any) map[string]any {
+// NoteWorkflowStartProposalTx records, with the caller's transaction, the
+// catalog workflow that the coordinator recommends.
+func (m *Scaffold) NoteWorkflowStartProposalTx(ctx context.Context, tx *sql.Tx, sessionID, workflowID, version string) error {
+	return m.Store.ChangeVarsTx(ctx, tx, sessionID, func(vars map[string]any) map[string]any {
 		return runstate.SetWorkflowStartProposal(vars, workflowID, version, "")
 	})
 }

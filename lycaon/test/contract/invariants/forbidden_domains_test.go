@@ -79,7 +79,7 @@ func TestDomainAuthorities(t *testing.T) {
 				"lycaon/internal/workflow/review/internal/reviewmint/permit.go": "package reviewmint\nfunc IssuePermit() {}\n",
 				"lycaon/internal/workflow/review/reviewdetails/details.go":      "package reviewdetails\nfunc Mint() {}\nfunc Read() {}\n",
 				"lycaon/internal/workflow/review/facts.generated.go":            "package review\nimport (\"" + module + "internal/workflow/review/internal/reviewmint\"; \"" + module + "internal/workflow/review/reviewdetails\")\nfunc projectReviewDetails() { reviewmint.IssuePermit(); reviewdetails.Mint() }\n",
-				"lycaon/internal/workflow/review/submit_verdict_tool.go":        "package review\nfunc rejectSubmitVerdict() { projectReviewDetails() }\n",
+				"lycaon/internal/workflow/review/coordinator_verdict.go":        "package review\nfunc refuseVerdict() { projectReviewDetails() }\n",
 			},
 		}, "internal/app/review.go:probe"},
 		{argumentCase{

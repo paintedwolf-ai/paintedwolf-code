@@ -44,6 +44,8 @@ type Observation struct {
 	// Refusals is what the kernel reported refusing the invocation, whatever
 	// became of the program that asked for it.
 	Refusals SandboxRefusals
+	// Reviews are the answers people gave about Refusals before the result was published.
+	Reviews []AccessReview
 	// RefusedFailed are the programs that failed after a refusal, and
 	// RefusedStopped those that were stopped or reached a time limit after one.
 	RefusedFailed, RefusedStopped RefusedPrograms
@@ -99,6 +101,7 @@ func (o Observation) Merge(other Observation) Observation {
 			merged.SucceededStages = append(merged.SucceededStages, stage)
 		}
 	}
+	merged.Reviews = mergeReviews(o.Reviews, other.Reviews)
 	merged.Running = o.Running || other.Running
 	merged.RunningHandle = cmp.Or(o.RunningHandle, other.RunningHandle)
 	if merged.TerminationReason == "" || (other.TerminationReason != "" && other.TerminationReason != TerminationExited) {

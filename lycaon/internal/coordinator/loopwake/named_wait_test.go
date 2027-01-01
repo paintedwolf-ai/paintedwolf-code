@@ -28,7 +28,6 @@ type namedWait struct {
 	db              *testdbfixture.FailOnce
 	loop            *loopwake.LoopEngine
 	leases          *awaitstore.Store
-	reg             *tools.DefaultRegistry
 	records         *workerrecords.Store
 	queue           *worker.SQLQueue
 	tasks           *worker.TaskReads
@@ -57,16 +56,11 @@ func newNamedWaitProfile(t *testing.T, profile *sandbox.ToolProfile) *namedWait 
 	services := worker.NewSQLServices(database, 8)
 	f := &namedWait{
 		t: t, db: database, loop: loopwake.NewLoopEngine(), leases: &awaitstore.Store{DB: store},
-		reg: tools.NewDefaultRegistry(), records: workerrecords.New(database), queue: services.Queue, tasks: services.Tasks,
+		records: workerrecords.New(database), queue: services.Queue, tasks: services.Tasks,
 		caller: tools.InvocationIdentity{SessionID: "parent", ProjectID: testdbseed.DefaultProjectID, Agent: "coordinator"},
 		actor:  workerrecords.Actor{SessionID: "parent", Role: workerrecords.RoleCoordinator, PrincipalID: "parent"},
 	}
-	var conditions map[string]map[string]bool
 	if profile != nil {
-		conditions = map[string]map[string]bool{profile.ID: {}}
-		for _, condition := range profile.WaitConditions {
-			conditions[profile.ID][condition] = true
-		}
 		f.caller.Agent = profile.ID
 		f.caller.ParentSessionID = "other"
 		f.caller.WorkerJobID = f.job("", "parent", "owner", "other")
@@ -114,15 +108,10 @@ func newNamedWaitProfile(t *testing.T, profile *sandbox.ToolProfile) *namedWait 
 		return names.Worker, err
 	}
 	f.loop.SetDeps(deps)
-	known := loopwake.WaitWorkerKnown(f.records, f.tasks)
-	watches := watch.NewStore(store, testutil.NewFakeClock(time.Now()), watch.ProjectRootAuthority(store))
-	testutil.FailErr(t, "register wait", loopwake.RegisterWaitTool(f.reg, f.loop.Subscriptions, loopwake.WaitToolDeps{
-		ProfileConditions: conditions,
-		Store:             f.leases, Watches: watches, WorkerKnown: known, RuntimeContext: t.Context(), WaitReports: worker.DefaultWorkersConfig().Wait,
-	}))
-	testutil.FailErr(t, "register watch", watch.RegisterWatchTools(f.reg, watch.ToolDeps{
-		Store: watches, WorkerKnown: known,
-	}))
+	f.loop.Subscriptions.Connect(loopwake.WaitDeps{
+		WaitReports: worker.DefaultWorkersConfig().Wait, Store: f.leases,
+		Watches: watch.NewStore(store, testutil.NewFakeClock(time.Now()), watch.ProjectRootAuthority(store)),
+	})
 	return f
 }
 
@@ -153,60 +142,16 @@ func (f *namedWait) job(workerID, child, id, parent string) string {
 	return job
 }
 
-func (f *namedWait) call(tool, name string) (string, error) {
-	args := map[string]any{"conditions": []any{map[string]any{"kind": "next_worker_done", "handles": []any{name}}}}
-	if tool == "wait" {
-		args["timeout_ms"] = 60000
-	}
-	caller := f.caller
-	caller.ToolCallID = "call-" + tool + "-" + name
-	return f.reg.Run(f.t.Context(), tool, args, tools.ToolContext{Identity: caller})
-}
-
-func TestWaitHandlesNameWorkersAndRoundlessJobs(t *testing.T) {
-	f := newNamedWait(t)
-	id := f.add("reader")
-	job := f.job(id, "child-reader", "job-reader", "parent")
-	f.job(f.add("peer"), "child-peer", "job-peer", "parent")
-	local := f.job("", "", "standalone", "parent")
-	other := f.job("", "", "foreign", "other")
-	_, err := f.db.ExecContext(t.Context(), "UPDATE workers SET criteria_json='[null]' WHERE id=?", id)
-	testutil.FailErr(t, "damage worker", err)
-	for _, tool := range []string{"wait", "watch"} {
-		t.Run(tool, func(t *testing.T) {
-			for _, invalid := range []string{job, other, "missing"} {
-				if _, err := f.call(tool, invalid); err == nil {
-					t.Errorf("accepted %s", invalid)
-				}
-			}
-			for n := 1; n <= 3; n++ {
-				f.db.ArmAny(n)
-				_, err := f.call(tool, local)
-				if !f.db.Fired() || !testdbfixture.IsArmedFailure(err) {
-					t.Errorf("lookup %d lost its read error: %v", n, err)
-				}
-				f.db.Disarm()
-			}
-			out, err := f.call(tool, "reader")
-			testutil.FailErr(t, "select damaged worker", err)
-			if tool == "wait" {
-				var result loopwake.WaitToolResult
-				testutil.FailErr(t, "decode wait", json.Unmarshal([]byte(out), &result))
-				if result.Status != string(workeroutcomes.WaitInterruptInstructions) {
-					t.Fatalf("wait=%+v", result)
-				}
-			}
-		})
-	}
-	for _, name := range []string{local, "peer"} {
-		_, err := f.call("watch", name)
-		testutil.FailErr(t, "watch "+name, err)
-	}
+// waitOnReader stores the wait for reader and has the host take it up.
+func (f *namedWait) waitOnReader() {
+	f.t.Helper()
+	f.arm()
+	testutil.FailErr(f.t, "take up the wait", loopwake.RecoverWaitLeases(f.t.Context(), f.loop.Subscriptions, f.leases))
 }
 
 func (f *namedWait) arm() {
 	_, err := f.leases.Arm(f.t.Context(), awaitstore.Lease{
-		SessionID: "parent", ProjectID: testdbseed.DefaultProjectID, ProfileID: "coordinator", Reason: "wait",
+		SessionID: "parent", ProjectID: testdbseed.DefaultProjectID, ProfileID: f.caller.Agent, WorkerJobID: f.caller.WorkerJobID, Reason: "wait",
 		Deadline: time.Now().UTC().Add(time.Minute), Conditions: []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{"reader"}}},
 	})
 	testutil.FailErr(f.t, "arm named lease", err)

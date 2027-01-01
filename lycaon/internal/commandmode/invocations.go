@@ -10,26 +10,29 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// ChildArgv is the command line a dispatching utility runs, read from where
+// ChildArgvs are the command lines a dispatching utility runs, read from where
 // its catalog entry declares the child. dispatches is false for a command
 // that declares no child.
-func ChildArgv(binder commandprogram.ArgvBinder, spec toolcontract.CommandSpecification, argv commandprogram.Fields) ([]string, bool) {
+func ChildArgvs(binder commandprogram.ArgvBinder, spec toolcontract.CommandSpecification, argv commandprogram.Fields) (children [][]string, dispatches bool) {
 	child := spec.Child
 	if child == nil {
 		return nil, false
 	}
 	bound, err := binder.Bind(spec, argv)
 	if err != nil {
+		bound, err = BindSearchArgv(spec, argv)
+	}
+	if err != nil {
 		return nil, child.Source != toolcontract.ChildFromSubcommand
 	}
 	operands := bound.Operands().Values()
 	switch child.Source {
 	case toolcontract.ChildFromOperands:
-		return operands, true
+		return childArgvs(operands), true
 	case toolcontract.ChildAfterAssignments:
 		for i, op := range operands {
 			if strings.IndexByte(op, '=') <= 0 {
-				return operands[i:], true
+				return childArgvs(operands[i:]), true
 			}
 		}
 		return nil, true
@@ -37,14 +40,21 @@ func ChildArgv(binder commandprogram.ArgvBinder, spec toolcontract.CommandSpecif
 		if len(operands) == 0 {
 			return nil, false
 		}
-		return append([]string{argv[0].Value}, operands...), true
+		return childArgvs(append([]string{argv[0].Value}, operands...)), true
 	case toolcontract.ChildFromOptionValues:
-		if option, ok := bound.Last(child.Option); ok {
-			return option.Values.Values(), true
+		for _, option := range bound.Options(child.Option) {
+			children = append(children, childArgvs(option.Values.Values())...)
 		}
-		return nil, true
+		return children, true
 	}
 	return nil, false
+}
+
+func childArgvs(argv []string) [][]string {
+	if len(argv) == 0 {
+		return nil
+	}
+	return [][]string{argv}
 }
 
 var backtickedSpan = regexp.MustCompile("`([^`\n]+)`")
@@ -96,15 +106,11 @@ func mutatingMixedModeCommand(ctx context.Context, words []string, depth int) st
 	for i, w := range words {
 		fields[i] = commandprogram.Field{Value: w}
 	}
-	child, _ := ChildArgv(commandprogram.CatalogBinder{}, spec, fields)
-	if len(child) == 0 {
-		return ""
-	}
-	if !toolcontract.CommandLanguageReachable(child[0], map[string]bool{"command": true}) {
-		return spec.Name
-	}
-	if mutatingCommand(ctx, child, depth+1) {
-		return spec.Name
+	children, _ := ChildArgvs(commandprogram.CatalogBinder{}, spec, fields)
+	for _, child := range children {
+		if !toolcontract.CommandLanguageReachable(child[0], map[string]bool{"command": true}) || mutatingCommand(ctx, child, depth+1) {
+			return spec.Name
+		}
 	}
 	return ""
 }

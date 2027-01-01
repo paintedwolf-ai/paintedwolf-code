@@ -36,15 +36,9 @@ func TestInstructChecklistFollowsCommitAndNotRollback(t *testing.T) {
 	checklist.SetProgress(pendingChecklist{})
 	checklist.Arm(ctx, f.coord.SessionID, "job-1")
 	f.svc.Accounted = checklist.Release
-	in := workerops.Instruction{
-		Worker: "surveyor", Instructions: "follow up", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
-	}
-	start := func(operation workerrecords.Op, jobID string) error {
-		_, err := f.svc.Instruct(ctx, f.coord, operation, in, f.enqueue(jobID))
-		return err
-	}
+	in := workerops.Instruction{Worker: "surveyor", Instructions: "follow up", Observed: onRound(1)}
 	accept := f.refuseReceipts(t)
-	if err := start(op("rollback"), "abandoned"); err == nil || !strings.Contains(err.Error(), receiptFault) {
+	if _, err := f.instruct(t, "rollback", in, f.enqueue("abandoned")); err == nil || !strings.Contains(err.Error(), receiptFault) {
 		t.Fatalf("rolled back instruction = %v", err)
 	}
 	accept()
@@ -53,13 +47,15 @@ func TestInstructChecklistFollowsCommitAndNotRollback(t *testing.T) {
 	}
 	// Simulate a commit whose post-commit checklist notification was interrupted.
 	f.svc.Accounted = nil
-	testutil.FailErr(t, "first commit", start(op("commit"), "job-2"))
+	_, err = f.instruct(t, "commit", in, f.enqueue("job-2"))
+	testutil.FailErr(t, "first commit", err)
 	if _, armed := checklist.Baseline(f.coord.SessionID); !armed {
 		t.Fatal("commit without notification released the checklist")
 	}
-	// Replaying the committed operation finishes the checklist release.
+	// Carrying out the committed operation again finishes the checklist release.
 	f.svc.Accounted = checklist.Release
-	testutil.FailErr(t, "replay commit", start(op("commit"), "job-2"))
+	_, err = f.again(t, "commit", f.enqueue("job-2"))
+	testutil.FailErr(t, "replay commit", err)
 	if _, armed := checklist.Baseline(f.coord.SessionID); armed {
 		t.Error("replayed committed instruction left the prior result outstanding")
 	}
@@ -89,18 +85,14 @@ func TestInstructReplaySignalsAccountedProgress(t *testing.T) {
 			checklist.SetProgress(pendingChecklist{})
 			checklist.Arm(ctx, f.coord.SessionID, "job-1")
 
-			in := workerops.Instruction{
-				Worker: "surveyor", Instructions: "follow up", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
-			}
-			enqueue := func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks workerops.JobTxHooks) error) (api.WorkerTask, error) {
-				if tc.prior != "" {
-					_, err := f.records.AccountResult(ctx, f.coord, op(tc.prior), "result-job-1")
-					testutil.FailErr(t, "account between read and start", err)
-				}
-				return f.enqueue("job-2")(ctx, job, write)
+			plan, _, err := f.svc.PlanInstruction(ctx, f.coord, workerops.Instruction{Worker: "surveyor", Instructions: "follow up", Observed: onRound(1)})
+			testutil.FailErr(t, "plan instruction", err)
+			if tc.prior != "" {
+				_, err := f.records.AccountResult(ctx, f.coord, op(tc.prior), "result-job-1")
+				testutil.FailErr(t, "account between read and start", err)
 			}
 			// Leave the checklist untouched until the committed instruction is replayed.
-			first, err := f.svc.Instruct(ctx, f.coord, op("start"), in, enqueue)
+			first, err := f.record(t, "start", plan, f.enqueue("job-2"))
 			testutil.FailErr(t, "start next round", err)
 			if first.Accounted != tc.claimed {
 				t.Fatalf("first receipt = %+v, want accounted %q", first, tc.claimed)
@@ -114,7 +106,7 @@ func TestInstructReplaySignalsAccountedProgress(t *testing.T) {
 				checklist.Release(session, jobIDs)
 			}
 			for attempt := range 2 {
-				replayed, err := f.svc.Instruct(ctx, f.coord, op("start"), in, enqueue)
+				replayed, err := f.again(t, "start", f.enqueue("job-2"))
 				testutil.FailErr(t, "replay instruction", err)
 				_, armed := checklist.Baseline(f.coord.SessionID)
 				if replayed != first || armed != (tc.claimed == "") {
@@ -154,7 +146,7 @@ func TestReplayingInstructionsKeepsTheRecordedWorkerAndProfile(t *testing.T) {
 		t.Fatalf("new profile = %+v", changed)
 	}
 	for id, want := range map[string]workerops.Receipt{"start": start, "append": queued} {
-		got, err := f.instruct(t, id, in, f.enqueue("unexpected"))
+		got, err := f.again(t, id, f.enqueue("unexpected"))
 		testutil.FailErr(t, "replay after profile change", err)
 		if got != want {
 			t.Fatalf("%s replay=%+v, original=%+v", id, got, want)

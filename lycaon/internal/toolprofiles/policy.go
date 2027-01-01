@@ -33,26 +33,6 @@ func (p *ProfilePolicyEngine) SetRuntimeToolDeny(deny func(toolName string) bool
 	p.runtimeToolDeny = deny
 }
 
-func (p *ProfilePolicyEngine) WaitConditions(profileID string) []string {
-	if p == nil {
-		return nil
-	}
-	if source, ok := p.boundary.(interface{ WaitConditions(string) []string }); ok {
-		return source.WaitConditions(profileID)
-	}
-	return nil
-}
-
-func (p *ProfilePolicyEngine) WatchConditions(profileID string) []string {
-	if p == nil {
-		return nil
-	}
-	if source, ok := p.boundary.(interface{ WatchConditions(string) []string }); ok {
-		return source.WatchConditions(profileID)
-	}
-	return nil
-}
-
 // Evaluate checks whether a tool is allowed for the profile.
 func (p *ProfilePolicyEngine) Evaluate(ctx context.Context, eval platform.PolicyContext) (*platform.PolicyDecision, error) {
 	if denied, code := p.runtimeDenied(eval.ToolName); denied {
@@ -70,10 +50,10 @@ func (p *ProfilePolicyEngine) Evaluate(ctx context.Context, eval platform.Policy
 	if eval.NativeOperation != nil {
 		return p.evaluateNativeOperation(ctx, profileID, eval)
 	}
-	if err := p.boundary.AssertToolAllowed(ctx, profileID, eval.ToolName, eval.ToolAccess); err != nil {
-		if errors.Is(err, sandbox.ErrToolNotAllowedByProfile) && p.grantsRow(ctx, profileID, eval) {
-			return &platform.PolicyDecision{Allowed: true}, nil
-		}
+	if eval.Row != nil && p.grantsRow(ctx, profileID, eval) {
+		return &platform.PolicyDecision{Allowed: true}, nil
+	}
+	if err := p.boundary.AssertToolAllowed(ctx, profileID, eval.ToolName, eval.ToolAccess); err != nil || eval.Row != nil {
 		reject := policyBlockObservation(eval)
 		return &platform.PolicyDecision{
 			Blocked:     true,
@@ -115,24 +95,18 @@ func (p *ProfilePolicyEngine) runtimeDenied(toolName string) (bool, policycode.C
 	return false, policycode.Code{}
 }
 
-// A profile may offer the row without offering the corresponding tool.
-// Check the grant and correspondence again, retaining explicit tool denials.
+// grantsRow reports whether the profile grants the operation of a row. A denial
+// of a released tool whose rules hold for the operation denies it too.
 func (p *ProfilePolicyEngine) grantsRow(ctx context.Context, profile string, eval platform.PolicyContext) bool {
-	id := eval.RecordWriteOperation
-	if id == "" {
-		return false
+	for _, tool := range eval.Row.ReleasedTools {
+		err := p.boundary.AssertToolAllowed(ctx, profile, tool, eval.ToolAccess)
+		if err != nil && !errors.Is(err, sandbox.ErrToolNotAllowedByProfile) {
+			return false
+		}
 	}
 	reach, ok := p.ProfileRecordsReach(ctx, eval.SessionID, profile, recordrelations.Topology{})
-	if !ok || !reach.WriteOperations[id] {
-		return false
-	}
-	for _, relation := range recordrelations.All() {
-		if relation.Write == nil || !reach.AllowedKind(relation.Kind) {
-			continue
-		}
-		if op, found := relation.Write.OperationByID(id); found {
-			return slices.Contains(op.ReleasedTools, eval.ToolName)
-		}
-	}
-	return false
+	return ok && reach.WriteOperations[eval.ToolName] && slices.ContainsFunc(recordrelations.All(), func(relation recordrelations.Relation) bool {
+		_, declared := relation.Write.OperationByID(eval.ToolName)
+		return declared && reach.AllowedKind(relation.Kind)
+	})
 }

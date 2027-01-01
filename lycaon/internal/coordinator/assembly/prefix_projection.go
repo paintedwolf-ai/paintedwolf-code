@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -11,6 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// errFoldersUnread ends a turn whose prompt could not say which folders it has.
+var errFoldersUnread = errors.New("project folders could not be read")
 
 func (p *promptSurface) renderSystemPrefix(ctx context.Context, sess *api.Session, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch, vision func(context.Context, *api.Session) bool) (string, error) {
 	templateRef, err := p.resolveSystemPromptRef(ctx, sess)
@@ -26,6 +30,8 @@ func (p *promptSurface) renderSystemPrefix(ctx context.Context, sess *api.Sessio
 			roots = project(ctx, sess.ID, frame.Machine.ProfileID, roots)
 		}
 		mergeWorkspaceRootTurnVars(vars, roots, activePath, omitted)
+	} else if p.deps.WorkspaceRoots != nil {
+		return "", errFoldersUnread
 	}
 	coordinator := surface.IsCoordinatorSession(sess)
 	if coordinator {

@@ -18,6 +18,8 @@ import (
 	"strings"
 	"testing"
 
+	_ "modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -30,7 +32,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
-	_ "modernc.org/sqlite"
 )
 
 // An in-flight task whose baseline manifest was written in the legacy
@@ -239,7 +240,7 @@ func TestCheckpointManifestChangedEntriesPreservesKindsAndFilter(t *testing.T) {
 		}
 	}
 
-	proof, err := OverlaySourceProofForEntries(t.Context(), nil, &api.WorkerTask{}, gotEntries, nil, nil, "", manifest.CheckpointID)
+	proof, err := OverlaySourceProofForEntries(t.Context(), nil, &api.WorkerTask{}, gotEntries, nil, nil, nil, "", manifest.CheckpointID)
 	if err != nil {
 		t.Fatalf("assess checkpoint entries: %v", err)
 	}

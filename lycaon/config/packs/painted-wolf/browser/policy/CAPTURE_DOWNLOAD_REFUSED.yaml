@@ -1,0 +1,14 @@
+emit: banner
+category: informational
+severity: info
+message: >-
+  The capture is complete. A file with a refusal in downloads was not saved; the completed ones were. Do not repeat the capture for a refused file.
+cause: >-
+  A person or a rule refused one or more of the files the page downloaded.
+why: >-
+  Each file is reviewed at the path it is saved to, after the page was used.
+fix: >-
+  Use the capture and the saved files. Read refusal for the reason a file was left out, and follow the user's direction about it.
+instead: >-
+  Continue without the refused file, or ask the user where it belongs.
+id: CAPTURE_DOWNLOAD_REFUSED

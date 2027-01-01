@@ -319,7 +319,7 @@ func (m *Service) Begin(
 		Surface:         stateSurface,
 		RecentTools:     recentToolNames(history, catalog.State.RecentTools),
 		Attachments:     attachmentKinds(in),
-		Loaded:          neededForTurn(m.Ledger.Needed(sessionID), history, epoch),
+		Loaded:          m.Ledger.Needed(sessionID),
 	}
 	decision.storedUser = decision.state.User
 	if m.screenText != nil {

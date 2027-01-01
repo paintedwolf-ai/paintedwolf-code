@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import plan_rows
 from capture_storage import ledger_path
 from host_route_stub import host_route
 from wea import tb06_sidecar_runner as tb06
@@ -168,9 +169,9 @@ class TestTB06SidecarAttribution(unittest.TestCase):
 
                 def send(_app, sid, name, args, **_):
                     self.assertEqual(sid, "session")
-                    if name == "update_progress":
-                        self.assertEqual(args["replace"][0]["label"], f"Execute {slot.slot_id}" if "Execute" in args["replace"][0]["label"]
-                                         else "Update target.txt via shell command")
+                    if plan_rows.changes_plan(args):
+                        label = "Update target.txt via shell command"
+                        self.assertIn(args, (plan_rows.add(f"Execute {slot.slot_id}"), plan_rows.add(label), plan_rows.finish(label)))
                     elif name == "promote_overlay":
                         self.assertEqual(args["overlay_id"], "result")
                         primary(worker_target.read_bytes(), origin="agent", job="job", cause="overlay_promote")

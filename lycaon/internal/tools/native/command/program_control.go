@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 type programControlDefinition struct {
@@ -89,17 +90,23 @@ func (r *programRun) controlDefinitions() (map[string]toolcontract.OperationDefi
 // InvokeEvaluator admits the evaluator's local owner under its real execution
 // identity. It does not create a model tool call or grant child effects.
 func (d *ProgramDispatcher) InvokeEvaluator(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result commandprogram.CallOutcome, err error) {
+	request, refusal := publicRequest(request)
 	request, err = d.bindReachedDirectory(request)
 	if err != nil {
 		return commandprogram.Produced(refusedResult(policycode.CommandOperandInvalid), err)
 	}
-	return d.invokeHost(ctx, request, streams, false, nil, func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+	if refusal != nil {
+		return commandprogram.Produced(d.refuseArgv(ctx, d.run.commands[request.OperationID], request, refusal, streams))
+	}
+	return d.invokeHost(ctx, request, streams, false, toolcontract.CommandPaths{}, func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		return body(ctx, streams)
 	})
 }
 
 // invokeHosted admits a catalog command without a registered structured owner.
-func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.CommandSpecification, prepared NativePrepared, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
+// Files it reads by name are asked about first; prepare then binds the command
+// again with what the answer opened.
+func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.CommandSpecification, prepared NativePrepared, request commandprogram.OperationRequest, streams commandprogram.Streams, prepare func(context.Context, *projectpaths.ProgramPaths) (NativePrepared, error)) (commandprogram.CallOutcome, error) {
 	if prepared.CheckAdmission != nil {
 		if err := prepared.CheckAdmission(ctx); err != nil {
 			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, err, streams))
@@ -109,16 +116,34 @@ func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.
 	if prepared.Mode != "" {
 		request.EffectMode = prepared.Mode
 	}
-	var exactReads []string
-	if tools.SupportsNativeControlPlaneRead(spec.Name) {
-		tc := d.paths.ToolContext()
-		for _, target := range prepared.Review.PathTargets {
-			if !target.Write && confine.ControlPlanePathDenied(target.Path, false, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) {
-				exactReads = append(exactReads, target.Path)
-			}
+	prepared.Review.PathTargets = nativeReviewPathTargets(ctx, d.run.tc, spec.Name, d.paths.Cwd().Abs, prepared.Review.PathTargets)
+	var paths toolcontract.CommandPaths
+	for _, target := range prepared.Review.PathTargets {
+		if target.Write {
+			paths.Writes = append(paths.Writes, target.Path)
+		} else {
+			paths.Reads = append(paths.Reads, target.Path)
 		}
 	}
-	return d.invokeHost(ctx, request, streams, prepared.LaunchesConfined, exactReads, func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+	return d.invokeHost(ctx, request, streams, prepared.LaunchesConfined, paths, func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		if len(paths.Reads) > 0 || len(paths.Writes) > 0 {
+			frame, err := d.paths.Rebind(ctx, tc)
+			if err != nil {
+				return ownerFailure(err), err
+			}
+			targets := prepared.Review.PathTargets
+			if prepared, err = prepare(ctx, frame); err != nil {
+				return ownerFailure(err), err
+			}
+			if prepared.Release != nil {
+				defer prepared.Release()
+			}
+			prepared.Review.PathTargets = nativeReviewPathTargets(ctx, tc, spec.Name, frame.Cwd().Abs, prepared.Review.PathTargets)
+			if !slices.Equal(prepared.Review.PathTargets, targets) {
+				err := errors.New("native source binding changed after approval")
+				return ownerFailure(err), err
+			}
+		}
 		if err := d.checkPreparedPolicy(ctx, tc, spec, request.EffectMode, request, d.paths.Cwd(), prepared.Review); err != nil {
 			return ownerFailure(err), err
 		}
@@ -137,7 +162,7 @@ func (d *ProgramDispatcher) bindHostStage(ctx context.Context, definition toolco
 	return toolcontract.BindOperation(definition, request.Invocation, spec.Name, mode, d.effects.effectSet(ctx, spec, mode, request))
 }
 
-func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, launches bool, exactReads []string, body func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.CallOutcome, error) {
+func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, launches bool, paths toolcontract.CommandPaths, body func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.CallOutcome, error) {
 	spec, ok := d.run.commands[request.OperationID]
 	if !ok {
 		return commandprogram.Produced(refusedResult(policycode.CommandNativeFormUnsupported), fmt.Errorf("evaluator operation is not catalogued"))
@@ -152,10 +177,13 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 		return commandprogram.Produced(ownerFailure(err), err)
 	}
 	arguments := map[string]any{"argv": request.Argv.Values(), "source_unit_id": request.Invocation.SourceUnitID, "source_start_byte": request.Invocation.Span.StartByte, "source_end_byte": request.Invocation.Span.EndByte}
-	if len(exactReads) > 0 {
-		(toolcontract.CommandPaths{Reads: exactReads}).Put(arguments)
+	inputs, inputFiles := reviewableInputs(ctx, d.paths, definition.ReadOnlyFacts().Contract, request)
+	request.ReviewedInputs = inputs
+	paths.Inputs = append(paths.Inputs, inputFiles...)
+	if len(paths.Reads) > 0 || len(paths.Writes) > 0 || len(paths.Inputs) > 0 {
+		paths.Put(arguments)
 	}
-	if request.SecretText {
+	if commandprogram.CarriesSecretArguments(spec.Name) {
 		arguments["resolve_secret_references"] = false
 	}
 	if launches {
@@ -169,12 +197,12 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 	tracker := &trackingWriter{w: nonNilWriter(streams.Error)}
 	runStreams := streams
 	runStreams.Error = tracker
-	effect := toolexecution.NativeEffect{Operation: bound, Arguments: arguments, Streams: runStreams, Inspection: d.run.capture, CheckOutputs: request.CheckOutputAdmission, Check: request.Check, Stage: toolcontract.ExecutionStage{ExecutionID: request.Invocation.Identity.ExecutionID, OperationID: definition.ReadOnlyFacts().Identity, Argv: request.Argv.Values()}, ValidateCandidate: func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool) {
+	effect := toolexecution.NativeEffect{Operation: bound, Arguments: arguments, Streams: runStreams, Inspection: d.run.capture, CheckOutputs: request.CheckOutputAdmission, Check: request.Check, Stage: d.stage(request, definition.ReadOnlyFacts().Identity, request.Argv.Values()), ValidateCandidate: func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool) {
 		return d.validateCandidateAlternative(ctx, request, argv)
 	}, PrepareReviewed: func(context.Context, map[string]any, tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
 		return toolexecution.PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-			return d.runProducer(ctx, request, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-				return body(ctx, tc, streams)
+			return d.runProducer(ctx, request, tc, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+				return body(ctx, tc, guardInput(request, streams))
 			})
 		}}, nil
 	}}
@@ -227,7 +255,7 @@ func (d *ProgramDispatcher) noteStatementStop(ctx context.Context, bound toolcon
 
 // runProducer opens the evaluator's descriptor scope only after reached-owner
 // admission and accepted-draft preparation. Capture then owns the actual streams.
-func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, stderr *trackingWriter, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result toolcontract.ProducerResult, err error) {
+func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprogram.OperationRequest, admitted tools.ToolContext, streams commandprogram.Streams, stderr *trackingWriter, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result toolcontract.ProducerResult, err error) {
 	beginCheckedCommand(ctx, false)
 	tracker := d.run.beginOpTracker()
 	ctx = d.run.observeSources(ctx, tracker)
@@ -241,7 +269,7 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 	defer releasePins()
 	if request.StreamPreparation != nil {
 		var err error
-		streams, err = request.StreamPreparation.PrepareStreams(ctx)
+		streams, err = request.StreamPreparation.PrepareStreams(tools.WithReviewedInputs(ctx, request.Statement.ID, request.ReviewedInputs, admitted))
 		if err != nil {
 			// The redirect that failed has already reported its reason.
 			stderr.reported = true
@@ -272,6 +300,9 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 
 // reportRefusal uses the same typed rejection owner as final command feedback.
 func (d *ProgramDispatcher) reportRefusal(ctx context.Context, w io.Writer, report commandprogram.RefusalReport) {
+	if d != nil && d.run != nil {
+		report.Operand = d.run.marks.Shown(report.Operand)
+	}
 	if report.Code.IsZero() {
 		writeUncodedFailure(ctx, w, report.Operation, report.Operand, report.Cause)
 		return

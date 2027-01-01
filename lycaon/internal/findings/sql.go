@@ -38,26 +38,6 @@ func (s *SQLStore) SetEventOutbox(outbox *eventoutbox.Outbox) {
 	}
 }
 
-func (s *SQLStore) Append(ctx context.Context, sessionID, agent, summary, ref, body string) (bool, error) {
-	if s == nil || s.queries == nil {
-		return false, fmt.Errorf("findings store not configured")
-	}
-	tx, err := s.database.BeginTx(ctx, nil)
-	if err != nil {
-		return false, fmt.Errorf("begin finding append: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	_, appended, err := s.appendTx(ctx, tx, sessionID, agent, summary, ref, body)
-	if err != nil || !appended {
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("commit finding append: %w", err)
-	}
-	s.outbox.Notify()
-	return true, nil
-}
-
 // appendTx returns the finding's sequence. A finding its author has already
 // recorded keeps the one it has.
 func (s *SQLStore) appendTx(ctx context.Context, tx *sql.Tx, sessionID, agent, summary, ref, body string) (seq int64, appended bool, err error) {

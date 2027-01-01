@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/pathglob"
@@ -339,11 +340,12 @@ func EntryPaths(entries []ChangedEntry) []string {
 func BuildWorkerCompletionProofWithEntries(
 	ctx context.Context,
 	childMessages []api.Message,
+	delivery *workerdeliveries.Delivery,
 	entries []ChangedEntry,
 	suggested []string,
 	currentRevision SourceRevision,
 ) (WorkerCompletionProof, error) {
-	proof := BuildWorkerCompletionProof(ctx, childMessages, currentRevision)
+	proof := BuildWorkerCompletionProof(ctx, childMessages, delivery, currentRevision)
 	proof.ChangedPaths = EntryPaths(entries)
 	if len(entries) > 0 {
 		summary, err := SummarizeChangedEntries(entries, suggested)

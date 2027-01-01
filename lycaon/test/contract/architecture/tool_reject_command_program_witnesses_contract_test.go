@@ -34,8 +34,8 @@ func collectCommandProgramWitnesses(t *testing.T) []rejectinventory.Witness {
 		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/tools/native/command.undeclaredCheck", Target: rejectCarrier})
 
 	out.record(t, "managed_write_with_a_denied_edit", deniedManagedWrite(t), policycode.CommandOperationNotAllowed.String(),
-		"field github.com/lycaon/lycaon/internal/toolexecution.NativeEffect.ManagedWrite",
-		rejectinventory.Source{Function: executionPackage + ".checkManagedWriteLegacyDenials", Target: rejectCarrier})
+		"field github.com/lycaon/lycaon/internal/toolexecution.NativeEffect.SecretWriteTools",
+		rejectinventory.Source{Function: executionPackage + ".checkSecretWriteDenials", Target: rejectCarrier})
 	return out
 }
 
@@ -79,8 +79,8 @@ func deniedManagedWrite(t *testing.T) error {
 	contractcheck.FailErr(t, "bind write operation", err)
 
 	_, err = executor.InvokeNative(t.Context(), frame, surface, memory, nil, unreachedOwner{t}, toolexecution.NativeEffect{
-		Operation:    bound,
-		ManagedWrite: &tools.FileSecretWriteRequest{Command: "sed", LegacyDeniedTools: []string{"edit"}},
+		Operation:        bound,
+		SecretWriteTools: []string{"edit"},
 		PrepareReviewed: func(context.Context, map[string]any, tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
 			t.Error("a denied managed write was prepared")
 			return toolexecution.PreparedNativeEffect{}, nil

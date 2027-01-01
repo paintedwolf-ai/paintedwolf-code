@@ -10,9 +10,11 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -73,7 +75,7 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 			coordFn: func(_ context.Context, req modelcall.CompletionRequest) modelcall.Completion {
 				step := phase1Step.Add(1)
 				t.Logf("phase1 coord step=%d msgs=%d tools=%d", step, len(req.Messages), len(req.Tools))
-				if step >= 3 {
+				if step >= 2 {
 					for i := len(req.Messages) - 1; i >= 0; i-- {
 						if req.Messages[i].Role != api.MessageRoleSystem {
 							p := req.Messages[i].Content
@@ -87,41 +89,17 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 				}
 				switch step {
 				case 1:
-					return modelcall.Completion{ToolCalls: []api.ToolCall{{
-						ID:   uuid.NewString(),
-						Name: "request_tools",
-						Args: map[string]any{"names": []any{"task", "wait", "ask_user", "read_file"}},
-					}}}
-				case 2:
 					args := wiring.TaskToolArgs("path-explorer", "Inspect doc.txt.")
 					args["name"] = "w-recover"
 					args["scope"] = map[string]any{"mode": "read"}
-					return modelcall.Completion{ToolCalls: []api.ToolCall{{
-						ID:   uuid.NewString(),
-						Name: "task",
-						Args: args,
-					}}}
-				case 3:
+					return modelcall.Completion{ToolCalls: []api.ToolCall{wiring.RecordInsert(uuid.NewString(), recordrelations.Workers, args)}}
+				case 2:
 					if mode == restartFreshDeliveryUnderGenuineHold {
-						return modelcall.Completion{ToolCalls: []api.ToolCall{{
-							ID:   uuid.NewString(),
-							Name: "ask_user",
-							Args: map[string]any{
-								"prompt":        "Confirm target scope?",
-								"response_type": "single_choice",
-								"options":       []any{"Proceed", "Stop"},
-							},
-						}}}
+						return modelcall.Completion{ToolCalls: []api.ToolCall{runsOnRecords(
+							"INSERT INTO user_questions(question, response_type, options) VALUES ('Confirm target scope?', 'single_choice', json_array('Proceed', 'Stop'))")}}
 					}
-					return modelcall.Completion{ToolCalls: []api.ToolCall{{
-						ID:   uuid.NewString(),
-						Name: "wait",
-						Args: map[string]any{
-							"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-							"timeout_ms": 1800000,
-						},
-					}}}
-				case 4:
+					return modelcall.Completion{ToolCalls: []api.ToolCall{waitsOnRecords(workersIdle)}}
+				case 3:
 					if mode == restartCrashGapNoHold {
 						return modelcall.Completion{Content: "Waiting for worker w-recover to complete."}
 					}
@@ -160,7 +138,7 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 		_, err = h1.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Check doc.txt via worker.")
 		testutil.FailErr(t, "phase 1 prompt", err)
 
-		// Wait for Phase 1's prompt turn to dispatch w-recover and arm wait/ask_user.
+		// Wait for Phase 1's prompt turn to dispatch w-recover and arm a wait or a question.
 		awaitStore1 := &await.Store{DB: h1.DB}
 		testutil.WaitFor(t, "phase 1 worker dispatched and wait or hold armed", func() bool {
 			tks, listErr := h1.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID)
@@ -186,7 +164,7 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 
 		// Require the Phase 1 turn to have finished cleanly (not Error/Preparing,
 		// no active prompt execution) while preserving the real armed wait lease
-		// or genuine ask_user hold before shutdown.
+		// or genuine question before shutdown.
 		testutil.WaitFor(t, "phase 1 turn parked cleanly before cold restart", func() bool {
 			if h1.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Admission.PromptExecutionActive(sess.ID) {
 				return false
@@ -264,7 +242,7 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 			ui, uiErr := h1.Workflows.Manager.Presentation.ComputeRunUI(ctx, active)
 			testutil.FailErr(t, "compute run UI", uiErr)
 			if ui.PendingFeedback == nil {
-				t.Fatal("expected genuine pending ask_user hold before restart")
+				t.Fatal("expected genuine pending question before restart")
 			}
 			runID, askPhaseID = active.ID, ui.PendingFeedback.PhaseID
 		}
@@ -294,17 +272,15 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 				t.Logf("phase2 coord call=%d turn=%s", call, turnID)
 				switch call {
 				case 1:
-					args := h2.ProgressUpdateArgs(t, ctx2, sessID, "## Progress\n- [x] wiring test plan\n")
 					handles := ackHandles(t, ctx2, h2, projectID, sessID)
 					if len(handles) != 1 {
 						t.Errorf("restart phase2 call 1: durable unaccounted handles = %d, want 1", len(handles))
 					} else {
 						assertHandlesVisibleInRequest(t, "restart phase2 call 1", req, handles)
-						args["acknowledge_results"] = handles
 					}
 					return modelcall.Completion{ToolCalls: []api.ToolCall{
 						reads("doc.txt"),
-						{ID: uuid.NewString(), Name: "update_progress", Args: args},
+						{ID: uuid.NewString(), Name: "command", Args: h2.PlanCommand(t, ctx2, sessID, "## Progress\n- [x] wiring test plan\n", handles...)},
 					}}
 				case 2:
 					if rem := ackHandles(t, ctx2, h2, projectID, sessID); len(rem) != 0 {
@@ -398,7 +374,7 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 			return pErr == nil && len(pending) == 0
 		})
 		if mode == restartCrashGapNoHold {
-			assertWaitLeaseWinner(t, ctx2, h2.DB, "phase1-crash-gap", phase1LeaseID, "all_workers_idle")
+			assertWaitLeaseWinner(t, ctx2, h2.DB, "phase1-crash-gap", phase1LeaseID, await.ConditionProgramDone)
 		}
 		turnMu.Lock()
 		turnCount := len(distinctTurns)

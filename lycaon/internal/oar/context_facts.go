@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -41,7 +42,7 @@ func (f *InvocationFacts) ResolvedClasses() toolcontract.InvocationClasses {
 		return toolcontract.InvocationClasses{}
 	}
 	if !f.compiledClassesSet || f.compiledClassesTool != f.Tool {
-		f.compiledClasses = toolcontract.InvocationClassesOf(f.Tool)
+		f.compiledClasses = recordrelations.InvocationClassesOf(f.Tool)
 		f.compiledClassesTool = f.Tool
 		f.compiledClassesSet = true
 	}
@@ -51,6 +52,11 @@ func (f *InvocationFacts) ResolvedClasses() toolcontract.InvocationClasses {
 type SessionFacts struct {
 	// UnpublishedToolTextPending holds a carrier's text with no later note this intent.
 	UnpublishedToolTextPending bool
+	// ParksOnHostCondition holds while a call that waits for something of the host
+	// is held back over that text.
+	ParksOnHostCondition bool
+	// WaitReached holds when the command of that call had already begun.
+	WaitReached bool
 	// MidTurnEvidenceUnreadable means the host failed to read evidence, so pending
 	// text was never judged and no citation of its is at fault.
 	MidTurnEvidenceUnreadable bool
@@ -64,25 +70,28 @@ type SessionFacts struct {
 	MidTurnRepairMoot bool
 	// MidTurnCitationAttempted holds when the latest unpublished text tried to cite.
 	MidTurnCitationAttempted bool
-	LastAssistant            string
-	TurnTools                []string
-	ProjectID                string
-	SessionID                string
-	SessionPosture           string
-	SessionMode              string
-	Surface                  string
-	Phase                    string
-	WorkerLeg                bool
-	SurfaceMayFinish         bool
-	IsHostCycleTurn          bool
-	CloseoutSurface          bool
-	PendingUserInput         bool
-	StubValid                bool
-	PermissionProfile        string
-	Principal                string
-	PrincipalRoles           []string
-	RecentToolNames          []string
-	ScratchAvailable         bool
+	// MidTurnUncitedTold holds when this intent already told the model that uncited
+	// text stays hidden, and the model has published no update since.
+	MidTurnUncitedTold bool
+	LastAssistant      string
+	TurnTools          []string
+	ProjectID          string
+	SessionID          string
+	SessionPosture     string
+	SessionMode        string
+	Surface            string
+	Phase              string
+	WorkerLeg          bool
+	SurfaceMayFinish   bool
+	IsHostCycleTurn    bool
+	CloseoutSurface    bool
+	PendingUserInput   bool
+	StubValid          bool
+	PermissionProfile  string
+	Principal          string
+	PrincipalRoles     []string
+	RecentToolNames    []string
+	ScratchAvailable   bool
 }
 
 type ProgressFacts struct {
@@ -249,6 +258,13 @@ type RefusalsFacts struct {
 	RefusedSignals                []string
 	UnsandboxedRefusals           []string
 	RefusedNestedSandboxProcesses []string
+	// Refused paths whose review was answered or remains open when the result was published.
+	ApprovedWritePaths []string
+	ApprovedReadPaths  []string
+	DeclinedWritePaths []string
+	DeclinedReadPaths  []string
+	PendingWritePaths  []string
+	PendingReadPaths   []string
 }
 
 // capabilityFamilyCount counts the capability families the sandbox

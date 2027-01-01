@@ -2,6 +2,7 @@ package inject
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -64,19 +65,33 @@ func executionStateVars(ctx context.Context, window []api.Message, scope Executi
 		"operations_omitted": projection.OperationsOmitted,
 		"executions_omitted": projection.ExecutionsOmitted,
 		"declared_command":   quotedExecutionValue(scope.Check),
+		"verdict_stated": slices.ContainsFunc(projection.Executions, func(row executionStateRow) bool {
+			return row.SourceVerdict != ""
+		}),
 	}
 }
 
 func executionRowVars(rows []executionStateRow) []map[string]any {
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
+		invoked := "unknown"
+		if row.Invoked != nil {
+			if *row.Invoked {
+				invoked = "true"
+			} else {
+				invoked = "false"
+			}
+		}
 		vars := map[string]any{
-			"tool": row.Tool, "call_id": row.CallID, "status": row.Status, "invoked": row.Invoked, "code": row.Code,
+			"tool": row.Tool, "call_id": row.CallID, "status": row.Status, "invoked": invoked, "code": row.Code,
 			"path": row.Path, "command": row.Command, "cwd": row.Cwd, "resolvable": row.Resolvable,
 			"source_verdict": row.SourceVerdict, "source_revision": row.SourceRevision, "source_root_digest": row.SourceRootDigest,
 		}
-		if row.ChecklistAfter {
-			vars["checklist_after"] = true
+		if row.ExitStatus != nil {
+			vars["exited"], vars["exit_status"] = true, *row.ExitStatus
+		}
+		if row.RecordAfter {
+			vars["record_after"] = true
 		}
 		if row.ToolRequestAfter {
 			vars["tool_request_after"] = true
@@ -94,6 +109,10 @@ func pairedExecutionReceipt(result *api.ToolResult) bool {
 // prerequisiteTool is the tool whose completed call clears code's rejection.
 func prerequisiteTool(code string) string {
 	return hintregistry.PropertiesOf(code).PrerequisiteTool
+}
+
+func prerequisiteRecord(code string) string {
+	return hintregistry.PropertiesOf(code).PrerequisiteRecord
 }
 
 func lastExecutionRows(rows []executionStateRow) []executionStateRow {
@@ -148,14 +167,14 @@ func commandProgramSubject(program *api.CommandProgramReceipt) string {
 }
 
 // rejectedChange reports a rejected file change, or a call rejected until a
-// checklist update lands.
+// record such as a plan item changes.
 func rejectedChange(result *api.ToolResult) bool {
 	if program, ok := rejectedCommandProgram(result); ok {
-		return prerequisiteTool(program.StopCode) == toolcontract.ToolUpdateProgress
+		return prerequisiteRecord(program.StopCode) != ""
 	}
 	receipt := result.Invocation
 	if receipt.Status != api.InvocationStatusRejected || receipt.Failure == nil {
 		return false
 	}
-	return prerequisiteTool(receipt.Failure.Code) == toolcontract.ToolUpdateProgress || toolcontract.ChangesFiles(result.Tool)
+	return prerequisiteRecord(receipt.Failure.Code) != "" || toolcontract.ChangesFiles(result.Tool)
 }

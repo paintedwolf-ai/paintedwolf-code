@@ -36,9 +36,9 @@ func (r stubWorkflowRuns) ActiveBySession(context.Context, string) (*api.Workflo
 func TestBootstrapProgressNotifiesWithBeforeAndAfterSnapshots(t *testing.T) {
 	database := testdbfixture.Open(t, "progress.db")
 	testdbseed.InsertWorkflowRun(t, database, "run-0", "sess-1", testdbseed.DefaultProjectID)
-	store := progress.NewSQLStore(database, sessionstore.NewSQL(database))
-	seeded := progresstest.SeedRows(t, store, "sess-1", progress.RowSpec{Label: "Initial run"})
-	progresstest.UpdateRows(t, store, "sess-1", progress.UpdateRowSpec{ID: seeded.Rows[0].ID, State: progresstest.State("done")})
+	store := progresstest.Over(database, progress.NewSQLStore(database, sessionstore.NewSQL(database)))
+	seeded := progresstest.SeedRows(t, store, "sess-1", progresstest.Item{Label: "Initial run"})
+	progresstest.UpdateRows(t, store, "sess-1", progresstest.Change{ID: seeded.Rows[0].ID, State: progresstest.State("done")})
 
 	_, err := database.ExecContext(t.Context(), `UPDATE workflow_runs SET status = 'complete', completed_at = updated_at WHERE id = 'run-0'`)
 	if err != nil {

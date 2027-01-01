@@ -70,7 +70,7 @@ func TestOpenGrepHardLimitPreservesCallerContext(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		errCh := make(chan error, 1)
 		go func() {
-			_, err := scanner.runWithPolicy(ctx, root, bin, []string{root}, nil, opengrep.Analysis{Mode: opengrep.Intrafile}, fixturePrepare(t, nil))
+			_, err := scanner.runWithPolicy(ctx, root, bin, []string{root}, opengrepPolicy{analysis: opengrep.Analysis{Mode: opengrep.Intrafile}}, fixturePrepare(t, nil))
 			errCh <- err
 		}()
 		t.Cleanup(func() {
@@ -104,7 +104,7 @@ func TestOpenGrepHardLimitPreservesCallerContext(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 		defer cancel()
 
-		res, err := scanner.runWithPolicy(ctx, root, bin, []string{root}, nil, opengrep.Analysis{Mode: opengrep.Intrafile}, fixturePrepare(t, nil))
+		res, err := scanner.runWithPolicy(ctx, root, bin, []string{root}, opengrepPolicy{analysis: opengrep.Analysis{Mode: opengrep.Intrafile}}, fixturePrepare(t, nil))
 		if res != nil {
 			t.Fatalf("unexpected result on caller deadline: %#v", res)
 		}
@@ -132,7 +132,7 @@ func TestOpenGrepHardLimitClassification(t *testing.T) {
 			Jobs:          1,
 			RuntimePolicy: scancatalog.RuntimePolicy{SoftLimitSec: 1, HardLimitSec: 1, CPUUnits: 1, Parallelism: 1},
 		})
-		res, err := scanner.runWithPolicy(t.Context(), root, bin, []string{root}, nil, opengrep.Analysis{Mode: opengrep.Intrafile}, fixturePrepare(t, nil))
+		res, err := scanner.runWithPolicy(t.Context(), root, bin, []string{root}, opengrepPolicy{analysis: opengrep.Analysis{Mode: opengrep.Intrafile}}, fixturePrepare(t, nil))
 		if res != nil {
 			t.Fatalf("unexpected result on hard limit: %#v", res)
 		}
@@ -165,7 +165,7 @@ func TestOpenGrepHardLimitClassification(t *testing.T) {
 		setupCompleted := make(chan struct{})
 		errCh := make(chan error, 1)
 		go func() {
-			_, err := scanner.runWithPolicy(ctx, root, bin, []string{root}, nil, opengrep.Analysis{Mode: opengrep.Intrafile}, fixturePrepare(t, func() {
+			_, err := scanner.runWithPolicy(ctx, root, bin, []string{root}, opengrepPolicy{analysis: opengrep.Analysis{Mode: opengrep.Intrafile}}, fixturePrepare(t, func() {
 				close(setupCompleted)
 			}))
 			errCh <- err
@@ -204,7 +204,7 @@ func TestOpenGrepHardLimitClassification(t *testing.T) {
 		ctx, cancelCause := context.WithCancelCause(t.Context())
 		defer cancelCause(nil)
 
-		res, err := scanner.runWithPolicy(ctx, root, bin, []string{root}, nil, opengrep.Analysis{Mode: opengrep.Intrafile}, fixturePrepare(t, func() {
+		res, err := scanner.runWithPolicy(ctx, root, bin, []string{root}, opengrepPolicy{analysis: opengrep.Analysis{Mode: opengrep.Intrafile}}, fixturePrepare(t, func() {
 			cancelCause(scancatalog.ErrHardLimitExceeded)
 		}))
 		if res != nil {
@@ -236,7 +236,7 @@ func TestOpenGrepHardLimitClassification(t *testing.T) {
 			Jobs:          1,
 			RuntimePolicy: policy,
 		})
-		res, err := scanner.runWithPolicy(runnerCtx, root, bin, []string{root}, nil, opengrep.Analysis{Mode: opengrep.Intrafile}, fixturePrepare(t, nil))
+		res, err := scanner.runWithPolicy(runnerCtx, root, bin, []string{root}, opengrepPolicy{analysis: opengrep.Analysis{Mode: opengrep.Intrafile}}, fixturePrepare(t, nil))
 		if res != nil {
 			t.Fatalf("unexpected result with runner policy context: %#v", res)
 		}

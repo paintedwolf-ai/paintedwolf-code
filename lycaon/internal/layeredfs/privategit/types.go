@@ -16,6 +16,8 @@ var (
 	// ErrUnauthorizedGitTarget is returned when a gitlink, commondir, or alternate
 	// points outside the authorized workspace/repository roots.
 	ErrUnauthorizedGitTarget = fmt.Errorf("%w: unauthorized git metadata target", layeredfs.ErrPathEscape)
+	// errNotFollowed is Git metadata behind a link.
+	errNotFollowed = fmt.Errorf("%w: links are not followed", ErrUnauthorizedGitTarget)
 
 	// ErrNativeToolGitMutationForbidden is returned when a native file-editing tool
 	// attempts to directly mutate .git metadata paths.

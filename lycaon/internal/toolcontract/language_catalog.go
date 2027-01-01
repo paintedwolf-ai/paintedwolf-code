@@ -167,6 +167,9 @@ type EffectRequirement struct {
 	// When selects this mode; the one mode without conditions is the default.
 	When        []ModeCondition    `json:"when,omitempty"`
 	Alternative *EffectAlternative `json:"alternative,omitempty"`
+	// ReviewsEachFile marks a mode that works out which files it changes and
+	// asks about each of them before it changes the first.
+	ReviewsEachFile bool `json:"reviews_each_file,omitempty"`
 }
 
 // ReuseReference separates existing operation evidence from new CLI qualification.

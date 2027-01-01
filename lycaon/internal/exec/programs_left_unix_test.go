@@ -101,6 +101,8 @@ func serviceCommand(t *testing.T, sandboxed, stay bool) (Stage, ExecOpts, string
 // A service started without a sandbox goes on when its command ends by itself,
 // and with it the output it kept. Stopping the command ends the service too, and
 // so does the end of a sandboxed command.
+//
+//nolint:tparallel // It sets a process-wide config directory.
 func TestAServiceOutlivesOnlyAnUnsandboxedCommandThatEndsByItself(t *testing.T) {
 	testutil.RequireConfinement(t, confine.Available())
 	t.Setenv(configdir.EnvDev, "1")

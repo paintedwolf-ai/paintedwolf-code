@@ -24,6 +24,8 @@ values:
   - id: sql_error
     go: SQLError
     comment: is a subscription that has a query that fails.
+  - id: source_ended
+    comment: is a subscription that reads only commands that have ended, so its query can answer nothing else.
   - id: session_stopped
     comment: is a subscription that ended with the stop of its session by a person.
   - id: stored_state_unreadable

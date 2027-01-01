@@ -22,6 +22,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from harness_requests import tool_call
+import plan_rows  # noqa: E402
 import smoke  # noqa: E402
 import smoke_workers  # noqa: E402
 from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
@@ -385,7 +386,7 @@ class WaitWatchDriver:
     def call_command(self, command: str, *, progress_label: str | None = None) -> tuple[str, dict[str, Any], str]:
         args: dict[str, Any] = {"command": command}
         if progress_label:
-            args["progress_update"] = {"replace": [{"label": progress_label}]}
+            args["command"] = plan_rows.add(progress_label)["command"] + "\n" + command
         _, results = self.send_calls(
             [{"name": "command", "args": args}],
             phase="command",
@@ -543,7 +544,7 @@ def run_case(
             sse_path=sse_path,
         )
 
-        # 1. Launch exit-17 barrier command in background inside workspace (with progress_update for build posture).
+        # 1. Launch exit-17 barrier command in background inside workspace, after a plan item for build posture.
         cmd_str = barrier.command_string(relative_to=project_dir, background=True)
         command_call_id, cmd_res, handle = driver.call_command(
             cmd_str,

@@ -109,6 +109,10 @@ func omitted(err error) bool {
 }
 
 func (s *session) dot(ctx context.Context, line string) error {
+	if s.holdsSecret(line) {
+		s.statements++
+		return s.misplacedSecret()
+	}
 	act, present, parseErr := parseDot(s.store.c, line)
 	if !present {
 		return parseErr

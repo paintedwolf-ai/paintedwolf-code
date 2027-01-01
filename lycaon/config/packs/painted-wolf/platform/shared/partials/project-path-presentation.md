@@ -1,1 +1,1 @@
-Cite a project path in canonical form — `[path/to/file:line]` in the session folder, `[@label/path/to/file:line]` in other folders — never bare words. A link counts too, like a tool's `source.navigation`: `[label](source://root-id/path/to/file#L12)`.
+{% if has_workspace_roots %}Cite a project path in canonical form — `[path/to/file:line]` in the session folder, `[@label/path/to/file:line]` in other folders — never bare words. A link counts too, like a tool's `source.navigation`: `[label](source://root-id/path/to/file#L12)`.{% endif %}

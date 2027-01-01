@@ -8,13 +8,9 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
-	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 )
 
@@ -106,27 +102,5 @@ func TestConfineDelegates(t *testing.T) {
 	c, ok := Confine(nil)
 	if ok || c != nil {
 		t.Fatalf("empty roots: got (%v, %v), want (nil, false)", c, ok)
-	}
-}
-
-func testBoundary(t *testing.T) *sandbox.Boundary {
-	t.Helper()
-	return sandbox.NewBoundary(sandbox.Config{
-		ProjectRootRequired: true,
-		RejectSymlinkEscape: true,
-	}, []sandbox.ToolProfile{{
-		ID:    toolprofiles.DefaultToolProfileID,
-		Tools: map[string]bool{"stat": true},
-	}})
-}
-
-func testCtx(dir string) tools.ToolContext {
-	return tools.ToolContext{
-		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}},
-			ActiveRootID:       "r1",
-			RepoFileCount:      100,
-			RepoFileCountKnown: true},
-		Identity: tools.InvocationIdentity{Agent: toolprofiles.DefaultToolProfileID,
-			SessionID: "test-session"},
 	}
 }

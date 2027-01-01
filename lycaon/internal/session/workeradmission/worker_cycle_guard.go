@@ -10,10 +10,11 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// WorkerCycleGuardDeps wires in-flight worker checks for coordinator task().
+// WorkerCycleGuardDeps wires in-flight worker checks before a worker starts.
 type WorkerCycleGuardDeps struct {
 	Workers workeroutcomes.CycleLedger
 	Limits  func(ctx context.Context, sessionID string) (workflowfacts.ParallelTaskLimits, error)
@@ -27,7 +28,7 @@ type WorkerCycleGuardDeps struct {
 }
 
 // ObserveTaskDispatch publishes the requested worker's guard facts for any
-// session that calls task, so the policy never judges the caller's own profile.
+// session that starts one, so the policy never judges the caller's own profile.
 func ObserveTaskDispatch(
 	ctx context.Context,
 	deps WorkerCycleGuardDeps,
@@ -35,7 +36,7 @@ func ObserveTaskDispatch(
 	identity TaskIdentity,
 	gc *oar.GuardContext,
 ) error {
-	if gc == nil || sess == nil || gc.Invocation.Tool != "task" {
+	if gc == nil || sess == nil || !toolcontract.IsClass(gc.Invocation.Tool, toolcontract.ClassTaskDispatch) {
 		return nil
 	}
 	if deps.PendingObligations != nil && surface.IsCoordinatorParent(sess) {

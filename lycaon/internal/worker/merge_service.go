@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -287,11 +288,15 @@ func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.Worke
 	if err == nil {
 		runs, err = s.Evidence.SourceRuns(ctx, task.ChildSessionID)
 	}
+	var delivery *workerdeliveries.Delivery
+	if err == nil {
+		delivery, err = s.Evidence.delivery(ctx, task)
+	}
 	if err != nil {
 		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Validation evidence could not be loaded."}
 		return
 	}
-	proof, err := session.OverlaySourceProofForEntries(ctx, s.Evidence.Workspaces, task, entries, messages, runs, s.Evidence.command(ctx, task), checkpointID)
+	proof, err := session.OverlaySourceProofForEntries(ctx, s.Evidence.Workspaces, task, entries, messages, delivery, runs, s.Evidence.command(ctx, task), checkpointID)
 	if err != nil {
 		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Workspace changes could not be summarized."}
 		return

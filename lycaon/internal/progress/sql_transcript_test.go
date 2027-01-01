@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -23,7 +24,7 @@ import (
 type progressFixture struct {
 	database *db.Store
 	sessions *sessionstore.Repositories
-	plans    *progress.SQLStore
+	plans    *progresstest.Store
 	path     string
 }
 
@@ -34,7 +35,7 @@ func newProgressFixture(t *testing.T) progressFixture {
 	testdbseed.InsertWorkflowRun(t, database, "run", "session", testdbseed.DefaultProjectID)
 	sessions := sessionstore.NewSQL(database)
 	sessions.SetEventOutbox(eventoutbox.New(database, events.NewMemoryHub()), &events.Publisher{})
-	return progressFixture{database, sessions, progress.NewSQLStore(database, sessions), path}
+	return progressFixture{database, sessions, progresstest.Over(database, progress.NewSQLStore(database, sessions)), path}
 }
 
 func (f progressFixture) messages(t *testing.T) []api.Message {
@@ -44,16 +45,16 @@ func (f progressFixture) messages(t *testing.T) []api.Message {
 	return rows
 }
 
-func replacePlan(t *testing.T, store progress.Store, specs ...progress.RowSpec) progress.Snapshot {
+func replacePlan(t *testing.T, store *progresstest.Store, specs ...progresstest.Item) progress.Snapshot {
 	t.Helper()
-	res, err := store.Apply(t.Context(), "session", progress.Mutation{Replace: specs}, progress.ApplyOptions{})
+	res, err := store.Apply(t.Context(), "session", progresstest.Edit{Replace: specs}, progresstest.Turn{})
 	testutil.FailErr(t, "replace plan", err)
 	return res.Snapshot
 }
 
-func updatePlan(t *testing.T, store progress.Store, updates ...progress.UpdateRowSpec) progress.Snapshot {
+func updatePlan(t *testing.T, store *progresstest.Store, updates ...progresstest.Change) progress.Snapshot {
 	t.Helper()
-	res, err := store.Apply(t.Context(), "session", progress.Mutation{Update: updates}, progress.ApplyOptions{})
+	res, err := store.Apply(t.Context(), "session", progresstest.Edit{Update: updates}, progresstest.Turn{})
 	testutil.FailErr(t, "update plan", err)
 	return res.Snapshot
 }
@@ -62,18 +63,18 @@ func TestPlanRowsCommitWithTransitionsAndSurviveRestart(t *testing.T) {
 	f := newProgressFixture(t)
 	testutil.FailErr(t, "append assistant", f.sessions.AppendMessages(t.Context(), "session", api.Message{ID: "assistant", Role: api.MessageRoleAssistant, Content: "Working", Visibility: api.MessageVisibilityTranscript}))
 
-	replacePlan(t, f.plans, progress.RowSpec{Label: "Deliver", State: progress.ProgressStatePending})
+	replacePlan(t, f.plans, progresstest.Item{Label: "Deliver", State: progress.ProgressStatePending})
 	done := progress.ProgressStateDone
 	pending := progress.ProgressStatePending
 	renamed := "Renamed"
 	steps := []struct {
-		update progress.UpdateRowSpec
+		update progresstest.Change
 		kind   api.MessageKind
 	}{
-		{progress.UpdateRowSpec{ID: "p1", State: &done}, api.MessageKindProgressComplete},
-		{progress.UpdateRowSpec{ID: "p1", State: &pending}, api.MessageKindProgressUpdate},
-		{progress.UpdateRowSpec{ID: "p1", State: &done}, api.MessageKindProgressComplete},
-		{progress.UpdateRowSpec{ID: "p1", Label: &renamed}, api.MessageKindProgressUpdate},
+		{progresstest.Change{ID: "p1", State: &done}, api.MessageKindProgressComplete},
+		{progresstest.Change{ID: "p1", State: &pending}, api.MessageKindProgressUpdate},
+		{progresstest.Change{ID: "p1", State: &done}, api.MessageKindProgressComplete},
+		{progresstest.Change{ID: "p1", Label: &renamed}, api.MessageKindProgressUpdate},
 	}
 	for i, step := range steps {
 		updatePlan(t, f.plans, step.update)
@@ -95,10 +96,10 @@ func TestPlanRowsCommitWithTransitionsAndSurviveRestart(t *testing.T) {
 	testutil.FailErr(t, "close committed store", f.database.Close())
 	reopened := testdbfixture.OpenPath(t, f.path)
 	sessions := sessionstore.NewSQL(reopened)
-	plans := progress.NewSQLStore(reopened, sessions)
+	plans := progresstest.Over(reopened, progress.NewSQLStore(reopened, sessions))
 	_, err := plans.Snapshot(t.Context(), "session")
 	testutil.FailErr(t, "reopen plan", err)
-	updatePlan(t, plans, progress.UpdateRowSpec{ID: "p1", Label: &renamed})
+	updatePlan(t, plans, progresstest.Change{ID: "p1", Label: &renamed})
 	rows, err := sessions.GetMessages(t.Context(), "session")
 	testutil.FailErr(t, "reopen transcript", err)
 	if len(rows) != 6 {
@@ -142,14 +143,14 @@ func TestPlanRowsCommitWithTransitionsAndSurviveRestart(t *testing.T) {
 
 func TestPendingPlanCompletesAfterRestart(t *testing.T) {
 	f := newProgressFixture(t)
-	replacePlan(t, f.plans, progress.RowSpec{Label: "Deliver", State: progress.ProgressStatePending})
+	replacePlan(t, f.plans, progresstest.Item{Label: "Deliver", State: progress.ProgressStatePending})
 	testutil.FailErr(t, "close pending plan", f.database.Close())
 	reopened := testdbfixture.OpenPath(t, f.path)
 	sessions := sessionstore.NewSQL(reopened)
-	plans := progress.NewSQLStore(reopened, sessions)
+	plans := progresstest.Over(reopened, progress.NewSQLStore(reopened, sessions))
 	done := progress.ProgressStateDone
-	updatePlan(t, plans, progress.UpdateRowSpec{ID: "p1", State: &done})
-	updatePlan(t, plans, progress.UpdateRowSpec{ID: "p1", State: &done})
+	updatePlan(t, plans, progresstest.Change{ID: "p1", State: &done})
+	updatePlan(t, plans, progresstest.Change{ID: "p1", State: &done})
 	rows, err := sessions.GetMessages(t.Context(), "session")
 	testutil.FailErr(t, "read completed plan history", err)
 	if len(rows) != 2 || rows[1].Kind != api.MessageKindProgressComplete || rows[1].WorkflowRunID != "run" || rows[1].Ord != 2 {
@@ -164,7 +165,7 @@ func TestDelayedNotificationsCannotReorderOrRelabelPlanRows(t *testing.T) {
 	releaseObserver := func() { releaseOnce.Do(func() { close(release) }) }
 	defer releaseObserver()
 	detach := progress.RegisterWriteObserver(func(_ context.Context, event progress.WriteEvent) {
-		if event.SessionID == "session" && event.After.DocumentVersion() == 1 {
+		if event.SessionID == "session" && len(event.After.Rows) == 1 && event.After.Rows[0].Label == "First" && event.After.Rows[0].State == progress.ProgressStatePending {
 			close(entered)
 			<-release
 		}
@@ -172,9 +173,9 @@ func TestDelayedNotificationsCannotReorderOrRelabelPlanRows(t *testing.T) {
 	defer detach()
 	doneCh := make(chan error, 1)
 	go func() {
-		_, err := f.plans.Apply(t.Context(), "session", progress.Mutation{
-			Replace: []progress.RowSpec{{Label: "First", State: progress.ProgressStatePending}},
-		}, progress.ApplyOptions{})
+		_, err := f.plans.Apply(t.Context(), "session", progresstest.Edit{
+			Replace: []progresstest.Item{{Label: "First", State: progress.ProgressStatePending}},
+		}, progresstest.Turn{})
 		doneCh <- err
 	}()
 	select {
@@ -188,7 +189,7 @@ func TestDelayedNotificationsCannotReorderOrRelabelPlanRows(t *testing.T) {
 	}
 	testutil.FailErr(t, "intervening append", f.sessions.AppendMessages(t.Context(), "session", api.Message{ID: "intervening", Role: api.MessageRoleAssistant, Content: "Next", Visibility: api.MessageVisibilityTranscript}))
 	done := progress.ProgressStateDone
-	updatePlan(t, f.plans, progress.UpdateRowSpec{ID: "p1", State: &done})
+	updatePlan(t, f.plans, progresstest.Change{ID: "p1", State: &done})
 	f.insertChildRun(t)
 	_, err := progress.AdoptActiveRun(t.Context(), f.plans, "session", "child")
 	testutil.FailErr(t, "adopt child run", err)
@@ -196,7 +197,7 @@ func TestDelayedNotificationsCannotReorderOrRelabelPlanRows(t *testing.T) {
 	if len(rows) != 3 || rows[0].WorkflowRunID != "run" || rows[2].Kind != api.MessageKindProgressComplete || rows[2].WorkflowRunID != "run" {
 		t.Fatalf("transition history=%+v", rows)
 	}
-	fresh := replacePlan(t, f.plans, progress.RowSpec{Label: "Next"})
+	fresh := replacePlan(t, f.plans, progresstest.Item{Label: "Next"})
 	rows = f.messages(t)
 	if fresh.Rows[0].ID != "p2" || len(rows) != 4 || rows[3].WorkflowRunID != "child" || rows[3].ProgressUpdate == nil || !rows[3].ProgressUpdate.Initial {
 		t.Fatalf("fresh plan=%+v history=%+v", fresh, rows)
@@ -215,11 +216,11 @@ func TestDelayedNotificationsCannotReorderOrRelabelPlanRows(t *testing.T) {
 
 func TestExplicitRemovalThenCompletion(t *testing.T) {
 	f := newProgressFixture(t)
-	replacePlan(t, f.plans, progress.RowSpec{Label: "Deliver"}, progress.RowSpec{Label: "Review"})
-	_, err := f.plans.Apply(t.Context(), "session", progress.Mutation{Remove: []string{"p2"}}, progress.ApplyOptions{})
+	replacePlan(t, f.plans, progresstest.Item{Label: "Deliver"}, progresstest.Item{Label: "Review"})
+	_, err := f.plans.Apply(t.Context(), "session", progresstest.Edit{Remove: []string{"p2"}}, progresstest.Turn{})
 	testutil.FailErr(t, "remove item", err)
 	done := progress.ProgressStateDone
-	updatePlan(t, f.plans, progress.UpdateRowSpec{ID: "p1", State: &done})
+	updatePlan(t, f.plans, progresstest.Change{ID: "p1", State: &done})
 	rows := f.messages(t)
 	if len(rows) != 3 || rows[2].ProgressComplete == nil || len(rows[2].ProgressComplete.Steps) != 1 {
 		t.Fatalf("unexpected progress history: %+v", rows)
@@ -229,7 +230,7 @@ func TestExplicitRemovalThenCompletion(t *testing.T) {
 
 func TestConcurrentPlanWritersUseEachCommittedPredecessor(t *testing.T) {
 	f := newProgressFixture(t)
-	replacePlan(t, f.plans, progress.RowSpec{Label: "Initial", State: progress.ProgressStatePending})
+	replacePlan(t, f.plans, progresstest.Item{Label: "Initial", State: progress.ProgressStatePending})
 	const writers = 12
 	start := make(chan struct{})
 	results := make(chan error, writers)
@@ -238,9 +239,9 @@ func TestConcurrentPlanWritersUseEachCommittedPredecessor(t *testing.T) {
 		go func() {
 			<-start
 			label := fmt.Sprintf("Revision %d", idx)
-			_, err := f.plans.Apply(t.Context(), "session", progress.Mutation{
-				Update: []progress.UpdateRowSpec{{ID: "p1", Label: &label}},
-			}, progress.ApplyOptions{})
+			_, err := f.plans.Apply(t.Context(), "session", progresstest.Edit{
+				Update: []progresstest.Change{{ID: "p1", Label: &label}},
+			}, progresstest.Turn{})
 			results <- err
 		}()
 	}
@@ -272,9 +273,9 @@ func TestCancellationAfterCommitRetainsThePlanAndRow(t *testing.T) {
 		}
 	})
 	defer release()
-	out, err := f.plans.Apply(ctx, "session", progress.Mutation{
-		Replace: []progress.RowSpec{{Label: "Committed", State: progress.ProgressStatePending}},
-	}, progress.ApplyOptions{})
+	out, err := f.plans.Apply(ctx, "session", progresstest.Edit{
+		Replace: []progresstest.Item{{Label: "Committed", State: progress.ProgressStatePending}},
+	}, progresstest.Turn{})
 	testutil.FailErr(t, "return committed transition", err)
 	if ctx.Err() == nil || len(out.Snapshot.Rows) != 1 || out.Snapshot.Rows[0].Label != "Committed" || len(f.messages(t)) != 1 {
 		t.Fatal("post-commit cancellation changed the outcome")

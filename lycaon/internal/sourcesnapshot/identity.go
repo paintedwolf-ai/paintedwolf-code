@@ -51,6 +51,15 @@ func (o observation) proves(info os.FileInfo) bool {
 	return o.SHA256 != "" && o.settled.Known && o.matches(info) && fspath.ObserveFile(info) == o.settled
 }
 
+// unchanged is the cheap comparison: metadata alone where the digests were read
+// without a promise of the file system, and what proves asks where there is one.
+func (o observation) unchanged(info os.FileInfo) bool {
+	if o.settled.Known {
+		return o.proves(info)
+	}
+	return o.matches(info)
+}
+
 func (o observation) matches(info os.FileInfo) bool {
 	return (o.SHA256 != "" || o.GitOID != "") && info != nil &&
 		info.Size() == o.Size &&
@@ -76,6 +85,14 @@ type observed struct {
 	pending  map[string]observation
 	hits     int
 	reads    int
+	// proof collects what a survey looked at; nil outside one.
+	proof *treeProof
+}
+
+func (o *observed) saw(seen fspath.FileObservation) {
+	if o.proof != nil {
+		o.proof.saw(seen)
+	}
 }
 
 func (s *Store) newObserved(ctx context.Context, rootPath string) (*observed, error) {
@@ -171,6 +188,7 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 	if !info.Mode().IsRegular() {
 		return Entry{}, errSkipped
 	}
+	base.saw(fspath.ObserveFile(info))
 	if !verify.checksContent() {
 		if oid, ok := ids.lookup(ctx, ref.Path); ok {
 			base.hits++
@@ -180,7 +198,7 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 				Size: info.Size(), Mode: uint32(info.Mode()), ModifiedNS: info.ModTime().UnixNano(),
 			}, nil
 		}
-		if prior, ok := base.prior(ctx, ref.Path); ok && prior.matches(info) {
+		if prior, ok := base.prior(ctx, ref.Path); ok && prior.unchanged(info) {
 			base.hits++
 			s.deltas.diag.statReuses.Add(1)
 			return prior.entry(base.rootPath, ref.Path), nil
@@ -228,9 +246,12 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 		}
 		base.reads++
 		s.deltas.diag.contentRead.Add(1)
+		// A file that may hide a writer does not settle.
+		base.saw(obs.settled)
 		base.record(ref.Path, obs)
 		return obs.entry(base.rootPath, ref.Path), nil
 	}
+	base.saw(fspath.FileObservation{})
 	if prior, ok := base.prior(ctx, ref.Path); ok {
 		return prior.entry(base.rootPath, ref.Path), errUnstable
 	}

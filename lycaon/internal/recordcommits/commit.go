@@ -69,15 +69,23 @@ type Proposal struct {
 	waited bool
 }
 
+// Answered notes the approval that a person resolved and returns the requests,
+// prepared again for the state the host is in by then.
+type Answered func(ctx context.Context, approvalID string) ([]recordrelations.WriteRequest, error)
+
 // Admission decides one commit by what the host's state is now. The store asks
 // it before the commit and again after any wait, so it keeps what a person has
 // already answered. A typed refusal refuses the commit.
 type Admission struct {
+	// Screen rewrites the text of the requests in place before anything else
+	// reads them: a check, a service, a card or the store.
+	Screen func(ctx context.Context, requests []recordrelations.WriteRequest) error
 	// Admit judges the requests and returns the preparers of their services.
 	Admit func(ctx context.Context, requests []recordrelations.WriteRequest) (map[string]Preparer, error)
 	// Approve reviews the prepared requests and may wait for a person. It calls
-	// answered with each approval that a person resolved, before it judges by it.
-	Approve func(ctx context.Context, requests []recordrelations.WriteRequest, answered func(ctx context.Context, approvalID string) error) error
+	// answered with each approval that a person resolved, and judges the requests
+	// that this returns.
+	Approve func(ctx context.Context, requests []recordrelations.WriteRequest, answered Answered) error
 }
 
 // Requests returns a copy of the proposal's requests for the approval to show.
@@ -116,6 +124,10 @@ func (c *Call) Propose(ctx context.Context, operationID string, requests []recor
 		p.requests[i] = r.Clone()
 		p.requests[i].Position = i + 1
 	}
+	// Nobody is asked to approve requests that the call can no longer make.
+	if err := c.judgeTurn(ctx, c.store.queries, p.requests); err != nil {
+		return p, c.withdrawTurn(ctx, err)
+	}
 	_, err = p.settle(ctx)
 	return p, err
 }
@@ -129,10 +141,12 @@ func (p *Proposal) settle(ctx context.Context) (asked bool, err error) {
 		return false, err
 	}
 	var changed error
-	err = p.admit.Approve(ctx, p.Requests(), func(ctx context.Context, approvalID string) error {
+	err = p.admit.Approve(ctx, p.Requests(), func(ctx context.Context, approvalID string) ([]recordrelations.WriteRequest, error) {
 		p.commit.Approval, asked = approvalID, true
-		changed = p.prepare(ctx)
-		return changed
+		if changed = p.prepare(ctx); changed != nil {
+			return nil, changed
+		}
+		return p.Requests(), nil
 	})
 	if changed != nil {
 		return asked, changed
@@ -140,8 +154,14 @@ func (p *Proposal) settle(ctx context.Context) (asked bool, err error) {
 	return asked, err
 }
 
-// prepare admits the requests and completes them for the state the host is in.
+// prepare screens and admits the requests and completes them for the state the
+// host is in.
 func (p *Proposal) prepare(ctx context.Context) error {
+	if p.admit.Screen != nil {
+		if err := p.admit.Screen(ctx, p.requests); err != nil {
+			return err
+		}
+	}
 	if p.admit.Admit == nil {
 		return nil
 	}
@@ -189,6 +209,9 @@ func (c *Call) Commit(ctx context.Context, p *Proposal) (Record, error) {
 		if err := c.running(); err != nil {
 			return err
 		}
+		if err := c.judgeTurn(ctx, q, r.requests()); err != nil {
+			return err
+		}
 		if err := s.validate(ctx, tx, r.Commit, r.requests()); err != nil {
 			return err
 		}
@@ -204,13 +227,15 @@ func (c *Call) Commit(ctx context.Context, p *Proposal) (Record, error) {
 	leave()
 	if answered {
 		if err != nil {
-			return Record{}, err
+			return Record{}, c.withdrawTurn(ctx, err)
 		}
+		s.noteTurn(r)
 		s.wake(ctx, r.Commit, r.CommitRequests, r.CommitOutcome)
 		return r, nil
 	}
 	r, err = s.answer(ctx, r, err)
 	if err == nil {
+		s.noteTurn(r)
 		s.wake(ctx, r.Commit, r.CommitRequests, r.CommitOutcome)
 	}
 	return r, err
@@ -256,6 +281,9 @@ func (c *Call) Prepare(ctx context.Context, p *Proposal, rootID string, generati
 		if err := c.running(); err != nil {
 			return err
 		}
+		if err := c.judgeTurn(ctx, q, r.requests()); err != nil {
+			return err
+		}
 		if err := s.validate(ctx, tx, r.Commit, r.requests()); err != nil {
 			return err
 		}
@@ -270,7 +298,7 @@ func (c *Call) Prepare(ctx context.Context, p *Proposal, rootID string, generati
 			err = errors.Join(ErrUncertain, err, left)
 		}
 	}
-	return nil, err
+	return nil, c.withdrawTurn(ctx, err)
 }
 
 // Finish follows the root. It applies the requests when the root committed and
@@ -285,6 +313,7 @@ func (p *Pending) Finish(ctx context.Context, verdict RootVerdict) (Record, erro
 		if err != nil {
 			return p.record, errors.Join(ErrUncertain, err)
 		}
+		p.store.noteTurn(r)
 		return r, nil
 	case RootUntouched:
 		if err := p.store.withdraw(ctx, p.record); err != nil {

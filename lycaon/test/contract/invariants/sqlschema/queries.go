@@ -31,7 +31,7 @@ var queryRules = []invariants.Invariant{
 			invariants.Func("pkg/api", "WorkerOutputReady"),
 			invariants.Func("internal/worker/jobstate", "loadWorkerPrerequisites"),
 			invariants.Func("internal/worker/jobstate", "Reader.EnqueueJobEventTx"),
-			invariants.Func("internal/app", "serveBuilder.blockedPrerequisites"),
+			invariants.Func("internal/app", "newBlockedPrerequisites"),
 			invariants.Func("internal/worker", "latestAcceptedReport"),
 		},
 		Check: workerOutputOwner,
@@ -207,7 +207,7 @@ func workerOutputOwner(r *invariants.Run) {
 	owner := r.FuncDecl("internal/worker/jobstate", "Prerequisite")
 	reader := r.FuncDecl("internal/worker/jobstate", "loadWorkerPrerequisites")
 	events := r.FuncDecl("internal/worker/jobstate", "Reader.EnqueueJobEventTx")
-	poller := r.FuncDecl("internal/app", "serveBuilder.blockedPrerequisites")
+	poller := r.FuncDecl("internal/app", "newBlockedPrerequisites")
 	report := r.FuncDecl("internal/worker", "latestAcceptedReport")
 	reads := map[string]int{}
 	for _, f := range production(r) {

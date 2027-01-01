@@ -79,7 +79,7 @@ func TestHostileRepoGitJourney(t *testing.T) {
 		RejectSymlinkEscape: true,
 	}, []sandbox.ToolProfile{{
 		ID:    toolprofiles.DefaultToolProfileID,
-		Tools: map[string]bool{"write": true, "edit": true},
+		Tools: map[string]bool{"write": true},
 	}})
 	tctx := tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}},

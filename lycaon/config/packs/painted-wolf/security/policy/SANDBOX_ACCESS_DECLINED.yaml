@@ -1,0 +1,36 @@
+spec_version: "1.0"
+id: SANDBOX_ACCESS_DECLINED
+kind: policy
+on: tool.post_invoke
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+requires_facts: [paintedwolf.approved_read_paths, paintedwolf.approved_write_paths, paintedwolf.declined_read_paths, paintedwolf.declined_write_paths, paintedwolf.pending_read_paths, paintedwolf.pending_write_paths, paintedwolf.user_guidance]
+when: >-
+  (size(paintedwolf.declined_write_paths) > 0 || size(paintedwolf.declined_read_paths) > 0) && size(paintedwolf.approved_write_paths) == 0 && size(paintedwolf.approved_read_paths) == 0
+effect: warn
+x-paintedwolf-category: user-decision
+x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [isolation]
+message: file access for this call was declined
+what: '{% if paintedwolf.declined_write_paths %}Writes to {{ paintedwolf.declined_write_paths }} were declined.{% endif %}{% if paintedwolf.declined_read_paths %} Reads of {{ paintedwolf.declined_read_paths }} were declined.{% endif %}'
+cause: 'These paths were refused while `{{ tool }}` ran and stay closed.{% if paintedwolf.pending_write_paths %} Writes to {{ paintedwolf.pending_write_paths }} are still awaiting approval.{% endif %}{% if paintedwolf.pending_read_paths %} Reads of {{ paintedwolf.pending_read_paths }} are still awaiting approval.{% endif %}'
+why: ''
+fix: '{% if paintedwolf.user_guidance %}Follow the user’s direction before requesting approval for a corrected action: {{ paintedwolf.user_guidance }}{% else %}Continue with work that does not need these paths, and name any result that is missing. Wait for new user direction before requesting this access again.{% endif %}'
+instead: ''
+x-paintedwolf-scenarios:
+  - id: declined_write
+    vars:
+      tool: command
+      declined_write_paths: [/opt/output/report]
+    expect_contains:
+      - Writes to /opt/output/report were declined.
+      - Wait for new user direction
+  - id: declined_read_with_direction
+    vars:
+      tool: command
+      declined_read_paths: [/opt/config/app.key]
+      user_guidance: Use the sample key in the project.
+    expect_contains:
+      - Reads of /opt/config/app.key were declined.
+      - Use the sample key in the project.

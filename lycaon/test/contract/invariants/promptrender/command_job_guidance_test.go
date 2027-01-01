@@ -4,7 +4,6 @@ package promptrender_test
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -23,22 +22,20 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
 )
 
-type jobWaitAuthorityRep struct {
-	label        string
-	isWorker     bool
-	coordState   hoststate.CoordinatorState
-	workerState  hoststate.WorkerState
-	auth         hoststate.TurnAuthority
-	route        outputReaderRoute
-	waitAdmitted bool
+type jobRecipient struct {
+	label       string
+	isWorker    bool
+	coordState  hoststate.CoordinatorState
+	workerState hoststate.WorkerState
+	auth        hoststate.TurnAuthority
 }
 
-func renderJobGuidanceForRep(t *testing.T, s *promptrender.Stock, rep jobWaitAuthorityRep, jobs []bgprocess.JobSnapshot) []string {
+func renderJobGuidanceForRep(t *testing.T, s *promptrender.Stock, rep jobRecipient, jobs []bgprocess.JobSnapshot) []string {
 	t.Helper()
 	if rep.isWorker {
 		block := inject.RenderCommandJobsBlock(
 			t.Context(), prompts.NewInjectRenderer(s.Engine()),
-			rep.auth.Reader, rep.auth.Schemas["wait"],
+			rep.auth.Reader,
 			"sess-worker-job", jobs, jobClock, "worker:"+rep.workerState.AgentID,
 		)
 		if strings.TrimSpace(block) == "" {
@@ -129,10 +126,9 @@ func renderJobGuidanceForRep(t *testing.T, s *promptrender.Stock, rep jobWaitAut
 	return newlyDeliveredHostInstructions(msgs, "")
 }
 
-// Every job occurrence, on one representative recipient for each realizable
-// output-reader route and wait admission, delivers exactly the job actions the
-// recipient can take.
-func TestCommandJobGuidanceFollowsOutputRouteAndWaitAdmission(t *testing.T) {
+// Every job occurrence, on one recipient for each set of job actions, delivers
+// exactly the actions the recipient can take.
+func TestCommandJobGuidanceFollowsWhatItsRecipientCanDo(t *testing.T) {
 	t.Cleanup(hoststate.HoldAuthorityMemos())
 	s := mustStock(t)
 	coordStates, err := hoststate.CoordinatorStates(t.Context())
@@ -144,7 +140,7 @@ func TestCommandJobGuidanceFollowsOutputRouteAndWaitAdmission(t *testing.T) {
 		t.Fatalf("WorkerStates: %v", err)
 	}
 
-	reps := map[string]jobWaitAuthorityRep{}
+	reps := map[string]jobRecipient{}
 	for _, cs := range coordStates {
 		if cs.Excluded || cs.PackOverlayID != "stock" {
 			continue
@@ -153,12 +149,10 @@ func TestCommandJobGuidanceFollowsOutputRouteAndWaitAdmission(t *testing.T) {
 		if fErr != nil {
 			t.Fatalf("FreezeTurnAuthorityWithResources(%s): %v", cs.ID, fErr)
 		}
-		rt := classifyOutputReaderRoute(auth)
-		wa := slices.Contains(auth.Offered, "wait") && inject.WaitSchemaAllowsProcessDone(auth.Schemas["wait"])
-		key := fmt.Sprintf("route=%s|wait_process_done=%t", rt, wa)
+		key := promptrender.JobActionKey(auth)
 		if _, exists := reps[key]; !exists {
-			reps[key] = jobWaitAuthorityRep{
-				label: cs.ID, coordState: cs, auth: auth, route: rt, waitAdmitted: wa,
+			reps[key] = jobRecipient{
+				label: cs.ID, coordState: cs, auth: auth,
 			}
 		}
 	}
@@ -170,28 +164,10 @@ func TestCommandJobGuidanceFollowsOutputRouteAndWaitAdmission(t *testing.T) {
 		if fErr != nil {
 			t.Fatalf("FreezeWorkerAuthority(%s): %v", ws.ID, fErr)
 		}
-		rt := classifyOutputReaderRoute(auth)
-		wa := slices.Contains(auth.Offered, "wait") && inject.WaitSchemaAllowsProcessDone(auth.Schemas["wait"])
-		key := fmt.Sprintf("route=%s|wait_process_done=%t", rt, wa)
+		key := promptrender.JobActionKey(auth)
 		if _, exists := reps[key]; !exists {
-			reps[key] = jobWaitAuthorityRep{
-				label: ws.ID, isWorker: true, workerState: ws, auth: auth, route: rt, waitAdmitted: wa,
-			}
-		}
-		if ws.AgentID == "implementer" && ws.Loading == hoststate.WorkerLoadingStickyOnly {
-			if _, hasLoadableWait := reps["route=loadable|wait_process_done=true"]; !hasLoadableWait {
-				wsWaitLoaded := ws
-				wsWaitLoaded.ID = ws.ID + "+loaded=wait"
-				wsWaitLoaded.Loaded = map[string]bool{"wait": true}
-				if wAuth, wErr := hoststate.FreezeWorkerAuthority(t.Context(), wsWaitLoaded); wErr == nil {
-					wRt := classifyOutputReaderRoute(wAuth)
-					wWa := slices.Contains(wAuth.Offered, "wait") && inject.WaitSchemaAllowsProcessDone(wAuth.Schemas["wait"])
-					if wRt == routeLoadable && wWa {
-						reps["route=loadable|wait_process_done=true"] = jobWaitAuthorityRep{
-							label: wsWaitLoaded.ID, isWorker: true, workerState: wsWaitLoaded, auth: wAuth, route: wRt, waitAdmitted: wWa,
-						}
-					}
-				}
+			reps[key] = jobRecipient{
+				label: ws.ID, isWorker: true, workerState: ws, auth: auth,
 			}
 		}
 	}
@@ -204,40 +180,9 @@ func TestCommandJobGuidanceFollowsOutputRouteAndWaitAdmission(t *testing.T) {
 		for _, occ := range []jobOccKind{occRunning, occExitedOnly, occNoJob} {
 			jobs := fixedJobSnapshots(occ, jobClock)
 			blocks := renderJobGuidanceForRep(t, s, rep, jobs)
-			if err := verifyJobGuidanceActions(s.Names, blocks, jobs, rep.auth); err != nil {
+			if err := verifyJobGuidanceActions(blocks, jobs, rep.auth); err != nil {
 				t.Errorf("%s on %s (%s): %v", occ, key, rep.label, err)
 			}
 		}
 	}
-
-	callableRep, ok := reps["route=callable|wait_process_done=true"]
-	if !ok {
-		t.Fatal("no stock state offers command_output and wait(process_done)")
-	}
-	implementer := pickWorkerRep(t, workerStates, "implementer", api.SessionPostureBuild)
-	injR := prompts.NewInjectRenderer(s.Engine())
-	for _, rep := range []jobWaitAuthorityRep{callableRep, implementer} {
-		surface := "coordinator"
-		if rep.isWorker {
-			surface = "worker:" + rep.workerState.AgentID
-		}
-		runBlock := inject.RenderCommandJobsBlock(t.Context(), injR, rep.auth.Reader, rep.auth.Schemas["wait"], "sess-stop", fixedJobSnapshots(occRunning, jobClock), jobClock, surface)
-		if got, want := strings.Contains(runBlock, "kill <handle>"), rep.auth.Reader.Facts()["token_session_owned_process_control"] == true; got != want {
-			t.Errorf("%s: stop call=%t, allowed=%t", rep.label, got, want)
-		}
-	}
-}
-
-func pickWorkerRep(t *testing.T, workerStates []hoststate.WorkerState, agentID string, posture api.SessionPosture) jobWaitAuthorityRep {
-	t.Helper()
-	for _, ws := range workerStates {
-		if !ws.Excluded && ws.Overlay.ID == "stock" && ws.AgentID == agentID && ws.Posture == posture && ws.Loading == hoststate.WorkerLoadingAllLoaded {
-			wAuth, wErr := hoststate.FreezeWorkerAuthority(t.Context(), ws)
-			if wErr == nil {
-				return jobWaitAuthorityRep{label: ws.ID, isWorker: true, workerState: ws, auth: wAuth}
-			}
-		}
-	}
-	t.Fatalf("no stock %s worker state in %s posture", agentID, posture)
-	return jobWaitAuthorityRep{}
 }

@@ -719,7 +719,8 @@
         "visual_perception",
         "command",
         "terminal",
-        "file"
+        "file",
+        "comparison"
       ]
     },
     "ApprovalTargetKind": {
@@ -1243,6 +1244,12 @@
         ]
       }
     },
+    "ContentReviewSkipDuration": {
+      "values": [
+        "day",
+        "always"
+      ]
+    },
     "ContentTrustTier": {
       "values": [
         "trusted",
@@ -1392,7 +1399,8 @@
         "records_coded",
         "database_host_owned",
         "plan_invalid",
-        "records_held"
+        "records_held",
+        "records_failed"
       ],
       "groups": {
         "recovery_safe": [
@@ -1437,7 +1445,8 @@
           "interrupted",
           "budget_exceeded",
           "filling",
-          "records_held"
+          "records_held",
+          "records_failed"
         ],
         "undecided": [
           "recovery",
@@ -3547,6 +3556,12 @@
         "shutdown"
       ]
     },
+    "TurnEffectKind": {
+      "values": [
+        "ends",
+        "parks"
+      ]
+    },
     "TurnOrigin": {
       "values": [
         "user",
@@ -3811,6 +3826,7 @@
         "relation_removed",
         "budget",
         "sql_error",
+        "source_ended",
         "session_stopped",
         "stored_state_unreadable"
       ]

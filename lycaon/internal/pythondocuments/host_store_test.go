@@ -571,7 +571,7 @@ func TestHostDocumentStoreListDirSymlinks(t *testing.T) {
 			}
 			return nil
 		},
-		AdmitPath: func(_ context.Context, rel string, _, _ bool) error {
+		AdmitPath: func(_ context.Context, rel string, _ PathUse, _ bool) error {
 			if rel == "private-link.txt" || !allowed[rel] {
 				return fs.ErrPermission
 			}

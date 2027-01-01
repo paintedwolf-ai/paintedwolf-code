@@ -1,7 +1,6 @@
 package workerops_test
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -62,7 +61,7 @@ func TestDamagedWorkerInstructions(t *testing.T) {
 					t.Fatalf("unknown worker %s", w.ID)
 				}
 			}
-			_, err = f.svc.Instruct(ctx, f.coord, op("instruction"), workerops.Instruction{Worker: "surveyor", Instructions: "inspect", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1}, f.enqueue("other"))
+			_, err = f.instruct(t, "instruction", workerops.Instruction{Worker: "surveyor", Instructions: "inspect", Observed: onRound(1)}, f.enqueue("other"))
 			var refused *workerops.Refusal
 			if !errors.As(err, &refused) || refused.View.Reason != workerstate.ReasonUnreadable || len(f.enqueued) != 0 {
 				t.Errorf("instruct error=%v enqueued=%d", err, len(f.enqueued))
@@ -72,10 +71,7 @@ func TestDamagedWorkerInstructions(t *testing.T) {
 			if len(history.Rounds) != 1 || history.Rounds[0].JobID != "active" {
 				t.Fatalf("damaged worker history %+v", history.Rounds)
 			}
-			stop, err := f.svc.Stop(ctx, f.coord, op("stop"), "surveyor", "", func(_ context.Context, id string) error {
-				f.settle(t, id, "", "")
-				return nil
-			})
+			stop, err := f.stop(t, "stop", f.workerID, "", func(jobID string) { f.settle(t, jobID, "", "") })
 			testutil.FailErr(t, "stop", err)
 			if stop.JobID != "active" {
 				t.Fatalf("stopped %q", stop.JobID)
@@ -86,7 +82,7 @@ func TestDamagedWorkerInstructions(t *testing.T) {
 			if !errors.Is(err, db.ErrDamaged) || !errors.As(err, &d) || d.WorkerID != f.workerID || d.Field != tc.field {
 				t.Fatalf("another round error=%v", err)
 			}
-			withdraw, err := f.svc.Stop(ctx, f.coord, op("close"), "surveyor", "", nil)
+			withdraw, err := f.stop(t, "close", f.workerID, "", nil)
 			testutil.FailErr(t, "withdraw", err)
 			if !withdraw.Withdrawn {
 				t.Fatal("worker remained open")
@@ -109,7 +105,7 @@ func TestADamagedEarlierResultIsNotIdle(t *testing.T) {
 	if v := f.state(t); v.State != api.WorkerStateRecovering || v.Reason != workerstate.ReasonResultUnread || !v.Admits(workerstate.OpWithdraw) {
 		t.Fatalf("damaged result left %+v", v)
 	}
-	_, err = f.svc.Instruct(t.Context(), f.coord, op("more"), workerops.Instruction{Worker: "surveyor", Instructions: "go on", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 2}, nil)
+	_, err = f.instruct(t, "more", workerops.Instruction{Worker: "surveyor", Instructions: "go on", Observed: onRound(2)}, nil)
 	var refused *workerops.Refusal
 	if !errors.As(err, &refused) || !slices.Equal(refused.ClearableResults, []string{"result-earlier"}) {
 		t.Fatalf("an instruction past the damaged result: %v", err)

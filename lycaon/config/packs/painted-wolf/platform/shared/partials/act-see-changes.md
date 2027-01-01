@@ -1,0 +1,1 @@
+`sqlite3 {{ coordination_records }} "SELECT path, status, conflict_tier, hunk_count, resolution FROM result_changes WHERE overlay_id = '{% if result %}{{ result }}{% else %}<result handle>{% endif %}'"`

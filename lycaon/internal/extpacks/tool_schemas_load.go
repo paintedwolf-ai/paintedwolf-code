@@ -25,11 +25,18 @@ func LoadEffectiveRegistrySchemas(eff *EffectiveCatalog) (*toolschema.Config, er
 	if err != nil {
 		return nil, err
 	}
-	operations, _, err := loadSchemaUnits(eff, operationSchemaUnitPrefix)
+	operations, err := LoadEffectiveOperationSchemas(eff)
 	if err != nil {
 		return nil, err
 	}
 	return toolschema.Merge(callable, operations)
+}
+
+// LoadEffectiveOperationSchemas parses the schemas of the operations that a
+// command reaches.
+func LoadEffectiveOperationSchemas(eff *EffectiveCatalog) (*toolschema.Config, error) {
+	operations, _, err := loadSchemaUnits(eff, operationSchemaUnitPrefix)
+	return operations, err
 }
 
 func loadSchemaUnits(eff *EffectiveCatalog, prefix string) (*toolschema.Config, []Diagnostic, error) {

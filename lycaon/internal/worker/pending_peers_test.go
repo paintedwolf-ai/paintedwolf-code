@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -64,14 +65,14 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 				check("a", b)
 				return
 			case "reject", "land":
-				tool := "promote_overlay"
+				relation := recordrelations.Landings
 				args := map[string]any{"overlay_id": b}
 				if variant == "reject" {
-					tool = "reject_overlay"
+					relation = recordrelations.Rejections
 					args["reason"] = "not needed"
 				}
-				_, err := h.runTool(t, tool, "decide", args)
-				testutil.FailErr(t, tool, err)
+				_, err := h.decide(t, relation, "decide", args)
+				testutil.FailErr(t, string(relation), err)
 				check("a")
 				return
 			case "applying":
@@ -94,12 +95,12 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 				check("a", want...)
 				return
 			case "shelve":
-				_, err := h.runTool(t, ShelveOverlayTool, "shelve", map[string]any{"overlay_id": b, "reason": "later"})
+				_, err := h.decide(t, recordrelations.Shelvings, "shelve", map[string]any{"overlay_id": b, "reason": "later"})
 				testutil.FailErr(t, "shelve", err)
 				check("a")
 				return
 			}
-			_, err := h.runTool(t, InstructWorkerTool, "continue", map[string]any{"worker": "editor", "instructions": "revise the edit", "agent_type": "implementer"})
+			_, err := h.instruct(t, "continue", map[string]any{"worker_id": "editor", "text": "revise the edit", "agent_type": "implementer"})
 			testutil.FailErr(t, "instruct", err)
 			testutil.FailErr(t, "deliver prior round", q.MarkOutcomeDelivered(ctx, "b"))
 			claimed, err := q.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "overlay-poller", ExecutionTarget: api.ExecutionTargetLocal})
@@ -163,7 +164,7 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			}
 			check(claimed.ID, a)
 			check("b", a)
-			_, err = h.runTool(t, "preview_overlay", "older", map[string]any{"overlay_id": b})
+			_, err = h.decide(t, recordrelations.ResultChanges, "older", map[string]any{"overlay_id": b})
 			testutil.FailErr(t, "preview older result", err)
 			if variant == "shelved latest only" {
 				_, err = h.records.SetChange(ctx, h.coord, workerrecords.Op{ID: "shelve-only"}, b2, workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: "later"})
@@ -171,7 +172,7 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 				check("a", b)
 				return
 			}
-			_, err = h.runTool(t, ShelveOverlayTool, "shelve-new", map[string]any{"overlay_id": b2, "reason": "later"})
+			_, err = h.decide(t, recordrelations.Shelvings, "shelve-new", map[string]any{"overlay_id": b2, "reason": "later"})
 			testutil.FailErr(t, "shelve latest", err)
 			check("a")
 		})
@@ -182,24 +183,20 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 // to the round handles and each handle leads to the files it changed.
 func (h *overlayDispositionHarness) checkCarriedPaths(t *testing.T, entry api.OverlayMergePlanEntry) {
 	t.Helper()
-	raw, err := h.runTool(t, WorkerHistoryTool, "history", map[string]any{"worker": entry.Worker})
-	testutil.FailErr(t, "history", err)
-	var history struct {
-		Rounds []struct {
-			Handle string `json:"overlay_id"`
-		} `json:"rounds"`
-	}
-	testutil.FailErr(t, "decode history", json.Unmarshal([]byte(raw), &history))
-	if len(history.Rounds) != 2 || (history.Rounds[0].Handle != entry.OverlayID && history.Rounds[1].Handle != entry.OverlayID) {
-		t.Fatalf("wrong worker history: %+v", history)
+	w, err := h.records.Resolve(t.Context(), h.coord, entry.Worker)
+	testutil.FailErr(t, "resolve worker", err)
+	rounds, err := h.records.Rounds(t.Context(), h.coord, w.ID)
+	testutil.FailErr(t, "rounds", err)
+	if len(rounds) != 2 || (rounds[0].ResultID != entry.OverlayID && rounds[1].ResultID != entry.OverlayID) {
+		t.Fatalf("wrong rounds of the worker: %+v", rounds)
 	}
 	var paths []string
-	for _, round := range history.Rounds {
-		raw, err = h.runTool(t, "preview_overlay", "preview-"+round.Handle, map[string]any{"overlay_id": round.Handle})
+	for _, round := range rounds {
+		raw, err := h.decide(t, recordrelations.ResultChanges, "preview-"+round.ResultID, map[string]any{"overlay_id": round.ResultID})
 		testutil.FailErr(t, "preview history result", err)
 		var preview tooloutput.OverlayToolResult
 		testutil.FailErr(t, "decode preview", json.Unmarshal([]byte(raw), &preview))
-		if preview.ResultHandle != round.Handle || preview.Changed == nil || preview.Changed.Omitted != 0 {
+		if preview.ResultHandle != round.ResultID || preview.Changed == nil || preview.Changed.Omitted != 0 {
 			t.Fatalf("wrong preview %+v", preview)
 		}
 		paths = append(paths, preview.Changed.Sample...)
@@ -225,7 +222,7 @@ func TestADamagedPeerIsNamedUntilItIsDecided(t *testing.T) {
 			_, _, c := h.createWorkerAndRound(t, "reviewer", "implementer", "write", "c", paths, files("c"))
 			var unknown []string
 			if decided {
-				_, err := h.runTool(t, "reject_overlay", "decide", map[string]any{"overlay_id": b, "reason": "not needed"})
+				_, err := h.decide(t, recordrelations.Rejections, "decide", map[string]any{"overlay_id": b, "reason": "not needed"})
 				testutil.FailErr(t, "reject", err)
 			} else {
 				unknown = []string{"editor"}

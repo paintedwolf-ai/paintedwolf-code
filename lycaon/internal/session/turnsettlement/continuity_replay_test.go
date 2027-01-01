@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
@@ -35,7 +34,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -120,13 +118,12 @@ type replayFixture struct {
 	queue         *worker.SQLQueue
 	records       *workerrecords.Store
 	opsReader     workerops.Reader
-	progressStore *progress.SQLStore
+	progressStore *progresstest.Store
 	workerState   *workeroutcomes.State
 	awaitDB       *awaitstore.Store
 	watchDB       *watch.Store
 	clock         *testutil.FakeClock
 	rt            *coordinator.Runtime
-	reg           *tools.DefaultRegistry
 	guards        *turnguards.Service
 	settlement    *turnsettlement.Service
 
@@ -192,7 +189,7 @@ func (f *replayFixture) mountHostServices() {
 	f.queue = svcs.Queue
 	f.records = workerrecords.New(f.sqlDB)
 	f.opsReader = workerops.NewReader(f.records, svcs.Tasks, nil, f.queue.Branches, nil)
-	f.progressStore = progress.NewSQLStore(f.sqlDB, f.sessionStore)
+	f.progressStore = progresstest.Over(f.sqlDB, progress.NewSQLStore(f.sqlDB, f.sessionStore))
 	f.workerState = workeroutcomes.NewState(workeroutcomes.StatePorts{
 		Workers:         svcs.Tasks,
 		WorkerFacts:     workeroutcomes.WorkerFactsPort{Records: f.records},
@@ -226,21 +223,14 @@ func (f *replayFixture) mountHostServices() {
 			return &promptresult.Result{}, nil
 		},
 	})
-	f.reg = tools.NewDefaultRegistry()
-	err = loopwake.RegisterWaitTool(f.reg, f.rt.CoordinatorLoop().Subscriptions, loopwake.WaitToolDeps{
-		Store:          f.awaitDB,
-		Watches:        f.watchDB,
-		RuntimeContext: t.Context(),
-		WorkerKnown:    func(context.Context, string, string) (bool, error) { return true, nil },
-	})
-	testutil.FailErr(t, "RegisterWaitTool", err)
+	f.rt.CoordinatorLoop().Subscriptions.Connect(loopwake.WaitDeps{Store: f.awaitDB, Watches: f.watchDB})
 
 	policy := policyfacts.New(replayProfiles{})
 	policy.SetSources(nil, nil, nil, replayFeedback{}, nil)
 	policy.SetPipeline(pipeline)
 	closeoutSvc := closeouts.New(f.sessionStore.Sessions)
 	f.workerState.SetProgress(f.progressStore)
-	f.guards = turnguards.New(f.sessionStore.Sessions, policy, nil, nil, f.workerState, nil, nil, nil, nil, closeoutSvc, nil, nil)
+	f.guards = turnguards.New(f.sessionStore.Sessions, f.sessionStore.Deliveries, policy, nil, nil, f.workerState, nil, nil, nil, nil, closeoutSvc, nil, nil)
 	f.guards.SetProgress(f.progressStore)
 
 	status := execution.NewStatus(f.sessionStore.Sessions, f.sessionStore.Transcript)
@@ -349,24 +339,21 @@ func (f *replayFixture) bumpParentGen() {
 	testutil.FailErr(f.t, "bump parent worker_generation", err)
 }
 
-func (f *replayFixture) callWaitAllWorkersIdle(callID string) loopwake.WaitToolResult {
+// takeUpWaitForAllWorkers stores a wait for every worker and lets the host go on with it.
+func (f *replayFixture) takeUpWaitForAllWorkers(callID string) string {
 	f.t.Helper()
-	out, err := f.reg.Run(f.t.Context(), "wait", map[string]any{
-		"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-		"timeout_ms": 600000,
-		"reason":     "wait for all workers",
-	}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{
-			SessionID:  f.sess.ID,
-			ProjectID:  f.projectID,
-			ToolCallID: callID,
-			Agent:      "coordinator",
-		},
+	lease, err := f.awaitDB.Arm(f.t.Context(), awaitstore.Lease{
+		SessionID: f.sess.ID, ProjectID: f.projectID, ToolCallID: callID, ProfileID: "coordinator", Reason: "wait for all workers",
+		Deadline: time.Now().UTC().Add(10 * time.Minute), Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
 	})
-	testutil.FailErr(f.t, "wait all_workers_idle", err)
-	var res loopwake.WaitToolResult
-	testutil.FailErr(f.t, "unmarshal wait result", json.Unmarshal([]byte(out), &res))
-	return res
+	testutil.FailErr(f.t, "store the wait", err)
+	testutil.FailErr(f.t, "take up the wait", loopwake.RecoverWaitLeases(f.t.Context(), f.rt.CoordinatorLoop().Subscriptions, f.awaitDB))
+	active, ok, err := f.awaitDB.ForSession(f.t.Context(), f.sess.ID)
+	testutil.FailErr(f.t, "read the wait", err)
+	if !ok || active.ID != lease.ID {
+		f.t.Fatalf("wait ended while a worker was still to report: %+v", active)
+	}
+	return lease.ID
 }
 
 func (f *replayFixture) awaitSingleWake(timeout time.Duration) loopwake.WaitDelivery {
@@ -470,15 +457,13 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 		t.Run(fmt.Sprintf("%d_workers_parked_at_%d_%s", c.n, c.parkedAt, c.mix), func(t *testing.T) {
 			ctx := t.Context()
 			f := newReplayFixture(t, fmt.Sprintf("parked-%d-%d-%s", c.n, c.parkedAt, c.mix))
-			intentStart := f.clock.Now().UTC().Add(-time.Second)
 			seeded := progresstest.SeedRows(t, f.progressStore, f.sess.ID,
-				progress.RowSpec{Label: "Item 1"},
-				progress.RowSpec{Label: "Item 2"},
+				progresstest.Item{Label: "Item 1"},
+				progresstest.Item{Label: "Item 2"},
 			)
 			workers := make([]workerrecords.Worker, c.n)
 			jobIDs := make([]string, c.n)
 			resultIDs := make([]string, c.n)
-			anyPartial := false
 			lastSettled := -1
 			for i := range c.n {
 				workers[i] = f.createWorker(fmt.Sprintf("worker-%d", i+1), fmt.Sprintf("child-%d", i+1))
@@ -494,7 +479,6 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 					continue
 				}
 				leg := c.legStatus(i)
-				anyPartial = anyPartial || leg == "partial"
 				resultIDs[i] = f.settleRound(workers[i], 1, jobIDs[i], leg, true)
 				lastSettled = i
 			}
@@ -524,22 +508,12 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 				"implement_investigate", true, []string{"update_progress"}, true); !blocked || reject == nil {
 				t.Fatalf("finish must hold while a worker is parked: blocked=%v reject=%v", blocked, reject)
 			}
-			if anyPartial {
-				aff, err := f.opsReader.SessionAffordances(ctx, f.actor, intentStart)
-				testutil.FailErr(t, "session affordances", err)
-				if !slices.Contains(aff.ToolNames(), "instruct_worker") || !slices.Contains(aff.ToolNames(), "worker_history") {
-					t.Fatalf("reusable partial workers must keep instruct_worker and worker_history, got %v", aff.ToolNames())
-				}
-			}
 
-			wait := f.callWaitAllWorkersIdle("wait-r1")
-			if wait.Status != "parked" || wait.LeaseID == "" {
-				t.Fatalf("wait = %+v, want parked while a worker is parked", wait)
-			}
+			waitID := f.takeUpWaitForAllWorkers("wait-r1")
 			if lastSettled >= 0 {
 				f.rt.CoordinatorLoop().Cycles.OnWorkerCycleTerminal(ctx, f.sess.ID, jobIDs[lastSettled])
 			}
-			if active, ok, err := f.awaitDB.ForSession(ctx, f.sess.ID); err != nil || !ok || active.ID != wait.LeaseID {
+			if active, ok, err := f.awaitDB.ForSession(ctx, f.sess.ID); err != nil || !ok || active.ID != waitID {
 				t.Fatalf("lease must stay armed while a worker is parked: ok=%v active=%+v err=%v", ok, active, err)
 			}
 			if rec, armed := f.rt.CoordinatorLoop().Waits.ActiveSleepRecord(f.sess.ID); armed && rec.Kind == loopwake.SleepHoldIdleAfterHost {
@@ -549,7 +523,7 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 			// The parked worker settles: exactly one whole-set wake wins.
 			resultIDs[c.parkedAt] = f.settleRound(workers[c.parkedAt], 1, jobIDs[c.parkedAt], "partial", true)
 			f.rt.CoordinatorLoop().Cycles.OnWorkerCycleTerminal(ctx, f.sess.ID, jobIDs[c.parkedAt])
-			if wake := f.awaitSingleWake(2 * time.Second); wake.LeaseID != wait.LeaseID || wake.Condition.Kind != "all_workers_idle" {
+			if wake := f.awaitSingleWake(2 * time.Second); wake.LeaseID != waitID || wake.Condition.Kind != "all_workers_idle" {
 				t.Fatalf("whole-set wake = %+v, want the armed lease", wake)
 			}
 			select {
@@ -561,7 +535,7 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 			for i := range c.n {
 				f.accountResult(resultIDs[i], fmt.Sprintf("acct-%d", i+1))
 			}
-			progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progress.UpdateRowSpec{ID: seeded.Rows[0].ID, State: progresstest.State("done")})
+			progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progresstest.Change{ID: seeded.Rows[0].ID, State: progresstest.State("done")})
 			dispOpen := f.guards.CheckReportEligibility(ctx, f.sess, history, "implement_investigate", []string{"update_progress"})
 			if dispOpen == nil || dispOpen.Status != promptresult.EligibilityStatusBlocked || dispOpen.PendingProgressCount != 1 || !dispOpen.HasOpenPartialOutcome {
 				t.Fatalf("an open row must block the report after the set settles partial, got %+v", dispOpen)
@@ -573,7 +547,7 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 				t.Fatalf("blocked turn installed an idle sleep: %+v", rec)
 			}
 
-			progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progress.UpdateRowSpec{ID: seeded.Rows[1].ID, State: progresstest.State("done")})
+			progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progresstest.Change{ID: seeded.Rows[1].ID, State: progresstest.State("done")})
 			dispReady := f.guards.CheckReportEligibility(ctx, f.sess, history, "implement_investigate", []string{"update_progress"})
 			if dispReady == nil || dispReady.Status != promptresult.EligibilityStatusEligible {
 				t.Fatalf("settled set with a closed plan must be eligible, got %+v", dispReady)
@@ -658,7 +632,7 @@ doneDrain:
 	}
 
 	// Contrast: a live open progress obligation must prevent idle settlement.
-	progresstest.SeedRows(t, f.progressStore, f.sess.ID, progress.RowSpec{Label: "Still open"})
+	progresstest.SeedRows(t, f.progressStore, f.sess.ID, progresstest.Item{Label: "Still open"})
 	blockedDisp := f.guards.CheckReportEligibility(ctx, f.sess, history, "implement_investigate", nil)
 	if blockedDisp == nil || blockedDisp.Status != promptresult.EligibilityStatusBlocked {
 		t.Fatalf("open progress row must block direct eligibility, got %+v", blockedDisp)
@@ -669,8 +643,8 @@ func TestContinuityReplay_ColdRestartCompactionAndGenuineHold(t *testing.T) {
 	ctx := t.Context()
 	f := newReplayFixture(t, "restart-hold")
 	seeded := progresstest.SeedRows(t, f.progressStore, f.sess.ID,
-		progress.RowSpec{Label: "Step A"},
-		progress.RowSpec{Label: "Step B"},
+		progresstest.Item{Label: "Step A"},
+		progresstest.Item{Label: "Step B"},
 	)
 	w1 := f.createWorker("rev-r", "child-r-1")
 	f.admitRound(w1, "job-r-1", "admit-r-1", api.WorkerStatusWaiting) // Parked.
@@ -689,7 +663,7 @@ func TestContinuityReplay_ColdRestartCompactionAndGenuineHold(t *testing.T) {
 		t.Fatalf("cold restart + compaction must preserve parked worker and 2 pending rows, got %+v", disp)
 	}
 
-	// Genuine human ask_user hold must park with SleepHoldPendingAsk, not idle-after-host.
+	// Genuine question to the person must park with SleepHoldPendingAsk, not idle-after-host.
 	f.pendingUserAsk = true
 	f.settlement.Begin(f.sess.ID)
 	testutil.FailErr(t, "finish turn with pending ask", f.settlement.Finish(ctx, f.sess.ID, false, true, ""))
@@ -703,7 +677,7 @@ func TestContinuityReplay_ColdRestartCompactionAndGenuineHold(t *testing.T) {
 	res := f.settleRound(w1, 1, "job-r-1", "complete", true)
 	f.accountResult(res, "acct-r-1")
 	for _, row := range seeded.Rows {
-		progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progress.UpdateRowSpec{
+		progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progresstest.Change{
 			ID: row.ID, State: progresstest.State("done"),
 		})
 	}
@@ -717,9 +691,9 @@ func TestContinuityReplay_NonReviewDocumentComparisonTransfer(t *testing.T) {
 	ctx := t.Context()
 	f := newReplayFixture(t, "doc-compare")
 	seeded := progresstest.SeedRows(t, f.progressStore, f.sess.ID,
-		progress.RowSpec{Label: "Summarize document A"},
-		progress.RowSpec{Label: "Summarize document B"},
-		progress.RowSpec{Label: "Synthesize comparison"},
+		progresstest.Item{Label: "Summarize document A"},
+		progresstest.Item{Label: "Summarize document B"},
+		progresstest.Item{Label: "Synthesize comparison"},
 	)
 	docA := f.createWorker("doc-a", "child-doc-a")
 	docB := f.createWorker("doc-b", "child-doc-b")
@@ -730,10 +704,7 @@ func TestContinuityReplay_NonReviewDocumentComparisonTransfer(t *testing.T) {
 
 	resA := f.settleRound(docA, 1, "job-doc-a", "complete", true)
 	resB := f.settleRound(docB, 1, "job-doc-b", "complete", true)
-	waitRes := f.callWaitAllWorkersIdle("wait-docs")
-	if waitRes.Status != "parked" {
-		t.Fatalf("document comparison wait = %+v, want parked while doc-c lookup is pending", waitRes)
-	}
+	f.takeUpWaitForAllWorkers("wait-docs")
 	f.settlement.Begin(f.sess.ID)
 	testutil.FailErr(t, "finish wait-docs turn", f.settlement.Finish(ctx, f.sess.ID, false, true, ""))
 
@@ -745,7 +716,7 @@ func TestContinuityReplay_NonReviewDocumentComparisonTransfer(t *testing.T) {
 	f.accountResult(resB, "acct-doc-b")
 	f.accountResult(resC, "acct-doc-c")
 	for _, row := range seeded.Rows {
-		progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progress.UpdateRowSpec{
+		progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progresstest.Change{
 			ID: row.ID, State: progresstest.State("done"),
 		})
 	}

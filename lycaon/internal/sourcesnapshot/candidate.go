@@ -33,8 +33,8 @@ func newBuildID() string {
 }
 
 // rootCandidate is one root's next generation while it converges. A survey
-// stages every admitted entry; a delta holds the covered manifest and only
-// the paths that changed since.
+// stages the entries that its base does not already record; a delta holds the
+// covered manifest and only the paths that changed since.
 type rootCandidate struct {
 	root       Root
 	scope      *sourcescope.Scope
@@ -48,6 +48,9 @@ type rootCandidate struct {
 
 	build   string
 	pending []db.InsertSourceManifestStagingParams
+	staged  bool
+	kept    *surveyBase
+	written int
 
 	base       string
 	baseLayout []manifestChunk
@@ -70,6 +73,10 @@ func (c *rootCandidate) put(ctx context.Context, s *Store, entry Entry) error {
 		c.overrides[entry.Path] = &held
 		return nil
 	}
+	if same, err := c.kept.keep(ctx, entry); err != nil || same {
+		return err
+	}
+	c.written++
 	c.pending = append(c.pending, db.InsertSourceManifestStagingParams{
 		BuildID: c.build, Path: entry.Path,
 		Sha256: entry.SHA256, GitOid: entry.GitOID, Identity: string(entry.Identity),
@@ -85,6 +92,7 @@ func (c *rootCandidate) flushStaging(ctx context.Context, s *Store) error {
 	if len(c.pending) == 0 {
 		return nil
 	}
+	c.staged = true
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -135,7 +143,13 @@ func (c *rootCandidate) dropStaged(ctx context.Context, s *Store, rel string) er
 	if err := c.flushStaging(ctx, s); err != nil {
 		return err
 	}
-	var held []string
+	held, err := c.kept.drop(ctx, rel)
+	if err != nil {
+		return err
+	}
+	if !c.staged {
+		return s.forgetPaths(ctx, c.root.Path, held)
+	}
 	exact, err := s.queries.SourceManifestStagingHoldsPath(ctx, db.SourceManifestStagingHoldsPathParams{
 		BuildID: c.build, Path: rel,
 	})
@@ -183,13 +197,17 @@ func (c *rootCandidate) manifest(ctx context.Context, s *Store) (rootManifest, e
 	if c.isDelta() {
 		out, err = builder.buildFromBase(ctx, c.baseLayout, c.overrides)
 	} else {
-		out, err = builder.buildFromStaging(ctx, c.build)
+		out, err = builder.buildFromSurvey(ctx, c.stagedEntries(s), c.kept)
 	}
 	if err != nil {
 		return rootManifest{}, err
 	}
 	c.built = &out
 	return out, nil
+}
+
+func (c *rootCandidate) stagedEntries(s *Store) *stagedEntries {
+	return &stagedEntries{store: s, build: c.build, done: !c.staged}
 }
 
 // close releases staging rows, pins, and the cache reader. It runs after
@@ -199,13 +217,13 @@ func (c *rootCandidate) close(ctx context.Context, s *Store) {
 		return
 	}
 	c.baseline.close()
-	if c.build != "" {
+	if c.staged {
 		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stagingReleaseTimeout)
 		defer cancel()
 		if err := s.releaseBuild(releaseCtx, c.build); err != nil {
 			slog.WarnContext(releaseCtx, "source snapshot staging release", "root", c.root.Path, "error", err)
 		}
-		c.build = ""
+		c.staged = false
 	}
 	c.pin.release()
 }

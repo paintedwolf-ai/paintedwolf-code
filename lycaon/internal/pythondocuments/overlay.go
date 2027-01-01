@@ -49,6 +49,9 @@ type overlayNode struct {
 	// host is where this file or folder stood when the program found it, and
 	// stays the same through every rename. Nil means the program created it.
 	host *pythonruntime.CanonicalTarget
+	// named marks a host entry that the program itself renamed or moved, not one
+	// that came along with its folder.
+	named bool
 	// materialized marks a folder whose whole content is in the overlay, so
 	// what stands at its path on the host no longer shows through.
 	materialized     bool
@@ -60,6 +63,17 @@ type overlayNode struct {
 	keptHostContent  bool
 	origin           evidence.ExternalContent
 	originTracked    bool
+}
+
+// untouched returns where a host entry stood that the program neither changed
+// nor moved by its name. It is nil for the program's own entries.
+func (n *overlayNode) untouched() *pythonruntime.CanonicalTarget {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.named || n.contentModified || n.metadataModified {
+		return nil
+	}
+	return n.host
 }
 
 func (n *overlayNode) size() int64 {
@@ -94,7 +108,9 @@ type OverlayConfig struct {
 	Roots       []RootSpec
 	CWD         string
 	Evidence    EvidenceSink
-	Now         func() time.Time
+	// ReadRules may be nil: no rule holds a file.
+	ReadRules ReadRules
+	Now       func() time.Time
 	// BlockedPaths lists guest paths blocked due to same-path collisions.
 	BlockedPaths []string
 	// SharedTempPath is the untracked shared temp directory (session scratch/.tmp)
@@ -112,6 +128,7 @@ type OverlayAdapter struct {
 	executionID string
 	store       DocumentStore
 	evidence    EvidenceSink
+	hostContent hostContent
 	now         func() time.Time
 
 	mounts  *mountTable
@@ -148,6 +165,7 @@ func NewOverlayAdapter(cfg OverlayConfig) *OverlayAdapter {
 		executionID: cfg.ExecutionID,
 		store:       cfg.Store,
 		evidence:    cfg.Evidence,
+		hostContent: hostContent{rules: cfg.ReadRules},
 		now:         now,
 		mounts:      newMountTable(cfg),
 		cwd:         cleanRelPath(cfg.CWD),

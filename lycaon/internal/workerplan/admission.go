@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/plantasks"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -328,7 +329,7 @@ func (s *Service) PreparePlannedTask(
 			return workerrecords.Worker{}, nil, false, err
 		}
 		if len(rounds) == 0 {
-			return workerrecords.Worker{}, nil, false, planReject("task", "prerequisite_worker_not_started", map[string]any{
+			return workerrecords.Worker{}, nil, false, planReject(toolcontract.ToolCommand, "prerequisite_worker_not_started", map[string]any{
 				"field": "workflow_work_id", "workflow_work_id": workID,
 				"prerequisite_worker": producer.Name, "prerequisite_work_id": producer.WorkflowWorkID,
 			})
@@ -339,7 +340,7 @@ func (s *Service) PreparePlannedTask(
 		}
 	}
 	outcome, err := s.CheckRoundAdmission(ctx, RoundAdmissionRequest{
-		Actor: actor, Tool: "task", ProjectID: projectID, Worker: w,
+		Actor: actor, Tool: toolcontract.ToolCommand, ProjectID: projectID, Worker: w,
 		ScopeMode: scopeMode, WritePaths: writePaths, AfterNames: after,
 	})
 	if err != nil {
@@ -388,8 +389,8 @@ func (s *Service) SupersedeSettledWorkflowWorkerTx(
 // worker. A worker is planned under the session's active workflow run, or
 // under none when no run is active; the active phase decides between several.
 // Refused, each with its own reason: a Blueprint worker that already ran,
-// whose next round goes through instruct_worker; a Blueprint worker planned
-// under another run, which plan_from_blueprint moves to this one; and a work
+// whose next round is started by an instruction; a Blueprint worker planned
+// under another run, which a blueprint_plans row moves to this one; and a work
 // ID that still names several workers.
 func (s *Service) findPlannedWorker(ctx context.Context, actor workerrecords.Actor, workID string) (workerrecords.Worker, bool, error) {
 	if workID == "" {
@@ -414,7 +415,7 @@ func (s *Service) findPlannedWorker(ctx context.Context, actor workerrecords.Act
 		} else {
 			data["workers"] = names
 		}
-		return workerrecords.Worker{}, false, planReject("task", reason, data)
+		return workerrecords.Worker{}, false, planReject(toolcontract.ToolCommand, reason, data)
 	}
 	var candidates, elsewhere []workerrecords.Worker
 	for _, w := range workers {

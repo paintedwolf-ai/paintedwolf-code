@@ -59,6 +59,9 @@ type SurveyOptions struct {
 	OnReadError func(rel string, err error) error
 	// OnBoundary reports scope, budget, and unreadable-directory boundaries.
 	OnBoundary func(SurveyBoundary)
+	// OnDirDone follows the last look at a directory the walk opened: its listing
+	// was read and everything below it was visited, or the walk gave up.
+	OnDirDone func(rel, abs string)
 	// A nil Scope imposes no additional admission rules.
 	Scope SurveyScope
 }
@@ -183,6 +186,9 @@ func (w *surveyWalker) boundary(rel string, reason BoundaryReason, detail string
 // walkDir lists one directory and descends into the children that survive.
 // depth is the directory's own depth; the root is 0.
 func (w *surveyWalker) walkDir(rel, abs string, depth int) error {
+	if w.opts.OnDirDone != nil {
+		defer w.opts.OnDirDone(rel, abs)
+	}
 	if w.opts.Stream {
 		return w.walkStreamingDir(rel, abs, depth)
 	}

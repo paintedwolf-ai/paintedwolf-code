@@ -1,0 +1,20 @@
+emit: banner
+category: informational
+severity: info
+message: >-
+  Saving the download to {{ paintedwolf.path }} stopped partway: {{ paintedwolf.detail }}
+cause: >-
+  The volume cannot put a finished file in place in one step, so the content was written at its final name, and that failed.
+why: >-
+  The file was not removed, because another program may have written to it in the meantime.
+fix: >-
+  Do not use the file as the download. Resolve what stopped it, then capture the page again; the download gets a new name beside it.
+instead: >-
+  Tell the user where the incomplete file is and why it was not finished.
+scenarios:
+- id: stopped
+  vars:
+    path: /project/saved/report.txt
+    detail: '/project/saved/report.txt was left incomplete: no space left on device'
+    tool: capture_page
+id: CAPTURE_DOWNLOAD_INCOMPLETE

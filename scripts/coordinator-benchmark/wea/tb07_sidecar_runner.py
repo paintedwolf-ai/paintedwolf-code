@@ -29,6 +29,7 @@ from typing import Any
 BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
+import plan_rows
 from capture_storage import config_directory, ledger_path
 from vocab_catalog import approval_grant_scopes, session_settled_statuses
 SETTLED_SESSION_STATUSES = session_settled_statuses()
@@ -327,7 +328,7 @@ def _call_with_checkpoint_inspect(
 
 
 def _initialize_progress(app: Any, session_id: str, label: str) -> None:
-    _, result, _ = _send_tool_call(app, session_id, "update_progress", {"replace": [{"label": label}]})
+    _, result, _ = _send_tool_call(app, session_id, "command", plan_rows.add(label))
     if result.get("outcome") != "completed":
         reason = _extract_refusal_code(result) or result.get("outcome")
         raise RuntimeError(f"TB07 could not write approval scenario progress: {reason}")

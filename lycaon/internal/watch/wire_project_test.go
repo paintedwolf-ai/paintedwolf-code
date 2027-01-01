@@ -139,14 +139,7 @@ func TestWireProjectGateSelectorsAndNilGate(t *testing.T) {
 func TestWatchAdmissionRejectsUnknownAndInappropriateKinds(t *testing.T) {
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 
-	// 1. Live watch condition admission rejects unknown kinds and wait-only watch_match.
-	for _, bad := range []string{"", "unknown_kind", "watch_match"} {
-		if _, err := parseSingleWatchCondition(t.Context(), "conditions[0]", bad, map[string]any{"kind": bad}, now, now.Add(time.Hour), ToolDeps{}, "sess-1"); err == nil {
-			t.Fatalf("parseSingleWatchCondition(%q) succeeded, want rejection", bad)
-		}
-	}
-
-	// 2. Standing watch condition admission rejects unknown kinds and every non-standing WatchConditionKind.
+	// Standing watch condition admission rejects unknown kinds and every non-standing WatchConditionKind.
 	for _, bad := range append(wire.AllWatchConditionKindValues(), wire.WatchConditionKind(""), wire.WatchConditionKind("unknown_standing_kind")) {
 		if watchkind.Is(string(bad), watchkind.IsStanding) {
 			continue

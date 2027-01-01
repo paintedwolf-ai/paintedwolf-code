@@ -47,6 +47,9 @@ func OwnedSockets(ctx context.Context, id ID) ([]SocketObservation, error) {
 		}
 		sockets, err := SocketsOf(pid)
 		if err != nil {
+			if !identity.Current() {
+				continue // It ended meanwhile and holds nothing.
+			}
 			return nil, fmt.Errorf("observe lineage socket holder: %w", err)
 		}
 		// A second inherited-descriptor walk brackets socket observation. A holder

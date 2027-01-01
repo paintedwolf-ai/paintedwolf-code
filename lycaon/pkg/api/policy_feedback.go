@@ -28,21 +28,31 @@ func isPolicyFeedbackMessage(msg Message) bool {
 const PolicyFeedbackRetainNextTurn = "next_turn"
 
 type policyFeedbackMeta struct {
+	Code   string `json:"code"`
 	Retain string `json:"retain"`
 }
 
-func retainsPolicyFeedbackForNextTurn(msg Message) bool {
+// PolicyFeedbackTells reports whether msg is a policy feedback row with an
+// entry for code.
+func PolicyFeedbackTells(msg Message, code string) bool {
+	return code != "" && isPolicyFeedbackMessage(msg) && policyFeedbackHas(msg, func(meta policyFeedbackMeta) bool { return meta.Code == code })
+}
+
+func policyFeedbackHas(msg Message, match func(policyFeedbackMeta) bool) bool {
 	for _, part := range msg.ContentParts {
 		if part.Source != ContentSourcePolicyFeedback {
 			continue
 		}
 		var meta policyFeedbackMeta
-		if json.Unmarshal([]byte(part.Content), &meta) == nil &&
-			meta.Retain == PolicyFeedbackRetainNextTurn {
+		if json.Unmarshal([]byte(part.Content), &meta) == nil && match(meta) {
 			return true
 		}
 	}
 	return false
+}
+
+func retainsPolicyFeedbackForNextTurn(msg Message) bool {
+	return policyFeedbackHas(msg, func(meta policyFeedbackMeta) bool { return meta.Retain == PolicyFeedbackRetainNextTurn })
 }
 
 func isConsumedPolicyFeedback(msg Message, idx, lastFinalAssistant, lastBoundary int) bool {

@@ -1,8 +1,8 @@
 {% if root_count == 0 %}
-No folder is attached. File and shell tools stay off until the user attaches one (Folders button); chat{% if web_search_enabled %} and web research{% endif %} still work.
+No folder is attached. Until the user attaches one (Folders button), you can't use files or run programs.{% if records_database %} `command` only reaches the session records.{% endif %} Chat{% if web_search_enabled %} and web research{% endif %} still work.
 {% else %}
 Workspace folders
-{% include "partials/workspace-folders.md" with folders=workspace_roots %}{% if session_scratch_dir %}  • $scratch (scratch)
+{% include "partials/workspace-folders.md" with folders=workspace_roots %}{% if session_scratch_dir %}  • $scratch (scratch){% if python_scratch %} · Python `os.environ[{{ python_scratch }}]`{% endif %}
 {% endif %}{% if workspace_roots_omitted_count > 0 %}
 Additional folders omitted from this prompt view: {{ workspace_roots_omitted_count }}; use the workspace tools for the complete set.
 {% endif %}

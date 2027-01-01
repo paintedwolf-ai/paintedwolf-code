@@ -28,8 +28,8 @@ func TestWorkerAssignmentCarriesInventoryIndependentlyOfTheBrief(t *testing.T) {
 		ScanInventory: inventory,
 	})
 	testutil.FailErr(t, "render inventory assignment", err)
-	if !strings.Contains(out, inventory) || !strings.Contains(out, "scan_query") {
-		t.Fatalf("independent inventory or continuation tool missing: %s", out)
+	if !strings.Contains(out, inventory) || !strings.Contains(out, "scan_groups") {
+		t.Fatalf("independent inventory or continuation query missing: %s", out)
 	}
 }
 
@@ -99,7 +99,7 @@ func TestWorkerAssignmentPagesLargeSubjects(t *testing.T) {
 	data := BuildWorkerTaskAssignmentData(t.Context(), WorkerTaskAssignmentInput{CoverageAssignment: &binding})
 	var page reviewcoverage.BindingPage
 	testutil.FailErr(t, "decode paged prompt context", json.Unmarshal([]byte(data.CoverageAssignment), &page))
-	if page.ID != "job" || page.NextCursor != "50" || len(page.Subject.Facts.Obligations) != 50 || page.Subject.Facts.Revision != "retained" {
+	if page.ID != "job" || page.MoreFacts != 1 || len(page.Subject.Facts.Obligations) != 50 || page.Subject.Facts.Revision != "retained" {
 		t.Fatalf("invalid paged context: %+v", page)
 	}
 	if len(binding.Subject.Facts.Obligations) != 51 {

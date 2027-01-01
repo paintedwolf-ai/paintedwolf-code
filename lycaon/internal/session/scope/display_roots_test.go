@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -112,5 +113,27 @@ func TestBoundWorktreeReadFailurePreservesTheBinding(t *testing.T) {
 	row.WorktreePath = filepath.Join(row.WorktreePath, "removed")
 	if err := svc.CheckReady(t.Context(), sess.ID); !errors.Is(err, ErrWorktreeStale) || !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing checkout: %v", err)
+	}
+}
+
+// A recorded change outside every folder keeps its host path only when the
+// roots it is shown against hold the namespace it was recorded in.
+func TestHistoryRootsHoldTheOutsideNamespace(t *testing.T) {
+	folder := t.TempDir()
+	projects := fakeProjects{
+		"with":    {ID: "with", Roots: []project.Root{{ID: "r1", ProjectID: "with", Path: folder, IsPrimary: true}}, Outside: project.Root{ID: "beyond", ProjectID: "with"}},
+		"without": {ID: "without", Roots: []project.Root{{ID: "r1", ProjectID: "without", Path: folder, IsPrimary: true}}},
+	}
+	svc := New(fakeScopeStore{})
+	svc.SetProjects(projects)
+	for name, want := range map[string]string{"with": "/srv/a.conf", "without": "srv/a.conf"} {
+		roots, err := svc.HistoryRoots(t.Context(), &api.Session{ID: "s1", ProjectID: name})
+		testutil.FailErr(t, "read history roots", err)
+		if got := projectroot.DisplayPath(roots, "", "beyond", "srv/a.conf"); got != want {
+			t.Errorf("%s the namespace: shown as %q, want %q", name, got, want)
+		}
+		if got := projectroot.DisplayPath(roots, "", "r1", "a.go"); got != "a.go" {
+			t.Errorf("%s the namespace: folder file shown as %q", name, got)
+		}
 	}
 }

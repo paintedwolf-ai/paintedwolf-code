@@ -147,59 +147,59 @@ func TestAPlaceAndTheCallsRelationNameOneDeclaration(t *testing.T) {
 	t.Parallel()
 	resolved := map[string]int{}
 	var mu sync.Mutex
-	t.Run("languages", func(t *testing.T) {
-		for name, fx := range referenceFixtures(t) {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				cache := graph.NewCacheWithBudget(nil)
-				defer func() { testutil.FailErr(t, "close cache", cache.Close()) }()
-				src := graph.NewSourceWithBudget(cache, fx.files, New(), nil)
-				defer func() { testutil.FailErr(t, "close source", src.Close()) }()
-				snap, err := src.Load(t.Context(), []string{"calls", "refs", "definitions", "nodes", "call_candidates"})
-				testutil.FailErr(t, "load calls", err)
-				declared := map[string]graph.Declared{}
-				cols := schemaCols(t, "nodes")
-				kinds := map[string]string{}
-				defs := schemaCols(t, "definitions")
-				for _, row := range snap.Tables["definitions"] {
-					kinds[reqString(t, row, defs, "id")] = reqString(t, row, defs, "kind")
-				}
-				for _, row := range snap.Tables["nodes"] {
-					id := reqString(t, row, cols, "id")
-					path := reqString(t, row, cols, "path")
-					declared[id] = graph.Declared{Path: path, Text: fx.files[path], Name: optString(t, row, cols, "name"), Kind: kinds[id],
-						Start: int(reqInt64(t, row, cols, "start_byte")), End: int(reqInt64(t, row, cols, "end_byte")),
-						Line: int(reqInt64(t, row, cols, "line")), Column: int(reqInt64(t, row, cols, "col"))}
-				}
-				want := map[string][]graph.Declared{}
-				cols = schemaCols(t, "calls")
-				for _, row := range snap.Tables["calls"] {
-					id := reqString(t, row, cols, "site_id")
-					want[id] = []graph.Declared{declared[reqString(t, row, cols, "callee_id")]}
-				}
-				for _, place := range placesOf(t, fx.files, snap, fx.caller) {
-					one, proven := want[place.site]
-					for view, got := range map[string][]graph.Declared{
-						"every file listed": refers(t, fx.files, place.Place),
-						"files named first": refers(t, newNearView(fx.files), place.Place),
-					} {
-						if proven && !slices.Equal(got, one) {
-							t.Errorf("%s: %+v refers to %+v, and calls says %+v", view, place.Place, got, one)
-						}
-					}
-					if proven {
-						mu.Lock()
-						resolved[filekind.LanguageForPath(fx.caller)]++
-						mu.Unlock()
-					}
-				}
-			})
+	t.Cleanup(func() {
+		for _, lang := range filekind.SupportedLanguages() {
+			if resolved[lang] == 0 && grammar.Calls[lang] != "" && callDifferences[lang] == "" {
+				t.Errorf("no resolved call of %s was asked for by its place", lang)
+			}
 		}
 	})
-	for _, lang := range filekind.SupportedLanguages() {
-		if resolved[lang] == 0 && grammar.Calls[lang] != "" && callDifferences[lang] == "" {
-			t.Errorf("no resolved call of %s was asked for by its place", lang)
-		}
+	for name, fx := range referenceFixtures(t) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cache := graph.NewCacheWithBudget(nil)
+			defer func() { testutil.FailErr(t, "close cache", cache.Close()) }()
+			src := graph.NewSourceWithBudget(cache, fx.files, New(), nil)
+			defer func() { testutil.FailErr(t, "close source", src.Close()) }()
+			snap, err := src.Load(t.Context(), []string{"calls", "refs", "definitions", "nodes", "call_candidates"})
+			testutil.FailErr(t, "load calls", err)
+			declared := map[string]graph.Declared{}
+			cols := schemaCols(t, "nodes")
+			kinds := map[string]string{}
+			defs := schemaCols(t, "definitions")
+			for _, row := range snap.Tables["definitions"] {
+				kinds[reqString(t, row, defs, "id")] = reqString(t, row, defs, "kind")
+			}
+			for _, row := range snap.Tables["nodes"] {
+				id := reqString(t, row, cols, "id")
+				path := reqString(t, row, cols, "path")
+				declared[id] = graph.Declared{Path: path, Text: fx.files[path], Name: optString(t, row, cols, "name"), Kind: kinds[id],
+					Start: int(reqInt64(t, row, cols, "start_byte")), End: int(reqInt64(t, row, cols, "end_byte")),
+					Line: int(reqInt64(t, row, cols, "line")), Column: int(reqInt64(t, row, cols, "col"))}
+			}
+			want := map[string][]graph.Declared{}
+			cols = schemaCols(t, "calls")
+			for _, row := range snap.Tables["calls"] {
+				id := reqString(t, row, cols, "site_id")
+				want[id] = []graph.Declared{declared[reqString(t, row, cols, "callee_id")]}
+			}
+			for _, place := range placesOf(t, fx.files, snap, fx.caller) {
+				one, proven := want[place.site]
+				for view, got := range map[string][]graph.Declared{
+					"every file listed": refers(t, fx.files, place.Place),
+					"files named first": refers(t, newNearView(fx.files), place.Place),
+				} {
+					if proven && !slices.Equal(got, one) {
+						t.Errorf("%s: %+v refers to %+v, and calls says %+v", view, place.Place, got, one)
+					}
+				}
+				if proven {
+					mu.Lock()
+					resolved[filekind.LanguageForPath(fx.caller)]++
+					mu.Unlock()
+				}
+			}
+		})
 	}
 }
 
@@ -212,6 +212,7 @@ func TestAnImportedNameRefersToItsMember(t *testing.T) {
 			continue
 		}
 		t.Run(form.Lang, func(t *testing.T) {
+			t.Parallel()
 			w := workspace(form.Files())
 			// The import comes before every use.
 			at := -1
@@ -271,6 +272,7 @@ func TestADocumentReferenceNamesItsTarget(t *testing.T) {
 		"proto": {workspace{"a.proto": "syntax = \"proto3\";\nmessage A {}\n", "b.proto": "syntax = \"proto3\";\nimport \"a.proto\";\nmessage B { A a = 1; }\n"}, graph.Place{Path: "b.proto", Line: 3, Column: 13}, "a.proto", 2},
 	} {
 		t.Run(lang, func(t *testing.T) {
+			t.Parallel()
 			got := refers(t, newNearView(fx.files), fx.at)
 			if len(got) != 1 || got[0].Path != fx.target || got[0].Line != fx.line {
 				t.Fatalf("got %+v", got)

@@ -43,6 +43,8 @@ const (
 	StateReady             State = "ready"
 	StateCleared           State = "cleared"
 	StateGone              State = "gone"
+	// StateNone is a worker that has no copy of the project.
+	StateNone State = "none"
 )
 
 // Root describes one captured root in a worker workspace descriptor.
@@ -76,6 +78,14 @@ type Descriptor struct {
 // type, else a short form of its key.
 func (d Descriptor) Label() string {
 	return workeridentity.DisplayLabel(d.WorkerName, d.AgentType, d.WorkspaceKey)
+}
+
+// WithoutCopy describes the same worker with no copy of the project.
+func (d Descriptor) WithoutCopy() Descriptor {
+	return Descriptor{
+		WorkspaceKey: d.WorkspaceKey, WorkerRecordID: d.WorkerRecordID, WorkerName: d.WorkerName, AgentType: d.AgentType,
+		Brief: d.Brief, State: StateNone, ChildSessionID: d.ChildSessionID,
+	}
 }
 
 // SessionReader loads session metadata for membership validation.
@@ -254,11 +264,69 @@ func (s *Service) Descriptors(ctx context.Context, person people.Person, project
 	return out, nil
 }
 
+// Workers returns every worker of the session family, including those that work
+// without a copy of the project, which have StateNone.
+func (s *Service) Workers(ctx context.Context, person people.Person, projectID, sessionID string) ([]Descriptor, error) {
+	groups, err := s.familyWorkers(ctx, person, projectID, sessionID)
+	if err != nil {
+		return nil, &Fault{Kind: FaultUnavailable, Message: "worker workspace unavailable", Cause: err}
+	}
+	out := make([]Descriptor, 0, len(groups))
+	for _, g := range groups {
+		if len(g.lanes) == 0 {
+			out = append(out, g.withoutCopy(strings.TrimSpace(projectID)))
+			continue
+		}
+		b, err := s.buildLaneBinding(ctx, strings.TrimSpace(projectID), g.workerRecordID, g.lanes)
+		if err != nil {
+			return nil, &Fault{Kind: FaultUnavailable, Message: "worker workspace unavailable", Cause: err}
+		}
+		out = append(out, b.descriptor)
+	}
+	return out, nil
+}
+
+// familyWorker is one worker's jobs. Its lanes are the jobs that wrote in the
+// worker's own copy of the project.
+type familyWorker struct {
+	workerRecordID string
+	tasks, lanes   []wire.WorkerTask
+}
+
+func (w *familyWorker) withoutCopy(projectID string) Descriptor {
+	sortRounds(w.tasks)
+	latest := w.tasks[len(w.tasks)-1]
+	return Descriptor{
+		WorkspaceKey: workeridentity.WorkspaceKey(projectID, w.workerRecordID, latest.ID), WorkerRecordID: w.workerRecordID,
+		WorkerName: strings.TrimSpace(latest.WorkerName), AgentType: strings.TrimSpace(latest.AgentType), Brief: strings.TrimSpace(latest.Brief),
+		ChildSessionID: strings.TrimSpace(latest.ChildSessionID),
+	}.WithoutCopy()
+}
+
 func isNotFoundErr(err error) bool {
 	return errors.Is(err, store.ErrSessionNotFound) || errors.Is(err, sql.ErrNoRows)
 }
 
 func (s *Service) familyBindings(ctx context.Context, person people.Person, projectID, sessionID string) ([]laneBinding, error) {
+	groups, err := s.familyWorkers(ctx, person, projectID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	bindings := make([]laneBinding, 0, len(groups))
+	for _, g := range groups {
+		if len(g.lanes) == 0 {
+			continue
+		}
+		b, err := s.buildLaneBinding(ctx, strings.TrimSpace(projectID), g.workerRecordID, g.lanes)
+		if err != nil {
+			return nil, err
+		}
+		bindings = append(bindings, b)
+	}
+	return bindings, nil
+}
+
+func (s *Service) familyWorkers(ctx context.Context, person people.Person, projectID, sessionID string) ([]*familyWorker, error) {
 	projectID = strings.TrimSpace(projectID)
 	sessionID = strings.TrimSpace(sessionID)
 	if s == nil || s.sessions == nil || s.tasks == nil || projectID == "" || sessionID == "" {
@@ -347,12 +415,7 @@ func (s *Service) familyBindings(ctx context.Context, person people.Person, proj
 	s.familyLookups.Add(1)
 	s.familyJobsRead.Add(int64(len(tasks)))
 
-	type laneGroup struct {
-		groupKey       string
-		workerRecordID string
-		tasks          []wire.WorkerTask
-	}
-	groupsByKey := make(map[string]*laneGroup)
+	groupsByKey := make(map[string]*familyWorker)
 	var groupOrder []string
 
 	for _, task := range tasks {
@@ -362,9 +425,6 @@ func (s *Service) familyBindings(ctx context.Context, person people.Person, proj
 		if !familyIDs[strings.TrimSpace(task.ParentSessionID)] {
 			continue
 		}
-		if !isPrivateWorkingLane(&task) {
-			continue
-		}
 		recID := strings.TrimSpace(task.WorkerRecordID)
 		gk := recID
 		if gk == "" {
@@ -372,24 +432,22 @@ func (s *Service) familyBindings(ctx context.Context, person people.Person, proj
 		}
 		g, exists := groupsByKey[gk]
 		if !exists {
-			g = &laneGroup{groupKey: gk, workerRecordID: recID}
+			g = &familyWorker{workerRecordID: recID}
 			groupsByKey[gk] = g
 			groupOrder = append(groupOrder, gk)
 		}
 		g.tasks = append(g.tasks, task)
+		if isPrivateWorkingLane(&task) {
+			g.lanes = append(g.lanes, task)
+		}
 	}
 
 	sort.Strings(groupOrder)
-	bindings := make([]laneBinding, 0, len(groupOrder))
+	groups := make([]*familyWorker, 0, len(groupOrder))
 	for _, gk := range groupOrder {
-		g := groupsByKey[gk]
-		b, bErr := s.buildLaneBinding(ctx, projectID, g.workerRecordID, g.tasks)
-		if bErr != nil {
-			return nil, bErr
-		}
-		bindings = append(bindings, b)
+		groups = append(groups, groupsByKey[gk])
 	}
-	return bindings, nil
+	return groups, nil
 }
 
 func (s *Service) resolveRootSessionID(ctx context.Context, sess *wire.Session) (string, error) {
@@ -414,9 +472,9 @@ func (s *Service) resolveRootSessionID(ctx context.Context, sess *wire.Session) 
 	return sess.ID, nil
 }
 
-// isPrivateWorkingLane reports whether task belongs to a write-scoped private
-// working lane listed in Files. Reviewers, project-reading jobs, and isolated
-// read-only jobs are excluded.
+// isPrivateWorkingLane reports whether task wrote in its worker's own copy of
+// the project. Reviewers, project-reading jobs, and isolated read-only jobs are
+// excluded.
 func isPrivateWorkingLane(task *wire.WorkerTask) bool {
 	if workerrecords.WorkspaceKindOf(task) != wire.WorkerWorkspaceKindOwnFolder {
 		return false
@@ -424,12 +482,8 @@ func isPrivateWorkingLane(task *wire.WorkerTask) bool {
 	return task.EffectiveScope().IsWrite()
 }
 
-func (s *Service) buildLaneBinding(
-	ctx context.Context,
-	projectID, workerRecordID string,
-	tasks []wire.WorkerTask,
-) (laneBinding, error) {
-	// Order tasks oldest to newest by round / CreatedAt / ID so tasks[len-1] is latest.
+// sortRounds orders a worker's jobs oldest first.
+func sortRounds(tasks []wire.WorkerTask) {
 	sort.Slice(tasks, func(i, j int) bool {
 		if tasks[i].Round != tasks[j].Round {
 			return tasks[i].Round < tasks[j].Round
@@ -439,6 +493,14 @@ func (s *Service) buildLaneBinding(
 		}
 		return tasks[i].ID < tasks[j].ID
 	})
+}
+
+func (s *Service) buildLaneBinding(
+	ctx context.Context,
+	projectID, workerRecordID string,
+	tasks []wire.WorkerTask,
+) (laneBinding, error) {
+	sortRounds(tasks)
 	latest := tasks[len(tasks)-1]
 	bindingTask := &latest
 	branchRoot := strings.TrimSpace(latest.WorkspaceRoot)

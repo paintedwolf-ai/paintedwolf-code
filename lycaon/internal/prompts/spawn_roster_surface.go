@@ -31,8 +31,6 @@ type SpawnAgentView struct {
 	Delegates bool
 	// SurfaceVariable reports whether the active surface supplies its tools.
 	SurfaceVariable bool
-	// CheckIns are the agent's tools that reach the coordinator.
-	CheckIns []CheckIn
 }
 
 // SpawnRosterData is the coordinator's effective spawn roster.
@@ -146,8 +144,7 @@ func spawnAgentView(
 		CanEdit:      ToolProfileMutationCapable(prof),
 		CanCommand:   prof.Tools["command"],
 		RunsPrograms: command.externalExec,
-		ReadsProject: len(orderedEnabledTools(surveyToolDisplayOrder, prof.Tools)) > 0,
-		CheckIns:     CheckIns(enabled),
+		ReadsProject: commandReachesProject(prof) && len(orderedEnabledTools(surveyToolDisplayOrder, prof.Tools)) > 0,
 	}, nil
 }
 
@@ -175,7 +172,7 @@ func surfaceVariableAgentView(agent agentdef.Profile, toolProfile string, surfac
 		CanCommand:      set["command"],
 		RunsPrograms:    commandEffectFlags(set["command"], surface.CommandEffects).externalExec,
 		ReadsProject:    len(orderedEnabledTools(surveyToolDisplayOrder, set)) > 0,
-		Delegates:       set["task"] || set["instruct_worker"],
+		Delegates:       set["command"],
 		SurfaceVariable: true,
 	}
 }
@@ -250,6 +247,5 @@ func spawnAgentTemplateVars(a SpawnAgentView) map[string]any {
 		"reads_project":    a.ReadsProject,
 		"delegates":        a.Delegates,
 		"surface_variable": a.SurfaceVariable,
-		"check_ins":        CheckInVars(a.CheckIns),
 	}
 }
