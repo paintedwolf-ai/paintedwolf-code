@@ -566,6 +566,13 @@ var waitConditionLabels = map[string]string{
 	"all_workers_idle":        "Waiting for workers",
 	"next_worker_done":        "Waiting for workers",
 }
+
+const (
+	programWaitJob     = "Waiting for a command to finish"
+	programWaitRecords = "Waiting for a change in"
+	programWaitTime    = "Waiting for a set time"
+)
+
 var retiredPresentedAs = map[string]string{
 	"command_stop":                "command",
 	"decline_worker_budget":       "command",
@@ -682,9 +689,3 @@ var previewTitleKeys = map[string][]string{
 func PreviewTitleKeys(name string) []string {
 	return slices.Clone(previewTitleKeys[strings.ToLower(strings.TrimSpace(name))])
 }
-
-const (
-	programWaitJob     = "Waiting for a command to finish"
-	programWaitRecords = "Waiting for a change in"
-	programWaitTime    = "Waiting for a set time"
-)
