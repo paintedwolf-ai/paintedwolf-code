@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/boot"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/captureprojection"
-	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
@@ -248,18 +247,12 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	guards := b.sessions.Manager.Coordinator.Guards
 	guard := worker.RowGuard{
 		Start: func(ctx context.Context, sessionID string, args map[string]any, earlier []wire.WorkerTask) error {
-			if err := b.sessions.Manager.Catalog.ViewForSessionID(ctx, sessionID).ValidateRow(catalogview.WorkerShape, args); err != nil {
-				return err
-			}
 			return guards.BeforeWorkerRow(ctx, sessionID, args, earlier)
 		},
 		Instruct: guards.BeforeInstructionRow,
 		Rules:    guards.BeforeRow,
 	}
 	decided := &worker.ResultDecisionRows{Store: b.storage.Sessions.ResultDecisions, Merge: workerMergeSvc, Results: workerOps}
-	decided.Shape = func(ctx context.Context, sessionID string, columns map[string]any) error {
-		return b.sessions.Manager.Catalog.ViewForSessionID(ctx, sessionID).ValidateRow(catalogview.LandingShape, columns)
-	}
 	rows := worker.NewWorkerRows(starts, stops, b.workerRuntime.Queue, rounds, guard)
 	rows.OnStart(b.sessions.Manager.Coordinator.Batch.TaskEnqueued)
 	b.workerRuntime.Rows = rows

@@ -1,0 +1,18 @@
+description: The form of the JSON columns of a planned leg.
+path_arguments: []
+schema:
+  type: object
+  properties:
+    done_when:
+      description: Completion criteria.
+      type: array
+      items: {type: string}
+    scope:
+      description: Mode and focus paths.
+      type: object
+      additionalProperties: false
+      properties:
+        mode: {type: string, enum: [read]}
+        paths:
+          type: array
+          items: {type: string}

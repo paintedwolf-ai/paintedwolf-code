@@ -1,0 +1,8 @@
+description: The form of the JSON columns of a workflow composition.
+path_arguments: []
+schema:
+  type: object
+  properties:
+    params:
+      description: Values for the parameters of the template. The template names them.
+      type: object

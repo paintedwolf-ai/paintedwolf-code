@@ -1,0 +1,9 @@
+description: The form of the JSON columns of a note.
+path_arguments: []
+schema:
+  type: object
+  properties:
+    reply_to:
+      description: Sequence numbers of the messages that the note answers.
+      type: array
+      items: {type: integer, minimum: 1}

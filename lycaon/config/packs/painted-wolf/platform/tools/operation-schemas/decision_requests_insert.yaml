@@ -1,0 +1,13 @@
+description: The form of the JSON columns of a question to the coordinator.
+path_arguments: []
+schema:
+  type: object
+  properties:
+    options:
+      anyOf:
+        - {type: array, minItems: 2, items: {type: string}}
+        - {type: array, maxItems: 0, items: {type: string}}
+    artifacts:
+      description: Images that the question is about.
+      type: array
+      items: {type: string}
