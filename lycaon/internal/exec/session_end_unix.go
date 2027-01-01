@@ -316,7 +316,8 @@ func (e *sessionEnd) signal(inc osprocess.Incarnation, sig syscall.Signal) {
 	}
 	if sig == syscall.SIGTERM {
 		e.asked = appendIncarnation(e.asked, inc)
-	} else if sig == syscall.SIGKILL {
+	}
+	if sig == syscall.SIGKILL {
 		e.killed = appendIncarnation(e.killed, inc)
 	}
 }
