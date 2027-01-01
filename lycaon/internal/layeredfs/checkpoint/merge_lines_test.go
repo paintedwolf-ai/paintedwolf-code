@@ -67,7 +67,7 @@ func generateMerge(random *rand.Rand, parts, longest int, sharedEdits bool) merg
 
 func mergeLines(base, target, worker []string) (string, bool) {
 	join := func(lines []string) []byte { return []byte(strings.Join(lines, "")) }
-	merged, clean := ThreeWayMergeLines(join(base), join(target), join(worker))
+	merged, _, clean := MergeLines(join(base), join(target), join(worker))
 	return string(merged), clean
 }
 
@@ -402,11 +402,11 @@ func TestResolveLineRangesOpenSectionAfterWorkerDeletionAndInsertion(t *testing.
 func TestTwoChangesOfABinaryFileConflict(t *testing.T) {
 	base := []byte("\x00head\nmiddle\nlast\n")
 	target, worker := []byte("\x00HEAD\nmiddle\nlast\n"), []byte("\x00head\nmiddle\nLAST\n")
-	if merged, clean := ThreeWayMergeLines(base, target, worker); clean {
+	if merged, _, clean := MergeLines(base, target, worker); clean {
 		t.Fatalf("joined two binary versions to %q", merged)
 	}
 	for _, sides := range [][3][]byte{{base, base, worker}, {base, worker, base}, {base, worker, worker}} {
-		if merged, clean := ThreeWayMergeLines(sides[0], sides[1], sides[2]); !clean || string(merged) != string(worker) {
+		if merged, _, clean := MergeLines(sides[0], sides[1], sides[2]); !clean || string(merged) != string(worker) {
 			t.Fatalf("one change gives %q (clean %v), want the changed version", merged, clean)
 		}
 	}

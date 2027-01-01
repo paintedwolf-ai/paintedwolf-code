@@ -88,8 +88,7 @@ func (pr *Promoter) evaluateEntry(
 	cur TargetObservation,
 ) (PlannedChange, *PromotionConflict, bool, error) {
 	if len(entry.CandidateBases) > 0 {
-		conf, err := pr.evaluateAmbiguousCandidates(entry, cur)
-		return PlannedChange{}, conf, false, err
+		return PlannedChange{}, severalBasesConflict(entry, cur), false, nil
 	}
 	if entry.Base.Kind == "" {
 		return PlannedChange{}, newConflict(entry, cur, ConflictMissingExactBase, CauseNoBase), false, nil
@@ -112,40 +111,10 @@ func (pr *Promoter) evaluateEntry(
 	}
 }
 
-func (pr *Promoter) evaluateAmbiguousCandidates(
-	entry ManifestEntry,
-	cur TargetObservation,
-) (*PromotionConflict, error) {
+func severalBasesConflict(entry ManifestEntry, cur TargetObservation) *PromotionConflict {
 	conf := newConflict(entry, cur, ConflictAmbiguousBase, CauseSeveralBases)
 	conf.CandidateBases = append([]layeredfs.BaseCapture(nil), entry.CandidateBases...)
-	var final []string
-	if !entry.Deleted && entry.Kind == layeredfs.EntryRegular && entry.Final.SHA256 != "" {
-		final = []string{entry.Final.SHA256}
-	}
-	versions, err := pr.mergeInputs(cur, final...)
-	if errors.Is(err, textfile.ErrRawTooLarge) {
-		return conf, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var workerBytes []byte
-	if len(versions) > 1 {
-		workerBytes = versions[1]
-	}
-	for _, cand := range entry.CandidateBases {
-		if cand.Kind != layeredfs.EntryRegular || cand.SHA256 == "" {
-			continue
-		}
-		baseBytes, err := pr.cfg.Store.ReadBlobLimited(cand.SHA256, MaxMergeBytes)
-		if err != nil {
-			continue
-		}
-		if merged, ok := ThreeWayMergeLines(baseBytes, versions[0], workerBytes); ok && !containsBytesSlice(conf.AmbiguousOutputs, merged) {
-			conf.AmbiguousOutputs = append(conf.AmbiguousOutputs, merged)
-		}
-	}
-	return conf, nil
+	return conf
 }
 
 func (pr *Promoter) evaluateDeletion(
@@ -305,14 +274,14 @@ func (pr *Promoter) evaluateRegular(
 		}, nil, false, nil
 	}
 
-	versions, err := pr.mergeInputs(cur, entry.Base.SHA256, entry.Final.SHA256)
+	base, project, worker, err := pr.mergeInputs(cur, entry)
 	if errors.Is(err, textfile.ErrRawTooLarge) {
 		return PlannedChange{}, newConflict(entry, cur, ConflictContentOverlap, CauseBothChanged), false, nil
 	}
 	if err != nil {
 		return PlannedChange{}, nil, false, err
 	}
-	mergedBytes, sections, cause := MergeVersions(versions[1], versions[0], versions[2])
+	mergedBytes, sections, cause := MergeVersions(base, project, worker)
 	if cause != "" {
 		conflict := newConflict(entry, cur, ConflictContentOverlap, cause)
 		conflict.Sections = sections
@@ -329,27 +298,19 @@ func (pr *Promoter) evaluateRegular(
 	}, nil, true, nil
 }
 
-// mergeInputs reads the project's file and then the named blobs, each within MaxMergeBytes.
-func (pr *Promoter) mergeInputs(cur TargetObservation, blobs ...string) ([][]byte, error) {
-	var project []byte
-	if cur.Kind == layeredfs.EntryRegular {
-		if cur.Size > MaxMergeBytes {
-			return nil, textfile.ErrRawTooLarge
-		}
-		var err error
-		if project, err = pr.targets.readObservedTarget(cur); err != nil {
-			return nil, err
-		}
+// mergeInputs reads the three versions to join, each within MaxMergeBytes.
+func (pr *Promoter) mergeInputs(cur TargetObservation, entry ManifestEntry) (base, project, worker []byte, err error) {
+	if cur.Size > MaxMergeBytes {
+		return nil, nil, nil, textfile.ErrRawTooLarge
 	}
-	versions := [][]byte{project}
-	for _, sha := range blobs {
-		body, err := pr.cfg.Store.ReadBlobLimited(sha, MaxMergeBytes)
-		if err != nil {
-			return nil, err
-		}
-		versions = append(versions, body)
+	if base, err = pr.cfg.Store.ReadBlobLimited(entry.Base.SHA256, MaxMergeBytes); err != nil {
+		return nil, nil, nil, err
 	}
-	return versions, nil
+	if worker, err = pr.cfg.Store.ReadBlobLimited(entry.Final.SHA256, MaxMergeBytes); err != nil {
+		return nil, nil, nil, err
+	}
+	project, err = pr.targets.readObservedTarget(cur)
+	return base, project, worker, err
 }
 
 // keptChange states what an entry leaves at its target when the target already has it.

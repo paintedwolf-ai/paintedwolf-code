@@ -66,7 +66,6 @@ type PromotionConflict struct {
 	CandidateBases       []layeredfs.BaseCapture   `json:"candidate_bases,omitempty"`
 	TargetObservation    TargetObservation         `json:"target_observation"`
 	WorkerFinal          layeredfs.ChangeFinalAttr `json:"worker_final"`
-	AmbiguousOutputs     [][]byte                  `json:"ambiguous_outputs,omitempty"`
 	SupportedResolutions []ResolutionChoice        `json:"supported_resolutions"`
 	Sections             []ConflictSection         `json:"-"`
 }
@@ -79,18 +78,11 @@ func defaultResolutions() []ResolutionChoice {
 	}
 }
 
-// ThreeWayMergeLines performs a deterministic line-based 3-way merge of base, target, and worker.
-// It returns (mergedBytes, true) when changes do not overlap, or (nil, false) on conflict.
-// Where equal lines leave the place of a change open, and the other side changes
-// something in or next to one of its places, that is a conflict too.
-func ThreeWayMergeLines(base, target, worker []byte) ([]byte, bool) {
-	merged, _, clean := MergeLines(base, target, worker)
-	return merged, clean
-}
-
 // MergeLines performs the 3-way line merge of base, target, and worker and, on conflict,
 // also returns the colliding sections in 1-based target line coordinates.
 // Collisions with no target lines emit no section while still returning clean=false.
+// Where equal lines leave the place of a change open, and the other side changes
+// something in or next to one of its places, that is a conflict too.
 func MergeLines(base, target, worker []byte) ([]byte, []ConflictSection, bool) {
 	merged, sections, cause := MergeVersions(base, target, worker)
 	return merged, sections, cause == ""
@@ -352,13 +344,4 @@ func sharedTargetConflicts(shared []SharedTarget, evaluated map[layeredfs.Qualif
 	}
 	slices.SortFunc(conflicts, func(a, b PromotionConflict) int { return strings.Compare(pathKey(a.Path), pathKey(b.Path)) })
 	return conflicts
-}
-
-func containsBytesSlice(list [][]byte, candidate []byte) bool {
-	for _, item := range list {
-		if bytes.Equal(item, candidate) {
-			return true
-		}
-	}
-	return false
 }
