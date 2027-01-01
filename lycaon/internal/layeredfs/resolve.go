@@ -193,7 +193,8 @@ func resolveWith(c *Core, qpath QualifiedPath, followFinal, writeIntent, wantXat
 		return resolvedLayerEntry{}, err
 	}
 	qpath.Rel = rel
-	qpath, err = checkGitAccess(c, qpath, writeIntent)
+	looksOnly := !followFinal && !writeIntent && !wantXattrs
+	qpath, err = gitAccessFor(c, qpath, writeIntent, looksOnly)
 	if err != nil {
 		return resolvedLayerEntry{}, err
 	}
@@ -230,7 +231,7 @@ func resolveWith(c *Core, qpath QualifiedPath, followFinal, writeIntent, wantXat
 		if c.roots.hidden(spelled) {
 			return resolvedLayerEntry{}, fs.ErrNotExist
 		}
-		candPath, err := checkGitAccess(c, spelled, writeIntent && len(parts) == 0)
+		candPath, err := gitAccessFor(c, spelled, writeIntent && len(parts) == 0, looksOnly && len(parts) == 0)
 		if err != nil {
 			return resolvedLayerEntry{}, err
 		}
@@ -241,7 +242,7 @@ func resolveWith(c *Core, qpath QualifiedPath, followFinal, writeIntent, wantXat
 			// its own spelling is this name.
 			if lower, ok := c.namesOf(spelled.RootID).lower(spelled.Rel); ok {
 				spelled.Rel = lower
-				if candPath, err = checkGitAccess(c, spelled, writeIntent && isFinal); err != nil {
+				if candPath, err = gitAccessFor(c, spelled, writeIntent && isFinal, looksOnly && isFinal); err != nil {
 					return resolvedLayerEntry{}, err
 				}
 				entry, lErr = lookupComponent(c, candPath, walk, isFinal && wantXattrs)

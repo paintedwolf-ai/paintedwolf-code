@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -49,6 +50,10 @@ type View struct {
 	prepareDone   chan struct{}
 	prepareCancel context.CancelFunc
 	prepareError  error
+	// unread names the folders whose last listing failed.
+	unread map[Address]bool
+	// remounting is set while open workers without a mount are leased again.
+	remounting bool
 }
 
 // New follows the host lifetime.
@@ -66,6 +71,7 @@ func New(ctx context.Context, scope pagedview.Scope, roots []Root, catalog *sour
 		revision:       uuid.NewString(),
 		loading:        make(map[Address]struct{}),
 		relistPending:  make(map[Address]bool),
+		unread:         make(map[Address]bool),
 		demandReleases: make(map[string]func()),
 		workersByKey:   make(map[string]WorkerWorkspace),
 		workerMounts:   make(map[string]*workerMount),
@@ -98,7 +104,8 @@ type RulesBasis struct {
 	Replace bool
 }
 
-// Disclose publishes an ordered set of changes as one intent revision.
+// Disclose publishes an ordered set of changes as one intent revision. Changes
+// that leave every rule as it was keep the revision.
 func (v *View) Disclose(ctx context.Context, basis *RulesBasis, changes ...IntentEntry) error {
 	return v.changeDisclosures(ctx, func(rules *Rules) []IntentEntry {
 		if basis != nil && basis.Replace {
@@ -279,11 +286,13 @@ func (v *View) changeDisclosures(ctx context.Context, change func(*Rules) []Inte
 			closeStaged()
 			continue
 		}
-		v.rules = *rules
-		if len(changes) > 0 {
+		if !v.rules.sameIntent(rules) {
 			v.revision = uuid.NewString()
 			v.resetPreparationLocked()
+		} else if len(staged) > 0 || !slices.Equal(v.rules.Derived(), rules.Derived()) {
+			v.resetPreparationLocked()
 		}
+		v.rules = *rules
 		for _, sm := range staged {
 			if prev := v.workerMounts[sm.key]; prev != nil {
 				superseded = append(superseded, prev)
@@ -481,8 +490,9 @@ func (v *View) load(root sourcecatalog.Root, dir string, relist bool) {
 		if relist {
 			observe = v.catalog.Directories.RelistDirectory
 		}
-		_, _ = observe(v.ctx, v.scope.Project, root, dir, sourcecatalog.DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+		listing, err := observe(v.ctx, v.scope.Project, root, dir, sourcecatalog.DirectoryRead{Priority: backgroundwork.PriorityInteractive})
 		v.mu.Lock()
+		noteUnread(v.unread, address, listing, err)
 		if !v.closed && v.relistPending[address] {
 			delete(v.relistPending, address)
 			relist = true

@@ -57,22 +57,20 @@ func (c *Core) waitForGit(preparing *GitPreparingError, writeIntent bool) error 
 	}
 }
 
-// ListedAttrs reads an entry's attributes for a listing of its folder. A repository that is not ready
-// has none yet: listing the folder that holds it neither prepares it nor waits for it.
-func (c *Core) ListedAttrs(qpath QualifiedPath) (EntryAttr, error) {
-	if git, ok := c.cfg.GitInterceptor.(interface {
-		GitReady(viewID string, qpath QualifiedPath) bool
-	}); ok && IsGitMetadataPath(qpath.Rel) && !c.holdsPath(qpath) && !git.GitReady(c.cfg.ViewID, qpath) {
-		return EntryAttr{}, ErrGitPending
+// gitAccessFor is checkGitAccess, except that looking at a .git folder does not need its repository. The
+// kernel holds the folder above while it looks, so a wait here would stop everyone who uses that folder.
+func gitAccessFor(c *Core, qpath QualifiedPath, writeIntent, looksOnly bool) (QualifiedPath, error) {
+	if looksOnly && IsGitMetadataPath(qpath.Rel) {
+		git, ok := c.cfg.GitInterceptor.(interface {
+			UnpreparedRepository(viewID string, qpath QualifiedPath) (LowerEntry, bool)
+		})
+		if ok {
+			if _, unprepared := git.UnpreparedRepository(c.cfg.ViewID, qpath); unprepared {
+				return qpath, nil
+			}
+		}
 	}
-	return c.LstatAttrs(qpath)
-}
-
-func (c *Core) holdsPath(qpath QualifiedPath) bool {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	_, held := c.state.pathIndex[qpath]
-	return held
+	return checkGitAccess(c, qpath, writeIntent)
 }
 
 func checkGitAccess(c *Core, qpath QualifiedPath, writeIntent bool) (QualifiedPath, error) {

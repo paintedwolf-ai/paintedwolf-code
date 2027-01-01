@@ -357,7 +357,8 @@ else:
         # Unsupported or secret declared environment inputs (including empty string "") return 2 (unverified).
         for env_key, env_val in (("UPDATE_REPORT_GOLDEN", "1"), ("PW_TEST_REPLAY_MANIFEST", "/tmp/replay.json"),
                                  ("LYCAON_BROWSER_BIN", "/usr/bin/chromium"), ("GITHUB_TOKEN", "super-secret-value"),
-                                 ("GITHUB_TOKEN", ""), ("PW_UNKNOWN_FLAG", "")):
+                                 ("GITHUB_TOKEN", ""), ("PW_UNKNOWN_FLAG", ""),
+                                 ("OPENGREP", "/engines/a/opengrep.bin")):
             with self.subTest(env_key=env_key, env_val=env_val):
                 code, payload, _ = self.run_compare(ref, "test:digest", "--", "./good",
                                                     env={**self.env, env_key: env_val})
@@ -366,6 +367,13 @@ else:
                 self.assertIn(env_key, payload["reason"])
                 if len(env_val) > 4:
                     self.assertNotIn(env_val, json.dumps(payload))
+
+        # A run with a development engine is never evidence for the pinned one.
+        _, engine_ref, _, _ = self.complete_receipt(
+            "test:digest", "--", "./good", env={**self.env, "OPENGREP": "/engines/a/opengrep.bin"})
+        code, payload, _ = self.run_compare(engine_ref, "test:digest", "--", "./good")
+        self.assertEqual(code, 2, payload)
+        self.assertIn("OPENGREP", payload["reason"])
 
         # Missing required tool returns 2 (unverified) rather than matching None == None.
         with (patch.object(provenance.shutil, "which", return_value=None),
