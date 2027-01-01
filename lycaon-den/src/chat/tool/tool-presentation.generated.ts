@@ -59,10 +59,9 @@ export const TOOL_TITLE_FALLBACKS: Readonly<Record<string, string>> = {
   command_output: "Output from a command",
   held_result: "Held tool call",
   held_stop: "Held tool call",
+  landings_insert: "Worker changes",
   preview_overlay: "Worker changes",
   promote_overlay: "Worker changes",
-  read_findings: "Shared findings",
-  read_review: "Review status",
   reject_overlay: "Worker changes",
   render_view: "Visual artifact",
   scan_compare: "Baseline → current scan",
@@ -75,8 +74,6 @@ export const TOOL_TITLE_FALLBACKS: Readonly<Record<string, string>> = {
   terminal_send: "Terminal session",
   update_progress: "Update progress",
   view_image: "Image artifact",
-  watch: "Watch conditions",
-  watch_control: "Watch",
   worker_cancel: "Worker",
   workers_insert: "Worker",
   workflow_compose: "Workflow definition",
@@ -97,6 +94,7 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   complete_leg: ["brief"],
   copy: ["copies"],
   delete: ["paths"],
+  deliveries_insert: ["summary"],
   diff: ["path_a", "path_b"],
   edit: ["path"],
   extract_archive: ["path", "dest"],
@@ -124,12 +122,11 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   held_result: [],
   held_stop: [],
   http_request: ["url", "response_path"],
-  instruct_worker: ["worker"],
   jq: ["query", "path"],
   jq_edit: ["path", "dest"],
+  landings_insert: [],
   list_dir: ["path"],
   measure_page: ["caption", "url", "project_dir", "selectors"],
-  message_coordinator: ["text"],
   mkdir: ["paths"],
   move: ["moves"],
   pack_board: [],
@@ -143,8 +140,6 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   promote_overlay: [],
   python: ["script", "module", "code"],
   read: ["symbol", "path"],
-  read_findings: [],
-  read_review: ["assignment_id"],
   recall: ["query"],
   record_finding: ["summary"],
   reject_overlay: ["reason"],
@@ -161,7 +156,6 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   secret_generate: ["variable", "name"],
   secret_list: [],
   secret_revoke: ["variable", "reference"],
-  shelve_overlay: ["reason"],
   skills_read: ["need", "resource"],
   source_history: ["path"],
   stat: ["paths"],
@@ -179,12 +173,9 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   view_image: ["path"],
   view_video: ["path"],
   wait: ["reason"],
-  watch: [],
-  watch_control: ["handle"],
   wc: ["paths"],
   web_search: ["query", "period"],
   worker_cancel: ["worker", "reason"],
-  worker_history: ["worker"],
   workers_insert: ["name"],
   workflow_advance: [],
   workflow_catalog_summaries: [],
@@ -243,8 +234,6 @@ export const TOOL_CHAT_ITEM = {
 
 /** Chat item each coordination tool declares; other tools declare none. */
 export const TOOL_CHAT_ITEMS: Readonly<Record<string, ToolChatItem>> = {
-  message_coordinator: "note",
-  request_decision: "question",
 };
 
 /** Action card name each tool declares. */
@@ -260,6 +249,7 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   complete_leg: "Complete leg",
   copy: "Copy",
   delete: "Delete",
+  deliveries_insert: "Deliver result",
   diff: "Compare files",
   edit: "Edit file",
   extract_archive: "Extract archive",
@@ -287,12 +277,11 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   held_result: "Read held result",
   held_stop: "Held call",
   http_request: "HTTP request",
-  instruct_worker: "Instruct worker",
   jq: "Query JSON",
   jq_edit: "Edit JSON",
+  landings_insert: "Worker changes",
   list_dir: "List folder",
   measure_page: "Measure page",
-  message_coordinator: "Message coordinator",
   mkdir: "Make folder",
   move: "Move",
   pack_board: "Coordination board",
@@ -309,8 +298,6 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   promote_overlay: "Worker changes",
   python: "Run Python",
   read: "Read file",
-  read_findings: "Read findings",
-  read_review: "Read review",
   recall: "Recall",
   record_finding: "Record finding",
   reject_overlay: "Worker changes",
@@ -327,7 +314,6 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   secret_generate: "Create secret",
   secret_list: "Secrets",
   secret_revoke: "Revoke secret",
-  shelve_overlay: "Shelve changes",
   skills_read: "Load skill",
   source_history: "Session changes",
   stat: "File details",
@@ -348,12 +334,10 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   view_image: "View image",
   view_video: "View video",
   wait: "Wait",
-  watch: "Watch",
-  watch_control: "Watch control",
   wc: "Count lines",
   web_search: "Search the web",
   worker_cancel: "Cancel worker",
-  worker_history: "Read worker history",
+  worker_records: "Read worker history",
   workers_insert: "Start worker",
   workflow_advance: "Workflow step",
   workflow_catalog_summaries: "Workflow catalog",
@@ -378,6 +362,7 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   command_output: "Reading output…",
   complete_leg: "Reporting round outcome…",
   delete: "Deleting files…",
+  deliveries_insert: "Delivering the result…",
   diff: "Comparing files…",
   edit: "Editing…",
   fanout_plan: "Splitting up the work…",
@@ -399,9 +384,9 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   git_status: "Checking git status…",
   grep: "Searching…",
   http_request: "Sending HTTP request…",
-  instruct_worker: "Instructing a worker…",
   jq: "Querying JSON…",
   jq_edit: "Updating document…",
+  landings_insert: "Landing worker changes…",
   list_dir: "Listing files…",
   measure_page: "Measuring page…",
   page_act: "Driving page…",
@@ -426,7 +411,6 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   secret_generate: "Generating secret…",
   secret_list: "Listing secrets…",
   secret_revoke: "Revoking secret…",
-  shelve_overlay: "Shelving changes…",
   skills_read: "Reading skill…",
   source_history: "Loading file history…",
   stat: "Checking files…",
@@ -440,12 +424,10 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   view_image: "Viewing image…",
   view_video: "Viewing video…",
   wait: "Waiting…",
-  watch: "Setting watch…",
-  watch_control: "Updating watch…",
   wc: "Counting lines…",
   web_search: "Searching…",
   worker_cancel: "Stopping a worker…",
-  worker_history: "Reading worker history…",
+  worker_records: "Reading worker history…",
   workers_insert: "Spawning worker…",
   workflow_advance: "Moving to the next phase…",
   workflow_catalog_summaries: "Reading the workflow catalog…",
@@ -457,19 +439,12 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
 /** Parent-chat hidden tools. */
 export const COORDINATOR_INTERNAL_TOOLS: readonly string[] = [
   "git_status",
-  "pack_board",
-  "read_findings",
-  "read_review",
-  "update_progress",
 ] as const;
 
 /** Tools visible throughout execution. */
 export const LONG_RUNNING_COORDINATOR_TOOLS: readonly string[] = [
   "command",
-  "instruct_worker",
   "python",
-  "task",
-  "wait",
   "workers_insert",
 ] as const;
 
@@ -501,12 +476,10 @@ export const WORKER_DISPATCH_TOOLS: readonly string[] = [
 
 /** Tools that read output from a running command handle. */
 export const OUTPUT_READ_TOOLS: readonly string[] = [
-  "command_output",
 ] as const;
 
 /** Tools that wait on host wake conditions. */
 export const WAIT_TOOLS: readonly string[] = [
-  "wait",
 ] as const;
 
 /** Tools whose card status comes from result.action. */
@@ -525,8 +498,6 @@ export const TOOL_WATCH_ROLE = {
 
 export const TOOL_WATCH_ROLES: Readonly<Record<string, ToolWatchRole>> = {
   command: "source",
-  watch: "create",
-  watch_control: "control",
 };
 
 /** Specialized argument-title formatter declared by a tool. */
@@ -545,25 +516,23 @@ export const TOOL_TITLE_FORMATS: Readonly<Record<string, ToolTitleFormat>> = {
   diff: "pair",
   git_compare: "pair",
   page_act: "page_act",
-  recall: "recall",
-  wait: "wait",
 };
 
 /** Retired tools their first successor presents, mapped to it. */
 export const TOOL_RETIREMENT_SUCCESSORS: Readonly<Record<string, string>> = {
   command_stop: "command",
-  decline_worker_budget: "worker_cancel",
+  decline_worker_budget: "command",
   delegate_decompose: "command",
-  delegate_dispatch: "task",
+  delegate_dispatch: "command",
   delegate_init: "command",
-  delegate_status: "pack_board",
-  extend_worker_budget: "worker_cancel",
-  handoff_health: "pack_board",
+  delegate_status: "command",
+  extend_worker_budget: "command",
+  handoff_health: "command",
   handoff_init: "command",
   parse_decomposition: "command",
   parse_delegation_plan: "command",
   plan_append_review_evidence: "command",
-  request_budget: "complete_leg",
+  request_budget: "command",
   state_update: "command",
   verify: "command",
 };
@@ -628,6 +597,7 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   complete_leg: { headline: "delegating work", weight: 3, role: "coordination" },
   copy: { headline: "managing files", weight: 6, role: "mutation" },
   delete: { headline: "managing files", weight: 6, role: "mutation" },
+  deliveries_insert: { headline: "delegating work", weight: 3, role: "coordination" },
   diff: { headline: "comparing changes", weight: 1, role: "investigation" },
   edit: { headline: "editing files", weight: 6, role: "mutation" },
   extract_archive: { headline: "archiving files", weight: 6, role: "mutation" },
@@ -655,12 +625,11 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   held_result: { headline: "reading files", weight: 0, role: "investigation" },
   held_stop: { headline: "reading files", weight: 0, role: "investigation" },
   http_request: { headline: "connecting to services", weight: 3, role: "endpoint" },
-  instruct_worker: { headline: "directing workers", weight: 6, role: "coordination" },
   jq: { headline: "searching codebase", weight: 1, role: "investigation" },
   jq_edit: { headline: "editing files", weight: 6, role: "mutation" },
+  landings_insert: { headline: "landing worker changes", weight: 6, role: "mutation" },
   list_dir: { headline: "searching codebase", weight: 1, role: "investigation" },
   measure_page: { headline: "testing the interface", weight: 6, role: "interface_test" },
-  message_coordinator: { headline: "messaging the coordinator", weight: 1, role: "coordination" },
   mkdir: { headline: "managing files", weight: 6, role: "mutation" },
   move: { headline: "managing files", weight: 6, role: "mutation" },
   pack_board: { headline: "coordinating", weight: 3, role: "coordination" },
@@ -677,8 +646,6 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   promote_overlay: { headline: "landing worker changes", weight: 6, role: "mutation" },
   python: { headline: "running Python", weight: 3, role: "command" },
   read: { headline: "reading files", weight: 1, role: "investigation" },
-  read_findings: { headline: "coordinating", weight: 0, role: "coordination" },
-  read_review: { headline: "recording review", weight: 1, role: "coordination" },
   recall: { headline: "recalling context", weight: 1, role: "investigation" },
   record_finding: { headline: "recording review", weight: 0, role: "coordination" },
   reject_overlay: { headline: "landing worker changes", weight: 6, role: "mutation" },
@@ -695,7 +662,6 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   secret_generate: { headline: "configuring credentials", weight: 6, role: "coordination" },
   secret_list: { headline: "configuring credentials", weight: 1, role: "coordination" },
   secret_revoke: { headline: "configuring credentials", weight: 6, role: "coordination" },
-  shelve_overlay: { headline: "managing worker changes", weight: 6, role: "coordination" },
   skills_read: { headline: "coordinating", weight: 0, role: "coordination" },
   source_history: { headline: "inspecting Git", weight: 1, role: "investigation" },
   stat: { headline: "checking file metadata", weight: 1, role: "investigation" },
@@ -716,12 +682,10 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   view_image: { headline: "viewing images", weight: 1, role: "inspection" },
   view_video: { headline: "viewing videos", weight: 1, role: "inspection" },
   wait: { headline: "waiting", weight: 0, role: "coordination" },
-  watch: { headline: "setting watches", weight: 0, role: "coordination" },
-  watch_control: { headline: "managing watches", weight: 0, role: "coordination" },
   wc: { headline: "checking file metadata", weight: 1, role: "investigation" },
   web_search: { headline: "researching", weight: 3, role: "research" },
   worker_cancel: { headline: "directing workers", weight: 3, role: "coordination" },
-  worker_history: { headline: "reviewing workers", weight: 1, role: "investigation" },
+  worker_records: { headline: "reviewing workers", weight: 1, role: "investigation" },
   workers_insert: { headline: "delegating work", weight: 6, role: "coordination" },
   workflow_advance: { headline: "managing workflow", weight: 3, role: "coordination" },
   workflow_catalog_summaries: { headline: "managing workflow", weight: 3, role: "coordination" },

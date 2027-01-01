@@ -52,7 +52,6 @@ var declaredReaderFactScalarNames = []string{
 	"program_local_listen",
 	"program_loopback_connect",
 	"progress_gated_tools",
-	"progress_ungated_lifecycle_tools",
 	"python_resolves_secrets",
 	"read_globs",
 	"read_scope_set",
@@ -142,7 +141,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"program_local_listen":                {Name: "program_local_listen", Type: "bool", States: "An offered program-execution tool can bind a local listener."},
 	"program_loopback_connect":            {Name: "program_loopback_connect", Type: "bool", States: "An offered program-execution tool can connect to loopback ports."},
 	"progress_gated_tools":                {Name: "progress_gated_tools", Type: "[]string", States: "Offered tools gated on an active progress checklist item."},
-	"progress_ungated_lifecycle_tools":    {Name: "progress_ungated_lifecycle_tools", Type: "[]string", States: "Offered worker-lifecycle tools that run without an active progress checklist item."},
 	"python_resolves_secrets":             {Name: "python_resolves_secrets", Type: "bool", States: "Python is offered in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch."},
 	"read_globs":                          {Name: "read_globs", Type: "[]string", States: "Readable path globs for this coordinator surface."},
 	"read_scope_set":                      {Name: "read_scope_set", Type: "bool", States: "The profile names the project paths it can read. Without names, every project path is in its read scope."},
@@ -264,7 +262,6 @@ var (
 	ReaderFactProgramLocalListen              = ReaderScalarKey[bool]{Name: "program_local_listen", Type: "bool"}
 	ReaderFactProgramLoopbackConnect          = ReaderScalarKey[bool]{Name: "program_loopback_connect", Type: "bool"}
 	ReaderFactProgressGatedTools              = ReaderScalarKey[[]string]{Name: "progress_gated_tools", Type: "[]string"}
-	ReaderFactProgressUngatedLifecycleTools   = ReaderScalarKey[[]string]{Name: "progress_ungated_lifecycle_tools", Type: "[]string"}
 	ReaderFactPythonResolvesSecrets           = ReaderScalarKey[bool]{Name: "python_resolves_secrets", Type: "bool"}
 	ReaderFactReadGlobs                       = ReaderScalarKey[[]string]{Name: "read_globs", Type: "[]string"}
 	ReaderFactReadScopeSet                    = ReaderScalarKey[bool]{Name: "read_scope_set", Type: "bool"}
