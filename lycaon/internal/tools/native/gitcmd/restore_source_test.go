@@ -325,3 +325,61 @@ func TestRestoreRefusesWhatGitCannotRestore(t *testing.T) {
 		})
 	}
 }
+
+// Checking out named paths replaces what stands there, as a restore does.
+func TestCheckoutPathsKeepsOrReviewsWhatItReplaces(t *testing.T) {
+	t.Parallel()
+	for _, recorded := range []bool{true, false} {
+		for _, kind := range []string{"untracked", "ignored", "link", "ignored link"} {
+			for _, place := range []string{"sub", "sub/b.txt"} {
+				for _, operand := range []string{"sub", "sub/b.txt", "."} {
+					args := []string{"checkout", "old", "--", operand}
+					name := strings.Join([]string{kind, place, strings.Join(args, " ")}, "|")
+					if recorded {
+						args = []string{"checkout", "--", operand}
+						name = "recorded|" + strings.Join([]string{kind, place, strings.Join(args, " ")}, "|")
+					}
+					t.Run(name, func(t *testing.T) {
+						t.Parallel()
+						h := newHarness(t)
+						h.git("reset", "-q", "--hard")
+						h.git("tag", "old")
+						if !recorded {
+							h.git("rm", "-q", "-r", "sub")
+							h.git("commit", "-q", "-m", "without the folder")
+						}
+						testutil.FailErr(t, "clear", os.RemoveAll(filepath.Join(h.root, "sub")))
+						if strings.HasPrefix(kind, "ignored") {
+							h.write(".git/info/exclude", "/"+place+"\n")
+						}
+						target := filepath.Join(h.root, filepath.FromSlash(place))
+						testutil.FailErr(t, "folder", os.MkdirAll(filepath.Dir(target), 0o755))
+						content := "typed\n"
+						if strings.HasSuffix(kind, "link") {
+							content = "a.txt"
+							testutil.FailErr(t, "link", os.Symlink(content, target))
+						} else {
+							testutil.FailErr(t, "write", os.WriteFile(target, []byte(content), 0o600))
+						}
+						before, err := os.Lstat(target)
+						testutil.FailErr(t, "before", err)
+						shown := false
+						h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+							for _, change := range changes {
+								shown = shown || change.Path == target && change.Preview.Target != tools.FileChangeTargetIndex && change.Preview.Before == content
+							}
+							return nil
+						}
+						r := h.exec(append([]string{"git"}, args...)...)
+						after, err := os.Lstat(target)
+						kept := err == nil && os.SameFile(before, after)
+						t.Logf("status %d, err %v, kept %v, shown %v", r.result.Status, r.err, kept, shown)
+						if !kept && !shown {
+							t.Fatal("removed or replaced without showing it")
+						}
+					})
+				}
+			}
+		}
+	}
+}
