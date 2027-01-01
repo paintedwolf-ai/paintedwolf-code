@@ -1443,7 +1443,7 @@
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
       "emit": "guard:instruct_worker",
-      "summary": "{% if paintedwolf.worker_result_unreadable %}{% if paintedwolf.unaccounted_handles %}Worker `{{ paintedwolf.worker }}` has results that cannot be read: {{ paintedwolf.unaccounted_handles }}.{% else %}A saved result of worker `{{ paintedwolf.worker }}` cannot be read and cannot be named.{% endif %}{% else %}{% if paintedwolf.worker_instructions_unreadable %}The saved instructions of worker `{{ paintedwolf.worker }}` cannot be read.{% else %}The workspace of worker `{{ paintedwolf.worker }}` needs recovery first.{% endif %}{% endif %}"
+      "summary": "{% if paintedwolf.worker_result_unreadable %}{% if paintedwolf.unaccounted_handles %}Worker `{{ paintedwolf.worker }}` has results that cannot be read: {{ paintedwolf.unaccounted_handles }}.{% else %}A saved result of worker `{{ paintedwolf.worker }}` cannot be read and cannot be named.{% endif %}{% else %}{% if paintedwolf.worker_round_unreadable %}The saved record of the unfinished round of worker `{{ paintedwolf.worker }}` cannot be read.{% else %}{% if paintedwolf.worker_instructions_unreadable %}The saved instructions of worker `{{ paintedwolf.worker }}` cannot be read.{% else %}The workspace of worker `{{ paintedwolf.worker }}` needs recovery first.{% endif %}{% endif %}{% endif %}"
     },
     "INSTRUCT_WORKER_STALE_ROUND": {
       "branch_instruction": "Wait for a fresh roster before retrying.",
@@ -3357,7 +3357,7 @@
       "summary": "Tool {{ tool }} call ended at the completion token cap before its arguments closed, so none of it reached the tool."
     },
     "TOOL_BATCH_NOT_RUN": {
-      "branch_instruction": "When execution resumes, retry only work that remains necessary; keep accepted work and pending decisions intact.",
+      "branch_instruction": "{% if instruction_waiting %}Keep what is already done and still fits.{% else %}When execution resumes, retry only work that remains necessary; keep accepted work and pending decisions intact.{% endif %}",
       "category": "recoverable",
       "emit": "banner",
       "severity": "warning",
