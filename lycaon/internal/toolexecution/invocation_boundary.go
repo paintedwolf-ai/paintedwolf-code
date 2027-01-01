@@ -378,13 +378,15 @@ func (e *Executor) applyPreInvokePolicy(
 	if capture != nil && decision.RequiresApproval {
 		capture.approval = decision.Approval
 	}
-	recorded := false
+	asked := false
 	err := e.Boundary.reviewUntilSettled(ctx, []*policyAct{act}, func(ctx context.Context, _ []*policyAct) (bool, error) {
 		approval := act.decision.Approval
 		if capture == nil && approval != nil {
 			approval.FurtherStages = call.furtherStages(*tc, act.args, approval)
 		}
-		if call.coversFurther(approval) {
+		// A stage that its own card left open asks again: what the card showed
+		// has changed, and it is no further stage of itself.
+		if !asked && call.coversFurther(approval) {
 			return true, nil
 		}
 		answered := func() {}
@@ -399,9 +401,9 @@ func (e *Executor) applyPreInvokePolicy(
 				return false, nil
 			}
 		}
-		if !recorded {
+		if !asked {
 			recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(act.eval)).String(), "")
-			recorded = true
+			asked = true
 		}
 		runArgs, err := e.Approvals.awaitApproval(ctx, tool, act.args, tc, approval, act.confine)
 		answered()
