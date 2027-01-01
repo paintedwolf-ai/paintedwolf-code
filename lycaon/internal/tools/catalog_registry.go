@@ -23,7 +23,7 @@ var bootToolClaimNames = []string{
 	"workflow_compose", "workflow_compose_from_template", "workflow_persist",
 	"workflow_catalog_summaries", "workflow_advance", "fanout_plan", "submit_verdict",
 	"wait",
-	"pack_board", "read_findings", "read_review", "plan_from_blueprint",
+	"read_review", "plan_from_blueprint",
 	"web_search", "fetch_url",
 }
 

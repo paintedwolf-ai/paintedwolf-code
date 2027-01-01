@@ -28,6 +28,7 @@ retired_codes:
   COMMAND_ARGV_CONFLICT: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
   COMMAND_OUTPUT_READ_UNAVAILABLE: {ui_visibility: benign, successors: [SESSION_OUTPUT_UNAVAILABLE]}
   COMMAND_PWD_NOT_CWD: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
+  COORDINATOR_BATCH_WRONG_PHASE: {ui_visibility: benign, successors: [COORDINATOR_BATCH_ALREADY_CLOSED]}
   COORDINATOR_CLOSEOUT_ENVELOPE_ONLY: {ui_visibility: benign, successors: [COORDINATOR_CLOSEOUT_NO_ANSWER]}
   COORDINATOR_DELEGATE_DISPATCH_USE_TASK: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   COPY_BULK_DENIED: {ui_visibility: benign, successors: [COMMAND_LIMIT_EXCEEDED]}
@@ -71,6 +72,9 @@ retired_codes:
   PROGRESS_NESTED_LINE: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
   PROGRESS_TOO_MANY_LINES: {ui_visibility: benign, successors: [PROGRESS_TOO_MANY_ROWS]}
   READ_OFFSET_BEYOND_EOF: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.read_offset_beyond_eof, version: 1}}
+  RECALL_HISTORY_INVALID: {ui_visibility: benign, successors: [RECALL_QUERY_INVALID]}
+  RECALL_SCOPE_NOT_PERMITTED: {ui_visibility: benign, successors: [RECALL_QUERY_INVALID]}
+  RECALL_UNAVAILABLE: {ui_visibility: benign, successors: [RECALL_QUERY_INVALID]}
   REPLACE_LINES_BEYOND_EOF: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   REPLACE_LINES_INDENT_MISMATCH: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   REPLACE_LINES_INVALID_RANGE: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}

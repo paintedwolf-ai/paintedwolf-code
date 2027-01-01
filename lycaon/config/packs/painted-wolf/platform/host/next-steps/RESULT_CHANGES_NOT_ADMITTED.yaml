@@ -7,10 +7,14 @@ steps:
     say: "Stop the worker with {% if load %}{{ load }}, then {% endif %}{{ call }}, then try again."
     otherwise: "Stop the worker first, then try again."
   - when: "paintedwolf.state != 'recovering' && paintedwolf.promotion_in_flight && (paintedwolf.result_change == 'open' || paintedwolf.result_change == 'shelved')"
-    tool: "pack_board"
-    say: "Wait for the in-flight promotion to finish and check the roster with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    record: "worker_rounds"
+    columns: [worker_id, round, result_handle, decide_with]
+    complete: true
+    say: "Wait for the in-flight promotion to finish and read the results again with {% if load %}{{ load }}, then {% endif %}{{ call }}."
     otherwise: "Wait for the in-flight promotion to finish before retrying."
   - when: "paintedwolf.state == 'recovering' || paintedwolf.result_change == 'landed' || paintedwolf.result_change == 'rejected' || paintedwolf.result_change == 'none' || (!paintedwolf.promotion_in_flight && ((paintedwolf.operation == 'shelve_overlay' && paintedwolf.result_change == 'shelved') || !paintedwolf.later_round_unsettled))"
-    tool: "pack_board"
-    say: "Check the worker's results on the roster with {% if load %}{{ load }}, then {% endif %}{{ call }}; only an open or shelved result admits preview, landing, or rejection, and only an open result admits shelving."
+    record: "worker_rounds"
+    columns: [worker_id, round, result_handle, decide_with]
+    complete: true
+    say: "See what can still be decided about each result with {% if load %}{{ load }}, then {% endif %}{{ call }}. `decide_with` names it. Only an open or shelved result admits preview, landing, or rejection, and only an open result admits shelving."
     otherwise: "Only an open or shelved result admits preview, landing, or rejection, and only an open result admits shelving."

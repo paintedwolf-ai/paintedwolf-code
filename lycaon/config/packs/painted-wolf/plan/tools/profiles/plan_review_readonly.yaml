@@ -10,8 +10,6 @@ tools:
   command: sticky
   python: sticky
   command_output: sticky
-  recall: sticky
-  pack_board: sticky
   read_review: sticky
   message_coordinator: sticky
   source_history: sticky

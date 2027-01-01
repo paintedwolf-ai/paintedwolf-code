@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -72,7 +71,7 @@ func projectToolBody(ctx context.Context, row api.Message) (api.Message, bool) {
 		raw = row.ToolResult.Content
 	}
 	content, fitted, isHistory := raw, len(raw) <= 2048, false
-	if !fitted && row.ToolResult.Tool == toolcontract.ToolRecall {
+	if !fitted && row.ToolResult.Tool == toolcontract.RecordedRecall {
 		content, fitted, isHistory = projectRecallHistoryPage(ctx, raw, 2048, row.ToolResult.ToolArgs)
 		if !fitted && !isHistory {
 			content, fitted = projectRecallSearch(raw, 2048)
@@ -127,13 +126,7 @@ func projectRecallHistoryPage(ctx context.Context, raw string, maxBytes int, ori
 	if !ok || len(entries) == 0 {
 		return "", false, true
 	}
-	if turnReach(ctx).Status(toolcontract.ToolRecall) == toolreach.Callable {
-		if action, err := guidance.RenderGuidanceWithReach(ctx, turnReach(ctx), "recall/history-continuation", nil); err == nil {
-			root["next_action"] = action
-		}
-	} else {
-		delete(root, "next_action")
-	}
+	delete(root, "next_action")
 	if format, _ := history["format"].(string); len(entries) == 1 && format != "index" {
 		entry, ok := entries[0].(map[string]any)
 		if !ok {

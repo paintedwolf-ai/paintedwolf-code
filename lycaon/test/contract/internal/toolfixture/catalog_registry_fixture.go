@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/blueprint/blueprinttest"
-	"github.com/lycaon/lycaon/internal/board"
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/browser/renderhandle"
@@ -22,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/orchestration"
-	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
@@ -33,7 +31,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
-	repotest "github.com/lycaon/lycaon/internal/testsetup/repoinfo"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/scantest"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -84,11 +81,6 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 	if err := workerplan.RegisterPlanFromBlueprintTool(reg, planSvc); err != nil {
 		contractcheck.FailErr(t, "workerplan.RegisterPlanFromBlueprintTool failed", err)
 	}
-	boardSnap := &board.SnapshotBuilder{Repo: repotest.NewProvider(t)}
-	if err := board.RegisterBoardTools(reg, board.ToolDeps{Builder: boardSnap}); err != nil {
-		contractcheck.FailErr(t, "board.RegisterBoardTools failed", err)
-	}
-
 	if err := native.RegisterMessageCoordinatorTool(reg, workertools.MessageCoordinatorDeps{}); err != nil {
 		contractcheck.FailErr(t, "native.RegisterMessageCoordinatorTool failed", err)
 	}
@@ -253,9 +245,6 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 		contractcheck.FailErr(t, "native.RegisterTerminalSessionTools failed", err)
 	}
 	wireContractProgramServices(t, rt, sqlDB)
-	if err := native.RegisterRecallTool(rt.Registry, recall.NewService(sqlDB, t.TempDir())); err != nil {
-		contractcheck.FailErr(t, "native.RegisterRecallTool failed", err)
-	}
 	return rt.Registry
 }
 

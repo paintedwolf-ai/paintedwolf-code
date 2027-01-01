@@ -22,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/project"
@@ -31,7 +30,6 @@ import (
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
-	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -115,14 +113,6 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		return r.deps.Settings.Service.SecurityScanners.Effective().Enabled
 	})
 
-	if err := board.RegisterBoardTools(r.deps.Execution.Host.Registry, board.ToolDeps{
-		Builder:            r.Snapshot,
-		PlanWorkers:        r.deps.Workers.Plan.PlanWorkers,
-		ActiveReservations: r.deps.Sessions.Manager.Workers.Workspaces.Reservations,
-		ChangedSummary:     r.deps.Sessions.Manager.Workers.Changed.Summary,
-	}); err != nil {
-		return fmt.Errorf("board tools: %w", err)
-	}
 	if err := workflowreview.RegisterReadReviewTool(r.deps.Execution.Host.Registry, r.deps.Workflows.Manager.Assignments.View); err != nil {
 		return fmt.Errorf("read_review tool: %w", err)
 	}

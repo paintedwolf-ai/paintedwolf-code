@@ -5,7 +5,6 @@ native:
   meta:
     - request_tools
     - skills_read
-    - recall
     - source_history
     - secret_generate
     - secret_list
@@ -45,7 +44,6 @@ multi_root:
   path:
     - restore_version
     - scan_pack
-    - pack_board
     - source_history
     - view_image
     - view_video
@@ -56,7 +54,6 @@ multi_root:
   none:
     - command_output
     - request_tools
-    - recall
     - task
     - wait
     - watch
@@ -342,7 +339,6 @@ tool_classes:
     - reject_overlay
     - shelve_overlay
     - wait
-    - pack_board
     - worker_history
   # A turn that calls one of these hands the workflow phase's exit to the
   # human or the workflow, so the host does not nudge it to leave.
@@ -367,7 +363,6 @@ tool_classes:
   # read-only filesystem and git rows, which survey by their contract.
   inline_survey:
     - command
-    - pack_board
   # Produces visual artifacts citable by artifact UUID.
   produces_visual:
     - render_view
@@ -395,7 +390,6 @@ tool_classes:
     - measure_page
   # Source-bearing tools whose results project provider excerpt text.
   source_excerpt_projection:
-    - recall
     - source_history
 
 # Pagination arguments checked when an unpaginated survey call overflows.
@@ -477,7 +471,6 @@ approval_reversibility:
   fanout_plan: reversible
   instruct_worker: recoverable
   measure_page: recoverable
-  pack_board: reversible
   page_act: recoverable
   page_close: recoverable
   page_open: recoverable
@@ -487,7 +480,6 @@ approval_reversibility:
   promote_overlay: reversible
   python: recoverable
   read_review: reversible
-  recall: reversible
   message_coordinator: reversible
   reject_overlay: reversible
   render_view: recoverable
@@ -536,7 +528,6 @@ owner:
   fetch_url: web_research
   instruct_worker: workers
   measure_page: browser
-  pack_board: board
   page_act: browser
   page_close: browser
   page_open: browser
@@ -546,7 +537,6 @@ owner:
   promote_overlay: worker_merge
   python: processes
   read_review: board
-  recall: sessions
   message_coordinator: workers
   reject_overlay: worker_merge
   render_view: visual
@@ -595,7 +585,6 @@ batch_policy:
   fanout_plan: serial
   instruct_worker: serial
   measure_page: serial
-  pack_board: serial
   page_act: serial
   page_close: serial
   page_open: serial
@@ -605,7 +594,6 @@ batch_policy:
   promote_overlay: serial
   python: serial
   read_review: shared
-  recall: shared
   message_coordinator: serial
   reject_overlay: serial
   render_view: serial
@@ -663,7 +651,6 @@ lifecycle:
   fanout_plan: db_transaction
   instruct_worker: durable_job
   measure_page: effect_attempt
-  pack_board: read_only
   page_act: effect_attempt
   page_close: ephemeral_control
   page_open: effect_attempt
@@ -673,7 +660,6 @@ lifecycle:
   promote_overlay: journaled_mutation
   python: effect_attempt
   read_review: read_only
-  recall: read_only
   message_coordinator: db_transaction
   reject_overlay: effect_attempt
   render_view: effect_attempt
@@ -721,10 +707,8 @@ ask_allowed:
   - fetch_url
   - instruct_worker
   - message_coordinator
-  - pack_board
   - python
   - read_review
-  - recall
   - request_tools
   - scan_compare
   - scan_list

@@ -102,7 +102,7 @@ func (h *Harness) runDoomLoopRejectedProducers(ctx context.Context, cells []Auth
 		if idx > 8 && !cell.IsBoundary && cell.Role != oar.SessionRoleWorker && idx%5 != 0 {
 			continue
 		}
-		tool := "recall"
+		tool := "command"
 		if len(cell.Auth.Offered) > 0 {
 			tool = cell.Auth.Offered[0]
 		}
@@ -252,15 +252,6 @@ func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthC
 			h.recordRefusal(emit, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/progress_reconcile", cell, refPR, gatedTool != "")
 		}
 
-		if slices.Contains(cell.Auth.Offered, "pack_board") || cell.IsBoundary {
-			refB, _, _ := h.Policy.Block(cctx, oar.AnchorCoordinatorPreInvoke, sess, "pack_board", nil, func(gc *oar.GuardContext) error {
-				gc.Workflow.BatchPhase = "synthesize"
-				gc.Workflow.BatchClosed = false
-				return nil
-			})
-			h.EvalCount++
-			h.recordRefusal(emit, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/batch_wrong_phase", cell, refB, slices.Contains(cell.Auth.Offered, "pack_board"))
-		}
 		if slices.Contains(cell.Auth.Offered, "command") || cell.IsBoundary {
 			refO, _, _ := h.Policy.Block(cctx, oar.AnchorCoordinatorPreInvoke, sess, "command", nil, func(gc *oar.GuardContext) error {
 				gc.Workers.PathIsWorkerBranch = true
@@ -328,7 +319,7 @@ func pickProgressGatedTool(cell AuthCell) string {
 
 func (h *Harness) runContentOutputHook(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
 	obsVariants := []oar.ContentObservation{
-		{TextAction: actionenvelope.Observation{Tools: []string{"recall", "read", "command"}, Fenced: true}},
+		{TextAction: actionenvelope.Observation{Tools: []string{"read", "command"}, Fenced: true}},
 		{TextAction: actionenvelope.Observation{Tools: []string{"ask_user", "task", "command"}, Fenced: false}},
 		{TextAction: actionenvelope.Observation{Tools: []string{"nonexistent_tool"}, Fenced: true}},
 	}

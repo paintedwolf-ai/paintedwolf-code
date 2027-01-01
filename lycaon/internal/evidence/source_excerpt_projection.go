@@ -13,7 +13,7 @@ func providerExcerptBodies(rec Record) (bodies []string, sourceVersion bool) {
 		return rec.Body, false
 	}
 	switch rec.SourceTool {
-	case toolcontract.ToolRecall:
+	case toolcontract.RecordedRecall:
 		for _, body := range rec.Body {
 			if projected, ok := toolpresentation.ProjectRecall(body); ok {
 				bodies = append(bodies, projected.Sources...)

@@ -11,11 +11,9 @@ tools:
   command: sticky
   python: sticky
   command_output: sticky
-  recall: sticky
   restore_version: sticky
   scan_query: sticky
   scan_list: sticky
-  pack_board: sticky
   read_review: sticky
   wait: sticky
   skills_read: sticky

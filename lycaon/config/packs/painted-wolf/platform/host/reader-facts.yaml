@@ -149,9 +149,6 @@ facts:
   - name: read_scope_set
     type: bool
     states: The profile names the project paths it can read. Without names, every project path is in its read scope.
-  - name: recall_may_widen
-    type: bool
-    states: Recall supports widening beyond the current leg.
   - name: requestable_capabilities
     type: "[]string"
     states: Capability group labels for tools loadable via request_tools.

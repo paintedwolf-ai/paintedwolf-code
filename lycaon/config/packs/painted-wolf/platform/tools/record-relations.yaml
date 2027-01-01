@@ -69,7 +69,7 @@
 #               what stands before the number of a row that where finds
 # Every entry states either fields or reader.
 
-owners: [findings, progress]
+owners: [findings, progress, sessions]
 
 outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
 
@@ -166,33 +166,7 @@ relations:
     completeness: retained_body
     presentation: { tool: recall }
     subject: messages
-    fields:
-      - { field: recall.Result.history, column: message_id }
-      - { field: recall.Result.scope_stated, drop: echo }
-      - { field: recall.Result.query_stated, drop: echo }
-      - { field: recall.Result.count, drop: derived }
-      - { field: recall.Result.removed, drop: derived }
-      - { field: recall.Result.unknown_workers, drop: derived }
-      - { field: recall.Result.workers, drop: derived }
-      - { field: recall.Result.workers_omitted, drop: paging }
-      - { field: recall.Result.facets, drop: derived }
-      - { field: recall.Result.truncated, drop: paging }
-      - { field: recall.Result.issues, drop: prose }
-      - { field: recall.Result.next_action, drop: prose }
-      - { field: recall.Result.receipt, drop: receipt }
-      - { field: recall.Result.next_request, drop: paging }
-      - { field: recall.HistoryPage.format, drop: echo }
-      - { field: recall.HistoryPage.entries, column: message_id }
-      - { field: recall.HistoryPage.next_after_ord, drop: paging }
-      - { field: recall.HistoryPage.next_offset, drop: paging }
-      - { field: recall.HistoryPage.through_ord, drop: paging }
-      - { field: recall.HistoryPage.source_changed, drop: derived }
-      - { field: recall.HistoryPage.recorded, drop: derived }
-      - { field: recall.HistoryEntry.record_request, drop: paging }
-      - { field: recall.HistoryEntry.content, column: body }
-      - { field: recall.HistoryEntry.runes, drop: derived }
-      - { field: recall.HistoryEntry.offset, drop: paging }
-      - { field: recall.HistoryEntry.seq, column: source_seq }
+    reader: none
     watch:
       unwatchable_reason: feeds_delivery
   message_parts:
@@ -205,8 +179,7 @@ relations:
     completeness: retained_body
     presentation: { tool: recall }
     subject: messages
-    fields:
-      - { field: recall.HistoryEntry.handles, column: handle_id }
+    reader: none
     watch:
       unwatchable_reason: feeds_delivery
   observations:
@@ -219,17 +192,7 @@ relations:
     completeness: delivery_only
     presentation: { tool: recall, noun: results }
     subject: messages
-    fields:
-      - { field: recall.Result.hits, column: handle_id }
-      - { field: recall.Hit.record_request, drop: related }
-      - { field: recall.Hit.handle, column: handle_id }
-      - { field: recall.Hit.hit_id, drop: derived }
-      - { field: recall.Hit.worker, column: worker_id }
-      - { field: recall.Hit.mine, drop: derived }
-      - { field: recall.Hit.observed_at, column: created_at }
-      - { field: recall.Hit.currency, drop: derived }
-      - { field: recall.Hit.body_truncated, column: complete }
-      - { field: recall.Result.resolution, column: resolution }
+    reader: none
     watch:
       unwatchable_reason: feeds_delivery
   search:
@@ -262,8 +225,7 @@ relations:
       - { column: handle_id, from: { relation: observations, column: handle_id, order: created_at } }
     disambiguates:
       - { column: session_id, from: { relation: observations, column: session_id, order: created_at } }
-    fields:
-      - { field: recall.Hit.body, column: text }
+    reader: none
   process_details:
     database: records
     kind: session

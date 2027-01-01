@@ -36,8 +36,6 @@ type DoomLoopGuard interface {
 var doomLoopQuestionArgs = map[string][]string{
 	toolcontract.ToolGrep: {"pattern", "case_insensitive", "structural", "lang"},
 	toolcontract.ToolFind: {"name_glob", "pattern", "type"},
-	// recall splits the same way: query is the question, widen and limit scope it.
-	toolcontract.ToolRecall: {"query"},
 }
 
 // doomLoopQuestionKey excludes scope and pagination from tracked search identity.

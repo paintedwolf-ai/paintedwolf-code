@@ -351,19 +351,3 @@ func RegisterPlanFromBlueprintTool(reg *tools.DefaultRegistry, svc *Service) err
 		return string(raw), nil
 	})
 }
-
-// PlanWorkers returns the names of the session's open workers planned from
-// the Blueprint at blueprintPath.
-func (s *Service) PlanWorkers(ctx context.Context, sessionID, blueprintPath string) (map[string]bool, error) {
-	workers, err := s.records.ByBlueprint(ctx, coordinator(sessionID), blueprintPath)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]bool, len(workers))
-	for _, w := range workers {
-		if w.ClosedAt == "" {
-			out[w.Name] = true
-		}
-	}
-	return out, nil
-}

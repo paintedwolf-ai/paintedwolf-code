@@ -10,10 +10,8 @@ tools:
   command: sticky
   python: sticky
   command_output: sticky
-  recall: sticky
   view_image: sticky
   view_video: sticky
-  pack_board: sticky
   read_review: sticky
   source_history: sticky
   wait: sticky

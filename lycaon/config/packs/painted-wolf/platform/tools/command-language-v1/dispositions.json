@@ -822,30 +822,6 @@
       ]
     },
     {
-      "tool": "pack_board",
-      "owner": "board",
-      "disposition": "retain-domain-structured",
-      "command": "",
-      "lifecycle": "read_only",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/pack_board.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Retain domain capability",
-      "behavior_change_or_retention": "Keep explicit domain contract; language exposure only if it improves a real task",
-      "existing_semantic_difference": "Host-owned board state and lifecycle; see current description",
-      "implementing_issues": [
-        "P03",
-        "P09",
-        "P10",
-        "P23",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": []
-    },
-    {
       "tool": "page_act",
       "owner": "browser",
       "disposition": "retain-domain-structured",
@@ -1119,28 +1095,6 @@
       "behavior_change_or_retention": "Keep explicit domain contract; language exposure only if it improves a real task",
       "existing_semantic_difference": "Host-owned board and workflow review state; see current description",
       "implementing_issues": [],
-      "existing_rejection_code": "",
-      "command_forms": []
-    },
-    {
-      "tool": "recall",
-      "owner": "sessions",
-      "disposition": "retain-domain-structured",
-      "command": "",
-      "lifecycle": "read_only",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/recall.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Retain domain capability",
-      "behavior_change_or_retention": "Keep explicit domain contract; language exposure only if it improves a real task",
-      "existing_semantic_difference": "Host-owned sessions state and lifecycle; see current description",
-      "implementing_issues": [
-        "P10",
-        "P24",
-        "P32",
-        "P33"
-      ],
       "existing_rejection_code": "",
       "command_forms": []
     },

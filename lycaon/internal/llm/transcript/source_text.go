@@ -25,7 +25,7 @@ func projectSourceText(message api.Message, parts []api.MessageContentPart) []ap
 		return parts
 	}
 	switch message.ToolResult.Tool {
-	case toolcontract.ToolRecall:
+	case toolcontract.RecordedRecall:
 		return projectRecallText(message, part, parts)
 	case toolcontract.ToolSourceHistory:
 		return projectSourceHistoryVersion(message, part, parts)

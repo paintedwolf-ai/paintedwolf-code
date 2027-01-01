@@ -10,8 +10,6 @@ record_write_operations:
   - decision_requests.insert
 tools:
   command: sticky
-  recall: sticky
-  pack_board: sticky
   read_review: sticky
   message_coordinator: sticky
   web_search: sticky

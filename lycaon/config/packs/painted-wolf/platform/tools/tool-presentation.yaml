@@ -90,6 +90,19 @@ fallback_title_keys:
   - refs
 
 retired_tools:
+  recall:
+    label: "Recall"
+    title_keys: [query]
+    running_label: "Recalling…"
+    title_format: recall
+    activity: {headline: "recalling context", salience: supporting, role: investigation}
+    noun: query
+  pack_board:
+    label: "Coordination board"
+    # detail_level is a closed enum.
+    title_keys: []
+    visibility: coordinator_internal
+    activity: {headline: "coordinating", salience: primary, role: coordination}
   ask_user:
     label: "Ask you"
     running_label: "Asking you…"
@@ -415,12 +428,6 @@ tools:
     title_keys: [moves]
     activity: {headline: "managing files", salience: defining, role: mutation}
     noun: path
-  pack_board:
-    label: "Coordination board"
-    # detail_level is a closed enum.
-    title_keys: []
-    visibility: coordinator_internal
-    activity: {headline: "coordinating", salience: primary, role: coordination}
   page_act:
     label: "Act on page"
     # Titled from the drive script by the Den resolver; a page id is a uuid.
@@ -559,13 +566,6 @@ tools:
     discovery: true
     activity: {headline: "coordinating", salience: incidental, role: coordination}
     noun: skill
-  recall:
-    label: "Recall"
-    title_keys: [query]
-    running_label: "Recalling…"
-    title_format: recall
-    activity: {headline: "recalling context", salience: supporting, role: investigation}
-    noun: query
   task:
     label: "Start worker"
     title_keys: [name]

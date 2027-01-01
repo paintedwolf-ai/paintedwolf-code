@@ -74,7 +74,7 @@ func (r relationReader) search(ctx context.Context, req recordrelations.Request)
 	}
 	plan.Store.Cap = limit + 1
 	plan.Store.ExcludeHit = func(h search.Hit) bool {
-		return h.Tombstoned || isToolCall(h) || isSelfReferentialRecallHit(h) || searches[h.SessionID+"\x00"+h.SourceRef]
+		return isToolCall(h) || isEarlierRecall(h) || searches[h.SessionID+"\x00"+h.SourceRef]
 	}
 	found, err := r.router.Execute(ctx, plan, limit)
 	if err != nil {
@@ -110,7 +110,7 @@ func (r relationReader) searchRows(ctx context.Context, scope Scope, hits []sear
 	for _, h := range hits {
 		row := recordrelations.SearchRow{
 			Kind: firstNonEmpty(h.Kind, h.HitKind), SessionId: h.SessionID, MessageId: optional(h.MessageID),
-			WorkerId: optional(workers[h.SessionID]), Tool: optional(h.Tool), Path: optional(cleanRecallPath(h.Path)), Url: optional(h.URL),
+			WorkerId: optional(workers[h.SessionID]), Tool: optional(h.Tool), Path: optional(cleanPath(h.Path)), Url: optional(h.URL),
 			Snippet: optional(clampChars(h.Snippet, SnippetMaxChars)), CreatedAt: optional(h.TS), RowUntrusted: h.Untrusted,
 		}
 		if handle := strings.TrimSpace(h.Handle); handle != "" {

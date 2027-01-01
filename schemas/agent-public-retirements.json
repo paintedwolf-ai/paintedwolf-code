@@ -1044,7 +1044,7 @@
         "task"
       ],
       "delegate_status": [
-        "pack_board"
+        "command"
       ],
       "parse_decomposition": [
         "plan_from_blueprint",
@@ -1058,7 +1058,7 @@
         "command"
       ],
       "handoff_health": [
-        "pack_board"
+        "command"
       ],
       "parse_extract_json": {
         "content_contract": "paintedwolf.command_json_programs",
@@ -1132,6 +1132,12 @@
         "command"
       ],
       "record_finding": [
+        "command"
+      ],
+      "recall": [
+        "command"
+      ],
+      "pack_board": [
         "command"
       ]
     },

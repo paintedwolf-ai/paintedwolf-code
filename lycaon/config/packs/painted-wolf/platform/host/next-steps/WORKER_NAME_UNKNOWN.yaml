@@ -1,7 +1,8 @@
 steps:
-  - tool: "pack_board"
+  - record: "workers"
+    columns: [name, state, about]
     complete: true
-    say: "Find the worker's name on the roster with {% if load %}{{ load }}, then {% endif %}{{ call }}."
-    otherwise: "Use a worker name from the roster."
+    say: "Find the worker's name with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    otherwise: "Use the name that the worker has in this chat."
   - tool: "task"
     say: "Start a new worker with {% if load %}{{ load }}, then {% endif %}{{ call }} when none fits."

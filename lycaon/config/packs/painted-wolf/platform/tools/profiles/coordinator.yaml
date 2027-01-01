@@ -19,8 +19,6 @@ record_write_operations:
   - user_questions.insert_secret
 merge_reconcile_writes: true
 tools:
-  recall: sticky
-  pack_board: sticky
   read_review: sticky
   plan_from_blueprint: sticky
   task: sticky
