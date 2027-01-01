@@ -102,19 +102,6 @@ var deniedEffectFlags = map[string]string{
 	string(toolcontract.CommandNetworkEgress): "paintedwolf.denied_network_egress",
 }
 
-// FollowsOneValue reports whether a flag restates the one next_action or class
-// of a refusal, so it never varies apart from that value.
-func FollowsOneValue(fact string) bool {
-	for _, flags := range []map[string]string{nextActionFlags, deniedEffectFlags} {
-		for _, flag := range flags {
-			if flag == fact {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 var toolPropertyFactNames = buildToolPropertyFactNames()
 
 func buildToolPropertyFactNames() map[string]bool {

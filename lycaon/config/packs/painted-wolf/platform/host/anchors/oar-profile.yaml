@@ -1289,9 +1289,6 @@ host_facts:
  - name: paintedwolf.secret_line_text
    type: string
    diagnostic: true
- - name: paintedwolf.secret_line_edit
-   type: bool
-   diagnostic: true
  - name: paintedwolf.secret_value_null
    type: bool
    diagnostic: true

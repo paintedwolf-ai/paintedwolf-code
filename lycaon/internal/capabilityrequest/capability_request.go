@@ -334,15 +334,22 @@ func pathProblem(raw any) string {
 	return ""
 }
 
+var pathProblemFlags = map[string]string{
+	"not_text":          "path_not_text",
+	"empty":             "path_empty",
+	"characters":        "path_characters",
+	"unknown_name":      "path_unknown_name",
+	"no_session_folder": "path_no_session_folder",
+	"no_folder":         "path_without_folder",
+}
+
 // pathProblemFacts name the field, the entry and what is wrong with it.
 func pathProblemFacts(field string, raw any, problem string) map[string]any {
 	data := map[string]any{"field": "capability_request." + field, "path_problem": problem}
-	switch problem {
-	case "not_text", "empty", "characters", "unknown_name", "no_session_folder":
-		data["path_"+problem] = true
-	case "no_folder":
-		data["path_without_folder"] = true
-	case "too_long":
+	if flag := pathProblemFlags[problem]; flag != "" {
+		data[flag] = true
+	}
+	if problem == "too_long" {
 		data["limit"] = maxCapabilityPathBytes
 	}
 	if problem != "not_text" && problem != "empty" && problem != "too_long" {
