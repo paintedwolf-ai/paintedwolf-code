@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil/sedscript"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // openWrites stages every w file before any input is read, as GNU sed opens
