@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bootrecovery"
@@ -58,7 +60,8 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue *SQLQueue, views Work
 	}
 	// Which of several jobs a folder belongs to is unknown, so its report settles
 	// none of them, and each is told of.
-	for name, ids := range active {
+	for _, name := range slices.Sorted(maps.Keys(active)) {
+		ids := active[name]
 		if name != "" && len(ids) == 1 {
 			continue
 		}

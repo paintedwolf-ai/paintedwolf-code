@@ -85,8 +85,7 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_attachment.go:SetQueueHold", Reason: "stores or clears the session queue hold; the queue snapshot is published through PublishQueue"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_attachment.go:SetQueueArranging", Reason: "stores or clears the session queue arranging hold; the queue snapshot is published through PublishQueue"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_attachment.go:recoverPromptSubmissionsSQL", Reason: "requeues interrupted receipts at boot, before any subscriber; recovered submissions announce as they dispatch"},
-	{Call: "check", Finding: "violation", Key: "internal/session/store/turn_sql_recovery.go:recoverTurnsSQL", Reason: "completes running receipts whose turns finished before host exit, at boot before any subscriber; the idle transitions after it announce the sessions"},
-	{Call: "check", Finding: "violation", Key: "internal/session/store/turn_sql_recovery.go:recoverTurnsForSessionSQL", Reason: "completes a panicked session's running receipts whose turns finished; the session's idle transition after it announces the recovery"},
+	{Call: "check", Finding: "violation", Key: "internal/session/store/turn_sql_recovery.go:recoverSessionTurnsSQL", Reason: "completes a session's running receipts whose turns finished before the host exit or the panic; the session's idle transition after it announces the recovery"},
 
 	// Turn admission can announce the session start latch. Turn records
 	// support execution and recovery.

@@ -30,7 +30,7 @@ type SessionRepository interface {
 	LatestFinishes(ctx context.Context) (map[string]time.Time, error)
 	List(ctx context.Context) ([]*api.Session, error)
 	ListAttentionCandidates(ctx context.Context) ([]attention.Candidate, error)
-	ListBusySessionIDs(ctx context.Context, after string, limit int) ([]string, error)
+	ListSessionsLeftBusy(ctx context.Context, after string, limit int) ([]string, error)
 	ListPreparingSessionIDs(ctx context.Context) ([]string, error)
 	ListProjectSummaries(ctx context.Context, q SummaryQuery) (SummaryPage, error)
 	MarkSessionSeen(ctx context.Context, id string, seenAt time.Time) error

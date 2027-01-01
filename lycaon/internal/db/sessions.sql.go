@@ -1497,21 +1497,28 @@ func (q *Queries) ListAttentionCandidateSessions(ctx context.Context) ([]ListAtt
 	return items, nil
 }
 
-const listBusySessionIDs = `-- name: ListBusySessionIDs :many
+const listSessionsLeftBusy = `-- name: ListSessionsLeftBusy :many
 SELECT id
 FROM sessions
-WHERE status = 'busy' AND id > ?1
+WHERE sessions.status = 'busy' AND sessions.id > ?1
+  AND NOT EXISTS (
+      SELECT 1 FROM turns
+      WHERE turns.session_id = sessions.id AND (
+          turns.status = 'running'
+          OR EXISTS (SELECT 1 FROM turn_attempts WHERE turn_attempts.turn_id = turns.id AND turn_attempts.status = 'running')
+      )
+  )
 ORDER BY id
 LIMIT ?2
 `
 
-type ListBusySessionIDsParams struct {
+type ListSessionsLeftBusyParams struct {
 	After    string `json:"after"`
 	PageSize int64  `json:"page_size"`
 }
 
-func (q *Queries) ListBusySessionIDs(ctx context.Context, arg ListBusySessionIDsParams) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listBusySessionIDs, arg.After, arg.PageSize)
+func (q *Queries) ListSessionsLeftBusy(ctx context.Context, arg ListSessionsLeftBusyParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionsLeftBusy, arg.After, arg.PageSize)
 	if err != nil {
 		return nil, err
 	}
