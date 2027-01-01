@@ -4,15 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"slices"
 	"testing"
-	"time"
 
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/owedresults/owedtest"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -21,10 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/oartest"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type ackFixture struct {
@@ -47,8 +40,6 @@ func newAckFixture(t *testing.T) *ackFixture {
 	repos := sessionstore.NewSQL(sqlDB)
 	store := progresstest.Over(sqlDB, progress.NewSQLStore(sqlDB, repos))
 	closure := progressclosure.New(records)
-	closure.SetProgress(store)
-	closure.SetNames(records)
 
 	return &ackFixture{
 		sqlDB:   sqlDB,
@@ -59,50 +50,30 @@ func newAckFixture(t *testing.T) *ackFixture {
 	}
 }
 
-func (f *ackFixture) seedWorkerResult(t *testing.T, rootSession, name, childSession, jobID string) (string, string) {
+// seedWorkerResult finishes job as a round of the session's worker.
+func (f *ackFixture) seedWorkerResult(t *testing.T, session, worker, job string) (string, string) {
 	t.Helper()
-	now := timelayout.Format(time.Now().UTC())
-	_, err := f.sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (
-			id, project_id, owner_person_id, posture, status, parent_session_id, created_at, activity_at, updated_at, root_session_id
-		) VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', ?, ?, ?, ?, ?)`,
-		childSession, testdbseed.DefaultProjectID, rootSession, now, now, now, rootSession)
-	testutil.FailErr(t, "insert child session "+childSession, err)
-
-	actor := workerrecords.Actor{SessionID: rootSession, Role: workerrecords.RoleCoordinator, PrincipalID: rootSession}
-	w, err := f.records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "create-" + jobID}, workerrecords.WorkerSpec{
-		Name: name, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: childSession,
-	})
-	testutil.FailErr(t, "create worker "+name, err)
-
-	_, err = f.sqlDB.ExecContext(t.Context(), `INSERT INTO worker_jobs (
-			id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at
-		) VALUES (?, ?, ?, ?, 'implementer', 'running', 'prompt', 'brief', ?)`,
-		jobID, testdbseed.DefaultProjectID, rootSession, childSession, now)
-	testutil.FailErr(t, "insert job "+jobID, err)
-
-	round, err := f.records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "admit-" + jobID}, w.WorkerID, workerrecords.RoundSpec{
-		JobID: jobID, ExecutionTarget: "local",
-	})
-	testutil.FailErr(t, "admit round "+jobID, err)
-
-	handle := fmt.Sprintf("%s#%d", name, round.Ordinal)
-	_, err = f.sqlDB.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`,
-		handle, jobID, now)
-	testutil.FailErr(t, "insert result "+handle, err)
-
-	_, err = db.New(f.sqlDB).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
-		SettledAt: db.NullString(now), CheckpointID: "", JobID: jobID,
-	})
-	testutil.FailErr(t, "settle round "+jobID, err)
-	return w.WorkerID, handle
+	finished := owedtest.Finish(t, f.sqlDB, session, worker, job)
+	return finished.WorkerID, finished.Handle
 }
 
-func unaccountedHandles(closure *progressclosure.Service, session string) []string {
-	items := progresstest.Unaccounted(closure, session)
-	out := make([]string, len(items))
-	for i, item := range items {
-		out[i] = item.Handle
+// waiting lists the results the session's checklist waits for, by handle.
+func (f *ackFixture) waiting(t *testing.T) []string {
+	t.Helper()
+	waiting, err := f.closure.Reconciliation(t.Context(), "session")
+	testutil.FailErr(t, "read the results the checklist waits for", err)
+	return handles(waiting)
+}
+
+func handles(waiting *progress.Reconciliation) []string {
+	if waiting == nil {
+		return nil
 	}
+	out := make([]string, len(waiting.Unaccounted))
+	for i, result := range waiting.Unaccounted {
+		out[i] = result.Handle
+	}
+	slices.Sort(out)
 	return out
 }
 
@@ -116,54 +87,34 @@ func (f *ackFixture) seedRows(t *testing.T, specs ...progresstest.Item) progress
 func TestAResultIsAcknowledgedAfterItsWorkerCloses(t *testing.T) {
 	f := newAckFixture(t)
 	f.seedRows(t, progresstest.Item{Label: "Deliver"})
-	workerID, handle := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
-	f.closure.Arm(t.Context(), "session", "job-1")
+	workerID, handle := f.seedWorkerResult(t, "session", "fixer", "job-1")
 	_, err := f.records.Close(t.Context(), f.coord, workerrecords.Op{ID: "close-fixer"}, workerID, "settled")
 	testutil.FailErr(t, "close worker", err)
 	_, err = f.commitRows(t, "closed", acknowledgement(handle))
 	testutil.FailErr(t, "acknowledge a closed worker's result", err)
-	if got := unaccountedHandles(f.closure, "session"); len(got) != 0 {
+	if got := f.waiting(t); len(got) != 0 {
 		t.Fatalf("still unaccounted: %v", got)
 	}
 }
 
-func TestUnsettledJobDoesNotAdvertiseAnAcknowledgementHandle(t *testing.T) {
-	f := newAckFixture(t)
-	progresstest.SeedRows(t, f.store, "session", progresstest.Item{Label: "Deliver"})
-	f.closure.Arm(t.Context(), "session", "job-without-a-settled-round")
-	if _, armed := f.closure.Baseline("session"); armed {
-		t.Fatal("unsettled job armed the progress gate")
-	}
-	if got := progresstest.Unaccounted(f.closure, "session"); len(got) != 0 {
-		t.Fatalf("unsettled job exposed result handles: %+v", got)
-	}
-}
-
 type failingAccounts struct {
-	inner progressclosure.Accounts
-	err   error
-}
-
-func (a *failingAccounts) ResolveResultForAckTx(ctx context.Context, tx *sql.Tx, actor workerrecords.Actor, resultID string) (workerrecords.ResultRef, error) {
-	return a.inner.ResolveResultForAckTx(ctx, tx, actor, resultID)
+	progressclosure.Accounts
+	err error
 }
 
 func (a *failingAccounts) AccountJobsTx(ctx context.Context, tx *sql.Tx, jobIDs []string) error {
 	if a.err != nil {
 		return a.err
 	}
-	return a.inner.AccountJobsTx(ctx, tx, jobIDs)
+	return a.Accounts.AccountJobsTx(ctx, tx, jobIDs)
 }
 
 func TestSingleTxRollbackAcrossRowsTranscriptAndWorkerDisposition(t *testing.T) {
 	f := newAckFixture(t)
 	before := f.seedRows(t, progresstest.Item{Label: "Deliver"})
-	workerID, handle := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
-	fault := &failingAccounts{inner: f.records, err: errors.New("injected accounting failure")}
+	workerID, handle := f.seedWorkerResult(t, "session", "fixer", "job-1")
+	fault := &failingAccounts{Accounts: f.records, err: errors.New("injected accounting failure")}
 	f.closure = progressclosure.New(fault)
-	f.closure.SetProgress(f.store)
-	f.closure.SetNames(f.records)
-	f.closure.Arm(t.Context(), "session", "job-1")
 
 	var beforeTranscript int
 	testutil.FailErr(t, "count transcript before", f.sqlDB.QueryRowContext(t.Context(),
@@ -195,7 +146,7 @@ func TestSingleTxRollbackAcrossRowsTranscriptAndWorkerDisposition(t *testing.T) 
 	if len(disps) != 0 {
 		t.Fatalf("dispositions after rollback = %+v, want empty", disps)
 	}
-	if got := unaccountedHandles(f.closure, "session"); !slices.Equal(got, []string{handle}) {
+	if got := f.waiting(t); !slices.Equal(got, []string{handle}) {
 		t.Fatalf("latch cleared despite rollback: %v", got)
 	}
 
@@ -209,79 +160,7 @@ func TestSingleTxRollbackAcrossRowsTranscriptAndWorkerDisposition(t *testing.T) 
 	if len(committed.Rows) != 2 || committed.Rows[1].ID != "p2" {
 		t.Fatalf("rows after retry = %+v, want [p1 p2]", committed.Rows)
 	}
-	if got := unaccountedHandles(f.closure, "session"); len(got) != 0 {
+	if got := f.waiting(t); len(got) != 0 {
 		t.Fatalf("unaccounted handles after retry = %v, want empty", got)
-	}
-}
-
-func TestReleaseDropsAccountedFinishes(t *testing.T) {
-	f := newAckFixture(t)
-	f.seedRows(t, progresstest.Item{Label: "Deliver"})
-	_, h1 := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
-	_, h2 := f.seedWorkerResult(t, "session", "docs", "child-2", "job-2")
-	f.closure.Arm(t.Context(), "session", "job-1")
-	f.closure.Arm(t.Context(), "session", "job-2")
-	if got := unaccountedHandles(f.closure, "session"); !slices.Equal(got, []string{h2, h1}) && !slices.Equal(got, []string{h1, h2}) {
-		t.Fatalf("initial unaccounted = %v", got)
-	}
-	f.closure.Release("session", []string{"job-1"})
-	if got := unaccountedHandles(f.closure, "session"); !slices.Equal(got, []string{h2}) {
-		t.Fatalf("after release = %v, want [%s]", got, h2)
-	}
-	f.closure.Release("session", []string{"job-2"})
-	if got := unaccountedHandles(f.closure, "session"); len(got) != 0 {
-		t.Fatalf("latch kept after last release: %v", got)
-	}
-}
-
-func TestArmIgnoresAccountedResultAndAdmitsStart(t *testing.T) {
-	f := newAckFixture(t)
-	f.seedRows(t, progresstest.Item{Label: "Deliver"})
-	_, h1 := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
-	_, h2 := f.seedWorkerResult(t, "session", "verifier", "child-2", "job-2")
-	f.closure.Arm(t.Context(), "session", "job-1")
-
-	_, err := f.commitRows(t, "first", acknowledgement(h1))
-	testutil.FailErr(t, "acknowledge accounted result", err)
-	if got := unaccountedHandles(f.closure, "session"); len(got) != 0 {
-		t.Fatalf("unaccounted handles after acknowledgement = %v, want empty", got)
-	}
-
-	// Re-arming an already-accounted job leaves the latch unarmed and admits a start.
-	f.closure.Arm(t.Context(), "session", "job-1")
-	if got := unaccountedHandles(f.closure, "session"); len(got) != 0 {
-		t.Fatalf("unaccounted handles after re-arming accounted job = %v, want empty", got)
-	}
-	pipeline := oartest.NewCoordinatorGuardPipeline(t)
-	if pipeline == nil {
-		t.Fatal("stock progress guard rules failed to load")
-	}
-	baseline, armed := f.closure.Baseline("session")
-	if armed {
-		t.Fatalf("accounted job re-armed closure baseline: %+v", baseline)
-	}
-	facts := oar.NewGuardContext()
-	guard.ObserveProgressReconciliationBeforeDispatch(&api.Session{ID: "session"}, 1, "instruct_worker", baseline, armed, facts)
-	res, err := pipeline.EvaluateBlock(t.Context(), oar.AnchorCoordinatorPreInvoke, facts)
-	testutil.FailErr(t, "evaluate guard after accounted re-arm", err)
-	if res != nil && res.Decision != nil {
-		t.Fatalf("guard blocked start after accounted re-arm: %s", res.Decision.Code)
-	}
-
-	// An unaccounted job still latches and blocks a start.
-	f.closure.Arm(t.Context(), "session", "job-2")
-	if got := unaccountedHandles(f.closure, "session"); !slices.Equal(got, []string{h2}) {
-		t.Fatalf("unaccounted handles after arming unaccounted job = %v, want [%s]", got, h2)
-	}
-	baseline, armed = f.closure.Baseline("session")
-	if !armed {
-		t.Fatal("unaccounted job did not arm closure baseline")
-	}
-	facts = oar.NewGuardContext()
-	guard.ObserveProgressReconciliationBeforeDispatch(&api.Session{ID: "session"}, 1, "instruct_worker", baseline, armed, facts)
-	res, err = pipeline.EvaluateBlock(t.Context(), oar.AnchorCoordinatorPreInvoke, facts)
-	testutil.FailErr(t, "evaluate guard for unaccounted job", err)
-	if res == nil || res.Decision == nil || res.Decision.Code != policycode.ProgressReconciliationRequired {
-		t.Fatalf("guard decision for unaccounted job = %+v, want %s", res, policycode.ProgressReconciliationRequired)
 	}
 }

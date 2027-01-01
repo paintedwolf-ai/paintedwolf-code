@@ -200,9 +200,8 @@ type RoundReceipt struct {
 	Ordinal        int64  `json:"ordinal"`
 	JobID          string `json:"job_id"`
 	InstructionSeq int64  `json:"instruction_seq,omitempty"`
-	// Accounted is the result admission accounted for, and AccountedJob its job.
-	Accounted    string `json:"accounted,omitempty"`
-	AccountedJob string `json:"accounted_job,omitempty"`
+	// Accounted is the result admission accounted for.
+	Accounted string `json:"accounted,omitempty"`
 }
 
 func normalizeRoundSpec(spec RoundSpec, role Role) (RoundSpec, error) {
@@ -390,7 +389,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	if spec.Accounts == "" {
 		return receipt, nil
 	}
-	owner, result, err := resultOwner(ctx, q, actor, spec.Accounts)
+	owner, _, err := resultOwner(ctx, q, actor, spec.Accounts)
 	if err != nil {
 		return RoundReceipt{}, err
 	}
@@ -404,7 +403,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		return RoundReceipt{}, err
 	}
 	if accounted == 1 {
-		receipt.Accounted, receipt.AccountedJob = spec.Accounts, result.WorkerJobID
+		receipt.Accounted = spec.Accounts
 	}
 	return receipt, nil
 }

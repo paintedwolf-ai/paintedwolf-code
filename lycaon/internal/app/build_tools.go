@@ -186,7 +186,6 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		Coordination:     b.workerRuntime.Topology.Coordination,
 		Reader:           b.boards.WorkerReader(),
 		Agents:           prompts.AgentMutationCapable,
-		Accounted:        b.sessions.Manager.Coordinator.ProgressClosure.Release,
 		ResumeReadyWaits: b.workerRuntime.Queue.ResumeReadyWaits,
 	}
 	lanes := workerLanes(b)
@@ -211,7 +210,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		OnPromoted: b.workerRuntime.NotifyPromotedTask, Projects: b.storage.Projects, Scans: b.scanning.Triggers,
 		SessionRoots: b.workerRuntime.SessionRoots,
 		SourceLedger: b.storage.SourceLedger, SourceHistory: b.storage.SourceLedger.Walk,
-		DataDir: b.storage.Directory, Accounted: b.sessions.Manager.Coordinator.ProgressClosure.Release,
+		DataDir: b.storage.Directory,
 	}
 	workerMergeSvc.Evidence = worker.SourceEvidenceContext{
 		Deliveries:  b.storage.Sessions.Deliveries,

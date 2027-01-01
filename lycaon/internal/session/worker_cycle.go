@@ -60,7 +60,6 @@ func (m *Host) SetWorkerQueue(tasks WorkerCycleTasks, progress promptsource.Work
 		m.Workers.Workspaces.SetSiblings(tasks)
 		m.Workers.Workspaces.SetBranches(branches)
 		m.Coordinator.Guidance.SetWorkers(tasks)
-		m.Coordinator.ProgressClosure.SetTasks(tasks)
 		m.Coordinator.Loading.SetWorkers(tasks)
 		m.Runner.Transcript.SetWorkers(tasks)
 	}

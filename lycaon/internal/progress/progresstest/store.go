@@ -210,13 +210,3 @@ func writable(t testing.TB, store progress.Store) *Store {
 func State(s string) *string { return &s }
 
 func Label(s string) *string { return &s }
-
-// Unaccounted lists the worker results that a session has not accounted for.
-func Unaccounted(closure interface {
-	Reconciliation(session string) *progress.Reconciliation
-}, session string) []progress.UnaccountedResult {
-	if open := closure.Reconciliation(session); open != nil {
-		return open.Unaccounted
-	}
-	return nil
-}

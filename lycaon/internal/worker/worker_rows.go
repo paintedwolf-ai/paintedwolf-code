@@ -488,26 +488,14 @@ func (w *WorkerRows) cancelStopped(ctx context.Context, c recordcommits.Commit, 
 
 func (w *WorkerRows) announceStarted(ctx context.Context, c recordcommits.Commit, row recordcommits.RowResult) error {
 	w.queue.PublishEnqueued(ctx, row.JobID)
-	if w.onStart != nil {
-		task, ok, err := w.starts.deps.Tasks.ReadTask(ctx, row.JobID)
-		if err != nil {
-			return err
-		}
-		if ok {
-			w.onStart(ctx, c.SessionID, task.AgentType)
-		}
+	if w.onStart == nil {
+		return nil
 	}
-	round, ok, err := w.starts.deps.WorkerRecords.RoundByJob(ctx, row.JobID)
+	task, ok, err := w.starts.deps.Tasks.ReadTask(ctx, row.JobID)
 	if err != nil || !ok {
 		return err
 	}
-	subject, reviews, err := round.Subject()
-	if err != nil {
-		return err
-	}
-	if reviews {
-		w.starts.deps.Reviews.NoteReviewAccounted(c.SessionID, subject.JobID)
-	}
+	w.onStart(ctx, c.SessionID, task.AgentType)
 	return nil
 }
 
