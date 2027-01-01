@@ -41,7 +41,7 @@ var gitChanges = map[string][]gitChange{
 	"git rebase":      {{command: "git rebase theirs", from: "aside"}},
 	"git reset":       {{command: "git reset --hard theirs"}},
 	"git stash":       {{command: "git stash push", edited: true}, {command: "git stash pop", edited: true, before: []string{"stash"}}},
-	"git apply":       {{command: "git diff main theirs | git apply"}},
+	"git apply":       {{command: "git apply theirs.patch"}},
 	"git rm":          {{command: "git rm held.txt"}},
 	"git mv":          {{command: "git mv held.txt moved.txt"}},
 	"git add":         {{command: "git add .", edited: true}},
@@ -64,6 +64,11 @@ func (change gitChange) seed(t *testing.T, s *commandProgramSession, link bool) 
 		}
 	}
 	s.add(t, map[string]string{"beside.txt": "first\n"})
+	if link {
+		for _, version := range []string{"first", "second", "theirs", "edited"} {
+			s.add(t, map[string]string{version + ".txt": version + "\n"})
+		}
+	}
 	put("first")
 	gittest.InitCommit(t, s.dir, "first")
 	git("branch", "-M", "main")
@@ -76,6 +81,7 @@ func (change gitChange) seed(t *testing.T, s *commandProgramSession, link bool) 
 	put("theirs")
 	gittest.CommitAll(t, s.dir, "theirs")
 	git("checkout", "-q", "main")
+	s.add(t, map[string]string{"theirs.patch": git("diff", "main", "theirs")})
 	if change.from != "" {
 		git("checkout", "-q", change.from)
 	}
@@ -87,11 +93,13 @@ func (change gitChange) seed(t *testing.T, s *commandProgramSession, link bool) 
 	}
 }
 
-// state is everything of the repository that the command can change.
+// state is everything of the repository that the command can change, without the
+// rules that the project keeps.
 func (change gitChange) state(t *testing.T, s *commandProgramSession) []string {
 	t.Helper()
 	git := func(args ...string) string { return gittest.Run(t, s.dir, args...) }
-	return append(s.entries(t), git("status", "--porcelain"), git("rev-parse", "HEAD^{tree}"), git("branch", "--show-current"), git("stash", "list"))
+	target, _ := os.Readlink(filepath.Join(s.dir, "held.txt"))
+	return append(s.entries(t), target, git("status", "--porcelain"), git("ls-tree", "HEAD", "--", "beside.txt", "held.txt", "moved.txt"), git("branch", "--show-current"), git("stash", "list"))
 }
 
 // A path rule holds for a file in the same way whether it names the file alone
