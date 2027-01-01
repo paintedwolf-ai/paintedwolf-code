@@ -217,7 +217,7 @@ func TestExecutionStateSuccessfulExecutionPathIsSilent(t *testing.T) {
 	if got := executionStateVars(t.Context(), []api.Message{passed}, ExecutionStateScope{Check: "project-check"}); got != nil {
 		t.Fatalf("successful path retained recovery guidance: %#v", got)
 	}
-	poll := executionReceipt("command_output", "poll", api.InvocationStatusCompleted, "")
+	poll := executionReceipt("terminal_read", "poll", api.InvocationStatusCompleted, "")
 	if got := executionStateVars(t.Context(), []api.Message{rejected, poll}, ExecutionStateScope{Check: "project-check"}); got == nil {
 		t.Fatal("output retrieval hid failed execution")
 	}

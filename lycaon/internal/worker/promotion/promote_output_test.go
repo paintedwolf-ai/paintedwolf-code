@@ -279,7 +279,7 @@ func TestRejectOverlayReleasesLaterRoundsAndAdmitsStart(t *testing.T) {
 		f.deliverRound(t, f.workerID, "child", "job-2", "checkpoint-2", "")
 		f.closure.Arm(t.Context(), "coord", "job-1")
 		f.closure.Arm(t.Context(), "coord", "job-2")
-		if got := f.closure.UnaccountedResults("coord"); len(got) != 2 {
+		if got := progresstest.Unaccounted(f.closure, "coord"); len(got) != 2 {
 			t.Fatalf("unaccounted results before reject = %+v, want 2", got)
 		}
 
@@ -288,7 +288,7 @@ func TestRejectOverlayReleasesLaterRoundsAndAdmitsStart(t *testing.T) {
 		if len(out.Later) != 1 || out.Later[0] != "job-2" {
 			t.Fatalf("later rounds rejected = %v, want [job-2]", out.Later)
 		}
-		if got := f.closure.UnaccountedResults("coord"); len(got) != 0 {
+		if got := progresstest.Unaccounted(f.closure, "coord"); len(got) != 0 {
 			t.Fatalf("unaccounted results after reject = %+v, want empty", got)
 		}
 		baseline, armed := f.closure.Baseline("coord")
@@ -325,7 +325,7 @@ func TestRejectOverlayReleasesLaterRoundsAndAdmitsStart(t *testing.T) {
 		if len(out.Later) != 1 || out.Later[0] != "job-2" || len(out.Orphaned) != 1 || out.Orphaned[0] != "job-child" {
 			t.Fatalf("reject outcome = %+v, want later=[job-2] orphaned=[job-child]", out)
 		}
-		got := f.closure.UnaccountedResults("coord")
+		got := progresstest.Unaccounted(f.closure, "coord")
 		if len(got) != 1 || got[0].Handle != "result-job-child" {
 			t.Fatalf("unaccounted results after reject = %+v, want only result-job-child", got)
 		}

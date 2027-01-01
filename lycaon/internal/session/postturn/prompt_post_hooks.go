@@ -19,6 +19,8 @@ type Ended struct {
 	// AnswerID is the message the turn ended with, or empty.
 	AnswerID string
 	Tools    []string
+	// Parked means a wait holds the turn. Its grounding is checked when it ends.
+	Parked bool
 }
 
 // After runs post-turn hooks. Workers skip phase-exit, progress, and grounding.
@@ -39,7 +41,7 @@ func (m *Service) After(ctx context.Context, turn Ended) error {
 		return nil
 	}
 	m.ProgressMissing(ctx, sessionID, turnTools)
-	if m.grounding == nil {
+	if m.grounding == nil || turn.Parked {
 		return nil
 	}
 	if err := m.grounding.AfterPrompt(ctx, sessionID, turnTools); err != nil {

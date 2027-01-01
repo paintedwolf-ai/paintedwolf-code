@@ -115,17 +115,21 @@ var commandFacts = []string{
 	"profile_has_terminal_capture", "can_git_read", "can_any_git_read", "can_request_git_read", "can_git_commit",
 }
 
+// commandFactFamilies are the facts of what a command reaches: a program, a table
+// of the session records and a change of them.
+var commandFactFamilies = []string{"can_run.", "can_read.", "can_write."}
+
 // isCommandFact reports whether the offered command and its admitted effects
-// move fact; can_run.<program> is command program reach.
+// move fact.
 func isCommandFact(fact string) bool {
-	return slices.Contains(commandFacts, fact) || strings.HasPrefix(fact, "can_run.")
+	return slices.Contains(commandFacts, fact) || slices.ContainsFunc(commandFactFamilies, func(family string) bool { return strings.HasPrefix(fact, family) })
 }
 
-// commandFactsOf returns commandFacts plus the program reach facts in facts.
+// commandFactsOf returns commandFacts plus the facts of a command's reach in facts.
 func commandFactsOf(facts []string) []string {
 	out := slices.Clone(commandFacts)
 	for _, f := range facts {
-		if strings.HasPrefix(f, "can_run.") {
+		if isCommandFact(f) && !slices.Contains(out, f) {
 			out = append(out, f)
 		}
 	}
@@ -140,7 +144,7 @@ func factTools(fact string) []string {
 	case fact == "step_writes":
 		return []string{"restore_version", "command"}
 	case fact == "card_may_dispatch":
-		return []string{"task", "instruct_worker"}
+		return []string{"command"}
 	case strings.HasPrefix(fact, "profile_has_"):
 		if name := strings.TrimPrefix(fact, "profile_has_"); isTool(name) {
 			return []string{name}

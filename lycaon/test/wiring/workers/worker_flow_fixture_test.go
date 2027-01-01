@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/google/uuid"
@@ -288,7 +289,7 @@ func (f *workerFlow) lane(name string) workerrecords.PreparationRecord {
 // which accounts for every worker finish the coordinator has been shown.
 func (f *workerFlow) account(item string) {
 	f.t.Helper()
-	unaccounted := f.h.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(f.sess.ID)
+	unaccounted := progresstest.Unaccounted(f.h.Sessions.Manager.Coordinator.ProgressClosure, f.sess.ID)
 	if len(unaccounted) == 0 {
 		f.t.Fatal("no worker finish awaits acknowledgement")
 	}

@@ -52,7 +52,7 @@ func TestSelectSurfaceInvestigateDefersOperationalTools(t *testing.T) {
 	for _, name := range sticky {
 		stickySet[name] = true
 	}
-	for _, name := range []string{"command", "command_output", "terminal_open", "terminal_send", "terminal_read", "terminal_snapshot", "terminal_close"} {
+	for _, name := range []string{"command", "terminal_open", "terminal_send", "terminal_read", "terminal_snapshot", "terminal_close"} {
 		if !stickySet[name] {
 			t.Fatalf("investigate floor must offer %s: %v", name, sticky)
 		}
