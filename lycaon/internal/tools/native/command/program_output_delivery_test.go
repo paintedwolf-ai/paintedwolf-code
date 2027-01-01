@@ -304,7 +304,7 @@ func TestOutputCutInsideASecretKeepsNoPieceOfIt(t *testing.T) {
 // The copy kept of a failed child holds its first bytes, which can end inside a
 // secret too.
 func TestChildOutputCutInsideASecretKeepsNoPieceOfIt(t *testing.T) {
-	const secret, execution, programID = "orchard value 7731", "00000000-0000-0000-0000-0000000000ff", "00000000-0000-0000-0000-000000000017"
+	const secret, execution, programID = "orchard value 7731", "00000000-0000-0000-0000-0000000000fe", "00000000-0000-0000-0000-000000000017"
 	f := newChangedFilesFixture(t, "sess-child-cut", programID, 16384)
 	matcher := &secretmatch.Matcher{}
 	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
@@ -317,7 +317,7 @@ func TestChildOutputCutInsideASecretKeepsNoPieceOfIt(t *testing.T) {
 	f.run.memory, err = toolcontract.NewProgramMemory(limits)
 	testutil.FailErr(t, "create the program's memory", err)
 	testutil.FailErr(t, "bind capture", f.rt.bindProgramCapture(t.Context(), f.run))
-	request := commandprogram.OperationRequest{Invocation: toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ExecutionID: execution}}}
+	request := commandprogram.OperationRequest{Invocation: f.startChild(t, execution)}
 	streams, finish, err := f.run.childOutputs(t.Context(), request, commandprogram.Streams{})
 	testutil.FailErr(t, "admit child capture", err)
 	const line = "sixteen letters\n"
@@ -693,6 +693,7 @@ type changedFilesFixture struct {
 	outputs *invocation.ProgramOutputRetention
 	run     *programRun
 	out     *tools.ToolInvocationOut
+	parent  string
 	appDir  string
 	folders scratch.Directories
 	session string
@@ -754,10 +755,33 @@ func newChangedFilesFixture(t *testing.T, session, programID string, contextWind
 	testutil.FailErr(t, "load command catalog", err)
 
 	return &changedFilesFixture{
-		rt: rt, outputs: outputs, out: out, appDir: appDir, folders: folders, session: session,
+		rt: rt, outputs: outputs, out: out, parent: parent.ID, appDir: appDir, folders: folders, session: session,
 		run:   &programRun{tc: tc, root: toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: programID}}, memory: memory, catalog: catalog},
 		scope: captureprojection.Scope{SessionID: session},
 	}
+}
+
+// startChild records an execution of the fixture's program, as its output needs one.
+func (f *changedFilesFixture) startChild(t *testing.T, execution string) toolcontract.OperationInvocation {
+	t.Helper()
+	contract, _ := toolcontract.Lookup("grep")
+	definition, err := toolcontract.ToolOperation("grep", json.RawMessage(`{"type":"object"}`), contract)
+	testutil.FailErr(t, "freeze the child's definition", err)
+	invoked := toolcontract.OperationInvocation{
+		Kind: toolcontract.ProgramChildInvocation,
+		Identity: toolcontract.ExecutionIdentity{
+			ProgramID: f.run.root.Identity.ProgramID, NodeID: "node-1", ExecutionID: execution, ParentExecutionID: "00000000-0000-0000-0000-0000000000ff",
+		},
+		ActorID: "fixture-person", SessionID: f.session, Scope: toolcontract.OperationScope{Kind: toolcontract.SessionOperationScope},
+		SourceUnitID: "submitted", Span: toolcontract.SourceSpan{StartByte: 0, EndByte: 5, Line: 1, Column: 1}, CatalogDigest: toolcontract.LanguageCatalogDigest(),
+	}
+	inputs, release, err := toolcontract.NewReviewedOperationInputs(t.Context(), f.run.memory, map[string]any{"path": "input"})
+	testutil.FailErr(t, "freeze the child's inputs", err)
+	defer release()
+	testutil.FailErr(t, "prepare the child", f.rt.Recorder.PrepareChild(t.Context(), toolcontract.ProgramChildStart{
+		ParentReceiptID: f.parent, Invocation: invoked, Definition: definition, ArgumentsReference: "output:arguments", ExpandedInputs: inputs, Canonical: "grep input",
+	}))
+	return invoked
 }
 
 func (f *changedFilesFixture) record(t *testing.T, rel string) {
