@@ -330,6 +330,57 @@ retired_tools:
   workflow_user_feedback:
     label: "Workflow feedback"
     activity: {headline: "coordinating", salience: incidental, role: coordination}
+  scan_pack:
+    label: "Scan pack"
+    running_label: "Running scanners…"
+    title_keys: [categories]
+    activity: {headline: "scanning security", salience: primary, role: security_scan}
+    noun: scan
+  scan_query:
+    label: "Scan findings"
+    running_label: "Querying findings…"
+    title_keys: [path, rule_id]
+    activity: {headline: "scanning security", salience: primary, role: security_scan}
+    title_fallback: "Scan findings"
+    noun: scan
+  scan_list:
+    label: "Scan list"
+    running_label: "Listing scans…"
+    title_keys: []
+    activity: {headline: "scanning security", salience: primary, role: security_scan}
+    noun: scan
+  scan_summary:
+    label: "Scan results"
+    running_label: "Reading the scan…"
+    title_keys: []
+    activity: {headline: "scanning security", salience: primary, role: security_scan}
+    title_fallback: "Scan results"
+    noun: scan
+  scan_compare:
+    label: "Compare scans"
+    running_label: "Comparing scans…"
+    title_keys: []
+    activity: {headline: "scanning security", salience: primary, role: security_scan}
+    title_fallback: "Baseline → current scan"
+    noun: scan
+  ask_user:
+    label: "Ask you"
+    running_label: "Asking you…"
+    title_keys: [prompt]
+    # The question is a workflow_feedback card, not this row.
+    activity: {headline: "coordinating", salience: incidental, role: coordination}
+  answer_decision:
+    label: "Answer decision"
+    running_label: "Answering a worker…"
+    title_keys: [answer]
+    # The reader needs to see which way a worker's question went.
+    activity: {headline: "resolving decisions", salience: defining, role: coordination}
+    title_fallback: "Worker decision"
+    suppress_subject_detail: true
+  request_decision:
+    label: "Decision"
+    title_keys: [question]
+    activity: {headline: "resolving decisions", salience: defining, role: coordination}
   task:
     label: "Start worker"
     title_keys: [name]
@@ -568,12 +619,6 @@ tools:
     path_entry: file
     activity: {headline: "reading files", salience: supporting, role: investigation}
     noun: path
-  read_review:
-    label: "Read review"
-    title_keys: [assignment_id]
-    title_fallback: "Review status"
-    visibility: coordinator_internal
-    activity: {headline: "recording review", salience: supporting, role: coordination}
   render_view:
     label: "Render view"
     # mime is a closed enum and cannot supply a useful title.
@@ -701,13 +746,6 @@ tools:
     running_label: "Spawning worker…"
     visibility: long_running
     activity: {headline: "delegating work", salience: defining, role: coordination}
-  workers_insert:
-    label: "Start worker"
-    title_keys: [name]
-    title_fallback: "Worker"
-    running_label: "Spawning worker…"
-    visibility: long_running
-    activity: {headline: "delegating work", salience: defining, role: coordination}
   write:
     label: "Write file"
     kind: write
@@ -716,39 +754,6 @@ tools:
     activity: {headline: "editing files", salience: defining, role: mutation}
 
     noun: path
-  scan_pack:
-    label: "Scan pack"
-    running_label: "Running scanners…"
-    title_keys: [categories]
-    activity: {headline: "scanning security", salience: primary, role: security_scan}
-    noun: scan
-  scan_query:
-    label: "Scan findings"
-    running_label: "Querying findings…"
-    title_keys: [path, rule_id]
-    activity: {headline: "scanning security", salience: primary, role: security_scan}
-    title_fallback: "Scan findings"
-    noun: scan
-  scan_list:
-    label: "Scan list"
-    running_label: "Listing scans…"
-    title_keys: []
-    activity: {headline: "scanning security", salience: primary, role: security_scan}
-    noun: scan
-  scan_summary:
-    label: "Scan results"
-    running_label: "Reading the scan…"
-    title_keys: []
-    activity: {headline: "scanning security", salience: primary, role: security_scan}
-    title_fallback: "Scan results"
-    noun: scan
-  scan_compare:
-    label: "Compare scans"
-    running_label: "Comparing scans…"
-    title_keys: []
-    activity: {headline: "scanning security", salience: primary, role: security_scan}
-    title_fallback: "Baseline → current scan"
-    noun: scan
   git_compare:
     label: "Compare refs"
     title_keys: [base_ref, head_ref]

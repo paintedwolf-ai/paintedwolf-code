@@ -6,14 +6,6 @@
 
 tools:
 
-  # scan_* host security scans and drill-down
-  - scan_pack
-  - scan_list
-  - scan_summary
-  - scan_query
-  - scan_compare
 
   # coordinator workflow surface
 
-  # read_review reads the bound reviewer view
-  - read_review

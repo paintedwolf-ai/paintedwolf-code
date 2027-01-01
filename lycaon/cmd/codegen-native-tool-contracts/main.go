@@ -111,11 +111,7 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
-	inspection, err := renderScanInspectionTools(cfg, schemas)
-	if err != nil {
-		return err
-	}
-	contractBody, err = gofmtSource(append(contractBody, inspection...))
+	contractBody, err = gofmtSource(contractBody)
 	if err != nil {
 		return err
 	}

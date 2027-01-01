@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	scanrequests "github.com/lycaon/lycaon/internal/scan/requests"
 	"github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
@@ -20,9 +21,9 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
-	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workflow/draftrows"
+	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	"github.com/lycaon/lycaon/internal/workflow/runrows"
 )
 
@@ -70,6 +71,9 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows, decided *wor
 		{relation: recordrelations.DecisionAnswers, service: answers, preparer: func(tools.ToolContext) recordcommits.Preparer { return answers }},
 		{relation: recordrelations.UserQuestions, service: &workflowinputs.QuestionRows{Asks: asks, Deliver: b.events.Outbox.Notify}, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return workflowinputs.QuestionPreparer{Asks: asks, Boundary: b.execution.Host.Boundary, Tool: tc}
+		}},
+		{relation: recordrelations.ScanRequests, service: b.scanning.Requests, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return scanrequests.Preparer{Rows: b.scanning.Requests, Tool: tc, Scope: b.scanning.ScopeOf}
 		}},
 		{relation: recordrelations.FanoutLegs, service: &runrows.Service{Fanout: runs.Fanout, Phases: runs.Phases, Verdicts: runs.Verdicts}, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return runrows.Preparer{Runs: runs.Store.Runs, Ask: tc.Source.AskMode}

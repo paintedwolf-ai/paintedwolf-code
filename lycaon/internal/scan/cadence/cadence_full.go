@@ -1,6 +1,7 @@
 package cadence
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -144,6 +145,15 @@ func (f fullPassAdmission) resolveRequiredRoots(ctx context.Context, allPaths []
 }
 
 func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, allPaths []string, scannerIDs []string, trigger api.ScanTrigger, bind scanbase.FullScanContext) (string, string, error) {
+	if bind.RequestID != "" {
+		made, err := f.c.fullPasses.FullPass(ctx, bind.RequestID)
+		if err != nil {
+			return "", "", err
+		}
+		if made != nil {
+			return made.ID, "", f.oweAgainLocked(ctx, canonical, *made, trigger)
+		}
+	}
 	validatedRoots, err := f.resolveRequiredRoots(ctx, allPaths, bind)
 	if err != nil {
 		return "", "", err
@@ -242,7 +252,7 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, al
 	if err != nil {
 		return "", "", err
 	}
-	id := uuid.NewString()
+	id := cmp.Or(bind.RequestID, uuid.NewString())
 	if err := f.c.fullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
 		ID:            id,
 		CanonicalPath: canonical,
@@ -414,6 +424,32 @@ func (f fullPassAdmission) oweLocked(ctx context.Context, series []scanbase.Seri
 		}
 	}
 	return nil
+}
+
+// oweAgainLocked asks for the members that nothing was recorded for when the
+// first request for an unstarted pass was cut short.
+func (f fullPassAdmission) oweAgainLocked(ctx context.Context, canonical string, pass scanbase.FullPass, trigger api.ScanTrigger) error {
+	if pass.Started() {
+		return nil
+	}
+	var members []string
+	for _, member := range pass.Members {
+		if member.Phase == api.FullPassMemberNotStarted {
+			members = append(members, member.ScannerID)
+		}
+	}
+	if len(members) == 0 {
+		return nil
+	}
+	series, err := seriesPlanner(f).syncLocked(ctx, canonical)
+	var unread *scancatalog.UnreadSelectionError
+	if err != nil && !errors.As(err, &unread) {
+		return err
+	}
+	members = slices.DeleteFunc(members, func(id string) bool {
+		return !slices.ContainsFunc(series, func(row scanbase.SeriesRow) bool { return row.ScannerID == id })
+	})
+	return f.oweLocked(ctx, series, members, pass.ID, trigger)
 }
 
 func (f fullPassAdmission) resolveExecution(ctx context.Context, canonical string, row scanbase.SeriesRow) (dispatchExecution, error) {

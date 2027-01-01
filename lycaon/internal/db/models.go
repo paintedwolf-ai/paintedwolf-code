@@ -1714,6 +1714,20 @@ type ScanPassRootProofs struct {
 	RecordedAt        string `json:"recorded_at"`
 }
 
+type ScanRequests struct {
+	ID             string         `json:"id"`
+	SessionID      string         `json:"session_id"`
+	CategoriesJson string         `json:"categories_json"`
+	PathsJson      sql.NullString `json:"paths_json"`
+	StartJson      string         `json:"start_json"`
+	State          string         `json:"state"`
+	PassID         string         `json:"pass_id"`
+	ScanIdsJson    string         `json:"scan_ids_json"`
+	SelectionFault string         `json:"selection_fault"`
+	Error          string         `json:"error"`
+	CreatedAt      string         `json:"created_at"`
+}
+
 type ScanRunFacts struct {
 	ScanID                string `json:"scan_id"`
 	BaseSnapshotID        string `json:"base_snapshot_id"`

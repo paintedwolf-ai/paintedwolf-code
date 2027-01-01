@@ -443,7 +443,6 @@ func publishProfileAndRunnerScalars(
 	writeTools := toolcontract.FileChangingTools(func(name string) bool { return offeredSet[name] }, effects)
 	pageControlTools := enabledToolFamilyMembers(offeredSet, "page")
 	retrievalTools := offeredRetrievalTools(offeredSet)
-	scanDrilldownTools := scanDrilldownToolsForCheck(offeredSet)
 	var privateTmpPrograms []string
 	if !command.mutation {
 		privateTmpPrograms = toolcontract.PortablePythonPrograms(reachHeld)
@@ -466,7 +465,6 @@ func publishProfileAndRunnerScalars(
 		PublishReaderScalar(buildPub, ReaderFactProfileHasManagedSecrets, deps.bool("profile_has_managed_secrets", len(nativeSecretTools) > 0 && allPresent(nativeSecretTools, offeredSet), nativeSecretTools...)),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasPageControls, deps.bool("profile_has_page_controls", len(pageControlTools) > 0, pageControlTools...)),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasRetrieval, deps.bool("profile_has_retrieval", len(retrievalTools) > 0, retrievalTools...)),
-		PublishReaderScalar(buildPub, ReaderFactProfileHasScanDrilldown, deps.bool("profile_has_scan_drilldown", len(scanDrilldownTools) > 0, scanDrilldownTools...)),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasTerminalCapture, deps.bool("profile_has_terminal_capture", command.externalExec, "command")),
 		PublishReaderScalar(buildPub, ReaderFactProfileProducesVisual, producesVisual),
 		PublishReaderScalar(buildPub, ReaderFactProgramLocalListen, anyToolInClass(localListenTools, toolcontract.ClassProgramExecution)),

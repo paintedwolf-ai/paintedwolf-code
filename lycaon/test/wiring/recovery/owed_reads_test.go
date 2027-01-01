@@ -15,21 +15,29 @@ import (
 func TestAnEndAToolResultShowsStartsNoTurn(t *testing.T) {
 	type read struct {
 		kind  owedKind
+		name  string
 		tool  string
 		args  func(scanID string) map[string]any
 		shows bool
 	}
-	scanIDs := func(scanID string) map[string]any { return map[string]any{"scan_ids": []any{scanID}} }
+	rows := func(query string) func(string) map[string]any {
+		return func(scanID string) map[string]any {
+			return map[string]any{"command": fmt.Sprintf(query, `sqlite3 -readonly "$db/project.db"`, scanID)}
+		}
+	}
 	history := func(string) map[string]any { return map[string]any{"worker": "path-explorer-1"} }
 	for _, read := range []read{
-		{owedScan, "scan_summary", scanIDs, true},
-		{owedScan, "scan_query", scanIDs, true},
-		{owedScan, "scan_list", func(string) map[string]any { return map[string]any{} }, true},
-		{owedWorker, "worker_history", history, true},
-		{owedQuestion, "worker_history", history, false},
+		{owedScan, "a count of one scan", "command", rows(`%[1]s "SELECT count(*) FROM scan_findings WHERE scan_id = '%[2]s'"`), true},
+		{owedScan, "the totals of one scan", "command", rows(`%[1]s "SELECT severity, finding_count FROM scan_totals('%[2]s')"`), true},
+		{owedScan, "rows that name their scan", "command", rows(`%[1]s "SELECT scan_id, state FROM scan_runs" | cat`), true},
+		{owedScan, "rows that name no scan", "command", rows(`%[1]s "SELECT state FROM scan_runs"`), false},
+		{owedScan, "no row", "command", rows(`%[1]s "SELECT rule_id FROM scan_findings WHERE scan_id = '%[2]s' AND rule_id = 'unknown'"`), false},
+		{owedScan, "rows that nobody prints", "command", rows(`%[1]s "SELECT scan_id, state FROM scan_runs" > /dev/null`), false},
+		{owedWorker, "history", "worker_history", history, true},
+		{owedQuestion, "history", "worker_history", history, false},
 	} {
 		for _, ended := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s/%s/ended %t", read.kind, read.tool, ended), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s/%s/ended %t", read.kind, read.name, ended), func(t *testing.T) {
 				t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 				model := newOwedModel(read.kind, owedBusy)
 				h := wiring.BuildForTest(t, model.options()...)

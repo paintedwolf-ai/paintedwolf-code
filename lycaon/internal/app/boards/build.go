@@ -33,7 +33,6 @@ import (
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/internal/worker"
-	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 )
 
 // Dependencies holds the domain runtimes and services needed by boards.
@@ -113,9 +112,6 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		return r.deps.Settings.Service.SecurityScanners.Effective().Enabled
 	})
 
-	if err := workflowreview.RegisterReadReviewTool(r.deps.Execution.Host.Registry, r.deps.Workflows.Manager.Assignments.View); err != nil {
-		return fmt.Errorf("read_review tool: %w", err)
-	}
 	if r.deps.Sessions != nil && r.deps.Sessions.Manager != nil && r.deps.Sessions.Manager.Workers != nil && r.deps.Sessions.Manager.Workers.Workspaces != nil &&
 		r.deps.Workflows != nil && r.deps.Workflows.Manager != nil && r.deps.Workflows.Manager.Store != nil {
 		r.deps.Sessions.Manager.Workers.Workspaces.SetReviewAssignments(r.deps.Workflows.Manager.Store.Assignments)

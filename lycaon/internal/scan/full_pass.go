@@ -475,6 +475,11 @@ func (s *FullPassStore) BindFullPassRequester(ctx context.Context, passID string
 	}
 	return s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
 		now := time.Now().UTC()
+		if bind.RequestID != "" {
+			if err := qtx.StartScanRequestAsPass(ctx, db.StartScanRequestAsPassParams{PassID: passID, ID: bind.RequestID}); err != nil {
+				return err
+			}
+		}
 		if sessionID != "" {
 			if err := qtx.BindFullPassSession(ctx, db.BindFullPassSessionParams{
 				PassID: passID, SessionID: sessionID, CreatedAt: timelayout.Format(now),
@@ -860,6 +865,9 @@ type FullScanContext struct {
 	ProjectID           string
 	Categories          []api.ScanCategory
 	AdditionalRootPaths []string
+	// RequestID names the stored request that asks. It is also the ID of a pass
+	// made for it, so asking again for the same request finds that pass.
+	RequestID string
 	// GuardAdmission, when set, wraps the short durable admission critical
 	// section in RequestFull (acquiring the run-state lock outside the cadence
 	// mutex and releasing both before preemption or dispatch).

@@ -342,6 +342,18 @@ func (r Request) FileHistory(rootID, path string) (database, query string) {
 	return call.Database, call.SQL
 }
 
+// FolderDatabase is the command word for the database of the turn's one folder.
+// It is empty without a folder, and with several, since none of them is meant.
+func (r Request) FolderDatabase() string {
+	if len(r.rootDatabases) != 1 {
+		return ""
+	}
+	for _, operand := range r.rootDatabases {
+		return operand
+	}
+	return ""
+}
+
 // releasedHistoryTool is the released tool whose declared reads state which
 // columns tell a file's history.
 const releasedHistoryTool = "source_history"

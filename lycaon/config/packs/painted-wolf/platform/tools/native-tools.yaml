@@ -40,7 +40,6 @@ grant_target_scope:
 multi_root:
   path:
     - restore_version
-    - scan_pack
     - view_image
     - view_video
   command:
@@ -51,16 +50,11 @@ multi_root:
     - request_tools
     # skills_read addresses a host resource through the selected skill.
     - skills_read
-    - read_review
     - web_search
     - fetch_url
     - secret_generate
     - secret_list
     - secret_revoke
-    - scan_list
-    - scan_summary
-    - scan_query
-    - scan_compare
     - render_view
     - capture_page
     - measure_page
@@ -127,7 +121,6 @@ secret_reference_surface:
 spawns_process:
   - command
   - terminal_open
-  - scan_pack
   - render_view
   - view_image
   - view_video
@@ -218,9 +211,6 @@ grant_identity_neutral_args:
     - terminal_capture
   python:
     - purpose
-  scan_pack:
-    - completion
-    - timeout_ms
   view_image:
     - scale
     - viewport
@@ -277,14 +267,6 @@ tool_classes:
   # Settles or inspects worker results, in the order the progress procedure
   # names them.
   worker_lifecycle:
-  # A turn that calls one of these hands the workflow phase's exit to the
-  # human or the workflow, so the host does not nudge it to leave.
-  defers_phase_exit:
-  # Drills into a stored scan's results.
-  scan_drilldown:
-    - scan_list
-    - scan_summary
-    - scan_query
   # Shows a rendered page.
   page_view:
     - capture_page
@@ -409,18 +391,12 @@ approval_reversibility:
   page_open: recoverable
   page_snapshot: recoverable
   python: recoverable
-  read_review: reversible
   render_view: recoverable
   restore_version: reversible
   request_tools: reversible
   secret_generate: reversible
   secret_list: reversible
   secret_revoke: irreversible
-  scan_compare: reversible
-  scan_list: reversible
-  scan_pack: reversible
-  scan_query: reversible
-  scan_summary: reversible
   skills_read: reversible
   terminal_close: recoverable
   terminal_open: recoverable
@@ -445,18 +421,12 @@ owner:
   page_open: browser
   page_snapshot: browser
   python: processes
-  read_review: board
   render_view: visual
   restore_version: filesystem
   request_tools: tool_surface
   secret_generate: secrets
   secret_list: secrets
   secret_revoke: secrets
-  scan_compare: scans
-  scan_list: scans
-  scan_pack: scans
-  scan_query: scans
-  scan_summary: scans
   skills_read: skills
   terminal_close: terminals
   terminal_open: terminals
@@ -478,18 +448,12 @@ batch_policy:
   page_open: serial
   page_snapshot: serial
   python: serial
-  read_review: shared
   render_view: serial
   restore_version: serial
   request_tools: serial
   secret_generate: serial
   secret_list: shared
   secret_revoke: serial
-  scan_compare: shared
-  scan_list: shared
-  scan_pack: serial
-  scan_query: shared
-  scan_summary: shared
   skills_read: shared
   terminal_close: serial
   terminal_open: serial
@@ -519,18 +483,12 @@ lifecycle:
   page_open: effect_attempt
   page_snapshot: effect_attempt
   python: effect_attempt
-  read_review: read_only
   render_view: effect_attempt
   restore_version: effect_attempt
   request_tools: ephemeral_control
   secret_generate: db_transaction
   secret_list: read_only
   secret_revoke: db_transaction
-  scan_compare: read_only
-  scan_list: read_only
-  scan_pack: durable_job
-  scan_query: read_only
-  scan_summary: read_only
   skills_read: read_only
   terminal_close: ephemeral_control
   terminal_open: effect_attempt
@@ -546,12 +504,7 @@ ask_allowed:
   - command
   - fetch_url
   - python
-  - read_review
   - request_tools
-  - scan_compare
-  - scan_list
-  - scan_query
-  - scan_summary
   - secret_list
   - skills_read
   - web_search

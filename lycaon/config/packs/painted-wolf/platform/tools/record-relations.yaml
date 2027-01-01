@@ -18,6 +18,9 @@
 # read_columns  columns whose complete delivery is their recipient's read of the
 #               row's message, and the identity columns a statement projects
 #               beside them; separate from evidence
+# shows_end     work: scan. A delivered row shows how that piece of work ended, so the
+#               session is no longer owed it. id names the work. by: what else a
+#               read can choose the rows of whole pieces of work by
 # untrusted     columns that may carry text the host did not write
 #               and the reading session did not write itself
 # file_text     columns with text of files. The reader names each file it took the text
@@ -88,7 +91,7 @@
 #               Every operation states them; [] says that it does none of these
 # Every entry states either fields or reader.
 
-owners: [findings, progress, sessions, source_ledger, watches]
+owners: [findings, progress, sessions, source_ledger, watches, scans]
 
 outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
 
@@ -722,6 +725,7 @@ relations:
           key_at_commit: true
           permanent_rows: true
           immutable_rows: true
+          facts: []
           approval:
             tier: reversible
             title: Deliver a worker's result
@@ -978,6 +982,7 @@ relations:
           id_column: landing_id
           permanent_rows: true
           immutable_rows: true
+          facts: [changes_files]
           approval:
             tier: reversible
             title: Land a worker's result
@@ -1026,6 +1031,7 @@ relations:
           id_column: rejection_id
           permanent_rows: true
           immutable_rows: true
+          facts: []
           approval:
             tier: reversible
             title: Reject a worker's result
@@ -1070,6 +1076,7 @@ relations:
           id_column: shelving_id
           permanent_rows: true
           immutable_rows: true
+          facts: []
           approval:
             tier: reversible
             title: Leave a worker's result unlanded
@@ -1172,9 +1179,7 @@ relations:
     persistable: false
     completeness: delivery_only
     subject: reviews
-    fields:
-      - { field: review.reviewAssignmentsResult.assignments, column: assignment_id }
-      - { field: review.reviewAssignmentsResult.next_cursor, drop: paging }
+    reader: none
     watch:
       kind: state
       revision_scope: project
@@ -1195,8 +1200,7 @@ relations:
     persistable: false
     completeness: retained_body
     subject: reviews
-    fields:
-      - { field: review.reviewSubjectResult.next_cursor, drop: paging }
+    reader: none
   scan_passes:
     database: root
     kind: root
@@ -1211,16 +1215,22 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: none }
+    shows_end: { work: scan, id: scan_id }
     untrusted: [error]
     persistable: true
     completeness: retained_body
+    released_reads:
+      scan_list:
+        - select: [scan_id, scanner, state, coverage_state, findings_stored, created_at]
+          newest: created_at
+          limit: limit
+      scan_summary:
+        - only: { pass_id: [""] }
+          select: [scan_id, scanner, state, coverage_state, findings_stored, created_at]
+          where:
+            - { column: scan_id, argument: scan_ids }
     presentation: { tool: scan_list }
     fields:
-      - { field: toolapi.ListScansResponse.scans, column: scan_id }
-      - { field: toolapi.ListScansResponse.count, drop: derived }
-      - { field: toolapi.ListScansResponse.truncated, drop: paging }
-      - { field: toolapi.ListScansResponse.hint_code, drop: prose }
-      - { field: toolapi.ListScansResponse.hint, drop: prose }
       - { field: api.CodeScan.id, column: scan_id }
       - { field: api.CodeScan.scanner_id, column: scanner }
       - { field: api.CodeScan.runtime, drop: derived }
@@ -1243,9 +1253,6 @@ relations:
       - { field: api.CodeScan.warning_summary, drop: derived }
       - { field: api.CodeScan.result, drop: related }
       - { field: api.CodeScan.details_unavailable, drop: derived }
-      - { field: toolapi.ScanPackPerScan.coverage_status, column: coverage_state }
-      - { field: toolapi.ScanPackPerScan.error, column: error }
-      - { field: toolapi.ScanPackToolResult.error, column: error }
     watch:
       kind: state
       revision_scope: project
@@ -1265,9 +1272,25 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [scan_id, fingerprint], content: [rule_id, summary] }
+    shows_end: { work: scan, id: scan_id }
     untrusted: [summary, ecosystem, package_name, package_version]
     persistable: true
     completeness: retained_body
+    released_reads:
+      scan_query:
+        - only: { view: ["", findings] }
+          select: [scan_id, severity, rule_id, path, line, summary, fingerprint]
+          where:
+            - { column: scan_id, argument: scan_ids }
+            - { column: rule_id, argument: rule_id, optional: true }
+            - { column: code, argument: code, optional: true }
+            - { column: severity, argument: level, optional: true }
+            - { column: kind, argument: kind, optional: true }
+            - { column: advisory_id, argument: advisory_id, optional: true }
+            - { column: fingerprint, argument: fingerprint, optional: true }
+            - { column: introduced_at, argument: introduced_since, compare: ">=", optional: true }
+          oldest: severity_rank
+          limit: limit
     presentation: { tool: scan_query }
     fields:
       - { field: api.ScanQueryResponse.findings, column: fingerprint }
@@ -1349,20 +1372,22 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: none }
+    shows_end: { work: scan, id: scan_id }
     untrusted: [message]
     persistable: true
     completeness: retained_body
+    released_reads:
+      scan_query:
+        - only: { view: [groups] }
+          select: [group_id, rule_id, level, finding_count, location_count, message]
+          where:
+            - { column: scan_id, argument: scan_ids }
+            - { column: rule_id, argument: rule_id, optional: true }
+            - { column: kind, argument: kind, optional: true }
+            - { column: advisory_id, argument: advisory_id, optional: true }
+          limit: limit
     presentation: { tool: scan_query }
     fields:
-      - { field: toolapi.ScanGroupsQueryResult.page_contract, drop: paging }
-      - { field: toolapi.ScanGroupsQueryResult.scan_ids, column: scan_id }
-      - { field: toolapi.ScanGroupsQueryResult.groups, column: group_id }
-      - { field: toolapi.ScanGroupsQueryResult.fixed_findings, drop: related }
-      - { field: toolapi.ScanGroupsQueryResult.total_match, drop: derived }
-      - { field: toolapi.ScanGroupsQueryResult.offset, drop: paging }
-      - { field: toolapi.ScanGroupsQueryResult.next_offset, drop: paging }
-      - { field: toolapi.ScanGroupsQueryResult.truncated, drop: paging }
-      - { field: toolapi.ScanGroupsQueryResult.details_unavailable, drop: derived }
       - { field: findings.FindingGroup.id, column: group_id }
       - { field: findings.FindingGroup.root_id, drop: related }
       - { field: findings.FindingGroup.count, column: finding_count }
@@ -1389,22 +1414,22 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: none }
+    shows_end: { work: scan, id: scan_id }
     untrusted: [detail]
     persistable: true
     completeness: retained_body
+    released_reads:
+      scan_query:
+        - only: { view: [coverage] }
+          select: [path, line, warning_kind, construct, rule_id, detail]
+          where:
+            - { column: scan_id, argument: scan_ids }
+            - { column: warning_kind, argument: warning_kind, optional: true }
+            - { column: construct, argument: construct, optional: true }
+            - { column: rule_id, argument: rule_id, optional: true }
+          limit: limit
     presentation: { tool: scan_query }
-    fields:
-      - { field: toolapi.ScanCoverageQueryResult.scan_ids, column: scan_id }
-      - { field: toolapi.ScanCoverageQueryResult.scope, drop: derived }
-      - { field: toolapi.ScanCoverageQueryResult.locations, column: path }
-      - { field: toolapi.ScanCoverageQueryResult.total_match, drop: derived }
-      - { field: toolapi.ScanCoverageQueryResult.offset, drop: paging }
-      - { field: toolapi.ScanCoverageQueryResult.next_offset, drop: paging }
-      - { field: toolapi.ScanCoverageQueryResult.truncated, drop: paging }
-      - { field: toolapi.CoverageLocation.message, column: detail }
-      - { field: toolapi.CoverageLocation.message_truncated, drop: paging }
-      - { field: toolapi.CoverageLocation.kind, column: warning_kind }
-      - { field: toolapi.CoverageLocation.column, column: start_column }
+    reader: none
     watch:
       kind: state
       revision_scope: project
@@ -1422,6 +1447,7 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [scan_id, severity, state, scanner], content: [finding_count] }
+    shows_end: { work: scan, id: scan_id }
     untrusted: []
     persistable: true
     completeness: retained_body
@@ -1431,53 +1457,39 @@ relations:
     fields:
       - { field: api.CodeScan.findings_count, column: finding_count }
       - { field: api.CodeScan.findings_by_level, column: severity }
-      - { field: toolapi.ScanPackPerScan.scanner_id, column: scanner }
-      - { field: toolapi.ScanPackPerScan.root_id, drop: related }
-      - { field: toolapi.ScanPackPerScan.categories, drop: related }
-      - { field: toolapi.ScanPackPerScan.status, column: state }
-      - { field: toolapi.ScanPackPerScan.findings_count, column: finding_count }
-      - { field: toolapi.ScanPackPerScan.findings_by_level, column: severity }
-      - { field: toolapi.ScanPackPerScan.scan_scope, drop: related }
-      - { field: toolapi.ScanPackPerScan.supported_query_filters, drop: prose }
-      - { field: toolapi.ScanPackPerScan.warnings, drop: related }
-      - { field: toolapi.ScanPackPerScan.warning_summary, drop: derived }
-      - { field: toolapi.ScanPackPerScan.progress, drop: derived }
-      - { field: toolapi.ScanPackPerScan.delta, drop: derived }
-      - { field: toolapi.ScanPackPerScan.details_unavailable, drop: derived }
-      - { field: toolapi.ScanPackPerScan.guidance_preview, drop: prose }
   scan_totals_for_pass:
     database: root
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [pass_id, scan_id, severity, state, scanner], content: [finding_count] }
+    shows_end: { work: scan, id: scan_id, by: [pass_id] }
     untrusted: []
     persistable: true
     completeness: retained_body
+    released_reads:
+      scan_summary:
+        - select: [scan_id, scanner, pass_phase, severity, state, finding_count, scope_complete]
+          where:
+            - { column: pass_id, argument: pass_id }
     presentation: { tool: scan_summary }
     requires:
       - { column: pass_id, from: { relation: scan_runs, column: pass_id, order: created_at } }
-    fields:
-      - { field: toolapi.ScanPackToolResult.scan_ids, column: scan_id }
-      - { field: toolapi.ScanPackToolResult.per_scan, column: scanner }
-      - { field: toolapi.ScanPackToolResult.status, drop: derived }
-      - { field: toolapi.ScanPackToolResult.coverage_status, drop: derived }
-      - { field: toolapi.ScanPackToolResult.uncovered_roots, drop: related }
-      - { field: toolapi.ScanPackToolResult.findings_count, column: finding_count }
-      - { field: toolapi.ScanPackToolResult.guidance_preview, drop: prose }
-      - { field: toolapi.ScanPackToolResult.findings_stored, drop: derived }
-      - { field: toolapi.ScanPackToolResult.findings, drop: related }
-      - { field: toolapi.ScanPackToolResult.details_unavailable, drop: derived }
-      - { field: toolapi.ScanPackToolResult.message, drop: prose }
-      - { field: toolapi.ScanPackToolResult.wait_timed_out, drop: paging }
-      - { field: toolapi.ScanPackToolResult.selection_unread_reason, drop: prose }
+    reader: none
   scan_comparison:
     database: root
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [new_scan_id, fingerprint], content: [change_kind] }
+    shows_end: { work: scan, id: new_scan_id }
     untrusted: []
     persistable: true
     completeness: retained_body
+    released_reads:
+      scan_compare:
+        - select: [change_kind, severity, rule_id, path, line, fingerprint, baseline_scan_id]
+          where:
+            - { column: new_scan_id, argument: new_scan_id }
+            - { column: old_scan_id, argument: old_scan_id, optional: true }
     presentation: { tool: scan_compare }
     requires:
       - { column: new_scan_id, from: { relation: scan_runs, column: scan_id, order: created_at } }
@@ -1521,22 +1533,7 @@ relations:
       - { column: selector, from: { relation: scan_groups, column: group_id, order: group_id } }
       - { column: inventory_revision, from: { relation: scan_groups, column: inventory_revision, order: group_id } }
     fields:
-      - { field: workflow.InventoryAccountingResult.scan_ids, drop: related }
-      - { field: workflow.InventoryAccountingResult.total_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.candidate_state, drop: derived }
-      - { field: workflow.InventoryAccountingResult.candidate_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.mixed_location_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.accepted_claim_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.accepted_set_aside_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.unaccounted_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.selected_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.locationless_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.groups, column: group_id }
-      - { field: workflow.InventoryAccountingResult.offset, drop: paging }
-      - { field: workflow.InventoryAccountingResult.next_offset, drop: paging }
-      - { field: workflow.InventoryAccountingResult.truncated, drop: paging }
-      - { field: workflow.InventoryAccountingResult.page_contract, drop: paging }
-      - { field: workflow.InventoryAccountRow.id, column: group_id }
+      - { field: workflow.InventoryAccountRow.ID, column: group_id }
     watch:
       unwatchable_reason: host_operation
   scan_status:
@@ -2192,6 +2189,7 @@ relations:
           effect: host_state
           ask: allowed
           stable_key: [id]
+          facts: []
           approval:
             tier: reversible
             title: Remove an item from the plan
@@ -2426,6 +2424,59 @@ relations:
         - { store: main, table: history_pruned_bodies, contract: transactional }
       keys:
         - { columns: [id], stability: stable, disclosure: retained }
+  scan_requests:
+    database: records
+    kind: session
+    owner: scans
+    evidence: { kind: none }
+    untrusted: [selection_fault, error]
+    persistable: false
+    completeness: retained_body
+    subject: scans
+    reader: none
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: main, table: scan_requests, contract: transactional }
+        - { store: main, table: security_full_passes, contract: transactional }
+        - { store: main, table: code_scans, contract: transactional }
+        - { store: main, table: scan_series, contract: transactional }
+      keys:
+        - { columns: [request_id], stability: stable, disclosure: retained }
+    write:
+      columns:
+        request_id: host
+        categories: { authority: agent, shape: json }
+        paths: { authority: agent, shape: json }
+        state: host
+        pass_id: host
+        scan_ids: host
+        selection_fault: host
+        error: host
+        created_at: host
+      operations:
+        - id: scan_requests.insert
+          owner:
+            - role: coordinator_session
+            - role: worker_leg
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/scan/requests.(*Rows).Apply
+          effect: host_state
+          stable_key: [request_id]
+          id_column: request_id
+          permanent_rows: true
+          immutable_rows: true
+          defaults: { categories: '["all"]' }
+          facts: [needs_folder]
+          approval:
+            tier: reversible
+            title: Scan the project's code
+            text: |-
+              Categories: {categories}
+              Only: {paths}
+          released_tools: [scan_pack]
   verification_details:
     database: records
     kind: session

@@ -20,10 +20,10 @@ record_write_operations:
   - decision_answers.insert
   - user_questions.insert
   - user_questions.insert_secret
+  - scan_requests.insert
   - fanout_legs.insert
   - phase_exits.insert
   - verdicts.insert
-  - verdicts.repair
   - verdicts.repair
   - workflow_compositions.insert
   - workflow_saves.insert
@@ -31,13 +31,7 @@ record_write_operations:
   - blueprint_plans.insert
 merge_reconcile_writes: true
 tools:
-  read_review: sticky
   restore_version: true
-  scan_pack: sticky
-  scan_list: true
-  scan_summary: true
-  scan_query: true
-  scan_compare: true
   web_search: sticky
   fetch_url: sticky
   command: sticky

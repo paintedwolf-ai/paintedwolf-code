@@ -18,17 +18,11 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
-	"github.com/lycaon/lycaon/internal/scan"
-	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
-	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
-	scannerfixture "github.com/lycaon/lycaon/internal/scan/scantest"
-	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
-	"github.com/lycaon/lycaon/internal/testutil/scantest"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -38,9 +32,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workflow"
-	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
-	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -53,9 +44,6 @@ func contractRegistryStore(t *testing.T) *db.Store {
 
 func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *db.Store) {
 	t.Helper()
-	repositories := store.NewSQL(sqlDB)
-	workflowMgr := workflow.NewManager(workflowpersistence.New(sqlDB), repositories, contractcheck.CatalogRegistry(t), nil)
-	workflowMgr.Blueprints.Scaffold.Store = workflowpersistence.NewSessionScaffoldSQLStore(sqlDB)
 	blueprintMgr := blueprint.NewManager(blueprinttest.NewFileStore(t.TempDir()))
 	planDeps := plantest.Deps(workerrecords.New(sqlDB))
 	planDeps.Plans, planDeps.Approvals = blueprintMgr, blueprintMgr
@@ -72,10 +60,6 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 	}, nil); err != nil {
 		contractcheck.FailErr(t, "webresearch.RegisterToolsWithFactory failed", err)
 	}
-	}
-	if err := workflowreview.RegisterReadReviewTool(reg, workflowMgr.Assignments.View); err != nil {
-		contractcheck.FailErr(t, "workflowreview.RegisterReadReviewTool failed", err)
-	}
 }
 
 // ContractServeBootRegistry mirrors serve boot tool registration for honesty checks.
@@ -88,11 +72,6 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 	applyStockToolSchemas(t, rt)
 	sqlDB := contractRegistryStore(t)
 	registerCatalogToolsOnto(t, rt.Registry, sqlDB)
-	scanStore := scan.NewSQLStore(sqlDB)
-	coord := scantest.Coordinator(t, scanStore, nil)
-	if err := scantoolapi.RegisterScanTools(rt.Registry, coord, scantoolapi.ResultViews{Reads: scanStore.Reads, FullPasses: scanStore.FullPasses}, &scannerfixture.MockRegistry{Scanner: &scannerfixture.MockScanner{}}, scancadence.New(scanStore, coord, &scannerfixture.MockRegistry{Scanner: &scannerfixture.MockScanner{}}, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil); err != nil {
-		contractcheck.FailErr(t, "scan.RegisterScanTools failed", err)
-	}
 	secretValues := credentialstoretest.Open(t, credentialstore.Slot{
 		Path:      filepath.Join(t.TempDir(), credentialstore.VaultBasename),
 		Namespace: credentialstore.NamespaceManagedSecrets,

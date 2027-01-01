@@ -384,16 +384,6 @@ func KeepSpawnAgentOnEmptyRepo(agentType string) bool {
 	return !entry.ok || entry.mutationCapable || !entry.surveysProjectTree
 }
 
-func scanDrilldownToolsForCheck(enabled map[string]bool) []string {
-	var out []string
-	for _, name := range toolcontract.ClassMembers(toolcontract.ClassScanDrilldown) {
-		if enabled[name] {
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
 // offeredRetrievalTools returns the sorted offered tools that can import content.
 func offeredRetrievalTools(enabled map[string]bool) []string {
 	var out []string

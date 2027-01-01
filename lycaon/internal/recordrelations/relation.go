@@ -122,6 +122,7 @@ type Relation struct {
 	WorkerRows          WorkerRows
 	Evidence            Evidence
 	ReadColumns         ReadColumns
+	ShowsEnd            ShowsEnd
 	Untrusted           []string
 	// FileText are the columns with text of files.
 	FileText     []string

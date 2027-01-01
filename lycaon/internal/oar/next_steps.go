@@ -30,6 +30,10 @@ const NextStepsFact = "paintedwolf.next_steps"
 // stepCallBinding is the exact text of the step's own call.
 const stepCallBinding = "call"
 
+// stepFolderBinding is the command word, in a step's program, for the database
+// of the reader's one folder. A reader without one cannot make the call.
+const stepFolderBinding = "folder_database"
+
 // stepLoadBinding is the exact loader call the reader must make before the
 // step's call, or empty when the call's tool is already loaded.
 const stepLoadBinding = "load"
@@ -380,7 +384,7 @@ func (step NextStep) FactReferences() ([]string, error) {
 			return nil, err
 		}
 		for _, binding := range bindings {
-			if binding.Name != stepCallBinding && binding.Name != stepLoadBinding {
+			if binding.Name != stepCallBinding && binding.Name != stepLoadBinding && binding.Name != stepFolderBinding {
 				refs = append(refs, binding.Name)
 			}
 		}
@@ -671,6 +675,9 @@ func stepCall(step NextStep, gc *GuardContext, facts map[string]any) (toolreach.
 		return recordCall(step, gc, facts)
 	}
 	if len(step.Program) > 0 {
+		bound := map[string]any{stepFolderBinding: gc.Reach.FolderDatabase()}
+		maps.Copy(bound, facts)
+		facts = bound
 		words, ok := renderProgramWords(step.Program, facts)
 		if !ok {
 			return toolreach.Call{}, false

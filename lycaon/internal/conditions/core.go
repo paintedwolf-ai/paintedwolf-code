@@ -182,6 +182,9 @@ func registerCorePosture(reg *ConditionRegistry) error {
 	})
 }
 
+// scanPackTool is the released name that conditions written for it still carry.
+const scanPackTool = "scan_pack"
+
 func registerCoreTools(reg *ConditionRegistry) error {
 	entries := []struct {
 		name string
@@ -219,7 +222,7 @@ func registerCoreTools(reg *ConditionRegistry) error {
 		}},
 		{"tool_is_scan_pack", func(ec EvalContext) (bool, error) {
 			op, _ := recordrelations.OperationNamed(ec.ToolName)
-			return ec.ToolName == toolcontract.ToolScanPack || slices.Contains(op.ReleasedTools, toolcontract.ToolScanPack), nil
+			return ec.ToolName == scanPackTool || slices.Contains(op.ReleasedTools, scanPackTool), nil
 		}},
 	}
 	for _, e := range entries {

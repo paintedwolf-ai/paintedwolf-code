@@ -52,7 +52,7 @@ The coordinator leaves a phase, gives a verdict and plans workers with rows in t
 | Host fact | Required tools on the resolved surface |
 |---|---|
 | Advance policy is coordinator | `coordinator_surface: [command]` |
-| Phase binds a user decision | `coordinator_surface: [command, wait]`, plus `[command]` when advance is coordinator-controlled |
+| Phase binds a user decision | `coordinator_surface: [command]` |
 | `review_loop:` phase block | `coordinator_surface: [command]` |
 | Surface lists a progress-gated tool | `coordinator_surface: [command]` |
 

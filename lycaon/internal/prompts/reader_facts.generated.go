@@ -45,7 +45,6 @@ var declaredReaderFactScalarNames = []string{
 	"profile_has_managed_secrets",
 	"profile_has_page_controls",
 	"profile_has_retrieval",
-	"profile_has_scan_drilldown",
 	"profile_has_terminal_capture",
 	"profile_has_write_tools",
 	"profile_mutation_capable",
@@ -136,7 +135,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"profile_has_managed_secrets":         {Name: "profile_has_managed_secrets", Type: "bool", States: "Every managed secret tool is offered on this turn."},
 	"profile_has_page_controls":           {Name: "profile_has_page_controls", Type: "bool", States: "At least one browser page tool is offered on this turn."},
 	"profile_has_retrieval":               {Name: "profile_has_retrieval", Type: "bool", States: "At least one external retrieval tool is offered on this turn."},
-	"profile_has_scan_drilldown":          {Name: "profile_has_scan_drilldown", Type: "bool", States: "At least one scan drill-down tool is offered on this turn."},
 	"profile_has_terminal_capture":        {Name: "profile_has_terminal_capture", Type: "bool", States: "Command admits external execution for one-shot terminal capture."},
 	"profile_has_write_tools":             {Name: "profile_has_write_tools", Type: "bool", States: "At least one workspace-mutating tool or mutating command is offered."},
 	"profile_mutation_capable":            {Name: "profile_mutation_capable", Type: "bool", States: "At least one workspace-mutating tool or mutating command is reachable."},
@@ -259,7 +257,6 @@ var (
 	ReaderFactProfileHasManagedSecrets        = ReaderScalarKey[bool]{Name: "profile_has_managed_secrets", Type: "bool"}
 	ReaderFactProfileHasPageControls          = ReaderScalarKey[bool]{Name: "profile_has_page_controls", Type: "bool"}
 	ReaderFactProfileHasRetrieval             = ReaderScalarKey[bool]{Name: "profile_has_retrieval", Type: "bool"}
-	ReaderFactProfileHasScanDrilldown         = ReaderScalarKey[bool]{Name: "profile_has_scan_drilldown", Type: "bool"}
 	ReaderFactProfileHasTerminalCapture       = ReaderScalarKey[bool]{Name: "profile_has_terminal_capture", Type: "bool"}
 	ReaderFactProfileHasWriteTools            = ReaderScalarKey[bool]{Name: "profile_has_write_tools", Type: "bool"}
 	ReaderFactProfileMutationCapable          = ReaderScalarKey[bool]{Name: "profile_mutation_capable", Type: "bool"}
