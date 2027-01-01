@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
-	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
@@ -82,7 +81,7 @@ func (s *stubLiveEditorDocuments) DraftFile(_ context.Context, _, documentID str
 	return tools.EditorDraftFile{}, tools.ErrEditorDocumentMoved
 }
 
-func (s *stubLiveEditorDocuments) FreezeAgentReads(_, _ string) map[string]documentcore.ReadBasis {
+func (s *stubLiveEditorDocuments) FreezeAgentReads(_, _ string) map[string]int64 {
 	return nil
 }
 
