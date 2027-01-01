@@ -166,6 +166,23 @@ func TestChoiceNeedsNoTextOfTheStart(t *testing.T) {
 	}
 }
 
+// A worker that changed only the permissions leaves the project's own content in place, also when its
+// version is chosen.
+func TestPermissionsLandOnTheProjectsContent(t *testing.T) {
+	chosen := api.WorkerPromoteResolution{Path: "a.txt", Action: api.WorkerPromoteResolutionActionKeepTheirs}
+	for _, kind := range []string{"checkpoint", "live"} {
+		for name, project := range map[string]string{"text": "project\n", "not text": "\x89PNG\x00\nproject", "large": strings.Repeat("project\n", checkpoint.MaxMergeBytes/8+1)} {
+			for choice, choices := range map[string][]api.WorkerPromoteResolution{"no choice": nil, "worker chosen": {chosen}} {
+				t.Run(kind+"/"+name+"/"+choice, func(t *testing.T) {
+					svc, id, path := workerVersion(t, kind, "a.txt", "start\n", "start\n", 0750)
+					testutil.FailErr(t, "project", os.WriteFile(path, []byte(project), 0644))
+					assertLanded(t, svc, id, path, project, 0750, choices...)
+				})
+			}
+		}
+	}
+}
+
 // A conflict names the text and the permissions when both sides changed both.
 func TestConflictNamesTextAndPermissions(t *testing.T) {
 	for _, kind := range []string{"checkpoint", "live"} {

@@ -117,8 +117,7 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 	entry.Final = final
 	var change PlannedChange
 	var conflict *PromotionConflict
-	mergeRegular := resolution.Choice == ResolutionApplyWorker && !respelled && !entry.Deleted && !entry.DirectoryReplaced &&
-		(entry.Final.SHA256 != origin.Base.SHA256 || entry.Final.Mode.Perm() != origin.Base.Mode.Perm() || !sameAttributes(entry.Final.Xattrs, origin.Base.Xattrs)) &&
+	mergeRegular := resolution.Choice == ResolutionApplyWorker && !entry.Deleted && !entry.DirectoryReplaced &&
 		entry.Kind == layeredfs.EntryRegular && cur.Kind == entry.Kind && origin.Base.Kind == entry.Kind && len(origin.CandidateBases) == 0 && origin.Base.SHA256 != ""
 	if !resolved || mergeRegular {
 		var merged bool
@@ -168,6 +167,8 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 	switch {
 	case respelled:
 		return l.land(PlannedChange{Path: origin.Path, Action: ActionDelete}, change)
+	case change.Action == ActionNoop && cur.Kind == layeredfs.EntryAbsent && !entry.Deleted:
+		return l.plan.place(change)
 	case change.Action == ActionNoop:
 		return l.plan.place(keptChange(entry))
 	default:
