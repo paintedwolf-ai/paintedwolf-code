@@ -169,6 +169,12 @@ type PathRuleReader interface {
 	PathRules(ctx context.Context, scope ActionScope) []pathrule.Rule
 }
 
+// PersonalPlaceReader lists the person's own folders that are closed to the
+// programs of an action, because the gate would ask before it reads them.
+type PersonalPlaceReader interface {
+	ClosedPersonalPlaces(ctx context.Context, scope ActionScope) []string
+}
+
 // PortGrantReader lists active local-port grants visible to a chat session and project.
 type PortGrantReader interface {
 	PortGrants(session, project string) []LocalPort

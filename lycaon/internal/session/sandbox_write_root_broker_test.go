@@ -367,6 +367,32 @@ func TestReadPathAuthorizeNoopForOrdinaryPaths(t *testing.T) {
 	}
 }
 
+// A folder of the person that is closed to programs asks, for itself, for what
+// it holds and for a folder around it. The folders the call works in do not.
+func TestReadPathAsksForAPersonalPlace(t *testing.T) {
+	home := fspath.CanonicalPath(t.TempDir())
+	place, own := filepath.Join(home, "Documents"), filepath.Join(home, "Documents", "app")
+	testutil.FailErr(t, "create folders", os.MkdirAll(own, 0o700))
+	for path, asks := range map[string]bool{
+		place: true, filepath.Join(place, "letter.txt"): true, home: true,
+		own: false, filepath.Join(own, "main.go"): false, filepath.Join(home, "notes.txt"): false,
+	} {
+		checkpoints := &cannedWriteRootCheckpoints{approve: true}
+		broker := &WriteRootCheckpointBroker{
+			Store: testutil.StandaloneChats{}, Checkpoints: checkpoints,
+			Runtime: approvalstate.NewSandboxPathGrantRuntime(), ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(),
+		}
+		got, err := broker.AuthorizeRead(t.Context(), command.SandboxReadPathAsk{
+			SessionID: "sess", ProposedReadPath: path, ToolName: "command", PersonalPlaces: []string{place},
+			ControlPlaneScope: confine.ControlPlaneAccessScope{Roots: []string{own}},
+		})
+		testutil.FailErr(t, "authorize "+path, err)
+		if got.Raised != asks || !got.Authorized {
+			t.Errorf("%s: %+v, want asked %v", path, got, asks)
+		}
+	}
+}
+
 // Control-plane reads deny without a card or grant.
 func TestReadPathAuthorizeDeniesControlPlaneSilently(t *testing.T) {
 	cfg := t.TempDir()

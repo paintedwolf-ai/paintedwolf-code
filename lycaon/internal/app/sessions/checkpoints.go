@@ -97,6 +97,11 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 		return fmt.Errorf("authz: approval gate %T does not implement PathRuleReader", r.ApprovalGate)
 	}
 	deps.Execution.Host.Executor.Boundary.SetPathRulesSource(ruleSource.PathRules)
+	placeSource, ok := r.ApprovalGate.(hitl.PersonalPlaceReader)
+	if !ok {
+		return fmt.Errorf("authz: approval gate %T does not implement PersonalPlaceReader", r.ApprovalGate)
+	}
+	deps.Execution.Host.Executor.Boundary.SetPersonalPlacesSource(placeSource.ClosedPersonalPlaces)
 	grantStore, ok := deps.Execution.Host.Authority.ApprovalGate().(hitl.CapabilityGrantStore)
 	if !ok {
 		return fmt.Errorf("authz: approval gate %T does not implement CapabilityGrantStore", deps.Execution.Host.Authority.ApprovalGate())
