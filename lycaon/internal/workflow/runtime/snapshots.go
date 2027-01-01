@@ -116,6 +116,7 @@ func (m *Snapshots) Project(
 			ID:                def.ID,
 			CompleteWhen:      def.CompleteWhen,
 			BindTopologyStage: def.BindTopologyStage,
+			HostStartsWorkers: def.TopologyBound(),
 			Terminal:          def.Terminal,
 		}
 		if next, ok := manifest.ResolveAdvanceTargetForRun(active, def.ID); ok {

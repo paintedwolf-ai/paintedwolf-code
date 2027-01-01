@@ -287,6 +287,17 @@ func activeWorkflowFrames() []inject.CoordinatorTurnFrame {
 			},
 		},
 		{
+			RunContext: api.CoordinatorRunContext{WorkflowID: "bugbash", CurrentPhase: "hunt"},
+			Runtime: inject.WorkflowRuntimeSnapshot{
+				Topology: "bugbash",
+				Phases: []inject.WorkflowPhaseRow{
+					{ID: "hunt", Next: "done", CompleteWhen: "parallel_stages_complete", HostStartsWorkers: true},
+					{ID: "done", Terminal: true},
+				},
+				PhaseExit: &inject.PhaseExitView{Kind: "open", CompleteWhen: "parallel_stages_complete", AdvancesOnGates: true},
+			},
+		},
+		{
 			RunContext: api.CoordinatorRunContext{WorkflowID: "simple", CurrentPhase: "work"},
 			Runtime: inject.WorkflowRuntimeSnapshot{
 				Phases:    []inject.WorkflowPhaseRow{{ID: "work", CompleteWhen: "draft ready"}},
