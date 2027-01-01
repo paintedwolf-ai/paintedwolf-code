@@ -1,7 +1,6 @@
 package wiring
 
 import (
-	"context"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -14,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/decisiontest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -76,15 +74,5 @@ func (h *Harness) StopWorker(t testing.TB, tc tools.ToolContext, name, reason st
 
 func (h *Harness) workerRow(t testing.TB, tc tools.ToolContext, row recordcommitstest.Row) (recordcommits.RowResult, error) {
 	t.Helper()
-	service, err := recordrelations.WriteService(recordrelations.Workers)
-	testutil.FailErr(t, "find the service of workers", err)
-	out, err := recordcommitstest.Write(t, h.Sessions.Records, tc.Identity.SessionID, tc.Identity.ToolCallID, recordcommits.Admission{
-		Admit: func(context.Context, []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
-			return map[string]recordcommits.Preparer{service: worker.WorkerRowPreparer{Rows: h.Workers.Rows, Tool: tc}}, nil
-		},
-	}, row)
-	if err != nil {
-		return recordcommits.RowResult{}, err
-	}
-	return out[0], nil
+	return decisiontest.WorkerRow(t, h.Sessions.Records, h.Workers.Rows, tc, row)
 }
