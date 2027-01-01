@@ -37,8 +37,8 @@ instead: '{% if paintedwolf.tool_is_python %}Supply exactly one of code, script,
 x-paintedwolf-scenarios:
   - id: read-worker-with-base
     vars:
-      tool: task
-      argument_schema_tool: task
+      tool: command
+      argument_schema_tool: command
       rejection_field: scope.base_overlay_id
       rejection_reason: base_overlay_requires_write_scope
       read_worker_with_base: true
@@ -99,7 +99,7 @@ x-paintedwolf-scenarios:
       argument_schema_tool: submit_verdict
   - id: malformed-json-closed-early
     vars:
-      tool: task
+      tool: command
       profile: coordinator
       rejection_field: brief
       json_malformed: true
@@ -108,16 +108,16 @@ x-paintedwolf-scenarios:
         - files
         - scope
       expected_type: object
-      argument_schema_tool: task
+      argument_schema_tool: command
   - id: unplanned-work-id
     vars:
-      tool: task
+      tool: command
       profile: coordinator
       rejection_field: workflow_work_id
       rejection_reason: not_a_planned_fanout_phase
       inapplicable_fields:
         - workflow_work_id
-      argument_schema_tool: task
+      argument_schema_tool: command
   - id: missing-required-arguments
     vars:
       tool: update_progress
@@ -132,8 +132,8 @@ x-paintedwolf-scenarios:
       rejection_field: prompt
   - id: missing-agent-type
     vars:
-      tool: task
-      argument_schema_tool: task
+      tool: command
+      argument_schema_tool: command
       missing_required_paths: [agent_type]
       rejection_field: agent_type
       workflow_allowed_agents: [implementer, repo-researcher]

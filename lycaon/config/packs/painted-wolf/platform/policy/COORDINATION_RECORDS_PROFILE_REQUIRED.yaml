@@ -21,18 +21,18 @@ instead: ''
 x-paintedwolf-scenarios:
   - id: coordinator-profile-missing-coordination
     vars:
-      tool: task
+      tool: command
       records_kind: coordination
       records_profile: restricted_coordinator
   - id: worker-profile-missing-coordination
     vars:
-      tool: task
+      tool: command
       agent_type: custom-worker
       records_kind: coordination
       records_profile: isolated_worker
   - id: instruct-worker-agent-change-missing-coordination
     vars:
-      tool: instruct_worker
+      tool: command
       agent_type: custom-worker
       records_kind: coordination
       records_profile: isolated_worker

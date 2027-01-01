@@ -227,7 +227,7 @@ func (step NextStep) validateRecord() error {
 		return errors.New("record stands alone; it cannot combine with tool, args, pick, program or probe")
 	}
 	if len(step.Set) > 0 {
-		if _, ok := recordrelations.RowStatement(recordrelations.Name(step.Record), step.Set, anyValues(step.Where)); !ok {
+		if _, _, ok := recordrelations.RowStatement(recordrelations.Name(step.Record), step.Set, anyValues(step.Where)); !ok {
 			return fmt.Errorf("no operation of %s writes %v where %v", step.Record, slices.Sorted(maps.Keys(step.Set)), slices.Sorted(maps.Keys(step.Where)))
 		}
 		return nil
@@ -745,11 +745,11 @@ func recordCall(step NextStep, gc *GuardContext, facts map[string]any) (toolreac
 			}
 			set[column] = value
 		}
-		statement, ok := recordrelations.RowStatement(recordrelations.Name(step.Record), set, anyValues(where))
+		statement, operation, ok := recordrelations.RowStatement(recordrelations.Name(step.Record), set, anyValues(where))
 		if !ok {
 			return toolreach.Call{}, false
 		}
-		call, ok := gc.Reach.RecordWrite(statement)
+		call, ok := gc.Reach.RecordWrite(operation, statement)
 		call.Partial = !step.Complete
 		return call, ok
 	}

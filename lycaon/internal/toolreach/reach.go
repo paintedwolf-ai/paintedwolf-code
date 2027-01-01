@@ -346,9 +346,10 @@ func (r Request) RecordCall(statement string) (Call, bool) {
 }
 
 // RecordWrite is the call that runs one write of the session records, from a
-// quoted heredoc so that text in it stays as written.
-func (r Request) RecordWrite(statement string) (Call, bool) {
-	if statement == "" || r.recordsDatabase == "" {
+// quoted heredoc so that text in it stays as written. It reports false when the
+// turn does not grant the operation.
+func (r Request) RecordWrite(operation, statement string) (Call, bool) {
+	if statement == "" || !r.WritesRecord(operation) {
 		return Call{}, false
 	}
 	call, ok := ProgramCallWithOperands([]string{"sqlite3", r.recordsDatabase, statement}, []int{1})
