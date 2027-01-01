@@ -381,6 +381,8 @@ func TestSubscriptionsOnTooManyFoldersAreRefused(t *testing.T) {
 // Commits that change two root databases together are seen whole: a
 // subscription that joins them never finds one changed without the other.
 func TestSubscriptionsReadAttachedDatabasesTogether(t *testing.T) {
+	// Only the built-in Python reaches the chat's databases.
+	useStagedPythonImageInTestApp(t)
 	a := newWatchAppWithRoots(t, "first", "second")
 	for _, name := range []string{"first", "second"} {
 		a.run(t, `sqlite3 "$db/`+name+`.db" "CREATE TABLE step(n INTEGER); INSERT INTO step VALUES(0)"`)
