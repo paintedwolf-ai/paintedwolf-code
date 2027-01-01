@@ -210,7 +210,7 @@ func TestAskModeWithholdsCommandUtilities(t *testing.T) {
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "observe_investigate",
 		Plan:      plan,
-		Offered:   []string{"recall", "},
+		Offered:   []string{"recall"},
 	})
 	contractcheck.FailErr(t, "ask reader", rErr)
 	evalCtx := toolvocabtest.ClaimEvaluationContext{

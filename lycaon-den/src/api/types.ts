@@ -9203,7 +9203,7 @@ export interface components {
             ui_visibility?: components["schemas"]["ToolResultUiVisibility"];
             /** @description Producer-stated worker dispatch identity. */
             dispatch?: components["schemas"]["WorkerDispatch"];
-            /** @description What an instruct_worker call did. */
+            /** @description What an instruction to a worker did. */
             instruction?: components["schemas"]["WorkerInstructReceipt"];
             /** @description Producer-stated asynchronous or lifecycle completion fact. */
             completion?: components["schemas"]["ToolCompletion"];
@@ -13612,7 +13612,7 @@ export interface components {
              * @description Worker workspace key addressing the worker workspace.
              */
             workspace_key: string;
-            /** @description Worker session name (the board name, matching instruct_worker). */
+            /** @description Worker session name (the board name, as its instructions name it). */
             worker_name: string;
             /** Format: uuid */
             root_id: string;
