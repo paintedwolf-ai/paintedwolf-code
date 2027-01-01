@@ -13,16 +13,22 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/command/programstages"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -485,5 +491,142 @@ func TestAJoinedJobsWritesAreToldByTheProgram(t *testing.T) {
 	want := map[string][]string{policycode.EditDidNotMatch.String(): {"a.go"}, policycode.SyntaxCheckFindings.String(): {"a.go"}}
 	if got := raisedFiles(out.Facts.Feedback); !reflect.DeepEqual(got, want) {
 		t.Errorf("the result tells %v, want %v: %s", got, want, raw)
+	}
+}
+
+// storedRow stores late effects in the chat that holds the call's result.
+type storedRow struct {
+	*transcript.Service
+	sessionID string
+}
+
+func (r storedRow) AppendProgramEffects(ctx context.Context, _, toolCallID string, effects tools.ProgramEffects) {
+	r.Service.AppendProgramEffects(ctx, r.sessionID, toolCallID, effects)
+}
+
+// The result of a finished command holds each edit once, and what its job does later joins it there.
+func TestAFinishedCommandsEditsAreStoredOnce(t *testing.T) {
+	original, big := "0", strings.Repeat("b", api.MaxFileEditBytes+1)
+	release := make(chan struct{})
+	f, out := effectFixture(t, func(call int, tc tools.ToolContext) error {
+		if call == 1 {
+			recordEdit(tc, "a.go")
+			tc.Effects.Out.RecordFileEdit(api.FileEditSnapshot{Path: "big.go", Before: &original, After: big})
+			return nil
+		}
+		<-release
+		recordEdit(tc, "late.go")
+		tc.Effects.Out.RecordFileEdit(api.FileEditSnapshot{Path: "big.go", Before: &big, After: original})
+		return nil
+	})
+	chats := storetest.New(t, testdbseed.DefaultProjectID)
+	chat, err := chats.Sessions.Create(t.Context(), api.CreateSessionRequest{ProviderID: "fixture", Model: "large"}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create chat", err)
+	row := storedRow{transcript.New(chats.Sessions, chats.Transcript, chats.Turns, chats.People, nil), chat.ID}
+	f.Runtime.Effects = row
+	_, err = f.Call(t, t.Context(), "head; head &")
+	testutil.FailErr(t, "run program", err)
+	jobs := f.Background.ActiveJobs(f.Session)
+	if len(jobs) != 1 {
+		t.Fatalf("%d jobs run, want 1", len(jobs))
+	}
+	testutil.FailErr(t, "store result", row.Append(t.Context(), chat.ID, api.Message{ID: "row", Role: api.MessageRoleTool, Content: "{}", ToolResult: &api.ToolResult{
+		Tool: "command", ToolCallID: "model-call-1", FileEdits: out.FileEdits, FileEditsOmitted: out.FileEditsOmitted,
+	}}))
+	assertRow := func(when string, paths []string, omitted int) {
+		t.Helper()
+		stored, err := chats.Transcript.GetMessage(t.Context(), chat.ID, "row")
+		testutil.FailErr(t, "read result", err)
+		var got []string
+		for _, edit := range stored.ToolResult.FileEdits {
+			got = append(got, edit.Path)
+		}
+		if !slices.Equal(got, paths) || stored.ToolResult.FileEditsOmitted != omitted {
+			t.Fatalf("%s the result holds %v with %d omitted, want %v with %d", when, got, stored.ToolResult.FileEditsOmitted, paths, omitted)
+		}
+	}
+	assertRow("when the command has finished", []string{"a.go"}, 1)
+	close(release)
+	_, _, err = f.Background.Lifecycle.Wait(t.Context(), f.Session, jobs[0].Handle)
+	testutil.FailErr(t, "join the job", err)
+	assertRow("when its job has ended", []string{"a.go", "late.go"}, 0)
+}
+
+type sessionRead struct {
+	command.SessionOwners
+	before func()
+}
+
+func (s sessionRead) Get(ctx context.Context, id string) (*api.Session, error) {
+	s.before()
+	return s.SessionOwners.Get(ctx, id)
+}
+
+// What a program raises while its wait ends is told once, by the wait's result or by the job's end.
+func TestAProgramTellsOnceWhatItRaisesWhileItsWaitEnds(t *testing.T) {
+	refused := refusedLease{confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
+		{Operation: "mach-register", Target: "com.example.viewer", Process: "viewer", Count: 1, Recovery: confine.RecoverHostExecution},
+	}}}
+	var evaluation atomic.Value
+	entered, goOn, reading, stored, finish := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	f, _ := effectFixture(t, func(call int, tc tools.ToolContext) error {
+		if call > 1 {
+			close(stored)
+			<-finish
+			return nil
+		}
+		close(entered)
+		<-goOn
+		ctx, _ := evaluation.Load().(context.Context)
+		stage := bgprocess.ProgramStage{Boundary: confine.Boundary{Applied: true}, Lease: refused}
+		programstages.Attach(ctx, stage)(refused.end(true))
+		programstages.Attach(ctx, stage)(refused.end(false))
+		<-reading
+		writeBroken(t.Context(), tc, "late.go")
+		return nil
+	})
+	clock, parking := programtest.NewManualClock(), newRecordingParking()
+	f.Runtime.Clock, f.Runtime.Parking = clock, parking
+	evaluate := f.Runtime.Evaluate
+	f.Runtime.Evaluate = func(ctx context.Context, plan commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
+		evaluation.Store(ctx)
+		return evaluate(ctx, plan, ports)
+	}
+	var ending atomic.Bool
+	f.Runtime.Sessions = sessionRead{f.Runtime.Sessions, func() {
+		if ending.CompareAndSwap(true, false) {
+			close(reading)
+			<-stored
+		}
+	}}
+	var told []api.ToolFeedback
+	f.Runtime.PostTool = func(_ context.Context, _ *api.Session, _ string, _ map[string]any, output string, _ int, raised guidance.ToolResultFacts) string {
+		told = append(told, raised.Feedback...)
+		return output
+	}
+	done := make(chan callResult, 1)
+	go func() {
+		s, e := f.CallArgs(t, t.Context(), map[string]any{"command": "head; head", "until_complete": true})
+		done <- callResult{s, e}
+	}()
+	<-entered
+	clock.Advance(toolcontract.ProgramInlineWait)
+	testutil.FailErr(t, "park the command", (<-done).err)
+	recorded := <-parking.parked
+	ending.Store(true)
+	close(goOn)
+	settled := <-recorded.settled
+	testutil.FailErr(t, "end the wait", settled.err)
+	var running command.RunningProgramResult
+	testutil.FailErr(t, "decode the running command", json.Unmarshal([]byte(settled.result), &running))
+	close(finish)
+	_, _, err := f.Background.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
+	testutil.FailErr(t, "the command finishes", err)
+	completion, ok := f.Completion(running.Handle)
+	if !ok {
+		t.Fatal("the command's end was not reported")
+	}
+	if got := raisedFiles(append(told, completion.Feedback...))[policycode.EditDidNotMatch.String()]; !slices.Equal(got, []string{"late.go"}) {
+		t.Fatalf("told %v, want late.go once", got)
 	}
 }
