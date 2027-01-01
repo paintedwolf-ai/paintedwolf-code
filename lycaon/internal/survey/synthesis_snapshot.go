@@ -175,7 +175,7 @@ func appendWorkerReportRecords(records []evidence.Record, env WorkerEnvelope, id
 			Handle:     fmt.Sprintf("%s-finding-%d", prefix, j+1),
 			Kind:       "finding",
 			Shape:      evidence.ShapeFileRegion,
-			SourceTool: "record_finding",
+			SourceTool: "finding",
 			Survey:     true,
 			Path:       path,
 			LineRanges: []evidence.LineRange{{Start: line, End: line}},

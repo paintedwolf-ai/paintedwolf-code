@@ -11,8 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
-// RowService applies the shared_findings relation through the store that the
-// record_finding tool uses.
+// RowService applies the shared_findings relation through the
+// store of findings.
 type RowService struct{ Store *SQLStore }
 
 var (
@@ -79,7 +79,7 @@ func (p RowPreparer) Prepare(ctx context.Context, _ recordcommits.Commit, reques
 	return out, nil
 }
 
-// Act states the record_finding call of a completed finding.
+// Act states what a completed finding shares.
 func (s *RowService) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
 	row, err := decodeRow(r)
 	if err != nil {

@@ -26,8 +26,8 @@ func ReservationsUnread(snap api.BoardSnapshot) bool {
 	return unread
 }
 
-// EnrichSnapshotReservations attaches active path reservations for pack_board
-// orientation, or that they could not be read.
+// EnrichSnapshotReservations attaches the active path reservations
+// or that they could not be read.
 func EnrichSnapshotReservations(snap *api.BoardSnapshot, rows []api.BoardReservationEntry, unread bool) {
 	if snap == nil || len(rows) == 0 && !unread && snap.Workers == nil {
 		return
