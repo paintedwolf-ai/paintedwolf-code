@@ -16,8 +16,10 @@ import (
 
 // Pending effects wait for the original result when the program ends first.
 type pendingProgramEffects struct {
-	mu   sync.Mutex
-	held map[string]map[string][]tools.ProgramEffects
+	mu sync.Mutex
+	// applying lets one change of a stored result end before the next reads it.
+	applying sync.Mutex
+	held     map[string]map[string][]tools.ProgramEffects
 }
 
 // AppendProgramEffects adds a detached program's later file edits to the
@@ -88,6 +90,8 @@ func (m *Service) applyHeldProgramEffects(ctx context.Context, sessionID string,
 }
 
 func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID string, late tools.ProgramEffects) error {
+	m.programEffects.applying.Lock()
+	defer m.programEffects.applying.Unlock()
 	message, err := m.transcriptStore.GetMessage(ctx, sessionID, messageID)
 	if err != nil {
 		return err

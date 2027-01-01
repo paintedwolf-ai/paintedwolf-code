@@ -94,6 +94,12 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	if o == nil || child == nil || o == child {
 		return
 	}
+	// Runs once the locks below are free.
+	defer func() {
+		if store := o.storeEdits.Load(); store != nil {
+			(*store)(ctx)
+		}
+	}()
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	child.mu.Lock()
@@ -190,12 +196,8 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	taken.FileEdits, o.FileEdits = o.FileEdits, nil
-	taken.FileEditsOmitted, o.FileEditsOmitted = o.FileEditsOmitted, 0
-	taken.omittedFileEdits = o.omittedFileEdits.TakeCommitted()
+	o.moveEditsLocked(taken)
 	taken.written = o.written.Take()
-	taken.SourceContext, o.SourceContext = o.SourceContext, nil
-	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
 	taken.ChangedFiles = o.ChangedFiles
 	o.ChangedFiles = ChangedFilesState{}
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
@@ -207,6 +209,33 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 		taken.MarkPlanItemCompleted()
 	}
 	return taken
+}
+
+func (o *ToolInvocationOut) moveEditsLocked(taken *ToolInvocationOut) {
+	taken.FileEdits, o.FileEdits = o.FileEdits, nil
+	taken.FileEditsOmitted, o.FileEditsOmitted = o.FileEditsOmitted, 0
+	taken.omittedFileEdits = o.omittedFileEdits.TakeCommitted()
+	taken.SourceContext, o.SourceContext = o.SourceContext, nil
+	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
+}
+
+// StoreEditsWith hands the file edits recorded so far to store, and from then on
+// those of every merged child as soon as it is merged. A program whose call has
+// returned uses it, so that a stop of the host loses no finished stage's edits.
+func (o *ToolInvocationOut) StoreEditsWith(ctx context.Context, store func(ctx context.Context, edits *ToolInvocationOut)) {
+	run := func(ctx context.Context) {
+		edits := &ToolInvocationOut{}
+		o.WithLock(func(o *ToolInvocationOut) {
+			if len(o.FileEdits) > 0 || o.FileEditsOmitted > 0 {
+				o.moveEditsLocked(edits)
+			}
+		})
+		if len(edits.FileEdits) > 0 || edits.FileEditsOmitted > 0 {
+			store(ctx, edits)
+		}
+	}
+	o.storeEdits.Store(&run)
+	run(ctx)
 }
 
 // TakeFeedback drains the observations raised so far, so that one result tells

@@ -386,12 +386,16 @@ func TestLateWritesAreToldAtTheEndOfTheirCommand(t *testing.T) {
 	}
 	for _, way := range []string{"continued program", "parked program", "job of an ended program"} {
 		t.Run(way, func(t *testing.T) {
-			release := make(chan struct{})
-			entered := make(chan struct{})
-			f, out := effectFixture(t, func(_ int, tc tools.ToolContext) error {
-				close(entered)
-				<-release
-				writeBroken(t.Context(), tc, "late.go")
+			entered, release, wrote, finish := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+			f, out := effectFixture(t, func(call int, tc tools.ToolContext) error {
+				if call == 1 {
+					close(entered)
+					<-release
+					writeBroken(t.Context(), tc, "late.go")
+					return nil
+				}
+				close(wrote)
+				<-finish
 				return nil
 			})
 			clock, parking, effects := programtest.NewManualClock(), newRecordingParking(), &recordedEffects{}
@@ -401,12 +405,12 @@ func TestLateWritesAreToldAtTheEndOfTheirCommand(t *testing.T) {
 				parkedFacts = raised
 				return output
 			}
-			args := map[string]any{"command": "head"}
+			args := map[string]any{"command": "head; head"}
 			switch way {
 			case "parked program":
 				args["until_complete"] = true
 			case "job of an ended program":
-				args["command"] = "head &"
+				args["command"] = "{ head; head; } &"
 			}
 			done := make(chan callResult, 1)
 			go func() {
@@ -420,6 +424,13 @@ func TestLateWritesAreToldAtTheEndOfTheirCommand(t *testing.T) {
 			got := <-done
 			testutil.FailErr(t, "return before the write", got.err)
 			close(release)
+			// The edit is stored while the work goes on, so a stop cannot lose it.
+			<-wrote
+			stored := []string{f.Session + "/model-call-1:late.go"}
+			if got := effects.recorded(); !slices.Equal(got, stored) {
+				t.Errorf("stored result received %v before the end, want %v", got, stored)
+			}
+			close(finish)
 
 			var told []api.ToolFeedback
 			if way == "parked program" {
@@ -450,8 +461,8 @@ func TestLateWritesAreToldAtTheEndOfTheirCommand(t *testing.T) {
 			if early := raisedFiles(out.Facts.Feedback); len(early) != 0 {
 				t.Errorf("the call that had returned tells %v", early)
 			}
-			if stored := effects.recorded(); !slices.Equal(stored, []string{f.Session + "/model-call-1:late.go"}) {
-				t.Errorf("stored result received %v, want the late edit once", stored)
+			if got := effects.recorded(); !slices.Equal(got, stored) {
+				t.Errorf("stored result received %v, want the late edit once", got)
 			}
 		})
 	}

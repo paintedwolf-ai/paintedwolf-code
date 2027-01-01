@@ -214,6 +214,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		out.CommandProgram, out.SourceRun = program.CommandProgram, program.SourceRun
 		out.ProgramRefusal = program.ProgramRefusal
 	}
+	storeLateEdits(context.WithoutCancel(callCtx), r.Effects, e.run)
 	reviewProgramPathRefusals(callCtx, r, e.run)
 	stateObservation(e.callTC, e.run.window.fact())
 	stateProgramFeedback(e)
@@ -323,6 +324,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 			out.CommandProgram = &receipt
 		}
 	}
+	storeLateEdits(settleCtx, r.Effects, run)
 	e.observeRunningConfinement("")
 	stateProgramFeedback(e)
 	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: reason, LeaseID: parked.LeaseID()}
@@ -431,6 +433,19 @@ func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink,
 		SourceContext: late.SourceContext, Observation: observed,
 	})
 	return raised
+}
+
+// storeLateEdits stores the edits of a program whose call has returned as soon as
+// each of its stages ends.
+func storeLateEdits(ctx context.Context, effects tools.ProgramEffectSink, run *programRun) {
+	if effects == nil {
+		return
+	}
+	run.tc.Effects.Out.StoreEditsWith(ctx, func(ctx context.Context, edits *tools.ToolInvocationOut) {
+		effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, tools.ProgramEffects{
+			FileEdits: edits.FileEdits, Omitted: edits.FileEditsOmitted, OmittedEdits: edits.OmittedFileEdits(), SourceContext: edits.SourceContext,
+		})
+	})
 }
 
 // lateJobFeedback commits what a program's job did after the program's own

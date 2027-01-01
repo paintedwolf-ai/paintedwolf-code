@@ -50,6 +50,7 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 			out.CommandProgram = &projection.Program
 		}
 	}
+	storeLateEdits(context.WithoutCancel(ctx), r.Effects, run)
 	e.observeRunningConfinement(handle)
 	if out := e.callTC.Effects.Out; out != nil {
 		if stamped.Observation.Applied {
