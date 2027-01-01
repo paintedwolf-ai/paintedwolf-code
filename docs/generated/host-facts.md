@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 1037 |
+| OAR host facts | 1038 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 94 |
 | Reader fact families | 7 |
@@ -683,6 +683,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.path_not_text` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SANDBOX_CAPABILITY_REQUEST_INVALID (copy)`, `SANDBOX_SOCKET_PATH_INVALID (copy)` |
 | `paintedwolf.path_problem` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SANDBOX_CAPABILITY_REQUEST_INVALID (copy)`, `SANDBOX_SOCKET_PATH_INVALID (copy)` |
 | `paintedwolf.path_required` | `bool` | `internal/oar.RejectionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | 0 shipped consumers; available to extensions |
+| `paintedwolf.path_unknown_name` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SANDBOX_CAPABILITY_REQUEST_INVALID (copy)`, `SANDBOX_SOCKET_PATH_INVALID (copy)` |
 | `paintedwolf.path_without_folder` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SANDBOX_CAPABILITY_REQUEST_INVALID (copy)`, `SANDBOX_SOCKET_PATH_INVALID (copy)` |
 | `paintedwolf.paths` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `OVERLAY_PROMOTE_CONFLICT (copy)`, `SYNTAX_CHECK_OVERRIDDEN (copy)` |
 | `paintedwolf.paths_omitted` | `int` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `OVERLAY_PROMOTE_CONFLICT (copy)` |

@@ -648,6 +648,7 @@ var (
 	KeyPathOutsideScope                         = NewProfileFactKey[bool]("path_outside_scope", oarcore.TypeBool, "filesystem")
 	KeyPathProblem                              = NewFactKey[string]("paintedwolf.path_problem", oarcore.TypeString)
 	KeyPathRequired                             = NewFactKey[bool]("paintedwolf.path_required", oarcore.TypeBool)
+	KeyPathUnknownName                          = NewFactKey[bool]("paintedwolf.path_unknown_name", oarcore.TypeBool)
 	KeyPathWithoutFolder                        = NewFactKey[bool]("paintedwolf.path_without_folder", oarcore.TypeBool)
 	KeyPaths                                    = NewFactKey[[]string]("paintedwolf.paths", oarcore.TypeListString)
 	KeyPathsOmitted                             = NewFactKey[int64]("paintedwolf.paths_omitted", oarcore.TypeInt)
