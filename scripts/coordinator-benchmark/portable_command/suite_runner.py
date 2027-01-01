@@ -1,5 +1,4 @@
 """Full Q01-Q22 Portable Command suite runner."""
-import json
 import pathlib
 import smoke
 from portable_command.contracts import ROOT, load_suite

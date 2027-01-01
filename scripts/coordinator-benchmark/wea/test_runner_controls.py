@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.request import urlopen
 
+import plan_rows
 from capture_storage import ledger_path
 from wea import recorded_evidence, runner
 from wea.replay import export_sanitized_bundle, replay_on_fresh_profile
@@ -154,8 +155,8 @@ class TestRunnerCustodyControls(unittest.TestCase):
 
                 def tool(_app, sid, name, arguments):
                     self.assertEqual(sid, "s")
-                    if name == "update_progress":
-                        self.assertEqual(arguments, {"replace": [{"label": "Read and edit notes.txt"}]})
+                    if plan_rows.changes_plan(arguments):
+                        self.assertEqual(arguments, plan_rows.add("Read and edit notes.txt"))
                     elif arguments["command"] == "cat notes.txt":
                         self.assertEqual((project / "notes.txt").read_bytes(), b"alpha\nbeta\n")
                     elif arguments["command"] == "edit --path notes.txt --old-string beta --new-string BETA":
@@ -346,8 +347,8 @@ class TestRunnerCustodyControls(unittest.TestCase):
                 app.wait_for.side_effect = lambda predicate, *_: predicate()
 
                 def tool(_app, sid, name, args):
-                    if name == "update_progress":
-                        self.assertEqual(args, {"replace": [{"label": "Update worker_target.txt"}, {"label": "Land and verify"}]})
+                    if plan_rows.changes_plan(args):
+                        self.assertEqual(args, plan_rows.add("Update worker_target.txt", "Land and verify"))
                         if defect == "no progress":
                             return "progress", {"outcome": "rejected", "codes": ["PROGRESS_MISSING"]}, {}
                     elif name == "task":
@@ -392,7 +393,7 @@ class TestRunnerCustodyControls(unittest.TestCase):
                     elif defect in ("refused", "no dispatch"):
                         with self.assertRaises(RuntimeError):
                             runner.run_track_control("workers", out)
-                        self.assertEqual([call.args[2] for call in calls.call_args_list], ["update_progress", "task"])
+                        self.assertEqual([call.args[2] for call in calls.call_args_list], ["command", "task"])
                         export.assert_not_called()
                     else:
                         receipt = runner.run_track_control("workers", out, export_dir=root / "replay")

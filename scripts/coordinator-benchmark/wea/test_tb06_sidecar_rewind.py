@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import plan_rows
 from capture_storage import ledger_path
 from host_route_stub import host_route
 from wea import tb06_sidecar_runner as tb06
@@ -61,13 +62,11 @@ class TestTB06SidecarRewind(unittest.TestCase):
                     ]}, "anchor"
 
                 def tool(_app, _sid, name, args, **kwargs):
-                    if name == "command":
+                    self.assertEqual(name, "command")
+                    if not plan_rows.changes_plan(args):
                         self.assertIn("command-edit", args["command"])
                         self.assertEqual(kwargs["checkpoint_policy"], "approve_once")
                         target.write_bytes(b"line1\ncommand-edit\n")
-                    else:
-                        self.assertEqual(name, "update_progress")
-                        self.assertIn("replace", args)
                     return "tool-call", {"outcome": "completed"}, {}
 
                 def api(app, path, body, *, method):

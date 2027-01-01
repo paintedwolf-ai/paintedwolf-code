@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
-from typing import Any, Mapping
+from typing import Any
 import plan_rows
 from harness_requests import tool_call, worker_task
 from grounding.delivery_log import DeliveryLog

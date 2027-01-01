@@ -366,8 +366,8 @@ def aggregate_qualification(all_cases, records):
 
 
 def build_discrepancy_breakdown(records):
-    """Break all non-qualified-passing cases down by missing_setup, missing_observation, proven_contract_mismatch, runtime_issue."""
-    buckets = {k: [] for k in ('missing_setup', 'missing_observation', 'proven_contract_mismatch', 'runtime_issue')}
+    """Break all non-qualified-passing cases down by missing_setup, missing_observation, runtime_issue."""
+    buckets = {k: [] for k in ('missing_setup', 'missing_observation', 'runtime_issue')}
     for r in records:
         cat = r.get('discrepancy_category')
         if cat in buckets:
