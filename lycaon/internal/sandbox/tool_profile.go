@@ -44,6 +44,9 @@ type ToolProfile struct {
 	DenyRecordWriteOperations []string
 	CommandScope              recordrelations.CommandScope
 	RootRelations             []string
+	// WithoutFolder says that CommandScope is narrow because the session has no
+	// folder, and not by the profile's own choice.
+	WithoutFolder bool
 }
 
 // ToolDeferred reports whether toolName loads on demand. Exact entries win

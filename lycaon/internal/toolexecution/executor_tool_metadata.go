@@ -193,23 +193,31 @@ func (e *Metadata) SetPolicy(policy platform.PolicyEngine) {
 	}
 }
 
+// RecordsLimit is what a refusal says of an invocation that reaches records only.
+type RecordsLimit struct {
+	// Reader can run the command for the reader of the refusal.
+	Reader string
+	// WithoutFolder says that attaching a folder lifts the limit.
+	WithoutFolder bool
+}
+
 // ProfileCommandScope reports whether this invocation may only read records, and as
 // which reader. A profile that cannot be resolved has the narrowest scope. A
 // host without profiles limits none.
-func (e *Metadata) ProfileCommandScope(ctx context.Context, tc tools.ToolContext) (reader string, recordsOnly bool) {
+func (e *Metadata) ProfileCommandScope(ctx context.Context, tc tools.ToolContext) (limit RecordsLimit, recordsOnly bool) {
 	if e == nil {
-		return "", false
+		return RecordsLimit{}, false
 	}
 	source, ok := e.policy.(recordsPolicy)
 	if !ok {
-		return "", false
+		return RecordsLimit{}, false
 	}
 	topology := recordaccess.Topology(tc)
 	reach, ok := source.ProfileRecordsReach(ctx, topology.SessionID, tc.ProfileID(), topology)
 	if !ok {
 		reach.Topology = topology
 	}
-	return reach.ReaderRole(), !ok || reach.CommandScope == recordrelations.CommandScopeRecords
+	return RecordsLimit{Reader: reach.ReaderRole(), WithoutFolder: reach.WithoutFolder}, !ok || reach.CommandScope == recordrelations.CommandScopeRecords
 }
 
 type recordsPolicy interface {

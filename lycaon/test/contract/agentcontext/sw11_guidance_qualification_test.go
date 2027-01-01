@@ -75,7 +75,7 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reader, rErr := prompts.NewReader(prompts.HostFacts{
-				Profiles:  profiles,
+				Profiles:  sandbox.ProfilesFor(profiles, len(roots) > 0),
 				RootCount: len(roots),
 				HasGit:    true,
 				WebSearch: true,

@@ -124,7 +124,7 @@ func skillBoundaryAuthorities(stock *Stock, coordPairs []coordRep, loaded []skil
 		visible := append(slices.Clone(sortedOff), deferred...)
 		r, rErr := prompts.NewReader(prompts.HostFacts{
 			SessionMode:       string(api.SessionModeAgent),
-			Profiles:          profiles,
+			Profiles:          sandbox.ProfilesFor(profiles, rootCount > 0),
 			Schemas:           stock.Schemas,
 			RootCount:         rootCount,
 			HasGit:            hasGit,

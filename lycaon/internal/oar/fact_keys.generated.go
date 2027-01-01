@@ -749,6 +749,7 @@ var (
 	KeyRecordsCommandRefused                    = NewFactKey[bool]("paintedwolf.records_command_refused", oarcore.TypeBool)
 	KeyRecordsExample                           = NewFactKey[string]("paintedwolf.records_example", oarcore.TypeString)
 	KeyRecordsKind                              = NewFactKey[string]("paintedwolf.records_kind", oarcore.TypeString)
+	KeyRecordsWithoutFolder                     = NewFactKey[bool]("paintedwolf.records_without_folder", oarcore.TypeBool)
 	KeyRecordsOnlyCoordinator                   = NewFactKey[bool]("paintedwolf.records_only_coordinator", oarcore.TypeBool)
 	KeyRecordsOnlyReviewer                      = NewFactKey[bool]("paintedwolf.records_only_reviewer", oarcore.TypeBool)
 	KeyRecordsProfile                           = NewFactKey[string]("paintedwolf.records_profile", oarcore.TypeString)

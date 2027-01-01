@@ -9,11 +9,11 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:no_folder
 message: project has no folder attached
-what: File and shell tools need a folder on this project — none is attached yet.
+what: This call needs a folder on this project — none is attached.
 cause: The project was created chat-first or the last folder was removed.
 why: Tools must not invent a workspace path when no folder is bound.
 fix: Ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to attach a folder (Folders button).{% if not paintedwolf.worker_leg %} File tools become available on the next turn after attach.{% endif %}
-instead: Chat, web research, and plan-read tools remain available until a folder is attached
+instead: Chat, web research and the session records work without a folder
 x-paintedwolf-scenarios:
   - id: default
     vars:
