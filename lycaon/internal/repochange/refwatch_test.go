@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -182,22 +183,22 @@ func TestRefWatchReportsWorktreesOfLinkedStorage(t *testing.T) {
 	}
 
 	canonical := canonicalTestDir(t, root)
-	var headMoved atomic.Int32
+	var changed atomic.Int32
 	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, event repochange.Event) {
-		if event.ProjectDir == canonical && event.Kind == repochange.HeadMoved {
-			headMoved.Add(1)
+		if event.ProjectDir == canonical && event.Kind == repochange.RefsChanged {
+			changed.Add(1)
 		}
 	}))
 	ensureLiveRoot(t, root)
 	repochange.ResetDebouncerForTest(t.Context())
-	before := headMoved.Load()
+	before := changed.Load()
 	workDir := filepath.Join(worktrees, "work")
 	testutil.FailErr(t, "register a worktree", os.Mkdir(workDir, 0o755))
 	testutil.FailErr(t, "write worktree HEAD", os.WriteFile(filepath.Join(workDir, "HEAD"), []byte("ref: refs/heads/work\n"), 0o644))
 	waitForRefEvent(t, "the new worktree is reported", 15*time.Second,
-		func() bool { return headMoved.Load() > before },
+		func() bool { return changed.Load() > before },
 		func() string {
-			return fmt.Sprintf("before=%d headMoved=%d coverage=%+v", before, headMoved.Load(), repochange.Coverage(root))
+			return fmt.Sprintf("before=%d changed=%d coverage=%+v", before, changed.Load(), repochange.Coverage(root))
 		},
 	)
 }
@@ -289,5 +290,65 @@ func waitForRefEvent(t *testing.T, what string, timeout time.Duration, cond func
 	}
 	if !cond() {
 		t.Fatalf("timed out waiting for %s: %s", what, diag())
+	}
+}
+
+// Every checkout of a repository hears of every ref. Only the one that stands on
+// another commit or branch afterwards has moved.
+func TestRefWatchTellsAMovedCheckoutFromNewsOfOthers(t *testing.T) {
+	t.Cleanup(func() { repochange.ResetDebouncerForTest(context.Background()) })
+	repochangetest.Acquire(t)
+	dir := t.TempDir()
+	seedBareGitLayout(t, dir)
+	root := canonicalTestDir(t, dir)
+	git := filepath.Join(dir, ".git")
+	write := func(name, content string) {
+		path := filepath.Join(git, filepath.FromSlash(name))
+		testutil.FailErr(t, "make folder of "+name, os.MkdirAll(filepath.Dir(path), 0o755))
+		testutil.FailErr(t, "write "+name, os.WriteFile(path, []byte(content), 0o644))
+	}
+	commit := func(digit string) string { return strings.Repeat(digit, 40) + "\n" }
+	write("refs/heads/main", commit("a"))
+	write("refs/heads/other", commit("a"))
+	write("logs/refs/heads/other", "created\n")
+	write("logs/HEAD", "created\n")
+	write("worktrees/work/HEAD", "ref: refs/heads/other\n")
+	ensureLiveRoot(t, dir)
+	repochange.ResetDebouncerForTest(t.Context())
+
+	told := make(chan repochange.Kind, 16)
+	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if ev.ProjectDir == root && (ev.Kind == repochange.HeadMoved || ev.Kind == repochange.RefsChanged) {
+			told <- ev.Kind
+		}
+	}))
+	for _, change := range []struct {
+		name, file, content string
+		want                repochange.Kind
+	}{
+		{"a commit on another branch", "refs/heads/other", commit("b"), repochange.RefsChanged},
+		{"the log of another branch", "logs/refs/heads/other", "moved\n", repochange.RefsChanged},
+		{"another checkout switches", "worktrees/work/HEAD", commit("b"), repochange.RefsChanged},
+		{"a commit here", "refs/heads/main", commit("c"), repochange.HeadMoved},
+		{"a new branch", "refs/heads/new", commit("c"), repochange.RefsChanged},
+		{"a switch here", "HEAD", "ref: refs/heads/new\n", repochange.HeadMoved},
+		{"a reset to the same commit", "logs/HEAD", "reset\n", repochange.HeadMoved},
+		{"a switch to a packed branch", "HEAD", "ref: refs/heads/packed\n", repochange.HeadMoved},
+		{"that branch is packed", "packed-refs", strings.TrimSpace(commit("d")) + " refs/heads/packed\n", repochange.HeadMoved},
+		{"another branch is packed", "packed-refs", strings.TrimSpace(commit("d")) + " refs/heads/packed\n" + strings.TrimSpace(commit("e")) + " refs/heads/rest\n", repochange.RefsChanged},
+		{"a detached checkout", "HEAD", commit("e"), repochange.HeadMoved},
+	} {
+		var got repochange.Kind
+		repochange.AwaitReport(t, change.name, func(int) { write(change.file, change.content) }, func() bool {
+			select {
+			case got = <-told:
+				return true
+			default:
+				return false
+			}
+		}, func() string { return fmt.Sprintf("coverage=%+v", repochange.Coverage(root)) })
+		if got != change.want {
+			t.Fatalf("%s: kind %v, want %v", change.name, got, change.want)
+		}
 	}
 }

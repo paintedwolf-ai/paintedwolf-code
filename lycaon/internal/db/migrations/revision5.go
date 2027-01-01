@@ -76,7 +76,7 @@ func Revision5() Step {
 		WorkerRoundSettlement(), WorkerStoppingAndBounds(), WorkerParentGenerations(), PendingCompactionEnrichment(), CheckpointDecisionStamps(), QueueHolds(),
 		PromotionRecoveryState(), WorkerReplyRequests(), WorkerAssignmentState(), ScanPassRequiredRoots(), SourceHistoryEpoch(), ProcessRuns(), WorkerHoldReasons(), WorkerIsolatedWorkspace(), WorkflowPausedChildID(),
 		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0), sqlPart(fullPassWorkflowEntrySQL, 0), sqlPart(undecidedWorkerOverlaysSQL, recoveryStorageWriteBytes), workerOutcomeReceipts(), sqlPart(scanWorkerSourceSQL, 0), sqlPart(dropSessionTitleIndexesSQL, 0), sqlPart(landingUndoneSQL, 0), DocumentEntries(), QuestionLedgers(), RecordCommits(), WorkerStartSources(), ReservationRoots(), sqlPart(workerJobRootsSQL, 0), OwedResults(), InvocationReceiptInvoked(), sqlPart(scanRequestsSQL, 0), WorkerDeliveries(), ResultDecisions(),
-		sqlPart(contentReviewSkipsSQL, recoveryStorageWriteBytes))
+		sqlPart(contentReviewSkipsSQL, recoveryStorageWriteBytes), CommandWindowStarts())
 }
 
 func composeStep(step Step, parts ...Part) Step {

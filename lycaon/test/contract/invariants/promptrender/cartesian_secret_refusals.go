@@ -32,7 +32,7 @@ func secretRefusals() []secretRefusal {
 		{"read text saved", outside, map[string]any{"secret_place": "found_text", "field": ">"}},
 		{"read text given to a program", outside, map[string]any{"secret_place": "found_text", "field": "./deploy"}},
 		{"redirect target", outside, map[string]any{"secret_place": "redirect", "field": ">"}},
-		{"other command", outside, map[string]any{"secret_place": "builtin_argument", "native_command": "wc", "field": "wc"}},
+		{"other command", outside, map[string]any{"secret_place": "builtin_argument", "native_command": "head", "field": "head"}},
 		{"cut by printf", opaque, map[string]any{"opaque_operation": "printf %.5s"}},
 		{"counted by a command", opaque, map[string]any{"opaque_operation": "wc"}},
 		{"matched against a pattern", opaque, map[string]any{"opaque_operation": "pattern"}},

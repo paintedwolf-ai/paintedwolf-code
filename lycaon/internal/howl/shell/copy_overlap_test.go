@@ -88,7 +88,7 @@ func TestARefusedCopyLeavesAnOverlappingReadAlone(t *testing.T) {
 	_, _, err := runSQL(t, b, nil, "seed", "root.db", "CREATE TABLE notes(val TEXT); INSERT INTO notes VALUES ('kept')")
 	testutil.FailErr(t, "seed", err)
 	cs := NewCopyState()
-	if err := cs.CheckWrite("elsewhere", []string{"messages"}); err == nil {
+	if err := cs.CheckWrite("elsewhere", []string{"messages"}, false); err == nil {
 		t.Fatal("control failed: the copy was not refused")
 	}
 	for _, sql := range []string{"SELECT val FROM notes", "BEGIN; SELECT val FROM notes; COMMIT"} {

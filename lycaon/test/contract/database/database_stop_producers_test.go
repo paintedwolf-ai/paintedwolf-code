@@ -170,6 +170,7 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 	shell.Unsupported:            {script: `sqlite3 "$db/root.db" '.shell ls'`},
 	shell.Syntax:                 {script: `sqlite3 "$db/root.db" 'SELECT ('`},
 	shell.UnknownObject:          {script: `sqlite3 "$db/root.db" 'SELECT i FROM absent'`},
+	shell.ValueCount:             {script: `sqlite3 "$db/root.db" 'INSERT INTO kept(i) VALUES(2, 3)'`},
 	shell.AttachRefused:          {script: `sqlite3 "$db/root.db" "ATTACH './other.db' AS other"`},
 	shell.Admission:              {script: `sqlite3 "$db/root.db" 'DELETE FROM calls'`},
 	shell.UncommittedTransaction: {script: `sqlite3 "$db/root.db" 'BEGIN; INSERT INTO kept VALUES(2)'`},

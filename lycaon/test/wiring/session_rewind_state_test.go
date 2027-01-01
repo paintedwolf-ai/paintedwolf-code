@@ -243,11 +243,11 @@ func TestRewindBringsBackTheFileAGitRestoreReplaced(t *testing.T) {
 				Fallback: func(ctx context.Context, _ llmtest.Snapshot) modelcall.Completion {
 					switch round.Add(1) {
 					case 1:
-						return askRoundToolCall("plan", "update_progress", h.ProgressUpdateArgs(t, ctx, id, "## Progress\n- [ ] restore the folder\n"))
+						return askRoundToolCall("plan", "command", h.PlanCommand(t, ctx, id, "## Progress\n- [ ] restore the folder\n"))
 					case 2:
 						return askRoundToolCall("restore", "command", map[string]any{"command": "git restore " + tc.restore})
 					case 3:
-						return askRoundToolCall("progress", "update_progress", h.ProgressUpdateArgs(t, ctx, id, "## Progress\n- [x] restore the folder\n"))
+						return askRoundToolCall("progress", "command", h.PlanCommand(t, ctx, id, "## Progress\n- [x] restore the folder\n"))
 					default:
 						return modelcall.Completion{Content: MockCoordinatorCloseoutMarkdown("Restored the folder.", "")}
 					}

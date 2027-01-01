@@ -166,7 +166,7 @@ func (r *SQLRecorder) SettleProgram(ctx context.Context, programID string, in to
 	defer func() { _ = tx.Rollback() }()
 	// Outstanding children require owner reconciliation before program settlement.
 	var count int
-	if err := tx.QueryRowContext(ctx, unsettledChildrenSQL, programID, programID).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, unsettledChildrenSQL, programID).Scan(&count); err != nil {
 		return err
 	}
 	if count != 0 {

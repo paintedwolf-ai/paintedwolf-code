@@ -238,24 +238,20 @@ func recordFailure(err error) error {
 	}
 }
 
-// beginRequests checks the saved-copy rule and marks the point a failed
-// statement returns to.
-func (s *session) beginRequests(p *admit.Plan, nonPersistable []string) error {
+// beginRequests marks the point a failed statement returns to. A change to
+// records stays where records are kept, so it may hold what was read from them.
+func (s *session) beginRequests(p *admit.Plan) error {
 	if !p.HasRequestWrites() {
 		return nil
 	}
-	sources := nonPersistableExcludingTargets(nonPersistable, p.RequestWrites)
-	if err := s.copyState.checkRequest(p, sources); err != nil {
-		return err
+	if refusal, refused := s.copyState.Refused(); refused {
+		return classify(RecordsCopyRefused, refusal)
 	}
 	written := map[string]map[string]bool{}
 	for o, cols := range p.RequestWriteCols {
 		written[o.Name] = cols
 	}
 	s.records.SetStatement(recordsql.StatementWrite{Form: p.RequestForm, Columns: written, Untrusted: s.result.Untrusted || s.copyState.Untrusted()})
-	s.records.SetCopyCheck(func(relation string, cols []string, vals map[string]any) error {
-		return s.copyState.CheckHostRequest(HostRequest{Table: relation, Columns: cols, Payload: vals}, sources)
-	})
 	s.records.BeginStatementWrite()
 	return nil
 }
@@ -266,7 +262,6 @@ func (s *session) endRequests(ctx context.Context, p *admit.Plan, auto bool, fai
 	if !p.HasRequestWrites() {
 		return failed
 	}
-	s.records.SetCopyCheck(nil)
 	s.records.SetStatement(recordsql.StatementWrite{})
 	switch {
 	case failed == nil:

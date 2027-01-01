@@ -987,6 +987,12 @@ host_facts:
  - name: paintedwolf.database_limit_filters
    type: list<string>
    diagnostic: true
+ - name: paintedwolf.database_columns_named
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_values_given
+   type: int
+   diagnostic: true
  - name: paintedwolf.database_calls_needed
    type: int
    diagnostic: true
@@ -1052,6 +1058,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.records_required
    type: string
+   diagnostic: true
+ - name: paintedwolf.records_values_unseen
+   type: bool
    diagnostic: true
  - name: paintedwolf.records_save_target
    type: string
@@ -2830,6 +2839,10 @@ host_facts:
    type: list<string>
    observation: Files that the call removed although they held an unread change.
    diagnostic: true
+ - name: paintedwolf.unread_saved_during_run
+   type: list<string>
+   observation: Files that somebody else saved while a program of the call ran, and that no longer hold what was saved.
+   diagnostic: true
  - name: paintedwolf.changed_outside
    type: list<string>
    observation: Files of the event with an unread change from outside Painted Wolf Code.
@@ -2840,11 +2853,11 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.earlier_content
    type: list<string>
-   observation: Paths that hold the content from before the call.
+   observation: Paths that hold the content that the call took away.
    diagnostic: true
  - name: paintedwolf.earlier_content_missing
    type: list<string>
-   observation: Files whose content from before the call was not kept.
+   observation: Files whose content that the call took away was not kept.
    diagnostic: true
  - name: paintedwolf.changed_by_self
    type: list<string>

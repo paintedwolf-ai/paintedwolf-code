@@ -18,7 +18,27 @@ const (
 	windowRetainBytes = 256 << 20
 )
 
-// retainedSet tracks the shared before-image budget of one window.
+// windowStart is how one observation of a window began.
+type windowStart struct {
+	// path is a folder or file beyond the project, or empty for the attached roots.
+	path string
+	// snapshotID is empty for an exact file and for a folder that did not exist.
+	snapshotID string
+	exact      *outsideExactState
+}
+
+func (s windowStart) row(w *openCommandWindow) db.UpsertSourceCommandWindowStartParams {
+	out := db.UpsertSourceCommandWindowStartParams{
+		WindowID: w.id, Path: s.path, SessionScratch: w.sessionScratch,
+		SnapshotID: sql.NullString{String: s.snapshotID, Valid: s.snapshotID != ""},
+	}
+	if s.exact != nil {
+		out.ExactFile, out.FileSha256, out.FileSize = 1, s.exact.sha256, s.exact.size
+	}
+	return out
+}
+
+// retainedSet is the before-images that share one window's budget.
 type retainedSet struct {
 	mu    sync.Mutex
 	shas  map[string]struct{}
@@ -29,140 +49,94 @@ func newRetainedSet() *retainedSet {
 	return &retainedSet{shas: make(map[string]struct{})}
 }
 
-// startRetention pins before-images that history and Git cannot supply.
+// startRetention stores before-images that history and Git cannot supply.
 type startRetention struct {
 	objects   *sourceblob.Store
 	queries   *db.Queries
-	recordMu  *sync.Mutex
 	snapshots *sourcesnapshot.Store
-	sqlDB     db.Handle
 	// files and bytes bound what one window keeps.
 	files int
 	bytes int64
 }
 
-// retainedObject is one before-image a call pins.
-type retainedObject struct {
-	sha  string
-	size int64
-}
-
-// Retain pins available before-images until the window settles or reaches its budget.
-func (r *startRetention) Retain(ctx context.Context, windowID string, held *retainedSet, snapshotIDs ...string) error {
-	if r.snapshots == nil || held == nil {
+// Retain keeps the lists the window began from, and with them every stored
+// content they name, until the window settles. Content that is not stored yet is
+// added up to the window's budget.
+func (r *startRetention) Retain(ctx context.Context, w *openCommandWindow, starts ...windowStart) error {
+	if r.snapshots == nil {
 		return nil
 	}
+	held := w.retained
 	held.mu.Lock()
 	defer held.mu.Unlock()
-	// New objects are reclaimable until pinned, so the lease spans the pin.
+	// A new object's file is reclaimable until its row commits.
 	release := r.objects.AcquireReferenceLease()
 	defer release()
-	var pins []retainedObject
-	var err error
-	for _, snapshotID := range snapshotIDs {
-		if snapshotID == "" {
+	for _, start := range starts {
+		if err := r.queries.UpsertSourceCommandWindowStart(ctx, start.row(w)); err != nil {
+			return err
+		}
+		if start.snapshotID == "" {
 			continue
 		}
-		if pins, err = r.storeObjects(ctx, windowID, snapshotID, held, pins); err != nil {
-			break
+		if err := r.storeObjects(ctx, w.id, start.snapshotID, held); err != nil {
+			return err
 		}
-	}
-	if err != nil {
-		return err
-	}
-	if err := r.pin(context.WithoutCancel(ctx), windowID, pins); err != nil {
-		return err
-	}
-	for _, pin := range pins {
-		held.shas[pin.sha] = struct{}{}
-		held.bytes += pin.size
 	}
 	return nil
 }
 
 // Objects shared by snapshots count once against retention.
-func (r *startRetention) storeObjects(ctx context.Context, windowID, snapshotID string, held *retainedSet, pins []retainedObject) ([]retainedObject, error) {
+func (r *startRetention) storeObjects(ctx context.Context, windowID, snapshotID string, held *retainedSet) error {
 	entries, err := r.snapshots.HashedEntries(ctx, snapshotID, sourceblob.MaxRevisionContentBytes, r.files+1)
 	if err != nil {
-		return pins, err
-	}
-	files, bytes := len(held.shas)+len(pins), held.bytes
-	for _, pin := range pins {
-		bytes += pin.size
-	}
-	chosen := make(map[string]struct{}, len(pins))
-	for _, pin := range pins {
-		chosen[pin.sha] = struct{}{}
+		return err
 	}
 	for _, entry := range entries {
 		if _, ok := held.shas[entry.SHA256]; ok {
 			continue
 		}
-		if _, ok := chosen[entry.SHA256]; ok {
-			continue
-		}
-		if files >= r.files {
+		if len(held.shas) >= r.files {
 			slog.InfoContext(ctx, "command window start retention bounded",
 				"window_id", windowID, "limit", r.files)
-			return pins, nil
+			return nil
 		}
-		if bytes+entry.Size > r.bytes {
+		if held.bytes+entry.Size > r.bytes {
 			slog.InfoContext(ctx, "command window start retention bounded by size",
-				"window_id", windowID, "retained_bytes", bytes, "limit", r.bytes)
-			return pins, nil
+				"window_id", windowID, "retained_bytes", held.bytes, "limit", r.bytes)
+			return nil
 		}
-		if _, err := r.queries.GetSourceBlobObject(ctx, entry.SHA256); err == nil {
-			pins = append(pins, retainedObject{sha: entry.SHA256, size: entry.Size})
-			chosen[entry.SHA256] = struct{}{}
-			files, bytes = files+1, bytes+entry.Size
-			continue
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return pins, err
-		}
-		raw, err := r.snapshots.Bytes(ctx, entry)
-		if errors.Is(err, sourcesnapshot.ErrContentUnavailable) {
-			// Already moved on, or out of time; the pass that admits it records what it can.
-			if ctx.Err() != nil {
-				return pins, ctx.Err()
+		if !entry.Stored {
+			stored, err := r.store(ctx, entry.Entry)
+			if err != nil {
+				return err
 			}
-			continue
+			if !stored {
+				continue
+			}
 		}
-		if err != nil {
-			return pins, err
-		}
-		rel, stored, oids, err := r.objects.Put(ctx, entry.SHA256, raw)
-		if err != nil {
-			return pins, err
-		}
-		if err := r.queries.UpsertSourceBlobObject(ctx, db.UpsertSourceBlobObjectParams{
-			Sha256: entry.SHA256, Size: int64(len(raw)), StoredSize: stored, StorageRelpath: rel,
-			GitOidSha1: oids.SHA1, GitOidSha256: oids.SHA256,
-		}); err != nil {
-			return pins, err
-		}
-		pins = append(pins, retainedObject{sha: entry.SHA256, size: int64(len(raw))})
-		chosen[entry.SHA256] = struct{}{}
-		files, bytes = files+1, bytes+int64(len(raw))
+		held.shas[entry.SHA256] = struct{}{}
+		held.bytes += entry.Size
 	}
-	return pins, nil
+	return nil
 }
 
-func (r *startRetention) pin(ctx context.Context, windowID string, pins []retainedObject) error {
-	if len(pins) == 0 {
-		return nil
+// store reports false for a file that already moved on; the pass that admits it
+// records what it can.
+func (r *startRetention) store(ctx context.Context, entry sourcesnapshot.Entry) (bool, error) {
+	raw, err := r.snapshots.Bytes(ctx, entry)
+	if errors.Is(err, sourcesnapshot.ErrContentUnavailable) {
+		return false, ctx.Err()
 	}
-	r.recordMu.Lock()
-	defer r.recordMu.Unlock()
-	tx, err := r.sqlDB.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
-	defer func() { _ = tx.Rollback() }()
-	q := r.queries.WithTx(tx)
-	for _, pin := range pins {
-		if err := q.InsertSourceCommandWindowObject(ctx, db.InsertSourceCommandWindowObjectParams{WindowID: windowID, Sha256: pin.sha}); err != nil {
-			return err
-		}
+	rel, stored, oids, err := r.objects.Put(ctx, entry.SHA256, raw)
+	if err != nil {
+		return false, err
 	}
-	return tx.Commit()
+	return true, r.queries.UpsertSourceBlobObject(ctx, db.UpsertSourceBlobObjectParams{
+		Sha256: entry.SHA256, Size: int64(len(raw)), StoredSize: stored, StorageRelpath: rel,
+		GitOidSha1: oids.SHA1, GitOidSha256: oids.SHA256,
+	})
 }

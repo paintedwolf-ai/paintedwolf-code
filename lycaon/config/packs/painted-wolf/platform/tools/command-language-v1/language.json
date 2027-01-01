@@ -1248,9 +1248,7 @@
     "per_live_child_events": 32,
     "per_live_child_bytes": 16384,
     "parent_events": 32,
-    "parent_bytes": 16384,
-    "progress_events": 32,
-    "progress_bytes": 16384
+    "parent_bytes": 16384
   },
   "value_roles": {
     "credentials": {
