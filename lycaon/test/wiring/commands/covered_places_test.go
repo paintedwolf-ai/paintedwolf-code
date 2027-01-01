@@ -217,6 +217,8 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 	case "restore_version":
 		call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
 		call("earlier-version", "command", map[string]any{"command": "yq -i '.canary = 1' '" + file + "'"})
+		// A restore replaces the whole file, so the chat must have read this text.
+		call("read-before-restore", "command", map[string]any{"command": "cat '" + file + "'"})
 	}
 	if c.above || c.tracked || strings.HasPrefix(program, "rm -r ") {
 		// Git's own files are closed to these operations whatever a rule says.
