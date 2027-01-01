@@ -818,7 +818,7 @@ func SwiftGrammar() *Grammar {
 		))
 
 	g.Define("postfix_expression",
-		PrecLeft(6,
+		PrecLeft(13,
 			Seq(
 				Field("target",
 					Sym("_expression"),
@@ -830,7 +830,7 @@ func SwiftGrammar() *Grammar {
 		))
 
 	g.Define("constructor_expression",
-		Prec(-2,
+		PrecLeft(13,
 			Seq(
 				Field("constructed_type",
 					Choice(
@@ -856,8 +856,9 @@ func SwiftGrammar() *Grammar {
 			Str(")"),
 		))
 
+	// A member belongs to the last operand: x == y.z compares x with y.z.
 	g.Define("navigation_expression",
-		PrecLeft(-1,
+		PrecLeft(13,
 			Seq(
 				Field("target",
 					Choice(
@@ -907,22 +908,46 @@ func SwiftGrammar() *Grammar {
 			),
 		))
 
+	// The leading dot of an implicit member belongs to its name alone: .a.b is
+	// (.a).b, while !a.b is !(a.b).
 	g.Define("prefix_expression",
-		PrecLeft(7,
-			Seq(
-				Field("operation",
-					Sym("_prefix_unary_operator"),
-				),
-				Field("target",
-					Choice(
-						Sym("_expression"),
-						Alias(
-							Choice(
-								Str("async"),
-								Str("if"),
-								Str("switch"),
+		Choice(
+			PrecLeft(12,
+				Seq(
+					Field("operation",
+						Sym("_prefix_unary_operator"),
+					),
+					Field("target",
+						Choice(
+							Sym("_expression"),
+							Alias(
+								Choice(
+									Str("async"),
+									Str("if"),
+									Str("switch"),
+								),
+								"_expression", true,
 							),
-							"_expression", true,
+						),
+					),
+				),
+			),
+			PrecLeft(14,
+				Seq(
+					Field("operation",
+						Sym("_dot"),
+					),
+					Field("target",
+						Choice(
+							Sym("_expression"),
+							Alias(
+								Choice(
+									Str("async"),
+									Str("if"),
+									Str("switch"),
+								),
+								"_expression", true,
+							),
 						),
 					),
 				),
@@ -930,7 +955,7 @@ func SwiftGrammar() *Grammar {
 		))
 
 	g.Define("as_expression",
-		PrecLeft(-1,
+		PrecLeft(10,
 			Seq(
 				Field("expr",
 					Sym("_expression"),
@@ -1047,7 +1072,7 @@ func SwiftGrammar() *Grammar {
 		))
 
 	g.Define("check_expression",
-		PrecLeft(7,
+		PrecLeft(10,
 			Seq(
 				Field("target",
 					Sym("_expression"),
@@ -1062,7 +1087,7 @@ func SwiftGrammar() *Grammar {
 		))
 
 	g.Define("comparison_expression",
-		PrecLeft(0,
+		PrecLeft(5,
 			Seq(
 				Field("lhs",
 					Sym("_expression"),
@@ -1122,7 +1147,7 @@ func SwiftGrammar() *Grammar {
 		))
 
 	g.Define("bitwise_operation",
-		PrecLeft(0,
+		PrecLeft(10,
 			Seq(
 				Field("lhs",
 					Sym("_expression"),
@@ -1348,22 +1373,7 @@ func SwiftGrammar() *Grammar {
 			Seq(
 				Sym("try_operator"),
 				Field("expr",
-					Choice(
-						PrecRight(-2,
-							Sym("_expression"),
-						),
-						PrecLeft(0,
-							Sym("_binary_expression"),
-						),
-						PrecLeft(0,
-							Sym("call_expression"),
-						),
-						PrecDynamic(1,
-							PrecLeft(-1,
-								Sym("ternary_expression"),
-							),
-						),
-					),
+					Sym("_expression"),
 				),
 			),
 		))
@@ -1373,19 +1383,7 @@ func SwiftGrammar() *Grammar {
 			Seq(
 				Sym("_await_operator"),
 				Field("expr",
-					Choice(
-						PrecRight(-2,
-							Sym("_expression"),
-						),
-						PrecLeft(0,
-							Sym("call_expression"),
-						),
-						PrecDynamic(1,
-							PrecLeft(-1,
-								Sym("ternary_expression"),
-							),
-						),
-					),
+					Sym("_expression"),
 				),
 			),
 		))
@@ -1438,8 +1436,9 @@ func SwiftGrammar() *Grammar {
 			Sym("value_arguments"),
 		))
 
+	// Arguments belong to the last operand: 1 + f(x) calls f.
 	g.Define("call_expression",
-		Prec(-2,
+		PrecLeft(13,
 			PrecDynamic(1,
 				Seq(
 					Sym("_expression"),
@@ -2178,7 +2177,6 @@ func SwiftGrammar() *Grammar {
 				Sym("bang"),
 				Str("&"),
 				Str("~"),
-				Sym("_dot"),
 				Sym("custom_operator"),
 			),
 		))

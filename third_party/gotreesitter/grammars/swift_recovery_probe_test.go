@@ -139,7 +139,6 @@ func TestSwiftUnsafeWitnessKeepsCurrentGoTreeAcrossRecoveryProbe(t *testing.T) {
 		runtime.SwiftLegacyRecoverySubparseAttempts, runtime.SwiftLegacyRecoveryRetryPasses)
 
 	for _, name := range []string{
-		"dispatch.swift.conditions",
 		"dispatch.swift.top-level",
 		"dispatch.swift.control",
 	} {

@@ -540,7 +540,7 @@ func (d *dfaTokenSource) Next() Token {
 				extEndRow := d.lexer.row
 				extEndCol := d.lexer.col
 				if dfaTok, dfaEndPos, dfaEndRow, dfaEndCol, preferDFA :=
-					d.preferGLRUnionDFAOverExternalToken(extTok, extEndPos, extEndRow, extEndCol, scanStartPos, scanStartRow, scanStartCol); preferDFA {
+					d.preferGLRUnionDFAOverExternalToken(extTok, extEndPos, extEndRow, extEndCol, scanStartPos, scanStartRow, scanStartCol, glrExternalStartSnapshot); preferDFA {
 					if keepGLRExternalStartSnapshot {
 						d.restoreExternalScannerState(glrExternalStartSnapshot)
 					}
@@ -800,7 +800,7 @@ func (d *dfaTokenSource) nextDFAToken() Token {
 	return tok
 }
 
-func (d *dfaTokenSource) preferGLRUnionDFAOverExternalToken(extTok Token, extEndPos int, extEndRow, extEndCol uint32, startPos int, startRow, startCol uint32) (Token, int, uint32, uint32, bool) {
+func (d *dfaTokenSource) preferGLRUnionDFAOverExternalToken(extTok Token, extEndPos int, extEndRow, extEndCol uint32, startPos int, startRow, startCol uint32, scannerStart []byte) (Token, int, uint32, uint32, bool) {
 	if d == nil || d.lexer == nil || d.language == nil || d.lookupActionIndex == nil {
 		return Token{}, 0, 0, 0, false
 	}
@@ -853,12 +853,51 @@ func (d *dfaTokenSource) preferGLRUnionDFAOverExternalToken(extTok Token, extEnd
 		}
 	}
 
+	if !d.anyStateLexesPastExternalScanner(dfaTok.Symbol, startPos, startRow, startCol, scannerStart) {
+		return Token{}, 0, 0, 0, false
+	}
+
 	if DebugDFA.Load() {
 		fmt.Printf("  GLR ext/dfa choose dfa: ext=%s(%d)[%d-%d] end=%d:%d:%d support=%d dfa=%s(%d)[%d-%d] end=%d:%d:%d support=%d\n",
 			d.symbolName(extTok.Symbol), extTok.Symbol, extTok.StartByte, extTok.EndByte, extEndPos, extEndRow, extEndCol, extSupport,
 			d.symbolName(dfaTok.Symbol), dfaTok.Symbol, dfaTok.StartByte, dfaTok.EndByte, dfaEndPos, dfaEndRow, dfaEndCol, dfaSupport)
 	}
 	return dfaTok, dfaEndPos, dfaEndRow, dfaEndCol, true
+}
+
+// anyStateLexesPastExternalScanner reports whether a live stack that acts on
+// sym gets no token from the external scanner at start. C asks the scanner
+// first for each stack and reads the internal token only then, so without such
+// a stack sym is a token that no stack would see.
+func (d *dfaTokenSource) anyStateLexesPastExternalScanner(sym Symbol, startPos int, startRow, startCol uint32, scannerStart []byte) bool {
+	if d.language.ExternalScanner == nil || len(d.language.ExternalLexStates) == 0 {
+		return true
+	}
+	var rowsBuf [16]int
+	rows := rowsBuf[:0]
+	for _, st := range d.glrStates {
+		if d.lookupActionIndex(st, sym) == 0 {
+			continue
+		}
+		known := len(rows)
+		rows = appendExternalLexStateForState(d.language, rows, st)
+		if len(rows) == known && int(st) >= len(d.language.LexModes) {
+			return true
+		}
+	}
+	var endBuf [64]byte
+	scannerEnd := append(endBuf[:0], d.captureExternalScannerStateInto(&d.externalSnapshot)...)
+	defer d.restoreExternalScannerState(scannerEnd)
+	d.lexer.pos, d.lexer.row, d.lexer.col = startPos, startRow, startCol
+	for _, row := range rows {
+		d.restoreExternalScannerState(scannerStart)
+		el := &d.externalLexer
+		el.reset(d.lexer.source, startPos, startRow, startCol)
+		if !d.runExternalScannerWithRetry(el, d.language.ExternalLexStates[row]) {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *dfaTokenSource) countGLRActionSupport(sym Symbol) int {

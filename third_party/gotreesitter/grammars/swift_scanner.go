@@ -740,7 +740,11 @@ func swtEatOperators(
 	}
 
 	if possibleCustomOp && !swtAnyReservedOps(&reservedOps) {
-		if (lastExaminedChar != '<' || unicode.IsSpace(lexer.Lookahead())) && markEnd {
+		// The last < of an operator's declaration opens its type parameters, as
+		// in func &+<T>(). Behind an operand, where a line can end, it belongs
+		// to the operator: 1&<<7.
+		declared := !validSymbols[swtTokImplicitSemi]
+		if (!declared || lastExaminedChar != '<' || unicode.IsSpace(lexer.Lookahead())) && markEnd {
 			lexer.MarkEnd()
 		}
 		return true, swtTokCustomOperator
@@ -841,6 +845,7 @@ func swtEatWhitespace(
 			if semiIsValid {
 				wsDirective = swtStopParsingTokenFound
 				lexer.Advance(false)
+				lexer.MarkEnd()
 			}
 			break
 		}
