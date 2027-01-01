@@ -551,6 +551,7 @@ func TestWriteLegWorkerGitFormsRequireTheirManagedView(t *testing.T) {
 	t.Cleanup(func() { _ = mgr.ReleaseView("view-1") })
 	h.tc = nativefixture.Context(worktree)
 	h.tc.Identity.WorkerJobID = "worker-1"
+	h.tc.Source.WorkerBranchID = "worker-1"
 	h.tc.Source.WorkerBranchRoot = worktree
 	h.tc.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
 	h.paths, err = projectpaths.NewProgramPaths(t.Context(), h.owners.Boundary, h.tc, "")
