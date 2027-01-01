@@ -1879,3 +1879,42 @@ relations:
       coalesce: newest
       revision_inputs:
         - { store: clock, contract: clock, generated: true }
+  # A person's watches of the project, and what this chat proposed to them.
+  standing_watches:
+    database: records
+    kind: coordination
+    owner: watches
+    worker_rows: none
+    evidence: { kind: none }
+    untrusted: [name, prompt, conditions]
+    persistable: false
+    completeness: retained_body
+    subject: standing watches
+    reader: none
+    write:
+      outcome_notices:
+        overlaps: "proposed; the person already has {other} on one of these conditions"
+      columns:
+        watch_id: host
+        name: agent
+        prompt: agent
+        conditions: { authority: agent, shape: json }
+        replaces: { authority: agent, references: { relation: standing_watches, column: watch_id } }
+        state: host
+        state_reason: host
+        last_outcome: host
+        created_at: host
+        ended_at: host
+      operations:
+        - id: standing_watches.propose
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/watch.(*ProposalRows).Apply
+          effect: host_state
+          stable_key: [watch_id]
+          key_at_commit: true
+          permanent_rows: true
+          approval:
+            unjudged: nothing is watched until the person confirms the proposal
