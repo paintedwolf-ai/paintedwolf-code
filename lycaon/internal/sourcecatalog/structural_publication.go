@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/pagedview"
-	"github.com/lycaon/lycaon/internal/repochange"
 )
 
 // Publication serializes writers without holding the mutex used by readers.
@@ -519,7 +518,7 @@ func (s *indexStore) buildStructure(ctx context.Context, dirty map[string]struct
 	// A lane boundary replaces builder, so close whichever one is current.
 	defer func() { builder.close() }()
 	builder.comparison = pin.value
-	options := structuralScanOptions{store: s, broker: s.stores.broker, epoch: repochange.CurrentEpoch(s.root.Path)}
+	options := structuralScanOptions{store: s, broker: s.stores.broker, epoch: s.currentEpoch()}
 	if sharedFlight != nil {
 		options.onDirectoryScanned = sharedFlight.markDirectoryScanned
 	}

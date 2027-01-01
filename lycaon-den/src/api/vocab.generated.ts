@@ -59,9 +59,7 @@ import type {
   CommandActivityPhase,
   CommandActivityState,
   CommandExecutionState,
-  CommandProgramProgressState,
   CommandProgramState,
-  CommandProgressReceiptState,
   CommitComparisonStage,
   CompletionLegStatus,
   CompletionReportAskEffort,
@@ -583,6 +581,7 @@ export const API_ERROR_CODE = {
   OVERLAY_FORMAT_UNSUPPORTED: "overlay_format_unsupported",
   OVERLAY_FORMAT_INVALID: "overlay_format_invalid",
   PROJECT_SETTINGS_NEED_REPAIR: "project_settings_need_repair",
+  DEVICE_SETTINGS_NEED_REPAIR: "device_settings_need_repair",
   PROJECT_LIMITS_DEVICE_ONLY: "project_limits_device_only",
   PROJECT_SPEND_LOOSER: "project_spend_looser",
   PROJECT_SPEND_CEILING_REQUIRED: "project_spend_ceiling_required",
@@ -1218,13 +1217,6 @@ export const COMMAND_EXECUTION_STATE = {
   INTERRUPTED: "interrupted",
 } as const satisfies Record<string, CommandExecutionState>;
 
-export const COMMAND_PROGRAM_PROGRESS_STATE = {
-  UNCHANGED: "unchanged",
-  COMMITTED: "committed",
-  REJECTED: "rejected",
-  UNKNOWN: "unknown",
-} as const satisfies Record<string, CommandProgramProgressState>;
-
 export const COMMAND_PROGRAM_STATE = {
   RUNNING: "running",
   WAITING: "waiting",
@@ -1233,14 +1225,6 @@ export const COMMAND_PROGRAM_STATE = {
   FAILED: "failed",
   INTERRUPTED: "interrupted",
 } as const satisfies Record<string, CommandProgramState>;
-
-export const COMMAND_PROGRESS_RECEIPT_STATE = {
-  RUNNING: "running",
-  UNCHANGED: "unchanged",
-  COMMITTED: "committed",
-  REJECTED: "rejected",
-  UNKNOWN: "unknown",
-} as const satisfies Record<string, CommandProgressReceiptState>;
 
 export const COMMIT_COMPARISON_STAGE = {
   WORKING: "working",
@@ -2094,6 +2078,7 @@ export const MESSAGE_KIND = {
   HOST_SECRET_REDACTION_NOTICE: "host_secret_redaction_notice",
   USER_CONTINUATION: "user_continuation",
   WORKER_ASSIGNMENT: "worker_assignment",
+  WORKER_CARD: "worker_card",
   WORKER_CONTINUATION: "worker_continuation",
   WORKER_DECISION_ANSWER: "worker_decision_answer",
   PERSON_DECISION: "person_decision",

@@ -63,10 +63,8 @@ type Receipt struct {
 	JobID          string                    `json:"job_id,omitempty"`
 	AgentType      string                    `json:"agent_type,omitempty"`
 	InstructionSeq int64                     `json:"instruction_seq"`
-	// Accounted names the result this instruction accounted for, and
-	// AccountedJob the job that delivered it.
-	Accounted    string `json:"accounted,omitempty"`
-	AccountedJob string `json:"accounted_job,omitempty"`
+	// Accounted names the result this instruction accounted for.
+	Accounted string `json:"accounted,omitempty"`
 }
 
 // ResolveWorker finds one of the actor's workers by its id or its name.
@@ -215,7 +213,7 @@ func (s *Service) InstructTx(ctx context.Context, tx *sql.Tx, actor workerrecord
 	return Receipt{
 		Worker: plan.Worker, Outcome: api.WorkerInstructOutcomeStarted, Round: start.Ordinal,
 		WorkerID: start.WorkerID, JobID: start.JobID, ChildSessionID: start.ChildSessionID, AgentType: start.AgentType,
-		InstructionSeq: start.InstructionSeq, Accounted: start.Accounted, AccountedJob: start.AccountedJob,
+		InstructionSeq: start.InstructionSeq, Accounted: start.Accounted,
 	}, nil
 }
 
@@ -237,8 +235,7 @@ func (s *Service) endedRound(ctx context.Context, tx *sql.Tx, actor workerrecord
 
 // Instructed carries out what follows from a recorded instruction. Each part is
 // found again by itself when this does not run.
-func (s *Service) Instructed(ctx context.Context, sessionID string, receipt Receipt) {
-	s.accounted(sessionID, receipt.AccountedJob)
+func (s *Service) Instructed(ctx context.Context, receipt Receipt) {
 	if receipt.Outcome == api.WorkerInstructOutcomeQueued {
 		s.askForReadyWaits(ctx)
 	}

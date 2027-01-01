@@ -14,7 +14,6 @@ func TestOutputReferencesFollowTheirGrammar(t *testing.T) {
 		ProgramOutputReference(id, "stdout"),
 		ProgramOutputReference(id, "stderr"),
 		ProgramSourceReference(id),
-		ProgressReference(id),
 		ExecutionOutputReference(id, "stdout"),
 		deliveryWindowReference(id, "stderr"),
 		executionTransportReference(id),

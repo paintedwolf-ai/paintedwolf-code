@@ -100,7 +100,7 @@ func (t requestTools) run(ctx context.Context, args map[string]any, tctx ToolCon
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		result = t.activationResult(ctx, tctx, profileID, plan, constrained, outcome)
+		result = t.activationResult(ctx, tctx, need, profileID, plan, constrained, outcome)
 		result.FullCatalog = outcome.FullCatalog
 	}
 	if !browsing && !result.FullCatalog && len(result.Loaded)+len(result.AlreadyLoaded) == 0 && (outcome.Failure == "" || len(cards) == 0) {
@@ -146,7 +146,6 @@ func (t requestTools) run(ctx context.Context, args map[string]any, tctx ToolCon
 		return "", err
 	}
 	if !browsing && len(result.Loaded)+len(result.AlreadyLoaded) > 0 {
-		t.deps.Activation.Activate(tctx.Identity.SessionID, append(slices.Clone(result.Loaded), result.AlreadyLoaded...), need)
 		stateLoadedTools(tctx, len(outcome.Exact) > 0, slices.Concat(result.Loaded, result.AlreadyLoaded))
 		result.Note = "Loaded schemas are on the next model call; this turn continues automatically."
 	}
@@ -188,7 +187,8 @@ func (t requestTools) resolve(ctx context.Context, tctx ToolContext, need string
 	return turnload.ResolveRequest(ctx, nil, turnload.RequestSpec{}, need, cards)
 }
 
-func (t requestTools) activationResult(ctx context.Context, tctx ToolContext, profileID string, plan toolsurface.Plan, constrained bool, outcome turnload.RequestOutcome) turnload.RequestToolsResult {
+// activationResult loads the resolved tools and reports what stands loaded.
+func (t requestTools) activationResult(ctx context.Context, tctx ToolContext, need, profileID string, plan toolsurface.Plan, constrained bool, outcome turnload.RequestOutcome) turnload.RequestToolsResult {
 	names := outcome.Loaded()
 	registered := make([]turnload.ToolCard, 0)
 	for _, meta := range t.reg.List() {
@@ -200,10 +200,13 @@ func (t requestTools) activationResult(ctx context.Context, tctx ToolContext, pr
 	availability := func(name string) toolsurface.Availability {
 		return t.availability(ctx, tctx, profileID, plan, constrained, name)
 	}
-	for _, name := range toolcontract.LoadFamilies(names, func(name string) bool { return availability(name) != toolsurface.Unavailable }) {
-		if availability(name) == toolsurface.Immediate || active[name] {
+	family := toolcontract.LoadFamilies(names, func(name string) bool { return availability(name) != toolsurface.Unavailable })
+	stand := t.deps.Activation.Activate(tctx.Identity.SessionID, family, need)
+	for _, name := range family {
+		switch {
+		case availability(name) == toolsurface.Immediate || active[name]:
 			result.AlreadyLoaded = append(result.AlreadyLoaded, name)
-		} else {
+		case slices.Contains(stand, name):
 			result.Loaded = append(result.Loaded, name)
 		}
 	}

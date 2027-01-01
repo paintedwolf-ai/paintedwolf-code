@@ -151,22 +151,10 @@ type WriteColumnSpec struct {
 	Values []string `yaml:"values,omitempty"`
 }
 
-// ContentFree reports whether value can carry none of the text a command has
-// read: a number, one of a closed set, or the key of a row that must exist.
-func (c WriteColumnSpec) ContentFree(value any) bool {
-	switch {
-	case c.Authority != ColumnAgent:
-		return false
-	case value == nil || c.References != nil:
-		return true
-	case len(c.Values) > 0:
-		text, ok := value.(string)
-		return ok && slices.Contains(c.Values, text)
-	case c.Shape == ShapeInteger:
-		_, ok := value.(int64)
-		return ok
-	}
-	return false
+// Lists reports whether value is one of the column's declared values.
+func (c WriteColumnSpec) Lists(value any) bool {
+	text, ok := value.(string)
+	return ok && slices.Contains(c.Values, text)
 }
 
 // KeepsText reports whether some value of the column can carry text that a

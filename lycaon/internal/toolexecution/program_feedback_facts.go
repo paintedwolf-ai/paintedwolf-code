@@ -31,7 +31,6 @@ func programOutcomeFacts(p invocation.ProgramProjection) (map[string]any, error)
 	// References are complete identities. An oversized one is omitted whole,
 	// never shortened into another executable recovery or evidence identity.
 	detail, detailOmitted := programFeedbackReference(p.DetailReference)
-	progress, progressOmitted := programFeedbackReference(p.Program.ProgressRef)
 	facts := map[string]any{
 		"command_execution":                          string(toolcontract.CommandExecutionObserved),
 		"program_id":                                 p.Program.ID,
@@ -46,9 +45,6 @@ func programOutcomeFacts(p invocation.ProgramProjection) (map[string]any, error)
 		"program_unknown_details_retained_omitted":   p.OmittedUnknown + omittedUnknown,
 		"program_effect_details_omitted":             p.OmittedEffects+omittedEffects > 0 || p.OmittedUnknown+omittedUnknown > 0 || detailOmitted,
 		"program_detail_ref":                         detail,
-		"program_progress_state":                     string(p.Program.ProgressState),
-		"program_progress_ref":                       progress,
-		"program_progress_ref_omitted":               progressOmitted,
 		"program_replay_available":                   false,
 		"program_effects_final":                      p.Program.State != api.CommandProgramStateRunning,
 	}
@@ -65,18 +61,6 @@ func programOutcomeFacts(p invocation.ProgramProjection) (map[string]any, error)
 		}
 		facts["program_stopped_details"] = stopped
 		facts["program_stopped_details_omitted"] = omitted > 0
-	}
-	if p.Progress != nil {
-		progress := p.Progress
-		if progress.ProgramID != p.Program.ID || progress.ExecutionID == "" || progress.ExecutionID != p.Program.ProgressRef || string(progress.State) != string(p.Program.ProgressState) {
-			return nil, fmt.Errorf("progress observation contradicts program projection")
-		}
-		execution, identityOmitted := programFeedbackReference(progress.ExecutionID)
-		detail, detailOmitted := programFeedbackReference(progress.DetailRef)
-		facts["program_progress_owner_invoked"] = progress.OwnerInvoked
-		facts["program_progress_execution_id"] = execution
-		facts["program_progress_detail_ref"] = detail
-		facts["program_progress_ref_omitted"] = progressOmitted || identityOmitted || detailOmitted
 	}
 	// The recorder proves eligibility from actual reached/start markers and exact
 	// source retention. Defense in depth refuses contradictory compact inputs.

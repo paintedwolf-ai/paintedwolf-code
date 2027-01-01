@@ -188,11 +188,11 @@ func TestCredentialOversizeIdentityReplacementAndSafeErrors(t *testing.T) {
 
 	// Tool admission also gets sanitized ToolReject without triggering another scan.
 	registry := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register tool", registry.Register("wait", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register tool", registry.Register("skills_read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		return "unexpected", nil
 	}))
 	executor := toolexecution.NewExecutor(nil, registry, "implement")
-	_, toolErr := executor.Invoke(t.Context(), "wait", map[string]any{}, tools.ToolContext{
+	_, toolErr := executor.Invoke(t.Context(), "skills_read", map[string]any{}, tools.ToolContext{
 		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "s-tool", ToolCallID: "tc1", Agent: "implement"},
 		Effects:  tools.InvocationEffects{CredentialFiles: files},
 	})

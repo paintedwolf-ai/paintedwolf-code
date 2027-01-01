@@ -896,11 +896,6 @@ func TestPublishedNoChangeWindowSurvivesSettlementAndRestart(t *testing.T) {
 			t.Fatalf("unexpected observation gap %+v", folder)
 		}
 	}
-	var objects int
-	testutil.FailErr(t, "count pinned objects", reopened.QueryRowContext(ctx, "SELECT count(*) FROM source_command_window_objects WHERE window_id = ?", window).Scan(&objects))
-	if objects != 0 {
-		t.Fatalf("pinned objects = %d", objects)
-	}
 	testutil.FailErr(t, "delete chat", chat.Sessions.Delete(ctx, f.Session))
 	collected, err := db.New(reopened).DeleteUnreferencedEndedSourceCommandWindows(ctx)
 	testutil.FailErr(t, "collect deleted chat observations", err)

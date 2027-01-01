@@ -41,6 +41,54 @@ func (diag Diagnosis) Reason(err error, args map[string]any) string {
 type SchemaIssue struct {
 	Path    []string `json:"path"`
 	Keyword []string `json:"keyword"`
+	// Problem says what is wrong with the value. It is no part of the issue's
+	// identity, since a second attempt may miss the same bound by less.
+	Problem string `json:"-"`
+}
+
+// Field is the dotted path of the value.
+func (i SchemaIssue) Field() string {
+	path := ""
+	for _, segment := range i.Path {
+		if _, err := strconv.Atoi(segment); err == nil && path != "" {
+			path += "[" + segment + "]"
+			continue
+		}
+		path = joinArgPath(path, segment)
+	}
+	return path
+}
+
+// problem states a violation with the measure of the value and its bound.
+func problem(e *jsonschema.ValidationError) string {
+	bound := func(got int, edge string, want int, unit string) string {
+		return fmt.Sprintf("it has %d %s, and %s %d", got, unit, edge, want)
+	}
+	switch k := e.ErrorKind.(type) {
+	case *kind.MaxLength:
+		return bound(k.Got, "may have at most", k.Want, "characters")
+	case *kind.MinLength:
+		return bound(k.Got, "needs at least", k.Want, "characters")
+	case *kind.MaxItems:
+		return bound(k.Got, "may have at most", k.Want, "entries")
+	case *kind.MinItems:
+		return bound(k.Got, "needs at least", k.Want, "entries")
+	case *kind.Required:
+		return "it lacks " + strings.Join(k.Missing, ", ")
+	case *kind.AdditionalProperties:
+		return "it does not take " + strings.Join(k.Properties, ", ")
+	case *kind.Type:
+		return fmt.Sprintf("it is %s and has to be %s", k.Got, strings.Join(k.Want, " or "))
+	case *kind.Enum:
+		want := make([]string, len(k.Want))
+		for i, v := range k.Want {
+			want[i] = fmt.Sprint(v)
+		}
+		return "it has to be one of " + strings.Join(want, ", ")
+	case *kind.UniqueItems:
+		return "it has an entry twice"
+	}
+	return "it breaks the rule " + strings.Join(e.ErrorKind.KeywordPath(), "/")
 }
 
 // SchemaIssues returns leaf violations and exact paths of unsupported properties.
@@ -50,7 +98,7 @@ func SchemaIssues(err *jsonschema.ValidationError) ([]SchemaIssue, []string) {
 	var visit func(*jsonschema.ValidationError, bool)
 	visit = func(e *jsonschema.ValidationError, certain bool) {
 		if len(e.Causes) == 0 {
-			issues = append(issues, SchemaIssue{Path: e.InstanceLocation, Keyword: e.ErrorKind.KeywordPath()})
+			issues = append(issues, SchemaIssue{Path: e.InstanceLocation, Keyword: e.ErrorKind.KeywordPath(), Problem: problem(e)})
 		}
 		switch violation := e.ErrorKind.(type) {
 		case *kind.AnyOf, *kind.OneOf, *kind.Not:

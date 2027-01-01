@@ -51,9 +51,9 @@ type fixture struct {
 	svc      *workerops.Service
 	coord    workerrecords.Actor
 	workerID string
-	// plans are the recorded instructions by operation, and enqueued the ones
-	// that started a round.
-	plans          map[string]workerops.InstructionPlan
+	// recorded are the recorded instructions by operation, and enqueued the
+	// ones that started a round.
+	recorded       map[string]recordedInstruction
 	enqueued       []workerops.InstructionPlan
 	passes         int
 	observedRounds map[string]int64
@@ -69,7 +69,7 @@ func newFixture(t *testing.T) *fixture {
 		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'repo-researcher', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now(), now(), now())
 	testutil.FailErr(t, "insert child", err)
 	records := workerrecords.New(sqlDB)
-	f := &fixture{db: sqlDB, records: records, jobs: jobs{}, dec: decisions{}, plans: map[string]workerops.InstructionPlan{},
+	f := &fixture{db: sqlDB, records: records, jobs: jobs{}, dec: decisions{}, recorded: map[string]recordedInstruction{},
 		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}}
 	f.svc = &workerops.Service{Coordination: admissiontest.Allow(),
 		Reader: workerops.Reader{Records: records, Jobs: f.jobs, Decisions: f.dec},
@@ -166,7 +166,7 @@ func record(ctx context.Context, database *db.Store, svc *workerops.Service, act
 	if err != nil {
 		return workerops.Receipt{}, err
 	}
-	svc.Instructed(ctx, actor.SessionID, receipt)
+	svc.Instructed(ctx, receipt)
 	return receipt, nil
 }
 
@@ -237,8 +237,8 @@ func (f *fixture) record(t *testing.T, opID string, plan workerops.InstructionPl
 	if err != nil {
 		return receipt, err
 	}
-	if f.plans[opID].WorkerID == "" {
-		f.plans[opID] = plan
+	if _, known := f.recorded[opID]; !known {
+		f.recorded[opID] = recordedInstruction{plan: plan, job: job}
 	}
 	if receipt.Outcome == api.WorkerInstructOutcomeStarted && f.jobs[receipt.JobID] == nil {
 		f.enqueued = append(f.enqueued, plan)
@@ -247,10 +247,18 @@ func (f *fixture) record(t *testing.T, opID string, plan workerops.InstructionPl
 	return receipt, nil
 }
 
-// again carries out the plan of a recorded instruction once more.
-func (f *fixture) again(t *testing.T, opID string, job roundJob) (workerops.Receipt, error) {
+// recordedInstruction is what the commit of an instruction keeps: its plan and
+// the job of the round that it starts.
+type recordedInstruction struct {
+	plan workerops.InstructionPlan
+	job  roundJob
+}
+
+// again carries out a recorded instruction once more, as its commit kept it.
+func (f *fixture) again(t *testing.T, opID string) (workerops.Receipt, error) {
 	t.Helper()
-	return f.record(t, opID, f.plans[opID], job)
+	kept := f.recorded[opID]
+	return f.record(t, opID, kept.plan, kept.job)
 }
 
 // stop records a stop and ends the stopped round as its commit does.
@@ -453,14 +461,14 @@ func TestInstructReplaysItsFirstReceipt(t *testing.T) {
 	f.round(t, "job-1", "complete", "")
 	first, err := f.instruct(t, "instruct", workerops.Instruction{Worker: "surveyor", Instructions: "look again", Observed: onRound(1)}, f.enqueue("job-2"))
 	testutil.FailErr(t, "instruct", err)
-	again, err := f.again(t, "instruct", f.enqueue("job-3"))
+	again, err := f.again(t, "instruct")
 	testutil.FailErr(t, "replay", err)
 	if again != first || len(f.enqueued) != 1 {
 		t.Fatalf("replay = %+v, first = %+v, enqueued %d", again, first, len(f.enqueued))
 	}
 	queued, err := f.instruct(t, "queue", workerops.Instruction{Worker: "surveyor", Instructions: "and the caller"}, nil)
 	testutil.FailErr(t, "queue", err)
-	replayed, err := f.again(t, "queue", nil)
+	replayed, err := f.again(t, "queue")
 	testutil.FailErr(t, "replay queued", err)
 	if replayed != queued || queued.JobID != "job-2" {
 		t.Fatalf("queued = %+v, replayed = %+v", queued, replayed)
@@ -907,7 +915,7 @@ func TestInstructionRechecksBothProfilesButReplaysCommittedWork(t *testing.T) {
 			f.svc.Coordination.Allows = func(_ context.Context, session, profile string, _ bool) (bool, bool) {
 				return profile != blocked, session == f.coord.SessionID
 			}
-			replay, err := f.again(t, "first", nil)
+			replay, err := f.again(t, "first")
 			testutil.FailErr(t, "replay", err)
 			if replay.Outcome != first.Outcome || replay.Round != first.Round {
 				t.Fatalf("replay %+v, first %+v", replay, first)

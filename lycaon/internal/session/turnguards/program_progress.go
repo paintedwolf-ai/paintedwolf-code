@@ -50,7 +50,11 @@ func (m *Service) progressPrerequisitesOf(ctx context.Context, sess *api.Session
 		state.ReviewLoopActive = active
 	}
 	if m.ProgressClosure != nil {
-		state.Reconciliation = m.ProgressClosure.Reconciliation(root)
+		waiting, err := m.ProgressClosure.Shown(ctx, root)
+		if err != nil {
+			return progress.PrerequisiteState{}, err
+		}
+		state.Reconciliation = waiting
 	}
 	return state, nil
 }

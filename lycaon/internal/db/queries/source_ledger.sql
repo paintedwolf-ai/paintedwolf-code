@@ -29,8 +29,6 @@ SELECT object.sha256, object.size, object.stored_size, object.storage_relpath,
            WHERE version.content_sha256 = object.sha256 AND version.capture_state = 'stored'
        ) OR EXISTS (
            SELECT 1 FROM worker_baseline_objects baseline WHERE baseline.sha256 = object.sha256
-       ) OR EXISTS (
-           SELECT 1 FROM source_command_window_objects retained WHERE retained.sha256 = object.sha256
        ) OR EXISTS (SELECT 1 FROM checkpoint_object_refs checkpoint WHERE checkpoint.sha256 = object.sha256)
        OR EXISTS (SELECT 1 FROM source_recovery_objects recovery WHERE recovery.sha256 = object.sha256)
        OR EXISTS (SELECT 1 FROM source_manifest_entries entry WHERE entry.sha256 = object.sha256 AND entry.sha256 != '') AS INTEGER) AS referenced
@@ -903,18 +901,30 @@ WHERE id = ? AND state = 'running';
 UPDATE source_command_windows SET state = 'interrupted', ended_ts = ?
 WHERE state = 'running';
 
--- name: InsertSourceCommandWindowObject :exec
-INSERT INTO source_command_window_objects (window_id, sha256) VALUES (?, ?)
-ON CONFLICT(window_id, sha256) DO NOTHING;
+-- name: UpsertSourceCommandWindowStart :exec
+INSERT INTO source_command_window_starts (window_id, path, snapshot_id, exact_file, file_sha256, file_size, session_scratch)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(window_id, path) DO UPDATE SET snapshot_id = excluded.snapshot_id;
 
--- A window's retention outlives its start only until it settles; what it
--- admitted was copied into versions by then.
--- name: DeleteSourceCommandWindowObjects :exec
-DELETE FROM source_command_window_objects WHERE window_id = ?;
+-- name: DeleteSourceCommandWindowStarts :exec
+DELETE FROM source_command_window_starts WHERE window_id = ?;
 
--- name: DeleteSettledSourceCommandWindowObjects :execrows
-DELETE FROM source_command_window_objects
-WHERE window_id IN (SELECT id FROM source_command_windows WHERE state != 'running');
+-- The inventory answers for the attached roots, so an interrupted window's start
+-- there has no further use.
+-- name: DeleteInterruptedAttachedStarts :exec
+DELETE FROM source_command_window_starts
+WHERE path = '' AND window_id IN (SELECT id FROM source_command_windows WHERE state != 'running');
+
+-- name: DeleteSourceCommandWindowStart :exec
+DELETE FROM source_command_window_starts WHERE window_id = ? AND path = ?;
+
+-- name: ListInterruptedSourceCommandWindowStarts :many
+SELECT w.project_id, start.window_id, start.path, start.snapshot_id, start.exact_file,
+       start.file_sha256, start.file_size, start.session_scratch
+FROM source_command_window_starts start
+JOIN source_command_windows w ON w.id = start.window_id
+WHERE start.path != '' AND w.state = 'interrupted'
+ORDER BY w.ordinal, start.path;
 
 -- A window that left part of a folder uncompared stays to say so.
 -- name: DeleteSourceCommandWindowIfUnreferenced :execrows
@@ -931,6 +941,10 @@ DELETE FROM source_command_windows
 WHERE state != 'running'
   AND NOT EXISTS (SELECT 1 FROM source_operations o WHERE o.command_window_id = source_command_windows.id)
   AND NOT EXISTS (SELECT 1 FROM source_git_transitions g WHERE g.command_window_id = source_command_windows.id)
+  AND NOT (
+    EXISTS (SELECT 1 FROM source_command_window_starts start WHERE start.window_id = source_command_windows.id)
+    AND (source_command_windows.session_id = '' OR EXISTS (SELECT 1 FROM sessions s WHERE s.id = source_command_windows.session_id))
+  )
   AND NOT (
     EXISTS (SELECT 1 FROM source_command_window_coverage c WHERE c.window_id = source_command_windows.id AND c.coverage != 'complete')
     AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = source_command_windows.session_id)

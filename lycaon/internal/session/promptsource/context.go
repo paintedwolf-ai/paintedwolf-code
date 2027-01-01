@@ -37,6 +37,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/trainingcapture"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -194,8 +195,8 @@ func (m *Context) Build() promptloop.ContextDeps {
 			ToolObserved:     m.Loading.ObserveToolCall,
 			WebSearchEnabled: m.WebSearchEnabled,
 			CoordinatorFrame: m.Frame,
-			ReconcileStandingTools: func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta) {
-				m.Loading.ReconcileStandingTools(ctx, sess, permitted, m.Tools)
+			ReconcileStandingTools: func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta, plan toolsurface.Plan) {
+				m.Loading.ReconcileStandingTools(ctx, sess, permitted, plan, m.Tools)
 			},
 			OnModelFailover: m.Loading.RecordModelFailover,
 		},

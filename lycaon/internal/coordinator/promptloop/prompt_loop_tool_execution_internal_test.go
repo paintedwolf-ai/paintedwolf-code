@@ -41,12 +41,12 @@ func TestCheckDoomLoopUsesRejectFormatter(t *testing.T) {
 	loop := NewPromptLoop(PromptLoopDeps{
 		Nudges: NudgesDeps{
 			DoomLoop: guard,
-			FormatDoomLoopReject: func(_ context.Context, _, tool string, _ map[string]any, count int, repeatedCode string) (*guidance.Refusal, error) {
+			FormatDoomLoopReject: func(ctx context.Context, _, tool string, _ map[string]any, count int, repeatedCode string) (*guidance.Refusal, error) {
 				data := map[string]any{"count": count, "tool": tool}
 				if repeatedCode != "" {
 					data["code"] = repeatedCode
 				}
-				block, ferr := fmttr.Format("DOOM_LOOP_REPEAT", data)
+				block, ferr := fmttr.Format(ctx, "DOOM_LOOP_REPEAT", data)
 				if ferr != nil {
 					return nil, ferr
 				}
@@ -429,7 +429,7 @@ func TestToolRetiredToContentRefusalSaysWriteText(t *testing.T) {
 			sess := &api.Session{ID: t.Name(), AgentType: "coordinator", ParentSessionID: tc.parent}
 			reject := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{Name: tc.tool}, tools.ToolContext{
 				Identity: tools.InvocationIdentity{Agent: "coordinator"},
-				Turn:     tools.InvocationTurn{TurnSurfaceID: tc.surfaceID, TurnOfferedToolNames: []string{"read", "request_tools"}, TurnToolPlan: toolsurface.Compile([]string{"read", "request_tools"}, []string{"recall"})},
+				Turn:     tools.InvocationTurn{TurnSurfaceID: tc.surfaceID, TurnOfferedToolNames: []string{"read", "request_tools"}, TurnToolPlan: toolsurface.Compile([]string{"read", "request_tools"}, []string{"skills_read"})},
 			}, policycode.ToolNotOffered, nil)
 			if reject.Code() != policycode.ToolNotOffered || reject.Copy == nil {
 				t.Fatalf("refusal = %+v", reject)

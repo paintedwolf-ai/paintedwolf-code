@@ -66,6 +66,7 @@ var serveRunners = []serveRunner{
 	{name: "warm-runner"},
 	{name: "decision-engine-warm"},
 	{name: "source-blob-gc", afterIntegrity: true},
+	{name: "interrupted-outside-folders"},
 	{name: "content-blob-gc", afterIntegrity: true},
 	{name: "prompt-attachment-maintenance", afterIntegrity: true},
 	{name: "content-density", afterIntegrity: true},

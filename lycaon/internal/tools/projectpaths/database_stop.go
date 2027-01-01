@@ -65,6 +65,10 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 		}
 	}
+	if count, ok := shell.RowCounts(err); ok {
+		data["database_columns_named"] = count.Columns
+		data["database_values_given"] = count.Values
+	}
 	if reason == shell.Filling {
 		var filling *relation.Filling
 		if errors.As(err, &filling) {
@@ -83,8 +87,12 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	case shell.UnknownName:
 		code = policycode.CommandDatabaseNameUnknown
 	case shell.RecordsReadOnly:
-		target, _ := shell.RecordsWrite(err)
+		target, onlyCoordinator := shell.RecordsWrite(err)
 		data["records_write_target"] = target
+		if onlyCoordinator {
+			data["records_coordinator_writes"] = true
+			data["records_directs_workers"] = recordrelations.Name(target).DirectsWorkers()
+		}
 		code = policycode.CommandRecordsReadOnly
 	case shell.RecordsFilterRequired:
 		if missing, ok := shell.RecordsFilter(err); ok {
@@ -131,6 +139,9 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 			if copyErr.Target != "" {
 				data["records_save_target"] = copyErr.Target
+			}
+			if copyErr.Unseen {
+				data["records_values_unseen"] = true
 			}
 		}
 		code = policycode.CommandRecordsCopyRefused
@@ -179,7 +190,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			data["database_limit_relation"] = string(limit.Relation)
 			data["database_limit_filters"] = limit.NarrowBy
 		}
-	case shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownObject,
+	case shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownObject, shell.ValueCount,
 		shell.AttachRefused, shell.Recovery, shell.Stale, shell.Admission,
 		shell.Execution, shell.UncommittedTransaction, shell.Uncertain, shell.Unreadable,
 		shell.RecordsHeld, shell.Busy, shell.SourceChanged, shell.Interrupted,

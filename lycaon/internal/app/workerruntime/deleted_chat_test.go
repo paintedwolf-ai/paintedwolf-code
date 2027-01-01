@@ -95,6 +95,7 @@ func TestPublishedCopyAfterChatDeletion(t *testing.T) {
 			}
 			other, err := engine.Workspace.CreateWorkerWorkspace(ctx, t.TempDir(), "unpublished")
 			testutil.FailErr(t, "prepare unused copy", err)
+			testutil.FailErr(t, "record the folder no worker took", engine.Records.ReserveFolder(ctx, "unpublished"))
 			for _, want := range []int{1, 0} {
 				removed, err := engine.ReconcileWorkerSandboxes(ctx, roots)
 				if err != nil || removed != want {

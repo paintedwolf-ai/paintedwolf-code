@@ -265,12 +265,34 @@ func FilterPromptHistory(messages []Message) []Message {
 		return messages
 	}
 	out := make([]Message, 0, len(messages))
-	for _, msg := range messages {
+	for _, msg := range DropMisplacedWorkerCards(messages) {
 		if IsPromptHistoryMessage(msg) {
 			out = append(out, msg)
 		}
 	}
 	return EnsureToolCallGroupContiguityForPrompt(CloseToolCallGroupsForPrompt(orderDraftRecovery(out)))
+}
+
+// DropMisplacedWorkerCards leaves out the cards of ended workers that stand in
+// stored chats as further results of the call that started them. Such a card names
+// another tool than its call, which has a result of its own.
+func DropMisplacedWorkerCards(messages []Message) []Message {
+	called := map[string]string{}
+	misplaced := func(msg Message) bool {
+		for _, call := range msg.ToolCalls {
+			called[call.ID] = call.Name
+		}
+		result := msg.ToolResult
+		if result == nil || result.Dispatch == nil {
+			return false
+		}
+		name := called[result.ToolCallID]
+		return name != "" && name != result.Tool
+	}
+	if !slices.ContainsFunc(messages, misplaced) {
+		return messages
+	}
+	return slices.DeleteFunc(slices.Clone(messages), misplaced)
 }
 
 // FilterSummaryHistory projects durable history for a summary that replaces it.

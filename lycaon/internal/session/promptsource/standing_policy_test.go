@@ -33,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -277,8 +278,8 @@ func newProdStandingHarness(t *testing.T) *prodStandingHarness {
 			LoadedTools:      loadingSvc.LoadedTools,
 			ContextSurfaceDeps: promptloop.ContextSurfaceDeps{
 				WebSearchEnabled: func() bool { return true },
-				ReconcileStandingTools: func(ctx context.Context, s *api.Session, permitted []tools.ToolMeta) {
-					loadingSvc.ReconcileStandingTools(ctx, s, permitted, reg)
+				ReconcileStandingTools: func(ctx context.Context, s *api.Session, permitted []tools.ToolMeta, plan toolsurface.Plan) {
+					loadingSvc.ReconcileStandingTools(ctx, s, permitted, plan, reg)
 				},
 				OnModelFailover: loadingSvc.RecordModelFailover,
 			},
@@ -465,7 +466,7 @@ func TestContextBuildWiresStandingToolCallbacks(t *testing.T) {
 		{Name: "scan_query"},
 		{Name: "web_search"},
 	}
-	deps.ReconcileStandingTools(ctx, sess, permitted)
+	deps.ReconcileStandingTools(ctx, sess, permitted, toolsurface.Compile(nil, []string{"scan_query", "web_search"}))
 	loaded = deps.LoadedTools(sess.ID)
 	if loaded["read_findings"] || !loaded["scan_query"] {
 		t.Fatalf("after revocation loaded=%v, want scan_query active and read_findings withdrawn", loaded)
