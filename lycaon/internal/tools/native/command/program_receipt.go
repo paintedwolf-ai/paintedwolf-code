@@ -79,6 +79,14 @@ type ProgramOutcome struct {
 	// settled after the command's own process exited.
 	SettledProcesses int `json:"settled_processes,omitempty"`
 	toolcontract.LaunchDrafts
+	SignaledPrograms
+}
+
+// SignaledPrograms lists what kill and pkill signaled. The end of those
+// programs is not part of the result.
+type SignaledPrograms struct {
+	Signaled        []tools.SignaledProgram `json:"signaled,omitempty"`
+	OmittedSignaled int                     `json:"omitted_signaled,omitempty"`
 }
 
 // ProgramRefusal is a typed host refusal at the program's stop point with its
@@ -141,6 +149,13 @@ type ProgramExecutionOutput struct {
 // receipt lists before it counts the rest as omitted.
 const receiptNonzeroExecutions = 4
 
+// receiptSignaledPrograms and signaledCommandBytes bound what a receipt says of
+// signaled programs.
+const (
+	receiptSignaledPrograms = 8
+	signaledCommandBytes    = 120
+)
+
 // receiptFacts are the receipt fields settlement knows before it publishes
 // the program's outputs, so the receipt is fitted with them in place.
 type receiptFacts struct {
@@ -150,6 +165,7 @@ type receiptFacts struct {
 	sourceWindow  *hostcmd.SourceWindow
 	drafts        toolcontract.LaunchDrafts
 	unlisted      []string
+	signaled      []tools.SignaledProgram
 	// verified reserves the verification verdict a settled verification run
 	// states after publication.
 	verified bool
@@ -166,6 +182,8 @@ func (f receiptFacts) apply(out *ProgramOutcome) {
 	out.SourceWindow = f.sourceWindow
 	out.LaunchDrafts = f.drafts
 	out.UnlistedEffects = f.unlisted
+	shown := min(len(f.signaled), receiptSignaledPrograms)
+	out.Signaled, out.OmittedSignaled = f.signaled[:shown:shown], len(f.signaled)-shown
 }
 
 // reserveVerification states the widest verdict a verification run can

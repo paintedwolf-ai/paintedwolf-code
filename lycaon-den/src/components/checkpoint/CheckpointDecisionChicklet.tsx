@@ -1,6 +1,7 @@
 import { Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { CheckpointDecisionMeta, CheckpointStatus } from "../../api/types.ts";
 import type { LycaonClient } from "../../api/client.ts";
+import { restoresVersion } from "../../chat/checkpoint/approval-display.ts";
 import { reviewPendingApproval } from "../../chat/checkpoint/approval-review.ts";
 import {
   TranscriptDisclosurePanel,
@@ -23,7 +24,7 @@ import {
 } from "../../settings/security/approval-grants-cache.ts";
 import { DecisionRow, decisionRowLabel, type DecisionTone } from "../transcript/DecisionRow.tsx";
 import { ApprovalContentLink } from "./ApprovalContentLink.tsx";
-import { CHECKPOINT_STATUS } from "../../api/vocab.generated.ts";
+import { CHECKPOINT_KIND, CHECKPOINT_STATUS } from "../../api/vocab.generated.ts";
 
 type Props = {
   meta: CheckpointDecisionMeta;
@@ -39,7 +40,9 @@ type Props = {
 
 export function checkpointDecisionLabel(meta: CheckpointDecisionMeta): string {
   const table = APPROVALS_COPY.card.decision;
-  const byKind = table[meta.kind as keyof typeof table];
+  const byKind = meta.kind === CHECKPOINT_KIND.CONTENT_APPLY && restoresVersion(meta.tool)
+    ? table.version_restore
+    : table[meta.kind as keyof typeof table];
   if (byKind && typeof byKind === "object" && meta.status in byKind) {
     return (byKind as Record<string, string>)[meta.status] ?? meta.status;
   }

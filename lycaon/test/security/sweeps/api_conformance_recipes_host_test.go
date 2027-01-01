@@ -805,12 +805,17 @@ func hostRecipeReplaceSlot(ctx context.Context, s *conformanceSweep, _ *conforma
 	return successInputs{}, errors.New("no scanner covers a scanner slot")
 }
 
-// hostRecipeDrainScans completes every queued scan with an empty result, as
-// the scan runner would; the sweep does not start background runners.
+// hostRecipeDrainScans settles every queued scan with an empty result and
+// dispatches the scans that waited for it, as the scan and cadence runners
+// would; the sweep does not start background runners.
 func hostRecipeDrainScans(ctx context.Context, s *conformanceSweep) error {
-	store := scan.NewSQLStore(s.host.DB)
+	store, cadence := scan.NewSQLStore(s.host.DB), s.host.Server.Admin.Scan.Cadence
 	for range 64 {
 		claimed, err := store.Runs.ClaimNext(ctx)
+		if errors.Is(err, scan.ErrNoPendingScans) {
+			cadence.Tick(ctx)
+			claimed, err = store.Runs.ClaimNext(ctx)
+		}
 		if errors.Is(err, scan.ErrNoPendingScans) {
 			return nil
 		}
@@ -820,6 +825,11 @@ func hostRecipeDrainScans(ctx context.Context, s *conformanceSweep) error {
 		if _, err := store.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{}); err != nil {
 			return err
 		}
+		settled, err := store.Reads.Get(ctx, claimed.ID)
+		if err != nil {
+			return err
+		}
+		cadence.OnTerminal(ctx, *settled)
 	}
 	return errors.New("scans kept queueing")
 }

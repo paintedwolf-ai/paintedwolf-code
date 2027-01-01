@@ -36,7 +36,7 @@ func TestServeRecoverySettlesPersistedBusySession(t *testing.T) {
 	}
 	host, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "reopen host", err)
-	t.Cleanup(func() { _ = host.Close() })
+	closeApp(t, host)
 	testutil.FailErr(t, "start recovered host", host.startRunners(t.Context()))
 	var status api.SessionStatus
 	testutil.FailErr(t, "read recovered status", host.DB.QueryRowContext(t.Context(), "SELECT status FROM sessions WHERE id = 'interrupted'").Scan(&status))
@@ -68,7 +68,7 @@ func TestEngineStartsBesideAnUnreadableChatRecord(t *testing.T) {
 	}
 	host, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "start", err)
-	t.Cleanup(func() { _ = host.Close() })
+	closeApp(t, host)
 	testutil.FailErr(t, "serve", host.startRunners(t.Context()))
 	sessions := store.NewSQL(host.DB).Sessions
 	if _, err := sessions.Get(t.Context(), "whole"); err != nil {
@@ -106,7 +106,7 @@ func TestSaveGoesOnAfterACrashDuringATurn(t *testing.T) {
 	}
 	host, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "start again", err)
-	t.Cleanup(func() { _ = host.Close() })
+	closeApp(t, host)
 	testutil.FailErr(t, "start recovered host", host.startRunners(t.Context()))
 	got, err := project.NewSQLRegistry(host.DB).Get(t.Context(), projectID)
 	testutil.FailErr(t, "read project", err)
@@ -151,7 +151,7 @@ func TestSaveAtAStartWaitsForTheMessagesBeforeIt(t *testing.T) {
 	}
 	host, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "start again", err)
-	t.Cleanup(func() { _ = host.Close() })
+	closeApp(t, host)
 	// Each step of the save records how many messages were still open at that time.
 	for _, statement := range []string{
 		`CREATE TABLE save_steps (open_messages INTEGER NOT NULL)`,
@@ -247,7 +247,7 @@ func TestServeRecoveryRunsHealthyChatAlongsideUnreadableAndSealedPrompts(t *test
 
 	host, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "reopen host", err)
-	t.Cleanup(func() { _ = host.Close() })
+	closeApp(t, host)
 	testutil.FailErr(t, "start recovered host", host.startRunners(t.Context()))
 
 	waitTerminal := func(submissionID string) (status store.PromptSubmissionStatus, errMsg string) {

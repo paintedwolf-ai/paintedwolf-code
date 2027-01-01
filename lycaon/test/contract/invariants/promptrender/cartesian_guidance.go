@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -206,7 +207,6 @@ func renderReachBoundGuidance(
 				{"tool": "command", "handles": nil, "message_id": "m-2", "conclusion": `"ok"`},
 				{"tool": "", "handles": nil, "message_id": "m-3"},
 			},
-			"reference_only":  true,
 			"sources_omitted": 2,
 		}},
 		{"compaction/continuation-record", map[string]any{
@@ -217,6 +217,7 @@ func renderReachBoundGuidance(
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "summary", "through_ord": 12, "summary_through_ord": 8,
+			"unsummarized_from_ord": 9, "unsummarized_through_ord": 12,
 			"facts": []string{"Fact A"}, "completed": []string{"Step 1"},
 			"reacquire": []string{"Re-read a.go"},
 			"compacted_sources": []map[string]any{
@@ -228,10 +229,13 @@ func renderReachBoundGuidance(
 			"sources_omitted": 3,
 		}},
 		{"compaction/continuation-record", map[string]any{
-			"level": "summary", "through_ord": 10, "summary_through_ord": 10, "reference_only": false,
+			"level": "summary", "through_ord": 10, "summary_through_ord": 9, "unsummarized_from_ord": 10, "unsummarized_through_ord": 10,
 		}},
 		{"compaction/continuation-record", map[string]any{
-			"level": "summary", "through_ord": 0, "summary_through_ord": 0, "reference_only": false,
+			"level": "summary", "through_ord": 10, "summary_through_ord": 10,
+		}},
+		{"compaction/continuation-record", map[string]any{
+			"level": "summary", "through_ord": 10, "summary_through_ord": 0, "unsummarized_from_ord": 1, "unsummarized_through_ord": 10,
 		}},
 		{"enrich/overlay-rebase-conflict", map[string]any{"overlay_id": "ov-1", "worker": "impl-1", "conflict_paths": []string{"a.go", "b.go"}}},
 		{"recall/body-missing", map[string]any{"handle": readHandle1, "message_id": "m-1", "after_ord": 1, "through_ord": 2}},
@@ -436,50 +440,6 @@ func renderStructuralGuidanceVariants(
 		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": false, "unresolved_calls": int64(0)}},
 		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": true, "unresolved_calls": int64(3)}},
 		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": false, "truncated_output": true, "unresolved_calls": int64(0)}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "both_changed"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "edits_overlap"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "attributes_overlap"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "linked_files_differ"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "worker_deleted"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "project_deleted"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "both_added"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "no_base"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "several_bases"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "base_unreadable"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "base_too_large", "side": ""}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "base_too_large", "side": "project"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "base_too_large", "side": "worker"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "base_damaged"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "unsupported_kind"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "replaced_folder_gone"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "worker_folder_only"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "project_folder_only"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "folder_permissions"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "not_regular"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "project_not_file"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "link_place_changed"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "not_permitted"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "folder_holds_more"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "same_place", "other": "internal/auth/login.go"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "same_place_kept", "other": "internal/auth/login.go"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "takes_folder", "other": "internal/auth/login.go"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "in_taken_folder", "other": "internal/auth/login.go"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "takes_kept_folder", "other": "internal/auth/login.go"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "in_absent_folder", "other": "internal/auth/login.go"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "in_no_folder", "other": "internal/auth/login.go"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "side_unreadable", "side": "base"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "side_unreadable", "side": "project"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "side_unreadable", "side": "worker"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "side_unreadable", "side": ""}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "side_too_large", "side": "base", "limit_mib": 2}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "side_too_large", "side": "project", "limit_mib": 2}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "side_too_large", "side": "worker", "limit_mib": 2}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "side_not_text", "side": "base"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "side_not_text", "side": "project"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "side_not_text", "side": "worker"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "side_encoding", "side": "base", "encoding": "utf-16le"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "side_encoding", "side": "project", "encoding": "utf-16le"}},
-		{"enrich/overlay-conflict-cause", map[string]any{"cause": "side_encoding", "side": "worker", "encoding": "utf-16le"}},
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "clean"}},
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "opaque"}},
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "entry"}},
@@ -505,6 +465,12 @@ func renderStructuralGuidanceVariants(
 		{"utility/source-remove-permanent", map[string]any{"files": 1, "recovery_known": false, "recovery_bytes": 0, "content_bytes": 100}},
 		{"utility/source-remove-permanent", map[string]any{"files": 2, "recovery_known": true, "recovery_bytes": 50, "content_bytes": 100}},
 		{"utility/source-remove-permanent", map[string]any{"files": 2, "recovery_known": true, "recovery_bytes": 100, "content_bytes": 100}},
+	}
+	for _, data := range worker.ConflictCauseFacts("internal/auth/login.go", "utf-16le") {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{"enrich/overlay-conflict-cause", data})
 	}
 	for _, data := range missingResultStates() {
 		cases = append(cases, struct {

@@ -42,4 +42,5 @@ func replace() { discardAgentEntry() }
 `
 	result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 	invariantstest.Expect(t, result, invariantstest.Violates, 4)
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/tools/native/bypass.go", 6, 15, invariants.ID{Call: "check", Finding: "violation", Key: "internal/tools/native/bypass.go:move"})
 }

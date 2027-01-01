@@ -90,3 +90,13 @@ func TestWatchRefusalsSayWhatHappened(t *testing.T) {
 		t.Fatal(summary.Violations)
 	}
 }
+
+// One recipient for each set of Git commands it can run meets every reason.
+func TestGitRefusalsNameTheReasonAndAStep(t *testing.T) {
+	stock, h, cells := refusalCells(t, []string{"command"}, []string{"git", "stash", "push"}, []string{"git", "worktree", "add", "../other"}, []string{"git", "status"})
+	var summary CartesianSummary
+	contractcheck.FailErr(t, "deliver Git refusals", runGitRefusals(t.Context(), stock, h, cells, &summary))
+	if len(summary.Violations) > 0 {
+		t.Fatal(summary.Violations)
+	}
+}

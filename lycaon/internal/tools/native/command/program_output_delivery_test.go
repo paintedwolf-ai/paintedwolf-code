@@ -235,8 +235,8 @@ func TestOutputPastTheScreeningLimitShowsItsScreenedBeginning(t *testing.T) {
 		t.Fatalf("saved %d bytes, the window says %d", len(saved), window.TotalBytes)
 	}
 	ending := &programEnding{settlement: programSettlement{outcome: out}, jobs: func() []ProgramBackgroundJob { return nil }}
-	if shown := ending.shownEnds(f.run); len(shown) != 1 || shown[0].SourceID != "lasting" {
-		t.Fatalf("shown ends = %+v, want only the lasting one of a cut output", shown)
+	if shown := ending.shownEnds(f.run); len(shown) != 0 {
+		t.Fatalf("shown ends = %+v, want none: what a program printed can be lost in the cut", shown)
 	}
 }
 

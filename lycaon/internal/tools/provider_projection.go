@@ -24,19 +24,28 @@ func ProjectProviderToolMeta(meta ToolMeta) ToolMeta {
 	return out
 }
 
-// ProjectPythonDescription records the description parts granted for this request.
-func ProjectPythonDescription(meta ToolMeta, resolvesSecrets bool) ToolMeta {
+// ProjectPythonDescription adds the description clauses that authority grants
+// and records them.
+func ProjectPythonDescription(meta ToolMeta, authority toolcontract.PythonAuthority) ToolMeta {
 	meta.DescriptionParts = []string{"base"}
-	if clause := strings.TrimSpace(meta.DescriptionEffects[toolschema.PythonSecretClause]); resolvesSecrets && clause != "" {
-		meta.Description += " " + clause
-		meta.DescriptionParts = append(meta.DescriptionParts, toolschema.PythonSecretClause)
+	for _, part := range []struct {
+		key     string
+		granted bool
+	}{{toolschema.MutationClause, !authority.ReadOnly}, {toolschema.PythonSecretClause, authority.ResolvesSecrets}} {
+		if clause := strings.TrimSpace(meta.DescriptionEffects[part.key]); part.granted && clause != "" {
+			meta.Description += " " + clause
+			meta.DescriptionParts = append(meta.DescriptionParts, part.key)
+		}
 	}
 	return meta
 }
 
-// Only the declared clause can explain a change to the Python description.
-func PythonDescriptionOption(raw, offered ToolMeta) (bool, bool) {
-	granted := slices.Contains(offered.DescriptionParts, toolschema.PythonSecretClause)
-	want := ProjectPythonDescription(raw, granted)
-	return granted, offered.Description == want.Description && slices.Equal(offered.DescriptionParts, want.DescriptionParts)
+// PythonDescriptionProjected reports whether only the declared clauses explain
+// the difference between the raw and the offered Python description.
+func PythonDescriptionProjected(raw, offered ToolMeta) bool {
+	want := ProjectPythonDescription(raw, toolcontract.PythonAuthority{
+		ReadOnly:        !slices.Contains(offered.DescriptionParts, toolschema.MutationClause),
+		ResolvesSecrets: slices.Contains(offered.DescriptionParts, toolschema.PythonSecretClause),
+	})
+	return offered.Description == want.Description && slices.Equal(offered.DescriptionParts, want.DescriptionParts)
 }

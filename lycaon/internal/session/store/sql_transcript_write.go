@@ -262,6 +262,10 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	if update.expectedSeq != nil && existing.Seq != *update.expectedSeq {
 		return api.Message{}, nil
 	}
+	before, err := readMessageByIDTx(ctx, qtx, sessionID, messageID)
+	if err != nil {
+		return api.Message{}, err
+	}
 	msg.Ord = existing.Ord
 	msg.WorkerID = db.StringFromNull(existing.WorkerJobID)
 	msg.AuthorPersonID = db.StringFromNull(existing.AuthorPersonID)
@@ -321,9 +325,7 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	if err := visual.WriteRefsTx(ctx, qtx, visual.MessageRefs(projectID, sessionID, msg)); err != nil {
 		return api.Message{}, err
 	}
-	if err := qtx.InvalidateMessageCompactionView(ctx, db.InvalidateMessageCompactionViewParams{
-		SessionID: sessionID, MessageID: messageID,
-	}); err != nil {
+	if err := settleCompactionSource(ctx, qtx, before, sessionID, seq, update.rescreen); err != nil {
 		return api.Message{}, err
 	}
 	observerMessage, err := observedRowWithOrigin(ctx, qtx, sessionID, msg, nil)

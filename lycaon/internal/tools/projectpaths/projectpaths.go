@@ -557,7 +557,7 @@ func QualifyAbs(tctx tools.ToolContext, root projectroot.RootRef, abs string) st
 	return projectroot.Qualify(tctx.Source.Roots, tctx.Source.ActiveRootID, root, abs)
 }
 
-// FolderVariables returns the shell variable bindings for the caller's
+// FolderVariables returns the environment variables that name the caller's
 // attached/draft folders plus scratch and output. Each value follows the
 // caller's own resolution (workers with a branch receive their branch
 // directories) via tools.CallerRootDir. The outside namespace receives no

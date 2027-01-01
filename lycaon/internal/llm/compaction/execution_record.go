@@ -1,6 +1,9 @@
 package compaction
 
 import (
+	"context"
+
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -12,7 +15,11 @@ func continuationExecution(result *api.ToolResult) *messageview.ContinuationExec
 	out := &messageview.ContinuationExecution{CallID: result.ToolCallID, Outcome: string(result.Outcome)}
 	if receipt := result.Invocation; receipt != nil && receipt.ToolCallID == result.ToolCallID {
 		out.ReceiptID, out.Status, out.Invoked = receipt.ID, string(receipt.Status), receipt.Invoked
-		out.SourceRevision, out.SourceVerdict = receipt.SourceRevision, receipt.SourceVerdict
+		out.SourceRevision = receipt.SourceRevision
+		// The host judges every program it runs; only a stated check is a verification.
+		if _, check := commandprogram.RecordedCheck(context.Background(), result.Tool, result.ToolArgs, ""); check {
+			out.SourceVerdict = receipt.SourceVerdict
+		}
 		if receipt.Failure != nil {
 			out.StopCode = receipt.Failure.Code
 		}

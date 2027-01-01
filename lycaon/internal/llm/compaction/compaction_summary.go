@@ -29,15 +29,17 @@ func SummaryFormatRequested(ctx context.Context) bool {
 }
 
 type compactionSummary struct {
-	Level             string                                `json:"-"`
-	SourceContext     *api.SourceContext                    `json:"-"`
-	SummaryThroughOrd int64                                 `json:"-"`
-	ThroughOrd        int64                                 `json:"-"`
-	NextSummaryPageID uint64                                `json:"-"`
-	ReferenceOnly     bool                                  `json:"-"`
-	Facts             []messageview.ContinuationSummaryItem `json:"facts"`
-	Completed         []messageview.ContinuationSummaryItem `json:"completed"`
-	Reacquire         []messageview.ContinuationSummaryItem `json:"reacquire"`
+	Level             string             `json:"-"`
+	SourceContext     *api.SourceContext `json:"-"`
+	SummaryThroughOrd int64              `json:"-"`
+	ThroughOrd        int64              `json:"-"`
+	NextSummaryPageID uint64             `json:"-"`
+	// The covered ordinals that no item stands for; zero means none.
+	UnsummarizedFromOrd    int64                                 `json:"-"`
+	UnsummarizedThroughOrd int64                                 `json:"-"`
+	Facts                  []messageview.ContinuationSummaryItem `json:"facts"`
+	Completed              []messageview.ContinuationSummaryItem `json:"completed"`
+	Reacquire              []messageview.ContinuationSummaryItem `json:"reacquire"`
 }
 
 // parseCompactionSummary decodes one complete continuation record.
@@ -348,15 +350,16 @@ func continuationOccurrence(ctx context.Context, summary compactionSummary, sour
 		reach = toolreach.Offered(nil)
 	}
 	return reach, map[string]any{
-		"level":               summary.Level,
-		"summary_through_ord": summary.SummaryThroughOrd,
-		"through_ord":         summary.ThroughOrd,
-		"reference_only":      summary.ReferenceOnly,
-		"facts":               summaryItemTexts(summary.Facts),
-		"completed":           summaryItemTexts(summary.Completed),
-		"reacquire":           summaryItemTexts(summary.Reacquire),
-		"compacted_sources":   rows,
-		"sources_omitted":     omitted,
+		"level":                    summary.Level,
+		"summary_through_ord":      summary.SummaryThroughOrd,
+		"through_ord":              summary.ThroughOrd,
+		"unsummarized_from_ord":    summary.UnsummarizedFromOrd,
+		"unsummarized_through_ord": summary.UnsummarizedThroughOrd,
+		"facts":                    summaryItemTexts(summary.Facts),
+		"completed":                summaryItemTexts(summary.Completed),
+		"reacquire":                summaryItemTexts(summary.Reacquire),
+		"compacted_sources":        rows,
+		"sources_omitted":          omitted,
 	}
 }
 

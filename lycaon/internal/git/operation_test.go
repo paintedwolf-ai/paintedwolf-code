@@ -70,7 +70,7 @@ func TestOperationRechecksRefsAfterPreparingTheWorktree(t *testing.T) {
 		},
 	})
 	var refusal *OperationError
-	if !errors.As(err, &refusal) || refusal.Reason != "repository_changed_during_review" || reviewed || result.Attempted {
+	if !errors.As(err, &refusal) || refusal.Reason != RefusedRepositoryChanged || reviewed || result.Attempted {
 		t.Fatalf("changed ref reached the worktree operation: result=%+v reviewed=%v err=%v", result, reviewed, err)
 	}
 }
@@ -95,7 +95,7 @@ func TestOperationReviewRefusalAndStaleChanges(t *testing.T) {
 			}})
 			if mutate {
 				var pre *OperationError
-				if !errors.As(err, &pre) || pre.Reason != "repository_changed_during_review" {
+				if !errors.As(err, &pre) || pre.Reason != RefusedRepositoryChanged {
 					t.Fatalf("stale review not refused: %v", err)
 				}
 			} else if !errors.Is(err, refusal) {
@@ -291,7 +291,7 @@ func TestOperationDropDuplicateStashRequiresExactSelector(t *testing.T) {
 	gittest.Run(t, dir, "stash", "store", "-m", "duplicate", saved.After.Stash)
 	_, err := NewManager().Operate(t.Context(), dir, OperationRequest{Kind: "stash", Action: "drop", Ref: saved.After.Stash})
 	var refusal *OperationError
-	if !errors.As(err, &refusal) || refusal.Reason != "ambiguous_stash_identity" {
+	if !errors.As(err, &refusal) || refusal.Reason != RefusedStashAmbiguous {
 		t.Fatalf("ambiguous deletion allowed: %v", err)
 	}
 	dropped := operateOK(t, dir, OperationRequest{Kind: "stash", Action: "drop", Ref: "stash@{2}"})
@@ -314,7 +314,7 @@ func TestOperationRefusesLFSChangesBeforeBranchMoves(t *testing.T) {
 	operationWrite(t, dir, ".gitattributes", "shared.txt filter=lfs\n")
 	_, err := NewManager().Operate(t.Context(), dir, OperationRequest{Kind: "checkout", Branch: "main"})
 	var refusal *OperationError
-	if !errors.As(err, &refusal) || refusal.Reason != "lfs_change_unsupported" {
+	if !errors.As(err, &refusal) || refusal.Reason != RefusedLFSChangeUnsupported {
 		t.Fatalf("LFS change not refused: %v", err)
 	}
 	if got := gittest.Run(t, dir, "branch", "--show-current"); got != "feature\n" {
@@ -392,7 +392,7 @@ func TestOperationRefusesSymlinkAncestorBeforeReadingFiles(t *testing.T) {
 	testutil.FailErr(t, "replace directory with link", os.Symlink(outside, filepath.Join(dir, "nested")))
 	_, err := NewManager().Operate(t.Context(), dir, OperationRequest{Kind: "checkout", Branch: "main"})
 	var refusal *OperationError
-	if !errors.As(err, &refusal) || refusal.Reason != "operation_parent_not_directory" {
+	if !errors.As(err, &refusal) || refusal.Reason != RefusedPathParentNotFolder {
 		t.Fatalf("symlink ancestor accepted: %v", err)
 	}
 	raw, err := os.ReadFile(filepath.Join(outside, "file.txt"))
@@ -413,7 +413,7 @@ func TestOperationRefusesReplacementHistory(t *testing.T) {
 	gittest.Run(t, dir, "replace", original, replacement)
 	_, err := NewManager().Operate(t.Context(), dir, OperationRequest{Kind: "checkout", Branch: "main"})
 	var refusal *OperationError
-	if !errors.As(err, &refusal) || refusal.Reason != "replacement_history_unsupported" {
+	if !errors.As(err, &refusal) || refusal.Reason != RefusedReplacementHistoryUnsupported {
 		t.Fatalf("replacement history accepted: %v", err)
 	}
 }

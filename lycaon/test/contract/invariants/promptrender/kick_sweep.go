@@ -7,12 +7,15 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/editorturn"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
@@ -436,6 +439,9 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 			"direct_work_returns": true,
 		})
 	}
+	if kick == "coordinator-process-finished" {
+		out = append(out, commandEndEnvelopes()...)
+	}
 	if kick == "session-agent-enabled" {
 		out = append(out,
 			map[string]any{"has_running_jobs": true, "has_active_workers": true},
@@ -637,4 +643,25 @@ func phaseKickVariants(ctx context.Context) []map[string]any {
 		},
 		{},
 	}
+}
+
+// commandEndEnvelopes holds one ended command for each way an end is reported:
+// by itself, at its limit, and stopped by the agent, the person or the host.
+func commandEndEnvelopes() []map[string]any {
+	ends := []bgprocess.Completion{{TerminationReason: bgprocess.TerminationExited}, {TerminationReason: bgprocess.TerminationExited, ExitCode: 1}}
+	for _, reason := range []bgprocess.TerminationReason{
+		bgprocess.TerminationTimedOut, bgprocess.TerminationStopped, bgprocess.TerminationStoppedByAgent,
+		bgprocess.TerminationStoppedByUser, bgprocess.TerminationRootDetached,
+	} {
+		ends = append(ends, bgprocess.Completion{
+			TerminationReason: reason, ExitCode: 130,
+			ProgramStop: bgprocess.ProgramStop{Code: policycode.ToolOwnerInterrupted.String(), Feedback: "Rejected: The operation was interrupted."},
+		})
+	}
+	out := make([]map[string]any, len(ends))
+	for i, end := range ends {
+		end.Handle, end.OriginTool, end.Mode = "cmd-1", "command", bgprocess.JobModeBackground
+		out[i] = map[string]any{"commands_finished": true, "command_completion": processcontrol.CommandCompletionDigest(end)}
+	}
+	return out
 }

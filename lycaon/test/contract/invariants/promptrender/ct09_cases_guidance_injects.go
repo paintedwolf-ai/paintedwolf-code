@@ -492,7 +492,7 @@ func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 			case 2:
 				source = map[string]any{"tool": "", "handles": []string(nil), "message_id": "m-4"}
 			}
-			data := map[string]any{"level": "summary", "through_ord": 12, "summary_through_ord": 8, "facts": []string{"Fact A"}, "compacted_sources": []map[string]any{source}, "sources_omitted": 2}
+			data := map[string]any{"level": "summary", "through_ord": 12, "summary_through_ord": 8, "unsummarized_from_ord": 9, "unsummarized_through_ord": 12, "facts": []string{"Fact A"}, "compacted_sources": []map[string]any{source}, "sources_omitted": 2}
 			switch knobValue[int](knobs, set, "record") {
 			case 1:
 				data = map[string]any{"level": "references", "through_ord": 12, "compacted_sources": []map[string]any{source}, "sources_omitted": 2}
@@ -733,6 +733,10 @@ func boardOrientationCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCas
 		indexKnob("secondary", []string{"root.truncated"}, []string{"fits", "truncated"}),
 		indexKnob("holds", []string{"reserved_paths_unread"}, []string{"read", "unread"}),
 	}
+	legendKnobs := []casegen.Knob{repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID })}
+	for _, label := range boardRowLabels {
+		legendKnobs = append(legendKnobs, indexKnob(label, []string{"board_rows"}, []string{"absent", "shown"}))
+	}
 	return []guidanceCase{{
 		unit: "guidance/board-orientation", recipient: interactions.RecipientCoordinator, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
@@ -751,7 +755,34 @@ func boardOrientationCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCas
 			}
 			return coordinatorRender(text, cr), nil
 		},
+	}, {
+		unit: "guidance/board-orientation", recipient: interactions.RecipientCoordinator, knobs: legendKnobs,
+		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
+			cr := reps[knobValue[int](legendKnobs, set, "rep")]
+			var rows []string
+			for _, label := range boardRowLabels {
+				if knobValue[int](legendKnobs, set, label) == 1 {
+					rows = append(rows, label+": shown")
+				}
+			}
+			lines := make([]map[string]any, len(rows))
+			for i, row := range rows {
+				lines[i] = map[string]any{"text": row}
+			}
+			text, err := e.inj.RenderWithReader(ctx, cr.auth.Reader, "board-orientation", map[string]any{
+				"include_scan_legend": true, "lines": lines, "board_rows": packboard.RowNames(rows),
+			})
+			if err != nil {
+				return guidanceRender{}, err
+			}
+			return coordinatorRender(text, cr), nil
+		},
 	}}, nil
+}
+
+// boardRowLabels are the board rows that the legend explains.
+var boardRowLabels = []string{
+	"Now", "Worktree", "Other repos", "Scan", "Worker", "Work", "Reserved paths (active)", "Overlay plan", "Merge", "Flags",
 }
 
 // workerRepsBy keeps the first stock worker recipient of each distinct key.
@@ -877,6 +908,9 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 		{Name: "view", Facts: []string{"view_kind"}, Values: []any{"materialized", "mounted"}},
 		indexKnob("reserved", []string{"reserved_paths"}, []string{"none", "held"}),
 		indexKnob("partial", []string{"partial_collections", "item.list"}, []string{"none", "cut"}),
+		{Name: "others", Facts: []string{"other_workers"}, Values: []any{
+			string(inject.OtherWorkersNone), string(inject.OtherWorkersOpen), string(inject.OtherWorkersUnread),
+		}},
 	}
 	return []guidanceCase{{
 		unit: "guidance/worker-leg", recipient: interactions.RecipientWorker, knobs: knobs,
@@ -889,6 +923,7 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 				RequiresIsolation:   kind == api.WorkerWorkspaceKindOwnFolder,
 				ViewKind:            knobValue[string](knobs, set, "view"),
 				ReservedPathsUnread: knobValue[int](knobs, set, "holds") == 1,
+				OtherWorkers:        inject.OtherWorkers(knobValue[string](knobs, set, "others")),
 			}
 			if knobValue[int](knobs, set, "review") == 1 {
 				lc.ReviewHandle = "rev-1"

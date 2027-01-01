@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -115,12 +116,15 @@ func TestPythonSecretWorkerUsesExistingReferenceWithoutManagementTools(t *testin
 			)
 			_, err = wiring.WiringWorkerExecutor(h).Execute(t.Context(), *claimed, worker.RunContextForTask(*claimed, dir))
 			testutil.FailErr(t, "execute worker", err)
-			secretClause := configuredPythonSecretClause(t)
+			secretClause := configuredPythonClause(t, toolschema.PythonSecretClause)
 			if description == "" || prompt == "" || managementCount != 0 {
 				t.Fatalf("issued Python description=%t prompt=%t management tools=%d", description != "", prompt != "", managementCount)
 			}
 			if strings.Contains(description, secretClause) != writable {
 				t.Fatalf("worker python schema clause=%t differs from writable authority=%t", strings.Contains(description, secretClause), writable)
+			}
+			if strings.Contains(description, configuredPythonClause(t, toolschema.MutationClause)) != writable {
+				t.Fatalf("worker python write clause differs from writable authority=%t", writable)
 			}
 			if len(calls) != 2 {
 				t.Fatalf("Python calls = %d, want help and one request", len(calls))
