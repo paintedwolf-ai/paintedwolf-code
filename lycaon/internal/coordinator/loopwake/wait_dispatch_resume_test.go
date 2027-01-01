@@ -104,7 +104,7 @@ func TestWaitResumeRechecksLoopbackAuthority(t *testing.T) {
 	}
 }
 
-func advisedWaitArgs(t *testing.T, workerName, jobID string) map[string]any {
+func advisedWaitArgs(t *testing.T, workerName string) map[string]any {
 	t.Helper()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
@@ -115,20 +115,15 @@ func advisedWaitArgs(t *testing.T, workerName, jobID string) map[string]any {
 	advice, err := engine.Render(t.Context(), "partials/coordinator-needs-decision-resume.md", reader.Facts())
 	testutil.FailErr(t, "render decision guidance", err)
 
-	// Bind the same worker argument used by answer_decision. Decode the entire
-	// wait argument so the tool sees the actual condition and handle list.
-	_, answer, _ := strings.Cut(advice, "answer_decision(worker=")
-	worker, _, found := strings.Cut(answer, ",")
-	if !found || worker == "" {
-		t.Fatal("missing worker argument in rendered answer_decision call")
-	}
+	// Decode the entire wait argument so the tool sees the actual condition and
+	// handle list.
 	_, wait, _ := strings.Cut(advice, "wait(")
 	call, _, found := strings.Cut(wait, ")")
 	key, value, assigned := strings.Cut(call, "=")
 	if !found || !assigned {
 		t.Fatalf("missing wait argument in rendered call %q", call)
 	}
-	value = strings.NewReplacer("<worker-job-id>", jobID, worker, workerName).Replace(value)
+	value = strings.ReplaceAll(value, "<the asking worker's name>", workerName)
 	var arg any
 	testutil.FailErr(t, "decode advised wait argument", yaml.Unmarshal([]byte(value), &arg))
 	return map[string]any{strings.TrimSpace(key): arg}
@@ -209,7 +204,7 @@ func TestAnswerDecisionWaitAdviceReactsToAnsweredWorker(t *testing.T) {
 		WorkerKnown:    WaitWorkerKnown(f.records, fakeWaitJobs{f.workerJobID: id}),
 	}))
 
-	args := advisedWaitArgs(t, worker.Name, f.workerJobID)
+	args := advisedWaitArgs(t, worker.Name)
 	_, err = registry.Run(t.Context(), "wait", args, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: id, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "wait-after-answer-b", Agent: "coordinator"},
 	})

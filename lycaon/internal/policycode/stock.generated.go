@@ -18,7 +18,6 @@ var stock = map[string]Code{
 	"ASK_USER_COMPARE_OPTIONS":                         {"ASK_USER_COMPARE_OPTIONS", api.ToolResultUiVisibilityBenign},
 	"ASK_USER_DURING_CITATION_REPAIR":                  {"ASK_USER_DURING_CITATION_REPAIR", api.ToolResultUiVisibilityBenign},
 	"ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN":           {"ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN", api.ToolResultUiVisibilityBenign},
-	"ASK_USER_MID_BATCH":                               {"ASK_USER_MID_BATCH", api.ToolResultUiVisibilityBenign},
 	"ASK_USER_NO_ACTIVE_RUN":                           {"ASK_USER_NO_ACTIVE_RUN", api.ToolResultUiVisibilityBenign},
 	"ASK_USER_OPTIONS_FORBIDDEN":                       {"ASK_USER_OPTIONS_FORBIDDEN", api.ToolResultUiVisibilityBenign},
 	"ASK_USER_OPTIONS_REQUIRED":                        {"ASK_USER_OPTIONS_REQUIRED", api.ToolResultUiVisibilityBenign},

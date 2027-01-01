@@ -5,17 +5,17 @@ package settings
 // Approval tiers come from platform/tools/native-tools.yaml.
 var (
 	reversibleTools = []string{
-		"answer_decision",
-		"ask_user",
 		"command_output",
 		"fanout_plan",
 		"pack_board",
 		"plan_from_blueprint",
+		"preview_overlay",
+		"promote_overlay",
 		"read_findings",
 		"read_review",
 		"recall",
 		"record_finding",
-		"request_decision",
+		"reject_overlay",
 		"request_tools",
 		"restore_version",
 		"scan_compare",
@@ -25,6 +25,7 @@ var (
 		"scan_summary",
 		"secret_generate",
 		"secret_list",
+		"shelve_overlay",
 		"skills_read",
 		"source_history",
 		"state_start",

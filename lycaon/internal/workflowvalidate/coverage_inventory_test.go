@@ -204,7 +204,7 @@ phases:
 `,
 		},
 		{
-			Name: "hitl_facts_need_ask_user_wait",
+			Name: "hitl_facts_need_command_wait",
 			Code: workflowdiag.MustCode("missing_hitl_tools"),
 			YAML: `id: inv-hitl
 version: 1.0.0

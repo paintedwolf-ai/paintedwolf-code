@@ -301,9 +301,9 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		},
 		Instruct: guards.BeforeInstructionRow,
 	}
+	decided := &worker.ResultDecisionRows{Store: b.storage.Sessions.ResultDecisions, Merge: workerMergeSvc, Results: workerOps}
 	rows := worker.NewWorkerRows(starts, stops, b.workerRuntime.Queue, rounds, guard)
 	rows.OnStart(b.sessions.Manager.Coordinator.Batch.TaskEnqueued)
-	decided := &worker.ResultDecisionRows{Store: b.storage.Sessions.ResultDecisions, Merge: workerMergeSvc, Results: workerOps}
 	if err := b.bindRecordWrites(rows, decided); err != nil {
 		return err
 	}

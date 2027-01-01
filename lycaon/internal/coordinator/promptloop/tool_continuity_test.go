@@ -45,7 +45,6 @@ func TestDerivedWorkerAffordancesNeverPersistAndRespectSurfaceAndAskClamp(t *tes
 		Roster: tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{"rev-a": 1}},
 	}
 	allMetas := []tools.ToolMeta{
-		{Name: "ask_user", ReadOnlyHint: true},
 		{Name: "command", ReadOnlyHint: true},
 		{Name: "recall", ReadOnlyHint: true},
 		{Name: "request_tools", ReadOnlyHint: true},

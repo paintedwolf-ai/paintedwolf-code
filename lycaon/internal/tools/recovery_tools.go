@@ -4,11 +4,9 @@ import (
 	"context"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type recoveryContractKey struct{ tool string }
@@ -58,17 +56,6 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 	oar.RegisterCommandOperationProviders(gc)
 	oar.RegisterRecoveryProvider(gc, oar.KeyCommandExternalReachable, func(*oar.GuardContext) bool {
 		return request.Known() && request.ProgramMode("external", "dispatch")
-	})
-	sessCtx := curationctx.SessionFrom(ctx)
-	askMode := func(target *oar.GuardContext) bool {
-		return api.SessionMode(target.Session.SessionMode) == api.SessionModeAsk || api.SessionMode(sessCtx.Mode) == api.SessionModeAsk
-	}
-	oar.RegisterRecoveryProvider(gc, oar.KeyAskUserSecretAllowed, func(target *oar.GuardContext) bool {
-		return !askMode(target) && request.AskUserAcceptsSecret()
-	})
-	oar.RegisterRecoveryProvider(gc, oar.KeyAskUserLoadableWithoutSchema, func(target *oar.GuardContext) bool {
-		_, hasSchema := request.ToolSchema("ask_user")
-		return !askMode(target) && request.Status("ask_user") == toolreach.Loadable && !hasSchema
 	})
 	oar.RegisterRecoveryProvider(gc, oar.KeyTaskCallable, func(*oar.GuardContext) bool { return request.WritesRecord("workers.insert") })
 	oar.RegisterRecoveryProvider(gc, oar.KeySurfaceSnapshotHandles, func(*oar.GuardContext) []string { return mintableSurfaceSnapshotHandles(request) })

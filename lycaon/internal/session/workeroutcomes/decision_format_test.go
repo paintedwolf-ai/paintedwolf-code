@@ -4,20 +4,24 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestFormatWorkerDecision(t *testing.T) {
-	sum, body := FormatWorkerDecision("implementer", api.WorkerDecisionRequest{
-		WorkerID: "job-9", Question: "Refactor the shared type or work around it?",
-		Options: []string{"refactor", "work around"},
+// The coordinator gets the whole question, its options and the ID to answer it
+// under.
+func TestAWorkersQuestionIsWhole(t *testing.T) {
+	question := strings.Repeat("Refactor the shared type or work around it? ", 8) + "End."
+	summary, body, err := FormatWorkerDecision(t.Context(), "implementer", api.WorkerDecisionRequest{
+		DecisionID: "request-9", WorkerID: "job-9", Question: question, Options: []string{"refactor", "work around"},
 	})
-	if !strings.Contains(sum, "needs a decision") {
-		t.Fatalf("summary = %q", sum)
-	}
-	for _, w := range []string{"NEEDS DECISION", "Refactor the shared type", "1. refactor", "2. work around", `answer_decision(job_id="job-9"`} {
-		if !strings.Contains(body, w) {
-			t.Fatalf("body missing %q: %q", w, body)
+	testutil.FailErr(t, "format", err)
+	for _, part := range []string{question, "refactor", "work around", "request-9"} {
+		if !strings.Contains(body, part) {
+			t.Errorf("the message lacks %q: %s", part, body)
 		}
+	}
+	if strings.Contains(summary, "End.") {
+		t.Errorf("the summary line is not cut: %q", summary)
 	}
 }

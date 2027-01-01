@@ -90,6 +90,20 @@ fallback_title_keys:
   - refs
 
 retired_tools:
+  answer_decision:
+    label: "Answer decision"
+    running_label: "Answering a worker…"
+    title_keys: [answer]
+    # The reader needs to see which way a worker's question went.
+    activity: {headline: "resolving decisions", salience: defining, role: coordination}
+    title_fallback: "Worker decision"
+    suppress_subject_detail: true
+  ask_user:
+    label: "Ask you"
+    running_label: "Asking you…"
+    title_keys: [prompt]
+    # The question is a workflow_feedback card, not this row.
+    activity: {headline: "coordinating", salience: incidental, role: coordination}
   complete_leg:
     label: "Complete leg"
     title_keys: [brief]
@@ -175,6 +189,10 @@ retired_tools:
   parse_validate:
     label: "Validate data"
     activity: {headline: "checking work", salience: supporting, role: investigation}
+  request_decision:
+    label: "Decision"
+    title_keys: [question]
+    activity: {headline: "resolving decisions", salience: defining, role: coordination}
   state_close:
     label: "Close workflow"
     activity: {headline: "managing workflow", salience: primary, role: coordination}
@@ -231,20 +249,6 @@ tools:
     title_keys: []
     running_label: "Signaling processes…"
     activity: {headline: "signaling processes", salience: primary, role: process}
-  answer_decision:
-    label: "Answer decision"
-    running_label: "Answering a worker…"
-    title_keys: [answer]
-    # The reader needs to see which way a worker's question went.
-    activity: {headline: "resolving decisions", salience: defining, role: coordination}
-    title_fallback: "Worker decision"
-    suppress_subject_detail: true
-  ask_user:
-    label: "Ask you"
-    running_label: "Asking you…"
-    title_keys: [prompt]
-    # The question is a workflow_feedback card, not this row.
-    activity: {headline: "coordinating", salience: incidental, role: coordination}
   command:
     label: "Run command"
     kind: command
@@ -513,11 +517,6 @@ tools:
     path_entry: file
     activity: {headline: "managing files", salience: defining, role: mutation}
     noun: path
-  request_decision:
-    label: "Decision"
-    title_keys: [question]
-    chat_item: question
-    activity: {headline: "resolving decisions", salience: defining, role: coordination}
   request_tools:
     label: "Request tools"
     title_keys: [need]

@@ -1119,6 +1119,15 @@
       "complete_leg": [
         "command"
       ],
+      "ask_user": [
+        "command"
+      ],
+      "request_decision": [
+        "command"
+      ],
+      "answer_decision": [
+        "command"
+      ],
       "preview_overlay": [
         "command"
       ],

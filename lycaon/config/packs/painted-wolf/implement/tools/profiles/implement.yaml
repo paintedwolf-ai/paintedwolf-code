@@ -8,6 +8,7 @@ record_write_operations:
   - path_reservations.release
   - shared_findings.insert
   - notes.insert
+  - decision_requests.insert
 tools:
   recall: sticky
   restore_version: sticky
@@ -20,7 +21,6 @@ tools:
   pack_board: sticky
   read_findings: sticky
   read_review: sticky
-  request_decision: sticky
   web_search: true
   fetch_url: true
   source_history: sticky

@@ -133,7 +133,7 @@ func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
 							(ot.op == workerstate.OpShelve && change == workerstate.ResultChangeOpen))
 
 					offersCancel := strings.Contains(obs.HostActions, "worker_cancel")
-					offersAnswer := strings.Contains(obs.HostActions, "answer_decision")
+					offersAnswer := strings.Contains(obs.HostActions, "decision_answers")
 
 					if wantStop && !offersCancel {
 						t.Errorf("%s: expected worker_cancel route, got: %s", label, obs.HostActions)
@@ -142,7 +142,7 @@ func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
 						t.Errorf("%s: unexpectedly offered worker_cancel for %s on %s result: %s", label, ot.op, change, obs.HostActions)
 					}
 					if offersAnswer {
-						t.Errorf("%s: unexpectedly offered answer_decision (answering never unblocks %s): %s", label, ot.op, obs.HostActions)
+						t.Errorf("%s: unexpectedly offered an answer (answering never unblocks %s): %s", label, ot.op, obs.HostActions)
 					}
 				}
 			}

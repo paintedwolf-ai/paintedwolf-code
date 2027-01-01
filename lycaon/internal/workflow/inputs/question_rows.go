@@ -52,6 +52,9 @@ func (p QuestionPreparer) Prepare(ctx context.Context, c recordcommits.Commit, r
 			out[i] = r.Prepared
 			continue
 		}
+		if p.Tool.Turn.CitationRepair {
+			return nil, r.Refuse(policycode.AskUserDuringCitationRepair, nil)
+		}
 		req, err := questionRequest(r)
 		if err != nil {
 			return nil, err

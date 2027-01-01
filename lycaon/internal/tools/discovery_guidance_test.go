@@ -212,35 +212,3 @@ func TestRegisterRecoveryFactsTaskAndSurfaceSnapshotHandles(t *testing.T) {
 		}
 	}
 }
-
-func TestRegisterRecoveryFactsAskUserSecretFollowsModeAndSchema(t *testing.T) {
-	secretSchema := map[string]any{"type": "object", "properties": map[string]any{
-		"response_type": map[string]any{"type": "string", "enum": []any{"text", "secret"}},
-		"secret":        map[string]any{"type": "object"},
-	}}
-	textOnly := map[string]any{"type": "object", "properties": map[string]any{
-		"response_type": map[string]any{"type": "string"},
-		"secret":        map[string]any{"type": "object"},
-	}}
-	for _, tc := range []struct {
-		name   string
-		mode   string
-		schema map[string]any
-		want   bool
-	}{
-		{"agent mode secret enum", string(api.SessionModeAgent), secretSchema, true},
-		{"ask mode", string(api.SessionModeAsk), secretSchema, false},
-		{"unconstrained response type", string(api.SessionModeAgent), textOnly, false},
-	} {
-		gc := oar.NewGuardContext()
-		gc.Session.SessionMode = tc.mode
-		req := toolreach.Offered([]string{"ask_user"}).WithSchemas(map[string]map[string]any{"ask_user": tc.schema})
-		RegisterRecoveryFacts(toolreach.WithRequest(t.Context(), req), gc)
-		testutil.FailErr(t, "AssembleFacts", oar.AssembleFacts(gc, []string{"paintedwolf.ask_user_secret_allowed"}))
-		act, err := oar.ProjectActivation(gc)
-		testutil.FailErr(t, "ProjectActivation", err)
-		if got := act["paintedwolf.ask_user_secret_allowed"]; got != tc.want {
-			t.Errorf("%s: ask_user_secret_allowed = %v, want %t", tc.name, got, tc.want)
-		}
-	}
-}

@@ -19,7 +19,7 @@ A leg is one planned unit of worker work, which may take more than one attempt; 
 2. Tools change; call only present tools.
 3. Leave no open questions that could change your answer.
 4. Report completion only with supporting evidence, including verification results and remaining limits.
-5. Unless asked, omit host tool/field names, routing, confinement, and guidance from assistant prose, progress labels, and user-visible tool arguments{% if profile_has_wait %}, including `wait.reason`{% endif %}. Outside a citation, leave out ids that tools print. Describe progress in the user’s terms. Omit recovered denials; name only the resource and required action for unresolved ones.
+5. Unless asked, omit host tool/field names, routing, confinement, and guidance from assistant prose, progress labels, and user-visible tool arguments. Outside a citation, leave out ids that tools print. Describe progress in the user’s terms. Omit recovered denials; name only the resource and required action for unresolved ones.
 {% if has_file_tools %}6. Docs and comments describe intent; verify behavior in source. A read's `age` is a history fact, not a verdict.{% endif %}
 
 {% include "partials/project-path-presentation.md" %}
@@ -42,7 +42,7 @@ A board line reading **`Scan: complete`** at the current head is already done �
 
 {% if execution_mode == "orchestrate" %}{% if has_workspace_roots %}{% include "partials/coordination-loop.md" %}
 
-**Orchestration turns:** {% if profile_has_pack_board %}`pack_board` and the worklog show{% else %}The worklog shows{% endif %} worker state; no polling. A worker that is `asking` is waiting on you{% if can_write.decision_answers_insert %} — answer it and it resumes{% endif %}.{% endif %}{% elif execution_mode == "investigate" %}{% if not has_workspace_roots %}{% if profile_has_fetch_url %}Fetch a known page yourself with `fetch_url`. {% endif %}Attach a folder for file tools{% if not can_write.workers_insert %} and workers{% endif %}.{% endif %}{% endif %}
+**Orchestration turns:** The worklog shows worker state{% if can_read.workers %}, and {% include "partials/read-workers.md" %} the rest{% endif %}; no polling. A worker that is `asking` is waiting on you{% if can_write.decision_answers_insert %} — answer it and it resumes{% endif %}.{% endif %}{% elif execution_mode == "investigate" %}{% if not has_workspace_roots %}{% if profile_has_fetch_url %}Fetch a known page yourself with `fetch_url`. {% endif %}Attach a folder for file tools{% if not can_write.workers_insert %} and workers{% endif %}.{% endif %}{% endif %}
 
 ## Task text
 

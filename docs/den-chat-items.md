@@ -46,7 +46,7 @@ Every call by which the coordinator starts, instructs, stops or waits for a work
 
 Workers open from the **Workers** tab, which lists the session family, nested workers included, from host records and marks the workers that need the person.
 
-The [worker drawer's Activity section](den.md#worker-drawer) draws the child session with this same projection. The rows the coordinator writes into it are typed by kind, never read from their text: a `worker_assignment` row is a `user` item attributed to **Coordinator**, showing that round's instruction, else the brief the round was admitted with, joined by job ID ([`worker-round-join.ts`](../lycaon-den/src/chat/worker/worker-round-join.ts)); a call to a tool whose catalog `chat_item` is `note` draws as a note, and a `question` tool's call stays a tool row followed by its answer card.
+The [worker drawer's Activity section](den.md#worker-drawer) draws the child session with this same projection. The rows the coordinator writes into it are typed by kind, never read from their text: a `worker_assignment` row is a `user` item attributed to **Coordinator**, showing that round's instruction, else the brief the round was admitted with, joined by job ID ([`worker-round-join.ts`](../lycaon-den/src/chat/worker/worker-round-join.ts)); a call to a tool whose catalog `chat_item` is `note` draws as a note, and the command that asks the coordinator stays a command row followed by its answer card.
 
 ## Ephemeral overlays
 

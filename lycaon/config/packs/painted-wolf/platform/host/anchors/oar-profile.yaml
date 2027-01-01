@@ -526,12 +526,6 @@ host_facts:
    type: bool
  - name: paintedwolf.profile_surveys_project_tree
    type: bool
- - name: paintedwolf.ask_user_secret_allowed
-   type: bool
-   observation: True when ask_user is reachable on the request and its projected schema admits secret input.
- - name: paintedwolf.ask_user_loadable_without_schema
-   type: bool
-   observation: True when ask_user is loadable on a non-Ask request and no projected post-load schema is recorded.
  - name: paintedwolf.task_callable
    type: bool
    observation: True when task is callable on the frozen turn request.
@@ -1973,8 +1967,6 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.can_secret_generate
-   type: bool
- - name: paintedwolf.can_ask_user
    type: bool
  - name: paintedwolf.background_limit
    type: int

@@ -158,7 +158,7 @@ func newSpendSoftStopLoopFixture(
 	testutil.FailErr(t, "create session", err)
 
 	ledger := turnload.NewLedger()
-	toolNames := []string{"read", "command", "task", "instruct_worker", "answer_decision"}
+	toolNames := []string{"read", "command", "task", "instruct_worker"}
 	ledger.Activate(sess.ID, toolNames, "active coordinator surface tools")
 
 	nudgeSvc := turnnudges.New(ledger, nil)
@@ -300,7 +300,7 @@ func TestSpendSoftStopDelivery(t *testing.T) {
 		if !slices.Contains(windDownTools, "read") || !slices.Contains(windDownTools, "command") {
 			t.Fatalf("wind-down Tools = %v, want read and command retained", windDownTools)
 		}
-		for _, withheld := range []string{"task", "instruct_worker", "answer_decision"} {
+		for _, withheld := range []string{"task", "instruct_worker"} {
 			if slices.Contains(windDownTools, withheld) {
 				t.Fatalf("wind-down Tools retained withheld delegation tool %q: %v", withheld, windDownTools)
 			}

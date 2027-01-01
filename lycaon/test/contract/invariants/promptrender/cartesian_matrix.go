@@ -352,7 +352,7 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	tracker.ExpectZeroTemplateBranch("skills/run-a-throwaway-service/SKILL.md@L10:C402:if", hoststate.ExpectedZeroFalse,
 		"the stock recipients admit this host_resources skill with command offered and workspace roots; the shared process runner filter excludes a deferred-only command")
 	tracker.ExpectZeroTemplateBranch("skills/diagnose-performance/references/diagnose_resource_exhaustion.md@L17:C440:if", hoststate.ExpectedZeroFalse, commandRoots)
-	secretVarNaming := "stock secret_generate and ask_user schemas always declare the variable naming fields; can_name_secret_variable is false only when a custom overlay or build omits them"
+	secretVarNaming := "stock secret_generate schema always declares the variable naming fields; can_name_secret_variable is false only when a custom overlay or build omits them"
 	for _, id := range []string{
 		"shared/units/managed-secret-tools@L3:C225:if",
 		"shared/units/managed-secret-tools@L3:C1004:if",
@@ -365,12 +365,6 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	tracker.ExpectZeroRuleBranch("TOOL_ACTION_IN_TEXT", "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"step.when size(paintedwolf.text_action_command_forms) > 0 requires gc.Reach.Status(\"command\") == Callable, which structurally implies Sequence(command) == true")
 	const loaderReach = "toolreach.Request.Status treats a deferred tool as loadable only when request_tools can accept that tool in need; the production guard and the step use that same request"
-	for _, rule := range []string{"CREDENTIAL_LITERAL", "WEAK_CREDENTIAL_LITERAL"} {
-		tracker.ExpectZeroRuleBranch(rule, "steps[2].reach", hoststate.ExpectedZeroFalse,
-			"ask_user_loadable_without_schema requires Status(ask_user) == Loadable; "+loaderReach)
-	}
-	tracker.ExpectZeroRuleBranch("SECRET_VARIABLE_UNSET", "steps[0].reach", hoststate.ExpectedZeroFalse,
-		"step.when paintedwolf.ask_user_secret_allowed requires ask_user to be callable or loadable, which structurally implies Sequence(ask_user) == true")
 	tracker.ExpectZeroRuleBranch("TOOL_ACTION_IN_TEXT", "steps[1].reach", hoststate.ExpectedZeroFalse,
 		"text_action_loadable_tools contains only targets with Status == Loadable; "+loaderReach)
 	tracker.ExpectZeroRuleBranch("TOOL_COMMAND_OPERATION", "steps[0].reach", hoststate.ExpectedZeroFalse,

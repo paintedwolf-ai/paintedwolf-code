@@ -68,7 +68,7 @@ func (l *toolBatch) settleToolRow(
 	turnTools []string,
 	st *promptLoopTurnState,
 ) []string {
-	l.announceToolAskAfterCommit(ctx, sessionID, toolName, result)
+	l.announceToolAskAfterCommit(ctx, sessionID, result)
 	l.Nudges.publishWorkerProgress(ctx, sess, st.workerRunID(), st.progress().SettleCall(), false)
 	return append(append(turnTools, toolName), operations...)
 }

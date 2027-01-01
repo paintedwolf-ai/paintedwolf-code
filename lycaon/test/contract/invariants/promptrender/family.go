@@ -133,7 +133,7 @@ func KickFixture() map[string]any {
 		"gate_obligations": []map[string]any{{
 			"id":      "hitl_consulted:intake",
 			"purpose": "Plan intake is freeform must-consult.",
-			"satisfy": []string{"Call ask_user with task-appropriate questions when no host card is pending."},
+			"satisfy": []string{"Ask the user with task-appropriate questions when no host card is pending."},
 		}},
 	}
 }
@@ -198,7 +198,7 @@ func phaseExitChannels(m workflowdef.Manifest, phase workflowdef.PhaseDef) []exi
 		out = append(out, exitChannel{"submit_verdict", "review_loop verdict"})
 	}
 	if slices.ContainsFunc(phase.Gates, func(g string) bool { return strings.HasPrefix(g, "hitl_consulted") }) {
-		out = append(out, exitChannel{"ask_user", "a hitl_consulted gate"})
+		out = append(out, exitChannel{"command", "a hitl_consulted gate"})
 	}
 	for _, tr := range phase.Transitions {
 		if slices.Contains(tr.Actors, workflowdef.TransitionActorCoordinator) {

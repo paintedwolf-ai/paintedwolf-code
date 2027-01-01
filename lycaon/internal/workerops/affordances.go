@@ -85,7 +85,6 @@ func staleRound(worker string, err error) error {
 // per non-closed worker for invocation-time round revalidation.
 type SessionAffordances struct {
 	Wait           bool
-	AnswerDecision bool
 	// ObservedRounds maps each non-closed worker name to its latest observed
 	// round ordinal when this snapshot was taken.
 	ObservedRounds map[string]int64
@@ -94,9 +93,6 @@ type SessionAffordances struct {
 // ToolNames returns the sorted tool names justified by these affordances.
 func (a SessionAffordances) ToolNames() []string {
 	var names []string
-	if a.AnswerDecision {
-		names = append(names, "answer_decision")
-	}
 	if a.Wait {
 		names = append(names, "wait")
 	}
@@ -127,7 +123,6 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 			ordinal = latest.Ordinal
 		}
 		aff.ObservedRounds[w.Name] = ordinal
-		aff.AnswerDecision = aff.AnswerDecision || snap.View.Admits(workerstate.OpAnswer)
 		aff.Wait = aff.Wait || snap.View.State == api.WorkerStateWorking || snap.View.State == api.WorkerStateAsking
 	}
 	return aff, nil
