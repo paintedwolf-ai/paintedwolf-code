@@ -33,7 +33,7 @@ func TestToolConditionFaults(t *testing.T) {
 			reg := conditions.NewRegistry()
 			contractcheck.FailErr(t, "register the write condition", reg.Register("tool_is_write", tc.write))
 			contractcheck.FailErr(t, "register the command condition", reg.Register("tool_is_command", tc.command))
-			faults, err := toolConditionFaults(reg, cfg)
+			faults, err := toolConditionFaults(reg, cfg, []string{toolcontract.ToolCommand, toolcontract.ToolPython, "restore_version", "view_image"})
 			contractcheck.FailErr(t, "compare the conditions", err)
 			if tc.want == "" {
 				if len(faults) != 0 {

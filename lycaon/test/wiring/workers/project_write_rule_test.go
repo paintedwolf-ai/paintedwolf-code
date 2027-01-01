@@ -129,8 +129,8 @@ func pathlessChanges(t *testing.T) []string {
 	catalog, err := nativemanifest.Load()
 	testutil.FailErr(t, "load native catalog", err)
 	names := slices.Clone(catalog.FileChanges.LandsWorkerFiles)
-	for _, tool := range catalog.AllTools() {
-		if slices.Contains(catalog.ExecutionCapabilities[tool], string(toolcontract.CapabilityFileChange)) && !slices.Contains(catalog.PathMutatingTools(), tool) {
+	for tool := range catalog.ExecutionCapabilities {
+		if toolcontract.ChangesFiles(tool) && !catalog.HasOperation(tool) && !slices.Contains(catalog.PathMutatingTools(), tool) {
 			names = append(names, tool)
 		}
 	}

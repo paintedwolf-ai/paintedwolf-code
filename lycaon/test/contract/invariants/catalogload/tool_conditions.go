@@ -2,6 +2,7 @@ package catalogload
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/paintedwolf-ai/snib"
@@ -23,9 +24,9 @@ var toolConditions = []invariants.Invariant{{
 	Claim:   "A condition that tells tools apart must hold for an offered tool, and the write condition for exactly the offered tools that can change files.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/conditions", "NewDefaultRegistry"), invariants.Func("internal/toolcontract", "FileChangingTools")},
 	Check: func(r *invariants.Run) {
-		cfg := nativeManifest(r)
-		r.Expect(len(cfg.AllTools()), "offered tools")
-		faults, err := toolConditionFaults(ruleConditions(r), cfg)
+		// A tool an agent can call has a schema.
+		offered := slices.Sorted(maps.Keys(toolSchemas(r).Tools))
+		faults, err := toolConditionFaults(ruleConditions(r), nativeManifest(r), offered)
 		r.Must(err)
 		for _, fault := range faults {
 			r.ReportInput(snib.InputSite{File: conditionsSource, Key: fault.key}, invariants.ID{Call: "check", Finding: "violation", Key: fault.key}, "%s", fault.text)
@@ -37,13 +38,12 @@ type toolConditionFault struct{ key, text string }
 
 // toolConditionFaults compares what the conditions say about a tool with what
 // the catalog declares about it.
-func toolConditionFaults(reg *conditions.ConditionRegistry, cfg nativemanifest.Config) ([]toolConditionFault, error) {
-	offered := cfg.AllTools()
+func toolConditionFaults(reg *conditions.ConditionRegistry, cfg nativemanifest.Config, offered []string) ([]toolConditionFault, error) {
 	everything := func(string) bool { return true }
 	changing := slices.Concat(cfg.PathMutatingTools(), cfg.FileChanges.LandsWorkerFiles,
 		toolcontract.FileChangingTools(everything, toolcontract.AllCommandEffects()))
-	for tool, capabilities := range cfg.ExecutionCapabilities {
-		if slices.Contains(capabilities, string(toolcontract.CapabilityFileChange)) {
+	for _, tool := range offered {
+		if toolcontract.ChangesFiles(tool) {
 			changing = append(changing, tool)
 		}
 	}
