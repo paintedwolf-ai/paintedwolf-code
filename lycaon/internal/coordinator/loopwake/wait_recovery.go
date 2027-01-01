@@ -81,6 +81,14 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 		return errors.Join(watchErr, err)
 	}
 	for _, lease := range leases {
+		// A stopped chat keeps its wait only while the stop could not be settled.
+		stopped, err := loop.WatchStore().IsSessionStopped(ctx, lease.SessionID)
+		if err != nil {
+			return errors.Join(watchErr, err)
+		}
+		if stopped {
+			continue
+		}
 		if program, parked := lease.Program(); parked {
 			loop.recoverParkedProgram(ctx, lease, program)
 			continue
