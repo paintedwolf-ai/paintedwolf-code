@@ -10,7 +10,7 @@ Worker dispatch allowlist ({{ surface_id }}); else `DISALLOWED_AGENT`.
 {% endif %}
 
 {% for a in spawn_agents %}
-- **`{{ a.id }}`** — {{ a.description }} ({% if a.surface_variable %}{% if a.can_edit %}edits inline{% else %}routes product writes via workers{% endif %}{% if a.can_command %}; {% endif %}{% endif %}{% if a.runs_programs %}runs installed programs{% elif a.can_command %}runs built-in programs only{% if not a.clones %}: cannot {% if not a.downloads %}download files or {% endif %}clone a repository{% elif not a.downloads %}: cannot download files{% endif %}{% elif not a.surface_variable %}no command{% endif %}{% if a.surface_variable %} on this surface{% elif not a.reads_project %}; cannot read project files{% endif %})
+- **`{{ a.id }}`** — {{ a.description }} ({% if a.surface_variable %}{% if a.can_edit %}edits inline{% else %}routes product writes via workers{% endif %}{% if a.can_command %}; {% endif %}{% endif %}{% if a.runs_programs %}runs installed programs{% elif a.can_command %}runs built-in programs only: cannot {% if not a.downloads %}download files or {% endif %}clone a repository{% elif not a.surface_variable %}no command{% endif %}{% if a.surface_variable %} on this surface{% elif not a.reads_project %}; cannot read project files{% endif %})
 {% endfor %}
 {% if reach_groups %}
 Workers reach you with:
@@ -20,8 +20,8 @@ Workers reach you with:
 
 {% if program_agent_ids %}Workers that run installed programs, such as a compiler, a package manager or the project's test runner: `{{ program_agent_ids|join:"`, `" }}`.{% elif profile_command_external_exec %}No worker here runs installed programs, such as a compiler, a package manager or the project's test runner. Run them yourself with `command`.{% else %}Installed programs, such as a compiler, a package manager or the project's test runner, cannot be run now: no worker here runs them, and neither can you.{% endif %}
 
-{% if session_scratch_dir %}In a brief, an instruction or an answer, `$scratch` and `$output` mean the worker's own folders. Yours are closed to it: put what it needs in the text, or point it to an attached folder. What you need back comes in its result.
+In a brief, an instruction or an answer, `$scratch` and `$output` mean the worker's own folders. Yours are closed to it: put what it needs in the text, or point it to an attached folder. What you need back comes in its result.
 
-{% endif %}**Excluded:** {% for a in excluded_disclosures %}`{{ a.id }}`{% if not forloop.Last %}, {% endif %}{% endfor %}
+**Excluded:** {% for a in excluded_disclosures %}`{{ a.id }}`{% if not forloop.Last %}, {% endif %}{% endfor %}
 
 **Pool:** **{{ max_in_flight }}** in-flight; excess tasks reject with `COORDINATOR_WORKER_IN_FLIGHT`. A worker runs until it delivers, asks or is stopped; you hear when a round runs long or goes quiet.

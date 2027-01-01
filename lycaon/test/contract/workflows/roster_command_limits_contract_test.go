@@ -69,7 +69,7 @@ func TestRosterCommandLimitsAreTheAdmissionAnswer(t *testing.T) {
 				name         string
 				said, answer bool
 			}{
-				{"clones", a.Clones, reach("git clone")},
+				{"runs programs, which a clone needs", a.RunsPrograms, reach("git clone")},
 				{"downloads", a.Downloads, reach("curl")},
 				{"runs programs", a.RunsPrograms, allowed.Allows(external)},
 			} {
