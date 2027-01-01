@@ -399,6 +399,7 @@ func newRuledCommit(t *testing.T, tool string, files ...recordcommits.ActFile) *
 	w.executor = toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvals), registry, "implement")
 	w.executor.Records.SetWrites(toolexecution.RecordWrites{
 		Store: w.bench.Store, Relations: standingFor(tool), Profiles: boundary,
+		Rules: recordcommitstest.NoRules,
 		Current: func(_ context.Context, tc tools.ToolContext) (tools.ToolContext, error) {
 			tc.Source.Roots = []projectroot.RootRef{{ID: "root", Path: *w.folder.Load(), IsPrimary: true}}
 			return tc, nil

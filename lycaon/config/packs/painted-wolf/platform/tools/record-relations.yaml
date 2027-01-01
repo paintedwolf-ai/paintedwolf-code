@@ -62,6 +62,10 @@
 #               released_calls says how a call of one is written as the operation:
 #               each argument is the column of its name unless set, columns or
 #               where say otherwise; each is the argument with one row per element
+#               facts are what a rule of a posture, a workflow or a project can
+#               be about: starts_worker, continues_worker, delegates,
+#               proposes_workflow, leaves_phase, changes_files, needs_folder.
+#               Every operation states them; [] says that it does none of these
 # Every entry states either fields or reader.
 
 outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
@@ -542,6 +546,7 @@ relations:
           host_defaults: [name, results_ahead]
           permanent_rows: true
           opens_new_round: true
+          facts: [starts_worker]
           approval:
             tier: recoverable
             title: Start a worker
@@ -569,6 +574,7 @@ relations:
           ask: allowed
           stable_key: [worker_id]
           permanent_rows: true
+          facts: []
           approval:
             tier: reversible
             title: Stop a worker
@@ -587,6 +593,7 @@ relations:
           effect: host_state
           stable_key: [worker_id]
           permanent_rows: true
+          facts: []
           approval:
             unjudged: it only says how many results a running worker may be ahead of its reader
   worker_rounds:
@@ -689,6 +696,7 @@ relations:
           defaults: { needs_reply: 0 }
           permanent_rows: true
           immutable_rows: true
+          facts: []
           approval:
             tier: reversible
             title: Send a message
@@ -744,6 +752,7 @@ relations:
           permanent_rows: true
           immutable_rows: true
           opens_new_round: true
+          facts: [continues_worker, delegates]
           approval:
             tier: recoverable
             title: Direct a worker
@@ -788,6 +797,7 @@ relations:
           effect: host_state
           stable_key: [path, task_id]
           key_at_commit: true
+          facts: []
           approval:
             tier: reversible
             title: Reserve a path for a worker
@@ -804,6 +814,7 @@ relations:
           service: github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply
           effect: host_state
           stable_key: [path, task_id]
+          facts: []
           approval:
             tier: reversible
             title: Release a path that a worker reserved
@@ -869,6 +880,7 @@ relations:
           permanent_rows: true
           immutable_rows: true
           defaults: { ref: "" }
+          facts: []
           approval:
             tier: reversible
             title: Save a finding for the other workers
@@ -1555,6 +1567,7 @@ relations:
           id_column: id
           defaults: { state: pending }
           permanent_rows: true
+          facts: []
           approval:
             tier: reversible
             title: Add an item to the plan
@@ -1573,6 +1586,7 @@ relations:
           ask: allowed
           stable_key: [id]
           permanent_rows: true
+          facts: []
           approval:
             tier: reversible
             title: Change an item of the plan
@@ -1629,6 +1643,7 @@ relations:
           defaults: { decision: unverified, reason: awaiting_receipt }
           permanent_rows: true
           immutable_rows: true
+          facts: []
           approval:
             tier: reversible
             title: Add a check to an item of the plan
@@ -1671,6 +1686,7 @@ relations:
           permanent_rows: true
           immutable_rows: true
           read_back_staged_only: true
+          facts: []
           approval:
             tier: reversible
             title: Note that a result was read
