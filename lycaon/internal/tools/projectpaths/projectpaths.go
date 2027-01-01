@@ -147,6 +147,9 @@ func ResolveWriteRootRelative(
 		if class, denied := repositoryMetadataClass(child.ScopeRel); denied {
 			return Resolved{}, gitInternalsWriteReject(child.DisplayPath, class)
 		}
+		if err := reachedEntryReject(child, relPath); err != nil {
+			return Resolved{}, err
+		}
 		if err := checkUnfollowedEntry(ctx, tctx, child); err != nil {
 			return Resolved{}, err
 		}
@@ -228,7 +231,33 @@ func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.T
 	if class, denied := repositoryMetadataClass(place); denied {
 		return Resolved{}, gitInternalsWriteReject(resolved.DisplayPath, class)
 	}
+	if err := reachedEntryReject(resolved, modelPath); err != nil {
+		return Resolved{}, err
+	}
 	return resolved, nil
+}
+
+// reachedEntryReject refuses a write to an entry that a linked folder puts into
+// repository metadata or the recovery store. The entry itself may be a link,
+// which a write can replace or remove.
+func reachedEntryReject(resolved Resolved, modelPath string) error {
+	folder := fspath.CanonicalPath(filepath.Dir(resolved.Abs))
+	if folder == "" {
+		return nil
+	}
+	place := filepath.Join(filepath.FromSlash(folder), filepath.Base(resolved.Abs))
+	if root := fspath.CanonicalPath(resolved.Root.Path); root != "" {
+		if rel, err := filepath.Rel(filepath.FromSlash(root), place); err == nil && filepath.IsLocal(rel) {
+			place = rel
+		}
+	}
+	if class, denied := repositoryMetadataClass(place); denied {
+		return gitInternalsWriteReject(resolved.DisplayPath, class)
+	}
+	if settingsoverlay.HasRecoverySegment(place) {
+		return appStorageReject(modelPath)
+	}
+	return nil
 }
 
 // ChildResolved derives a child path under an already-resolved directory.
