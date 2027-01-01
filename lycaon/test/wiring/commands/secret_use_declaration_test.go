@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"cmp"
 	"encoding/base64"
 	"io"
 	"io/fs"
@@ -80,7 +81,7 @@ func startSecretUseRecorder(t *testing.T, run *secretSinkRun) (string, func() []
 		mu.Lock()
 		seen = append(seen, auth)
 		mu.Unlock()
-		_, _ = io.WriteString(w, "ok\n")
+		_, _ = io.WriteString(w, cmp.Or(run.page, "ok\n"))
 	}))
 	t.Cleanup(server.Close)
 	parsed, err := url.Parse(server.URL)

@@ -30,6 +30,8 @@ type secretSinkRun struct {
 	script  *wiring.CitableScriptLLM
 	// decline answers every card with no.
 	decline bool
+	// page is what the recording server answers; empty means "ok".
+	page string
 }
 
 func newSecretSinkRun(t *testing.T, opts ...wiring.Option) (*secretSinkRun, *wire.Session) {

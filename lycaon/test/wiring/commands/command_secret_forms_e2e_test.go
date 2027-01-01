@@ -26,6 +26,8 @@ func TestCommandSecretVariableForms(t *testing.T) {
 		says, seen, stop string
 		cards            int
 		decline          bool
+		// page makes the server answer with the reference of the secret.
+		page bool
 	}{
 		{name: "copy", command: `S=$TK; echo "$S" > out.txt`, file: value + "\n"},
 		{name: "joined", command: `X="${TK}_x"; echo "$X" > out.txt`, file: value + "_x\n"},
@@ -95,14 +97,21 @@ func TestCommandSecretVariableForms(t *testing.T) {
 		{name: "declined_input", command: `echo "$TK" | ` + save, stop: denied, cards: 1, decline: true},
 		{name: "declined_file", command: `sh -c 'cat "$1" > out.txt' x <(echo "$TK")`, stop: denied, cards: 1, decline: true},
 
+		{name: "page_saved", command: `X=$(curl -s URL/); echo "$X" > out.txt`, page: true, stop: outside, seen: "-"},
+		{name: "page_to_a_variable", command: `KEY="$(curl -s URL/)" sh -c 'printf %s "$KEY" > out.txt'`, page: true, stop: outside, seen: "-"},
+		{name: "page_to_a_program", command: `curl -s URL/ | ` + save, page: true, file: "REF\n", seen: "-"},
+
 		{name: "count", command: `printf %s "$TK" | wc -c > out.txt`, stop: opaque},
 		{name: "cut", command: `echo "$TK" | cut -c1-4 > out.txt`, stop: opaque},
 	}
 	for _, form := range forms {
 		t.Run(form.name, func(t *testing.T) {
 			var path string
-			res, meta := runWithCreatedSecret(t, "form token", "TK", secretcap.ScopeChat, func(_ secretcap.Metadata, target string, run *secretSinkRun) []wiring.CitableStep {
+			res, meta := runWithCreatedSecret(t, "form token", "TK", secretcap.ScopeChat, func(meta secretcap.Metadata, target string, run *secretSinkRun) []wiring.CitableStep {
 				path, run.decline = filepath.Join(run.dir, "out.txt"), form.decline
+				if form.page {
+					run.page = meta.Reference + "\n"
+				}
 				return []wiring.CitableStep{{Tool: "command", Args: map[string]any{"command": strings.ReplaceAll(form.command, "URL", target)}}}
 			})
 			text := strings.Join(res.toolText, "\n")
@@ -110,13 +119,13 @@ func TestCommandSecretVariableForms(t *testing.T) {
 			if err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
 			}
-			if got := string(body); got != form.file {
+			if got := string(body); got != strings.ReplaceAll(form.file, "REF", meta.Reference) {
 				t.Errorf("out.txt holds %d bytes (reference in it: %v), want %d", len(got), strings.Contains(got, meta.Reference), len(form.file))
 			}
 			if want := strings.ReplaceAll(form.says, "REF", meta.Reference); !strings.Contains(text, want) {
 				t.Errorf("the output lacks %q", want)
 			}
-			if form.seen != "" && (len(res.seen) != 1 || res.seen[0] != form.seen) {
+			if form.seen != "" && (len(res.seen) != 1 || res.seen[0] != strings.TrimPrefix(form.seen, "-")) {
 				t.Errorf("the server saw %d requests, or other credentials", len(res.seen))
 			}
 			for _, code := range []string{opaque, outside, denied} {
