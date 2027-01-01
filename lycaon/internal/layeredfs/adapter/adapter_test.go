@@ -164,7 +164,8 @@ func TestMountedFixturePrepareCommandAccessBarrierAndRelease(t *testing.T) {
 	})
 
 	view, err := adp.Prepare(ctx, adapter.PrepareRequest{
-		ViewID:     "view-mounted-1",
+		ViewID:      "view-mounted-1",
+		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		RuntimeDir: filepath.Join(tmp, "runtime"),
 		Grants: []adapter.RootGrant{
 			{RootID: "main", Label: "main", SourcePath: srcRoot, IsPrimary: true},

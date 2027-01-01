@@ -76,6 +76,24 @@ func (a *Adapter) CommandAccess(viewID string) (adapter.CommandAccessSpec, error
 	}, nil
 }
 
+// SetBarrierHooks gives a prepared view the hooks CheckpointBarrier needs. It runs before the view's
+// first barrier.
+func (a *Adapter) SetBarrierHooks(
+	viewID string,
+	quiesceHook func(ctx context.Context, viewID string) error,
+	flushClientHook func(ctx context.Context, viewID string) error,
+) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	st, ok := a.views[viewID]
+	if !ok || st == nil {
+		return &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "set_barrier_hooks", ReasonCode: adapter.ReasonViewNotFound, Diagnostic: viewID}
+	}
+	st.quiesceHook = quiesceHook
+	st.flushHook = flushClientHook
+	return nil
+}
+
 // CheckpointBarrier coordinates writer quiescence, client file/mapping flush, server UNSTABLE write
 // drain + mutation gating, and final Core.BeginCheckpointBarrier freeze in strict order.
 func (a *Adapter) CheckpointBarrier(ctx context.Context, viewID string) (adapter.BarrierReceipt, func() error, error) {
