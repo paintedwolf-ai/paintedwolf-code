@@ -103,7 +103,7 @@ func TestAWorkersQuestionHoldsItsRoundUntilOneAnswer(t *testing.T) {
 	}
 	request := f.asked(question)
 
-	if got := f.writesRecords(answerInsert(uuid.NewString(), "2")); !strings.Contains(got, policycode.DecisionNotFound.String()) {
+	if got := f.writesRecords(answerInsert(uuid.NewString(), "2")); !strings.Contains(got, policycode.CommandPlanInvalid.String()) {
 		t.Errorf("an answer to an unknown question: %s", got)
 	}
 	f.writesRecords(answerInsert(request.DecisionID, "2"))

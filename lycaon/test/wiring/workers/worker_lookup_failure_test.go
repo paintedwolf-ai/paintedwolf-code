@@ -23,7 +23,6 @@ type failFirstWorkspaceTaskRead struct {
 	*worker.TaskReads
 	job        string
 	afterSpawn bool
-	fault      error
 	reads      int
 }
 
@@ -32,9 +31,6 @@ func (r *failFirstWorkspaceTaskRead) ReadTask(ctx context.Context, id string) (*
 	if id == r.job && err == nil && found && (!r.afterSpawn || task.ChildSessionID != "") {
 		r.reads++
 		if r.reads == 1 {
-			if r.fault != nil {
-				return nil, false, r.fault
-			}
 			return nil, false, errors.New("task lookup failed")
 		}
 	}
@@ -85,7 +81,6 @@ func (r *instructionReads) read(name string) error {
 	if name != r.fail {
 		return nil
 	}
-	r.fail = ""
 	return r.fault
 }
 
@@ -148,7 +143,7 @@ func checkInstructionRead(t *testing.T, name string) {
 		return instructionProfile{agents(sess), reads}
 	}
 	if name == "task" {
-		h.Sessions.Manager.Workers.Workspaces.SetTasks(&failFirstWorkspaceTaskRead{TaskReads: h.Workers.Tasks, job: id, fault: fault})
+		h.Sessions.Manager.Workers.Workspaces.SetTasks(&promptJobs{err: fault})
 	}
 	loader.ReviewSubject = func(context.Context, string) (string, string, bool, error) {
 		return "builder", "result", true, reads.read("review")
@@ -163,6 +158,8 @@ func checkInstructionRead(t *testing.T, name string) {
 	if !won {
 		t.Fatal("failed attempt lost its claim")
 	}
+	reads.fail = ""
+	h.Sessions.Manager.Workers.Workspaces.SetTasks(h.Workers.Tasks)
 	task = claim()
 	_, err = exec.Execute(ctx, *task, worker.RunContextForTask(*task, dir))
 	testutil.FailErr(t, "execute repaired job", err)

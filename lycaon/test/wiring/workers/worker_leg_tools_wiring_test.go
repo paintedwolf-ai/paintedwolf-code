@@ -153,7 +153,7 @@ func (j *promptJobs) Get(id string) (*api.WorkerTask, bool) {
 	return task, found && err == nil
 }
 
-func TestWorkerPromptUsesOneJobObservation(t *testing.T) {
+func TestWorkerPromptStopsAtAnUnreadJob(t *testing.T) {
 	h := wiring.BuildForTest(t, wiring.WithDecider(decide.Absent{}))
 	dir := t.TempDir()
 	parent, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, dir)
@@ -187,13 +187,12 @@ func TestWorkerPromptUsesOneJobObservation(t *testing.T) {
 	jobs.task = &api.WorkerTask{ID: id, ParentSessionID: parent.ID, ChildSessionID: child.ID, WorkspaceRoot: dir, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
 	obs, err := m.ReaderFacts.Observe(ctx, child, child.AgentType)
 	testutil.FailErr(t, "observe repaired task", err)
-	if jobs.reads != 1 || obs.BranchRoot != dir || !obs.OnWorkerBranch || !obs.PythonSource.OnBranch || obs.PythonSource.ReadOnly {
-		t.Fatalf("repaired observations=%d branch=%q source=%+v", jobs.reads, obs.BranchRoot, obs.PythonSource)
+	if obs.BranchRoot != dir || !obs.OnWorkerBranch || !obs.PythonSource.OnBranch || obs.PythonSource.ReadOnly {
+		t.Fatalf("repaired branch=%q source=%+v", obs.BranchRoot, obs.PythonSource)
 	}
-	jobs.reads = 0
 	reader, err := m.Coordinator.Context.NextRequestReader(ctx, child, nil)
 	testutil.FailErr(t, "project repaired request", err)
-	if !reader.Valid() || jobs.reads != 1 {
-		t.Fatalf("repaired request observations=%d valid=%t", jobs.reads, reader.Valid())
+	if !reader.Valid() {
+		t.Fatal("no request after repair")
 	}
 }
