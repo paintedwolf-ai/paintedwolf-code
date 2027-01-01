@@ -35,7 +35,7 @@ func (e *HostFaultError) NoticeHostFault() (tool string, callRan bool) { return 
 // settlementHostFault replaces a call's result with the host fault that kept
 // its outcome from the ledger. The owner's content is withheld: it has not
 // crossed the delivery policy that a recorded result crosses.
-func (l *toolBatch) settlementHostFault(tc api.ToolCall, assistantMessageID string, run toolInvocation, cause error) singleToolOutcome {
+func (l *toolBatch) settlementHostFault(ctx context.Context, sess *api.Session, sessionID string, tc api.ToolCall, assistantMessageID string, run toolInvocation, cause error) singleToolOutcome {
 	fault := &HostFaultError{Tool: tc.Name, CallRan: run.invoked || run.invokedUnknown, Cause: cause}
 	var receipt *api.InvocationReceipt
 	var refused *invocation.SettlementRefusedError
@@ -47,9 +47,17 @@ func (l *toolBatch) settlementHostFault(tc api.ToolCall, assistantMessageID stri
 	// The copy renders as a refusal; the call failed rather than being refused.
 	facts := reject.Facts
 	facts.Outcome = api.ToolResultOutcomeError
-	msg := l.Tools.toolResultMessage(tc.Name, tc.ID, assistantMessageID, tc.Args, reject.Body, facts)
+	run.withholdContent(reject.Body)
+	run.facts = facts
+	run = l.Tools.withoutOutput(ctx, run)
+	// The ledger states the host fault, and the row names it first as well.
+	run.facts = facts.Merge(run.facts)
+	msg := l.Tools.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, api.MessageOriginTool, &run)
 	msg.ToolResult.Invocation = receipt
-	return singleToolOutcome{toolName: tc.Name, toolMsg: msg, endTurn: fault}
+	return singleToolOutcome{
+		toolName: tc.Name, toolMsg: msg, endTurn: fault,
+		taskCommitted: run.startedWorker(tc.Name), planItemCompleted: run.captures.planItemCompleted,
+	}
 }
 
 // batchHostFault joins the host faults of a concurrent batch's results.

@@ -144,6 +144,12 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.ChangedFiles.Omitted += child.ChangedFiles.Omitted
 		o.truncateSourceContext()
 	}
+	for _, name := range child.changedDatabases {
+		o.changedDatabases = appendNew(o.changedDatabases, name)
+	}
+	for _, name := range child.recordsWritten {
+		o.recordsWritten = appendNew(o.recordsWritten, name)
+	}
 	o.SourceReads = append(o.SourceReads, child.SourceReads...)
 	for _, tag := range child.SourceDeliveries {
 		o.addSourceDelivery(tag)
@@ -209,6 +215,8 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.writtenSecrets = slices.Clone(o.writtenSecrets)
 	taken.ChangedFiles = o.ChangedFiles
 	o.ChangedFiles = ChangedFilesState{}
+	taken.changedDatabases, o.changedDatabases = o.changedDatabases, nil
+	taken.recordsWritten, o.recordsWritten = o.recordsWritten, nil
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.RecordDeliveries, o.RecordDeliveries = o.RecordDeliveries, RecordDeliveries{}
@@ -460,6 +468,23 @@ func (o *ToolInvocationOut) spillChangedFile(ctx context.Context, absPath string
 	if _, err := o.ChangedFiles.spool.WriteContext(ctx, append(encoded, '\n')); err != nil {
 		o.ChangedFiles.Incomplete = true
 	}
+}
+
+// RecordChangedDatabase names a database that the call changed.
+func (o *ToolInvocationOut) RecordChangedDatabase(name string) {
+	o.WithLock(func(o *ToolInvocationOut) { o.changedDatabases = appendNew(o.changedDatabases, name) })
+}
+
+// RecordWritten names a relation in which the call changed a record.
+func (o *ToolInvocationOut) RecordWritten(relation string) {
+	o.WithLock(func(o *ToolInvocationOut) { o.recordsWritten = appendNew(o.recordsWritten, relation) })
+}
+
+func appendNew(names []string, name string) []string {
+	if name == "" || slices.Contains(names, name) {
+		return names
+	}
+	return append(names, name)
 }
 
 // NoteFilesChanged states that the call changed a file beyond the chat's scratch folder.

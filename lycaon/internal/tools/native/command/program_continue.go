@@ -85,7 +85,7 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 		})
 		cwdDisplay := e.paths.Cwd().DisplayPath
 		if abs := e.paths.Cwd().Abs; abs != "" {
-			cwdDisplay = commandDirDisplay(run.tc, abs)
+			cwdDisplay = run.tc.PathDisplay(abs)
 		}
 		return registry.StartProgram(ctx, bgprocess.ProgramJobSpec{
 			SessionID: session, RootSessionID: run.tc.ChatSessionID(),

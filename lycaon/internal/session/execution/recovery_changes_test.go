@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -47,6 +48,7 @@ func (savedChanges) InterruptedChanges(_ context.Context, tool, _, _ string) (*t
 func TestSavedChangesDoNotHideWhatBecameOfTheCall(t *testing.T) {
 	hints, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "load refusal texts", err)
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	answers := map[string]string{}
 	for name, ran := range map[string]*bool{"result lost": new(true), "run unknown": nil} {
 		for _, calls := range []CallRecords{nil, savedChanges{}} {

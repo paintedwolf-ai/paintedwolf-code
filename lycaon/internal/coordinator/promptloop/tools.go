@@ -38,43 +38,6 @@ func warnLedgerUnwired() {
 	})
 }
 
-// toolCaptures holds per-invocation UI metadata.
-type toolCaptures struct {
-	programRefusal           *tools.ProgramRefusalVisibility
-	programProgressPublished bool
-	planItemCompleted        bool
-	sourceContext            *api.SourceContext
-	overlayPromotion         *api.OverlayPromotion
-	ownerRef                 string
-	fileEdits                []api.FileEditSnapshot
-	fileEditsOmitted         int
-	filesChanged             bool
-	visual                   *tools.VisualCapture
-	externalAccess           *api.ExternalAccess
-	displaySubject           string
-	skill                    *api.SkillActivation
-	process                  *api.ToolProcessHandle
-	verdict                  *api.VerdictOutcome
-	commandProgram           *api.CommandProgramReceipt
-	pythonReceiptID          string
-	commandStarted           bool
-	sourceDeliveries         []tools.SourceDeliveryTag
-	shownEnds                []api.ShownEnd
-	loss                     api.ResultLoss
-	sourceRun                *tools.SourceRunCapture
-	listener                 *api.LoopbackListenerFact
-	cardFacts                []api.ActionFact
-	dispatch                 *api.WorkerDispatch
-	instruction              *api.WorkerInstructReceipt
-	workerReport             *api.WorkerReportAcceptance
-	completion               *api.ToolCompletion
-	// retrievedFrom is the handler-observed retrieval host.
-	retrievedFrom string
-	mcpEvidence   *evidence.MCPContent
-	// sourceReads is the project text the handler returned.
-	sourceReads []agentpresence.Read
-}
-
 // toolResultProjection keeps result facts separate from display text.
 type toolResultProjection struct {
 	reject  *toolrejection.ToolReject
@@ -109,36 +72,7 @@ type toolInvocation struct {
 	sourceRootDigest string
 }
 
-// [OAR-OPS-6] Parallel captures cannot deliver content withheld by policy.
-func (t *toolInvocation) replaceContent(content string) {
-	t.content = content
-	t.facts.HostNote = ""
-	t.facts.ContentReplaced = true
-	t.captures = toolCaptures{filesChanged: t.captures.filesChanged}
-	for i := range t.facts.Feedback {
-		t.facts.Feedback[i].Details = nil
-	}
-	if t.failure != nil {
-		t.failure.Details = nil
-	}
-}
-
 func (t toolInvocation) succeeded() bool { return t.facts.Succeeded() }
-
-// refusedBy replaces this result with a host refusal of it.
-func (t toolInvocation) refusedBy(reject *guidance.Refusal) toolInvocation {
-	if reject == nil {
-		return t
-	}
-	t.content = reject.Body
-	t.captures.mcpEvidence = nil
-	t.captures.loss = api.ResultWithheld
-	t.facts.HostNote = ""
-	// The final refusal selects the card; earlier observations remain attached.
-	t.facts = reject.Facts.Merge(t.facts)
-	t.reject = reject
-	return t
-}
 
 // asReject returns the settled refusal body and facts.
 func (t toolInvocation) asReject() *guidance.Refusal {
@@ -375,8 +309,10 @@ func (l *toolInvocations) executeToolCall(
 
 func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session, run completedToolRun) (result toolInvocation) {
 	ownerInvoked := run.toolCtx.Effects.Out != nil && run.toolCtx.Effects.Out.OwnerInvoked
-	captures := toolCapturesFrom(run.toolCtx.Effects.Out)
+	captures := toolCapturesFrom(run.toolCtx)
+	deliveryRefused := false
 	if out := run.toolCtx.Effects.Out; run.runErr == nil && out != nil && out.CommandDeliveryReject != nil {
+		deliveryRefused = true
 		reject := out.CommandDeliveryReject
 		run.runErr = l.toolReject(reject.Code, reject.Data).WithCause(reject)
 	}
@@ -403,15 +339,16 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 				result.content, result.facts = content, facts
 			}
 			if result.facts.ContentReplaced {
-				result.replaceContent(result.content)
+				result.withholdContent(result.content)
 			}
 			if run.runErr == nil && result.facts.Succeeded() {
 				renewsRepetition := run.advancesRepetitionContext() || strings.EqualFold(strings.TrimSpace(run.call.Name), toolcontract.ToolTerminalSend)
 				_ = l.Nudges.recordDoomLoopAttempt(ctx, run.sessionID, run.responseID, run.call.Name, run.call.Args, nil, renewsRepetition)
 			}
 		}
-		if result.interruption != nil && (result.reject != nil || result.facts.ContentReplaced || result.facts.Resolution() == api.ToolResultOutcomeRejected) {
-			result = l.interruptedWithoutOutput(result)
+		cutOffAndRefused := result.interruption != nil && (result.reject != nil || result.facts.Resolution() == api.ToolResultOutcomeRejected)
+		if deliveryRefused || result.facts.ContentReplaced || cutOffAndRefused {
+			result = l.withoutOutput(ctx, result)
 		}
 		observability.LogToolInvocation(observability.ToolInvocationCapture{
 			SessionID: run.sessionID, Tool: run.call.Name, Profile: run.toolCtx.Identity.Agent,
@@ -465,33 +402,6 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 		receipt:  run.receipt,
 		contract: run.contract,
 		captures: captures,
-	}
-}
-
-func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
-	if out == nil {
-		return toolCaptures{}
-	}
-	return toolCaptures{
-		programRefusal:           out.ProgramRefusal,
-		programProgressPublished: out.ProgramProgressPublished(),
-		planItemCompleted:        out.PlanItemCompleted(),
-		workerReport:             out.WorkerReport,
-		displaySubject:           out.DisplaySubject,
-		overlayPromotion:         out.OverlayPromotion,
-		sourceContext:            out.SourceContext,
-		ownerRef:                 out.OwnerRef, fileEdits: out.FileEdits, fileEditsOmitted: out.FileEditsOmitted, filesChanged: out.FilesChanged(), visual: out.Visual,
-		externalAccess: out.ExternalAccess,
-		skill:          out.Skill, process: out.Process, verdict: out.Verdict,
-		commandProgram: out.CommandProgram, pythonReceiptID: out.PythonReceiptID, commandStarted: out.CommandStarted,
-		sourceDeliveries: append([]tools.SourceDeliveryTag(nil), out.SourceDeliveries...),
-		shownEnds:        append([]api.ShownEnd(nil), out.ShownEnds...),
-		sourceRun:        out.SourceRun, dispatch: out.Dispatch, instruction: out.Instruction, completion: out.Completion,
-		listener:      out.Listener,
-		cardFacts:     append([]api.ActionFact(nil), out.CardFacts...),
-		retrievedFrom: out.Retrieval.Source,
-		mcpEvidence:   out.Retrieval.MCP,
-		sourceReads:   out.SourceReads,
 	}
 }
 

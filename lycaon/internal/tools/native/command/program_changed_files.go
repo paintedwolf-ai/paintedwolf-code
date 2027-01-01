@@ -130,7 +130,7 @@ func writeChangedFiles(ctx context.Context, tc tools.ToolContext, prefix []strin
 	if !spilled {
 		return nil
 	}
-	_, err := dedupSpilledChangedFiles(ctx, tc.Effects.Out.WalkSpilledChangedFiles, func(absPath string) string { return commandDirDisplay(tc, absPath) }, seen, line)
+	_, err := dedupSpilledChangedFiles(ctx, tc.Effects.Out.WalkSpilledChangedFiles, tc.PathDisplay, seen, line)
 	return err
 }
 
@@ -176,7 +176,7 @@ func snapshotChangedFiles(tc tools.ToolContext) (effects []string, preOmitted in
 	seen := make(map[string]struct{}, len(raw))
 	out := make([]string, 0, len(raw))
 	for _, absPath := range raw {
-		display := commandDirDisplay(tc, absPath)
+		display := tc.PathDisplay(absPath)
 		if display == "" {
 			continue
 		}

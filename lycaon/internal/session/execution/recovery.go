@@ -271,18 +271,15 @@ func (m *Recovery) completedResult(ctx context.Context, sessionID string, rec ap
 	return guidance.ComposeToolResult(content, guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeCompleted}), nil
 }
 
-// shownChanges bounds the names a missing result lists.
-const shownChanges = 20
-
 func (c CompletedCall) facts(rec api.InvocationReceipt) map[string]any {
-	shown := c.Changed[:min(len(c.Changed), shownChanges)]
+	shown, more := guidance.ShownNames(c.Changed)
 	return map[string]any{
 		"read_only": rec.Lifecycle == toolcontract.LifecycleReadOnly.String(),
 		// An accepted report is kept in the result alone.
 		"report_lost":  rec.Tool == toolcontract.ToolCompleteLeg,
 		"worker":       c.Worker,
 		"changed":      shown,
-		"changed_more": len(c.Changed) - len(shown),
+		"changed_more": more,
 	}
 }
 

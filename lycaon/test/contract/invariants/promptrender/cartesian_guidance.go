@@ -3,6 +3,7 @@ package promptrender
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/catalogview"
@@ -502,6 +503,12 @@ func renderStructuralGuidanceVariants(
 			data map[string]any
 		}{"utility/call-result-missing", data})
 	}
+	for _, data := range callRecordStates() {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{"utility/call-record", data})
+	}
 	for _, user := range []bool{false, true} {
 		cases = append(cases, struct {
 			ref  string
@@ -544,6 +551,47 @@ func missingResultStates() []map[string]any {
 		state(false, false, "", []string{"main.go"}, 0),
 		state(false, false, "", []string{"main.go", "data.db"}, 7),
 	}
+}
+
+// callRecordStates are the calls whose output was refused: each thing a call can
+// have done on its own, and all of them together, for a call that ended and for
+// one that was cut off.
+func callRecordStates() []map[string]any {
+	facts := []map[string]any{
+		{"changed": []string{"main.go"}},
+		{"changed": []string{"main.go", "data.db"}, "changed_more": 7},
+		{"changed_unnamed": true},
+		{"records": []string{"plan"}},
+		{"records": []string{"plan", "findings"}},
+		{"notices": []string{"plan 3: another change came first."}},
+		{"exited": true, "exit_status": 0},
+		{"exited": true, "exit_status": 2},
+		{"running": "shell-1"},
+		{"ended": "shell-1"},
+		{"jobs": []string{"job-1"}},
+		{"jobs": []string{"job-1", "job-2"}},
+		{"worker": "path-explorer-1"},
+		{"instruction": "queued"},
+		{"step_done": true},
+		{"verdict": "approve"},
+		{"report_accepted": true},
+		{"operation": "overlay_promotion", "state": "promoted"},
+	}
+	all := map[string]any{}
+	for _, fact := range facts {
+		maps.Copy(all, fact)
+	}
+	delete(all, "changed_unnamed")
+	delete(all, "ended")
+	var states []map[string]any
+	for _, fact := range append(facts, all) {
+		for _, interrupted := range []bool{false, true} {
+			state := maps.Clone(fact)
+			state["interrupted"] = interrupted
+			states = append(states, state)
+		}
+	}
+	return states
 }
 
 func renderZeroToolUtilityPrompts(

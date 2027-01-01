@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -26,7 +27,12 @@ func (l *toolInvocations) refuseOutputDelivery(ctx context.Context, sess *api.Se
 		data["execution_failure_class"] = run.failure.Class
 	}
 	run.failure = rejectionFailure(code.String(), api.FailureClassOwnerError, invocationFailureOwner(run.contract, run.captures), data)
-	return run.refusedBy(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, code, data))
+	reject := l.rejectToolOccurrence(ctx, sess, tc, toolCtx, code, data)
+	run.content, run.reject = reject.Body, reject
+	run.facts.HostNote = ""
+	// The final refusal selects the card; earlier observations remain attached.
+	run.facts = reject.Facts.Merge(run.facts)
+	return l.withoutOutput(ctx, run)
 }
 
 // noteInterruption records that the call was cut off. A nil ran means that the
@@ -44,22 +50,39 @@ func (t toolInvocation) interruptedFailure() *api.InvocationFailure {
 	}
 }
 
-// outputRefused reports whether a cut-off call's content is the host's alone.
-func (t toolInvocation) outputRefused() bool {
-	return t.interruption != nil && t.captures.loss == api.ResultWithheld
+// outputRefused reports whether the result's content is the host's alone.
+func (t toolInvocation) outputRefused() bool { return t.captures.loss == api.ResultWithheld }
+
+// withholdContent replaces content that policy does not let through.
+// [OAR-OPS-6] Nothing captured beside that content may carry its text.
+func (t *toolInvocation) withholdContent(content string) {
+	t.content = content
+	t.facts.HostNote = ""
+	t.facts.ContentReplaced = true
+	t.captures.callRecord = t.captures.withoutText()
+	for i := range t.facts.Feedback {
+		t.facts.Feedback[i].Details = nil
+	}
+	if t.failure != nil {
+		t.failure.Details = nil
+	}
 }
 
-// interruptedWithoutOutput keeps a cut-off call an interruption after the host
-// refused or replaced its output: what may have changed comes first, then what
-// the host said about the output.
-func (l *toolInvocations) interruptedWithoutOutput(run toolInvocation) toolInvocation {
-	code := policycode.ToolOwnerInterrupted
-	run.content = strings.TrimSpace(l.toolReject(code, run.interruption).Body + "\n\n" + run.content)
-	aboutOutput := run.facts
-	aboutOutput.Outcome = ""
-	run.facts = guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithFeedback(code, run.interruption, nil).Merge(aboutOutput)
-	run.failure, run.reject = run.interruptedFailure(), nil
-	run.captures.loss = api.ResultWithheld
-	run.captures.mcpEvidence, run.captures.sourceDeliveries, run.captures.shownEnds, run.captures.sourceReads = nil, nil, nil, nil
+// withoutOutput is how every result loses its output. The content is what the
+// host says about that output. What the call did stays on the result and in its
+// text, and a call that was cut off stays an interruption.
+func (l *toolInvocations) withoutOutput(ctx context.Context, run toolInvocation) toolInvocation {
+	run.captures.returnedOutput = returnedOutput{loss: api.ResultWithheld}
+	parts := []string{run.content, l.callRecordText(ctx, run)}
+	if run.interruption != nil {
+		code := policycode.ToolOwnerInterrupted
+		parts = slices.Insert(parts, 0, l.toolReject(code, run.interruption).Body)
+		aboutOutput := run.facts
+		aboutOutput.Outcome = ""
+		run.facts = guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithFeedback(code, run.interruption, nil).Merge(aboutOutput)
+		run.failure, run.reject = run.interruptedFailure(), nil
+	}
+	parts = slices.DeleteFunc(parts, func(part string) bool { return strings.TrimSpace(part) == "" })
+	run.content = strings.Join(parts, "\n\n")
 	return run
 }

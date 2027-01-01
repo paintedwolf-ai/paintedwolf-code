@@ -2,6 +2,8 @@ package promptloop_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -23,11 +26,22 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Whether a call ran is one fact and whether its output may be delivered is
-// another: a call that was cut off settles as interrupted whatever becomes of
-// its output, and its answer states both.
-func TestRefusedOutputLeavesAnInterruptedCallInterrupted(t *testing.T) {
-	const partial = "partial-output-line"
+// Whether a call ran and what it did is one thing and whether its output may be
+// delivered is another: a call that was cut off settles as interrupted whatever
+// becomes of its output, and the row and the answer keep what every call did.
+func TestRefusedOutputKeepsWhatTheCallDid(t *testing.T) {
+	const partial, process = "partial-output-line", "shell-7"
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
+	tooLarge := strings.Repeat(partial+"\n", 2000)
+	unusableStore := func(deps *promptloop.PromptLoopDeps) {
+		deps.Context.Limits = func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			limits := settings.DefaultSessionLimits()
+			limits.MaxIterations, limits.MaxToolResultBytes = 2, 16<<10
+			return limits, nil
+		}
+		deps.Tools.DataDir = filepath.Join(t.TempDir(), "file")
+		testutil.FailErr(t, "occupy the output folder", os.WriteFile(deps.Tools.DataDir, nil, 0o600))
+	}
 	refusal := func() *guidance.Refusal {
 		return guidance.NewRefusal(policycode.ToolArgsInvalid, "the output was withheld")
 	}
@@ -36,47 +50,48 @@ func TestRefusedOutputLeavesAnInterruptedCallInterrupted(t *testing.T) {
 			ID: "program", ParentReceiptID: tc.Invocation.ID, State: api.CommandProgramStateInterrupted, StopCode: policycode.ToolOwnerInterrupted.String(),
 		}
 	}
+	ranCommand := func(tc tools.ToolContext) {
+		tc.Effects.Out.CommandProgram = &api.CommandProgramReceipt{
+			ID: "program", ParentReceiptID: tc.Invocation.ID, State: api.CommandProgramStateCompleted, StatusCode: new(4711),
+		}
+	}
+	unscreened := func(command func(tools.ToolContext)) func(tools.ToolContext) {
+		return func(tc tools.ToolContext) {
+			command(tc)
+			tc.Effects.Out.CommandDeliveryReject = &toolrejection.ToolReject{Code: policycode.CommandOutputScreenLimit, Data: map[string]any{"maximum": 8}}
+		}
+	}
+	contentPolicy := func(deps *promptloop.PromptLoopDeps) {
+		deps.Closeout.EvaluateContentAnchor = func(_ context.Context, _ *api.Session, anchor string, _ oar.ContentObservation, _ string, _ map[string]any) (*guidance.Refusal, bool) {
+			return refusal(), anchor == oar.AnchorContentToolResult
+		}
+	}
+	toolPolicy := func(deps *promptloop.PromptLoopDeps) {
+		deps.Tools.EnrichToolOutput = func(context.Context, *api.Session, string, map[string]any, string, guidance.ToolResultFacts, *api.ToolCompletion, int) (string, guidance.ToolResultFacts) {
+			facts := refusal().Facts.WithOutcome(api.ToolResultOutcomeRejected)
+			facts.ContentReplaced = true
+			return refusal().Body, facts
+		}
+	}
 	for _, way := range []struct {
-		name   string
-		output string
-		err    error
-		work   func(tools.ToolContext)
-		deps   func(*promptloop.PromptLoopDeps)
-		reason policycode.Code
+		name string
+		// completed is a call that ran to its end rather than one that was cut off.
+		completed bool
+		output    string
+		err       error
+		work      func(tools.ToolContext)
+		deps      func(*promptloop.PromptLoopDeps)
+		reason    policycode.Code
 	}{
-		{
-			name: "output too large to keep", output: strings.Repeat(partial+"\n", settings.DefaultSessionLimits().MaxToolResultBytes/len(partial)+1),
-			err: context.Canceled, reason: policycode.ToolOutputSpillUnavailable,
-		},
-		{
-			name: "stopped command's output too large to keep", output: strings.Repeat(partial+"\n", settings.DefaultSessionLimits().MaxToolResultBytes/len(partial)+1),
-			work: stoppedCommand, reason: policycode.ToolOutputSpillUnavailable,
-		},
-		{
-			name: "content policy blocks the output", output: partial, err: context.Canceled, reason: policycode.ToolArgsInvalid,
-			deps: func(deps *promptloop.PromptLoopDeps) {
-				deps.Closeout.EvaluateContentAnchor = func(_ context.Context, _ *api.Session, anchor string, _ oar.ContentObservation, _ string, _ map[string]any) (*guidance.Refusal, bool) {
-					return refusal(), anchor == oar.AnchorContentToolResult
-				}
-			},
-		},
-		{
-			name: "tool policy replaces the output", output: partial, err: context.Canceled, reason: policycode.ToolArgsInvalid,
-			deps: func(deps *promptloop.PromptLoopDeps) {
-				deps.Tools.EnrichToolOutput = func(context.Context, *api.Session, string, map[string]any, string, guidance.ToolResultFacts, *api.ToolCompletion, int) (string, guidance.ToolResultFacts) {
-					facts := refusal().Facts.WithOutcome(api.ToolResultOutcomeRejected)
-					facts.ContentReplaced = true
-					return refusal().Body, facts
-				}
-			},
-		},
-		{
-			name: "stopped command's output could not be screened", reason: policycode.CommandOutputScreenLimit,
-			work: func(tc tools.ToolContext) {
-				stoppedCommand(tc)
-				tc.Effects.Out.CommandDeliveryReject = &toolrejection.ToolReject{Code: policycode.CommandOutputScreenLimit, Data: map[string]any{"maximum": 8}}
-			},
-		},
+		{name: "output too large to keep", output: tooLarge, err: context.Canceled, deps: unusableStore, reason: policycode.ToolOutputSpillUnavailable},
+		{name: "stopped command's output too large to keep", output: tooLarge, work: stoppedCommand, deps: unusableStore, reason: policycode.ToolOutputSpillUnavailable},
+		{name: "content policy blocks the output", output: partial, err: context.Canceled, deps: contentPolicy, reason: policycode.ToolArgsInvalid},
+		{name: "tool policy replaces the output", output: partial, err: context.Canceled, deps: toolPolicy, reason: policycode.ToolArgsInvalid},
+		{name: "stopped command's output could not be screened", work: unscreened(stoppedCommand), reason: policycode.CommandOutputScreenLimit},
+		{name: "completed, output too large to keep", completed: true, output: tooLarge, work: ranCommand, deps: unusableStore, reason: policycode.ToolOutputSpillUnavailable},
+		{name: "completed, content policy blocks the output", completed: true, output: partial, work: ranCommand, deps: contentPolicy, reason: policycode.ToolArgsInvalid},
+		{name: "completed, tool policy replaces the output", completed: true, output: partial, work: ranCommand, deps: toolPolicy, reason: policycode.ToolArgsInvalid},
+		{name: "completed, output could not be screened", completed: true, work: unscreened(ranCommand), reason: policycode.CommandOutputScreenLimit},
 	} {
 		t.Run(way.name, func(t *testing.T) {
 			database := testdbfixture.Open(t, "interrupted-output.db")
@@ -86,7 +101,11 @@ func TestRefusedOutputLeavesAnInterruptedCallInterrupted(t *testing.T) {
 			testutil.FailErr(t, "create session", err)
 
 			reg := toolstest.NewRegistry()
-			testutil.FailErr(t, "register write", reg.Register("write", func(_ context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+			testutil.FailErr(t, "register write", reg.Register("write", func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+				tc.RecordChangedFile(ctx, filepath.Join(t.TempDir(), "notes.txt"))
+				tc.Effects.Out.RecordChangedDatabase("sales.db")
+				tc.Effects.Out.FileEdits = []api.FileEditSnapshot{{Path: "notes.txt", After: partial}}
+				tc.Effects.Out.Process = &api.ToolProcessHandle{Handle: process, Running: true}
 				if way.work != nil {
 					way.work(tc)
 				}
@@ -113,31 +132,45 @@ func TestRefusedOutputLeavesAnInterruptedCallInterrupted(t *testing.T) {
 				t.Fatalf("receipts = %d, want 1", len(receipts))
 			}
 			rec := receipts[0]
-			if rec.Status != api.InvocationStatusInterrupted || rec.Invoked != nil || rec.Failure == nil ||
+			result := onlyToolResult(t, sessions, sess.ID)
+			first := policycode.ToolOwnerInterrupted
+			if way.completed {
+				first = way.reason
+				if rec.Status != api.InvocationStatusRejected || !rec.WasInvoked() || result.Outcome != api.ToolResultOutcomeRejected {
+					t.Fatalf("receipt = %+v, result = %s, want the output refused and the call run", rec, result.Outcome)
+				}
+				if result.CommandProgram == nil || result.CommandProgram.StatusCode == nil || !strings.Contains(result.Content, "4711") {
+					t.Fatalf("the exit status is lost: %+v\n%s", result.CommandProgram, result.Content)
+				}
+			} else if rec.Status != api.InvocationStatusInterrupted || rec.Invoked != nil || rec.Failure == nil ||
 				rec.Failure.Code != policycode.ToolOwnerInterrupted.String() || rec.Failure.Retryable {
 				t.Fatalf("receipt = %+v (failure %+v), want interrupted with the run unknown", rec, rec.Failure)
+			} else if result.Outcome != api.ToolResultOutcomeError || len(result.Feedback) == 0 || result.Feedback[0].Details["call_run_unknown"] != true {
+				t.Fatalf("result = %s %+v, want an interruption with the run unknown", result.Outcome, result.Feedback)
 			}
-			result := onlyToolResult(t, sessions, sess.ID)
-			if result.Outcome != api.ToolResultOutcomeError || result.PrimaryCode() != policycode.ToolOwnerInterrupted.String() {
-				t.Fatalf("result = %s %v, want the interruption first", result.Outcome, result.Codes)
+			if result.PrimaryCode() != first.String() {
+				t.Fatalf("codes = %v, want %s first", result.Codes, first)
+			}
+			if result.FilesChanged == nil || !*result.FilesChanged || result.Process == nil || result.Process.Handle != process {
+				t.Fatalf("the row lost what the call did: files changed %v, process %+v", result.FilesChanged, result.Process)
 			}
 			if !slices.Contains(result.Codes, way.reason.String()) {
-				t.Fatalf("codes = %v, want %s beside the interruption", result.Codes, way.reason)
+				t.Fatalf("codes = %v, want %s in the answer", result.Codes, way.reason)
 			}
 			said := way.reason.String()
 			if way.reason == policycode.ToolArgsInvalid {
 				said = refusal().Body
+				if len(result.FileEdits) != 0 {
+					t.Fatalf("policy withheld the output and the row still carries text: %+v", result.FileEdits)
+				}
 			}
-			for _, want := range []string{policycode.ToolOwnerInterrupted.String(), said} {
+			for _, want := range []string{said, "notes.txt", "sales.db", process} {
 				if !strings.Contains(result.Content, want) {
 					t.Fatalf("the answer lacks %q:\n%s", want, result.Content)
 				}
 			}
 			if strings.Contains(result.Content, partial) {
 				t.Fatalf("refused output was delivered: %.200s", result.Content)
-			}
-			if len(result.Feedback) == 0 || result.Feedback[0].Details["call_run_unknown"] != true {
-				t.Fatalf("feedback = %+v, want the run unknown", result.Feedback)
 			}
 		})
 	}

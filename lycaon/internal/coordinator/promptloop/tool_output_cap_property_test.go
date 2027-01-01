@@ -500,13 +500,13 @@ func TestCommandResultProjectedWireFitConverges(t *testing.T) {
 		run := toolInvocation{
 			content: string(payload),
 			facts:   guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeCompleted},
-			captures: toolCaptures{
+			captures: toolCaptures{callRecord: callRecord{
 				commandProgram: &api.CommandProgramReceipt{
 					ID:         "prog-utf8-fit",
 					State:      "completed",
 					StatusCode: &statusZero,
 				},
-			},
+			}},
 		}
 		_, refused := loop.Batch.fitToolOutputToProjectedWire(
 			t.Context(), sess, sess.ID, tc, "asst-cmd-fit", api.MessageOriginTool, tools.ToolContext{}, settings.SessionLimits{MaxToolResultBytes: capBytes, MaxToolSpillBytes: capPropertySpillBytes}, &run,

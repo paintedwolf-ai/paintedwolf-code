@@ -31,6 +31,7 @@ templates:
   enrich/progress-receipt: structural_guidance
   reject/_reject: structural_guidance
   reject/spec-posture-block: structural_guidance
+  utility/call-record: structural_guidance
   utility/call-result-missing: structural_guidance
   utility/catalog-discovery: structural_guidance
   utility/command-result-missing: structural_guidance

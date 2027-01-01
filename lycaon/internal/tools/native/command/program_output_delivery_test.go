@@ -44,6 +44,31 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
+// resolvedTempDir returns a temp directory with symlinks resolved, so root
+// matching compares the same spelling the host canonicalizes to.
+func resolvedTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve temp dir", err)
+	return dir
+}
+
+func dirDisplayContext(t *testing.T) (tools.ToolContext, string, string, string, string) {
+	t.Helper()
+	app, lib, scratch, output := resolvedTempDir(t), resolvedTempDir(t), resolvedTempDir(t), resolvedTempDir(t)
+	tctx := tools.ToolContext{
+		Source: tools.InvocationSource{
+			Roots: []projectroot.RootRef{
+				{ID: "app", Label: "app", Path: app, IsPrimary: true},
+				{ID: "lib", Label: "lib", Path: lib},
+			},
+			ActiveRootID: "app",
+		},
+		Host: tools.InvocationHost{SessionScratchDir: scratch, SessionOutputDir: output},
+	}
+	return tctx, app, lib, scratch, output
+}
+
 func TestCommandOutputBudgetAndStreamSplitting(t *testing.T) {
 	if got := CommandOutputBudget(0); got != 64<<10 {
 		t.Fatalf("0 token budget = %d, want %d", got, 64<<10)

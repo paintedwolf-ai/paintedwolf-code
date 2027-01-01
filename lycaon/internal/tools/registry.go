@@ -107,6 +107,10 @@ type ToolInvocationOut struct {
 	// capped in memory at MaxChangedFiles with overflow spilled to an anonymous spool.
 	ChangedFiles ChangedFilesState
 	filesChanged bool
+	// changedDatabases and recordsWritten name the databases the call changed and
+	// the relations it wrote records in.
+	changedDatabases []string
+	recordsWritten   []string
 	// OwnerInvoked is set at the handler boundary.
 	OwnerInvoked bool
 	// OwnerRef identifies a concrete resource of the selected subsystem.

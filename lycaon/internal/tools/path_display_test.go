@@ -1,4 +1,4 @@
-package command
+package tools_test
 
 import (
 	"path/filepath"
@@ -34,7 +34,7 @@ func dirDisplayContext(t *testing.T) (tools.ToolContext, string, string, string,
 	return tctx, app, lib, scratch, output
 }
 
-func TestCommandDirDisplayUsesSessionFolderSpellings(t *testing.T) {
+func TestPathDisplayUsesSessionFolderSpellings(t *testing.T) {
 	tctx, app, lib, scratch, output := dirDisplayContext(t)
 	outside := resolvedTempDir(t)
 	for _, tc := range []struct {
@@ -51,23 +51,17 @@ func TestCommandDirDisplayUsesSessionFolderSpellings(t *testing.T) {
 		{"outside every folder", outside, outside},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := commandDirDisplay(tctx, tc.dir); got != tc.want {
-				t.Fatalf("commandDirDisplay(%q) = %q, want %q", tc.dir, got, tc.want)
+			if got := tctx.PathDisplay(tc.dir); got != tc.want {
+				t.Fatalf("PathDisplay(%q) = %q, want %q", tc.dir, got, tc.want)
 			}
 		})
 	}
 }
 
-func TestSessionAreaDisplayIgnoresUnsetAreas(t *testing.T) {
+func TestPathDisplayIgnoresUnsetAreas(t *testing.T) {
 	tctx, app, _, _, _ := dirDisplayContext(t)
-	if got := sessionAreaDisplay(tctx, app); got != "" {
-		t.Fatalf("attached folder as session area = %q, want empty", got)
-	}
 	tctx.Host = tools.InvocationHost{}
-	if got := sessionAreaDisplay(tctx, app); got != "" {
-		t.Fatalf("no session areas = %q, want empty", got)
-	}
-	if got := sessionAreaDisplay(tctx, ""); got != "" {
-		t.Fatalf("empty dir = %q, want empty", got)
+	if got := tctx.PathDisplay(filepath.Join(app, "src")); got != "src" {
+		t.Fatalf("no session areas = %q, want src", got)
 	}
 }

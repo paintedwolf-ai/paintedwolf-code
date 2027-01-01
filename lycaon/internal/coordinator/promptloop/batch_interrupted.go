@@ -233,7 +233,7 @@ func (l *toolBatch) settleRejectedInvocation(
 	}
 	settled, err := l.Tools.settleInvocation(ctx, run, api.InvocationStatusRejected, "rejection", run.facts.PrimaryCode().String(), run.captures.ownerRef)
 	if err != nil {
-		return l.settlementHostFault(tc, assistantMessageID, run, err)
+		return l.settlementHostFault(ctx, sess, sessionID, tc, assistantMessageID, run, err)
 	}
 	return l.settleRejectedToolCall(ctx, sess, sessionID, tc, assistantMessageID, settled)
 }
@@ -265,21 +265,34 @@ func (l *toolBatch) settleRejectedToolCall(
 	if l.Projection.Deps.OnToolReject != nil {
 		l.Projection.Deps.OnToolReject(ctx, sessionID, tc.ID, rejectCode.String(), run.content+run.facts.HostNote, run.facts)
 	}
-	out := singleToolOutcome{
+	out := l.rejectedOutcome(ctx, sess, sessionID, tc, assistantMessageID, run)
+	out.breakToolLoop = advance
+	return out
+}
+
+// rejectedOutcome builds the row of a refused result. The call may have run, so
+// the row and the turn keep what it did.
+func (l *toolBatch) rejectedOutcome(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID string,
+	tc api.ToolCall,
+	assistantMessageID string,
+	run toolInvocation,
+) singleToolOutcome {
+	run.facts = run.facts.WithOutcome(api.ToolResultOutcomeRejected)
+	msg := l.Tools.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, api.MessageOriginTool, &run)
+	if msg.ToolResult != nil {
+		msg.ToolResult.Invocation = run.receipt
+	}
+	return singleToolOutcome{
 		toolName:          tc.Name,
-		toolMsg:           l.Tools.toolRejectMessage(tc.Name, tc.ID, assistantMessageID, tc.Args, run.asReject()),
+		toolMsg:           msg,
 		presentation:      run.presentation(api.MessageOriginTool, tc.Name),
-		breakToolLoop:     advance,
+		completion:        run.captures.completion,
+		taskCommitted:     run.startedWorker(tc.Name),
 		planItemCompleted: run.captures.planItemCompleted,
 	}
-	if run.captures.commandProgram != nil {
-		run.facts = run.facts.WithOutcome(api.ToolResultOutcomeRejected)
-		out.toolMsg = l.Tools.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, api.MessageOriginTool, &run)
-	}
-	if out.toolMsg.ToolResult != nil {
-		out.toolMsg.ToolResult.Invocation = run.receipt
-	}
-	return out
 }
 
 // rejectForCallError projects pre-invocation errors as refusals.
