@@ -207,6 +207,7 @@ func superviseCommand(cmd *exec.Cmd, cleanup func(), priority ProcessPriority) (
 	}
 	cmd.Args = append([]string{self, supervisorCommand, layout, string(priority), cmd.Path}, cmd.Args...)
 	cmd.Path = self
+	cmd.Env = helperprocess.Environment(cmd.Env)
 	// Under the protected launch nothing the engine starts executes inside
 	// the protected namespace, whose processes may execute only the
 	// generation and the administrator's executables: every supervisor,
