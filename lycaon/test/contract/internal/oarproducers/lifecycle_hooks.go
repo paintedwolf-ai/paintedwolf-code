@@ -367,7 +367,11 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 				for _, state := range []struct {
 					running bool
 					handle  string
-				}{{true, runningJob}, {true, ""}, {false, ""}} {
+					refused string
+				}{
+					{true, runningJob, ""}, {true, "", ""}, {true, runningJob, "failed"}, {true, "", "failed"},
+					{false, "", ""}, {false, "", "failed"}, {false, "", "stopped"},
+				} {
 					running := state.running
 					if rIdx > 0 && !running && idx > 3 && !cell.IsBoundary {
 						continue
@@ -379,13 +383,16 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 					_ = h.takeAdvisories()
 					facts := guidance.ToolResultFacts{
 						Confine: confine.Observation{
-							Applied: true, Running: running, RunningHandle: state.handle, FailedStages: []string{"run"},
+							Applied: true, Running: running, RunningHandle: state.handle,
 							Refusals: confine.SandboxRefusals{Refusals: refs},
 						},
 					}
+					if len(refs) > 0 {
+						endRefusedProgram(&facts.Confine, state.refused)
+					}
 					_, _ = h.Policy.AfterTool(cctx, sess, toolName, map[string]any{"command": "run"}, "ok", 1, facts)
 					h.EvalCount++
-					h.drainAdvisoriesTo(&out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/confine[%d,run=%t,job=%s]", rIdx, running, state.handle), cell, hasCapRunner)
+					h.drainAdvisoriesTo(&out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/confine[%d,run=%t,job=%s,refused program=%s]", rIdx, running, state.handle, state.refused), cell, hasCapRunner)
 					if running || toolName != "command" {
 						continue
 					}
@@ -418,6 +425,14 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 				})
 				h.EvalCount++
 				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/"+code.String(), cell, hasCmd)
+			}
+			for _, written := range []bool{false, true} {
+				_ = h.takeAdvisories()
+				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "viewer"}, "ok", 1, guidance.ToolResultFacts{}.WithFeedback(policycode.SnapshotProgramRunning, map[string]any{
+					"snapshot_program_running": true, "snapshot_written": written, "env_var": "APP_SNAPSHOT", "path": "/scratch/snapshot-1.png", "live_command_handles": []string{"cmd-1"},
+				}, nil))
+				h.EvalCount++
+				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/snapshot program running, written=%t", written), cell, hasCmd)
 			}
 			_ = h.takeAdvisories()
 			_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "ls"}, "ok", 4, guidance.ToolResultFacts{})

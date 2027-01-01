@@ -2700,6 +2700,16 @@
       "emit": "guard:sandbox_read_path",
       "summary": "{{ tool }} was not granted read access to {{ paintedwolf.path }}."
     },
+    "SANDBOX_REFUSED_PROGRAM_FAILED": {
+      "category": "informational",
+      "emit": "guard:sandbox",
+      "summary": "The command is still running. In it, {{ paintedwolf.refused_failed_commands }} failed after the sandbox refused {{ paintedwolf.refused_failed_operations }}."
+    },
+    "SANDBOX_REFUSED_PROGRAM_STOPPED": {
+      "category": "informational",
+      "emit": "guard:sandbox",
+      "summary": "{{ paintedwolf.refused_stopped_commands }} did not end by itself. While it ran, the sandbox refused {{ paintedwolf.refused_stopped_operations }}."
+    },
     "SANDBOX_SOCKET_PATH_CHANGED": {
       "branch_instruction": "Branch on Code; re-request after the socket path is stable",
       "category": "recoverable",
@@ -2768,17 +2778,17 @@
     "SANDBOX_TRY_CAPABILITIES": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "In `{{ tool }}`, {% if paintedwolf.refused_nested_sandbox_processes %}{{ paintedwolf.refused_nested_sandbox_processes }} tried to start its own sandbox inside the host sandbox (`forbidden-sandbox-reinit`), and {% endif %}the sandbox refused more than one capability{% if paintedwolf.process_running %} while the job runs{% endif %}."
+      "summary": "In `{{ tool }}`, {% if paintedwolf.refused_nested_sandbox_processes %}{{ paintedwolf.refused_nested_sandbox_processes }} tried to start its own sandbox inside the host sandbox (`forbidden-sandbox-reinit`), and {% endif %}the sandbox refused more than one capability."
     },
     "SANDBOX_TRY_CREDENTIAL_STORE": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "In `{{ tool }}`{% if paintedwolf.failed_stages %} ({{ paintedwolf.failed_stages }}){% endif %}, the sandbox refused access to the host OS credential store at {{ paintedwolf.refused_credential_store_paths }}{% if paintedwolf.process_running %} while the job runs{% endif %}."
+      "summary": "In `{{ tool }}`{% if paintedwolf.failed_stages %} ({{ paintedwolf.failed_stages }}){% endif %}, the sandbox refused access to the host OS credential store at {{ paintedwolf.refused_credential_store_paths }}."
     },
     "SANDBOX_TRY_HOST_EXECUTION": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "In `{{ tool }}`, {% if paintedwolf.refused_nested_sandbox_processes %}{{ paintedwolf.refused_nested_sandbox_processes }} tried to start its own sandbox inside the host sandbox (`forbidden-sandbox-reinit`){% if paintedwolf.unsandboxed_refusals %}, and the sandbox also refused {{ paintedwolf.unsandboxed_refusals }}{% endif %}{% else %}the sandbox refused {{ paintedwolf.unsandboxed_refusals }}{% endif %}{% if paintedwolf.process_running %}, and the job is still running{% endif %}."
+      "summary": "In `{{ tool }}`, {% if paintedwolf.refused_nested_sandbox_processes %}{{ paintedwolf.refused_nested_sandbox_processes }} tried to start its own sandbox inside the host sandbox (`forbidden-sandbox-reinit`){% if paintedwolf.unsandboxed_refusals %}, and the sandbox also refused {{ paintedwolf.unsandboxed_refusals }}{% endif %}{% else %}the sandbox refused {{ paintedwolf.unsandboxed_refusals }}{% endif %}."
     },
     "SANDBOX_TRY_LOCAL_NETWORK": {
       "category": "recoverable",
@@ -2798,7 +2808,7 @@
     "SANDBOX_TRY_READ_PATH": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "In `{{ tool }}`, the sandbox refused reads of protected paths {{ paintedwolf.refused_read_paths }}{% if paintedwolf.process_running %} while the job runs{% endif %}."
+      "summary": "In `{{ tool }}`, the sandbox refused reads of protected paths {{ paintedwolf.refused_read_paths }}."
     },
     "SANDBOX_TRY_SOCKET_PATH": {
       "category": "recoverable",
@@ -2808,7 +2818,7 @@
     "SANDBOX_TRY_WRITE_ROOT": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "In `{{ tool }}`, the sandbox refused writes to {{ paintedwolf.ordinary_write_paths }}{% if paintedwolf.process_running %} while the job runs{% endif %}."
+      "summary": "In `{{ tool }}`, the sandbox refused writes to {{ paintedwolf.ordinary_write_paths }}."
     },
     "SANDBOX_WORKTREE_BEHIND_INDEX": {
       "category": "recoverable",
@@ -3133,6 +3143,11 @@
       "category": "recoverable",
       "emit": "guard:command",
       "summary": "The expected snapshot{% if paintedwolf.path %} at {{ paintedwolf.path }}{% endif %} was unavailable after the command completed."
+    },
+    "SNAPSHOT_PROGRAM_RUNNING": {
+      "category": "informational",
+      "emit": "guard:snapshot_program_running",
+      "summary": "{% if paintedwolf.snapshot_written %}The program wrote to `{{ paintedwolf.path }}` but has not exited, so no snapshot is attached.{% else %}The program is running and has written no snapshot to `{{ paintedwolf.path }}`.{% endif %}"
     },
     "SOURCE_ANALYSIS_UNAVAILABLE": {
       "branch_instruction": "Keep completed results and account for the missing analysis explicitly",

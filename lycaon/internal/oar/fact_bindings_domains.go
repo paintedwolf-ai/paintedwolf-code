@@ -454,6 +454,7 @@ func groundingDomainBindings() []domainFactBinding {
 
 func executionDomainBindings() []domainFactBinding {
 	src := FactSource{Symbol: ExecutionSourceSymbol, Kind: SourceTypedEvent}
+	srcDeriv := FactSource{Symbol: ExecutionSourceSymbol, Kind: SourcePureDerivation}
 	return []domainFactBinding{
 		bindScalar(KeyConfineApplied, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Execution.ConfineApplied }),
@@ -469,6 +470,16 @@ func executionDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) []string { return strList(gc.Execution.FailedStages) }),
 		bindScalar(KeyProcessRunning, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Execution.ProcessRunning }),
+		bindScalar(KeyRefusedFailedCommands, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Execution.RefusedFailedCommands) }),
+		bindScalar(KeyRefusedFailedOperations, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Execution.RefusedFailedOperations) }),
+		bindScalar(KeyRefusedStoppedCommands, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Execution.RefusedStoppedCommands) }),
+		bindScalar(KeyRefusedStoppedOperations, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Execution.RefusedStoppedOperations) }),
+		bindScalar(KeySandboxAdviceApplies, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Execution.SandboxAdviceApplies() }),
 		bindScalar(KeySettledProcesses, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) int64 { return gc.Execution.SettledProcesses }),
 		bindScalar(KeySettledPrograms, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,

@@ -470,6 +470,8 @@ var (
 	SandboxPathTooLong                          = Code{"SANDBOX_PATH_TOO_LONG", api.ToolResultUiVisibilityBenign}
 	SandboxProjectFolderRefused                 = Code{"SANDBOX_PROJECT_FOLDER_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxReadPathDenied                       = Code{"SANDBOX_READ_PATH_DENIED", api.ToolResultUiVisibilityBenign}
+	SandboxRefusedProgramFailed                 = Code{"SANDBOX_REFUSED_PROGRAM_FAILED", api.ToolResultUiVisibilityBenign}
+	SandboxRefusedProgramStopped                = Code{"SANDBOX_REFUSED_PROGRAM_STOPPED", api.ToolResultUiVisibilityBenign}
 	SandboxSocketPathChanged                    = Code{"SANDBOX_SOCKET_PATH_CHANGED", api.ToolResultUiVisibilityBenign}
 	SandboxSocketPathDenied                     = Code{"SANDBOX_SOCKET_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	SandboxSocketPathInvalid                    = Code{"SANDBOX_SOCKET_PATH_INVALID", api.ToolResultUiVisibilityBenign}
@@ -545,6 +547,7 @@ var (
 	SkillTemplateInvalid                        = Code{"SKILL_TEMPLATE_INVALID", api.ToolResultUiVisibilityBenign}
 	SkillUnknown                                = Code{"SKILL_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	SnapshotFileNotProduced                     = Code{"SNAPSHOT_FILE_NOT_PRODUCED", api.ToolResultUiVisibilityBenign}
+	SnapshotProgramRunning                      = Code{"SNAPSHOT_PROGRAM_RUNNING", api.ToolResultUiVisibilityBenign}
 	SourceAnalysisUnavailable                   = Code{"SOURCE_ANALYSIS_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SourceEvidenceUnmetBeforeCloseout           = Code{"SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	SourceHistoryModeInvalid                    = Code{"SOURCE_HISTORY_MODE_INVALID", api.ToolResultUiVisibilityBenign}

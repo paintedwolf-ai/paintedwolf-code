@@ -49,6 +49,8 @@ type programPark struct {
 	threshold time.Duration
 	// parks carries the latest wait that should park the call.
 	parks chan *blockedWait
+	// wentOn hears that the program awaits something.
+	wentOn func()
 
 	mu        sync.Mutex
 	blocked   *blockedWait
@@ -80,6 +82,9 @@ func (p *programPark) Block(_ context.Context, state commandprogram.WaitState) (
 	}
 	p.considerLocked(blocked)
 	p.mu.Unlock()
+	if p.wentOn != nil {
+		p.wentOn()
+	}
 	return func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()

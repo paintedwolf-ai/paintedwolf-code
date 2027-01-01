@@ -111,12 +111,6 @@ func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 		}
 	}
 	r.publishTerminal(ctx, proc)
-	r.jobs.mu.Lock()
-	refused := len(proc.confinementLocked().Refusals().Refusals) > 0
-	r.jobs.mu.Unlock()
-	if running && refused {
-		r.refusalObserved(context.WithoutCancel(ctx), proc)
-	}
 	return refusal
 }
 
@@ -474,10 +468,12 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	stamped := confine.StampRefusal(originTool, sessionID, confinement.Boundary, confine.RefusalContext{
 		MediatedNetwork:        confinement.Network(),
 		RemotePackageExecution: confinement.Report.RemotePackageExecution,
+		CommandLine:            hostcmd.CommandLine(completion.Stages),
 		FailedStages:           hostcmd.FailedStages(completion.Stages, exitCode),
 		TerminationReason:      string(completion.TerminationReason),
 		Refusals:               confinement.SettledRefusals(ctx),
 		GitTransports:          confinement.GitTransports(),
+		Programs:               confinement.Programs(),
 	})
 	stamped.Observation = confinement.MergedObservation(stamped.Observation)
 	completion.BoundaryRefusal = string(stamped.Attribution)

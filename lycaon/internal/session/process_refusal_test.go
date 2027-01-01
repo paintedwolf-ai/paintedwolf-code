@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
@@ -63,8 +65,8 @@ func assertRefusalDigest(t *testing.T, handle, digest string) {
 	t.Helper()
 	for _, want := range []string{
 		"handle=" + handle, "tool=command", "command=vm start", "sandbox_refusals:",
-		"network-bind /tmp/user.sock (limactl) count=2 recovery=host_execution",
-		"file-write-create /outside/file (touch) count=1 recovery=write_root grant=/outside",
+		"network-bind /tmp/user.sock (limactl) count=2\n",
+		"file-write-create /outside/file (touch) count=1\n",
 		"sandbox_refusals_omitted=4", "sandbox_refusal_witness=incomplete",
 	} {
 		if !strings.Contains(digest, want) {
@@ -128,8 +130,8 @@ func TestRefusalDigestOmittedTotalsRespectLostFlagAndZeroCount(t *testing.T) {
 		bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 		t.Cleanup(func() { _ = bg.Lifecycle.Close(context.Background()) })
 		mgr.SetBackgroundRegistry(bg)
-		handle, lease, _ := startRefusalProgram(t, bg, sess.ID)
-		lease.setRefusals(obs.Refusals)
+		handle, job, _ := startRefusalProgram(t, bg, sess.ID)
+		job.refuseAll("vm", obs.Refusals)
 		loop := mgr.Coordinator.Runtime.CoordinatorLoop()
 		reports := make(chan anchor.Envelope, 1)
 		deps := mgr.Coordinator.Loop.Build()
@@ -185,8 +187,8 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	t.Cleanup(func() { _ = bg.Lifecycle.Close(context.Background()) })
 	mgr.SetBackgroundRegistry(bg)
-	handle, lease, _ := startRefusalProgram(t, bg, sess.ID)
-	lease.setRefusals(refusalObservation().Refusals)
+	handle, job, _ := startRefusalProgram(t, bg, sess.ID)
+	job.refuseAll("vm", refusalObservation().Refusals)
 	loop := mgr.Coordinator.Runtime.CoordinatorLoop()
 	reports := make(chan anchor.Envelope, 1)
 	deps := mgr.Coordinator.Loop.Build()
@@ -217,9 +219,8 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 		}
 		digest := env.CommandRefusal(ctx)
 		assertRefusalDigest(t, handle, digest)
-		assertJobControls(t, handle, policy.result, tools.ToolOffered(ctx, "command_output"), tools.ToolOffered(ctx, "command"))
-		unshown := fmt.Sprintf("unshown_refusals=%d", len(refusalObservation().Refusals.Refusals))
-		if !strings.Contains(digest, "state=running") || !strings.Contains(digest, unshown) {
+		assertJobControls(t, handle, policy.result, tools.ToolOffered(ctx, "command_output"), false)
+		if !strings.Contains(digest, "state=running") || !policy.result.HasCode(policycode.SandboxRefusedProgramFailed) {
 			t.Fatalf("refusal lost running state: %s", digest)
 		}
 	case <-t.Context().Done():
@@ -247,7 +248,7 @@ func TestWaitEndedTextRetainsTheProcessReport(t *testing.T) {
 		report  string
 	}{
 		{"satisfied", "handle=command-1 termination=timed_out exit_code=-1"},
-		{"refused", "handle=command-1 state=running\nsandbox_refusals:\n- network-bind /tmp/user.sock"},
+		{awaitstore.OutcomeRunning, "handle=command-1 state=running\nsandbox_refusals:\n- network-bind /tmp/user.sock"},
 	} {
 		t.Run(string(tc.outcome), func(t *testing.T) {
 			text := loopwake.WaitEndedText(awaitstore.Condition{Kind: "process_done", Outcome: tc.outcome, Report: tc.report})
@@ -269,40 +270,23 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 		{"file-read-data", policycode.SandboxTryReadPath, confine.FloorReadKeyMaterial, confine.FloorReadControlPlane, confine.RecoverReadPath},
 		{"file-write-data", policycode.SandboxTryWriteRoot, confine.FloorOutsideWriteRoots, confine.FloorControlPlane, confine.RecoverWriteRoot},
 	} {
-		for _, running := range []bool{false, true} {
-			for offered := 0; offered < 4; offered++ {
-				names := []string{}
-				if offered&1 != 0 {
-					names = append(names, "command_output")
-				}
-				if offered&2 != 0 {
-					names = append(names, "command")
-				}
-				obs := confine.Observation{Applied: true, Running: running, Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
-					{Operation: access.operation, Target: "/requestable/file", Grant: "/requestable/file", Layer: access.grantLayer, Recovery: access.recovery},
-					{Operation: access.operation, Target: "/host/control", Layer: access.terminalLayer, Recovery: confine.RecoverNone},
-				}}}
-				if running {
-					obs.RunningHandle = "command-1"
-				} else {
-					obs.FailedStages = []string{"fixture"}
-				}
-				ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).WithPrograms(func(name string) bool { return name == "kill" }))
-				text, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: obs})
-				text += facts.HostNote
-				if !facts.HasCode(access.code) || facts.HasCode(policycode.SandboxTerminalPathRefused) {
-					t.Fatalf("the requestable remedy did not decide mixed refusals: %s", text)
-				}
-				for _, want := range []string{"/requestable/file", "/host/control"} {
-					if !strings.Contains(text, want) {
-						t.Errorf("missing %q: %s", want, text)
-					}
-				}
-				if strings.Count(text, "/host/control") != 1 {
-					t.Errorf("terminal path repeated in recovery copy: %s", text)
-				}
-				assertJobControls(t, "command-1", facts, running && offered&1 != 0, running && offered&2 != 0)
+		obs := confinetest.Judged(confine.Observation{Applied: true, FailedStages: []string{"fixture"}, Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
+			{Operation: access.operation, Target: "/requestable/file", Grant: "/requestable/file", Layer: access.grantLayer, Recovery: access.recovery},
+			{Operation: access.operation, Target: "/host/control", Layer: access.terminalLayer, Recovery: confine.RecoverNone},
+		}}})
+		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}))
+		text, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+		text += facts.HostNote
+		if !facts.HasCode(access.code) || facts.HasCode(policycode.SandboxTerminalPathRefused) {
+			t.Fatalf("the requestable remedy did not decide mixed refusals: %s", text)
+		}
+		for _, want := range []string{"/requestable/file", "/host/control"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("missing %q: %s", want, text)
 			}
+		}
+		if strings.Count(text, "/host/control") != 1 {
+			t.Errorf("terminal path repeated in recovery copy: %s", text)
 		}
 	}
 }
@@ -471,7 +455,7 @@ func TestSeveralRequestableRefusalsShareOneCapabilityRequest(t *testing.T) {
 		{Operation: "file-read-data", Target: "/requestable/key", Grant: "/requestable/key", Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath},
 		{Operation: "file-write-data", Target: "/requestable/out", Grant: "/requestable/out", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot},
 	}}}
-	text, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: t.Name()}, "command", map[string]any{"command": "make install"}, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+	text, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: t.Name()}, "command", map[string]any{"command": "make install"}, "{}", 1, guidance.ToolResultFacts{Confine: confinetest.Judged(obs)})
 	text += facts.HostNote
 	if !facts.HasCode(policycode.SandboxTryCapabilities) || facts.HasCode(policycode.SandboxTryReadPath) || facts.HasCode(policycode.SandboxTryWriteRoot) {
 		t.Fatalf("two requestable refusals did not resolve to one combined request: %s", text)
@@ -494,7 +478,7 @@ func TestEgressRefusalRidesWithTheCapabilityRemedy(t *testing.T) {
 	obs.Refusals = confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
 		{Operation: "file-write-data", Target: "/requestable/out", Grant: "/requestable/out", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot},
 	}}
-	text, facts := mgr.ToolPolicy.AfterTool(t.Context(), sess, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+	text, facts := mgr.ToolPolicy.AfterTool(t.Context(), sess, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: confinetest.Judged(obs)})
 	text += facts.HostNote
 	if !facts.HasCode(policycode.SandboxTryWriteRoot) || facts.HasCode(policycode.SandboxBoundaryRefused) {
 		t.Fatalf("the remedy did not decide over the egress note: %s", text)
@@ -532,7 +516,7 @@ func TestHeldTerminalBuildRecovery(t *testing.T) {
 			obs := confine.Observation{Applied: true, Running: tc.running, Refusals: confine.SandboxRefusals{
 				Witness: confine.WitnessKernel, Refusals: tc.refusals,
 			}}
-			result, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "native-build"}, tc.tool, map[string]any{"id": "held"}, output, 1, guidance.ToolResultFacts{Confine: obs})
+			result, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "native-build"}, tc.tool, map[string]any{"id": "held"}, output, 1, guidance.ToolResultFacts{Confine: confinetest.Judged(obs)})
 			result += facts.HostNote
 			if facts.HasCode(policycode.SandboxTerminalOperationRefused) != observed || strings.Contains(result, "only the failed step") != (observed && tc.external) {
 				t.Fatalf("unexpected terminal recovery: %s", result)
@@ -569,8 +553,8 @@ func TestAQueuedRefusalIsNotToldOfAnEndedJob(t *testing.T) {
 			bg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 			mgr.SetBackgroundRegistry(bg)
 
-			handle, lease, _ := startRefusalProgram(t, bg, worker.ID)
-			lease.setRefusals(refusalObservation().Refusals)
+			handle, job, _ := startRefusalProgram(t, bg, worker.ID)
+			job.refuseAll("vm", refusalObservation().Refusals)
 
 			// Refusal arrives while command is running and worker is not waiting yet.
 			mgr.Processes.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
@@ -653,8 +637,8 @@ func TestHandleCommandRefusalWaitEndingInBetweenQueuesRefusal(t *testing.T) {
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	t.Cleanup(func() { _ = bg.Lifecycle.Close(context.Background()) })
 	mgr.SetBackgroundRegistry(bg)
-	handle, lease, _ := startRefusalProgram(t, bg, sess.ID)
-	lease.setRefusals(refusalObservation().Refusals)
+	handle, job, _ := startRefusalProgram(t, bg, sess.ID)
+	job.refuseAll("vm", refusalObservation().Refusals)
 
 	loop := mgr.Coordinator.Runtime.CoordinatorLoop()
 	loop.Waits.EnterSleep(ctx, sess.ID, time.Time{}, "waiting for command",
@@ -685,51 +669,35 @@ func TestHandleCommandRefusalWaitEndingInBetweenQueuesRefusal(t *testing.T) {
 	}
 }
 
-type testStageLease struct {
-	mu        sync.Mutex
-	refusals  confine.SandboxRefusals
-	listeners []func()
+// refusedJob is a running job whose stages are refused something, fail, and let
+// the job go on.
+type refusedJob struct {
+	t               *testing.T
+	jobs            *bgprocess.Registry
+	session, handle string
 }
 
-func (l *testStageLease) Refusals() confine.SandboxRefusals {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	out := l.refusals
-	if out.Witness == "" {
-		out.Witness = confine.WitnessKernel
-	}
-	out.Refusals = append([]confine.SandboxRefusal(nil), l.refusals.Refusals...)
-	return out
+// refuse ends a program of the job that failed after one refusal.
+func (j *refusedJob) refuse(operation, target string, recovery confine.RefusalRecovery) {
+	j.refuseAll(filepath.Base(target), confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
+		{Operation: operation, Target: target, Count: 1, Recovery: recovery},
+	}})
 }
 
-func (*testStageLease) LineageID() string                   { return "" }
-func (*testStageLease) ObservedHosts() []confine.EgressHost { return nil }
-func (*testStageLease) HostsOmitted() int                   { return 0 }
-
-func (l *testStageLease) OnRefusal(fn func()) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.listeners = append(l.listeners, fn)
+func (j *refusedJob) refuseAll(program string, refusals confine.SandboxRefusals) {
+	settle := j.jobs.AttachProgramStage(j.session, j.handle, bgprocess.ProgramStage{Boundary: confine.Boundary{Applied: true}, Lease: &confine.ActionLease{}})
+	settle(bgprocess.StageEnd{Refusals: refusals, Programs: confine.ProgramRefusals{Failed: confine.RefusedPrograms{
+		{Program: program, Commands: []string{program + " --run"}, Refusals: refusals},
+	}}})
+	j.jobs.ProgramWentOn(context.WithoutCancel(j.t.Context()), j.session, j.handle)
 }
 
-func (l *testStageLease) setRefusals(refusals confine.SandboxRefusals) {
-	l.mu.Lock()
-	l.refusals = refusals
-	l.refusals.Refusals = append([]confine.SandboxRefusal(nil), refusals.Refusals...)
-	l.mu.Unlock()
+func (j *refusedJob) untold() int {
+	_, _, untold, _ := j.jobs.RefusalObservation(j.session, j.handle)
+	return untold
 }
 
-func (l *testStageLease) refuse(operation, target string, recovery confine.RefusalRecovery) {
-	l.mu.Lock()
-	l.refusals.Refusals = append(l.refusals.Refusals, confine.SandboxRefusal{Operation: operation, Target: target, Count: 1, Recovery: recovery})
-	listeners := append([]func(){}, l.listeners...)
-	l.mu.Unlock()
-	for _, fn := range listeners {
-		fn()
-	}
-}
-
-func startRefusalProgram(t *testing.T, bg *bgprocess.Registry, sessionID string) (handle string, lease *testStageLease, finish func()) {
+func startRefusalProgram(t *testing.T, bg *bgprocess.Registry, sessionID string) (handle string, job *refusedJob, finish func()) {
 	t.Helper()
 	release := make(chan struct{})
 	handle, err := bg.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
@@ -748,11 +716,7 @@ func startRefusalProgram(t *testing.T, bg *bgprocess.Registry, sessionID string)
 	var once sync.Once
 	finish = func() { once.Do(func() { close(release) }) }
 	t.Cleanup(finish)
-	lease = &testStageLease{}
-	bg.AttachProgramStage(t.Context(), sessionID, handle, bgprocess.ProgramStage{
-		Boundary: confine.Boundary{Applied: true}, Lease: lease,
-	})
-	return handle, lease, finish
+	return handle, &refusedJob{t: t, jobs: bg, session: sessionID, handle: handle}, finish
 }
 
 func TestQueuedRefusalClearedBeforeDeliveryIsToldAtCommandEnd(t *testing.T) {
@@ -779,10 +743,10 @@ func TestQueuedRefusalClearedBeforeDeliveryIsToldAtCommandEnd(t *testing.T) {
 	bg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 	mgr.SetBackgroundRegistry(bg)
 
-	handle, lease, _ := startRefusalProgram(t, bg, sess.ID)
-	lease.refuse("network-bind", "/tmp/cleared.sock", confine.RecoverHostExecution)
+	handle, job, _ := startRefusalProgram(t, bg, sess.ID)
+	job.refuse("network-bind", "/tmp/cleared.sock", confine.RecoverHostExecution)
 	testutil.WaitFor(t, "refusal queued", func() bool { return offers.Load() >= 1 })
-	if got := bg.Output.UnshownRefusals(sess.ID, handle); got != 1 {
+	if got := job.untold(); got != 1 {
 		t.Fatalf("unshown before delivery = %d, want 1", got)
 	}
 
@@ -821,16 +785,16 @@ func TestTwoRefusalsBeforeQueueDeliveryAreBothToldOnce(t *testing.T) {
 	t.Cleanup(func() { _ = bg.Lifecycle.Close(context.Background()) })
 	mgr.SetBackgroundRegistry(bg)
 
-	handle, lease, _ := startRefusalProgram(t, bg, sess.ID)
-	lease.refuse("network-bind", "/tmp/first.sock", confine.RecoverHostExecution)
+	_, job, _ := startRefusalProgram(t, bg, sess.ID)
+	job.refuse("network-bind", "/tmp/first.sock", confine.RecoverHostExecution)
 	testutil.WaitFor(t, "first refusal offered", func() bool { return offers.Load() >= 1 })
 
 	// Second refusal arrives between offer and delivery: both are told once.
-	lease.refuse("file-write-create", "/outside/second.txt", confine.RecoverWriteRoot)
+	job.refuse("file-write-create", "/outside/second.txt", confine.RecoverWriteRoot)
 	testutil.WaitFor(t, "second refusal offered", func() bool { return offers.Load() >= 2 })
 
 	testutil.FailErr(t, "DeliverPending first", mgr.Coordinator.Guidance.DeliverPending(ctx, sess.ID, nil))
-	if got := bg.Output.UnshownRefusals(sess.ID, handle); got != 0 {
+	if got := job.untold(); got != 0 {
 		t.Fatalf("unshown after delivering both = %d, want 0", got)
 	}
 	msgs, err := sessionStore.Transcript.GetMessages(ctx, sess.ID)
@@ -842,21 +806,21 @@ func TestTwoRefusalsBeforeQueueDeliveryAreBothToldOnce(t *testing.T) {
 			break
 		}
 	}
-	for _, want := range []string{"/tmp/first.sock", "/outside/second.txt", "unshown_refusals=2"} {
+	for _, want := range []string{"/tmp/first.sock", "/outside/second.txt"} {
 		if !strings.Contains(refusalMsg, want) {
 			t.Fatalf("delivered refusal missing %q: %s", want, refusalMsg)
 		}
 	}
 
-	// A third refusal later reports only 1 unshown refusal (not repeating the first two).
-	lease.refuse("file-write-create", "/outside/third.txt", confine.RecoverWriteRoot)
+	// A later failure of another program is told of too.
+	job.refuse("file-write-create", "/outside/third.txt", confine.RecoverWriteRoot)
 	testutil.WaitFor(t, "third refusal offered", func() bool { return offers.Load() >= 3 })
 	testutil.FailErr(t, "DeliverPending second", mgr.Coordinator.Guidance.DeliverPending(ctx, sess.ID, nil))
 	msgs, err = sessionStore.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "get transcript after third", err)
 	last := msgs[len(msgs)-1].Content
-	if !strings.Contains(last, "/outside/third.txt") || !strings.Contains(last, "unshown_refusals=1") {
-		t.Fatalf("third refusal repeated prior unshown count: %s", last)
+	if !strings.Contains(last, "/outside/third.txt") {
+		t.Fatalf("the third failure was not told of: %s", last)
 	}
 }
 
@@ -878,8 +842,8 @@ func TestRefusalWhileFirstIsStagedIsImmediatelyOfferedOnAck(t *testing.T) {
 	t.Cleanup(func() { _ = bg.Lifecycle.Close(context.Background()) })
 	mgr.SetBackgroundRegistry(bg)
 
-	handle, lease, _ := startRefusalProgram(t, bg, sess.ID)
-	lease.refuse("network-bind", "/tmp/first.sock", confine.RecoverHostExecution)
+	_, job, _ := startRefusalProgram(t, bg, sess.ID)
+	job.refuse("network-bind", "/tmp/first.sock", confine.RecoverHostExecution)
 	testutil.WaitFor(t, "first refusal offered", func() bool { return offers.Load() >= 1 })
 
 	// Stage and render the first refusal (containing only refusal #1).
@@ -898,12 +862,12 @@ func TestRefusalWhileFirstIsStagedIsImmediatelyOfferedOnAck(t *testing.T) {
 	}
 
 	// Second refusal arrives while the first is staged; no third refusal and no command end occur.
-	lease.refuse("file-write-create", "/outside/second.txt", confine.RecoverWriteRoot)
+	job.refuse("file-write-create", "/outside/second.txt", confine.RecoverWriteRoot)
 	testutil.WaitFor(t, "second refusal offered while staged", func() bool { return offers.Load() >= 2 })
 
 	// Acking the first delivery advances watermark to 1 and immediately offers the remainder.
 	kicks.AckPendingNudge(sess.ID, kickLease)
-	if got := bg.Output.UnshownRefusals(sess.ID, handle); got != 1 {
+	if got := job.untold(); got != 1 {
 		t.Fatalf("unshown right after ack of first = %d, want 1", got)
 	}
 	if pending := mgr.Coordinator.Guidance.PendingIDs(ctx, sess.ID); len(pending) != 1 {
@@ -911,7 +875,7 @@ func TestRefusalWhileFirstIsStagedIsImmediatelyOfferedOnAck(t *testing.T) {
 	}
 
 	testutil.FailErr(t, "DeliverPending remainder", mgr.Coordinator.Guidance.DeliverPending(ctx, sess.ID, nil))
-	if got := bg.Output.UnshownRefusals(sess.ID, handle); got != 0 {
+	if got := job.untold(); got != 0 {
 		t.Fatalf("unshown after delivering remainder = %d, want 0", got)
 	}
 	msgs, err := sessionStore.Transcript.GetMessages(ctx, sess.ID)
@@ -923,8 +887,8 @@ func TestRefusalWhileFirstIsStagedIsImmediatelyOfferedOnAck(t *testing.T) {
 			break
 		}
 	}
-	if !strings.Contains(delivered, "unshown_refusals=1") {
-		t.Fatalf("remainder delivery missing unshown_refusals=1: %s", delivered)
+	if delivered == "" {
+		t.Fatalf("the failure after the staged notice was not told of: %+v", msgs)
 	}
 }
 
@@ -960,7 +924,7 @@ func TestRefusalBetweenSelectOrParkAndEnterSleepWakesWorkerOnceAndKeepsWatch(t *
 	loop.Subscriptions.SetWaitStore(waitStore)
 	loop.Subscriptions.SetWatchStore(watches)
 
-	handle, lease, _ := startRefusalProgram(t, bg, worker.ID)
+	handle, job, _ := startRefusalProgram(t, bg, worker.ID)
 	const workerJobID = "worker-job-refusal-race"
 	_, err = database.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
 		VALUES (?, ?, ?, ?, 'implementer', 'running', 'test', 'test', '2026-01-01T00:00:00Z')`,
@@ -995,7 +959,7 @@ func TestRefusalBetweenSelectOrParkAndEnterSleepWakesWorkerOnceAndKeepsWatch(t *
 	}
 
 	// 2. Refusal arrives between storing the wait and registering enterSleep.
-	lease.refuse("network-bind", "/tmp/between-park-and-sleep.sock", confine.RecoverHostExecution)
+	job.refuse("network-bind", "/tmp/between-park-and-sleep.sock", confine.RecoverHostExecution)
 	mgr.Processes.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
 		SessionID:  worker.ID,
 		Handle:     handle,
@@ -1020,10 +984,10 @@ func TestRefusalBetweenSelectOrParkAndEnterSleepWakesWorkerOnceAndKeepsWatch(t *
 	if !ok || resumedLeaseID != sel.Lease.ID {
 		t.Fatalf("PendingWorkerResume = (%q, %+v, %v), want lease %q", resumedLeaseID, winner, ok, sel.Lease.ID)
 	}
-	if winner.Outcome != awaitstore.OutcomeRefused || !strings.Contains(winner.Report, "/tmp/between-park-and-sleep.sock") {
-		t.Fatalf("settled winner = %+v, want refused with report", winner)
+	if winner.Outcome != awaitstore.OutcomeRunning || !strings.Contains(winner.Report, "/tmp/between-park-and-sleep.sock") {
+		t.Fatalf("settled winner = %+v, want running with report", winner)
 	}
-	if got := bg.Output.UnshownRefusals(worker.ID, handle); got != 0 {
+	if got := job.untold(); got != 0 {
 		t.Fatalf("unshown refusals after wake = %d, want 0", got)
 	}
 	routedCount := 0
@@ -1127,8 +1091,8 @@ func TestPlainProcessWaitWakesOnceWhenRefusalArrivedBeforeWait(t *testing.T) {
 				WorkerKnown:    func(context.Context, string, string) (bool, error) { return true, nil },
 			}))
 
-			handle, lease, _ := startRefusalProgram(t, bg, sess.ID)
-			lease.refuse("network-bind", "/tmp/plain-wait-race.sock", confine.RecoverHostExecution)
+			handle, job, _ := startRefusalProgram(t, bg, sess.ID)
+			job.refuse("network-bind", "/tmp/plain-wait-race.sock", confine.RecoverHostExecution)
 			mgr.Processes.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
 				SessionID:  sess.ID,
 				Handle:     handle,
@@ -1157,10 +1121,10 @@ func TestPlainProcessWaitWakesOnceWhenRefusalArrivedBeforeWait(t *testing.T) {
 			mu.Lock()
 			got := append([]awaitstore.Condition(nil), deliveries...)
 			mu.Unlock()
-			if len(got) != 1 || got[0].Outcome != awaitstore.OutcomeRefused || !strings.Contains(got[0].Report, "/tmp/plain-wait-race.sock") {
-				t.Fatalf("deliveries = %+v, want 1 refused delivery with report", got)
+			if len(got) != 1 || got[0].Outcome != awaitstore.OutcomeRunning || !strings.Contains(got[0].Report, "/tmp/plain-wait-race.sock") {
+				t.Fatalf("deliveries = %+v, want 1 running delivery with report", got)
 			}
-			if gotUnshown := bg.Output.UnshownRefusals(sess.ID, handle); gotUnshown != 0 {
+			if gotUnshown := job.untold(); gotUnshown != 0 {
 				t.Fatalf("unshown refusals after plain wait wake = %d, want 0", gotUnshown)
 			}
 			testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(ctx, sess.ID, nil))
@@ -1172,5 +1136,33 @@ func TestPlainProcessWaitWakesOnceWhenRefusalArrivedBeforeWait(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// At a deadline an awaited job that runs is told with its refusals, also if no
+// program of it failed. A job without refusals, or one that ended, is not.
+func TestTheDeadlineReportListsOnlyRunningJobsThatWereRefused(t *testing.T) {
+	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	processes := &processcontrol.Service{Background: bg}
+	refused, _, _ := startRefusalProgram(t, bg, "session")
+	plain, _, _ := startRefusalProgram(t, bg, "session")
+	ended, endedJob, finish := startRefusalProgram(t, bg, "session")
+	endedJob.refuse("network-bind", "/tmp/ended.sock", confine.RecoverHostExecution)
+	finish()
+	_, _, err := bg.Lifecycle.Wait(t.Context(), "session", ended)
+	testutil.FailErr(t, "end the third job", err)
+	settle := bg.AttachProgramStage("session", refused, bgprocess.ProgramStage{Boundary: confine.Boundary{Applied: true}, Lease: &confine.ActionLease{}})
+	settle(bgprocess.StageEnd{Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
+		{Operation: "mach-register", Target: "com.example.viewer", Process: "viewer", Count: 1, Recovery: confine.RecoverHostExecution},
+	}}})
+	for _, anyProcess := range []bool{false, true} {
+		handles := []string{refused, plain, ended}
+		if anyProcess {
+			handles = nil
+		}
+		report := processes.RefusedWhileRunning("session", handles, anyProcess)
+		if strings.Count(report, "handle=") != 1 || !strings.Contains(report, "handle="+refused) || !strings.Contains(report, "com.example.viewer") || strings.Contains(report, "recovery=") {
+			t.Errorf("any=%t report:\n%s", anyProcess, report)
+		}
 	}
 }

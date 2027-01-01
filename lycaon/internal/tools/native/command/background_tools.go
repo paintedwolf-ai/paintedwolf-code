@@ -57,7 +57,9 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 	payload.ExecFailure = snapshot.Failure
 	payload.ProgramStopCode = snapshot.ProgramStopCode
 	payload.NotStarted, payload.NotStartedCount = snapshot.Unstarted.First, snapshot.Unstarted.Count
-	t.Registry.Output.NoteRefusalsShown(tctx.Identity.SessionID, handle, len(payload.SandboxRefusals))
+	if programs := snapshot.Confinement.Programs(); programs != nil {
+		t.Registry.Output.NoteFailuresTold(tctx.Identity.SessionID, handle, programs.Failed.Count())
+	}
 	encoded, err := literaljson.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("command_output encode: %w", err)
