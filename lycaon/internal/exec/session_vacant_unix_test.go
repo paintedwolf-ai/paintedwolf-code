@@ -65,8 +65,8 @@ func (f *fakeProcesses) ops() sessionOps {
 			f.signals = append(f.signals, inc)
 			return nil
 		},
-		origin: func(inc osprocess.Incarnation) (uint64, uint64, bool) {
-			return uint64(inc.PID), uint64(f.parents[inc].PID), f.parents != nil
+		origin: func(inc osprocess.Incarnation) (uint32, uint32, bool) {
+			return uint32(inc.PID), uint32(f.parents[inc].PID), f.parents != nil
 		},
 		endLimit: 4 * sessionEndPoll,
 	}

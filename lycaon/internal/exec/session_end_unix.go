@@ -27,9 +27,9 @@ type sessionOps struct {
 	incarnationOf  func(int) (osprocess.Incarnation, bool)
 	phase          func(osprocess.Incarnation) osprocess.Phase
 	signalProcess  func(osprocess.Incarnation, syscall.Signal) error
-	// origin is the kernel's ID for a program and for the one that started it, where
-	// the kernel tells.
-	origin func(osprocess.Incarnation) (id, startedBy uint64, ok bool)
+	// origin is the kernel's number for a program and for the one that started it,
+	// where the kernel tells.
+	origin func(osprocess.Incarnation) (program, startedBy uint32, ok bool)
 	// childless reports that the kernel knows no process below the caller any
 	// more. It is nil where the programs are not the caller's own children.
 	childless func() bool
@@ -78,8 +78,9 @@ type sessionEnd struct {
 	held   bool
 	// known members stay known by incarnation, whatever session they move to.
 	known []osprocess.Incarnation
-	// origins are the kernel's IDs of the known members, read while they lived.
-	origins map[uint64]bool
+	// origins are the kernel's numbers of what the known members ran, read at each
+	// look while they lived.
+	origins map[uint32]bool
 	refused map[osprocess.Incarnation]error
 	// asked took a request to exit, killed a SIGKILL.
 	asked, killed []osprocess.Incarnation
@@ -91,7 +92,7 @@ type sessionEnd struct {
 }
 
 func (ops sessionOps) newSessionEnd(leader osprocess.Incarnation, held bool, known []osprocess.Incarnation) *sessionEnd {
-	e := &sessionEnd{ops: ops, leader: leader, held: held, origins: map[uint64]bool{}, refused: map[osprocess.Incarnation]error{}}
+	e := &sessionEnd{ops: ops, leader: leader, held: held, origins: map[uint32]bool{}, refused: map[osprocess.Incarnation]error{}}
 	for _, inc := range known {
 		e.learn(inc)
 	}
@@ -99,13 +100,10 @@ func (ops sessionOps) newSessionEnd(leader osprocess.Incarnation, held bool, kno
 }
 
 func (e *sessionEnd) learn(inc osprocess.Incarnation) {
-	if slices.Contains(e.known, inc) {
-		return
+	if program, _, ok := e.ops.origin(inc); ok {
+		e.origins[program] = true
 	}
-	e.known = append(e.known, inc)
-	if id, _, ok := e.ops.origin(inc); ok {
-		e.origins[id] = true
-	}
+	e.known = appendIncarnation(e.known, inc)
 }
 
 // run ends the session beside the others and reports what it could not end.
