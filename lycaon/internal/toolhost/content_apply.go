@@ -76,7 +76,7 @@ func (s *ContentApplyService) RequiresReview(ctx context.Context, tool string, r
 		}
 	}
 	cfg := s.Review.Get(llm.SettingsScopeProject, root)
-	return ReviewNeed{Required: toolcontract.MutatesContent(tool) && cfg.MatchesReviewPath(tool, root, path) && !s.exceptions(ctx, tctx.Identity.ProjectID).contains(reviewTarget(tctx, resolved), confine.FoldsCase(resolved.Abs))}, nil
+	return ReviewNeed{Required: cfg.MatchesReviewPath(tool, root, path) && !s.exceptions(ctx, tctx.Identity.ProjectID).contains(reviewTarget(tctx, resolved), confine.FoldsCase(resolved.Abs))}, nil
 }
 
 // ReviewNeedForChanges reports whether any prepared file change requires a
@@ -258,7 +258,7 @@ func workflowReviewCoversPlaces(review *workflowdef.PhaseContentReview, tool, en
 }
 
 // PrepareReview decides once whether a file change requires review before the
-// caller chooses between text, removal, or binary handling.
+// caller knows whether the content can be compared.
 func (s *ContentApplyService) PrepareReview(ctx context.Context, tool string, resolved projectpaths.Resolved, tctx tools.ToolContext) (native.ContentReview, error) {
 	need, err := s.RequiresReview(ctx, tool, resolved, tctx)
 	if err != nil {
@@ -282,8 +282,13 @@ type preparedContentReview struct {
 	workflow string
 }
 
+// ApproveText blocks until the person decides the change, then returns the one
+// host-composed text the tool may write. Text that stays as it is needs no
+// decision.
 func (r *preparedContentReview) ApproveText(ctx context.Context, before *string, after string, tctx tools.ToolContext) (string, error) {
-	path := r.resolved.DisplayPath
+	if before != nil && *before == after {
+		return after, nil
+	}
 	// The invocation's content decisions key on the resolved destination.
 	reviewedPath := r.resolved.Abs
 	// The person reviews the change with managed values echoed as their
@@ -299,7 +304,7 @@ func (r *preparedContentReview) ApproveText(ctx context.Context, before *string,
 			return tctx.Effects.Secrets.RestoreReviewed(final, stringOrEmpty(before), after)
 		}
 	}
-	final, err := r.requestApproval(ctx, fmt.Sprintf("Review edit: %s", path), hitl.ContentApplyPayload{Before: maskedBefore, After: maskedAfter}, tctx)
+	final, err := r.requestApproval(ctx, hitl.ContentApplyPayload{Before: maskedBefore, After: maskedAfter}, tctx)
 	if err != nil {
 		return "", err
 	}
@@ -316,7 +321,7 @@ func (r *preparedContentReview) ApproveWhole(ctx context.Context, change hitl.Un
 	if change.BeforeSHA256 == change.AfterSHA256 || tctx.UncomparedDecision(r.resolved.Abs, change.BeforeSHA256, change.AfterSHA256) {
 		return nil
 	}
-	if _, err := r.requestApproval(ctx, fmt.Sprintf("Review change: %s", r.resolved.DisplayPath), hitl.ContentApplyPayload{Uncompared: &change}, tctx); err != nil {
+	if _, err := r.requestApproval(ctx, hitl.ContentApplyPayload{Uncompared: &change}, tctx); err != nil {
 		return err
 	}
 	tctx.RecordUncomparedApproval(r.resolved.Abs, change.BeforeSHA256, change.AfterSHA256)
@@ -325,16 +330,14 @@ func (r *preparedContentReview) ApproveWhole(ctx context.Context, change hitl.Un
 
 // requestApproval asks about the content of payload, which the file, the tool
 // and the workflow under review complete.
-func (r *preparedContentReview) requestApproval(ctx context.Context, title string, payload hitl.ContentApplyPayload, tctx tools.ToolContext) (*hitl.ContentApplyResolve, error) {
-	path := r.resolved.DisplayPath
-	payload.Tool, payload.ToolCallID, payload.Path = r.tool, tctx.Identity.ToolCallID, path
+func (r *preparedContentReview) requestApproval(ctx context.Context, payload hitl.ContentApplyPayload, tctx tools.ToolContext) (*hitl.ContentApplyResolve, error) {
+	payload.Tool, payload.ToolCallID, payload.Path = r.tool, tctx.Identity.ToolCallID, r.resolved.DisplayPath
 	payload.Target, payload.Workflow = reviewTarget(tctx, r.resolved), r.workflow
 	resp, err := r.service.Mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
 		SessionID:    tctx.Identity.SessionID,
 		Kind:         api.CheckpointKindContentApply,
-		Title:        title,
 		ProjectID:    tctx.Identity.ProjectID,
-		ContentApply: payload,
+		ContentApply: &payload,
 	})
 	if err != nil {
 		return nil, err

@@ -67,3 +67,38 @@ func TestReviewRuleHoldsContentWithoutAComparison(t *testing.T) {
 		}
 	}
 }
+
+// Removing a file asks once, at the same place with the same card, whether a
+// command or the restore of an earlier state removes it.
+func TestReviewRuleAsksAboutEveryRemovalAlike(t *testing.T) {
+	for _, tc := range []struct{ name, command string }{
+		{"rm", "rm new.txt"},
+		{"restore_version", "restore_version new.txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := newReviewScopeRun(t, "", "note.txt", "note\n", "echo new > new.txt && "+tc.command)
+			path := filepath.Join(filepath.Dir(run.path), "new.txt")
+			done := make(chan error, 1)
+			go func() {
+				_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write it and take it back")
+				done <- err
+			}()
+			ctx := run.h.OwnerCtx(t, t.Context())
+			created := wiring.WaitForCard(ctx, t, run.h, run.session, wire.CheckpointKindContentApply, done)
+			_, err := run.h.Sessions.Checkpoints.ResolveCheckpoint(ctx, run.session, created.ID, created.Kind, nil,
+				&hitl.ContentApplyResolve{Decision: wire.ContentApplyApprove})
+			testutil.FailErr(t, "approve the new file", err)
+			removal := wiring.WaitForCard(ctx, t, run.h, run.session, wire.CheckpointKindToolApproval, done)
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("the file left before the decision: %v", err)
+			}
+			_, err = run.h.Sessions.Checkpoints.ResolveCheckpoint(ctx, run.session, removal.ID, removal.Kind,
+				&hitl.DecisionResult{Approved: true}, nil)
+			testutil.FailErr(t, "approve the removal", err)
+			testutil.FailErr(t, "prompt", wiring.WaitForEnd(ctx, t, run.h, run.session, done))
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("the approved removal left the file: %v", err)
+			}
+		})
+	}
+}
