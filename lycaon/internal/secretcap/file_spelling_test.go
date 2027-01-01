@@ -40,6 +40,27 @@ func TestAReviewedTextGetsItsSpellingBack(t *testing.T) {
 	}
 }
 
+// The mask is ordinary text in a review that hides no part of a value, as in
+// Markdown. Where a part is hidden, an edit that keeps it is refused.
+func TestAnEditedReviewMayHoldTheMaskAsText(t *testing.T) {
+	const id, value = "9451ac87-2ef0-4647-b55d-92fda6921ec9", "first line of it\nsecond line of it"
+	r := &Resolution{values: map[string]resolvedValue{id: {id: id, value: value}}}
+	ref := secretmatch.ReferenceToken(id)
+	got, err := r.RestoreReviewed("***bold***\n***\nkey: "+ref+"\n", "key: "+value+"\n")
+	testutil.FailErr(t, "restore", err)
+	if want := "***bold***\n***\nkey: " + value + "\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	const part = "***\n+second line of it\n"
+	masked := r.ReferenceEchoes(part)
+	if _, err := r.RestoreReviewed(strings.Replace(masked, "***\n", "", 1)+"more", part); err == nil {
+		t.Error("a hidden part was saved as its mask")
+	}
+	if got, err := r.RestoreReviewed("nothing hidden", part); err != nil || got != "nothing hidden" {
+		t.Errorf("got %q and %v", got, err)
+	}
+}
+
 // A spelling found by its place hides like the known ones.
 func TestANotedSpellingIsHidden(t *testing.T) {
 	const id, value = "9451ac87-2ef0-4647-b55d-92fda6921ec9", "line one\nline two"

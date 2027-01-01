@@ -123,6 +123,22 @@ func WithScreeningValues(ctx context.Context, values []Remembered) context.Conte
 	return context.WithValue(ctx, screeningValuesKey{}, values)
 }
 
+// ScreenedWithin reports whether text holds a managed value in a spelling that
+// every screen finds, so the text needs no evidence of its own.
+func ScreenedWithin(text string, managed []Remembered) bool {
+	for _, value := range managed {
+		if !value.NonDisclosable {
+			continue
+		}
+		for _, n := range harvestNeedles(value.Secret, MinNeedleRunes(true)) {
+			if strings.Contains(text, n.text) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // needle is one spelling of protected bytes.
 type needle struct {
 	text string
@@ -133,20 +149,39 @@ type needle struct {
 }
 
 // harvestNeedles spells the value, and each eligible line of a multi-line
-// value, in every form a serializer could give it.
+// value, in every form a serializer could give it. Base64 of a text around the
+// value shows only a part of its own, which the reference cannot replace.
 func harvestNeedles(secret string, floor int) []needle {
 	seen := map[string]struct{}{}
 	var needles []needle
+	add := func(text, plain string, whole bool) {
+		if _, dup := seen[text]; dup {
+			return
+		}
+		seen[text] = struct{}{}
+		needles = append(needles, needle{text: text, plain: plain, whole: whole})
+	}
 	for i, plain := range needleSources(secret, floor) {
 		for _, text := range append([]string{plain}, EncodedForms(plain)...) {
-			if _, dup := seen[text]; dup {
-				continue
+			add(text, plain, i == 0)
+		}
+		if i == 0 {
+			for _, text := range base64Parts(plain) {
+				add(text, plain, false)
 			}
-			seen[text] = struct{}{}
-			needles = append(needles, needle{text: text, plain: plain, whole: i == 0})
 		}
 	}
 	return needles
+}
+
+// ManagedLines lists the lines of a managed value of several lines that the
+// screens hide on their own; none for a value of one line.
+func ManagedLines(secret string) []string {
+	sources := needleSources(secret, MinNeedleRunes(true))
+	if len(sources) < 2 {
+		return nil
+	}
+	return sources[1:]
 }
 
 // needleSources is the value, then each line of a multi-line value that is
@@ -171,8 +206,12 @@ func needleSources(secret string, floor int) []string {
 // spelling plus its bytes, without running a serializer.
 func needleBound(secret string, floor int, perNeedle int64) int64 {
 	var bound int64
-	for _, plain := range needleSources(secret, floor) {
-		bound += (maxEncodedForms + 1) * (perNeedle + int64(len(plain))*maxEncodedExpansion + base64Padding)
+	for i, plain := range needleSources(secret, floor) {
+		forms := int64(maxEncodedForms + 1)
+		if i == 0 {
+			forms += maxBase64Parts
+		}
+		bound += forms * (perNeedle + int64(len(plain))*maxEncodedExpansion + base64Padding)
 	}
 	return bound
 }

@@ -22,6 +22,9 @@ type EvaluationPorts struct {
 	// DocumentUnresolvable reports a document body holding text the host would
 	// have to resolve; those bytes are stdin, which no consumer resolves.
 	DocumentUnresolvable func(body string) bool
+	// SecretReferences lists the managed secrets a text names, once for each
+	// place. Nil keeps every document that names one refused.
+	SecretReferences func(text string) []string
 	// Waits receives the program's wait states; nil reports none.
 	Waits  ProgramWaits
 	Memory *toolcontract.ProgramMemory

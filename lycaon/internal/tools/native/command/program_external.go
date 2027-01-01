@@ -405,7 +405,7 @@ func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolC
 	}
 	termination := string(bgprocess.TerminationExited)
 	var failed, succeeded []string
-	var program, failedExecutable string
+	var program string
 	if len(launchArgv) > 0 {
 		program = launchArgv[0]
 	}
@@ -419,7 +419,6 @@ func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolC
 	case len(run.Stages) == 1:
 		if run.Stages[0].Failed {
 			failed = []string{commandLine}
-			failedExecutable = program
 		} else if commandLine != "" {
 			succeeded = []string{commandLine}
 		}
@@ -436,7 +435,6 @@ func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolC
 		CommandLine:            commandLine,
 		Program:                program,
 		FailedStages:           failed,
-		FailedExecutable:       failedExecutable,
 		SucceededStages:        succeeded,
 		TerminationReason:      termination,
 		SettledProcesses:       settledProcesses,
