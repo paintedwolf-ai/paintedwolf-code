@@ -2,14 +2,19 @@ package shell
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -19,6 +24,10 @@ type TurnWrites struct {
 	// Serves reports whether the host has bound the service of a write.
 	Serves func(service string) bool
 }
+
+// canRunAnswers holds CanRun's answers by everything they depend on. Their
+// keys are digests, because the words can be an agent's whole script.
+var canRunAnswers = scopedstore.New[bool](4096)
 
 // CanRun reports whether sqlite3 words prepare on an empty copy of the schema
 // their database serves, under reach and writes. It opens no session database
@@ -33,6 +42,16 @@ func CanRun(ctx context.Context, words []string, reach recordrelations.Reach, wr
 		return false
 	}
 	main := path.Base(strings.Trim(opts.Operand, `"`))
+	// Preparing reads no row, so it needs the actor's role and not its identity.
+	reach.Topology = recordrelations.Topology{IsWorker: reach.Topology.IsWorker}
+	var writable map[string]recordrelations.Relation
+	if main == recordrelations.RecordsName && !opts.ReadOnly {
+		writable = writableRecords(reach, writes)
+	}
+	key := canRunKey(words[1:], reach, writes.Mode, writable)
+	if answer, known := canRunAnswers.Load(key); known {
+		return answer
+	}
 	reader, err := OpenReader(ctx, Invocation{
 		Args: []string{main}, Broker: schemaBroker{reach: reach}, Budget: schemaBudget{},
 	})
@@ -40,25 +59,27 @@ func CanRun(ctx context.Context, words []string, reach recordrelations.Reach, wr
 		return false
 	}
 	defer func() { _ = reader.Close() }()
-	if main == recordrelations.RecordsName && !opts.ReadOnly {
-		reader.s.allowWrites(reach, writes)
+	if writable != nil {
+		reader.s.records.BindWritable("main", writable, recordsql.WriteHost{Mode: writes.Mode})
+		reader.s.store.policy.WritableRecords = writable
 	}
-	for _, statement := range opts.Statements {
-		// Dot commands describe the schema and read no relation.
-		if strings.HasPrefix(statement, ".") {
-			continue
-		}
-		if !reader.s.prepares(ctx, statement) {
-			return false
-		}
+	answer := reader.s.preparesAll(ctx, opts.Statements)
+	if ctx.Err() == nil {
+		canRunAnswers.Store(key, answer)
 	}
-	return true
+	return answer
 }
 
-// allowWrites opens the record relations that a statement may name as its target.
-func (s *session) allowWrites(reach recordrelations.Reach, writes TurnWrites) {
+func canRunKey(args []string, reach recordrelations.Reach, mode recordrelations.WriteMode, writable map[string]recordrelations.Relation) string {
+	digest := sha256.New()
+	_, _ = fmt.Fprintf(digest, "%#v %#v %q %q", args, reach, mode, slices.Sorted(maps.Keys(writable)))
+	return string(digest.Sum(nil))
+}
+
+// writableRecords are the record relations that a statement may name as its target.
+func writableRecords(reach recordrelations.Reach, writes TurnWrites) map[string]recordrelations.Relation {
 	if writes.Serves == nil {
-		return
+		return nil
 	}
 	writable := map[string]recordrelations.Relation{}
 	for _, rel := range recordrelations.All() {
@@ -66,8 +87,17 @@ func (s *session) allowWrites(reach recordrelations.Reach, writes TurnWrites) {
 			writable[admit.Fold(string(rel.Name))] = rel
 		}
 	}
-	s.records.BindWritable("main", writable, recordsql.WriteHost{Mode: writes.Mode})
-	s.store.policy.WritableRecords = writable
+	return writable
+}
+
+func (s *session) preparesAll(ctx context.Context, statements []string) bool {
+	for _, statement := range statements {
+		// Dot commands describe the schema and read no relation.
+		if !strings.HasPrefix(statement, ".") && !s.prepares(ctx, statement) {
+			return false
+		}
+	}
+	return true
 }
 
 // prepares compiles one statement under the session's policy without a step.
