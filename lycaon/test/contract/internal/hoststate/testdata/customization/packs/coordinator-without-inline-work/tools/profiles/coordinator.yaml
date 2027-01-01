@@ -23,7 +23,6 @@ tools:
   task: sticky
   worker_cancel: sticky
   worker_history: sticky
-  preview_overlay: sticky
   web_search: sticky
   fetch_url: sticky
   skills_read: sticky

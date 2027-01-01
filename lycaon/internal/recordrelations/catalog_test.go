@@ -171,7 +171,9 @@ func TestCatalogDDLAndGenerationClose(t *testing.T) {
 		}
 		vocab := compiledVocabulary()
 		delete(vocab.Owners, r.Owner)
-		if _, err := Close(catalog, compiledTables(), vocab); err == nil {
+		unowned := catalog
+		unowned.Owners = slices.DeleteFunc(slices.Clone(catalog.Owners), func(owner string) bool { return owner == r.Owner })
+		if _, err := Close(unowned, compiledTables(), vocab); err == nil {
 			t.Errorf("closed %s with an unknown owner", r.Name)
 		}
 		if r.RequiresTool == "" {

@@ -1,7 +1,6 @@
 package contract
 
 import (
-	"context"
 	"errors"
 	"net"
 	"os"
@@ -12,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -163,37 +161,6 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	add("exec_capability_permit_mismatch", "command",
 		"(*github.com/lycaon/lycaon/internal/tools.executionPermit).matchesLocked",
 		policycode.SandboxExecutionAuthorizationChanged.String(), rej)
-
-	waitReg := tools.NewDefaultRegistry()
-	waitLoop := loopwake.NewLoopEngine()
-	contractcheck.FailErr(t, "register wait tool", loopwake.RegisterWaitTool(
-		waitReg,
-		waitLoop.Subscriptions,
-		loopwake.WaitToolDeps{WorkerKnown: func(context.Context, string, string) (bool, error) { return false, nil }},
-	))
-	_, portWaitErr := waitReg.Run(t.Context(), "wait", map[string]any{
-		"conditions": []any{map[string]any{"kind": "port_ready", "host": "localhost", "port": 8080}},
-	}, tools.ToolContext{})
-	var portWaitRej *toolrejection.ToolReject
-	if !errors.As(portWaitErr, &portWaitRej) {
-		t.Fatalf("wait port_ready: expected *ToolReject, got %v", portWaitErr)
-	}
-	add("wait_port_ready_loopback_denied", "wait",
-		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.LoopbackConnectGranted",
-		policycode.SandboxTryLoopbackConnect.String(), portWaitRej,
-		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/coordinator/loopwake.validatedProbePorts", Target: rejectCarrier})
-
-	_, httpWaitErr := waitReg.Run(t.Context(), "wait", map[string]any{
-		"conditions": []any{map[string]any{"kind": "http_ready", "url": "http://127.0.0.1:8080/health"}},
-	}, tools.ToolContext{})
-	var httpWaitRej *toolrejection.ToolReject
-	if !errors.As(httpWaitErr, &httpWaitRej) {
-		t.Fatalf("wait http_ready: expected *ToolReject, got %v", httpWaitErr)
-	}
-	add("wait_http_ready_loopback_denied", "wait",
-		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.LoopbackConnectGranted",
-		policycode.SandboxTryLoopbackConnect.String(), httpWaitRej,
-		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/coordinator/loopwake.validatedProbePorts", Target: rejectCarrier})
 
 	add("toolrejection_refuse_loopback_port", "fetch_url",
 		"github.com/lycaon/lycaon/internal/httpaction.hopLoopbackTarget",

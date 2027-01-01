@@ -164,5 +164,4 @@ var schemaOnlyTools = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "fetch_url", Reason: "web research; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "web_search", Reason: "web research; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "wait", Reason: "coordinator wait tool; registered at serve boot"},
-	{Call: "check", Finding: "violation", Key: "shelve_overlay", Reason: "coordinator overlay surface; registered at serve boot"},
 }

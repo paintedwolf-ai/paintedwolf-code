@@ -359,8 +359,8 @@ func TestPreExecutorRefusalsUseOneOccurrenceAndOfferedRecovery(t *testing.T) {
 		{"unavailable name with alternatives", policycode.ToolNotOffered, []string{"task"}, []string{"request_tools"}, "describing the operation and target", true},
 		{"alternatives without loader", policycode.ToolNotOffered, []string{"task"}, []string{"read"}, "request_tools", false},
 		{"unavailable name", policycode.ToolNotOffered, nil, []string{"request_tools"}, "request_tools", false},
-		{"worker completion", policycode.ToolInvokeProseTurn, nil, []string{"complete_leg"}, "complete_leg", true},
-		{"coordinator completion", policycode.ToolInvokeProseTurn, nil, []string{}, "complete_leg", false},
+		{"worker completion", policycode.ToolInvokeProseTurn, nil, []string{"command"}, "INTO deliveries", true},
+		{"coordinator completion", policycode.ToolInvokeProseTurn, nil, []string{}, "INTO deliveries", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sess := &api.Session{ID: t.Name(), AgentType: "coordinator"}

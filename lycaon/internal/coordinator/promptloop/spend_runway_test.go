@@ -142,9 +142,9 @@ func TestApplySpendCeilingGrantsOneCoordinatorWindDown(t *testing.T) {
 // The wind-down round withholds every tool that starts or resumes a worker
 // and keeps the change tools.
 func TestSoftStopDropsWorkerDelegation(t *testing.T) {
-	calls := []api.ToolCall{{Name: "task", ID: "t1"}, {Name: "instruct_worker", ID: "i1"}, {Name: "promote_overlay", ID: "p1"}}
+	calls := []api.ToolCall{{Name: "task", ID: "t1"}, {Name: "instruct_worker", ID: "i1"}, {Name: "command", ID: "p1"}}
 	got := filterSpendSoftStopToolCalls(calls)
-	if len(got) != 1 || got[0].Name != "promote_overlay" {
+	if len(got) != 1 || got[0].Name != "command" {
 		t.Fatalf("filtered calls = %+v", got)
 	}
 	metas := filterSpendSoftStopToolMetas([]tools.ToolMeta{{Name: "task"}, {Name: "instruct_worker"}, {Name: "read"}}, make(modelcall.ToolSelection))
