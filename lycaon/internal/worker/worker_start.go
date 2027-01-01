@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -260,6 +261,16 @@ func (s *WorkerStarts) completeTask(ctx context.Context, tctx tools.ToolContext,
 	return runstate.RefuseToolCall(toolcontract.ToolTask, s.deps.Queue.PrepareEnqueue(ctx, "", task))
 }
 
+// nameTaken refuses a start under the name of an existing worker and states
+// what that worker can do now, so the call that gives it the work needs no
+// reading first. An empty view belongs to a worker that took the name meanwhile.
+func nameTaken(name string, view workerstate.View) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{Code: policycode.TaskWorkerNameTaken, Data: map[string]any{
+		"tool": toolcontract.ToolTask, "worker": name, "state": string(view.State),
+		"worker_takes_instructions": view.Admits(workerstate.OpInstruct),
+	}}
+}
+
 // completeWorker settles which worker the job runs on. Without a name the
 // records derive one from the agent.
 func (s *WorkerStarts) completeWorker(ctx context.Context, req StartRequest, name string, brief api.WorkerTaskCharter, planned *workerrecords.Worker, p *PreparedStart) error {
@@ -269,6 +280,15 @@ func (s *WorkerStarts) completeWorker(ctx context.Context, req StartRequest, nam
 			p.Planned.Charter = &brief
 		}
 		return nil
+	}
+	if name != "" {
+		view, err := s.deps.Reviews.WorkerView(ctx, p.actor(), name)
+		if err == nil {
+			return nameTaken(name, view)
+		}
+		if !errors.Is(err, workerrecords.ErrWorkerNotFound) {
+			return fmt.Errorf("read the worker that has the requested name: %w", err)
+		}
 	}
 	task := p.Task
 	p.New = workerrecords.WorkerSpec{
@@ -369,7 +389,7 @@ func (s *WorkerStarts) StartTx(ctx context.Context, tx *sql.Tx, p PreparedStart)
 	}
 	start, err := records.StartWorkerRound(ctx, req)
 	if errors.Is(err, workerrecords.ErrNameTaken) {
-		return StartedRound{}, &toolrejection.ToolReject{Code: policycode.TaskWorkerNameTaken, Data: map[string]any{"tool": "task", "worker": p.New.Name}}
+		return StartedRound{}, nameTaken(p.New.Name, workerstate.View{})
 	}
 	if err != nil {
 		var active *ReviewAssignmentActiveError

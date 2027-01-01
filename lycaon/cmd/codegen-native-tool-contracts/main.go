@@ -381,6 +381,7 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 	writeToolArgTable(&b, "compiledGrantIdentityNeutralArgs", cfg.GrantIdentityNeutralArgRows())
 	writeResourceTools(&b, "compiledResourceImplied", cfg.ResourceImpliedFacts(), cfg.ResourceImpliedTools)
 	writeResourceTools(&b, "compiledResourceLaunchers", cfg.ResourceImpliedFacts(), cfg.ResourceLaunchers)
+	fmt.Fprintf(&b, "var compiledWorkerControls = %#v\n\n", cfg.WorkerControls)
 	b.WriteString("// Content mutations include host-produced tools without contract rows.\n")
 	b.WriteString("var compiledMutatesContent = map[string]struct{}{\n")
 	for _, tool := range cfg.ContentMutatingTools() {

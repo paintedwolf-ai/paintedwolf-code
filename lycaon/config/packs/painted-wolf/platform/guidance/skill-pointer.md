@@ -1,1 +1,1 @@
-Skill `{{ skill_name }}` fits this work and is not loaded. If its procedure applies, read it under that name before doing the work; it grants no tools or permissions.
+{% if procedure_above %}Skill `{{ skill_name }}` also fits this request. Its procedure stands above.{% else %}Skill `{{ skill_name }}` fits this work. If its procedure applies and you have not read it, read it under that name before doing the work; it grants no tools or permissions.{% endif %}

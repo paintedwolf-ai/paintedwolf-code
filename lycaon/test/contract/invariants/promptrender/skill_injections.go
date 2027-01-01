@@ -196,10 +196,10 @@ func instrumentSkillGuidanceBranches(
 				audit.Violations = append(audit.Violations, fmt.Sprintf("%s: RenderSkillProcedureBlock claimed (%s): %v", label, sk.Name, err))
 			}
 		}
-		if _, err := inject.RenderSkillPointerBlock(ctx, injRenderer, auth.Reader, "sess-skill", profileID, turnload.SkillRank{
-			Name: sk.Name,
-		}); err != nil {
-			audit.Violations = append(audit.Violations, fmt.Sprintf("%s: RenderSkillPointerBlock (%s): %v", label, sk.Name, err))
+		for _, above := range []bool{false, true} {
+			if _, err := inject.RenderSkillPointerBlock(ctx, injRenderer, auth.Reader, "sess-skill", profileID, turnload.SkillRank{Name: sk.Name}, above); err != nil {
+				audit.Violations = append(audit.Violations, fmt.Sprintf("%s: RenderSkillPointerBlock (%s, procedure above %t): %v", label, sk.Name, above, err))
+			}
 		}
 	}
 }

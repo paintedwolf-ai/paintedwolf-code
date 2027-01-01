@@ -365,9 +365,7 @@ func (r *ToolReject) SetOpenHandles(open []string) {
 		r.Data = map[string]any{}
 	}
 	r.Data["none_open"] = len(open) == 0
-	if len(open) > 0 {
-		r.Data["open_handles"] = open
-	}
+	r.Data["open_handles"] = append([]string{}, open...)
 }
 
 // AsToolReject retains the structured cause of a rendered refusal.

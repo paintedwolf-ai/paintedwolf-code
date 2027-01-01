@@ -19,7 +19,8 @@ type ResourcePresence struct {
 var (
 	familyOf        = map[string]string{}
 	resourceControl = map[string]bool{}
-	// startedControls lists the controls of every resource a launcher starts.
+	// startedControls lists the controls of every resource a launcher starts,
+	// and those of the worker that task starts.
 	startedControls = map[string][]string{}
 )
 
@@ -39,6 +40,7 @@ func init() {
 			startedControls[launcher] = append(startedControls[launcher], compiledResourceImplied[fact]...)
 		}
 	}
+	startedControls[ToolTask] = append(startedControls[ToolTask], compiledWorkerControls...)
 }
 
 // ResourceControl reports a tool that acts only on one kind of live resource,

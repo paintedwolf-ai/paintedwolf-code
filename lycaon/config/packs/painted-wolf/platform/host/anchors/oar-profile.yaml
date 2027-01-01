@@ -2759,6 +2759,9 @@ host_facts:
  - name: paintedwolf.worker_result_unreadable
    type: bool
    diagnostic: true
+ - name: paintedwolf.worker_takes_instructions
+   type: bool
+   diagnostic: true
  - name: paintedwolf.worker_run_paused
    type: bool
    diagnostic: true

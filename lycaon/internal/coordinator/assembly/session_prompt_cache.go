@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -42,12 +43,10 @@ type TurnAssemblyScratch struct {
 	PromptSurfaceLoaded        bool
 	// ProcessSteps is the process list of the worker persona rendered this turn.
 	ProcessSteps []string
-	// SourceBriefBlocks holds each turn's rendered source-change brief, keyed
-	// by the message that opened the turn.
+	// SourceBriefBlocks holds each turn's source-change brief, keyed by the
+	// message that opened the turn.
 	SourceBriefBlocks  map[string]string
 	SourceBriefsLoaded bool
-	// SourceBriefsKey is the reader capability signature those blocks were rendered with.
-	SourceBriefsKey string
 	// agentsMDIndex is the published AGENTS.md index pinned at first use.
 	agentsMDIndex *AgentsMDIndex
 	// projection marks an idle prefix projection, which reads published state
@@ -71,6 +70,9 @@ type SessionPromptCache struct {
 	turns scopedstore.LRU[*TurnAssemblyScratch]
 	// Bounded by session and consumed at BeginTurn.
 	pendingModeCauses scopedstore.LRU[[]surface.ModeTransitionCause]
+	// Bounded by session; eviction renders the rows again for the current step.
+	delivered   scopedstore.LRU[*deliveredRows]
+	deliveredMu sync.Mutex
 }
 
 // BeginTurn starts a turn that delivers pendingKickIDs.

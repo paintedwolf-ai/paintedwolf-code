@@ -64,6 +64,8 @@ type Config struct {
 	// LaunchersByResource names the tools that start each resource, except held
 	// calls, whose launchers are DetachAfterBudget. Read ResourceLaunchers.
 	LaunchersByResource map[string][]string `yaml:"resource_launchers"`
+	// WorkerControls names the tools a worker starter brings with it.
+	WorkerControls []string `yaml:"worker_controls"`
 	// SurveyNeutral names bookkeeping tools that neither observe nor act.
 	SurveyNeutral []string `yaml:"survey_neutral"`
 	// ToolClasses lists each tool class's members; ToolClassNames is the closed set.
@@ -373,6 +375,9 @@ func (c Config) ValidateFamilies() error {
 		}
 	}
 	faults = append(faults, c.resourceLauncherFaults(known)...)
+	if err := validateToolList("worker_controls", c.WorkerControls, known); err != nil {
+		faults = append(faults, err.Error())
+	}
 	if len(faults) == 0 {
 		faults = resourceControlFaults(c.ResourceImplied, memberFamily, c.Families)
 	}

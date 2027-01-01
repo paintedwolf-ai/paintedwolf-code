@@ -264,6 +264,10 @@ resource_launchers:
   terminals: [terminal_open]
   pages: [page_open]
 
+# Controls of workers that come with the tool that starts one, also when it is
+# loaded on request. A step can offer one without the others.
+worker_controls: [instruct_worker, worker_history, worker_cancel, answer_decision, wait]
+
 # Wait limits and output framing leave execution authority unchanged.
 # Arguments absent from this list contribute to the grant identity.
 # Codegen: ./task codegen:native-tool-contracts

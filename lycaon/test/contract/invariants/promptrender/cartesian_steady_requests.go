@@ -66,11 +66,15 @@ func checkSteadyRequests(ctx context.Context, s *Stock, states []hoststate.Coord
 		if err != nil {
 			return err
 		}
-		pointer, err := inject.RenderSkillPointerBlock(ctx, injects, idle.Reader, "sess-steady", prompts.CoordinatorProfileID, turnload.SkillRank{Name: "verify-a-change"})
-		if err != nil {
-			return err
+		rows := []string{procedure}
+		for _, above := range []bool{false, true} {
+			pointer, err := inject.RenderSkillPointerBlock(ctx, injects, idle.Reader, "sess-steady", prompts.CoordinatorProfileID, turnload.SkillRank{Name: "verify-a-change"}, above)
+			if err != nil {
+				return err
+			}
+			rows = append(rows, pointer)
 		}
-		if rows := []string{procedure, pointer}; skillRows == nil {
+		if skillRows == nil {
 			skillRows = rows
 		} else if !slices.Equal(skillRows, rows) {
 			sum.Violations = append(sum.Violations, fmt.Sprintf("surface=%s mode=%s roots=%d: a skill's row in history follows the step", at.surface, at.mode, at.roots))
