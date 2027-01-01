@@ -405,15 +405,7 @@ func TestAnUpdateRestsOnTheResultBeforeIt(t *testing.T) {
 			testutil.FailErr(t, "register "+tool, h.reg.Register(tool, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 				return result, nil
 			}))
-			h.loop.Batch.Tools.Deps.CommitEvidenceToolResult = func(_ context.Context, _ string, _ *api.Session, tool string, args map[string]any, output evidence.ToolOutput, _ string, _ evidence.DeliveryCheck) (string, string, error) {
-				rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, tool, args, output)
-				if rec.Kind == "" {
-					return "", output.Body, nil
-				}
-				rec.Handle = evidence.FormatHandle(rec.Kind, 1)
-				h.ledger.records = append(h.ledger.records, rec)
-				return rec.Handle, output.Body, nil
-			}
+			h.recordEvidence()
 			history, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c0", "Checking.", tool)
 			if len(h.ledger.records) != 1 {
 				t.Fatalf("the result minted %d records", len(h.ledger.records))
@@ -424,6 +416,51 @@ func TestAnUpdateRestsOnTheResultBeforeIt(t *testing.T) {
 				t.Fatalf("update = %+v, notices %v", note, h.notices)
 			}
 		})
+	}
+}
+
+// recordEvidence mints each result's record as the evidence catalog declares it.
+func (h *midTurnHarness) recordEvidence() {
+	h.loop.Batch.Tools.Deps.CommitEvidenceToolResult = func(_ context.Context, _ string, _ *api.Session, tool string, args map[string]any, output evidence.ToolOutput, _ string, _ evidence.DeliveryCheck) (string, string, error) {
+		rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, tool, args, output)
+		if rec.Kind == "" {
+			return "", output.Body, nil
+		}
+		rec.Handle = evidence.FormatHandle(rec.Kind, len(h.ledger.records)+1)
+		h.ledger.records = append(h.ledger.records, rec)
+		return rec.Handle, output.Body, nil
+	}
+}
+
+// A refused call proves nothing, so text about it is withheld; the text after the
+// call that then succeeds rests on that call's receipt.
+func TestALandingAfterARefusedOneIsWhatTheUpdateRestsOn(t *testing.T) {
+	h := newMidTurnHarness(t, publishingSurface)
+	h.plan = func() toolsurface.Plan {
+		return toolsurface.Compile([]string{"preview_overlay", "promote_overlay", "recall"}, nil)
+	}
+	testutil.FailErr(t, "register preview_overlay", h.reg.Register("preview_overlay", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		return `{"mode":"preview","merge_status":"pending"}`, nil
+	}))
+	refuse := true
+	testutil.FailErr(t, "register promote_overlay", h.reg.Register("promote_overlay", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		if refuse {
+			return "", guidance.NewRefusal(policycode.ToolArgsInvalid, "refused")
+		}
+		return `{"mode":"merge","merge_status":"merged"}`, nil
+	}))
+	h.recordEvidence()
+	history, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c0", "Looking at it.", "preview_overlay")
+	history, _ = h.respond(t, history, publishingSurface, "c1", "The preview is clean.", "promote_overlay")
+	refuse = false
+	history, _ = h.respond(t, history, publishingSurface, "c2", "It was refused, trying again.", "promote_overlay")
+	if _, ok := noteFor(history, "c2"); ok {
+		t.Fatal("an update published on a refused call")
+	}
+	history, _ = h.respond(t, history, publishingSurface, "c3", "It has landed.", "recall")
+	note, ok := noteFor(history, "c3")
+	if !ok || note.Grounding == nil || len(note.Grounding.CitedEvidence) != 1 || note.Grounding.CitedEvidence[0].Handle != "overlay_receipt#2" {
+		t.Fatalf("update = %+v, notices %v", note, h.notices)
 	}
 }
 
