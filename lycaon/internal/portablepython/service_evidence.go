@@ -269,8 +269,8 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 		resp.Stop = &cp
 	}
 
-	// Enforce inline budget and retain overflow in RetainedArtifactStore through
-	// one shared path for stdout and stderr.
+	// A stream over the inline budget shows its start and its end; the whole of
+	// it goes to RetainedArtifactStore.
 	retainStream := func(stream, text string) string {
 		if s.retainedStore == nil {
 			return ""
@@ -303,7 +303,7 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 	if len(screenedStdout) > budget {
 		resp.StdoutTruncated = true
 		resp.RetainedStdoutArtifactID = retainStream("stdout", screenedStdout)
-		resp.Stdout = runeclamp.CutBytes(screenedStdout, budget)
+		resp.Stdout = runeclamp.FitBytesMiddle(screenedStdout, budget)
 	} else {
 		resp.Stdout = screenedStdout
 	}
@@ -311,7 +311,7 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 	if len(screenedStderr) > budget {
 		resp.StderrTruncated = true
 		resp.RetainedStderrArtifactID = retainStream("stderr", screenedStderr)
-		resp.Stderr = runeclamp.CutBytes(screenedStderr, budget)
+		resp.Stderr = runeclamp.FitBytesMiddle(screenedStderr, budget)
 	} else {
 		resp.Stderr = screenedStderr
 	}
