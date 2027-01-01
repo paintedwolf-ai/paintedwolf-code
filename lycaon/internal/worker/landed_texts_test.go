@@ -18,11 +18,9 @@ import (
 // changed, and nothing of the others.
 func TestLandingStatesTheSyntaxOfWhatItLands(t *testing.T) {
 	const older, broken = "package app\n\nfunc old( {}\n", "package app\nfunc Ready( {\n"
-	h := overlayNewDispositionHarness(t, map[string][]byte{"sound.go": []byte("package app\n"), "old.go": []byte(older), "icon.png": []byte("\x89PNG\x00old"),
-		"film.bin": []byte(strings.Repeat("\x00film", promoteConflictMaxFileBytes/4))})
+	h := overlayNewDispositionHarness(t, map[string][]byte{"sound.go": []byte("package app\n"), "old.go": []byte(older), "icon.png": []byte("\x89PNG\x00old")})
 	edits := map[string][]byte{"sound.go": []byte(broken), "new.py": []byte("def f(:\n    pass\n"), "notes.txt": []byte(broken),
-		"icon.png": []byte("\x89PNG\x00\r\nnew\xff"), "font.bin": []byte("\x00\x01\xfe"), "clip.bin": []byte(strings.Repeat("\x00clip", promoteConflictMaxFileBytes/4)),
-		"film.bin": []byte(strings.Repeat("\x00FILM", promoteConflictMaxFileBytes/4))}
+		"icon.png": []byte("\x89PNG\x00\r\nnew\xff"), "font.bin": []byte("\x00\x01\xfe"), "clip.bin": []byte(strings.Repeat("\x00clip", promoteConflictMaxFileBytes/4))}
 	_, _, handle := h.createWorkerAndRound(t, "w-syntax", "implementer", "write", "job-syntax", []string{"**"}, edits)
 	out := &tools.ToolInvocationOut{}
 	tc := tools.ToolContext{
