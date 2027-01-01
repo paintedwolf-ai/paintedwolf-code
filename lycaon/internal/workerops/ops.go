@@ -114,6 +114,21 @@ func (s *Service) lockWorker(workerID string) func() {
 	return m.Unlock
 }
 
+// HoldWorkers locks the workers until the returned function is called. Every
+// caller locks them in one order, so two of them cannot wait for each other.
+func (s *Service) HoldWorkers(workerIDs ...string) func() {
+	ids := slices.Compact(slices.Sorted(slices.Values(workerIDs)))
+	release := make([]func(), len(ids))
+	for i, id := range ids {
+		release[i] = s.lockWorker(id)
+	}
+	return func() {
+		for _, unlock := range release {
+			unlock()
+		}
+	}
+}
+
 func (s *Service) accounted(sessionID, jobID string) {
 	if s.Accounted != nil && jobID != "" {
 		s.Accounted(sessionID, []string{jobID})
