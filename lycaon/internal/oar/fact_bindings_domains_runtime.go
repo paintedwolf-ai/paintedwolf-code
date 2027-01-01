@@ -451,6 +451,8 @@ func recoveryToolsDomainRegistrations() []BindingRegistration {
 		recoveryReg(KeyReadWindowCalls),
 		recoveryReg(KeyReadAddressingFormsLoadableWithoutSchema),
 		recoveryReg(KeyCommandJqEditReachable),
+		recoveryReg(KeyCommandYqEditReachable),
+		recoveryReg(KeyCommandTextFileReachable),
 		recoveryReg(KeyCommandGitConfigReachable),
 		recoveryReg(KeyCommandWcReachable),
 		recoveryReg(KeyCommandTeeReachable),

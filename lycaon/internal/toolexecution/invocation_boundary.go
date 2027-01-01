@@ -105,11 +105,10 @@ func (e *Executor) applyPreInvokeBoundary(
 	}
 	tc.Effects.Secrets = secrets
 	ctx = secretcap.WithResolution(ctx, secrets)
-	if tc.Invocation.Contract.SecretReferenceSurface.IsFile() && tool != toolcontract.ToolJqEdit && secrets != nil && secrets.HasUnsafeFileBytes() {
-		return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, &toolrejection.ToolReject{
-			Code: policycode.SecretReferenceValueUnsafe,
-			Data: map[string]any{"tool": tool},
-		})
+	if tc.Invocation.Contract.SecretReferenceSurface.IsFile() && tool != toolcontract.ToolJqEdit {
+		if misplaced := secrets.Misplaced(args, tc.Invocation.TextPlace); misplaced != nil {
+			return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, misplacedSecretReject(tool, misplaced))
+		}
 	}
 	request, reject := capabilityrequest.ParseCapabilityRequest(args)
 	if reject != nil {

@@ -127,7 +127,7 @@ func (s *descriptorScope) bind(ctx context.Context, g *frame, r commandsurface.P
 	}
 	if staged == nil {
 		var openErr error
-		staged, openErr = s.output.Open(ctx, OutputDestination{Invocation: child.inv, Redirect: r, Target: field, Check: g.judged})
+		staged, openErr = s.output.Open(ctx, OutputDestination{Invocation: child.inv, Redirect: r, Target: field, Check: g.judged, SecretText: s.secretText})
 		if openErr != nil {
 			if stop := g.redirectFailure(ctx, child, r.Operator, field.Value, openErr); stop != nil {
 				return nil, true, stop

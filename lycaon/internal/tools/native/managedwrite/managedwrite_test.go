@@ -202,7 +202,7 @@ func newManagedWriteTestEnv(t *testing.T) *managedWriteTestEnv {
 		if err != nil {
 			return nil, err
 		}
-		if req.LineOriented && res.HasUnsafeFileBytes() {
+		if req.LineOriented && res.Misplaced(args, secretcap.TextFragment) != nil {
 			res.Withhold(ctx)
 			res.Finish(ctx)
 			return nil, &toolrejection.ToolReject{Code: policycode.SecretReferenceValueUnsafe}

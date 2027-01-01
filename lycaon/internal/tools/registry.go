@@ -814,6 +814,8 @@ type Invocation struct {
 	ContractDigest       string
 	Contract             toolcontract.Contract
 	DeferredManagedWrite *FileSecretWriteRequest
+	// TextPlace is where the text a file write carries begins and ends.
+	TextPlace secretcap.TextPlace
 }
 
 // Definition is one atomically published registry entry.

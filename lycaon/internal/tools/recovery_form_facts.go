@@ -189,6 +189,13 @@ func registerSingleProgramReachFacts(
 	oar.RegisterRecoveryProvider(gc, oar.KeyCommandJqEditReachable, func(*oar.GuardContext) bool {
 		return cmdFieldAdmitted && request.ProgramInvocation(ctx, "jq-edit", "--path", "FILE", "--query", ".")
 	})
+	oar.RegisterRecoveryProvider(gc, oar.KeyCommandYqEditReachable, func(*oar.GuardContext) bool {
+		return cmdFieldAdmitted && request.ProgramInvocation(ctx, "yq", "-i", ".", "FILE")
+	})
+	// A redirect needs the authority that tee needs for the same file.
+	oar.RegisterRecoveryProvider(gc, oar.KeyCommandTextFileReachable, func(*oar.GuardContext) bool {
+		return cmdFieldAdmitted && request.ProgramInvocation(ctx, "cat", "FILE") && request.ProgramInvocation(ctx, "tee", "FILE")
+	})
 	oar.RegisterRecoveryProvider(gc, oar.KeyCommandGitConfigReachable, func(*oar.GuardContext) bool {
 		return callableAdmitted &&
 			request.ProgramInvocation(ctx, "git", "config", "--list") &&

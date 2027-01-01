@@ -194,24 +194,26 @@ type descriptorScope struct {
 	changed        [10]bool
 	writes         [10]toolcontract.CommandEffects
 	openingEffects toolcontract.CommandEffects
-	statementID    commandsurface.NodeID
-	lifetime       sync.Mutex
-	users          int
-	eligible       bool
-	once           sync.Once
-	admission      sync.Once
-	admissionErr   error
-	opened         atomic.Bool
-	ready          atomic.Bool
-	refused        atomic.Bool
-	prevented      bool
-	streams        Streams
-	staged         []*stagedRedirect
-	err            error
-	inputs         []*sharedInput
-	input          InputRedirection
-	output         OutputPublication
-	releases       []func()
+	// secretText reports that the statement saves one text that names secrets.
+	secretText   bool
+	statementID  commandsurface.NodeID
+	lifetime     sync.Mutex
+	users        int
+	eligible     bool
+	once         sync.Once
+	admission    sync.Once
+	admissionErr error
+	opened       atomic.Bool
+	ready        atomic.Bool
+	refused      atomic.Bool
+	prevented    bool
+	streams      Streams
+	staged       []*stagedRedirect
+	err          error
+	inputs       []*sharedInput
+	input        InputRedirection
+	output       OutputPublication
+	releases     []func()
 }
 
 func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement commandsurface.Statement) (bool, error) {
@@ -241,6 +243,7 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 	s.base = f.io
 	s.writes = s.base.endpointEffects()
 	s.frame.publish = newEligibility()
+	statesText := f.e.ports.SecretReferences != nil && f.statesFileText(statement)
 	for _, r := range statement.Redirects {
 		plan := descriptorPlan{redirect: r}
 		switch r.Operator {
@@ -250,6 +253,10 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 				var err error
 				plan.body, err = scope.state.expander.ExpandDocument(ctx, scope.scope(), r)
 				if err == nil && f.e.ports.DocumentUnresolvable != nil && f.e.ports.DocumentUnresolvable(plan.body) {
+					if statesText && len(f.e.ports.SecretReferences(plan.body)) > 0 {
+						s.secretText = true
+						return f.checkStatedText(r, plan.body)
+					}
 					if r.Operator == "<<<" && assignsStdinStatement(statement) {
 						return opaqueSecretError(r.Span, "", "read")
 					}
@@ -340,7 +347,7 @@ func (s *descriptorScope) checkOutputs(ctx context.Context) error {
 					continue
 				}
 				inv := NextExecution(s.frame.parent, string(plan.redirect.ID), plan.redirect.Span)
-				s.admissionErr = checker.CheckOutput(ctx, OutputDestination{Invocation: inv, Redirect: plan.redirect, Target: plan.target, Check: s.frame.judged})
+				s.admissionErr = checker.CheckOutput(ctx, OutputDestination{Invocation: inv, Redirect: plan.redirect, Target: plan.target, Check: s.frame.judged, SecretText: s.secretText})
 				if s.admissionErr != nil {
 					s.refused.Store(true)
 					s.admissionErr = errors.Join(s.admissionErr, s.frame.reachPart(ctx, plan.redirect.SyntaxLocation))

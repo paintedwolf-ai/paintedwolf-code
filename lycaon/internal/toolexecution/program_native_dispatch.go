@@ -80,6 +80,7 @@ type NativeEffect struct {
 	PrepareReviewed   func(context.Context, map[string]any, tools.ToolContext) (PreparedNativeEffect, error)
 	ValidateCandidate func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool)
 	ManagedWrite      *tools.FileSecretWriteRequest
+	TextPlace         secretcap.TextPlace
 }
 
 // sessionScopeRefusal refuses an operation outside its declared session scope.
@@ -147,7 +148,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err != nil {
 		return result, err
 	}
-	tc.Invocation.Check = effect.Check
+	tc.Invocation.Check, tc.Invocation.TextPlace = effect.Check, effect.TextPlace
 	for _, grant := range tc.Socket.SocketGrants {
 		_ = socketref.RetainForInvocation(ctx, grant.Binding)
 	}

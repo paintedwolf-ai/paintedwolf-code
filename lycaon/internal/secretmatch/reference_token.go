@@ -38,6 +38,15 @@ func ReferenceTokenIndexes(text string) [][]int {
 	return toolcontract.SecretReferenceTokenPattern.FindAllStringSubmatchIndex(text, -1)
 }
 
+// ReferenceIDs lists the id of each complete token in order.
+func ReferenceIDs(text string) []string {
+	var ids []string
+	for _, span := range ReferenceTokenIndexes(text) {
+		ids = append(ids, text[span[2]:span[3]])
+	}
+	return ids
+}
+
 // CountReferenceTokens counts complete tokens directly in a byte buffer.
 func CountReferenceTokens(data []byte) int {
 	count := 0

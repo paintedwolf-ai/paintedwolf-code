@@ -340,6 +340,9 @@ type OutputDestination struct {
 	Target              Field
 	// Check reports that a verify judges the command that writes there.
 	Check bool
+	// SecretText reports that all that is written there is one text the program
+	// states itself, so a secret reference in it stands for its value.
+	SecretText bool
 }
 
 // OutputPublication opens a redirect destination through its owner. Bytes are

@@ -421,8 +421,7 @@ func TestInvariant3_SlotLevelResolutionAndBatchOperations(t *testing.T) {
 	}
 }
 
-// line-oriented file tools reject secret values containing
-// newlines or NUL bytes with SECRET_REFERENCE_VALUE_UNSAFE before any card.
+// A line edit rejects secret values of several lines or with NUL bytes with SECRET_REFERENCE_VALUE_UNSAFE before any card.
 func TestInvariant4_UnsafeRawValueRejection(t *testing.T) {
 	for _, unsafeVal := range []string{
 		"has\nnewline",
@@ -431,10 +430,6 @@ func TestInvariant4_UnsafeRawValueRejection(t *testing.T) {
 	} {
 		fixture := testsecret.New(t, "proj-1", "root-1", "sess-1")
 		secretRef := fixture.Put(t, "unsafe secret", unsafeVal, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
-		res := fixture.Resolve(t, map[string]any{"content": secretRef})
-		if !res.HasUnsafeFileBytes() {
-			t.Fatalf("HasUnsafeFileBytes failed for value %q", unsafeVal)
-		}
 
 		exec := NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 		exec.Secrets.secretResolver = fixture.Service.Resolve

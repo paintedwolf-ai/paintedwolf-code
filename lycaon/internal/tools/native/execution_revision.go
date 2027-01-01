@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -139,6 +140,26 @@ func (e ExecutionRevisions) CaptureDestination(ctx context.Context, tctx tools.T
 	}
 	_, revision, err := captureDestinationRevision(ctx, tctx, resolved)
 	return revision, err
+}
+
+// EndsInsideLine reports that the destination's last line has no line feed, so
+// text added to it continues that line. Content the host did not load counts.
+func (e ExecutionRevisions) EndsInsideLine(ctx context.Context, tctx tools.ToolContext, path string, pin toolcontract.ExecutionRevision) (bool, error) {
+	resolved, err := projectpaths.ResolveWrite(ctx, e.Boundary, tctx, path)
+	if err != nil {
+		return false, err
+	}
+	st, current, err := captureDestinationRevision(ctx, tctx, resolved)
+	if err != nil {
+		return false, err
+	}
+	if !current.Same(pin) {
+		return false, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: pin, Current: current}
+	}
+	if st.Disk == nil && st.Editor == nil {
+		return current.Mode != toolcontract.AbsentRevision, nil
+	}
+	return st.Content != "" && !strings.HasSuffix(st.Content, "\n"), nil
 }
 
 // DeclareLaunchInput records the published bytes an external process may read
