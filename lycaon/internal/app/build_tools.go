@@ -302,7 +302,9 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		}
 		return b.sessions.Manager.Coordinator.Guards.BeforeWorkerRow(ctx, sessionID, args, earlier)
 	}
-	if err := b.bindRecordWrites(worker.NewWorkerRows(taskDeps, cancelDeps, b.workerRuntime.Queue, guard)); err != nil {
+	rows := worker.NewWorkerRows(taskDeps, cancelDeps, b.workerRuntime.Queue, guard)
+	rows.SetScratchHandover(b.sessions.Scratch, b.workflows.Manager.Fanout)
+	if err := b.bindRecordWrites(rows); err != nil {
 		return err
 	}
 	b.sessions.Manager.ProjectControl.SetOpenChanges(workerMergeSvc)
@@ -353,7 +355,6 @@ func taskToolDeps(b *serveBuilder) worker.TaskToolDeps {
 		WorkerRecords: b.boards.WorkerRecords,
 		Plan:          b.workerRuntime.Plan,
 		HeadSHA:       b.git.mgr,
-		Scratch:       b.sessions.Scratch,
 		ComposePrompt: b.composeWorkerAssignment,
 		WebSearchEnabled: func() bool {
 			if b.boards == nil || b.boards.WebRuntime.Config == nil {

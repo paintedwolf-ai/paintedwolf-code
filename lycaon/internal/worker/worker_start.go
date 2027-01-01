@@ -33,6 +33,10 @@ import (
 type WorkerStarts struct {
 	deps     TaskToolDeps
 	identity workeradmission.TaskIdentityResolver
+	// scratch copies what a start names in the coordinator's scratch, and
+	// reviewers names the workers that get nothing from there.
+	scratch   ScratchHandover
+	reviewers LoopReviewers
 }
 
 // StartRequest is one coordinator's request for a worker.
@@ -330,9 +334,6 @@ func (s *WorkerStarts) completeWorker(ctx context.Context, req StartRequest, nam
 
 // Start records a prepared start and lets an executor claim it.
 func (s *WorkerStarts) Start(ctx context.Context, p PreparedStart) (StartedWorker, error) {
-	if err := s.stageHandover(ctx, p); err != nil {
-		return StartedWorker{}, err
-	}
 	started := StartedWorker{Task: p.Task}
 	err := s.deps.Queue.CommitStart(ctx, p.Task, func(tx *sql.Tx) error {
 		round, err := s.StartTx(ctx, tx, p)
@@ -340,9 +341,6 @@ func (s *WorkerStarts) Start(ctx context.Context, p PreparedStart) (StartedWorke
 		started.Task.WorkerRecordID, started.Task.WorkerName = round.WorkerID, round.Worker
 		return err
 	})
-	if err != nil {
-		s.discardHandover(p)
-	}
 	var prior *AlreadyStartedError
 	if errors.As(err, &prior) {
 		return s.alreadyStarted(ctx, p.actor(), prior.Task)

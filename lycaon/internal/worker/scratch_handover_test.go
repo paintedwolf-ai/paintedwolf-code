@@ -38,14 +38,11 @@ func (handoverNames) SessionFor(context.Context, string) (string, bool, error) {
 	return "", false, nil
 }
 
-// reviewPhase runs every task as a reviewer's or as nobody's.
-type reviewPhase struct {
-	testBindWorkflow
-	reviewer bool
-}
+// loopReviewers says that every task is a reviewer's, or none.
+type loopReviewers bool
 
-func (p reviewPhase) ReviewsInLoop(context.Context, api.WorkerTask) (bool, error) {
-	return p.reviewer, nil
+func (r loopReviewers) ReviewsInLoop(context.Context, api.WorkerTask) (bool, error) {
+	return bool(r), nil
 }
 
 type handoverFixture struct {
@@ -81,10 +78,10 @@ func newHandoverFixture(t *testing.T, reviewer bool) *handoverFixture {
 	f.rows = NewWorkerRows(TaskToolDeps{
 		Coordination: admissiontest.Allow(), Queue: f.queue, Tasks: f.queue.reads, Agents: orchestrationtest.Registry(t),
 		Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops, Plan: plantest.New(t, plan),
-		ComposePrompt: testComposePrompt, HeadSHA: f, Scratch: f.folders,
-		Workflow: reviewPhase{reviewer: reviewer, testBindWorkflow: func(context.Context, tools.ToolContext, string, *api.WorkerTask) error { return nil }},
+		ComposePrompt: testComposePrompt, HeadSHA: f,
 	}, CancelToolDeps{Cancel: &CancelService{Queue: f.queue, Tasks: f.queue.reads}, Workers: f.ops}, f.queue,
 		func(context.Context, string, map[string]any, []api.WorkerTask) error { return nil })
+	f.rows.SetScratchHandover(f.folders, loopReviewers(reviewer))
 	return f
 }
 

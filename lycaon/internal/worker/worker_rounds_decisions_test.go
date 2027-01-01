@@ -1668,10 +1668,6 @@ func (b testBindWorkflow) BindWorkflowTask(ctx context.Context, tctx tools.ToolC
 	return nil, b(ctx, tctx, workID, task)
 }
 
-func (testBindWorkflow) ReviewsInLoop(context.Context, api.WorkerTask) (bool, error) {
-	return false, nil
-}
-
 func (testBindWorkflow) RecordReviewTx(context.Context, *sql.Tx, reviewcoverage.Reservation) error {
 	return errors.New("a task that reviews nothing recorded a review")
 }

@@ -20,8 +20,8 @@ Workers reach you with:
 
 {% if program_agent_ids %}Workers that run installed programs, such as a compiler, a package manager or the project's test runner: `{{ program_agent_ids|join:"`, `" }}`.{% elif profile_command_external_exec %}No worker here runs installed programs, such as a compiler, a package manager or the project's test runner. Run them yourself with `command`.{% else %}Installed programs, such as a compiler, a package manager or the project's test runner, cannot be run now: no worker here runs them, and neither can you.{% endif %}
 
-{% if session_scratch_dir %}In a brief, an instruction or an answer, `$scratch` and `$output` mean the worker's own folders. Yours are closed to it. When you start a worker, name files or folders of your `$scratch` in `files`, and it gets its own copies as `$scratch/<name>`. Copies come only with the start: for a running worker, start another one. Reviewers get none. What you need back comes in the result.
+In a brief, an instruction or an answer, `$scratch` and `$output` mean the worker's own folders. Yours are closed to it. What you need back comes in its result.
 
-{% endif %}**Excluded:** {% for a in excluded_disclosures %}`{{ a.id }}`{% if not forloop.Last %}, {% endif %}{% endfor %}
+**Excluded:** {% for a in excluded_disclosures %}`{{ a.id }}`{% if not forloop.Last %}, {% endif %}{% endfor %}
 
 **Pool:** **{{ max_in_flight }}** in-flight; excess tasks reject with `COORDINATOR_WORKER_IN_FLIGHT`. A worker runs until it delivers, asks or is stopped; you hear when a round runs long or goes quiet.

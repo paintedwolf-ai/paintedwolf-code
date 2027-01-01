@@ -43,8 +43,6 @@ type TaskToolDeps struct {
 	Plan *workerplan.Service
 	// HeadSHA records the workspace's Git base revision when an ad-hoc worker starts.
 	HeadSHA workerplan.HeadSHAReader
-	// Scratch copies what a start names in the coordinator's scratch.
-	Scratch ScratchHandover
 }
 
 // ComposePrompt renders a task's assignment. review is what a workflow review
@@ -56,8 +54,6 @@ type ComposePrompt func(ctx context.Context, tctx tools.ToolContext, agentType s
 type WorkflowTasks interface {
 	BindWorkflowTask(ctx context.Context, tctx tools.ToolContext, workID string, task *api.WorkerTask) (*reviewcoverage.Reservation, error)
 	RecordReviewTx(ctx context.Context, tx *sql.Tx, reservation reviewcoverage.Reservation) error
-	// ReviewsInLoop reports whether the task is a reviewer's in its phase.
-	ReviewsInLoop(ctx context.Context, task api.WorkerTask) (bool, error)
 }
 
 // ReviewBinder names a review's subject and accounts for it in the transaction

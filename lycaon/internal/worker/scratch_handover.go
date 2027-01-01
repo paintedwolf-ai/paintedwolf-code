@@ -31,6 +31,17 @@ type ScratchHandover interface {
 	SweepHandovers(ctx context.Context, unwanted func(ctx context.Context, jobID string) (bool, error)) error
 }
 
+// LoopReviewers says whether a task is a reviewer's in its workflow phase.
+type LoopReviewers interface {
+	ReviewsInLoop(ctx context.Context, task api.WorkerTask) (bool, error)
+}
+
+// SetScratchHandover lets a start name files and folders of the coordinator's
+// scratch, except for the workers that reviewers names.
+func (w *WorkerRows) SetScratchHandover(folders ScratchHandover, reviewers LoopReviewers) {
+	w.starts.scratch, w.starts.reviewers = folders, reviewers
+}
+
 // handoverRefusal is the fact that says why a named scratch path starts no
 // worker. A copy that failed for any other reason carries none.
 type handoverRefusal string
@@ -121,8 +132,8 @@ func (s *WorkerStarts) selectHandover(ctx context.Context, tctx tools.ToolContex
 	if len(p.Handover) == 0 {
 		return nil
 	}
-	if s.deps.Workflow != nil {
-		reviews, err := s.deps.Workflow.ReviewsInLoop(ctx, p.Task)
+	if s.reviewers != nil {
+		reviews, err := s.reviewers.ReviewsInLoop(ctx, p.Task)
 		if err != nil {
 			return err
 		}
@@ -231,12 +242,12 @@ func (s *WorkerStarts) stageHandover(ctx context.Context, p PreparedStart) error
 	if len(p.Handover) == 0 {
 		return nil
 	}
-	if s.deps.Scratch == nil {
+	if s.scratch == nil {
 		return errors.New("session scratch is unavailable")
 	}
 	if s.deps.Tasks != nil {
 		// A job that has no row yet is being started beside this one.
-		err := s.deps.Scratch.SweepHandovers(ctx, func(ctx context.Context, jobID string) (bool, error) {
+		err := s.scratch.SweepHandovers(ctx, func(ctx context.Context, jobID string) (bool, error) {
 			task, found, err := s.deps.Tasks.ReadTask(ctx, jobID)
 			return found && task.Status.IsTerminal(), err
 		})
@@ -244,7 +255,7 @@ func (s *WorkerStarts) stageHandover(ctx context.Context, p PreparedStart) error
 			taskToolLog.Warn("remove copies that no worker takes", "error", err)
 		}
 	}
-	err := s.deps.Scratch.StageHandover(ctx, p.Task.ParentSessionID, p.Task.ID, p.Handover)
+	err := s.scratch.StageHandover(ctx, p.Task.ParentSessionID, p.Task.ID, p.Handover)
 	if err == nil || ctx.Err() != nil {
 		return err
 	}
@@ -257,10 +268,10 @@ func (s *WorkerStarts) stageHandover(ctx context.Context, p PreparedStart) error
 }
 
 func (s *WorkerStarts) discardHandover(p PreparedStart) {
-	if len(p.Handover) == 0 || s.deps.Scratch == nil {
+	if len(p.Handover) == 0 || s.scratch == nil {
 		return
 	}
-	if err := s.deps.Scratch.DiscardHandover(p.Task.ID); err != nil {
+	if err := s.scratch.DiscardHandover(p.Task.ID); err != nil {
 		taskToolLog.Warn("remove the copies of a start that was refused", "job_id", p.Task.ID, "error", err)
 	}
 }
