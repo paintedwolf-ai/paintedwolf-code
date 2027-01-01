@@ -103,7 +103,7 @@ func TestDisconnectedUnlinkSurvivesCompaction(t *testing.T) {
 		inspected, err := ReadWorkingChanges(f.backing)
 		testutil.FailErr(t, "inspect", err)
 		got := inspected.Changes
-		if len(got) != len(want) || len(want) > 0 && !cmp.Equal(got, want) {
+		if len(got) != len(want) || len(want) > 0 && !cmp.Equal(got, stored(want)) {
 			t.Fatalf("unexpected changes: %+v, want %+v", got, want)
 		}
 	}
@@ -120,7 +120,7 @@ func TestDisconnectedUnlinkSurvivesCompaction(t *testing.T) {
 	snap := resumed.state.snapshot(resumed.cfg.ViewID, resumed.wal.seq)
 	testutil.FailErr(t, "compact", resumed.wal.writeSnapshot(snap))
 	testutil.FailErr(t, "disconnect", resumed.ReleaseView())
-	assertChanges(stored(want))
+	assertChanges(want)
 	snapshot := filepath.Join(f.backing, "journal", workingSnapshotName)
 	testutil.FailErr(t, "move snapshot", os.Rename(snapshot, snapshot+".saved"))
 	testutil.FailErr(t, "block snapshot", os.Mkdir(snapshot, 0o700))
