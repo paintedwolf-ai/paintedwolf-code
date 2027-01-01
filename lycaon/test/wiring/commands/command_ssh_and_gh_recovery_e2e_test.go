@@ -564,6 +564,15 @@ func TestMixedGitFetchAndGHAuthCredentialStoreRecovery(t *testing.T) {
 			FollowUpText: "Fetch succeeded, gh blocked by credential store.",
 		},
 		{
+			Pattern: "check gh alone",
+			ToolCalls: []llm.MockToolCall{{
+				ID:   "gh-alone",
+				Name: "command",
+				Args: map[string]any{"command": "gh auth status"},
+			}},
+			FollowUpText: "gh blocked by credential store.",
+		},
+		{
 			Pattern: "check gh with credential store",
 			ToolCalls: []llm.MockToolCall{{
 				ID:   "gh-only-2",
@@ -609,6 +618,12 @@ func TestMixedGitFetchAndGHAuthCredentialStoreRecovery(t *testing.T) {
 		if !strings.Contains(raw1, want) {
 			t.Fatalf("mixed fetch+gh result missing %q in:\n%s", want, raw1)
 		}
+	}
+
+	// gh alone says the same about its token.
+	promptApprovingRecommended(t, sess, "check gh alone")
+	if alone := rawToolResult(t, p.h, sess.session, "gh-alone"); !strings.Contains(alone, "token validity outside the sandbox is undetermined") {
+		t.Fatalf("gh alone does not say that its token validity is undetermined:\n%s", alone)
 	}
 
 	// 2. With credential_store granted on ONLY the remaining `gh auth status` operation:

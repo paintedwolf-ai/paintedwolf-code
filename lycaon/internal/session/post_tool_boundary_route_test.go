@@ -76,7 +76,7 @@ func TestUnsandboxedRefusalRoutesToHostExecution(t *testing.T) {
 	boundary := confine.BoundaryOf(&confine.Confinement{Roots: []string{t.TempDir()}})
 	socket := "/Users/person/.colima/_lima/_networks/user-v2/user-v2_fd.sock"
 	obs := confine.StampRefusal("command", "sess-host", boundary, confine.RefusalContext{
-		FailedStages: []string{"colima start"}, FailedExecutable: "colima",
+		FailedStages: []string{"colima start"}, Program: "colima",
 		Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{{
 			Operation: "network-bind", Target: socket, Process: "limactl", Count: 3,
 			Recovery: confine.RecoverHostExecution,
