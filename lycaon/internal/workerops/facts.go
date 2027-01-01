@@ -154,21 +154,23 @@ func (r Reader) read(ctx context.Context, actor workerrecords.Actor, w workerrec
 	if err != nil {
 		return Snapshot{}, err
 	}
+	facts := state.Facts
+	facts.ResultUnreadable = slices.ContainsFunc(summary.UnaccountedJobs, func(id string) bool { return jobs.unreadable[id] })
+	if latest := summary.LatestRound; latest != nil && jobs.unreadable[latest.JobID] {
+		facts.InstructionsUnreadable = true
+	}
 	snap := Snapshot{
 		Worker:               w,
 		Dispositions:         map[string]workerrecords.Disposition{},
 		RoundChanges:         map[string]workerstate.ResultChange{},
 		LatestJob:            state.LatestJob,
 		LatestResultJob:      state.LatestResultJob,
-		Facts:                state.Facts,
+		Facts:                facts,
+		View:                 workerstate.Derive(facts),
 		LatestResultRound:    summary.LatestResult,
 		LatestChangedSettled: summary.LatestChangedSettled,
 	}
-	snap.Facts.ResultUnreadable = slices.ContainsFunc(summary.UnaccountedJobs, func(id string) bool { return jobs.unreadable[id] })
 	if latest := summary.LatestRound; latest != nil {
-		if jobs.unreadable[latest.JobID] {
-			snap.Facts.InstructionsUnreadable = true
-		}
 		older, err := olderRounds(latest.Ordinal)
 		if err != nil {
 			return Snapshot{}, err
@@ -177,7 +179,6 @@ func (r Reader) read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		snap.Rounds = older
 		snap.Rounds = append(snap.Rounds, *latest)
 	}
-	snap.View = workerstate.Derive(snap.Facts)
 	if err := r.readDispositions(ctx, actor, &snap, summary); err != nil {
 		return Snapshot{}, err
 	}

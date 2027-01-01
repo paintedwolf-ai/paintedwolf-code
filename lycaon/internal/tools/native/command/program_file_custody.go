@@ -481,7 +481,8 @@ func (o *fileOrigins) changes(readStored func() (evidence.RecordedOrigins, error
 			}
 			if nearest, _ := entries.nearest(inside.File); nearest.joined {
 				ic := entries.of(inside.File, stored)
-				origins = append(origins, evidence.FileOrigin{File: inside.File, Folder: inside.Folder, External: ic.Held, URLs: append([]string{}, ic.URLs...)})
+				inside.External, inside.URLs = ic.Held, append([]string{}, ic.URLs...)
+				origins = append(origins, inside)
 			}
 		}
 	}
