@@ -101,7 +101,7 @@ Before host-built plaintext leaves through a mediated seam, the screen compares 
 
 ### Who receives the send, and which option is faced
 
-Every card names its destination and a closed receiver kind: `model_provider`, `service`, `process` or `comparison`, which names the command that compares. For a raw detection to a model provider the face is **Protect**, which vaults the value and sends a reference; for a managed value it is the chat release. **Redaction is never the face**: on credential-carrying seams stripping the value fails the call, and command input cannot be rewritten at all. A release covers exactly the reviewed values and recipients; a destination's identity includes its resolved endpoint, so repointing a provider withdraws the release.
+Every card names its destination and a closed receiver kind: `model_provider`, `service`, `process`, `file`, or `comparison` with the command that compares. For a raw detection to a model provider the face is **Protect**, which vaults the value and sends a reference; for a managed value it is the chat release. **Redaction is never the face**: on credential-carrying seams stripping the value fails the call, and command input cannot be rewritten at all. A release covers exactly the reviewed values and recipients; a destination's identity includes its resolved endpoint, so repointing a provider withdraws the release.
 
 ### Images before perception
 

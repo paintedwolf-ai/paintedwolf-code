@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
@@ -38,6 +40,16 @@ func secretRefusals() []secretRefusal {
 		{"sed writes it to a file", outside, map[string]any{"secret_place": "replacement", "command": "sed", "native_command": "sed", "field": "w"}},
 		{"sed writes a variable to a file", outside, map[string]any{"secret_place": "replacement", "command": "sed", "native_command": "sed", "field": "w", "secret_variable": "TOKEN"}},
 		{"length", opaque, map[string]any{"opaque_operation": "length", "secret_variable": "TOKEN"}},
+	}
+	compared := map[string]any{"surface": string(secretmatch.SurfaceComparison), "rule_id": secretmatch.ManagedRuleID, "shape": "Protected value", "host": "this command"}
+	guided := maps.Clone(compared)
+	guided["user_guidance"] = "Use the staging password."
+	out = append(out, secretRefusal{"comparison declined", policycode.OutboundSecretDenied, compared},
+		secretRefusal{"comparison declined with guidance", policycode.OutboundSecretDenied, guided})
+	for _, stage := range []string{secretmatch.FaultStageRaise, secretmatch.FaultStageHeldUnreleased, secretmatch.FaultStageVaultLocked} {
+		failed := maps.Clone(compared)
+		failed["fault_stage"] = stage
+		out = append(out, secretRefusal{"comparison not asked at " + stage, policycode.OutboundSecretScreenFailed, failed})
 	}
 	for _, command := range []string{"yq", "jq"} {
 		out = append(out, expressionRefusals(command)...)

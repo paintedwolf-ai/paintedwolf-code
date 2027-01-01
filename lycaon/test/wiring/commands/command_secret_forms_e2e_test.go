@@ -16,7 +16,7 @@ import (
 // program and the request receive the value, and every answer is the true one.
 // A form that would show a part of the value, or say something about it, stops.
 func TestCommandSecretVariableForms(t *testing.T) {
-	const value, opaque, outside = sinkSentinel, "SECRET_VALUE_OPAQUE", "SECRET_REFERENCE_OUTSIDE_SINK"
+	const value, opaque, outside, denied = sinkSentinel, "SECRET_VALUE_OPAQUE", "SECRET_REFERENCE_OUTSIDE_SINK", "OUTBOUND_SECRET_DENIED"
 	const save = `sh -c 'cat > out.txt'`
 	forms := []struct {
 		name, command string
@@ -25,6 +25,7 @@ func TestCommandSecretVariableForms(t *testing.T) {
 		// says is a line of the command's output.
 		says, seen, stop string
 		cards            int
+		decline          bool
 	}{
 		{name: "copy", command: `S=$TK; echo "$S" > out.txt`, file: value + "\n"},
 		{name: "joined", command: `X="${TK}_x"; echo "$X" > out.txt`, file: value + "_x\n"},
@@ -90,6 +91,10 @@ func TestCommandSecretVariableForms(t *testing.T) {
 		{name: "slice", command: `echo "${TK:0:4}" > out.txt`, stop: opaque},
 		{name: "case_pattern", command: `case "$TK" in s*) echo yes;; esac`, stop: opaque},
 		{name: "split", command: `IFS=: read -r a b <<< "$TK"; echo "$a" > out.txt`, stop: opaque},
+		{name: "declined_comparison", command: `[ "$TK" = guess ] && echo same || echo other`, stop: denied, cards: 1, decline: true},
+		{name: "declined_input", command: `echo "$TK" | ` + save, stop: denied, cards: 1, decline: true},
+		{name: "declined_file", command: `sh -c 'cat "$1" > out.txt' x <(echo "$TK")`, stop: denied, cards: 1, decline: true},
+
 		{name: "count", command: `printf %s "$TK" | wc -c > out.txt`, stop: opaque},
 		{name: "cut", command: `echo "$TK" | cut -c1-4 > out.txt`, stop: opaque},
 	}
@@ -97,7 +102,7 @@ func TestCommandSecretVariableForms(t *testing.T) {
 		t.Run(form.name, func(t *testing.T) {
 			var path string
 			res, meta := runWithCreatedSecret(t, "form token", "TK", secretcap.ScopeChat, func(_ secretcap.Metadata, target string, run *secretSinkRun) []wiring.CitableStep {
-				path = filepath.Join(run.dir, "out.txt")
+				path, run.decline = filepath.Join(run.dir, "out.txt"), form.decline
 				return []wiring.CitableStep{{Tool: "command", Args: map[string]any{"command": strings.ReplaceAll(form.command, "URL", target)}}}
 			})
 			text := strings.Join(res.toolText, "\n")
@@ -114,7 +119,7 @@ func TestCommandSecretVariableForms(t *testing.T) {
 			if form.seen != "" && (len(res.seen) != 1 || res.seen[0] != form.seen) {
 				t.Errorf("the server saw %d requests, or other credentials", len(res.seen))
 			}
-			for _, code := range []string{opaque, outside} {
+			for _, code := range []string{opaque, outside, denied} {
 				if got := strings.Contains(text, code); got != (form.stop == code) {
 					t.Errorf("stopped with %s: %v", code, got)
 				}

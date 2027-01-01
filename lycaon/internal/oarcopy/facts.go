@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oarcore"
-
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const HostFactNamespace = "paintedwolf"
@@ -203,6 +203,9 @@ func DiagnosticFactsFromData(data map[string]any) map[string]any {
 		case "url", "header_name", "header", "json_key", "form_name", "body":
 			out["paintedwolf.secret_request_"+position] = true
 		}
+	}
+	if surface, _ := data["surface"].(string); surface == string(api.ApprovalSecretSurfaceComparison) {
+		out["paintedwolf.secret_comparison"] = true
 	}
 	if place, ok := data["secret_place"].(string); ok && place != "" {
 		switch place {

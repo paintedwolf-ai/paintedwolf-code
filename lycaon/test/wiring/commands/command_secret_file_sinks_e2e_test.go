@@ -28,6 +28,8 @@ type secretSinkRun struct {
 	session string
 	dir     string
 	script  *wiring.CitableScriptLLM
+	// decline answers every card with no.
+	decline bool
 }
 
 func newSecretSinkRun(t *testing.T, opts ...wiring.Option) (*secretSinkRun, *wire.Session) {

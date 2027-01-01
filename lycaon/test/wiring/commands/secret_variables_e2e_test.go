@@ -59,8 +59,12 @@ func runWithCreatedSecret(t *testing.T, name, variable, scope string, build func
 		}
 		card := pending[0]
 		res.cards = append(res.cards, card.ToolApproval.ToolCallID)
-		_, err = run.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(owner, run.session, card.ID, card.ToolApproval.Plan.RecommendedOptionID)
-		testutil.FailErr(t, "approve card", err)
+		if run.decline {
+			_, err = run.h.Sessions.Checkpoints.ResolveCheckpoint(owner, run.session, card.ID, kind, &hitl.DecisionResult{Approved: false}, nil)
+		} else {
+			_, err = run.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(owner, run.session, card.ID, card.ToolApproval.Plan.RecommendedOptionID)
+		}
+		testutil.FailErr(t, "answer card", err)
 	}
 
 	messages, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)

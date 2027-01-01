@@ -1289,6 +1289,9 @@ host_facts:
  - name: paintedwolf.secret_after_open_line
    type: bool
    diagnostic: true
+ - name: paintedwolf.secret_comparison
+   type: bool
+   diagnostic: true
  - name: paintedwolf.secret_place_redirect
    type: bool
    diagnostic: true
