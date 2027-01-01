@@ -487,6 +487,14 @@ func (t WorkerTask) HasLandableOverlay() bool {
 		t.MergeStatus == WorkerMergeStatusPending
 }
 
+// ChangesCanLand reports whether the job still works or has left changes that
+// can land: a result that waits, or a folder that alone holds them. Otherwise
+// nothing of it can meet the changes of another worker.
+func (t WorkerTask) ChangesCanLand() bool {
+	return !t.Status.IsTerminal() || t.MergeStatusUnreadable || t.MergeStatus.IsInFlight() ||
+		t.Result != nil && t.Result.ChangeReport != nil && t.Result.ChangeReport.ChangesInWorkspace != ""
+}
+
 // HasUnreadableChange reports an ended job that cannot be read in full and whose
 // changes are not known to be decided.
 func (t WorkerTask) HasUnreadableChange() bool {

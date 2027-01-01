@@ -38,6 +38,9 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	tc.BeginInvocation()
 	defer func() {
 		tc.Effects.Secrets.Finish(ctx)
+		if tc.Source.WorkerCoord != nil {
+			tc.Source.WorkerCoord.EndWorkerCall(ctx, tc)
+		}
 		if tc.Effects.Out != nil {
 			_ = tc.Effects.Out.CloseChangedFilesSpool()
 		}
