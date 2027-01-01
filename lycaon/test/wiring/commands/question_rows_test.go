@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -107,6 +108,39 @@ func TestTheAnswerToAQuestionReachesTheAgentOnce(t *testing.T) {
 	testutil.WaitFor(t, "the answer in the transcript", func() bool { return len(s.said(t)) > 0 })
 	if got := s.said(t); len(got) != 1 || !strings.Contains(got[0], "iOS") {
 		t.Errorf("the agent reads %q", got)
+	}
+}
+
+// A model that still calls the removed tool reads the statement that asks the
+// same question, and the chat shows it as it was meant.
+func TestACallOfTheRemovedQuestionToolLeadsToItsRow(t *testing.T) {
+	p := newProgramHost(t)
+	s := p.startsWorkers(t, "pwd", wire.CreateSessionRequest{}, "")
+	prompt := "Which of these should the page's first section show?\nIt can't show more than one."
+	options := []string{"Opening hours", "The team's photos", "Prices & offers", "A map"}
+	args := map[string]any{"prompt": prompt, "response_type": "single_choice", "options": []any{options[0], options[1], options[2], options[3]}}
+	offered, ok := recordrelations.StatementForCall("ask_user", args, nil)
+	if !ok || len(offered.Unplaced) > 0 {
+		t.Fatalf("the call has no statement: %+v", offered)
+	}
+	p.models.use(s.session, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
+		{Pattern: "ask as before", ToolCalls: []llm.MockToolCall{{ID: "old", Name: "ask_user", Args: args}}, FollowUpText: "Not asked."},
+		{Pattern: "ask as offered", ToolCalls: []llm.MockToolCall{{ID: "now", Name: toolcontract.ToolCommand, Args: map[string]any{
+			"command": recordrelations.SQLiteCommand(`"$db/records.db"`, offered.SQL),
+		}}}, FollowUpText: "Asked."},
+	}}))
+	_, err := s.h.Sessions.Manager.Submissions.Prompt(t.Context(), s.session, "ask as before")
+	testutil.FailErr(t, "call the removed tool", err)
+	if got := s.toolTextOf(t, "old"); !strings.Contains(got, policycode.ToolNotOffered.String()) || !strings.Contains(got, offered.SQL) {
+		t.Errorf("the refusal reads %s", got)
+	}
+	if _, question := s.openQuestion(t); question != nil {
+		t.Errorf("the removed tool asked %+v", question)
+	}
+	_, err = s.h.Sessions.Manager.Submissions.Prompt(t.Context(), s.session, "ask as offered")
+	testutil.FailErr(t, "run the offered statement", err)
+	if _, question := s.openQuestion(t); question == nil || question.Prompt != prompt || !slices.Equal(question.Options, options) {
+		t.Errorf("the chat shows %+v: %s", question, s.toolTextOf(t, "now"))
 	}
 }
 
