@@ -649,49 +649,4 @@ func RemoveRootCheckpoints(stateRoot string, keys []string) error {
 	return errors.Join(errs...)
 }
 
-// ReconcileRoots removes checkpoint trees for source roots that are
-// no longer attached to any durable project. While a root cannot be resolved,
-// any tree may be its own, and all stay.
-func ReconcileRoots(stateRoot string, liveProjectDirs []string) (int, error) {
-	if strings.TrimSpace(stateRoot) == "" {
-		return 0, fmt.Errorf("checkpoint reconciliation requires state root")
-	}
-	root := enginepaths.SessionCheckpointsRootUnder(stateRoot)
-	entries, err := os.ReadDir(root)
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	live := make(map[string]struct{}, len(liveProjectDirs))
-	for _, dir := range liveProjectDirs {
-		if strings.TrimSpace(dir) == "" {
-			continue
-		}
-		keys, resolved := RootKeys(dir)
-		if !resolved {
-			slog.Warn("orphan checkpoints kept: a project root cannot be resolved", "path", dir)
-			return 0, nil
-		}
-		for _, key := range keys {
-			live[key] = struct{}{}
-		}
-	}
-	var removed int
-	var errs []error
-	for _, entry := range entries {
-		if _, ok := live[entry.Name()]; ok {
-			continue
-		}
-		path := filepath.Join(root, entry.Name())
-		if err := bloblifecycle.RemoveTree(stateRoot, path); err != nil {
-			errs = append(errs, fmt.Errorf("remove orphan checkpoint root %s: %w", path, err))
-			continue
-		}
-		removed++
-	}
-	return removed, errors.Join(errs...)
-}
-
 func (s *Store) ProjectDir() string { return s.projectDir }
