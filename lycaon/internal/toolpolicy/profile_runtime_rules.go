@@ -1,6 +1,7 @@
 package toolpolicy
 
 import (
+	"context"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"strings"
@@ -52,6 +53,7 @@ func LoadProfileRuntimeRules() (*ProfileRuntimeRules, error) {
 
 // EvaluateCoordinator matches runtime_rules for the coordinator profile.
 func (r *ProfileRuntimeRules) EvaluateCoordinator(
+	ctx context.Context,
 	sess *api.Session,
 	toolName string,
 	args map[string]any,
@@ -70,7 +72,7 @@ func (r *ProfileRuntimeRules) EvaluateCoordinator(
 			continue
 		}
 		if rejectFmt != nil {
-			formatted, err := rejectFmt.Format(code, map[string]any{"tool": toolName})
+			formatted, err := rejectFmt.Format(ctx, code, map[string]any{"tool": toolName})
 			if err == nil {
 				return fmt.Errorf("%s", formatted)
 			}

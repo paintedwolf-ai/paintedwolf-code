@@ -60,7 +60,7 @@ func TestProgramPathFeedbackPreservesTypedRefusal(t *testing.T) {
 		if fixture.code == "COMMAND_LIMIT_EXCEEDED" && (reject.Data["limit_id"] != "argument_bytes" || reject.Data["resource_unit"] != "bytes" || reject.Data["maximum"] != int64(131072) || reject.Data["observed"] != int64(131073)) {
 			t.Fatalf("typed resource bound lost: %+v", reject.Data)
 		}
-		rendered, err := formatter.Format(reject.Code.String(), reject.Data)
+		rendered, err := formatter.Format(t.Context(), reject.Code.String(), reject.Data)
 		contractcheck.FailErr(t, "render actual path refusal", err)
 		if !strings.Contains(rendered, "Code: "+fixture.code) {
 			t.Fatalf("rendered refusal lost its code: %s", rendered)

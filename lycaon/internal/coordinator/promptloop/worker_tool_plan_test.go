@@ -547,7 +547,7 @@ func TestBR09RefreshPreservesWrapupAndSynthesisRoutingState(t *testing.T) {
 func linesForDirectWork(t *testing.T, rejects *guidance.StaticRejectFormatter, returns bool) []string {
 	t.Helper()
 	render := func(returns bool) []string {
-		block, err := rejects.Format(policycode.CoordinatorOrchestrateWriteDenied.String(), map[string]any{
+		block, err := rejects.Format(t.Context(), policycode.CoordinatorOrchestrateWriteDenied.String(), map[string]any{
 			"workers_in_flight": 1, "results_pending": 0, "direct_work_returns": returns,
 		})
 		testutil.FailErr(t, "Format", err)

@@ -150,7 +150,7 @@ func invocationFailureOwner(contract toolcontract.Contract, captures toolCapture
 
 // interruptedInvocation answers a call that was cut off. A nil ran means that
 // the host cannot tell how much of it ran.
-func (l *toolInvocations) interruptedInvocation(run completedToolRun, captures toolCaptures, ran *bool) toolInvocation {
+func (l *toolInvocations) interruptedInvocation(ctx context.Context, run completedToolRun, captures toolCaptures, ran *bool) toolInvocation {
 	code := policycode.ToolOwnerInterrupted
 	details := invocation.InterruptedCallFacts(run.call.Name, ran)
 	if refusal, ok := guidance.RefusalFromError(run.runErr); ok {
@@ -160,7 +160,7 @@ func (l *toolInvocations) interruptedInvocation(run completedToolRun, captures t
 	} else if !errors.Is(run.runErr, context.Canceled) {
 		ownerFailureLog.Warn("tool failed as its turn ended", "tool", run.call.Name, "error", run.runErr)
 	}
-	content := l.toolReject(code, details).Body
+	content := l.toolReject(ctx, code, details).Body
 	if output := strings.TrimSpace(run.output); output != "" {
 		content = output + "\n" + content
 	}
@@ -270,7 +270,7 @@ func (l *toolInvocations) executeToolCall(
 	if l.Deps.BeforeToolRun != nil {
 		if out, skip, err := l.Deps.BeforeToolRun(ctx, sess, history, tc.Name, tc.Args); err != nil {
 			if toolrejection.CallInterrupted(ctx, err) {
-				return l.interruptedInvocation(completedToolRun{call: tc, receipt: receipt, contract: def.Contract, runErr: err}, toolCaptures{}, new(false))
+				return l.interruptedInvocation(ctx, completedToolRun{call: tc, receipt: receipt, contract: def.Contract, runErr: err}, toolCaptures{}, new(false))
 			}
 			// A hook's unrendered rejection takes the same curation as argument checks.
 			if _, rendered := guidance.RefusalFromError(err); !rendered {
@@ -364,7 +364,7 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 	}
 	if toolrejection.CallInterrupted(ctx, run.runErr) {
 		ran := invocation.InterruptedRun(ctx, l.Deps.Invocations, run.receipt, ownerInvoked)
-		return l.interruptedInvocation(run, captures, ran)
+		return l.interruptedInvocation(ctx, run, captures, ran)
 	}
 	if run.runErr != nil {
 		content := run.runErr.Error()

@@ -99,7 +99,7 @@ func TestOarPathCopyScenariosRenderWithoutHostPaths(t *testing.T) {
 			vars := guidance.ScenarioVars(entry, sc)
 			vars["attached_folders"] = attached
 			vars["attached_folder_variables"] = attachedVars
-			body, err := formatter.Format(code, vars)
+			body, err := formatter.Format(t.Context(), code, vars)
 			if err != nil {
 				t.Errorf("%s scenario %q: render failed: %v", code, sc.ID, err)
 				continue

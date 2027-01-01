@@ -55,7 +55,7 @@ func TestStaticEffectRefusalFollowsInvokingTool(t *testing.T) {
 		{tool: "python", want: "The bundled Python runtime refused"},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
-			block, err := formatter.Format("COMMAND_EFFECT_NOT_ALLOWED", map[string]any{
+			block, err := formatter.Format(t.Context(), "COMMAND_EFFECT_NOT_ALLOWED", map[string]any{
 				"tool": tc.tool, "profile": "worker_readonly", "class": "mutation",
 			})
 			testutil.FailErr(t, "format effect refusal", err)
@@ -85,7 +85,7 @@ func TestEveryRejectCodeHasScenario(t *testing.T) {
 		for _, sc := range scenarios {
 			t.Run(code+"/"+sc.ID, func(t *testing.T) {
 				vars := guidance.ScenarioVars(entry, sc)
-				raw, err := f.Format(code, vars)
+				raw, err := f.Format(t.Context(), code, vars)
 				testutil.FailErr(t, "Format "+code, err)
 				for line := range strings.Lines(raw) {
 					for _, label := range []string{"Rejected:", "Cause:", "Why:", "Fix:", "Next:", "Code:"} {
@@ -203,7 +203,7 @@ func TestRenderUnifiedRejectBlock(t *testing.T) {
 	entry := cfg.HintCodes["TOOL_ARGS_INVALID"]
 	block, err := guidance.RenderUnifiedRejectBlock(context.Background(), "TOOL_ARGS_INVALID", entry, map[string]any{
 		"reason": "missing path",
-	})
+	}, nil)
 	testutil.FailErr(t, "RenderUnifiedRejectBlock", err)
 	for _, want := range []string{"Rejected:", "missing path", "Code: TOOL_ARGS_INVALID"} {
 		if !strings.Contains(block, want) {
@@ -223,7 +223,7 @@ func TestRejectBlockCarriesTheAuthoredCause(t *testing.T) {
 	const reason = "pongoplain: render context limit exceeded: collection has 1026 items"
 	block, err := guidance.RenderUnifiedRejectBlock(context.Background(), "TOOL_OWNER_FAILED", entry, map[string]any{
 		"reason": reason,
-	})
+	}, nil)
 	testutil.FailErr(t, "RenderUnifiedRejectBlock", err)
 	if !strings.Contains(block, "Cause: "+reason) {
 		t.Fatalf("the subsystem owner's reason must reach the agent:\n%s", block)
@@ -240,7 +240,7 @@ func TestRejectBlockOmitsACauseThatOnlyRestatesWhat(t *testing.T) {
 	setupGuidanceRenderer(t)
 	cfg := loadValidatedHints(t)
 	for code, entry := range cfg.HintCodes {
-		block, err := guidance.RenderUnifiedRejectBlock(context.Background(), code, entry, nil)
+		block, err := guidance.RenderUnifiedRejectBlock(context.Background(), code, entry, nil, nil)
 		if err != nil {
 			continue
 		}
@@ -269,7 +269,7 @@ func TestCapabilityRequestFieldsReachRejectCopy(t *testing.T) {
 	block, err := guidance.RenderUnifiedRejectBlock(context.Background(), "SANDBOX_CAPABILITY_REQUEST_INVALID", entry, map[string]any{
 		"tool": "http_request", "capability_request_fields": []string{"host_execution"},
 		"supports_loopback_connect": true,
-	})
+	}, nil)
 	testutil.FailErr(t, "RenderUnifiedRejectBlock", err)
 	for _, field := range contract.CapabilityRequestFields() {
 		if !strings.Contains(block, field) {
@@ -291,7 +291,7 @@ func TestInapplicableArgumentRecoveryUsesHostFacts(t *testing.T) {
 		block, err := guidance.RenderUnifiedRejectBlock(t.Context(), "TOOL_ARGS_INVALID", entry, map[string]any{
 			"tool": "task", "field": "workflow_work_id", "reason": "not_a_planned_fanout_phase",
 			"inapplicable_fields": fields, "argument_schema_tool": "task",
-		})
+		}, nil)
 		testutil.FailErr(t, "render argument recovery", err)
 		if !strings.Contains(block, "at `workflow_work_id`") || strings.Contains(block, "Omit `") != (len(fields) > 0) {
 			t.Fatalf("recovery for %v: %s", fields, block)

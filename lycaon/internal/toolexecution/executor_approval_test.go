@@ -152,7 +152,7 @@ func TestApprovalRuleDenyRendersTheMatchedRule(t *testing.T) {
 
 	hints, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "LoadHintConfigStock", err)
-	rendered := toolrejection.RenderReject(&toolrejection.ToolReject{
+	rendered := toolrejection.RenderReject(t.Context(), &toolrejection.ToolReject{
 		Code: decision.RejectCode, Data: decision.RejectData, FailureClass: api.FailureClassPolicyRejection,
 	}, guidance.NewStaticRejectFormatter(hints))
 	refusal, ok := guidance.RefusalFromError(rendered)

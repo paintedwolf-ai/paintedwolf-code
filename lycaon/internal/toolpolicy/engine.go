@@ -183,7 +183,7 @@ func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool 
 	profile := refusalProfile(ctx, sess)
 	err := e.deps.BlockPlane.RejectObservation(ctx, tool, profile, args, tr)
 	if err == nil {
-		err = toolrejection.RenderReject(tr, nil)
+		err = toolrejection.RenderReject(ctx, tr, nil)
 	}
 	refusal, ok := guidance.RefusalFromError(err)
 	if !ok || outcome.PhaseRequiredName == "" || e.deps.RejectFormatter == nil || refusal.Copy == nil {
