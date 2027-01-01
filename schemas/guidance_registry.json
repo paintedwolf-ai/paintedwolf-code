@@ -3554,10 +3554,10 @@
       "summary": "A durable readiness probe cannot contain a detected secret."
     },
     "WATCH_CAPACITY_REACHED": {
-      "branch_instruction": "Do not open duplicate watches for the same dependency",
+      "branch_instruction": "Put conditions that lead to the same work into one proposal",
       "category": "recoverable",
       "emit": "guard:watch",
-      "summary": "The watch could not reserve all requested handles or probes."
+      "summary": "The `standing_watches` row was refused, because this chat already has the most proposals that can wait for the person. Nothing in this transaction was saved."
     },
     "WATCH_CONDITION_INVALID": {
       "branch_instruction": "Do not guess field names or pass watch_match into watch",
@@ -3566,16 +3566,16 @@
       "summary": "{{ tool }} rejected invalid field values: {{ paintedwolf.watch_invalid_fields }}."
     },
     "WATCH_DRAFT_DISMISSED": {
-      "branch_instruction": "Drop the proposal; do not retry with reworded name or prompt fields",
+      "branch_instruction": "Do not propose the same conditions under another name or prompt",
       "category": "recoverable",
       "emit": "guard:watch",
-      "summary": "A standing watch draft with these conditions was already dismissed in this chat ({{ paintedwolf.handle }})."
+      "summary": "A proposal with these conditions was declined in this chat (`standing_watches` row {{ paintedwolf.handle }}). Nothing in this transaction was saved."
     },
     "WATCH_DRAFT_INVALID": {
-      "branch_instruction": "Do not attach standing drafts on worker turns, chats without a project, or session-bound condition kinds",
+      "branch_instruction": "Use `subscribe` for anything that this chat itself waits for",
       "category": "recoverable",
       "emit": "guard:watch",
-      "summary": "Standing watch draft rejected ({{ paintedwolf.watch_invalid_fields }}): {{ paintedwolf.rejection_reason }}."
+      "summary": "The `standing_watches` row was refused at {{ paintedwolf.watch_invalid_fields }}: {{ paintedwolf.rejection_reason }}. Nothing in this transaction was saved."
     },
     "WATCH_EXPIRY_INVALID": {
       "branch_instruction": "Do not pass past, sub-minute, or \u003e30-day expiry timestamps",

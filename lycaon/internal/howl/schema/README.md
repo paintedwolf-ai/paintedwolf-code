@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 ed4313fd22e477f12bdb3d96c2801a1e026b22794ceebd79694df88e2d4960bc
+DDL SHA-256 7cc01faf54717ab3cec7a22211272e8bef187c8c572dad8bf7e7bf01fff571ba
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -734,5 +734,5 @@ CREATE TABLE calendar(seq INTEGER NOT NULL, epoch TEXT NOT NULL, date TEXT NOT N
 ## records.standing_watches
 
 ```sql
-CREATE TABLE standing_watches(watch_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, prompt TEXT NOT NULL /* what each run is asked to do */, conditions TEXT NOT NULL /* a JSON array of {"kind":"timer"} with at, delay_ms or calendar {days,times} and time_zone; {"kind":"git_ref"} with root and ref; {"kind":"file_change"} with root and path or glob */, replaces TEXT, state TEXT NOT NULL /* proposed or dismissed for what this chat proposed; enabled, paused, disabled or completed for what the person keeps */, state_reason TEXT, last_outcome TEXT, created_at TEXT NOT NULL, ended_at TEXT);
+CREATE TABLE standing_watches(watch_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, prompt TEXT NOT NULL /* what each run is asked to do */, conditions TEXT NOT NULL /* a JSON array of {"kind":"timer"} with one of every_minutes (from 15), at, delay_ms or calendar {days,times}, and time_zone for at and calendar; {"kind":"git_ref"} with root and ref; {"kind":"file_change"} with root and path or glob */, replaces TEXT, state TEXT NOT NULL /* proposed, kept, dismissed, expired or canceled for what this chat proposed; enabled, paused, disabled or completed for what the person keeps */, state_reason TEXT, last_outcome TEXT, created_at TEXT NOT NULL, ended_at TEXT);
 ```
