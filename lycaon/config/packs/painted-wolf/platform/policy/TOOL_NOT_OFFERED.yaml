@@ -34,7 +34,7 @@ x-paintedwolf-scenarios:
       tool_command_forms: [cat, head, tail]
   - id: retired-wait
     vars:
-      tool: command
+      tool: wait
       tool_retired_to_command: true
       can_command: true
       tool_command_forms: [wait, sleep]
