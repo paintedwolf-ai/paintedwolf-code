@@ -116,6 +116,10 @@ func (c *Call) Propose(ctx context.Context, operationID string, requests []recor
 		p.requests[i] = r.Clone()
 		p.requests[i].Position = i + 1
 	}
+	// Nobody is asked to approve requests that the call can no longer make.
+	if err := c.judgeTurn(ctx, c.store.queries, p.requests); err != nil {
+		return p, c.withdrawTurn(ctx, err)
+	}
 	_, err = p.settle(ctx)
 	return p, err
 }
@@ -189,6 +193,9 @@ func (c *Call) Commit(ctx context.Context, p *Proposal) (Record, error) {
 		if err := c.running(); err != nil {
 			return err
 		}
+		if err := c.judgeTurn(ctx, q, r.requests()); err != nil {
+			return err
+		}
 		if err := s.validate(ctx, tx, r.Commit, r.requests()); err != nil {
 			return err
 		}
@@ -204,13 +211,15 @@ func (c *Call) Commit(ctx context.Context, p *Proposal) (Record, error) {
 	leave()
 	if answered {
 		if err != nil {
-			return Record{}, err
+			return Record{}, c.withdrawTurn(ctx, err)
 		}
+		s.noteTurn(r)
 		s.wake(ctx, r.Commit, r.CommitRequests, r.CommitOutcome)
 		return r, nil
 	}
 	r, err = s.answer(ctx, r, err)
 	if err == nil {
+		s.noteTurn(r)
 		s.wake(ctx, r.Commit, r.CommitRequests, r.CommitOutcome)
 	}
 	return r, err
@@ -256,6 +265,9 @@ func (c *Call) Prepare(ctx context.Context, p *Proposal, rootID string, generati
 		if err := c.running(); err != nil {
 			return err
 		}
+		if err := c.judgeTurn(ctx, q, r.requests()); err != nil {
+			return err
+		}
 		if err := s.validate(ctx, tx, r.Commit, r.requests()); err != nil {
 			return err
 		}
@@ -270,7 +282,7 @@ func (c *Call) Prepare(ctx context.Context, p *Proposal, rootID string, generati
 			err = errors.Join(ErrUncertain, err, left)
 		}
 	}
-	return nil, err
+	return nil, c.withdrawTurn(ctx, err)
 }
 
 // Finish follows the root. It applies the requests when the root committed and
@@ -285,6 +297,7 @@ func (p *Pending) Finish(ctx context.Context, verdict RootVerdict) (Record, erro
 		if err != nil {
 			return p.record, errors.Join(ErrUncertain, err)
 		}
+		p.store.noteTurn(r)
 		return r, nil
 	case RootUntouched:
 		if err := p.store.withdraw(ctx, p.record); err != nil {

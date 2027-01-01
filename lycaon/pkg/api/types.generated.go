@@ -12294,6 +12294,8 @@ type ToolResult struct {
 	Completion *ToolCompletion `json:"completion,omitempty"`
 	// Report accepted against this worker job's observations and policy.
 	WorkerReport *WorkerReportAcceptance `json:"worker_report,omitempty"`
+	// The applied record row that ended or parked the turn of this call. Absent when the turn goes on.
+	TurnEffect *TurnEffect `json:"turn_effect,omitempty"`
 	// Transcript reads carry one summary and reference per recorded file edit, in order, in place of the edits' text.
 	FileEditPreviews  []FileEditPreview `json:"file_edit_previews,omitempty"`
 	PromotionPreviews []FileEditPreview `json:"promotion_previews,omitempty"`
@@ -12422,6 +12424,17 @@ type TurnComparisonSource struct {
 	SessionID     string `json:"session_id"`
 	Turn          int    `json:"turn"`
 	MarkUserEdits *bool  `json:"mark_user_edits,omitempty"`
+}
+
+// TurnEffect What an applied record row did to the turn of the call that wrote it.
+type TurnEffect struct {
+	Kind TurnEffectKind `json:"kind"`
+	// Declared record operation that wrote the row.
+	Operation string `json:"operation"`
+	// ID of the row.
+	RowID string `json:"row_id,omitempty"`
+	// Worker job whose round the row ended or parked. Absent for the coordinator's own turn.
+	JobID string `json:"job_id,omitempty"`
 }
 
 // TurnLoad One decision the local decision engine recorded for a chat: what it offered a turn before the model's first call, or how it matched a request the model made. The transcript page carries the decisions of the turns it shows; the turn_load event carries each one as it lands. An abstained decision is recorded like any other, with its reason.

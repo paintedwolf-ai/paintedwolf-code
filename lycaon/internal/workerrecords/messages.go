@@ -1,6 +1,7 @@
 package workerrecords
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -70,6 +71,8 @@ func messageFromRow(m db.WorkerMessages) Message {
 // non-empty on a coordinator instruction, the worker's charter updates in the
 // same transaction as the message.
 type MessageSpec struct {
+	// ID names the message when its sender's row already has one.
+	ID          string  `json:"id,omitempty"`
 	Body        string  `json:"body,omitempty"`
 	ArtifactRef string  `json:"artifact_ref,omitempty"`
 	ReplyTo     []int64 `json:"reply_to,omitempty"`
@@ -173,7 +176,7 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		if err != nil {
 			return MessageReceipt{}, err
 		}
-		id := uuid.Must(uuid.NewV7()).String()
+		id := cmp.Or(spec.ID, uuid.Must(uuid.NewV7()).String())
 		needs := int64(0)
 		if spec.NeedsReply {
 			needs = 1

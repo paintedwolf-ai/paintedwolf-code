@@ -574,6 +574,12 @@ func (r Reader) CanWriteRecordRelation(name recordrelations.Name, form recordrel
 	})
 }
 
+// CanChangeRecord reports whether the reader can ask for the record change that
+// the operation id names.
+func (r Reader) CanChangeRecord(id string) bool {
+	return slices.Contains(r.view.RecordOperations, id)
+}
+
 func recordWriteMode(host HostFacts) recordrelations.WriteMode {
 	return recordrelations.WriteModeFor(host.SessionMode == string(api.SessionModeAsk))
 }
