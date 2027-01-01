@@ -24,7 +24,6 @@ const (
 	OutcomeCanceled         Outcome = "canceled"
 	OutcomeKept             Outcome = "kept"
 	OutcomeDismissed        Outcome = "dismissed"
-	// OutcomeStopped is a program that someone ended before it was done.
 	OutcomeStopped          Outcome = "stopped"
 	OutcomeRejected         Outcome = "rejected"
 	OutcomeFailed           Outcome = "failed"
