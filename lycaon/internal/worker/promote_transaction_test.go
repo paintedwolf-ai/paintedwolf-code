@@ -516,7 +516,7 @@ func TestAssessFileContentPresenceBeforeText(t *testing.T) {
 				t.Fatalf("outcome = %s (verdict=%+v), want %s", got, v, tc.want)
 			}
 			if tc.want == outMerge && string(v.landed.Body) != tc.wantMerged {
-				t.Fatalf("landed = %q, want %q", v.landed, tc.wantMerged)
+				t.Fatalf("landed = %q, want %q", v.landed.Body, tc.wantMerged)
 			}
 		})
 	}

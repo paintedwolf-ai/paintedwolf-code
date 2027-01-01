@@ -48,10 +48,10 @@ func TestPromoteRootsMapsNonPrimaryRoot(t *testing.T) {
 	testbaseline.RecordRoots(t, task.WorkspaceRoot, roots)
 	promote, err := worker.OpenPromoteResult(t.Context(), task, roots)
 	testutil.FailErr(t, "open worker result", err)
-	primary, branch, present, err := promote.ReadPair(t.Context(), "@b/"+rel)
+	primaryFile, branchFile, present, err := promote.ReadPair(t.Context(), "@b/"+rel)
 	testutil.FailErr(t, "ReadPair", err)
-	if !present || string(primary.Body) != "primary\n" || string(branch.Body) != "branch\n" {
-		t.Fatalf("pair = (%q, %q, %v)", primary.Body, branch.Body, present)
+	if !present || string(primaryFile.Body) != "primary\n" || string(branchFile.Body) != "branch\n" {
+		t.Fatalf("pair = (%q, %q, %v)", primaryFile.Body, branchFile.Body, present)
 	}
 	testutil.FailErr(t, "WritePrimaryText", promote.WritePrimaryText(task, "@b/"+rel, "merged\n", textfile.UTF8))
 	data, err := os.ReadFile(filepath.Join(secondary, rel))
