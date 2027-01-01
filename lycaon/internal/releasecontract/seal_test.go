@@ -200,3 +200,24 @@ func TestVerifyArchiveRejectsExtraAndLinkedFiles(t *testing.T) {
 	testutil.FailErr(t, "create OS metadata in archive", os.WriteFile(filepath.Join(root, ".DS_Store"), []byte("ignored\n"), 0o600))
 	testutil.FailErr(t, "ignore OS metadata in archive", verifyArchive(root, map[string][]byte{}))
 }
+
+func TestGitReleaseListStreamsTreeEntries(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	testutil.FailErr(t, "mkdir docs", os.MkdirAll(filepath.Join(repo, "docs"), 0o755))
+	testutil.FailErr(t, "write alpha", os.WriteFile(filepath.Join(repo, "docs", "alpha.md"), []byte("a\n"), 0o644))
+	testutil.FailErr(t, "write beta", os.WriteFile(filepath.Join(repo, "docs", "beta.md"), []byte("b\n"), 0o644))
+	gittest.InitCommit(t, repo, "seed docs")
+
+	rel := gitRelease{ctx: t.Context(), repoRoot: repo, tag: "HEAD"}
+	names, err := rel.list("docs")
+	testutil.FailErr(t, "list docs tree", err)
+	if len(names) != 2 || names[0] != "alpha.md" || names[1] != "beta.md" {
+		t.Fatalf("list(docs) = %v, want [alpha.md beta.md]", names)
+	}
+
+	missing := gitRelease{ctx: t.Context(), repoRoot: repo, tag: "no-such-tag"}
+	if _, err := missing.list("docs"); err == nil {
+		t.Fatal("list with missing tag succeeded, want error")
+	}
+}
