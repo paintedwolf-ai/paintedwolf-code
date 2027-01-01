@@ -109,21 +109,22 @@ func AllPythonHostClasses() []PythonHostClass {
 	}
 }
 
-// writableRelations are the record relations whose service the host binds. The
-// request Reader tests compare this with the assembled host.
-var writableRelations = []recordrelations.Name{
-	recordrelations.Workers, recordrelations.PathReservations, recordrelations.Plan, recordrelations.ResultAcknowledgements, recordrelations.SharedFindings,
-	recordrelations.StandingWatches,
-}
-
+// boundRecordServices names the service of every relation that takes writes. The
+// host binds them all: each one that it left out would be a declared write that
+// nothing applies.
 func boundRecordServices() []string {
-	services := make([]string, 0, len(writableRelations))
-	for _, name := range writableRelations {
-		service, err := recordrelations.WriteService(name)
+	var services []string
+	for _, rel := range recordrelations.All() {
+		if rel.Write == nil {
+			continue
+		}
+		service, err := recordrelations.WriteService(rel.Name)
 		if err != nil {
 			panic(err)
 		}
-		services = append(services, service)
+		if !slices.Contains(services, service) {
+			services = append(services, service)
+		}
 	}
 	return services
 }
