@@ -133,18 +133,23 @@ func (r *Runtime) ReconcileWorkerSandboxes(ctx context.Context, roots []string) 
 		}
 	}
 	settle := r.SandboxSettler()
-	removed, err := workspace.ReconcileSandboxRoots(ctx, r.BranchRoot, roots, settle, r.Records.ReferencedBranchNames)
+	removed, err := workspace.ReconcileSandboxRoots(ctx, r.BranchRoot, roots, settle, r.Records.ReleasedFolders)
 	removed += released
 	var errs []error
 	if err != nil {
 		errs = append(errs, err)
 	}
 	for _, root := range roots {
-		removedJobs, jobErr := workspace.ReconcileStaleSandboxes(ctx, r.BranchRoot, root, settle, r.Records.ReferencedBranchNames)
+		removedJobs, jobErr := workspace.ReconcileStaleSandboxes(ctx, r.BranchRoot, root, settle, r.Records.ReleasedFolders)
 		removed += removedJobs
 		if jobErr != nil {
 			errs = append(errs, jobErr)
 		}
 	}
-	return removed, errors.Join(errs...)
+	if len(errs) > 0 {
+		return removed, errors.Join(errs...)
+	}
+	return removed, r.Records.ForgetMissingFolders(ctx, func() (map[string]struct{}, error) {
+		return workspace.FolderNames(ctx, r.BranchRoot)
+	})
 }

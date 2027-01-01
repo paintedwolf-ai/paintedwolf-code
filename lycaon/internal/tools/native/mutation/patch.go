@@ -176,6 +176,14 @@ func (inv *invocation) capturePatch(sections []*patchSection) error {
 				}
 			}
 		}
+	} else {
+		targets := make([]PatchTarget, 0, len(sections))
+		for _, section := range sections {
+			targets = append(targets, section.target)
+		}
+		if err := AdmitPatchTrial(inv.tc, targets); err != nil {
+			return err
+		}
 	}
 	produced := map[string]*patchSection{}
 	execution := inv.request.Invocation.Identity.ExecutionID

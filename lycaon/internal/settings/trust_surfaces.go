@@ -2,13 +2,13 @@ package settings
 
 import (
 	"fmt"
-	"os"
+	"maps"
 	"path/filepath"
-	"sync"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"gopkg.in/yaml.v3"
 )
 
@@ -21,9 +21,7 @@ type TrustSurfacesFile struct {
 
 // TrustSurfacesStore holds device trust switches.
 type TrustSurfacesStore struct {
-	mu      sync.RWMutex
-	path    string
-	enabled map[string]bool
+	file *settingsoverlay.DeviceFile[TrustSurfacesFile]
 }
 
 // NewTrustSurfacesStore loads the device overlay (defaults all enabled).
@@ -35,40 +33,26 @@ func NewTrustSurfacesStore() (*TrustSurfacesStore, error) {
 	return NewTrustSurfacesStoreAt(path)
 }
 
-// NewTrustSurfacesStoreAt loads the overlay at path.
+// NewTrustSurfacesStoreAt loads the overlay at path and writes the defaults
+// where there is none.
 func NewTrustSurfacesStoreAt(path string) (*TrustSurfacesStore, error) {
-	s := &TrustSurfacesStore{
-		path:    path,
-		enabled: defaultTrustEnabled(),
-	}
-	if data, err := os.ReadFile(path); err == nil {
+	file, err := settingsoverlay.OpenDeviceFile(path, func(data []byte) (TrustSurfacesFile, error) {
 		var file TrustSurfacesFile
 		if err := yaml.Unmarshal(data, &file); err != nil {
-			return nil, fmt.Errorf("parse trust surfaces: %w", err)
+			return file, fmt.Errorf("parse trust surfaces: %w", err)
 		}
-		if err := ValidateTrustSwitchIds(file.Enabled); err != nil {
-			return nil, err
-		}
-		for id, on := range file.Enabled {
-			s.enabled[id] = on
-		}
-		return s, nil
-	} else if !os.IsNotExist(err) {
-		return nil, err
-	}
-	if err := s.persistDefaults(); err != nil {
-		return nil, err
-	}
-	return s, nil
-}
-
-func (s *TrustSurfacesStore) persistDefaults() error {
-	file := TrustSurfacesFile{Enabled: cloneEnabledMap(s.enabled)}
-	data, err := yaml.Marshal(file)
+		return file, ValidateTrustSwitchIds(file.Enabled)
+	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return writeSettingsFile(s.path, data)
+	s := &TrustSurfacesStore{file: file}
+	return s, file.Update(func(current *TrustSurfacesFile) (*TrustSurfacesFile, error) {
+		if current != nil {
+			return nil, nil
+		}
+		return &TrustSurfacesFile{Enabled: defaultTrustEnabled()}, nil
+	})
 }
 
 func defaultTrustEnabled() map[string]bool {
@@ -80,24 +64,16 @@ func defaultTrustEnabled() map[string]bool {
 	return out
 }
 
-func cloneEnabledMap(in map[string]bool) map[string]bool {
-	out := make(map[string]bool, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
-	return out
-}
-
 // DeviceEnabled reports whether a surface is on at the device level.
 func (s *TrustSurfacesStore) DeviceEnabled(id string) bool {
 	_, ok := projectcontrib.Lookup(id)
 	if !ok {
 		return false
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if v, ok := s.enabled[id]; ok {
-		return v
+	if file := s.file.Load(); file != nil {
+		if on, set := file.Enabled[id]; set {
+			return on
+		}
 	}
 	return true
 }
@@ -112,21 +88,14 @@ func (s *TrustSurfacesStore) PutEnabled(updates map[string]bool) error {
 	if err := ValidateTrustSwitchIds(updates); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	enabled := cloneEnabledMap(s.enabled)
-	for id, on := range updates {
-		enabled[id] = on
-	}
-	data, err := yaml.Marshal(TrustSurfacesFile{Enabled: enabled})
-	if err != nil {
-		return err
-	}
-	if err := writeSettingsFile(s.path, data); err != nil {
-		return err
-	}
-	s.enabled = enabled
-	return nil
+	return s.file.Update(func(current *TrustSurfacesFile) (*TrustSurfacesFile, error) {
+		enabled := defaultTrustEnabled()
+		if current != nil {
+			maps.Copy(enabled, current.Enabled)
+		}
+		maps.Copy(enabled, updates)
+		return &TrustSurfacesFile{Enabled: enabled}, nil
+	})
 }
 
 func userTrustSurfacesPath() (string, error) {

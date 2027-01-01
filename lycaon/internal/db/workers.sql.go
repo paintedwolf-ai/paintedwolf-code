@@ -1800,6 +1800,35 @@ func (q *Queries) ListCurrentWorkerInstructions(ctx context.Context, arg ListCur
 	return items, nil
 }
 
+const listExistingWorkerJobIDs = `-- name: ListExistingWorkerJobIDs :many
+WITH requested AS (SELECT CAST(?1 AS TEXT) AS ids_json)
+SELECT worker_jobs.id FROM worker_jobs CROSS JOIN requested
+WHERE worker_jobs.id IN (SELECT value FROM json_each(requested.ids_json))
+`
+
+func (q *Queries) ListExistingWorkerJobIDs(ctx context.Context, idsJson string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listExistingWorkerJobIDs, idsJson)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOutstandingWorkerMessages = `-- name: ListOutstandingWorkerMessages :many
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.kind, m.round_ordinal,
        m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at

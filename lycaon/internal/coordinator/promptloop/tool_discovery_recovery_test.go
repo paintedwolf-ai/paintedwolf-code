@@ -287,6 +287,29 @@ func TestRetiredToolNameReportsItsStatement(t *testing.T) {
 	}
 }
 
+// A worker that calls the tool which started workers is sent to its coordinator
+// and to no statement.
+func TestAWorkersCallToStartAWorkerNamesTheCoordinator(t *testing.T) {
+	programs := toolreach.TableFromPrograms(func(string) bool { return true }).
+		WithRecordsDatabase(`"$db/records.db"`).
+		WithRecordRelations(func(string, string) bool { return true }).
+		WithDatabaseCommands(func(context.Context, []string) bool { return true })
+	for _, parent := range []string{"", "chat"} {
+		tctx := tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "s", ParentSessionID: parent, Agent: "implementer"},
+			Turn:     tools.InvocationTurn{TurnSurfaceID: "fixture", TurnOfferedToolNames: []string{"command"}, TurnToolPlan: toolsurface.Compile([]string{"command"}, nil), TurnPrograms: programs},
+		}
+		loop := discoveryRecoveryLoop(t, tools.NewDefaultRegistry(), tools.NewMemoryActivation().Active)
+		call := api.ToolCall{Name: "worker_cancel", Args: map[string]any{"task_id": "parser"}}
+		data := toolrejection.AsToolReject(loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, call, tctx, policycode.ToolNotOffered, nil)).Data
+		worker := parent != ""
+		offered := data["tool_record_command"] != nil || data["tool_record_schema"] != nil
+		if (data["records_directs_workers"] == true) != worker || offered == worker {
+			t.Errorf("worker %t: facts = %+v", worker, data)
+		}
+	}
+}
+
 // A removed reading tool leads to its query on the folder that it read, or says
 // nothing of a query that this request cannot run.
 func TestRetiredReadingToolReportsItsQuery(t *testing.T) {
