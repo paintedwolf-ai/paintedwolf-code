@@ -2,6 +2,7 @@ package workers
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/db"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -234,13 +236,18 @@ func (f *workerFlow) account(item string) {
 	if len(unaccounted) == 0 {
 		f.t.Fatal("no worker finish awaits acknowledgement")
 	}
-	args := f.h.ProgressUpdateArgs(f.t, f.ctx, f.sess.ID, "## Progress\n- [x] "+item+"\n")
-	rawHandles := make([]any, len(unaccounted))
+	f.h.WritePlan(f.t, f.ctx, f.sess.ID, "## Progress\n- [x] "+item+"\n")
+	jobs := make([]string, len(unaccounted))
 	for i, u := range unaccounted {
-		rawHandles[i] = u.Handle
+		actor := workerrecords.Actor{SessionID: f.sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: f.sess.ID}
+		ref, err := f.h.Workers.Records.ResolveResultForAckTx(f.ctx, nil, actor, u.Handle)
+		testutil.FailErr(f.t, "find result "+u.Handle, err)
+		jobs[i] = ref.JobID
 	}
-	args["acknowledge_results"] = rawHandles
-	f.run("update_progress", args)
+	testutil.FailErr(f.t, "account for results", db.InTx(f.ctx, f.h.DB, nil, nil, func(_ *db.Queries, tx *sql.Tx) error {
+		return f.h.Workers.Records.AccountJobsTx(f.ctx, tx, jobs)
+	}))
+	f.h.Sessions.Manager.Coordinator.ProgressClosure.Release(f.sess.ID, jobs)
 }
 
 // writes is a worker command that replaces a file's content. The content may

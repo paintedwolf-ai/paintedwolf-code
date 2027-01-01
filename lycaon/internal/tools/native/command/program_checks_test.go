@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -360,15 +361,11 @@ func (f *checkFixture) declareObjective(t *testing.T, ledger *sourceledger.Store
 		api.Message{ID: "intent", Role: api.MessageRoleUser, Content: "Check it"},
 		api.Message{ID: "assistant", Role: api.MessageRoleAssistant, Content: "Checking"}))
 	revision, root := sourceledger.VerificationState(t.Context(), ledger.Inventory, f.Dir)
-	mutation, err := progress.PrepareMutation(map[string]any{
-		"add": []any{map[string]any{"label": "Pass the check"}},
-		"objective": map[string]any{
-			"artifact":  map[string]any{"kind": "source_tree", "identity": root, "version": revision},
-			"predicate": map[string]any{"kind": "exit_status", "checker": checker, "selector": "all", "expected": "0"},
-		},
-	})
-	testutil.FailErr(t, "prepare objective", err)
-	added, err := f.ProgressStore().Apply(t.Context(), f.Session, mutation, progress.ApplyOptions{TurnID: "intent"})
+	mutation := progresstest.Edit{Add: []progresstest.Item{{Label: "Pass the check", Objective: &progress.ObjectiveSpec{
+		Artifact:  progress.VerificationArtifact{Kind: "source_tree", Identity: root, Version: revision},
+		Predicate: progress.VerificationPredicate{Kind: "exit_status", Checker: checker, Selector: "all", Expected: "0"},
+	}}}}
+	added, err := f.ProgressStore().Apply(t.Context(), f.Session, mutation, progresstest.Turn{ID: "intent"})
 	testutil.FailErr(t, "declare objective", err)
 	f.Runtime.ProgressStore = f.ProgressStore()
 	configure := f.Configure

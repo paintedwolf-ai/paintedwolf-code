@@ -10,7 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/planrows"
-	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
@@ -31,7 +31,7 @@ func (f *ackFixture) commitRows(t *testing.T, op string, requests ...recordrelat
 	t.Helper()
 	store := recordcommits.New(f.sqlDB, db.New(f.sqlDB), recordcommits.Options{Services: map[string]recordcommits.Service{
 		"acknowledgements": &progressclosure.AcknowledgementRows{Closure: f.closure},
-		"plan":             &planrows.Service{Plans: f.store},
+		"plan":             &planrows.Service{Plans: f.store.SQLStore},
 	}})
 	call := store.Begin("session", "call-"+op, "session")
 	p, err := call.Propose(t.Context(), op, requests, recordcommitstest.Admit(map[string]recordcommits.Preparer{
@@ -50,7 +50,7 @@ func (f *ackFixture) commitRows(t *testing.T, op string, requests ...recordrelat
 // and accounting for it again changes nothing.
 func TestAnAcknowledgementRowAccountsForAResultOnce(t *testing.T) {
 	f := newAckFixture(t)
-	f.seedRows(t, progress.RowSpec{Label: "Deliver"})
+	f.seedRows(t, progresstest.Item{Label: "Deliver"})
 	_, h1 := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
 	_, h2 := f.seedWorkerResult(t, "session", "docs", "child-2", "job-2")
 	f.closure.Arm(t.Context(), "session", "job-1")
@@ -72,7 +72,7 @@ func TestAnUnknownResultRefusesTheWholeCommit(t *testing.T) {
 	for _, result := range []string{"nowhere#1", "foreigner#1"} {
 		t.Run(result, func(t *testing.T) {
 			f := newAckFixture(t)
-			before := f.seedRows(t, progress.RowSpec{Label: "Deliver"})
+			before := f.seedRows(t, progresstest.Item{Label: "Deliver"})
 			_, handle := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
 			f.seedWorkerResult(t, "foreign", "foreigner", "child-foreign", "job-foreign")
 			f.closure.Arm(t.Context(), "session", "job-1")
@@ -100,7 +100,7 @@ func TestAnUnknownResultRefusesTheWholeCommit(t *testing.T) {
 // and accounts for nothing when that cannot be read.
 func TestAnAcknowledgementRowKeepsThatItsWorkerStopped(t *testing.T) {
 	f := newAckFixture(t)
-	f.seedRows(t, progress.RowSpec{Label: "Deliver"})
+	f.seedRows(t, progresstest.Item{Label: "Deliver"})
 	_, stopped := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
 	_, finished := f.seedWorkerResult(t, "session", "docs", "child-2", "job-2")
 	f.closure.Arm(t.Context(), "session", "job-1")

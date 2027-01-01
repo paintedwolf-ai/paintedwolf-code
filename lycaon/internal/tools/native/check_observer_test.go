@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -38,13 +39,14 @@ func TestVerifyProgressObjectiveOnCompressedPDF(t *testing.T) {
 	f.tctx.Turn.UserIntentID = "turn"
 	db := testdbfixture.Open(t, "verification.db")
 	testdbseed.InsertWorkflowRun(t, db, "run", "session", testdbseed.DefaultProjectID)
-	store := progress.NewSQLStore(db)
+	store := progresstest.Over(db, progress.NewSQLStore(db))
 	observer := CheckObserver{Progress: store, Inputs: f.revisions}
 	for i, max := range []int{2, 1} {
-		o := map[string]any{"artifact": map[string]any{"kind": "file", "identity": "document.pdf", "version": textfile.SHA256(data)}, "predicate": map[string]any{"kind": "page_count", "minimum": 1, "maximum": max}}
-		mutation, err := progress.PrepareMutation(map[string]any{"add": []any{map[string]any{"label": "Verify report"}}, "objective": o})
-		testutil.FailErr(t, "parse progress mutation", err)
-		added, err := store.Apply(t.Context(), "session", mutation, progress.ApplyOptions{TurnID: "turn"})
+		edit := progresstest.Edit{Add: []progresstest.Item{{Label: "Verify report", Objective: &progress.ObjectiveSpec{
+			Artifact:  progress.VerificationArtifact{Kind: "file", Identity: "document.pdf", Version: textfile.SHA256(data)},
+			Predicate: progress.VerificationPredicate{Kind: "page_count", Minimum: 1, Maximum: max},
+		}}}}
+		added, err := store.Apply(t.Context(), "session", edit, progresstest.Turn{ID: "turn"})
 		testutil.FailErr(t, "adopt progress objective", err)
 		resolved, err := objective.Resolve(t.Context(), store, f.tctx, "command", added.AddedItemIDs[0])
 		testutil.FailErr(t, "resolve PDF check", err)
@@ -76,16 +78,12 @@ func TestVerifyProgressObjectiveUsesOnlyMatchingChildEvidence(t *testing.T) {
 	testutil.FailErr(t, "close pinned report", input.Reader.Close())
 	db := testdbfixture.Open(t, "verification.db")
 	testdbseed.InsertWorkflowRun(t, db, "run", "session", testdbseed.DefaultProjectID)
-	store := progress.NewSQLStore(db)
-	declaration := map[string]any{
-		"artifact":  map[string]any{"kind": "file", "identity": file, "version": input.Revision.ContentSHA256},
-		"predicate": map[string]any{"kind": "exit_status", "selector": selector, "expected": "1"},
-	}
-	mutation, err := progress.PrepareMutation(map[string]any{
-		"add": []any{map[string]any{"label": "Verify report input"}}, "objective": declaration,
-	})
-	testutil.FailErr(t, "prepare objective", err)
-	added, err := store.Apply(t.Context(), "session", mutation, progress.ApplyOptions{TurnID: "turn"})
+	store := progresstest.Over(db, progress.NewSQLStore(db))
+	edit := progresstest.Edit{Add: []progresstest.Item{{Label: "Verify report input", Objective: &progress.ObjectiveSpec{
+		Artifact:  progress.VerificationArtifact{Kind: "file", Identity: file, Version: input.Revision.ContentSHA256},
+		Predicate: progress.VerificationPredicate{Kind: "exit_status", Selector: selector, Expected: "1"},
+	}}}}
+	added, err := store.Apply(t.Context(), "session", edit, progresstest.Turn{ID: "turn"})
 	testutil.FailErr(t, "declare objective", err)
 	id := added.AddedItemIDs[0]
 	declared := added.Snapshot.Rows[0].Verification.DeclaredAt

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -15,11 +16,11 @@ import (
 func TestSQLProgressSnapshotReadsCommittedStateWhileWriteTxIsOpen(t *testing.T) {
 	database := testdbfixture.Open(t, "progress-read-snapshot")
 	testdbseed.InsertWorkflowRun(t, database, "run", "session", testdbseed.DefaultProjectID)
-	store := progress.NewSQLStore(database, sessionstore.NewSQL(database))
+	store := progresstest.Over(database, progress.NewSQLStore(database, sessionstore.NewSQL(database)))
 
-	seeded, err := store.Apply(t.Context(), "session", progress.Mutation{
-		Replace: []progress.RowSpec{{Label: "Committed item", State: progress.ProgressStatePending}},
-	}, progress.ApplyOptions{})
+	seeded, err := store.Apply(t.Context(), "session", progresstest.Edit{
+		Replace: []progresstest.Item{{Label: "Committed item", State: progress.ProgressStatePending}},
+	}, progresstest.Turn{})
 	testutil.FailErr(t, "seed progress", err)
 	if seeded.Snapshot.DocumentVersion() != 1 {
 		t.Fatalf("seeded version = %d, want 1", seeded.Snapshot.DocumentVersion())

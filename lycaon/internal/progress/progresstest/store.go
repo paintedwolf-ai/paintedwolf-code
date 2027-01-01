@@ -44,14 +44,14 @@ func Over(database db.Handle, store *progress.SQLStore) *Store {
 // Item is a plan item with the check it declares, if any.
 type Item struct {
 	Label, State string
-	Check        *progress.ObjectiveSpec
+	Objective    *progress.ObjectiveSpec
 }
 
 // Change is what a commit does to an item that exists. Nil leaves a column as it is.
 type Change struct {
 	ID           string
 	Label, State *string
-	Check        *progress.ObjectiveSpec
+	Objective    *progress.ObjectiveSpec
 }
 
 // Edit is one commit of plan rows.
@@ -61,9 +61,14 @@ type Edit struct {
 	Add     []Item
 	Update  []Change
 	Remove  []string
-	// TurnID is the turn that asks.
-	TurnID     string
+}
+
+// Turn is the turn that asks for an edit.
+type Turn struct {
+	ID         string
 	ReportTurn bool
+	// RunID binds the plan to a workflow run first.
+	RunID string
 }
 
 // Result is the plan after an edit and the IDs of its new items.
@@ -73,12 +78,17 @@ type Result struct {
 }
 
 // Apply commits an edit.
-func (s *Store) Apply(ctx context.Context, sessionID string, edit Edit) (Result, error) {
+func (s *Store) Apply(ctx context.Context, sessionID string, edit Edit, turn Turn) (Result, error) {
+	if turn.RunID != "" {
+		if _, err := s.BindRun(ctx, sessionID, turn.RunID, false); err != nil {
+			return Result{}, err
+		}
+	}
 	before, err := s.Snapshot(ctx, sessionID)
 	if err != nil {
 		return Result{}, err
 	}
-	writes := progress.Writes{TurnID: edit.TurnID, ReportTurn: edit.ReportTurn}
+	writes := progress.Writes{TurnID: turn.ID, ReportTurn: turn.ReportTurn}
 	var out Result
 	check := func(item uint64, spec *progress.ObjectiveSpec) error {
 		if spec == nil {
@@ -114,7 +124,7 @@ func (s *Store) Apply(ctx context.Context, sessionID string, edit Edit) (Result,
 			write.State = *change.State
 		}
 		writes.Items = append(writes.Items, write)
-		if err := check(write.Number, change.Check); err != nil {
+		if err := check(write.Number, change.Objective); err != nil {
 			return Result{}, err
 		}
 	}
@@ -128,7 +138,7 @@ func (s *Store) Apply(ctx context.Context, sessionID string, edit Edit) (Result,
 		}
 		writes.Items = append(writes.Items, progress.ItemWrite{Number: uint64(number), Label: item.Label, State: item.State})
 		out.AddedItemIDs = append(out.AddedItemIDs, progress.ItemID(uint64(number)))
-		if err := check(uint64(number), item.Check); err != nil {
+		if err := check(uint64(number), item.Objective); err != nil {
 			return Result{}, err
 		}
 	}
@@ -137,6 +147,15 @@ func (s *Store) Apply(ctx context.Context, sessionID string, edit Edit) (Result,
 	}
 	out.Snapshot, err = s.Snapshot(ctx, sessionID)
 	return out, err
+}
+
+// See records an observation of a check and returns the plan it leaves.
+func (s *Store) See(ctx context.Context, sessionID string, seen progress.Observed) (Result, error) {
+	if _, err := s.Observe(ctx, sessionID, seen); err != nil {
+		return Result{}, err
+	}
+	snapshot, err := s.Snapshot(ctx, sessionID)
+	return Result{Snapshot: snapshot}, err
 }
 
 // Write commits writes as they are.
@@ -169,19 +188,28 @@ func present(plan progress.Snapshot, id string) (progress.ItemWrite, error) {
 }
 
 // SeedRows replaces the plan.
-func SeedRows(t testing.TB, store *Store, sessionID string, items ...Item) progress.Snapshot {
+func SeedRows(t testing.TB, store progress.Store, sessionID string, items ...Item) progress.Snapshot {
 	t.Helper()
-	out, err := store.Apply(t.Context(), sessionID, Edit{Replace: items})
+	out, err := writable(t, store).Apply(t.Context(), sessionID, Edit{Replace: items}, Turn{})
 	testutil.FailErr(t, "write plan items", err)
 	return out.Snapshot
 }
 
 // UpdateRows changes items of the plan.
-func UpdateRows(t testing.TB, store *Store, sessionID string, changes ...Change) progress.Snapshot {
+func UpdateRows(t testing.TB, store progress.Store, sessionID string, changes ...Change) progress.Snapshot {
 	t.Helper()
-	out, err := store.Apply(t.Context(), sessionID, Edit{Update: changes})
+	out, err := writable(t, store).Apply(t.Context(), sessionID, Edit{Update: changes}, Turn{})
 	testutil.FailErr(t, "change plan items", err)
 	return out.Snapshot
+}
+
+func writable(t testing.TB, store progress.Store) *Store {
+	t.Helper()
+	out, ok := store.(*Store)
+	if !ok {
+		t.Fatalf("%T writes no plan rows; make it with progresstest.Over", store)
+	}
+	return out
 }
 
 func State(s string) *string { return &s }

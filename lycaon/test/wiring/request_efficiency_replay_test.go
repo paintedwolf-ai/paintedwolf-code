@@ -268,8 +268,8 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 			return &modelcall.Completion{
 				ToolCalls: []wire.ToolCall{{
 					ID:   "call-progress",
-					Name: "update_progress",
-					Args: map[string]any{"replace": []any{map[string]any{"label": "Run verification", "state": "pending"}}},
+					Name: "command",
+					Args: RowsCommand("DELETE FROM plan; INSERT INTO plan(label) VALUES ('Run verification')"),
 				}},
 			}, nil
 		case 5:
@@ -285,8 +285,8 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 			return &modelcall.Completion{
 				ToolCalls: []wire.ToolCall{{
 					ID:   "call-progress-done",
-					Name: "update_progress",
-					Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}},
+					Name: "command",
+					Args: RowsCommand("UPDATE plan SET state = 'done' WHERE label = 'Run verification'"),
 				}},
 			}, nil
 		default:

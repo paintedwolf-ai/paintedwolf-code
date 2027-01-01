@@ -28,8 +28,8 @@ func TestFanoutPlanSeedsAnEmptyChecklistOnly(t *testing.T) {
 		t.Fatal("seeding left the document unbound")
 	}
 
-	authored := progresstest.SeedRows(t, store, "sess", progress.RowSpec{Label: "Own plan"})
-	progresstest.UpdateRows(t, store, "sess", progress.UpdateRowSpec{
+	authored := progresstest.SeedRows(t, store, "sess", progresstest.Item{Label: "Own plan"})
+	progresstest.UpdateRows(t, store, "sess", progresstest.Change{
 		ID: authored.Rows[0].ID, State: progresstest.State("done"),
 	})
 
@@ -45,7 +45,7 @@ func TestFanoutSeedingRollsBackAndRetriesWithItsTranscript(t *testing.T) {
 	database := testdbfixture.Open(t, "fanout-progress")
 	testdbseed.InsertWorkflowRun(t, database, "run", "session", testdbseed.DefaultProjectID)
 	sessions := sessionstore.NewSQL(database)
-	plans := progress.NewSQLStore(database, sessions)
+	plans := progresstest.Over(database, progress.NewSQLStore(database, sessions))
 	plan := runstate.FanoutPlan{Legs: []runstate.FanoutPlanLeg{{ID: "leg", Subject: "Review"}}}
 	_, err := database.ExecContext(t.Context(), `CREATE TRIGGER refuse_plan BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT,'unavailable'); END`)
 	testutil.FailErr(t, "refuse transcript", err)
@@ -90,7 +90,7 @@ func TestFanoutPlanReplayRepairsFailedProgressCommit(t *testing.T) {
 	mgr := NewManager(testRunStore(t, database), sessions, registry, nil)
 	run, err := startRun(t.Context(), mgr, "sess-1", manifest.ID, manifest.Version)
 	testutil.FailErr(t, "start fanout", err)
-	mgr.Fanout.Progress = progress.NewSQLStore(database, sessions)
+	mgr.Fanout.Progress = progresstest.Over(database, progress.NewSQLStore(database, sessions))
 	toolsRegistry := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register fanout", RegisterFanoutPlanTool(toolsRegistry, mgr.Fanout))
 	args := map[string]any{"legs": []any{map[string]any{"agent_type": "path-explorer", "subject": "Auth boundary", "prompt": "Inspect authorization"}}}
