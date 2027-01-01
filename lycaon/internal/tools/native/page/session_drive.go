@@ -134,7 +134,7 @@ func CloseHandler(pages *pagesession.Registry, live LivePreview) tools.ToolHandl
 			result = universalResult(in.ID, out, in.Caption)
 		}
 		if err := pages.ClosePage(ctx, tctx.Identity.SessionID, in.ID); err != nil {
-			return "", mapPageLifecycleReject(err, in.ID)
+			return "", mapPageLifecycleReject(err, in.ID, pages.List(tctx.Identity.SessionID))
 		}
 		result.Closed = true
 		result.LivePages = pages.List(tctx.Identity.SessionID)

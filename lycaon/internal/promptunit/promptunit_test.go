@@ -346,7 +346,6 @@ func isReaderFactIdentifier(name string) bool {
 		"visual_show_",
 		"mints",
 		"receipt_kind",
-		"tool_check_",
 		"runner_",
 		"agent_has_skill_",
 		"caps",

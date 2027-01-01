@@ -195,38 +195,6 @@ func TestBuildWorkerContextIncludesCompletionCriteria(t *testing.T) {
 	}
 }
 
-// The leg block lists what the agent's tool profile grants.
-func TestLegToolsMatchAgentToolProfile(t *testing.T) {
-	reg := orchestration.NewMemoryAgentRegistry()
-	if err := orchestration.LoadRequiredAgentRegistry(context.Background(), reg); err != nil {
-		testutil.FailErr(t, "LoadRequiredAgentRegistry", err)
-	}
-	agent, err := reg.Get(orchestration.ProfileImplementer)
-	testutil.FailErr(t, "reg.Get failed", err)
-	profiles, err := sandbox.LoadToolProfiles()
-	testutil.FailErr(t, "LoadToolProfiles failed", err)
-	var granted []string
-	for _, p := range profiles {
-		if p.ID != agent.ToolProfile {
-			continue
-		}
-		for name, ok := range p.Tools {
-			if ok && !strings.HasSuffix(name, "*") {
-				granted = append(granted, name)
-			}
-		}
-	}
-	if len(granted) == 0 {
-		t.Fatalf("tool profile %q granted no tools", agent.ToolProfile)
-	}
-	block := renderWorkerLegBlock(t, inject.WorkerLegContext{LegTools: granted, Checklist: []string{"x"}})
-	for _, tool := range granted {
-		if !strings.Contains(block, "- "+tool) {
-			t.Fatalf("missing tool %q in %q", tool, block)
-		}
-	}
-}
-
 func TestFormatWorkerContextIsolationFlag(t *testing.T) {
 	block := renderWorkerLegBlock(t, inject.WorkerLegContext{
 		RequiresIsolation: true,

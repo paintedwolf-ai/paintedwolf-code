@@ -125,7 +125,12 @@ func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, 
 		}
 		req.resultsAhead = &n
 	}
-	return p.Rows.starts.Prepare(ctx, req)
+	start, err := p.Rows.starts.Prepare(ctx, req)
+	if err == nil && start.taken != nil {
+		// A stored start keeps no view, and a commit that already ran is not prepared again.
+		return PreparedStart{}, nameTaken(start.New.Name, start.taken)
+	}
+	return start, err
 }
 
 // workerRowText preserves NULL as absence. A blob must never become an

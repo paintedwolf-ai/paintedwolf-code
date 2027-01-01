@@ -16,7 +16,7 @@ var compiledContracts = map[string]Contract{
 	"diff":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
 	"extract_archive":                {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"fanout_plan":                    {Owner: "blueprints", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
-	"fetch_url":                      {Owner: "web_research", Reversibility: ReversibilityRecoverable, Batch: BatchSameTool, BatchOptInArg: "parallel", BatchConcurrencyLimit: 4, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true},
+	"fetch_url":                      {Owner: "web_research", Reversibility: ReversibilityRecoverable, Batch: BatchShared, BatchConcurrencyLimit: 4, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true},
 	"find":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "max_results"}},
 	"git_blame":                      {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
 	"git_branches":                   {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
@@ -89,7 +89,7 @@ var compiledContracts = map[string]Contract{
 	"watch":                          {Owner: "watches", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: CapabilityLoopbackConnect, AskAllowed: true},
 	"watch_control":                  {Owner: "watches", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
 	"wc":                             {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
-	"web_search":                     {Owner: "web_research", Reversibility: ReversibilityRecoverable, Batch: BatchSameTool, BatchOptInArg: "parallel", BatchConcurrencyLimit: 4, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true},
+	"web_search":                     {Owner: "web_research", Reversibility: ReversibilityRecoverable, Batch: BatchShared, BatchConcurrencyLimit: 4, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true},
 	"worker_cancel":                  {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true},
 	"worker_history":                 {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
 	"workflow_advance":               {Owner: "workflows", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
@@ -365,9 +365,6 @@ var compiledGrantIdentityNeutralArgs = map[string][]string{
 	"command": {
 		"terminal_capture",
 	},
-	"fetch_url": {
-		"parallel",
-	},
 	"find": {
 		"max_results",
 		"offset",
@@ -403,9 +400,6 @@ var compiledGrantIdentityNeutralArgs = map[string][]string{
 		"start_ms",
 		"times_ms",
 	},
-	"web_search": {
-		"parallel",
-	},
 }
 
 var compiledResourceImplied = map[string][]string{
@@ -429,6 +423,24 @@ var compiledResourceImplied = map[string][]string{
 		"wait",
 	},
 }
+
+var compiledResourceLaunchers = map[string][]string{
+	"command_jobs": {
+		"command",
+		"python",
+	},
+	"pages": {
+		"page_open",
+	},
+	"terminals": {
+		"terminal_open",
+	},
+	"watches": {
+		"watch",
+	},
+}
+
+var compiledWorkerControls = []string{"instruct_worker", "worker_history", "worker_cancel", "answer_decision", "wait"}
 
 // Content mutations include host-produced tools without contract rows.
 var compiledMutatesContent = map[string]struct{}{

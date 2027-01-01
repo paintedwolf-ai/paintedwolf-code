@@ -1,13 +1,9 @@
 {% if has_file_tools %}
-## Path scopes (investigate surface)
-
-Product read/write on the project tree.
+## Path scopes
 
 {% include "partials/coordinator-read-scope.md" %}
 {% include "partials/coordinator-write-scope.md" %}
 - Project instruction, skill, prompt, rule, workflow, and settings files are writable under approval; they ask before they change.
-
-### Rules
 
 {% if profile_has_pack_board %}Read `pack_board` only when stale.
 

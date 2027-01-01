@@ -15,7 +15,7 @@ what: '{{ tool }} was asked for {% if paintedwolf.count %}{{ paintedwolf.count }
 cause: One view draws at most {% if paintedwolf.max %}{{ paintedwolf.max }}{% else %}24{% endif %} frames.
 why: Every frame in a view is sent to the model as one sheet, so a larger set would shrink each frame past legibility.
 fix: Narrow the window with start_ms and end_ms, or split the times across several views.
-instead: Branch on Code VIDEO_FRAMES_BOUNDS; request fewer frames per view
+instead: Request fewer frames per view
 x-paintedwolf-scenarios:
   - id: default
     vars:

@@ -66,6 +66,25 @@ func (s *State) UpdateVars(ctx context.Context, run *api.WorkflowRun, projectDir
 	return nil
 }
 
+// AcknowledgeWake stores vars without a new revision, so a command that a person
+// sends about the run they see is still accepted.
+func (s *State) AcknowledgeWake(ctx context.Context, run *api.WorkflowRun, vars map[string]any) error {
+	raw, err := json.Marshal(vars)
+	if err != nil {
+		return err
+	}
+	n, err := s.transactions.queries.AcknowledgeWorkflowRunWake(ctx, db.AcknowledgeWorkflowRunWakeParams{
+		VarsJson: string(raw), ID: run.ID, Revision: run.Revision,
+	})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return s.transactions.revisionConflict(ctx, run.ID, run.Revision)
+	}
+	return nil
+}
+
 // UpdateTopologyVars marks completed topology stages inside one SQLite
 // transaction. Every stage must name the worker(s) its result came from; any
 // stage with a missing or closed/superseded worker is ignored, and an unchanged

@@ -539,7 +539,7 @@ const GitNoneOrientationLine = "Git: none · verify with command"
 const GitNoneEmptyRepoOrientationLine = "Git: none"
 
 // RepoEmptyOrientationLine applies only to measured empty workspaces.
-const RepoEmptyOrientationLine = "Repo: empty · no files yet · skip read scouts"
+const RepoEmptyOrientationLine = "Repo: empty · no files yet · nothing to survey"
 
 // RepoKnownEmpty requires a settled, exhaustive measurement.
 func RepoKnownEmpty(repo api.RepoBrief) bool {

@@ -832,6 +832,12 @@ func (s *Service) WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrec
 	return s.Reader.WorkerStoppedWithWorkLeft(ctx, actor, resultID)
 }
 
+// WorkerView reads the state of the worker with this name and the operations
+// it admits.
+func (s *Service) WorkerView(ctx context.Context, actor workerrecords.Actor, name string) (workerstate.View, error) {
+	return s.Reader.WorkerView(ctx, actor, name)
+}
+
 // reviewSubject is the sealed subject a reviewer's every round reads.
 func reviewSubject(snap Snapshot) json.RawMessage {
 	for _, r := range snap.Rounds {

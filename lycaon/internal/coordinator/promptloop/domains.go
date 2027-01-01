@@ -59,9 +59,15 @@ type ContextDeps struct {
 	LoadedTools         func(sessionID string) map[string]bool
 	RequiredLoadedTools func(sessionID string) map[string]bool
 	LiveResources       func(ctx context.Context, sessionID string) toolcontract.ResourcePresence
+	// JoinControls adds live resources' controls to those the chat's requests
+	// were offered before, and returns all of them.
+	JoinControls func(sessionID string, live []string) []string
 	// OfferOrder preserves the relative order of surviving tools across
 	// membership changes and appends newly offered tools deterministically.
 	OfferOrder func(sessionID string, present []string) []string
+	// RecordOffered stores the tools of a built request as the order the next
+	// one keeps.
+	RecordOffered func(sessionID string, offered []string)
 	// StandingActivations returns the loads whose tools still stand in the session.
 	StandingActivations func(sessionID string) []modelcall.StandingActivation
 	// WorkerAffordances derives transient worker-control tools and observed
@@ -127,7 +133,7 @@ type ToolsDeps struct {
 	AfterToolRun                func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, succeeded bool, out *tools.ToolInvocationOut) string
 	EnrichToolOutput            func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, raised guidance.ToolResultFacts, completion *api.ToolCompletion, doomCompletionCountAfter int) (string, guidance.ToolResultFacts)
 	DataDir                     string
-	ReloadHistory               func(ctx context.Context, sessionID string, sess *api.Session, surfaceID string) ([]api.Message, error)
+	ReloadHistory               func(ctx context.Context, sessionID string, sess *api.Session) ([]api.Message, error)
 	CompactOversizedToolResults func(ctx context.Context, sessionID string, sess *api.Session) error
 	CompactToolWire             func(ctx context.Context, sess *api.Session, toolName, content string, opts compaction.CompactToolWireOpts) (string, *api.CompactedChunkMeta)
 	CommitProgramObservation    func(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string, check evidence.DeliveryCheck) (string, error)

@@ -120,6 +120,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 	if len(mutation.AcknowledgeResults) > 0 {
 		opts.Reconciler.Release(key, accountedJobIDs)
 		result.ReconciliationStatus = ReconciliationAcknowledged
+		result.AcknowledgedResults = slices.Clone(mutation.AcknowledgeResults)
 		result.StoppedWithWorkLeft = stoppedWithWorkLeft
 	}
 	if before.DocumentVersion() != after.DocumentVersion() {
@@ -136,6 +137,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 	if len(transitions.ClosedItemIDs) > 0 {
 		result.ClosedItemIDs = transitions.ClosedItemIDs
 	}
+	result.ChangedRows = changedRows(before.Rows, after.Rows)
 	result.AddedItemIDs = edited.addedIDs
 	result.RemovedItemIDs = edited.removedIDs
 	return result, nil

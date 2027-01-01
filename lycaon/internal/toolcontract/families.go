@@ -1,6 +1,7 @@
 package toolcontract
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -18,6 +19,9 @@ type ResourcePresence struct {
 var (
 	familyOf        = map[string]string{}
 	resourceControl = map[string]bool{}
+	// startedControls lists the controls of every resource a launcher starts,
+	// and those of the worker that task starts.
+	startedControls = map[string][]string{}
 )
 
 func init() {
@@ -31,12 +35,23 @@ func init() {
 			resourceControl[name] = true
 		}
 	}
+	for _, fact := range slices.Sorted(maps.Keys(compiledResourceLaunchers)) {
+		for _, launcher := range compiledResourceLaunchers[fact] {
+			startedControls[launcher] = append(startedControls[launcher], compiledResourceImplied[fact]...)
+		}
+	}
+	startedControls[ToolTask] = append(startedControls[ToolTask], compiledWorkerControls...)
 }
 
-// ResourceControl reports a tool that acts only on one kind of live resource
-// and arrives with it, such as terminal_send for an open terminal.
+// ResourceControl reports a tool that acts only on one kind of live resource,
+// such as terminal_send on an open terminal.
 func ResourceControl(name string) bool {
 	return resourceControl[strings.TrimSpace(name)]
+}
+
+// StartsResourceOf reports whether launcher starts a resource control acts on.
+func StartsResourceOf(launcher, control string) bool {
+	return slices.Contains(startedControls[strings.TrimSpace(launcher)], strings.TrimSpace(control))
 }
 
 // IsCatalog reports whether name has a compiled stock contract.
@@ -98,7 +113,8 @@ func ContractNames() []string {
 	return out
 }
 
-// ExpandFamilies grants every member of a family when any member is listed.
+// ExpandFamilies grants every member of a family when any member is listed, and
+// a launcher's controls with the launcher.
 func ExpandFamilies(names []string) []string {
 	seen := make(map[string]struct{}, len(names))
 	out := make([]string, 0, len(names))
@@ -115,6 +131,9 @@ func ExpandFamilies(names []string) []string {
 	}
 	for _, name := range names {
 		add(name)
+		for _, control := range startedControls[strings.TrimSpace(name)] {
+			add(control)
+		}
 		if family, ok := FamilyOf(name); ok {
 			for _, member := range compiledFamilies[family] {
 				add(member)
@@ -149,27 +168,6 @@ func Implied(presence ResourcePresence) []string {
 			seen[member] = struct{}{}
 			out = append(out, member)
 		}
-	}
-	return out
-}
-
-// AppendImplied expands listed names, then adds resource-implied control tools.
-func AppendImplied(names []string, presence ResourcePresence) []string {
-	out := ExpandFamilies(names)
-	seen := make(map[string]struct{}, len(out))
-	for _, name := range out {
-		seen[name] = struct{}{}
-	}
-	for _, name := range Implied(presence) {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
-		if _, ok := seen[name]; ok {
-			continue
-		}
-		seen[name] = struct{}{}
-		out = append(out, name)
 	}
 	return out
 }

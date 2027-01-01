@@ -113,8 +113,8 @@ func TestPythonReferencePlacesSurviveCommandAndDirectStops(t *testing.T) {
 				code := fmt.Sprintf(`import os,sys,requests
 def test_places():
     try:
-        os.stat(%q)
-    except FileNotFoundError:
+        open(%q)
+    except PermissionError:
         pass
     else:
         raise AssertionError('unexpected mount')

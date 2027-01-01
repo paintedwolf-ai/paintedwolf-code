@@ -279,6 +279,17 @@ func (r Reader) LatestResultJob(ctx context.Context, actor workerrecords.Actor, 
 	return round.JobID, ok, nil
 }
 
+// WorkerView reads the state of the worker with this name, closed ones too,
+// and the operations it admits.
+func (r Reader) WorkerView(ctx context.Context, actor workerrecords.Actor, name string) (workerstate.View, error) {
+	w, err := r.Records.ResolveIdentity(ctx, actor, name)
+	if err != nil {
+		return workerstate.View{}, err
+	}
+	snap, err := r.ReadBounded(ctx, actor, w, 0)
+	return snap.View, err
+}
+
 // CountState counts the actor's session's workers in state.
 func (r Reader) CountState(ctx context.Context, actor workerrecords.Actor, state api.WorkerState) (int, error) {
 	ids, err := r.StateResultJobIDs(ctx, actor, state)

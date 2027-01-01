@@ -13,7 +13,7 @@ what: 'Requested viewport {{ paintedwolf.viewport_width }} × {{ paintedwolf.vie
 cause: At least one supplied edge exceeds the managed browser’s emulated viewport range.
 why: Geometry, reflow, and visibility facts only mean something at a viewport a user could actually have.
 fix: Pass width and height within min_edge and max_edge, or omit the viewport for the host default. To show a page taller than one screen, capture the screens you need rather than widening the frame.
-instead: Branch on Code CAPTURE_VIEWPORT_BOUNDS; request an in-range viewport, then retry
+instead: Request an in-range viewport, then retry
 x-paintedwolf-scenarios:
   - id: default
     vars:

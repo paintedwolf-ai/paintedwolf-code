@@ -69,6 +69,14 @@ type GlobFiles interface {
 	Admit(ctx context.Context, path string) (bool, error)
 }
 
+// ReviewedGlobFiles is a view whose refused places a person can open.
+type ReviewedGlobFiles interface {
+	GlobFiles
+	// Reviewed returns the view after a yes about the place that refusal names.
+	// It returns an error when nobody can open that place or the answer was no.
+	Reviewed(ctx context.Context, refusal error) (GlobFiles, error)
+}
+
 // GlobBudget is the capacity a walk may still consume. MatchGlob deducts the
 // entries it listed and the matches it returned.
 type GlobBudget struct {
@@ -192,13 +200,14 @@ type globRefusal interface {
 	GlobRefusal() bool
 }
 
-func isGlobRefusal(err error) bool {
+// IsGlobRefusal reports a place that the walk may not look at.
+func IsGlobRefusal(err error) bool {
 	var r globRefusal
 	return errors.As(err, &r) && r.GlobRefusal()
 }
 
 func (g *globber) skipRefused(err error) bool {
-	if !isGlobRefusal(err) {
+	if !IsGlobRefusal(err) {
 		return false
 	}
 	if g.refusal == nil {
@@ -230,9 +239,9 @@ func (g *globber) expand(pattern string) ([]string, error) {
 				if seenWildcard && g.skipRefused(err) {
 					continue
 				}
-				// An absolute grant can start below unreadable ancestors. Carry
+				// An opened place can lie below ancestors that are not. Carry
 				// only the spelling until the next explicit path checks its scope.
-				if !seenWildcard && !last && strings.HasPrefix(base, "/") && !GlobActive(components[k+1]) && isGlobRefusal(err) {
+				if !seenWildcard && !last && !GlobActive(components[k+1]) && IsGlobRefusal(err) {
 					next = append(next, joinGlob(base, unescapeGlob(component)))
 					continue
 				}

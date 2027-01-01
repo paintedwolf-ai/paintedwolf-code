@@ -174,8 +174,7 @@ func TestReviewSurfaceWatchDeliveryREV01(t *testing.T) {
 			if err != nil || st.Excluded {
 				t.Fatalf("ResolveCoordinatorSeed(%s): st=%+v err=%v", tc.name, st, err)
 			}
-			// Live watch delivery promotes watch_control onto the turn (mirroring
-			// production prepareWatchDelivery -> ResourcePresence{Watches: true}).
+			// A watch may outlive the step that offered its controls.
 			auth, err := hoststate.FreezeTurnAuthorityWithResources(t.Context(), st, toolcontract.ResourcePresence{Watches: true})
 			if err != nil {
 				t.Fatalf("FreezeTurnAuthorityWithResources(%s): %v", tc.name, err)

@@ -695,7 +695,7 @@
       ],
       "expected": {
         "stdout": "",
-        "stderr": "sed: request: Its bound effect set is not permitted by the active command surface [COMMAND_EFFECT_NOT_ALLOWED]\n",
+        "stderr": "sed: request: It makes a change, and `command` may change nothing here [COMMAND_EFFECT_NOT_ALLOWED]\n",
         "status": 1,
         "host_stop": "rejected",
         "complete": false,
@@ -3607,7 +3607,7 @@
       ],
       "expected": {
         "stdout": "",
-        "stderr": "sed: request: Its bound effect set is not permitted by the active command surface [COMMAND_EFFECT_NOT_ALLOWED]\n",
+        "stderr": "sed: request: It makes a change, and `command` may change nothing here [COMMAND_EFFECT_NOT_ALLOWED]\n",
         "status": 1,
         "host_stop": "rejected",
         "complete": false,

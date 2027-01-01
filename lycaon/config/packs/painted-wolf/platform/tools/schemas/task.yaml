@@ -1,7 +1,10 @@
 description: >-
-  Start a worker that can run beside others and return immediately. Returns a worker name for
-  follow-ups. Private write views land by promotion; coordinator handles Git writes
-  and publishing.
+  Start a worker for work that can run beside other work. Start at least two together; do a
+  single piece yourself instead of starting a worker and waiting for it. A lone worker is right
+  only when the user asks for one, a workflow step requires it, finished work needs an independent
+  look, or only a worker has what the work needs. Returns at once with a worker name for
+  follow-ups. Write workers edit private views that land by promotion; Git writes and publishing
+  stay with you.
 path_arguments: []
 schema:
   type: object
