@@ -236,6 +236,8 @@ type wiredStage struct {
 	stdout     *os.File
 	consumer   *consumerEvidence
 	pipeWriter *os.File
+	// intoNext writes this stage's output into that pipe.
+	intoNext *consumerWriter
 }
 
 // redirectFiles holds the call-level copies of the output streams.
@@ -396,7 +398,8 @@ func wirePipelineStages(
 		cmd.Stdout = stageSinkWriter(stage.Streams.StdoutSink(), wired[i].pipeWriter, call, files)
 		cmd.Stderr = stageSinkWriter(stage.Streams.StderrSink(), wired[i].pipeWriter, call, files)
 		if writer := wired[i].pipeWriter; writer != nil {
-			sink := &consumerWriter{dest: writer, pipe: writer, evidence: &consumerEvidence{}}
+			sink := &consumerWriter{dest: writer, pipe: writer, consumerEnded: make(chan struct{}), evidence: &consumerEvidence{}}
+			wired[i].intoNext = sink
 			if cmd.Stdout == writer {
 				cmd.Stdout = sink
 				wired[i].consumer = sink.evidence
@@ -472,6 +475,9 @@ func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, 
 // reapWired waits on every started stage after setup fails.
 func reapWired(stages []wiredStage) {
 	for i := range stages {
+		stageEnded(stages, i) // all of them were killed
+	}
+	for i := range stages {
 		if stages[i].cmd != nil && stages[i].cmd.Process != nil {
 			if stages[i].guard != nil {
 				_ = stages[i].guard.wait(stages[i].cmd)
@@ -479,6 +485,13 @@ func reapWired(stages []wiredStage) {
 				_ = stages[i].cmd.Wait()
 			}
 		}
+	}
+}
+
+// stageEnded tells the stage before i that nobody waits for its output any more.
+func stageEnded(stages []wiredStage, i int) {
+	if i > 0 && stages[i-1].intoNext != nil {
+		close(stages[i-1].intoNext.consumerEnded)
 	}
 }
 
@@ -497,6 +510,7 @@ func waitWiredStages(runCtx context.Context, wired []wiredStage) (interrupted er
 				} else {
 					waitErrs[i] = wired[i].cmd.Wait()
 				}
+				stageEnded(wired, i)
 			})
 		}
 		stages.Wait()

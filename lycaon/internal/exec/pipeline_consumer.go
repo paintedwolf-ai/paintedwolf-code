@@ -6,14 +6,17 @@ import (
 	"os"
 	"sync/atomic"
 	"syscall"
+	"time"
 )
 
 // consumerWriter witnesses rejection by this stage's actual output endpoint.
 // A signal alone cannot distinguish a closed reader from an unrelated SIGPIPE.
 type consumerWriter struct {
-	dest     io.Writer
-	pipe     *os.File
-	evidence *consumerEvidence
+	dest io.Writer
+	pipe *os.File
+	// consumerEnded is closed once the stage that reads the pipe has ended.
+	consumerEnded chan struct{}
+	evidence      *consumerEvidence
 }
 
 type consumerEvidence struct {
@@ -50,6 +53,17 @@ func (w *consumerWriter) ReadFrom(r io.Reader) (int64, error) {
 		defer func() { _ = w.pipe.Close() }()
 	}
 	return io.Copy(struct{ io.Writer }{w}, r)
+}
+
+// limitWrites ends the writing into the next stage's pipe once that stage has ended
+// too and the given time has passed: a program that it left can hold the pipe open
+// and never read.
+func (w *consumerWriter) limitWrites(within time.Duration, done <-chan struct{}) {
+	select {
+	case <-w.consumerEnded:
+		_ = w.pipe.SetWriteDeadline(time.Now().Add(within))
+	case <-done:
+	}
 }
 
 func (c *consumerEvidence) expectedClosure(err error) bool {
