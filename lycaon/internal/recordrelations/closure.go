@@ -51,7 +51,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		if t.Database != e.Database {
 			errs = append(errs, fmt.Errorf("record relation %s is declared in the %s database, catalog says %s", name, t.Database, e.Database))
 		}
-		if !vocab.Owners[e.Owner] {
+		if !vocab.Owners[e.Owner] && !slices.Contains(c.Owners, e.Owner) {
 			errs = append(errs, fmt.Errorf("record relation %s: owner %q is not a subsystem owner", name, e.Owner))
 		}
 		if e.RequiresTool != "" && !vocab.Tools[e.RequiresTool] {
@@ -64,7 +64,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 			errs = append(errs, fmt.Errorf("record relation %s: presentation %q names no action card", name, card.Tool))
 		}
 		r := Relation{Name: name, Database: e.Database, Kind: e.Kind, FurtherKinds: e.FurtherKinds, Owner: e.Owner, ExecutionCapability: e.ExecutionCapability, RequiresTool: e.RequiresTool, WorkerRows: e.WorkerRows, Evidence: e.Evidence, ReadColumns: e.ReadColumns,
-			Untrusted: e.Untrusted, Persistable: *e.Persistable, Completeness: e.Completeness, Subject: e.compiledSubject(), Requires: e.Requires, Disambiguates: e.Disambiguates, Pattern: e.Pattern, ReadsFrom: e.ReadsFrom, Presentation: e.Presentation, ReleasedReads: e.ReleasedReads, Watch: e.Watch, Write: e.Write}
+			Untrusted: e.Untrusted, FileText: e.FileText, Persistable: *e.Persistable, Completeness: e.Completeness, Subject: e.compiledSubject(), Requires: e.Requires, Disambiguates: e.Disambiguates, Pattern: e.Pattern, ReadsFrom: e.ReadsFrom, Presentation: e.Presentation, ReleasedReads: e.ReleasedReads, Watch: e.Watch, Write: e.Write}
 		for _, col := range t.Columns {
 			if col.Hidden {
 				r.Arguments = append(r.Arguments, col.Name)

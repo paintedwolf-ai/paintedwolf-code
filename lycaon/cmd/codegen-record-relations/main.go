@@ -315,6 +315,9 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 		if r.ReadColumns.Declared() {
 			reads = fmt.Sprintf(" ReadColumns: ReadColumns{Identity: %s, Content: %s},", strs(r.ReadColumns.Identity), strs(r.ReadColumns.Content))
 		}
+		if len(r.FileText) > 0 {
+			reads += fmt.Sprintf(" FileText: %s,", strs(r.FileText))
+		}
 		if r.Pattern != "" {
 			pattern = fmt.Sprintf(", Pattern: %q", r.Pattern)
 		}
@@ -417,7 +420,7 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 			b.WriteString("\treturn nil\n}\n")
 		}
 	}
-	b.WriteString("\n// Readers binds one reader per relation. A reader is called once per\n// statement and returns the rows this actor may see alongside any typed\n// incompleteness gaps.\ntype Readers struct {\n")
+	b.WriteString("\n// Readers binds one reader per relation. A reader is called once per\n// statement and returns the rows this actor may see alongside any typed\n// incompleteness gaps.\ntype Readers struct {\n\t// FileTextShown records text of files before rows with it are returned.\n\tFileTextShown FileTextShown\n")
 	for _, r := range relations {
 		id := ident(string(r.Name))
 		fmt.Fprintf(&b, "\t%s func(context.Context, Request) ([]%sRow, []Incomplete, error)\n", id, id)

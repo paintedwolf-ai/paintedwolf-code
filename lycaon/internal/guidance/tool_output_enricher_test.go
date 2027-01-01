@@ -277,7 +277,7 @@ func TestEnricher_FanoutPlannedSurveyToolsComplete(t *testing.T) {
 		"WORKFLOW_GATE_BLOCKED": {Message: "fallback blocked at {{ paintedwolf.phase }}"},
 	}}
 	e := NewToolOutputEnricher(hints, catalog, nil)
-	for _, tool := range []string{"command", "source_history"} {
+	for _, tool := range []string{"command", "recall"} {
 		got := e.Enrich(t.Context(), EnrichInput{
 			SessionID: "s1",
 			Session:   &api.Session{ID: "s1"},

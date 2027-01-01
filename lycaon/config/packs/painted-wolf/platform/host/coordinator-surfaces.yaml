@@ -136,7 +136,6 @@ implement_investigate:
     - command
     - python
     - terminal_open
-    - source_history
     - skills_read
     - update_progress
     - wait
@@ -327,7 +326,6 @@ observe_investigate:
     - command
     - python
     - command_output
-    - source_history
     - skills_read
     - update_progress
     - watch

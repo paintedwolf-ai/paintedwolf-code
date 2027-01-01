@@ -523,14 +523,11 @@ var (
 	SnapshotFileNotProduced                     = Code{"SNAPSHOT_FILE_NOT_PRODUCED", api.ToolResultUiVisibilityBenign}
 	SnapshotProgramRunning                      = Code{"SNAPSHOT_PROGRAM_RUNNING", api.ToolResultUiVisibilityBenign}
 	SourceEvidenceUnmetBeforeCloseout           = Code{"SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
-	SourceHistoryModeInvalid                    = Code{"SOURCE_HISTORY_MODE_INVALID", api.ToolResultUiVisibilityBenign}
-	SourceHistoryUnavailable                    = Code{"SOURCE_HISTORY_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SourceRecoveryApprovalUnavailable           = Code{"SOURCE_RECOVERY_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SourceVersionBaseMismatch                   = Code{"SOURCE_VERSION_BASE_MISMATCH", api.ToolResultUiVisibilityBenign}
 	SourceVersionNoPredecessor                  = Code{"SOURCE_VERSION_NO_PREDECESSOR", api.ToolResultUiVisibilityBenign}
 	SourceVersionNotFound                       = Code{"SOURCE_VERSION_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	SourceVersionPathMismatch                   = Code{"SOURCE_VERSION_PATH_MISMATCH", api.ToolResultUiVisibilityBenign}
-	SourceVersionRequired                       = Code{"SOURCE_VERSION_REQUIRED", api.ToolResultUiVisibilityBenign}
 	SourceVersionUnavailable                    = Code{"SOURCE_VERSION_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SpecPostureDelegationForbidden              = Code{"SPEC_POSTURE_DELEGATION_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	SpecPostureImplementForbidden               = Code{"SPEC_POSTURE_IMPLEMENT_FORBIDDEN", api.ToolResultUiVisibilityNormal}

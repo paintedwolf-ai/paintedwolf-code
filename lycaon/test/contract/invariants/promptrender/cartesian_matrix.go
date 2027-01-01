@@ -310,17 +310,15 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	tracker.ExpectZeroTemplateBranch("guidance/gate-feedback-templates/_gate.md.tmpl@L5:C4:if", hoststate.ExpectedZeroFalse, gateReason)
 	tracker.ExpectZeroTemplateBranch("guidance/gate-feedback-templates/_gate.md.tmpl@L11:C4:else", hoststate.ExpectedZeroTrue, gateReason)
 
-	// coordinator-surfaces.yaml lists command and source_history only on
-	// floors, and a coordinator reader's requestable tools are its surface's
-	// loadable tools (prompts.NewReader projectReach), so neither is ever
-	// requestable on a coordinator turn.
+	// coordinator-surfaces.yaml lists command only on floors, and a coordinator
+	// reader's requestable tools are its surface's loadable tools
+	// (prompts.NewReader projectReach), so it is never requestable on a
+	// coordinator turn.
 	coordinatorFloorOnly := "coordinator-surfaces.yaml never lists %s as loadable; prompts.NewReader makes only the surface's loadable tools requestable"
 	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C142:if", hoststate.ExpectedZeroFalse,
 		fmt.Sprintf(coordinatorFloorOnly, "command"))
 	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C184:else", hoststate.ExpectedZeroTrue,
 		fmt.Sprintf(coordinatorFloorOnly, "command"))
-	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C651:elif", hoststate.ExpectedZeroTrue,
-		fmt.Sprintf(coordinatorFloorOnly, "source_history"))
 	runnerReach := "native-tools.yaml: command accepts capability_request.socket_paths, " +
 		"and no runner tool reaches a turn without workspace roots (no_folder_allowlist omits them; internal/worker/task_tool.go WORKER_WORKSPACE_REQUIRED)"
 	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C627:if", hoststate.ExpectedZeroFalse, runnerReach)

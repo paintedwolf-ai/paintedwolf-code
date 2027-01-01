@@ -224,7 +224,7 @@ func skillBoundaryAuthorities(stock *Stock, coordPairs []coordRep, loaded []skil
 	}
 	secondaryGit, err := makeAuth(
 		"secondary-git-without-command", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles,
-		[]string{"source_history", "read", "recall"}, nil, nil, skillsByName("investigate-code-history"),
+		[]string{"read", "recall"}, nil, nil, skillsByName("investigate-code-history"),
 		2, false, true, false, false, "",
 	)
 	if err != nil {

@@ -22,10 +22,10 @@ import (
 func TestUnacceptedArgsChecksArgumentsAttributedToATool(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, argProfiles(), toolvocab.Provenance{})
 	testutil.FailErr(t, "catalog", err)
-	// source_history's schema as it stands once a timeout_ms parameter is
+	// restore_version's schema as it stands once a timeout_ms parameter is
 	// dropped; recall reports none.
 	schemas := map[string]map[string]any{
-		"source_history": {
+		"restore_version": {
 			"type": "object",
 			"properties": map[string]any{
 				"path":  map[string]any{"type": "string"},
@@ -43,34 +43,34 @@ func TestUnacceptedArgsChecksArgumentsAttributedToATool(t *testing.T) {
 		want []toolvocabtest.ArgClaim
 	}{
 		"call with an unknown argument": {
-			text: "Call `source_history(path=\"a.go\", wait_ms=500)` first.",
-			want: []toolvocabtest.ArgClaim{{Tool: "source_history", Arg: "wait_ms"}},
+			text: "Call `restore_version(path=\"a.go\", wait_ms=500)` first.",
+			want: []toolvocabtest.ArgClaim{{Tool: "restore_version", Arg: "wait_ms"}},
 		},
 		"colon form and dotted path": {
-			text: "Pass `source_history(depth: 2)`; `source_history.since` is ignored.",
-			want: []toolvocabtest.ArgClaim{{Tool: "source_history", Arg: "depth"}, {Tool: "source_history", Arg: "since"}},
+			text: "Pass `restore_version(depth: 2)`; `restore_version.since` is ignored.",
+			want: []toolvocabtest.ArgClaim{{Tool: "restore_version", Arg: "depth"}, {Tool: "restore_version", Arg: "since"}},
 		},
-		"accepted arguments":             {text: "Use `source_history(path=\"a=b\", mode=diff)` or `source_history.path`."},
+		"accepted arguments":             {text: "Use `restore_version(path=\"a=b\", mode=diff)` or `restore_version.path`."},
 		"unknown tool is not attributed": {text: "Call `frobnicate(wait_ms=1)`."},
 		"dropped argument": {
-			text: "Call `source_history(path=\"a.go\", timeout_ms=500)`; raise `source_history.timeout_ms` when slow.",
-			want: []toolvocabtest.ArgClaim{{Tool: "source_history", Arg: "timeout_ms"}},
+			text: "Call `restore_version(path=\"a.go\", timeout_ms=500)`; raise `restore_version.timeout_ms` when slow.",
+			want: []toolvocabtest.ArgClaim{{Tool: "restore_version", Arg: "timeout_ms"}},
 		},
-		"own argument": {text: "Call `source_history(mode=diff)`."},
+		"own argument": {text: "Call `restore_version(mode=diff)`."},
 		"rejected enum value": {
-			text: "Call `source_history(mode=\"bogus\")`.",
-			want: []toolvocabtest.ArgClaim{{Tool: "source_history", Arg: "mode=bogus"}},
+			text: "Call `restore_version(mode=\"bogus\")`.",
+			want: []toolvocabtest.ArgClaim{{Tool: "restore_version", Arg: "mode=bogus"}},
 		},
 		"type mismatches": {
-			text: "Call `source_history(path={a: 1}, mode=[\"diff\"], brief=\"yes\")` or `source_history(path=42)`.",
+			text: "Call `restore_version(path={a: 1}, mode=[\"diff\"], brief=\"yes\")` or `restore_version(path=42)`.",
 			want: []toolvocabtest.ArgClaim{
-				{Tool: "source_history", Arg: "brief"},
-				{Tool: "source_history", Arg: "mode"},
-				{Tool: "source_history", Arg: "path"},
+				{Tool: "restore_version", Arg: "brief"},
+				{Tool: "restore_version", Arg: "mode"},
+				{Tool: "restore_version", Arg: "path"},
 			},
 		},
 		"tool without a reported schema": {text: "Call `recall(wait_ms=1)`."},
-		"prose parentheses":              {text: "The history (see source_history) has no arguments here."},
+		"prose parentheses":              {text: "The history (see restore_version) has no arguments here."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := toolvocabtest.UnacceptedArgs(catalog, tc.text, schema); !reflect.DeepEqual(got, tc.want) {
@@ -103,16 +103,16 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 	webWait["properties"].(map[string]any)["conditions"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)["kind"].(map[string]any)["enum"] = []any{"http_ready", "port_ready"}
 
 	projected := map[string]map[string]any{
-		"command":        readOnlyCommand,
-		"web_search":     baseSchema("web_search"),
-		"wait":           webWait,
-		"complete_leg":   baseSchema("complete_leg"),
-		"page_open":      baseSchema("page_open"),
-		"source_history": baseSchema("source_history"),
+		"command":         readOnlyCommand,
+		"web_search":      baseSchema("web_search"),
+		"wait":            webWait,
+		"complete_leg":    baseSchema("complete_leg"),
+		"page_open":       baseSchema("page_open"),
+		"restore_version": baseSchema("restore_version"),
 	}
 	offered := map[string]bool{
 		"command": true, "web_search": true, "wait": true,
-		"complete_leg": true, "page_open": true, "source_history": true,
+		"complete_leg": true, "page_open": true, "restore_version": true,
 	}
 	lookup := func(tool string) (map[string]any, bool) {
 		s, ok := projected[tool]
@@ -140,7 +140,7 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 			text: "Open with `page_open(url=\"http://127.0.0.1:3000\", capability_request={\"local_listen\":{\"ports\":[3000]}})`.",
 		},
 		{
-			name: "cross-tool path argument on web_search not excused by source_history or page_open",
+			name: "cross-tool path argument on web_search not excused by restore_version or page_open",
 			text: "Search via `web_search(query=\"Check\", path=\"src/main.go\")`.",
 		},
 		{
@@ -231,7 +231,7 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 
 func argProfiles() []sandbox.ToolProfile {
 	return []sandbox.ToolProfile{
-		{ID: "explore_readonly", Tools: map[string]bool{"recall": true, "source_history": true}},
+		{ID: "explore_readonly", Tools: map[string]bool{"recall": true, "restore_version": true}},
 		{ID: "acme_narrow", Tools: map[string]bool{"recall": true}},
 	}
 }

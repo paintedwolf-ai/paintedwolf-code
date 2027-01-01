@@ -192,6 +192,9 @@ func (r recordReaders) bindSource(_ context.Context, tctx tools.ToolContext, roo
 		return
 	}
 	root := tctx.Source.Roots[i]
+	readers.FileTextShown = func(ctx context.Context, file recordrelations.FileText) error {
+		return tctx.ObserveRootFileDelivery(ctx, file.RootID, file.Path, file.Text)
+	}
 	sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
 		ProjectID:     tctx.Identity.ProjectID,
 		SessionID:     tctx.Identity.SessionID,
