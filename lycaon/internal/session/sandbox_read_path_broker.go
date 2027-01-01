@@ -94,7 +94,7 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		if protectedTarget && confine.ClassifyBlockedWrite(pathgrant.Canonical(g.Path)).Kind == confine.WriteSubjectOrdinary {
 			continue
 		}
-		if ruled && !b.answersGuard(ctx, call, g, approvalMatches, nil) {
+		if ruled && !b.answersGuard(g, approvalMatches, nil) {
 			continue
 		}
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil

@@ -113,11 +113,11 @@ func askedRules(rules []settings.ApprovalRule, path string) ([]gate.UserRule, []
 }
 
 // answersGuard reports whether the approval of granted was given for what the
-// person protects. Its card named each of the rules, and granted is itself
-// under one. It is in the protected location or a folder around it, whose card
-// names the location.
-func (b *WriteRootCheckpointBroker) answersGuard(ctx context.Context, call hitl.ActionScope, granted pathgrant.Path, rules []hitl.ApprovalRuleMatch, location *sensitivepath.Match) bool {
-	if len(rules) > 0 && (!granted.Answers(hitl.PathRulePatterns(rules)) || len(b.pathRules(ctx, call, pathgrant.Canonical(granted.Path))) == 0) {
+// person protects. Its card named each of the rules, also when the person then
+// chose a folder around the path. It is in the protected location or a folder
+// around it, whose card names the location.
+func (b *WriteRootCheckpointBroker) answersGuard(granted pathgrant.Path, rules []hitl.ApprovalRuleMatch, location *sensitivepath.Match) bool {
+	if !granted.Answers(hitl.PathRulePatterns(rules)) {
 		return false
 	}
 	if location == nil || !location.Protected {
@@ -218,7 +218,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	}
 	inRoots := confine.PathWithinRoots(proposed, writeRoots)
 	answers := func(granted pathgrant.Path) bool {
-		return !guarded || b.answersGuard(ctx, call, granted, approvalMatches, location)
+		return !guarded || b.answersGuard(granted, approvalMatches, location)
 	}
 	if covering, ok := b.coveringWriteGrant(rootSessionID, in.ProjectID, proposed, subject.Kind, answers); ok {
 		return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: covering}, nil
