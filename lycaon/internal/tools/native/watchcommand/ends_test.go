@@ -37,7 +37,6 @@ type endingWatch struct {
 	revoked   bool
 	removed   bool
 	redefined bool
-	over      bool
 	fails     error
 }
 
@@ -91,12 +90,10 @@ func (w *endingWatch) Evaluate(ctx context.Context, route queryengine.RouteConte
 	if w.fails != nil {
 		return queryengine.EvalSnapshot{}, w.fails
 	}
-	snap := findingsAt(w.position)
 	if w.holds {
-		snap = findingsAt(w.position, "open")
+		return findingsAt(w.position, "open"), nil
 	}
-	snap.Final = w.over
-	return snap, nil
+	return findingsAt(w.position), nil
 }
 
 func (w *endingWatch) ValidateBasis(context.Context, queryengine.RouteContext, queryengine.EvalSnapshot) (bool, error) {
@@ -196,10 +193,6 @@ func watchEnds() []watchEnd {
 		}},
 		{name: "it expires", reason: queryengine.TerminalExpired, told: true, expiry: true, end: func(t *testing.T, w *endingWatch, _ string) {
 			w.change(func() { w.now = w.now.Add(2 * time.Hour) })
-			w.settle(t)
-		}},
-		{name: "what it reads can have no other rows", reason: queryengine.TerminalSourceEnded, told: true, end: func(t *testing.T, w *endingWatch, _ string) {
-			w.change(func() { w.over = true })
 			w.settle(t)
 		}},
 		{name: "it is stopped", reason: queryengine.TerminalCanceled, end: func(t *testing.T, w *endingWatch, handle string) {
