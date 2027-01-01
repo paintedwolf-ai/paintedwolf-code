@@ -296,6 +296,10 @@ families:
     over: database_tables
     type: bool
     states: Reader can query the named table with sqlite3 on this turn, in the session records or in at least one attached folder.
+  - pattern: can_write.{operation}
+    over: record_operations
+    type: bool
+    states: Reader can make the named change with sqlite3 or Python on this turn. The member is the operation's id in record-relations.yaml with an underscore for the dot, such as workers_insert.
 
 reserved_prefixes:
   - profile_
@@ -309,6 +313,7 @@ reserved_prefixes:
   - can_spawn_
   - can_run
   - can_read
+  - can_write
 
 # Template {% set %} names under these prefixes read as capability predicates,
 # so a template may not bind them even when no fact of that name is declared.

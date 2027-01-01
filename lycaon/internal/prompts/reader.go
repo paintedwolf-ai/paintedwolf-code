@@ -109,6 +109,8 @@ type readerView struct {
 	Effects     toolcontract.CommandEffects
 	// ReadableTables are the tables the reader can query with sqlite3.
 	ReadableTables []string
+	// RecordOperations are the record changes the reader can ask for.
+	RecordOperations []string
 	// RecordReach and RecordServices decide which record statements it can run.
 	RecordReach     recordrelations.Reach
 	RecordServices  []string
@@ -259,6 +261,11 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		view.RecordReach = sandbox.ProfileReach(profile, nil,
 			recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker, ReviewAssignments: host.ReviewAssignments})
 		view.RecordServices = slices.Sorted(slices.Values(host.RecordServices))
+		if host.RecordsDatabase != "" {
+			view.RecordOperations = view.RecordReach.Operations(recordWriteMode(host), func(service string) bool {
+				return slices.Contains(view.RecordServices, service)
+			})
+		}
 		view.ReadableTables = readableTables(view.RecordReach, map[recordrelations.Database]bool{
 			recordrelations.RootDatabase:    host.FolderDatabase,
 			recordrelations.RecordsDatabase: host.RecordsDatabase != "",
@@ -560,11 +567,15 @@ func (r Reader) CanWriteRecordRelation(name recordrelations.Name, form recordrel
 	if !r.CanQueryTable(string(name)) {
 		return false
 	}
-	mode := recordrelations.WriteModeFor(r.origin.host.SessionMode == string(api.SessionModeAsk))
+	mode := recordWriteMode(r.origin.host)
 	rel, _ := recordrelations.Lookup(string(name))
 	return r.view.RecordReach.MayState(rel, form, columns, mode, func(service string) bool {
 		return slices.Contains(r.view.RecordServices, service)
 	})
+}
+
+func recordWriteMode(host HostFacts) recordrelations.WriteMode {
+	return recordrelations.WriteModeFor(host.SessionMode == string(api.SessionModeAsk))
 }
 
 // CanReachProgram reports whether r can execute name as a command program.
@@ -577,11 +588,12 @@ func (r Reader) Mints() map[string]bool { return maps.Clone(r.view.Mints) }
 
 // Selection returns the promptunit.Selection for this reader.
 func (r Reader) Selection() promptunit.Selection {
-	return promptunit.Selection{
-		Host: r.view.Host,
-		Mode: r.view.Mode,
-		Held: maps.Clone(r.view.Held),
+	held := make(map[string]bool, len(r.view.Held)+len(r.view.RecordOperations))
+	maps.Copy(held, r.view.Held)
+	for _, id := range r.view.RecordOperations {
+		held[id] = true
 	}
+	return promptunit.Selection{Host: r.view.Host, Mode: r.view.Mode, Held: held}
 }
 
 // Facts returns a copy of the template variable map describing this reader.

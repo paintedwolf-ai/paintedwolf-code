@@ -196,6 +196,7 @@ var readerFactFamilies = []readerfactspec.Family{
 	{Pattern: "agent_has_skill_{skill}", Prefix: "agent_has_skill_", Nested: false, Over: "skills", Type: "bool", States: "Active skill roster includes the named stock skill."},
 	{Pattern: "can_run.{program}", Prefix: "can_run", Nested: true, Over: "command_programs", Type: "bool", States: "Reader can run the named program under command on this turn."},
 	{Pattern: "can_read.{table}", Prefix: "can_read", Nested: true, Over: "database_tables", Type: "bool", States: "Reader can query the named table with sqlite3 on this turn, in the session records or in at least one attached folder."},
+	{Pattern: "can_write.{operation}", Prefix: "can_write", Nested: true, Over: "record_operations", Type: "bool", States: "Reader can make the named change with sqlite3 or Python on this turn. The member is the operation's id in record-relations.yaml with an underscore for the dot, such as workers_insert."},
 }
 
 var reservedReaderFactPrefixes = []string{
@@ -210,6 +211,7 @@ var reservedReaderFactPrefixes = []string{
 	"can_spawn_",
 	"can_run",
 	"can_read",
+	"can_write",
 }
 
 var capabilityBindingPrefixes = []string{
@@ -319,4 +321,5 @@ var (
 	ReaderFamilyAgentHasSkill     = ReaderFamilyKey[bool]{Pattern: "agent_has_skill_{skill}", Prefix: "agent_has_skill_", Nested: false, Over: "skills", Type: "bool"}
 	ReaderFamilyCanRun            = ReaderFamilyKey[bool]{Pattern: "can_run.{program}", Prefix: "can_run", Nested: true, Over: "command_programs", Type: "bool"}
 	ReaderFamilyCanRead           = ReaderFamilyKey[bool]{Pattern: "can_read.{table}", Prefix: "can_read", Nested: true, Over: "database_tables", Type: "bool"}
+	ReaderFamilyCanWrite          = ReaderFamilyKey[bool]{Pattern: "can_write.{operation}", Prefix: "can_write", Nested: true, Over: "record_operations", Type: "bool"}
 )
