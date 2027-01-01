@@ -2722,6 +2722,7 @@ func (p *Parser) applyReduceActionDispatch(source []byte, s *glrStack, act Parse
 			} else {
 				p.applyReduceActionFromGSS(source, s, act, tok, anyReduced, nodeCount, arena, entryScratch, gssScratch, tmpEntries, tmp, deferParentLinks, trackChildErrors != nil && *trackChildErrors)
 			}
+			p.settleVersionScore(s)
 			return
 		}
 		if s.cacheEntries {
@@ -2739,6 +2740,7 @@ func (p *Parser) applyReduceActionDispatch(source []byte, s *glrStack, act Parse
 	} else {
 		p.applyReduceAction(source, s, act, tok, anyReduced, nodeCount, arena, entryScratch, gssScratch, entries, deferParentLinks, trackChildErrors != nil && *trackChildErrors)
 	}
+	p.settleVersionScore(s)
 	if borrowed && tmpEntries != nil {
 		*tmpEntries = entries[:0]
 	}
@@ -2874,8 +2876,6 @@ type reduceFork struct {
 	window   []stackEntry
 	topState StateID
 	popTo    *gssNode
-	// scoreDelta is the score of this path less that of the link 0 path.
-	scoreDelta int
 }
 
 func reduceForksSameChildSelectionGroup(a, b reduceFork) bool {
@@ -3643,7 +3643,6 @@ type cReduceStackIterator struct {
 	node         *gssNode
 	revPath      []stackEntry
 	subtreeCount int
-	scoreDelta   int
 }
 
 func cStackLinkCountsAsSubtree(entry stackEntry) bool {
@@ -3682,10 +3681,9 @@ func cWaveReduceWindowsFromGSS(s *glrStack, childCount int) []reduceFork {
 					window[j] = iterator.revPath[len(iterator.revPath)-1-j]
 				}
 				forks = appendCStackSliceOrderReduceFork(forks, reduceFork{
-					window:     window,
-					topState:   node.entry.state,
-					popTo:      node,
-					scoreDelta: iterator.scoreDelta,
+					window:   window,
+					topState: node.entry.state,
+					popTo:    node,
 				})
 			}
 
@@ -3718,7 +3716,6 @@ func cWaveReduceWindowsFromGSS(s *glrStack, childCount int) []reduceFork {
 					node:         prev,
 					revPath:      clonePath,
 					subtreeCount: iterator.subtreeCount,
-					scoreDelta:   iterator.scoreDelta + node.linkScoreDelta(linkIndex),
 				}
 				// C counts a null subtree as one popped subtree. The only
 				// linkless state-only entry is the Go base node above.
@@ -3750,8 +3747,8 @@ func reduceWindowsFromGSS(s *glrStack, childCount int, maxForks int) []reduceFor
 	var revBuf [64]stackEntry
 	revPath := revBuf[:0]
 
-	var dfs func(n *gssNode, remaining, scoreDelta int)
-	dfs = func(n *gssNode, remaining, scoreDelta int) {
+	var dfs func(n *gssNode, remaining int)
+	dfs = func(n *gssNode, remaining int) {
 		if n == nil || len(forks) >= maxForks {
 			return
 		}
@@ -3760,7 +3757,6 @@ func reduceWindowsFromGSS(s *glrStack, childCount int, maxForks int) []reduceFor
 				return
 			}
 			prev, entry := n.link(i)
-			pathDelta := scoreDelta + n.linkScoreDelta(i)
 			mark := len(revPath)
 			revPath = append(revPath, entry)
 
@@ -3776,22 +3772,21 @@ func reduceWindowsFromGSS(s *glrStack, childCount int, maxForks int) []reduceFor
 						window[j] = revPath[pathLen-1-j]
 					}
 					forks = append(forks, reduceFork{
-						window:     window,
-						topState:   prev.entry.state,
-						popTo:      prev,
-						scoreDelta: pathDelta,
+						window:   window,
+						topState: prev.entry.state,
+						popTo:    prev,
 					})
 				}
 				revPath = revPath[:mark]
 				continue
 			}
 
-			dfs(prev, nextRemaining, pathDelta)
+			dfs(prev, nextRemaining)
 			revPath = revPath[:mark]
 		}
 	}
 
-	dfs(s.gss.head, childCount, 0)
+	dfs(s.gss.head, childCount)
 	return forks
 }
 
@@ -3861,8 +3856,8 @@ func (p *Parser) selectedReduceWindowsFromGSSWithBudget(arena *nodeArena, act Pa
 		}
 	}
 
-	var dfs func(n *gssNode, remaining, scoreDelta int)
-	dfs = func(n *gssNode, remaining, scoreDelta int) {
+	var dfs func(n *gssNode, remaining int)
+	dfs = func(n *gssNode, remaining int) {
 		if n == nil || capped {
 			return
 		}
@@ -3873,7 +3868,6 @@ func (p *Parser) selectedReduceWindowsFromGSSWithBudget(arena *nodeArena, act Pa
 			}
 			work++
 			prev, entry := n.link(i)
-			pathDelta := scoreDelta + n.linkScoreDelta(i)
 			mark := len(revPath)
 			revPath = append(revPath, entry)
 
@@ -3894,17 +3888,16 @@ func (p *Parser) selectedReduceWindowsFromGSSWithBudget(arena *nodeArena, act Pa
 					}
 					pathOrdinal++
 					addFork(reduceFork{
-						window:     window,
-						topState:   prev.entry.state,
-						popTo:      prev,
-						scoreDelta: pathDelta,
+						window:   window,
+						topState: prev.entry.state,
+						popTo:    prev,
 					})
 				}
 				revPath = revPath[:mark]
 				continue
 			}
 
-			dfs(prev, nextRemaining, pathDelta)
+			dfs(prev, nextRemaining)
 			if capped {
 				revPath = revPath[:mark]
 				return
@@ -3913,7 +3906,7 @@ func (p *Parser) selectedReduceWindowsFromGSSWithBudget(arena *nodeArena, act Pa
 		}
 	}
 
-	dfs(s.gss.head, childCount, 0)
+	dfs(s.gss.head, childCount)
 	workCountRecordReduceWindow(p, s, len(forks), work, workBudget, capped)
 	return forks, work, capped
 }
@@ -4595,7 +4588,6 @@ func (p *Parser) applyReduceActionForked(source []byte, s *glrStack, act ParseAc
 		workCountTopologyRecordPackedReductionMergeAttempts(p, s) // work-count-assembly: topology packed-primary merge-attempt seam
 	}
 	markReduceApplied(s, act, anyReduced)
-	s.score += forks[0].scoreDelta
 
 	for i := 1; i < len(forks); i++ {
 		var clone glrStack
@@ -4608,7 +4600,8 @@ func (p *Parser) applyReduceActionForked(source []byte, s *glrStack, act ParseAc
 			workCountTopologyRecordVersionCopy(s, &clone) // work-count-assembly: topology reduce-copy seam
 		}
 		applyForkToStack(&clone, forks[i])
-		clone.score = base.score + forks[i].scoreDelta + int(act.DynamicPrecedence)
+		clone.score = base.score + int(act.DynamicPrecedence)
+		p.settleVersionScore(&clone)
 		if workCountInstrumentationEnabled {
 			workCountTopologyCommitVersion(&clone) // work-count-assembly: topology packed-clone commit seam
 		}

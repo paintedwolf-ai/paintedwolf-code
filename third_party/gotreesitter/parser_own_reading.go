@@ -68,3 +68,23 @@ func (p *Parser) ownReadingOfSharedToken(s *glrStack, tok Token, ts TokenSource)
 	mergeTokenLookaheadFrontier(&own, tok)
 	return own, true
 }
+
+// stackToken keeps the shared token while one version is dispatched on its own
+// reading of the same bytes. A version can change its reading more than once.
+type stackToken struct {
+	shared Token
+	active bool
+}
+
+func (t *stackToken) give(tok *Token, own Token) {
+	if !t.active {
+		t.shared, t.active = *tok, true
+	}
+	*tok = own
+}
+
+func (t *stackToken) restore(tok *Token) {
+	if t.active {
+		*tok, t.active = t.shared, false
+	}
+}

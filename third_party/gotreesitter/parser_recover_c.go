@@ -5562,8 +5562,7 @@ func (p *Parser) newRecoveryParentNodeInArena(arena *nodeArena, sym Symbol, name
 // pauses instead of dying if the re-lex fails) and the plain multi-stack
 // dispatch loop (parser.go, ungated -- a no-action stack there is killed
 // instead of dying if the re-lex fails). Both callers restore the shared
-// token for every sibling stack via the same stackRelexRestoreTok /
-// stackRelexActive pair, so a re-lex never leaks sideways to a stack that
+// token for every sibling stack via the same stackToken, so a re-lex never leaks sideways to a stack that
 // does accept the original symbol.
 //
 // The re-lex is deliberately narrow, so it cannot disturb the lockstep token

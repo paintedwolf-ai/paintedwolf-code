@@ -37,7 +37,7 @@ func (s *frontierRefreshScanner) Scan(_ any, lexer *ExternalLexer, valid []bool)
 func TestSingleStateRelexRefreshesFrontierBeforeNextToken(t *testing.T) {
 	scanner := &frontierRefreshScanner{}
 	lang := &Language{
-		Name: "javascript", SymbolCount: 7, TokenCount: 5, ExternalTokenCount: 2,
+		Name: "javascript", GeneratedByGrammargen: true, SymbolCount: 7, TokenCount: 5, ExternalTokenCount: 2,
 		StateCount: 7, ProductionIDCount: 2,
 		SymbolNames:     []string{"end", "a", "x", "_automatic_semicolon", "witness", "left", "right"},
 		SymbolMetadata:  make([]SymbolMetadata, 7),
