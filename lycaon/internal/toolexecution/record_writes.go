@@ -60,6 +60,7 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 			return recordcommits.Admission{Admit: c.admit, Approve: c.approve}
 		},
 		Applied: func(record recordcommits.Record) { noteWrites(tc.Effects.Out, record) },
+		Ended:   func(record recordcommits.Record) { noteEnd(tc.Effects.Out, record) },
 		OnOutcomeNotices: func(res recordcommits.CallOutcomeNoticesResult) {
 			attachOutcomeNotices(tc, res)
 		},
@@ -73,17 +74,37 @@ func noteWrites(out *tools.ToolInvocationOut, record recordcommits.Record) {
 	if out == nil {
 		return
 	}
-	for _, part := range []*recordcommits.Outcome{record.CommitOutcome, record.EndOutcome} {
-		if part == nil || part.Status != recordcommits.StatusApplied {
-			continue
-		}
-		for i := range part.Rows {
-			if part.Rows[i].Changed {
-				out.RecordWritten(string(part.Rows[i].Relation))
-			}
+	noteRows(out, record.CommitOutcome)
+	notePlanProgress(out, record)
+}
+
+// noteRows states which relations one part of a commit wrote in.
+func noteRows(out *tools.ToolInvocationOut, part *recordcommits.Outcome) {
+	if part == nil || part.Status != recordcommits.StatusApplied {
+		return
+	}
+	for i := range part.Rows {
+		if part.Rows[i].Changed {
+			out.RecordWritten(string(part.Rows[i].Relation))
 		}
 	}
-	notePlanProgress(out, record)
+}
+
+// noteEnd states what the end part of a commit wrote and what it did to the
+// turn. Apply returns one result for each request, in order.
+func noteEnd(out *tools.ToolInvocationOut, record recordcommits.Record) {
+	part := record.EndOutcome
+	if out == nil || part == nil || part.Status != recordcommits.StatusApplied {
+		return
+	}
+	noteRows(out, part)
+	for i, request := range record.EndRequests {
+		if request.Turn == recordrelations.TurnContinues || i >= len(part.Rows) {
+			continue
+		}
+		row := part.Rows[i]
+		out.SetTurnEffect(tools.TurnEffect{Kind: request.Turn, Operation: request.Operation, RowID: row.RowID, JobID: row.JobID})
+	}
 }
 
 // notePlanProgress states what a commit did for the plan, as update_progress
