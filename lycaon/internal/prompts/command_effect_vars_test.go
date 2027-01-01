@@ -204,7 +204,7 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 		}
 	}
 	for _, forbidden := range []string{
-		"`tee`", "`sed -i`",
+		"`sed -i`", "`yq -i`",
 	} {
 		if strings.Contains(readOnlySurface, forbidden) {
 			t.Fatalf("read-only command-surface.md leaked mutating guidance %q:\n%s", forbidden, readOnlySurface)
@@ -216,7 +216,7 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 	mutatingSurface := renderCommandSurface(t, false)
 	for _, want := range []string{
-		"`tee`", "`sed -i`",
+		"`sed -i`", "`yq -i`",
 	} {
 		if !strings.Contains(mutatingSurface, want) {
 			t.Fatalf("mutating command-surface.md missing %q:\n%s", want, mutatingSurface)

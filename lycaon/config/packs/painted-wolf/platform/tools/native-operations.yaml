@@ -419,10 +419,6 @@ command_activity:
         owner: filesystem
         entries:
           - {when: mutation, group: "Editing files", headline_tier: 1, label: "Edit file", phase: mutate}
-      edit:
-        owner: filesystem
-        entries:
-          - {when: mutation, group: "Editing files", headline_tier: 1, label: "Edit file", phase: mutate}
       code_rewrite:
         owner: filesystem
         entries:

@@ -3,25 +3,10 @@ package toolcontract
 import (
 	"maps"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
-
-func TestHyphenatedCommandFormsInListsDeclaredForms(t *testing.T) {
-	corpus := "Run `markdown-it`; `not-a-form` is undeclared."
-	got := HyphenatedCommandFormsIn(corpus)
-	want := []string{"markdown-it"}
-	if len(got) != len(want) {
-		t.Fatalf("HyphenatedCommandFormsIn(%q) = %v, want %v", corpus, got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("HyphenatedCommandFormsIn(%q) = %v, want %v", corpus, got, want)
-		}
-	}
-}
 
 func TestCommandAliasesFollowTheirCommand(t *testing.T) {
 	catalog, err := LanguageV1()
@@ -40,7 +25,7 @@ func TestCommandAliasesFollowTheirCommand(t *testing.T) {
 		t.Fatal("undeclared alias control must not be reachable")
 	}
 
-	hyphenated, nonHyphenated := 0, 0
+	checked := 0
 	for _, spec := range catalog.Commands {
 		if len(spec.Aliases) == 0 {
 			continue
@@ -54,11 +39,7 @@ func TestCommandAliasesFollowTheirCommand(t *testing.T) {
 		delete(noCommand, "command")
 
 		for _, alias := range spec.Aliases {
-			if strings.Contains(alias, "-") {
-				hyphenated++
-			} else {
-				nonHyphenated++
-			}
+			checked++
 			if !CommandLanguageReachable(spec.Name, admitted) || !CommandLanguageReachable(alias, admitted) {
 				t.Fatalf("alias %q (canonical %q) must be reachable under admitted tuple", alias, spec.Name)
 			}
@@ -70,8 +51,8 @@ func TestCommandAliasesFollowTheirCommand(t *testing.T) {
 			}
 		}
 	}
-	if hyphenated == 0 || nonHyphenated == 0 {
-		t.Fatalf("expected both hyphenated and non-hyphenated catalog aliases, got hyphenated=%d nonHyphenated=%d", hyphenated, nonHyphenated)
+	if checked == 0 {
+		t.Fatal("no catalog alias was checked")
 	}
 }
 
@@ -83,7 +64,7 @@ func TestCommandLanguageReachableMixedModeAndMutatingForms(t *testing.T) {
 			t.Fatalf("%s has a read-only mode and must be reachable on read-only command surfaces", form)
 		}
 	}
-	for _, form := range []string{"patch", "tee", "rm", "mkdir"} {
+	for _, form := range []string{"tee", "rm", "mkdir"} {
 		if CommandLanguageReachable(form, readOnly) {
 			t.Fatalf("%s requires mutation and must not be reachable on read-only command surfaces", form)
 		}

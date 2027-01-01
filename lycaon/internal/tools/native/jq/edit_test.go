@@ -379,8 +379,8 @@ func TestEveryFormatSpellsRecognizableTexts(t *testing.T) {
 		_, err = editDocument(t, request, quote)
 		wantReject(t, err, "JQ_EDIT_LOSSY")
 		// Text that is not UTF-8 has no such spelling.
-		request.Query, request.Variables = `.added = $v`, []Variable{{Name: "v", Value: secret + "\xff"}}
-		_, err = Edit(t.Context(), request, quote)
+		request.query, request.variables = `.added = $v`, []Variable{{Name: "v", Value: secret + "\xff"}}
+		_, err = editDocument(t, request, quote)
 		wantReject(t, err, "JQ_EDIT_ENCODE")
 	}
 }

@@ -16,7 +16,7 @@ func TestEnricherPreservesGuardResultsAndRendersRaisedBannersOnce(t *testing.T) 
 	hints, err := LoadHintConfigStock()
 	testutil.FailErr(t, "load stock guidance for guard and banner delivery", err)
 	hints = hints.Clone()
-	banner := policycode.TuiNotDriven
+	banner := policycode.ToolOutputTruncated
 	entry := hints.HintCodes[banner.String()]
 	entry.What = "{{ paintedwolf.job_id }}"
 	hints.HintCodes[banner.String()] = entry
@@ -114,11 +114,11 @@ func TestEnricher_WorkerChildSkipsCoordinatorBanners(t *testing.T) {
 
 func TestEnricher_EmptyOutputNoBanners(t *testing.T) {
 	hints := &HintConfig{HintCodes: map[string]HintEntry{
-		policycode.TuiNotDriven.String(): {Emit: EmitBanner, What: "terminal output"},
+		policycode.ToolOutputTruncated.String(): {Emit: EmitBanner, What: "output truncated"},
 		"SPEC_POSTURE_PROGRESS":          {Message: "progress {{ paintedwolf.progress }}"},
 	}}
 	e := NewToolOutputEnricher(hints, nil, nil)
-	facts := ToolResultFacts{}.WithCode(policycode.TuiNotDriven)
+	facts := ToolResultFacts{}.WithCode(policycode.ToolOutputTruncated)
 	for _, tc := range []struct {
 		name   string
 		output string
@@ -148,7 +148,7 @@ func TestEnricher_EmptyOutputNoBanners(t *testing.T) {
 			if !reflect.DeepEqual(got.Facts, facts) {
 				t.Fatalf("facts = %+v, want preserved %+v", got.Facts, facts)
 			}
-			if got.Facts.RenderedCode(policycode.TuiNotDriven) {
+			if got.Facts.RenderedCode(policycode.ToolOutputTruncated) {
 				t.Fatal("empty/whitespace output must not mark raised banner code as rendered")
 			}
 			if got.ToolSpecificBannerApplied {

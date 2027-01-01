@@ -175,14 +175,14 @@ func TestProgramsAndEntriesHonorProfileAndSurfaceAdmission(t *testing.T) {
 		profile, surface, program string
 		want                      bool
 	}{
-		{"implement", "", "sed -i", true},
-		{"explore_readonly", "", "sed -i", false},
-		{"editor_file", "", "sed -i", true},
-		{"plan_write_only", "", "sed -i", false},
-		{"coordinator", "implement_investigate", "sed -i", true},
-		{"coordinator", "implement_routing", "sed -i", false},
-		{"coordinator", "recon_reconcile", "sed -i", false},
-		{"coordinator", "implement_synthesis", "sed -i", false},
+		{"implement", "", "tee", true},
+		{"explore_readonly", "", "tee", false},
+		{"editor_file", "", "tee", true},
+		{"plan_write_only", "", "tee", false},
+		{"coordinator", "implement_investigate", "tee", true},
+		{"coordinator", "implement_routing", "tee", false},
+		{"coordinator", "recon_reconcile", "tee", false},
+		{"coordinator", "implement_synthesis", "tee", false},
 	} {
 		if got := reach(tc.profile, tc.surface)(tc.program); got != tc.want {
 			t.Errorf("ProgramReach(%s, %s)(%s) = %v, want %v", tc.profile, tc.surface, tc.program, got, tc.want)

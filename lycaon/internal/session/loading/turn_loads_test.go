@@ -172,7 +172,7 @@ func TestNeededForTurnIncludesRecallWhenHistoryHasCompactedContent(t *testing.T)
 	withCompactedChunk := []api.Message{
 		{Role: api.MessageRoleTool, CompactedChunk: &api.CompactedChunkMeta{Strategy: "spill_summarize"}},
 	}
-	if got := neededForTurn([]string{"write"}, withCompactedChunk, ""); !slices.Equal(got, []string{"write", "recall"}) {
+	if got := neededForTurn([]string{"write"}, withCompactedChunk, ""); !slices.Equal(got, []string{"recall", "write"}) {
 		t.Fatalf("compacted chunk should mark recall needed: got %v", got)
 	}
 
