@@ -1,8 +1,10 @@
 package consumer_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -95,5 +97,105 @@ func TestPrivateCreateDeleteRenameAndDirectoryReplacement(t *testing.T) {
 	}
 	if child := byPath["pkg/sub/child.go"]; !child.Deleted {
 		t.Fatalf("child of the replaced folder reported as %+v", child)
+	}
+}
+
+// branchWriter makes one change to a worker's branch.
+type branchWriter struct {
+	write   func(rel, text string) error
+	remove  func(rel string, dir bool) error
+	rename  func(from, to string) error
+	symlink func(target, rel string) error
+}
+
+func journalWriter(core *layeredfs.Core) branchWriter {
+	at := func(rel string) layeredfs.QualifiedPath { return layeredfs.QualifiedPath{RootID: "code", Rel: rel} }
+	return branchWriter{
+		write:   func(rel, text string) error { _, err := core.WriteFile(at(rel), []byte(text), 0o644); return err },
+		remove:  func(rel string, dir bool) error { return core.Unlink(at(rel), dir) },
+		rename:  func(from, to string) error { return core.Rename(at(from), at(to)) },
+		symlink: func(target, rel string) error { _, err := core.Symlink(target, at(rel)); return err },
+	}
+}
+
+func diskWriter(dir string) branchWriter {
+	at := func(rel string) string { return filepath.Join(dir, filepath.FromSlash(rel)) }
+	return branchWriter{
+		write:   func(rel, text string) error { return os.WriteFile(at(rel), []byte(text), 0o644) },
+		remove:  func(rel string, _ bool) error { return os.Remove(at(rel)) },
+		rename:  func(from, to string) error { return os.Rename(at(from), at(to)) },
+		symlink: func(target, rel string) error { return os.Symlink(target, at(rel)) },
+	}
+}
+
+// Whoever reads a branch's changes gets the same answer from a mounted view's
+// journal and from a comparison of a copied tree.
+func TestJournalAndCopiedTreeReportTheSameChanges(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "code")
+	for rel, content := range map[string]string{
+		"keep.go": "keep\n", "edit.go": "before\n", "old_name.go": "renamed\n", "legacy.go": "legacy\n", "sub/child.go": "child\n",
+	} {
+		path := filepath.Join(source, filepath.FromSlash(rel))
+		testutil.FailErr(t, "mkdir for "+rel, os.MkdirAll(filepath.Dir(path), 0o755))
+		testutil.FailErr(t, "seed "+rel, os.WriteFile(path, []byte(content), 0o644))
+	}
+	testutil.FailErr(t, "seed link", os.Symlink("keep.go", filepath.Join(source, "old-link")))
+
+	change := func(w branchWriter) {
+		testutil.FailErr(t, "create a file", w.write("new.go", "new\n"))
+		testutil.FailErr(t, "change a file", w.write("edit.go", "after\n"))
+		testutil.FailErr(t, "remove a file", w.remove("legacy.go", false))
+		testutil.FailErr(t, "rename a file", w.rename("old_name.go", "renamed.go"))
+		testutil.FailErr(t, "empty a folder", w.remove("sub/child.go", false))
+		testutil.FailErr(t, "remove a folder", w.remove("sub", true))
+		testutil.FailErr(t, "put a file in the folder's place", w.write("sub", "file\n"))
+		testutil.FailErr(t, "remove a link", w.remove("old-link", false))
+		testutil.FailErr(t, "create a link", w.symlink("new.go", "new-link"))
+		testutil.FailErr(t, "create a temporary link", w.symlink("new.go", "temp-link"))
+		testutil.FailErr(t, "remove the temporary link", w.remove("temp-link", false))
+	}
+	type seen struct {
+		path, change string
+		kind         layeredfs.EntryKind
+	}
+	reported := func(changes []layeredfs.PathChange) (out []seen) {
+		for _, ch := range changes {
+			change := "modified"
+			switch {
+			case ch.Kind == layeredfs.EntryDirectory:
+				continue
+			case ch.Deleted:
+				change = "deleted"
+			case ch.Added || ch.PreviousPath != nil:
+				change = "created"
+			}
+			out = append(out, seen{ch.Path.Rel, change, ch.Kind})
+		}
+		return out
+	}
+
+	core, err := layeredfs.New(layeredfs.Config{
+		ViewID: "view-journal", BackingDir: filepath.Join(t.TempDir(), "backing"),
+		Roots: []layeredfs.RootSpec{{ID: "code", Label: "code", TrunkPath: source, IsPrimary: true}},
+	})
+	testutil.FailErr(t, "open the journal view", err)
+	t.Cleanup(func() { _ = core.ReleaseView() })
+	change(journalWriter(core))
+	journal, err := consumer.NewEngine(&adapter.PreparedView{ViewID: "view-journal", Core: core}, nil).DivergenceChanges()
+	testutil.FailErr(t, "read the journal's changes", err)
+
+	copied := adapter.NewEagerCopyAdapter()
+	view, err := copied.Prepare(t.Context(), adapter.PrepareRequest{
+		ViewID: "view-copied", RuntimeDir: t.TempDir(),
+		Grants: []adapter.RootGrant{{RootID: "code", Label: "code", SourcePath: source, IsPrimary: true}},
+	})
+	testutil.FailErr(t, "copy the tree", err)
+	t.Cleanup(func() { _, _ = copied.Release(context.WithoutCancel(t.Context()), view.ViewID) })
+	change(diskWriter(view.Roots[0].WorkspacePath))
+	tree, _, err := copied.ChangedEntries(t.Context(), view.ViewID)
+	testutil.FailErr(t, "compare the copied tree", err)
+
+	if fromJournal, fromTree := reported(journal), reported(tree); len(fromJournal) == 0 || !slices.Equal(fromJournal, fromTree) {
+		t.Fatalf("journal reports %+v\ncopied tree reports %+v", fromJournal, fromTree)
 	}
 }
