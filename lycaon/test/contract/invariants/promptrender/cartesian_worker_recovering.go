@@ -44,6 +44,7 @@ func recoveringCases() []recoveringCase {
 			{"workspace record", workerstate.Facts{Recovery: workerstate.RecordUnavailable}, nil},
 			{"instructions", workerstate.Facts{InstructionsUnreadable: true}, nil},
 			{"latest job", workerstate.Facts{LatestUnreadable: true}, nil},
+			{"unnamed earlier result", workerstate.Facts{ResultUnreadable: true}, nil},
 			{"one earlier result", workerstate.Facts{ResultUnreadable: true}, []string{"result-1"}},
 			{"two earlier results", workerstate.Facts{ResultUnreadable: true}, []string{"result-1", "result-2"}},
 		} {
