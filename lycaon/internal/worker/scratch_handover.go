@@ -42,16 +42,26 @@ func (w *WorkerRows) SetScratchHandover(folders ScratchHandover, reviewers LoopR
 	w.starts.scratch, w.starts.reviewers = folders, reviewers
 }
 
-// handoverRefusal is the fact that says why a named scratch path starts no
-// worker. A copy that failed for any other reason carries none.
+// handoverRefusal says why a named scratch path starts no worker. A copy that
+// failed for any other reason has none.
 type handoverRefusal string
 
 const (
-	handoverNotCopyable handoverRefusal = "handover_not_copyable"
-	handoverMissing     handoverRefusal = "handover_missing"
-	handoverReview      handoverRefusal = "handover_review"
-	handoverNoSpace     handoverRefusal = "handover_no_space"
+	handoverNotCopyable handoverRefusal = "not copyable"
+	handoverMissing     handoverRefusal = "missing"
+	handoverReview      handoverRefusal = "review"
+	handoverNoSpace     handoverRefusal = "no space"
 )
+
+func refuseHandover(refusal handoverRefusal, named string) error {
+	return &toolrejection.ToolReject{Code: policycode.WorkerScratchHandoverRefused, Data: map[string]any{
+		"handover_not_copyable": refusal == handoverNotCopyable,
+		"handover_missing":      refusal == handoverMissing,
+		"handover_review":       refusal == handoverReview,
+		"handover_no_space":     refusal == handoverNoSpace,
+		"handover_path":         named,
+	}}
+}
 
 // refuseHandoverClash refuses two paths whose copies would share one name. Some
 // file systems do not tell upper from lower case.
@@ -59,17 +69,6 @@ func refuseHandoverClash(earlier, named string) error {
 	return &toolrejection.ToolReject{Code: policycode.WorkerScratchHandoverRefused, Data: map[string]any{
 		"handover_clashes_with": earlier, "handover_path": named,
 	}}
-}
-
-func refuseHandover(refusal handoverRefusal, named string) error {
-	data := map[string]any{}
-	if refusal != "" {
-		data[string(refusal)] = true
-	}
-	if named != "" {
-		data["handover_path"] = named
-	}
-	return &toolrejection.ToolReject{Code: policycode.WorkerScratchHandoverRefused, Data: data}
 }
 
 const workerScratchPrefix = "$" + projectroot.VirtualScratchLabel + "/"

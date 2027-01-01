@@ -20,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -141,8 +140,8 @@ func (f *handoverFixture) staged(t *testing.T) []string {
 	return names
 }
 
-// tree lists what a scratch folder holds outside its temporary folder.
-func tree(t *testing.T, root string) map[string]string {
+// scratchFiles lists what a scratch folder holds outside its temporary folder.
+func scratchFiles(t *testing.T, root string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -227,12 +226,20 @@ func TestWorkerStartsWithCopiesFromTheCoordinatorsScratch(t *testing.T) {
 			if tc.blocked {
 				testutil.FailErr(t, "block the copies", os.WriteFile(filepath.Join(f.state, enginepaths.ScratchHandoverDirName), nil, 0o600))
 			}
-			before := tree(t, f.lead)
+			before := scratchFiles(t, f.lead)
 			task, err := f.start(t, tc.args)
 			if tc.refusal != "" || tc.clash != "" || tc.blocked {
 				var refused *recordrelations.RequestRefusedError
-				if !errors.As(err, &refused) || refused.Code != policycode.WorkerScratchHandoverRefused || (tc.refusal != "") != (refused.Data[string(tc.refusal)] == true) {
-					t.Fatalf("start = %v, want refusal %q", err, tc.refusal)
+				if !errors.As(err, &refused) || refused.Code != policycode.WorkerScratchHandoverRefused {
+					t.Fatalf("start = %v, want a refusal of the scratch paths", err)
+				}
+				for fact, want := range map[string]handoverRefusal{
+					"handover_not_copyable": handoverNotCopyable, "handover_missing": handoverMissing,
+					"handover_review": handoverReview, "handover_no_space": handoverNoSpace,
+				} {
+					if got := refused.Data[fact] == true; got != (tc.refusal == want) {
+						t.Errorf("%s = %v for a start refused as %q", fact, got, tc.refusal)
+					}
 				}
 				if got, _ := refused.Data["handover_clashes_with"].(string); got != tc.clash {
 					t.Fatalf("start names the other path %q, want %q", got, tc.clash)
@@ -247,7 +254,7 @@ func TestWorkerStartsWithCopiesFromTheCoordinatorsScratch(t *testing.T) {
 			turns := 0
 			_, err = f.executor(t, &fakeChildSessionBinder{}, func() {
 				turns++
-				if got := tree(t, worker); !maps.Equal(got, tc.want) {
+				if got := scratchFiles(t, worker); !maps.Equal(got, tc.want) {
 					t.Errorf("the worker begins with %v, want %v", got, tc.want)
 				}
 			}).Execute(t.Context(), *task, WorkerRunContext{ProjectDir: f.root})
@@ -257,8 +264,8 @@ func TestWorkerStartsWithCopiesFromTheCoordinatorsScratch(t *testing.T) {
 					testutil.FailErr(t, "the worker changes its copy", os.WriteFile(filepath.Join(worker, path), []byte("changed"), 0o600))
 				}
 			}
-			if turns != 1 || !maps.Equal(tree(t, f.lead), before) || len(f.staged(t)) != 0 {
-				t.Fatalf("turns=%d coordinator=%v staged=%v", turns, tree(t, f.lead), f.staged(t))
+			if turns != 1 || !maps.Equal(scratchFiles(t, f.lead), before) || len(f.staged(t)) != 0 {
+				t.Fatalf("turns=%d coordinator=%v staged=%v", turns, scratchFiles(t, f.lead), f.staged(t))
 			}
 		})
 	}
@@ -278,7 +285,7 @@ func TestInterruptedWorkerStartKeepsOrRefusesAllCopies(t *testing.T) {
 		turns := 0
 		_, err = f.executor(t, &fakeChildSessionBinder{}, func() { turns++ }).Execute(t.Context(), *task, WorkerRunContext{})
 		testutil.FailErr(t, "execute again", err)
-		if got := tree(t, enginepaths.SessionScratchUnder(f.state, "worker-folder")); turns != 1 || len(got) != 4 {
+		if got := scratchFiles(t, enginepaths.SessionScratchUnder(f.state, "worker-folder")); turns != 1 || len(got) != 4 {
 			t.Fatalf("turns=%d copies=%v", turns, got)
 		}
 	})
