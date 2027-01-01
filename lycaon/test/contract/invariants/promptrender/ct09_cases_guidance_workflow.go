@@ -667,7 +667,7 @@ func citationRepairOfferCase(reps []coordRep) guidanceCase {
 			}
 			records = append(records, evidence.Record{Handle: "leg-a:command#1", Kind: "command", Shape: evidence.ShapeOpaque, Body: []string{"moved"}})
 			if chosen.page != "" {
-				records = append(records, evidence.Record{Handle: "page#1", Kind: "page", Shape: evidence.ShapeURL, URL: chosen.page})
+				records = append(records, evidence.Record{Handle: "web#1", Kind: "web", Shape: evidence.ShapeURL, URL: chosen.page})
 			}
 			ev := guidance.CloseoutEvidence{Ledger: evidence.AssembleLedgerWithUnavailable(records, map[string]struct{}{"read#4": {}})}
 			var roots evidence.CitationRoots
