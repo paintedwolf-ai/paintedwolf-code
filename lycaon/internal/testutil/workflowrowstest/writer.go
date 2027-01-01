@@ -28,6 +28,8 @@ type Writer struct {
 	Ask bool
 	// Stop ends the host after a commit, before what follows from it.
 	Stop bool
+	// BeforeApply runs between the decision about the rows and their commit.
+	BeforeApply func()
 
 	t        *testing.T
 	database db.Handle
@@ -99,6 +101,9 @@ func (w *Writer) commit(ctx context.Context, sessionID string, requests []record
 	leave, err := w.service.Enter(ctx, c, requests)
 	if err != nil {
 		return nil, err
+	}
+	if w.BeforeApply != nil {
+		w.BeforeApply()
 	}
 	results, err := w.apply(ctx, c, requests)
 	leave()
