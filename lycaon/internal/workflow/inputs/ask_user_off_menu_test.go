@@ -43,7 +43,7 @@ func openAsk(t *testing.T, fx *askUserFixture, ctx context.Context, toolCallID s
 		Role:    wire.MessageRoleTool,
 		Content: out,
 		ToolResult: &wire.ToolResult{
-			Tool:       "ask_user",
+			Tool:       "command",
 			ToolCallID: toolCallID,
 			Content:    out,
 		},

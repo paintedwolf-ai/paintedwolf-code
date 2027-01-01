@@ -20,20 +20,20 @@ var surfaceTools = map[string]toolExpectation{
 		requires: []string{"command", "scan_query", "promote_overlay", "task"},
 	},
 	"implement_dispatch": {
-		requires: []string{"command", "command_output", "task", "promote_overlay", "reject_overlay", "ask_user"},
+		requires: []string{"command", "command_output", "task", "promote_overlay", "reject_overlay"},
 		forbids:  []string{"pack_board"},
 	},
 	"implement_overlay_promote": {
-		requires: []string{"command", "promote_overlay", "reject_overlay", "preview_overlay", "task", "ask_user"},
+		requires: []string{"command", "promote_overlay", "reject_overlay", "preview_overlay", "task"},
 	},
 	"implement_overlay_review": {
 		// Sibling workers are still running, so nothing more loads here.
-		requires: []string{"command", "command_output", "promote_overlay", "reject_overlay", "preview_overlay", "task", "ask_user"},
+		requires: []string{"command", "command_output", "promote_overlay", "reject_overlay", "preview_overlay", "task"},
 		forbids:  []string{"request_tools"},
 	},
 	"implement_synthesis": {
 		requires: []string{"command", "scan_pack", "scan_query", "render_view", "update_progress"},
-		forbids:  []string{"pack_board", "worker_cancel", "answer_decision", "promote_overlay", "reject_overlay", "preview_overlay"},
+		forbids:  []string{"pack_board", "worker_cancel", "promote_overlay", "reject_overlay", "preview_overlay"},
 	},
 	"implement_park": {
 		// Every worker event re-enters this surface, so it stays closed.
@@ -41,13 +41,13 @@ var surfaceTools = map[string]toolExpectation{
 		forbids:  []string{"promote_overlay", "request_tools"},
 	},
 	"implement_investigate": {
-		requires: []string{"command", "skills_read", "request_tools", "ask_user", "task"},
+		requires: []string{"command", "skills_read", "request_tools", "task"},
 		forbids:  []string{"capture_page"},
 	},
-	"orchestrate_plan":    {requires: []string{"fanout_plan", "workflow_advance", "ask_user"}, forbids: []string{"task"}},
+	"orchestrate_plan":    {requires: []string{"fanout_plan", "workflow_advance"}, forbids: []string{"task"}},
 	"recon_reconcile":     {requires: []string{"workflow_transition"}, forbids: []string{"task", "fanout_plan", "workflow_advance"}},
 	"workflow_compose":    {requires: []string{"workflow_compose", "workflow_persist", "state_start"}, forbids: []string{"task"}},
-	"plan_stub":           {requires: []string{"ask_user", "update_progress"}, forbids: []string{"task", "workflow_advance"}},
+	"plan_stub":           {requires: []string{"update_progress"}, forbids: []string{"task", "workflow_advance"}},
 	"plan_research":       {requires: []string{"task", "workflow_advance"}},
 	"plan_approve":        {requires: []string{"workflow_transition"}, forbids: []string{"task"}},
 	"plan_execute":        {requires: []string{"plan_from_blueprint", "task"}},
@@ -55,12 +55,12 @@ var surfaceTools = map[string]toolExpectation{
 	"survey_execute":      {requires: []string{"task", "pack_board"}, forbids: []string{"workflow_advance"}},
 	"review_adjudicate":   {requires: []string{"read_review", "task"}},
 	"decision_adjudicate": {requires: []string{"read_review", "task"}},
-	"await_user":          {requires: []string{"ask_user", "wait", "workflow_advance"}},
+	"await_user":          {requires: []string{"wait", "workflow_advance"}},
 	// The host moves the phase on.
-	"await_host":          {requires: []string{"worker_history", "ask_user"}, forbids: []string{"task", "workflow_advance", "workflow_transition"}},
-	"observe_investigate": {requires: []string{"command", "skills_read", "request_tools", "ask_user"}, forbids: []string{"terminal_open", "restore_version"}},
-	"observe_plan":        {requires: []string{"fanout_plan", "workflow_advance", "ask_user"}, forbids: []string{"task"}},
-	"observe_synthesis":   {requires: []string{"command", "read_findings", "update_progress"}, forbids: []string{"worker_cancel", "answer_decision", "render_view"}},
+	"await_host":          {requires: []string{"worker_history"}, forbids: []string{"task", "workflow_advance", "workflow_transition"}},
+	"observe_investigate": {requires: []string{"command", "skills_read", "request_tools"}, forbids: []string{"terminal_open", "restore_version"}},
+	"observe_plan":        {requires: []string{"fanout_plan", "workflow_advance"}, forbids: []string{"task"}},
+	"observe_synthesis":   {requires: []string{"command", "read_findings", "update_progress"}, forbids: []string{"worker_cancel", "render_view"}},
 }
 
 func TestCoordinatorSurfaceTools(t *testing.T) {
@@ -87,10 +87,10 @@ func TestCoordinatorSurfaceTools(t *testing.T) {
 				want.forbids = append(slices.Clone(want.forbids), "task")
 			}
 			if row.Exit == surfacecatalog.ExitVerdict {
-				want.requires = append(slices.Clone(want.requires), "submit_verdict", "ask_user")
+				want.requires = append(slices.Clone(want.requires), "submit_verdict")
 			}
 			if slices.Contains(tools, "task") {
-				want.requires = append(slices.Clone(want.requires), "answer_decision", "worker_cancel", "wait")
+				want.requires = append(slices.Clone(want.requires), "worker_cancel", "wait")
 			}
 			// A command can leave a job running.
 			if slices.Contains(tools, "command") {

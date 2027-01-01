@@ -61,7 +61,7 @@ func measureCoordinatorInjectBlock(
 		profiles, err := sandbox.LoadToolProfiles()
 		contractcheck.FailErr(t, "load tool profiles", err)
 		turnStateTools := []string{
-			"update_progress", "answer_decision", "preview_overlay",
+			"update_progress", "preview_overlay",
 			"promote_overlay", "reject_overlay", "shelve_overlay", "instruct_worker",
 		}
 		loaded := map[string]bool{}

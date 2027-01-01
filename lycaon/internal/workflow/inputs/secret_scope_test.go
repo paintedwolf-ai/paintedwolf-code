@@ -1,48 +1,17 @@
 package inputs
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
-	"gopkg.in/yaml.v3"
-
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// The declared secret scopes are exactly the ask_user schema's scope enum.
-func TestSecretScopesMatchAskUserSchema(t *testing.T) {
-	path := filepath.Join(configlayout.FindModuleRoot(), "config", "packs", "painted-wolf", "platform", "tools", "schemas", "ask_user.yaml")
-	raw, err := os.ReadFile(path)
-	testutil.FailErr(t, "read file", err)
-	var doc struct {
-		Schema struct {
-			Properties struct {
-				Secret struct {
-					Properties struct {
-						Scope struct {
-							Enum []string `yaml:"enum"`
-						} `yaml:"scope"`
-					} `yaml:"properties"`
-				} `yaml:"secret"`
-			} `yaml:"properties"`
-		} `yaml:"schema"`
-	}
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		testutil.FailErr(t, "unmarshal YAML document", err)
-	}
-	enum := doc.Schema.Properties.Secret.Properties.Scope.Enum
-	if len(enum) == 0 {
-		t.Fatal("ask_user schema declares no secret scopes")
-	}
-	values := api.AllManagedSecretScopeValues()
-	if len(enum) != len(values) {
-		t.Fatalf("schema scopes %v differ from managed scopes %v", enum, values)
-	}
+// Every scope the product has can be asked for, chat is the default, and a
+// secret for a whole project says what for.
+func TestSecretScopes(t *testing.T) {
 	normalize := func(scope, purpose string) (normalizedAskUser, error) {
 		return normalizeAskUserRequest(UserInputRequest{
 			Prompt:       "Deploy credential",
@@ -58,8 +27,8 @@ func TestSecretScopesMatchAskUserSchema(t *testing.T) {
 			t.Fatalf("scope %q projected %+v, want %q", scope, meta, want)
 		}
 	}
-	for i, scope := range enum {
-		check(scope, values[i])
+	for _, scope := range api.AllManagedSecretScopeValues() {
+		check(string(scope), scope)
 	}
 	check("", api.ManagedSecretScopeChat)
 	if _, err := normalize("undeclared", "publish"); err == nil {

@@ -54,7 +54,7 @@ func TestAskUserComparePreference(t *testing.T) {
 		Role:    wire.MessageRoleTool,
 		Content: out,
 		ToolResult: &wire.ToolResult{
-			Tool:       "ask_user",
+			Tool:       "command",
 			ToolCallID: "call_compare",
 			Content:    out,
 		},
