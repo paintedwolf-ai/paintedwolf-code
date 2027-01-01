@@ -28,7 +28,7 @@ type secretSinkRun struct {
 	session string
 	dir     string
 	script  *wiring.CitableScriptLLM
-	// decline answers every card with no.
+	// decline answers every card about a secret with no.
 	decline bool
 	// page is what the recording server answers; empty means "ok".
 	page string

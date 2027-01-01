@@ -24,8 +24,10 @@ func TestCommandSecretVariableForms(t *testing.T) {
 		file string
 		// says is a line of the command's output.
 		says, seen, stop string
-		cards            int
-		decline          bool
+		// cards counts the cards about the secret. The chat generated it, so
+		// only a comparison asks; the next test has a secret that always asks.
+		cards   int
+		decline bool
 		// page makes the server answer with the reference of the secret.
 		page bool
 	}{
@@ -65,14 +67,14 @@ func TestCommandSecretVariableForms(t *testing.T) {
 		{name: "printf_width_operand", command: `printf '%*s' 60 "$TK" > out.txt`, file: fmt.Sprintf("%60s", value)},
 		{name: "background", command: `{ echo "$TK" > out.txt; } & wait`, file: value + "\n"},
 
-		{name: "environment", command: `KEY="$TK" sh -c 'printf %s "$KEY" > out.txt'`, file: value, cards: 1},
-		{name: "env", command: `env KEY="$TK" sh -c 'printf %s "$KEY" > out.txt'`, file: value, cards: 1},
-		{name: "argument", command: `sh -c 'printf %s "$1" > out.txt' x "$TK"`, file: value, cards: 1},
-		{name: "pipe", command: `echo "$TK" | ` + save, file: value + "\n", cards: 1},
-		{name: "here_string", command: save + ` <<< "$TK"`, file: value + "\n", cards: 1},
-		{name: "file_of_a_program", command: `sh -c 'cat "$1" > out.txt' x <(echo "$TK")`, file: value + "\n", cards: 1},
+		{name: "environment", command: `KEY="$TK" sh -c 'printf %s "$KEY" > out.txt'`, file: value},
+		{name: "env", command: `env KEY="$TK" sh -c 'printf %s "$KEY" > out.txt'`, file: value},
+		{name: "argument", command: `sh -c 'printf %s "$1" > out.txt' x "$TK"`, file: value},
+		{name: "pipe", command: `echo "$TK" | ` + save, file: value + "\n"},
+		{name: "here_string", command: save + ` <<< "$TK"`, file: value + "\n"},
+		{name: "file_of_a_program", command: `sh -c 'cat "$1" > out.txt' x <(echo "$TK")`, file: value + "\n"},
 		{name: "file_of_a_command", command: `sort <(echo "$TK") > out.txt`, stop: opaque},
-		{name: "here_document", command: save + " <<EOF\npw=$TK\nEOF", file: "pw=" + value + "\n", cards: 1},
+		{name: "here_document", command: save + " <<EOF\npw=$TK\nEOF", file: "pw=" + value + "\n"},
 
 		{name: "header", command: `H="Authorization: Bearer $TK"; curl -s -H "$H" URL/`, seen: "Bearer " + value},
 		{name: "basic", command: `B=$(printf 'user:%s' "$TK" | base64); curl -s -H "Authorization: Basic $B" URL/`, seen: "Basic(decoded) user:" + value},
@@ -97,10 +99,8 @@ func TestCommandSecretVariableForms(t *testing.T) {
 		{name: "case_pattern", command: `case "$TK" in s*) echo yes;; esac`, stop: opaque},
 		{name: "split", command: `IFS=: read -r a b <<< "$TK"; echo "$a" > out.txt`, stop: opaque},
 		{name: "declined_comparison", command: `[ "$TK" = guess ] && echo same || echo other`, stop: denied, cards: 1, decline: true},
-		{name: "declined_input", command: `echo "$TK" | ` + save, stop: denied, cards: 1, decline: true},
-		{name: "declined_file", command: `sh -c 'cat "$1" > out.txt' x <(echo "$TK")`, stop: denied, cards: 1, decline: true},
 
-		{name: "page_saved", command: `X=$(curl -s URL/); echo "$X" > out.txt`, page: true, stop: outside, seen: "-"},
+		{name: "page_saved", command: `X=$(curl -s URL/); echo "$X" > out.txt`, page: true, file: "REF\n", seen: "-"},
 		{name: "page_to_a_variable", command: `KEY="$(curl -s URL/)" sh -c 'printf %s "$KEY" > out.txt'`, page: true, stop: outside, seen: "-"},
 		{name: "page_to_a_program", command: `curl -s URL/ | ` + save, page: true, file: "REF\n", seen: "-"},
 
@@ -136,8 +136,8 @@ func TestCommandSecretVariableForms(t *testing.T) {
 					t.Errorf("stopped with %s: %v", code, got)
 				}
 			}
-			if len(res.cards) != form.cards {
-				t.Errorf("cards = %d, want %d", len(res.cards), form.cards)
+			if res.secretCards != form.cards {
+				t.Errorf("cards about the secret = %d, want %d", res.secretCards, form.cards)
 			}
 			if res.sentinelLeaks {
 				t.Error("the value reached the chat")
@@ -153,7 +153,12 @@ func TestCommandSecretVariableForms(t *testing.T) {
 // declined card lets nothing out.
 func TestASecretOfTheProjectLeavesOnlyAfterItsCard(t *testing.T) {
 	const value = sinkSentinel
-	exits := []struct{ name, command, file, seen string }{
+	exits := []struct {
+		name, command, file, seen string
+		// asksAlone: the program runs already when it reaches the secret, so the
+		// card of its start cannot ask for both.
+		asksAlone bool
+	}{
 		{name: "redirect", command: `echo "$TK" > out.txt`, file: value + "\n"},
 		{name: "copy", command: `S=$TK; echo "k=$S" > out.txt`, file: "k=" + value + "\n"},
 		{name: "function", command: `f() { echo "$1" > out.txt; }; f "$TK"`, file: value + "\n"},
@@ -166,8 +171,8 @@ func TestASecretOfTheProjectLeavesOnlyAfterItsCard(t *testing.T) {
 		{name: "sed", command: `echo @@ | sed "s|@@|$TK|" > out.txt`, file: value + "\n"},
 		{name: "environment", command: `KEY="$TK" sh -c 'echo "$KEY" > out.txt'`, file: value + "\n"},
 		{name: "argument", command: `sh -c 'echo "$1" > out.txt' x "$TK"`, file: value + "\n"},
-		{name: "input", command: `echo "$TK" | sh -c 'cat > out.txt'`, file: value + "\n"},
-		{name: "input_file", command: `sh -c 'cat "$1" > out.txt' x <(echo "$TK")`, file: value + "\n"},
+		{name: "input", command: `echo "$TK" | sh -c 'cat > out.txt'`, file: value + "\n", asksAlone: true},
+		{name: "input_file", command: `sh -c 'cat "$1" > out.txt' x <(echo "$TK")`, file: value + "\n", asksAlone: true},
 		{name: "header", command: `curl -s -H "Authorization: Bearer $TK" URL/`, seen: "Bearer " + value},
 		{name: "encoded_header", command: `B=$(printf 'user:%s' "$TK" | base64); curl -s -H "Authorization: Basic $B" URL/`, seen: "Basic(decoded) user:" + value},
 	}
@@ -187,12 +192,15 @@ func TestASecretOfTheProjectLeavesOnlyAfterItsCard(t *testing.T) {
 				if err != nil && !os.IsNotExist(err) {
 					t.Fatal(err)
 				}
-				if len(res.cards) != 1 {
-					t.Errorf("cards = %d, want 1", len(res.cards))
+				if res.secretCards != 1 {
+					t.Errorf("cards about the secret = %d, want 1", res.secretCards)
 				}
 				if decline {
 					if strings.Contains(string(body), value) || len(res.seen) != 0 {
 						t.Errorf("a declined secret left: %d bytes in the file, %d requests", len(body), len(res.seen))
+					}
+					if exit.asksAlone && !strings.Contains(strings.Join(res.toolText, "\n"), "OUTBOUND_SECRET_DENIED") {
+						t.Error("the result does not say that the secret was declined")
 					}
 				} else {
 					if string(body) != exit.file {

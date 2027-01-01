@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -59,7 +60,11 @@ func runWithCreatedSecret(t *testing.T, name, variable, scope string, build func
 		}
 		card := pending[0]
 		res.cards = append(res.cards, card.ToolApproval.ToolCallID)
-		if run.decline {
+		secret := slices.Contains(card.ToolApproval.Plan.Reasons, wire.GateSecretOutbound)
+		if secret {
+			res.secretCards++
+		}
+		if secret && run.decline {
 			_, err = run.h.Sessions.Checkpoints.ResolveCheckpoint(owner, run.session, card.ID, kind, &hitl.DecisionResult{Approved: false}, nil)
 		} else {
 			_, err = run.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(owner, run.session, card.ID, card.ToolApproval.Plan.RecommendedOptionID)

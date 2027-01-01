@@ -24,12 +24,15 @@ import (
 )
 
 type secretUseTestResult struct {
-	outcomes      []programOutcome
-	childCount    int
-	useCount      int
-	seen          []string
-	toolText      []string
-	cards         []string
+	outcomes   []programOutcome
+	childCount int
+	useCount   int
+	seen       []string
+	toolText   []string
+	cards      []string
+	// secretCards counts the cards that ask about a secret; starting a program
+	// can show a card of its own.
+	secretCards   int
 	sentinelLeaks bool
 	reference     string
 	url           string
