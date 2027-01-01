@@ -68,26 +68,35 @@ func (b *editorDocumentsBridge) StatDraft(ctx context.Context, rootID, branch, r
 	if b == nil || b.docs == nil {
 		return pythondocuments.EditorDraft{}, false, nil
 	}
-	var (
-		draft pythondocuments.EditorDraft
-		found bool
-	)
+	var unsaved string
 	err := b.docs.VisitUnsavedDocuments(ctx, b.projectID, sourcebranch.ID(branch), rootID, relPath, false, func(state tools.EditorDocumentState) error {
-		draft = pythondocuments.EditorDraft{
-			DocumentID: state.ID,
-			Revision:   state.Revision,
-			Size:       state.DraftBytes,
-			BaseSHA256: state.BaseSHA256,
-			Dirty:      true,
-			Absent:     state.Absent,
-		}
-		found = true
+		unsaved = state.ID
 		return nil
 	})
-	if err != nil {
+	if err != nil || unsaved == "" {
 		return pythondocuments.EditorDraft{}, false, err
 	}
-	return draft, found, nil
+	draft, err := b.draft(ctx, unsaved)
+	draft.Bytes = nil
+	return draft, err == nil, err
+}
+
+// draft is the document as the file that a save of it writes.
+func (b *editorDocumentsBridge) draft(ctx context.Context, documentID string) (pythondocuments.EditorDraft, error) {
+	file, err := b.docs.DraftFile(ctx, b.projectID, documentID, 0)
+	if err != nil {
+		return pythondocuments.EditorDraft{}, err
+	}
+	doc := file.Document
+	return pythondocuments.EditorDraft{
+		DocumentID: doc.ID,
+		Revision:   doc.Revision,
+		Size:       int64(len(file.Bytes)),
+		Bytes:      file.Bytes,
+		BaseSHA256: doc.BaseSHA256,
+		Unsaved:    !doc.IsItsFile,
+		Absent:     doc.Absent,
+	}, nil
 }
 
 func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch, relPath string) (pythondocuments.EditorDraft, bool, error) {
@@ -102,34 +111,8 @@ func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch
 	if !ok {
 		return pythondocuments.EditorDraft{}, false, nil
 	}
-	return editorDraft(doc), true, nil
-}
-
-func editorDraft(doc tools.EditorDocumentText) pythondocuments.EditorDraft {
-	return pythondocuments.EditorDraft{
-		DocumentID: doc.ID,
-		Revision:   doc.Revision,
-		Bytes:      []byte(doc.Text),
-		BaseSHA256: doc.BaseSHA256,
-		Dirty:      doc.Dirty,
-		Absent:     doc.Absent,
-	}
-}
-
-func editorDraftRevision(rootID, branch string, doc tools.EditorDocumentText) pythondocuments.DocumentRevision {
-	diskSHA := doc.BaseSHA256
-	if diskSHA == "" {
-		diskSHA = pythondocuments.SHA256Hex([]byte(doc.Text))
-	}
-	return pythondocuments.DocumentRevision{
-		RootID:       rootID,
-		Branch:       branch,
-		DocumentID:   doc.ID,
-		Version:      doc.Revision,
-		DiskSHA256:   diskSHA,
-		UnsavedDraft: doc.Dirty,
-		Absent:       doc.Absent,
-	}
+	draft, err := b.draft(ctx, doc.ID)
+	return draft, err == nil, err
 }
 
 // bridge keeps a missing editor a nil interface.
@@ -153,12 +136,18 @@ func (b *editorDocumentsBridge) UnreadVersion(ctx context.Context, documentID st
 	return first - 1, nil
 }
 
-// edit changes the document only as the program saw it.
-func (b *editorDocumentsBridge) edit(base pythondocuments.DocumentVersion, data []byte) tools.EditorDocumentEdit {
+// edit leaves data as the document's file, and changes the document only as the
+// program saw it.
+func (b *editorDocumentsBridge) edit(relPath string, base pythondocuments.DocumentVersion, data []byte) (tools.EditorDocumentEdit, error) {
+	content, encoding, err := native.DecodeFinishedFile(relPath, data)
+	if err != nil {
+		return tools.EditorDocumentEdit{}, err
+	}
 	return tools.EditorDocumentEdit{
 		DocumentID:       base.ID(),
 		ExpectedRevision: base.Revision(),
-		Content:          string(data),
+		Content:          content,
+		Encoding:         encoding,
 		OperationID:      uuid.NewString(),
 		SessionID:        b.sessionID,
 		Turn:             b.turn,
@@ -169,7 +158,7 @@ func (b *editorDocumentsBridge) edit(base pythondocuments.DocumentVersion, data 
 			BaseSHA256: base.DiskSHA256(),
 			Absent:     base.Absent(),
 		},
-	}
+	}, nil
 }
 
 func (b *editorDocumentsBridge) target(rootID, branch, relPath string) (native.DocumentEditTarget, error) {
@@ -189,7 +178,11 @@ func (b *editorDocumentsBridge) preview(ctx context.Context, at pythonruntime.Ca
 	if err != nil {
 		return tools.FileChange{}, err
 	}
-	return native.PreviewDocumentEdit(ctx, b.tc, b.docs, target, b.edit(base, data))
+	edit, err := b.edit(at.RelPath, base, data)
+	if err != nil {
+		return tools.FileChange{}, err
+	}
+	return native.PreviewDocumentEdit(ctx, b.tc, b.docs, target, edit)
 }
 
 func (b *editorDocumentsBridge) PublishDraft(
@@ -213,7 +206,10 @@ func (b *editorDocumentsBridge) PublishDraft(
 		return pythondocuments.DocumentRevision{}, false, nil
 	}
 
-	edit := b.edit(base, data)
+	edit, err := b.edit(relPath, base, data)
+	if err != nil {
+		return pythondocuments.DocumentRevision{}, true, err
+	}
 	if id := strings.TrimSpace(opID); id != "" {
 		edit.OperationID = id
 	}
@@ -229,6 +225,10 @@ func (b *editorDocumentsBridge) PublishDraft(
 	if err != nil && !errors.As(err, &unpublished) {
 		var fileChanged *tools.EditorFileChanged
 		if errors.Is(err, tools.ErrEditorDocumentMoved) || errors.Is(err, tools.ErrEditorExecutionConflict) || errors.As(err, &fileChanged) {
+			actual, draftErr := b.draft(ctx, doc.ID)
+			if draftErr != nil {
+				return pythondocuments.DocumentRevision{}, true, errors.Join(err, draftErr)
+			}
 			return pythondocuments.DocumentRevision{}, true, &pythondocuments.RevisionConflictError{
 				Conflict: pythonruntime.RevisionConflict{
 					Target: pythonruntime.CanonicalTarget{
@@ -246,7 +246,7 @@ func (b *editorDocumentsBridge) PublishDraft(
 						DiskSHA256: base.DiskSHA256(),
 						Absent:     base.Absent(),
 					}.Identity(),
-					ActualRevision: editorDraftRevision(rootID, branch, doc).Identity(),
+					ActualRevision: actual.PinnedRevision(rootID, branch).Identity(),
 				},
 			}
 		}
@@ -261,14 +261,11 @@ func (b *editorDocumentsBridge) PublishDraft(
 		if committedRev == 0 {
 			committedRev = res.Document.Revision
 		}
-		if _, ok := native.DecodeEditableText(data); ok {
-			var before *string
-			if !doc.Absent || doc.Text != "" {
-				beforeText := doc.Text
-				before = &beforeText
-			}
-			native.RecordFileEdit(b.tc, rootID, relPath, before, res.Document.Text, false)
+		var before *string
+		if !doc.Absent || doc.Text != "" {
+			before = &doc.Text
 		}
+		native.RecordFileEdit(b.tc, rootID, relPath, before, res.Document.Text, false)
 	}
 
 	diskSHA := ""

@@ -324,7 +324,10 @@ func TestEveryFormatSpellsRecognizableTexts(t *testing.T) {
 		if !strings.Contains(text, secret) {
 			return "", nil
 		}
-		quoted, _ := secretmatch.QuotedLine(text)
+		quoted, ok := secretmatch.QuotedLine(text)
+		if !ok {
+			return "", errors.New("not valid text")
+		}
 		return quoted, nil
 	}
 	samples := map[string]string{"json": "{\"a\": \"x\"}\n", "yaml": "a: |-\n  x\n  y\n", "toml": "a = \"x\"\n"}
@@ -356,5 +359,9 @@ func TestEveryFormatSpellsRecognizableTexts(t *testing.T) {
 		request.Query = `.[$v] = 1`
 		_, err = Edit(t.Context(), request, quote)
 		wantReject(t, err, "JQ_EDIT_LOSSY")
+		// Text that is not UTF-8 has no such spelling.
+		request.Query, request.Variables = `.added = $v`, []Variable{{Name: "v", Value: secret + "\xff"}}
+		_, err = Edit(t.Context(), request, quote)
+		wantReject(t, err, "JQ_EDIT_ENCODE")
 	}
 }

@@ -60,7 +60,7 @@ func TestAcceptDoesNotOverwriteSettledResultWhenRunEndsMidReplay(t *testing.T) {
 		CleanupState: "not_requested",
 		Extensions:   []string{},
 	}
-	testutil.FailErr(t, "save final settled result", owner.Store.save(ctx, final, true))
+	testutil.FailErr(t, "save final settled result", owner.Store.save(ctx, record{ProjectID: projectID, Result: final, Settled: true}))
 	delete(owner.active, opID)
 	owner.activeMu.Unlock()
 

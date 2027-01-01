@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/taskgroup"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
+	"github.com/lycaon/lycaon/internal/projectremoval"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/apitestdeps"
@@ -97,13 +98,31 @@ func TestRootAttachWarmAndFailedDeleteDoNotWakeParkedProjectWatch(t *testing.T) 
 			roots, removal, p := newProjectWatchFixture(t, tc.parked)
 			deleteErr := errors.New("injected registry delete failure")
 			removal.Registry = failingDeleteRegistry{Registry: roots.Registry, deleteErr: deleteErr}
-			err := removal.deleteProject(t.Context(), p.ID, false, "", func(wire.ProjectRemovalProgress) {})
+			err := deleteOnce(t, removal, p.ID)
 			if !errors.Is(err, deleteErr) {
 				t.Fatalf("deleteProject returned %v, want injected registry failure", err)
 			}
 			assertProjectWatchState(t, roots, p, tc.parked)
 		})
 	}
+}
+
+// deleteOnce runs a deletion as its record does, with what it releases at the end.
+func deleteOnce(t *testing.T, removal *Removal, projectID string) error {
+	t.Helper()
+	drained, release, err := removal.hold(t.Context(), projectID)
+	testutil.FailErr(t, "hold the project", err)
+	var released []func()
+	err = removal.deleteProject(t.Context(), projectremoval.Removal{
+		ProjectID: projectID, Drained: drained, Released: func(then func()) { released = append(released, then) },
+		Progress: func(wire.ProjectRemovalProgress) {}, LeavesChanged: func([]string) error { return nil },
+		Owes: func(projectremoval.FollowUp) error { return nil },
+	})
+	release()
+	for _, then := range released {
+		then()
+	}
+	return err
 }
 
 func newProjectWatchFixture(t *testing.T, parked bool) (*Roots, *Removal, *project.Project) {

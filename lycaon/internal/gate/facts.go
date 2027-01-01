@@ -286,13 +286,14 @@ type Facts struct {
 	// FileLeased records granted-path coverage for every filesystem boundary crossing.
 	FileLeased bool
 
-	Detection       *Match
-	Payload         *SecretHit
-	Destination     *Endpoint
-	File            *FileTarget
-	Consent         *Consent
-	MCP             *MCPCall
-	UserRule        *UserRule
+	Detection   *Match
+	Payload     *SecretHit
+	Destination *Endpoint
+	File        *FileTarget
+	Consent     *Consent
+	MCP         *MCPCall
+	// UserRules are the ask rules that match, each a reason of its own.
+	UserRules       []UserRule
 	ApprovalRequest *ApprovalRequest
 	// CapabilityWidening is set when this invocation would install
 	// local-network authority the chat does not hold.

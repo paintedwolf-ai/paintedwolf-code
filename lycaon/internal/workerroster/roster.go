@@ -249,7 +249,7 @@ func (s Source) listed(ctx context.Context, actor workerrecords.Actor, w workerr
 
 // unreadableRow keeps the place of a worker whose stored values are damaged.
 func unreadableRow(w workerrecords.Worker) Row {
-	view := workerstate.Derive(workerstate.Facts{Recovery: workerstate.RecordUnavailable})
+	view := workerstate.View{State: api.WorkerStateRecovering, Reason: workerstate.ReasonRecovery}
 	return Row{
 		WorkerID: w.ID, ChildSessionID: w.ChildSessionID, Name: w.Name, Agent: w.AgentType, ScopeMode: w.ScopeMode,
 		State: view.State, Reason: view.Reason, StateLabel: stateLabel(view.State, view.Reason),
@@ -335,15 +335,6 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 			if latest, has := snap.Latest(); has {
 				row.asked, row.askedJob = &req, latest.JobID
 			}
-		}
-	}
-	if snap.Facts.OpenChanges || snap.Facts.ShelvedChanges {
-		dispositions, err := s.Reader.Records.Dispositions(ctx, actor, w.ID)
-		if err != nil {
-			return Row{}, err
-		}
-		for _, d := range dispositions {
-			snap.Dispositions[d.ResultID] = d
 		}
 	}
 	if round, ok := snap.LatestResult(); ok {

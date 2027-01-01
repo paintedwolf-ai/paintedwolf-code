@@ -34,7 +34,7 @@ type outputStreamClass struct {
 type trackedStagedOutput struct {
 	commandprogram.StagedOutput
 	run     *programRun
-	path    string
+	file    evidence.OriginFile
 	mu      sync.Mutex
 	content evidence.ExternalContent
 }
@@ -46,7 +46,7 @@ func (o *trackedStagedOutput) addOrigin(content evidence.ExternalContent) {
 }
 
 func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.OutputPublished, error) {
-	if o.path == "" {
+	if !o.file.Named() {
 		return o.StagedOutput.Publish(ctx)
 	}
 	o.mu.Lock()
@@ -57,7 +57,7 @@ func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.Outpu
 	}
 	if o.content.Held {
 		if err := o.run.journalOrigins(ctx, []evidence.FileOrigin{{
-			Path: o.path, External: true, URLs: append([]string{}, o.content.URLs...),
+			File: o.file, External: true, URLs: append([]string{}, o.content.URLs...),
 		}}); err != nil {
 			return commandprogram.OutputPublished{}, errors.Join(err, o.Abandon(context.WithoutCancel(ctx)))
 		}
@@ -66,9 +66,9 @@ func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.Outpu
 	switch {
 	case err != nil && published == commandprogram.OutputPublished{}: // The file keeps its content.
 	case published.Appended:
-		o.run.provenance.origins.add(o.path, o.content, false)
+		o.run.provenance.origins.add(o.file, o.content, false)
 	default:
-		o.run.provenance.origins.replaceAt(o.path, o.content, false, seqs)
+		o.run.provenance.origins.replaceAt(o.file, o.content, false, seqs)
 	}
 	return published, err
 }
@@ -111,7 +111,7 @@ func (p *trackedOutputPublication) Open(ctx context.Context, destination command
 	return &trackedStagedOutput{
 		StagedOutput: staged,
 		run:          p.run,
-		path:         p.run.normalizeProvenancePath(rawPath),
+		file:         p.run.originFile(rawPath),
 	}, nil
 }
 
@@ -139,7 +139,7 @@ func (in *trackedInputRedirection) OpenInput(ctx context.Context, destination co
 		ReadCloser: rc,
 		run:        in.run,
 		tracker:    opTrackerFromContext(ctx),
-		path:       in.run.normalizeProvenancePath(rawPath),
+		file:       in.run.originFile(rawPath),
 	}, nil
 }
 
@@ -147,13 +147,13 @@ type trackedInputReader struct {
 	io.ReadCloser
 	run     *programRun
 	tracker *opProvenanceTracker
-	path    string
+	file    evidence.OriginFile
 }
 
 func (r *trackedInputReader) Read(p []byte) (int, error) {
 	n, err := r.ReadCloser.Read(p)
-	if n > 0 && r.run != nil && r.path != "" {
-		r.run.recordReadPath(context.Background(), r.tracker, r.path)
+	if n > 0 && r.run != nil && r.file.Named() {
+		r.run.recordReadPath(context.Background(), r.tracker, r.file)
 	}
 	return n, err
 }

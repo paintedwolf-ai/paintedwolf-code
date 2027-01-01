@@ -39,6 +39,7 @@ func TestEveryFileHasTheOriginsOfItsContent(t *testing.T) {
 	for seed := range sequences {
 		way := ways[seed%len(ways)]
 		t.Run(fmt.Sprintf("%d %s", seed, way.name), func(t *testing.T) {
+			t.Parallel()
 			model := newOriginModel(rand.New(rand.NewPCG(uint64(seed), 0)))
 			f, failLate := sequenceFixture(t, way.late)
 			startOriginRepository(t, f)
