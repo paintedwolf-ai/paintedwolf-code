@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"syscall"
 	"time"
 )
 
@@ -25,7 +26,9 @@ type outputReader struct {
 	from *os.File
 	to   io.Writer
 	// cut says that the copying ended at the wait's limit, before the output did.
-	cut    bool
+	cut bool
+	// rest is how much may still be read after that.
+	rest   int
 	copied chan error
 }
 
@@ -101,18 +104,53 @@ func (r *outputReader) copy() {
 		onward, err = true, nil // nobody reads the next stage's pipe
 	}
 	r.copied <- err
-	if onward {
+	for onward {
+		_, err := io.Copy(io.Discard, r.from)
+		onward = errors.Is(err, os.ErrDeadlineExceeded) // the limit for the reading above
 		_ = r.from.SetReadDeadline(time.Time{})
-		_, _ = io.Copy(io.Discard, r.from)
 	}
 }
 
 func (r *outputReader) Read(p []byte) (int, error) {
+	if r.cut {
+		return r.readRest(p)
+	}
 	n, err := r.from.Read(p)
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		r.cut, err = true, io.EOF
+		r.cut, r.rest = true, pipeCapacity
+		_ = r.from.SetReadDeadline(time.Time{}) // the reads that follow do not wait
+		return r.readRest(p)
 	}
 	return n, err
+}
+
+// pipeCapacity is the most that a pipe holds by default.
+const pipeCapacity = 64 << 10
+
+// readRest reads what was in the pipe at the limit: a command that ended long ago
+// has written it, though its reader comes to it only now.
+func (r *outputReader) readRest(p []byte) (int, error) {
+	if p = p[:min(len(p), r.rest)]; len(p) == 0 {
+		return 0, io.EOF
+	}
+	conn, err := r.from.SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	var readErr error
+	if err := conn.Read(func(fd uintptr) bool {
+		n, readErr = syscall.Read(int(fd), p)
+		return true
+	}); err != nil {
+		return 0, err
+	}
+	if n <= 0 {
+		r.cut = readErr != nil // otherwise the output ended by itself
+		return 0, io.EOF
+	}
+	r.rest -= n
+	return n, nil
 }
 
 // wait returns once the output has ended, or once the command has for the given
