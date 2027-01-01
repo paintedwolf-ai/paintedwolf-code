@@ -2,7 +2,6 @@ package settings
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -22,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -163,12 +163,11 @@ type ApprovalConfig struct {
 
 // ApprovalStore loads bundled, global, and project approval overlays.
 type ApprovalStore struct {
-	// writeMu serializes global read-modify-write cycles.
+	// writeMu keeps the socket leases in step with the saved grants.
 	writeMu      sync.Mutex
 	mu           sync.RWMutex
-	globalPath   string
 	bundled      ApprovalConfig
-	global       *ApprovalConfig
+	global       *settingsoverlay.DeviceFile[ApprovalConfig]
 	socketLeases map[string]socketGrantLease
 	socketTimer  *time.Timer
 	closed       bool
@@ -188,22 +187,24 @@ func (s *ApprovalStore) SetProjectFolders(folders ProjectFolders) {
 
 // NewApprovalStoreAt loads the global overlay at globalPath.
 func NewApprovalStoreAt(globalPath string) (*ApprovalStore, error) {
-	s := &ApprovalStore{globalPath: globalPath}
+	s := &ApprovalStore{}
 	if err := s.reloadBundled(); err != nil {
 		return nil, err
 	}
-	if data, err := os.ReadFile(globalPath); err == nil {
+	var err error
+	s.global, err = settingsoverlay.OpenDeviceFile(globalPath, func(data []byte) (ApprovalConfig, error) {
 		var cfg ApprovalConfig
 		if err := config.DecodeYAML(data, &cfg); err != nil {
-			return nil, approvalFileRecoveryError(globalPath, err)
+			return cfg, approvalFileRecoveryError(globalPath, err)
 		}
 		cfg = normalizeApprovalConfig(cfg)
 		if err := validateApprovalConfig(cfg); err != nil {
-			return nil, approvalFileRecoveryError(globalPath, err)
+			return cfg, approvalFileRecoveryError(globalPath, err)
 		}
 		cfg.Grants = pruneExpiredGrants(cfg.Grants, time.Now().UTC())
-		s.global = &cfg
-	} else if !os.IsNotExist(err) {
+		return cfg, nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -242,17 +243,20 @@ func mergeProjectApprovalRules(base, projectRules []ApprovalRule) []ApprovalRule
 		}
 		valid = append(valid, r)
 	}
-	return mergeRulesWith(base, valid, func(existing, incoming ApprovalRule) ApprovalRule {
-		inRank, inOK := approvalEffectRank(incoming.Effect)
-		if !inOK {
-			return existing
-		}
-		exRank, exOK := approvalEffectRank(existing.Effect)
-		if !exOK || inRank > exRank {
-			return incoming
-		}
+	return mergeRulesWith(base, valid, stricterRule)
+}
+
+// stricterRule returns the more restrictive of two rules for one target.
+func stricterRule(existing, incoming ApprovalRule) ApprovalRule {
+	inRank, inOK := approvalEffectRank(incoming.Effect)
+	if !inOK {
 		return existing
-	})
+	}
+	exRank, exOK := approvalEffectRank(existing.Effect)
+	if !exOK || inRank > exRank {
+		return incoming
+	}
+	return existing
 }
 
 // approvalEffectRank orders declared policy effects from less to more restrictive.
@@ -268,16 +272,20 @@ func approvalEffectRank(e ApprovalEffect) (int, bool) {
 }
 
 // mergeRulesWith merges overlay onto base in base-first key order, calling resolve for
-// each key both layers set.
+// each key both layers set. Of two rules that base itself has for one key, the
+// stricter holds.
 func mergeRulesWith(base, overlay []ApprovalRule, resolve func(existing, incoming ApprovalRule) ApprovalRule) []ApprovalRule {
 	byKey := make(map[string]ApprovalRule, len(base)+len(overlay))
 	order := make([]string, 0, len(base)+len(overlay))
 	for _, r := range base {
 		k := ruleKey(r)
-		if _, ok := byKey[k]; !ok {
+		existing, ok := byKey[k]
+		if !ok {
 			order = append(order, k)
+			byKey[k] = r
+			continue
 		}
-		byKey[k] = r
+		byKey[k] = stricterRule(existing, r)
 	}
 	for _, r := range overlay {
 		k := ruleKey(r)
@@ -404,16 +412,9 @@ func (s *ApprovalStore) Get(scope llm.SettingsScope, ref ProjectRef) ApprovalCon
 	if scope == llm.SettingsScopeProject {
 		policies = s.projectPolicies(ref)
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	rules := append([]ApprovalRule(nil), s.bundled.Rules...)
-	if s.global != nil {
-		rules = mergeApprovalRules(rules, s.global.Rules)
-	}
-	posture := s.postureLocked()
-	enabled := s.aiRationaleEnabledLocked()
-	neverAsk := s.neverAskLocked()
+	device := s.device()
+	rules := mergeApprovalRules(s.bundled.Rules, device.Rules)
+	posture, enabled, neverAsk := device.Posture, *device.AIRationale, *device.NeverAsk
 	for _, policy := range policies {
 		if !policy.whole {
 			continue
@@ -433,7 +434,7 @@ func (s *ApprovalStore) Get(scope llm.SettingsScope, ref ProjectRef) ApprovalCon
 	}
 	return ApprovalConfig{
 		Rules:       rules,
-		Grants:      s.grantsLocked(ref.ID),
+		Grants:      grantsInProject(device.Grants, ref.ID),
 		Posture:     posture,
 		AIRationale: &enabled,
 		NeverAsk:    &neverAsk,
@@ -446,12 +447,7 @@ func (s *ApprovalStore) RuleLayers(scope llm.SettingsScope, ref ProjectRef) Appr
 	if scope == llm.SettingsScopeProject {
 		policies = s.projectPolicies(ref)
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	device := append([]ApprovalRule(nil), s.bundled.Rules...)
-	if s.global != nil {
-		device = mergeApprovalRules(device, s.global.Rules)
-	}
+	device := mergeApprovalRules(s.bundled.Rules, s.device().Rules)
 	for i := range device {
 		device[i].Source.Scope = ApprovalRuleScopeDevice
 	}
@@ -470,14 +466,39 @@ func (s *ApprovalStore) RuleLayers(scope llm.SettingsScope, ref ProjectRef) Appr
 	return ApprovalRuleLayers{Device: device, Project: projectRules}
 }
 
-// grantsLocked returns active grants for a project.
-func (s *ApprovalStore) grantsLocked(projectID string) []ApprovalGrant {
-	if s.global == nil {
-		return nil
+// device returns the person's own approval settings, with the bundled value of
+// each switch they left alone. Its lists are shared with the store.
+func (s *ApprovalStore) device() ApprovalConfig {
+	var cfg ApprovalConfig
+	if global := s.global.Load(); global != nil {
+		cfg = *global
 	}
+	if cfg.Posture == "" {
+		cfg.Posture = s.bundled.Posture
+	}
+	if cfg.Posture == "" {
+		cfg.Posture = gate.DefaultPosture
+	}
+	if cfg.AIRationale == nil {
+		cfg.AIRationale = s.bundled.AIRationale
+	}
+	if cfg.AIRationale == nil {
+		cfg.AIRationale = boolPtr(true)
+	}
+	if cfg.NeverAsk == nil {
+		cfg.NeverAsk = s.bundled.NeverAsk
+	}
+	if cfg.NeverAsk == nil {
+		cfg.NeverAsk = boolPtr(false)
+	}
+	return cfg
+}
+
+// grantsInProject returns active grants for a project.
+func grantsInProject(grants []ApprovalGrant, projectID string) []ApprovalGrant {
 	now := time.Now().UTC()
-	out := make([]ApprovalGrant, 0, len(s.global.Grants))
-	for _, grant := range s.global.Grants {
+	out := make([]ApprovalGrant, 0, len(grants))
+	for _, grant := range grants {
 		if grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
 			continue
 		}
@@ -489,59 +510,15 @@ func (s *ApprovalStore) grantsLocked(projectID string) []ApprovalGrant {
 	return out
 }
 
-// aiRationaleEnabledLocked returns the device rationale setting.
-func (s *ApprovalStore) aiRationaleEnabledLocked() bool {
-	if s.global != nil && s.global.AIRationale != nil {
-		return *s.global.AIRationale
-	}
-	if s.bundled.AIRationale != nil {
-		return *s.bundled.AIRationale
-	}
-	return true
-}
-
 // AIRationaleEnabled returns whether approval cards may show a host-generated AI rationale.
-func (s *ApprovalStore) AIRationaleEnabled() bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.aiRationaleEnabledLocked()
-}
+func (s *ApprovalStore) AIRationaleEnabled() bool { return *s.device().AIRationale }
 
-// neverAskLocked reads device policy; project policy may only restore asks.
-func (s *ApprovalStore) neverAskLocked() bool {
-	if s.global != nil && s.global.NeverAsk != nil {
-		return *s.global.NeverAsk
-	}
-	if s.bundled.NeverAsk != nil {
-		return *s.bundled.NeverAsk
-	}
-	return false
-}
-
-// NeverAsk disables discretionary prompts; hard boundaries still apply.
-func (s *ApprovalStore) NeverAsk() bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.neverAskLocked()
-}
-
-// postureLocked resolves the effective global posture (caller holds the lock).
-func (s *ApprovalStore) postureLocked() gate.Posture {
-	if s.global != nil && s.global.Posture != "" {
-		return s.global.Posture
-	}
-	if s.bundled.Posture != "" {
-		return s.bundled.Posture
-	}
-	return gate.DefaultPosture
-}
+// NeverAsk disables discretionary prompts; hard boundaries still apply. Project
+// policy may only restore asks.
+func (s *ApprovalStore) NeverAsk() bool { return *s.device().NeverAsk }
 
 // Posture returns the effective global posture.
-func (s *ApprovalStore) Posture() gate.Posture {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.postureLocked()
-}
+func (s *ApprovalStore) Posture() gate.Posture { return s.device().Posture }
 
 // EgressPosture derives the network default from the active gate table.
 func (s *ApprovalStore) EgressPosture() confine.EgressPosture {
@@ -563,11 +540,8 @@ func (s *ApprovalStore) GlobalRules() []ApprovalRule {
 
 // MergedFrom reports which layers contributed to the effective config.
 func (s *ApprovalStore) MergedFrom(scope llm.SettingsScope, projectDir string) []string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	layers := []string{"bundled"}
-	if s.global != nil && approvalConfigHasContent(*s.global, true) {
+	if global := s.global.Load(); global != nil && approvalConfigHasContent(*global, true) {
 		layers = append(layers, "global")
 	}
 	if scope == llm.SettingsScopeProject && projectDir != "" {
@@ -638,55 +612,39 @@ func (s *ApprovalStore) UpsertGlobalGrant(grant ApprovalGrant) (bool, error) {
 		defer socketOwner.Close()
 	}
 
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	s.mu.RLock()
-	var rules []ApprovalRule
-	var grants []ApprovalGrant
-	posture := s.postureLocked()
-	ai := s.aiRationaleEnabledLocked()
-	neverAsk := s.neverAskLocked()
-	if s.global != nil {
-		rules = append([]ApprovalRule(nil), s.global.Rules...)
-		grants = append([]ApprovalGrant(nil), s.global.Grants...)
-	}
-	s.mu.RUnlock()
-	created := true
-	next := make([]ApprovalGrant, 0, len(grants)+1)
-	for _, existing := range grants {
-		if existing.ID == grant.ID {
-			if existing.ExpiresAt == nil || existing.ExpiresAt.After(time.Now()) {
-				return false, nil
-			}
-			continue
-		}
-		next = append(next, existing)
-	}
 	if grant.GrantedAt.IsZero() {
 		grant.GrantedAt = time.Now().UTC()
 	}
-	next = append(next, grant)
-	err := s.putGlobalLocked(ApprovalConfig{
-		Rules:       rules,
-		Grants:      next,
-		Posture:     posture,
-		AIRationale: &ai,
-		NeverAsk:    &neverAsk,
+	created := false
+	err := s.updateGlobal(func(cfg *ApprovalConfig) (bool, error) {
+		now := time.Now()
+		next := make([]ApprovalGrant, 0, len(cfg.Grants)+1)
+		for _, existing := range cfg.Grants {
+			if existing.ID != grant.ID {
+				next = append(next, existing)
+			} else if existing.ExpiresAt == nil || existing.ExpiresAt.After(now) {
+				created = false
+				return false, nil
+			}
+		}
+		cfg.Grants = append(next, grant)
+		created = true
+		return true, nil
 	}, socketOwner)
 	return created, err
 }
 
 // GlobalGrants returns active durable grants from the user overlay.
 func (s *ApprovalStore) GlobalGrants() []ApprovalGrant {
-	s.mu.RLock()
-	if s.global == nil {
-		s.mu.RUnlock()
+	global := s.global.Load()
+	if global == nil {
 		return nil
 	}
 	now := time.Now().UTC()
 	stale := make(map[string]string)
-	out := make([]ApprovalGrant, 0, len(s.global.Grants))
-	for _, grant := range s.global.Grants {
+	out := make([]ApprovalGrant, 0, len(global.Grants))
+	s.mu.RLock()
+	for _, grant := range global.Grants {
 		if grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
 			continue
 		}
@@ -753,75 +711,68 @@ func (s *ApprovalStore) revokeGlobalGrant(id, operationID string) (bool, error) 
 	if id == "" {
 		return false, fmt.Errorf("invalid grant id")
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	s.mu.RLock()
-	var rules []ApprovalRule
-	var grants []ApprovalGrant
-	posture := s.postureLocked()
-	ai := s.aiRationaleEnabledLocked()
-	neverAsk := s.neverAskLocked()
-	if s.global != nil {
-		rules = append([]ApprovalRule(nil), s.global.Rules...)
-		grants = append([]ApprovalGrant(nil), s.global.Grants...)
-	}
-	s.mu.RUnlock()
-	next := make([]ApprovalGrant, 0, len(grants))
 	found := false
-	for _, grant := range grants {
-		if grant.ID == id && (operationID == "" || grant.OwnerOperationID == operationID) {
-			found = true
-			continue
-		}
-		next = append(next, grant)
-	}
-	if !found {
-		return false, nil
-	}
-	return true, s.putGlobalLocked(ApprovalConfig{
-		Rules:       rules,
-		Grants:      next,
-		Posture:     posture,
-		AIRationale: &ai,
-		NeverAsk:    &neverAsk,
+	err := s.updateGlobal(func(cfg *ApprovalConfig) (bool, error) {
+		kept := slices.DeleteFunc(slices.Clone(cfg.Grants), func(grant ApprovalGrant) bool {
+			return grant.ID == id && (operationID == "" || grant.OwnerOperationID == operationID)
+		})
+		found = len(kept) < len(cfg.Grants)
+		cfg.Grants = kept
+		return found, nil
 	})
+	return found, err
 }
 
 // PutGlobal persists the global user approval overlay (posture, policy, and grants).
 func (s *ApprovalStore) PutGlobal(cfg ApprovalConfig) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.putGlobalLocked(cfg)
+	return s.UpdateGlobal(func(current *ApprovalConfig) error {
+		*current = cfg
+		return nil
+	})
 }
 
-// putGlobalLocked is PutGlobal for callers already holding writeMu.
-func (s *ApprovalStore) putGlobalLocked(cfg ApprovalConfig, incoming ...*socketref.Lease) error {
+// UpdateGlobal saves what change makes of the person's present approval
+// settings. It may run again when another program saves them meanwhile.
+func (s *ApprovalStore) UpdateGlobal(change func(cfg *ApprovalConfig) error) error {
+	return s.updateGlobal(func(cfg *ApprovalConfig) (bool, error) { return true, change(cfg) })
+}
+
+// updateGlobal is UpdateGlobal for a change that says whether there is
+// something to save, and that may bring in a socket lease.
+func (s *ApprovalStore) updateGlobal(change func(cfg *ApprovalConfig) (bool, error), incoming ...*socketref.Lease) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.RLock()
 	closed := s.closed
 	s.mu.RUnlock()
 	if closed {
 		return errApprovalStoreClosed
 	}
-	cfg = normalizeApprovalConfig(cfg)
-	if err := validateApprovalConfig(cfg); err != nil {
+	var saved *ApprovalConfig
+	err := s.global.Update(func(global *ApprovalConfig) (*ApprovalConfig, error) {
+		saved = nil
+		var cfg ApprovalConfig
+		if global != nil {
+			cfg = cloneApprovalConfig(*global)
+		}
+		if save, err := change(&cfg); err != nil || !save {
+			return nil, err
+		}
+		cfg = normalizeApprovalConfig(cfg)
+		if err := validateApprovalConfig(cfg); err != nil {
+			return nil, err
+		}
+		cfg.Grants = pruneExpiredGrants(cfg.Grants, time.Now().UTC())
+		saved = &cfg
+		return saved, nil
+	})
+	if err != nil || saved == nil {
 		return err
 	}
-	cfg.Grants = pruneExpiredGrants(cfg.Grants, time.Now().UTC())
-	owners := s.prepareSocketOwners(cfg, incoming)
-	data, err := yaml.Marshal(cfg)
-	if err != nil {
-		closeSocketOwners(owners)
-		return err
-	}
-	if err := writeSettingsFile(s.globalPath, data); err != nil {
-		closeSocketOwners(owners)
-		return err
-	}
+	owners := s.prepareSocketOwners(*saved, incoming)
 	s.mu.Lock()
 	oldOwners := s.socketLeases
 	s.socketLeases = owners
-	n := cloneApprovalConfig(cfg)
-	s.global = &n
 	s.scheduleSocketExpiryLocked()
 	s.mu.Unlock()
 	closeSocketOwners(oldOwners)
@@ -830,12 +781,11 @@ func (s *ApprovalStore) putGlobalLocked(cfg ApprovalConfig, incoming ...*socketr
 
 // OverlayRules returns a copy of the global user overlay rules (not merged).
 func (s *ApprovalStore) OverlayRules() []ApprovalRule {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.global == nil {
+	global := s.global.Load()
+	if global == nil {
 		return nil
 	}
-	return append([]ApprovalRule(nil), s.global.Rules...)
+	return slices.Clone(global.Rules)
 }
 
 // ProjectOverlay returns the project overlay as applied (not merged with
@@ -884,22 +834,18 @@ func (s *ApprovalStore) SetHostResourceRule(scope llm.SettingsScope, projectDir,
 	if effect != "" && !allowedEffects[effect] {
 		return fmt.Errorf("invalid host-resource effect %q", effect)
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	switch scope {
 	case llm.SettingsScopeGlobal:
-		s.mu.RLock()
-		cfg := ApprovalConfig{}
-		if s.global != nil {
-			cfg = cloneApprovalConfig(*s.global)
-		}
-		s.mu.RUnlock()
-		cfg.Rules = replaceHostResourceRule(cfg.Rules, resourceID, effect)
-		return s.putGlobalLocked(cfg)
+		return s.UpdateGlobal(func(cfg *ApprovalConfig) error {
+			cfg.Rules = replaceHostResourceRule(cfg.Rules, resourceID, effect)
+			return nil
+		})
 	case llm.SettingsScopeProject:
 		if strings.TrimSpace(projectDir) == "" {
 			return fmt.Errorf("project directory is required")
 		}
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
 		cfg := s.ProjectOverlay(projectDir).Config
 		cfg.Rules = replaceHostResourceRule(cfg.Rules, resourceID, effect)
 		return s.putProjectLocked(projectDir, cfg)

@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	execpkg "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/modelstore"
 )
 
@@ -73,13 +74,14 @@ func (p *rpcProcess) exitFailure() error {
 }
 
 func (p *rpcProcess) reap() {
-	waitErr := p.cmd.Wait()
+	state, waitErr := execpkg.WaitPrepared(p.cmd)
 	p.cleanup()
 	_ = p.input.Close()
 
 	p.mu.Lock()
 	p.exited = true
 	if p.attempt != nil {
+		// The process that retirement kills may be the relay.
 		status, ok := p.cmd.ProcessState.Sys().(syscall.WaitStatus)
 		retiredIdle := p.phase == "idle_retirement" && ok && status.Signaled() && status.Signal() == os.Kill
 		if p.gpuStarted && !p.canceled && !retiredIdle && (p.phase != "shutdown" || waitErr != nil) {
@@ -96,8 +98,12 @@ func (p *rpcProcess) reap() {
 		if p.attempt != nil && errors.Is(p.exitErr, modelstore.ErrInterruptedMLXRuntime) {
 			go recordCrashIncident(p.cmd.Path, p.cmd.Process.Pid, revision, p.phase, time.Now())
 		}
+		exit := any(waitErr)
+		if state != nil {
+			exit = state.String()
+		}
 		slog.Warn("native generation process ended", "revision", revision, "phase", p.phase,
-			"pid", p.cmd.Process.Pid, "exit", p.cmd.ProcessState.String(), "interrupted", errors.Is(p.exitErr, modelstore.ErrInterruptedMLXRuntime))
+			"pid", p.cmd.Process.Pid, "exit", exit, "interrupted", errors.Is(p.exitErr, modelstore.ErrInterruptedMLXRuntime))
 	}
 	for _, reservation := range p.reservations {
 		reservation.Release()

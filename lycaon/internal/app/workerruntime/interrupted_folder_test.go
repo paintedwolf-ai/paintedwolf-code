@@ -30,6 +30,7 @@ func TestRecoveryKeepsBackingWithoutItsWorkerTree(t *testing.T) {
 			ctx := t.Context()
 			f := newEngineFixture(t)
 			root := interruptedCopy(t, f, "lost")
+			testutil.FailErr(t, "record the folder no worker took", f.engine.Records.ReserveFolder(ctx, "lost"))
 			backing := filepath.Join(enginepaths.MetaDirForBranchRoot(root), "backing")
 			testutil.FailErr(t, "seed backing", os.MkdirAll(backing, 0o700))
 			file := filepath.Join(backing, "kept")

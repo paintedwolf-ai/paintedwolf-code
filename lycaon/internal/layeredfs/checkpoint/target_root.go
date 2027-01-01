@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"os"
 	"syscall"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 // A promotion's target root is often on a remote volume, where every operation is a round trip. A
@@ -101,9 +103,23 @@ func (r *targetRoot) RemoveAll(name string) error {
 	return r.root.RemoveAll(name)
 }
 
-func (r *targetRoot) Rename(oldname, newname string) error {
+// publish puts a staged entry at name, which was last seen to hold was. A newer entry stays.
+func (r *targetRoot) publish(staged, name string, was fseffect.Occupant) error {
 	r.observe.saw("rename")
-	return r.root.Rename(oldname, newname)
+	return staleTarget(fseffect.ReplaceChild(r.root, staged, name, was))
+}
+
+// withdraw removes name, which was last seen to hold was, by way of aside. A newer entry stays.
+func (r *targetRoot) withdraw(aside, name string, was fseffect.Occupant) error {
+	r.observe.saw("remove")
+	return staleTarget(fseffect.RemoveChild(r.root, aside, name, was))
+}
+
+func staleTarget(err error) error {
+	if errors.Is(err, fseffect.ErrPredicateChanged) {
+		return errors.Join(ErrStalePreviewTargetChanged, err)
+	}
+	return err
 }
 
 func (r *targetRoot) Symlink(oldname, newname string) error {

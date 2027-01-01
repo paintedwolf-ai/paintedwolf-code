@@ -454,6 +454,7 @@ func TestReleaseBetweenAdapterConnectionAndWorkerJournal(t *testing.T) {
 			f := newEngineFixture(t)
 			const job = "initial"
 			root := enginepaths.JobBranchDir(f.engine.BranchRoot, f.project, job)
+			testutil.FailErr(t, "record the folder no worker took", f.engine.Records.ReserveFolder(ctx, job))
 			testutil.FailErr(t, "make mounted folder", os.MkdirAll(root, 0o750))
 			identity, err := fspath.EntryIdentity(root)
 			testutil.FailErr(t, "identify preparation", err)
@@ -512,6 +513,7 @@ func TestReleasedInterruptedCopySettlesOnlyAtStartup(t *testing.T) {
 	ctx := t.Context()
 	f := newEngineFixture(t)
 	root := enginepaths.JobBranchDir(f.engine.BranchRoot, f.project, "old-copy")
+	testutil.FailErr(t, "record the folder no worker took", f.engine.Records.ReserveFolder(ctx, "old-copy"))
 	dir := enginepaths.MetaDirForBranchRoot(root)
 	for _, path := range []string{root, dir} {
 		testutil.FailErr(t, "create interrupted copy", os.MkdirAll(path, 0o750))

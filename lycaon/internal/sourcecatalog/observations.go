@@ -343,7 +343,7 @@ func observationRequest(s *indexStore, dir string) backgroundwork.Request {
 	s.observationInterests.mu.Lock()
 	group := s.observationInterests.groups[dir]
 	s.observationInterests.mu.Unlock()
-	return backgroundwork.Request{Key: s.workKey() + ":directory:" + dir, Epoch: repochange.CurrentEpoch(s.root.Path).Value,
+	return backgroundwork.Request{Key: s.workKey() + ":directory:" + dir, Epoch: s.currentEpoch().Value,
 		Lane: s.root.Path, Volume: s.volumes.of(s.stores, s.root.Path, dir), Priority: backgroundwork.PriorityProactive, Interests: group, Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory}}
 }
 
@@ -476,7 +476,7 @@ func (c *Directories) observeDisclosedSubtree(ctx context.Context, store *indexS
 		return err
 	}
 	defer builder.close()
-	options := structuralScanOptions{store: store, explicitRoot: dir, broker: c.trees.broker, epoch: repochange.CurrentEpoch(store.root.Path)}
+	options := structuralScanOptions{store: store, explicitRoot: dir, broker: c.trees.broker, epoch: store.currentEpoch()}
 	options.request = func(path string) backgroundwork.Request {
 		request := observationRequest(store, path)
 		request.Priority = backgroundwork.PriorityInteractive

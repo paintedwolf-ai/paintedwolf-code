@@ -1,12 +1,6 @@
 {
   "envelope_messages": {},
   "hint_codes": {
-    "AGENT_LANE_MISMATCH": {
-      "branch_instruction": "Do not repeat this start in the same turn.",
-      "category": "recoverable",
-      "emit": "guard:coordinator",
-      "summary": "This turn does not start `{{ paintedwolf.agent_type }}`."
-    },
     "AMBIENT_GROUNDING_ESCALATED": {
       "branch_instruction": "Keep going; ground claims in observed evidence or worker_summary tags",
       "category": "recoverable",

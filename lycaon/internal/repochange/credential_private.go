@@ -38,10 +38,7 @@ func privateCredentialPath(parent, target *os.Root, root, rel string) (bool, err
 	if settingsoverlay.HasRecoverySegment(path) {
 		return true, nil
 	}
-	privateTrees.RLock()
-	haveHolds := len(privateTrees.paths) > 0
-	privateTrees.RUnlock()
-	if haveHolds {
+	if anyPrivateTree() {
 		physical := fspath.CanonicalPath(root)
 		if physical == "" {
 			return false, os.ErrInvalid

@@ -16,7 +16,8 @@ import (
 // Each active directory retains at most one page; empty directories do not
 // accumulate in a plan. Descriptor-relative reads keep traversal in its root.
 // Leave names the entries the walk passes over; nil passes over none.
-func walkMutationTree(ctx context.Context, root *fseffect.ReadRoot, base, rel string, opened func(*os.File) error, leave func(rel string, link bool) bool, visit, after func(string, os.FileInfo) error, memory *toolcontract.ProgramMemory) error {
+// Unread says whether a folder that cannot be opened is passed over; nil fails the walk.
+func walkMutationTree(ctx context.Context, root *fseffect.ReadRoot, base, rel string, opened func(*os.File) error, leave func(rel string, link bool) bool, unread func(rel string) bool, visit, after func(string, os.FileInfo) error, memory *toolcontract.ProgramMemory) error {
 	// Retain the current page, its replacement page, entry metadata and recursive
 	// frame before ReadDir allocates. The enclosing program bounds total depth.
 	release, err := memory.ReserveProgramState(ctx, 2*128*int64(2048+len(base)+len(rel)))
@@ -28,6 +29,9 @@ func walkMutationTree(ctx context.Context, root *fseffect.ReadRoot, base, rel st
 		return err
 	}
 	dir, err := projectpaths.OpenFolder(root, filepath.Join(base, rel))
+	if errors.Is(err, os.ErrPermission) && unread != nil && unread(rel) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -62,7 +66,7 @@ func walkMutationTree(ctx context.Context, root *fseffect.ReadRoot, base, rel st
 				continue
 			}
 			if info.IsDir() {
-				if err := walkMutationTree(ctx, root, base, child, nil, leave, visit, after, memory); err != nil {
+				if err := walkMutationTree(ctx, root, base, child, nil, leave, unread, visit, after, memory); err != nil {
 					return err
 				}
 			} else if err := visit(child, info); err != nil {

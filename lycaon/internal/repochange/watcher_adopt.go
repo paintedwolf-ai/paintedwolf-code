@@ -11,7 +11,8 @@ import (
 
 // maxAdoptedChanges bounds total inspected entries when a new directory tree
 // appears on a per-directory watcher (Linux inotify / kqueue). Past this cap,
-// the watcher stops reading and emits a bare resync.
+// the watcher stops reading, emits a bare resync and leaves the rest to a
+// registration pass.
 const (
 	maxAdoptedChanges = 512
 	adoptReadChunk    = 64
@@ -25,6 +26,7 @@ func (w *worktreeWatcher) adoptCreatedTree(absDir, relDir string) []WorktreeChan
 func (w *worktreeWatcher) adoptCreatedTreeMeasured(absDir, relDir string) ([]WorktreeChange, int) {
 	rootHandle, err := os.OpenRoot(fspath.DirectoryRootPath(w.root))
 	if err != nil {
+		w.markUnread(filepath.Dir(absDir))
 		return []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, 0
 	}
 	defer func() { _ = rootHandle.Close() }()
@@ -40,6 +42,10 @@ func (w *worktreeWatcher) adoptCreatedTreeMeasured(absDir, relDir string) ([]Wor
 		queue = queue[1:]
 
 		if w.addMeasuredDir(cur.abs) != addRegistered {
+			if !isTreeFolder(cur.abs) {
+				continue
+			}
+			w.markUnread(filepath.Dir(cur.abs))
 			w.noteUnwatchedDir()
 			needsResync = true
 			break
@@ -53,6 +59,7 @@ func (w *worktreeWatcher) adoptCreatedTreeMeasured(absDir, relDir string) ([]Wor
 				continue
 			}
 			needsResync = true
+			w.markUnread(cur.abs)
 			break
 		}
 		for !needsResync {
@@ -91,9 +98,15 @@ func (w *worktreeWatcher) adoptCreatedTreeMeasured(absDir, relDir string) ([]Wor
 			}
 		}
 		_ = dirFile.Close()
+		if needsResync {
+			w.markUnread(cur.abs)
+		}
 	}
 
 	if needsResync {
+		for _, folder := range queue {
+			w.markUnread(filepath.Dir(folder.abs))
+		}
 		return []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, inspected
 	}
 	return changes, inspected
