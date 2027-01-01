@@ -712,7 +712,7 @@
       "branch_instruction": "Keep directing.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "This did not run. While workers hold the changes, this session reads and directs.{% if paintedwolf.open_handles %} Still running in this session: {{ paintedwolf.open_handles }}. An open terminal takes no input here.{% endif %}"
+      "summary": "This did not run. While workers hold the changes, this session does not edit the project’s files.{% if paintedwolf.open_handles %} Still running in this session: {{ paintedwolf.open_handles }}. An open terminal takes no input here.{% endif %}"
     },
     "COORDINATOR_OVERLAY_PATH_READ_FORBIDDEN": {
       "branch_instruction": "Preserve the worker name and result handle. Do not read private worker paths, guess another filesystem route, or restart work merely to inspect changes.",
@@ -2403,6 +2403,11 @@
       "emit": "guard:path",
       "summary": "{{ paintedwolf.path }} names folder {{ paintedwolf.root_label }}, which was {{ paintedwolf.root_status }}."
     },
+    "ROW_SECRET_REPLACED": {
+      "category": "informational",
+      "emit": "guard:row_secret_replaced",
+      "summary": "{% if paintedwolf.row_secret_references %}Text for {{ paintedwolf.row_secret_references }} held the value of a managed secret. The table gets the reference of the secret instead.{% endif %}{% if paintedwolf.row_secret_masks %}{% if paintedwolf.row_secret_references %} {% endif %}Text for {{ paintedwolf.row_secret_masks }} held a value that the host keeps secret. The table gets `[REDACTED]` instead.{% endif %}"
+    },
     "SANDBOX_APPROVAL_UNAVAILABLE": {
       "branch_instruction": "{% if paintedwolf.approval_refused_automatically %}Branch on Code; report the policy refusal, not a decision by the person{% else %}Branch on Code; do not report the requested effect as forbidden{% endif %}",
       "category": "recoverable",
@@ -2887,10 +2892,10 @@
       "summary": "This invocation declares secret_use but uses no secret variable or managed reference."
     },
     "SECRET_VALUE_OPAQUE": {
-      "branch_instruction": "{% if paintedwolf.secret_expression %}Do not measure, cut, match or sort a secret in the expression{% else %}Do not measure, slice, sort or split a secret variable{% endif %}",
+      "branch_instruction": "{% if paintedwolf.secret_in_sql %}Do not compare, measure or cut a secret in SQL{% else %}{% if paintedwolf.secret_expression %}Do not measure, cut, match or sort a secret in the expression{% else %}Do not measure, slice, sort or split a secret variable{% endif %}{% endif %}",
       "category": "recoverable",
       "emit": "guard:secret",
-      "summary": "{% if paintedwolf.secret_expression %}The `{{ paintedwolf.native_command }}` expression {% if paintedwolf.secret_expression_defines %}defines or imports a function: `{{ paintedwolf.secret_expression }}`.{% else %}{% if paintedwolf.secret_expression_key %}`{{ paintedwolf.secret_expression }}` uses a secret as a key, a position or a path.{% else %}{% if paintedwolf.secret_expression_encoding %}`{{ paintedwolf.secret_expression }}` rewrites a secret in a form that the host does not recognize afterwards.{% else %}{% if paintedwolf.secret_expression_structure %}`{{ paintedwolf.secret_expression }}` encodes a list or an object that holds a secret.{% else %}{% if paintedwolf.secret_expression_unused %}never uses the secret bound to `{{ paintedwolf.secret_expression }}`.{% else %}needs the text of a secret at `{{ paintedwolf.secret_expression }}`.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% else %}{% if paintedwolf.secret_variable %}Secret variable `${{ paintedwolf.secret_variable }}`{% else %}A secret value{% endif %} cannot be used in {% if paintedwolf.opaque_operation %}`{{ paintedwolf.opaque_operation }}`{% else %}an inspection or transformation operation{% endif %}.{% endif %}"
+      "summary": "{% if paintedwolf.secret_in_sql %}The SQL uses {% if paintedwolf.secret_variable %}secret variable `${{ paintedwolf.secret_variable }}`{% else %}a secret{% endif %} outside the text of a row{% if paintedwolf.secret_row_tables %} of {{ paintedwolf.secret_row_tables }}{% endif %}.{% else %}{% if paintedwolf.secret_expression %}The `{{ paintedwolf.native_command }}` expression {% if paintedwolf.secret_expression_defines %}defines or imports a function: `{{ paintedwolf.secret_expression }}`.{% else %}{% if paintedwolf.secret_expression_key %}`{{ paintedwolf.secret_expression }}` uses a secret as a key, a position or a path.{% else %}{% if paintedwolf.secret_expression_encoding %}`{{ paintedwolf.secret_expression }}` rewrites a secret in a form that the host does not recognize afterwards.{% else %}{% if paintedwolf.secret_expression_structure %}`{{ paintedwolf.secret_expression }}` encodes a list or an object that holds a secret.{% else %}{% if paintedwolf.secret_expression_unused %}never uses the secret bound to `{{ paintedwolf.secret_expression }}`.{% else %}needs the text of a secret at `{{ paintedwolf.secret_expression }}`.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% else %}{% if paintedwolf.secret_variable %}Secret variable `${{ paintedwolf.secret_variable }}`{% else %}A secret value{% endif %} cannot be used in {% if paintedwolf.opaque_operation %}`{{ paintedwolf.opaque_operation }}`{% else %}an inspection or transformation operation{% endif %}.{% endif %}{% endif %}"
     },
     "SECRET_VARIABLE_INVALID": {
       "category": "recoverable",
