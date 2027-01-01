@@ -37,7 +37,7 @@ type SurfaceReach struct {
 	// they may do more than read.
 	CommandChanges bool
 	CommandRuns    bool
-	// EveryPath says that the enforced write scope names no limit.
+	// EveryPath says that the enforced write scope covers every project path.
 	EveryPath bool
 }
 

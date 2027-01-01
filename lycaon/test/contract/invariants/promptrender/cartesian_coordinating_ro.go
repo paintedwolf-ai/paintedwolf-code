@@ -97,11 +97,8 @@ func checkEditGrant(label string, st hoststate.CoordinatorState, offered []strin
 	}
 	changes := slices.Contains(offered, toolcontract.ToolRestoreVersion) ||
 		slices.Contains(offered, toolcontract.ToolCommand) && st.CommandEffects.Allows(mutation)
-	if admitted := changes && !limited; edit != admitted {
+	if admitted := changes && (toolcontract.SurfaceAdmitsProductWrites(st.TurnProfile.SurfaceID) || !limited); edit != admitted {
 		return []string{fmt.Sprintf("%s: the prompt says edits=%t where the host admits project edits=%t", label, edit, admitted)}
-	}
-	if limited && toolcontract.SurfaceAdmitsProductWrites(st.TurnProfile.SurfaceID) {
-		return []string{fmt.Sprintf("%s: the prompt limits the write scope where the surface admits every project path", label)}
 	}
 	return nil
 }

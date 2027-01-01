@@ -627,7 +627,7 @@ func publishCoordinatorReaderFacts(
 		cv = CoordinatorSurfaceCardVars(card, offered, SurfaceReach{
 			CommandChanges: command.mutation,
 			CommandRuns:    command.mutation || command.externalExec,
-			EveryPath:      !sandbox.ScopeSet(scopeData.WriteGlobs),
+			EveryPath:      toolcontract.SurfaceAdmitsProductWrites(surfaceID) || !sandbox.ScopeSet(scopeData.WriteGlobs),
 		})
 	}
 	return firstErr(
