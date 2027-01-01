@@ -37,7 +37,7 @@ sizes:
                 reason: Carries the largest composed phase submit_verdict schema alongside worker delegation, wait, and floor watch observation; cold discovery tools remain deferred.
             implement_overlay_promote:
                 cap: 44000
-                reason: The integration surface lands or rejects worker overlays and verifies them, so its floor carries overlay, command, terminal_open, verification, and scan tools; terminal session controls, secret, and visual checks load on demand.
+                reason: The integration surface lands or rejects worker overlays and verifies them, so its floor carries overlay, command, terminal_open, verification, and scan tools; each launcher brings the controls of what it starts; secret and visual checks load on demand.
             plan_review:
                 cap: 44000
                 reason: Carries the largest composed phase submit_verdict schema alongside plan inspection, wait, and floor watch observation; cold tools load on demand.
@@ -47,7 +47,7 @@ sizes:
         worker_tool_surfaces:
             implement:
                 cap: 44000
-                reason: Implementer carries sticky edit, command, terminal, wait, and watch tools for concurrent job and readiness observation; scan, browser, secret, and watch_control schemas remain deferred or resource-implied.
+                reason: Implementer carries sticky edit, command, terminal, wait, and watch tools for concurrent job and readiness observation; each launcher brings the controls of what it starts; scan, browser and secret schemas stay deferred.
         worker_personas:
             implementer:
                 cap: 36500

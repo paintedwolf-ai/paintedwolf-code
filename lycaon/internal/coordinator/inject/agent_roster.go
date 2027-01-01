@@ -1,6 +1,7 @@
 package inject
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
@@ -31,6 +32,29 @@ type AgentRoster struct {
 	Declared  []string
 	Effective []string
 	Excluded  []ExcludedAgent
+}
+
+// Offered lists the agents the task schema names, in declared order. It keeps
+// the agents an empty project excludes: the first file ends that exclusion, and
+// a schema that followed it would lose the cached prompt. The roster text says
+// they are off, and a dispatch refuses them by name.
+func (r *AgentRoster) Offered() []string {
+	passing := make(map[string]bool)
+	for _, excluded := range r.Excluded {
+		if excluded.Code == policycode.RepoEmptyReadOnlyWorker.String() {
+			passing[excluded.Name] = true
+		}
+	}
+	if len(passing) == 0 {
+		return append([]string{}, r.Effective...)
+	}
+	out := []string{}
+	for _, name := range r.Declared {
+		if passing[name] || slices.Contains(r.Effective, name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // RosterFacts are the measured conditions shared by availability and rendering.

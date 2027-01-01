@@ -6,4 +6,4 @@ when: 'true'
 invariants:
   trigger_class: assembly_inject
   fires_in:
-  - each provider request of a turn with a preloaded skill
+  - each provider request from the turn with a preloaded skill on, while history holds its place

@@ -2,10 +2,8 @@ package assembly
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"reflect"
-	"slices"
 	"strings"
 	"time"
 
@@ -13,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -33,9 +30,7 @@ func (e *turnContextAssembler) appendPreHistorySystemInjects(
 }
 
 // interleaveSourceBriefs places each turn's source-change brief directly
-// before the prompt that opened the turn, where its window ends. Briefs are
-// fixed at turn open, so history stays append-only until the surface's tools
-// change, when the provider's cached prefix has already moved.
+// before the prompt that opened the turn, where its window ends.
 func (e *turnContextAssembler) interleaveSourceBriefs(ctx context.Context, sess *api.Session, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch, messages []api.Message) []api.Message {
 	if e == nil || e.surface == nil {
 		return messages
@@ -44,8 +39,7 @@ func (e *turnContextAssembler) interleaveSourceBriefs(ctx context.Context, sess 
 	if err != nil {
 		return messages
 	}
-	sourceHistoryAddressable := e.surface.toolAddressable(ctx, sess, frame, history, turn, "source_history")
-	blocks := e.sourceBriefBlocks(ctx, sess, reader, sourceHistoryAddressable, turn)
+	blocks := e.sourceBriefBlocks(ctx, sess, reader, turn)
 	if len(blocks) == 0 {
 		return messages
 	}
@@ -85,35 +79,22 @@ func (e *turnContextAssembler) interleaveViewContexts(ctx context.Context, sess 
 	return out
 }
 
-func sourceBriefReaderKey(reader prompts.Reader, sourceHistoryAddressable bool) string {
-	offered := sourceHistoryAddressable && slices.Contains(reader.Offered(), "source_history")
-	requestable := sourceHistoryAddressable && slices.Contains(reader.Requestable(), "source_history") && slices.Contains(reader.Offered(), "request_tools")
-	held := reader.Held()
-	mutCapable := held[toolcontract.ReachCommandMutation] || held["restore_version"] || held["plan_from_blueprint"]
-	return fmt.Sprintf("%t:%t:%t", offered, requestable, mutCapable)
-}
-
-// sourceBriefBlocks renders the session's turn briefs once per prompt run, and
-// again if the surface's source_history or mutation capability changes within it.
-func (e *turnContextAssembler) sourceBriefBlocks(ctx context.Context, sess *api.Session, reader prompts.Reader, sourceHistoryAddressable bool, turn *TurnAssemblyScratch) map[string]string {
-	key := sourceBriefReaderKey(reader, sourceHistoryAddressable)
-	if turn != nil && turn.SourceBriefsLoaded && turn.SourceBriefsKey == key {
+// sourceBriefBlocks returns the session's turn briefs, read once per prompt run.
+func (e *turnContextAssembler) sourceBriefBlocks(ctx context.Context, sess *api.Session, reader prompts.Reader, turn *TurnAssemblyScratch) map[string]string {
+	if turn != nil && turn.SourceBriefsLoaded {
 		return turn.SourceBriefBlocks
 	}
 	deps := e.deps
-	var blocks map[string]string
+	blocks := map[string]string{}
 	if deps.TurnSourceBriefs != nil {
 		for openingID, brief := range deps.TurnSourceBriefs(ctx, sess) {
 			if block := inject.RenderSourceChangesBlock(ctx, deps.Injects, reader, sess.ID, brief); block != "" {
-				if blocks == nil {
-					blocks = map[string]string{}
-				}
 				blocks[openingID] = block
 			}
 		}
 	}
 	if turn != nil {
-		turn.SourceBriefBlocks, turn.SourceBriefsLoaded, turn.SourceBriefsKey = blocks, true, key
+		turn.SourceBriefBlocks, turn.SourceBriefsLoaded = blocks, true
 	}
 	return blocks
 }
@@ -330,7 +311,7 @@ func (e *turnContextAssembler) turnStateInject(
 
 	in := inject.TurnStateInjectInput{
 		Reader:           reader,
-		ProgressSnapshot: progressSnapshotForTurn(implState.ProgressSnapshot, history),
+		ProgressSnapshot: implState.ProgressSnapshot,
 		ProgressMissing:  implState.ProgressMissing,
 		VerifyRequired:   frame.RequiresEvidence("verify"),
 	}

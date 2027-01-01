@@ -205,6 +205,9 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 			if err := runOARNextStepsMatrix(ctx, s, oarBundle, coordStates, workerStates, part); err != nil {
 				return err
 			}
+			if err := checkSteadyRequests(ctx, s, coordStates, part); err != nil {
+				return err
+			}
 			return checkWatchProjection(ctx, coordStates, part)
 		},
 		func(ctx context.Context, part *CartesianSummary) error {
@@ -318,8 +321,6 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		fmt.Sprintf(coordinatorFloorOnly, "command"))
 	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C651:elif", hoststate.ExpectedZeroTrue,
 		fmt.Sprintf(coordinatorFloorOnly, "source_history"))
-	tracker.ExpectZeroTemplateBranch("guidance/source-changes@L7:C454:elif", hoststate.ExpectedZeroTrue,
-		fmt.Sprintf(coordinatorFloorOnly, "source_history")+" (inject-source-changes.yaml selects surface: coordinator)")
 	tracker.ExpectZeroTemplateBranch("shared/partials/agent-tool-surface@L33:C4:if", hoststate.ExpectedZeroFalse,
 		"prompts.fillWorkerReaderFacts sets reject_codes from recoverableRejectCodes over the host's shipped hint catalog, which is never empty")
 	runnerReach := "native-tools.yaml: command accepts capability_request.socket_paths, " +
@@ -557,9 +558,9 @@ func checkWatchProjection(ctx context.Context, states []hoststate.CoordinatorSta
 					return err
 				}
 				if !slices.Contains(auth.Offered, "watch") ||
-					slices.Contains(auth.Offered, "watch_control") != live ||
+					!slices.Contains(auth.Offered, "watch_control") ||
 					auth.Reach.AcceptsField("watch", "standing") != projectChat {
-					sum.Violations = append(sum.Violations, label+": live Watch controls or project-only standing schema are incorrect")
+					sum.Violations = append(sum.Violations, label+": Watch controls or project-only standing schema are incorrect")
 				}
 				for _, kind := range []string{"process_done", "file_change", "git_ref"} {
 					want := kind == "process_done" || st.RootCount > 0

@@ -424,6 +424,24 @@ var compiledResourceImplied = map[string][]string{
 	},
 }
 
+var compiledResourceLaunchers = map[string][]string{
+	"command_jobs": {
+		"command",
+		"python",
+	},
+	"pages": {
+		"page_open",
+	},
+	"terminals": {
+		"terminal_open",
+	},
+	"watches": {
+		"watch",
+	},
+}
+
+var compiledWorkerControls = []string{"instruct_worker", "worker_history", "worker_cancel", "answer_decision", "wait"}
+
 // Content mutations include host-produced tools without contract rows.
 var compiledMutatesContent = map[string]struct{}{
 	"content_apply": {},

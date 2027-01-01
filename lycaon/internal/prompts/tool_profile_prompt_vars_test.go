@@ -144,10 +144,10 @@ func TestToolProfileCapabilityVarsImplement(t *testing.T) {
 	if vars["visual_show_available"] != true || vars["visual_show_terminal"] != true || vars["visual_show_page"] != false {
 		t.Fatalf("implement must expose terminals and leave page capture untaught until loaded: %#v", vars)
 	}
-	// Terminal driving and page tools load on demand; the terminal lifecycle
-	// stays eager beside the command leg's sealed one-shot capture.
-	if vars["profile_has_capture_page"] != false || vars["profile_has_page_open"] != false || vars["profile_has_terminal_snapshot"] != false {
-		t.Fatalf("implement defers terminal driving and page tools until they load: capture=%#v page_open=%#v terminal_snapshot=%#v",
+	// Page tools load on demand; the terminal and its controls stay eager
+	// beside the command leg's sealed one-shot capture.
+	if vars["profile_has_capture_page"] != false || vars["profile_has_page_open"] != false || vars["profile_has_terminal_snapshot"] != true {
+		t.Fatalf("implement offers the terminal with its controls and defers page tools: capture=%#v page_open=%#v terminal_snapshot=%#v",
 			vars["profile_has_capture_page"], vars["profile_has_page_open"], vars["profile_has_terminal_snapshot"])
 	}
 	if vars["profile_has_terminal_open"] != true || vars["visual_show_terminal_needs_request"] != false {

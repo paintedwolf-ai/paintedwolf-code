@@ -42,7 +42,6 @@ type ResolveInput struct {
 	// Catalog and ToolProfiles scope the turn's roster.
 	Catalog      *extpacks.EffectiveCatalog
 	ToolProfiles []sandbox.ToolProfile
-	Resources    toolcontract.ResourcePresence
 }
 
 // Resolve builds the single per-turn capability surface after all gating.
@@ -62,7 +61,6 @@ func Resolve(input ResolveInput) (CapabilitySurface, error) {
 		resolvedTools = webresearch.FilterSearchTool(resolvedTools)
 		deferredTools = webresearch.FilterSearchTool(deferredTools)
 	}
-	resolvedTools = toolcontract.AppendImplied(resolvedTools, input.Resources)
 	spawnAllowlist := append([]string(nil), input.SpawnAllowlist...)
 
 	profiles := input.ToolProfiles

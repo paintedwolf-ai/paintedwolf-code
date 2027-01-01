@@ -167,7 +167,7 @@
       "branch_instruction": "Resolve the intended job identity before polling or stopping it",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "Handle {{ paintedwolf.handle }} is unavailable to {{ tool }}, although this session has other running jobs."
+      "summary": "Handle {{ paintedwolf.handle }} is unavailable to {{ tool }}. Running in this session: {{ paintedwolf.open_handles }}."
     },
     "BACKGROUND_HANDLE_REQUIRED": {
       "branch_instruction": "Supply the intended returned handle, or use the completed result",
@@ -1973,7 +1973,7 @@
       "branch_instruction": "Recover the intended target and account for missing page state",
       "category": "recoverable",
       "emit": "guard:visual_page_session",
-      "summary": "No live page matches id {{ paintedwolf.id }} (closed, reaped, or never opened)."
+      "summary": "No live page matches id {{ paintedwolf.id }} (closed, reaped, or never opened).{% if paintedwolf.none_open %} No page is open here.{% endif %}{% if paintedwolf.open_handles %} Open here: {{ paintedwolf.open_handles }}.{% endif %}"
     },
     "PAGE_NOT_RUNNING": {
       "branch_instruction": "Recover the intended page explicitly and preserve state uncertainty",
@@ -3288,7 +3288,7 @@
       "branch_instruction": "Branch on Code TASK_WORKER_NAME_TAKEN; do not retry the same call",
       "category": "recoverable",
       "emit": "guard:task",
-      "summary": "Another worker in this session already has that name."
+      "summary": "Worker {{ paintedwolf.worker }} already exists in this session{% if paintedwolf.state %} and is {{ paintedwolf.state }}{% endif %}. No worker was started."
     },
     "TERMINAL_CAP_REACHED": {
       "branch_instruction": "Retry the requested start only after capacity is available; this refused start created no process",
@@ -3312,7 +3312,7 @@
       "branch_instruction": "Keep command handles and terminal ids on their corresponding tools",
       "category": "recoverable",
       "emit": "guard:terminal_session",
-      "summary": "{% if paintedwolf.terminal_not_pty %}Handle {{ paintedwolf.id }} belongs to a command, not a terminal.{% else %}No terminal in this session matches id {{ paintedwolf.id }}.{% endif %}"
+      "summary": "{% if paintedwolf.terminal_not_pty %}Handle {{ paintedwolf.id }} belongs to a command, not a terminal.{% else %}No terminal in this session matches id {{ paintedwolf.id }}.{% endif %}{% if paintedwolf.none_open %} No terminal is open here.{% endif %}{% if paintedwolf.open_handles %} Open here: {{ paintedwolf.open_handles }}.{% endif %}"
     },
     "TERMINAL_NOT_RUNNING": {
       "branch_instruction": "Preserve the exited process outcome before deciding whether another process is needed",
@@ -3581,7 +3581,7 @@
       "branch_instruction": "Do not pass a command handle, PID, or worker name where a watch handle is required",
       "category": "recoverable",
       "emit": "guard:watch",
-      "summary": "Handle {{ paintedwolf.handle }} does not name a watch owned by this session or worker job."
+      "summary": "Handle {{ paintedwolf.handle }} does not name a watch owned by this session or worker job.{% if paintedwolf.none_open %} No watch is open here.{% endif %}{% if paintedwolf.open_handles %} Open here: {{ paintedwolf.open_handles }}.{% endif %}"
     },
     "WATCH_REPEAT_UNSUPPORTED": {
       "branch_instruction": "Do not mark one-shot completion conditions as repeating",

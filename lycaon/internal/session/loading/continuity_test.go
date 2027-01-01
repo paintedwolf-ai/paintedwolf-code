@@ -107,7 +107,7 @@ func TestContinuationAcrossInvestigatePromoteParkPreservesRequestedReceipts(t *t
 		Identities:       invSurf.Identities,
 		Boundary:         turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
 	}, turnload.Decision{Tools: map[string]float64{"secret_generate": 0.9}})
-	svc.Ledger.Activate(sess.ID, []string{"instruct_worker", "worker_history", "web_search"}, "manage workers and docs")
+	svc.Ledger.Activate(sess.ID, []string{"pack_board", "read_findings", "web_search"}, "read boards and docs")
 
 	// Continuation on implement_overlay_promote writes a visibility receipt with standing intact.
 	promSurf := mustToolSets(t, svc, sess, "implement_overlay_promote", 1)
@@ -119,6 +119,7 @@ func TestContinuationAcrossInvestigatePromoteParkPreservesRequestedReceipts(t *t
 	// Continuation on implement_park (closed floor, no discovery).
 	parkSurf := mustToolSets(t, svc, sess, "implement_park", 1)
 	offered := svc.Ledger.OfferOrder(sess.ID, promSurf.Immediate)
+	svc.Ledger.RecordOffered(sess.ID, offered)
 	svc.reconcileVisibility(t.Context(), sess, "u1", "implement_park", parkSurf, "")
 	if len(svc.Ledger.Active(sess.ID)) != 0 {
 		t.Fatalf("park must have no active deferred tools: %v", svc.Ledger.Active(sess.ID))
@@ -144,7 +145,7 @@ func TestContinuationAcrossInvestigatePromoteParkPreservesRequestedReceipts(t *t
 
 	svc.reconcileVisibility(t.Context(), sess, "u1", "implement_investigate", invSurf, "")
 	active := svc.Ledger.Active(sess.ID)
-	for _, want := range []string{"instruct_worker", "worker_history", "web_search"} {
+	for _, want := range []string{"pack_board", "read_findings", "web_search"} {
 		if !active[want] {
 			t.Fatalf("requested tool %s missing after investigate->promote->park->restart->investigate: active=%v", want, active)
 		}
@@ -153,11 +154,11 @@ func TestContinuationAcrossInvestigatePromoteParkPreservesRequestedReceipts(t *t
 		t.Fatalf("floor-only promote_overlay leaked into active: %v", active)
 	}
 
-	// Observe/vet surface: web_search and instruct_worker are loadable; secret_generate is absent.
+	// Observe/vet surface: web_search and pack_board are loadable; secret_generate is absent.
 	obsSurf := mustToolSets(t, svc, sess, "observe_investigate", 1)
 	svc.reconcileVisibility(t.Context(), sess, "u1", "observe_investigate", obsSurf, "")
 	obsActive := svc.Ledger.Active(sess.ID)
-	if !obsActive["instruct_worker"] || !obsActive["web_search"] {
+	if !obsActive["pack_board"] || !obsActive["web_search"] {
 		t.Fatalf("observe_investigate missing permitted requested tools: %v", obsActive)
 	}
 	if obsActive["secret_generate"] {
@@ -183,7 +184,7 @@ func TestBeginUndecidedTurnPreservesRequestedAcrossFloor(t *testing.T) {
 		Authorized:       invSurf.Authorized,
 		Boundary:         turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
 	}, turnload.Decision{})
-	svc.Ledger.Activate(sess.ID, []string{"instruct_worker", "web_search"}, "continue work")
+	svc.Ledger.Activate(sess.ID, []string{"pack_board", "web_search"}, "continue work")
 
 	// Undecided turn on implement_park preserves standing, then returning to investigate restores active.
 	svc.beginUndecidedTurn(t.Context(), sess, mustToolSets(t, svc, sess, "implement_park", 1), "u1")
@@ -191,7 +192,7 @@ func TestBeginUndecidedTurnPreservesRequestedAcrossFloor(t *testing.T) {
 		t.Fatalf("park undecided active = %v, want empty", svc.Ledger.Active(sess.ID))
 	}
 	svc.beginUndecidedTurn(t.Context(), sess, mustToolSets(t, svc, sess, "implement_investigate", 1), "u1")
-	if !svc.Ledger.Active(sess.ID)["instruct_worker"] || !svc.Ledger.Active(sess.ID)["web_search"] {
+	if !svc.Ledger.Active(sess.ID)["pack_board"] || !svc.Ledger.Active(sess.ID)["web_search"] {
 		t.Fatalf("investigate undecided lost requested tools: %v", svc.Ledger.Active(sess.ID))
 	}
 }
