@@ -344,11 +344,11 @@ func extractSliceTokens(expr ast.Expr, locals map[string][]string) []string {
 }
 
 func stringExprPrefix(expr ast.Expr) (string, bool) {
-	if s, ok := invariants.StringLit(expr); ok {
+	if s, ok := invariants.LiteralString(expr); ok {
 		return s, true
 	}
 	if bin, ok := ast.Unparen(expr).(*ast.BinaryExpr); ok && bin.Op == token.ADD {
-		if s, ok := invariants.StringLit(bin.X); ok {
+		if s, ok := invariants.LiteralString(bin.X); ok {
 			return s, true
 		}
 	}
