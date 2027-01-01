@@ -153,7 +153,9 @@ func TestAPausedWatchReplacesTheFiresOfAnotherView(t *testing.T) {
 					j.visibility = "-other"
 					j.engine.ReconsiderVisibility(t.Context())
 					was := j.during(n, func(string) {
-						ask()
+						if fire, ok := ask(); ok {
+							fire.Release()
+						}
 						pause()
 					})
 					j.engine.StepScheduler(t.Context())

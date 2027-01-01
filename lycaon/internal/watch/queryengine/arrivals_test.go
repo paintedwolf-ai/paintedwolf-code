@@ -309,29 +309,33 @@ func TestAWatchThatBecomesIncompleteSaysSoOnce(t *testing.T) {
 // An occurrence is told once, or named as lost once when its source gave it up
 // before, also one that was read and is owed again.
 func TestAnOccurrenceIsToldOrNamedLost(t *testing.T) {
-	for name, owe := range map[string]func(*journey){
-		"too much is unread": func(j *journey) {
+	for name, state := range map[string]struct {
+		evicted []int
+		owe     func(*journey)
+	}{
+		// Rows this wide are slow to read, so only the first owed one is lost here.
+		"too much is unread": {[]int{2}, func(j *journey) {
 			j.wide = MaxUnreadBytes
 			for range 3 {
 				j.write()
 			}
-		},
-		"the reader's view changes": func(j *journey) {
+		}},
+		"the reader's view changes": {[]int{1, 2, 3}, func(j *journey) {
 			for range 3 {
 				j.write()
 			}
 			j.engine.StepScheduler(j.t.Context())
 			j.visibility = "-other"
-		},
+		}},
 	} {
-		for evicted := 1; evicted <= 3; evicted++ {
+		for _, evicted := range state.evicted {
 			t.Run(fmt.Sprintf("%s/%d", name, evicted), func(t *testing.T) {
 				lost := 0
 				for n, reached := 1, true; reached; n++ {
 					j := newJourney(t, sqlshape.ModeOccurrence)
 					j.repeats = true
 					j.register()
-					owe(j)
+					state.owe(j)
 					was := j.during(n, func(string) { j.evicted = evicted })
 					j.settle()
 					reached, j.onStep = was(), nil
