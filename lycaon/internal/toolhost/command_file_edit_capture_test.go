@@ -96,8 +96,9 @@ func TestCommandTextMutationsRecordRootQualifiedEdits(t *testing.T) {
 	}
 }
 
-// Only a removal of text the host serves for editing has a diff to show.
-func TestCommandMutationsWithoutEditableTextRecordNoEdit(t *testing.T) {
+// Only a removal of text the host serves for editing has a diff to show; every
+// one of these still counts as a change.
+func TestCommandMutationsWithoutEditableTextRecordTheChangeOnly(t *testing.T) {
 	for name, tc := range map[string]struct {
 		seed   func(t *testing.T, f *captureFixture)
 		source string
@@ -127,6 +128,14 @@ func TestCommandMutationsWithoutEditableTextRecordNoEdit(t *testing.T) {
 			seed:   func(t *testing.T, f *captureFixture) { f.seed(t, f.Dir, "notes.txt", "alpha\n") },
 			source: `mv notes.txt moved.txt`,
 		},
+		"folder move": {
+			seed:   func(t *testing.T, f *captureFixture) { f.seed(t, f.Dir, "old/notes.txt", "alpha\n") },
+			source: `mv old new`,
+		},
+		"new folder": {
+			seed:   func(*testing.T, *captureFixture) {},
+			source: `mkdir fresh`,
+		},
 		"copy": {
 			seed:   func(t *testing.T, f *captureFixture) { f.seed(t, f.Dir, "notes.txt", "alpha\n") },
 			source: `cp notes.txt copy.txt`,
@@ -135,8 +144,25 @@ func TestCommandMutationsWithoutEditableTextRecordNoEdit(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newCaptureFixture(t)
 			tc.seed(t, f)
-			if got := f.run(t, tc.source).FileEdits; len(got) != 0 {
-				t.Fatalf("recorded %+v, want no edit", got)
+			out := f.run(t, tc.source)
+			if len(out.FileEdits) != 0 || !out.FilesChanged() {
+				t.Fatalf("recorded edits %+v, changed %t; want a change without an edit", out.FileEdits, out.FilesChanged())
+			}
+		})
+	}
+}
+
+func TestCommandsThatChangeNoFileRecordNoChange(t *testing.T) {
+	for name, source := range map[string]string{
+		"read":             `cat notes.txt`,
+		"search":           `grep alpha notes.txt`,
+		"text in a stream": `sed s/alpha/beta/ notes.txt`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCaptureFixture(t)
+			f.seed(t, f.Dir, "notes.txt", "alpha\n")
+			if out := f.run(t, source); out.FilesChanged() {
+				t.Fatalf("recorded a change: %v", out.ChangedFiles)
 			}
 		})
 	}

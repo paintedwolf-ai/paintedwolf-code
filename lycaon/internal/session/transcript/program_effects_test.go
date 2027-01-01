@@ -154,6 +154,31 @@ func TestProgramEffectsForAResultNeverStoredEndAtThePersonsNextMessage(t *testin
 	}
 }
 
+// A move has no text change to show, before or after its result is stored.
+func TestLateChangeWithoutATextEditCounts(t *testing.T) {
+	for _, lateFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("effects first %t", lateFirst), func(t *testing.T) {
+			svc, sessionStore, sessionID := programEffectsFixture(t)
+			row := commandRow("c1")
+			if row.ToolResult.FilesChanged {
+				t.Fatal("the result counts as a change before its program moved a file")
+			}
+			if lateFirst {
+				svc.AppendProgramEffects(t.Context(), sessionID, "c1", tools.ProgramEffects{FilesChanged: true})
+			}
+			testutil.FailErr(t, "store result", svc.Append(t.Context(), sessionID, row))
+			if !lateFirst {
+				svc.AppendProgramEffects(t.Context(), sessionID, "c1", tools.ProgramEffects{FilesChanged: true})
+			}
+			stored, err := sessionStore.Transcript.GetMessage(t.Context(), sessionID, row.ID)
+			testutil.FailErr(t, "read command result", err)
+			if !stored.ToolResult.FilesChanged {
+				t.Fatalf("stored result records no change: %+v", stored.ToolResult)
+			}
+		})
+	}
+}
+
 func TestProgramEffectsWithNothingToRecordHoldNothing(t *testing.T) {
 	svc, _, sessionID := programEffectsFixture(t)
 	svc.AppendProgramEffects(t.Context(), sessionID, "c1", tools.ProgramEffects{})

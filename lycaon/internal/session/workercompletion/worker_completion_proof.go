@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/runeclamp"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -214,7 +213,7 @@ func collectMutationTools(msgs []api.Message) []string {
 			if toolMessageFailed(msg) {
 				continue
 			}
-			if toolcontract.CallChangedFiles(name, msg.ToolResult) {
+			if msg.ToolResult.FilesChanged {
 				seen[name] = struct{}{}
 			}
 		case api.MessageRoleUser, api.MessageRoleSystem:

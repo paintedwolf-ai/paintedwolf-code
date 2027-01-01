@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/orchestration"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -85,7 +85,7 @@ const (
 
 // childHadImplementerArtifact checks for mutation ledger records or workspace modifications.
 func childHadImplementerArtifact(ctx context.Context, projectDir, baseRevision string, msgs []api.Message, wc WorkspaceChangeChecker, changes *WorkspaceChangeObservation) artifactProof {
-	if childHadSuccessfulMutationTool(msgs) {
+	if childChangedFiles(msgs) {
 		return artifactPresent
 	}
 	if changes != nil {
@@ -112,34 +112,12 @@ func childHadImplementerArtifact(ctx context.Context, projectDir, baseRevision s
 	return artifactAbsent
 }
 
-// childHadSuccessfulMutationTool scans history for a completed call that changed files.
-func childHadSuccessfulMutationTool(msgs []api.Message) bool {
-	pending := map[string]string{}
-	for _, msg := range msgs {
-		switch msg.Role {
-		case api.MessageRoleAssistant:
-			pending = map[string]string{}
-			for _, tc := range msg.ToolCalls {
-				id := strings.TrimSpace(tc.ID)
-				if id == "" {
-					continue
-				}
-				pending[id] = strings.TrimSpace(tc.Name)
-			}
-		case api.MessageRoleTool:
-			if msg.ToolResult == nil {
-				continue
-			}
-			id := strings.TrimSpace(msg.ToolResult.ToolCallID)
-			name, called := pending[id]
-			delete(pending, id)
-			if called && !toolMessageFailed(msg) && toolcontract.CallChangedFiles(name, msg.ToolResult) {
-				return true
-			}
-		case api.MessageRoleUser, api.MessageRoleSystem:
-		}
-	}
-	return false
+// childChangedFiles reports whether any of the worker's calls changed a file,
+// also one that a later stage of the call failed after.
+func childChangedFiles(msgs []api.Message) bool {
+	return slices.ContainsFunc(msgs, func(msg api.Message) bool {
+		return msg.ToolResult != nil && msg.ToolResult.FilesChanged
+	})
 }
 
 // childHadAnySuccessfulTool returns true when the worker executed at least one

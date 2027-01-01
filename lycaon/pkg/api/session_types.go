@@ -723,14 +723,13 @@ func (t *ToolResult) PrimaryCode() string {
 
 // HasDurableEffect reports whether the result records an effect that
 // outlives the call: a worker dispatch, an overlay promotion, a recorded
-// verdict, or file edits and their previews. Failed calls can still carry
+// verdict, or file changes and their previews. Failed calls can still carry
 // these. A field that records a new durable effect belongs here.
 func (t *ToolResult) HasDurableEffect() bool {
 	return t != nil && (t.Dispatch != nil ||
 		t.OverlayPromotion != nil ||
 		t.Verdict != nil ||
-		t.FileEditsOmitted > 0 ||
-		len(t.FileEdits) > 0 ||
+		t.FilesChanged || len(t.FileEdits) > 0 || t.FileEditsOmitted > 0 ||
 		len(t.FileEditPreviews) > 0 ||
 		len(t.PromotionPreviews) > 0)
 }

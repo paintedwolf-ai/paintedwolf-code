@@ -161,6 +161,9 @@ components:
         promotion_previews:
           type: array
           items: {$ref: ../source-reader.yaml#/components/schemas/FileEditPreview}
+        files_changed:
+          type: boolean
+          description: True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it.
         file_edits:
           type: array
           maxItems: 64

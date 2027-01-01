@@ -48,6 +48,7 @@ type toolCaptures struct {
 	ownerRef                 string
 	fileEdits                []api.FileEditSnapshot
 	fileEditsOmitted         int
+	filesChanged             bool
 	visual                   *tools.VisualCapture
 	externalAccess           *api.ExternalAccess
 	displaySubject           string
@@ -445,7 +446,7 @@ func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
 		displaySubject:           out.DisplaySubject,
 		overlayPromotion:         out.OverlayPromotion,
 		sourceContext:            out.SourceContext,
-		ownerRef:                 out.OwnerRef, fileEdits: out.FileEdits, fileEditsOmitted: out.FileEditsOmitted, visual: out.Visual,
+		ownerRef:                 out.OwnerRef, fileEdits: out.FileEdits, fileEditsOmitted: out.FileEditsOmitted, filesChanged: out.FilesChanged(), visual: out.Visual,
 		externalAccess: out.ExternalAccess,
 		skill:          out.Skill, process: out.Process, verdict: out.Verdict,
 		commandProgram: out.CommandProgram, pythonReceiptID: out.PythonReceiptID, commandStarted: out.CommandStarted,

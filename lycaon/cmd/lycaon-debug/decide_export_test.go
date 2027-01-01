@@ -218,11 +218,11 @@ func TestFallbackToolUseExportsWithoutSyntheticRequests(t *testing.T) {
 	}
 }
 
-func TestACommandThatEditsAFileIsAChange(t *testing.T) {
+func TestACommandThatChangesAFileIsAChange(t *testing.T) {
 	calls, err := json.Marshal([]api.ToolCall{{ID: "call", Name: "command", Args: map[string]any{"command": "sed -i s/a/b/ a.go"}}})
 	testutil.FailErr(t, "encode calls", err)
-	for want, edits := range map[string][]api.FileEditSnapshot{turnload.KindRun: nil, turnload.KindChange: {{Path: "a.go", After: "b"}}} {
-		result, err := json.Marshal(api.ToolResult{Tool: "command", ToolCallID: "call", FileEdits: edits})
+	for want, changed := range map[string]bool{turnload.KindRun: false, turnload.KindChange: true} {
+		result, err := json.Marshal(api.ToolResult{Tool: "command", ToolCallID: "call", FilesChanged: changed})
 		testutil.FailErr(t, "encode result", err)
 		labels, found := observedLabels([]db.ListSessionMessagesRow{
 			{ID: "u", Role: "user"},
@@ -230,7 +230,7 @@ func TestACommandThatEditsAFileIsAChange(t *testing.T) {
 			{ID: "r", Role: "tool", ToolResultJson: sql.NullString{String: string(result), Valid: true}},
 		}, "u", []string{"command"})
 		if !found || labels.Kind == nil || *labels.Kind != want {
-			t.Errorf("with edits %v: labels = %+v, want kind %s", edits, labels, want)
+			t.Errorf("with files changed %t: labels = %+v, want kind %s", changed, labels, want)
 		}
 	}
 }

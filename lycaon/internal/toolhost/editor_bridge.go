@@ -266,6 +266,7 @@ func (b *editorDocumentsBridge) PublishDraft(
 			before = &doc.Text
 		}
 		native.RecordFileEdit(b.tc, rootID, relPath, before, res.Document.Text, false)
+		b.tc.Effects.Out.NoteFilesChanged()
 	}
 
 	diskSHA := ""
