@@ -231,11 +231,6 @@ def _measure_pending_payload(pending: dict[str, Any]) -> dict[str, Any]:
 
     system_bytes = sum(len(c.encode("utf-8")) for c in system_chunks)
     tool_surface_bytes = len(json.dumps(tool_schemas, sort_keys=True, ensure_ascii=False).encode("utf-8"))
-    by_tool = {
-        t.get("name"): len(json.dumps(t, sort_keys=True, ensure_ascii=False).encode("utf-8"))
-        for t in tool_schemas
-        if isinstance(t, dict) and t.get("name")
-    }
 
     # Check for redundant reminders: identical long guidance paragraphs repeated across system/developer chunks
     # or duplicated canonical watch/wait reminder lines within the same system prompt.
@@ -261,8 +256,6 @@ def _measure_pending_payload(pending: dict[str, Any]) -> dict[str, Any]:
         "system_prompt_bytes": system_bytes,
         "non_system_messages_bytes": non_system_bytes,
         "tool_surface_bytes": tool_surface_bytes,
-        "watch_schema_bytes": by_tool.get("watch", 0),
-        "watch_control_schema_bytes": by_tool.get("watch_control", 0),
         "redundant_reminder_count": len(redundant_reminders),
         "redundant_reminders": redundant_reminders,
         "payload_sha256": canonical_sha256(pending),
@@ -363,7 +356,7 @@ def run_slot_c28(
         checks["cross_project_isolated_404"] = iso_status == 404
         details["cross_project_check"] = {"status": iso_status, "body": iso_body}
 
-        # 6. Register an agent watch via live scripted watch tool call on sess_a.
+        # 6. The agent proposes a standing watch on sess_a.
         source_obs = SourceObserver(clock_domain="system")
         rendered_obs = RenderedInputObserver(clock_domain="system")
         driver = WaitWatchDriver(
@@ -375,13 +368,13 @@ def run_slot_c28(
         )
         application.request(
             f"/v1/sessions/{sess_a}/prompts",
-            {"operation_id": str(uuid.uuid4()), "text": "WW08 C28 register agent watch."},
+            {"operation_id": str(uuid.uuid4()), "text": "WW08 C28 propose a watch."},
         )
-        _, _, watch_parsed = driver.call_watch(
-            {"conditions": [{"kind": "timer", "delay_ms": 300_000}], "delivery": "collect"}
+        proposal = driver.propose_standing_watch(
+            "WW08 C28 proposal", "Check the release.", [{"kind": "timer", "every_minutes": 120}],
         )
-        agent_handle = watch_parsed.get("handle") or ""
-        agent_id = watch_parsed.get("watch_id") or ""
+        agent_handle = proposal.get("handle") or ""
+        agent_id = proposal.get("watch_id") or ""
         checks["agent_watch_registered"] = bool(agent_handle and agent_id)
         ev2_c1 = client1.next_watch_event(timeout_s=min(10.0, timeout_s))
         ev2_c2 = client2.next_watch_event(timeout_s=min(10.0, timeout_s))
@@ -392,7 +385,7 @@ def run_slot_c28(
             and (ev2_c1.get("data") or {}).get("watch_id") == agent_id
         )
 
-        # 7. Disconnect client1 at last_cursor, then mutate standing watch + switch delivery + cancel agent watch.
+        # 7. Disconnect client1 at last_cursor, then change the standing watch twice and dismiss the proposal.
         client1.close()
         client1 = None
 
@@ -405,14 +398,14 @@ def run_slot_c28(
         )
         checks["standing_patch_rev_2"] = patch_ok_status == 200 and patched_sw.get("revision") == 2
 
-        deliv_status, deliv_body = _http_json(
+        second_status, second_sw = _http_json(
             application.url,
             application.token,
             "PATCH",
-            f"/v1/sessions/{sess_a}/watches/{agent_handle}",
-            {"delivery": "wake"},
+            f"/v1/projects/{proj_a_id}/watches/{sw_id}",
+            {"revision": patched_sw.get("revision"), "daily_run_cap": 5},
         )
-        checks["agent_delivery_switched"] = deliv_status == 200 and deliv_body.get("delivery") == "wake"
+        checks["standing_patch_rev_3"] = second_status == 200 and second_sw.get("revision") == 3
 
         cancel_status, cancel_body = _http_json(
             application.url,
@@ -421,7 +414,7 @@ def run_slot_c28(
             f"/v1/sessions/{sess_a}/watches/{agent_handle}/cancel",
             None,
         )
-        checks["agent_canceled_terminal"] = (
+        checks["agent_dismissed_terminal"] = (
             cancel_status == 200
             and (cancel_body.get("watch") or {}).get("state") == "terminal"
             and (cancel_body.get("receipt") or {}).get("handle") == agent_handle
@@ -438,7 +431,7 @@ def run_slot_c28(
         replayed_cursors = [e.get("cursor") for e in replayed_evs]
         checks["sse_reconnect_cursor_parity"] = bool(last_cursor and all(live_cursors)) and replayed_evs == live_evs
         checks["sse_reconnect_mutations_match"] = (
-            [(event.get("data") or {}).get("watch_id") for event in replayed_evs] == [sw_id, agent_id, agent_id]
+            [(event.get("data") or {}).get("watch_id") for event in replayed_evs] == [sw_id, sw_id, agent_id]
         )
         checks["sse_reconnect_zero_duplicates"] = (
             len(set(replayed_cursors)) == len(replayed_cursors)
@@ -493,7 +486,7 @@ def run_slot_c28(
         bool(sw_id and agent_id and sw_id in db_watches)
         and agent_row.get("handle") == agent_handle
         and agent_row.get("state") == "terminal"
-        and agent_row.get("terminal_outcome") == "canceled"
+        and agent_row.get("terminal_outcome") == "dismissed"
     )
     details["storage_watch_count"] = len(db_regs)
 
@@ -657,23 +650,17 @@ def run_slot_c31_ceilings(
         # static template / projected provider tool surfaces (verified by Go contract tests), whereas
         # /harness/llm/pending carries the full runtime wire JSON (dynamic workspace + unprojected harness
         # tool schemas). Here we verify full wire payload <= max_prompt_request_bytes, zero redundant
-        # reminders, compact watch/watch_control schemas, and bounded incremental watch/burst overhead.
+        # reminders, and bounded incremental watch/burst overhead.
         for regime in ("idle_0_watches", "active_1_watch", "active_8_watches_burst"):
             m = captures[regime]
             checks[f"{regime}_full_within_request_max"] = m["full_payload_bytes"] <= ceilings["max_prompt_request_bytes"]
             checks[f"{regime}_zero_redundant_reminders"] = m["redundant_reminder_count"] == 0
 
-        checks["watch_schema_compact"] = 0 < idle_m["watch_schema_bytes"] <= 8_192
-        checks["watch_control_schema_compact"] = 0 < one_m["watch_control_schema_bytes"] <= 2_048
         checks["system_delta_1_watch_within_inject_ceiling"] = deltas["system_bytes_1_vs_idle"] <= ceilings["coordinator_injects"]
         checks["system_delta_8_watches_within_inject_ceiling"] = deltas["system_bytes_8_vs_idle"] <= ceilings["coordinator_injects"]
         checks["tool_delta_1_watch_bounded"] = deltas["tool_bytes_1_vs_idle"] <= 2_048
         checks["tool_delta_8_watches_bounded"] = deltas["tool_bytes_8_vs_idle"] <= 2_048
         checks["burst_delta_bounded"] = deltas["full_bytes_burst_vs_1"] <= 32_768
-
-        # Watch control promotion check: idle should expose watch, active watch promotes watch_control.
-        checks["watch_offered_idle"] = "watch" in idle_m["tools"]
-        checks["watch_control_promoted_on_active"] = "watch_control" in one_m["tools"]
     except Exception as exc:
         error_text = str(exc)
     finally:

@@ -404,6 +404,19 @@ class WaitWatchDriver:
         cid, res, _ = self.call_command(f"subscribe {arguments}")
         return cid, res, str(parse_content_json(res).get("stdout") or "").partition("\n")[0].strip()
 
+    def propose_standing_watch(self, name: str, prompt: str, conditions: list[dict[str, Any]]) -> dict[str, Any]:
+        """Propose a standing watch to the person and return its record from the API."""
+        name_sql, prompt_sql, conditions_sql = (
+            value.replace("'", "''") for value in (name, prompt, json.dumps(conditions))
+        )
+        self.call_command(
+            "sqlite3 \"$db/records.db\" <<'SQL'\n"
+            f"INSERT INTO standing_watches(name, prompt, conditions) VALUES ('{name_sql}', '{prompt_sql}', '{conditions_sql}');\n"
+            "SQL"
+        )
+        watches = self.app.request(f"/v1/sessions/{self.session_id}/watches", method="GET").get("watches") or []
+        return next((w for w in watches if (w.get("standing_draft") or {}).get("name") == name), {})
+
     def finish_turn(self, pending_req: dict[str, Any], text: str = "Observed terminal receipt.") -> None:
         self.app.request("/harness/llm/respond", {"id": pending_req["id"], "content": text})
 
