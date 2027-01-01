@@ -249,11 +249,27 @@ func (r *ruledReview) settle(ctx context.Context) (tools.ToolContext, error) {
 	if r.denied != nil {
 		// The gate refuses a denied file and names the rule. Without that
 		// answer the change still does not go on.
-		return tc, &toolrejection.ToolReject{Code: policycode.ApprovalRuleDenied, Data: map[string]any{
-			"path": r.changes[0].Path, "rule_category": "path", "rule_pattern": r.denied.Named,
-		}}
+		return tc, ruleDenies(r.changes[0].Path, *r.denied)
 	}
 	return r.open(), nil
+}
+
+// RefuseDenied refuses a command for the first of its files that a path rule
+// denies. Files of rules that ask are asked about when they are read.
+func RefuseDenied(tc tools.ToolContext, paths []string) error {
+	for _, path := range paths {
+		var ruled *projectpaths.PathRuleError
+		if errors.As(projectpaths.AdmitRuledRead(tc, path), &ruled) && !ruled.Rule.Asks {
+			return ruleDenies(path, ruled.Rule)
+		}
+	}
+	return nil
+}
+
+func ruleDenies(path string, rule pathrule.Rule) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{Code: policycode.ApprovalRuleDenied, Data: map[string]any{
+		"path": path, "rule_category": "path", "rule_pattern": rule.Named,
+	}}
 }
 
 // open is the call with the collected places open.
