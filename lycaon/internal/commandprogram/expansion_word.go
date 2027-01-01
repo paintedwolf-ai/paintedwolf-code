@@ -348,7 +348,8 @@ func (r *expansionRun) emit(ctx context.Context, value string, quoted bool) erro
 	}
 	marked := HoldsSecretMark(value)
 	if quoted || r.mode != modeFields {
-		return r.assembly.add(value, quoted || marked)
+		// In a pattern the characters of an unquoted value count, a secret's too.
+		return r.assembly.add(value, quoted || marked && r.mode != modePattern)
 	}
 	if marked && strings.Trim(r.assembly.ifs, defaultIFS) != "" {
 		// The value may hold the separator.

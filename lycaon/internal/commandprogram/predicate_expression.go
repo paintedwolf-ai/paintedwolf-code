@@ -104,6 +104,9 @@ func (p *predicateParser) expression(level int) (*predicateExpr, error) {
 		}
 		op := p.args[p.pos+1]
 		if op != "=" && op != "!=" {
+			if HoldsSecretMark(lhs.value) || HoldsSecretMark(rhs.value) {
+				return nil, opaqueSecretError(toolcontract.SourceSpan{}, "", "[ "+op+" ]")
+			}
 			if _, ok := decimalOperand(lhs.value); !ok {
 				return nil, errPredicateUsage
 			}

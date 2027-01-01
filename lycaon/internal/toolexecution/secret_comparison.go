@@ -96,13 +96,15 @@ func (c *secretComparison) review(ctx context.Context, tc tools.ToolContext) err
 		return argvSecretFaultReject(ctx, c.secrets, toolcontract.ToolCommand, tc, secretmatch.SurfaceComparison, secretmatch.Match{}, secretmatch.NewAskFault(secretmatch.FaultStageScreenUnwired, err))
 	}
 	if len(known) == 0 {
-		return nil
+		return &toolrejection.ToolReject{Code: policycode.SecretReferenceUnavailable}
 	}
 	finding := argvSecretFinding(secretmatch.SurfaceComparison, toolcontract.ToolCommand, tc, known[0], known)
 	finding.CommandLine = c.secrets.secretMatcher.RedactString(ctx, c.command)
 	finding.DestinationID, finding.DestinationLabel = comparisonRecipient(c.command, finding.CommandLine)
 	finding.SecretNames = secretmatch.ManagedNames(known)
-	finding.RecipientsLocal = true
+	// The chat learns the answer, so this is no handoff that stays with a local
+	// process, and it is asked about also for a secret the chat generated.
+	finding.RecipientsLocal = false
 
 	attribution := secretmatch.AskAttributionFrom(ctx)
 	attribution.ProjectID = tc.Identity.ProjectID

@@ -43,6 +43,8 @@ type Resolution struct {
 	values    map[string]resolvedValue
 	// derived are, by reference, the texts that the program made from values.
 	derived map[string]string
+	// madeFrom names the secrets in each such text, by the text's fingerprint.
+	madeFrom map[secretmatch.SecretFingerprint][]string
 	// spellings are texts that stand for a value in the file being changed,
 	// as the host found them by their place.
 	spellings       map[string][]string

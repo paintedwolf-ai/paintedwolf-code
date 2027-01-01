@@ -50,9 +50,12 @@ func (s *Service) derive(ctx context.Context, id string, derived secretmatch.Der
 		return "", nil, err
 	}
 	if r.derived == nil {
-		r.derived = map[string]string{}
+		r.derived, r.madeFrom = map[string]string{}, map[secretmatch.SecretFingerprint][]string{}
 	}
 	r.derived[id] = text
+	if s.fingerprint != nil {
+		r.madeFrom[s.fingerprint(text)] = ids
+	}
 	for _, secret := range ids {
 		// Every screen of the chat knows the text as this secret's.
 		s.repository.rememberValue(access.ChatSessionID, r.values[secret].name, secret, text)

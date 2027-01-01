@@ -115,8 +115,8 @@ func TestASecretComparesWhole(t *testing.T) {
 // A mark never answers for the value, in any form that would tell a part of it.
 func TestAMarkNeverAnswersForTheValue(t *testing.T) {
 	for _, program := range []string{
-		`echo ${#TOKEN}`, `echo ${TOKEN:0:4}`, `echo ${TOKEN#s}`, `echo ${TOKEN%s}`, `echo ${TOKEN/s/x}`, `echo ${TOKEN^^}`,
-		`[[ $TOKEN =~ ^s ]]`, `[ "$TOKEN" -gt 1 ]`, `[ -f "$TOKEN" ]`, `case $TOKEN in s*) ;; esac`,
+		`echo ${#TOKEN}`, `echo ${TOKEN:0:4}`, `echo ${TOKEN#s}`, `echo ${TOKEN%s}`, `echo ${TOKEN/s/x}`, `echo ${TOKEN^^}`, `X=abc; echo ${X#$TOKEN}`, `X=abc; echo ${X/"$TOKEN"/x}`,
+		`[[ $TOKEN =~ ^s ]]`, `[ "$TOKEN" -gt 1 ]`, `[ 1 -eq "$TOKEN" ]`, `[ -f "$TOKEN" ]`, `case $TOKEN in s*) ;; esac`,
 		`echo $((TOKEN))`, `IFS=:; echo $TOKEN`, `read -r a b <<< "$TOKEN"`, `read a <<< "$TOKEN"`, `read -r -d x a <<< "$TOKEN"`,
 	} {
 		t.Run(program, func(t *testing.T) {

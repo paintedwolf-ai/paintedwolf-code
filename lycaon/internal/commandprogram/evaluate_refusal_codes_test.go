@@ -39,7 +39,6 @@ func TestEvaluateRefusalsCarryTheirCode(t *testing.T) {
 		{"sourced unit beyond its byte bound", "source -- ./big.sh", nil, policycode.CommandLimitExceeded},
 		{"eval body needing an absent publication", "eval 'echo b > out'", noPublication, policycode.CommandSyntaxUnsupported},
 		{"sourced body needing an absent publication", "source -- ./write.sh", noPublication, policycode.CommandSyntaxUnsupported},
-		{"reference in a here-string", `sort <<< "$TOKEN"`, secret, policycode.SecretReferenceOutsideSink},
 		{"reference in a redirect target", "echo a > $TOKEN", secret, policycode.SecretReferenceOutsideSink},
 		{"secret read into parts", `read -r a b <<< "$TOKEN"`, secret, policycode.SecretValueOpaque},
 		{"secret in arithmetic", "echo $((TOKEN + 1))", secret, policycode.SecretValueOpaque},

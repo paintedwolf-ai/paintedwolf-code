@@ -16,7 +16,7 @@ import (
 // program and the request receive the value, and every answer is the true one.
 // A form that would show a part of the value, or say something about it, stops.
 func TestCommandSecretVariableForms(t *testing.T) {
-	const value, opaque = sinkSentinel, "SECRET_VALUE_OPAQUE"
+	const value, opaque, outside = sinkSentinel, "SECRET_VALUE_OPAQUE", "SECRET_REFERENCE_OUTSIDE_SINK"
 	const save = `sh -c 'cat > out.txt'`
 	forms := []struct {
 		name, command string
@@ -75,7 +75,7 @@ func TestCommandSecretVariableForms(t *testing.T) {
 
 		{name: "printf_precision", command: `printf '%.3s' "$TK" > out.txt`, stop: opaque},
 		{name: "printf_first_character", command: `printf '%c' "$TK" > out.txt`, stop: opaque},
-		{name: "file_name", command: `echo a > "$TK"`, stop: opaque},
+		{name: "file_name", command: `echo a > "$TK"`, stop: outside},
 		{name: "sort", command: `printf 'b\n%s\n' "$TK" | sort > out.txt`, stop: opaque},
 		{name: "length", command: `echo "${#TK}" > out.txt`, stop: opaque},
 		{name: "slice", command: `echo "${TK:0:4}" > out.txt`, stop: opaque},
@@ -105,8 +105,10 @@ func TestCommandSecretVariableForms(t *testing.T) {
 			if form.seen != "" && (len(res.seen) != 1 || res.seen[0] != form.seen) {
 				t.Errorf("the server saw %d requests, or other credentials", len(res.seen))
 			}
-			if got := strings.Contains(text, opaque); got != (form.stop == opaque) {
-				t.Errorf("stopped as opaque: %v", got)
+			for _, code := range []string{opaque, outside} {
+				if got := strings.Contains(text, code); got != (form.stop == code) {
+					t.Errorf("stopped with %s: %v", code, got)
+				}
 			}
 			if len(res.cards) != form.cards {
 				t.Errorf("cards = %d, want %d", len(res.cards), form.cards)

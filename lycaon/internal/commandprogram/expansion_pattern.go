@@ -71,6 +71,9 @@ func (r *expansionRun) parameterPattern(value string, part commandsurface.Parame
 	}
 	var raw int64
 	for _, fragment := range fragments {
+		if HoldsSecretMark(fragment.Value) {
+			return nil, opaqueSecretError(part.Span, "", "pattern")
+		}
 		raw += int64(len(fragment.Value))
 	}
 	if raw == 0 {
