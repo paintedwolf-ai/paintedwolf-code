@@ -65,6 +65,9 @@ func TestHiddenPartsComeBackByPlace(t *testing.T) {
 		"same review as before": {[]string{"a: " + first + "\n", "a: " + second + "\n"}, "a: ***\n", "a: " + second + "\n"},
 		"stars for a part":      {[]string{part}, "***bold***\nb: ***\nport: ***\n", ""},
 		"one of two alike":      {[]string{"+" + first + "\n+" + second + "\nend"}, "+***\nend!", ""},
+		"both of two alike":     {[]string{"+" + first + "\n+" + second + "\nend"}, "+***\n+***\nend!", "+" + first + "\n+" + second + "\nend!"},
+		"note beside a part":    {[]string{part}, "***bold***\na: *** # old\nb: ***\nport: 1\n", strings.Replace(part, first, first+" # old", 1)},
+		"stars for a bare part": {[]string{"key\n" + first + "\nport: 1\n"}, "key\nport: 1\n***note***\n", ""},
 	} {
 		got, err := r.RestoreReviewed(tc.approved, tc.shown...)
 		if (err != nil) != (tc.want == "") || got != tc.want {
