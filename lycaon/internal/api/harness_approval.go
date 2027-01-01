@@ -116,10 +116,7 @@ func (s *HarnessControl) handleHarnessToolApprovalCheckpoint(w http.ResponseWrit
 	}
 	band := wire.ConsequenceBand(strings.TrimSpace(req.ConsequenceBand))
 	code := wire.ConsequenceCode(strings.TrimSpace(req.ConsequenceCode))
-	_, decision := gate.Evaluate(gate.Facts{
-		Stage: gate.StagePreSpawn, Ran: gate.ProducerApprovalRequest,
-		ApprovalRequest: &gate.ApprovalRequest{Count: 1},
-	}, gate.DefaultPosture)
+	_, decision := gate.Evaluate(harnessApprovalFacts(req), gate.DefaultPosture)
 	cpReq := hitl.CheckpointRequest{
 		SessionID:  sessionID,
 		Kind:       wire.CheckpointKindToolApproval,
@@ -184,6 +181,30 @@ func (s *HarnessControl) handleHarnessToolApprovalCheckpoint(w http.ResponseWrit
 		"command":       command,
 		"note":          fmt.Sprintf("pending tool_approval for %q", command),
 	})
+}
+
+// harnessApprovalFacts gives a seeded card the gate that raises it in the product:
+// a path card comes from a file outside the project, every other card from a request.
+func harnessApprovalFacts(req harnessToolApprovalReq) gate.Facts {
+	if len(req.PathSubjects) == 0 {
+		return gate.Facts{
+			Stage: gate.StagePreSpawn, Ran: gate.ProducerApprovalRequest,
+			ApprovalRequest: &gate.ApprovalRequest{Count: 1},
+		}
+	}
+	subject, mode := req.PathSubjects[0], gate.ModeRead
+	for _, candidate := range req.PathSubjects {
+		if candidate.Access == pathgrant.AccessWrite {
+			subject, mode = candidate, gate.ModeWrite
+			break
+		}
+	}
+	return gate.Facts{
+		Stage: gate.StagePreSpawn, Ran: gate.ProducerFilePath | gate.ProducerLease,
+		File: &gate.FileTarget{
+			Path: subject.Path, Mode: mode, OutsideRoots: true, OtherTargetCount: len(req.PathSubjects) - 1,
+		},
+	}
 }
 
 // applyHarnessPathSubjects seeds a unified path_access approval plan.

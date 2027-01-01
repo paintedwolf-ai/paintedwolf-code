@@ -12,7 +12,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/project"
@@ -493,5 +495,26 @@ func TestHarnessManualPendingCarriesAndOmitsCloseoutObservations(t *testing.T) {
 	}
 	testutil.FailErr(t, "settle populated request", provider.RespondWithChunks(pendObs.ID, "done", nil, nil))
 	for range streamObs {
+	}
+}
+
+func TestHarnessPathCardIsRaisedByTheGateForItsAccess(t *testing.T) {
+	t.Parallel()
+	read := hitl.ApprovalPathSubject{Path: "/harness/in.cfg", Access: pathgrant.AccessRead}
+	write := hitl.ApprovalPathSubject{Path: "/harness/out.cfg", Access: pathgrant.AccessWrite}
+	for _, tc := range []struct {
+		name     string
+		subjects []hitl.ApprovalPathSubject
+		want     wire.ApprovalGate
+	}{
+		{"read", []hitl.ApprovalPathSubject{read}, wire.GateOutsideRootsRead},
+		{"write", []hitl.ApprovalPathSubject{write}, wire.GateOutsideRootsWrite},
+		{"read and write", []hitl.ApprovalPathSubject{read, write}, wire.GateOutsideRootsWrite},
+		{"no path", nil, wire.GateExplicitApprovalRequest},
+	} {
+		verdict, decision := gate.Evaluate(harnessApprovalFacts(harnessToolApprovalReq{PathSubjects: tc.subjects}), gate.DefaultPosture)
+		if verdict != gate.Ask || decision.Primary != tc.want {
+			t.Errorf("%s: %v by %v, want asked by %v", tc.name, verdict, decision, tc.want)
+		}
 	}
 }
