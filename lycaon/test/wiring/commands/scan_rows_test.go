@@ -23,7 +23,7 @@ const (
 	allowScan     = "  - category: tool\n    pattern: scan_pack\n    effect: allow\n"
 	boundScans    = `SELECT scan_id FROM session_scan_bindings WHERE session_id = ?`
 	startsSecrets = `INSERT INTO scan_requests(categories) VALUES (json_array('secret')); SELECT state FROM scan_requests`
-	waitsForScan  = `wait "$db/records.db" "SELECT state, scan_ids, error FROM scan_requests WHERE state IN ('settled', 'failed') AND request_id = (SELECT request_id FROM scan_requests ORDER BY created_at DESC LIMIT 1)"`
+	waitsForScan  = `wait "$db/records.db" "SELECT state, scan_ids, error FROM scan_requests WHERE state IN ('settled', 'failed') AND request_id = (SELECT request_id FROM scan_requests ORDER BY created_at DESC, request_id LIMIT 1)"`
 )
 
 type scannedSession struct {
@@ -65,17 +65,12 @@ func (s scannedSession) runs(t *testing.T, id, program string) string {
 // what a later scan changed.
 func TestARowStartsAScanThatItsRecordsFollow(t *testing.T) {
 	s := scannedProject(t, askForScan)
-	start := func() {
-		t.Helper()
-		before := len(s.column(t, boundScans))
-		checkpoint, done := s.promptUntilApproval(t)
-		if got := len(s.column(t, boundScans)); got != before {
-			t.Errorf("%d scans run before the approval", got-before)
-		}
-		approveCard(t, s.commandProgramSession, checkpoint)
-		testutil.FailErr(t, "prompt", <-done)
+	checkpoint, done := s.promptUntilApproval(t)
+	if got := s.column(t, boundScans); len(got) != 0 {
+		t.Errorf("scans %v run before the approval", got)
 	}
-	start()
+	approveCard(t, s.commandProgramSession, checkpoint)
+	testutil.FailErr(t, "prompt", <-done)
 
 	folder := ""
 	for _, name := range strings.Fields(s.runs(t, "databases", `ls "$db"`)) {
@@ -93,12 +88,16 @@ func TestARowStartsAScanThatItsRecordsFollow(t *testing.T) {
 		if len(fired.Rows) != 1 || fired.Rows[0][0] != "settled" {
 			t.Fatalf("the wait ends with %s", raw)
 		}
-		ran := s.runs(t, "runs-"+id, folder+`"SELECT scan_id, state, coverage_state FROM scan_runs ORDER BY created_at DESC LIMIT 1"`)
-		scanID, state, _ := strings.Cut(ran, "|")
-		if state != "complete|complete" || !strings.Contains(fmt.Sprint(fired.Rows[0][1]), scanID) {
-			t.Fatalf("scan %s, and the request names %v", ran, fired.Rows[0][1])
+		var scans []string
+		testutil.FailErr(t, "decode scan_ids", json.Unmarshal([]byte(fmt.Sprint(fired.Rows[0][1])), &scans))
+		if len(scans) != 1 {
+			t.Fatalf("one scanner looks for secrets, and the request names %v", scans)
 		}
-		return scanID
+		// The host scans changed files by itself, so the newest run can be another.
+		if ran := s.runs(t, "runs-"+id, folder+`"SELECT state, coverage_state FROM scan_runs WHERE scan_id = '`+scans[0]+`'"`); ran != "complete|complete" {
+			t.Fatalf("scan %s is %s", scans[0], ran)
+		}
+		return scans[0]
 	}
 	first := scan(t, "first")
 	found := s.runs(t, "findings", folder+`"SELECT path FROM scan_findings WHERE scan_id = '`+first+`' AND state = 'open'"`)
@@ -117,8 +116,8 @@ func TestARowStartsAScanThatItsRecordsFollow(t *testing.T) {
 	testutil.FailErr(t, "remove the secret", os.WriteFile(secrets, []byte("# remediated\n"), 0o600))
 	gittest.CommitAll(t, s.dir, "remove the secret")
 	repochange.Notify(t.Context(), repochange.Event{ProjectDir: s.dir, Kind: repochange.WorktreeChanged, Paths: []string{secrets}, Source: repochange.SourceMutation})
-	s.models.use(s.session, programModelCall("program-2", map[string]any{"command": recordsProgram(startsSecrets)}))
-	start()
+	// The card's recommended approval holds for the chat.
+	s.runs(t, "another", recordsProgram(startsSecrets))
 	second := scan(t, "second")
 	if got := s.runs(t, "comparison", folder+`"SELECT DISTINCT change_kind FROM scan_comparison('`+second+`') WHERE path = 'secrets.env'"`); second == first || got != "resolved" {
 		t.Errorf("the scan after the fix calls the secret %q", got)
