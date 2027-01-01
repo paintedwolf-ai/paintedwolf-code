@@ -85,6 +85,9 @@ func TestAnEndedRoundWithUnsavedGitNamesWhereItsWorkIs(t *testing.T) {
 					var repository string
 					if kind == "mounted" {
 						task = f.claimMountedWorker()
+						// The worker's first Git command makes its repository.
+						_, err := f.git.InitRepo(t.Context(), f.liveView(task.WorkspaceRoot).ViewID, ".")
+						testutil.FailErr(t, "make the worker's repository", err)
 						found, err := filepath.Glob(filepath.Join(enginepaths.PrivateGitDirUnder(f.engine.BranchRoot), "views", "*", "private-git", "*", ".git"))
 						if err != nil || len(found) != 1 {
 							t.Fatalf("private repositories %q, %v", found, err)
