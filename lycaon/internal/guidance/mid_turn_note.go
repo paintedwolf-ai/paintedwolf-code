@@ -203,7 +203,7 @@ func SplitRepairDirectives(text string) (words string, directives []string) {
 // midTurnStructuralOptions parse text with no ledger at hand: registered handle
 // kinds are attempts, as in the audit, and bare paths stay prose.
 func midTurnStructuralOptions() citationmd.Options {
-	return citationmd.Options{KnownHandleKind: KnownEvidenceKind(evidence.Ledger{}), ReaderAddress: namesThisMachine}
+	return citationmd.Options{KnownHandleKind: KnownEvidenceKind(evidence.Ledger{}), KindNamesNoFile: kindNamesNoFile, ReaderAddress: namesThisMachine}
 }
 
 // MidTurnTextHasSpeech reports whether text says anything once markers and

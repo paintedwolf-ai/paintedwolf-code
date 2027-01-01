@@ -79,6 +79,15 @@ func TestCitationAttempts(t *testing.T) {
 		{"times with more numbers", "[10:30, 5]", nil, nil},
 		{"digits with more numbers", "[1.5:2, 3]", nil, nil},
 		{"handle joined to its path", "[read#1/a/b.go:3-4]", []string{"read#1/a/b.go:3-4"}, nil},
+		{"words after a handle", "[task#4 round 4]", []string{"task#4"}, nil},
+		{"words after each handle", "[task#4 round 4, read#1:3 see below]", []string{"task#4", "read#1:3"}, nil},
+		{"lines in words after a handle", "[read#1 lines 3-9]", []string{"read#1 lines 3-9"}, nil},
+		{"backward lines in words", "[read#1 lines 9-3]", nil, []IssueCode{IssueInvalidRange}},
+		{"lines twice after a handle", "[read#1:3 line 9]", nil, []IssueCode{IssueMalformedCitation}},
+		{"numbers after a handle", "[read#1 10 20]", nil, []IssueCode{IssueMalformedCitation}},
+		{"a handle among the words", "[task#4 and read#1]", nil, []IssueCode{IssueMalformedCitation}},
+		{"an observed path among the words", "[read#1 Dockerfile round 4]", nil, []IssueCode{IssueMalformedCitation}},
+		{"one word that may name a file", "[read#1 Makefile]", []string{"read#1 Makefile"}, nil},
 		{"unregistered handle joined to a path", "[pr#1/a]", nil, nil},
 		{"M4 compiler form", "[a.go:42:10]", nil, []IssueCode{IssueMalformedCitation}},
 		{"M4 line fragment", "[a.go#L42]", nil, []IssueCode{IssueMalformedCitation}},
@@ -140,6 +149,32 @@ func TestCitationAttempts(t *testing.T) {
 }
 
 // With no registry, every kind the grammar allows counts.
+// A remark beside a handle is the author's text: it stays whatever becomes of the
+// citation, and lines it names are checked like any others.
+func TestARemarkBesideAHandleStaysText(t *testing.T) {
+	t.Parallel()
+	opts := Options{KnownHandleKind: registeredKinds("read", "task"), KindNamesNoFile: registeredKinds("task")}
+	for source, want := range map[string]struct {
+		citation Citation
+		shown    string
+	}{
+		"It passed [task#4 round 4].":    {Citation{Handle: "task#4"}, "It passed round 4."},
+		"It passed [task#4 done].":       {Citation{Handle: "task#4"}, "It passed done."},
+		"It passed[task#4 round 4]":      {Citation{Handle: "task#4"}, "It passed round 4"},
+		"It is there [read#1 line 12].":  {Citation{Handle: "read#1", Line: 12}, "It is there."},
+		"It is there [read#1 see below]": {Citation{Handle: "read#1"}, "It is there see below"},
+		"It is there [read#1 Makefile].": {Citation{Handle: "read#1", Path: "Makefile"}, "It is there."},
+	} {
+		doc := Parse(source, opts)
+		if len(doc.Issues) != 0 || len(doc.Occurrences) != 1 || *doc.Occurrences[0].Citation != want.citation {
+			t.Fatalf("%q: %+v", source, doc)
+		}
+		if got := Render(doc, func(Occurrence) Rendition { return Rendition{} }); got != want.shown {
+			t.Fatalf("%q renders %q, want %q", source, got, want.shown)
+		}
+	}
+}
+
 func TestNilKindRegistryAcceptsTheGrammar(t *testing.T) {
 	t.Parallel()
 	if doc := Parse("[pr#123]", Options{}); len(doc.Occurrences) != 1 {

@@ -36,6 +36,9 @@ type Options struct {
 	// `[read#3]` is a citation and `[pr#123]` is prose. Nil accepts any kind the
 	// handle grammar allows.
 	KnownHandleKind func(kind string) bool
+	// KindNamesNoFile reports whether a kind's records never name a file, so that one
+	// word after such a handle is a remark. Nil means any record may name one.
+	KindNamesNoFile func(kind string) bool
 	// SourceRoot maps a source:// root id to the prefix its workspace paths
 	// carry, such as `@label/`. Nil means one root. An unknown id leaves the
 	// source URL as the path, which no observation matches.
@@ -55,6 +58,10 @@ type Options struct {
 }
 
 func (o Options) known(name string) bool { return o.KnownPath != nil && o.KnownPath(name) }
+
+func (o Options) namesNoFile(kind string) bool {
+	return o.KindNamesNoFile != nil && o.KindNamesNoFile(kind)
+}
 
 // claimsHandle reports whether the name before `#` claims the handle namespace:
 // a registered kind, or any name in the host's identifier shape, so that an
@@ -144,6 +151,9 @@ type Occurrence struct {
 	Node     Span
 	Token    string
 	Citation *Citation
+	// Words is a remark written after the handle inside its bracket. It is the
+	// author's text, outside Span, and presents whatever becomes of the citation.
+	Words    string
 	Link     *Link
 	Artifact string
 	Repair   *Repair

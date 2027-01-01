@@ -228,6 +228,8 @@ func TestAuditMidTurnNote(t *testing.T) {
 		{name: "AC-MID-05 invalid citation withholds and charges", text: "See [read#99:1].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteHandleUnground.String(), friction: true},
 		{name: "a range keeps only the lines its read showed", text: "See [read#3:42-99].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, contains: "L42-L50", traced: true},
 		{name: "AC-MID-06 dispatch receipt after reads, no length cap", text: "Dispatched the worker [task#1].\n\n" + long, ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, contains: "Dispatched the worker.", traced: true},
+		{name: "words beside a handle stay text", text: "The worker reported back [task#1 round 4].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, contains: "reported back round 4.", absent: "task#1", traced: true},
+		{name: "words beside a handle do not make it resolve", text: "The worker reported back [task#9 round 4].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteHandleUnground.String(), friction: true},
 		{name: "AC-MID-06 survey handle keeps existence semantics", text: "The package exists [list#2].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, traced: true},
 		{name: "AC-MID-06 command receipt", text: "Tests ran [command#4].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, traced: true},
 		{name: "AC-MID-12 unknown artifact withholds without friction", text: "Screenshot [read#3:42] [artifact:" + midTurnArtifact + "].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteArtifactUnknown.String()},

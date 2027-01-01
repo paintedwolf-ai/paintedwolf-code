@@ -174,7 +174,7 @@ func citedEvidenceFrom(c citationmd.Citation) CoordinatorCitedEvidence {
 // DraftParseOptions are the parse facts a live ledger and its roots supply.
 func DraftParseOptions(roots evidence.CitationRoots, ev evidence.Ledger) citationmd.Options {
 	return citationmd.Options{
-		KnownPath: KnownLedgerPath(roots, ev), KnownHandleKind: KnownEvidenceKind(ev), SourceRoot: sourceRootPrefix(roots),
+		KnownPath: KnownLedgerPath(roots, ev), KnownHandleKind: KnownEvidenceKind(ev), KindNamesNoFile: kindNamesNoFile, SourceRoot: sourceRootPrefix(roots),
 		CanonicalPath: func(path string) string {
 			if resolved, candidates := resolveWrittenPath(roots, ev, path); len(candidates) == 0 {
 				return resolved
@@ -224,6 +224,11 @@ func KnownEvidenceKind(ev evidence.Ledger) func(string) bool {
 		}
 		return binding.KindShape(kind) != ""
 	}
+}
+
+// kindNamesNoFile holds for a kind whose records are events, such as a dispatch.
+func kindNamesNoFile(kind string) bool {
+	return evidence.ActiveBinding().KindShape(kind) == evidence.ShapeStructuredEvent
 }
 
 // KnownLedgerPath is the structured lookup that makes a bare bracket with no
