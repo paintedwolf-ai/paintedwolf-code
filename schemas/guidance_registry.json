@@ -3283,7 +3283,7 @@
       "branch_instruction": "Branch on Code TASK_WORKER_NAME_TAKEN; do not retry the same call",
       "category": "recoverable",
       "emit": "guard:task",
-      "summary": "Another worker in this session already has that name."
+      "summary": "Worker {{ paintedwolf.worker }} already exists in this session{% if paintedwolf.state %} and is {{ paintedwolf.state }}{% endif %}. No worker was started."
     },
     "TERMINAL_CAP_REACHED": {
       "branch_instruction": "Retry the requested start only after capacity is available; this refused start created no process",
