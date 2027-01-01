@@ -1,14 +1,12 @@
 package validation_test
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/pkg/api"
 
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/internal/workflowdiag"
@@ -36,61 +34,36 @@ func TestPhaseImpliesHITLToolsFromGateFacts(t *testing.T) {
 	}
 }
 
-func TestRequiredSurfaceToolsFromAdvancePolicy(t *testing.T) {
-	m := workflowdef.FinalizeManifest(workflowdef.Manifest{
-		ID: "x", Version: "1.0.0",
-		PhaseDefs: []workflowdef.PhaseDef{{
-			ID:                 "work",
-			AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
-			CompleteWhen:       vocabulary.CompleteWhenGatesSatisfied,
-			Gates:              []string{"human_approval"},
-		}},
-	})
-	p := m.PhaseDefs[0]
-	tools := workflowvalidation.RequiredSurfaceToolsForPhase(m, p)
-	if !containsStr(tools, toolcontract.ToolCommand) {
-		t.Fatalf("the exit row of a coordinator needs a command; got %v", tools)
-	}
-	if containsStr(tools, toolcontract.ToolCommand) {
-		t.Fatalf("human_approval alone must not require command; got %v", tools)
-	}
-}
-
-func TestValidateResolvedSurfaceToolsHITL(t *testing.T) {
-	m := workflowdef.FinalizeManifest(workflowdef.Manifest{
-		ID: "x", Version: "1.0.0",
-		PhaseDefs: []workflowdef.PhaseDef{{
-			ID:                 "intake",
-			AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
-			CompleteWhen:       vocabulary.CompleteWhenGatesSatisfied,
-			Gates:              []string{"hitl_consulted:intake"},
-		}},
-	})
-	p := m.PhaseDefs[0]
-	diags := workflowvalidation.ValidateResolvedSurfaceTools(m, p, "any_surface", []string{"read", "wait"})
-	hasHITL := false
-	hasAdvance := false
-	for _, d := range diags {
-		switch d.Code {
-		case string(workflowdiag.MustCode("missing_hitl_tools")):
-			hasHITL = true
-			if !strings.Contains(d.Message, "command") && !strings.Contains(d.Replacement, "command") {
-				t.Fatalf("missing_hitl_tools should name command; got message=%q replacement=%q", d.Message, d.Replacement)
+// Each way out of a phase needs the coordinator's right to its own row. One
+// right does not stand for another.
+func TestAPhaseNeedsTheRowThatLeavesIt(t *testing.T) {
+	const exits, verdicts, questions = "phase_exits.insert", "verdicts.insert", "user_questions.insert"
+	for name, c := range map[string]struct {
+		phase     workflowdef.PhaseDef
+		operation string
+		code      string
+	}{
+		"coordinator advances": {workflowdef.PhaseDef{AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator}, exits, "missing_tool_for_advance_policy"},
+		"review":               {workflowdef.PhaseDef{ReviewLoop: &workflowdef.ReviewLoopDef{EvidenceKey: "judge"}}, verdicts, "missing_review_verdict_tool"},
+		"question":             {workflowdef.PhaseDef{Gates: []string{"hitl_consulted:intake"}}, questions, "missing_hitl_tools"},
+		"gated closeout":       {workflowdef.PhaseDef{Closeout: workflowdef.CloseoutGated}, questions, "missing_gated_closeout_ask"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c.phase.ID = "work"
+			all := map[string]bool{exits: true, verdicts: true, questions: true}
+			if diags := workflowvalidation.ValidateSurfaceExit(workflowdef.Manifest{ID: "x"}, c.phase, "any_surface", all); len(diags) != 0 {
+				t.Fatalf("with every row: %v", diags)
 			}
-		case string(workflowdiag.MustCode("missing_tool_for_advance_policy")):
-			hasAdvance = true
-		}
-	}
-	if !hasHITL {
-		t.Fatalf("expected missing_hitl_tools for command; diags=%v", diags)
-	}
-	if !hasAdvance {
-		t.Fatalf("expected missing_tool_for_advance_policy; diags=%v", diags)
-	}
-	// No surface-name fork: complete tool set passes on an arbitrary surface id.
-	diags2 := workflowvalidation.ValidateResolvedSurfaceTools(m, p, "not_await_user", []string{"command", "wait"})
-	if len(diags2) != 0 {
-		t.Fatalf("complete tool set should pass on any surface id: %v", diags2)
+			delete(all, c.operation)
+			diags := workflowvalidation.ValidateSurfaceExit(workflowdef.Manifest{ID: "x"}, c.phase, "any_surface", all)
+			if len(diags) != 1 || diags[0].Code != c.code {
+				t.Fatalf("without %s: %v, want %s", c.operation, diags, c.code)
+			}
+			// An unresolved surface is judged when the turn begins.
+			if diags := workflowvalidation.ValidateSurfaceExit(workflowdef.Manifest{ID: "x"}, c.phase, "", nil); len(diags) != 0 {
+				t.Fatalf("without a surface: %v", diags)
+			}
+		})
 	}
 }
 
@@ -134,13 +107,4 @@ func TestGatedWithoutPlanUsesHostSSOT(t *testing.T) {
 	if progress.GatedWithoutPlan([]string{"read", "wait"}) {
 		t.Fatal("no gated tools should pass")
 	}
-}
-
-func containsStr(ss []string, want string) bool {
-	for _, s := range ss {
-		if s == want {
-			return true
-		}
-	}
-	return false
 }
