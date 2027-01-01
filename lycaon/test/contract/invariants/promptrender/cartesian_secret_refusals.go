@@ -27,13 +27,14 @@ func secretRefusals() []secretRefusal {
 		{"beside other text", unsafe, map[string]any{"secret_line": 2, "secret_line_text": "KEY=<reference>"}},
 		{"beside a long text", unsafe, map[string]any{"secret_line": 2}},
 		{"line edit", unsafe, map[string]any{}},
-		{"here-document", outside, map[string]any{"secret_place": "here_document", "field": "<<"}},
-		{"reference through a variable", outside, map[string]any{"secret_place": "found_text", "field": "<<", "secret_text_part": "$FOUND"}},
-		{"reference from read text", outside, map[string]any{"secret_place": "found_text", "field": "<<"}},
-		{"echo outside a file", outside, map[string]any{"secret_place": "builtin_argument", "native_command": "echo", "field": "echo"}},
-		{"printf outside a file", outside, map[string]any{"secret_place": "builtin_argument", "native_command": "printf", "field": "printf"}},
+		{"read text saved", outside, map[string]any{"secret_place": "found_text", "field": ">"}},
+		{"read text given to a program", outside, map[string]any{"secret_place": "found_text", "field": "./deploy"}},
+		{"redirect target", outside, map[string]any{"secret_place": "redirect", "field": ">"}},
 		{"other command", outside, map[string]any{"secret_place": "builtin_argument", "native_command": "wc", "field": "wc"}},
 		{"cut by printf", opaque, map[string]any{"opaque_operation": "printf %.5s"}},
+		{"counted by a command", opaque, map[string]any{"opaque_operation": "wc"}},
+		{"matched against a pattern", opaque, map[string]any{"opaque_operation": "pattern"}},
+		{"length", opaque, map[string]any{"opaque_operation": "length", "secret_variable": "TOKEN"}},
 	}
 	for _, expression := range []string{".[0:4]", `test("^a")`, `$TOKEN > "m"`} {
 		out = append(out, secretRefusal{"yq reads " + expression, opaque, map[string]any{"command": "yq", "secret_expression": expression, "secret_variable": "TOKEN"}})

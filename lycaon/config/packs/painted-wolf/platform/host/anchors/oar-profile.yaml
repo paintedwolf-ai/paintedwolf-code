@@ -1274,14 +1274,8 @@ host_facts:
  - name: paintedwolf.secret_place_path
    type: bool
    diagnostic: true
- - name: paintedwolf.secret_place_here_document
-   type: bool
-   diagnostic: true
  - name: paintedwolf.secret_place_found_text
    type: bool
-   diagnostic: true
- - name: paintedwolf.secret_text_part
-   type: string
    diagnostic: true
  - name: paintedwolf.secret_line
    type: int
@@ -1299,9 +1293,6 @@ host_facts:
    type: bool
    diagnostic: true
  - name: paintedwolf.secret_place_non_sink_option
-   type: bool
-   diagnostic: true
- - name: paintedwolf.secret_place_text_command
    type: bool
    diagnostic: true
  - name: paintedwolf.secret_sink_options

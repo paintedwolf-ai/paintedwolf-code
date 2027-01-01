@@ -250,13 +250,12 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 			prevented, err := f.expanding(ctx, r.SyntaxLocation, func(scope *frame) error {
 				var err error
 				plan.body, err = scope.state.expander.ExpandDocument(ctx, scope.scope(), r)
-				if err == nil && (secretmatch.ContainsMalformedReferenceToken(plan.body) || HoldsSecretMark(plan.body) && !f.carriesDocument(statement)) {
+				if err == nil && secretmatch.ContainsMalformedReferenceToken(plan.body) {
 					err = &ExpansionError{
-						Code:        policycode.SecretReferenceOutsideSink,
-						Span:        r.Span,
-						Expected:    "a document without a managed secret reference",
-						Field:       r.Operator,
-						SecretPlace: "here_document",
+						Code:     policycode.SecretReferenceMalformed,
+						Span:     r.Span,
+						Expected: "a document with complete secret references",
+						Field:    r.Operator,
 					}
 				}
 				return err
@@ -454,19 +453,6 @@ func (s *descriptorScope) finish(ctx context.Context, publish bool) error {
 		}
 	}
 	return first
-}
-
-// carriesDocument reports a statement that may take a here-document with a
-// mark: a command that passes its input on, or one whose parts are checked
-// where they read it.
-func (f *frame) carriesDocument(s commandsurface.Statement) bool {
-	simple, ok := s.Command.(commandsurface.SimpleCommand)
-	if !ok || len(simple.Words) == 0 {
-		return !ok
-	}
-	name, literal := commandsurface.StaticWordText(simple.Words[0])
-	_, function := f.state.functions[name]
-	return literal && (function || CarriesSecretInput(name))
 }
 
 // descriptorOpenFailure retains an ordinary redirect status without running the

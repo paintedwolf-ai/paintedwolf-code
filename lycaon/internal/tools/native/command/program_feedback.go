@@ -67,9 +67,6 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 				if expansion.SecretPlace != "" {
 					data["secret_place"] = expansion.SecretPlace
 				}
-				if expansion.SecretPart != "" {
-					data["secret_text_part"] = expansion.SecretPart
-				}
 				if expansion.SecretVariable != "" {
 					data["secret_variable"] = expansion.SecretVariable
 				}
