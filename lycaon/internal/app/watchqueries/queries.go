@@ -105,12 +105,21 @@ const (
 	repositoryStore     = "repository"
 	repositoryRefsStore = "repository_refs"
 	endpointStore       = "endpoint_prober"
+	commandStore        = "process_registry"
 )
 
 // EndpointChanged notes that an endpoint the session waits for answered
 // otherwise than before.
 func (q *Queries) EndpointChanged(projectID, sessionID string) {
 	q.Noticed([]observedStore{{store: endpointStore, project: projectID, session: sessionID}})
+}
+
+// CommandChanged notes that a command of the session wrote something, was moved
+// to the background, ended or is no longer held.
+func (q *Queries) CommandChanged(sessionID string) {
+	if q != nil {
+		q.Noticed([]observedStore{{store: commandStore, session: sessionID}})
+	}
 }
 
 // Screen redacts text that a watch is about to keep.
@@ -151,8 +160,6 @@ func eventTopicChangesVisibility(topic wire.EventTopic) bool {
 
 func eventTopicAdvancesObservedStore(topic wire.EventTopic, store string) bool {
 	switch store {
-	case "process_registry":
-		return topic == wire.EventTopicProcess || topic == wire.EventTopicProjectBackground
 	case sourceCatalogStore:
 		return topic == wire.EventTopicSourceChanged || topic == wire.EventTopicSourceOperation || topic == wire.EventTopicSourceIndex
 	case repositoryStore:

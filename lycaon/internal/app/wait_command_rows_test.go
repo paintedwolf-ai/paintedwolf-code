@@ -1,0 +1,93 @@
+package app
+
+import (
+	"context"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+// scriptedCommand is a running background command that writes and ends when the
+// test says so.
+type scriptedCommand struct {
+	handle string
+	writes chan string
+	exit   chan int
+}
+
+func (a *watchApp) startScripted(t *testing.T) scriptedCommand {
+	t.Helper()
+	c := scriptedCommand{writes: make(chan string), exit: make(chan int, 1)}
+	handle, err := a.Sessions.Manager.Processes.Background.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID: a.session.ID, RootSessionID: a.session.ID, ProjectID: a.session.ProjectID, CommandLine: "serve",
+		Run: func(ctx context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			for {
+				select {
+				case text := <-c.writes:
+					if _, err := io.WriteString(stdout, text); err != nil {
+						return bgprocess.ProgramJobResult{ExitCode: 1}, err
+					}
+				case code := <-c.exit:
+					return bgprocess.ProgramJobResult{ExitCode: code}, nil
+				case <-ctx.Done():
+					return bgprocess.ProgramJobResult{ExitCode: 1}, nil
+				}
+			}
+		},
+	})
+	testutil.FailErr(t, "start the command", err)
+	c.handle = handle
+	return c
+}
+
+func (a *watchApp) resolvedReport(t *testing.T, lease string) string {
+	t.Helper()
+	var report string
+	testutil.WaitFor(t, "the wait to end", func() bool {
+		status, winner := a.lease(t, lease)
+		report = winner.Report
+		return status == "resolved"
+	})
+	return report
+}
+
+// A wait on a command's output or end finds what is there already, wakes for
+// what comes later, and ends when the command can bring nothing more.
+func TestWaitsFollowACommand(t *testing.T) {
+	a := newWatchApp(t)
+	c := a.startScripted(t)
+	matches := func(pattern string) string {
+		return `wait "SELECT text FROM output WHERE task_id = '` + c.handle + `' AND text LIKE '%` + pattern + `%'" && echo found || echo over`
+	}
+
+	later := a.parkedWait(t, matches("listening"))
+	c.writes <- "starting\n"
+	c.writes <- "listening on 8080\n"
+	if report := a.resolvedReport(t, later); !strings.Contains(report, "listening on 8080") || !strings.Contains(report, `found\n`) {
+		t.Fatalf("output that came during the wait: %s", report)
+	}
+	if out := a.run(t, matches("listening")); !strings.Contains(out, "listening on 8080") {
+		t.Fatalf("output from before the wait: %s", out)
+	}
+
+	next := a.parkedWait(t, `wait --new "SELECT text FROM output WHERE task_id = '`+c.handle+`'"`)
+	c.writes <- "second request\n"
+	if report := a.resolvedReport(t, next); !strings.Contains(report, "second request") || strings.Contains(report, "listening") {
+		t.Fatalf("a wait for new output: %s", report)
+	}
+
+	never := a.parkedWait(t, matches("absent"))
+	c.exit <- 7
+	if report := a.resolvedReport(t, never); !strings.Contains(report, "source_ended") || !strings.Contains(report, `over\n`) {
+		t.Fatalf("a wait for output that cannot come any more: %s", report)
+	}
+	if out := a.run(t, `wait "SELECT exit_code FROM process_details WHERE id = '`+c.handle+`' AND ended_at IS NOT NULL"`); !strings.Contains(out, "7") {
+		t.Fatalf("a wait for the end: %s", out)
+	}
+	if out := a.run(t, matches("absent")); !strings.Contains(out, "over") {
+		t.Fatalf("a wait that begins after the end: %s", out)
+	}
+}

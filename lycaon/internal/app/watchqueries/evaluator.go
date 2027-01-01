@@ -235,7 +235,7 @@ func (e *evaluator) positions(ctx context.Context, reader *watchReader, route qu
 		key := queryengine.KeyOf(input)
 		switch {
 		case input.Contract == sqlshape.ContractClock:
-		case input.Contract == sqlshape.ContractObserved:
+		case input.Contract.InMemory():
 			pos.Entries[key] = e.observedRevision(observedPart(key, route))
 		case input.Database == queryengine.HostStoreDatabase:
 			revision, err := e.hostRevision(ctx, input.Table)
@@ -412,12 +412,13 @@ func (e *evaluator) Evaluate(ctx context.Context, route queryengine.RouteContext
 		defer scope.Close()
 		ctx = state
 	}
+	ctx, finality := recordrelations.WithFinality(ctx)
 	reader, err := source.read(ctx, sub.Request.Database, sub.Request.Attached)
 	if err != nil {
 		return queryengine.EvalSnapshot{}, watchReadError(ctx, err)
 	}
 	defer func() { _ = reader.Close() }()
-	snap, err := e.evaluate(ctx, reader, clock, sub)
+	snap, err := e.evaluate(ctx, reader, clock, finality, sub)
 	if err = reader.failure(ctx, err); err != nil {
 		return queryengine.EvalSnapshot{}, err
 	}
@@ -475,7 +476,7 @@ func readCompleteBranches(ctx context.Context, source *watchSource, req sqlshape
 	return nil
 }
 
-func (e *evaluator) evaluate(ctx context.Context, reader *watchReader, clock *questionrelations.Clock, sub *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
+func (e *evaluator) evaluate(ctx context.Context, reader *watchReader, clock *questionrelations.Clock, finality *recordrelations.Finality, sub *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
 	req := sub.Request
 	if sub.Analysis.EvaluatedSQL != "" {
 		req.SQL = sub.Analysis.EvaluatedSQL
@@ -536,10 +537,13 @@ func (e *evaluator) evaluate(ctx context.Context, reader *watchReader, clock *qu
 		statement = occurrencePage(req.SQL, occurrence.sequence)
 		args = append(args, least, after, string(owedJSON), int64(queryengine.OccurrencePageSize))
 	}
+	// Only the statement itself says which rows it asks for.
+	finality.Restart()
 	answer, err := reader.query(statement, args...)
 	if err != nil {
 		return snap, err
 	}
+	snap.Final = readsFinal(sub.Analysis, finality)
 	snap.Columns = answer.columns
 	snap.HasMorePages = sub.Analysis.Mode == sqlshape.ModeOccurrence && len(answer.rows) == queryengine.OccurrencePageSize
 	snap.Rows = watchRows(answer.columns, answer.rows, occurrence, reader.Untrusted(), !reader.CopyState().HasNonPersistable())
@@ -553,6 +557,20 @@ func (e *evaluator) evaluate(ctx context.Context, reader *watchReader, clock *qu
 		!slices.ContainsFunc(snap.Rows, func(r queryengine.Row) bool { return r.OccurrenceEpoch != snap.OccurrenceEpoch })
 	snap.Complete, snap.Gaps, snap.RowsHold = !reader.IncompleteEvidence(), answer.gaps, sub.Analysis.RowsHold
 	return snap, nil
+}
+
+// readsFinal reports whether everything that a statement reads is final. Saved
+// tables never are, and neither is a time that goes on.
+func readsFinal(analysis *sqlshape.Analysis, finality *recordrelations.Finality) bool {
+	if analysis.HasClockInput || slices.ContainsFunc(analysis.RevisionInputs, func(input sqlshape.RevisionInput) bool { return input.Store == sqlshape.UserDataStore }) {
+		return false
+	}
+	names := make([]recordrelations.Name, len(analysis.ReadRelations))
+	for i, read := range analysis.ReadRelations {
+		_, name := splitQualifiedRel(read)
+		names[i] = recordrelations.Name(strings.ToLower(name))
+	}
+	return finality.Every(names)
 }
 
 func watchArgs(params []sqlshape.ParamValue) []any {

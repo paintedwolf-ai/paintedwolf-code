@@ -106,8 +106,11 @@ func (v *evaluations) initial(ctx context.Context, sub *Subscription) ([]Deliver
 }
 
 // tells reports whether a look has something to tell although it did not read
-// everything.
+// everything. An occurrence is told whatever else is missing.
 func tells(sub *Subscription, snap EvalSnapshot) bool {
+	if sub.Analysis.Mode == sqlshape.ModeOccurrence {
+		return hasUnexaminedOccRows(snap.Rows, sub.Occurrences.ExaminedThrough)
+	}
 	return sub.Analysis.Mode == sqlshape.ModeSatisfied && sub.Armed && snap.decides()
 }
 

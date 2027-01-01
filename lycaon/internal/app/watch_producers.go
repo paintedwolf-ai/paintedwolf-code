@@ -133,7 +133,9 @@ func wireProcessOutputWatchProducer(b *serveBuilder, watchStore *watch.Store) {
 	watchStore.SetProcessOutputLookup(func(ctx context.Context, sessionID, handle string, since int64) (bgprocess.ProcessOutputState, error) {
 		return bg.Output.InspectProcessOutput(ctx, sessionID, handle, since)
 	})
+	queries := b.watchQueries
 	bg.Output.SetWatchOutputHook(b.startup.ctx, func(ctx context.Context, sessionID, handle string) {
+		queries.CommandChanged(sessionID)
 		watchStore.RecordOrHold(ctx, watch.Happening{Key: "output:" + sessionID + ":" + handle, Session: sessionID, Record: func(ctx context.Context) error {
 			return watchStore.NotifyProcessOutput(ctx, sessionID, handle)
 		}})

@@ -60,7 +60,7 @@ func (p *Queries) Committed(commit workspace.Commit) {
 	p.Wake()
 }
 
-// Noticed notes a change to followed files. It never waits, because every
+// Noticed notes a change to a store in memory or to followed files. It never waits, because every
 // notice passes through its caller.
 func (p *Queries) Noticed(parts []observedStore) {
 	p.mu.Lock()

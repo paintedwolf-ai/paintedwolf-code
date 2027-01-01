@@ -249,6 +249,15 @@ relations:
       - { field: command.commandOutputResult.exec_failure, column: failure }
       - { field: hostcmd.ExecFailure.kind, column: reason }
       - { field: hostcmd.ExecFailure.detail, column: failure }
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: main, table: process_runs, contract: transactional }
+        - { store: process_registry, contract: snapshot }
+        - { store: clock, contract: clock, clock_column: quiet_ms }
+      keys:
+        - { columns: [id], stability: stable, disclosure: retained }
   output:
     database: records
     kind: session
@@ -258,6 +267,7 @@ relations:
     persistable: false
     completeness: retained_body
     subject: commands
+    reads_from: seq
     fields:
       - { field: command.commandOutput.handle, column: task_id }
       - { field: command.commandOutput.cursor, drop: paging }
@@ -266,6 +276,13 @@ relations:
       - { field: command.commandOutput.truncated, drop: derived }
       - { field: bgprocess.OutputChunk.cursor, column: offset }
       - { field: bgprocess.OutputChunk.stream, drop: unhomed }
+    watch:
+      kind: occurrence
+      revision_scope: session
+      occurrence_key: seq
+      epoch: epoch
+      revision_inputs:
+        - { store: process_registry, contract: snapshot }
   network:
     database: records
     kind: session
@@ -1197,7 +1214,7 @@ relations:
       kind: state
       revision_scope: session
       revision_inputs:
-        - { store: process_registry, contract: observed }
+        - { store: process_registry, contract: snapshot }
       keys:
         - { columns: [rerun_key], stability: stable, disclosure: retained }
   endpoint_readiness:

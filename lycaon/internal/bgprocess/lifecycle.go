@@ -84,6 +84,7 @@ func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 	if emitStart && publishProject != nil {
 		publishProject(ctx, startEv)
 	}
+	r.notifyWatchOutput(ctx, proc.SessionID, proc.Handle)
 	if running {
 		r.sweeper.onJobStarted() //nolint:contextcheck // The sweeper loop outlives this call and holds its own context.
 	}

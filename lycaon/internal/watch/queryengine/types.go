@@ -218,6 +218,8 @@ type EvalSnapshot struct {
 	// RowsHold says that each row is one of the whole answer, also when the
 	// snapshot is not complete.
 	RowsHold bool
+	// Final says that the statement can never have other rows than these.
+	Final bool
 	// Gaps say why the snapshot is not complete.
 	Gaps                  []Gap
 	Position              PositionVector
