@@ -50,6 +50,11 @@
 #               values and referenced row, settle point
 #               (commit | invocation_end), qualified Go service function and
 #               effect class (host_state | workspace | egress | credential)
+#               An operation names the released tools it stands for in released_tools.
+#               A call of one is refused with the statement that does the same:
+#               each argument is the column of its name, or released_calls says
+#               where the values are (set, columns, where; each for one row per
+#               element of an argument).
 # Every entry states either fields or reader.
 
 outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
@@ -543,6 +548,8 @@ relations:
           stable_key: [worker_id]
           permanent_rows: true
           released_tools: [worker_cancel]
+          released_calls:
+            worker_cancel: { set: { stop: requested }, columns: { stop_reason: reason }, where: { name: worker } }
         - id: workers.results_ahead
           owner:
             - role: coordinator_workers
@@ -640,6 +647,8 @@ relations:
           stable_key: [path, task_id]
           key_at_commit: true
           released_tools: [handoff_reserve, handoff_init]
+          released_calls:
+            handoff_reserve: { each: paths, columns: { path: paths } }
         - id: path_reservations.release
           owner:
             - role: worker_leg
@@ -649,6 +658,8 @@ relations:
           effect: host_state
           stable_key: [path, task_id]
           released_tools: [handoff_release, handoff_release_all]
+          released_calls:
+            handoff_release: { each: paths, where: { path: paths } }
   overlay_paths:
     database: records
     kind: coordination

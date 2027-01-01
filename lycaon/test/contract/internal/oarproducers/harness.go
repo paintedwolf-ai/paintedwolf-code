@@ -781,6 +781,10 @@ func buildToolNotOfferedVariants(base map[string]any) []rejectVariant {
 	return []rejectVariant{
 		mk(map[string]any{"tool_retired_to_command": true, "tool_command_forms": []string{"cat"}, "tool_loadable": false}),
 		mk(map[string]any{"tool_retired_to_command": true, "tool_command_forms": []string{}, "tool_loadable": false}),
+		mk(map[string]any{"tool_retired_to_records": true, "tool_record_command": "sqlite3 \"$db/records.db\" <<'SQL'\nUPDATE workers SET stop = 'requested'\nWHERE name = 'w';\nSQL"}),
+		mk(map[string]any{"tool_retired_to_records": true, "tool_record_command": "sqlite3 \"$db/records.db\" <<'SQL'\nUPDATE workers SET stop = 'requested'\nWHERE name = 'w';\nSQL", "tool_record_unplaced": []string{"force"}}),
+		mk(map[string]any{"tool_retired_to_records": true, "tool_record_schema": "sqlite3 \"$db/records.db\" '.schema workers'"}),
+		mk(map[string]any{"tool_retired_to_records": true}),
 		mk(map[string]any{"tool_retired_to_command": false, "tool_retired_to_content": false, "tool_loadable": true}),
 		mk(map[string]any{"tool_retired_to_command": false, "tool_retired_to_content": false, "tool_loadable": false, "tool_discovery_status": "mcp_disabled", "tool_discovery_available": false}),
 		mk(map[string]any{"tool_retired_to_command": false, "tool_retired_to_content": false, "tool_loadable": false, "tool_discovery_status": "", "tool_discovery_available": true}),
