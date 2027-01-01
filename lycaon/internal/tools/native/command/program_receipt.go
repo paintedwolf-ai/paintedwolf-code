@@ -408,6 +408,19 @@ func populateOutcomeStreams(out *ProgramOutcome, staged screenedProgramOutputs) 
 	}
 }
 
+// loss says how much of the program's output the receipt lacks.
+func (o ProgramOutcome) loss() api.ResultLoss {
+	if o.OutputLimit != nil {
+		return api.ResultWithheld
+	}
+	for _, window := range o.Outputs {
+		if window.Truncated || !window.Complete {
+			return api.ResultCut
+		}
+	}
+	return api.ResultWhole
+}
+
 // reWindowProgramStream derives a tighter window directly from the already
 // retained output.sample without rereading the spill, clamping budget >= 1 so
 // InlineBudgetBytes always satisfies delivery window validation.

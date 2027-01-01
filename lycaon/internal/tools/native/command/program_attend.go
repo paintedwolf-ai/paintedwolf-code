@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/personwait"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -107,14 +108,16 @@ type programEnding struct {
 	shown      []api.ShownEnd
 }
 
-// shownEnds names the finished work whose end the program's result shows. It
-// stays owed until a message with the result is stored, so a program without a
+// shownEnds names the finished work whose end the program's result shows, after
+// what the program cut or withheld of its own output. It stays owed until a message with the result is stored, so a program without a
 // result, or a result that is never stored, loses nothing.
 func (e *programEnding) shownEnds(run *programRun) []api.ShownEnd {
 	if _, err := e.content(); err != nil {
 		return nil
 	}
-	e.shownOnce.Do(func() { e.shown = run.tc.Effects.Out.TakeShownEnds() })
+	e.shownOnce.Do(func() {
+		e.shown = owedresults.StillShown(run.tc.Effects.Out.TakeShownEnds(), e.settlement.outcome.loss())
+	})
 	return e.shown
 }
 

@@ -98,9 +98,19 @@ func TestEveryScanToolNamesTheEndsItShows(t *testing.T) {
 			if ended {
 				testutil.FailErr(t, tool.Name, err)
 			}
-			if named := slices.Contains(out.ShownEnds, owedresults.KindScan.End(call.reads)); named != ended {
+			if named := slices.ContainsFunc(out.ShownEnds, func(end api.ShownEnd) bool {
+				return end.Kind == string(owedresults.KindScan) && end.SourceID == call.reads
+			}); named != ended {
 				t.Errorf("%s names the end of the scan: %t, ended: %t", tool.Name, named, ended)
 			}
+		}
+	}
+	// A cut list can lose the scan's id; a value of its own stays.
+	for view, lasts := range map[string]bool{"findings": true, "groups": false, "coverage": false} {
+		_, out, err := run("scan_query", map[string]any{"scan_ids": []any{scan}, "view": view})
+		testutil.FailErr(t, "query the "+view, err)
+		if len(out.ShownEnds) != 1 || len(owedresults.StillShown(out.ShownEnds, api.ResultCut)) == 1 != lasts {
+			t.Errorf("the %s view shows %+v, lasting: %t", view, out.ShownEnds, lasts)
 		}
 	}
 }
