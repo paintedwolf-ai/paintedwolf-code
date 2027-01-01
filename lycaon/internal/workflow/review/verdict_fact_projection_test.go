@@ -15,8 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func newReviewFactEvaluationPlane(t *testing.T) (*oar.GuardPipeline, toolfeedback.BlockPlane) {
@@ -94,11 +94,9 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 				"ungrounded_sample": sc.ungroundedSample,
 				"observed_handles":  sc.observedHandles,
 			}
-			out := &tools.ToolInvocationOut{}
-			_, rawErr := rejectSubmitVerdict(
-				tools.ToolContext{Effects: tools.InvocationEffects{Out: out}},
-				policycode.SubmitVerdictInvalid,
-				"review-phase",
+			rawErr := refuseVerdict(
+			&api.WorkflowRun{CurrentPhase: "review-phase"},
+			policycode.SubmitVerdictInvalid,
 				details,
 			)
 			reject := toolrejection.AsToolReject(rawErr)
@@ -158,24 +156,22 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 	}
 
 	t.Run("rejects_mismatched_review_detail_type", func(t *testing.T) {
-		_, err := rejectSubmitVerdict(
-			tools.ToolContext{},
+		err := refuseVerdict(
+			&api.WorkflowRun{CurrentPhase: "review-phase"},
 			policycode.SubmitVerdictInvalid,
-			"review-phase",
 			map[string]any{"attempt": "not-an-int"},
 		)
 		if err == nil {
-			t.Fatal("rejectSubmitVerdict accepted string attempt, want error")
+			t.Fatal("refuseVerdict accepted string attempt, want error")
 		}
 		if reject := toolrejection.AsToolReject(err); reject != nil {
 			t.Fatalf("mismatched detail type must not produce a ToolReject carrier, got %+v (authenticated=%v)", reject, reject.ReviewDetails.Authenticated())
 		}
 
 		// Positive control: the same call with an int attempt produces an authenticated ToolReject.
-		_, okErr := rejectSubmitVerdict(
-			tools.ToolContext{},
+		okErr := refuseVerdict(
+			&api.WorkflowRun{CurrentPhase: "review-phase"},
 			policycode.SubmitVerdictInvalid,
-			"review-phase",
 			map[string]any{"attempt": 2},
 		)
 		reject := toolrejection.AsToolReject(okErr)
