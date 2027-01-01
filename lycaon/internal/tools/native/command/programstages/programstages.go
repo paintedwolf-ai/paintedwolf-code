@@ -3,6 +3,7 @@ package programstages
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 	"sync"
 
@@ -181,20 +182,30 @@ func (t *Tracker) lookSoon(ctx context.Context) {
 }
 
 // Look asks the system on which approved ports the running stages listen now.
+// Where it cannot tell, what was last seen stays, and nothing is signaled.
 func (t *Tracker) Look(ctx context.Context) {
 	t.oneLook.Lock()
 	defer t.oneLook.Unlock()
 	t.mu.Lock()
 	stages := slices.Clone(t.held)
 	t.mu.Unlock()
+	complete := true
 	for _, held := range stages {
 		if !held.mayListen() {
 			continue
 		}
-		listening := held.stage.Lease.Listening(ctx)
+		listening, err := held.stage.Lease.Listening(ctx)
+		if err != nil {
+			slog.DebugContext(ctx, "look for listeners", "error", err)
+			complete = false
+			continue
+		}
 		t.mu.Lock()
 		held.listening = listening
 		t.mu.Unlock()
+	}
+	if !complete {
+		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()

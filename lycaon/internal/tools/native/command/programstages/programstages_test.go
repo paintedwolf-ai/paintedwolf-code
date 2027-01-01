@@ -2,7 +2,9 @@ package programstages
 
 import (
 	"context"
+	"errors"
 	"io"
+	"slices"
 	"sync"
 	"testing"
 
@@ -23,10 +25,10 @@ func (l *stageLease) Refusals() confine.SandboxRefusals {
 	return confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: append([]confine.SandboxRefusal(nil), l.refusals...)}
 }
 
-func (l *stageLease) ObservedHosts() []confine.EgressHost { return nil }
-func (l *stageLease) OnListening(func()) bool             { return true }
-func (l *stageLease) Listening(context.Context) []uint16  { return nil }
-func (l *stageLease) HostsOmitted() int                   { return 0 }
+func (l *stageLease) ObservedHosts() []confine.EgressHost         { return nil }
+func (l *stageLease) OnListening(func()) bool                     { return true }
+func (l *stageLease) Listening(context.Context) ([]uint16, error) { return nil, nil }
+func (l *stageLease) HostsOmitted() int                           { return 0 }
 
 func (l *stageLease) LineageID() string { return "" }
 
@@ -205,10 +207,11 @@ func TestAParkedProgramSignalsWhenItGoesOnAfterAFailure(t *testing.T) {
 // serverLease is the sandbox of a stage whose open ports the test sets.
 type serverLease struct {
 	stageLease
-	open []uint16
+	open   []uint16
+	failed error
 }
 
-func (l *serverLease) Listening(context.Context) []uint16 { return l.open }
+func (l *serverLease) Listening(context.Context) ([]uint16, error) { return l.open, l.failed }
 
 // A program is a server while its running stages together listen on every port
 // that their grants name, and its hand-over is signaled whichever change
@@ -263,6 +266,33 @@ func TestAProgramListensWhileItsStagesHoldEveryNamedPort(t *testing.T) {
 				t.Fatalf("listens %t, signaled %t, want %t", got, signaled, tc.want)
 			}
 		})
+	}
+}
+
+// A look that fails is no sight of a server that listens on nothing. It keeps
+// what was seen and brings no news, so it cannot wake the one who looked.
+func TestAFailedLookKeepsWhatWasSeen(t *testing.T) {
+	tracker := New()
+	lease := &serverLease{open: []uint16{1}}
+	stage := confinedStage(lease)
+	stage.Report.ListenPorts = []uint16{1}
+	Attach(WithTracker(t.Context(), tracker), stage)
+	tracker.Look(t.Context())
+	<-tracker.Ready()
+	lease.open, lease.failed = nil, context.Canceled
+	tracker.Look(t.Context())
+	select {
+	case <-tracker.Ready():
+		t.Fatal("a failed look signaled the hand-over again")
+	default:
+	}
+	var told []uint16
+	_, err := tracker.Bind(func(history bgprocess.ProgramHistory, _ confine.SandboxRefusals) (string, error) {
+		told = history.Listening
+		return "", context.Canceled
+	}, nil)
+	if !errors.Is(err, context.Canceled) || !slices.Equal(told, []uint16{1}) {
+		t.Fatalf("the program's job was told of ports %v (%v), want 1", told, err)
 	}
 }
 
