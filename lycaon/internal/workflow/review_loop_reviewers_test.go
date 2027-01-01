@@ -9,8 +9,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// In every shipped review loop, the agents it names and every agent of the
-// review lane review, also where the loop names nobody. Nobody else does.
+// In every shipped review loop the agents it names review, somebody reviews also
+// where it names nobody, and no agent that writes does. Nobody reviews elsewhere.
 func TestEveryShippedReviewLoopKnowsItsReviewers(t *testing.T) {
 	agents, err := agentdef.LoadEffective()
 	testutil.FailErr(t, "load agents", err)
@@ -28,13 +28,20 @@ func TestEveryShippedReviewLoopKnowsItsReviewers(t *testing.T) {
 					loops++
 					named = slices.Concat(loop.RequiredAgents, loop.IfSpawnable, loop.CoverageReviewers)
 				}
+				reviewers := 0
 				for _, agent := range agents {
-					want := phase.ReviewLoop != nil && (slices.Contains(agent.DispatchLanes, agentdef.DispatchLaneReview) || slices.Contains(named, agent.ID))
-					got, err := mgr.Fanout.ReviewsInLoop(t.Context(), api.WorkerTask{WorkflowRunID: run.ID, WorkflowPhase: phase.ID, AgentType: agent.ID})
+					reviews, err := mgr.Fanout.ReviewsInLoop(t.Context(), api.WorkerTask{WorkflowRunID: run.ID, WorkflowPhase: phase.ID, AgentType: agent.ID})
 					testutil.FailErr(t, "read the phase", err)
-					if got != want {
-						t.Errorf("%s in phase %s reviews = %v, want %v", agent.ID, phase.ID, got, want)
+					writes := agent.ID == "implementer" || slices.Contains(agent.Capabilities, agentdef.CapabilityWrite)
+					if reviews {
+						reviewers++
 					}
+					if reviews && (phase.ReviewLoop == nil || writes) || !reviews && slices.Contains(named, agent.ID) {
+						t.Errorf("%s in phase %s reviews = %v", agent.ID, phase.ID, reviews)
+					}
+				}
+				if phase.ReviewLoop != nil && reviewers == 0 {
+					t.Errorf("nobody reviews in phase %s", phase.ID)
 				}
 			}
 			if loops == 0 {

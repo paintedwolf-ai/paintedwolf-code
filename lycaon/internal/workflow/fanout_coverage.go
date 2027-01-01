@@ -101,7 +101,8 @@ func (m *Fanout) BindWorkflowTask(ctx context.Context, tctx tools.ToolContext, w
 }
 
 // ReviewsInLoop reports whether the task's agent is a reviewer in a review
-// phase. A loop can leave its reviewers unnamed, so the agent's lane counts too.
+// phase. A loop can leave its reviewers unnamed, so what the agent can do counts
+// too.
 func (m *Fanout) ReviewsInLoop(ctx context.Context, task api.WorkerTask) (bool, error) {
 	if task.WorkflowRunID == "" {
 		return false, nil
@@ -115,7 +116,7 @@ func (m *Fanout) ReviewsInLoop(ctx context.Context, task api.WorkerTask) (bool, 
 		return false, nil
 	}
 	loop := phase.ReviewLoop
-	return slices.Contains(agentdef.LanesFor(task.AgentType), agentdef.DispatchLaneReview) ||
+	return agentdef.DeclaresAny(task.AgentType, agentdef.CapabilityReview, agentdef.CapabilityPlanReview, agentdef.CapabilitySecurity) ||
 		slices.Contains(runstate.DedupeReviewAgents(loop.RequiredAgents, loop.IfSpawnable, loop.CoverageReviewers), task.AgentType), nil
 }
 
