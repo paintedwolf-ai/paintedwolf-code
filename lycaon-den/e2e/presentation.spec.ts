@@ -1,5 +1,6 @@
 import { expect } from "@playwright/test";
-import { bootstrapChatSession, openNewChatSession, webE2e } from "./helpers.ts";
+import type { SecurityOverview } from "../src/api/types.ts";
+import { apiJson, bootstrapChatSession, openNewChatSession, webE2e } from "./helpers.ts";
 import { animationsFinished, boxSettled } from "./fixtures/settle.ts";
 
 webE2e.describe("presentation stability", () => {
@@ -99,7 +100,13 @@ webE2e.describe("presentation stability", () => {
   for (const mode of ["inline", "split"] as const) {
     webE2e(`keeps Files and the sidebar stable through cold Security preparation in ${mode} view`, async ({ page }) => {
       await page.setViewportSize({ width: 1500, height: 900 });
-      await bootstrapChatSession(page);
+      const project = await bootstrapChatSession(page);
+      // The scan of a new project announces progress, for which the pane rightly reads again.
+      await expect.poll(async () => {
+        const { running, scanners } = await apiJson<SecurityOverview>(page.request, "GET", `/v1/projects/${project.id}/security`);
+        return running == null && !scanners.some((scanner) => scanner.running) &&
+          scanners.some((scanner) => scanner.last_completed_at);
+      }, { timeout: 60_000 }).toBeTruthy();
       const nav = page.getByTestId("focused-project-nav");
       let releaseIndex!: () => void;
       const indexHeld = new Promise<void>((resolve) => { releaseIndex = resolve; });

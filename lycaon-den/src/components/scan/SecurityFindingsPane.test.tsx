@@ -864,9 +864,8 @@ describe("SecurityFindingsPane", () => {
         }}
       />
     ));
-    await screen.findByTestId("scans-coverage-chip");
     const reads = () => [client.listCodeScans, client.getProjectSecurity, client.queryProjectFindings].map((read) => read.mock.calls.length);
-    expect(reads()).toEqual([1, 1, 1]);
+    await waitFor(() => expect(reads()).toEqual([1, 1, 1]));
 
     for (const listener of listeners) listener({ ...reported, scan_id: "scan-2" });
     await waitFor(() => expect(reads()).toEqual([2, 2, 2]));
