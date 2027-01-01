@@ -11198,7 +11198,7 @@ export interface components {
          * @description What qualifies a worker's state.
          * @enum {string}
          */
-        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "run_paused" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "instructions_unreadable" | "withdrawn" | "session_unusable";
+        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "run_paused" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "instructions_unreadable" | "result_unreadable" | "withdrawn" | "session_unusable";
         /**
          * @description What became of a worker's latest result. undone is a landing whose files
          *     a rewind took back.
