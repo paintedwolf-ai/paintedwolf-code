@@ -79,8 +79,7 @@ func ReviewRuledChanges(ctx context.Context, tc tools.ToolContext, memory *toolc
 				// The step that takes the folder is reviewed as a change of the
 				// folder, so this card names it with its files.
 				err = r.take(ctx, change.From.Abs, change.To, info)
-			}
-			if err == nil && r.steers && !named {
+			} else if err == nil && r.steers && !named {
 				// The step that moves the folder shows it with these files, and
 				// this answer has to hold for both.
 				err = r.show(ctx, change.From.Abs, change.To, info)
