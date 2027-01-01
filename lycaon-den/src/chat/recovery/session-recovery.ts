@@ -5,6 +5,7 @@ import type {
 } from "../../../shared/app-state-types.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { Message, Project, RewindSessionResponse } from "../../api/types.ts";
+import { refreshSessionSnapshot } from "../../api/session-snapshot-refresh.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import {
   flushAppState,
@@ -561,6 +562,9 @@ export async function completeCommittedRewind(
     } catch {
       transcriptRefreshed = false;
     }
+    // The removed turn takes its outcome with it. Without this read the notice
+    // stays until the chat is read again.
+    await refreshSessionSnapshot(deps.appStore, deps.client, destination.sessionId).catch(() => undefined);
   }
 
   if (deps.shouldApply && !deps.shouldApply()) return prior;

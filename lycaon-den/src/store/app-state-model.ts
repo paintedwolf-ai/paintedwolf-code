@@ -18,6 +18,7 @@ export type SessionStatePatch = Pick<SessionEvent, "id" | "status"> &
       | "title"
       | "last_message"
       | "host_error"
+      | "idle_disposition"
       | "untrusted_content"
       | "current_turn"
       | "ui"

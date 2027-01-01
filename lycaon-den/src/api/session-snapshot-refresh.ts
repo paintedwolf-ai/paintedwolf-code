@@ -112,7 +112,8 @@ export async function refreshSessionSnapshot(
     if (read.isCurrent() && shouldApply()) {
       read.markApplied();
       applyCachedSessionMode(sessionId, session);
-      appStore.actions.mergeSession(session);
+      // A chat read whole states an absent outcome too.
+      appStore.actions.mergeSession({ ...session, idle_disposition: session.idle_disposition });
     }
   } finally {
     read.finish();
