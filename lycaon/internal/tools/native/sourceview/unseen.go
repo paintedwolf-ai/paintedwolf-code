@@ -234,6 +234,9 @@ func (c *UnseenChange) readByProgram(ctx context.Context) bool {
 		c.replaced.Document != nil && evidence.ProgramHasRead(ctx, c.rootID, c.rel, digestOf([]byte(c.replaced.Document.Text)))
 }
 
+// Path is the absolute path of the file.
+func (c *UnseenChange) Path() string { return c.replaced.Abs }
+
 // certain reports whether somebody other than the session made a change.
 func (c *UnseenChange) certain() bool { return c.person || c.outside || len(c.agents) > 0 }
 
@@ -271,14 +274,15 @@ func digestOf(content []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// wroteWhole reports whether the session itself wrote all of the content.
+// wroteWhole reports whether the session itself wrote all of the content. What
+// its Git command replaced is in a commit, or was checked then.
 func wroteWhole(version sourceledger.Version, session string) bool {
 	for _, author := range versionAuthors(version, session) {
 		if author.class != sourceledger.ActorYou {
 			return false
 		}
 	}
-	return version.Cause == sourceledger.CauseAgentReplacement ||
+	return version.Cause == sourceledger.CauseAgentReplacement || version.Cause == sourceledger.CauseGitOperation ||
 		version.Op == api.SourceChangeOpCreate || version.Op == api.SourceChangeOpDelete
 }
 
