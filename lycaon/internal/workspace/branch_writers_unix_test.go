@@ -51,10 +51,13 @@ func TestNobodyWaitsForAnotherFoldersPrograms(t *testing.T) {
 		for name, other := range map[string]func(t *testing.T, state, used, another string){
 			"a command starts in another folder":  func(t *testing.T, _, _, another string) { recordCommand(t, another) },
 			"a command starts in the same folder": func(t *testing.T, _, used, _ string) { recordCommand(t, used) },
-			"somebody needs the device": func(_ *testing.T, state, _, _ string) {
-				device := bloblifecycle.ForDevice(state)
-				device.Lock()
-				defer device.Unlock()
+			"stored bodies are reclaimed": func(t *testing.T, state, _, _ string) {
+				release, ok := bloblifecycle.TryReclaim(state)
+				if !ok {
+					t.Error("the device is taken")
+					return
+				}
+				release()
 			},
 		} {
 			t.Run(end+"/"+name, func(t *testing.T) {

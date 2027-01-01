@@ -13,7 +13,7 @@ func TestManagedRemovalWaitsForCaptureAndRejectsOutsidePaths(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "projects", "deleted")
 	testutil.FailErr(t, "create managed tree", os.MkdirAll(target, 0o700))
-	folders := &ForDevice(root).Folders
+	folders := Folders(root)
 	folders.RLock()
 	released := false
 	releaseOnce := func() {
@@ -50,7 +50,7 @@ func TestManagedRemovalWaitsForCaptureAndRejectsOutsidePaths(t *testing.T) {
 	}
 	_, err := os.Stat(target)
 	testutil.FailErr(t, "captured directory remains", err)
-	if publication := ForDevice(root); publication.TryRLock() {
+	if publication := &forDevice(root).bodies; publication.TryRLock() {
 		publication.RUnlock()
 	} else {
 		t.Fatal("a waiting removal keeps a publication out")

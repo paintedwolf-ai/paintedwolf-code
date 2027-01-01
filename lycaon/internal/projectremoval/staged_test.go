@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -258,57 +257,4 @@ func TestEmptyFolderLeftByADeletionIsFinished(t *testing.T) {
 			}
 		})
 	}
-}
-
-// Chats publish what they save under the same device while a project's files wait to be
-// deleted, for a backup that may take long, and while they are deleted.
-func TestProjectRemovalKeepsNoPublicationWaiting(t *testing.T) {
-	o, reg, id := fixture(t)
-	managed := ManagedFiles{DataDir: t.TempDir(), Projects: reg}
-	original := project.HostDataDir(managed.DataDir, id)
-	writeWork(t, original)
-	operation := interruptRemoval(t, o, managed, reg.rows[id])
-	delete(reg.rows, id)
-	device := bloblifecycle.ForDevice(managed.DataDir)
-	requireFree := func(when string) {
-		t.Helper()
-		if !device.TryRLock() {
-			t.Fatalf("a publication waits %s", when)
-		}
-		device.RUnlock()
-	}
-	managed.Projects = heldRegistry{registry: reg, during: func() { requireFree("while the files are removed") }}
-
-	device.Folders.RLock()
-	done := make(chan error, 1)
-	go func() {
-		state, err := managed.Remove(t.Context(), id, operation, true)
-		if err == nil && state != wire.ManagedFilesStateRemoved {
-			err = fmt.Errorf("files are %s", state)
-		}
-		done <- err
-	}()
-	testutil.WaitFor(t, "the removal to wait for the backup", func() bool {
-		if !device.Folders.TryRLock() {
-			return true
-		}
-		device.Folders.RUnlock()
-		return false
-	})
-	requireFree("while the removal waits for a backup")
-	requireWork(t, original)
-	device.Folders.RUnlock()
-	testutil.FailErr(t, "remove", testutil.Receive(t, "the removal", done))
-	requireGone(t, original)
-}
-
-// heldRegistry observes the moment at which a removal asks who uses a folder.
-type heldRegistry struct {
-	*registry
-	during func()
-}
-
-func (r heldRegistry) HoldRoots(ctx context.Context, fn func([]string) error) error {
-	r.during()
-	return r.registry.HoldRoots(ctx, fn)
 }

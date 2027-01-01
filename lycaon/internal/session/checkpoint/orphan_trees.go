@@ -55,7 +55,7 @@ func ReconcileRoots(ctx context.Context, stateRoot string, projects project.Root
 // setOrphansAside renames the orphan trees while no root can be attached. A project
 // that attaches one of these folders next starts a new tree.
 func setOrphansAside(ctx context.Context, stateRoot, root string, projects project.RootHolder, live attachedTrees) ([]string, error) {
-	folders := &bloblifecycle.ForDevice(stateRoot).Folders
+	folders := bloblifecycle.Folders(stateRoot)
 	folders.Lock()
 	defer folders.Unlock()
 	var aside []string

@@ -32,11 +32,11 @@ func (c *orphanCursor) close() {
 }
 
 func (c *orphanCursor) batch(ctx context.Context, deps GCDeps) error {
-	lifecycle := bloblifecycle.ForDevice(deps.DataDir)
-	if !lifecycle.TryLock() {
+	release, ok := bloblifecycle.TryReclaim(deps.DataDir)
+	if !ok {
 		return nil
 	}
-	defer lifecycle.Unlock()
+	defer release()
 	if err := deps.Guard.Verify(); err != nil {
 		return err
 	}

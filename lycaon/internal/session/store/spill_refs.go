@@ -118,14 +118,14 @@ func spillPathsForMessage(msg api.Message) []string {
 }
 
 func reclaimUnreferencedSpills(ctx context.Context, s *sqlCore, refs []messageSpillRef) {
-	lifecycle := bloblifecycle.ForDevice(s.dataDir)
-	if !lifecycle.TryLock() {
+	release, ok := bloblifecycle.TryReclaim(s.dataDir)
+	if !ok {
 		for _, ref := range refs {
 			s.spillReconciled.Delete(ref.ProjectID)
 		}
 		return
 	}
-	defer lifecycle.Unlock()
+	defer release()
 	cutoff := time.Now().Add(-spillReclaimGrace)
 	for _, ref := range refs {
 		count, err := s.queries.CountMessageSpillRefsByPath(ctx, db.CountMessageSpillRefsByPathParams{

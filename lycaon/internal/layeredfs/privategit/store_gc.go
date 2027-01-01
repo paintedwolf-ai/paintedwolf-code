@@ -72,14 +72,17 @@ func (s *RetainedObjectStore) HasObject(oid string) bool {
 }
 
 // CollectGarbage removes unreferenced loose objects and packfiles from the retained store
-// while preserving every object and pack reachable from any active lease.
+// while preserving every object and pack reachable from any active lease. While something publishes
+// it removes nothing.
 func (s *RetainedObjectStore) CollectGarbage(ctx context.Context) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	lifecycle := bloblifecycle.ForDevice(storeLifecycleDataDir(s.rootDir))
-	lifecycle.Lock()
-	defer lifecycle.Unlock()
+	release, ok := bloblifecycle.TryReclaim(storeLifecycleDataDir(s.rootDir))
+	if !ok {
+		return 0, nil
+	}
+	defer release()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 

@@ -379,9 +379,7 @@ func recordBranchCheckpoint(dir *os.Root, stateRoot string, store *checkpoint.St
 	if err != nil {
 		return err
 	}
-	lifecycle := bloblifecycle.ForDevice(stateRoot)
-	lifecycle.RLock()
-	defer lifecycle.RUnlock()
+	defer bloblifecycle.AcquirePublication(stateRoot)()
 	meta, err := loadHeldMeta(dir)
 	if err != nil {
 		return err

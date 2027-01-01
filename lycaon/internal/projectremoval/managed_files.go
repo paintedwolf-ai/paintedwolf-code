@@ -64,9 +64,9 @@ func (m ManagedFiles) Prepare(ctx context.Context, row *project.Project, operati
 		return err
 	}
 	base := filepath.Dir(filepath.Dir(original))
-	lock := &bloblifecycle.ForDevice(base).Folders
-	lock.Lock()
-	defer lock.Unlock()
+	folders := bloblifecycle.Folders(base)
+	folders.Lock()
+	defer folders.Unlock()
 	proof, err := json.Marshal(proveRemoval(ctx, base, row))
 	if err != nil {
 		return err
@@ -186,9 +186,9 @@ func (m ManagedFiles) Remove(ctx context.Context, projectID, operationID string,
 		return wire.ManagedFilesStatePending, err
 	}
 	defer func() { _ = root.Close() }()
-	lock := &bloblifecycle.ForDevice(base).Folders
-	lock.Lock()
-	defer lock.Unlock()
+	folders := bloblifecycle.Folders(base)
+	folders.Lock()
+	defer folders.Unlock()
 	proof, err := readProof(proofPath(staged), projectID)
 	if err != nil {
 		return wire.ManagedFilesStatePending, err

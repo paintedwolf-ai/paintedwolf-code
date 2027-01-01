@@ -19,7 +19,7 @@ func RemoveTree(dataDir, path string) error {
 	if err != nil || rel == "." || !filepath.IsLocal(rel) {
 		return fmt.Errorf("managed cleanup path is outside the data directory")
 	}
-	folders := &ForDevice(dataDir).Folders
+	folders := Folders(dataDir)
 	folders.Lock()
 	defer folders.Unlock()
 
