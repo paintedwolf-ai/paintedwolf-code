@@ -267,6 +267,26 @@ func activeWorkflowFrames() []inject.CoordinatorTurnFrame {
 			},
 		},
 		{
+			RunContext: api.CoordinatorRunContext{WorkflowID: "implement", CurrentPhase: "work"},
+			Runtime: inject.WorkflowRuntimeSnapshot{
+				Phases: []inject.WorkflowPhaseRow{
+					{ID: "work", Next: "work", CompleteWhen: "gates_satisfied", Gates: []inject.WorkflowGateState{{ID: "worker_cycle_ready", Dormant: true}}},
+					{ID: "done", Terminal: true},
+				},
+				PhaseExit: &inject.PhaseExitView{Kind: "proof", AdvancesOnGates: true, Repeats: true, DormantGates: []string{"worker_cycle_ready"}},
+			},
+		},
+		{
+			RunContext: api.CoordinatorRunContext{WorkflowID: "implement", CurrentPhase: "work"},
+			Runtime: inject.WorkflowRuntimeSnapshot{
+				Phases: []inject.WorkflowPhaseRow{
+					{ID: "work", Next: "done", CompleteWhen: "gates_satisfied", Gates: []inject.WorkflowGateState{{ID: "worker_cycle_ready", Dormant: true}}},
+					{ID: "done", Terminal: true},
+				},
+				PhaseExit: &inject.PhaseExitView{Kind: "proof", AdvancesOnGates: true, Repeats: false, DormantGates: []string{"worker_cycle_ready"}},
+			},
+		},
+		{
 			RunContext: api.CoordinatorRunContext{WorkflowID: "simple", CurrentPhase: "work"},
 			Runtime: inject.WorkflowRuntimeSnapshot{
 				Phases:    []inject.WorkflowPhaseRow{{ID: "work", CompleteWhen: "draft ready"}},

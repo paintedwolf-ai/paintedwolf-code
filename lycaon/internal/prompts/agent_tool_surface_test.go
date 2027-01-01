@@ -179,9 +179,8 @@ func TestRequestableToolsCarryTheEngineOptionText(t *testing.T) {
 		Declared:  true,
 	})
 	testutil.FailErr(t, "NewReader", err)
-	vars := reader.Facts()
-	if vars["more_tools_loadable"] != true {
-		t.Fatalf("more_tools_loadable = %+v", vars["more_tools_loadable"])
+	if len(reader.Requestable()) == 0 {
+		t.Fatal("implement has loadable tools, and the reader lists none")
 	}
 	bare, err := prompts.LoadAgentToolSurface("implement", nil, nil, nil, toolProfiles(t))
 	testutil.FailErr(t, "LoadAgentToolSurface without schemas", err)

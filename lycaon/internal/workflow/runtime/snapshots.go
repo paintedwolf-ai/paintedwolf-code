@@ -165,6 +165,9 @@ func (m *Snapshots) Project(
 			}
 		}
 		exit := workflowpresentation.ProjectPhaseExit(manifest, def, currentGates, reviewAgents)
+		if next, ok := manifest.ResolveAdvanceTargetForRun(active, def.ID); ok {
+			exit.Repeats = next == def.ID
+		}
 		snap.PhaseExit = exit.InjectView()
 	}
 	return snap

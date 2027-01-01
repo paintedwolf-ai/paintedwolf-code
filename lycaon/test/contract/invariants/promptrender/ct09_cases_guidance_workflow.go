@@ -57,6 +57,7 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 		indexKnob("report", []string{"report_document_enabled", "report_rating"}, []string{"none", "unrated", "rated"}),
 		indexKnob("advance", []string{"phase_exit.coordinator_advances"}, []string{"host", "coordinator"}),
 		indexKnob("choice", []string{"phase_exit.choice_transitions", "arm.coordinator_may_fire"}, []string{"none", "human", "coordinator"}),
+		indexKnob("repeats", []string{"phase_exit.repeats"}, []string{"no", "yes"}),
 		indexKnob("fanout", []string{"fanout_plan"}, []string{"none", "stamped"}),
 		indexKnob("obligations", []string{"gate_obligations", "o.required", "o.missing"}, []string{"none", "attached"}),
 	}
@@ -86,8 +87,8 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 			case "satisfied":
 				row.Gates = []inject.WorkflowGateState{{ID: "plan_stub_valid", Satisfied: true}}
 			case "dormant":
-				row.Gates = []inject.WorkflowGateState{{ID: "evidence_passed:plan_review", Dormant: true}}
-				exit.DormantGates = []string{"evidence_passed:plan_review"}
+				row.Gates = []inject.WorkflowGateState{{ID: "worker_cycle_ready", Dormant: true}}
+				exit.DormantGates = []string{"worker_cycle_ready"}
 			case "open-two":
 				row.Gates = []inject.WorkflowGateState{{ID: "plan_stub_valid"}, {ID: "hitl_consulted:intake"}}
 				exit.OpenGates = []string{"plan_stub_valid", "hitl_consulted:intake"}
@@ -120,6 +121,9 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 					return guidanceRender{}, nil
 				}
 				runCtx.AdvanceWhenGateMet, exit.CoordinatorAdvances = "coordinator", true
+			}
+			if knobValue[int](knobs, set, "repeats") == 1 {
+				row.Next, exit.Repeats = row.ID, true
 			}
 			if knobValue[int](knobs, set, "complete_when") == 1 {
 				row.CompleteWhen, exit.CompleteWhen = "draft ready", "draft ready"

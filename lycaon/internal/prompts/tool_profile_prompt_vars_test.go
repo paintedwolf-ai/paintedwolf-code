@@ -118,7 +118,7 @@ func TestToolProfileCapabilityVarsImplement(t *testing.T) {
 		t.Fatalf("implement must have command: %#v", vars["profile_has_command"])
 	}
 	// Loadable tools are untaught until they load; the profile says more can load.
-	if vars["profile_has_fetch_url"] != false || vars["more_tools_loadable"] != true {
+	if canRequest, _ := vars["profile_can_request"].(map[string]bool); vars["profile_has_fetch_url"] != false || !canRequest["fetch_url"] {
 		t.Fatalf("implement must leave loadable HTTP tools untaught until loaded: %#v", vars)
 	}
 	if vars["profile_has_managed_secrets"] != false {
@@ -154,7 +154,7 @@ func TestToolProfileCapabilityVarsImplement(t *testing.T) {
 
 func TestToolProfileCapabilityVarsExploreReadonly(t *testing.T) {
 	vars := loadProfileCapabilityVars(t, "explore_readonly")
-	if vars["profile_has_scan_drilldown"] != false || vars["more_tools_loadable"] != true {
+	if canRequest, _ := vars["profile_can_request"].(map[string]bool); vars["profile_has_scan_drilldown"] != false || !canRequest["scan_query"] {
 		t.Fatal("unloaded scan tools stay untaught while the profile says more can load")
 	}
 	if vars["profile_has_write_tools"] != false {
