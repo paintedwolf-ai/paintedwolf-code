@@ -91,9 +91,7 @@ func TestDatabaseRowTokenBudget(t *testing.T) {
 				}
 				row, notice := count(bound)-count(plain), count(boundNotice)-count(plainNotice)
 				t.Logf("mode=%s codec=%s label_bytes=%d row=%d bytes=%d notice=%d", mode, codec, len(label), row, len(bound)-len(plain), notice)
-				// The one row with the code index also carries a query to copy and
-				// what the index answers, which a reader cannot learn elsewhere.
-				if row <= 0 || row > 256 || notice <= 0 || notice > 256 {
+				if row <= 0 || row > 192 || notice <= 0 || notice > 192 {
 					t.Fatalf("database row has %d tokens and notice %d", row, notice)
 				}
 			}
