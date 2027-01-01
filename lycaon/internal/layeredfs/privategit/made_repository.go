@@ -45,7 +45,7 @@ type MadeRepository struct {
 	repo *openedRepo
 	// staged is our copy of a repository that lies in no folder.
 	staged *checkRepo
-	tips   []string
+	named  namedObjects
 	close  func()
 }
 
@@ -62,7 +62,11 @@ func (r *MadeRepository) Retain(ctx context.Context, m *Manager, checkpointID st
 	if r.Unsaved != "" {
 		return nil, nil
 	}
-	reachable, err := r.repo.retain(ctx, m.store, r.tips)
+	tips, err := r.named.tips(ctx, m.store.ObjectsDir())
+	if err != nil {
+		return nil, r.leaveOut(ctx, err)
+	}
+	reachable, err := r.repo.retain(ctx, m.store, tips)
 	if err != nil {
 		return nil, r.leaveOut(ctx, err)
 	}
@@ -96,13 +100,13 @@ type MadeSource struct {
 // MadeRepositories reads the repositories with commits of their own that the worker made in the view's
 // root. A clone without such commits can be cloned again and is not listed. Commits in folders that
 // LeftOut reports are only named, by the folder, because caches can hold many large clones. With refsOnly,
-// objects are not taken.
+// objects are not taken. It starts no process, and needs EstablishRepositories before.
 func (m *Manager) MadeRepositories(ctx context.Context, viewID string, source MadeSource, refsOnly bool) (_ []*MadeRepository, err error) {
 	view := m.viewByID(viewID)
 	if view == nil {
 		return nil, nil
 	}
-	established, err := m.establishedRepositories(ctx, view)
+	established, err := view.readyRepositories()
 	if err != nil {
 		return nil, err
 	}
@@ -152,6 +156,9 @@ func (m *Manager) MadeRepositories(ctx context.Context, viewID string, source Ma
 // hold, or that no checkpoint can hold while named does not know of it. saved finds the state an earlier
 // checkpoint has of the repository in a folder.
 func (m *Manager) MadeRepositoryChanged(ctx context.Context, viewID string, source MadeSource, saved func(rel string) (RepositoryState, bool), named func(rel string, reason UnsavedReason) bool) (bool, error) {
+	if err := m.EstablishRepositories(ctx, viewID); err != nil {
+		return false, err
+	}
 	made, err := m.MadeRepositories(ctx, viewID, source, true)
 	if err != nil {
 		return false, err
@@ -280,7 +287,7 @@ func (r *madeReader) read(ctx context.Context, rel string) (*MadeRepository, err
 	if err := r.takeObjects(ctx, made.staged, gitDir); err != nil {
 		return made, r.giveUp(ctx, made, err)
 	}
-	if _, made.tips, err = made.repo.checkpointState(ctx, r.m.store.ObjectsDir()); err != nil {
+	if _, made.named, err = made.repo.checkpointState(); err != nil {
 		return made, r.giveUp(ctx, made, err)
 	}
 	return made, nil
