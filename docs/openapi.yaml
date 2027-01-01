@@ -36052,6 +36052,7 @@ components:
         - command
         - terminal
         - file
+        - comparison
     ApprovalSecretDestinationKind:
       type: string
       enum:
@@ -36059,8 +36060,9 @@ components:
         - service
         - process
         - file
+        - comparison
       description: |
-        Who receives the value. `model_provider` is the configured AI provider and the model reads the send; `service` is an external destination the host addresses by URL; `process` is a local process whose onward destinations this app does not observe; `file` is a local file on disk.
+        Who receives the value. `model_provider` is the configured AI provider and the model reads the send; `service` is an external destination the host addresses by URL; `process` is a local process whose onward destinations this app does not observe; `file` is a local file on disk; `comparison` is nobody: the host compares the value and the command gets only the answer.
     ApprovalSecretRecipient:
       x-go-generate: true
       type: object

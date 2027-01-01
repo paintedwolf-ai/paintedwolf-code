@@ -13960,12 +13960,12 @@ export interface components {
          * @description Host-mediated outbound seam that raised the secret approval.
          * @enum {string}
          */
-        ApprovalSecretSurface: "web_search" | "fetch_url" | "http_request" | "mcp" | "model_request" | "visual_perception" | "command" | "terminal" | "file";
+        ApprovalSecretSurface: "web_search" | "fetch_url" | "http_request" | "mcp" | "model_request" | "visual_perception" | "command" | "terminal" | "file" | "comparison";
         /**
-         * @description Who receives the value. `model_provider` is the configured AI provider and the model reads the send; `service` is an external destination the host addresses by URL; `process` is a local process whose onward destinations this app does not observe; `file` is a local file on disk.
+         * @description Who receives the value. `model_provider` is the configured AI provider and the model reads the send; `service` is an external destination the host addresses by URL; `process` is a local process whose onward destinations this app does not observe; `file` is a local file on disk; `comparison` is nobody: the host compares the value and the command gets only the answer.
          * @enum {string}
          */
-        ApprovalSecretDestinationKind: "model_provider" | "service" | "process" | "file";
+        ApprovalSecretDestinationKind: "model_provider" | "service" | "process" | "file" | "comparison";
         /** @description Reviewed handoff identity. It does not assert onward delivery or authentication. */
         ApprovalSecretRecipient: {
             label: string;

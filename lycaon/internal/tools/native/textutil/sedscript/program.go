@@ -78,7 +78,9 @@ type address struct {
 	line  int
 	step  int
 	regex Regex
-	seen  coverage
+	// source is the written regex.
+	source string
+	seen   coverage
 }
 
 // command is one parsed command. arg is the label of : b t T or the file of
@@ -106,6 +108,7 @@ type rangeState struct {
 
 type substitution struct {
 	regex    Regex
+	source   string
 	pieces   []piece
 	maxGroup int
 	global   bool

@@ -19,12 +19,10 @@ type EvaluationPorts struct {
 	Dispatch    Dispatch
 	Binder      ArgvBinder
 	Supervision ProgramSupervision
-	// DocumentUnresolvable reports a document body holding text the host would
-	// have to resolve; those bytes are stdin, which no consumer resolves.
-	DocumentUnresolvable func(body string) bool
-	// SecretReferences lists the managed secrets a text names, once for each
-	// place. Nil keeps every document that names one refused.
-	SecretReferences func(text string) []string
+	// SecretMarks are the program's stand-ins for secret values; nil has none.
+	SecretMarks *SecretMarks
+	// SecretComparison compares texts that hold marks; nil refuses them.
+	SecretComparison SecretComparison
 	// Waits receives the program's wait states; nil reports none.
 	Waits  ProgramWaits
 	Memory *toolcontract.ProgramMemory

@@ -14,7 +14,7 @@ import (
 func ParseYqRequest(bound commandprogram.BoundArgv, rawArgv commandprogram.Fields) (*Request, error) {
 	_, malformed := InspectArgvSecrets(rawArgv)
 	if malformed {
-		return nil, malformedRefReject("yq")
+		return nil, MalformedReference("yq")
 	}
 
 	var (
