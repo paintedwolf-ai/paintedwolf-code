@@ -122,15 +122,9 @@ func (h *Harness) runDoomLoopRejectedProducers(ctx context.Context, cells []Auth
 		// Negative repeat at count=1.
 		_, _ = h.Policy.FormatDoomLoopReject(cctx, sessID, tool, nil, 1, "")
 		h.EvalCount++
-		// Repeat with handle and without handle.
-		if slices.Contains(cell.Auth.Offered, "command_output") || cell.IsBoundary {
-			refH, _ := h.Policy.FormatDoomLoopReject(cctx, sessID, "command_output", map[string]any{"handle": "cmd-1"}, 9, "")
-			h.EvalCount++
-			h.recordRefusal(emit, oar.AnchorToolRejected, "doom.repeat[handle]", cell, refH, slices.Contains(cell.Auth.Offered, "command_output"))
-		}
-		refNoH, _ := h.Policy.FormatDoomLoopReject(cctx, sessID, tool, map[string]any{"query": "x"}, 9, "")
+		repeated, _ := h.Policy.FormatDoomLoopReject(cctx, sessID, tool, map[string]any{"query": "x"}, 9, "")
 		h.EvalCount++
-		h.recordRefusal(emit, oar.AnchorToolRejected, "doom.repeat[plain]", cell, refNoH, len(cell.Auth.Offered) > 0)
+		h.recordRefusal(emit, oar.AnchorToolRejected, "doom.repeat", cell, repeated, len(cell.Auth.Offered) > 0)
 		// Deferred-unactivated branch on repeat; only a coordinator turn has
 		// deferred tools to count (policyfacts.DeferredUnactivatedCount).
 		if cell.Role == oar.SessionRoleWorker {
@@ -271,7 +265,7 @@ func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthC
 			h.EvalCount++
 			h.recordRefusal(emit, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/task_scope", cell, refS, slices.Contains(cell.Auth.Offered, "task"))
 		}
-		if slices.Contains(cell.Auth.Offered, "wait") || cell.IsBoundary {
+		if slices.Contains(cell.Auth.Offered, "command") || cell.IsBoundary {
 			h.waitAfterUnpublishedUpdate(cctx, emit, cell, sess)
 		}
 	}
@@ -280,26 +274,22 @@ func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthC
 // waitAfterUnpublishedUpdate crosses what the unpublished update held with the
 // handles it could have cited and whether the host could read its evidence.
 func (h *Harness) waitAfterUnpublishedUpdate(ctx context.Context, emit func(FiredOutcome), cell AuthCell, sess *api.Session) {
-	observed := [][]string{nil}
-	for _, tool := range []string{"task", "read"} {
-		if slices.Contains(cell.Auth.Offered, tool) {
-			observed = append(observed, []string{tool + "#1"})
-		}
-	}
-	for _, text := range []string{"Waiting on the worker.", "Waiting on the worker [task#9]."} {
+	args := map[string]any{"command": `wait "$db/records.db" "SELECT id FROM tasks WHERE state = 'done'"`}
+	observed := [][]string{nil, {"command#1"}}
+	for _, text := range []string{"Waiting on the worker.", "Waiting on the worker [command#9]."} {
 		for _, handles := range observed {
 			for _, unreadable := range []bool{false, true} {
 				history := []api.Message{
 					{ID: "result", Role: api.MessageRoleTool, EvidenceHandles: handles},
-					{ID: "update", Role: api.MessageRoleAssistant, Content: text, ToolCalls: []api.ToolCall{{ID: "call", Name: "wait"}}},
+					{ID: "update", Role: api.MessageRoleAssistant, Content: text, ToolCalls: []api.ToolCall{{ID: "call", Name: "command", Args: args}}},
 				}
-				refusal, _, _ := h.Policy.Block(ctx, oar.AnchorCoordinatorPreInvoke, sess, "wait", nil, func(gc *oar.GuardContext) error {
-					guard.ObserveWaitVisibility(ctx, sess, history, "wait", nil, true, gc)
+				refusal, _, _ := h.Policy.Block(ctx, oar.AnchorCoordinatorPreInvoke, sess, "command", args, func(gc *oar.GuardContext) error {
+					guard.ObserveWaitVisibility(ctx, sess, history, "command", args, true, gc)
 					gc.Session.MidTurnEvidenceUnreadable = unreadable
 					return nil
 				})
 				h.EvalCount++
-				h.recordRefusal(emit, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/wait_hidden_text", cell, refusal, slices.Contains(cell.Auth.Offered, "wait"))
+				h.recordRefusal(emit, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/wait_hidden_text", cell, refusal, slices.Contains(cell.Auth.Offered, "command"))
 			}
 		}
 	}
@@ -398,10 +388,6 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell, emit fu
 					if rIdx > 0 && !running && idx > 3 && !cell.IsBoundary {
 						continue
 					}
-					toolName := "command"
-					if rIdx == len(refusalSets)-1 && slices.Contains(cell.Auth.Offered, "command_output") {
-						toolName = "command_output"
-					}
 					_ = h.takeAdvisories()
 					facts := guidance.ToolResultFacts{
 						Confine: confine.Observation{
@@ -412,13 +398,13 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell, emit fu
 					if len(refs) > 0 {
 						endRefusedProgram(&facts.Confine, state.refused)
 					}
-					_, _ = h.Policy.AfterTool(cctx, sess, toolName, map[string]any{"command": "run"}, "ok", 1, facts)
+					_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "run"}, "ok", 1, facts)
 					h.EvalCount++
 					h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/confine[%d,run=%t,job=%s,refused program=%s]", rIdx, running, state.handle, state.refused), cell, hasCapRunner)
-					if running || toolName != "command" {
+					if running {
 						continue
 					}
-					_, _ = h.Policy.AfterTool(cctx, sess, toolName, map[string]any{"command": "run | verify"}, "ok", 1, facts.WithCode(policycode.VerifyUnverifiable))
+					_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "run | verify"}, "ok", 1, facts.WithCode(policycode.VerifyUnverifiable))
 					h.EvalCount++
 					h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/confined check[%d]", rIdx), cell, hasCapRunner)
 				}
@@ -437,18 +423,15 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell, emit fu
 				h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/access_review[%d]", rIdx), cell, hasCapRunner)
 			}
 		}
-		for _, tool := range []string{"command", "command_output"} {
-			if !slices.Contains(cell.Auth.Offered, tool) {
-				continue
-			}
+		if slices.Contains(cell.Auth.Offered, "command") {
 			for sIdx, settled := range SettledStates() {
 				for _, outputOpen := range []bool{false, true} {
 					_ = h.takeAdvisories()
-					_, _ = h.Policy.AfterTool(cctx, sess, tool, map[string]any{"command": "run"}, "ok", 1, guidance.ToolResultFacts{
+					_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "run"}, "ok", 1, guidance.ToolResultFacts{
 						Confine: confine.Observation{Applied: settled.Sandboxed, Settled: settled, OutputLeftOpen: outputOpen},
 					})
 					h.EvalCount++
-					h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/%s settled[%d,output open=%t]", tool, sIdx, outputOpen), cell, true)
+					h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/settled[%d,output open=%t]", sIdx, outputOpen), cell, true)
 				}
 			}
 		}
@@ -490,12 +473,6 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell, emit fu
 			_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "ls"}, "ok", 4, guidance.ToolResultFacts{})
 			h.EvalCount++
 			h.drainAdvisoriesTo(emit, oar.AnchorToolPost, "tool.post_invoke/doom_warn", cell, hasCmd)
-			if slices.Contains(cell.Auth.Offered, "command_output") || cell.IsBoundary {
-				_ = h.takeAdvisories()
-				_, _ = h.Policy.AfterTool(cctx, sess, "command_output", map[string]any{"handle": "cmd-1"}, "ok", 4, guidance.ToolResultFacts{})
-				h.EvalCount++
-				h.drainAdvisoriesTo(emit, oar.AnchorToolPost, "tool.post_invoke/doom_warn_handle", cell, slices.Contains(cell.Auth.Offered, "command_output"))
-			}
 		}
 		h.runUnmatchedEdits(cctx, sess, cell, emit)
 		h.runSyntaxFindings(cctx, sess, cell, emit)

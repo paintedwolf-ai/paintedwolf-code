@@ -127,7 +127,6 @@ func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *
 		if err != nil || proj == nil {
 			continue
 		}
-		defer func() { _ = proj.Close() }()
 		for _, group := range evidence.GroupDeliveries(messagereads.Without(proj.Mappings)) {
 			var lines []evidence.DeliveredLine
 			for _, m := range group {
@@ -147,6 +146,7 @@ func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *
 				deliveries = append(deliveries, lines)
 			}
 		}
+		_ = proj.Close() // The deliveries hold copies.
 	}
 	tools.RememberCommandSourceDeliveries(ctx, run.tc, run.memory, reads)
 	if r.SourceObserver == nil || r.Recorder == nil {
