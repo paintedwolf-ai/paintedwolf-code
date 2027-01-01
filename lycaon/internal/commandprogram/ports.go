@@ -341,6 +341,9 @@ type OutputDestination struct {
 	Invocation          toolcontract.OperationInvocation
 	Redirect            commandsurface.ProgramRedirect
 	Target              Field
+	// Edits is set when the output is an edit of the text in the same file, so
+	// that it keeps what the edit does not touch.
+	Edits bool
 	// Check reports that a verify judges the command that writes there.
 	Check bool
 	// SecretIDs names the secrets in a text that the program states whole.

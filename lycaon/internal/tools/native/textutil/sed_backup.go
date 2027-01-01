@@ -63,7 +63,7 @@ func (r *sedRun) prepareBackup(operand commandprogram.Field, original io.ReadClo
 		return nil, err
 	}
 	backup := &sedBackup{working: release, replay: original}
-	backup.stage, err = inv.openDestination(commandprogram.Field{Value: backupName(operand.Value, suffix), Span: operand.Span})
+	backup.stage, err = inv.openDestination(commandprogram.Field{Value: backupName(operand.Value, suffix), Span: operand.Span}, false)
 	if err != nil {
 		return backup, err
 	}

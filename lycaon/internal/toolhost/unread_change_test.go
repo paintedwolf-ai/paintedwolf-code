@@ -21,6 +21,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// usePython gives the commands the bundled Python, where the host has one.
+func (u *unreadChange) usePython(t *testing.T, source string) {
+	t.Helper()
+	if strings.HasPrefix(source, "python3") {
+		u.Runtime.PortablePython.(*portablePythonRunner).SetService(bundledPythonService(t))
+	}
+}
+
 // unreadChange is a project whose session read a file, and what its last call
 // reported.
 type unreadChange struct {
@@ -139,6 +147,7 @@ func TestACommandStopsBeforeItTakesAnUnreadChangeAway(t *testing.T) {
 			}
 			t.Run(author.name+"/"+name, func(t *testing.T) {
 				u := newUnreadChange(t)
+				u.usePython(t, source)
 				u.record(t, "notes.txt", api.SourceChangeOriginExternal, "", "", readText)
 				u.record(t, "other.txt", api.SourceChangeOriginExternal, "", "", "agent\n")
 				u.run(t, "cat notes.txt")
@@ -210,6 +219,7 @@ func TestAReplacedUnreadChangeIsReported(t *testing.T) {
 	} {
 		t.Run(state.name, func(t *testing.T) {
 			u := newUnreadChange(t)
+			u.usePython(t, state.source)
 			u.record(t, "notes.txt", api.SourceChangeOriginExternal, "", "", readText)
 			u.run(t, "cat notes.txt")
 			u.write(t, "notes.txt", personText)
@@ -231,14 +241,18 @@ func TestASaveBetweenTwoCommandsStopsTheSecond(t *testing.T) {
 	u := newUnreadChange(t)
 	u.record(t, "notes.txt", api.SourceChangeOriginExternal, "", "", readText)
 	u.run(t, "cat notes.txt")
+	var reviewed []string
 	u.review = func(changes []tools.FileChange) {
+		for _, change := range changes {
+			reviewed = append(reviewed, change.Path)
+		}
 		if slices.ContainsFunc(changes, func(c tools.FileChange) bool { return filepath.Base(c.Path) == "first.txt" }) {
 			u.write(t, "notes.txt", personText)
 		}
 	}
 	out := u.run(t, "printf 'x\\n' > first.txt; printf 'agent\\n' > notes.txt")
 	if out.Refusal == nil || out.Refusal.Code != policycode.FileChangeNotRead.String() || u.text("notes.txt") != personText || u.text("first.txt") != "x\n" {
-		t.Fatalf("outcome %+v %+v, text %q", out, out.Refusal, u.text("notes.txt"))
+		t.Fatalf("outcome %+v %+v, text %q, reviewed %v, notice %v", out, out.Refusal, u.text("notes.txt"), reviewed, u.notice())
 	}
 }
 

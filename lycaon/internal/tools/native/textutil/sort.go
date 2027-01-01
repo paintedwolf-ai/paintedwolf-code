@@ -36,7 +36,7 @@ func runSort(inv *invocation) error {
 		}
 		return nil
 	}
-	stage, err := inv.openDestination(output)
+	stage, err := inv.openDestination(output, false)
 	if err != nil {
 		return err
 	}

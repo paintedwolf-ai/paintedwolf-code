@@ -25,7 +25,7 @@ import (
 func (r *sedRun) openWrites() (map[string]io.Writer, error) {
 	writers := map[string]io.Writer{}
 	for _, name := range r.program.WriteFiles() {
-		stage, err := r.inv.openDestination(commandprogram.Field{Value: name, Span: r.word.Span})
+		stage, err := r.inv.openDestination(commandprogram.Field{Value: name, Span: r.word.Span}, false)
 		if err != nil {
 			return nil, err
 		}
@@ -70,7 +70,7 @@ func (r *sedRun) inPlace(files commandprogram.Fields, suffix string) error {
 		}
 		// The destination is pinned first, so a change between the two
 		// captures conflicts at publication instead of being overwritten.
-		stage, err := inv.openDestination(operand)
+		stage, err := inv.openDestination(operand, true)
 		if err != nil {
 			return err
 		}

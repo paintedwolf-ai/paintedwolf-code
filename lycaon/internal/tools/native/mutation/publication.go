@@ -119,7 +119,7 @@ func (p *Publication) Open(ctx context.Context, destination commandprogram.Outpu
 		err = errors.Join(err, admission.Abandon(ctx, err))
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
 	}
-	return &fileStage{owners: p.Owners, direct: p.Direct, target: target, admission: admission, operator: destination.Redirect.Operator, field: destination.Target, secretIDs: destination.SecretIDs, tools: tc,
+	return &fileStage{owners: p.Owners, direct: p.Direct, edits: destination.Edits, target: target, admission: admission, operator: destination.Redirect.Operator, field: destination.Target, secretIDs: destination.SecretIDs, tools: tc,
 		spool: spool, ctx: ctx, maximum: maximum, room: tooloutput.NewSpillRoom(ctx, p.Owners.Admission), releaseState: releaseState}, nil
 }
 
@@ -310,6 +310,7 @@ func (o *Owners) applyWrite(ctx context.Context, tc tools.ToolContext, input nat
 // abandons them. Staging is bounded by stream_bytes and never touches the file.
 type fileStage struct {
 	direct bool
+	edits  bool
 	// secretIDs names the secrets whose references in the text become values.
 	secretIDs []string
 	tools     tools.ToolContext
@@ -377,7 +378,7 @@ func (s *fileStage) Publish(ctx context.Context) (commandprogram.OutputPublished
 		if s.direct {
 			origin = &evidence.FileChange{Kind: evidence.FileJoined, Program: true}
 		}
-		result, err := s.owners.applyWrite(ctx, tc, native.WriteInput{Path: s.target.abs, Exact: true, Replaces: !appendBytes, Source: reader, SourceBytes: s.size, Append: appendBytes, Memory: s.owners.Revisions.Memory, Admission: native.WriteExecutionPinned, Destination: s.target.pin}, origin)
+		result, err := s.owners.applyWrite(ctx, tc, native.WriteInput{Path: s.target.abs, Exact: true, Replaces: !appendBytes && !s.edits, Source: reader, SourceBytes: s.size, Append: appendBytes, Memory: s.owners.Revisions.Memory, Admission: native.WriteExecutionPinned, Destination: s.target.pin}, origin)
 		published := commandprogram.OutputPublished{PublishedRevision: result.PublishedSHA256}
 		if result.AcceptedRevision > 0 {
 			published.AcceptedRevision = strconv.FormatInt(result.AcceptedRevision, 10)
