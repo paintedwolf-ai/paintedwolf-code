@@ -413,11 +413,11 @@ func (c *heldCloseConn) Close() error {
 }
 
 func TestCloseJoinsForwardedConnectionStillClosing(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Length", "4096")
-		_, _ = io.WriteString(w, "partial")
-		_ = http.NewResponseController(w).Flush()
-		<-r.Context().Done()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// The transport then closes the connection on its own goroutine, after the
+		// whole answer has been passed on.
+		w.Header().Set("Connection", "close")
+		_, _ = io.WriteString(w, "ok")
 	}))
 	defer upstream.Close()
 	closing, release := make(chan struct{}), make(chan struct{})
@@ -435,7 +435,6 @@ func TestCloseJoinsForwardedConnectionStillClosing(t *testing.T) {
 	testutil.FailErr(t, "start HTTP broker", err)
 	resp, err := clientVia(addrs.HTTP).Get(upstream.URL)
 	testutil.FailErr(t, "forward request", err)
-	// An unread body makes the transport close the connection on its own goroutine.
 	_ = resp.Body.Close()
 	<-closing
 
