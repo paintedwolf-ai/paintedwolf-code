@@ -319,10 +319,11 @@ func (r Request) RecordsDatabase(relation recordrelations.Name) string {
 // RootDatabase is the command word under which this request can query the
 // relation of one folder now, or empty when it cannot.
 func (r Request) RootDatabase(relation recordrelations.Name, rootID string) string {
-	if r.Status(ProgramTool) != Callable || !r.RecordRelation(string(relation), rootID, nil) {
+	operand := r.rootDatabases[rootID]
+	if operand == "" || r.Status(ProgramTool) != Callable || !r.RecordRelation(string(relation), rootID, map[string]bool{rootID: true}) {
 		return ""
 	}
-	return r.rootDatabases[rootID]
+	return operand
 }
 
 // FileHistory is the query for the recorded changes of a file, or of a whole

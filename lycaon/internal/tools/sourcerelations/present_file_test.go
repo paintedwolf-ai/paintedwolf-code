@@ -303,6 +303,46 @@ func TestEveryTextOfAFileIsRecordedBeforeItIsGiven(t *testing.T) {
 	}
 }
 
+// shownCredentials records each credential file whose text is handed out.
+type shownCredentials struct {
+	tools.CredentialFiles
+	reads []string
+	err   error
+}
+
+func (s *shownCredentials) Delivered(_ context.Context, read tools.CredentialFileRead) error {
+	s.reads = append(s.reads, read.Path+" "+read.Content)
+	return s.err
+}
+
+// The file now has another value, so only the version can teach the old one.
+// Without that record the version is not handed out.
+func TestAnOldCredentialIsRecordedBeforeItsVersionIsGiven(t *testing.T) {
+	c := newPresentCase(t, false, &startState{now: map[string]string{".env": "TOKEN=new\n"}})
+	c.before(".env", "TOKEN=old\n")
+	c.begin()
+	c.edit(".env", "TOKEN=old\n", "TOKEN=new\n")
+	rows, _, err := c.readers(0).SourceChanges(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "source_changes", err)
+	first := slices.IndexFunc(rows, func(row recordrelations.SourceChangesRow) bool { return row.EffectKind == api.SourceChangeOpCreate })
+	if first < 0 || rows[first].VersionPath == nil {
+		t.Fatalf("rows = %+v, want the first version", rows)
+	}
+	outputDir := c.tctx.Host.SessionOutputDir
+	rel, _ := sourcerelations.StoredVersionRel(outputDir, *rows[first].VersionPath)
+	shown := &shownCredentials{err: errors.New("no record")}
+	c.tctx.Effects.CredentialFiles = shown
+	if path, _, err := sourcerelations.MaterializeVersionFile(t.Context(), c.tctx, positiveAuth("r1"), outputDir, rel); err == nil || path != "" {
+		t.Errorf("unrecorded version was given: %q", path)
+	}
+	shown.reads, shown.err = nil, nil
+	_, _, err = sourcerelations.MaterializeVersionFile(t.Context(), c.tctx, positiveAuth("r1"), outputDir, rel)
+	testutil.FailErr(t, "version", err)
+	if want := []string{".env TOKEN=old\n"}; !slices.Equal(shown.reads, want) {
+		t.Errorf("recorded %q, want %q", shown.reads, want)
+	}
+}
+
 // However the branches interleave, a reader is given the changes of its own
 // branch.
 func TestChangesAreThoseOfTheReadersBranch(t *testing.T) {
