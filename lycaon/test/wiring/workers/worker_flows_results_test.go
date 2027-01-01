@@ -262,3 +262,31 @@ func TestFlowSmallEditNeedsNoWorker(t *testing.T) {
 		t.Fatalf("a small direct edit created %d workers", n)
 	}
 }
+
+// Flow 15, outside wait. The worker delivers what it can and the coordinator
+// shelves it. Nothing starts a round by itself, and one instruction afterwards
+// starts exactly one.
+func TestFlowAShelvedResultStartsNothingByItself(t *testing.T) {
+	f := newWorkerFlow(t, "flow-outside-wait")
+	f.seed("deploy.go", "package deploy\n")
+	const staged = "package deploy\n\nvar Staged = true\n"
+
+	f.scripts.Push("implementer", writes("deploy.go", staged), delivers("blocked", "Staged; the external check is still running."))
+	f.start("deployer", "implementer", "Stage the deploy change.", "deploy.go")
+	f.drain()
+	r1 := f.result("deployer", 1)
+	f.shelve(r1.ResultID, "Waiting on the external check.")
+	f.drain()
+	if shelved := f.wantState("deployer", api.WorkerStateIdle, workerstate.ReasonNone); len(shelved.Rounds) != 1 {
+		t.Fatalf("shelving started a round: %d rounds", len(shelved.Rounds))
+	}
+
+	f.scripts.Push("implementer", delivers("complete", "The external check passed."))
+	f.instruct("deployer", "The check passed; finish.")
+	f.drain()
+	if finished := f.worker("deployer"); len(finished.Rounds) != 2 {
+		t.Fatalf("one instruction started %d rounds, want 1 more", len(finished.Rounds)-1)
+	}
+	f.land(r1.ResultID, nil)
+	f.wantPrimary("deploy.go", staged)
+}
