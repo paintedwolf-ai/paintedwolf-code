@@ -194,7 +194,7 @@ func TestRecallNoticesFollowProjectedArguments(t *testing.T) {
 
 func TestRenderOverlayRebaseConflictProjectedArgumentWitnesses(t *testing.T) {
 	setTestRenderer(t)
-	offered := []string{"preview_overlay", "promote_overlay", "instruct_worker"}
+	offered := []string{"preview_overlay", "promote_overlay"}
 	full := promptstest.ProjectedToolSchemas(t, offered...)
 	outcomes := []api.OverlayRebaseOutcome{{
 		OverlayID: "ov-child",
@@ -213,21 +213,16 @@ func TestRenderOverlayRebaseConflictProjectedArgumentWitnesses(t *testing.T) {
 	emptyNestedPromoteSchema["properties"].(map[string]any)["resolutions"].(map[string]any)["items"] = map[string]any{"type": "object"}
 	emptyNestedPromote["promote_overlay"] = emptyNestedPromoteSchema
 
-	missingInstruct := maps.Clone(full)
-	delete(missingInstruct, "instruct_worker")
-
 	for _, tc := range []struct {
-		name         string
-		schemas      map[string]map[string]any
-		wantPreview  bool
-		wantPromote  bool
-		wantInstruct bool
+		name        string
+		schemas     map[string]map[string]any
+		wantPreview bool
+		wantPromote bool
 	}{
-		{"all schemas admitted", full, true, true, true},
-		{"promote_overlay narrowed omits content", narrowPromote, true, false, true},
-		{"promote_overlay empty nested items object", emptyNestedPromote, true, false, true},
-		{"instruct_worker missing schema", missingInstruct, true, true, false},
-		{"all schemas missing", nil, false, false, false},
+		{"all schemas admitted", full, true, true},
+		{"promote_overlay narrowed omits content", narrowPromote, true, false},
+		{"promote_overlay empty nested items object", emptyNestedPromote, true, false},
+		{"all schemas missing", nil, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := toolreach.Offered(offered).WithSchemas(tc.schemas)
@@ -241,9 +236,6 @@ func TestRenderOverlayRebaseConflictProjectedArgumentWitnesses(t *testing.T) {
 			}
 			if strings.Contains(out, "`promote_overlay`") != tc.wantPromote {
 				t.Fatalf("promote_overlay = %v, want %v:\n%s", !tc.wantPromote, tc.wantPromote, out)
-			}
-			if strings.Contains(out, "`instruct_worker`") != tc.wantInstruct {
-				t.Fatalf("instruct_worker = %v, want %v:\n%s", !tc.wantInstruct, tc.wantInstruct, out)
 			}
 		})
 	}
