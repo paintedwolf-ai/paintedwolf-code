@@ -17,7 +17,7 @@ rules:
   - id: spec_posture_disallowed_agent
     when:
       posture_is: spec
-      tool_names_agent: true
+      starts_worker: true
       disallowed_agent: true
     then:
       deny:
@@ -61,6 +61,7 @@ rules:
   - id: spec_posture_pack_runner_forbidden
     when:
       posture_is: spec
+      starts_worker: true
       pack_runner_task: true
     then:
       deny:
@@ -71,6 +72,7 @@ rules:
   - id: spec_posture_research_phase_skipped
     when:
       posture_is: spec
+      starts_worker: true
       research_task: true
       "phase_skipped:research": true
     then:
@@ -82,6 +84,7 @@ rules:
   - id: spec_posture_critic_phase_skipped
     when:
       posture_is: spec
+      starts_worker: true
       critic_task: true
       "phase_skipped:review": true
     then:
@@ -94,6 +97,7 @@ rules:
     when:
       session_is_agent_mode: true
       posture_is: spec
+      starts_worker: true
       critic_task: true
       stub_invalid: true
     then:
@@ -105,6 +109,7 @@ rules:
   - id: spec_posture_research_required
     when:
       posture_is: spec
+      starts_worker: true
       critic_task: true
       research_required: true
       research_satisfied: false
