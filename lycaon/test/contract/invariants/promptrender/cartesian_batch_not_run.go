@@ -21,13 +21,14 @@ func runBatchNotRunMatrix(s *Stock, formatter *guidance.StaticRejectFormatter, c
 			continue
 		}
 		seen[key] = true
-		for _, cause := range []string{"", "workflow_unread", "instruction_waiting"} {
+		for _, cause := range []string{"", "workflow_unread", "run_stopped", "instruction_waiting"} {
 			if cause == "instruction_waiting" && cell.Role != oar.SessionRoleWorker {
 				continue
 			}
 			rendered, err := formatter.Format(policycode.ToolBatchNotRun.String(), map[string]any{
 				"tool":                cell.Auth.Offered[0],
 				"workflow_unread":     cause == "workflow_unread",
+				"run_stopped":         cause == "run_stopped",
 				"instruction_waiting": cause == "instruction_waiting",
 			})
 			if err != nil {
