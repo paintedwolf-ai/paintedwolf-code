@@ -98,12 +98,16 @@ func checkQueryRows(query *QueryAST, around map[string]RelationSpec, rc *refusal
 // row is one row of a single table, or one group.
 func queryResult(query *QueryAST, specs map[string]RelationSpec) RelationSpec {
 	br := query.Branches[0]
-	scope := branchScope(br, specs)
+	scope, aliases := branchScope(br, specs), branchAliases(br)
 	var out RelationSpec
 	shown := map[ColumnRef]string{}
+	var integers []string
 	show := func(c ColumnRef, name string) {
 		out.Columns = append(out.Columns, strings.ToLower(name))
 		shown[scope.resolve(c)] = strings.ToLower(name)
+		if isProvenIntegerExpr(c, aliases, specs) {
+			integers = append(integers, strings.ToLower(name))
+		}
 	}
 	for _, item := range br.Columns {
 		c, column := item.Expr.(ColumnRef)
@@ -122,6 +126,9 @@ func queryResult(query *QueryAST, specs map[string]RelationSpec) RelationSpec {
 			}
 		case item.Alias != "" && !column:
 			out.Columns = append(out.Columns, strings.ToLower(item.Alias))
+			if isProvenIntegerExpr(item.Expr, aliases, specs) {
+				integers = append(integers, strings.ToLower(item.Alias))
+			}
 		case item.Alias != "":
 			show(c, item.Alias)
 		case column:
@@ -135,6 +142,7 @@ func queryResult(query *QueryAST, specs map[string]RelationSpec) RelationSpec {
 	for _, name := range out.Columns {
 		named[name]++
 	}
+	out.IntegerColumns = slices.DeleteFunc(integers, func(name string) bool { return named[name] > 1 })
 	keep := func(columns []ColumnRef) {
 		key := KeySpec{Stability: KeyStable, Disclosure: KeyDisclosureHashed}
 		for _, c := range columns {

@@ -6,18 +6,25 @@ import "strings"
 // when there is none, or more than one.
 func projectedKey(br *SelectBranch, scope rowScope, key string) ColumnRef {
 	var projected ColumnRef
+	found := false
 	for _, item := range br.Columns {
 		c, ok := item.Expr.(ColumnRef)
-		if item.Star || item.TableStar != "" {
-			c, ok = ColumnRef{Table: item.TableStar, Column: key}, true
+		name := item.Alias
+		if item.Star {
+			c, ok, name = ColumnRef{Table: item.TableStar, Column: key}, true, key
+		} else if name == "" {
+			name = c.Column
 		}
-		if !ok || !strings.EqualFold(c.Column, key) || item.Alias != "" && !strings.EqualFold(item.Alias, key) {
+		if !strings.EqualFold(name, key) {
 			continue
 		}
-		if projected.Table != "" {
+		if found {
 			return ColumnRef{}
 		}
-		projected = scope.resolve(c)
+		found = true
+		if ok && strings.EqualFold(c.Column, key) {
+			projected = scope.resolve(c)
+		}
 	}
 	return projected
 }

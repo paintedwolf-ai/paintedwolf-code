@@ -148,8 +148,8 @@ func checkRowChoice(br *SelectBranch, aliases map[string]string, specs map[strin
 				}
 				spec, _ := LookupFunction(n.Name)
 				integer := spec.OrderInsensitiveIfInt && len(n.Args) == 1 && isProvenIntegerExpr(n.Args[0], aliases, specs)
-				// A frame counted in rows cuts between equal ones.
-				if (rows || spec.OrderSensitive && !integer) && !scope.ordersEveryRow(orderColumns(order)) {
+				// A frame counted in rows cuts between equal ones. Ranks ignore the frame.
+				if (rows && spec.Aggregate || spec.OrderSensitive && !integer) && !scope.ordersEveryRow(orderColumns(order)) {
 					rc.add(Refusal{Reason: RefusalOrderSensitive, Function: n.Name})
 				}
 			}
