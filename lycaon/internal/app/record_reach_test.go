@@ -24,7 +24,7 @@ func TestRecordReachFollowsProfileInTheComposedApplication(t *testing.T) {
 	t.Setenv("LYCAON_API_TOKEN", "test-record-reach")
 	app, err := Build(t.Context(), testBuildConfig(t, configlayout.FindModuleRoot()))
 	testutil.FailErr(t, "build application", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 	dir := t.TempDir()
 	testdbseed.InsertProjectRoot(t, app.DB, testdbseed.DefaultProjectID, dir)
 	sess, err := app.Sessions.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)

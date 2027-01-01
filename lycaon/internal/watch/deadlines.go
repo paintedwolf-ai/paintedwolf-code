@@ -63,13 +63,18 @@ func (s *Store) advanceDeadline(ctx context.Context, key DeadlineKey, now time.T
 	return nil
 }
 
+// RetryDelay is how long work that failed waits after so many failures before it.
+func RetryDelay(failures int) time.Duration {
+	return min(time.Second<<min(failures, 6), time.Minute)
+}
+
 func (s *Store) retryDeadline(ctx context.Context, entry DeadlineEntry, err error) error {
 	s.rescheduleDeadline(ctx, entry, err)
 	return fmt.Errorf("deadline %d %s: %w", entry.Key.Kind, entry.Key.ID, err)
 }
 
 func (s *Store) rescheduleDeadline(ctx context.Context, entry DeadlineEntry, err error) {
-	delay := min(time.Second<<entry.failures, time.Minute)
+	delay := RetryDelay(int(entry.failures))
 	entry.failures = min(entry.failures+1, 6)
 	entry.DueAt = s.clock.Now().UTC().Add(delay)
 	s.heap.scheduleIfAbsent(entry)

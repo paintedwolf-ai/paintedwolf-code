@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -266,7 +268,9 @@ func (l *toolInvocations) executeToolCall(
 		ToolCallID:      tc.ID,
 		ProjectDir:      toolCtx.ActiveRootPath(),
 	})
-	toolCtx.Effects.Out = &tools.ToolInvocationOut{}
+	if toolCtx.Effects.Out == nil {
+		toolCtx.Effects.Out = &tools.ToolInvocationOut{}
+	}
 	toolCtx.Effects.ArgsTruncated = tc.ArgsTruncated
 	toolCtx.Effects.ArgsMalformed = tc.ArgsMalformed
 	toolCtx.Identity.ToolCallID = tc.ID
@@ -355,8 +359,8 @@ func (l *toolInvocations) executeToolCall(
 func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session, run completedToolRun) (result toolInvocation) {
 	ownerInvoked := run.toolCtx.Effects.Out != nil && run.toolCtx.Effects.Out.OwnerInvoked
 	captures := toolCapturesFrom(run.toolCtx.Effects.Out)
-	if out := run.toolCtx.Effects.Out; run.runErr == nil && out != nil && out.CommandDeliveryReject != nil {
-		reject := out.CommandDeliveryReject
+	if out := run.toolCtx.Effects.Out; run.runErr == nil && out != nil && out.Command.DeliveryReject != nil {
+		reject := out.Command.DeliveryReject
 		run.runErr = l.toolReject(reject.Code, reject.Data).WithCause(reject)
 	}
 	toolContent := run.output
@@ -391,6 +395,10 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 		})
 	}()
 	if run.runErr != nil {
+		// A failed call shows an error, not what its program printed.
+		captures.shownEnds = slices.DeleteFunc(captures.shownEnds, func(end api.ShownEnd) bool {
+			return end.Kind == string(owedresults.KindWatchFire)
+		})
 		content := run.runErr.Error()
 		if trimmed := strings.TrimSpace(run.output); trimmed != "" {
 			content = trimmed + "\n" + content
@@ -448,12 +456,12 @@ func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
 		displaySubject:           out.DisplaySubject,
 		overlayPromotion:         out.OverlayPromotion,
 		sourceContext:            out.SourceContext,
-		ownerRef:                 out.OwnerRef, fileEdits: out.FileEdits, fileEditsOmitted: out.FileEditsOmitted, filesChanged: out.FilesChanged(), visual: out.Visual,
+		ownerRef:                 out.OwnerRef, fileEdits: out.FileEdits, fileEditsOmitted: out.OmittedEdits.Count, filesChanged: out.FilesChanged(), visual: out.Visual,
 		externalAccess: out.ExternalAccess,
 		skill:          out.Skill, process: out.Process, verdict: out.Verdict,
-		commandProgram: out.CommandProgram, pythonReceiptID: out.PythonReceiptID, commandStarted: out.CommandStarted,
+		commandProgram: out.CommandProgram, pythonReceiptID: out.PythonReceiptID, commandStarted: out.Command.Started,
 		sourceDeliveries: append([]tools.SourceDeliveryTag(nil), out.SourceDeliveries...),
-		shownEnds:        append([]api.ShownEnd(nil), out.ShownEnds...),
+		shownEnds:        slices.Concat(out.ShownEnds, tools.FireEnds(out.ShownFires)),
 		sourceRun:        out.SourceRun, dispatch: out.Dispatch, instruction: out.Instruction, completion: out.Completion,
 		listener:      out.Listener,
 		cardFacts:     append([]api.ActionFact(nil), out.CardFacts...),

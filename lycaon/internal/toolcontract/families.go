@@ -240,11 +240,15 @@ func CanChangeFiles(holds func(tool string) bool, effects CommandEffects) bool {
 }
 
 // FileChangingTools are the held tools that can change project files. command
-// and python do so only with the mutation effect.
+// and python do so only with the mutation effect, and a terminal only where its
+// program may start.
 func FileChangingTools(holds func(tool string) bool, effects CommandEffects) []string {
 	var out []string
 	for _, tool := range workerBranchTools() {
 		if (tool == ToolCommand || tool == ToolPython) && !effects.Allows(commandEffectBit(CommandMutation)) {
+			continue
+		}
+		if IsClass(tool, ClassTerminalProgram) && !effects.Allows(commandEffectBit(CommandExternalExec)) {
 			continue
 		}
 		if holds(tool) {

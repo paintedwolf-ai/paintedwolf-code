@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -435,7 +437,7 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSettleOnce(t *testi
 func TestElapsedAndCalendarTimeRelations(t *testing.T) {
 	base := time.Date(2026, 3, 8, 6, 0, 0, 0, time.UTC)
 
-	oneShot := questionrelations.ReadElapsed()
+	oneShot := questionrelations.ReadElapsed(questionrelations.ReaderContext{})
 	if len(oneShot) != 1 || oneShot[0].Ms != 0 {
 		t.Fatalf("one-shot elapsed = %+v, want [{Ms:0}]", oneShot)
 	}
@@ -449,28 +451,66 @@ func TestElapsedAndCalendarTimeRelations(t *testing.T) {
 		at, err := time.Parse(time.RFC3339, now)
 		testutil.FailErr(t, "parse "+now, err)
 		rows, err := questionrelations.ReadCalendar(questionrelations.ReaderContext{
-			Now: func() time.Time { return at }, DefaultZone: "America/New_York",
+			Clock: questionrelations.Clock{Now: at, Zone: "America/New_York"},
 		}, recordrelations.Request{})
 		testutil.FailErr(t, "read the calendar at "+now, err)
 		if len(rows) != 1 || rows[0].Time != want[0] || rows[0].At != want[1] || rows[0].Zone != "America/New_York" {
 			t.Errorf("calendar at %s = %+v, want %v", now, rows, want)
 		}
 	}
-	if _, err := questionrelations.ReadCalendar(questionrelations.ReaderContext{Now: func() time.Time { return base }},
+	if _, err := questionrelations.ReadCalendar(questionrelations.ReaderContext{Clock: questionrelations.Clock{Now: base}},
 		recordrelations.Request{Equal: map[string]any{"zone": "Nowhere/Land"}}); err == nil {
 		t.Error("an unknown zone was read as another one")
 	}
-	// Local is the host's zone, and a host that does not name its own needs one named.
-	local := recordrelations.Request{Equal: map[string]any{"zone": "Local"}}
-	rows, err := questionrelations.ReadCalendar(questionrelations.ReaderContext{Now: func() time.Time { return base }, DefaultZone: "Asia/Kathmandu"}, local)
-	testutil.FailErr(t, "read the calendar in the local zone", err)
-	if len(rows) != 1 || rows[0].Zone != "Asia/Kathmandu" {
-		t.Errorf("local calendar = %+v, want the host's zone", rows)
+}
+
+func TestElapsedCountsFromTheSubscription(t *testing.T) {
+	base := time.Date(2026, 3, 8, 6, 0, 0, 0, time.UTC)
+	for since, want := range map[time.Time]int64{{}: 0, base: 0, base.Add(-1500 * time.Millisecond): 1500, base.Add(time.Second): 0} {
+		rows := questionrelations.ReadElapsed(questionrelations.ReaderContext{Clock: questionrelations.Clock{Now: base, Since: since}})
+		if len(rows) != 1 || rows[0].Ms != want {
+			t.Errorf("elapsed since %v = %+v, want %d", since, rows, want)
+		}
 	}
-	for _, req := range []recordrelations.Request{local, {}} {
-		var missing *recordrelations.FilterRequiredError
-		if _, err := questionrelations.ReadCalendar(questionrelations.ReaderContext{Now: func() time.Time { return base }}, req); !errors.As(err, &missing) || missing.Column != "zone" {
-			t.Errorf("calendar on a host without a zone name = %v, want a request for the zone", err)
+}
+
+func TestCalendarMinutesAreDueOnce(t *testing.T) {
+	for zone, around := range map[string]time.Time{
+		"America/New_York":    time.Date(2026, 3, 8, 7, 0, 0, 0, time.UTC),
+		"Europe/Berlin":       time.Date(2026, 10, 25, 1, 0, 0, 0, time.UTC),
+		"Australia/Lord_Howe": time.Date(2026, 4, 4, 15, 0, 0, 0, time.UTC),
+		"Pacific/Apia":        time.Date(2011, 12, 30, 10, 0, 0, 0, time.UTC),
+		"UTC":                 time.Date(2026, 2, 28, 0, 0, 0, 0, time.UTC),
+	} {
+		loc, err := time.LoadLocation(zone)
+		testutil.FailErr(t, zone, err)
+		from, until := around.Add(-30*time.Hour), around.Add(30*time.Hour)
+		read := func(after, until time.Time) []recordrelations.CalendarRow {
+			rows, err := questionrelations.ReadCalendar(questionrelations.ReaderContext{
+				Clock: questionrelations.Clock{Now: until, Zone: zone, After: after, Until: until},
+			}, recordrelations.Request{})
+			testutil.FailErr(t, "read "+zone, err)
+			return rows
+		}
+		whole := read(from, until)
+		first, last := questionrelations.LastDueMinute(loc, from), questionrelations.LastDueMinute(loc, until)
+		if int64(len(whole)) != last-first {
+			t.Errorf("%s: %d minutes became due, want every number from %d to %d", zone, len(whole), first+1, last)
+		}
+		var steps []recordrelations.CalendarRow
+		for at := from; at.Before(until); at = at.Add(17 * time.Minute) {
+			steps = append(steps, read(at, minTime(at.Add(17*time.Minute), until))...)
+		}
+		if !slices.Equal(whole, steps) {
+			t.Errorf("%s: %d minutes in steps, %d at once", zone, len(steps), len(whole))
+		}
+		for i, row := range whole {
+			wall, err := time.Parse("2006-01-02 15:04", row.Date+" "+row.Time)
+			testutil.FailErr(t, "parse row", err)
+			due := watch.ResolveLocalWallMinute(loc, wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute())
+			if row.Seq != first+1+int64(i) || row.At != due.Format(time.RFC3339) || row.Epoch != zone || row.Zone != zone {
+				t.Fatalf("%s: row %d = %+v, due %v", zone, i, row, due)
+			}
 		}
 	}
 }
@@ -779,4 +819,11 @@ func TestLateChildBindingCapturesTrueStartBoundary(t *testing.T) {
 	if err != nil || len(childTasks) != 1 || childTasks[0].StartedSeq == nil || *childTasks[0].StartedSeq != 2 || childTasks[0].SettledSeq == nil || *childTasks[0].SettledSeq != 3 {
 		t.Fatalf("late child tasks = (%+v, %v), want started_seq=2 settled_seq=3", childTasks, err)
 	}
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
 }

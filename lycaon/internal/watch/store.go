@@ -238,7 +238,7 @@ func isTreeStopping(ctx context.Context, s *Store, sessionID string) (bool, erro
 
 // isStoppedOrStopping joins the stored stop with one still under way.
 func isStoppedOrStopping(ctx context.Context, tx *sql.Tx, s *Store, sessionID string) (bool, error) {
-	if stopped, err := isStoppedTx(ctx, tx, sessionID); err != nil || stopped {
+	if stopped, err := SessionStoppedTx(ctx, tx, sessionID); err != nil || stopped {
 		return stopped, err
 	}
 	return isTreeStopping(ctx, s, sessionID)

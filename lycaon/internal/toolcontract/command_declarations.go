@@ -513,6 +513,23 @@ func ExternalLaunchForm() string {
 	return lang.ProgramSelector()
 }
 
+// ExternalLaunchEffects are the effects of starting an installed program, as
+// the catalog declares them for the external launch form.
+func ExternalLaunchEffects() (CommandEffects, error) {
+	catalog, err := ReadOnlyLanguageV1()
+	if err != nil {
+		return 0, err
+	}
+	spec, found, err := catalog.ProgramSelector()
+	if err != nil {
+		return 0, err
+	}
+	if !found || len(spec.Effects) == 0 {
+		return 0, fmt.Errorf("the command catalog declares no form that starts installed programs")
+	}
+	return spec.Effects[0].CommandEffects(nil)
+}
+
 // IsExternalLaunchForm reports whether name is the external launch form.
 func IsExternalLaunchForm(name string) bool {
 	form := ExternalLaunchForm()

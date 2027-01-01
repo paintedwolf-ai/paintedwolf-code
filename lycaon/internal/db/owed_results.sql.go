@@ -64,6 +64,8 @@ WHERE owed_results.session_id = ?1
       WHEN 'process' THEN (
           SELECT run.started_at FROM process_runs run
           WHERE run.handle = owed_results.source_id AND run.attempt = owed_results.attempt)
+      -- A subscription outlives a rewind, so its fires stay owed.
+      WHEN 'watch_fire' THEN ''
       END
 `
 
@@ -108,6 +110,7 @@ SELECT owed.kind, owed.source_id, owed.attempt, owed.opened_at,
        ) AS INTEGER) AS starts_turn,
        CAST(COALESCE(this_round.worker_id, '') AS TEXT) AS worker_id,
        CAST(COALESCE(this_round.ordinal, 0) AS INTEGER) AS round_ordinal,
+       CAST(COALESCE(fire.handle, '') AS TEXT) AS watch_handle,
        CAST(EXISTS (
            SELECT 1 FROM worker_current_outcomes outcome
            WHERE outcome.worker_job_id = owed.source_id AND outcome.delivered_at IS NOT NULL
@@ -118,6 +121,8 @@ SELECT owed.kind, owed.source_id, owed.attempt, owed.opened_at,
 FROM owed_results owed
 LEFT JOIN worker_rounds this_round
   ON this_round.job_id = owed.source_id
+LEFT JOIN watch_query_deliveries fire
+  ON fire.presentation_id = owed.source_id AND owed.kind = 'watch_fire'
 WHERE owed.session_id = ? AND owed.closed_at IS NULL
 ORDER BY owed.opened_at, owed.kind, owed.source_id, owed.attempt
 `
@@ -130,6 +135,7 @@ type ListOpenOwedResultsRow struct {
 	StartsTurn     int64  `json:"starts_turn"`
 	WorkerID       string `json:"worker_id"`
 	RoundOrdinal   int64  `json:"round_ordinal"`
+	WatchHandle    string `json:"watch_handle"`
 	OutcomeHandled int64  `json:"outcome_handled"`
 	Showable       int64  `json:"showable"`
 }
@@ -156,6 +162,7 @@ func (q *Queries) ListOpenOwedResults(ctx context.Context, sessionID string) ([]
 			&i.StartsTurn,
 			&i.WorkerID,
 			&i.RoundOrdinal,
+			&i.WatchHandle,
 			&i.OutcomeHandled,
 			&i.Showable,
 		); err != nil {
@@ -377,6 +384,23 @@ func (q *Queries) ReopenOwedResultsForRewind(ctx context.Context, arg ReopenOwed
 	return err
 }
 
+const setOwedWatchFiresWake = `-- name: SetOwedWatchFiresWake :exec
+UPDATE owed_results SET starts_turn = ?1
+WHERE owed_results.kind = 'watch_fire' AND owed_results.closed_at IS NULL AND owed_results.source_id IN (
+    SELECT fire.presentation_id FROM watch_query_deliveries fire WHERE fire.watch_id = ?2
+)
+`
+
+type SetOwedWatchFiresWakeParams struct {
+	StartsTurn int64  `json:"starts_turn"`
+	WatchID    string `json:"watch_id"`
+}
+
+func (q *Queries) SetOwedWatchFiresWake(ctx context.Context, arg SetOwedWatchFiresWakeParams) error {
+	_, err := q.db.ExecContext(ctx, setOwedWatchFiresWake, arg.StartsTurn, arg.WatchID)
+	return err
+}
+
 const settleShownCommandWatch = `-- name: SettleShownCommandWatch :exec
 UPDATE watch_matches
 SET reservation_state = 'delivered', retained_ref = COALESCE(NULLIF(retained_ref, ''), ?1)
@@ -413,5 +437,27 @@ WHERE kind = 'worker_question' AND source_id = ?1 AND closed_at IS NULL
 // An answered or withdrawn question is no longer owed.
 func (q *Queries) WithdrawOwedQuestion(ctx context.Context, workerJobID string) error {
 	_, err := q.db.ExecContext(ctx, withdrawOwedQuestion, workerJobID)
+	return err
+}
+
+const withdrawOwedWatchFire = `-- name: WithdrawOwedWatchFire :exec
+DELETE FROM owed_results
+WHERE kind = 'watch_fire' AND source_id = ?1 AND closed_at IS NULL
+`
+
+func (q *Queries) WithdrawOwedWatchFire(ctx context.Context, presentationID string) error {
+	_, err := q.db.ExecContext(ctx, withdrawOwedWatchFire, presentationID)
+	return err
+}
+
+const withdrawOwedWatchFires = `-- name: WithdrawOwedWatchFires :exec
+DELETE FROM owed_results
+WHERE owed_results.kind = 'watch_fire' AND owed_results.source_id IN (
+    SELECT fire.presentation_id FROM watch_query_deliveries fire WHERE fire.watch_id = ?1
+)
+`
+
+func (q *Queries) WithdrawOwedWatchFires(ctx context.Context, watchID string) error {
+	_, err := q.db.ExecContext(ctx, withdrawOwedWatchFires, watchID)
 	return err
 }

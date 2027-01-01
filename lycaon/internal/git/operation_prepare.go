@@ -98,11 +98,11 @@ func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) e
 			return err
 		}
 		if len(replacements) != 0 {
-			return operationRefusal("replacement_history_unsupported")
+			return operationRefusal(RefusedReplacementHistoryUnsupported)
 		}
 	}
 	if _, err := os.Lstat(filepath.Join(repo.CommonDir, "info", "grafts")); err == nil {
-		return operationRefusal("replacement_history_unsupported")
+		return operationRefusal(RefusedReplacementHistoryUnsupported)
 	} else if !os.IsNotExist(err) {
 		return err
 	}
@@ -112,15 +112,15 @@ func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) e
 	if r.Kind == "merge" {
 		continuing := r.continuing()
 		if continuing && state.MergeHead == "" {
-			return operationRefusal("no_merge_in_progress")
+			return stateRefusal(RefusedNothingInProgress, r.Kind)
 		}
 		if !continuing && state.MergeHead != "" {
-			return operationRefusal("merge_in_progress")
+			return stateRefusal(RefusedOperationInProgress, r.Kind)
 		}
 	}
 	_, sequenceKind := sequenceKinds[r.Kind]
 	if len(state.Conflicts) > 0 && !((r.Kind == "merge" || sequenceKind) && r.continuing()) && !r.indexOnly() && !(r.Kind == "reset" && r.Mode == "hard") {
-		return operationRefusal("unresolved_conflicts", state.Conflicts...)
+		return operationRefusal(RefusedUnresolvedConflicts, state.Conflicts...)
 	}
 	inProgress, err := sequenceInProgress(repo)
 	if err != nil {
@@ -130,10 +130,10 @@ func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) e
 	switch {
 	case sequence && r.continuing():
 		if inProgress != r.Kind {
-			return operationRefusal("no_" + strings.ReplaceAll(r.Kind, "-", "_") + "_in_progress")
+			return stateRefusal(RefusedNothingInProgress, r.Kind)
 		}
 	case inProgress != "" && !r.indexOnly() && !(r.Kind == "reset" && r.Mode == "hard"):
-		return operationRefusal("operation_in_progress", inProgress)
+		return stateRefusal(RefusedOperationInProgress, inProgress)
 	}
 	return nil
 }
@@ -468,7 +468,7 @@ func (p *preparedOperation) validate(ctx context.Context, repo gitrepo.Repo) err
 			return err
 		}
 		if !sameContent(expected, actual) {
-			return operationRefusal("repository_changed_during_review", path)
+			return operationRefusal(RefusedRepositoryChanged, path)
 		}
 	}
 	for path, expected := range p.nestedHeads {
@@ -477,7 +477,7 @@ func (p *preparedOperation) validate(ctx context.Context, repo gitrepo.Repo) err
 			return err
 		}
 		if actual != expected {
-			return operationRefusal("repository_changed_during_review", path)
+			return operationRefusal(RefusedRepositoryChanged, path)
 		}
 	}
 
@@ -486,14 +486,14 @@ func (p *preparedOperation) validate(ctx context.Context, repo gitrepo.Repo) err
 		return err
 	}
 	if state.Head != p.result.Before.Head || state.Branch != p.result.Before.Branch || state.Stash != p.result.Before.Stash || state.MergeHead != p.result.Before.MergeHead {
-		return operationRefusal("repository_changed_during_review")
+		return operationRefusal(RefusedRepositoryChanged)
 	}
 	raw, err := restoreGit(ctx, repo.Root, hermeticOpts(0), p.statusArgs()...)
 	if err != nil {
 		return err
 	}
 	if string(raw) != p.status {
-		return operationRefusal("repository_changed_during_review")
+		return operationRefusal(RefusedRepositoryChanged)
 	}
 	recordOperationVisits(ctx, strings.Count(string(raw), "\x00"))
 	for _, file := range p.files {
@@ -505,7 +505,7 @@ func (p *preparedOperation) validate(ctx context.Context, repo gitrepo.Repo) err
 			return err
 		}
 		if !sameContent(current, file.Before) {
-			return operationRefusal("repository_changed_during_review", file.Path)
+			return operationRefusal(RefusedRepositoryChanged, file.Path)
 		}
 	}
 	return nil

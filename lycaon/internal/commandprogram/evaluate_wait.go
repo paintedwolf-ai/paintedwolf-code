@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -122,6 +123,24 @@ func (a *ExecutionWait) Deadline(until func() time.Time, statement string) func(
 		defer w.mu.Unlock()
 		w.deadlines[a] = slices.DeleteFunc(w.deadlines[a], func(other *waitDeadline) bool { return other == deadline })
 	}
+}
+
+// Expire returns a context that ends at until, and a function that releases the
+// timer and reports whether it ended the context.
+func (a *ExecutionWait) Expire(ctx context.Context, until time.Time, statement string) (context.Context, func() bool) {
+	limited, cancel := context.WithCancel(ctx)
+	var expired atomic.Bool
+	restore := a.Deadline(func() time.Time { return until }, statement)
+	stop := a.clock().AfterFunc(until.Sub(a.Now()), func() {
+		expired.Store(true)
+		cancel()
+	})
+	return limited, sync.OnceValue(func() bool {
+		stop()
+		restore()
+		cancel()
+		return expired.Load()
+	})
 }
 
 // Block records one actual blocking interval and restores running state once.
@@ -317,6 +336,17 @@ func (a *ExecutionWait) Job(handle string) {
 	a.set.mu.Lock()
 	a.job = handle
 	a.set.mu.Unlock()
+}
+
+// JobHandle names the & job that the activity runs in, or "" for the program
+// itself.
+func (a *ExecutionWait) JobHandle() string {
+	if a == nil {
+		return ""
+	}
+	a.set.mu.Lock()
+	defer a.set.mu.Unlock()
+	return a.job
 }
 
 // Process observes supervised completion without guessing whether the child runs.

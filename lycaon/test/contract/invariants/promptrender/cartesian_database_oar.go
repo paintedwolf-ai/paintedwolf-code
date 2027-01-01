@@ -94,7 +94,12 @@ func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness
 				cause = errors.Join(cause, &recordrelations.FilterRequiredError{Relation: recordrelations.Name(variant.relation), Column: variant.required})
 			}
 			if variant.kind == shell.RecordsNotAvailable && variant.refusal == nil {
-				_, unavailable := workerWithoutSandbox.CanReadObject(variant.relation, false)
+				var unavailable error
+				if variant.withoutReader {
+					_, _, unavailable = new(recordrelations.Readers).ReadRows(ctx, recordrelations.Name(variant.relation), recordrelations.Request{})
+				} else if _, denied := workerWithoutSandbox.CanReadObject(variant.relation, false); denied != nil {
+					unavailable = denied
+				}
 				if unavailable == nil {
 					return fmt.Errorf("%s: the worker may read this relation", variant.relation)
 				}
@@ -408,6 +413,8 @@ type databaseStopCase struct {
 	relation, command string
 	revoked, partial  bool
 	saved, lostRows   bool
+	// withoutReader has the read fail because nothing answers for the relation.
+	withoutReader bool
 	// required is the value a record read lacked.
 	required string
 	// coded is what a record relation refused the read with.
@@ -451,6 +458,7 @@ func databaseStops(queries map[string][]string) ([]databaseStopCase, error) {
 		{kind: shell.RecordsNotAvailable, relation: "processes", command: ".tables"},
 		{kind: shell.RecordsNotAvailable, relation: "workflows", command: ".tables"},
 		{kind: shell.RecordsNotAvailable, relation: "review_subjects", command: ".tables"},
+		{kind: shell.RecordsNotAvailable, relation: "endpoint_readiness", command: ".tables", withoutReader: true},
 		{kind: shell.RecordsCoded, coded: missingScan, command: listScansQuery},
 		{kind: shell.RecordsCoded, coded: missingScan, command: listScansQuery, revoked: true},
 		{kind: shell.RecordsCoded, coded: missingPass, command: listPassesQuery},

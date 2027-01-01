@@ -53,6 +53,8 @@ type Runtime struct {
 // ResourceTracker owns scanning bindings from their allocation through shutdown.
 type ResourceTracker interface {
 	Track(string, int, func(context.Context) error)
+	// TrackInput tracks an observer or a watch of something outside the engine.
+	TrackInput(string, int, func(context.Context) error)
 }
 
 // ScannerFixtures supplies deterministic scanner inputs for integration fixtures.
@@ -193,7 +195,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		}
 		releaseCadence := cadence.ObserveRepochange()
 		if deps.Resources != nil {
-			deps.Resources.Track("scan-cadence-observer", 22, releaseCadence)
+			deps.Resources.TrackInput("scan-cadence-observer", 22, releaseCadence)
 		}
 	}
 

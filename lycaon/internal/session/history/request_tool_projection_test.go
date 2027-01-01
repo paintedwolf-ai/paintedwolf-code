@@ -87,6 +87,35 @@ func TestStructuredToolProjectionKeepsItsRecoveryCue(t *testing.T) {
 	}
 }
 
+// An earlier command result shortened for the request says what it still shows.
+func TestShortenedCommandResultStatesWhatItShows(t *testing.T) {
+	stdout := strings.Repeat("one line of output\n", 1000)
+	raw, err := json.Marshal(map[string]any{"program_id": "program", "state": "completed", "status": 0, "stdout": stdout, "stderr": "",
+		"outputs": []api.CommandProgramOutputWindow{{Stream: "stdout", OutputPath: "$output/program.stdout", TotalBytes: int64(len(stdout)), TotalLines: 1000, Complete: true, InlineBudgetBytes: 65536}}})
+	testutil.FailErr(t, "encode command result", err)
+	row := api.Message{ID: "original", Ord: 7, Role: api.MessageRoleTool, Content: string(raw),
+		ToolResult: &api.ToolResult{Tool: "command", Content: string(raw), Outcome: api.ToolResultOutcomeCompleted}}
+	content := projectRecordedToolBodies(recordsReachCtx(t), []api.Message{row})[0].Content
+	_, body, found := strings.Cut(content, "\n{")
+	var shown struct {
+		Stdout  string
+		Outputs []api.CommandProgramOutputWindow
+	}
+	if !found {
+		t.Fatalf("no result in %q", content)
+	}
+	testutil.FailErr(t, "decode shortened result", json.Unmarshal([]byte("{"+body), &shown))
+	if len(shown.Outputs) != 1 {
+		t.Fatalf("windows %+v", shown.Outputs)
+	}
+	window := shown.Outputs[0]
+	head, tail, cut := strings.Cut(shown.Stdout, "…")
+	if !cut || !window.Truncated || window.HeadEndByte != int64(len(head)) || stdout[window.TailStartByte:] != strings.TrimPrefix(tail, "\n") ||
+		window.OmittedBytes != window.TailStartByte-window.HeadEndByte || window.OmittedLines == 0 {
+		t.Fatalf("window %+v does not describe %q", window, shown.Stdout)
+	}
+}
+
 func TestProjectedRecallKeepsOriginalRecoveryTarget(t *testing.T) {
 	raw, err := json.Marshal(map[string]any{
 		"history": recall.HistoryPage{Format: "text", ThroughOrd: 4, Recorded: true,

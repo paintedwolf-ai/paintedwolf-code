@@ -43,6 +43,19 @@ type PublisherConfig struct {
 	Callbacks          BarrierCallbacks
 }
 
+// GitReader reads a view's repositories for one checkpoint. The publisher calls it only in the turn of that
+// checkpoint, so no reading meets the hold of another one, and always ends with Finish.
+type GitReader interface {
+	// BeforeHold runs before the files are read.
+	BeforeHold(ctx context.Context) error
+	// Hold runs while the view is held, so that what it reads matches the files. left are the view's
+	// changes that are no files of the result, such as those below .git.
+	Hold(ctx context.Context, left []layeredfs.ChangeEntry) error
+	// Finish runs after the hold. With keep it retains what was read and returns it, otherwise it only
+	// gives the reading up.
+	Finish(ctx context.Context, keep bool) (PrivateGitSnapshot, error)
+}
+
 // PublishRequest describes a request to capture and publish a durable checkpoint.
 type PublishRequest struct {
 	CheckpointID string
@@ -53,11 +66,8 @@ type PublishRequest struct {
 	BatchID            string
 	SourceObservations []SourceObservation
 	PrivateGit         PrivateGitSnapshot
-	// HoldGit, when set, gives PrivateGit. It reads the repositories while the view is held, so that they
-	// match the files. left are the view's changes that are no files of the result, such as those below
-	// .git. What it returns runs after the hold: with keep it retains what was read and returns
-	// it, otherwise it only gives the reading up.
-	HoldGit        func(ctx context.Context, left []layeredfs.ChangeEntry) (finish func(ctx context.Context, keep bool) (PrivateGitSnapshot, error), err error)
+	// Git, when set, gives PrivateGit.
+	Git            GitReader
 	CandidateBases map[layeredfs.QualifiedPath][]layeredfs.BaseCapture
 	// ParentCheckpoints, when non-empty, overrides the publisher's prepared
 	// parent chain (for example, chaining a later round on the same lane onto
@@ -194,8 +204,8 @@ func (p *Publisher) executeBatch(ctx context.Context, batch []*pendingPublish) (
 		return PublishResult{}, err
 	}
 	defer view.blobs.discard()
-	if view.finishGit != nil {
-		if merged.PrivateGit, err = view.finishGit(ctx, true); err != nil {
+	if merged.Git != nil {
+		if merged.PrivateGit, err = merged.Git.Finish(ctx, true); err != nil {
 			return PublishResult{}, err
 		}
 	}
@@ -217,12 +227,21 @@ func (p *Publisher) executeBatch(ctx context.Context, batch []*pendingPublish) (
 // captureHeldView flushes the view, holds its changes through the adapter barrier and reads the view and
 // its repositories. It releases the barrier on every path. What was read counts only if the
 // barrier held throughout.
-func (p *Publisher) captureHeldView(ctx context.Context, req PublishRequest, inject func(FaultStage) error) (capturedView, error) {
+func (p *Publisher) captureHeldView(ctx context.Context, req PublishRequest, inject func(FaultStage) error) (view capturedView, err error) {
 	var (
 		token   layeredfs.BarrierToken
 		release func() error
-		err     error
 	)
+	if req.Git != nil {
+		defer func() {
+			if err != nil {
+				_, _ = req.Git.Finish(ctx, false)
+			}
+		}()
+		if err := req.Git.BeforeHold(ctx); err != nil {
+			return capturedView{}, err
+		}
+	}
 	if err := p.cfg.Core.FlushChangedFiles(ctx); err != nil {
 		return capturedView{}, err
 	}
@@ -244,25 +263,20 @@ func (p *Publisher) captureHeldView(ctx context.Context, req PublishRequest, inj
 	if err != nil {
 		return capturedView{}, err
 	}
-	var finishGit func(ctx context.Context, keep bool) (PrivateGitSnapshot, error)
-	if req.HoldGit != nil {
-		if finishGit, err = req.HoldGit(ctx, left); err != nil {
+	if req.Git != nil {
+		if err := req.Git.Hold(ctx, left); err != nil {
 			return capturedView{}, err
 		}
 	}
-	view, err := p.captureView(req, changes)
+	view, err = p.captureView(req, changes)
 	if err == nil {
 		if err = p.cfg.Core.CheckpointBarrierValid(token); err != nil {
 			view.blobs.discard()
 		}
 	}
 	if err != nil {
-		if finishGit != nil {
-			_, _ = finishGit(ctx, false)
-		}
 		return capturedView{}, err
 	}
-	view.finishGit = finishGit
 	return view, nil
 }
 

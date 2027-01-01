@@ -7,13 +7,14 @@ package api
 type WorkerRoundNextRefused string
 
 const (
-	WorkerRoundNextRefusedSpendLimit             WorkerRoundNextRefused = "spend_limit"
-	WorkerRoundNextRefusedWorkflowStopped        WorkerRoundNextRefused = "workflow_stopped"
-	WorkerRoundNextRefusedApprovalWithdrawn      WorkerRoundNextRefused = "approval_withdrawn"
-	WorkerRoundNextRefusedResultsWaiting         WorkerRoundNextRefused = "results_waiting"
-	WorkerRoundNextRefusedResultUnsealed         WorkerRoundNextRefused = "result_unsealed"
-	WorkerRoundNextRefusedWriteOverlap           WorkerRoundNextRefused = "write_overlap"
-	WorkerRoundNextRefusedInstructionsUnreadable WorkerRoundNextRefused = "instructions_unreadable"
+	WorkerRoundNextRefusedSpendLimit                  WorkerRoundNextRefused = "spend_limit"
+	WorkerRoundNextRefusedWorkflowStopped             WorkerRoundNextRefused = "workflow_stopped"
+	WorkerRoundNextRefusedApprovalWithdrawn           WorkerRoundNextRefused = "approval_withdrawn"
+	WorkerRoundNextRefusedResultsWaiting              WorkerRoundNextRefused = "results_waiting"
+	WorkerRoundNextRefusedResultUnsealed              WorkerRoundNextRefused = "result_unsealed"
+	WorkerRoundNextRefusedWriteOverlap                WorkerRoundNextRefused = "write_overlap"
+	WorkerRoundNextRefusedCoordinationProfileRequired WorkerRoundNextRefused = "coordination_profile_required"
+	WorkerRoundNextRefusedInstructionsUnreadable      WorkerRoundNextRefused = "instructions_unreadable"
 )
 
 var allWorkerRoundNextRefusedValues = []WorkerRoundNextRefused{
@@ -23,6 +24,7 @@ var allWorkerRoundNextRefusedValues = []WorkerRoundNextRefused{
 	WorkerRoundNextRefusedResultsWaiting,
 	WorkerRoundNextRefusedResultUnsealed,
 	WorkerRoundNextRefusedWriteOverlap,
+	WorkerRoundNextRefusedCoordinationProfileRequired,
 	WorkerRoundNextRefusedInstructionsUnreadable,
 }
 

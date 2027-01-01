@@ -1,6 +1,6 @@
 ## command
 
-`cd`, variables and `$!` last one program; job handles span calls.{% if profile_has_terminal_open and profile_has_terminal_send %} For live input, use `terminal_open` and `terminal_send`.{% endif %}
+`cd`, variables and `$!` last one program; job handles span calls.{% if profile_has_terminal_open and profile_has_terminal_send and profile_command_external_exec != false %} For live input, use `terminal_open` and `terminal_send`.{% endif %}
 
 {% if has_workspace_roots %}Programs start in the session folder; `pwd`, `$PWD` and `$OLDPWD` are absolute.
 Only attached folders are indexed; reviewed changes outside them appear in Files and Review.{% if profile_command_mutation != false %} {% if reviews_confined_writes == false %}Confined programs can write standard caches. Other outside writes use the configured approval policy.{% else %}Declared writes and redirects outside allowed folders are reviewed.{% endif %}{% endif %}

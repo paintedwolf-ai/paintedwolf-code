@@ -545,6 +545,13 @@
           "unauthorized",
           "forbidden"
         ],
+        "no_editable_file": [
+          "source_path_denied",
+          "source_not_found",
+          "source_binary",
+          "source_content_too_large",
+          "editor_document_not_found"
+        ],
         "notice_rail_suppressed": [
           "source_view_not_found",
           "source_workspace_mismatch",
@@ -1820,6 +1827,43 @@
         "branch",
         "remote",
         "tag"
+      ]
+    },
+    "GitRefusalReason": {
+      "values": [
+        "branch_exists",
+        "branch_missing",
+        "revision_required",
+        "single_upstream_required",
+        "paths_required",
+        "path_limit",
+        "path_outside_repository",
+        "path_parent_not_folder",
+        "unsupported_file_kind",
+        "operation_unsupported",
+        "operation_in_progress",
+        "nothing_in_progress",
+        "unresolved_conflicts",
+        "marks_of_another_bisect",
+        "ignored_files_in_the_way",
+        "repository_changed",
+        "index_entry_invalid",
+        "stash_missing",
+        "stash_invalid",
+        "stash_ambiguous",
+        "repository_too_large",
+        "copy_limit",
+        "lfs_change_unsupported",
+        "submodule_change_unsupported",
+        "nested_repository_unavailable",
+        "sparse_checkout_unsupported",
+        "replacement_history_unsupported",
+        "repository_root_required",
+        "linked_storage_missing",
+        "storage_link_not_followed",
+        "fetch_head_malformed",
+        "git_view_unavailable",
+        "git_command_failed"
       ]
     },
     "GraphEdgeKind": {
@@ -3757,6 +3801,104 @@
         ]
       }
     },
+    "WatchQueryEnd": {
+      "values": [
+        "completed",
+        "expired",
+        "canceled",
+        "authority_lost",
+        "definition_changed",
+        "relation_removed",
+        "budget",
+        "sql_error",
+        "session_stopped",
+        "stored_state_unreadable"
+      ]
+    },
+    "WatchQueryRefusal": {
+      "values": [
+        "invalid_sql",
+        "unknown_object",
+        "unknown_database",
+        "filter_required",
+        "query_fails",
+        "writes",
+        "no_change_source",
+        "relation_history",
+        "relation_feeds_delivery",
+        "relation_host_operation",
+        "relation_withheld",
+        "relation_undeclared",
+        "kind_required",
+        "kind_unread",
+        "column_not_applicable",
+        "target_unbound",
+        "snapshot_scoped_id",
+        "undeclared_function",
+        "nondeterministic",
+        "clock_dependent",
+        "time_shape",
+        "calendar_shape",
+        "never_due",
+        "occurrence_source",
+        "since_unsupported",
+        "occurrence_shape",
+        "order_sensitive",
+        "subquery_rows",
+        "unread_rows",
+        "unprovable",
+        "unstable_order",
+        "transition_key",
+        "parameters",
+        "other",
+        "budget",
+        "records_unavailable",
+        "watches_unavailable"
+      ],
+      "groups": {
+        "no_answer": [
+          "budget",
+          "records_unavailable",
+          "watches_unavailable"
+        ],
+        "unwatchable": [
+          "invalid_sql",
+          "unknown_object",
+          "unknown_database",
+          "filter_required",
+          "query_fails",
+          "writes",
+          "no_change_source",
+          "relation_history",
+          "relation_feeds_delivery",
+          "relation_host_operation",
+          "relation_withheld",
+          "relation_undeclared",
+          "kind_required",
+          "kind_unread",
+          "column_not_applicable",
+          "target_unbound",
+          "snapshot_scoped_id",
+          "undeclared_function",
+          "nondeterministic",
+          "clock_dependent",
+          "time_shape",
+          "calendar_shape",
+          "never_due",
+          "occurrence_source",
+          "since_unsupported",
+          "occurrence_shape",
+          "order_sensitive",
+          "subquery_rows",
+          "unread_rows",
+          "unprovable",
+          "unstable_order",
+          "transition_key",
+          "parameters",
+          "other"
+        ]
+      }
+    },
     "WatchReservationState": {
       "values": [
         "pending",
@@ -3962,6 +4104,7 @@
         "results_waiting",
         "result_unsealed",
         "write_overlap",
+        "coordination_profile_required",
         "instructions_unreadable"
       ]
     },

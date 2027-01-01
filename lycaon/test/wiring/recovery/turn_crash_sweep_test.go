@@ -149,11 +149,13 @@ var reclaimedTables = map[string]string{
 	"event_outbox":                         "a settled event leaves the outbox; settlement is checked separately",
 	"invocation_program_publication_pages": "staged publication pages are removed once recovery commits the publication's provenance targets",
 	"llm_cost_totals":                      "an aggregate keyed by call status: settling an abandoned call moves its count and drops the empty bucket",
+	"watch_wake_work":                      "every restored watch looks again after a start, so the changes noted for it are dropped",
 }
 
 // bootVolatile are the rows every boot rewrites.
 var bootVolatile = map[string]string{
-	"store_meta": "store_revision counts boots",
+	"store_meta":      "store_revision counts boots",
+	"watch_wake_work": "the start's own changes, until the watches have looked",
 }
 
 // crashRun is one store a child turn left behind, read before and after the

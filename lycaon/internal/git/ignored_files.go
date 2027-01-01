@@ -19,19 +19,11 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceblob"
 )
 
-// These reasons refuse a change that would replace files only this folder holds.
-// A change that shows each file may still replace it if the history keeps its
-// content; the later reasons say why that is not so.
-const (
-	ReasonIgnoredFilesInTheWay   = "ignored_files_in_the_way"
-	ReasonIgnoredFilesNotShown   = "ignored_files_not_shown"
-	ReasonIgnoredFilesUnreadable = "ignored_files_unreadable"
-	ReasonIgnoredFilesTooLarge   = "ignored_files_too_large"
-	ReasonIgnoredFilesNotKept    = "ignored_files_not_kept"
-)
-
-var ignoredFileReasons = []string{
-	ReasonIgnoredFilesInTheWay, ReasonIgnoredFilesNotShown, ReasonIgnoredFilesUnreadable, ReasonIgnoredFilesTooLarge, ReasonIgnoredFilesNotKept,
+// ignoredFileRefusals are the reasons that refuse to replace files only this
+// folder holds. A change that shows each file may still replace it if the history
+// keeps its content; the later reasons say why that is not so.
+var ignoredFileRefusals = []RefusalReason{
+	RefusedIgnoredFilesInTheWay, RefusedIgnoredFilesNotShown, RefusedIgnoredFilesUnreadable, RefusedIgnoredFilesTooLarge, RefusedIgnoredFilesNotKept,
 }
 
 // folderWrites is what a change will do to the files in a folder.
@@ -61,9 +53,9 @@ func refuseReplacingIgnored(ctx context.Context, dir string, writes folderWrites
 	if err != nil {
 		return err
 	}
-	lost := map[string][]string{}
+	lost := map[RefusalReason][]string{}
 	for _, path := range replaced {
-		reason := ReasonIgnoredFilesInTheWay
+		reason := RefusedIgnoredFilesInTheWay
 		if writes.shows != nil {
 			if reason, err = ignoredFileLoss(ctx, dir, path, writes.shows); err != nil {
 				return err
@@ -73,7 +65,7 @@ func refuseReplacingIgnored(ctx context.Context, dir string, writes folderWrites
 			lost[reason] = append(lost[reason], path)
 		}
 	}
-	for _, reason := range ignoredFileReasons {
+	for _, reason := range ignoredFileRefusals {
 		if len(lost[reason]) > 0 {
 			return operationRefusal(reason, lost[reason]...)
 		}
@@ -83,7 +75,7 @@ func refuseReplacingIgnored(ctx context.Context, dir string, writes folderWrites
 
 // ignoredFileLoss says why the person could not get back the file at path,
 // relative to the repository's root, or nothing when a rewind returns it.
-func ignoredFileLoss(ctx context.Context, dir, path string, shows func(string) bool) (string, error) {
+func ignoredFileLoss(ctx context.Context, dir, path string, shows func(string) bool) (RefusalReason, error) {
 	repo, err := gitrepo.Discover(dir)
 	if err != nil {
 		return "", err
@@ -95,14 +87,14 @@ func ignoredFileLoss(ctx context.Context, dir, path string, shows func(string) b
 	}
 	link := info.Mode()&os.ModeSymlink != 0
 	if !link && !info.Mode().IsRegular() || !shows(path) {
-		return ReasonIgnoredFilesNotShown, nil
+		return RefusedIgnoredFilesNotShown, nil
 	}
 	if !link {
 		if info.Size() > sourceblob.MaxRevisionContentBytes {
-			return ReasonIgnoredFilesTooLarge, nil
+			return RefusedIgnoredFilesTooLarge, nil
 		}
 		if readable, err := canRead(full); err != nil || !readable {
-			return ReasonIgnoredFilesUnreadable, err
+			return RefusedIgnoredFilesUnreadable, err
 		}
 	}
 	rel, err := filepath.Rel(gitrepo.CanonicalDir(dir), filepath.Join(gitrepo.CanonicalDir(repo.Root), filepath.FromSlash(path)))
@@ -113,7 +105,7 @@ func ignoredFileLoss(ctx context.Context, dir, path string, shows func(string) b
 	if err != nil || kept {
 		return "", err
 	}
-	return ReasonIgnoredFilesNotKept, nil
+	return RefusedIgnoredFilesNotKept, nil
 }
 
 func canRead(path string) (bool, error) {

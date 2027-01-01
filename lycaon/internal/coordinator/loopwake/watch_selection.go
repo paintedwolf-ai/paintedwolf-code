@@ -187,7 +187,7 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 		}
 		var receiptHandles []string
 		if strings.TrimSpace(selResult.Winner.Kind) == watch.ConditionWatchMatch {
-			receiptHandles = watch.WinnerMatchReceiptHandles(selResult.Winner.Report)
+			receiptHandles = selResult.Winner.ReceiptHandles
 		}
 		if len(receiptHandles) == 0 {
 			return string(out), meta, nil
@@ -209,7 +209,7 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 	worker := strings.TrimSpace(tctx.Identity.WorkerJobID) != ""
 	if !worker {
 		if winner, ok := loop.Deliveries.waitWinner(sessionID); ok && winner.LeaseID != lease.ID {
-			loop.Deliveries.waitWinners.CompareAndDelete(strings.TrimSpace(sessionID), winner)
+			loop.Deliveries.dropWinner(sessionID, winner)
 		}
 	}
 	sleepTriggers := triggers

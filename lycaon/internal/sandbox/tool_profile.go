@@ -29,6 +29,9 @@ type ToolProfile struct {
 	WatchConditions []string
 	// CommandEffects holds the effect classes and the tokens the profile allows.
 	CommandEffects toolcontract.CommandEffects
+	// HeldByPosture holds the effect classes that the session's posture took
+	// out of CommandEffects.
+	HeldByPosture toolcontract.CommandEffects
 	// MergeReconcileWrites lets the profile write the paths an overlay
 	// promotion registered as conflicts for its session, outside WriteGlobs.
 	MergeReconcileWrites bool

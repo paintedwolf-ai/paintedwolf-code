@@ -46,7 +46,7 @@ func (l *landingPreview) joinHardLinks() {
 			src := result.Path
 			link.Action, link.HardLinkGroup, link.HardLinkSource = ActionHardLink, group, &src
 			link.Mode, link.Xattrs = result.Mode, result.Xattrs
-			link.MergedBytes, link.MergedSHA256 = nil, ""
+			link.MergedBytes, link.MergedSHA256, link.Source = nil, "", nil
 		}
 	}
 	l.refuse(conflicts...)
@@ -89,7 +89,7 @@ func (l *landingPreview) linkResult(names []int) (PlannedChange, bool) {
 // differs its value stays at the worker's value for the rest of the group.
 func mergeLinkFields(result *PlannedChange, next PlannedChange, worker layeredfs.ChangeFinalAttr) {
 	if result.contentSHA256() != next.contentSHA256() {
-		result.MergedBytes = nil
+		result.MergedBytes, result.Source = nil, nil
 		result.MergedSHA256 = worker.SHA256
 	}
 	if result.Mode.Perm() != next.Mode.Perm() {

@@ -169,7 +169,7 @@ func TestLinksToSeveralPlacesAreNoSharedStorage(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
 		setup      func(t *testing.T) (dir, ref string)
-		wantReason string
+		wantReason RefusalReason
 		want       []string
 	}{
 		"references of another repository": {
@@ -181,7 +181,7 @@ func TestLinksToSeveralPlacesAreNoSharedStorage(t *testing.T) {
 				testutil.FailErr(t, "link to another repository", os.Symlink(filepath.Join(operationFixture(t), ".git", "refs"), part))
 				return dir, "refs/heads/main"
 			},
-			wantReason: "storage_link_not_followed",
+			wantReason: RefusedStorageLinkNotFollowed,
 			want:       []string{".git/refs", ".git/config", ".git/info", ".git/objects", ".git/packed-refs"},
 		},
 		"a folder of its own": {
@@ -193,7 +193,7 @@ func TestLinksToSeveralPlacesAreNoSharedStorage(t *testing.T) {
 				testutil.FailErr(t, "create folder", os.Mkdir(part, 0o755))
 				return dir, "refs/heads/main"
 			},
-			wantReason: "storage_link_not_followed",
+			wantReason: RefusedStorageLinkNotFollowed,
 			want:       []string{".git/refs", ".git/info"},
 		},
 		"source folder moved away": {
@@ -205,7 +205,7 @@ func TestLinksToSeveralPlacesAreNoSharedStorage(t *testing.T) {
 				testutil.FailErr(t, "move source away", os.Rename(source, moved))
 				return dir, "refs/heads/main"
 			},
-			wantReason: "linked_storage_missing",
+			wantReason: RefusedLinkedStorageMissing,
 			want:       []string{".git/refs"},
 		},
 		"deep link inside refs": {
@@ -218,7 +218,7 @@ func TestLinksToSeveralPlacesAreNoSharedStorage(t *testing.T) {
 				testutil.FailErr(t, "link deep ref", os.Symlink(outside, filepath.Join(source, ".git", "refs", "heads", "x")))
 				return dir, "refs/heads/x"
 			},
-			wantReason: "storage_link_not_followed",
+			wantReason: RefusedStorageLinkNotFollowed,
 			want:       []string{".git/refs/heads/x"},
 		},
 	} {

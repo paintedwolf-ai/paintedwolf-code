@@ -118,6 +118,18 @@ The `requirements` table describes what still needs to happen. For example, a pr
 
 [Record access](host-records.md) depends on the tool profile and the reader's place in the session. A table can include both worker and scan rows. If the profile permits only one kind, `coverage` reports the other as `withheld_kind`. A stored row the host cannot decode can leave an `unreadable` gap.
 
+### Watching a question
+
+`wait DATABASE "SELECT …"` holds a command until a question has an answer, and `subscribe` returns a handle that `wait HANDLE` reads. `lycaon/internal/watch/queryengine` runs both.
+
+- **No change is missed.** A write stores its revision and a wake row in its own transaction, and a subscription is stored together with the revisions its first look read. A look at a source that changed meanwhile is thrown away. After a restart every subscription is evaluated once; the wait of a command ends with the host.
+- **Nothing is told twice.** The new position and the fires are stored in one transaction, and the stored message that shows a fire closes it. A fire is shown whole or not at all.
+- **What is not known is said.** When a source cannot be read in full, only rows that further records could not take away are told.
+- **Rights are read at every evaluation.** When they change, unread fires are made again from what the reader may see now.
+- **A subscription cannot keep itself alive.** Wakes count against the session's hourly limit, unread fires are bounded, and a question about what its own delivery writes is refused.
+
+A question is refused when the host could not tell that its answer changed. The catalog states for each relation which writes change it.
+
 ## Machine truth
 
 | Concern | Authority |

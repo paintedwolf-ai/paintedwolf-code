@@ -133,20 +133,6 @@ func awaitOutboundPrompt(t *testing.T, h *wiring.Harness, sessionID string, done
 	}
 }
 
-func waitOnePendingApproval(t *testing.T, h *wiring.Harness, sessionID string) wire.CheckpointEvent {
-	t.Helper()
-	var ev wire.CheckpointEvent
-	testutil.WaitFor(t, "one tool approval is pending", func() bool {
-		pending, err := h.Sessions.Checkpoints.ListPending(t.Context(), sessionID, nil)
-		if err != nil || len(pending) != 1 || pending[0].Kind != wire.CheckpointKindToolApproval {
-			return false
-		}
-		ev = pending[0]
-		return true
-	})
-	return ev
-}
-
 func dumpSessionFloorDebug(t *testing.T, h *wiring.Harness, sessionID string, promptErr error) {
 	t.Helper()
 	pending, _ := h.Sessions.Checkpoints.ListPending(context.Background(), sessionID, nil)

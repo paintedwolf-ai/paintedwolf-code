@@ -37,7 +37,7 @@ type contractCase struct {
 	MutatesManagedSecrets bool
 }
 
-var contractCases = slices.Concat(baseContractCases, textFormContracts, pathFormContracts, metadataFormContracts, shellFormContracts, archiveFormContracts, gitReadFormContracts, gitMutationFormContracts, httpFormContracts, verifyFormContracts)
+var contractCases = slices.Concat(baseContractCases, textFormContracts, pathFormContracts, metadataFormContracts, shellFormContracts, archiveFormContracts, gitReadFormContracts, gitMutationFormContracts, httpFormContracts, verifyFormContracts, watchFormContracts)
 
 var baseContractCases = []contractCase{
 	{

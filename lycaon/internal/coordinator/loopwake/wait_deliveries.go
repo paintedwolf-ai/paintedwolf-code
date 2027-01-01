@@ -44,8 +44,10 @@ type WaitDeliveries struct {
 	waitWinners sync.Map
 	// endedWaits holds wait ends that no resume turn delivers, until the
 	// session's next turn has stored them.
-	endedMu       sync.Mutex
-	endedWaits    map[string][]EndedWait
+	endedMu    sync.Mutex
+	endedWaits map[string][]EndedWait
+	// tellings holds a *waitTelling for each parked program, by its wait's ID.
+	tellings      sync.Map
 	Admission     *Admission
 	Turns         *HostTurns
 	Subscriptions *WaitSubscriptions
@@ -81,6 +83,7 @@ func (l *WaitDeliveries) rememberWaitDelivery(ctx context.Context, sessionID, pr
 	if old, loaded := l.waitWinners.Swap(sessionID, entry); loaded {
 		prior := old.(*waitWinner)
 		prior.handoff.Resolve(actionoutcome.WakeResult(api.WakeReasonTurnSettled))
+		l.WaitTold(prior.LeaseID)
 		l.publishDeliveryActivity(ctx, prior.activity)
 	}
 	return entry
@@ -100,6 +103,14 @@ func (l *WaitDeliveries) waitWinner(sessionID string) (*waitWinner, bool) {
 	result, valid := winner.(*waitWinner)
 	return result, ok && valid
 }
+
+// dropWinner gives up a result that a later wait of the session has replaced.
+func (l *WaitDeliveries) dropWinner(sessionID string, winner *waitWinner) {
+	if l.waitWinners.CompareAndDelete(strings.TrimSpace(sessionID), winner) {
+		l.WaitTold(winner.LeaseID)
+	}
+}
+
 func (l *WaitDeliveries) markWaitWinnerDelivered(ctx context.Context, sessionID string, winner *waitWinner) error {
 	if winner == nil {
 		return nil
@@ -179,6 +190,7 @@ func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, wi
 			result = actionoutcome.WakeResult(api.WakeReasonLookupFailed)
 		}
 		winner.handoff.Resolve(result)
+		l.WaitTold(winner.LeaseID)
 		return
 	}
 	if !l.Turns.hostTurnBlocked(ctx, sessionID) {
@@ -303,6 +315,7 @@ func (l *WaitDeliveries) DeliverEndedWaits(ctx context.Context, sessionID string
 			return err
 		}
 		l.dropEndedWait(sessionID, ended.MessageID)
+		l.WaitTold(ended.MessageID)
 	}
 }
 

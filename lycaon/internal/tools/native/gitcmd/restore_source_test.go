@@ -188,24 +188,24 @@ func TestRestoreRefusesToLoseAnIgnoredFile(t *testing.T) {
 	for name, tc := range map[string]struct {
 		place  func(t *testing.T, path string)
 		kept   keptContent
-		reason string
+		reason git.RefusalReason
 		// tracked files stood below the ignored one's place.
 		tracked bool
 	}{
-		"folder": {reason: git.ReasonIgnoredFilesNotShown, place: func(t *testing.T, path string) {
+		"folder": {reason: git.RefusedIgnoredFilesNotShown, place: func(t *testing.T, path string) {
 			testutil.FailErr(t, "folder", os.MkdirAll(path, 0o755))
 			testutil.FailErr(t, "write", os.WriteFile(filepath.Join(path, "private"), []byte("typed\n"), 0o600))
 		}},
-		"too large": {reason: git.ReasonIgnoredFilesTooLarge, place: func(t *testing.T, path string) {
+		"too large": {reason: git.RefusedIgnoredFilesTooLarge, place: func(t *testing.T, path string) {
 			testutil.FailErr(t, "write", os.WriteFile(path, make([]byte, sourceblob.MaxRevisionContentBytes+1), 0o600))
 		}},
-		"withheld": {reason: git.ReasonIgnoredFilesNotKept, kept: keptContent{withheld: "sub/b.txt"}, place: func(t *testing.T, path string) {
+		"withheld": {reason: git.RefusedIgnoredFilesNotKept, kept: keptContent{withheld: "sub/b.txt"}, place: func(t *testing.T, path string) {
 			testutil.FailErr(t, "write", os.WriteFile(path, []byte("typed\n"), 0o600))
 		}},
-		"withheld in the folder's place": {reason: git.ReasonIgnoredFilesNotKept, kept: keptContent{withheld: "sub"}, tracked: true, place: func(t *testing.T, path string) {
+		"withheld in the folder's place": {reason: git.RefusedIgnoredFilesNotKept, kept: keptContent{withheld: "sub"}, tracked: true, place: func(t *testing.T, path string) {
 			testutil.FailErr(t, "write", os.WriteFile(path, []byte("typed\n"), 0o600))
 		}},
-		"unreadable": {reason: git.ReasonIgnoredFilesUnreadable, place: func(t *testing.T, path string) {
+		"unreadable": {reason: git.RefusedIgnoredFilesUnreadable, place: func(t *testing.T, path string) {
 			if os.Geteuid() == 0 {
 				t.Skip("root reads every file")
 			}
@@ -231,7 +231,7 @@ func TestRestoreRefusesToLoseAnIgnoredFile(t *testing.T) {
 			reviewed := h.reviewed()
 			r := h.exec("git", "restore", "-s", "HEAD", "sub/b.txt")
 			reject := toolrejection.AsToolReject(r.err)
-			if reject == nil || reject.Data["reason"] != tc.reason || len(*reviewed) != 0 {
+			if reject == nil || reject.Data["reason"] != string(tc.reason) || len(*reviewed) != 0 {
 				t.Fatalf("restore: %+v err=%v, reviewed %q, want %s", r.result, r.err, *reviewed, tc.reason)
 			}
 			if after, err := os.Lstat(target); err != nil || !os.SameFile(before, after) || before.ModTime() != after.ModTime() {

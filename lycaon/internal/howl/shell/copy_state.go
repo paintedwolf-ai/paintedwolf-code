@@ -64,6 +64,16 @@ func (cs *CopyState) RecordRead(relation string) {
 	cs.nonPersistable[string(rel.Name)] = true
 }
 
+// HasNonPersistable reports whether this invocation read a protected relation.
+func (cs *CopyState) HasNonPersistable() bool {
+	if cs == nil {
+		return true
+	}
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	return len(cs.nonPersistable) != 0
+}
+
 // MarkUntrusted latches untrusted output marking for this invocation.
 func (cs *CopyState) MarkUntrusted() {
 	if cs == nil {
@@ -322,12 +332,6 @@ func (cs *CopyState) CheckHostRequest(req HostRequest, extraNonPersistable []str
 		return cs.CheckWrite(admit.Fold(req.Table), extraNonPersistable)
 	}
 	return cs.checkFrozenHostRequest(frozen, extraNonPersistable)
-}
-
-func (cs *CopyState) HasNonPersistable() bool {
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	return len(cs.nonPersistable) > 0
 }
 
 // checkRequest refuses to write what must not be saved into a column that

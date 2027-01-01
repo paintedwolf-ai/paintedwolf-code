@@ -164,3 +164,13 @@ func intersectStrings(a, b []string) []string {
 	}
 	return out
 }
+
+// CoordinationAllowed checks the two participants independently. An invocation
+// pins its caller, not the worker profile that will be resolved for a new job.
+func (b *Boundary) CoordinationAllowed(ctx context.Context, session, profile string, worker bool) (bool, bool) {
+	if worker {
+		ctx = withToolProfileSnapshot(ctx, toolProfileSnapshot{})
+	}
+	reach, known := b.ProfileRecordsReach(ctx, session, profile, recordrelations.Topology{})
+	return known && reach.AllowedKind(recordrelations.CoordinationKind), known
+}

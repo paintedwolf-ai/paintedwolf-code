@@ -111,6 +111,9 @@ type Condition struct {
 	// Report is the host's account of a settled wake: how a job or a parked
 	// program ended, or what the kernel refused a job while it runs.
 	Report string `json:"report,omitempty"`
+	// ReceiptHandles are derived from visible matches at presentation, never
+	// trusted from an earlier delivery.
+	ReceiptHandles []string `json:"-"`
 	// Shown names the finished work whose end a parked program's Report shows.
 	Shown []api.ShownEnd `json:"shown,omitempty"`
 }

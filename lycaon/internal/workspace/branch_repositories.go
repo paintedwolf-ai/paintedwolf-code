@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
@@ -130,6 +131,17 @@ func (view *branchLayeredView) refsChanged(ctx context.Context, root string, evi
 		}
 		prior = start.PrivateGit
 	}
+	source := privategit.MadeSource{Copied: adapter.CapturedRepositories(view.viewID)}
+	if view.core != nil {
+		changes, err := view.core.EnumerateChanges(true)
+		if err != nil {
+			return false, err
+		}
+		source = heldRepositories(view.core, slices.DeleteFunc(changes, func(change layeredfs.ChangeEntry) bool {
+			return !layeredfs.IsGitMetadataPath(change.Path.Rel)
+		}))
+	}
+	source.LeftOut = leftOut
 	secondaries := mgr.SecondaryViews(view.viewID)
 	for _, id := range append([]string{view.viewID}, secondaries...) {
 		bases, made := make(map[string]privategit.RepositoryState), make(map[string]privategit.RepositoryState)
@@ -156,7 +168,6 @@ func (view *branchLayeredView) refsChanged(ctx context.Context, root string, evi
 		if changed, err := mgr.RefsChanged(ctx, id, bases); err != nil || changed {
 			return changed, err
 		}
-		source := privategit.MadeSource{Copied: adapter.CapturedRepositories(view.viewID), LeftOut: leftOut}
 		changed, err := mgr.MadeRepositoryChanged(ctx, id, source, func(rel string) (privategit.RepositoryState, bool) {
 			state, found := made[rel]
 			return state, found

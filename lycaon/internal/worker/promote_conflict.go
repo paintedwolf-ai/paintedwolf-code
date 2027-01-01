@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -133,6 +134,7 @@ const (
 	CauseSideTooLarge      checkpoint.ConflictCause = "side_too_large"
 	CauseSideNotText       checkpoint.ConflictCause = "side_not_text"
 	CauseSideEncoding      checkpoint.ConflictCause = "side_encoding"
+	CauseFolderUnknown     checkpoint.ConflictCause = "folder_unknown"
 	CauseNotRegular        checkpoint.ConflictCause = "not_regular"
 	CauseProjectFolderOnly checkpoint.ConflictCause = "project_folder_only"
 	CauseFolderPermissions checkpoint.ConflictCause = "folder_permissions"
@@ -154,18 +156,71 @@ type conflictWhy struct {
 	Encoding string
 }
 
-func (why conflictWhy) text(ctx context.Context) (string, error) {
-	text, err := guidance.RenderGuidance(ctx, "enrich/overlay-conflict-cause", map[string]any{
+// declaredCauses are the causes that have a sentence, with the sides that each can name.
+var declaredCauses = map[checkpoint.ConflictCause][]conflictSide{
+	checkpoint.CauseBothChanged:        {""},
+	checkpoint.CauseEditsOverlap:       {""},
+	checkpoint.CauseAttributesOverlap:  {""},
+	checkpoint.CauseLinkedFilesDiffer:  {""},
+	checkpoint.CauseWorkerDeleted:      {""},
+	checkpoint.CauseProjectDeleted:     {""},
+	checkpoint.CauseBothAdded:          {""},
+	checkpoint.CauseNoBase:             {""},
+	checkpoint.CauseSeveralBases:       {""},
+	checkpoint.CauseBaseUnreadable:     {""},
+	checkpoint.CauseBaseDamaged:        {""},
+	checkpoint.CauseUnsupportedKind:    {""},
+	checkpoint.CauseReplacedFolderGone: {""},
+	checkpoint.CauseWorkerFolderOnly:   {""},
+	checkpoint.CauseProjectNotFile:     {""},
+	checkpoint.CauseLinkPlaceChanged:   {""},
+	checkpoint.CauseNotPermitted:       {""},
+	checkpoint.CauseFolderHoldsMore:    {""},
+	checkpoint.CauseSamePlace:          {""},
+	checkpoint.CauseSamePlaceKept:      {""},
+	checkpoint.CauseTakesFolder:        {""},
+	checkpoint.CauseInTakenFolder:      {""},
+	checkpoint.CauseTakesKeptFolder:    {""},
+	checkpoint.CauseInAbsentFolder:     {""},
+	checkpoint.CauseInNoFolder:         {""},
+	CauseBaseTooLarge:                  {"", sideProject, sideWorker},
+	CauseFolderUnknown:                 {""},
+	CauseNotRegular:                    {""},
+	CauseProjectFolderOnly:             {""},
+	CauseFolderPermissions:             {""},
+	CauseSideUnreadable:                {"", sideBase, sideProject, sideWorker},
+	CauseSideTooLarge:                  {sideBase, sideProject, sideWorker},
+	CauseSideNotText:                   {sideBase, sideProject, sideWorker},
+	CauseSideEncoding:                  {sideBase, sideProject, sideWorker},
+}
+
+// ConflictCauseFacts are the facts of every declared cause, as its sentence gets them.
+func ConflictCauseFacts(other, encoding string) []map[string]any {
+	var out []map[string]any
+	for _, cause := range slices.Sorted(maps.Keys(declaredCauses)) {
+		for _, side := range declaredCauses[cause] {
+			out = append(out, conflictWhy{Cause: cause, Side: side, Other: other, Encoding: encoding}.facts())
+		}
+	}
+	return out
+}
+
+func (why conflictWhy) facts() map[string]any {
+	return map[string]any{
 		"cause": string(why.Cause), "side": string(why.Side), "other": why.Other, "encoding": why.Encoding,
 		"limit_mib": promoteConflictMaxFileBytes >> 20,
-	})
+	}
+}
+
+func (why conflictWhy) text(ctx context.Context) (string, error) {
+	if !slices.Contains(declaredCauses[why.Cause], why.Side) {
+		return "", fmt.Errorf("conflict cause %q is not declared with side %q", why.Cause, why.Side)
+	}
+	text, err := guidance.RenderGuidance(ctx, "enrich/overlay-conflict-cause", why.facts())
 	if err != nil {
 		return "", fmt.Errorf("render conflict cause %s: %w", why.Cause, err)
 	}
-	if text = strings.TrimSpace(text); text == "" {
-		return "", fmt.Errorf("conflict cause %q has no text", why.Cause)
-	}
-	return text, nil
+	return strings.TrimSpace(text), nil
 }
 
 func (c PromoteConflict) whyText(ctx context.Context) ([]string, error) {

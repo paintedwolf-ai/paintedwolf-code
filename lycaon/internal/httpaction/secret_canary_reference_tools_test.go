@@ -32,6 +32,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -159,7 +160,7 @@ func TestSecretCanaryNeverEchoedByAnyReferenceTool(t *testing.T) {
 	authority := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 	review := &canaryReview{t: t, authority: authority}
 	registry := tools.NewDefaultRegistry()
-	executor := toolexecution.NewExecutor(nil, registry, "implement")
+	executor := toolexecution.NewExecutor(toolstest.OpenPolicy{}, registry, "implement")
 	executor.Approvals.SetCheckpointManager(t.Context(), review, authority)
 	t.Cleanup(func() { restoreResolver() })
 	executor.Secrets.SetSecretResolver(service)

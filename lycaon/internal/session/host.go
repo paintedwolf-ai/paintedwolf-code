@@ -206,7 +206,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Submissions = submissions.New(store.Sessions, store.Submissions, store.People, queueStore, gate, recovery, turnSpend, drafts, turnSubmissionState, &turnExecution.Prompt, m.Admission.RunLocked, turnTranscript.AppendContinuation, m.Admission.RoundComplete, turnTurns.HostTurnBlockedStatus)
 	captures := checkpointcontrol.NewCapture(m.Workspace.DataDir, store.Sessions, store.Checkpoints, m.Workspace)
 	m.ToolContext = toolcontext.New(store.Sessions, store.Transcript, m.Workspace, m.Limits, m.Profiles, captures, turnExecution)
-	m.ToolContext.SetWorkers(m.WorkerRecords)
+	m.ToolContext.SetWorkers(m.WorkerRecords, workerState.WorkerCycleIdle)
 	m.ToolPolicy.SetScratchAvailable(func(ctx context.Context, sess *api.Session) bool {
 		return strings.TrimSpace(m.ToolContext.ScratchDir(ctx, sess)) != ""
 	})
@@ -257,7 +257,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 		return m.Coordinator.Runtime.CoordinatorLoop().Deliveries.DeliverEndedWaits(ctx, sessionID, func(ended loopwake.EndedWait) error {
 			return show(instructions.WaitEnd{MessageID: ended.MessageID, Text: loopwake.WaitEndedText(ended.Condition), Shows: loopwake.WaitShows(ended.Condition)})
 		})
-	})
+	}, func(messageID string) { m.Coordinator.Runtime.CoordinatorLoop().Deliveries.WaitTold(messageID) })
 	m.Runner = turnexecution.New(store.Sessions, store.Turns, svc, turnexecution.Components{Execution: turnExecution, Workspace: m.Workspace, Spend: turnSpend, Transcript: turnTranscript, Turns: turnTurns, Chats: m.Chats, SubmissionState: turnSubmissionState, Settlement: turnSettlement, Clocks: turnClocks, Closeouts: turnCloseouts, Guidance: m.Coordinator.Guidance, Curation: turnCuration, Status: turnStatus, Instructions: turnInstructions, Preparation: turnPreparation, Authorization: turnAuthorization, History: turnHistory, PostTurn: turnPostTurn, ToolResults: interruptions, Submissions: store.Submissions})
 	interruptions.SetFinishAnswered(m.Runner.FinishAnsweredTurns)
 	m.ReaderFacts = readerfacts.New(readerfacts.Sources{Catalog: &m.Catalog, Profiles: m.Profiles, Workspace: m.Workspace, Workspaces: m.Workers.Workspaces, ToolContext: m.ToolContext})

@@ -33,7 +33,7 @@ func injectRebuildFault(t *testing.T, source, phase string, cause error) {
 	active.Store(true)
 	t.Cleanup(func() { active.Store(false) })
 	root := filepath.Dir(source)
-	drv, err := appSQLiteDriver()
+	drv, err := SQLiteDriver()
 	testutil.FailErr(t, "app sqlite driver", err)
 	drv.RegisterConnectionHook(func(conn sqlite.ExecQuerierContext, dsn string) error {
 		if !active.Load() {

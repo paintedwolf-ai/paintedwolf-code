@@ -24,6 +24,10 @@ func (r *scannerResources) Track(name string, order int, release func(context.Co
 	r.name, r.order, r.release = name, order, release
 }
 
+func (r *scannerResources) TrackInput(name string, order int, release func(context.Context) error) {
+	r.Track(name, order, release)
+}
+
 func TestDefaultScannerRegistryRegistersImmediateOwnedCleanup(t *testing.T) {
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())
 	resources := &scannerResources{}

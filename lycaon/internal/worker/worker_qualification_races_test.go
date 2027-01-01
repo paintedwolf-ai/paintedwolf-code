@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -158,7 +159,7 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	queue.Branches.SetWorkerLanes(lanes)
 
 	decisions := sessiondecisions.NewSQL(sqlDB)
-	ops := &workerops.Service{
+	ops := &workerops.Service{Coordination: admissiontest.Allow(),
 		Reader: workerops.Reader{
 			Records: records, Jobs: queue.reads, Decisions: decisions,
 			Readiness: func(ctx context.Context, actor workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error) {
@@ -208,7 +209,8 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	agents := orchestrationtest.Registry(t)
 	plan := plantest.New(t, plantest.Deps(records))
 	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{
-		Queue: queue, Agents: agents, Workers: DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan, ComposePrompt: testComposePrompt,
+		Coordination: admissiontest.Allow(),
+		Queue:        queue, Agents: agents, Workers: DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan, ComposePrompt: testComposePrompt,
 	}))
 	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{Ops: ops, Queue: queue, Tasks: queue.reads, Workers: DefaultWorkersConfig(), Plan: plan, ComposePrompt: testComposePrompt}))
 	testutil.FailErr(t, "register overlay tools", RegisterOverlayTools(reg, OverlayToolDeps{Merge: merge, Results: ops}))

@@ -3,17 +3,18 @@ package loopwake
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
-	"slices"
-	"strings"
-	"sync"
-	"sync/atomic"
-	"testing"
 )
 
 // recordDeliveries captures each resumed wait's winner.

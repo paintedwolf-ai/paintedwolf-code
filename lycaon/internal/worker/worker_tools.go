@@ -89,8 +89,9 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 			return "", err
 		}
 		in := workerops.Instruction{
-			AskMode: tctx.Source.AskMode,
-			Worker:  strings.TrimSpace(stringArg(args["worker"])), Instructions: strings.TrimSpace(stringArg(args["instructions"])),
+			CallerProfile: tctx.ProfileID(),
+			AskMode:       tctx.Source.AskMode,
+			Worker:        strings.TrimSpace(stringArg(args["worker"])), Instructions: strings.TrimSpace(stringArg(args["instructions"])),
 			Goal: strings.TrimSpace(stringArg(args["brief"])), AgentType: strings.TrimSpace(stringArg(args["agent_type"])),
 		}
 		if !tctx.Turn.TurnWorkerRoster.Unreadable && tctx.Turn.TurnWorkerRoster.Known {

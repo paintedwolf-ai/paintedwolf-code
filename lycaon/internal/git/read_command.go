@@ -5,52 +5,29 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/gitexec"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
-
-// gitSpecs are the catalog's Git commands keyed by their subcommand words.
-var gitSpecs = sync.OnceValue(func() map[string]toolcontract.CommandSpecification {
-	specs := map[string]toolcontract.CommandSpecification{}
-	catalog, err := toolcontract.ReadOnlyLanguageV1()
-	if err != nil {
-		return specs
-	}
-	for _, spec := range catalog.Commands {
-		if words := strings.Fields(spec.Name); len(words) > 1 && words[0] == "git" {
-			specs[strings.Join(words[1:], " ")] = spec
-		}
-	}
-	return specs
-})
 
 // ReadForm reports whether args bind to a catalog Git form that only reads:
 // the argv binds through the command's declared grammar, and the command
 // declares only reads or the bound form selects a read-only effect mode or
 // operation mode. An argv the grammar does not bind is never admitted.
 func ReadForm(args []string) bool {
-	if len(args) == 0 {
-		return false
-	}
-	specs := gitSpecs()
-	spec, ok := toolcontract.CommandSpecification{}, false
-	if len(args) > 1 {
-		spec, ok = specs[args[0]+" "+args[1]]
-	}
-	if !ok {
-		spec, ok = specs[args[0]]
-	}
-	if !ok {
+	// Only a caller's own folder and configuration reach Git, never an option's.
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		return false
 	}
 	argv := commandprogram.Fields{{Value: "git"}}
 	for _, arg := range args {
 		argv = append(argv, commandprogram.Field{Value: arg})
+	}
+	spec, ok, err := commandprogram.ResolveCommand(argv)
+	if err != nil || !ok || !strings.HasPrefix(spec.Name, "git ") {
+		return false
 	}
 	bound, err := commandmode.BindSearchArgv(spec, argv)
 	if err != nil {

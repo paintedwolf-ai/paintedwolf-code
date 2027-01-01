@@ -64,7 +64,7 @@ func TestNoOperationTakesAnIgnoredFile(t *testing.T) {
 					}
 				}
 				var refused *OperationError
-				if errors.As(err, &refused) && refused.Reason == ReasonIgnoredFilesInTheWay && len(refused.Paths) == 0 {
+				if errors.As(err, &refused) && refused.Reason == RefusedIgnoredFilesInTheWay && len(refused.Paths) == 0 {
 					t.Error("the refusal names no file")
 				}
 				if after := s.state(t); err != nil && after != before {
@@ -128,7 +128,7 @@ func TestLandingKeepsAnIgnoredFileInTheProjectFolder(t *testing.T) {
 			var conflict *MergeConflictError
 			switch branch {
 			case "feature":
-				if !errors.As(err, &refused) || refused.Reason != ReasonIgnoredFilesInTheWay || !slices.Equal(refused.Paths, []string{".env"}) {
+				if !errors.As(err, &refused) || refused.Reason != RefusedIgnoredFilesInTheWay || !slices.Equal(refused.Paths, []string{".env"}) {
 					t.Errorf("land = %v, want a refusal that names .env", err)
 				}
 			case "conflicting":

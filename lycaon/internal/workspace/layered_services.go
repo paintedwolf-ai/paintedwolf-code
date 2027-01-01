@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
@@ -130,7 +129,9 @@ func (m *Manager) openLayeredServices() (*layeredServices, error) {
 
 // branchLayeredView is the live state a mounted branch holds besides its claim.
 type branchLayeredView struct {
-	engine    *consumer.Engine
+	engine *consumer.Engine
+	// core has the files of a mounted view. It is nil for a copied folder.
+	core      *layeredfs.Core
 	publisher *checkpoint.Publisher
 	services  *layeredServices
 	workerID  string
@@ -211,7 +212,7 @@ func bindViewConsumer(
 		consumer.UnregisterEngine(engine)
 		return nil, err
 	}
-	return &branchLayeredView{engine: engine, publisher: publisher, services: services, workerID: cv.Identity.WorkerID, viewID: prepared.ViewID}, nil
+	return &branchLayeredView{engine: engine, core: prepared.Core, publisher: publisher, services: services, workerID: cv.Identity.WorkerID, viewID: prepared.ViewID}, nil
 }
 
 // adoptClaimedView gives recovery the view's journal and identity before any process can enter it, so
@@ -398,42 +399,9 @@ func publishWithPrivateGit(ctx context.Context, view *branchLayeredView, checkpo
 	req := checkpoint.PublishRequest{
 		CheckpointID: checkpointID, ContentDigest: contentDigest, Trigger: checkpoint.TriggerWorkerCompletion, ParentCheckpoints: parents,
 	}
-	git := &gitHold{
+	req.Git = &gitHold{
 		mgr: view.services.privateGit, viewID: view.viewID, checkpointID: checkpointID, storeDir: view.services.recovery.CheckpointStore().RootDir(),
-	}
-	// Publication outlives a caller that gives up, so once it has begun it closes the hold itself.
-	var begun atomic.Bool
-	defer func() {
-		if begun.CompareAndSwap(false, true) {
-			git.close()
-		}
-	}()
-	source := func([]layeredfs.ChangeEntry) privategit.MadeSource {
-		return privategit.MadeSource{Copied: adapter.CapturedRepositories(view.viewID)}
-	}
-	if view.engine != nil {
-		source = func(left []layeredfs.ChangeEntry) privategit.MadeSource { return privategit.MadeSource{Held: left} }
-	} else if err := git.readProjects(ctx); err != nil {
-		// Nothing holds a copied folder. With the project's repositories read before the files, a program
-		// that still runs can leave files newer than its last commit, but no commit without its files.
-		return checkpoint.PublishResult{}, err
-	}
-	req.HoldGit = func(ctx context.Context, left []layeredfs.ChangeEntry) (func(context.Context, bool) (checkpoint.PrivateGitSnapshot, error), error) {
-		if !begun.CompareAndSwap(false, true) {
-			return nil, context.Canceled
-		}
-		var err error
-		if view.engine != nil {
-			err = git.readProjects(ctx)
-		}
-		if err == nil {
-			err = git.readMade(ctx, source(left))
-		}
-		if err != nil {
-			git.close()
-			return nil, err
-		}
-		return git.finish, nil
+		core: view.core,
 	}
 	if len(parents) > 0 {
 		req.CommitRetention = func(cCtx context.Context, cpID string, blobs, gitObjects []string) error {

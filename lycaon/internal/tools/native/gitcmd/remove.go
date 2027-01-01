@@ -111,7 +111,7 @@ func (r *fileMutation) remove() error {
 					return err
 				}
 				if problem != "" {
-					return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "repository_changed_during_review", "path": entry.path}}
+					return preconditionReject(git.Refusal(git.RefusedRepositoryChanged, entry.path))
 				}
 				return nil
 			}))
@@ -138,7 +138,7 @@ func (r *fileMutation) remove() error {
 				return err
 			}
 			if problem != "" {
-				return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "repository_changed_during_review", "path": entry.path}}
+				return preconditionReject(git.Refusal(git.RefusedRepositoryChanged, entry.path))
 			}
 		}
 		return nil
@@ -334,8 +334,7 @@ func (r *fileMutation) removeDiagnostic(problem string, names []string) {
 // delete as the files, deepest first so a parent is checked after its children.
 func (r *fileMutation) pruneEmptyParents(entries []trackedEntry) error {
 	for _, dir := range r.parentsToPrune(entries) {
-		children, err := os.ReadDir(dir)
-		if err != nil || len(children) > 0 {
+		if !holdsOnly(dir, nil) {
 			continue
 		}
 		result, err := r.p.filesystem.Operations.Delete.Delete(r.ctx, native.DeleteInput{Memory: r.p.filesystem.Revisions.Memory, Paths: []string{dir}}, r.reviewContext(nil, nil))
@@ -373,6 +372,12 @@ func (r *fileMutation) parentsToPrune(entries []trackedEntry) []string {
 	return dirs
 }
 
+// holdsOnly reports whether a folder can be read and every entry in it is among gone.
+func holdsOnly(dir string, gone map[string]bool) bool {
+	children, err := os.ReadDir(dir)
+	return err == nil && !slices.ContainsFunc(children, func(child os.DirEntry) bool { return !gone[filepath.Join(dir, child.Name())] })
+}
+
 // reviewRemovals settles the path rules for the files, and for the folders
 // that are empty without them, before the first is removed.
 func (r *fileMutation) reviewRemovals(entries []trackedEntry) error {
@@ -386,8 +391,7 @@ func (r *fileMutation) reviewRemovals(entries []trackedEntry) error {
 		remove(r.entry(entry.path))
 	}
 	for _, dir := range r.parentsToPrune(entries) {
-		children, err := os.ReadDir(dir)
-		if err == nil && !slices.ContainsFunc(children, func(child os.DirEntry) bool { return !gone[filepath.Join(dir, child.Name())] }) {
+		if holdsOnly(dir, gone) {
 			remove(projectpaths.Resolved{Abs: dir})
 		}
 	}

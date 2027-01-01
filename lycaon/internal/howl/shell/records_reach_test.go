@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -722,5 +723,33 @@ func TestRecordsReachCartesianSweep(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A relation without a reader is refused as not available, whatever part of a
+// statement reads it. An empty answer would settle a question about absence.
+func TestARelationWithoutAReaderIsNotAvailable(t *testing.T) {
+	reach := recordrelations.Reach{CommandExecution: true, LoopbackProbe: true}
+	broker := &reachBrokerStub{leases: map[string]*shell.Lease{
+		"records.db": newRecordsLease("records", &recordrelations.Readers{}, &reach),
+	}}
+	for _, relation := range []recordrelations.Name{recordrelations.EndpointReadiness, recordrelations.CommandResults} {
+		for _, sql := range []string{
+			"SELECT * FROM %s",
+			"SELECT count(*) FROM %s",
+			"SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM %s)",
+		} {
+			var out bytes.Buffer
+			_, err := shell.Run(t.Context(), shell.Invocation{
+				Args:   []string{"records.db", fmt.Sprintf(sql, relation)},
+				Stdout: &out,
+				Broker: broker,
+				Budget: unlimitedBudget{},
+			})
+			denied, ok := shell.RecordsDenied(err)
+			if shell.Kind(err) != shell.RecordsNotAvailable || !ok || denied.Relation != relation || denied.Reason != recordrelations.WithoutReader || out.Len() != 0 {
+				t.Errorf("%s of %s: kind=%q err=%v out=%q", sql, relation, shell.Kind(err), err, out.String())
+			}
+		}
 	}
 }

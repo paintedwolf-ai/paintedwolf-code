@@ -180,7 +180,8 @@ func TestBashDerivedWatchesFastExitSameCallAndLaterJoins(t *testing.T) {
 	}
 	testutil.FailErr(t, "commit fast batch", watch.CommitCollectBatch(t.Context(), watchStore, f.Session, batch.DeliveryID))
 
-	// 3. A later wait keeps the exit code; storing its result settles the watch.
+	// 3. A later call's wait on a handed-off job keeps the exit status, and
+	// storing its result settles the watch.
 	rawUnjoined, err := f.CallArgs(t, t.Context(), map[string]any{
 		"command": `{ sleep 0.05; false; } &`,
 	})

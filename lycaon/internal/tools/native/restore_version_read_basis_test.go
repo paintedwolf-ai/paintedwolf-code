@@ -3,7 +3,6 @@ package native
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,6 +85,64 @@ func TestRestoreVersionEnforcesConversationalReadBasisAndPreservesPositivePath(t
 	if docs.docs["r1/main.go"].Text != v1Content {
 		t.Fatalf("open document text = %q, want %q", docs.docs["r1/main.go"].Text, v1Content)
 	}
-	_ = hex.EncodeToString
-	_ = tools.ErrEditorReadRequired
+}
+
+// A restore replaces the whole file, so text that arrived after the chat's read
+// is neither overwritten nor reported as restored.
+func TestRestoreVersionNeedsAReadOfTheTextItReplaces(t *testing.T) {
+	const old, current, unread = "old\n", "new\n", "typed meanwhile\n"
+	for _, tc := range []struct {
+		name         string
+		read         string
+		duringReview bool
+		wantRefused  bool
+	}{
+		{name: "older text was read", read: old, wantRefused: true},
+		{name: "text arrives during the review", read: current, duringReview: true, wantRefused: true},
+		{name: "current text was read", read: current},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			nativefixture.WriteFile(t, dir, "a.txt", current)
+			ledger := &nativefixture.SourceLedger{
+				Heads:    map[string]sourceledger.BranchHead{"r1/a.txt": {FileID: "f1", VersionID: "v2", State: "content"}},
+				Versions: map[string]sourceledger.RestorableVersion{"v1": {ID: "v1", FileID: "f1", ProjectID: "p1", RootID: "r1", Path: "a.txt", State: "content", Content: []byte(old)}},
+			}
+			document := &tools.EditorDocumentText{ID: "doc", Path: "a.txt", Revision: 2, Text: current, IsItsFile: true}
+			docs := &fakeEditorDocuments{docs: map[string]*tools.EditorDocumentText{"r1/a.txt": document}}
+			tctx := nativefixture.LedgerContext(dir, ledger)
+			tctx.Identity.ProjectID, tctx.Identity.SessionID = "p1", "chat"
+			tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
+			tctx.Source.EditorDocuments = docs
+			docs.RememberAgentRead("p1", "chat", tools.EditorDocumentText{ID: "doc", Path: "a.txt", Revision: 1, Text: tc.read, IsItsFile: true})
+
+			want := old
+			if tc.wantRefused {
+				want = current
+			}
+			review := &reviewingGate{}
+			if tc.duringReview {
+				want = unread
+				review.during = func() { document.Revision, document.Text = 3, unread }
+			}
+			_, err := (&RestoreVersionTool{Boundary: nativefixture.Boundary(t), ContentApply: review}).Run(t.Context(), map[string]any{"path": "a.txt", "version_id": "v1"}, tctx)
+			reject := toolrejection.AsToolReject(err)
+			if refused := reject != nil && reject.Code == policycode.EditorDocumentReadRequired; refused != tc.wantRefused || !refused && err != nil {
+				t.Fatalf("restore answered %v, want refused %t", err, tc.wantRefused)
+			}
+			if docs.docs["r1/a.txt"].Text != want {
+				t.Fatalf("the document holds %q, want %q", docs.docs["r1/a.txt"].Text, want)
+			}
+		})
+	}
+}
+
+// reviewingGate approves every change; during runs while the person decides.
+type reviewingGate struct{ during func() }
+
+func (g *reviewingGate) GateApply(_ context.Context, _, _ string, _ *string, after string, _ tools.ToolContext) (string, error) {
+	if g.during != nil {
+		g.during()
+	}
+	return after, nil
 }

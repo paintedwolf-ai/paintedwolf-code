@@ -84,6 +84,7 @@ export const APPROVALS_COPY = {
       runCommand: "Run command",
       useTool: (tool: string) => `Use ${tool}`,
       applyChanges: "Apply changes",
+      restoreVersion: "Restore an earlier version",
       /** A checkpoint kind this version cannot show. */
       unknown: "Review a request",
     },
@@ -263,6 +264,13 @@ export const APPROVALS_COPY = {
         expired: "Edit timed out",
         canceled: "Edit canceled by stop",
         pending: "Edit review",
+      },
+      version_restore: {
+        approved: "Restore approved",
+        rejected: "Restore rejected",
+        expired: "Restore timed out",
+        canceled: "Restore canceled by stop",
+        pending: "Needs approval",
       },
       fallback: {
         approved: "Approved",

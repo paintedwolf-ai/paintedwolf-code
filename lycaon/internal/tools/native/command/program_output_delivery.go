@@ -134,7 +134,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			receipt = projection.Program
 		}
 		run.tc.Effects.Out.CommandProgram = &receipt
-		run.tc.Effects.Out.CommandStarted = projection.StartedChildren > 0
+		run.tc.Effects.Out.Command.Started = projection.StartedChildren > 0
 		defer func() {
 			run.tc.Effects.Out.CommandProgram.Outputs = append([]api.CommandProgramOutputWindow(nil), out.Outputs...)
 			run.tc.Effects.Out.CommandProgram.MessageReads = messageReads

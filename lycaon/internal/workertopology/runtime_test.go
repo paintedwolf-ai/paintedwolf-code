@@ -8,11 +8,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/workertopologytest"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workertopology"
@@ -47,6 +50,7 @@ func TestRuntimeBatchDispatchAndReload(t *testing.T) {
 	queue, tasks := services.Queue, services.Tasks
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
 	rt := workertopology.New(records, queue, tasks)
+	rt.Coordination = admissiontest.Allow()
 	ctx := t.Context()
 
 	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
@@ -91,6 +95,20 @@ func TestRuntimeBatchDispatchAndReload(t *testing.T) {
 		t.Fatalf("settledRead = %+v", settledRead)
 	}
 
+	rt.Coordination.Allows = func(_ context.Context, session, _ string, worker bool) (bool, bool) {
+		return !worker, session == sessionID
+	}
+	replayed, err := rt.DispatchUnit(ctx, batch.ID, units[0].ID)
+	testutil.FailErr(t, "replay read after a profile change", err)
+	if replayed.Status != api.LegStatusComplete || replayed.JobID != settledRead.JobID {
+		t.Fatalf("replay changed completed work: %+v", replayed)
+	}
+	_, err = rt.DispatchUnit(ctx, batch.ID, units[1].ID)
+	rejection := toolrejection.AsToolReject(err)
+	if rejection == nil || rejection.Code != policycode.CoordinationRecordsProfileRequired || rejection.Data["agent_type"] != "implementer" {
+		t.Fatalf("dispatch with coordination withdrawn: %v", err)
+	}
+	rt.Coordination = admissiontest.Allow()
 	dispatchedWrite, err := rt.DispatchUnit(ctx, batch.ID, units[1].ID)
 	testutil.FailErr(t, "DispatchUnit", err)
 	if dispatchedWrite.Status != api.LegStatusDispatched || dispatchedWrite.JobID == "" {
@@ -104,6 +122,8 @@ func TestRuntimeBatchDispatchAndReload(t *testing.T) {
 	}
 
 	cold := workertopology.New(records, queue, tasks)
+
+	cold.Coordination = admissiontest.Allow()
 	reloadedID, ok, err := cold.BatchByWorkflowRun(ctx, runID)
 	testutil.FailErr(t, "cold BatchByWorkflowRun", err)
 	if !ok || reloadedID == "" {
@@ -125,6 +145,7 @@ func TestRuntimeDispatchAndSettleFailedStage(t *testing.T) {
 	services := worker.NewSQLServices(sqlDB, 4)
 	queue, tasks := services.Queue, services.Tasks
 	rt := workertopology.New(records, queue, tasks)
+	rt.Coordination = admissiontest.Allow()
 	ctx := t.Context()
 
 	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
@@ -175,6 +196,7 @@ func TestUnitIsNotFinishedByAFailedJobRead(t *testing.T) {
 	queue, jobs := services.Queue, &unreadableJobs{WorkerTasks: services.Tasks}
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
 	rt := workertopology.New(workerrecords.New(sqlDB), queue, jobs)
+	rt.Coordination = admissiontest.Allow()
 	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
 		SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(),
 		WorkflowRunID: runID, Pattern: orchestration.TopologyPack,
@@ -216,6 +238,7 @@ func TestDamagedWorkflowUnitLeavesPeerDispatchable(t *testing.T) {
 	queue := svc.Queue
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
 	rt := workertopology.New(records, queue, svc.Tasks)
+	rt.Coordination = admissiontest.Allow()
 	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
 		SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(),
 		WorkflowRunID: runID, Pattern: orchestration.TopologyPipeline,

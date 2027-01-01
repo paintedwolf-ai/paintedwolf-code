@@ -42,6 +42,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/watchcommand"
 	"github.com/lycaon/lycaon/internal/tools/objective"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 )
@@ -92,6 +93,10 @@ type ProgramRuntime struct {
 	SourceRuns      SourceRunRecorder
 	FailureTracker  *CommandFailureTracker
 	DerivedWatches  DerivedWatchRegistrar
+	// WatchBuiltins binds the watched questions of a call for `wait` and `subscribe`.
+	WatchBuiltins func(tools.ToolContext) watchcommand.Port
+	// MaxSleep returns how long a session lets a command wait; zero sets no limit.
+	MaxSleep func(ctx context.Context, sessionID string) time.Duration
 	// PortablePython executes managed pytest and markdown-it
 	// command forms inside the curated Portable Python WASI image.
 	PortablePython PythonRunner
@@ -265,19 +270,20 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 	outputs, scope, screening := run.capture.Outputs, run.capture.Scope, run.capture.Screening
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
-	// A join belongs to the program's result, which may come after its call's.
-	programOut, joinTC := &tools.ToolInvocationOut{}, tc
-	joinTC.Effects.Out = programOut
+	// What a wait shows belongs to the program's result, which may come after its
+	// call's.
+	programOut, resultTC := &tools.ToolInvocationOut{}, tc
+	resultTC.Effects.Out = programOut
 	ctx, err = jobs.BeginProgram(ctx, ProgramJobOrigin{
 		Tool: run.tool, ToolCallID: tc.Identity.ToolCallID, RootSessionID: tc.ChatSessionID(),
-		ToolContext: joinTC, reviewPathRefusals: r.PathRefusals,
+		ToolContext: resultTC, reviewPathRefusals: r.PathRefusals,
 		late: func(ctx context.Context) []api.ToolFeedback { return lateJobFeedback(ctx, r.Effects, run) },
 	})
 	if err != nil {
 		return "", err
 	}
 	call.ctx = ctx
-	dispatcher, releaseSurface, err := r.bindProgramSurface(ctx, run, owners, paths)
+	dispatcher, releaseSurface, err := r.bindProgramSurface(ctx, run, owners, paths, resultTC)
 	if err != nil {
 		return "", err
 	}
@@ -523,7 +529,9 @@ func (r *ProgramRuntime) bindProgramCapture(ctx context.Context, run *programRun
 
 // bindProgramSurface composes the reached owners and freezes their operation
 // surface before the program receipt begins. Its utility lease follows the run.
-func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun, owners ProgramOwners, paths *projectpaths.ProgramPaths) (*ProgramDispatcher, func(), error) {
+// bindProgramSurface binds the commands of a program. resultTC holds the result
+// that shows what its waits print.
+func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun, owners ProgramOwners, paths *projectpaths.ProgramPaths, resultTC tools.ToolContext) (*ProgramDispatcher, func(), error) {
 	tc, memory := run.tc, run.memory
 	external, err := run.externalDefinition()
 	if err != nil {
@@ -537,14 +545,24 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		}
 	}()
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
-	listeners := listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports}
+	ports := sessionPorts{
+		jobs: jobs, clock: r.clock(),
+		listeners: listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports},
+		watches:   watchcommand.Builtins{Databases: watchcommand.ProgramDatabases(paths), Untrusted: MarkUntrustedOutput},
+	}
+	if r.WatchBuiltins != nil {
+		ports.watches.Port = r.WatchBuiltins(resultTC)
+	}
+	if r.MaxSleep != nil {
+		ports.maxSleep = func(ctx context.Context) time.Duration { return r.MaxSleep(ctx, tc.Identity.SessionID) }
+	}
 	builtins := make(map[string]commandprogram.OperationDispatcher, len(sessionBuiltins)+32)
 	for name, bind := range sessionBuiltins {
-		builtins[name] = bind(jobs, run.commands[name], r.clock())
+		builtins[name] = bind(ports, run.commands[name])
 	}
 	natives := make(map[string]NativeOperation, len(sessionNatives)+len(owners.Natives))
 	for name, bind := range sessionNatives {
-		native := bind(run, listeners, run.commands[name])
+		native := bind(run, ports, run.commands[name])
 		// Bind catalog operations under the same identity as preflight so
 		// the reached stage keeps both the decision and its reviewed inputs.
 		tool, err := commandprogram.StageTool(name)
@@ -577,9 +595,33 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 			builtins[name] = builtin
 		}
 	}
+	active, err := offeredOperations(r.Registry, run, external, builtins, natives)
+	if err != nil {
+		return nil, nil, err
+	}
+	surface, err := r.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{
+		ProfileID: tc.ProfileID(), SurfaceID: tc.Turn.TurnSurfaceID, ProjectID: tc.Identity.ProjectID, ProjectDir: tc.ActiveRootPath(),
+		RecordsDatabase: tc.Host.Databases.RecordsOperand(), RecordTopology: recordaccess.Topology(tc), RecordWriteMode: recordrelations.WriteModeFor(tc.Source.AskMode),
+	}, active)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	run.surface = surface
+	if tc.Source.AskMode {
+		run.surface = surface.ReadOnly()
+	}
+	complete = true
+	return dispatcher, releaseSurface, nil
+}
+
+// offeredOperations lists what the program may run, each once: its own shell and
+// file publication, the tools behind its commands and the catalog's commands. It
+// also records in run which command names are there and which tools are taken.
+func offeredOperations(registry *tools.DefaultRegistry, run *programRun, external toolcontract.OperationDefinition, builtins map[string]commandprogram.OperationDispatcher, natives map[string]NativeOperation) ([]toolcontract.OperationDefinition, error) {
 	active := make([]toolcontract.OperationDefinition, 0, len(natives)+len(run.catalog.Commands)+2)
 	active = append(active, external)
-	if write, ok := r.Registry.Operation(programPublicationTool); ok {
+	if write, ok := registry.Operation(programPublicationTool); ok {
 		active = append(active, offeredProgramDefinition(programPublicationTool, write.Operation, nil))
 	}
 	seen := make(map[string]bool, len(natives)+4)
@@ -590,7 +632,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 			return nil
 		}
 		seen[tool] = true
-		if definition, ok := r.Registry.Operation(tool); ok {
+		if definition, ok := registry.Operation(tool); ok {
 			active = append(active, offeredProgramDefinition(tool, definition.Operation, secretSlots))
 		} else if spec, ok := run.catalogCommand(tool); ok {
 			definition, err := toolcontract.CatalogCommandOperation(spec, run.catalog.Language.Limits)
@@ -603,11 +645,11 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	}
 	for _, operation := range natives {
 		if err := addActiveTool(operation.Tool, operation.SecretSlots); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		for _, tool := range operation.Tools {
 			if err := addActiveTool(tool, operation.SecretSlots); err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 		}
 	}
@@ -626,7 +668,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	run.control.taken = seen
 	definitions, err := run.controlDefinitions()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	for _, spec := range run.catalog.Commands {
 		if spec.PathFrame != toolcontract.PathFrameReviewed {
@@ -634,7 +676,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		}
 		definition, err := toolcontract.CatalogCommandOperation(spec, run.catalog.Language.Limits)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		definitions[spec.Name] = definition
 	}
@@ -646,20 +688,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	for _, name := range hostCommands {
 		active = append(active, definitions[name])
 	}
-	surface, err := r.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{
-		ProfileID: tc.ProfileID(), SurfaceID: tc.Turn.TurnSurfaceID, ProjectID: tc.Identity.ProjectID, ProjectDir: tc.ActiveRootPath(),
-		RecordsDatabase: tc.Host.Databases.RecordsOperand(), RecordTopology: recordaccess.Topology(tc), RecordWriteMode: recordrelations.WriteModeFor(tc.Source.AskMode),
-	}, active)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	run.surface = surface
-	if tc.Source.AskMode {
-		run.surface = surface.ReadOnly()
-	}
-	complete = true
-	return dispatcher, releaseSurface, nil
+	return active, nil
 }
 
 // parseProgram validates the entire unit; an excluded construct anywhere

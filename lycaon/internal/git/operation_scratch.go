@@ -37,7 +37,7 @@ func (p *preparedOperation) prepareConfig(ctx context.Context, repo gitrepo.Repo
 		}
 	}
 	if v := strings.ToLower(strings.TrimSpace(values["core.sparsecheckout"])); v == "true" || v == "1" || v == "yes" || v == "on" {
-		return operationRefusal("sparse_checkout_unsupported")
+		return operationRefusal(RefusedSparseCheckoutUnsupported)
 	}
 	return p.copyFile(filepath.Join(repo.CommonDir, "info", "attributes"), filepath.Join(scratch, ".git", "info", "attributes"))
 }
@@ -174,7 +174,7 @@ func (p *preparedOperation) copyFileFrom(sourceRoot, sourcePath, dest string) er
 	}
 	p.copied += info.Size()
 	if p.copied > MaxOperationCopyBytes {
-		return operationRefusal("operation_copy_limit")
+		return operationRefusal(RefusedCopyLimit)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		target, err := source.Readlink(sourcePath)
@@ -190,7 +190,7 @@ func (p *preparedOperation) copyFileFrom(sourceRoot, sourcePath, dest string) er
 		return os.Symlink(target, dest)
 	}
 	if !info.Mode().IsRegular() {
-		return operationRefusal("unsupported_file_kind", sourcePath)
+		return operationRefusal(RefusedUnsupportedFileKind, sourcePath)
 	}
 	if existing, err := os.Lstat(dest); err == nil && existing.Mode()&os.ModeSymlink != 0 {
 		if err := os.Remove(dest); err != nil {
@@ -257,7 +257,7 @@ func (p *preparedOperation) checkTreeBudget(ctx context.Context, dir string) err
 				bytes += summary.bytes
 				entries += summary.entries
 				if bytes > MaxOperationCopyBytes || entries > 100000 {
-					return operationRefusal("rehearsal_tree_limit")
+					return operationRefusal(RefusedRepositoryTooLarge)
 				}
 				continue
 			}
@@ -283,7 +283,7 @@ func (p *preparedOperation) checkTreeBudget(ctx context.Context, dir string) err
 			refBytes += size
 			refEntries++
 			if bytes+refBytes > MaxOperationCopyBytes || entries+refEntries > 100000 {
-				return operationRefusal("rehearsal_tree_limit")
+				return operationRefusal(RefusedRepositoryTooLarge)
 			}
 			return nil
 		})
@@ -357,7 +357,7 @@ func checkOperationFilters(ctx context.Context, dir string, paths []string) erro
 		return err
 	}
 	if len(managed) > 0 {
-		return operationRefusal("lfs_change_unsupported", managed[0])
+		return operationRefusal(RefusedLFSChangeUnsupported, managed[0])
 	}
 	return nil
 }
@@ -396,7 +396,7 @@ func lfsPaths(ctx context.Context, dir string, opts gitexec.Opts, paths []string
 func assertOperationParents(root, relative string) error {
 	clean := filepath.Clean(relative)
 	if filepath.IsAbs(relative) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-		return operationRefusal("invalid_repository_path", relative)
+		return operationRefusal(RefusedPathOutsideRepository, relative)
 	}
 	for parent := filepath.Dir(clean); parent != "."; parent = filepath.Dir(parent) {
 		info, err := os.Lstat(filepath.Join(root, parent))
@@ -404,7 +404,7 @@ func assertOperationParents(root, relative string) error {
 			return err
 		}
 		if err == nil && (!info.IsDir() || info.Mode()&os.ModeSymlink != 0) {
-			return operationRefusal("operation_parent_not_directory", parent)
+			return operationRefusal(RefusedPathParentNotFolder, parent)
 		}
 	}
 	return nil
@@ -435,7 +435,7 @@ func readOperationContent(root, relative string) (RestoreContent, error) {
 		return readRestoreStream(content, strings.NewReader(link))
 	}
 	if !info.Mode().IsRegular() {
-		return RestoreContent{}, operationRefusal("unsupported_file_kind", relative)
+		return RestoreContent{}, operationRefusal(RefusedUnsupportedFileKind, relative)
 	}
 	file, err := fseffect.OpenRead(fseffect.Location{Root: root, Rel: relative})
 	if err != nil {
@@ -447,7 +447,7 @@ func readOperationContent(root, relative string) (RestoreContent, error) {
 		return RestoreContent{}, err
 	}
 	if !os.SameFile(info, actual) {
-		return RestoreContent{}, operationRefusal("repository_changed_during_review", relative)
+		return RestoreContent{}, operationRefusal(RefusedRepositoryChanged, relative)
 	}
 	return readRestoreStream(content, file)
 }

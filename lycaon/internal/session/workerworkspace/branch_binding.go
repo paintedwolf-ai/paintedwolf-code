@@ -47,8 +47,5 @@ func (m *Service) bindTaskBranch(ctx context.Context, tc *tools.ToolContext, tas
 	tc.Source.WorkerViewBoundary = workspace.BranchViewBoundary(root)
 	tc.Source.WorkerBaselinePath = task.WorkspaceBaselinePath
 	tc.Source.BranchWorkspace = state
-	if !tc.Source.ReadOnly {
-		_, err = m.BindPreparedBranch(root, task.ID, child)
-	}
-	return err
+	return nil
 }

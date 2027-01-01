@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -875,6 +876,7 @@ func markJobDelivered(t *testing.T, f *settlementFixture, jobID string) {
 
 func newOpsForFixture(f *settlementFixture) *workerops.Service {
 	return &workerops.Service{
+		Coordination:     admissiontest.Allow(),
 		Reader:           workerops.Reader{Records: f.records, Jobs: f.q.reads},
 		ResumeReadyWaits: f.q.ResumeReadyWaits,
 	}

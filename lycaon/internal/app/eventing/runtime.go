@@ -21,6 +21,8 @@ import (
 
 type ResourceLifetime interface {
 	Track(string, int, func(context.Context) error)
+	// TrackInput tracks an observer or a watch of something outside the engine.
+	TrackInput(string, int, func(context.Context) error)
 }
 type ProjectSessions interface {
 	ListProjectSessions(context.Context, store.SummaryQuery) (api.SessionListPage, error)
@@ -131,6 +133,6 @@ func Build(ctx context.Context, database *db.Store, sessions *store.Repositories
 
 	unbind := sourcefeed.Bind(outboxSourceFeed{outbox: b.Outbox, lookup: eventLookup})
 	unobserve := sourcecatalog.Process().Trees.ObserveCoverage(sourceIndexCoverageObserver(ctx, b.Hub))
-	resources.Track("source-feeds", 80, func(context.Context) error { unbind(); unobserve(); return nil })
+	resources.TrackInput("source-feeds", 80, func(context.Context) error { unbind(); unobserve(); return nil })
 	return b, nil
 }

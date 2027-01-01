@@ -20,19 +20,29 @@ func ValidCommandScope(s CommandScope) bool {
 	return s == CommandScopeUnscoped || s == CommandScopeRecords
 }
 
-// Reasons a worker was refused a relation it can never have rows of.
+// Reasons a relation is not available. A worker can never have rows of the first
+// two, and nothing in this session answers for the third.
 const (
 	OnlyCoordinatorRows = "only_coordinator_rows"
 	OnlyReviewerRows    = "only_reviewer_rows"
+	WithoutReader       = "without_reader"
 )
 
-// NotAvailableError reports a relation or scope request outside the actor's reach.
+// NotAvailableError reports a relation or scope request outside the actor's
+// reach, or a relation without a reader.
 type NotAvailableError struct {
 	Relation Name
 	Kind     Kind
 	Scope    string
 	Reader   string
 	Reason   string
+}
+
+func (e *NotAvailableError) Unwrap() error {
+	if e.Reason == WithoutReader {
+		return ErrNoReader
+	}
+	return nil
 }
 
 func (e *NotAvailableError) Error() string {

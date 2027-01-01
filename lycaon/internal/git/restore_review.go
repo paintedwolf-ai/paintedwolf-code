@@ -153,7 +153,7 @@ func prepareRestoreReview(ctx context.Context, dir, source string, mode restoreM
 		r.close()
 		// Git writes no tree from an index with conflicts.
 		if conflicts, listErr := gitPaths(ctx, dir, "diff", "--name-only", "--diff-filter=U", "-z", "--"); listErr == nil && len(conflicts) > 0 {
-			return nil, operationRefusal("unresolved_conflicts", conflicts...)
+			return nil, operationRefusal(RefusedUnresolvedConflicts, conflicts...)
 		}
 		return nil, err
 	}
@@ -589,7 +589,7 @@ func (r *restoreReview) validate(ctx context.Context, dir string) error {
 			return err
 		}
 		if current.Exists != expected.Exists || current.SHA256 != expected.SHA256 {
-			return operationRefusal("repository_changed_during_review", path)
+			return operationRefusal(RefusedRepositoryChanged, path)
 		}
 	}
 	tree, err := r.readIndexTree(ctx, dir)
@@ -597,7 +597,7 @@ func (r *restoreReview) validate(ctx context.Context, dir string) error {
 		return err
 	}
 	if tree != r.indexTree {
-		return operationRefusal("repository_changed_during_review")
+		return operationRefusal(RefusedRepositoryChanged)
 	}
 	for _, file := range r.files {
 		if file.IndexOnly {
@@ -608,7 +608,7 @@ func (r *restoreReview) validate(ctx context.Context, dir string) error {
 			return err
 		}
 		if blocker != file.Blocker || current.Exists != file.Before.Exists || current.Mode != file.Before.Mode || current.SHA256 != file.Before.SHA256 {
-			return operationRefusal("repository_changed_during_review", file.Path)
+			return operationRefusal(RefusedRepositoryChanged, file.Path)
 		}
 	}
 	return nil

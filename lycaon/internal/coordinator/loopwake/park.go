@@ -64,7 +64,7 @@ func (l *WaitSubscriptions) park(ctx context.Context, tctx tools.ToolContext, re
 		if !worker {
 			// Keep a result that settled this lease during registration.
 			if winner, ok := l.Deliveries.waitWinner(sessionID); ok && winner.LeaseID != lease.ID {
-				l.Deliveries.waitWinners.CompareAndDelete(strings.TrimSpace(sessionID), winner)
+				l.Deliveries.dropWinner(sessionID, winner)
 			}
 		}
 	}
@@ -136,6 +136,7 @@ type parkedProgram struct {
 	// ended holds once an event has decided how the wait ends.
 	ended   bool
 	pending *parkedEvent
+	telling *waitTelling
 }
 
 // ParkProgram arms the session's lease on the program's completion once the
@@ -176,6 +177,10 @@ func (p ProgramParking) ParkProgram(ctx context.Context, tctx tools.ToolContext,
 		return nil, err
 	}
 	parked.leaseID = lease.ID
+	// The session goes on, so nothing is told of its earlier waits any more.
+	l.Deliveries.forgetTellings(sessionID)
+	parked.telling = &waitTelling{sessionID: sessionID}
+	l.Deliveries.tellings.Store(lease.ID, parked.telling)
 	return parked, nil
 }
 
@@ -191,6 +196,13 @@ func (p *parkedProgram) KeepResume(ctx context.Context, resume json.RawMessage) 
 		return tools.ErrParkUnavailable
 	}
 	return store.KeepProgramResume(ctx, p.LeaseID(), resume)
+}
+
+func (p *parkedProgram) HoldUntilTold(release func()) {
+	p.armed.Lock()
+	telling := p.telling
+	p.armed.Unlock()
+	telling.hold(release)
 }
 
 // parkedLeaseID names the wait of the session's parked program, if one is parked.
@@ -327,12 +339,20 @@ func (p *parkedProgram) finish(ctx context.Context, event parkedEvent) bool {
 		if answer.won && ending.status == "resolved" {
 			p.loop.resumeResolvedLease(ctx, answer.lease, ending.winner)
 		}
+		if !answer.won && ending.status == "resolved" {
+			p.loop.Deliveries.WaitTold(lease.ID)
+		}
 	}
 	answer, held := p.loop.end(context.WithoutCancel(ctx), ending)
-	if (answer.won || held) && event.interrupt && event.deliver {
-		p.loop.Deliveries.rememberEndedWait(p.sessionID, EndedWait{MessageID: lease.ID, Condition: ending.winner})
+	taken := answer.won || held
+	if event.interrupt {
+		if taken && event.deliver {
+			p.loop.Deliveries.rememberEndedWait(p.sessionID, EndedWait{MessageID: lease.ID, Condition: ending.winner})
+		} else {
+			p.loop.Deliveries.WaitTold(lease.ID)
+		}
 	}
-	return answer.won || held
+	return taken
 }
 
 func (p *parkedProgram) lease() awaitstore.Lease {
@@ -469,6 +489,8 @@ func (l *WaitSubscriptions) interruptParked(ctx context.Context, parked *parkedP
 	}
 	if deliver {
 		l.Deliveries.rememberEndedWait(parked.sessionID, EndedWait{MessageID: leaseID, Condition: winner})
+	} else {
+		l.Deliveries.WaitTold(leaseID)
 	}
 	return parkEnded
 }

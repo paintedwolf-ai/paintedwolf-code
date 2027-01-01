@@ -166,7 +166,10 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 				if err != nil {
 					return promoteMutation{}, false, err
 				}
-				if base := recordedVersion(ctx, baseline, path, file, found && !file.Deleted); base.read && !project.content.Large && !plan.target.Large {
+				present := found && !file.Deleted
+				if snapshotMatchesBaseline(file, present, plan.target, 0, false) {
+					plan.target = project.content
+				} else if base := recordedVersion(ctx, baseline, path, file, present); base.read && !project.content.Large && !plan.target.Large {
 					if joined, _, cause := checkpoint.MergeVersions(base.body, project.content.Body, plan.target.Body); cause == "" {
 						plan.target = checkpoint.HeldContent(joined)
 					}
@@ -219,27 +222,27 @@ func resolvedPrimaryBytes(project checkpoint.Content, originalExists bool, path 
 	if strings.TrimSpace(res.Content) == "" {
 		return nil, fmt.Errorf("keep_both for %q needs merged content or hunks; choose keep_theirs, keep_ours, or drop for an overlapping edit", path)
 	}
-	encoding, limits := textfile.UTF8, resolvedTextLimits(project.Body)
+	encoding := textfile.UTF8
 	if originalExists {
 		var err error
-		if encoding, err = contentEncoding(project, limits); err != nil {
+		if encoding, err = contentEncoding(project); err != nil {
 			return nil, err
 		}
 	}
-	return textfile.EncodeBounded(res.Content, encoding, limits)
+	return textfile.EncodeBounded(res.Content, encoding, resolvedTextLimits)
 }
 
 // contentEncoding judges a large file by how it starts.
-func contentEncoding(content checkpoint.Content, limits textfile.Limits) (string, error) {
+func contentEncoding(content checkpoint.Content) (string, error) {
 	body := content.Body
 	if content.Large {
 		var start fileStart
 		if err := content.Source(&start); err != nil {
 			return "", err
 		}
-		body, limits = textfile.TrimIncompleteTail(start.body), resolvedTextLimits(start.body)
+		body = textfile.TrimIncompleteTail(start.body)
 	}
-	doc, _, err := textfile.Open(body, limits)
+	doc, _, err := textfile.Open(body, resolvedTextLimits)
 	return doc.Encoding(), err
 }
 
@@ -272,7 +275,7 @@ func resolveHunkBytes(
 		return nil, errHunkConflictReopen
 	}
 	original := project.content.Body
-	doc, _, err := textfile.Open(original, resolvedTextLimits(original))
+	doc, _, err := textfile.Open(original, resolvedTextLimits)
 	if err != nil {
 		if hasShown {
 			return nil, errHunkConflictReopen
@@ -295,7 +298,7 @@ func resolveHunkBytes(
 			return nil, fmt.Errorf("hunk resolution for %q requires a workspace baseline", path)
 		}
 		wRaw := live.worker.content.Body
-		wDoc, _, err := textfile.Open(wRaw, resolvedTextLimits(wRaw))
+		wDoc, _, err := textfile.Open(wRaw, resolvedTextLimits)
 		if err != nil || (len(original) > 0 && wDoc.Encoding() != doc.Encoding()) {
 			return nil, errHunkConflictReopen
 		}
@@ -315,7 +318,7 @@ func resolveHunkBytes(
 		if err != nil {
 			return nil, err
 		}
-		wDoc, _, err := textfile.Open(wRaw, resolvedTextLimits(wRaw))
+		wDoc, _, err := textfile.Open(wRaw, resolvedTextLimits)
 		if err != nil || (len(original) > 0 && wDoc.Encoding() != doc.Encoding()) {
 			return nil, errHunkConflictReopen
 		}
@@ -331,7 +334,7 @@ func resolveHunkBytes(
 			if err != nil {
 				return nil, err
 			}
-			bDoc, _, err := textfile.Open(bRaw, resolvedTextLimits(bRaw))
+			bDoc, _, err := textfile.Open(bRaw, resolvedTextLimits)
 			if err != nil {
 				return nil, errHunkConflictReopen
 			}
@@ -347,7 +350,7 @@ func resolveHunkBytes(
 	if !clean {
 		return nil, errHunkConflictReopen
 	}
-	return textfile.EncodeBounded(string(merged), doc.Encoding(), resolvedTextLimits(original))
+	return textfile.EncodeBounded(string(merged), doc.Encoding(), resolvedTextLimits)
 }
 
 func splitLinesPreserveTerm(s string) []string {
@@ -380,11 +383,9 @@ func validateHunkRanges(lines []string, path string, hunks []api.WorkerPromoteHu
 	return ranges, nil
 }
 
-// resolvedTextLimits leaves room for the project's file, whatever its size, and
-// for what a resolution adds to it.
-func resolvedTextLimits(original []byte) textfile.Limits {
-	return textfile.LimitsForRaw(int64(len(original)) + promoteConflictMaxFileBytes)
-}
+// resolvedTextLimits leaves room for the largest version that is held to join edits, and for what a
+// resolution adds to it. A replacement for a larger file has the same room.
+var resolvedTextLimits = textfile.LimitsForRaw(checkpoint.MaxMergeBytes + promoteConflictMaxFileBytes)
 
 func promoteMutationPaths(plans []promoteMutation) []string {
 	paths := make([]string, 0, len(plans))

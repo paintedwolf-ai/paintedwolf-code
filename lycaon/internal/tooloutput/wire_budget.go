@@ -121,6 +121,7 @@ func budgetObject(original map[string]any, window, textBytes, depth int) map[str
 		out[key] = value
 	}
 	keep := window >> min(depth, 31)
+	cuts := map[string]map[string]any{}
 	for key, value := range original {
 		switch v := value.(type) {
 		case []any:
@@ -145,26 +146,39 @@ func budgetObject(original map[string]any, window, textBytes, depth int) map[str
 			out[key] = budgetObject(v, window, textBytes, depth+1)
 		case string:
 			if isBodyField(key) && len(v) > textBytes {
-				shortenText(out, key, v, textBytes)
+				shortened, facts := shortenText(original, key, v, textBytes)
+				if setShortened(out, key, v, shortened) {
+					cuts[key] = facts
+				}
 			}
 		}
 	}
+	stateWindows(out, cuts)
 	return out
 }
 
-// shortenText keeps the start and the end of text, unless saying so would take
-// more room than the cut gives back.
-func shortenText(out map[string]any, key, text string, maxBytes int) {
-	shortened := runeclamp.FitBytesMiddle(text, maxBytes)
+// shortenText keeps the start and the end of text. facts is what the output
+// window beside a command's stream then says.
+func shortenText(object map[string]any, key, text string, maxBytes int) (shortened string, facts map[string]any) {
+	if stream, ok := streamWindow(object, key); ok {
+		return shortenStream(text, stream, maxBytes)
+	}
+	return runeclamp.FitBytesMiddle(text, maxBytes), nil
+}
+
+// setShortened puts the shortened form of text under key, unless saying so
+// would take more room than the cut gives back.
+func setShortened(out map[string]any, key, text, shortened string) bool {
 	marks := 0
 	if _, marked := out[key+"_truncated"]; !marked {
 		marks = len(fmt.Sprintf(`,"%[1]s_truncated":true,"%[1]s_bytes":%[2]d`, key, len(text)))
 	}
 	if len(text)-len(shortened) <= marks {
-		return
+		return false
 	}
 	out[key] = shortened
 	markShortened(out, key, "_bytes", len(text))
+	return true
 }
 
 // markShortened marks a value as shortened and states its size from before. A

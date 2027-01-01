@@ -454,10 +454,10 @@
       "summary": "This exact command execution is already live ({{ paintedwolf.handles_text }})."
     },
     "COMMAND_EFFECT_NOT_ALLOWED": {
-      "branch_instruction": "{% if paintedwolf.python_invalid_prepared_url %}Preserve earlier completed work.{% else %}{% if paintedwolf.python_http_request %}Report the blocked request and preserve completed effects.{% else %}{% if paintedwolf.tool_is_python %}Report the blocked operation and preserve completed work.{% else %}{% if paintedwolf.tool_is_program %}{% if paintedwolf.mode_denied %}Agent mode is now active for new calls; if the change is still needed, issue a fresh Agent-mode call under current permissions without replaying already completed statements.{% else %}{% if paintedwolf.session_mode %}Use the read-only observation or gathered evidence to answer, and explain that the user can switch to Agent mode if they want you to apply the change.{% else %}{% if paintedwolf.worker_leg %}If the work needs it, report to the coordinator what has to {% if paintedwolf.denied_mutation %}change{% else %}run{% endif %}; it decides who does it. {% endif %}Another spelling of the same operation is refused too. Do not repeat the statements that already completed.{% endif %}{% endif %}{% else %}Preserve the authority of the original call.{% endif %}{% endif %}{% endif %}{% endif %}",
+      "branch_instruction": "{% if paintedwolf.python_invalid_prepared_url %}Preserve earlier completed work.{% else %}{% if paintedwolf.python_http_request %}Report the blocked request and preserve completed effects.{% else %}{% if paintedwolf.tool_is_python %}Report the blocked operation and preserve completed work.{% else %}{% if paintedwolf.tool_is_program %}{% if paintedwolf.mode_denied %}Agent mode is now active for new calls; if the change is still needed, issue a fresh Agent-mode call under current permissions without replaying already completed statements.{% else %}{% if paintedwolf.session_mode %}Use the read-only observation or gathered evidence to answer, and explain that the user can switch to Agent mode if they want you to apply the change.{% else %}{% if paintedwolf.worker_leg %}If the work needs it, report to the coordinator what has to {% if paintedwolf.denied_mutation %}change{% else %}run{% endif %}; it decides who does it. {% endif %}{% if paintedwolf.denied_by_posture %}It can run only after this session leaves the **{{ paintedwolf.session_posture }}** posture. {% endif %}Another spelling of the same operation is refused too. Do not repeat the statements that already completed.{% endif %}{% endif %}{% else %}{% if paintedwolf.denied_external_exec %}{% if paintedwolf.worker_leg %}If the work needs the program, report to the coordinator what has to run; it decides who does it.{% else %}If the work needs the program now, tell the user what has to run and why it cannot run here.{% endif %}{% else %}Preserve the authority of the original call.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}",
       "category": "recoverable",
       "emit": "guard:command_effect_admission",
-      "summary": "{% if paintedwolf.python_invalid_prepared_url %}The bundled Python runtime rejected the prepared request URL.{% else %}{% if paintedwolf.python_http_request %}The requests call was refused under this invocation’s authority.{% else %}{% if paintedwolf.tool_is_python %}The bundled Python runtime refused {% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}the requested effect{% endif %}.{% else %}{% if paintedwolf.tool_is_program %}{% if paintedwolf.redirect %}Output redirect{% if paintedwolf.operator %} `{{ paintedwolf.operator }}`{% endif %}{% else %}{% if paintedwolf.command %}`{{ paintedwolf.command }}`{% if paintedwolf.mode %} (`{{ paintedwolf.mode }}`){% endif %}{% else %}This operation{% endif %}{% endif %}{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %}{% if paintedwolf.mode_denied %} was refused under launch-time Ask authority{% else %}{% if paintedwolf.session_mode %} is unavailable in Ask mode{% else %} is outside {% if paintedwolf.tool_profile %}profile **{{ paintedwolf.tool_profile }}**{% else %}the active permission profile{% endif %}{% endif %}{% endif %}.{% else %}`{{ tool }}` refused the requested effect.{% endif %}{% endif %}{% endif %}{% endif %}"
+      "summary": "{% if paintedwolf.python_invalid_prepared_url %}The bundled Python runtime rejected the prepared request URL.{% else %}{% if paintedwolf.python_http_request %}The requests call was refused under this invocation’s authority.{% else %}{% if paintedwolf.tool_is_python %}The bundled Python runtime refused {% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}the requested effect{% endif %}.{% else %}{% if paintedwolf.tool_is_program %}{% if paintedwolf.redirect %}Output redirect{% if paintedwolf.operator %} `{{ paintedwolf.operator }}`{% endif %}{% else %}{% if paintedwolf.command %}`{{ paintedwolf.command }}`{% if paintedwolf.mode %} (`{{ paintedwolf.mode }}`){% endif %}{% else %}This operation{% endif %}{% endif %}{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %}{% if paintedwolf.mode_denied %} was refused under launch-time Ask authority{% else %}{% if paintedwolf.session_mode %} is unavailable in Ask mode{% else %}{% if paintedwolf.denied_by_posture %} is not allowed in the **{{ paintedwolf.session_posture }}** posture{% else %}{% if paintedwolf.denied_by_step %} is not allowed in this step{% else %} is outside {% if paintedwolf.tool_profile %}profile **{{ paintedwolf.tool_profile }}**{% else %}the active permission profile{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}.{% else %}{% if paintedwolf.denied_external_exec %}`{{ tool }}` did not run{% if paintedwolf.denied_by_posture %}, because the **{{ paintedwolf.session_posture }}** posture allows no installed programs{% else %}{% if paintedwolf.denied_by_step %}, because this step allows no installed programs{% else %}, because profile **{{ paintedwolf.tool_profile }}** allows no installed programs{% endif %}{% endif %}.{% if paintedwolf.open_handles %} Still running in this session: {{ paintedwolf.open_handles }}. An open terminal takes no input here.{% endif %}{% else %}`{{ tool }}` refused the requested effect.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
     },
     "COMMAND_EXEC_DENIED": {
       "category": "recoverable",
@@ -668,6 +668,11 @@
       "emit": "guard:content_apply",
       "summary": "The user reviewed the proposed edit to `{{ paintedwolf.path }}` and rejected it at the edit-review checkpoint."
     },
+    "COORDINATION_RECORDS_PROFILE_REQUIRED": {
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "{% if paintedwolf.agent_type %}Agent {{ paintedwolf.agent_type }} uses profile {{ paintedwolf.records_profile }}{% else %}Profile {{ paintedwolf.records_profile }}{% endif %}, which omits {{ paintedwolf.records_kind }} records."
+    },
     "COORDINATOR_APPROVAL_SEAL_FAILED": {
       "category": "control-plane",
       "summary": "[host:coordinator-authz-seal-failed]\n\nThe previous turn did not start: the host could not record the effective approval grants (authorization context seal failed). Never run privileged tools without that record. Wait for host recovery. Report that the app could not record approvals and work has stopped until it recovers. Do not claim a restart will repair it or describe the store, logs, or approval machinery."
@@ -717,7 +722,7 @@
       "branch_instruction": "Keep directing.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "This did not run. While workers hold the changes, this session reads and directs."
+      "summary": "This did not run. While workers hold the changes, this session reads and directs.{% if paintedwolf.open_handles %} Still running in this session: {{ paintedwolf.open_handles }}. An open terminal takes no input here.{% endif %}"
     },
     "COORDINATOR_OVERLAY_PATH_READ_FORBIDDEN": {
       "branch_instruction": "Preserve the worker name and result handle. Do not read private worker paths, guess another filesystem route, or restart work merely to inspect changes.",
@@ -1177,10 +1182,9 @@
       "summary": "{% if paintedwolf.git_command_succeeded %}{{ paintedwolf.command }} took effect{% if paintedwolf.git_head %}; the repository is at commit {{ paintedwolf.git_head }}{% endif %}. {% endif %}{% if paintedwolf.git_objects_not_copied %}The application could not copy the objects of {% if paintedwolf.git_repository %}the repository in {{ paintedwolf.git_repository }}{% else %}the repository{% endif %} to its own store.{% endif %}"
     },
     "GIT_OPERATION_PRECONDITION": {
-      "branch_instruction": "Keep the current repository state until the precondition is resolved.",
       "category": "recoverable",
       "emit": "guard:git_operation_precondition",
-      "summary": "{% if paintedwolf.git_view_unavailable %}The worker could not open its private Git repository.{% else %}{% if paintedwolf.git_command_failed %}The host could not complete the Git command.{% else %}{% if paintedwolf.git_ignored_files_in_the_way %}This would replace files that only this folder holds. Nothing was changed.{% else %}{% if paintedwolf.git_linked_storage_missing %}This repository’s Git storage links to another Git directory that is missing or not a Git directory, so nothing was done.{% else %}{% if paintedwolf.git_storage_link_not_followed %}This repository’s Git storage contains a link that is not followed, so nothing was done. The cause names the link, then any parts that would have to link to the same Git directory as it does.{% else %}{% if paintedwolf.git_marks_of_another_bisect %}This checkout holds marks of a bisect that was not started here. A new bisect would overwrite them, so nothing was done.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
+      "summary": "This Git operation was refused."
     },
     "GIT_PATH_DENIED": {
       "category": "recoverable",
@@ -3521,6 +3525,12 @@
       "emit": "guard:wait",
       "summary": "Wait condition {{ paintedwolf.condition }} is unavailable in profile {{ paintedwolf.tool_profile }}."
     },
+    "WAIT_HANDLE_DRAINED": {
+      "branch_instruction": "Do not wait on {{ paintedwolf.handle }} again",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "The wait ended at once, because nothing more can come from {{ paintedwolf.handle }}."
+    },
     "WAIT_HIDDEN_TEXT": {
       "branch_instruction": "{% if paintedwolf.mid_turn_evidence_unreadable %}Do not rewrite citations to clear this{% else %}Empty text does not clear this. Keep the same wait conditions and add the cited update.{% endif %}",
       "category": "recoverable",
@@ -3569,11 +3579,35 @@
       "emit": "guard:watch",
       "summary": "Handle {{ paintedwolf.handle }} does not name a watch owned by this session or worker job.{% if paintedwolf.none_open %} No watch is open here.{% endif %}{% if paintedwolf.open_handles %} Open here: {{ paintedwolf.open_handles }}.{% endif %}"
     },
+    "WATCH_QUERY_EVALUATION_FAILED": {
+      "branch_instruction": "Do not assume that the query is being watched",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "The command ended without watching the query, because it has no answer."
+    },
+    "WATCH_QUERY_UNWATCHABLE": {
+      "branch_instruction": "Do not assume that the query is being watched",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "The command ended without watching the query."
+    },
     "WATCH_REPEAT_UNSUPPORTED": {
       "branch_instruction": "Do not mark one-shot completion conditions as repeating",
       "category": "recoverable",
       "emit": "guard:watch",
       "summary": "Cannot set repeat=true when every condition alternative is terminal and cannot recur."
+    },
+    "WATCH_RESULT_UNREADABLE": {
+      "branch_instruction": "Do not take this for a query without changes, and do not subscribe a second time",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "The wait ended without an answer."
+    },
+    "WATCH_SUBSCRIPTIONS_FULL": {
+      "branch_instruction": "Do not assume that the query is being watched",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "Nothing was started, because this session already watches {{ paintedwolf.maximum }} queries."
     },
     "WATCH_TERMINAL": {
       "branch_instruction": "Do not call `watch_control` with `operation=\"set_delivery\"` on an ended watch",

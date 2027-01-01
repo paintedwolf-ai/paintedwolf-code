@@ -4,22 +4,30 @@ package command_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/watchcommand"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -130,15 +138,54 @@ func TestTheResultThatShowsAJobsEndSaysSo(t *testing.T) {
 	}
 }
 
-// A command that cut its own output shows no job's end, so the end stays owed.
-func TestACommandThatCutItsOutputShowsNoJobsEnd(t *testing.T) {
+// Of several jobs that ended, wait -n takes the one whose status it returns. The
+// others stay for the next one.
+func TestWaitForTheNextJobTakesOneJob(t *testing.T) {
 	f := newProgramFixture(t)
+	shown := &tools.ToolInvocationOut{}
+	f.Configure = func(tc *tools.ToolContext) { tc.Effects.Out = shown }
+	jobs, left := f.Runtime.Supervisor.Jobs(f.Session, "default"), map[string]int{}
+	const launch = "external -- /bin/sh -c 'until test -e go; do sleep 0.02; done; exit %d' &\n"
+	_, err := f.call(t, t.Context(), fmt.Sprintf(launch+launch+launch+launch, 1, 2, 3, 4))
+	testutil.FailErr(t, "launch & jobs", err)
+	for i := range 4 {
+		handle, err := jobs.Resolve(fmt.Sprintf("%%%d", i+1))
+		testutil.FailErr(t, "resolve the job", err)
+		left[handle] = i + 1
+	}
+	testutil.FailErr(t, "let the jobs end", os.WriteFile(filepath.Join(f.Dir, "go"), nil, 0o600))
+	for handle := range left {
+		_, _, err = f.Background.Lifecycle.Wait(t.Context(), f.Session, handle)
+		testutil.FailErr(t, "wait for the job to end", err)
+	}
+	for len(left) > 0 {
+		waiting := "wait -n " + strings.Join(slices.Sorted(maps.Keys(left)), " ")
+		shown.TakeShownEnds()
+		out, err := f.call(t, t.Context(), waiting)
+		testutil.FailErr(t, waiting, err)
+		ends := shown.TakeShownEnds()
+		if len(ends) != 1 || left[ends[0].SourceID] != decodeOutcome(t, out).Status {
+			t.Fatalf("%s shows %v of %v: %s", waiting, ends, left, out)
+		}
+		delete(left, ends[0].SourceID)
+	}
+}
+
+// A command that cut its own output shows neither a job's end nor a subscription's
+// fire, so both stay owed.
+func TestACommandThatCutItsOutputShowsNothingOwed(t *testing.T) {
+	f := newProgramFixture(t)
+	released := 0
+	f.Runtime.WatchBuiltins = func(tc tools.ToolContext) watchcommand.Port {
+		return &firedPort{out: tc.Effects.Out, fire: tools.ShownFire{ID: "fire", Release: func() { released++ }}}
+	}
 	call := &tools.ToolInvocationOut{}
 	f.Configure = func(tc *tools.ToolContext) { tc.Effects.Out = call }
-	out, err := f.call(t, t.Context(), "external -- /bin/sh -c 'exit 3' &\nwait $!\nexternal -- /bin/sh -c 'yes line | head -n 200000'")
+	out, err := f.call(t, t.Context(), "external -- /bin/sh -c 'exit 3' &\nwait $!\nwait '$db/records.db' 'SELECT 1'\nexternal -- /bin/sh -c 'yes line | head -n 200000'")
 	testutil.FailErr(t, "wait, then print more than fits", err)
-	if outcome := decodeOutcome(t, out); !outcome.Truncated || len(call.ShownEnds) != 0 {
-		t.Fatalf("cut output: %t, shown ends %v; want cut output that shows none", outcome.Truncated, call.ShownEnds)
+	if outcome := decodeOutcome(t, out); !outcome.Truncated || len(call.ShownEnds) != 0 || len(call.ShownFires) != 0 || released != 1 {
+		t.Fatalf("cut output: %t, shown ends %v, fires %d, released %d; want cut output that shows none and frees the fire",
+			outcome.Truncated, call.ShownEnds, len(call.ShownFires), released)
 	}
 }
 
@@ -227,5 +274,81 @@ func TestAParkedCommandsResultNamesTheJobEndsItShows(t *testing.T) {
 	if outcome := decodeOutcome(t, settled.result); outcome.Status != 3 ||
 		!slices.Equal(settled.shown, []api.ShownEnd{owedresults.KindProcess.End(ended), owedresults.KindProcess.End(running)}) {
 		t.Fatalf("the wait ended with status %d and shows %v, want the ends of %s and %s", outcome.Status, settled.shown, ended, running)
+	}
+}
+
+// firedPort has a fire for every query at once.
+type firedPort struct {
+	watchcommand.Port
+	out  *tools.ToolInvocationOut
+	fire tools.ShownFire
+}
+
+func (*firedPort) HasRecordsDB(context.Context) bool { return true }
+
+func (p *firedPort) WaitQuery(context.Context, queryengine.ParsedBuiltin, *commandprogram.ExecutionWait, time.Duration, watchcommand.Unknown) (watchcommand.WaitResult, *sqlshape.Refusal, error) {
+	p.out.AddShownFire(p.fire)
+	return watchcommand.WaitResult{Output: "fired\n"}, nil, nil
+}
+
+// A fire that a program printed before it left its call closes with the message
+// that shows the program's output: its own result, or the end of the job that it
+// goes on as.
+func TestAFireOfAProgramThatLeavesItsCallGoesWithItsOutput(t *testing.T) {
+	for _, parks := range []bool{true, false} {
+		t.Run(map[bool]string{true: "it parks", false: "it goes on as a job"}[parks], func(t *testing.T) {
+			f := newProgramFixture(t)
+			clock, parking := programtest.NewManualClock(), newRecordingParking()
+			parking.unavailable = !parks
+			f.Runtime.Clock, f.Runtime.Parking = clock, parking
+			left, released := make(chan string, 1), make(chan struct{}, 1)
+			f.Runtime.WatchBuiltins = func(tc tools.ToolContext) watchcommand.Port {
+				return &firedPort{out: tc.Effects.Out, fire: tools.ShownFire{ID: "fire",
+					Release:      func() { released <- struct{}{} },
+					LeaveWithJob: func(_ context.Context, handle string) error { left <- handle; return nil },
+				}}
+			}
+			var call *tools.ToolInvocationOut
+			f.Configure = func(tc *tools.ToolContext) {
+				call = &tools.ToolInvocationOut{}
+				tc.Effects.Out = call
+			}
+			_, err := f.call(t, t.Context(), "external -- /bin/sh -c 'until test -e go; do sleep 0.02; done' &")
+			testutil.FailErr(t, "launch & job", err)
+			done := make(chan callResult, 1)
+			go func() {
+				content, err := f.call(t, t.Context(), "wait '$db/records.db' 'SELECT 1'; wait %1")
+				done <- callResult{content, err}
+			}()
+			testutil.WaitFor(t, "the program waits for the job", func() bool { return clock.Pending() >= 2 })
+			clock.Advance(toolcontract.ProgramInlineWait)
+			returned := testutil.Receive(t, "the call returns", done)
+			testutil.FailErr(t, "leave the call", returned.err)
+			if len(call.ShownFires) != 0 {
+				t.Fatalf("the call shows %v, which only the program's output holds", call.ShownFires)
+			}
+			testutil.FailErr(t, "let the job end", os.WriteFile(filepath.Join(f.Dir, "go"), nil, 0o600))
+			if parks {
+				parked := testutil.Receive(t, "the program parks", parking.parked)
+				settled := testutil.Receive(t, "the program settles", parked.settled)
+				testutil.FailErr(t, "settle the program", settled.err)
+				if !slices.Contains(settled.shown, owedresults.KindWatchFire.End("fire")) {
+					t.Fatalf("the program's result shows %v", settled.shown)
+				}
+				select {
+				case <-released:
+					t.Fatal("another wait may take the fire before the program's message is stored")
+				default:
+				}
+				parked.tell()
+			} else {
+				var running command.RunningProgramResult
+				testutil.FailErr(t, "decode the running program", json.Unmarshal([]byte(returned.content), &running))
+				if handle := testutil.Receive(t, "the fire goes with the job", left); handle == "" || handle != running.Handle {
+					t.Fatalf("the fire goes with job %q, want %q", handle, running.Handle)
+				}
+			}
+			testutil.Receive(t, "the fire is released", released)
+		})
 	}
 }

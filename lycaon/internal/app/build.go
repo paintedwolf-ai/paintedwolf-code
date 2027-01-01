@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/app/server"
 	"github.com/lycaon/lycaon/internal/app/sessions"
+	"github.com/lycaon/lycaon/internal/app/watchqueries"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/app/workflows"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
@@ -68,6 +69,7 @@ type serveBuilder struct {
 	git           gitRuntime
 	worker        workerCoordination
 	server        server.Runtime
+	watchQueries  *watchqueries.Queries
 }
 
 // Build wires all serve subsystems and validates boot configuration.

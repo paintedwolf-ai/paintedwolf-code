@@ -102,6 +102,11 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 		}
 		return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, reject)
 	}
+	if reject, err := e.Metadata.admitTerminalProgram(ctx, qualifiedName, profileID, tc); err != nil {
+		return "", err
+	} else if reject != nil {
+		return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, reject)
+	}
 	if reject, err := admitCredentialFiles(ctx, qualifiedName, tc); err != nil {
 		return "", err
 	} else if reject != nil {

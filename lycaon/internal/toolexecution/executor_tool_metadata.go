@@ -92,6 +92,9 @@ func (e *Metadata) SetPythonAvailability(available func() bool) {
 	e.pythonAvailable = available
 }
 
+// SetOpenTerminals binds the running terminals that a refused terminal call names.
+func (e *Metadata) SetOpenTerminals(open func(sessionID string) []string) { e.openTerminals = open }
+
 // SetRecordServices binds what a turn may write to the records it can query.
 func (e *Metadata) SetRecordServices(serves func(service string) bool) { e.recordServes = serves }
 

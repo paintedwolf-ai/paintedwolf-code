@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -310,7 +311,7 @@ func TestTaskStartPostCommitReceiptReadFailureStillReturnsStartedWorker(t *testi
 	var receiptCalls atomic.Int32
 	reg := tools.NewDefaultRegistry()
 	plan := plantest.New(t, plantest.Deps(f.records))
-	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{
+	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{Coordination: admissiontest.Allow(),
 		Queue:         f.queue,
 		Agents:        orchestrationtest.Registry(t),
 		Workers:       DefaultWorkersConfig(),
@@ -479,7 +480,7 @@ func TestTaskStartReplayedInsideQueueWithoutSubsequentReadsStillIdentifiesWorker
 	var receiptCalls atomic.Int32
 	reg := tools.NewDefaultRegistry()
 	plan := plantest.New(t, plantest.Deps(f.records))
-	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{
+	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{Coordination: admissiontest.Allow(),
 		Queue:         cancelAfterEnqueueQueue{WorkerQueue: f.queue, afterEnqueue: cancel},
 		Agents:        orchestrationtest.Registry(t),
 		Workers:       DefaultWorkersConfig(),

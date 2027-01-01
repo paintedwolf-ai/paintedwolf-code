@@ -17,6 +17,10 @@ func settleParked(r *ProgramRuntime, ctx context.Context, run *programRun, endin
 	if err == nil {
 		content = r.renderParkedResult(ctx, run, content, raisedFacts(run), ending.feedback)
 	}
+	// A job that goes on from the program has taken over its fires.
+	if !ending.continued.Load() {
+		parked.HoldUntilTold(func() { tools.ReleaseFires(ending.fires) })
+	}
 	parked.Settle(ctx, content, ending.shownEnds(run), err)
 }
 

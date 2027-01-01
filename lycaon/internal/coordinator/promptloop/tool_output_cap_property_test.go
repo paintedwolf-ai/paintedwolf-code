@@ -483,12 +483,13 @@ func TestCommandResultProjectedWireFitConverges(t *testing.T) {
 		"stdout":     stdout,
 		"stderr":     "",
 		"outputs": []map[string]any{{
-			"stream":      "stdout",
-			"total_bytes": len(stdout),
-			"total_lines": 11,
-			"complete":    true,
-			"truncated":   false,
-			"output_path": ".paintedwolf/tool-output/stdout.log",
+			"stream":        "stdout",
+			"total_bytes":   len(stdout),
+			"total_lines":   2,
+			"complete":      true,
+			"truncated":     false,
+			"head_end_byte": 0,
+			"output_path":   ".paintedwolf/tool-output/stdout.log",
 		}},
 	})
 	testutil.FailErr(t, "marshal command payload", err)
@@ -539,6 +540,15 @@ func TestCommandResultProjectedWireFitConverges(t *testing.T) {
 		}
 		if !strings.Contains(msg.Content, "Code: TOOL_OUTPUT_TRUNCATED") {
 			t.Fatalf("cap=%d missing TOOL_OUTPUT_TRUNCATED banner: %q", capBytes, msg.Content)
+		}
+		_, body, _, _ := hostmarker.SplitToolJSONBody(msg.Content)
+		var shown struct {
+			Stdout  string
+			Outputs []api.CommandProgramOutputWindow
+		}
+		testutil.FailErr(t, "decode shown result", json.Unmarshal([]byte(body), &shown))
+		if len(shown.Outputs) != 1 || !shown.Outputs[0].Truncated || shown.Outputs[0].OmittedBytes != int64(len(stdout)-len(strings.Replace(shown.Stdout, "…", "", 1))) {
+			t.Fatalf("cap=%d windows %+v do not describe the %d bytes shown", capBytes, shown.Outputs, len(shown.Stdout))
 		}
 	}
 }

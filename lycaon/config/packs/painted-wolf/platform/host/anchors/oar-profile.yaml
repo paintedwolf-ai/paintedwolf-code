@@ -987,6 +987,9 @@ host_facts:
  - name: paintedwolf.records_only_reviewer
    type: bool
    diagnostic: true
+ - name: paintedwolf.records_profile
+   type: string
+   diagnostic: true
  - name: paintedwolf.records_read
    type: list<string>
    diagnostic: true
@@ -1010,6 +1013,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.records_write_target
    type: string
+   diagnostic: true
+ - name: paintedwolf.records_without_reader
+   type: bool
    diagnostic: true
  - name: paintedwolf.records_wrong_type
    type: bool
@@ -1208,6 +1214,45 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.watch_invalid_fields
    type: list<string>
+   diagnostic: true
+ - name: paintedwolf.watch_relation
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_column
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_function
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_kind
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_sql_error
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_limit
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_until
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_times_limit
+   type: int
+   diagnostic: true
+ - name: paintedwolf.watch_since_options
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.watch_parameters_needed
+   type: int
+   diagnostic: true
+ - name: paintedwolf.watch_parameters_given
+   type: int
+   diagnostic: true
+ - name: paintedwolf.watch_end
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_permission_unknown
+   type: bool
    diagnostic: true
  - name: paintedwolf.watch_reclaimable_handles
    type: list<string>
@@ -1654,9 +1699,6 @@ host_facts:
  - name: paintedwolf.git_head
    type: string
    diagnostic: true
- - name: paintedwolf.git_lfs_content_missing
-   type: bool
-   diagnostic: true
  - name: paintedwolf.git_repository
    type: string
    diagnostic: true
@@ -1690,14 +1732,13 @@ host_facts:
  - name: paintedwolf.git_too_many_pack_files
    type: bool
    diagnostic: true
- - name: paintedwolf.git_ignored_files_in_the_way
-   type: bool
+ - name: paintedwolf.git_operation
+   type: string
+   observation: The merge, rebase, cherry-pick or revert that a refused Git operation found, or missed, under way.
    diagnostic: true
- - name: paintedwolf.git_view_unavailable
-   type: bool
-   diagnostic: true
- - name: paintedwolf.git_command_failed
-   type: bool
+ - name: paintedwolf.git_ref
+   type: string
+   observation: The branch or stash entry that a refused Git operation names.
    diagnostic: true
  - name: paintedwolf.git_pull_branch
    type: string
@@ -1716,18 +1757,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.git_pull_upstream
    type: string
-   diagnostic: true
- - name: paintedwolf.git_linked_storage_missing
-   type: bool
-   observation: All linked Git storage parts point to a Git directory that is missing or not a Git directory.
-   diagnostic: true
- - name: paintedwolf.git_marks_of_another_bisect
-   type: bool
-   observation: The checkout holds bisect marks from a bisect that was not started there.
-   diagnostic: true
- - name: paintedwolf.git_storage_link_not_followed
-   type: bool
-   observation: The repository's Git storage contains a symbolic link that is not followed.
    diagnostic: true
  - name: paintedwolf.git_stash_applied
    type: bool
@@ -3043,6 +3072,14 @@ host_facts:
  - name: paintedwolf.replacement_args_json
    type: string
    diagnostic: true
+ - name: paintedwolf.denied_by_posture
+   type: bool
+   diagnostic: true
+   observation: Whether the session's posture withholds every refused effect class that the tool profile grants.
+ - name: paintedwolf.denied_by_step
+   type: bool
+   diagnostic: true
+   observation: Whether the tool profile grants every refused effect class, and the current step withholds at least one that the posture leaves.
  - name: paintedwolf.denied_external_exec
    type: bool
    diagnostic: true

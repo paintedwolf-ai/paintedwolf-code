@@ -106,21 +106,36 @@ type programEnding struct {
 	encodeErr  error
 	shownOnce  sync.Once
 	shown      []api.ShownEnd
+	// fires are the subscription fires that the result of a program that left its
+	// call shows, still held from other waits.
+	fires []tools.ShownFire
 	// feedback is what the program raised and its call's result did not tell.
 	feedback guidance.ToolResultFacts
 	// told is the part of feedback that the result of a promotion tells.
 	told []api.ToolFeedback
 }
 
+// takeFires returns the subscription fires that the program's output still shows,
+// and ends the reservations of those in an output that was cut or withheld.
+func (e *programEnding) takeFires(run *programRun) []tools.ShownFire {
+	fires := run.tc.Effects.Out.TakeShownFires()
+	if len(owedresults.StillShown(tools.FireEnds(fires), e.settlement.outcome.loss())) == 0 {
+		tools.ReleaseFires(fires)
+		return nil
+	}
+	return fires
+}
+
 // shownEnds names the finished work whose end the program's result shows, after
-// what the program cut or withheld of its own output. It stays owed until a message with the result is stored, so a program without a
-// result, or a result that is never stored, loses nothing.
+// what the program cut or withheld of its own output. It stays owed until a
+// message with the result is stored, so a program without a result, or a result that is never stored, loses nothing.
 func (e *programEnding) shownEnds(run *programRun) []api.ShownEnd {
 	if _, err := e.content(); err != nil {
 		return nil
 	}
 	e.shownOnce.Do(func() {
-		e.shown = owedresults.StillShown(run.tc.Effects.Out.TakeShownEnds(), e.settlement.outcome.loss())
+		shown := owedresults.StillShown(run.tc.Effects.Out.TakeShownEnds(), e.settlement.outcome.loss())
+		e.shown = append(shown, tools.FireEnds(e.fires)...)
 	})
 	return e.shown
 }
@@ -214,6 +229,9 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	if out := e.callTC.Effects.Out; out != nil {
 		program := e.run.tc.Effects.Out
 		e.run.reported.Store(true)
+		for _, fire := range ending.takeFires(e.run) {
+			out.AddShownFire(fire)
+		}
 		out.MergeChild(context.WithoutCancel(callCtx), program, tools.MergeProgram)
 		out.CommandProgram, out.SourceRun = program.CommandProgram, program.SourceRun
 		out.ProgramRefusal = program.ProgramRefusal
@@ -400,6 +418,7 @@ func (r *ProgramRuntime) recordDetachedSettlement(ctx context.Context, run *prog
 		r.recordParkedRun(ctx, run)
 		run.reported.Store(true)
 		ending.feedback = recordDetachedEffects(ctx, r.Effects, run, observationFact(run.window.fact()))
+		ending.fires = ending.takeFires(run)
 		reviewProgramPathRefusals(ctx, r, run)
 	})
 }
@@ -427,15 +446,14 @@ func recordDetachedRun(ctx context.Context, sourceRuns SourceRunRecorder, sessio
 func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink, run *programRun, observed *api.ActionFact) guidance.ToolResultFacts {
 	run.tc.StateSyntaxFindings(ctx)
 	raised := run.tc.Effects.Out.TakeFeedback()
-	late := run.tc.Effects.Out.TakeCommitted()
-	nothing := !late.FilesChanged() && len(late.FileEdits) == 0 && late.FileEditsOmitted == 0 && late.SourceContext == nil && observed == nil
-	if effects == nil || nothing {
-		return raised
+	committed := run.tc.Effects.Out.TakeCommitted()
+	late := tools.ProgramEffects{
+		FilesChanged: committed.FilesChanged(), FileEdits: committed.FileEdits, OmittedEdits: committed.OmittedEdits,
+		SourceContext: committed.SourceContext, Observation: observed,
 	}
-	effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, tools.ProgramEffects{
-		FilesChanged: late.FilesChanged(), FileEdits: late.FileEdits, Omitted: late.FileEditsOmitted, OmittedEdits: late.OmittedFileEdits(),
-		SourceContext: late.SourceContext, Observation: observed,
-	})
+	if effects != nil && !late.Empty() {
+		effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, late)
+	}
 	return raised
 }
 
@@ -447,7 +465,7 @@ func storeLateEdits(ctx context.Context, effects tools.ProgramEffectSink, run *p
 	}
 	run.tc.Effects.Out.StoreEditsWith(ctx, func(ctx context.Context, edits *tools.ToolInvocationOut) {
 		effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, tools.ProgramEffects{
-			FilesChanged: edits.FilesChanged(), FileEdits: edits.FileEdits, Omitted: edits.FileEditsOmitted, OmittedEdits: edits.OmittedFileEdits(), SourceContext: edits.SourceContext,
+			FilesChanged: edits.FilesChanged(), FileEdits: edits.FileEdits, OmittedEdits: edits.OmittedEdits, SourceContext: edits.SourceContext,
 		})
 	})
 }
@@ -566,7 +584,8 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		checked(context.WithoutCancel(ctx))
 		invocationErr := e.invokeSettlement(ctx)
 		settlement, err := settleProgram(ctx, r.Recorder, run, result, evaluated, stopped)
-		settled <- errors.Join(invocationErr, err)
+		err = errors.Join(invocationErr, err)
+		settled <- err
 		delayed.onAfterJobs(ctx, settlement, err)
 		lifetime.settled()
 	})

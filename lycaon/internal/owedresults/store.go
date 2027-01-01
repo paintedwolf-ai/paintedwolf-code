@@ -26,6 +26,10 @@ const (
 	KindWorkerQuestion Kind = "worker_question"
 	KindScan           Kind = "scan"
 	KindProcess        Kind = "process"
+	// KindWatchFire is a fire of a query subscription, by its presentation id.
+	// Its row says that the session was not told; the fire itself says whether
+	// its rows were read.
+	KindWatchFire Kind = "watch_fire"
 )
 
 // End names the end of one source of the kind, as a tool result states it.
@@ -52,6 +56,8 @@ type Row struct {
 	// for a job that runs no worker round.
 	WorkerID string
 	Round    int64
+	// Handle names the subscription of a watch fire.
+	Handle string
 	// OutcomeHandled reports that the host finished its own steps for the job.
 	OutcomeHandled bool
 	// Showable is false for a question while the turn that asked it still runs:
@@ -75,6 +81,7 @@ func Open(ctx context.Context, conn db.DBTX, sessionID string) ([]Row, error) {
 			Occurrence: Occurrence{Kind: Kind(row.Kind), SourceID: row.SourceID, Attempt: row.Attempt},
 			OpenedAt:   openedAt, StartsTurn: row.StartsTurn != 0,
 			WorkerID: row.WorkerID, Round: row.RoundOrdinal,
+			Handle:         row.WatchHandle,
 			OutcomeHandled: row.OutcomeHandled != 0, Showable: row.Showable != 0,
 		})
 	}
@@ -129,6 +136,32 @@ func OpenProcessTx(ctx context.Context, tx *sql.Tx, sessionID, handle string, at
 	return openTx(ctx, tx, sessionID, Occurrence{Kind: KindProcess, SourceID: handle, Attempt: attempt}, false, at)
 }
 
+// OpenWatchFireTx records that the session was not told of a fire, in the
+// transaction that offers it. Without wakes the next turn tells it.
+func OpenWatchFireTx(ctx context.Context, tx *sql.Tx, sessionID, presentationID string, wakes bool, at time.Time) error {
+	return openTx(ctx, tx, sessionID, Occurrence{Kind: KindWatchFire, SourceID: presentationID}, wakes, at)
+}
+
+// SetWatchFiresWakeTx applies a subscription's new delivery to the fires the
+// session was not told of.
+func SetWatchFiresWakeTx(ctx context.Context, tx *sql.Tx, watchID string, wakes bool) error {
+	arg := db.SetOwedWatchFiresWakeParams{WatchID: watchID}
+	if wakes {
+		arg.StartsTurn = 1
+	}
+	return db.New(tx).SetOwedWatchFiresWake(ctx, arg)
+}
+
+// WithdrawWatchFireTx drops the row of a fire that is taken back.
+func WithdrawWatchFireTx(ctx context.Context, tx *sql.Tx, presentationID string) error {
+	return db.New(tx).WithdrawOwedWatchFire(ctx, presentationID)
+}
+
+// WithdrawWatchTx drops the rows of every fire of a subscription.
+func WithdrawWatchTx(ctx context.Context, tx *sql.Tx, watchID string) error {
+	return db.New(tx).WithdrawOwedWatchFires(ctx, watchID)
+}
+
 func openTx(ctx context.Context, tx *sql.Tx, sessionID string, occurrence Occurrence, startsTurn bool, at time.Time) error {
 	if strings.TrimSpace(sessionID) == "" {
 		return fmt.Errorf("owed result needs a session")
@@ -157,6 +190,36 @@ func CloseTx(ctx context.Context, tx *sql.Tx, sessionID, ref string, occurrences
 	if strings.TrimSpace(ref) == "" {
 		return nil, fmt.Errorf("closing owed results needs the message that shows them")
 	}
+	var jobs []string
+	for _, occurrence := range occurrences {
+		if occurrence.Kind == KindProcess {
+			jobs = append(jobs, occurrence.SourceID)
+		}
+	}
+	// A told end of a job shows the fires in its output.
+	if err := closeFiresTx(ctx, tx, sessionID, ref, nil, jobs); err != nil {
+		return nil, err
+	}
+	return closeTx(ctx, tx, sessionID, ref, occurrences)
+}
+
+// closeFiresTx closes fires whose rows a message shows, and what the session is
+// owed for them.
+func closeFiresTx(ctx context.Context, tx *sql.Tx, sessionID, ref string, fires, jobs []string) error {
+	closed, err := db.CloseShownFiresTx(ctx, tx, sessionID, ref, fires, jobs, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	told := make([]Occurrence, 0, len(closed))
+	for _, id := range closed {
+		told = append(told, Occurrence{Kind: KindWatchFire, SourceID: id})
+	}
+	_, err = closeTx(ctx, tx, sessionID, ref, told)
+	return err
+}
+
+// closeTx is the one place that closes rows, and it settles what waited for them.
+func closeTx(ctx context.Context, tx *sql.Tx, sessionID, ref string, occurrences []Occurrence) ([]Occurrence, error) {
 	q := db.New(tx)
 	closedAt := db.NullString(timelayout.Format(time.Now().UTC()))
 	var closed []Occurrence
@@ -228,6 +291,9 @@ func Names(sources map[Kind][]string, occurrence Occurrence) bool {
 // CloseSourcesTx closes the open rows of the named sources, for a delivery that
 // knows what finished but not which attempt. It returns what it closed.
 func CloseSourcesTx(ctx context.Context, tx *sql.Tx, sessionID, ref string, sources map[Kind][]string) ([]Occurrence, error) {
+	if err := closeFiresTx(ctx, tx, sessionID, ref, sources[KindWatchFire], sources[KindProcess]); err != nil {
+		return nil, err
+	}
 	rows, err := Open(ctx, tx, sessionID)
 	if err != nil {
 		return nil, err
@@ -287,15 +353,11 @@ var ErrUnread = errors.New("what the session is owed could not be read")
 var ErrSourceGone = errors.New("the source of an owed result no longer exists")
 
 // CloseGone closes an open row whose source no longer exists.
-func CloseGone(ctx context.Context, conn db.DBTX, sessionID string, occurrence Occurrence) error {
-	_, err := db.New(conn).CloseOwedResult(ctx, db.CloseOwedResultParams{
-		ClosedAt:  db.NullString(timelayout.Format(time.Now().UTC())),
-		SessionID: sessionID, Kind: string(occurrence.Kind), SourceID: occurrence.SourceID, Attempt: occurrence.Attempt,
+func CloseGone(ctx context.Context, database db.Handle, sessionID string, occurrence Occurrence) error {
+	return db.InTx(ctx, database, db.New(database), nil, func(_ *db.Queries, tx *sql.Tx) error {
+		_, err := closeTx(ctx, tx, sessionID, "", []Occurrence{occurrence})
+		return err
 	})
-	if err != nil {
-		return fmt.Errorf("close owed %s %s without its source: %w", occurrence.Kind, occurrence.SourceID, err)
-	}
-	return nil
 }
 
 // ReopenForRewindTx drops every row (open or closed) whose work started at or

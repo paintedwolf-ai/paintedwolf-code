@@ -196,7 +196,7 @@ func TestRejectOutputScreenLimitPreservesExitAndAvailableOutput(t *testing.T) {
 }
 
 func TestProgramDeliveryLimitRetainsExecutionOutcome(t *testing.T) {
-	child := &tools.ToolInvocationOut{CommandStarted: true}
+	child := &tools.ToolInvocationOut{Command: tools.CommandOutcome{Started: true}}
 	tc := tools.ToolContext{Effects: tools.InvocationEffects{Out: child}}
 	out := ProgramOutcome{State: "completed", Status: 7}
 	limit := &captureprojection.LimitError{Resource: "screen_work_units", Maximum: 8, Observed: 9}
@@ -208,8 +208,8 @@ func TestProgramDeliveryLimitRetainsExecutionOutcome(t *testing.T) {
 	}
 	parent := &tools.ToolInvocationOut{}
 	parent.MergeChild(t.Context(), child, tools.MergeProgram)
-	if !parent.CommandStarted || parent.CommandDeliveryReject == nil || parent.CommandDeliveryReject.Data["command_exit_status"] != 7 {
-		t.Fatalf("call lost the program's invocation or delivery facts: %+v", parent.CommandDeliveryReject)
+	if !parent.Command.Started || parent.Command.DeliveryReject == nil || parent.Command.DeliveryReject.Data["command_exit_status"] != 7 {
+		t.Fatalf("call lost the program's invocation or delivery facts: %+v", parent.Command.DeliveryReject)
 	}
 }
 

@@ -72,7 +72,7 @@ var repositoryFiles = []invariants.Invariant{{
 	Claim:   "Worker repositories are opened through the private Git reader.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/layeredfs/privategit", "openPrivateRepo"), invariants.Func("internal/layeredfs/privategit", "openFolderIn")},
 	Exempt: []invariants.Exemption{
-		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/private_repo.go:openPrivateRepo", Reason: "the reader: opens the trusted folder above the repository and walks down from it"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/private_repo.go:openFolderBelow", Reason: "the reader: opens the trusted folder above the repository and walks down from it"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/project_folder.go:openResolvedFolder", Reason: "the person's own project, opened via DirectoryRootPath and verified against replaced ancestors"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/discovery.go:resolveSourceRepoLayout", Reason: "the person's own project"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/discovery.go:statVerifiedObjectDir", Reason: "the person's own project"},
@@ -115,6 +115,9 @@ var repositoryFiles = []invariants.Invariant{{
 	Name:    "a-repository-is-found-by-the-resolver",
 	Claim:   "Repository discovery resolves the Git directory even when .git is a file.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/layeredfs/privategit", "resolveSourceRepoLayout")},
+	Exempt: []invariants.Exemption{
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/reconstruct_git.go:restoreMadeRepository", Reason: "writes the .git folder of a repository the host makes anew, so there is none to find; a .git file in its place is replaced"},
+	},
 	Check: func(r *invariants.Run) {
 		eachUse(r, projectRepositoryUsers, func(f *invariants.GoFile, call *ast.CallExpr, ident *ast.Ident, name string, info *types.Info) {
 			if call != nil && (name == "path/filepath.Join" || name == "path.Join") && joinsBelowDotGit(info, call.Args) {

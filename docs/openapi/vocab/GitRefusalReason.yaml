@@ -1,0 +1,74 @@
+# GitRefusalReason: why Git was not run, or its answer could not be used.
+name: GitRefusalReason
+go_package: lycaon/internal/git
+go_type: RefusalReason
+go_const_prefix: Refused
+description: Why the host refused a Git operation. The host never derives it from Git's messages.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/policy/GIT_OPERATION_PRECONDITION.yaml
+values:
+  - id: branch_exists
+  - id: branch_missing
+  - id: revision_required
+    comment: is a request that names no branch, commit or stash entry.
+  - id: single_upstream_required
+    comment: is a rebase onto more than one commit.
+  - id: paths_required
+  - id: path_limit
+    comment: is more paths than one request takes.
+  - id: path_outside_repository
+    comment: is an empty path or one that names nothing below the repository's root.
+  - id: path_parent_not_folder
+    comment: is a path below a file or a link.
+  - id: unsupported_file_kind
+    comment: is a path that is neither a file, a link nor a repository.
+  - id: operation_unsupported
+    comment: is an operation, or a form of one, that the host does not run.
+  - id: operation_in_progress
+    comment: is a merge, rebase, cherry-pick or revert that has not ended.
+  - id: nothing_in_progress
+    comment: is a request to go on with an operation that is not under way.
+  - id: unresolved_conflicts
+  - id: marks_of_another_bisect
+    comment: is a checkout with bisect marks that were not set there.
+  - id: ignored_files_in_the_way
+    comment: is a change that would replace files only this folder holds.
+  - id: ignored_files_not_shown
+    comment: is an ignored folder or special file in the way of a reviewed change.
+  - id: ignored_files_unreadable
+  - id: ignored_files_too_large
+    comment: is an ignored file in the way that the history cannot keep.
+  - id: ignored_files_not_kept
+    comment: is an ignored file in the way that can hold credentials.
+  - id: repository_changed
+    comment: is a repository that is not as it was reviewed.
+  - id: index_entry_invalid
+    comment: is an index change whose entries are missing, malformed or listed twice.
+  - id: stash_missing
+    comment: is a stash entry that is not in the list.
+  - id: stash_invalid
+    comment: is a commit that is not a stash entry.
+  - id: stash_ambiguous
+    comment: is a commit that several stash entries hold.
+  - id: repository_too_large
+    comment: is more files or data than a rehearsal reads.
+  - id: copy_limit
+    comment: is a change to more data than a rehearsal copies.
+  - id: lfs_change_unsupported
+    go: LFSChangeUnsupported
+  - id: lfs_content_missing
+    go: LFSContentMissing
+    comment: is a restore that Git LFS would have to download.
+  - id: submodule_change_unsupported
+  - id: nested_repository_unavailable
+  - id: sparse_checkout_unsupported
+  - id: replacement_history_unsupported
+    comment: is a repository with replacement refs or grafts.
+  - id: repository_root_required
+    comment: is a request that does not start at the repository's root.
+  - id: linked_storage_missing
+  - id: storage_link_not_followed
+  - id: fetch_head_malformed
+  - id: git_view_unavailable
+    comment: is a worker's private repository that could not be opened.
+  - id: git_command_failed

@@ -2,7 +2,6 @@ package checkpoint
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -17,8 +16,6 @@ import (
 
 // capturedView is what one hold of a view read: its changes, and copies of their contents.
 type capturedView struct {
-	// finishGit ends what PublishRequest.HoldGit began.
-	finishGit               func(ctx context.Context, keep bool) (PrivateGitSnapshot, error)
 	entries                 []ManifestEntry
 	blobRefs                []string
 	changedBytes, baseBytes int64
@@ -274,8 +271,8 @@ func mergeBatchRequests(p *Publisher, batch []*pendingPublish) PublishRequest {
 		if r.PrivateGit.HeadRef != "" {
 			first.PrivateGit = r.PrivateGit
 		}
-		if r.HoldGit != nil {
-			first.HoldGit = r.HoldGit
+		if r.Git != nil {
+			first.Git = r.Git
 		}
 		for k, v := range r.CandidateBases {
 			if first.CandidateBases == nil {

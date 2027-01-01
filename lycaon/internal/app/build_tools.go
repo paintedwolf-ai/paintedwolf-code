@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretspan"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -33,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -69,7 +72,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 			b.sessions.Manager.Verification.Evidence.SetWatchMatches(watchStore)
 		}
 	}
-	wireCoordinatorWatchDelivery(watchStore, b.storage.Database, b.sessions, b.server.Coordinator.CoordinatorLoop())
+	wireCoordinatorWatchDelivery(watchStore, b.storage.Database, b.sessions)
 	if watchStore != nil {
 		if b.execution.Host != nil && b.execution.Host.Commands != nil {
 			b.execution.Host.Commands.SetDerivedWatches(derivedCommandWatchAdapter{store: watchStore})
@@ -116,6 +119,10 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 		},
 	}); err != nil {
 		return fmt.Errorf("watch tools: %w", err)
+	}
+	b.wireWatchQueries(watchStore)
+	if watchStore != nil && b.sessions.Manager.Stops != nil {
+		b.sessions.Manager.Stops.SetWatchStop(watchTreeStopAdapter{store: watchStore, queries: b.queryEngine()})
 	}
 	if err := b.wireWaitRecovery(subscriptions, waitStore); err != nil {
 		return err
@@ -169,11 +176,26 @@ func newCoordinatorWatchStore(
 	return watchStore
 }
 
+// ambientWakeGate admits the turns that watches start, with and without a
+// workflow. firesOwed reports whether a watched query owes the session a turn.
+func ambientWakeGate(mgr *session.Host, coordLoop *loopwake.LoopEngine, firesOwed func(ctx context.Context, sessionID string) (bool, error)) watch.AmbientWakeGate {
+	return watch.AmbientWakeGate{
+		QueryFires:      firesOwed,
+		SessionEligible: mgr.Submissions.AmbientWakeEligible,
+		WorkflowAdmit:   coordLoop.Admission.AdmitAmbientWatchWake,
+		DispatchTurn: func(ctx context.Context, sessionID, submissionID, text string, admission *sessionstore.SubmissionAdmission) error {
+			return coordLoop.Nudges.RunWatchWake(ctx, sessionID, "ambient_watch", func(ctx context.Context) error {
+				_, err := mgr.Submissions.AmbientWatchWake(ctx, sessionID, submissionID, text, admission)
+				return err
+			})
+		},
+	}
+}
+
 func wireCoordinatorWatchDelivery(
 	watchStore *watch.Store,
 	database *db.Store,
 	sessRuntime *sessions.Runtime,
-	coordLoop *loopwake.LoopEngine,
 ) {
 	if watchStore == nil || database == nil || sessRuntime == nil || sessRuntime.Manager == nil {
 		return
@@ -192,24 +214,9 @@ func wireCoordinatorWatchDelivery(
 			return jobID
 		},
 	})
-	if coordLoop != nil {
-		watchStore.SetAmbientWakeGate(watch.AmbientWakeGate{
-			SessionEligible: mgr.Submissions.AmbientWakeEligible,
-			WorkflowAdmit:   coordLoop.Admission.AdmitAmbientWatchWake,
-			DispatchTurn: func(ctx context.Context, sessionID, submissionID, text string, admission *sessionstore.SubmissionAdmission) error {
-				return coordLoop.Nudges.RunWatchWake(ctx, sessionID, "ambient_watch", func(ctx context.Context) error {
-					_, err := mgr.Submissions.AmbientWatchWake(ctx, sessionID, submissionID, text, admission)
-					return err
-				})
-			},
-		})
-	}
 	if mgr.Submissions != nil && mgr.Submissions.Gate != nil {
 		gate := mgr.Submissions.Gate
 		watchStore.SetTreeStoppingFunc(gate.InProgress)
-	}
-	if mgr.Stops != nil {
-		mgr.Stops.SetWatchStop(watchTreeStopAdapter{store: watchStore})
 	}
 	if mgr.Runner != nil && mgr.Runner.Instructions != nil {
 		mgr.Runner.Instructions.SetWatchFenceClearer(watchStore.ClearSessionStopFence)
@@ -221,6 +228,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		return fmt.Errorf("blueprint worker plan tools: %w", err)
 	}
 	workerOps := &workerops.Service{
+		Coordination:     b.workerRuntime.Topology.Coordination,
 		Reader:           b.boards.WorkerReader(),
 		Agents:           prompts.AgentMutationCapable,
 		Accounted:        b.sessions.Manager.Coordinator.ProgressClosure.Release,
@@ -231,6 +239,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	taskDeps := taskToolDeps(b)
 	taskDeps.Lanes = lanes
 	taskDeps.Reviews = workerOps
+	taskDeps.Coordination = workerOps.Coordination
 	b.sessions.Manager.Coordinator.Guards.SetTaskIdentityResolver(taskDeps.IdentityResolver())
 	b.sessions.Manager.Coordinator.Guards.SetAskInstructionCheck(workerOps.CheckAskInstruction)
 	if b.workflows != nil && b.workflows.Manager != nil {
@@ -487,16 +496,28 @@ func (b *serveBuilder) wireMCP() error {
 	return nil
 }
 
+// watchTreeStopAdapter ends both kinds of watch when a person stops a session.
 type watchTreeStopAdapter struct {
-	store *watch.Store
+	store   *watch.Store
+	queries *queryengine.Engine
 }
 
 func (a watchTreeStopAdapter) FenceWatches(ctx context.Context, sessionIDs []string) error {
-	return a.store.FenceSessions(ctx, sessionIDs)
+	if a.queries == nil {
+		return a.store.FenceSessions(ctx, sessionIDs)
+	}
+	if err := a.store.FenceSessions(ctx, sessionIDs, a.queries.EndStoppedSessionsTx); err != nil {
+		return err
+	}
+	return a.queries.SessionsStopped(ctx, sessionIDs)
 }
 
 func (a watchTreeStopAdapter) ReconcileStoppedWatches(ctx context.Context, sessionIDs []string) (int, error) {
 	summary, err := a.store.ReconcileStoppedSessions(ctx, sessionIDs...)
+	if a.queries != nil {
+		// A registration that committed just before the stop is indexed by now.
+		err = errors.Join(err, a.queries.SessionsStopped(ctx, sessionIDs))
+	}
 	return summary.CanceledCount, err
 }
 

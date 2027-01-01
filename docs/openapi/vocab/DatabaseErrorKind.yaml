@@ -67,7 +67,7 @@ values:
     comment: is a record read without a value its relation requires.
     groups: [recovery_safe]
   - id: records_not_available
-    comment: is a read of a withheld relation or a refused scope widening.
+    comment: is a read of a withheld relation or one without a reader, or a refused scope widening.
     groups: [recovery_safe]
   - id: records_copy_refused
     groups: [recovery_safe]

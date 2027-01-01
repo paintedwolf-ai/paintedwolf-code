@@ -191,7 +191,7 @@ func TestRestoreRefusesFolderLinkMadeDuringReview(t *testing.T) {
 		return os.Symlink("other", docs)
 	}})
 	var refused *OperationError
-	if !errors.As(err, &refused) || refused.Reason != "repository_changed_during_review" {
+	if !errors.As(err, &refused) || refused.Reason != RefusedRepositoryChanged {
 		t.Fatalf("restore over a link made during the review = %v", err)
 	}
 	target, err := os.Readlink(docs)

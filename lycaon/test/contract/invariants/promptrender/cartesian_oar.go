@@ -97,6 +97,9 @@ func runOARNextStepsMatrix(
 	if err := runDatabaseOAR(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
+	if err := runWatchRefusals(ctx, s, harness, cells, sum); err != nil {
+		return err
+	}
 	if err := runPlanOAR(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
@@ -110,6 +113,9 @@ func runOARNextStepsMatrix(
 		return err
 	}
 	if err := runFolderRefusals(ctx, s, harness, cells, sum); err != nil {
+		return err
+	}
+	if err := runGitRefusals(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
 	if err := runPathRefusals(ctx, s, harness, cells, sum); err != nil {
