@@ -4,7 +4,7 @@ import "testing"
 
 // Only the bundled action semantics declare explicit endpoints, and they must.
 func TestExplicitEndpointsAreDeclaredByTheBundledFileOnly(t *testing.T) {
-	declaring := []byte("version: 1\nexplicit_endpoints:\n  environment: [SERVICE_ENDPOINT]\nmappings: []\n")
+	declaring := []byte("version: 1\nexplicit_endpoints:\n  environment: [{programs: [service], variable: SERVICE_ENDPOINT}]\nmappings: []\n")
 	silent := []byte("version: 1\nmappings: []\n")
 	for _, test := range []struct {
 		source string

@@ -219,12 +219,7 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 			out.CleanupPending = true
 		}
 	}
-	if s.Coord != nil {
-		_ = s.Coord.ReleaseReservations(ctx, sessionID, overlayID)
-		for _, childID := range out.Orphaned {
-			_ = s.Coord.ReleaseReservations(ctx, sessionID, childID)
-		}
-	}
+	releaseReservations(ctx, s.Coord, sessionID, append([]string{overlayID}, out.Orphaned...)...)
 	sort.Strings(out.Orphaned)
 	if s.Accounted != nil {
 		var accounted []string
@@ -238,6 +233,35 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 		}
 	}
 	return out, nil
+}
+
+func releaseReservations(ctx context.Context, coord WorkerCoordinationCleanup, sessionID string, jobIDs ...string) {
+	if coord == nil {
+		return
+	}
+	for _, jobID := range jobIDs {
+		_ = coord.ReleaseReservations(ctx, sessionID, jobID)
+	}
+}
+
+// DiscardUnreadable gives up the changes of an ended job that cannot be read,
+// once a person confirmed that they are lost with their folder.
+func (s *MergeService) DiscardUnreadable(ctx context.Context, sessionID, jobID string) error {
+	if s == nil || s.Store == nil {
+		return fmt.Errorf("merge service not configured")
+	}
+	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
+	commitCtx, cancel := promoteCleanupContext(ctx)
+	defer cancel()
+	if err := s.Store.DiscardUnreadable(commitCtx, jobID); err != nil {
+		return err
+	}
+	s.reviews.replace(jobID, nil, nil)
+	s.clearReconcilePaths(sessionID)
+	releaseReservations(ctx, s.Coord, sessionID, jobID)
+	// A folder that cannot be released now stays where it is.
+	_ = s.teardownBranch(context.WithoutCancel(ctx), jobID)
+	return nil
 }
 
 // RebaseChildren assesses stacked children against the promoted primary.

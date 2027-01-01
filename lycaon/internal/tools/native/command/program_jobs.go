@@ -189,7 +189,7 @@ func (j *SessionJobs) BeginProgram(ctx context.Context, origin ProgramJobOrigin)
 }
 
 // start runs the job body detached from the launching statement's context.
-func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRest, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
+func (j *SessionJobs) start(ctx context.Context, dir, commandLine string, rest *jobRest, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
 	if j == nil || j.Registry == nil || run == nil {
 		return commandprogram.StartedJob{}, fmt.Errorf("program jobs require a session registry and body")
 	}
@@ -215,6 +215,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRe
 	var stages *stageTracker
 	handle, err = j.Registry.StartProgram(ctx, bgprocess.ProgramJobSpec{
 		SessionID: j.SessionID, RootSessionID: binding.origin.RootSessionID, ProjectID: j.ProjectID,
+		Folder:      commandFolder(binding.origin.ToolContext, dir),
 		CommandLine: commandLine, OriginTool: binding.origin.Tool, ToolCallID: binding.origin.ToolCallID,
 		OnSettlement: func(ctx context.Context, handle string, observation confine.Observation) {
 			review := binding.origin.reviewPathRefusals

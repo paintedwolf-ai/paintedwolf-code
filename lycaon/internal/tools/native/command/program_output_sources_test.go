@@ -93,7 +93,7 @@ func (noopProgramProvenance) ListRecoverableProgramPublications(context.Context,
 	return nil, nil
 }
 
-func (noopProgramProvenance) ExternalCustodyForPaths(context.Context, string, string, []string) (evidence.ExternalContent, error) {
+func (noopProgramProvenance) ExternalCustodyForPaths(context.Context, evidence.ProgramProvenanceTarget, []string) (evidence.ExternalContent, error) {
 	return evidence.ExternalContent{}, nil
 }
 

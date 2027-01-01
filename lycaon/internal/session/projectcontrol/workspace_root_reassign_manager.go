@@ -22,13 +22,17 @@ func (m *Service) ReassignSessionsAfterRootDetach(ctx context.Context, projectID
 	if m.processes != nil {
 		sessionIDs := m.projectSessionIDs(ctx, projectID)
 		if len(after) == 0 {
-			_ = m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, "", nil, bgprocess.TerminationRootDetached)
-		} else if m.projects != nil {
-			if p, err := m.projects.Get(ctx, projectID); err == nil && p != nil {
-				if detached, ok := projectroot.RootRefByID(p.SourceRoots(), detachedRootID); ok && strings.TrimSpace(detached.Path) != "" {
-					_ = m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, detached.Path, nil, bgprocess.TerminationRootDetached)
+			_ = m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, bgprocess.Folder{}, nil, bgprocess.TerminationRootDetached)
+		} else {
+			folder := bgprocess.Folder{RootID: detachedRootID}
+			if m.projects != nil {
+				if p, err := m.projects.Get(ctx, projectID); err == nil && p != nil {
+					if detached, ok := projectroot.RootRefByID(p.SourceRoots(), detachedRootID); ok {
+						folder.Dir = detached.Path
+					}
 				}
 			}
+			_ = m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, folder, nil, bgprocess.TerminationRootDetached)
 		}
 	}
 	replacement := ""

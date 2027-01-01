@@ -46,9 +46,7 @@ func (s *ComparisonViews) refreshComparisonScreen(view *sourceView) {
 	s.background.Go(view.ctx, func(ctx context.Context) {
 		defer release()
 		defer view.screening.secretScreenMu.Unlock()
-		ctx, cancel := context.WithCancel(ctx)
-		stop := context.AfterFunc(view.ctx, cancel) //nolint:contextcheck // View release cancels its annotations.
-		defer cancel()
+		ctx, stop := untilViewEnds(ctx, view.ctx, context.Canceled)
 		defer stop()
 		s.screenComparisonLocked(ctx, view)
 	})

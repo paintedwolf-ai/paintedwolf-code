@@ -52,8 +52,9 @@ func (r *TaskReads) ListByWorkflowRunID(ctx context.Context, runID string, statu
 	return r.store.ListByWorkflowRunID(ctx, runID, status...)
 }
 
-func (r *TaskReads) ListCancellationRequestsByRunID(ctx context.Context, runID string) ([]api.WorkerTask, error) {
-	return r.store.ListCancellationRequestsByRunID(ctx, runID)
+// ListToStop returns the unsettled tasks a stop covers, damaged ones included.
+func (r *TaskReads) ListToStop(ctx context.Context, scope StopScope) ([]api.WorkerTask, error) {
+	return r.store.ListToStop(ctx, scope)
 }
 
 // ListPendingOverlayPromote returns completed write workers awaiting overlay

@@ -72,14 +72,13 @@ func (p *rpcProcess) exitFailure() error {
 	return errors.New("native generation: process is closed")
 }
 
-func (p *rpcProcess) reap() {
+func (p *rpcProcess) reap(output *engineOutput) {
 	waitErr := p.cmd.Wait()
+	output.engineEnded()
 	p.cleanup()
 	_ = p.input.Close()
-	_ = p.output.Close()
 
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.exited = true
 	if p.attempt != nil {
 		status, ok := p.cmd.ProcessState.Sys().(syscall.WaitStatus)
@@ -106,5 +105,13 @@ func (p *rpcProcess) reap() {
 	}
 	p.reservations = nil
 	p.lease.Release()
+	p.mu.Unlock()
+	if p.callMu.TryLock() {
+		p.closeOutput()
+		p.callMu.Unlock()
+	}
 	close(p.done)
+	p.callMu.Lock()
+	p.closeOutput()
+	p.callMu.Unlock()
 }

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
+	"os/exec"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +17,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if address := os.Getenv("PW_NATIVEGEN_OUTPUT_HOLDER"); address != "" {
+		holdOutput(address)
+		os.Exit(0)
+	}
 	if os.Getenv("PW_NATIVEGEN_PROCESS_FIXTURE") == "3" {
 		inventoryFixture()
 		os.Exit(0)
@@ -53,6 +59,16 @@ func processFixture() {
 			// Reading another frame keeps the process alive without replying.
 			_, _ = readProtocolFrame(os.Stdin)
 			return
+		case "exit_held", "reply_exit_held":
+			holder := exec.Command(os.Args[0])
+			holder.Env = append(os.Environ(), "PW_NATIVEGEN_OUTPUT_HOLDER="+os.Getenv("PW_NATIVEGEN_HOLDER_ADDRESS"))
+			holder.Stdout = os.Stdout
+			if holder.Start() != nil {
+				os.Exit(2)
+			}
+			if request.Command.Method == "exit_held" {
+				return
+			}
 		case "invalid":
 			reply["result"] = map[string]any{"kind": "cleared", "unexpected": true}
 		case "allocation":
@@ -70,6 +86,9 @@ func processFixture() {
 		}
 		payload, err = json.Marshal(reply)
 		if err != nil || writeProtocolFrame(os.Stdout, payload) != nil {
+			return
+		}
+		if request.Command.Method == "reply_exit_held" {
 			return
 		}
 		if request.Command.Method == "shutdown" && os.Getenv("PW_NATIVEGEN_SHUTDOWN_FIXTURE") == "" {
@@ -228,8 +247,109 @@ func assertCanceledProcessReaped(t *testing.T, method string) {
 func TestMetalAllocationFailureReapsCleanlyAndReleasesReservations(t *testing.T) {
 	child, device, budget := fixtureProcess(t)
 	err := child.call(t.Context(), command{Method: "allocation"}, "loaded", inference.Foreground, true, nil)
-	var blocked *liveLoadError
-	if !errors.As(err, &blocked) || !child.cmd.ProcessState.Success() || budget.Snapshot().ReservedBytes != 0 || device.Snapshot().Active != nil {
-		t.Fatalf("allocation failure did not finish clean shutdown: %v, %v, %+v", err, child.cmd.ProcessState, budget.Snapshot())
+	assertAllocationShutdownOutcome(t, child, device, budget, err)
+}
+
+type readAfterExit struct {
+	io.ReadCloser
+	child *rpcProcess
+	once  sync.Once
+}
+
+func (r *readAfterExit) Read(p []byte) (int, error) {
+	r.child.mu.Lock()
+	isShutdown := r.child.phase == "shutdown"
+	r.child.mu.Unlock()
+	if isShutdown {
+		r.once.Do(func() { <-r.child.done })
 	}
+	return r.ReadCloser.Read(p)
+}
+
+func TestMetalAllocationFailureReadsShutdownReplyAfterChildExit(t *testing.T) {
+	child, device, budget := fixtureProcess(t)
+	child.output = &readAfterExit{ReadCloser: child.output, child: child}
+
+	err := child.call(t.Context(), command{Method: "allocation"}, "loaded", inference.Foreground, true, nil)
+	assertAllocationShutdownOutcome(t, child, device, budget, err)
+}
+
+func assertAllocationShutdownOutcome(t *testing.T, child *rpcProcess, device *inference.Device, budget *inference.MemoryBudget, err error) {
+	t.Helper()
+	var blocked *liveLoadError
+	if !errors.As(err, &blocked) || blocked.phase != "allocation" {
+		t.Fatalf("allocation failure error = %v, want *liveLoadError(phase=allocation)", err)
+	}
+	if child.cmd.ProcessState == nil || !child.cmd.ProcessState.Success() {
+		t.Fatalf("allocation shutdown child exit = %v, want exit status 0", child.cmd.ProcessState)
+	}
+	if snap := budget.Snapshot(); snap.ReservedBytes != 0 {
+		t.Fatalf("allocation shutdown retained reservation: %+v", snap)
+	}
+	if active := device.Snapshot().Active; active != nil {
+		t.Fatalf("allocation shutdown retained active device work: %+v", active)
+	}
+}
+
+// holdOutput keeps the inherited standard output open until the test hangs up.
+func holdOutput(address string) {
+	conn, err := net.Dial("tcp", address)
+	if err != nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, conn)
+	_ = conn.Close()
+}
+
+func TestCallEndsWithTheEngineWhileAnotherProcessHoldsItsOutput(t *testing.T) {
+	for _, test := range []struct {
+		method  string
+		replied bool
+	}{{"exit_held", false}, {"reply_exit_held", true}} {
+		t.Run(test.method, func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			testutil.FailErr(t, "listen for output holder", err)
+			t.Setenv("PW_NATIVEGEN_HOLDER_ADDRESS", listener.Addr().String())
+			child, device, budget := fixtureProcess(t)
+			if test.replied {
+				child.output = &readAfterDone{ReadCloser: child.output, done: child.done}
+			}
+
+			result := make(chan error, 1)
+			go func() {
+				result <- child.call(context.Background(), command{Method: test.method}, "cleared", inference.Foreground, true, nil)
+			}()
+			holder, err := listener.Accept()
+			testutil.FailErr(t, "accept output holder", err)
+			t.Cleanup(func() {
+				_ = holder.(*net.TCPConn).CloseWrite()
+				_, _ = io.Copy(io.Discard, holder)
+				_ = holder.Close()
+				_ = listener.Close()
+			})
+			select {
+			case err = <-result:
+			case <-time.After(30 * time.Second):
+				t.Fatal("call still waits for output after the engine ended")
+			}
+			if test.replied {
+				testutil.FailErr(t, "read the reply written before the exit", err)
+			} else if !errors.Is(err, io.EOF) {
+				t.Fatalf("call after a silent exit = %v, want end of output", err)
+			}
+			if device.Snapshot().Active != nil || budget.Snapshot().ReservedBytes != 0 {
+				t.Fatal("ended engine retained device work or memory")
+			}
+		})
+	}
+}
+
+type readAfterDone struct {
+	io.ReadCloser
+	done <-chan struct{}
+}
+
+func (r *readAfterDone) Read(p []byte) (int, error) {
+	<-r.done
+	return r.ReadCloser.Read(p)
 }

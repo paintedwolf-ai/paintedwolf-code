@@ -114,6 +114,24 @@ func (m *gitDiffStatusManager) Blame(ctx context.Context, projectDir string, opt
 	return parseBlamePorcelain(out)
 }
 
+// PathsDifferingFrom lists the files at or below path whose staged or working
+// version differs from source. A renamed file counts under both names.
+func PathsDifferingFrom(ctx context.Context, repoRoot, source, path string) ([]string, error) {
+	if err := validateGitRef(source, "restore source"); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, side := range [][]string{nil, {"--cached"}} {
+		args := append([]string{"--literal-pathspecs", "diff", "--name-only", "--no-renames", "-z"}, side...)
+		paths, err := gitPaths(ctx, repoRoot, append(args, source, "--", path)...)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, paths...)
+	}
+	return out, nil
+}
+
 // Restore applies Git's native restore modes to explicit paths.
 func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, opts GitRestoreOpts) error {
 	dir, err := repositoryProjectDir(projectDir)
