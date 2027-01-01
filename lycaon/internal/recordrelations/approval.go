@@ -28,16 +28,19 @@ type RowApproval struct {
 	Title string       `yaml:"title,omitempty"`
 	// Text names values of the row as {column}. A line whose columns are all
 	// empty is left out.
-	Text     string `yaml:"text,omitempty"`
+	Text string `yaml:"text,omitempty"`
+	// IfWrong says what a mistaken yes leads to. An operation that changes only
+	// the host's own records, and reversibly, needs none.
+	IfWrong  string `yaml:"if_wrong,omitempty"`
 	Unjudged string `yaml:"unjudged,omitempty"`
 }
 
 var rowColumn = regexp.MustCompile(`\{([a-z_]+)\}`)
 
-func (a RowApproval) validate(cols map[string]WriteColumnSpec) error {
+func (a RowApproval) validate(effect EffectClass, cols map[string]WriteColumnSpec) error {
 	if strings.TrimSpace(a.Unjudged) != "" {
-		if a.Tier != "" || a.Title != "" || a.Text != "" {
-			return errors.New("approval that is unjudged states no tier, title or text")
+		if a != (RowApproval{Unjudged: a.Unjudged}) {
+			return errors.New("approval that is unjudged states nothing else")
 		}
 		return nil
 	}
@@ -46,6 +49,9 @@ func (a RowApproval) validate(cols map[string]WriteColumnSpec) error {
 	}
 	if strings.TrimSpace(a.Title) == "" || strings.TrimSpace(a.Text) == "" {
 		return errors.New("approval needs a title and a text, or the reason why no rule can be about the operation")
+	}
+	if strings.TrimSpace(a.IfWrong) == "" && (a.Tier != TierReversible || effect != EffectHostState) {
+		return errors.New("approval needs if_wrong, what a mistaken yes leads to")
 	}
 	for _, name := range rowColumn.FindAllStringSubmatch(a.Text, -1) {
 		if _, ok := cols[name[1]]; !ok {
@@ -116,4 +122,14 @@ func plainText(value any, isJSON bool) string {
 	default:
 		return fmt.Sprint(v)
 	}
+}
+
+// ApprovalOf returns what the operation with this lasting name declares.
+func ApprovalOf(operation string) (RowApproval, bool) {
+	for _, relation := range compiled {
+		if op, ok := relation.Write.OperationByID(operation); ok {
+			return op.Approval, true
+		}
+	}
+	return RowApproval{}, false
 }

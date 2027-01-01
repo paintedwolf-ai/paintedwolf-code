@@ -238,8 +238,6 @@ func (w *WorkerRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, err
 			args["reason"] = reason
 		}
 		return recordcommits.Act{Args: args}, nil
-	case setWorkerAhead:
-		return recordcommits.Act{Unjudged: "no tool changes how far a worker runs ahead"}, nil
 	default:
 		return recordcommits.Act{}, unknownWorkerOperation(r)
 	}

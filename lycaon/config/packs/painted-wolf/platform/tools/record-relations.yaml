@@ -54,7 +54,9 @@
 #               and settings know it by that name. approval is what its card says:
 #               tier (reversible | recoverable | irreversible), title, and text
 #               with {column} for a value of the row; a line whose columns are
-#               all empty is left out. approval: { unjudged: reason } instead for
+#               all empty is left out. if_wrong says what a mistaken yes leads
+#               to; only a reversible change of host_state needs none.
+#               approval: { unjudged: reason } instead for
 #               an operation that no rule can be about. released_tools are the
 #               retired tools whose rules and denials hold for the operation too.
 #               released_calls says how a call of one is written as the operation:
@@ -554,6 +556,7 @@ relations:
               Starts after: {after_workers}
               Shared context: {shared_context}
               Results it may run ahead of: {results_ahead}
+            if_wrong: The worker does work that you did not want. A worker that may write changes only its own copy until its result is taken over.
           released_tools: [task]
         - id: workers.stop
           owner:

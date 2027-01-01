@@ -262,7 +262,8 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 		return pathGrantCoversAction(grant, action)
 	}
 	if rule.Category == ApprovalCategoryTool {
-		return rule.Pattern != "" && rule.Pattern == strings.TrimSpace(action.Invocation.Tool)
+		// An answer about a released tool meant the act that a row now stands for.
+		return rule.Pattern != "" && (rule.Pattern == strings.TrimSpace(action.Invocation.Tool) || rule.Pattern == action.Invocation.Row.StandsFor())
 	}
 	if rule.Category == ApprovalCategoryCommand {
 		return rule.Pattern == CommandTextFromActionArgs(action.Invocation.Args)

@@ -863,6 +863,8 @@ type Invocation struct {
 	NativeInputs    *hitl.NativeActionInputs
 	NativeOperation *toolcontract.BoundOperation
 	NativeStages    []toolcontract.ExecutionStage
+	// Row is set where the invocation stands for a row change in the host's records.
+	Row *hitl.RowOperation
 	hitl.ActionEntry
 	ID                   string
 	ProjectID            string
