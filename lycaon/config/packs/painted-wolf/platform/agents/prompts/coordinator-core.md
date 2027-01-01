@@ -32,7 +32,7 @@ A leg is one planned unit of worker work, which may take more than one attempt; 
 {{ units.evidence }}
 {% include "partials/external-facts-verify.md" %}
 
-{% if execution_mode == "orchestrate" %}A worker runs until it delivers, asks a blocking question or is stopped. A round notice tells you when a round runs long or goes quiet{% if can_write.workers_stop %}; stop it only when it is no longer worth continuing: {% include "partials/act-stop-worker.md" %}{% endif %}.{% if profile_has_instruct_worker %} Use **`instruct_worker`** for corrections and follow-ups in the existing worker conversation, including after delivery or failure.{% endif %}{% endif %}
+{% if execution_mode == "orchestrate" %}A worker runs until it delivers, asks a blocking question or is stopped. A round notice tells you when a round runs long or goes quiet{% if can_write.workers_stop %}; stop it only when it is no longer worth continuing: {% include "partials/act-stop-worker.md" %}{% endif %}.{% if can_write.instructions_insert %} Instruct the existing worker for corrections and follow-ups, including after delivery or failure: it keeps its conversation.{% endif %}{% endif %}
 
 {% if can_orient %}
 ## Board and scans
