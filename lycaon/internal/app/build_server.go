@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/api"
@@ -463,56 +462,9 @@ func (b *serveBuilder) wireOrchestrator() error {
 	b.worker.poller = worker.NewLocalWorkerPoller(b.workerRuntime.Queue, b.workerRuntime.Tasks, executor, b.worker.cfg, workerOutcomes)
 	b.workerRuntime.Outcomes = b.worker.poller.Outcomes
 	b.workerRuntime.Queue.SetRunningCancel(b.worker.poller.Abort)
-	b.worker.poller.Quiet = b.quietRounds()
-	b.worker.poller.Blocked = b.blockedPrerequisites()
+	b.worker.poller.Quiet = newQuietRounds(b.storage.Database, b.workerRuntime.Tasks, b.sessions, b.worker.cfg)
+	b.worker.poller.Blocked = newBlockedPrerequisites(b.storage.Database, b.sessions)
 	return nil
-}
-
-// blockedPrerequisites lists waiting jobs whose prerequisite can no longer be
-// met, for their coordinators' attention.
-func (b *serveBuilder) blockedPrerequisites() *worker.BlockedPrerequisites {
-	queries := db.New(b.storage.Database)
-	return &worker.BlockedPrerequisites{
-		List:   queries.WorkerPrerequisiteStates,
-		Notify: b.sessions.Manager.Coordinator.Workers.PrerequisiteBlocked,
-	}
-}
-
-// quietRounds measures working rounds against their turns' durable progress.
-func (b *serveBuilder) quietRounds() *worker.QuietRounds {
-	queries := db.New(b.storage.Database)
-	quiet := &worker.QuietRounds{
-		Jobs: func(ctx context.Context) ([]wire.WorkerTask, error) {
-			return b.workerRuntime.Tasks.List(ctx, "", wire.WorkerStatusPending, wire.WorkerStatusRunning)
-		},
-		Progress: func(ctx context.Context, childSessionID string) (time.Time, error) {
-			raw, err := queries.GetLatestTurnProgressForSession(ctx, childSessionID)
-			if err != nil || raw == "" {
-				return time.Time{}, err
-			}
-			return db.ParseTime(raw)
-		},
-		PauseEnded: func(ctx context.Context, runID string) time.Time {
-			raw, err := queries.GetLatestWorkflowResumeAt(ctx, runID)
-			if err != nil || raw == "" {
-				return time.Time{}
-			}
-			at, err := db.ParseTime(raw)
-			if err != nil {
-				return time.Time{}
-			}
-			return at
-		},
-		Notify: b.sessions.Manager.Coordinator.Workers.RoundNotice,
-		After:  b.worker.cfg.RoundPolicy().QuietNoticeAfter,
-	}
-	if checkpoints, ok := b.sessions.Checkpoints.(*hitl.Checkpoints); ok {
-		quiet.AwaitingApproval = func(ctx context.Context, childSessionID string) bool {
-			pending, err := checkpoints.ListPending(ctx, childSessionID, nil)
-			return err == nil && len(pending) > 0
-		}
-	}
-	return quiet
 }
 
 func (b *serveBuilder) serveApp() *ServeApp {

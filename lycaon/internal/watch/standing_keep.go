@@ -252,7 +252,7 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 	if liveAgent.Lifecycle.State != StateLive {
 		return e.replayKeep(ctx, tx, liveAgent, digest)
 	}
-	stopped, err := isStoppedTx(ctx, tx, sessionID)
+	stopped, err := SessionStoppedTx(ctx, tx, sessionID)
 	if err != nil {
 		return StandingWatch{}, CancelReceipt{}, err
 	}

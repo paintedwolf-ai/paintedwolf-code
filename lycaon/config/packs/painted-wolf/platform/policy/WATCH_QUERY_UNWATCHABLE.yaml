@@ -1,0 +1,368 @@
+spec_version: "1.0"
+id: WATCH_QUERY_UNWATCHABLE
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - command
+requires_facts: [paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.watch_column, paintedwolf.watch_function, paintedwolf.watch_kind, paintedwolf.watch_parameters_given, paintedwolf.watch_parameters_needed, paintedwolf.watch_relation, paintedwolf.watch_since_options, paintedwolf.watch_sql_error, paintedwolf.watch_times_limit, paintedwolf.watch_until]
+when: paintedwolf.rejection_code == "WATCH_QUERY_UNWATCHABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:watch
+message: This query cannot be watched ({{ paintedwolf.rejection_reason }})
+what: The command ended without watching the query.
+cause: '{{ paintedwolf.reason_cause }}'
+why: ''
+fix: '{{ paintedwolf.reason_fix }}'
+instead: Do not assume that the query is being watched
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [invalid_sql, unknown_object, unknown_database, filter_required, query_fails, writes, no_change_source, relation_history, relation_feeds_delivery, relation_host_operation, relation_withheld, relation_undeclared, kind_required, kind_unread, column_not_applicable, target_unbound, snapshot_scoped_id, undeclared_function, nondeterministic, clock_dependent, time_shape, calendar_shape, never_due, occurrence_source, since_unsupported, occurrence_shape, order_sensitive, subquery_rows, unread_rows, unprovable, unstable_order, transition_key, parameters, other] # codegen:WatchQueryRefusal.unwatchable
+  words:
+    invalid_sql:
+      cause: 'The query is not valid SQL.'
+      fix: 'Correct the query.'
+    unknown_object:
+      cause: 'The query names a table, column or function that does not exist, or its SQL has an error.'
+      fix: 'Check the names and the SQL.'
+    unknown_database:
+      cause: 'This session has no database with the name that was given.'
+      fix: 'Name a database of this session.'
+    filter_required:
+      cause: '{{ paintedwolf.watch_relation }} can be read only with a text value for {{ paintedwolf.watch_column }}.'
+      fix: 'Add {{ paintedwolf.watch_column }} = with a text value to the WHERE clause.'
+    query_fails:
+      cause: 'The query stops with this error: {{ paintedwolf.watch_sql_error }}.'
+      fix: 'Run the query once without a watch, and correct it.'
+    writes:
+      cause: 'The statement changes data, and a watch only reads.'
+      fix: 'Give a SELECT.'
+    no_change_source:
+      cause: 'The query reads no records, so its answer never changes.'
+      fix: 'Read the records whose changes you need in the FROM clause.'
+    relation_history:
+      cause: 'The host does not follow changes of {{ paintedwolf.watch_relation }}, which lists history.'
+      fix: 'Read {{ paintedwolf.watch_relation }} once, without a watch.'
+    relation_feeds_delivery:
+      cause: 'Each result of a watch adds rows to {{ paintedwolf.watch_relation }}, so the watch would wake itself.'
+      fix: 'Read {{ paintedwolf.watch_relation }} once, without a watch.'
+    relation_host_operation:
+      cause: 'The host works out the rows of {{ paintedwolf.watch_relation }} when they are read, so nothing tells when they change.'
+      fix: 'Read {{ paintedwolf.watch_relation }} once, without a watch.'
+    relation_withheld:
+      cause: 'This session may not read {{ paintedwolf.watch_relation }} in a watch.'
+      fix: 'Leave {{ paintedwolf.watch_relation }} out of the query.'
+    relation_undeclared:
+      cause: 'The host has no way to tell when {{ paintedwolf.watch_relation }} changes.'
+      fix: 'Leave {{ paintedwolf.watch_relation }} out of the query.'
+    kind_required:
+      cause: '{% if paintedwolf.watch_kind %}{{ paintedwolf.watch_relation }} has no kind named {{ paintedwolf.watch_kind }}.{% else %}The query does not say which kinds of {{ paintedwolf.watch_relation }} it reads, and each kind changes with other records.{% endif %}'
+      fix: '{% if paintedwolf.watch_kind %}Use a kind that {{ paintedwolf.watch_relation }} has.{% else %}Add a condition on kind, with = or IN, to the WHERE clause. Join it to other conditions with AND.{% endif %}'
+    kind_unread:
+      cause: 'The host reads the kinds of {{ paintedwolf.watch_relation }} from the WHERE clause of a plain SELECT, and cannot read them in a query of this form.'
+      fix: 'Use one SELECT without WITH, CASE, a window function or a nested SELECT that gives a value, and name the kinds in its WHERE clause with = or IN.'
+    column_not_applicable:
+      cause: 'Rows of {{ paintedwolf.watch_relation }} with the kind {{ paintedwolf.watch_kind }} never have a {{ paintedwolf.watch_column }}.'
+      fix: 'Leave {{ paintedwolf.watch_column }} out of the condition, or read another kind.'
+    target_unbound:
+      cause: '{{ paintedwolf.watch_relation }} has no row with the ID that the query names.'
+      fix: 'Use the ID of a row that {{ paintedwolf.watch_relation }} has now.'
+    snapshot_scoped_id:
+      cause: '{{ paintedwolf.watch_column }} of {{ paintedwolf.watch_relation }} numbers the rows of one reading, so after a change it can name another row.'
+      fix: 'Name the rows by other columns of {{ paintedwolf.watch_relation }}.'
+    undeclared_function:
+      cause: 'A watched query may not call {{ paintedwolf.watch_function }}.'
+      fix: 'Leave {{ paintedwolf.watch_function }} out of the query.'
+    nondeterministic:
+      cause: '{{ paintedwolf.watch_function }} can give another value at each call while the records stay the same.'
+      fix: 'Leave {{ paintedwolf.watch_function }} out of the query.'
+    clock_dependent:
+      cause: '{% if paintedwolf.watch_function %}{{ paintedwolf.watch_function }} uses the current time or time zone here{% else %}The query uses the current time{% endif %}, which changes without any record.'
+      fix: 'Write a fixed time in the query. To wait for a time, read elapsed or calendar.'
+    time_shape:
+      cause: '{% if paintedwolf.watch_column %}{{ paintedwolf.watch_column }}{% else %}A column of passing time{% endif %} changes all the time, and the query does not say at which value its answer changes.'
+      fix: 'Use the column only in the WHERE clause, and compare it there with a number by <, <=, > or >=.'
+    calendar_shape:
+      cause: 'A query of calendar has to use --new and name its times of day, and this one does not.'
+      fix: 'Use --new. In the WHERE clause name at most {{ paintedwolf.watch_times_limit }} times as text, such as time = ''09:00'', and at most one time zone that exists.'
+    never_due:
+      cause: 'No time before {{ paintedwolf.watch_until }} fits the query.'
+      fix: 'Change the condition so that a time before then fits it.'
+    occurrence_source:
+      cause: 'The rows of {{ paintedwolf.watch_relation }} are not numbered in the order in which they came, so --new cannot tell which are new.'
+      fix: 'Use --change to learn of each change, or neither option to wait until the query has a row.'
+    since_unsupported:
+      cause: '{{ paintedwolf.watch_relation }} does not offer the start that --since names.'
+      fix: 'Use --since with one of these: {{ paintedwolf.watch_since_options }}.'
+    occurrence_shape:
+      cause: '--new tells each new row of one relation, and this query does more than choose rows of one.'
+      fix: 'Write one SELECT from one relation, without a join, DISTINCT, GROUP BY, ORDER BY, LIMIT, a nested query, or a function such as count over its rows.'
+    order_sensitive:
+      cause: '{% if paintedwolf.watch_function %}The result of {{ paintedwolf.watch_function }}{% else %}{% if paintedwolf.watch_column %}The value of {{ paintedwolf.watch_column }}{% else %}A value of the result{% endif %}{% endif %} depends on the order in which the rows are read, and that order can change while the records stay the same.'
+      fix: '{% if paintedwolf.watch_function %}Order the rows that {{ paintedwolf.watch_function }} reads by columns that name each row, or use count, min or max in a plain SELECT.{% else %}{% if paintedwolf.watch_column %}Add {{ paintedwolf.watch_column }} to GROUP BY, or show its min or max.{% else %}Show only columns that GROUP BY names, and count, min or max of the others.{% endif %}{% endif %}'
+    subquery_rows:
+      cause: 'A nested SELECT used as one value takes it from its first row, and which row is first can change while the records stay the same.'
+      fix: '{% if paintedwolf.watch_column %}Show the min or max of {{ paintedwolf.watch_column }} in the nested SELECT, or order it by columns that together name each row.{% else %}Show a count, min or max in the nested SELECT, or order it by columns that together name each row.{% endif %}'
+    unread_rows:
+      cause: 'The host cannot tell whether the order in which the rows are read changes the result of this query.'
+      fix: 'Use a simpler form: join tables without parentheses, and put a nested SELECT only after FROM, IN or EXISTS.'
+    unprovable:
+      cause: '{% if paintedwolf.watch_function %}The arguments of {{ paintedwolf.watch_function }} are not fixed times and changes of them, so the host cannot tell whether its result stays the same.{% else %}A watch by --key or --on updated, or one that reads a time, needs a simpler query than this one.{% endif %}'
+      fix: '{% if paintedwolf.watch_function %}Give {{ paintedwolf.watch_function }} a fixed time and fixed modifiers such as ''+1 day''.{% else %}Use one SELECT without WITH, UNION, CASE, a window function or a nested SELECT that gives a value.{% endif %}'
+    unstable_order:
+      cause: 'LIMIT leaves out rows, and ORDER BY does not decide which ones.'
+      fix: 'Order by columns that together name each row, or leave LIMIT out.'
+    transition_key:
+      cause: '{% if paintedwolf.watch_column %}The query does not show the --key column {{ paintedwolf.watch_column }} under that name.{% else %}It is not certain that the --key columns name each row of the result only once.{% endif %}'
+      fix: '{% if paintedwolf.watch_column %}Select {{ paintedwolf.watch_column }} without another name.{% else %}Give --key columns that the query selects and that together name each row.{% endif %}'
+    parameters:
+      cause: 'The placeholders of the query need this many values: {{ paintedwolf.watch_parameters_needed }}. --param gave this many: {{ paintedwolf.watch_parameters_given }}.'
+      fix: 'Give one --param for each value, in the order of the placeholders.'
+    other:
+      cause: 'The host cannot tell when the answer of this query changes.'
+x-paintedwolf-scenarios:
+  - id: invalid_sql
+    vars:
+      reason: invalid_sql
+      profile: coordinator
+      tool: command
+  - id: unknown_object
+    vars:
+      reason: unknown_object
+      profile: coordinator
+      tool: command
+  - id: unknown_database
+    vars:
+      reason: unknown_database
+      profile: coordinator
+      tool: command
+  - id: filter_required
+    vars:
+      reason: filter_required
+      watch_column: task_id
+      watch_relation: messages
+      profile: coordinator
+      tool: command
+  - id: query_fails
+    vars:
+      reason: query_fails
+      watch_sql_error: execution
+      profile: coordinator
+      tool: command
+  - id: writes
+    vars:
+      reason: writes
+      profile: coordinator
+      tool: command
+  - id: no_change_source
+    vars:
+      reason: no_change_source
+      profile: coordinator
+      tool: command
+  - id: relation_history
+    vars:
+      reason: relation_history
+      watch_relation: messages
+      profile: coordinator
+      tool: command
+  - id: relation_feeds_delivery
+    vars:
+      reason: relation_feeds_delivery
+      watch_relation: messages
+      profile: coordinator
+      tool: command
+  - id: relation_host_operation
+    vars:
+      reason: relation_host_operation
+      watch_relation: messages
+      profile: coordinator
+      tool: command
+  - id: relation_withheld
+    vars:
+      reason: relation_withheld
+      watch_relation: messages
+      profile: coordinator
+      tool: command
+  - id: relation_undeclared
+    vars:
+      reason: relation_undeclared
+      watch_relation: messages
+      profile: coordinator
+      tool: command
+  - id: kind_required
+    vars:
+      reason: kind_required
+      watch_relation: messages
+      profile: coordinator
+      tool: command
+  - id: kind_required_watch_kind
+    vars:
+      reason: kind_required
+      watch_kind: worker
+      watch_relation: messages
+      profile: coordinator
+      tool: command
+  - id: kind_unread
+    vars:
+      reason: kind_unread
+      watch_relation: messages
+      profile: coordinator
+      tool: command
+  - id: column_not_applicable
+    vars:
+      reason: column_not_applicable
+      watch_column: task_id
+      watch_kind: worker
+      watch_relation: messages
+      profile: coordinator
+      tool: command
+  - id: target_unbound
+    vars:
+      reason: target_unbound
+      watch_relation: messages
+      profile: coordinator
+      tool: command
+  - id: snapshot_scoped_id
+    vars:
+      reason: snapshot_scoped_id
+      watch_column: task_id
+      watch_relation: messages
+      profile: coordinator
+      tool: command
+  - id: undeclared_function
+    vars:
+      reason: undeclared_function
+      watch_function: random
+      profile: coordinator
+      tool: command
+  - id: nondeterministic
+    vars:
+      reason: nondeterministic
+      watch_function: random
+      profile: coordinator
+      tool: command
+  - id: clock_dependent
+    vars:
+      reason: clock_dependent
+      profile: coordinator
+      tool: command
+  - id: clock_dependent_watch_function
+    vars:
+      reason: clock_dependent
+      watch_function: random
+      profile: coordinator
+      tool: command
+  - id: time_shape
+    vars:
+      reason: time_shape
+      profile: coordinator
+      tool: command
+  - id: time_shape_watch_column
+    vars:
+      reason: time_shape
+      watch_column: task_id
+      profile: coordinator
+      tool: command
+  - id: calendar_shape
+    vars:
+      reason: calendar_shape
+      watch_times_limit: 8
+      profile: coordinator
+      tool: command
+  - id: never_due
+    vars:
+      reason: never_due
+      watch_until: '2026-03-07T12:00:00Z'
+      profile: coordinator
+      tool: command
+  - id: occurrence_source
+    vars:
+      reason: occurrence_source
+      watch_relation: messages
+      profile: coordinator
+      tool: command
+  - id: since_unsupported
+    vars:
+      reason: since_unsupported
+      watch_relation: messages
+      watch_since_options: [start, retained]
+      profile: coordinator
+      tool: command
+  - id: occurrence_shape
+    vars:
+      reason: occurrence_shape
+      profile: coordinator
+      tool: command
+  - id: order_sensitive
+    vars:
+      reason: order_sensitive
+      profile: coordinator
+      tool: command
+  - id: order_sensitive_watch_column
+    vars:
+      reason: order_sensitive
+      watch_column: task_id
+      profile: coordinator
+      tool: command
+  - id: order_sensitive_watch_function
+    vars:
+      reason: order_sensitive
+      watch_function: random
+      profile: coordinator
+      tool: command
+  - id: subquery_rows
+    vars:
+      reason: subquery_rows
+      profile: coordinator
+      tool: command
+  - id: subquery_rows_watch_column
+    vars:
+      reason: subquery_rows
+      watch_column: task_id
+      profile: coordinator
+      tool: command
+  - id: unread_rows
+    vars:
+      reason: unread_rows
+      profile: coordinator
+      tool: command
+  - id: unprovable
+    vars:
+      reason: unprovable
+      profile: coordinator
+      tool: command
+  - id: unprovable_watch_function
+    vars:
+      reason: unprovable
+      watch_function: random
+      profile: coordinator
+      tool: command
+  - id: unstable_order
+    vars:
+      reason: unstable_order
+      profile: coordinator
+      tool: command
+  - id: transition_key
+    vars:
+      reason: transition_key
+      profile: coordinator
+      tool: command
+  - id: transition_key_watch_column
+    vars:
+      reason: transition_key
+      watch_column: task_id
+      profile: coordinator
+      tool: command
+  - id: parameters
+    vars:
+      reason: parameters
+      watch_parameters_given: 1
+      watch_parameters_needed: 2
+      profile: coordinator
+      tool: command
+  - id: other
+    vars:
+      reason: other
+      profile: coordinator
+      tool: command

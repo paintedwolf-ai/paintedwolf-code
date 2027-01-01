@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -44,6 +45,7 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 	records := workerrecords.New(sqlDB)
 	wireIsolatedWorkspaceFixture(t, sqlDB, records, queue, tasks)
 	rt := workertopology.New(records, queue, tasks)
+	rt.Coordination = admissiontest.Allow()
 
 	var claimMu sync.Mutex
 	const legs = 2

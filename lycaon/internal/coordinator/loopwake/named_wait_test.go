@@ -1,4 +1,4 @@
-package app
+package loopwake_test
 
 import (
 	"context"

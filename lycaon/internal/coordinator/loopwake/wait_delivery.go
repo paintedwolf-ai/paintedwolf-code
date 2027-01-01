@@ -67,11 +67,13 @@ func WaitShows(winner awaitstore.Condition) map[owedresults.Kind][]string {
 	return map[owedresults.Kind][]string{owedresults.KindProcess: winner.Handles}
 }
 
-// showCommandEnds records the ended commands whose report the wait's result
+// showCommandEnds records the finished work whose report the wait's result
 // carries.
 func showCommandEnds(tctx tools.ToolContext, winner awaitstore.Condition) {
-	for _, handle := range WaitShows(winner)[owedresults.KindProcess] {
-		tctx.Effects.Out.AddShownEnd(owedresults.KindProcess.End(handle))
+	for kind, sources := range WaitShows(winner) {
+		for _, source := range sources {
+			tctx.Effects.Out.AddShownEnd(kind.End(source))
+		}
 	}
 }
 
@@ -80,7 +82,7 @@ func showCommandEnds(tctx tools.ToolContext, winner awaitstore.Condition) {
 func WaitEndedText(winner awaitstore.Condition) string {
 	var prefix strings.Builder
 	if strings.TrimSpace(winner.Kind) == watch.ConditionWatchMatch {
-		for _, h := range watch.WinnerMatchReceiptHandles(winner.Report) {
+		for _, h := range winner.ReceiptHandles {
 			prefix.WriteString("[")
 			prefix.WriteString(h)
 			prefix.WriteString("]\n")

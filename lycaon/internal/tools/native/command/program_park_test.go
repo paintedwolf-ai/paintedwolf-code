@@ -43,6 +43,8 @@ type recordedPark struct {
 
 	mu     sync.Mutex
 	resume json.RawMessage
+	// told is what the program reserved until its message is stored.
+	told []func()
 }
 
 type settledProgram struct {
@@ -107,6 +109,21 @@ func (p *recordedPark) KeepResume(_ context.Context, resume json.RawMessage) err
 	defer p.mu.Unlock()
 	p.resume = resume
 	return nil
+}
+
+func (p *recordedPark) HoldUntilTold(release func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.told = append(p.told, release)
+}
+
+// tell ends the reservations as the stored message of the wait does.
+func (p *recordedPark) tell() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, release := range p.told {
+		release()
+	}
 }
 
 func (p *recordedPark) kept() json.RawMessage {

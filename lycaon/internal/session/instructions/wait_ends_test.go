@@ -65,7 +65,7 @@ func TestWaitEndsPersistEachWaitOnceAcrossMidDeliveryFailure(t *testing.T) {
 			queued = queued[1:]
 		}
 		return nil
-	})
+	}, nil)
 
 	in := promptinput.Input{TurnKind: turnkind.User, SubmissionID: uuid.NewString(), Text: "Continue after waits."}
 	if _, err := service.Apply(ctx, "session", in); !errors.Is(err, appendErr) {

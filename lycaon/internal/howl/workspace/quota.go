@@ -21,6 +21,7 @@ const SessionBytes int64 = 256 << 20
 type diskUsage struct {
 	files           map[string]int64
 	writers         map[string]bool
+	attempted       map[string]bool
 	total, reserved int64
 	// staged holds each image's growth over its base, and stagedCopies the
 	// base copy reserved before the image exists. stagedRoots names the root an
@@ -121,7 +122,10 @@ func (d *Directory) withPlacementWriter(ctx context.Context, key string, fn func
 	if err != nil {
 		return err
 	}
-	defer free()
+	// Opening a database places what was decided for it, also for a background
+	// read, so this writer does not interrupt reads. One that is in the way
+	// keeps the change waiting.
+	defer d.telling(key, free)()
 	return fn()
 }
 
@@ -222,6 +226,7 @@ func (d *Directory) publish(ctx context.Context, key string, n int64, commit fun
 	if _, err := sidecars(filepath.Join(d.dir, key+".sqlite")); err != nil {
 		return err
 	}
+	d.attempting(key)
 	if err := commit(); err != nil {
 		return err
 	}

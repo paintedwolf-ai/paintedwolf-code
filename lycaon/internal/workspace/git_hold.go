@@ -4,16 +4,20 @@ import (
 	"context"
 	"maps"
 
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
 
-// gitHold is what one checkpoint read of a view's repositories. finish keeps the objects their refs add
+// gitHold is what one checkpoint read of a view's repositories. Finish keeps the objects their refs add
 // and exports those of the project's repositories beside the checkpoint's manifest, so that promotion
 // needs neither the private repositories nor the view.
 type gitHold struct {
 	mgr                            *privategit.Manager
 	viewID, checkpointID, storeDir string
+	// copied is a folder of files. Nothing holds it, unlike a mounted view.
+	copied bool
 
 	projects []projectRepository
 	made     []*privategit.MadeRepository
@@ -23,6 +27,26 @@ type gitHold struct {
 type projectRepository struct {
 	key, viewID string
 	git         *privategit.HeldGitState
+}
+
+// BeforeHold reads the project's repositories of a copied folder. With them read before the files, a
+// program that still runs can leave files newer than its last commit, but no commit without its files.
+func (h *gitHold) BeforeHold(ctx context.Context) error {
+	if !h.copied {
+		return nil
+	}
+	return h.readProjects(ctx)
+}
+
+// Hold reads the rest.
+func (h *gitHold) Hold(ctx context.Context, left []layeredfs.ChangeEntry) error {
+	if h.copied {
+		return h.readMade(ctx, privategit.MadeSource{Copied: adapter.CapturedRepositories(h.viewID)})
+	}
+	if err := h.readProjects(ctx); err != nil {
+		return err
+	}
+	return h.readMade(ctx, privategit.MadeSource{Held: left})
 }
 
 func (h *gitHold) close() {
@@ -78,7 +102,8 @@ func (h *gitHold) readMade(ctx context.Context, source privategit.MadeSource) er
 	return nil
 }
 
-func (h *gitHold) finish(ctx context.Context, keep bool) (checkpoint.PrivateGitSnapshot, error) {
+// Finish gives the repositories up.
+func (h *gitHold) Finish(ctx context.Context, keep bool) (checkpoint.PrivateGitSnapshot, error) {
 	defer h.close()
 	snapshot := checkpoint.PrivateGitSnapshot{}
 	if !keep {

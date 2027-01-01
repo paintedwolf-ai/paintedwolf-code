@@ -23,6 +23,7 @@ import (
 
 // TaskToolDeps wires the native task spawn tool.
 type TaskToolDeps struct {
+	Coordination     *workeradmission.Coordination
 	Lanes            *WorkerLanes
 	Queue            WorkerQueue
 	Tasks            *TaskReads
