@@ -28,5 +28,9 @@
 {% endif %}{% if can_write.instructions_insert %}{% if working_workers_to_redirect or workers_to_correct_changes or workers_to_correct_findings or failed_workers_to_send_on or write_workers_to_return_to or read_workers_to_return_to %}To instruct a worker:
 
 {% include "partials/act-instruct-worker.md" %}
-{% endif %}{% endif %}{% endif %}{% if verify_required %}This workflow has an explicit test-evidence gate. Inspection and narrower checks do not replace its required check. A blocked handoff leaves that gate unmet.
+{% if can_write.notes_insert %}
+To answer a worker's message, or to tell it something that changes nothing about its task:
+
+{% include "partials/act-note-worker.md" %}
+{% endif %}{% endif %}{% endif %}{% endif %}{% if verify_required %}This workflow has an explicit test-evidence gate. Inspection and narrower checks do not replace its required check. A blocked handoff leaves that gate unmet.
 {% endif %}
