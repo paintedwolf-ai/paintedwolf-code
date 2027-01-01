@@ -24,8 +24,9 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
-// recordRow writes one row and names what changes when it is allowed.
-type recordRow struct{ sql, changes string }
+// recordRow writes one row and names what changes when it is allowed. A row with
+// needs is refused here for want of that state, after the rules have judged it.
+type recordRow struct{ sql, changes, needs string }
 
 const (
 	countsPlan     = `SELECT count(*) FROM session_progress_items WHERE session_id = ?1 AND state = 'pending'`
@@ -50,27 +51,24 @@ var recordRows = map[string]recordRow{
 	"shared_findings.insert":         {sql: "INSERT INTO shared_findings(summary, ref) VALUES ('The notes have two lines.', 'notes.txt')", changes: countsFindings},
 	"plan.insert":                    {sql: "INSERT INTO plan(label) VALUES ('check the notes')", changes: countsPlan},
 	"plan.update":                    {sql: "UPDATE plan SET state = 'done' WHERE id = 1", changes: countsPlan},
+	"plan.remove":                    {sql: "DELETE FROM plan WHERE id = 1", changes: countsPlan},
+	"notes.insert":                   {sql: "INSERT INTO notes(text) VALUES ('The notes have two lines.')"},
+	"instructions.insert":            {needs: "a worker that can go on", sql: "INSERT INTO instructions(worker_id, text) SELECT worker_id, 'Read them once more.' FROM workers WHERE name = 'helper'"},
 	"plan_checks.insert":             {sql: "INSERT INTO plan_checks(plan_id, kind, artifact_kind, artifact_identity, artifact_version, selector, expected) VALUES (1, 'suite', 'source_tree', 'tree', '1', './...', 'pass')"},
 	"scan_requests.insert":           {sql: "INSERT INTO scan_requests(categories) VALUES (json_array('security'))", changes: "SELECT count(*) FROM scan_requests WHERE session_id = ?1"},
 	"result_acknowledgements.insert": {sql: "INSERT INTO result_acknowledgements(result_ref) SELECT result_ref FROM tasks WHERE state = 'done' AND accounted = 0", changes: countsAccounts},
 	"decision_requests.insert":       {sql: "INSERT INTO decision_requests(question) VALUES ('Keep the notes?')", changes: countsRequests},
 	"decision_answers.insert":        {sql: "INSERT INTO decision_answers(request_id, answer) SELECT request_id, 'Keep them.' FROM decision_requests WHERE state = 'waiting'", changes: countsAnswers},
 	"user_questions.insert":          {sql: "INSERT INTO user_questions(question) VALUES ('Keep the notes?')", changes: countsAsked},
+	"fanout_legs.insert":             {needs: "a run that plans workers", sql: "INSERT INTO fanout_legs(agent_type, subject, prompt, done_when) VALUES ('path-explorer', 'Notes', 'Read the notes', json_array('The notes are read'))"},
+	"phase_exits.insert":             {needs: "a run in a phase", sql: "INSERT INTO phase_exits(transition_id) VALUES ('next')"},
+	"verdicts.insert":                {needs: "a run in its review", sql: "INSERT INTO verdicts(verdict) VALUES (json_object('verdict', 'SELECTED'))"},
+	repairsAVerdict:                  {needs: "a run in its review", sql: "UPDATE verdicts SET verdict = json_object('verdict', 'SELECTED') WHERE outcome = 'open'"},
+	"workflow_compositions.insert":   {sql: strings.TrimSuffix(composesHotfix, ";")},
+	"workflow_saves.insert":          {needs: "a composed workflow", sql: strings.TrimSuffix(savesHotfix, ";")},
+	"workflow_proposals.insert":      {needs: "a composed workflow", sql: strings.TrimSuffix(proposesHotfix, ";")},
+	"blueprint_plans.insert":         {needs: "a Blueprint", sql: "INSERT INTO blueprint_plans(blueprint_path) VALUES ('docs/plan.md')"},
 	"user_questions.insert_secret":   {sql: "INSERT INTO user_questions(question, response_type, secret) VALUES ('What is the password?', 'secret', json_object('name', 'Notes password', 'purpose', 'Open the notes'))", changes: countsAsked},
-}
-
-// rowsOnly names the released tools that only their rows stand for now. Saved
-// rules for them still hold.
-var rowsOnly = []string{"handoff_reserve", "handoff_release", "request_decision", "answer_decision", "ask_user", "update_progress", "record_finding", "scan_pack"}
-
-// toolCalls gives the calls that the rows stand for. It is no variable, because
-// this binary also runs as the SSH helper of a confined command, where preparing
-// a task call would write the configuration folder.
-func toolCalls() map[string]map[string]any {
-	return map[string]map[string]any{
-		toolcontract.ToolWorkerCancel: {"worker": "helper"},
-		toolcontract.ToolTask:         wiring.TaskToolArgs("path-explorer", "Read the notes"),
-	}
 }
 
 // helper gives the session a worker "helper". It works on its round, or has
@@ -104,7 +102,19 @@ func (s *commandProgramSession) helper(t *testing.T, finished bool) {
 	testutil.FailErr(t, "finish the job", err)
 }
 
-const answersAWorker = "decision_answers.insert"
+const (
+	answersAWorker  = "decision_answers.insert"
+	repairsAVerdict = "verdicts.repair"
+)
+
+// verdictWaits leaves a refused verdict for its repair in the chat's run.
+func (s *commandProgramSession) verdictWaits(t *testing.T) {
+	t.Helper()
+	_, err := s.h.DB.ExecContext(t.Context(), `UPDATE workflow_runs SET vars_json = json_set(vars_json, '$.review_repairs', json_array(json_object(
+		'id', 'open-verdict', 'phase', current_phase, 'state', 'repairing', 'candidate', json_object('verdict', json_object('verdict', 'SELECTED')))))
+		WHERE session_id = ?`, s.session)
+	testutil.FailErr(t, "leave a refused verdict", err)
+}
 
 // helperAsks makes the worker "helper" wait for the answer to a question.
 func (s *commandProgramSession) helperAsks(t *testing.T) {
@@ -226,9 +236,12 @@ func (p *programHost) inChat(t *testing.T, a ruledAttempt, rules string) ruledCa
 	s.coordinates(t)
 	s.h.SeedProgress(t, t.Context(), s.session)
 	testutil.FailErr(t, "orient", s.h.Workflows.Manager.Fanout.RecordBoardOrientReady(t.Context(), s.session, "program-orient"))
-	s.helper(t, a.tool != toolcontract.ToolWorkerCancel && a.name != answersAWorker)
+	s.helper(t, a.name != "workers.stop" && a.name != answersAWorker)
 	if a.name == answersAWorker {
 		s.helperAsks(t)
+	}
+	if a.name == repairsAVerdict {
+		s.verdictWaits(t)
 	}
 	return ruledCall{s, func() error { return s.prompt(t.Context()) }}
 }
@@ -237,10 +250,13 @@ func (p *programHost) inChat(t *testing.T, a ruledAttempt, rules string) ruledCa
 func (p *programHost) inWorker(t *testing.T, a ruledAttempt, rules string) ruledCall {
 	t.Helper()
 	scripts := wiring.NewQueuedWorkerScripts()
-	s := p.withClient(t, scripts.Mock(&p.h), wire.CreateSessionRequest{}, rules)
+	s := p.withClient(t, scripts.Mock(&p.h), wire.CreateSessionRequest{}, rules+"  - category: tool\n    pattern: workers.insert\n    effect: allow\n")
 	s.add(t, a.files)
 	s.link(t, a.links)
-	s.h.SeedProgress(t, t.Context(), s.session)
+	s.orientCoordinator(t, wire.CreateSessionRequest{})
+	scripts.Push("coordinator", wire.ToolCall{ID: "start-1", Name: toolcontract.ToolCommand, Args: map[string]any{
+		"command": insertsWorkers("implementer", `{"mode":"write","paths":["notes.txt"]}`, "one"),
+	}})
 	scripts.Push("implementer",
 		wire.ToolCall{ID: "read-1", Name: toolcontract.ToolCommand, Args: map[string]any{"command": "cat -n notes.txt"}},
 		wire.ToolCall{ID: "program-1", Name: a.calls, Args: a.args},
@@ -250,28 +266,24 @@ func (p *programHost) inWorker(t *testing.T, a ruledAttempt, rules string) ruled
 		}),
 	)
 	ctx := s.h.OwnerCtx(t, t.Context())
-	sess, err := s.h.Store.Sessions.Get(ctx, s.session)
-	testutil.FailErr(t, "load session", err)
-	_, err = s.h.ToolRegistry.Run(ctx, toolcontract.ToolTask, wiring.TaskToolArgs("implementer", "Read the notes.", "notes.txt"), s.h.CoordinatorToolContext(t, ctx, sess, s.dir))
-	testutil.FailErr(t, "start the worker", err)
+	testutil.FailErr(t, "start the worker", s.prompt(ctx))
 	jobs := s.column(t, `SELECT id FROM worker_jobs WHERE parent_session_id = ?`)
 	if len(jobs) != 1 {
-		t.Fatalf("workers' jobs = %v, want one", jobs)
+		t.Fatalf("workers' jobs = %v, want one: %s", jobs, s.toolTextOf(t, "start-1"))
 	}
-	_, err = s.h.Boards.Calls.Reserve(ctx, s.session, []string{"held.txt"}, jobs[0])
+	_, err := s.h.Boards.Calls.Reserve(ctx, s.session, []string{"held.txt"}, jobs[0])
 	testutil.FailErr(t, "reserve a path for the worker", err)
 	return ruledCall{s, func() error { return wiring.DrainPendingWorkerJobs(ctx, s.h, s.project, s.session) }}
 }
 
 // ruledAttempt is a call that the rules for its names judge, or no rule if it has
-// none. tool is the released tool that a row stands for, and title what its card
-// says.
+// none. title is what its card says.
 type ruledAttempt struct {
-	name, tool, calls, changes string
-	names                      []string
-	title                      string
-	args                       map[string]any
-	inWorker                   bool
+	name, calls, changes, needs string
+	names                       []string
+	title                       string
+	args                        map[string]any
+	inWorker                    bool
 	// files, and links by what they point to, are in the project before the
 	// worker starts.
 	files, links map[string]string
@@ -285,8 +297,8 @@ func (p *programHost) attempt(t *testing.T, a ruledAttempt, rules string) ruledC
 	return p.inChat(t, a, rules)
 }
 
-// ruledAttempts has every operation that the product declares as a row, and each
-// offered tool that they stand for as its own call.
+// ruledAttempts has every operation that the product declares as a row, and the
+// released tools that they stand for.
 func ruledAttempts(t *testing.T) (attempts []ruledAttempt, tools []string) {
 	t.Helper()
 	for _, rel := range recordrelations.All() {
@@ -300,29 +312,14 @@ func ruledAttempts(t *testing.T) (attempts []ruledAttempt, tools []string) {
 				continue
 			}
 			a := ruledAttempt{
-				name: op.ID, calls: toolcontract.ToolCommand, changes: row.changes, args: map[string]any{"command": recordsProgram(row.sql)},
+				name: op.ID, calls: toolcontract.ToolCommand, changes: row.changes, needs: row.needs, args: map[string]any{"command": recordsProgram(row.sql)},
 				inWorker: op.Owner[0].Role == recordrelations.OwnerWorkerLeg,
-			}
-			if len(op.ReleasedTools) > 0 {
-				a.tool = op.ReleasedTools[0]
 			}
 			if op.Approval.Unjudged == "" {
 				a.names, a.title = append([]string{op.ID}, op.ReleasedTools...), op.Approval.Title
 			}
 			attempts = append(attempts, a)
-			if a.tool == "" || slices.Contains(tools, a.tool) {
-				continue
-			}
-			tools = append(tools, a.tool)
-			if slices.Contains(rowsOnly, a.tool) {
-				continue
-			}
-			args, ok := toolCalls()[a.tool]
-			if !ok {
-				t.Errorf("%s has no call here", a.tool)
-				continue
-			}
-			attempts = append(attempts, ruledAttempt{name: a.tool, tool: a.tool, names: []string{a.tool}, title: a.tool, calls: a.tool, changes: a.changes, args: args, inWorker: a.inWorker})
+			tools = append(tools, op.ReleasedTools...)
 		}
 	}
 	return attempts, tools
@@ -396,7 +393,7 @@ func TestRulesForAToolHoldForItsRows(t *testing.T) {
 				t.Errorf("%d cards wait, the first about %+v", len(pending), card.ToolApproval.Plan.Presentation)
 			}
 			for _, target := range card.ToolApproval.Plan.Subject.Targets {
-				if a.name != a.tool && (target.Details != nil || slices.ContainsFunc(a.names, func(name string) bool { return strings.Contains(target.Label, name) })) {
+				if target.Details != nil || slices.ContainsFunc(a.names, func(name string) bool { return strings.Contains(target.Label, name) }) {
 					t.Errorf("the card shows how the row is written: %+v", target)
 				}
 			}
@@ -408,41 +405,29 @@ func TestRulesForAToolHoldForItsRows(t *testing.T) {
 	}
 }
 
-// Without a rule of a person, a row asks as often as the tool's own call, at
-// every posture: writing a record as SQL is no reason for a question.
-func TestARowAsksWhenItsToolDoes(t *testing.T) {
+// Without a rule of a person no posture asks about a row that changes no project
+// file: writing a record as SQL is no reason for a question. A row that needs
+// more than this chat has is refused before that, so its own test shows it.
+func TestARowWithoutARuleAsksNothing(t *testing.T) {
 	p := newProgramHost(t)
 	attempts, _ := ruledAttempts(t)
 	for _, posture := range gate.AllPostures() {
 		p.usePosture(t, posture)
-		questions := func(t *testing.T, a ruledAttempt) (asked int) {
-			c := p.attempt(t, a, "")
-			was := c.written(t, a, true)
-			done := c.cards(t, func(card wire.CheckpointEvent) bool {
-				asked++
-				c.decline(t, card)
-				return true
-			})
-			testutil.FailErr(t, "run", <-done)
-			if asked == 0 && slices.Equal(c.written(t, a, true), was) {
-				t.Errorf("%s asked nothing and wrote nothing: %s", a.name, c.result(t))
-			}
-			return asked
-		}
-		own := map[string]int{}
 		for _, a := range attempts {
-			if a.name == a.tool {
-				own[a.tool] = questions(t, a)
-				t.Logf("%s: %s asks %d times", posture, a.tool, own[a.tool])
-			}
-		}
-		for _, a := range attempts {
-			if a.name == a.tool {
+			if a.needs != "" {
 				continue
 			}
 			t.Run(string(posture)+"/"+a.name, func(t *testing.T) {
-				if got := questions(t, a); got != own[a.tool] {
-					t.Errorf("the row asks %d times, %q asks %d times", got, a.tool, own[a.tool])
+				c := p.attempt(t, a, "")
+				was := c.written(t, a, true)
+				done := c.cards(t, func(card wire.CheckpointEvent) bool {
+					t.Errorf("a card asks about %+v", card.ToolApproval.Plan.Presentation)
+					c.decline(t, card)
+					return true
+				})
+				testutil.FailErr(t, "run", <-done)
+				if slices.Equal(c.written(t, a, true), was) {
+					t.Errorf("nothing was written: %s", c.result(t))
 				}
 			})
 		}
