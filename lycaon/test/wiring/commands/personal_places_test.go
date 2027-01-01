@@ -25,7 +25,7 @@ for folder, folders, files in os.walk(os.path.expanduser("~")):
 
 // A program that walks the home folder reads what lies there and nobody is
 // asked, but the person's own folders stay closed to it. What the chat works in
-// stays open, also inside one of them.
+// stays open, also inside one of them, where a walk from above does not reach it.
 func TestProgramsLeavePersonalPlacesClosed(t *testing.T) {
 	admissiontest.Require(t)
 	home := outsideCommandFolder(t)
@@ -35,6 +35,7 @@ func TestProgramsLeavePersonalPlacesClosed(t *testing.T) {
 		return "command", map[string]any{"command": "bash -c '" + script + "'"}
 	}
 	python := func(code string) (string, map[string]any) { return "python", map[string]any{"code": code} }
+	walk := `grep -rhs word "$HOME"; cat main.txt`
 	named := `try: print(open("` + filepath.Join(home, "Downloads", "table.csv") + `").read())
 except OSError as refused: print("refused", refused.errno)
 `
@@ -46,12 +47,12 @@ except OSError as refused: print("refused", refused.errno)
 		cards   int
 		request string
 	}{
-		"walk in Python":    {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return python(walkHome) }, shows: []string{plain, own}, hides: []string{letter, table}},
-		"walk in the shell": {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return shell(`grep -rhs word "$HOME" || true`) }, shows: []string{plain, own}, hides: []string{letter, table}},
-		"walk in strict":    {posture: gate.PostureStrict, call: func() (string, map[string]any) { return shell(`grep -rhs word "$HOME" || true`) }, shows: []string{plain, own}, hides: []string{letter, table}},
-		"walk in light":     {posture: gate.PostureLight, call: func() (string, map[string]any) { return shell(`grep -rhs word "$HOME" || true`) }, shows: []string{plain, own, letter, table}},
+		"walk in Python":    {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return python(walkHome + "print(open(\"main.txt\").read())\n") }, shows: []string{plain, own}, hides: []string{letter, table}},
+		"walk in the shell": {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return shell(walk) }, shows: []string{plain, own}, hides: []string{letter, table}},
+		"walk in strict":    {posture: gate.PostureStrict, call: func() (string, map[string]any) { return shell(walk) }, shows: []string{plain, own}, hides: []string{letter, table}},
+		"walk in light":     {posture: gate.PostureLight, call: func() (string, map[string]any) { return shell(walk) }, shows: []string{plain, own, letter, table}},
 		"named file":        {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return python(named) }, hides: []string{table}},
-		"requested folder": {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return shell(`grep -rhs word "$HOME" || true`) },
+		"requested folder": {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return shell(walk) },
 			request: "Downloads", cards: 1, shows: []string{plain, own, table}, hides: []string{letter}},
 		"requested file": {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return shell(`cat "$HOME/Downloads/table.csv"`) },
 			request: "Downloads/table.csv", cards: 1, shows: []string{table}},
@@ -66,6 +67,9 @@ except OSError as refused: print("refused", refused.errno)
 			}
 			p := newProgramHost(t, tc.posture)
 			tool, args := tc.call()
+			if tool == "python" {
+				requirePythonRuntime(t, p.h.Commands.PortablePython())
+			}
 			if tc.request != "" {
 				args["capability_request"] = map[string]any{"read_path": []any{filepath.Join(home, tc.request)}}
 			}
@@ -104,7 +108,7 @@ func TestGitWorksInAWorktreeOfAClosedFolder(t *testing.T) {
 	testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(tree), 0o755))
 	recordsGit(t, main, "worktree", "add", "-b", "other", tree)
 	p := newProgramHost(t, gate.PostureBalanced)
-	s := p.withClientAt(t, tree, programModel(map[string]any{"command": `bash -c 'git log --format=%s && git status --short -uno && echo fine; cat "$HOME/Documents/main/local.txt"'`}), wire.CreateSessionRequest{}, "")
+	s := p.withClientAt(t, tree, programModel(map[string]any{"command": `bash -c 'git log --format=%s && git --no-optional-locks status --short -uno && echo fine; cat "$HOME/Documents/main/local.txt"'`}), wire.CreateSessionRequest{}, "")
 	s.h.SeedProgress(t, t.Context(), s.session)
 	plans := answerCards(t, s, func(_ string, plan wire.ApprovalPlan) string { return onceOptionID(plan) }, func() {})
 	got := s.toolText(t)
