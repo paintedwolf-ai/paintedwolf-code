@@ -13125,7 +13125,8 @@ export interface components {
             evidence_policy: components["schemas"]["InvocationEvidencePolicy"];
             recovery_policy: components["schemas"]["InvocationRecoveryPolicy"];
             status: components["schemas"]["InvocationStatus"];
-            invoked: boolean;
+            /** @description Whether the tool ran. Null means the host does not know, because the call was interrupted after it was given to the tool. */
+            invoked: boolean | null;
             evidence: components["schemas"]["InvocationEvidence"];
             failure?: components["schemas"]["InvocationFailure"];
             isolation?: components["schemas"]["InvocationIsolation"];

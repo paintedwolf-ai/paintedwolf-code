@@ -6007,21 +6007,22 @@ type InvocationIsolation struct {
 
 // InvocationReceipt
 type InvocationReceipt struct {
-	ID             string               `json:"id"`
-	Tool           string               `json:"tool"`
-	ToolCallID     string               `json:"tool_call_id"`
-	ContractDigest string               `json:"contract_digest"`
-	ArgsDigest     string               `json:"args_digest"`
-	Owner          string               `json:"owner"`
-	Lifecycle      string               `json:"lifecycle"`
-	Reversibility  string               `json:"reversibility"`
-	EvidencePolicy string               `json:"evidence_policy"`
-	RecoveryPolicy string               `json:"recovery_policy"`
-	Status         InvocationStatus     `json:"status"`
-	Invoked        bool                 `json:"invoked"`
-	Evidence       InvocationEvidence   `json:"evidence"`
-	Failure        *InvocationFailure   `json:"failure,omitempty"`
-	Isolation      *InvocationIsolation `json:"isolation,omitempty"`
+	ID             string           `json:"id"`
+	Tool           string           `json:"tool"`
+	ToolCallID     string           `json:"tool_call_id"`
+	ContractDigest string           `json:"contract_digest"`
+	ArgsDigest     string           `json:"args_digest"`
+	Owner          string           `json:"owner"`
+	Lifecycle      string           `json:"lifecycle"`
+	Reversibility  string           `json:"reversibility"`
+	EvidencePolicy string           `json:"evidence_policy"`
+	RecoveryPolicy string           `json:"recovery_policy"`
+	Status         InvocationStatus `json:"status"`
+	// Whether the tool ran. Null means the host does not know, because the call was interrupted after it was given to the tool.
+	Invoked   *bool                `json:"invoked"`
+	Evidence  InvocationEvidence   `json:"evidence"`
+	Failure   *InvocationFailure   `json:"failure,omitempty"`
+	Isolation *InvocationIsolation `json:"isolation,omitempty"`
 	// Source revision recorded when this invocation settled; a content digest for verification checks, or a host worktree generation for other tools.
 	SourceRevision string `json:"source_revision,omitempty"`
 	// SHA-256 identity of the workspace root, without exposing its local path.

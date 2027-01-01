@@ -34265,7 +34265,10 @@ components:
         status:
           $ref: '#/components/schemas/InvocationStatus'
         invoked:
-          type: boolean
+          type:
+            - boolean
+            - 'null'
+          description: Whether the tool ran. Null means the host does not know, because the call was interrupted after it was given to the tool.
         evidence:
           $ref: '#/components/schemas/InvocationEvidence'
         failure:
