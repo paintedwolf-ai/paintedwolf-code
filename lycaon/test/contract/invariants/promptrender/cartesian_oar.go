@@ -120,6 +120,9 @@ func runOARNextStepsMatrix(
 	if err := runPathRefusals(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
+	if err := runRowRefusals(ctx, s, harness, cells, sum); err != nil {
+		return err
+	}
 	runPythonRoutingMatrix(cells, sum)
 	if err := runBoundedWorkerRejectionMatrix(ctx, s, harness, cells, sum); err != nil {
 		return err

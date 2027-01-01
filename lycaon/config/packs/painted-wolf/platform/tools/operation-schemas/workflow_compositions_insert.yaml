@@ -1,5 +1,6 @@
 description: The form of the JSON columns of a workflow composition.
 path_arguments: []
+columns_only: true
 schema:
   type: object
   properties:

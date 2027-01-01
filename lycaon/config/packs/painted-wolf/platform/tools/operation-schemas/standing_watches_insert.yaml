@@ -1,5 +1,6 @@
 description: The form of the JSON columns of a proposed watch.
 path_arguments: []
+columns_only: true
 schema:
   type: object
   properties:
