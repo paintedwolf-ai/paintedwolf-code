@@ -737,7 +737,7 @@ func summaryScanFromRow(r db.CodeScans, passID string) (api.CodeScan, error) {
 	scan.StartedAt, dates[1] = db.TimePtrFromNull(r.StartedAt)
 	scan.CompletedAt, dates[2] = db.TimePtrFromNull(r.CompletedAt)
 	if err := errors.Join(dates[:]...); err != nil {
-		return api.CodeScan{}, fmt.Errorf("read scan %s: %w", r.ID, err)
+		return api.CodeScan{}, fmt.Errorf("scan %s: %w", r.ID, err)
 	}
 	return scan, nil
 }

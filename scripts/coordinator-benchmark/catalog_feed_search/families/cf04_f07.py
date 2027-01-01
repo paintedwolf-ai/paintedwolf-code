@@ -27,6 +27,7 @@ from .cf04_common import (
     count_linux_inotify_watches,
     count_workspace_live_watchers,
     finalize_family_evidence,
+    root_detached,
     sha256_bytes,
     start_sidecar,
     wait_root_watch_state,
@@ -223,7 +224,7 @@ def _run_f07_lifecycle_instance(
                 else {}
             )
             api_dropped = (
-                det.status in (200, 204)
+                root_detached(det)
                 and int(sum_detached.get("root_count", 99)) == int(sum_attached["root_count"]) - 1
                 and root1_id not in (sum_detached.get("by_root") or {})
             )

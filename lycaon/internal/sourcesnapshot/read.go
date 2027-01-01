@@ -79,7 +79,7 @@ func readSnapshotMetadata(ctx context.Context, q *db.Queries, id string) (Snapsh
 		Roots:   make([]Root, 0, len(roots)),
 	}
 	if out.CreatedAt, err = db.ParseTime(row.CreatedTs); err != nil {
-		return Snapshot{}, nil, fmt.Errorf("read snapshot %s: %w", id, err)
+		return Snapshot{}, nil, fmt.Errorf("source snapshot %s: %w", id, err)
 	}
 	manifests := make([]string, 0, len(roots))
 	for _, root := range roots {

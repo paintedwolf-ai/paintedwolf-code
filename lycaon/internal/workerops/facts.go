@@ -109,56 +109,41 @@ func (s Snapshot) LatestChanged() (workerrecords.Round, bool) {
 	return workerrecords.Round{}, false
 }
 
-// Read derives one worker's state.
+// Read derives one worker's state with all its rounds.
 func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker) (Snapshot, error) {
-	snap, err := r.ReadBounded(ctx, actor, w, 0)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	latest, ok := snap.Latest()
-	if !ok || latest.Ordinal <= 1 {
-		return snap, nil
-	}
-	// Keep the round used to choose the operation even if a newer round starts.
-	for before := latest.Ordinal; before > 1; {
-		older, err := r.Records.RoundsBefore(ctx, actor, w.ID, before, workerrecords.MaxPageRounds)
-		if err != nil {
-			return Snapshot{}, err
-		}
-		if len(older) == 0 {
-			break
-		}
-		snap.Rounds = append(snap.Rounds, older...)
-		before = older[len(older)-1].Ordinal
-	}
-	slices.Reverse(snap.Rounds)
-	dispositions, err := r.Records.Dispositions(ctx, actor, w.ID)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	for _, d := range dispositions {
-		snap.Dispositions[d.ResultID] = d
-	}
-	for _, round := range snap.Rounds {
-		if round.SettledAt == "" || round.ResultID == "" {
-			continue
-		}
-		if _, seen := snap.RoundChanges[round.ResultID]; !seen {
-			job, _, err := r.readable().ReadTask(ctx, round.JobID)
+	return r.read(ctx, actor, w, func(latest int64) ([]workerrecords.Round, error) {
+		var older []workerrecords.Round
+		for before := latest; before > 1; {
+			page, err := r.Records.RoundsBefore(ctx, actor, w.ID, before, workerrecords.MaxPageRounds)
 			if err != nil {
-				return Snapshot{}, err
+				return nil, err
 			}
-			snap.RoundChanges[round.ResultID] = RoundChangeForJob(round, jobOrNone(job), snap.Dispositions[round.ResultID])
+			if len(page) == 0 {
+				break
+			}
+			older = append(older, page...)
+			before = page[len(page)-1].Ordinal
 		}
-	}
-	return snap, nil
+		return older, nil
+	})
 }
 
 // ReadBounded derives one worker's state and loads at most recentLimit newest
-// rounds (zero loads only the latest round when present), keeping query work
-// independent of total round history. A damaged job never fails the read: when
-// it is the latest round's, the state says that it cannot be read.
+// rounds (zero loads only the latest round when present). A damaged job never
+// fails the read: when the state depends on it, the state says that it cannot
+// be read.
 func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker, recentLimit int) (Snapshot, error) {
+	return r.read(ctx, actor, w, func(latest int64) ([]workerrecords.Round, error) {
+		if recentLimit <= 1 || latest <= 1 {
+			return nil, nil
+		}
+		return r.Records.RoundsBefore(ctx, actor, w.ID, latest, recentLimit-1)
+	})
+}
+
+// read derives one worker's state. olderRounds lists rounds before the latest
+// one, newest first, so a round that starts meanwhile is left out.
+func (r Reader) read(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker, olderRounds func(latest int64) ([]workerrecords.Round, error)) (Snapshot, error) {
 	summary, err := r.Records.ReadStateSummary(ctx, actor, w.ID)
 	if err != nil {
 		return Snapshot{}, err
@@ -173,73 +158,84 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 		Worker:               w,
 		Dispositions:         map[string]workerrecords.Disposition{},
 		RoundChanges:         map[string]workerstate.ResultChange{},
+		LatestJob:            state.LatestJob,
+		LatestResultJob:      state.LatestResultJob,
+		Facts:                state.Facts,
 		LatestResultRound:    summary.LatestResult,
 		LatestChangedSettled: summary.LatestChangedSettled,
+	}
+	snap.Facts.ResultUnreadable = slices.ContainsFunc(summary.UnaccountedJobs, func(id string) bool { return jobs.unreadable[id] })
+	if latest := summary.LatestRound; latest != nil {
+		if jobs.unreadable[latest.JobID] {
+			snap.Facts.InstructionsUnreadable = true
+		}
+		older, err := olderRounds(latest.Ordinal)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		slices.Reverse(older)
+		snap.Rounds = older
+		snap.Rounds = append(snap.Rounds, *latest)
+	}
+	snap.View = workerstate.Derive(snap.Facts)
+	if err := r.readDispositions(ctx, actor, &snap, summary); err != nil {
+		return Snapshot{}, err
+	}
+	settled := slices.Clone(snap.Rounds)
+	for _, round := range []*workerrecords.Round{summary.LatestResult, summary.LatestChangedSettled} {
+		if round != nil {
+			settled = append(settled, *round)
+		}
+	}
+	for _, round := range settled {
+		if _, seen := snap.RoundChanges[round.ResultID]; seen || round.SettledAt == "" || round.ResultID == "" {
+			continue
+		}
+		job, err := snap.roundJob(ctx, jobs, round.JobID)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		snap.RoundChanges[round.ResultID] = RoundChangeForJob(round, job, snap.Dispositions[round.ResultID])
+	}
+	return snap, nil
+}
+
+// readDispositions gives snap what was decided about the results of its rounds.
+// The summary holds the standing of the latest result and the latest changes,
+// but not why changes were shelved.
+func (r Reader) readDispositions(ctx context.Context, actor workerrecords.Actor, snap *Snapshot, summary workerrecords.StateSummary) error {
+	if changed := summary.LatestChangedSettled; changed != nil && changed.ResultID != "" {
+		snap.Dispositions[changed.ResultID] = summary.LatestChangedDisp
 	}
 	if summary.LatestResult != nil {
 		snap.Dispositions[summary.LatestResult.ResultID] = summary.LatestResultDisp
 	}
-	if summary.LatestChangedSettled != nil && summary.LatestChangedSettled.ResultID != "" {
-		if _, exists := snap.Dispositions[summary.LatestChangedSettled.ResultID]; !exists {
-			snap.Dispositions[summary.LatestChangedSettled.ResultID] = summary.LatestChangedDisp
-		}
-	}
-	snap.Facts, snap.View = state.Facts, state.View
-	if latest := summary.LatestRound; latest != nil && jobs.unreadable[latest.JobID] {
-		snap.Facts.InstructionsUnreadable = true
-		snap.View = workerstate.Derive(snap.Facts)
-	}
-	snap.LatestJob, snap.LatestResultJob = state.LatestJob, state.LatestResultJob
-	if latest := summary.LatestRound; latest != nil {
-		if recentLimit > 1 && latest.Ordinal > 1 {
-			older, err := r.Records.RoundsBefore(ctx, actor, w.ID, latest.Ordinal, recentLimit-1)
-			if err != nil {
-				return Snapshot{}, err
-			}
-			slices.Reverse(older)
-			snap.Rounds = older
-		}
-		snap.Rounds = append(snap.Rounds, *latest)
-	}
-	fillRoundChange := func(round workerrecords.Round) error {
-		if round.SettledAt == "" || round.ResultID == "" {
-			return nil
-		}
-		if _, exists := snap.RoundChanges[round.ResultID]; exists {
-			return nil
-		}
-		var job api.WorkerTask
-		switch {
-		case snap.LatestJob != nil && snap.LatestJob.ID == round.JobID:
-			job = *snap.LatestJob
-		case snap.LatestResultJob != nil && snap.LatestResultJob.ID == round.JobID:
-			job = *snap.LatestResultJob
-		default:
-			read, _, err := jobs.ReadTask(ctx, round.JobID)
-			if err != nil {
-				return err
-			}
-			job = jobOrNone(read)
-		}
-		snap.RoundChanges[round.ResultID] = RoundChangeForJob(round, job, snap.Dispositions[round.ResultID])
+	if len(snap.Rounds) <= 1 && !snap.Facts.ShelvedChanges {
 		return nil
 	}
-	for _, round := range snap.Rounds {
-		if err := fillRoundChange(round); err != nil {
-			return Snapshot{}, err
+	recorded, err := r.Records.Dispositions(ctx, actor, snap.Worker.ID)
+	if err != nil {
+		return err
+	}
+	for _, d := range recorded {
+		snap.Dispositions[d.ResultID] = d
+	}
+	return nil
+}
+
+// roundJob reads the job of one of the worker's rounds, empty when nothing of
+// it can be read.
+func (s Snapshot) roundJob(ctx context.Context, jobs readableJobs, jobID string) (api.WorkerTask, error) {
+	for _, job := range []*api.WorkerTask{s.LatestJob, s.LatestResultJob} {
+		if job != nil && job.ID == jobID {
+			return *job, nil
 		}
 	}
-	if summary.LatestResult != nil {
-		if err := fillRoundChange(*summary.LatestResult); err != nil {
-			return Snapshot{}, err
-		}
+	job, _, err := jobs.ReadTask(ctx, jobID)
+	if err != nil || job == nil {
+		return api.WorkerTask{}, err
 	}
-	if summary.LatestChangedSettled != nil {
-		if err := fillRoundChange(*summary.LatestChangedSettled); err != nil {
-			return Snapshot{}, err
-		}
-	}
-	return snap, nil
+	return *job, nil
 }
 
 // LatestResultJob names the job of the named worker's latest result. ok is
@@ -387,13 +383,6 @@ func (j readableJobs) ReadTask(ctx context.Context, jobID string) (*api.WorkerTa
 		j.unreadable[jobID] = true
 	}
 	return job, found || damaged, nil
-}
-
-func jobOrNone(job *api.WorkerTask) api.WorkerTask {
-	if job == nil {
-		return api.WorkerTask{}
-	}
-	return *job
 }
 
 // ResultFacts gathers the host facts for one result of snap.

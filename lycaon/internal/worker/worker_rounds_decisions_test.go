@@ -87,10 +87,11 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 	services.Queue.Branches.SetWorkerWorkspaceManager(manager)
 
 	records := workerrecords.New(database)
-	services.Queue.Branches.SetWorkerLanes(&WorkerLanes{
+	lanes := &WorkerLanes{
 		Lanes: workerlane.New(manager, records), Records: records,
 		State: workerlane.NewM14State(services.Tasks), Checkpoints: recCoord,
-	})
+	}
+	services.Queue.Branches.SetWorkerLanes(lanes)
 	decisions := sessiondecisions.NewSQL(database)
 	ops := &workerops.Service{
 		Reader:           workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
@@ -100,6 +101,7 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 	reg := tools.NewDefaultRegistry()
 	plan := plantest.New(t, plantest.Deps(records))
 	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{
+		Lanes:         lanes,
 		Queue:         services.Queue,
 		Tasks:         services.Queue.reads,
 		Agents:        orchestrationtest.Registry(t),
@@ -110,6 +112,7 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 		ComposePrompt: testComposePrompt,
 	}))
 	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{
+		Lanes:         lanes,
 		Ops:           ops,
 		Queue:         services.Queue,
 		Tasks:         services.Queue.reads,

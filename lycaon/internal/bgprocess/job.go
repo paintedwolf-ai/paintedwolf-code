@@ -187,7 +187,6 @@ type JobSnapshot struct {
 type RootProcess struct {
 	Handle    string
 	SessionID string
-	Cwd       string
 }
 
 // StartConflict describes the live jobs that prevented a new command from starting.

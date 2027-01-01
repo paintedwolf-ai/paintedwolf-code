@@ -154,7 +154,15 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if r.SpawnReason.Valid {
 		task.SpawnReason = api.SpawnReason(r.SpawnReason.String)
 	}
+	roots, rootsErr := DecodeWorkspaceRoots(r.WorkspaceRootsJson)
+	if rootsErr != nil && claiming {
+		return nil, fmt.Errorf("%w for job %s workspace roots: %w", ErrUnreadableAssignment, r.ID, rootsErr)
+	}
+	task.WorkspaceRoots = roots
 	var damage []error
+	if rootsErr != nil {
+		damage = append(damage, fmt.Errorf("workspace roots: %w", rootsErr))
+	}
 	assignmentErr := errors.Join(readFiles(&task, r.FilesJson), readOutput(&task, r.ScopeJson, r.MergeStatus, r.ResultJson))
 	if assignmentErr != nil && claiming {
 		return nil, fmt.Errorf("%w for job %s: %w", ErrUnreadableAssignment, r.ID, assignmentErr)
@@ -166,7 +174,8 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	}
 	var failure api.WorkerFailure
 	if err := db.UnmarshalJSON(r.FailureJson, &failure); err != nil {
-		damage = append(damage, fmt.Errorf("read the failure of job %s: %w", r.ID, err))
+		task.Failure = ReviewFailure(nil, task.Error, fmt.Errorf("worker failure: %w", err))
+		task.Error = task.Failure.Message
 	} else if r.FailureJson.Valid && r.FailureJson.String != "" && r.FailureJson.String != "null" {
 		task.Failure = &failure
 	}

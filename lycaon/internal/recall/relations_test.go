@@ -73,7 +73,7 @@ func (tr *transcript) rewind(t *testing.T, anchor string) {
 	t.Helper()
 	ctx, id := t.Context(), uuid.NewString()
 	testutil.FailErr(t, "prepare rewind", tr.st.Rewind.PrepareRewind(ctx, store.RewindOperation{
-		ID: id, SessionID: coordinatorSession, AnchorMessageID: anchor, InputDigest: "digest", ProjectDir: "/project", CheckpointAnchorIDs: []string{anchor},
+		ID: id, SessionID: coordinatorSession, AnchorMessageID: anchor, InputDigest: "digest", CheckpointAnchorIDs: []string{anchor},
 	}))
 	testutil.FailErr(t, "apply rewind", tr.st.Rewind.SetRewindPhase(ctx, id, store.RewindApplying, ""))
 	testutil.FailErr(t, "restore files", tr.st.Rewind.SetRewindPhase(ctx, id, store.RewindFilesApplied, ""))
@@ -471,12 +471,12 @@ func TestSideRecordsFollowTheirCall(t *testing.T) {
 	_, workerHandle := tr.deliver(t, workerSession, "read", `{"path":"notes.txt","content":"first"}`)
 	record := func(prov evidence.ProgramHTTPProvenance) string {
 		t.Helper()
-		handle, err := tr.st.Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{SessionID: coordinatorSession, ProjectDir: tr.dataDir}, prov)
+		handle, err := tr.st.Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{SessionID: coordinatorSession}, prov)
 		testutil.FailErr(t, "record provenance", err)
 		return coordinatorSession + "/" + handle
 	}
 	program := record(evidence.ProgramHTTPProvenance{ProgramID: "program-1", ObservedURLs: []string{"https://example.com/a"}})
-	shared := record(evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{Path: "notes.txt", URLs: []string{"https://example.com/shared"}}}, Origin: evidence.Origin{SessionID: workerSession, Handle: workerHandle}})
+	shared := record(evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{File: evidence.FileInRoot("app", "notes.txt"), URLs: []string{"https://example.com/shared"}}}, Origin: evidence.Origin{SessionID: workerSession, Handle: workerHandle}})
 	undelivered := record(evidence.ProgramHTTPProvenance{ProgramID: "program-2", ObservedURLs: []string{"https://example.com/b"}})
 	testutil.FailErr(t, "append program result", tr.st.Transcript.AppendMessages(t.Context(), coordinatorSession, api.Message{
 		ID: uuid.NewString(), Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: "done",

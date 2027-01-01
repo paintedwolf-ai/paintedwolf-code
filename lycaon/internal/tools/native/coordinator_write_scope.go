@@ -51,7 +51,7 @@ func assertResolvedProfileWriteGlobs(ctx context.Context, boundary *sandbox.Boun
 				},
 			}
 		}
-		return boundary.AssertNamedWriteGlobs(scopeRel, toolcontract.CoordinatorProductWriteScope)
+		return boundary.AssertNamedWriteGlobs(ctx, scopeRel, toolcontract.CoordinatorProductWriteScope)
 	}
 	return boundary.AssertWriteGlobs(ctx, projectDir, scopeRel, profile)
 }

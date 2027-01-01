@@ -176,6 +176,9 @@ func (*launchDraftSaveStub) PreviewAgentEdits(context.Context, string, []tools.E
 func (*launchDraftSaveStub) OpenDocument(context.Context, string, sourcebranch.ID, string, string) (tools.EditorDocumentText, bool, error) {
 	return tools.EditorDocumentText{}, false, nil
 }
+func (*launchDraftSaveStub) DraftFile(context.Context, string, string, int64) (tools.EditorDraftFile, error) {
+	return tools.EditorDraftFile{}, nil
+}
 func (*launchDraftSaveStub) VisitUnsavedDocuments(context.Context, string, sourcebranch.ID, string, string, bool, func(tools.EditorDocumentState) error) error {
 	return nil
 }
