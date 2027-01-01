@@ -136,6 +136,8 @@ func (r OperationResult) StateChanged() bool {
 type OperationError struct {
 	Reason string
 	Paths  []string
+	// Files counts what a folder holds when that is the reason.
+	Files int
 }
 
 func (e *OperationError) Error() string         { return "Git operation precondition: " + e.Reason }

@@ -76,11 +76,15 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 func settleRestoreError(err error, stderr io.Writer, tool string) (toolcontract.ProducerResult, error) {
 	var precondition *git.OperationError
 	if errors.As(err, &precondition) {
-		return settleMutationError(&toolrejection.ToolReject{
-			Code: policycode.GitOperationPrecondition,
-			Data: map[string]any{"reason": precondition.Reason, "paths": precondition.Paths, "path": strings.Join(precondition.Paths[:min(len(precondition.Paths), 80)], ", "), "tool": tool,
-				"git_lfs_content_missing": precondition.Reason == git.ReasonLFSContentMissing},
-		}, toolcontract.EffectNone)
+		data := map[string]any{"reason": precondition.Reason, "paths": precondition.Paths, "path": strings.Join(precondition.Paths[:min(len(precondition.Paths), 80)], ", "), "tool": tool,
+			"git_lfs_content_missing": precondition.Reason == git.ReasonLFSContentMissing}
+		switch precondition.Reason {
+		case git.ReasonFolderHoldsRepository:
+			data["git_replaced_folder"], data["git_nested_repository"] = precondition.Paths[0], precondition.Paths[1]
+		case git.ReasonFolderHoldsManyFiles:
+			data["git_replaced_folder"], data["git_replaced_folder_files"], data["max_paths"] = precondition.Paths[0], precondition.Files, git.DefaultGitRestoreMaxPaths
+		}
+		return settleMutationError(&toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: data}, toolcontract.EffectNone)
 	}
 	return settleGitError(err, stderr, toolcontract.EffectNone)
 }

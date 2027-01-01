@@ -3,16 +3,16 @@ id: GIT_OPERATION_PRECONDITION
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.git_addressed_session_required, paintedwolf.git_lfs_content_missing, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.git_addressed_session_required, paintedwolf.git_lfs_content_missing, paintedwolf.git_nested_repository, paintedwolf.git_replaced_folder, paintedwolf.git_replaced_folder_files, paintedwolf.max_paths, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "GIT_OPERATION_PRECONDITION"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:git_operation_precondition
 message: Git operation precondition failed
 what: '{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}'
-cause: '{% if paintedwolf.git_lfs_content_missing %}The repository has no intact local copy of this Git LFS content{% else %}{{ paintedwolf.rejection_reason }}{% endif %}{% if paintedwolf.path %} — {{ paintedwolf.path }}{% endif %}'
+cause: '{% if paintedwolf.git_replaced_folder %}The folder {{ paintedwolf.git_replaced_folder }} stands where the source has a file, and it holds {% if paintedwolf.git_nested_repository %}the Git repository {{ paintedwolf.git_nested_repository }}, whose history would be deleted with it{% else %}{{ paintedwolf.git_replaced_folder_files }} files that would be deleted; one request may delete at most {{ paintedwolf.max_paths }} that way{% endif %}.{% else %}{% if paintedwolf.git_lfs_content_missing %}The repository has no intact local copy of this Git LFS content{% else %}{{ paintedwolf.rejection_reason }}{% endif %}{% if paintedwolf.path %} — {{ paintedwolf.path }}{% endif %}{% endif %}'
 why: Repository state and reviewed file contents must still match before Git changes them.
-fix: '{% if paintedwolf.git_addressed_session_required %}Return the required repository operation to the coordinator with the worker’s actual results. Do not perform the operation through another tool or alter the worker’s branch ownership.{% else %}{% if paintedwolf.git_lfs_content_missing %}Nothing was changed. This request can succeed only after `git lfs fetch` has downloaded the content for that revision into the repository. Report that the user has to run it.{% else %}Inspect the repository status and reported details, resolve the named condition within the task’s authority, and make a fresh request.{% endif %}{% endif %}'
+fix: '{% if paintedwolf.git_addressed_session_required %}Return the required repository operation to the coordinator with the worker’s actual results. Do not perform the operation through another tool or alter the worker’s branch ownership.{% else %}{% if paintedwolf.git_replaced_folder %}Nothing was changed. Once the folder {{ paintedwolf.git_replaced_folder }} is moved elsewhere, the same request can succeed and nothing in the folder is lost. If the task does not cover moving it, report this to the user.{% else %}{% if paintedwolf.git_lfs_content_missing %}Nothing was changed. This request can succeed only after `git lfs fetch` has downloaded the content for that revision into the repository. Report that the user has to run it.{% else %}Inspect the repository status and reported details, resolve the named condition within the task’s authority, and make a fresh request.{% endif %}{% endif %}{% endif %}'
 instead: Keep the current repository state until the precondition is resolved.
 x-paintedwolf-scenarios:
   - id: stale
@@ -33,3 +33,20 @@ x-paintedwolf-scenarios:
       git_lfs_content_missing: true
       reason: lfs_content_missing
       path: assets/logo.png
+  - id: folder_holds_repository
+    vars:
+      tool: git_restore
+      profile: coordinator
+      reason: folder_holds_repository
+      path: vendor, vendor/library
+      git_replaced_folder: vendor
+      git_nested_repository: vendor/library
+  - id: folder_holds_many_files
+    vars:
+      tool: git_restore
+      profile: coordinator
+      reason: folder_holds_many_files
+      path: build
+      git_replaced_folder: build
+      git_replaced_folder_files: 240
+      max_paths: 20
