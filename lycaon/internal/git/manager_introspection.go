@@ -142,7 +142,7 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 		return err
 	}
 	defer prepared.close()
-	if len(prepared.files) == 0 {
+	if len(prepared.named) == 0 {
 		return nil
 	}
 	if opts.Review != nil {
@@ -177,7 +177,7 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	// Git gets the compared files, not the folders: it cannot reach a file the
 	// review did not show.
 	run := hermeticOpts(0)
-	run.Input = []byte(strings.Join(prepared.changed, "\x00"))
+	run.Input = []byte(strings.Join(prepared.named, "\x00"))
 	out, code, err := gitexec.Run(ctx, dir, args, run)
 	if err != nil {
 		return err

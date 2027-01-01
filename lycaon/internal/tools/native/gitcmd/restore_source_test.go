@@ -391,8 +391,8 @@ func TestCheckoutPathsKeepsOrReviewsWhatItReplaces(t *testing.T) {
 	}
 }
 
-// Checking out named paths leaves the index and the folder as Git does.
-func TestCheckoutPathsMatchesGit(t *testing.T) {
+// Restoring or checking out named paths leaves the index and the folder as Git does.
+func TestRestoringPathsMatchesGit(t *testing.T) {
 	t.Parallel()
 	setup := func(t *testing.T) *harness {
 		h := newHarness(t)
@@ -420,16 +420,19 @@ func TestCheckoutPathsMatchesGit(t *testing.T) {
 	state := func(t *testing.T, h *harness) string {
 		return h.git("ls-files", "--stage") + h.git("status", "--porcelain", "-uall") + h.read("many/00.txt") + h.read("many/01.txt")
 	}
-	for _, operands := range [][]string{{"--", "many"}, {"old", "--", "many"}, {"old", "--", "place"}, {"old", "--", "."}} {
-		t.Run(strings.Join(operands, " "), func(t *testing.T) {
+	for _, args := range [][]string{
+		{"checkout", "--", "many"}, {"checkout", "old", "--", "many"}, {"checkout", "old", "--", "place"}, {"checkout", "old", "--", "."},
+		{"restore", "-s", "old", "-S", "-W", "--", "place"}, {"restore", "-s", "old", "--", "place"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			t.Parallel()
 			want, got := setup(t), setup(t)
-			want.git(append([]string{"checkout", "-q"}, operands...)...)
-			if r := got.exec(append([]string{"git", "checkout"}, operands...)...); r.err != nil || r.result.Status != 0 {
-				t.Fatalf("checkout: %+v, %v, %s", r.result, r.err, r.stderr)
+			want.git(args...)
+			if r := got.exec(append([]string{"git"}, args...)...); r.err != nil || r.result.Status != 0 {
+				t.Fatalf("result: %+v, %v, %s", r.result, r.err, r.stderr)
 			}
 			if w, g := state(t, want), state(t, got); g != w {
-				t.Fatalf("state after checkout:\n%s\nwant:\n%s", g, w)
+				t.Fatalf("state:\n%s\nwant:\n%s", g, w)
 			}
 		})
 	}
