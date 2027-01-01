@@ -66,6 +66,8 @@ type MidTurnNoteAudit struct {
 	Attempted bool
 	// CitationsRequired echoes the requirement this audit applied.
 	CitationsRequired bool
+	// RepairMoot reports directives whose kept answer the calls beside them retired.
+	RepairMoot bool
 }
 
 // AuditMidTurnNote validates every supplied reference. Text that supplies none

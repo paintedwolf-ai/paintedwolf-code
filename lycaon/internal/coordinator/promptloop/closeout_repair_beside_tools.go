@@ -35,11 +35,11 @@ func (l *PromptLoop) settleRepairBesideTools(ctx context.Context, sess *api.Sess
 		return ended, endErr
 	}
 	if !l.Closeout.repairsRetained(ctx, sess, surfaceID, carrier.Content) {
-		// A command states its effects only once it ran, and they retire the report.
+		// A call of this batch had effects, which retired the report.
 		stored, _ := l.Projection.storageSafeMessage(ctx, carrier)
 		_, directives := guidance.SplitRepairDirectives(stored.Content)
 		l.Batch.notifyMidTurnWithheld(ctx, sess, sessionID, surfaceID, guidance.MidTurnNoteAudit{
-			Attempted: true, Code: policycode.MidTurnNoteInvalidSyntax.String(), Data: guidance.OffenderHintData(directives),
+			RepairMoot: true, Code: policycode.MidTurnNoteInvalidSyntax.String(), Data: guidance.OffenderHintData(directives),
 		})
 		return ended, endErr
 	}

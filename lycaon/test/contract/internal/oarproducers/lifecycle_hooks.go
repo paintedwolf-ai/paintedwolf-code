@@ -786,6 +786,20 @@ func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []Aut
 			h.EvalCount++
 			h.drainAdvisoriesTo(&out, oar.AnchorCoordinatorMidTurnNote, "mid_turn_note/"+obsCode, cell, len(cell.Auth.Offered) > 0)
 		}
+		for _, moot := range []bool{false, true} {
+			_ = h.takeAdvisories()
+			offender := "[read#3:9-2]"
+			if moot {
+				offender = "[cite: c1 => read#3:2-9]"
+			}
+			gc := oar.NewGuardContext()
+			gc.Rejection.RejectObservation = guidance.MidTurnObservation(policycode.MidTurnNoteInvalidSyntax.String())
+			gc.Session.MidTurnCitationAttempted, gc.Session.MidTurnRepairMoot = !moot, moot
+			gc.PutRejectData(policycode.MidTurnNoteInvalidSyntax.String(), guidance.OffenderHintData([]string{offender}))
+			_ = h.Policy.MidTurnNoteFeedback(cctx, sess, gc)
+			h.EvalCount++
+			h.drainAdvisoriesTo(&out, oar.AnchorCoordinatorMidTurnNote, fmt.Sprintf("mid_turn_note/invalid_syntax/repair_moot=%t", moot), cell, len(cell.Auth.Offered) > 0)
+		}
 		for _, facts := range []map[string]any{nil, citedRecordFacts(sessID, cell)} {
 			_ = h.takeAdvisories()
 			gc := oar.NewGuardContext()

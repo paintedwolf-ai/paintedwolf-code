@@ -277,6 +277,8 @@ func sessionDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) bool { return gc.Session.MidTurnCitationAttempted }),
 		bindScalar(KeyMidTurnDispatchObserved, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Session.MidTurnDispatchObserved }),
+		bindScalar(KeyMidTurnRepairMoot, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Session.MidTurnRepairMoot }),
 		bindScalar(KeyMidTurnEvidenceUnreadable, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Session.MidTurnEvidenceUnreadable }),
 		bindScalar(KeyLastAssistant, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,

@@ -33,7 +33,7 @@ func TestADirectiveBesideToolCallsRepairsTheKeptAnswer(t *testing.T) {
 		{name: "a batch that ends the cycle", tool: "read", awaiting: true, want: repaired},
 		{name: "a refused question that ends the run", tool: "ask_user", lastBlock: true, want: repaired},
 		{name: "a command with effects", tool: "command", notices: 1},
-		{name: "write", tool: "write", notices: 1},
+		{name: "write", tool: "write", beside: "Changing the retry count.\n\n- ", notices: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hints := loadCoordinatorTestHintConfig(t)
@@ -60,8 +60,10 @@ func TestADirectiveBesideToolCallsRepairsTheKeptAnswer(t *testing.T) {
 				Closeout: CloseoutDeps{
 					HintConfig: hints, RejectFmt: guidance.NewStaticRejectFormatter(hints), EvidenceLedger: ledger,
 					CloseoutStallState: func(context.Context, string) guidance.RetainedCloseout { return retained },
-					EvaluateMidTurnNote: func(context.Context, *api.Session, *oar.GuardContext) error {
-						notices++
+					EvaluateMidTurnNote: func(_ context.Context, _ *api.Session, gc *oar.GuardContext) error {
+						if gc.Session.MidTurnRepairMoot {
+							notices++
+						}
 						return nil
 					},
 					CloseoutTrackingDeps: CloseoutTrackingDeps{ResumeCloseoutWork: func(context.Context, string) { retained = guidance.RetainedCloseout{} }},

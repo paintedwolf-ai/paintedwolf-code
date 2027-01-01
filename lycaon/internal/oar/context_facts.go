@@ -59,6 +59,9 @@ type SessionFacts struct {
 	// MidTurnDispatchObserved holds when the handles a refused wait names include
 	// a worker dispatch.
 	MidTurnDispatchObserved bool
+	// MidTurnRepairMoot holds when directives corrected a kept answer that the calls
+	// beside them retired.
+	MidTurnRepairMoot bool
 	// MidTurnCitationAttempted holds when the latest unpublished text tried to cite.
 	MidTurnCitationAttempted bool
 	LastAssistant            string

@@ -46,7 +46,7 @@ func (l *toolBatch) publishMidTurnText(
 	if sess == nil || sess.IsWorkerChild() || carrierID == "" || !surface.PublishesMidTurnText(surfaceID) {
 		return history, nil
 	}
-	audit := l.auditCarrier(ctx, sess, sessionID, history, carrierID, surfaceID)
+	audit := l.auditCarrier(ctx, sess, sessionID, history, carrierID, surfaceID, st != nil && st.carrierRepairs)
 	if audit.Outcome == guidance.MidTurnPublish {
 		note := api.Message{
 			ID: api.MidTurnNoteID(carrierID), Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, NoteCarrierID: carrierID,
@@ -99,7 +99,7 @@ func (c *turnCloseout) midTurnNoteSourceContext(ctx context.Context, sessionID, 
 
 // auditCarrier judges the carrier's screened text against the evidence observed
 // before its tools run.
-func (l *toolBatch) auditCarrier(ctx context.Context, sess *api.Session, sessionID string, history []api.Message, carrierID, surfaceID string) guidance.MidTurnNoteAudit {
+func (l *toolBatch) auditCarrier(ctx context.Context, sess *api.Session, sessionID string, history []api.Message, carrierID, surfaceID string, repairs bool) guidance.MidTurnNoteAudit {
 	noteID := api.MidTurnNoteID(carrierID)
 	text := ""
 	for _, msg := range history {
@@ -112,7 +112,7 @@ func (l *toolBatch) auditCarrier(ctx context.Context, sess *api.Session, session
 			text = hostmarker.StripParrotedTransportMarkers(screened.Content)
 		}
 	}
-	if l.Closeout.repairsRetained(ctx, sess, surfaceID, text) {
+	if repairs {
 		// The directives answer the repair request; only the words beside them are an update.
 		text, _ = guidance.SplitRepairDirectives(text)
 	}
@@ -230,6 +230,7 @@ func (l *toolBatch) notifyMidTurnWithheld(ctx context.Context, sess *api.Session
 	gc.Session.Surface = strings.TrimSpace(surfaceID)
 	gc.Session.MidTurnCitationsRequired = audit.CitationsRequired
 	gc.Session.MidTurnCitationAttempted = audit.Attempted
+	gc.Session.MidTurnRepairMoot = audit.RepairMoot
 	gc.Rejection.RejectObservation = guidance.MidTurnObservation(audit.Code)
 	gc.PutRejectData(audit.Code, audit.Data)
 	if err := l.Closeout.Deps.EvaluateMidTurnNote(ctx, sess, gc); err != nil {

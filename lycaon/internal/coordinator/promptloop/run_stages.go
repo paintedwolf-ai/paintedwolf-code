@@ -93,6 +93,8 @@ type turnStreamState struct {
 }
 
 type turnBatchState struct {
+	// carrierRepairs holds when the batch's own text corrects the kept report.
+	carrierRepairs       bool
 	turnTools            []string
 	tasksDispatchedCount int
 	// Read-only streaks count consecutive batches that observed without acting.
@@ -361,8 +363,11 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 	if st != nil {
 		st.toollessResponses = 0
 	}
-	settleRetained := l.Closeout.keepRetainedForObservers(ctx, sessionID, st, completion.ToolCalls)
 	repairs := l.Closeout.repairsRetained(ctx, sess, surfaceID, assistantMsg.Content)
+	if st != nil {
+		st.carrierRepairs = repairs
+	}
+	settleRetained := l.Closeout.keepRetainedForObservers(ctx, sessionID, st, completion.ToolCalls)
 	if st != nil && st.turnID != "" && st.attemptID != "" && l.Projection.Deps.CheckpointTurn != nil {
 		checkpoint := fmt.Sprintf(`{"model_output_id":%q,"assistant_message_id":%q}`, st.output.id, assistantMsg.ID)
 		if err := l.Projection.Deps.CheckpointTurn(ctx, st.turnID, st.attemptID, store.TurnPhaseTools, checkpoint); err != nil {
