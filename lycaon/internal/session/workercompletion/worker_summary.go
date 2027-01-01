@@ -80,8 +80,8 @@ type workerSummaryObs struct {
 	PageMeasureUngrounded     bool
 	UnobservedCitedHandles    []string
 	UnobservedCitationHandles []string
-	// CitedHandleRanges describes what the unresolved citations' handles did observe.
-	CitedHandleRanges   string
+	// CitationFaults lists every refused citation with what the round observed there.
+	CitationFaults   string
 	UnobservedCitedURLs []string
 	NoArtifact          bool
 	RejectDataCodes     []string // PutRejectData keys for render vars only
@@ -153,7 +153,7 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 			default:
 				obs.UnobservedCitedHandles = append([]string(nil), offenders...)
 				obs.UnobservedCitationHandles = ungroundedCitationHandles(citationEval.Resolutions)
-				obs.CitedHandleRanges = guidance.CitedHandleRanges(citationEval.Resolutions, audit.ev)
+				obs.CitationFaults = guidance.CitationFaults(roots, workerReportCitations(report), citationEval, audit.ev)
 			}
 		}
 	}
@@ -227,8 +227,8 @@ func decideWorkerSummary(
 	if obs.MaxChars > 0 {
 		data["actual_chars"], data["max_chars"] = obs.ActualChars, obs.MaxChars
 	}
-	if obs.CitedHandleRanges != "" {
-		data["cited_handle_ranges"] = obs.CitedHandleRanges
+	if obs.CitationFaults != "" {
+		data["citation_faults"] = obs.CitationFaults
 	}
 	if in.Pipeline == nil || !in.Pipeline.AnchorEnforced(oar.AnchorWorkerReportCheck) {
 		return WorkerSummaryEvalResult{Status: "complete", Summary: summary, Report: report, Grounding: audit.finish(observedValid, "", report)}, nil

@@ -204,8 +204,10 @@ type Deps struct {
 
 	Workers    WorkerRosterSource
 	Deliveries DeliverySource
-	Overlays   OverlaySource
-	Findings   findings.Store
+	// Results is nil for a worker, which decides on nobody's result.
+	Results  ResultSource
+	Overlays OverlaySource
+	Findings findings.Store
 	// Plan is nil for a worker, which has no plan of its own.
 	Plan planrows.Source
 	// CheckContent reads what a check of the plan is about.
@@ -234,6 +236,12 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 	}
 	if deps.Deliveries != nil {
 		target.Deliveries = recordrelations.CompleteReader(deps.readDeliveries)
+	}
+	if deps.Results != nil {
+		target.ResultChanges = recordrelations.CompleteReader(deps.readResultChanges)
+		target.Landings = recordrelations.CompleteReader(deps.readLandings)
+		target.Rejections = recordrelations.CompleteReader(deps.readRejections)
+		target.Shelvings = recordrelations.CompleteReader(deps.readShelvings)
 	}
 	if deps.Overlays != nil {
 		target.OverlayPaths = deps.readOverlayPaths
