@@ -18,4 +18,4 @@ Every cap in `platform/host/file-briefing.yaml` is reached from production code;
 
 ## Historical evidence replay
 
-Persisted anchors from historical `summarize` and `survey_repo` transcripts name the path, line, and exact excerpt the host recorded. Replay keeps those handles, citations, receipts, and Den cards readable through `recall`, compaction, session resume, and provider projection without offering the retired tools or accepting swapped tool identities. A stored pack that exceeds its inline ceiling spills whole and leaves an address in the message.
+Persisted anchors from historical `summarize` and `survey_repo` transcripts name the path, line, and exact excerpt the host recorded. Replay keeps those handles, citations, receipts, and Den cards readable through the session records, compaction, session resume, and provider projection without offering the retired tools or accepting swapped tool identities. A stored pack that exceeds its inline ceiling spills whole and leaves an address in the message.

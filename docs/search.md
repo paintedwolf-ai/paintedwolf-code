@@ -76,9 +76,9 @@ The host federates built-in sources because it is authoritative for roots, sessi
 
 Search stores only a rebuildable projection over authoritative data. Projection writes follow the authoritative transaction where possible, startup reconciliation repairs missed work, and rebuilding search cannot change an underlying record.
 
-## Recall
+## Search in records
 
-`recall` is the agent-facing lookup over the same projection. It returns bounded, citable records instead of copying history into context. Addresses distinguish present, removed (a tombstone that keeps identity but no content) and never known, so an old citation stays explainable. Recall respects session, project and worker scope, and a handle is not a capability: opening the content still passes the read boundary. Returned source locations keep their original root and worker identity, and only locations in the delivered hit enter the next request's context ([prose-derived references](source-navigation.md#prose-derived-references)). When an agent should use it is in [Tools § Recall](tools.md#recall).
+The relation `search` of [`records.db`](host-records.md) is the agent's lookup over the same projection, ranked by relevance. It names matching records with an excerpt; the agent reads and cites a record from `messages` or `observation_lines` instead of copying history into context. Addresses distinguish present, removed (a tombstone that keeps identity but no content) and never known, so an old citation stays explainable. A query respects session, project and worker scope, and a handle is not a capability: opening the content still passes the read boundary.
 
 ## Evidence, chat and export
 

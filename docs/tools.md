@@ -12,7 +12,7 @@ How the agent's capabilities are shaped, admitted, settled and presented. The mo
 
 `command` is the single entry point for filesystem, search, editing, Git, HTTP and process work. Operations such as `read`, `grep`, `find`, `write`, `delete` and `http_request` bind to their subsystem owners for receipts, approvals and policy, never as callable tool names.
 
-Structured tools exist only where a program cannot carry the host lifecycle (durable leases, a person in the loop or a live resource): workers and overlays, workflow, source history, decisions, managed secrets, browser and terminal sessions, waits, Python, recall, scans and web research.
+Structured tools exist only where a program cannot carry the host lifecycle (durable leases, a person in the loop or a live resource): workers and overlays, workflow, source history, decisions, managed secrets, browser and terminal sessions, waits, Python, scans and web research.
 
 Prefer the highest-level capability: domain tool, confined MCP tool, then `command`.
 
@@ -123,9 +123,11 @@ A file open in the editor has one text, the one the person sees. Agent reads and
 
 The source ledger records every project change with its actor, read through one closed vocabulary: `you`, `agent`, `user`, `external`, `mixed`, `unknown`. Turn briefs, read receipts, edit rejects and the `source_*` tables of a folder's database all state ledger facts. **Absence is unknown, never safe:** a failed lookup or an untracked path is stated as no record, never as unchanged. `restore_version` reverts a file to any retained version as a forward write.
 
-### Recall
+### Session records
 
-`recall` returns what a session and its worker legs already observed, as bounded, citable records ([Search](search.md#recall)). Scope derives from session topology, never from the agent's claim: a worker sees its own leg, and a root session may widen to the project. Partial results never prove absence.
+What a session and its workers already observed is read as relations of [`records.db`](host-records.md), as bounded, citable records; [`search`](search.md#search-in-records) ranks them by relevance. Scope derives from session topology, never from the agent's claim: a worker sees its own work, and a root session may widen to the project. Partial results never prove absence.
+
+The plan and shared findings are rows there too. The agent writes only what changes, and the answer says how many rows changed, or that none did.
 
 ### Worker scope coordination
 
