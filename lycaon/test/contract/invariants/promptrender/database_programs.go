@@ -1,6 +1,7 @@
 package promptrender
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -9,22 +10,25 @@ import (
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
+
+	"github.com/lycaon/lycaon/internal/toolreach"
 )
 
 // Resolve the rendered Bash examples against a virtual inventory. A space
 // forces the shell to distinguish a quoted directory from field splitting.
-// Only the discovery command on the first visible database is advertised.
-func checkDatabasePrograms(rendered string, roots []databaseAxis, visible, index bool) error {
+// Only the query on the first visible database is advertised, and the reader
+// must be able to run it.
+func checkDatabasePrograms(ctx context.Context, reach toolreach.Request, rendered string, roots []databaseAxis, visible, index bool) error {
 	const dir = "managed files"
 	entries := fstest.MapFS{dir + "/sidecar.db-wal": {}}
-	var first, namespace string
+	var first, namespace, address string
 	for _, r := range roots {
 		if !visible || r.hidden {
 			continue
 		}
 		p := dir + "/" + r.basename
 		if first == "" {
-			first, namespace = p, r.namespace
+			first, namespace, address = p, r.namespace, "@"+r.namespace+"/"+r.basename
 		}
 		entries[p] = &fstest.MapFile{}
 	}
@@ -52,8 +56,11 @@ func checkDatabasePrograms(rendered string, roots []databaseAxis, visible, index
 		for i := range args {
 			args[i] = filepath.ToSlash(args[i])
 		}
-		if fields[0] == "ls" || queried || !index || first == "" || len(args) != 2 || args[0] != first || args[1] != ".tables" {
+		if fields[0] == "ls" || queried || !index || first == "" || len(args) != 2 || args[0] != first {
 			return fmt.Errorf("%s reached %q, authorized discovery on %q", fields[0], args, first)
+		}
+		if !reach.ProgramInvocation(ctx, "sqlite3", address, args[1]) {
+			return fmt.Errorf("the reader cannot run %q", segment)
 		}
 		queried = true
 	}

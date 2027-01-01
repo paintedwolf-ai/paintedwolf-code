@@ -50,9 +50,9 @@ func (s offerSelection) withhold(plan toolsurface.Plan, all []tools.ToolMeta) {
 func (s offerSelection) offer(input, offered tools.ToolMeta, schema modelcall.ToolAuthority, option any, unprojected func(string) (tools.ToolMeta, bool)) {
 	if input.Name == toolcontract.ToolPython && unprojected != nil {
 		if raw, ok := unprojected(input.Name); ok {
-			if granted, valid := tools.PythonDescriptionOption(raw, input); valid {
+			if tools.PythonDescriptionProjected(raw, input) {
 				input.Description = raw.Description
-				schema, option = modelcall.ToolPythonSecrets, granted
+				schema, option = modelcall.ToolPythonEffects, input.DescriptionParts
 			}
 		}
 	}

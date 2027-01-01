@@ -6,7 +6,7 @@ description_effects:
     File creation, edits, and redirects.
   external_exec: >-
     End a command that checks the work with `| verify`. It records whether the commands piped into it passed; `verify --help` has other forms.
-    Bare python and python3 use the installed interpreter on the command PATH. Installed programs and `&` jobs cannot open `tool-output/...` paths. `"$(native_path -- PATH)"`
+    Bare python and python3 use the installed interpreter on the command PATH, for the project's own environment, packages and tests. Installed programs and `&` jobs cannot open `tool-output/...` paths. `"$(native_path -- PATH)"`
     prints a host path and grants nothing.
   external_exec_read: >-
     Pipe `cat PATH | program`.
