@@ -8,9 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -55,14 +57,24 @@ phases:
 	}
 	manifest := filepath.Join(settingsoverlay.DirName(), "workflows", "hotfix", "workflow.yaml")
 	policy := f.h.Sessions.Manager.Coordinator.Guards.Policy()
-	for _, change := range []struct {
+	changes := []struct {
 		tool, path, before, after string
 		args                      map[string]any
 	}{
 		{"promote_overlay", "app.go", before, after, map[string]any{"overlay_id": f.result("app", 1).ResultID}},
 		{"workflow_persist", manifest, "", "id: hotfix",
 			map[string]any{"workflow_id": "hotfix", "version": "1.0.0", "trigger": "/hotfix", "confirm": true}},
-	} {
+	}
+	tried := map[string]bool{}
+	for _, change := range changes {
+		tried[change.tool] = true
+	}
+	for _, tool := range pathlessChanges(t) {
+		if !tried[tool] {
+			t.Errorf("no change is made with %s", tool)
+		}
+	}
+	for _, change := range changes {
 		testutil.FailErr(t, "write rule", os.WriteFile(rule, []byte("rules:\n  - when: tool_is_write\n    code: PROJECT_DENY_WRITE\n    message: blocked\n"), 0o644))
 		err := policy.EvaluateInvoke(f.ctx, f.sess, change.tool, change.args)
 		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ApprovalRuleDenied {
@@ -81,4 +93,19 @@ phases:
 	if want := []string{manifest}; !slices.Equal(reviewed, want) {
 		t.Fatalf("reviewed files = %q, want %q", reviewed, want)
 	}
+}
+
+// pathlessChanges are the tools whose every call changes files of which it
+// names none, as the catalog declares them.
+func pathlessChanges(t *testing.T) []string {
+	t.Helper()
+	catalog, err := nativemanifest.Load()
+	testutil.FailErr(t, "load native catalog", err)
+	names := slices.Clone(catalog.FileChanges.LandsWorkerFiles)
+	for _, tool := range catalog.AllTools() {
+		if slices.Contains(catalog.ExecutionCapabilities[tool], string(toolcontract.CapabilityFileChange)) && !slices.Contains(catalog.PathMutatingTools(), tool) {
+			names = append(names, tool)
+		}
+	}
+	return names
 }

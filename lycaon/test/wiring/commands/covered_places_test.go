@@ -257,10 +257,7 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 	switch effect {
 	case "":
 	case projectRule:
-		rules := filepath.Join(ruleHolder, settingsoverlay.DirName(), "rules")
-		testutil.FailErr(t, "create the rules folder", os.MkdirAll(rules, 0o755))
-		testutil.FailErr(t, "write the project rule", os.WriteFile(filepath.Join(rules, "rules.yaml"),
-			[]byte("rules:\n  - {when: tool_is_write, code: PROJECT_DENY_WRITE, message: This project is read-only.}\n"), 0o600))
+		writeProjectRule(t, ruleHolder, "tool_is_write")
 	default:
 		testutil.FailErr(t, "write the rule", os.WriteFile(filepath.Join(ruleHolder, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals),
 			fmt.Appendf(nil, "rules:\n  - {category: path, pattern: 'data/secrets/**', effect: %s}\n", effect), 0o600))

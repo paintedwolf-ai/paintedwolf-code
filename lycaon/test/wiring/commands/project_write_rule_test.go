@@ -2,9 +2,13 @@ package commands
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -54,6 +58,43 @@ func TestAProjectRuleHoldsForEveryChange(t *testing.T) {
 	}
 }
 
+// A project's own rule against writes holds every change the catalog declares
+// where it reaches a file, whatever makes it. TestRefusedOperationsLeaveTheWorldUnchanged
+// keeps a witness for each.
+func TestAProjectRuleHoldsForEveryDeclaredChange(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("fetched\n")) }))
+	t.Cleanup(server.Close)
+	template := newRefusalTemplate(t)
+	host := newProgramHost(t)
+	none := func(refusalWitness) string { return "" }
+	for _, w := range mutatingWitnesses(t, server.URL) {
+		t.Run(w.covers, func(t *testing.T) {
+			before, after, _, _ := runWitness(t, host, w, refusalMode{rules: none, decide: approveCard}, template)
+			changes := changedEntries("project", before.project, after.project)
+			before, after, held, offered := runWitness(t, host, w, refusalMode{rules: none, decide: approveCard,
+				prepare: func(t *testing.T, project string) { writeProjectRule(t, project, "tool_is_write") }}, template)
+			if kept := changedEntries("project", before.project, after.project); len(kept) > 0 {
+				t.Errorf("changed = %v: %s", kept, describeWitness(t, held, w))
+			}
+			if w.tool == "command" && !slices.Contains(offered, w.tool) {
+				t.Errorf("the write rule hides %s, which also reads: %v", w.tool, offered)
+			}
+			if len(changes) > 0 && programEntry(w.tool) {
+				requireProjectRule(t, describeWitness(t, held, w))
+			}
+		})
+	}
+}
+
+// writeProjectRule gives the project its own rule against the calls that when selects.
+func writeProjectRule(t *testing.T, project, when string) {
+	t.Helper()
+	rules := filepath.Join(project, settingsoverlay.DirName(), "rules")
+	testutil.FailErr(t, "create the rules folder", os.MkdirAll(rules, 0o755))
+	testutil.FailErr(t, "write the project rule", os.WriteFile(filepath.Join(rules, "rules.yaml"),
+		fmt.Appendf(nil, "rules:\n  - {when: %s, code: PROJECT_DENY_WRITE, message: This project is read-only.}\n", when), 0o600))
+}
+
 func requireProjectRule(t *testing.T, feedback string) {
 	t.Helper()
 	if !strings.Contains(feedback, "PROJECT_DENY_WRITE") || !strings.Contains(feedback, "This project is read-only.") ||
@@ -84,10 +125,7 @@ func TestAProjectRuleHoldsForPrograms(t *testing.T) {
 			dir := newSeededGitWorkDir(t)
 			notes := filepath.Join(dir, "notes.txt")
 			testutil.FailErr(t, "seed notes", os.WriteFile(notes, []byte("before\n"), 0o644))
-			rules := filepath.Join(dir, settingsoverlay.DirName(), "rules")
-			testutil.FailErr(t, "create the rules folder", os.MkdirAll(rules, 0o755))
-			testutil.FailErr(t, "write the project rule", os.WriteFile(filepath.Join(rules, "rules.yaml"),
-				[]byte("rules:\n  - when: tool_is_write and posture_is_build\n    code: PROJECT_DENY_WRITE\n    message: This project is read-only.\n"), 0o600))
+			writeProjectRule(t, dir, "tool_is_write and posture_is_build")
 			s := p.withClientAt(t, dir, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done.",
 				ToolCalls: []llm.MockToolCall{{ID: "witness-1", Name: program.tool, Args: map[string]any{program.argument: program.source}}}}}}), wire.CreateSessionRequest{}, "")
 			s.h.SeedProgress(t, t.Context(), s.session)
