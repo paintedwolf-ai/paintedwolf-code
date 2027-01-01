@@ -82,6 +82,20 @@ func TestOnlyAnAppliedRowDecidesTheTurn(t *testing.T) {
 	}
 }
 
+// The call names an operation once for each row that it changed, also from a
+// stage of its program, and nothing for a row that stayed as it was.
+func TestACallNamesTheOperationsItCarriedOut(t *testing.T) {
+	requests := []recordrelations.WriteRequest{{Operation: "workers.insert"}, {Operation: "workers.insert"}, {Operation: "workers.stop"}}
+	rows := []recordcommits.RowResult{{Changed: true}, {Changed: true}, {}}
+	tc, records := recordCall(RecordWrites{})
+	records.requests(tc).Applied(recordcommits.Record{CommitRequests: requests, CommitOutcome: &recordcommits.Outcome{Status: recordcommits.StatusApplied, Rows: rows}})
+	var call tools.ToolInvocationOut
+	call.MergeChild(t.Context(), tc.Effects.Out, tools.MergeStageFailed)
+	if got, want := call.Operations(), []string{"workers.insert", "workers.insert"}; !slices.Equal(got, want) {
+		t.Errorf("operations = %v, want %v", got, want)
+	}
+}
+
 // A row's ID comes from the service that numbers its relation, for the session
 // of the call. Every other relation gets a UUID.
 func TestARowIsNumberedByTheServiceOfItsRelation(t *testing.T) {
