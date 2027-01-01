@@ -133,7 +133,7 @@ func TestEveryRequestIsAnsweredWhileTheRepositoryIsMade(t *testing.T) {
 	testutil.FailErr(t, "view", err)
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID: "start", BackingDir: t.TempDir(), GitInterceptor: mgr,
-		Roots: []layeredfs.RootSpec{{ID: "primary", TrunkPath: view.trunkDir, IsPrimary: true}},
+		Roots:         []layeredfs.RootSpec{{ID: "primary", TrunkPath: view.trunkDir, IsPrimary: true}},
 		MaxGitWaiters: 2, GitWait: time.Millisecond,
 	})
 	testutil.FailErr(t, "core", err)
