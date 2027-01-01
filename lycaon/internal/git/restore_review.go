@@ -549,7 +549,7 @@ func readRestoreStream(content RestoreContent, reader io.Reader) (RestoreContent
 
 func (r *restoreReview) validate(ctx context.Context, dir string) error {
 	for path, expected := range r.inputs {
-		current, err := readRestoreContent(path)
+		current, err := readRestoreInput(path)
 		if err != nil {
 			return err
 		}
@@ -583,11 +583,23 @@ func (r *restoreReview) captureInput(path string) error {
 	if _, exists := r.inputs[path]; exists {
 		return nil
 	}
-	content, err := readRestoreContent(path)
+	content, err := readRestoreInput(path)
 	if err != nil {
 		return err
 	}
 	content.Bytes = nil
 	r.inputs[path] = content
 	return nil
+}
+
+// readRestoreInput reads a file that decides how Git converts content, without
+// the marker Git LFS adds to the configuration when the review first uses it.
+func readRestoreInput(path string) (RestoreContent, error) {
+	content, err := readRestoreContent(path)
+	if err != nil || content.Bytes == nil {
+		return content, err
+	}
+	sum := sha256.Sum256(lfsVersionMarker.ReplaceAll(content.Bytes, nil))
+	content.SHA256 = hex.EncodeToString(sum[:])
+	return content, nil
 }
