@@ -2522,7 +2522,7 @@
       "branch_instruction": "Continue with the project's own files",
       "category": "control-plane",
       "emit": "guard:sandbox",
-      "summary": "The sandbox refused writes to {{ paintedwolf.refused_recovery_paths }}."
+      "summary": "The sandbox refused changes to {{ paintedwolf.refused_recovery_paths }}."
     },
     "SANDBOX_REFUSED_PROGRAM_FAILED": {
       "category": "informational",
