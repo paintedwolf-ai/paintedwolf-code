@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
@@ -359,6 +360,7 @@ func (s *Inventory) reconcileInventoryRequest(
 		return reconcileOutcome{}, "", "", err
 	}
 	defer release()
+	positions := s.git.positions(ctx, req.Roots)
 	snapshot, err := s.snapshots.Ensure(ctx, sourcesnapshot.Request{Roots: snapshotRoots(req.Roots), Verify: req.Verify})
 	if err != nil {
 		return reconcileOutcome{}, "", "", err
@@ -386,7 +388,38 @@ func (s *Inventory) reconcileInventoryRequest(
 	if err != nil {
 		return outcome, snapshot.ID, req.requestedEpoch, err
 	}
+	if snapshot.Quality == sourcesnapshot.CaptureExact && gitErr == nil {
+		s.notePositions(req, positions)
+	}
 	return outcome, snapshot.ID, req.requestedEpoch, nil
+}
+
+// HeadMovedSincePass reports whether any root's own Git position differs from
+// the one the last complete pass read before it listed the files. Branches that
+// other checkouts of the repository move raise the same notice. An unknown
+// position counts as moved.
+func (s *Inventory) HeadMovedSincePass(ctx context.Context, projectID string, roots []RootSpec) bool {
+	now := s.git.positions(ctx, roots)
+	s.inventoryMu.Lock()
+	defer s.inventoryMu.Unlock()
+	seen := s.passPositions[InventoryRequest{ProjectID: projectID, Roots: roots}.scopeKey()]
+	for _, root := range roots {
+		before, recorded := seen[root.ID]
+		current, readable := now[root.ID]
+		if !recorded || !readable || !before.Equal(current) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Inventory) notePositions(req InventoryRequest, positions map[string]gitstate.State) {
+	s.inventoryMu.Lock()
+	defer s.inventoryMu.Unlock()
+	if s.passPositions == nil {
+		s.passPositions = make(map[string]map[string]gitstate.State)
+	}
+	s.passPositions[req.scopeKey()] = positions
 }
 
 func snapshotRoots(roots []RootSpec) []sourcesnapshot.Root {
@@ -469,6 +502,7 @@ type Inventory struct {
 	inventoryReconcile func(context.Context, string, []RootSpec) (int, error)
 	inventorySerial    uint64
 	inventorySuspended map[string]int
+	passPositions      map[string]map[string]gitstate.State
 	queries            *db.Queries
 	recordMu           *sync.Mutex
 	snapshots          *sourcesnapshot.Store
@@ -494,6 +528,7 @@ type inventoryCommandsPort interface {
 type inventoryGitPort interface {
 	lockObservations(ctx context.Context, projectID string, roots []RootSpec) (func(), error)
 	observeGitState(ctx context.Context, projectID string, roots []RootSpec) (map[string]string, error)
+	positions(ctx context.Context, roots []RootSpec) map[string]gitstate.State
 }
 
 type inventoryRetentionPort interface {

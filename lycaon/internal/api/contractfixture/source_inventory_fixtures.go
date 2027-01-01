@@ -50,6 +50,10 @@ func (StorageUsageFailStore) StorageUsage(context.Context, string) (storageusage
 func (*RecordingInventoryService) SuspendInventory(context.Context, string) (func(), error) {
 	return func() {}, nil
 }
+func (*RecordingInventoryService) HeadMovedSincePass(context.Context, string, []sourceledger.RootSpec) bool {
+	return true
+}
+
 func (*RecordingInventoryService) ObservePaths(context.Context, string, []sourceledger.RootSpec, []sourceledger.PathRef) (int, error) {
 	return 0, nil
 }
