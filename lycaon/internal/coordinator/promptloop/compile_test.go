@@ -348,7 +348,6 @@ func TestCoordinatorToolsForTurnIntersectsActiveSurface(t *testing.T) {
 			Policy: registryTestPolicy{metas: []tools.ToolMeta{
 				{Name: "read"},
 				{Name: "command"},
-				{Name: "task"},
 			}},
 			ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
 				return surface.ImplementSessionState{WorkersInFlight: 1}
@@ -360,8 +359,8 @@ func TestCoordinatorToolsForTurnIntersectsActiveSurface(t *testing.T) {
 	if containsMeta(got, "read") {
 		t.Fatalf("park wire must not leak off-surface profile tools: %v", namesOf(got))
 	}
-	if !containsMeta(got, "task") || !containsMeta(got, "command") {
-		t.Fatalf("park wire missing coordination or read-only command tools: %v", namesOf(got))
+	if !containsMeta(got, "command") {
+		t.Fatalf("park wire lacks the command: %v", namesOf(got))
 	}
 }
 

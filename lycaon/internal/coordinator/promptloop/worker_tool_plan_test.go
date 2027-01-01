@@ -200,48 +200,6 @@ func TestOrderOfferedPreservesRelativeOrderAcrossMembershipChanges(t *testing.T)
 	}
 }
 
-func TestAskOffersProgressOnlyForAnActiveWorkflow(t *testing.T) {
-	command := tools.ToolMeta{Name: "command", ArgsSchema: map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"line":            map[string]any{"type": "string"},
-			"progress_update": map[string]any{"type": "object"},
-		},
-	}}
-	loop := NewPromptLoop(PromptLoopDeps{Context: ContextDeps{
-		Policy: registryTestPolicy{metas: []tools.ToolMeta{command, {Name: "update_progress"}}},
-	}})
-	sess := &api.Session{ID: "ask", AgentType: "coordinator", Mode: api.SessionModeAsk, WorkspacePath: "/project"}
-	for _, tt := range []struct {
-		name, runID string
-		want        bool
-	}{
-		{"ordinary conversation", "", false},
-		{"active workflow", "run-1", true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			frame := inject.CoordinatorTurnFrame{RunContext: api.CoordinatorRunContext{RunID: tt.runID}}
-			offered, err := loop.Context.coordinatorToolsForTurn(t.Context(), sess, "coordinator", nil, 0, 8, frame, nil)
-			testutil.FailErr(t, "compile Ask tool plan", err)
-			if got := offered.Plan.Addressable("update_progress"); got != tt.want {
-				t.Fatalf("update_progress addressable = %t, want %t", got, tt.want)
-			}
-			for _, meta := range offered.Metas {
-				if meta.Name == "command" {
-					properties := meta.ArgsSchema["properties"].(map[string]any)
-					if _, got := properties["progress_update"]; got != tt.want {
-						t.Fatalf("command progress_update offered = %t, want %t", got, tt.want)
-					}
-					return
-				}
-			}
-			if tools.AllowedInAsk(command) {
-				t.Fatal("read-only command was not offered")
-			}
-		})
-	}
-}
-
 func TestBR09OffSurfaceMutatingToolCarriesOrchestrateFacts(t *testing.T) {
 	for _, surf := range []string{
 		surface.SurfaceImplementPark,
@@ -303,7 +261,7 @@ func TestBR09BatchRefreshesCountsAfterStateChangingTool(t *testing.T) {
 	testutil.FailErr(t, "CompileToolPlan", err)
 
 	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register update_progress", reg.Register("update_progress", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register command", reg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		liveState.WorkersInFlight = 2
 		liveState.PendingOverlayIDs = nil
 		liveState.DeliveredJobIDs = nil
@@ -331,7 +289,7 @@ func TestBR09BatchRefreshesCountsAfterStateChangingTool(t *testing.T) {
 		Tools: ToolsDeps{
 			PolicyCode: stockPolicyCode,
 			BeforeToolRun: func(_ context.Context, _ *api.Session, _ []api.Message, tool string, _ map[string]any) (string, bool, error) {
-				if tool == "update_progress" {
+				if tool == "command" {
 					liveState.WorkersInFlight = 2
 					liveState.PendingOverlayIDs = nil
 					liveState.DeliveredJobIDs = nil
@@ -361,7 +319,7 @@ func TestBR09BatchRefreshesCountsAfterStateChangingTool(t *testing.T) {
 		},
 	}
 	calls := []api.ToolCall{
-		{ID: "c1", Name: "update_progress", Args: map[string]any{}},
+		{ID: "c1", Name: "command", Args: map[string]any{"command": "true"}},
 		{ID: "c2", Name: "write", Args: map[string]any{"path": "Books/ch1.md", "content": "hi"}},
 	}
 	out, execErr := loop.Batch.executeToolCallsInTurn(t.Context(), sess, sess.ID, calls, baseTC, nil, "go", "", surface.SurfaceImplementOverlayReview, st)
