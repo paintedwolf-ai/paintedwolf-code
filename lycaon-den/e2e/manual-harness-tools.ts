@@ -62,10 +62,11 @@ export function manualHarnessTools(request: APIRequestContext, sessionId: string
       expect(result?.outcome, result?.content).toBe("completed");
       return result!.content;
     },
-    /** Runs a command that must succeed. Its result may have text before the JSON. */
+    /** Runs a command that must succeed. Its result is one line of JSON that text may surround. */
     async run(command: string) {
       const content = await this.completed(await this.invoke("command", { command }));
-      const result = JSON.parse(content.slice(content.indexOf("{"))) as { status: number; stdout: string; stderr: string };
+      const [json] = content.slice(content.indexOf("{")).split("\n", 1);
+      const result = JSON.parse(json!) as { status: number; stdout: string; stderr: string };
       expect(result.status, content).toBe(0);
       return { ...result, content };
     },
