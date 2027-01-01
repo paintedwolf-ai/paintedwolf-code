@@ -51,17 +51,20 @@ Orchestration ends when every checklist row is closed by an integrated overlay, 
 
 {% if can_write.workers_insert %}## The statement
 
-Start workers that are ready together; further independent ones may follow while they run. A `brief` with every field:
-
-```json
-{"goal": "Implement the named component.",
- "known_facts": ["A fact that the worker cannot find out on its own."],
- "constraints": ["A settled interface, name or limit.", "Recommended procedure: use the `evolve-a-system` skill."],
- "done_when": ["Something that can be observed.", "verify passes on the final revision"],
- "context_refs": ["path/to/reference.go:120"]}
-```
+Start workers that are ready together; further independent ones may follow while they run.
 
 {% include "partials/act-start-worker.md" %}
+
+A brief with every list:
+
+```sql
+json_object(
+  'goal', 'Implement the named component.',
+  'known_facts', json_array('A fact that the worker cannot find out on its own.'),
+  'constraints', json_array('A settled interface, name or limit.', 'Recommended procedure: use the `evolve-a-system` skill.'),
+  'done_when', json_array('Something that can be observed.', 'verify passes on the final revision'),
+  'context_refs', json_array('path/to/reference.go:120'))
+```
 
 {% endif %}## Report
 
