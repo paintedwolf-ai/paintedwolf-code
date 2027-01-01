@@ -3,4 +3,4 @@
 package fileoutline
 
 // generatedParserVersion digests the non-test Go sources of third_party/gotreesitter.
-const generatedParserVersion = "8742283d75cd2a08d186deefd6abd4ae708a4c5545a81c41b27f16e41fbb861e"
+const generatedParserVersion = "fd501576e02190fd60b409bcace7e8bb8649475279593a8de5042491c51b00a3"
