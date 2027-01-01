@@ -97,6 +97,19 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"(*github.com/lycaon/lycaon/internal/packageexec.Service).ClassifyTerminalInput",
 	)
 
+	planTC := termTC
+	planTC.Turn.TurnSurfaceID = "plan_execute"
+	_, err = newBatch5Executor(t).Invoke(ctx, "terminal_send", map[string]any{
+		"id": "pty-1", "input": "make{Enter}",
+	}, planTC)
+	witnesses.record(t,
+		"terminal_send in a step without installed programs",
+		err,
+		policycode.CommandEffectNotAllowed.String(),
+		"("+executionPackage+".ProgramSurface).admitEffects",
+		rejectinventory.Source{Function: "(*" + executionPackage + ".Metadata).admitTerminalProgram", Target: rejectCarrier},
+	)
+
 	execPkgWiden := newBatch5Executor(t)
 	pkgWidenTC := baseCmdTC
 	pkgWidenTC.Local.SocksProxyEnv = true
