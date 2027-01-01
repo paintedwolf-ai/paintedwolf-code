@@ -50,7 +50,7 @@ func TestScanRefusalsFollowTheWayThatWasCalled(t *testing.T) {
 }
 
 func TestPathRefusalsNameThePlaceAndAReachableStep(t *testing.T) {
-	stock, h, cells := refusalCells(t, "command", "repo", "find")
+	stock, h, cells := refusalCells(t, "command", "view_image", "scan_pack")
 	var summary CartesianSummary
 	contractcheck.FailErr(t, "deliver path refusals", runPathRefusals(t.Context(), stock, h, cells, &summary))
 	if len(summary.Violations) > 0 {
