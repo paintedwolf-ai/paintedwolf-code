@@ -43,6 +43,13 @@
 #               and JSON name: mapped to a column of this relation (the
 #               fields below it are still accounted), or dropped with the reason
 #               derived | echo | paging | prose | receipt | related | unhomed
+# released_reads
+#               for a retired tool that read these rows: which of them a call asked
+#               for. One entry for each kind of call, chosen by only (argument: its
+#               values, '' when absent). select and where name columns; a condition
+#               takes an argument, or is, and file marks the path that chooses the
+#               folder. opens: the one selected column is the path of a file that
+#               holds the answer
 # outcome_notices
 #               what a caller is told of an outcome; {other} is what else the
 #               outcome names, such as the row of somebody else that caused it
@@ -205,6 +212,21 @@ relations:
     completeness: delivery_only
     presentation: { tool: recall, noun: results }
     subject: messages
+    released_reads:
+      recall:
+        - only: { widen: ["", subtree] }
+          select: [handle_id, session_id, kind, path, snippet, created_at]
+          where:
+            - { column: query, argument: query }
+          oldest: rank
+          limit: limit
+        - only: { widen: [project, all] }
+          select: [handle_id, session_id, kind, path, snippet, created_at]
+          where:
+            - { column: query, argument: query }
+            - { column: scope, argument: widen }
+          oldest: rank
+          limit: limit
     requires:
       - { column: query, example: login timeout }
     reader: none
@@ -326,6 +348,10 @@ relations:
     persistable: true
     completeness: ledger_window
     presentation: { tool: source_history }
+    released_reads:
+      source_history:
+        - only: { mode: ["", overview], path: [""] }
+          select: [path, last_actor, change_count, settled, unrecorded, tip_state, head_version_id]
     fields:
       - { field: survey.sourceHistoryResponse.mode, drop: echo }
       - { field: survey.sourceHistoryResponse.recorded, drop: derived }
@@ -378,6 +404,27 @@ relations:
     persistable: true
     completeness: ledger_window
     presentation: { tool: source_history }
+    released_reads:
+      source_history:
+        - only: { mode: ["", effects] }
+          select: [seq, timestamp, actor, effect_kind, detail, turn, tool, cause, from_path, git_kind, git_detail, version_id, parent_version_id]
+          where:
+            - { column: path, argument: path, file: true }
+            - { column: seq, argument: before_ordinal, compare: "<", optional: true }
+          newest: seq
+          limit: limit
+        - only: { mode: [mine] }
+          select: [path]
+          distinct: true
+          where:
+            - { column: actor, is: you }
+        - only: { mode: [version] }
+          select: [version_path]
+          distinct: true
+          where:
+            - { column: path, argument: path, file: true }
+            - { column: version_id, argument: version_id }
+          opens: true
     fields:
       - { field: survey.sourceHistoryResponse.effects, column: seq }
       - { field: survey.sourceHistoryResponse.version_id, column: version_id }
@@ -419,6 +466,15 @@ relations:
     persistable: true
     completeness: ledger_window
     presentation: { tool: source_history }
+    released_reads:
+      source_history:
+        - only: { mode: [lines] }
+          select: [start_line, end_line, actor, detail, turn, at]
+          where:
+            - { column: path, argument: path, file: true }
+            - { column: end_line, argument: start_line, compare: ">=", optional: true }
+            - { column: start_line, argument: end_line, compare: "<=", optional: true }
+          oldest: start_line
     fields:
       - { field: survey.sourceHistoryResponse.intervals, column: start_line }
   source_diff:
@@ -430,6 +486,20 @@ relations:
     persistable: true
     completeness: ledger_window
     presentation: { tool: source_history }
+    released_reads:
+      source_history:
+        - only: { mode: [diff], version_id: [""], base_version_id: [""] }
+          select: [hunk, op, text]
+          where:
+            - { column: path, argument: path, file: true }
+            - { column: base_version_id, is: baseline }
+            - { column: head_version_id, is: head }
+        - only: { mode: [diff] }
+          select: [hunk, op, text]
+          where:
+            - { column: path, argument: path, file: true }
+            - { column: base_version_id, argument: base_version_id, from: { relation: source_changes, column: parent_version_id, key: version_id, argument: version_id } }
+            - { column: head_version_id, argument: version_id }
     requires:
       - { column: path, from: { relation: source_changes, column: path, order: seq } }
       - { column: base_version_id, from: { relation: source_changes, column: parent_version_id, order: seq } }
@@ -447,6 +517,18 @@ relations:
     completeness: retained_body
     presentation: { tool: worker_history }
     subject: workers
+    released_reads:
+      pack_board:
+        - only: { detail_level: ["", status, compact] }
+          select: [name, state, reason, about, round]
+          where:
+            - { column: blueprint_path, argument: plan, optional: true }
+          oldest: attention_rank
+        - only: { detail_level: [full, forensic] }
+          select: [name, state, reason, about, round, brief, scope, files, workspace_state, latest_task_id, results_ahead, unread_messages]
+          where:
+            - { column: blueprint_path, argument: plan, optional: true }
+          oldest: attention_rank
     fields:
       - { field: worker.workerHistoryResult.worker, column: name }
       - { field: worker.workerHistoryResult.scope_mode, drop: related }
@@ -1002,14 +1084,16 @@ relations:
     persistable: false
     completeness: delivery_only
     subject: workers
-    fields:
-      - { field: board.readFindingsPageResult.findings, column: finding_id }
-      - { field: board.readFindingsPageResult.next_after, drop: paging }
-      - { field: board.readFindingsPageResult.has_more, drop: paging }
-      - { field: api.Finding.id, column: seq }
-      - { field: api.Finding.has_body, drop: derived }
-      - { field: api.Finding.agent, column: agent }
-      - { field: api.Finding.recorded_at, column: created_at }
+    released_reads:
+      read_findings:
+        - select: [finding_id, seq, agent, summary, body, ref]
+          where:
+            - { column: seq, argument: finding_id }
+        - select: [finding_id, seq, agent, summary, ref]
+          where:
+            - { column: seq, argument: findings_after, compare: ">", optional: true }
+          oldest: seq
+    reader: none
     watch:
       kind: state
       revision_scope: session

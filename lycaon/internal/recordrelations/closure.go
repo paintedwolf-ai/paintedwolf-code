@@ -64,7 +64,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 			errs = append(errs, fmt.Errorf("record relation %s: presentation %q names no action card", name, card.Tool))
 		}
 		r := Relation{Name: name, Database: e.Database, Kind: e.Kind, FurtherKinds: e.FurtherKinds, Owner: e.Owner, ExecutionCapability: e.ExecutionCapability, RequiresTool: e.RequiresTool, WorkerRows: e.WorkerRows, Evidence: e.Evidence, ReadColumns: e.ReadColumns,
-			Untrusted: e.Untrusted, Persistable: *e.Persistable, Completeness: e.Completeness, Subject: e.compiledSubject(), Requires: e.Requires, Disambiguates: e.Disambiguates, Pattern: e.Pattern, ReadsFrom: e.ReadsFrom, Presentation: e.Presentation, Watch: e.Watch, Write: e.Write}
+			Untrusted: e.Untrusted, Persistable: *e.Persistable, Completeness: e.Completeness, Subject: e.compiledSubject(), Requires: e.Requires, Disambiguates: e.Disambiguates, Pattern: e.Pattern, ReadsFrom: e.ReadsFrom, Presentation: e.Presentation, ReleasedReads: e.ReleasedReads, Watch: e.Watch, Write: e.Write}
 		for _, col := range t.Columns {
 			if col.Hidden {
 				r.Arguments = append(r.Arguments, col.Name)
@@ -160,6 +160,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 			}
 		}
 	}
+	errs = append(errs, checkReleasedReads(out))
 	return out, errors.Join(errs...)
 }
 
