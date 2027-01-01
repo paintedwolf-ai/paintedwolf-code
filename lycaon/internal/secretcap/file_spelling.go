@@ -11,7 +11,7 @@ import (
 var (
 	errUnquotable      = errors.New("the secret value is not valid text")
 	errSeveralSpelling = errors.New("the file writes one secret in several ways, so an edited review cannot be put back")
-	errHiddenPart      = errors.New("the review hides a part of a secret, so an edited review cannot be put back")
+	errHiddenPart      = errors.New("the edited text holds " + executionRedaction + ", which in this review can stand for a hidden part of a secret, so the edit cannot be put back")
 )
 
 // QuoteForFile is how a structured file states a text that holds a value of
@@ -81,11 +81,7 @@ func (r *Resolution) RestoreReviewed(approved string, shown ...string) (string, 
 			return text, nil
 		}
 	}
-	masks := 0
-	for _, text := range shown {
-		masks = max(masks, strings.Count(text, executionRedaction))
-	}
-	if strings.Count(approved, executionRedaction) > masks {
+	if strings.Contains(approved, executionRedaction) && slices.ContainsFunc(shown, r.masksPart) {
 		return "", errHiddenPart
 	}
 	spellings := r.hiddenSpellings(shown)
@@ -103,6 +99,12 @@ func (r *Resolution) RestoreReviewed(approved string, shown ...string) (string, 
 		}
 	}
 	return r.Substitute(approved)
+}
+
+// masksPart reports a text in whose review the mask stands for a part of a
+// value. In any other review it is ordinary text.
+func (r *Resolution) masksPart(text string) bool {
+	return strings.Count(r.ReferenceEchoes(text), executionRedaction) > strings.Count(text, executionRedaction)
 }
 
 // hiddenSpellings are, by value, the texts that references replaced in shown.
