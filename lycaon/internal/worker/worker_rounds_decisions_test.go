@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -913,7 +912,6 @@ type roundsOutcomeBridgeHarness struct {
 	projected    map[string]int
 	proofs       map[string]int
 	terminals    map[string]int
-	armed        []string
 	failProofFor map[string]error
 }
 
@@ -974,12 +972,6 @@ func (h *roundsOutcomeBridgeHarness) Terminal(_ context.Context, _ string, jobID
 	h.terminals[jobID]++
 }
 
-func (h *roundsOutcomeBridgeHarness) Arm(_ context.Context, _ string, jobID string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.armed = append(h.armed, jobID)
-}
-
 func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 	const fanoutWidth = 4
 	database, q := roundsOpenQueue(t, fanoutWidth)
@@ -987,7 +979,6 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 	bridge := &SessionOutcomeBridge{
 		Workers: harness,
 		Results: harness,
-		Closure: harness,
 	}
 
 	var ran atomic.Int32
@@ -1057,9 +1048,6 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 			t.Fatalf("job[%d] %s terminal notices=%d, want 1", i, id, harness.terminals[id])
 		}
 	}
-	if len(harness.armed) != fanoutWidth {
-		t.Fatalf("armed progress closures = %d, want %d", len(harness.armed), fanoutWidth)
-	}
 
 	// Explicit context.Canceled failure still projects its proof.
 	cancelJobID := roundsEnqueueTask(t, q, api.WorkerTask{Brief: "explicit cancel"})
@@ -1079,11 +1067,6 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *testing.T) {
 	ctx := t.Context()
 	f := roundsNewRoundsFixture(t, 4)
-	var accountedJobs []string
-	f.ops.Accounted = func(_ string, jobIDs []string) {
-		accountedJobs = append(accountedJobs, jobIDs...)
-	}
-
 	f.insertChildSession(t, "rev-atomic-prod-child", "implementer")
 	prod, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: "create-rev-atomic-prod"}, workerrecords.WorkerSpec{
 		Name: "producer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "rev-atomic-prod-child",
@@ -1156,9 +1139,6 @@ func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *te
 		if after := stored(); after != before {
 			t.Fatalf("%s left jobs, rounds, workers, events %v, want %v", crash, after, before)
 		}
-		if len(accountedJobs) != 0 {
-			t.Fatalf("%s reported %v as accounted", crash, accountedJobs)
-		}
 	}
 
 	// Step 1: break off before worker_jobs insert -> rolls back completely.
@@ -1218,9 +1198,6 @@ func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *te
 	deltaJob, ok := f.queue.reads.Get(deltaRounds[0].JobID)
 	if !ok || deltaJob.Status != api.WorkerStatusPending {
 		t.Fatalf("rev-delta job after restart = %+v (ok=%v), want pending", deltaJob, ok)
-	}
-	if !slices.Equal(accountedJobs, []string{"rev-atomic-prod-job"}) {
-		t.Fatalf("accounted jobs = %v, want only the reviewed producer job once", accountedJobs)
 	}
 }
 

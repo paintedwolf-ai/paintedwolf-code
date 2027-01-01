@@ -81,7 +81,7 @@ func (p *rpcProcess) reap() {
 	p.mu.Lock()
 	p.exited = true
 	if p.attempt != nil {
-		// Retirement concerns the process we killed, which may be the relay.
+		// The process that retirement kills may be the relay.
 		status, ok := p.cmd.ProcessState.Sys().(syscall.WaitStatus)
 		retiredIdle := p.phase == "idle_retirement" && ok && status.Signaled() && status.Signal() == os.Kill
 		if p.gpuStarted && !p.canceled && !retiredIdle && (p.phase != "shutdown" || waitErr != nil) {
@@ -90,18 +90,15 @@ func (p *rpcProcess) reap() {
 			p.exitErr = p.attempt.Close()
 		}
 	}
-	if state == nil {
-		p.exitErr = errors.Join(p.exitErr, waitErr)
-	}
 	if p.exitErr != nil || waitErr != nil {
 		revision := ""
 		if p.lease != nil {
 			revision = p.lease.Manifest.Revision
 		}
-		if state != nil && p.attempt != nil && errors.Is(p.exitErr, modelstore.ErrInterruptedMLXRuntime) {
+		if p.attempt != nil && errors.Is(p.exitErr, modelstore.ErrInterruptedMLXRuntime) {
 			go recordCrashIncident(p.cmd.Path, p.cmd.Process.Pid, revision, p.phase, time.Now())
 		}
-		var exit any = waitErr
+		exit := any(waitErr)
 		if state != nil {
 			exit = state.String()
 		}

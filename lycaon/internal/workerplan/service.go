@@ -41,12 +41,6 @@ type HeadSHAReader interface {
 	HeadSHA(ctx context.Context, workspacePath string) (string, error)
 }
 
-// GitDiffReader checks working-tree and base-commit diffs for file criteria.
-type GitDiffReader interface {
-	DiffFromRef(ctx context.Context, projectDir, baseSHA, path string) (bool, error)
-	HasUncommittedDiff(ctx context.Context, projectDir, path string) (bool, error)
-}
-
 // WorkerCheckReader loads terminal checks for one job of a child session.
 type WorkerCheckReader interface {
 	WorkerJobChecks(ctx context.Context, job *api.WorkerTask) (workercompletion.WorkerCompletionProof, error)
@@ -72,7 +66,6 @@ type Deps struct {
 	Runs          RunChecker
 	ActiveRuns    ActiveRunReader
 	HeadSHA       HeadSHAReader
-	GitDiff       GitDiffReader
 	Checks        WorkerCheckReader
 	Jobs          JobStatusReader
 	Security      SecurityGate
@@ -89,7 +82,6 @@ type Service struct {
 	runs          RunChecker
 	activeRuns    ActiveRunReader
 	headSHA       HeadSHAReader
-	gitDiff       GitDiffReader
 	checks        WorkerCheckReader
 	jobs          JobStatusReader
 	security      SecurityGate
@@ -113,7 +105,6 @@ func New(d Deps) (*Service, error) {
 		{"Runs", d.Runs == nil},
 		{"ActiveRuns", d.ActiveRuns == nil},
 		{"HeadSHA", d.HeadSHA == nil},
-		{"GitDiff", d.GitDiff == nil},
 		{"Checks", d.Checks == nil},
 		{"Jobs", d.Jobs == nil},
 		{"Security", d.Security == nil},
@@ -125,7 +116,7 @@ func New(d Deps) (*Service, error) {
 	}
 	return &Service{
 		records: d.Records, plans: d.Plans, approvals: d.Approvals, workflowReady: d.WorkflowReady,
-		runs: d.Runs, activeRuns: d.ActiveRuns, headSHA: d.HeadSHA, gitDiff: d.GitDiff,
+		runs: d.Runs, activeRuns: d.ActiveRuns, headSHA: d.HeadSHA,
 		checks: d.Checks, jobs: d.Jobs, security: d.Security, hostDataDir: d.HostDataDir,
 	}, nil
 }

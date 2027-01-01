@@ -196,12 +196,13 @@ func (p *process) read(stdout io.Reader) {
 	p.kill()
 	// Reaped before done closes, so a waiter on done reads the exit status.
 	state, waitErr := execpkg.WaitPrepared(p.cmd)
+	var ended error
 	if state != nil {
-		p.exitErr = &EngineExitError{Status: state.ExitCode(), Stderr: p.stderr.lines()}
+		ended = &EngineExitError{Status: state.ExitCode(), Stderr: p.stderr.lines()}
 	} else {
-		p.exitErr = errors.Join(errEngineExited, waitErr)
+		ended = fmt.Errorf("%w: %w (stderr %q)", errEngineExited, waitErr, p.stderr.lines())
 	}
-	p.exitErr = errors.Join(p.exitErr, protocolErr, scanner.Err())
+	p.exitErr = errors.Join(ended, protocolErr, scanner.Err())
 	p.reaped()
 	p.startup.release()
 	p.pendingMu.Lock()

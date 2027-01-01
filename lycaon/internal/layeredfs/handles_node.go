@@ -241,7 +241,7 @@ func createPrivateNodeLocked(c *Core, qpath QualifiedPath, flags OpenFlags, crea
 	workDirFD := int(c.backing.workDirFile.Fd())
 	wf, err := createExclusiveBackingFile(workDirFD, workName, workPath, 0o600)
 	if err != nil {
-		return nil, err
+		return nil, c.backing.fileError(err)
 	}
 	_ = wf.Close()
 	markDirtyBackingFileLocked(c, workPath)
@@ -303,5 +303,5 @@ func (c *Core) OpenBackingReader(nodeID NodeID, gen Generation) (io.ReadCloser, 
 	}
 	bName, bPath := node.flags.backingName, node.flags.backingPath
 	c.mu.RUnlock()
-	return openBackingFileRO(int(c.backing.workDirFile.Fd()), bName, bPath)
+	return c.backing.openWorkingFile(openBackingFileRO, bName, bPath)
 }

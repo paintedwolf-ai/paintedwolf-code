@@ -27,8 +27,7 @@ type preparedLifecycle struct {
 	kind            LaunchKind
 	launchMark      sandboxmark.Launch
 	leavesPrograms  bool
-	// delivery is where the relay of a service reports the exit it was told.
-	delivery *os.File
+	exitReport      *os.File // where a relay confirms its service's exit
 }
 
 // leavesPrograms reports LaunchPlan.leavesPrograms of a prepared command.
@@ -208,11 +207,11 @@ func prepareNativeCommand(ctx context.Context, name string, args []string, opts 
 			preparedLifecycles.Delete(cmd)
 			state.mu.Lock()
 			state.closed = true
-			if state.delivery != nil {
-				_ = state.delivery.Close()
-			}
 			untrack := state.untrack
 			state.untrack = nil
+			if state.exitReport != nil {
+				_ = state.exitReport.Close()
+			}
 			state.mu.Unlock()
 			if untrack != nil {
 				untrack()
@@ -272,13 +271,11 @@ func StartPreparedWith(ctx context.Context, cmd *exec.Cmd, start func() error, r
 	if err := confine.ValidateProcessInputs(ctx, cmd); err != nil {
 		return err
 	}
-	if relayedCommand(cmd) && !commandSupervisor(cmd) {
-		write, err := state.reportDelivery(cmd)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = write.Close() }()
+	reported, err := state.reportServiceExit(cmd)
+	if err != nil {
+		return err
 	}
+	defer reported()
 	startErr := start()
 	if cmd.Process == nil {
 		if startErr != nil {
@@ -334,39 +331,43 @@ func RunPrepared(ctx context.Context, cmd *exec.Cmd) error {
 	return err
 }
 
-// reportDelivery gives the relay a pipe after the broker descriptor.
-// Neither the broker nor the target inherits it.
-func (state *preparedLifecycle) reportDelivery(cmd *exec.Cmd) (*os.File, error) {
+// reportServiceExit gives a relayed service's relay the pipe on which it confirms
+// the exit. The returned function closes this process's copy of the relay's end.
+func (state *preparedLifecycle) reportServiceExit(cmd *exec.Cmd) (func(), error) {
+	if !relayedCommand(cmd) || commandSupervisor(cmd) {
+		return func() {}, nil
+	}
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	if state.closed {
 		return nil, fmt.Errorf("prepared launch already released")
 	}
-	if len(cmd.Args) < 3 || len(cmd.ExtraFiles) != len(cmd.Args[2])+1 {
-		return nil, fmt.Errorf("prepared relay descriptor layout changed")
-	}
-	read, write, err := os.Pipe()
+	read, write, err := attachExitReport(cmd)
 	if err != nil {
 		return nil, err
 	}
-	state.delivery = read
-	cmd.ExtraFiles = append(cmd.ExtraFiles, write)
-	return write, nil
+	state.exitReport = read
+	return func() { _ = write.Close() }, nil
 }
 
-// WaitPrepared reaps a service started with StartPrepared. Only a confirmed
-// exit belongs to the program. A relay's own exit is never a service status.
+// WaitPrepared reaps a service started with StartPrepared, before its launch is
+// released. The state is the service's own. It is nil when the launch broker did
+// not confirm an exit: cmd.ProcessState is then only the relay's.
 func WaitPrepared(cmd *exec.Cmd) (*os.ProcessState, error) {
 	err := cmd.Wait()
-	if relayedCommand(cmd) && !commandSupervisor(cmd) {
-		value, ok := preparedLifecycles.Load(cmd)
-		if !ok {
-			return nil, ErrBrokerExitUnknown
-		}
-		state := value.(*preparedLifecycle)
-		if state.delivery == nil || !brokerDelivered(state.delivery, cmd.ProcessState) {
-			return nil, ErrBrokerExitUnknown
-		}
+	if !relayedCommand(cmd) || commandSupervisor(cmd) {
+		return cmd.ProcessState, err
+	}
+	value, ok := preparedLifecycles.Load(cmd)
+	if !ok {
+		return nil, ErrBrokerExitUnknown
+	}
+	state := value.(*preparedLifecycle)
+	state.mu.Lock()
+	report := state.exitReport
+	state.mu.Unlock()
+	if report == nil || !exitConfirmed(report, cmd.ProcessState) {
+		return nil, ErrBrokerExitUnknown
 	}
 	return cmd.ProcessState, err
 }

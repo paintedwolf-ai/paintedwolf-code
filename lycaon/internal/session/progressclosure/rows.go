@@ -31,7 +31,6 @@ type AcknowledgementPreparer struct {
 var (
 	_ recordcommits.Preparer = AcknowledgementPreparer{}
 	_ recordcommits.Service  = (*AcknowledgementRows)(nil)
-	_ recordcommits.Notified = (*AcknowledgementRows)(nil)
 )
 
 // Prepare leaves a row without a worker's result to Validate.
@@ -108,15 +107,6 @@ func (a *AcknowledgementRows) Apply(ctx context.Context, tx *sql.Tx, c recordcom
 		}
 	}
 	return out, nil
-}
-
-// Committed releases the checklist's wait for the accounted results.
-func (a *AcknowledgementRows) Committed(_ context.Context, c recordcommits.Commit, rows []recordcommits.RowResult) {
-	jobs := make([]string, len(rows))
-	for i, row := range rows {
-		jobs[i] = row.JobID
-	}
-	a.Closure.Release(c.SessionID, jobs)
 }
 
 func coordinatorOf(c recordcommits.Commit) workerrecords.Actor {

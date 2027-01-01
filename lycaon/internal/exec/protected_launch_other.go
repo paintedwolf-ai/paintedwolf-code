@@ -3,7 +3,7 @@
 package exec
 
 import (
-	"io"
+	"errors"
 	"os"
 	"os/exec"
 )
@@ -14,4 +14,8 @@ func relayThroughBroker(*exec.Cmd) error { return nil }
 // protected Linux launch uses.
 func relayedCommand(*exec.Cmd) bool { return false }
 
-func brokerDelivered(io.Reader, *os.ProcessState) bool { return false }
+func attachExitReport(*exec.Cmd) (read, write *os.File, err error) {
+	return nil, nil, errors.ErrUnsupported
+}
+
+func exitConfirmed(*os.File, *os.ProcessState) bool { return false }

@@ -3,9 +3,12 @@ package guidancedelivery
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type verdictReading struct {
@@ -20,6 +23,7 @@ func (v verdictReading) ActiveReviewVerdictPending(context.Context, string) (boo
 
 // Queued review guidance is dropped only once the verdict is known to be in.
 func TestReviewGuidanceIsClearedOnlyByAKnownVerdict(t *testing.T) {
+	testutil.FailErr(t, "install anchors", anchorcatalog.InstallFile(filepath.Join("..", "..", "..", "config", "packs", "painted-wolf", "platform", "host", "anchors", "catalog.yaml")))
 	for name, tc := range map[string]struct {
 		reading verdictReading
 		cleared bool

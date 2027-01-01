@@ -7,7 +7,6 @@ import (
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/spawn"
 )
 
 // ExcludedAgent records one unavailable declared agent and the structured
@@ -15,9 +14,7 @@ import (
 type ExcludedAgent struct {
 	Name string
 	// Code is the code that refuses a start of the agent.
-	Code          policycode.Code
-	SurfaceLane   string
-	DeclaredLanes []string
+	Code policycode.Code
 }
 
 // AgentRoster is one turn's agent availability.
@@ -61,8 +58,8 @@ type RosterFacts struct {
 }
 
 // ResolveAgentRoster applies availability filters once per turn. Every filter is
-// a predicate over facts the agent declares — topology role, dispatch lanes, and
-// the tool surface its profile grants — never over agent ids, so pack-installed
+// a predicate over facts the agent declares — topology role and the
+// tool surface its profile grants — never over agent ids, so pack-installed
 // and bundled agents are admitted on the same terms.
 func ResolveAgentRoster(surfaceID string, declared []string, rootCount int, repoKnownEmpty, webSearchEnabled bool) AgentRoster {
 	facts := RosterFacts{
@@ -91,14 +88,6 @@ func excludeAgent(name string, facts RosterFacts) (ExcludedAgent, bool) {
 	if !agentdef.IsWorker(name) {
 		return ExcludedAgent{Name: name, Code: policycode.NotAWorker}, true
 	}
-	if lane, gated := spawn.LaneForSurface(facts.SurfaceID); gated && !agentdef.ServesLane(name, lane) {
-		return ExcludedAgent{
-			Name:          name,
-			Code:          policycode.AgentLaneMismatch,
-			SurfaceLane:   lane,
-			DeclaredLanes: agentdef.LanesFor(name),
-		}, true
-	}
 	if facts.RootCount == 0 && !prompts.AgentRunsWithoutWorkspace(name) {
 		return ExcludedAgent{Name: name, Code: policycode.WorkerWorkspaceRequired}, true
 	}
@@ -119,10 +108,8 @@ func ExcludedAgentRows(excluded []ExcludedAgent) []map[string]any {
 	rows := make([]map[string]any, len(excluded))
 	for i, ex := range excluded {
 		rows[i] = map[string]any{
-			"name":           ex.Name,
-			"code":           ex.Code.String(),
-			"surface_lane":   ex.SurfaceLane,
-			"declared_lanes": ex.DeclaredLanes,
+			"name": ex.Name,
+			"code": ex.Code.String(),
 		}
 	}
 	return rows
