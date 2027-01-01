@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
@@ -376,7 +377,7 @@ type overlayDispositionHarness struct {
 	records   *workerrecords.Store
 	decisions sessiondecisions.Store
 	ops       *workerops.Service
-	reg       *tools.DefaultRegistry
+	rowHost   RowHost
 	coord     workerrecords.Actor
 }
 
@@ -397,10 +398,7 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
 	f.merge.Names = records
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "RegisterWorkerTools", RegisterWorkerTools(reg, WorkerToolDeps{
-		Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Queue.reads, Plan: plantest.New(t, plantest.Deps(records)), ComposePrompt: testComposePrompt,
-	}))
+	rounds := &NextRounds{Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Queue.reads, Plan: plantest.New(t, plantest.Deps(records)), ComposePrompt: testComposePrompt}
 	mgr := workspace.NewManager(filepath.Join(f.dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	f.svcs.Queue.Branches.SetWorkerWorkspaceManager(mgr)
 	coord, err := mgr.CheckpointCoordinator()
@@ -412,7 +410,7 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 		records:           records,
 		decisions:         decisions,
 		ops:               ops,
-		reg:               reg,
+		rowHost:           RowHost{DB: f.sqlDB, Rounds: rounds, Queue: f.svcs.Queue},
 		coord:             workerrecords.Actor{SessionID: f.parent, Role: workerrecords.RoleCoordinator, PrincipalID: f.parent},
 	}
 }
@@ -504,21 +502,15 @@ func (h *overlayDispositionHarness) decide(t *testing.T, relation recordrelation
 	}, relation, values)
 }
 
-func (h *overlayDispositionHarness) runTool(t *testing.T, toolName, callID string, args map[string]any) (string, error) {
+func (h *overlayDispositionHarness) instruct(t *testing.T, callID string, args map[string]any) (recordcommits.RowResult, error) {
 	t.Helper()
-	var roster tools.TurnWorkerRoster
-	if toolName == InstructWorkerTool && h.ops != nil {
-		actor := workerrecords.Actor{SessionID: h.parent, Role: workerrecords.RoleCoordinator, PrincipalID: h.parent}
-		aff, err := h.ops.Reader.SessionAffordances(t.Context(), actor, time.Time{})
-		testutil.FailErr(t, "observe worker roster", err)
-		roster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
-	}
-	return h.reg.Run(t.Context(), toolName, args, tools.ToolContext{
+	aff, err := h.ops.Reader.SessionAffordances(t.Context(), h.coord)
+	testutil.FailErr(t, "observe worker roster", err)
+	return h.rowHost.Write(t, InstructRow, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: h.parent, ProjectID: testdbseed.DefaultProjectID, ToolCallID: callID},
 		Source:   tools.InvocationSource{ActiveRootID: h.rootID, Roots: []projectroot.RootRef{{ID: h.rootID, Path: h.primary, IsPrimary: true}}},
-		Turn:     tools.InvocationTurn{TurnWorkerRoster: roster},
-		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-	})
+		Turn:     tools.InvocationTurn{TurnWorkerRoster: tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}},
+	}, args)
 }
 
 // Drive results to landed, rejected, and shelved through the coordinator's rows
@@ -614,12 +606,12 @@ func TestDispositionsLandedRejectedShelvedAndRefusals(t *testing.T) {
 
 	// 6. Starting a later round on the shelved worker ends the shelved state and transitions it to working;
 	// while that later round is active, RejectOverlay on the earlier round hits OVERLAY_REJECT_WORKER_WORKING.
-	instructOut, err := h.runTool(t, InstructWorkerTool, "call-shelve-next", map[string]any{
-		"worker": "w-shelve", "instructions": "continue with revised approach", "agent_type": "implementer",
+	instructed, err := h.instruct(t, "call-shelve-next", map[string]any{
+		"worker_id": "w-shelve", "text": "continue with revised approach", "agent_type": "implementer",
 	})
-	testutil.FailErr(t, "instruct_worker after shelve", err)
-	if !strings.Contains(instructOut, `"outcome":"started"`) {
-		t.Fatalf("instruct after shelve = %s", instructOut)
+	testutil.FailErr(t, "instruct after shelve", err)
+	if instructed.Outcome != workerStarted {
+		t.Fatalf("instruct after shelve = %+v", instructed)
 	}
 	_, err = h.merge.RejectOverlay(ctx, h.parent, "overlay-shelve", "cannot reject while working")
 	overlayRequireRejectCode(t, err, policycode.OverlayRejectWorkerWorking.String())
