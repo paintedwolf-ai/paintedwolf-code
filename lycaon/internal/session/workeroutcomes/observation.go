@@ -18,7 +18,7 @@ type StateReader struct {
 	Decisions interface {
 		Get(context.Context, string) (api.WorkerDecisionRequest, bool, error)
 	}
-	Readiness    func(context.Context, workerrecords.Actor, string) (workerstate.RecoveryCause, error)
+	Readiness    WorkerReadiness
 	ApprovalWait func(context.Context, string) (bool, error)
 }
 

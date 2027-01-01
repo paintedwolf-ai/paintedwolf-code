@@ -2169,9 +2169,6 @@ host_facts:
  - name: paintedwolf.cwd
    type: string
    diagnostic: true
- - name: paintedwolf.declared
-   type: string
-   diagnostic: true
  - name: paintedwolf.dest
    type: string
    diagnostic: true
@@ -2355,9 +2352,6 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.max_in_flight
-   type: string
-   diagnostic: true
- - name: paintedwolf.max_len
    type: string
    diagnostic: true
  - name: paintedwolf.max_rows
@@ -2806,10 +2800,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.unused_fields
    type: string
-   diagnostic: true
- - name: paintedwolf.unseen_rounds
-   type: int
-   observation: Earlier rounds of a worker whose new round starts in a new chat; zero when the worker keeps its chat.
    diagnostic: true
  - name: paintedwolf.user_guidance
    type: string

@@ -92,7 +92,7 @@ func TestBoardSummaryCoversOnlyTheSelectedChanges(t *testing.T) {
 	if got := read("result-first", 1); got == nil || got.Directories != 1 || got.Files != 0 {
 		t.Errorf("first job has a stored directory summary, got %+v", got)
 	}
-	digests.Forget("first")
+	digests.ForgetChanged("first")
 	if got := read("result-first", 1); got != nil {
 		t.Errorf("summary invented after cache eviction: %+v", got)
 	}

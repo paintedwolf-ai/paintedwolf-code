@@ -328,7 +328,7 @@ func (l *Waits) SessionSleepingOnProcess(sessionID, handle string) bool {
 		return false
 	}
 	if conditions := l.sleep.activeConditions(sessionID); len(conditions) > 0 {
-		return conditionsMatchHandle(conditions, WaitTriggerProcessDone, handle)
+		return processConditionsMatch(conditions, handle)
 	}
 	triggers := l.Triggers(sessionID)
 	if !waitSubscribesProcessDone(triggers) {

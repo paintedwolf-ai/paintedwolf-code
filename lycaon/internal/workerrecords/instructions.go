@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 
@@ -91,6 +92,18 @@ func normalizeCharter(c api.WorkerTaskCharter) (api.WorkerTaskCharter, error) {
 	return c, nil
 }
 
+// charterFields are the stored charter's members and the kind of each.
+var charterFields = func() map[string]reflect.Kind {
+	fields := make(map[string]reflect.Kind)
+	t := reflect.TypeFor[api.WorkerTaskCharter]()
+	for i := range t.NumField() {
+		f := t.Field(i)
+		key, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		fields[key] = f.Type.Kind()
+	}
+	return fields
+}()
+
 func decodeCharter(raw string) (api.WorkerTaskCharter, error) {
 	var c api.WorkerTaskCharter
 	if raw == "" || strings.TrimSpace(raw) == "null" {
@@ -101,13 +114,7 @@ func decodeCharter(raw string) (api.WorkerTaskCharter, error) {
 	if err := json.Unmarshal([]byte(raw), &c); err != nil {
 		return api.WorkerTaskCharter{}, err
 	}
-	fields := make(map[string]reflect.Kind)
-	t := reflect.TypeFor[api.WorkerTaskCharter]()
-	for i := range t.NumField() {
-		f := t.Field(i)
-		key, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		fields[key] = f.Type.Kind()
-	}
+	fields := maps.Clone(charterFields)
 	dec := json.NewDecoder(strings.NewReader(raw))
 	if _, err := dec.Token(); err != nil {
 		return api.WorkerTaskCharter{}, err

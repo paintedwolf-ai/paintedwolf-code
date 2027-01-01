@@ -105,7 +105,7 @@ func (g *RuleApprovalGate) factsForAction(
 			}
 		}
 	}
-	facts.UnreadStart = unreadStart(slices.Concat(layers.Device, layers.Project), action.Invocation)
+	facts.UnreadStart = unreadStart(layers, action.Invocation)
 	facts.File = g.declaredFileTarget(cfg, action)
 	if tool := strings.TrimSpace(action.Invocation.Tool); ingestion.IsMCPToolName(tool) {
 		facts.MCP = &gate.MCPCall{Tool: tool}

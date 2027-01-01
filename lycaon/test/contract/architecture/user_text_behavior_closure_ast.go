@@ -55,6 +55,10 @@ var coordinatorOccurrenceGates = map[string]bool{
 	"worker_result":          true,
 	"decision_pending":       true,
 	"progress_closure_armed": true,
+	// What a notice of ended commands says of them together.
+	"commands_finished":    true,
+	"commands_interrupted": true,
+	"commands_omitted":     true,
 	// Worker-finished kick render facts supplied by kick/render.go.
 	"can_resume_wait":       true,
 	"suppress_group_action": true,
