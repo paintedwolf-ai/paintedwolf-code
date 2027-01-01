@@ -420,7 +420,7 @@ func TestGzipAndGunzipSymlinks(t *testing.T) {
 		},
 	} {
 		t.Run(op.name, func(t *testing.T) {
-			for _, kind := range []string{"inside_project", "outside_unapproved", "outside_approved", "dangling"} {
+			for _, kind := range []string{"inside_project", "outside_project", "dangling"} {
 				for _, force := range []bool{false, true} {
 					sub := kind + "_no_force"
 					if force {
@@ -435,13 +435,11 @@ func TestGzipAndGunzipSymlinks(t *testing.T) {
 						case "inside_project":
 							targetAbs = h.path("target.data")
 							testutil.FailErr(t, "seed inside target", os.WriteFile(targetAbs, op.seed(t, []byte("linked\n")), 0o644))
-						case "outside_unapproved", "outside_approved":
+						case "outside_project":
 							outsideDir := t.TempDir()
 							targetAbs = filepath.Join(outsideDir, "outside.data")
 							testutil.FailErr(t, "seed outside target", os.WriteFile(targetAbs, op.seed(t, []byte("linked\n")), 0o644))
-							if kind == "outside_approved" {
-								h.tc.Files.ApprovedFileAccess = append(h.tc.Files.ApprovedFileAccess, pathgrant.Path{Path: outsideDir, Access: pathgrant.AccessRead, Tree: true})
-							}
+							h.tc.Files.ApprovedFileAccess = append(h.tc.Files.ApprovedFileAccess, pathgrant.Path{Path: outsideDir, Access: pathgrant.AccessRead, Tree: true})
 						case "dangling":
 							targetAbs = h.path("missing.data")
 						}
@@ -454,9 +452,9 @@ func TestGzipAndGunzipSymlinks(t *testing.T) {
 						args = append(args, op.linkName, op.otherName)
 						r := h.run("", args...)
 
-						// A link out of the project is followed under -f only once a person
-						// approved reading the place it leads to.
-						if force && kind == "outside_unapproved" {
+						// A symlink inside the project pointing outside the project is refused at the
+						// read boundary even under -f (never silently crossing root scope).
+						if force && kind == "outside_project" {
 							if r.err == nil || r.result.Status == 0 {
 								t.Fatalf("%v succeeded unexpectedly for %s", args, sub)
 							}
