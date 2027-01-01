@@ -222,8 +222,8 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 		rejectinventory.DecisionIdentity(capabilityrequest.StringList),
 		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/capabilityrequest.parseSocketPaths", Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments), Branch: "if =="})
 	parse("empty socket name", map[string]any{"socket_paths": []string{" "}}, policycode.SandboxSocketPathInvalid.String(),
-		rejectinventory.DecisionIdentity(strings.TrimSpace),
-		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/capabilityrequest.parseSocketPaths", Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments)})
+		"param github.com/lycaon/lycaon/internal/capabilityrequest.parseSocketPath.raw",
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/capabilityrequest.parseSocketPath", Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments)})
 	parse("disabled direct network", map[string]any{"direct_ip": false}, policycode.SandboxDirectIpRequestInvalid.String(),
 		"param github.com/lycaon/lycaon/internal/capabilityrequest.parseDirectIP.raw",
 		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/capabilityrequest.parseDirectIP", Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments), Branch: "case bool"})

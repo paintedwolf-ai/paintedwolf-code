@@ -466,6 +466,13 @@ func parseHostResourceIDs(raw any) ([]string, *toolrejection.ToolReject) {
 	return ids, nil
 }
 
+func parseSocketPath(raw any) (string, *toolrejection.ToolReject) {
+	if problem := pathProblem(raw); problem != "" {
+		return "", toolrejection.RejectInvalidArguments(policycode.SandboxSocketPathInvalid, pathProblemFacts("socket_paths", raw, problem))
+	}
+	return strings.TrimSpace(raw.(string)), nil
+}
+
 func parseSocketPaths(pathsRaw any) ([]string, *toolrejection.ToolReject) {
 	paths, err := StringList(pathsRaw)
 	if err != nil {
@@ -487,10 +494,10 @@ func parseSocketPaths(pathsRaw any) ([]string, *toolrejection.ToolReject) {
 	seen := map[string]struct{}{}
 	out := make([]string, 0, len(paths))
 	for _, p := range paths {
-		if problem := pathProblem(p); problem != "" {
-			return nil, toolrejection.RejectInvalidArguments(policycode.SandboxSocketPathInvalid, pathProblemFacts("socket_paths", p, problem))
+		p, reject := parseSocketPath(p)
+		if reject != nil {
+			return nil, reject
 		}
-		p = strings.TrimSpace(p)
 		if _, dup := seen[p]; dup {
 			continue
 		}
