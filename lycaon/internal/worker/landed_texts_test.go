@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -28,7 +29,7 @@ func TestLandingStatesTheSyntaxOfWhatItLands(t *testing.T) {
 		Source:   tools.InvocationSource{ActiveRootID: h.rootID, Roots: []projectroot.RootRef{{ID: h.rootID, Path: h.primary, IsPrimary: true}}},
 		Effects:  tools.InvocationEffects{Out: out},
 	}
-	_, err := h.reg.Run(t.Context(), "promote_overlay", map[string]any{"overlay_id": handle}, tc)
+	_, err := decideByRow(t, h.sqlDB, h.merge, h.ops, tc, recordrelations.Landings, map[string]any{"overlay_id": handle})
 	testutil.FailErr(t, "land", err)
 	for name, want := range edits {
 		got, err := os.ReadFile(filepath.Join(h.primary, name))
