@@ -314,7 +314,7 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 	b.WriteString("}\n\n// OutcomeNoticesUnknown is told when the outcomes of written records cannot be read.\n")
 	fmt.Fprintf(&b, "const OutcomeNoticesUnknown = %q\n\n", catalog.OutcomeNoticesUnknown)
 	fmt.Fprintf(&b, "// RowCounts is what a result says of the rows that a call wrote.\nvar RowCounts = RowCountText{Changed: %q, Same: %q}\n\n", catalog.RowCounts.Changed, catalog.RowCounts.Same)
-	fmt.Fprintf(&b, "// UnmatchedRows is what a result says of a statement that wrote no row.\nvar UnmatchedRows = UnmatchedText{Change: %q, Add: %q}\n\n", catalog.Unmatched.Change, catalog.Unmatched.Add)
+	fmt.Fprintf(&b, "// UnmatchedRows is what a result says of a statement that wrote no row.\nvar UnmatchedRows = UnmatchedText{Change: %q, Add: %q, Rows: %q}\n\n", catalog.Unmatched.Change, catalog.Unmatched.Add, catalog.Unmatched.Rows)
 	b.WriteString("var compiled = []Relation{\n")
 	for _, r := range relations {
 		reads, pattern, watchSuffix := "", "", ""

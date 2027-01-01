@@ -10,4 +10,6 @@ type RowCountText struct {
 type UnmatchedText struct {
 	Change string `yaml:"change"`
 	Add    string `yaml:"add"`
+	// Rows follows Change where the rows there are can be named.
+	Rows string `yaml:"rows"`
 }

@@ -117,10 +117,10 @@ func TestTurnStateCarriesCurrentProgressSnapshot(t *testing.T) {
 		Offered:   (plans["implement_investigate"]).ImmediateNames(),
 	})
 	testutil.FailErr(t, "NewReader implement_investigate", err)
-	snapshot := `{"rows":[{"id":"p1","state":"pending","label":"Deliver"}],"summary":{"pending":1,"done":0,"na":0,"optional":0},"unaccounted_results":[{"handle":"res-worker-1","worker":"worker-one","status":"done","summary":"completed"}]}`
-	block, err := inject.RenderTurnStateBlock(t.Context(), renderer, "snapshot", inject.TurnStateInjectInput{ProgressSnapshot: snapshot, Reader: withProgress})
+	snapshot := `{"rows":[{"id":4,"state":"pending","label":"Deliver"}],"summary":{"pending":1,"done":0,"na":0,"optional":0},"unaccounted_results":[{"handle":"res-worker-1","worker":"worker-one","status":"done","summary":"completed"}]}`
+	block, err := inject.RenderTurnStateBlock(t.Context(), renderer, "snapshot", inject.TurnStateInjectInput{ProgressSnapshot: snapshot, OpenPlanItem: 4, Reader: withProgress})
 	testutil.FailErr(t, "render current progress", err)
-	for _, value := range []string{"p1", "res-worker-1", "worker-one", "Deliver"} {
+	for _, value := range []string{"WHERE id = 4", "res-worker-1", "worker-one", "Deliver"} {
 		if !strings.Contains(block, value) {
 			t.Fatalf("snapshot omitted %q: %s", value, block)
 		}

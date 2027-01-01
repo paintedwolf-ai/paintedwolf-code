@@ -109,6 +109,15 @@ func (b *serveBuilder) bindRecordWrites(decided *worker.ResultDecisionRows) erro
 			recordrelations.Plan:       b.boards.Progress.MintItem,
 			recordrelations.PlanChecks: b.boards.Progress.MintCheck,
 		},
+		Existing: map[recordrelations.Name]func(context.Context, string) (string, error){
+			recordrelations.Plan: func(ctx context.Context, sessionID string) (string, error) {
+				snapshot, err := b.boards.Progress.Snapshot(ctx, sessionID)
+				if err != nil {
+					return "", err
+				}
+				return planrows.NameItems(snapshot.Rows, true)
+			},
+		},
 	}
 	for _, w := range writers {
 		name, err := recordrelations.WriteService(w.relation)
