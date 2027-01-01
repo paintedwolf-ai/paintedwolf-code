@@ -19,6 +19,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/reporting"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerplan"
+	"github.com/lycaon/lycaon/internal/workflow/draftrows"
 	"github.com/lycaon/lycaon/internal/workflow/runrows"
 )
 
@@ -36,6 +38,9 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 	closure := b.sessions.Manager.Coordinator.ProgressClosure
 	reservations := call.NewReservationRows(b.boards.Calls, b.events.Agents)
 	runs := b.workflows.Manager
+	compositions := &draftrows.Compositions{Composer: b.workflows.Composer, Drafts: b.workflows.Drafts}
+	saves := &draftrows.Saves{Persister: b.workflows.Persister, Drafts: b.workflows.Drafts}
+	proposals := &draftrows.Proposals{Resolver: &runs.Resolver, Scaffold: runs.Blueprints.Scaffold}
 	writers := []recordWriter{
 		{relation: recordrelations.Workers, service: workers, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return worker.WorkerRowPreparer{Rows: workers, Tool: tc}
@@ -49,6 +54,18 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 		}},
 		{relation: recordrelations.FanoutLegs, service: &runrows.Service{Fanout: runs.Fanout, Phases: runs.Phases, Verdicts: runs.Verdicts}, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return runrows.Preparer{Runs: runs.Store.Runs, Ask: tc.Source.AskMode}
+		}},
+		{relation: recordrelations.WorkflowCompositions, service: compositions, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return compositions.Preparer(tc.ActiveRootPath())
+		}},
+		{relation: recordrelations.WorkflowSaves, service: saves, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return saves.Preparer(tc.ActiveRootPath())
+		}},
+		{relation: recordrelations.WorkflowProposals, service: proposals, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return proposals.Preparer(tc.ActiveRootPath())
+		}},
+		{relation: recordrelations.BlueprintPlans, service: &workerplan.Blueprints{Plan: b.workerRuntime.Plan}, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return workerplan.BlueprintPreparer{Plan: b.workerRuntime.Plan, ProjectID: tc.Identity.ProjectID, WorkspacePath: tc.ActiveRootPath()}
 		}},
 		{relation: recordrelations.SharedFindings, service: &findings.RowService{Store: b.boards.Findings}, preparer: b.findingRowPreparer},
 	}

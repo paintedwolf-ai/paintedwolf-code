@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/repoinfo"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workercontext"
 	"github.com/lycaon/lycaon/internal/workerplan"
@@ -100,11 +99,6 @@ func (r *Runtime) SandboxSettler() workspace.SandboxSettler {
 		return nil
 	}
 	return r.Workspace.PrepareFolderRelease
-}
-
-// RegisterPlanTools registers coordinator blueprint planning tools.
-func (r *Runtime) RegisterPlanTools(reg *tools.DefaultRegistry) error {
-	return workerplan.RegisterPlanFromBlueprintTool(reg, r.Plan)
 }
 
 // RecoverWorkerViews runs once at engine startup, before the poller can claim. Collection runs

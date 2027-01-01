@@ -2151,6 +2151,9 @@ host_facts:
  - name: paintedwolf.turn_surface
    type: string
    diagnostic: true
+ - name: paintedwolf.composition_problems
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.workflow_allowed_agents
    type: list<string>
    diagnostic: true
@@ -3206,10 +3209,6 @@ host_facts:
  - name: paintedwolf.later_round_unsettled
    type: bool
    observation: True when a later round of the worker has not settled.
-   diagnostic: true
- - name: paintedwolf.proposal_not_stored
-   type: bool
-   observation: True when the host could not store the workflow proposal that this call made.
    diagnostic: true
  - name: paintedwolf.promotion_in_flight
    type: bool

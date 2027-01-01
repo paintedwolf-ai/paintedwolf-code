@@ -297,22 +297,24 @@ func (s *Service) Apply(ctx context.Context, tx *sql.Tx, c recordcommits.Commit,
 	if decided == nil {
 		return nil, errors.New("workflow row was applied without a decision")
 	}
-	var facts any
 	var outcome string
 	var err error
+	// named is what the outcome names for each row: the leg's work, or the phase.
+	named := make([]string, len(requests))
 	switch {
 	case decided.plan != nil:
 		outcome, err = "planned", decided.plan.CommitTx(ctx, tx)
+		for i := range min(len(named), len(decided.plan.Plan.Legs)) {
+			named[i] = decided.plan.Plan.Legs[i].ID
+		}
 	case decided.exit != nil:
 		outcome, err = "left", decided.exit.CommitTx(ctx, tx)
 		if decided.exit.AlreadyAdvanced {
 			outcome = "already_left"
 		}
-		facts = map[string]string{"from_phase": decided.exit.From, "phase": decided.exit.Run.CurrentPhase}
+		named[0] = decided.exit.Run.CurrentPhase
 	default:
-		if err = decided.verdict.CommitTx(ctx, tx); err == nil {
-			facts, err = decided.verdict.Result()
-		}
+		err = decided.verdict.CommitTx(ctx, tx)
 		outcome = "continues"
 		if decided.verdict.Outcome.Terminal {
 			outcome = "accepted"
@@ -324,14 +326,10 @@ func (s *Service) Apply(ctx context.Context, tx *sql.Tx, c recordcommits.Commit,
 	if err != nil {
 		return nil, rowRefusal(requests[0], err)
 	}
-	raw, err := json.Marshal(facts)
-	if err != nil {
-		return nil, fmt.Errorf("encode workflow row outcome: %w", err)
-	}
 	s.markApplied(decided)
 	out := make([]recordcommits.RowResult, len(requests))
 	for i, r := range requests {
-		out[i] = recordcommits.RowResult{RowID: rowID(r), Changed: true, Outcome: outcome, Facts: raw}
+		out[i] = recordcommits.RowResult{RowID: rowID(r), Changed: true, Outcome: outcome, Other: named[i]}
 	}
 	return out, nil
 }
