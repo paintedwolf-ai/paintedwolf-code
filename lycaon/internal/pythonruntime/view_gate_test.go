@@ -23,7 +23,7 @@ func TestViewGateOneWayAndControlBridge(t *testing.T) {
 	activatedCount := 0
 	gate.OnActivate(func() { activatedCount++ })
 
-	bridge := newControlBridgeFS(gate, nil, nil)
+	bridge := newControlBridgeFS(gate, nil, nil, nil)
 
 	// Stat and directory open/readdir must not activate.
 	if st, errno := bridge.Stat(GuestActivateFile); errno != 0 || st.Mode != 0o400 {

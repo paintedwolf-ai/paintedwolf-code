@@ -442,7 +442,7 @@ func TestViewGateAndControlBridgeEdgeContracts(t *testing.T) {
 	stoppedGate := NewViewGate()
 	latch := NewStopLatch(nil)
 	latch.Trigger(TerminalStop{Code: policycode.PythonCancelled, Reason: "timed out"})
-	stoppedBridge := newControlBridgeFS(stoppedGate, nil, latch)
+	stoppedBridge := newControlBridgeFS(stoppedGate, nil, nil, latch)
 	if _, errno := stoppedBridge.OpenFile(GuestActivateFile, experimentalsys.O_RDONLY, 0); errno != experimentalsys.EACCES {
 		t.Fatalf("stopped control bridge OpenFile: got %v, want EACCES", errno)
 	}
@@ -451,7 +451,7 @@ func TestViewGateAndControlBridgeEdgeContracts(t *testing.T) {
 	}
 
 	bridgeGate := NewViewGate()
-	bridge := newControlBridgeFS(bridgeGate, nil, nil)
+	bridge := newControlBridgeFS(bridgeGate, nil, nil, nil)
 	if _, errno := bridge.OpenFile("bad\x00", experimentalsys.O_RDONLY, 0); errno != experimentalsys.EINVAL {
 		t.Fatalf("control bridge null byte: got %v, want EINVAL", errno)
 	}

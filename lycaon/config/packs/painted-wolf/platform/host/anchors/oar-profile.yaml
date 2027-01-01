@@ -1311,6 +1311,13 @@ host_facts:
    type: bool
    diagnostic: true
    observation: True when at least one refused outside path exceeded the retained path length and was withheld from the display.
+ - name: paintedwolf.python_outside_looks
+   type: int
+   observation: Number of distinct outside paths, up to eight, that the submitted Python code itself looked for and was told are absent. Looks by libraries are not counted.
+ - name: paintedwolf.python_outside_looks_display
+   type: string
+   diagnostic: true
+   observation: Bounded, screened, quoted and control-escaped display of those paths within 128 UTF-8 bytes, or empty when none can be shown.
  - name: paintedwolf.python_folders_display
    type: string
    diagnostic: true

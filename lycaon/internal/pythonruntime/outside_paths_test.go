@@ -154,6 +154,32 @@ func TestRefusingRootFSPreAndPostActivation(t *testing.T) {
 	}
 }
 
+// Only the path that was just looked for outside counts as the submitted
+// code's own look, and a look is no refusal.
+func TestOwnLookIsTheLastOutsideLook(t *testing.T) {
+	t.Parallel()
+
+	gate := NewViewGate()
+	rec := NewOutsidePathRecorder(gate)
+	root := newRefusingRootFS(rec)
+	bridge := newControlBridgeFS(gate, rec, nil, nil)
+	own := func(p string) { _, _ = bridge.Stat(guestLookedDir + p) }
+
+	_, _ = root.Stat("opt/early")
+	own("/opt/early")
+	gate.Activate()
+	_, _ = root.Stat("opt/library")
+	_, _ = root.Lstat("opt/own")
+	own("/opt/library")
+	own("/opt/own")
+	own("/opt/own")
+
+	got := rec.Summary()
+	if got == nil || got.Attempts != 0 || len(got.Samples) != 0 || len(got.Looked) != 1 || got.Looked[0].Path != "/opt/own" {
+		t.Fatalf("summary = %+v, want the one look of the submitted code", got)
+	}
+}
+
 func TestOutsidePathSummaryMergeAndSaturation(t *testing.T) {
 	t.Parallel()
 

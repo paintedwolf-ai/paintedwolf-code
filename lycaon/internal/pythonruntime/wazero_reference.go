@@ -718,7 +718,7 @@ func (r *WazeroRuntime) buildModuleConfig(
 	httpBridgeFS := inv.ExtraSysMounts[GuestControlBridgeMount]
 	if gate != nil || httpBridgeFS != nil {
 		if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
-			fsCfg = sysCfg.WithSysFSMount(newControlBridgeFS(gate, httpBridgeFS, latch), GuestControlBridgeMount)
+			fsCfg = sysCfg.WithSysFSMount(newControlBridgeFS(gate, outsideRecorder, httpBridgeFS, latch), GuestControlBridgeMount)
 		}
 	}
 	if len(inv.ExtraSysMounts) > 0 {

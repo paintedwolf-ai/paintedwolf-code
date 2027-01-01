@@ -661,7 +661,7 @@ func (r *NativeEngineRuntime) buildPreopens(
 	if gate != nil || httpBridgeFS != nil {
 		out = append(out, nativePreopen{
 			guestPath: GuestControlBridgeMount,
-			fs:        newControlBridgeFS(gate, httpBridgeFS, latch),
+			fs:        newControlBridgeFS(gate, outsideRecorder, httpBridgeFS, latch),
 		})
 	}
 	if len(inv.ExtraSysMounts) > 0 {
