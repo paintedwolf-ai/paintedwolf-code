@@ -111,26 +111,69 @@ func checkQueryRows(query *QueryAST, value bool, around map[string]RelationSpec,
 }
 
 // firstRowIsCertain reports whether the first row of a query has the same values
-// however SQLite reads the tables. A LIMIT says that the query means one of its rows.
+// however SQLite reads the tables.
 func firstRowIsCertain(query *QueryAST, specs map[string]RelationSpec) bool {
-	if query.Limit != nil {
-		return true
-	}
 	if len(query.Branches) > 1 {
 		return false
 	}
 	br := query.Branches[0]
 	scope, fixed := fixedColumns(br, specs)
-	if !br.grouped() && scope.ordersEveryRow(orderColumns(br.OrderBy)) {
+	columns, items := resultOrder(br)
+	ordered := map[ColumnRef]bool{}
+	scope.know(ordered, columns)
+	total := scope.identified(ordered)
+	if br.grouped() {
+		total = len(br.GroupExprs) == 0 && !slices.ContainsFunc(br.GroupBy, func(c ColumnRef) bool { return !ordered[scope.resolve(c)] })
+	}
+	if total {
 		return true
 	}
-	return !slices.ContainsFunc(br.Columns, func(item SelectItem) bool { return item.Star || !isFixed(item.Expr, scope, fixed) })
+	for i, item := range br.Columns {
+		c, column := item.Expr.(ColumnRef)
+		if item.Star || !items[i] && !isFixed(item.Expr, scope, fixed) && !(column && ordered[scope.resolve(c)]) {
+			return false
+		}
+	}
+	return true
 }
 
-// hasOneRow reports whether a query never returns more than one row.
+// resultOrder returns the table columns and the result columns that ORDER BY names.
+// A name without a table means a result column before one of a table.
+func resultOrder(br *SelectBranch) ([]ColumnRef, map[int]bool) {
+	var columns []ColumnRef
+	items := map[int]bool{}
+	for _, by := range br.OrderBy {
+		at := -1
+		switch e := by.Expr.(type) {
+		case ColumnRef:
+			at = slices.IndexFunc(br.Columns, func(item SelectItem) bool {
+				return e.Table == "" && item.Alias != "" && strings.EqualFold(item.Alias, e.Column)
+			})
+			if at < 0 {
+				columns = append(columns, e)
+			}
+		case LiteralExpr:
+			if e.Value.Type == ParamInteger {
+				at = int(e.Value.Int64) - 1
+			}
+		}
+		if at >= 0 && at < len(br.Columns) {
+			items[at] = true
+			if c, ok := br.Columns[at].Expr.(ColumnRef); ok {
+				columns = append(columns, c)
+			}
+		}
+	}
+	return columns, items
+}
+
+// hasOneRow reports whether a query returns one certain row at most.
 func hasOneRow(query *QueryAST, specs map[string]RelationSpec) bool {
-	if n, ok := query.Limit.(LiteralExpr); ok && n.Value.Type == ParamInteger && (n.Value.Int64 == 0 || n.Value.Int64 == 1) {
-		return true
+	if n, ok := query.Limit.(LiteralExpr); ok && n.Value.Type == ParamInteger {
+		// Which row a LIMIT 1 lets through must not depend on the reading order.
+		if n.Value.Int64 == 0 || n.Value.Int64 == 1 && firstRowIsCertain(query, specs) {
+			return true
+		}
 	}
 	if len(query.Branches) > 1 {
 		return false
