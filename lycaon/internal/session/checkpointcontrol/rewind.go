@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
@@ -280,11 +281,7 @@ func (m *Rewinds) resolveRewindOperations(ctx context.Context, operations []stor
 	if len(operations) > 0 && strings.TrimSpace(m.captures.dataDir) == "" {
 		return fmt.Errorf("recover rewinds: %w", ErrCheckpointRootUnset)
 	}
-	var recoveryErr error
-	for _, op := range operations {
-		recoveryErr = errors.Join(recoveryErr, m.resolveOneRewindOperation(ctx, op))
-	}
-	return recoveryErr
+	return bootrecovery.Each(ctx, "rewind", operations, func(op store.RewindOperation) string { return op.ID }, m.resolveOneRewindOperation)
 }
 
 // Applied files recover forward; earlier phases roll back.

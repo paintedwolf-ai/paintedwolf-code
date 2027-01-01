@@ -2,11 +2,13 @@ package loopwake
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -67,14 +69,16 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 	if err != nil {
 		return err
 	}
+	var watchErr error
 	if watchStore := loop.WatchStore(); watchStore != nil {
-		if err := watchStore.Recover(ctx); err != nil {
-			return err
+		watchErr = watchStore.Recover(ctx)
+		if _, fault := bootrecovery.SplitItems(watchErr); fault != nil {
+			return watchErr
 		}
 	}
 	leases, err := store.Active(ctx)
 	if err != nil {
-		return err
+		return errors.Join(watchErr, err)
 	}
 	for _, lease := range leases {
 		if program, parked := lease.Program(); parked {
@@ -95,9 +99,6 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 		outcome, recErr := reconcileRecoveredWholeSetLease(ctx, loop, store, lease, triggers)
 		if outcome == recoveredWholeSetSettled {
 			continue
-		}
-		if outcome == recoveredWholeSetUnchanged && recErr != nil {
-			return recErr
 		}
 		if hasUnscopedProcessCondition(lease.Conditions) && !loop.processCycleOpen(lease.SessionID, nil) {
 			loop.recoverProcessWait(ctx, lease)
@@ -126,5 +127,5 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 		loop.Deliveries.rememberWaitWinner(ctx, lease.SessionID, lease.ProjectID, lease.ID, lease.Winner)
 		_ = loop.Nudges.Nudge(ctx, lease.SessionID, anchor.LoopWake, anchor.LoopWake, lease.ID, anchor.Envelope{})
 	}
-	return nil
+	return watchErr
 }

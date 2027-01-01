@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -30,54 +31,61 @@ func (m *Checkpoints) RestorePending(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	lostByID := make(map[string]bool)
+	checkpoints := bootrecovery.Items{Kind: "checkpoint"}
+	lostByID := make(map[string]bool, len(rows))
 	for _, row := range rows {
 		lost, err := pendingSocketAuthorityLost(row)
 		if err != nil {
-			return err
+			checkpoints.Fail(row.ID, err)
+			continue
 		}
 		lostByID[row.ID] = lost
 	}
 	now := time.Now().UTC()
 	for _, row := range rows {
-		d := m.expiryFor()
-		if d > 0 {
-			remaining := row.CreatedAt.Add(d).Sub(now)
-			if remaining <= 0 {
-				if err := m.expirePending(ctx, row.ID, "approval request timed out — denied (fail-safe)"); err != nil && !errors.Is(err, ErrCheckpointNotFound) {
-					return err
-				}
-				continue
-			}
-			d = remaining
-		}
-		if lostByID[row.ID] {
-			if err := m.settlePending(ctx, row.ID, api.CheckpointStatusCanceled,
-				DecisionResult{Approved: false, Comments: "The local-service reference ended. Request the action again for fresh approval."},
-				Resolution{By: authzledger.ResolvedByHostStop}); err != nil {
-				return err
-			}
+		lost, readable := lostByID[row.ID]
+		if !readable {
 			continue
 		}
-		if row.Kind == api.CheckpointKindToolApproval && m.invocationEnded != nil {
-			if ids := checkpointToolCallIDs(row); len(ids) > 0 {
-				ended, err := m.invocationEnded(ctx, row.SessionID, ids)
-				if err != nil {
-					return err
-				}
-				if ended {
-					if err := m.settlePending(ctx, row.ID, api.CheckpointStatusCanceled,
-						DecisionResult{Approved: false, Comments: "The host stopped before this approval was answered. Request the action again for fresh approval."},
-						Resolution{By: authzledger.ResolvedByHostStop}); err != nil {
-						return err
-					}
-					continue
-				}
+		if err := checkpoints.Settle(ctx, row.ID, func(ctx context.Context) error { return m.restorePendingCheckpoint(ctx, row, lost, now) }); err != nil {
+			return errors.Join(checkpoints.Err(), err)
+		}
+	}
+	return checkpoints.Err()
+}
+
+func (m *Checkpoints) restorePendingCheckpoint(ctx context.Context, row StoredCheckpoint, lost bool, now time.Time) error {
+	d := m.expiryFor()
+	if d > 0 {
+		remaining := row.CreatedAt.Add(d).Sub(now)
+		if remaining <= 0 {
+			if err := m.expirePending(ctx, row.ID, "approval request timed out — denied (fail-safe)"); err != nil && !errors.Is(err, ErrCheckpointNotFound) {
+				return err
+			}
+			return nil
+		}
+		d = remaining
+	}
+	if lost {
+		return m.settlePending(ctx, row.ID, api.CheckpointStatusCanceled,
+			DecisionResult{Approved: false, Comments: "The local-service reference ended. Request the action again for fresh approval."},
+			Resolution{By: authzledger.ResolvedByHostStop})
+	}
+	if row.Kind == api.CheckpointKindToolApproval && m.invocationEnded != nil {
+		if ids := checkpointToolCallIDs(row); len(ids) > 0 {
+			ended, err := m.invocationEnded(ctx, row.SessionID, ids)
+			if err != nil {
+				return err
+			}
+			if ended {
+				return m.settlePending(ctx, row.ID, api.CheckpointStatusCanceled,
+					DecisionResult{Approved: false, Comments: "The host stopped before this approval was answered. Request the action again for fresh approval."},
+					Resolution{By: authzledger.ResolvedByHostStop})
 			}
 		}
-		m.Authority.restoreToolApproval(row)
-		m.expiries.schedule(ctx, row.ID, d, m.expirePending)
 	}
+	m.Authority.restoreToolApproval(row)
+	m.expiries.schedule(ctx, row.ID, d, m.expirePending)
 	return nil
 }
 

@@ -314,15 +314,15 @@ func (s *sqlSessions) List(ctx context.Context) ([]*api.Session, error) {
 	return out, nil
 }
 
-// ListBusySessionIDs returns one recovery page without hydrating projections.
-func (s *sqlSessions) ListBusySessionIDs(ctx context.Context, limit int) ([]string, error) {
+// ListBusySessionIDs returns one page of the busy sessions after the given one, without hydrating projections.
+func (s *sqlSessions) ListBusySessionIDs(ctx context.Context, after string, limit int) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if limit <= 0 {
 		return []string{}, nil
 	}
-	return s.core.queries.ListBusySessionIDs(ctx, int64(limit))
+	return s.core.queries.ListBusySessionIDs(ctx, db.ListBusySessionIDsParams{After: after, PageSize: int64(limit)})
 }
 
 // ListPreparingSessionIDs returns chats whose workspace preparation has not finished.
