@@ -24,6 +24,8 @@ const (
 	OutcomeCanceled         Outcome = "canceled"
 	OutcomeKept             Outcome = "kept"
 	OutcomeDismissed        Outcome = "dismissed"
+	// OutcomeStopped is a program that someone ended before it was done.
+	OutcomeStopped          Outcome = "stopped"
 	OutcomeRejected         Outcome = "rejected"
 	OutcomeFailed           Outcome = "failed"
 	OutcomeError            Outcome = "error"
@@ -37,7 +39,7 @@ var outcomeFailed = map[Outcome]bool{
 	OutcomeCoverageExceeded: false, OutcomeResync: false, OutcomeRedacted: false,
 	OutcomeRevoked: false, OutcomeUnavailable: false, OutcomeUnpublished: false,
 	OutcomeDenied: false, OutcomeTimedOut: false, OutcomeInterrupted: false,
-	OutcomeExpired: false, OutcomeCanceled: false, OutcomeKept: false, OutcomeDismissed: false,
+	OutcomeExpired: false, OutcomeCanceled: false, OutcomeKept: false, OutcomeDismissed: false, OutcomeStopped: false,
 	OutcomeRejected: true, OutcomeFailed: true, OutcomeError: true,
 	OutcomeSourceLost: true,
 }

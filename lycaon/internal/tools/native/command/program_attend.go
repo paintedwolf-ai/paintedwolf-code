@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -649,6 +650,10 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		verified:       run.tc.Execution.VerificationCheck,
 		checks:         e.checks,
 		backgroundJobs: reserveBackgroundJobs(ctx, r.Supervisor, r.DerivedWatches, e),
+	}
+	if out := run.tc.Effects.Out; out != nil {
+		out.WithLock(func(out *tools.ToolInvocationOut) { facts.signaled = slices.Clone(out.Command.Signaled) })
+		screenSignaled(context.WithoutCancel(ctx), r.Projector, run, facts.signaled)
 	}
 	if run.window.launchedExternal() {
 		facts.unlisted = []string{UnlistedExternalProcessWrites}

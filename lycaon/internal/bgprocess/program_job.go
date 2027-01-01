@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // processKindProgram is a host-evaluated background statement. It owns no OS
@@ -47,6 +48,15 @@ type ProgramStop struct {
 	Code      string
 	Feedback  string
 	Unstarted UnstartedStatements
+	// ChangesSaved and JobsStopped are what an interruption left behind: files
+	// and databases already saved, and jobs that ended with the program.
+	ChangesSaved, JobsStopped int64
+}
+
+// InterruptedByStop reports a program whose only stop is the one its
+// termination reason names. Its code repeats that and is no refusal.
+func (c Completion) InterruptedByStop() bool {
+	return c.TerminationReason.IsStopped() && c.ProgramStop.Code == policycode.ToolOwnerInterrupted.String()
 }
 
 // UnstartedStatements names what a stop kept from starting: the first

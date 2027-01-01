@@ -12,6 +12,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -274,6 +275,8 @@ func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 	settled.ProgramStop.Code, settled.ProgramStop.Unstarted = outcome.StopCode, e.settlement.unstarted
 	if refusal := outcome.Refusal; refusal != nil {
 		settled.ProgramStop.Code, settled.ProgramStop.Feedback = refusal.Code, refusal.Feedback
+		settled.ProgramStop.ChangesSaved, _ = oarcopy.CountObservation(refusal.Details["changes_saved"])
+		settled.ProgramStop.JobsStopped, _ = oarcopy.CountObservation(refusal.Details["jobs_stopped"])
 	}
 	return settled
 }
