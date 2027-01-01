@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -295,12 +297,12 @@ func TestAnApprovalOfARecordCommitStaysWithItsFolder(t *testing.T) {
 // withFiles is a service whose requests touch files.
 type withFiles struct {
 	recordcommits.Service
-	files func() []recordcommits.ActFile
+	files func(row string) []recordcommits.ActFile
 }
 
 func (s withFiles) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
 	act, err := s.Service.Act(r)
-	act.Files = s.files()
+	act.Files = s.files(r.ID)
 	return act, err
 }
 
@@ -368,6 +370,76 @@ func TestTheFilesOfARecordCommitAreJudged(t *testing.T) {
 	}
 }
 
+// A person answers once for all that a commit asks: several rows, a row that two
+// rules are about, or several files, also where one of them is approved already.
+// The yes is for this one commit and nothing else.
+func TestOneAnswerSettlesACommit(t *testing.T) {
+	outside := t.TempDir()
+	write := func(paths ...string) (files []recordcommits.ActFile) {
+		for _, path := range paths {
+			files = append(files, recordcommits.ActFile{Path: path, Write: true})
+		}
+		return files
+	}
+	kept := settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: "kept", Effect: settings.ApprovalEffectAsk}
+	act := settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: "task", Effect: settings.ApprovalEffectAsk}
+	outsideA, outsideB := filepath.Join(outside, "a.txt"), filepath.Join(outside, "b.txt")
+	for name, c := range map[string]struct {
+		rows    map[string][]recordcommits.ActFile
+		rules   []settings.ApprovalRule
+		granted string
+	}{
+		"rows under one rule":                {rows: map[string][]recordcommits.ActFile{"one": nil, "two": nil}, rules: []settings.ApprovalRule{act}},
+		"the act and its file":               {rows: map[string][]recordcommits.ActFile{"one": write("kept/a.txt")}, rules: []settings.ApprovalRule{act, kept}},
+		"a file for each row":                {rows: map[string][]recordcommits.ActFile{"one": write("kept/a.txt"), "two": write("kept/b.txt")}, rules: []settings.ApprovalRule{kept}},
+		"one file for both rows":             {rows: map[string][]recordcommits.ActFile{"one": write("kept/a.txt"), "two": write("kept/a.txt")}, rules: []settings.ApprovalRule{kept}},
+		"two files of a row":                 {rows: map[string][]recordcommits.ActFile{"one": write("kept/a.txt", "kept/b.txt")}, rules: []settings.ApprovalRule{kept}},
+		"the act and files outside":          {rows: map[string][]recordcommits.ActFile{"one": nil, "two": write(outsideA, outsideB)}, rules: []settings.ApprovalRule{act}},
+		"files outside, one approved before": {rows: map[string][]recordcommits.ActFile{"one": write(outsideA, outsideB), "two": write(outsideB)}, granted: outsideA},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newRuledCommit(t, "task")
+			w.rows = c.rows
+			testutil.FailErr(t, "set the rules", w.rules.PutProject(w.root, settings.ApprovalConfig{Rules: c.rules}))
+			if c.granted != "" {
+				path := pathgrant.Canonical(c.granted)
+				_, err := w.approvals.ApplyGrant(hitl.ApprovalGrant{
+					ID: "file", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "task",
+					Predicate: hitl.ApprovalGrantPredicate{
+						Category: hitl.ApprovalGrantCategoryPath, Pattern: path, Path: &pathgrant.Path{Path: path, Access: pathgrant.AccessWrite},
+					},
+				})
+				testutil.FailErr(t, "approve the file", err)
+			}
+			done := w.commit(t)
+			w.awaitCard(t, done)
+			var stated strings.Builder
+			for _, target := range w.manager.request.ApprovalPlan.Subject.Targets {
+				stated.WriteString(target.Label + "\n")
+			}
+			for row, files := range c.rows {
+				if !strings.Contains(stated.String(), row) {
+					t.Errorf("the card leaves out row %q: %q", row, stated.String())
+				}
+				for _, file := range files {
+					if !strings.Contains(stated.String(), file.Path) {
+						t.Errorf("the card leaves out %q: %q", file.Path, stated.String())
+					}
+				}
+			}
+			w.manager.approve()
+			select {
+			case <-done:
+			case <-w.manager.requested:
+				t.Fatal("the person was asked again")
+			}
+			if applied := w.bench.Effects(recordcommitstest.Findings, "row"); len(applied) != len(c.rows) {
+				t.Fatalf("applied %v: %v", applied, w.outcome)
+			}
+		})
+	}
+}
+
 // ruledCommit is an executor whose one tool commits a row that stands for
 // another tool.
 type ruledCommit struct {
@@ -382,6 +454,8 @@ type ruledCommit struct {
 	folder atomic.Pointer[string]
 	// file is what the row writes now, if it writes one.
 	file atomic.Pointer[string]
+	// rows are the rows of the commit with their files, when it is more than one.
+	rows map[string][]recordcommits.ActFile
 	// outcome is what the commit told the tool, which reports it in its own words.
 	outcome error
 }
@@ -400,7 +474,10 @@ func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	w.bench = recordcommitstest.New(t, "task")
 	w.bench.After = recordcommitstest.Never
 	w.bench.Serve = func(_ string, base recordcommits.Service) recordcommits.Service {
-		return withFiles{base, func() []recordcommits.ActFile {
+		return withFiles{base, func(row string) []recordcommits.ActFile {
+			if w.rows != nil {
+				return w.rows[row]
+			}
 			if file := w.file.Load(); file != nil {
 				return []recordcommits.ActFile{{Path: *file, Write: true}}
 			}
@@ -425,7 +502,16 @@ func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	registry := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register the committing tool", registry.Register(committingTool, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 		call := w.bench.Store.Begin("task", "call", "task")
-		proposal, err := call.Propose(ctx, "row", findingRow("row"), tc.Host.RecordRequests.Admission())
+		requests := findingRow("row")
+		if w.rows != nil {
+			requests = nil
+			for _, name := range slices.Sorted(maps.Keys(w.rows)) {
+				request := findingRow(name)[0]
+				request.Position = len(requests) + 1
+				requests = append(requests, request)
+			}
+		}
+		proposal, err := call.Propose(ctx, "row", requests, tc.Host.RecordRequests.Admission())
 		if err == nil {
 			_, err = call.Commit(ctx, proposal)
 		}

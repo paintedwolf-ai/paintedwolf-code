@@ -29,16 +29,33 @@ func ComposeCapabilityApprovals(action ProposedAction, reviews []*PreparedApprov
 	return composeApprovals(action, reviews, "Allow command capabilities", "Use the listed capabilities")
 }
 
-// ComposeActionApprovals makes one card of several actions that are accepted or
-// declined together, each a target with its own arguments.
-func ComposeActionApprovals(action ProposedAction, reviews []*PreparedApproval) (*ApprovalPlan, *gate.Decision, error) {
+// ComposeRowApprovals makes one card of the rows of a commit, which are accepted
+// or declined together, and returns the action that the card is about.
+func ComposeRowApprovals(toolCallID string, reviews []*PreparedApproval) (ProposedAction, *ApprovalPlan, *gate.Decision, error) {
+	if len(reviews) == 0 {
+		return ProposedAction{}, nil, nil, fmt.Errorf("row review has no plans")
+	}
 	var titles, actions []string
-	for _, review := range reviews {
+	rows, requests := make([]*RowOperation, len(reviews)), make([]any, len(reviews))
+	for i, review := range reviews {
+		if review.Request.ProposedAction == nil || review.Request.ProposedAction.Invocation.Row == nil {
+			return ProposedAction{}, nil, nil, fmt.Errorf("row review is not about a row")
+		}
+		rows[i], requests[i] = review.Request.ProposedAction.Invocation.Row, review.Request.ProposedAction.Invocation.Args
 		if plan := review.Request.ApprovalPlan; plan != nil {
 			titles, actions = append(titles, plan.Subject.Title), append(actions, plan.Presentation.Action)
 		}
 	}
-	return composeApprovals(action, reviews, strings.Join(uniqueCopy(titles), ", "), strings.Join(uniqueCopy(actions), ", "))
+	first := reviews[0].Request.ProposedAction
+	action := ProposedAction{
+		Invocation: ActionInvocation{
+			Tool: first.Invocation.Tool, ToolCallID: toolCallID, ActionID: first.Invocation.ActionID,
+			Row: joinRows(rows), Args: map[string]any{"requests": requests},
+		},
+		Scope: first.Scope, Resources: first.Resources,
+	}
+	plan, decision, err := composeApprovals(action, reviews, strings.Join(uniqueCopy(titles), ", "), strings.Join(uniqueCopy(actions), ", "))
+	return action, plan, decision, err
 }
 
 func composeApprovals(action ProposedAction, reviews []*PreparedApproval, title, act string) (*ApprovalPlan, *gate.Decision, error) {
@@ -178,11 +195,10 @@ func mergeCapabilityPresentation(out *ApprovalPresentation, in ApprovalPresentat
 	out.ConsequenceBand, out.ConsequenceCode = string(band), string(code)
 }
 
+// joinCapabilityCopy adds the statements of b that a does not make, one a line.
 func joinCapabilityCopy(a, b string) string {
-	if b == "" || a == b {
-		return a
-	}
-	return strings.TrimSpace(a + " " + b)
+	lines := uniqueCopy(strings.Split(a+"\n"+b, "\n"))
+	return strings.Join(slices.DeleteFunc(lines, func(line string) bool { return strings.TrimSpace(line) == "" }), "\n")
 }
 
 func uniqueCopy(values []string) []string {

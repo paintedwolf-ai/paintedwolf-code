@@ -317,25 +317,7 @@ func (r *Records) ask(ctx context.Context, tc tools.ToolContext, open []*policyA
 }
 
 func (r *Records) reviewCommit(ctx context.Context, tc tools.ToolContext, reviews []*hitl.PreparedApproval) (string, error) {
-	first := reviews[0].Request.ProposedAction
-	action := hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{Tool: first.Invocation.Tool, ToolCallID: tc.Identity.ToolCallID, ActionID: first.Invocation.ActionID},
-		Scope:      first.Scope, Resources: first.Resources,
-	}
-	acts := make([]any, len(reviews))
-	var titles []string
-	for i, review := range reviews {
-		invocation := review.Request.ProposedAction.Invocation
-		acts[i] = invocation.Args
-		if !slices.Contains(titles, invocation.Row.Title) {
-			titles = append(titles, invocation.Row.Title)
-		}
-	}
-	row := *first.Invocation.Row
-	row.Title = strings.Join(titles, ", ")
-	action.Invocation.Row = &row
-	action.Invocation.Args = map[string]any{"requests": acts}
-	plan, decision, err := hitl.ComposeActionApprovals(action, reviews)
+	action, plan, decision, err := hitl.ComposeRowApprovals(tc.Identity.ToolCallID, reviews)
 	if err != nil {
 		return "", fmt.Errorf("compose the approval of a record commit: %w", err)
 	}

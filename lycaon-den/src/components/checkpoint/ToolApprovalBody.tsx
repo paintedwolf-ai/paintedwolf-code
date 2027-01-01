@@ -145,6 +145,11 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
     if (loc.revealToolCallId) showInChat(loc.revealToolCallId);
   };
   const { pathSubjects, pathRungs, setPathRung, stepPathRungs, recommended, held, heldBlocked, heldReaders, recommendedDisabled, alternatives, optionSlots, grantMenuNote, optionMeta, primaryLabel, pickSlot, faceMeta, selectOption } = useToolApprovalChoices(props);
+  // What the card asks about apart from the paths, which have rows of their own.
+  const besidePaths = createMemo(() => {
+    const paths = new Set(pathSubjects().map((subject) => subject.path));
+    return displayedTargets().filter((target) => !paths.has(target.label));
+  });
   const packageIdentityFacts = (target: ApprovalTarget) => {
     const detail = target.details ?? {};
     const status = target.identity_status;
@@ -378,6 +383,14 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
               </Show>
             }
           >
+            <Show when={besidePaths().length > 0}>
+              <SubjectTargets
+                title={plan()?.subject.title ?? ""}
+                kind={plan()?.subject.kind}
+                targets={besidePaths()}
+                preview={targetPreview}
+              />
+            </Show>
             <PathAccessSubjects
               subjects={pathSubjects()}
               rungs={pathRungs()}
