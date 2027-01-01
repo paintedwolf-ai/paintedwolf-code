@@ -1,9 +1,13 @@
 package commands
 
 import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -315,6 +319,8 @@ func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
 		"one/open.txt": plainText + "\n", "two/open.txt": plainText + "\n", "two/key.txt": closedText + "\n",
 		"first.txt": plainText + "\n", "second.txt": closedText + "\n", "into/kept.txt": plainText + "\n",
 		"change.patch": replacement("first.txt", plainText) + replacement("second.txt", closedText),
+		"two.tar":      tarOf(t, "first.txt", "second.txt"),
+		"two.zip":      zipOf(t, "first.txt", "second.txt"),
 	}
 	links := map[string]string{"one/linked.txt": "../second.txt", "alias.txt": "first.txt"}
 	for _, tc := range []struct {
@@ -344,6 +350,8 @@ func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
 		{"create folders", "mkdir new other", "other", []string{"other"}, "", ""},
 		{"remove folders", "rmdir empty/one empty/two", "empty/two", []string{"empty/two"}, "", ""},
 		{"remove what is found", "find one/open.txt two -name '*.txt' -delete", "two/key.txt", []string{"two/key.txt"}, "", ""},
+		{"unpack", "tar -xf two.tar -C into", "into/second.txt", []string{"into/second.txt"}, "into/second.txt", newText},
+		{"unpack into a new folder", "unzip -q two.zip -d fresh", "fresh/second.txt", []string{"fresh/second.txt"}, "fresh/second.txt", newText},
 		{"patch", "patch -p1 < change.patch", "second.txt", []string{"second.txt"}, "second.txt", newText},
 		{"git apply", "git apply change.patch", "second.txt", []string{"second.txt"}, "second.txt", newText},
 		{"git move", "git mv first.txt second.txt into", "second.txt", []string{"second.txt"}, "into/second.txt", closedText},
@@ -428,7 +436,37 @@ func replacement(name, text string) string {
 	return fmt.Sprintf("--- a/%[1]s\n+++ b/%[1]s\n@@ -1 +1 @@\n-%[2]s\n+%[3]s\n", name, text, newText)
 }
 
-// entries are the names in the project, each with its mode and text.
+// zipOf is a zip archive of files with the new text.
+func zipOf(t *testing.T, names ...string) string {
+	t.Helper()
+	var out bytes.Buffer
+	archive := zip.NewWriter(&out)
+	for _, name := range names {
+		w, err := archive.Create(name)
+		testutil.FailErr(t, "add to the archive", err)
+		_, err = io.WriteString(w, newText+"\n")
+		testutil.FailErr(t, "fill the archive", err)
+	}
+	testutil.FailErr(t, "close the archive", archive.Close())
+	return out.String()
+}
+
+// tarOf is an archive of files with the new text.
+func tarOf(t *testing.T, names ...string) string {
+	t.Helper()
+	var out bytes.Buffer
+	archive := tar.NewWriter(&out)
+	for _, name := range names {
+		testutil.FailErr(t, "start "+name, archive.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(newText) + 1)}))
+		_, err := io.WriteString(archive, newText+"\n")
+		testutil.FailErr(t, "write "+name, err)
+	}
+	testutil.FailErr(t, "close the archive", archive.Close())
+	return out.String()
+}
+
+// entries are the names in the project, each with its mode and text, without the
+// bytes of the archives.
 func (s *commandProgramSession) entries(t *testing.T) []string {
 	t.Helper()
 	var out []string
@@ -444,7 +482,7 @@ func (s *commandProgramSession) entries(t *testing.T) []string {
 			return err
 		}
 		var text []byte
-		if info.Mode().IsRegular() {
+		if info.Mode().IsRegular() && !strings.HasPrefix(entry.Name(), "two.") {
 			if text, err = os.ReadFile(path); err != nil {
 				return err
 			}
