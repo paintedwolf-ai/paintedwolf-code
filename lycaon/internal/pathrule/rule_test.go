@@ -3,6 +3,8 @@ package pathrule
 import (
 	"slices"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // An approval of one entry does not open what is later put below it.
@@ -18,9 +20,7 @@ func TestOpenEntryOpensThePlaceAlone(t *testing.T) {
 		{"with its contents", asked.Open("/p/asked/new", Write), false, false},
 	} {
 		compiled, err := tc.rule.Compile()
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "tc.rule.Compile failed", err)
 		for _, access := range []Access{Read, Write} {
 			if place, inside := compiled.Holds("/p/asked/new", access), compiled.Holds("/p/asked/new/file", access); place != tc.place || inside != tc.inside {
 				t.Errorf("%s, access %d: closed %t, inside closed %t; want %t, %t", tc.name, access, place, inside, tc.place, tc.inside)

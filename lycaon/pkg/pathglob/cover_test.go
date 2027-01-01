@@ -7,6 +7,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 	"github.com/lycaon/lycaon/pkg/pathglob/pathglobtest"
 )
@@ -63,9 +64,7 @@ func TestCoverProgressTellsWhetherAMoveChangesWhatIsCovered(t *testing.T) {
 		{"/p/secrets/key", "/p/src", "/p/lib", true, false},
 	} {
 		cover, err := pathglob.NewCover("/", tc.pattern)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "pathglob.NewCover failed", err)
 		from, to := cover.At(tc.from), cover.At(tc.to)
 		if (from == to) != tc.same || from.Open() != tc.open {
 			t.Errorf("%q from %q to %q: same %v, open %v", tc.pattern, tc.from, tc.to, from == to, from.Open())

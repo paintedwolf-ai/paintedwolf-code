@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/pkg/api"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
 
@@ -25,9 +26,7 @@ func TestStandingDriftFindsAPromptThatCountsWorkers(t *testing.T) {
 		}},
 	} {
 		got, err := standingDrift(st, tc.render)
-		if err != nil {
-			t.Fatal(err)
-		}
+		contractcheck.FailErr(t, "standingDrift failed", err)
 		if (len(got) > 0) != tc.drifts {
 			t.Errorf("%s: %v", name, got)
 		}
