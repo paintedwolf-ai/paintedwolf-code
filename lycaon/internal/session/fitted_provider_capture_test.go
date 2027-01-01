@@ -792,6 +792,9 @@ func runFittedVerificationBranches(t *testing.T, defLimits settings.SessionLimit
 		h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{
 			{Content: "Checked verification state."},
 		}, true)
+		edit := fittedExecutionReceipt("a-chk", "edit-1", "write", "d-edit", "", "boot:2", "root",
+			map[string]any{"path": "a.go"}, at(3), at(6))
+		edit.ToolResult.FilesChanged = new(true)
 		err := h.store.Transcript.AppendMessages(ctx, h.sess.ID,
 			wire.Message{ID: "u-chk", Role: wire.MessageRoleUser, Content: "Verify after edit."},
 			wire.Message{
@@ -804,8 +807,7 @@ func runFittedVerificationBranches(t *testing.T, defLimits settings.SessionLimit
 			},
 			fittedExecutionReceipt("a-chk", "failing", "verify", "d-fail", wire.SourceVerdictFailed, "boot:1", "root",
 				map[string]any{"command": "project-check", "cwd": "."}, at(1), at(2)),
-			fittedExecutionReceipt("a-chk", "edit-1", "write", "d-edit", "", "boot:2", "root",
-				map[string]any{"path": "a.go"}, at(3), at(6)),
+			edit,
 			fittedExecutionReceipt("a-chk", passCall, "verify", "d-pass", wire.SourceVerdictPassed, "boot:2", "root",
 				map[string]any{"command": "project-check", "cwd": "."}, passStarted, passSettled),
 		)

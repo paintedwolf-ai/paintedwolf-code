@@ -287,6 +287,7 @@ func completedWriteToolResult(toolCallID, content string) wire.Message {
 		Role: wire.MessageRoleTool,
 		ToolResult: &wire.ToolResult{
 			Tool: "write", ToolCallID: toolCallID, Content: content,
+			FilesChanged: new(true),
 		},
 		Content: content,
 	}
