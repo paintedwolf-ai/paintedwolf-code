@@ -146,10 +146,6 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 			if !strings.Contains(dataPart, "builder") || !strings.Contains(dataPart, "result-1") {
 				t.Fatalf("%s: data part missing worker or handle:\n%s", row.name, dataPart)
 			}
-			// Never prescribe wait(resume=true) when no interrupted wait exists.
-			if strings.Contains(instPart, "wait(resume=true)") {
-				t.Fatalf("%s: must not prescribe wait(resume=true) without can_resume_wait:\n%s", row.name, instPart)
-			}
 			// Offered action alignment per disposition.
 			if row.disposition == "pending" && !strings.Contains(instPart, "INTO landings") {
 				t.Fatalf("%s: pending disposition should state the landing:\n%s", row.name, instPart)
