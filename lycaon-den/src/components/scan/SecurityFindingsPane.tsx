@@ -396,14 +396,11 @@ function FolderSecurityFindingsPane(props: Props & { rootId?: string; folderPick
     (subscribe) => subscribe?.((event) => untrack(() => handleLiveScan(event, residentLive()))),
   );
   createEffect(
-    () => {
-      const active = residentLive();
-      const subscribed = props.subscribeCodeScans !== undefined;
-      return {
-        active,
-        event: subscribed ? (active ? untrack(() => props.liveScan) : undefined) : props.liveScan,
-      };
-    },
+    // An event from before the surface became active is older than the reads that makes.
+    () => ({
+      active: residentLive(),
+      event: props.subscribeCodeScans ? undefined : props.liveScan,
+    }),
     ({ active, event }) => untrack(() => handleLiveScan(event, active)),
   );
 

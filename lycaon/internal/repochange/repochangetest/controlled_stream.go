@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/fsnotify/fsnotify"
+
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
@@ -101,6 +102,10 @@ func (s *controlledStream) Close() error {
 	}
 	return nil
 }
+
+// Recursive keeps registration passes, which announce openings of their own,
+// out of a stream whose events the test alone decides.
+func (*controlledStream) Recursive() bool { return true }
 
 // DeliveryProven reports whether the test lets this stream prove its delivery.
 func (s *controlledStream) DeliveryProven() bool { return s.barrier == repochange.SettleQuiet }

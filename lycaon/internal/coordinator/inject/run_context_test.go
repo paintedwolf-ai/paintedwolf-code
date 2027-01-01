@@ -270,7 +270,7 @@ func TestWorkflowInjectNeverAdvertisesExcludedAgents(t *testing.T) {
 		if !strings.Contains(unavailableLine, "`"+ex.Name+"` (") {
 			t.Fatalf("excluded agent %q not disclosed in unavailable line:\n%s", ex.Name, block)
 		}
-		if strings.Contains(unavailableLine, string(ex.Code)) {
+		if strings.Contains(unavailableLine, ex.Code.String()) {
 			t.Fatalf("unavailable line exposed internal code %q:\n%s", ex.Code, unavailableLine)
 		}
 	}

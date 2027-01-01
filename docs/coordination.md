@@ -66,7 +66,7 @@ Host wakes and worker completions belong to the existing batch. A partial worker
 
 ## Worker model and rounds
 
-`task` creates a worker with a role, a session-unique name, a brief and a read or write scope. It may wait on named sibling workers, stack onto a pending write result, or start a read-only reviewer bound to one exact result. A row in `workers` does [the same](host-records.md#workers-and-messages).
+Only the coordinator starts, instructs and stops workers: no tool profile or workflow opens that to a worker, which finishes its own work and tells the coordinator what should be split off. A row in [`workers`](host-records.md#workers-and-messages) starts one with a role, a session-unique name, a brief and a read or write scope. It may wait on named sibling workers, stack onto a pending write result, or start a read-only reviewer bound to one exact result.
 
 Each round is one job on the worker's child session and workspace; every claim appends a fenced attempt. Transient failures retry within a bounded policy, and an attempt that ended in a wait or in a question to the coordinator does not count; other failures settle the round at once. A report the host accepted ends the model's work: whatever stops the job after that, later attempts only settle it. An idle worker keeps its conversation and workspace, so follow-on work goes back to the worker that knows the area.
 

@@ -318,27 +318,32 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 		return kick.CoordinatorKickRenderContext{}, false, err
 	}
 	rc.GateObligations = obs
-	rc.ProgressOpenItems, rc.ProgressClosureArmed = m.closureState(ctx, sessionID)
+	rc.ProgressOpenItems, rc.ProgressClosureArmed, err = m.closureState(ctx, sessionID)
+	if err != nil {
+		return kick.CoordinatorKickRenderContext{}, false, err
+	}
 	return rc, true, nil
 }
 
-// A disarmed closure latch needs no progress count.
-func (m *Service) closureState(ctx context.Context, sessionID string) (open int, armed bool) {
+// closureState reports whether the checklist waits for worker results and, if
+// so, its open steps.
+func (m *Service) closureState(ctx context.Context, sessionID string) (open int, armed bool, err error) {
 	if m == nil || m.progress == nil {
-		return 0, false
+		return 0, false, nil
 	}
 	root, err := sessiontree.RootOf(ctx, m.sessionStore, sessionID)
 	if err != nil {
-		return 0, false
+		return 0, false, err
 	}
-	if _, armed = m.closure.Baseline(root); !armed {
-		return 0, false
+	waiting, err := m.closure.Reconciliation(ctx, root)
+	if err != nil || waiting == nil {
+		return 0, false, err
 	}
 	snapshot, err := m.progress.Snapshot(ctx, root)
 	if err != nil {
-		return 0, true
+		return 0, false, err
 	}
-	return snapshot.OpenStepCount(), true
+	return snapshot.OpenStepCount(), true, nil
 }
 
 // Only the active phase contributes open workflow obligations.

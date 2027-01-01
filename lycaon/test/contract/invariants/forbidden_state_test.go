@@ -53,16 +53,37 @@ func TestWriteBoundaries(t *testing.T) {
 		tc := argumentCase{
 			"durable-writes-go-through-one-door", "internal/client/save.go",
 			"package client\nimport \"os\"\nfunc save(path string) { _, _ = os.OpenFile(path, os.$, 0600) }\n",
-			"O_WRONLY", "O_RDONLY", 3, policyPackages("fseffect"),
+			"O_WRONLY", "O_RDONLY", 3, doorPackage,
 		}
 		tc.checkKey(t, forbiddencalls.Family, tc.file)
+	})
+	t.Run("renames-that-compare-nothing", func(t *testing.T) {
+		t.Parallel()
+		root := argumentCase{
+			"durable-writes-go-through-one-door", "internal/client/save.go",
+			"package client\nimport \"os\"\nfunc save(root *os.Root) { _ = root.$(\"staged\", \"settings\") }\n",
+			"Rename", "Link", 3, doorPackage,
+		}
+		root.checkKey(t, forbiddencalls.Family, root.file+":save:rename")
+		door := argumentCase{
+			"durable-writes-go-through-one-door", "internal/client/save.go",
+			"package client\nimport \"github.com/lycaon/lycaon/internal/fseffect\"\nfunc save() { _ = fseffect.$(\"root\", \"staged\", \"settings\") }\n",
+			"Rename", "RenameNoReplace", 3, doorPackage,
+		}
+		door.checkKey(t, forbiddencalls.Family, door.file+":save:rename")
+		kernel := argumentCase{
+			"durable-writes-go-through-one-door", "internal/client/save.go",
+			"package client\nimport \"syscall\"\nfunc save() { _ = syscall.$(\"staged\", \"settings\") }\n",
+			"Rename", "Link", 3, doorPackage,
+		}
+		kernel.checkKey(t, forbiddencalls.Family, kernel.file+":save:rename")
 	})
 	t.Run("structured-cloud-exemption-allows-only-its-rename", func(t *testing.T) {
 		t.Parallel()
 		tc := argumentCase{
 			"durable-writes-go-through-one-door", "cmd/codegen-detection-packs/structured_cloud.go",
 			"package main\nimport \"os\"\nfunc generateStructuredCloudPacksWithCatalog() { _ = os.Rename$ }\n",
-			"; _ = os.WriteFile(\"x\", nil, 0600)", "", 3, policyPackages("fseffect"),
+			"; _ = os.WriteFile(\"x\", nil, 0600)", "", 3, doorPackage,
 		}
 		// The fixture holds one file, so only that file's exemptions can match.
 		rule := invariantstest.Rule(t, forbiddencalls.Family, tc.rule)
@@ -138,4 +159,9 @@ func TestPermittedWritersRequireFreshLoad(t *testing.T) {
 			handed.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":Variables.stampLocked:load")
 		})
 	}
+}
+
+// doorPackage declares the renames of the write door for a fixture.
+var doorPackage = map[string]string{
+	"lycaon/internal/fseffect/rename.go": "package fseffect\nfunc Rename(root, from, to string) error { return nil }\nfunc RenameNoReplace(root, from, to string) error { return nil }\n",
 }

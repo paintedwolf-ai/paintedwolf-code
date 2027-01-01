@@ -4,11 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -151,7 +149,7 @@ func ValidateSurfaceExit(m workflowdef.Manifest, p workflowdef.PhaseDef, surface
 	needs(p.ReviewLoop != nil, opGiveVerdict, "review_loop", workflowdiag.MustCode("missing_review_verdict_tool"))
 	needs(PhaseImpliesHITLTools(p), opAskUser, "gates", workflowdiag.MustCode("missing_hitl_tools"))
 	needs(p.Closeout.Gated(), opAskUser, "controls.closeout", workflowdiag.MustCode("missing_gated_closeout_ask"))
-	return append(out, ValidateReviewSpawnRoster(m, p, surfaceID)...)
+	return out
 }
 
 // PhaseRequiresCoordinatorSurface identifies phases with coordinator output.
@@ -270,76 +268,6 @@ func ValidateReviewAgentsDeclared(m workflowdef.Manifest, p workflowdef.PhaseDef
 		out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("review_agent_not_declared"),
 			fmt.Sprintf("phases[%s].review_loop.if_spawnable", p.ID),
 			map[string]any{"phase": p.ID, "agent": agent}))
-	}
-	return out
-}
-
-// dispatchableOnSurface applies the surface's compile-time lane gate.
-func dispatchableOnSurface(declared []string, surfaceID string) map[string]struct{} {
-	lane, gated := spawn.LaneForSurface(surfaceID)
-	present := make(map[string]struct{}, len(declared))
-	for _, id := range declared {
-		id = strings.TrimSpace(id)
-		if id == "" {
-			continue
-		}
-		if gated && !agentdef.ServesLane(id, lane) {
-			continue
-		}
-		present[id] = struct{}{}
-	}
-	return present
-}
-
-// ValidatePhaseSpawnRoster checks the topology worker against the surface lane.
-func ValidatePhaseSpawnRoster(m workflowdef.Manifest, p workflowdef.PhaseDef, surfaceID string, topologyProfile string) []api.ComposeValidationError {
-	surfaceID = strings.TrimSpace(surfaceID)
-	topologyProfile = strings.TrimSpace(topologyProfile)
-	if surfaceID == "" || topologyProfile == "" || strings.TrimSpace(p.BindTopologyStage) == "" {
-		return nil
-	}
-	lane, gated := spawn.LaneForSurface(surfaceID)
-	if !gated || agentdef.ServesLane(topologyProfile, lane) {
-		return nil
-	}
-	return []api.ComposeValidationError{workflowdiag.EmitDefault(
-		workflowdiag.MustCode("phase_surface_cannot_dispatch"),
-		fmt.Sprintf("phases[%s].coordinator_surface", p.ID),
-		map[string]any{
-			"phase": p.ID, "agent": topologyProfile, "surface": surfaceID, "lane": lane,
-			"declared_lanes": strings.Join(agentdef.LanesFor(topologyProfile), ", "),
-		})}
-}
-
-// ValidateReviewSpawnRoster checks review agents against the surface lane.
-func ValidateReviewSpawnRoster(m workflowdef.Manifest, p workflowdef.PhaseDef, surfaceID string) []api.ComposeValidationError {
-	surfaceID = strings.TrimSpace(surfaceID)
-	if p.ReviewLoop == nil || surfaceID == "" {
-		return nil
-	}
-	present := dispatchableOnSurface(m.AllowedAgents, surfaceID)
-	var out []api.ComposeValidationError
-	emitMissing := func(field, agent string) {
-		if _, ok := present[agent]; ok {
-			return
-		}
-		out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_review_spawn_agent"),
-			fmt.Sprintf("phases[%s].review_loop.%s", p.ID, field),
-			map[string]any{"phase": p.ID, "agent": agent, "surface": surfaceID}))
-	}
-	for _, agent := range p.ReviewLoop.RequiredAgents {
-		agent = strings.TrimSpace(agent)
-		if agent == "" {
-			continue
-		}
-		emitMissing("required_agents", agent)
-	}
-	for _, agent := range p.ReviewLoop.IfSpawnable {
-		agent = strings.TrimSpace(agent)
-		if agent == "" {
-			continue
-		}
-		emitMissing("if_spawnable", agent)
 	}
 	return out
 }

@@ -4,8 +4,6 @@ import (
 	"errors"
 	"path"
 	"sync/atomic"
-
-	"github.com/lycaon/lycaon/internal/repochange"
 )
 
 var observationSerial atomic.Uint64
@@ -27,21 +25,24 @@ func (s *indexStore) alignInitialInvalidationLocked(baseline uint64) {
 	}
 }
 
-func (s *indexStore) invalidateObservationsLocked(paths []string) {
-	if len(paths) > 0 {
-		normalized, valid := reconciliationPaths(s.root, paths)
-		paths = nil
-		if valid {
-			for _, rel := range normalized {
-				if validateObservationDirectory(s.root, rel) == nil {
-					paths = append(paths, rel)
-				}
-			}
-			if len(paths) == 0 {
-				return
-			}
+// observablePaths keeps the changed paths that root's listings can hold and reports
+// whether any listing is stale. None left with a stale listing means all are.
+func observablePaths(root Root, changed []string) (paths []string, stale bool) {
+	normalized, valid := reconciliationPaths(root, changed)
+	if len(changed) == 0 || !valid {
+		return nil, true
+	}
+	for _, rel := range normalized {
+		if validateObservationDirectory(root, rel) == nil {
+			paths = append(paths, rel)
 		}
 	}
+	return paths, len(paths) > 0
+}
+
+// invalidateObservationsLocked marks the listings of paths, from observablePaths,
+// stale; none means every listing.
+func (s *indexStore) invalidateObservationsLocked(paths []string) {
 	s.inventory.invalidate(paths)
 	marks := &s.invalidation
 	marks.next = observationSerial.Add(1)
@@ -178,7 +179,7 @@ func (s *indexStore) observationFresh(observation DirectoryObservation) bool {
 	if !observation.Complete || observation.Failure != "" || observation.Invalidation < s.observationMark(observation.Path) {
 		return false
 	}
-	epoch := repochange.CurrentEpoch(s.root.Path)
+	epoch := s.currentEpoch()
 	if epoch.BootID != observation.Epoch.BootID {
 		return false
 	}

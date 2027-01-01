@@ -23391,6 +23391,7 @@ components:
         - host_secret_redaction_notice
         - user_continuation
         - worker_assignment
+        - worker_card
         - worker_continuation
         - worker_decision_answer
         - person_decision
@@ -31760,6 +31761,7 @@ components:
         - overlay_format_unsupported
         - overlay_format_invalid
         - project_settings_need_repair
+        - device_settings_need_repair
         - project_limits_device_only
         - project_spend_looser
         - project_spend_ceiling_required

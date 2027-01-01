@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"slices"
 
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -31,11 +31,11 @@ func (m *Service) SetWorkerResults(results LatestResultJobs) { m.latestResultJob
 // SetResultJobs sets how a result handle resolves to its job.
 func (m *Service) SetResultJobs(results ResultJobs) { m.resultJob = results }
 
-// accountsLatchedResult reports a call that accounts for a result the
-// checklist latch holds, so the latch does not refuse it: an instruction to
+// accountsForWaitingResult reports a call that accounts for a result the
+// checklist waits for, so that result does not refuse it: an instruction to
 // the worker that delivered it, or a review of it.
-func (m *Service) accountsLatchedResult(ctx context.Context, sess *api.Session, tool string, args map[string]any, baseline guard.ProgressClosureBaseline) bool {
-	if sess == nil {
+func (m *Service) accountsForWaitingResult(ctx context.Context, sess *api.Session, tool string, args map[string]any, waiting *progress.Reconciliation) bool {
+	if sess == nil || waiting == nil {
 		return false
 	}
 	var job string
@@ -54,5 +54,5 @@ func (m *Service) accountsLatchedResult(ctx context.Context, sess *api.Session, 
 		slog.WarnContext(ctx, "resolve the result a call accounts for", "session_id", sess.ID, "tool", tool, "error", err)
 		return false
 	}
-	return ok && slices.Contains(baseline.JobIDs, job)
+	return ok && slices.Contains(waiting.Jobs, job)
 }

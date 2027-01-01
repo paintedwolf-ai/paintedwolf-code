@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/project"
@@ -85,7 +86,7 @@ func (s *History) HandleGetProjectSourceAttribution(w http.ResponseWriter, r *ht
 	if !ok {
 		return
 	}
-	path := strings.TrimSpace(r.URL.Query().Get("path"))
+	path := r.URL.Query().Get("path")
 	rootID := strings.TrimSpace(r.URL.Query().Get("root_id"))
 	if rootID == "" {
 		s.responses.InvalidQueryParam(w, "root_id", "is required")

@@ -41,8 +41,34 @@ func (e *OverlayTranslationError) Error() string {
 }
 
 var releasedToolOperations = sync.OnceValues(func() (map[string][]string, error) {
-	return recordrelations.ResolveReleasedToolOperations(recordrelations.All(), nil, nil)
+	return releasedPermissions(recordrelations.All(), nil, nil)
 })
+
+// releasedPermissions maps each released tool to the operations that a grant or
+// a denial of it means. The released tool that started a worker also continued
+// one. A rule about it does not hold for every instruction, so the catalog does
+// not name it there.
+func releasedPermissions(
+	relations []recordrelations.Relation,
+	inventory []string,
+	retiredLookup func(string) (toolcontract.Retirement, bool),
+) (map[string][]string, error) {
+	byTool, err := recordrelations.ResolveReleasedToolOperations(relations, inventory, retiredLookup)
+	if err != nil {
+		return nil, err
+	}
+	for tool, operations := range byTool {
+		if slices.Contains(operations, startWorker) {
+			byTool[tool] = append(operations, continueWorker)
+		}
+	}
+	return byTool, nil
+}
+
+const (
+	startWorker    = "workers.insert"
+	continueWorker = "instructions.insert"
+)
 
 // ReleasedOperations returns the record operations that stand for the released
 // tools a selector names, sorted.
@@ -105,7 +131,7 @@ func TranslateReleasedSelectors(
 	if retiredLookup == nil {
 		retiredLookup = toolcontract.Retired
 	}
-	toolToOps, err := recordrelations.ResolveReleasedToolOperations(relations, inventory, retiredLookup)
+	toolToOps, err := releasedPermissions(relations, inventory, retiredLookup)
 	if err != nil {
 		return nil, &OverlayTranslationError{
 			Reason: OverlayErrAmbiguousSuccessor,

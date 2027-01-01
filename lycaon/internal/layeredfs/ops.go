@@ -91,7 +91,7 @@ func truncatePathAdmitted(c *Core, qpath QualifiedPath, size int64) (EntryAttr, 
 	}
 	defer node.flags.ioMu.Unlock()
 	defer c.mu.Unlock()
-	wf, err := openBackingFileRW(int(c.backing.workDirFile.Fd()), node.flags.backingName, node.flags.backingPath)
+	wf, err := c.backing.openWorkingFile(openBackingFileRW, node.flags.backingName, node.flags.backingPath)
 	if err != nil {
 		return EntryAttr{}, err
 	}

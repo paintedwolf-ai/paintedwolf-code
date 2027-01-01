@@ -368,7 +368,7 @@ func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.Tool
 		summary.identity = identity
 		return err
 	}
-	err = walkMutationTree(ctx, root, selected.EffectLocation().Rel, ".", opened, nil, visit, after, memory)
+	err = walkMutationTree(ctx, root, selected.EffectLocation().Rel, ".", opened, nil, nil, visit, after, memory)
 	return summary, err
 }
 

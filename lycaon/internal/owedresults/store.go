@@ -254,7 +254,9 @@ func OpenResultTx(ctx context.Context, tx *sql.Tx, workerJobID string) error {
 	if err != nil || parent == "" {
 		return err
 	}
-	return OpenTx(ctx, tx, parent, Occurrence{Kind: KindWorkerResult, SourceID: workerJobID, Attempt: attempt}, time.Now().UTC())
+	return db.New(tx).OpenOwedWorkerResult(ctx, db.OpenOwedWorkerResultParams{
+		SessionID: parent, SourceID: workerJobID, Attempt: attempt, OpenedAt: timelayout.Format(time.Now().UTC()),
+	})
 }
 
 // OpenQuestionTx owes the coordinator that started the job its question, in the
@@ -362,9 +364,9 @@ func CloseGone(ctx context.Context, database db.Handle, sessionID string, occurr
 
 // ReopenForRewindTx drops every row (open or closed) whose work started at or
 // after the rewind anchor, reopens remaining rows whose showing message is cut,
-// and drops scan bindings created at or after the anchor so late finishes do
-// not open new rows. It must run while the cut messages still exist. Reopened
-// rows start no turn.
+// lets the cleared checklist wait for none of them, and drops scan bindings
+// created at or after the anchor so late finishes do not open new rows. It must
+// run while the cut messages still exist. Reopened rows start no turn.
 func ReopenForRewindTx(ctx context.Context, tx *sql.Tx, sessionID string, anchorOrd int64) error {
 	q := db.New(tx)
 	if err := q.DeleteOwedResultsCutByRewind(ctx, db.DeleteOwedResultsCutByRewindParams{
@@ -375,6 +377,9 @@ func ReopenForRewindTx(ctx context.Context, tx *sql.Tx, sessionID string, anchor
 	if err := q.ReopenOwedResultsForRewind(ctx, db.ReopenOwedResultsForRewindParams{
 		SessionID: sessionID, AnchorOrd: anchorOrd,
 	}); err != nil {
+		return err
+	}
+	if err := q.ClearChecklistResults(ctx, sessionID); err != nil {
 		return err
 	}
 	return q.DeleteSessionScanBindingsCutByRewind(ctx, db.DeleteSessionScanBindingsCutByRewindParams{
