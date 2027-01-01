@@ -1,8 +1,11 @@
 package projectcontrol
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -545,4 +548,114 @@ func postureReader(t *testing.T, reviewsConfinedWrites, externalHidden bool) pro
 		prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, SurfaceID: "implement_investigate", Declared: true})
 	testutil.FailErr(t, "reader", err)
 	return reader
+}
+
+// A chat whose prompt does not show the folders gets a change saved at once, and
+// queued only if it cannot be saved. The record of a removal keeps its own.
+func TestAChatWithoutFoldersInItsPromptGetsTheChangeSaved(t *testing.T) {
+	before := []projectroot.RootRef{{ID: "one", Label: "api", Variable: "api", IsPrimary: true}, {ID: "two", Label: "web", Variable: "web"}}
+	after := before[:1]
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
+	registry, err := anchor.LoadRegistryFromConfigRoot()
+	testutil.FailErr(t, "load anchor registry", err)
+	failed := errors.New("failed")
+	for name, tc := range map[string]struct {
+		lists               bool
+		readErr, saveErr    error
+		removal             bool
+		wantSaved, wantKept bool
+	}{
+		"shown in the prompt":        {lists: true, wantKept: true},
+		"not in the prompt":          {wantSaved: true},
+		"prompt cannot be read":      {readErr: failed, wantSaved: true},
+		"notice cannot be saved":     {saveErr: failed, wantSaved: true, wantKept: true},
+		"removal, shown":             {removal: true, lists: true},
+		"removal, not in the prompt": {removal: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kicks := &kick.KickEngine{}
+			kicks.SetPromptEngine(engine)
+			bus := anchor.NewBus(kicks)
+			bus.SetRegistry(registry)
+			sessions := &detachSessions{sessions: []*api.Session{{ID: "chat", ProjectID: "project", WorkspaceRootID: "one"}}}
+			actions := &detachActions{sessions: sessions, noticeErr: map[string]error{"chat": tc.saveErr}}
+			svc := New(sessions, nil, nil, nil, nil, nil, nil)
+			svc.SetAnchors(bus)
+			svc.SetNotices(actions)
+			svc.SetFolderLists(func(context.Context, *api.Session) (bool, error) { return tc.lists, tc.readErr })
+			change := svc.EnqueueRootsChangedKick
+			if tc.removal {
+				change = svc.QueueFolderRemoval
+			}
+			change(t.Context(), "project", before, after)
+			_, kept := kicks.PeekPendingKickID("chat")
+			if saved := len(actions.notices) == 1 && actions.notices[0].id == anchor.ProjectRootsChanged; saved != tc.wantSaved || kept != tc.wantKept {
+				t.Fatalf("saved = %+v and queued = %v; want %v and %v", actions.notices, kept, tc.wantSaved, tc.wantKept)
+			}
+		})
+	}
+}
+
+// A prompt can stop to show the folders between two changes. Each change is
+// then told once, and none is lost.
+func TestASavedFolderChangeTakesTheWaitingOneWithIt(t *testing.T) {
+	registry, err := anchor.LoadRegistryFromConfigRoot()
+	testutil.FailErr(t, "load anchor registry", err)
+	kicks := &kick.KickEngine{}
+	kicks.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()}))
+	bus := anchor.NewBus(kicks)
+	bus.SetRegistry(registry)
+	sessions := &detachSessions{sessions: []*api.Session{{ID: "chat", ProjectID: "project", WorkspaceRootID: "one"}}}
+	actions := &detachActions{sessions: sessions}
+	svc := New(sessions, nil, nil, nil, nil, nil, nil)
+	svc.SetAnchors(bus)
+	svc.SetNotices(actions)
+	lists := true
+	svc.SetFolderLists(func(context.Context, *api.Session) (bool, error) { return lists, nil })
+	folders := []projectroot.RootRef{{ID: "one", Label: "api", Variable: "api", IsPrimary: true}, {ID: "two", Label: "web", Variable: "web"}, {ID: "three", Label: "docs", Variable: "docs"}, {ID: "four", Label: "cli", Variable: "cli"}}
+
+	svc.EnqueueRootsChangedKick(t.Context(), "project", folders[:1], folders[:2])
+	lists = false
+	svc.EnqueueRootsChangedKick(t.Context(), "project", folders[:2], folders[:3])
+	if _, waits := kicks.PeekPendingKickID("chat"); waits || len(actions.notices) != 1 || actions.notices[0].items != 2 {
+		t.Fatalf("saved = %+v, still queued = %v; want both changes saved and none queued", actions.notices, waits)
+	}
+	svc.EnqueueRootsChangedKick(t.Context(), "project", folders[:3], folders)
+	if len(actions.notices) != 2 || actions.notices[1].items != 1 {
+		t.Fatalf("saved = %+v, want only the newest change in the second", actions.notices)
+	}
+}
+
+// The record tells a chat of a removal, so a notice that waits for the chat
+// drops the removed folder and keeps the rest.
+func TestAWaitingNoticeLeavesARemovedFolderToTheRecord(t *testing.T) {
+	registry, err := anchor.LoadRegistryFromConfigRoot()
+	testutil.FailErr(t, "load anchor registry", err)
+	main := projectroot.RootRef{ID: "one", Label: "api", Variable: "api", IsPrimary: true}
+	web, docs := projectroot.RootRef{ID: "two", Label: "web", Variable: "web"}, projectroot.RootRef{ID: "three", Label: "docs", Variable: "docs"}
+	for name, tc := range map[string]struct {
+		added    []projectroot.RootRef
+		wantKept bool
+	}{
+		"added and removed": {added: []projectroot.RootRef{main, web}},
+		"another was added": {added: []projectroot.RootRef{main, web, docs}, wantKept: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kicks := &kick.KickEngine{}
+			kicks.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()}))
+			bus := anchor.NewBus(kicks)
+			bus.SetRegistry(registry)
+			svc := New(&detachSessions{sessions: []*api.Session{{ID: "chat", ProjectID: "project", WorkspaceRootID: "one"}}}, nil, nil, nil, nil, nil, nil)
+			svc.SetAnchors(bus)
+			svc.EnqueueRootsChangedKick(t.Context(), "project", []projectroot.RootRef{main}, tc.added)
+			if _, kept := kicks.PeekPendingKickID("chat"); !kept {
+				t.Fatal("the added folder queued no notice")
+			}
+			after := slices.DeleteFunc(slices.Clone(tc.added), func(root projectroot.RootRef) bool { return root.ID == web.ID })
+			svc.QueueFolderRemoval(t.Context(), "project", tc.added, after)
+			if _, kept := kicks.PeekPendingKickID("chat"); kept != tc.wantKept {
+				t.Fatalf("notice still waits = %v, want %v", kept, tc.wantKept)
+			}
+		})
+	}
 }

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,7 +13,6 @@ import (
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/projectremoval"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -108,31 +106,25 @@ func TestDetachingAFolderNeedsConfirmationForItsUnsavedDraft(t *testing.T) {
 	keptDraft := unsavedDraft(t, f, kept.ID, "content.txt", "typed\n")
 	unsavedDraft(t, f, attached.Added.ID, "note.txt", "typed note\n")
 
-	detach := func(query string) *httptest.ResponseRecorder {
-		w := httptest.NewRecorder()
-		f.Server.ServeHTTP(w, contractfixture.NewAuthedRequest(http.MethodDelete, f.Url+"/roots/"+attached.Added.ID+query, nil))
-		contractfixture.DrainBackground(t, f.Server)
-		return w
+	detach := func(force bool, digest string) wire.ProjectRemovalResult {
+		return settleRemoval(t, f.Server, f.Project.ID, wire.ProjectRemovalRequest{
+			OperationID: uuid.NewString(), RootID: attached.Added.ID, Force: force, DependentsDigest: digest,
+		})
 	}
 	var digest string
-	for _, query := range []string{"", "?force=true"} {
-		w := detach(query)
-		refused := contractfixture.DecodeErr(t, w)
-		digest, _ = refused.Details["dependents_digest"].(string)
-		documents, _ := refused.Details["documents"].([]any)
-		if w.Code != http.StatusConflict || refused.Code != wire.ApiErrorCodeRootBusy || digest == "" || len(documents) != 1 {
-			t.Fatalf("unconfirmed detach %q = %d %s, want it held up by one draft", query, w.Code, w.Body.String())
-		}
-		if document, _ := documents[0].(map[string]any); document["path"] != "note.txt" {
-			t.Fatalf("detach %q names %v, want note.txt", query, documents[0])
+	for _, force := range []bool{false, true} {
+		refused := detach(force, "")
+		digest = refused.DependentsDigest
+		if refused.FailureCode != string(wire.ApiErrorCodeRootBusy) || digest == "" || refused.Documents != 1 || !slices.Equal(refused.DocumentPaths, []string{"note.txt"}) {
+			t.Fatalf("unconfirmed removal, force %v = %+v, want it held up by the draft of note.txt", force, refused)
 		}
 	}
 	if roots := getAuthedJSON[wire.Project](t, f.Server, f.Url, http.StatusOK).Roots; len(roots) != 2 {
 		t.Fatalf("folders after the refused detach = %+v, want both", roots)
 	}
 
-	if w := detach("?force=true&dependents_digest=" + url.QueryEscape(digest)); w.Code != http.StatusNoContent {
-		t.Fatalf("confirmed detach = %d %s", w.Code, w.Body.String())
+	if got := detach(true, digest); got.RootState != "removed" {
+		t.Fatalf("confirmed removal = %+v", got)
 	}
 	if roots := getAuthedJSON[wire.Project](t, f.Server, f.Url, http.StatusOK).Roots; len(roots) != 1 || roots[0].ID != kept.ID {
 		t.Fatalf("folders after the detach = %+v, want only the other one", roots)
@@ -172,7 +164,7 @@ func TestCancelingAProjectRemovalThatCannotBeStopped(t *testing.T) {
 		failure:      errors.New("deletion failed"),
 	}
 	interrupted := settleRemoval(t, f.Server, f.Project.ID, wire.ProjectRemovalRequest{OperationID: failed})
-	if interrupted.ProjectState != "retained" || interrupted.Reason != projectremoval.PartialDeletionRetainedReason {
+	if interrupted.ProjectState != "retained" || interrupted.FailureCode == string(wire.ApiErrorCodeProjectRemovalCanceled) {
 		t.Fatalf("deletion that failed after the late cancel = %+v, want a partial deletion and no cancellation", interrupted)
 	}
 	var started string

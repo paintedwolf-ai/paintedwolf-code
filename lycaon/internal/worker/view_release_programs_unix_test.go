@@ -423,11 +423,11 @@ func TestEveryStopOfAWorkersJobsSaysWhatItLeft(t *testing.T) {
 			return jobs.StopTurnProcesses(t.Context(), session, bgprocess.TerminationStoppedByUser)
 		},
 		"a folder leaves the project": func(jobs *bgprocess.ProcessLifecycle, folder, _ string) error {
-			return jobs.StopUnderRoot(t.Context(), project, nil, folder, nil, bgprocess.TerminationRootDetached)
+			return jobs.StopUnderRoot(t.Context(), project, nil, bgprocess.Folder{Dir: folder}, nil, bgprocess.TerminationRootDetached)
 		},
 		"a job is named with the folder": func(jobs *bgprocess.ProcessLifecycle, folder, handle string) error {
-			return jobs.StopUnderRoot(t.Context(), "", nil, folder,
-				[]bgprocess.RootProcess{{Handle: handle, SessionID: session, Cwd: folder}}, bgprocess.TerminationRootDetached)
+			return jobs.StopUnderRoot(t.Context(), "", nil, bgprocess.Folder{Dir: folder},
+				[]bgprocess.RootProcess{{Handle: handle, SessionID: session}}, bgprocess.TerminationRootDetached)
 		},
 	} {
 		for _, complete := range []bool{true, false} {
@@ -441,7 +441,7 @@ func TestEveryStopOfAWorkersJobsSaysWhatItLeft(t *testing.T) {
 				registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 				defer func() { _ = registry.Lifecycle.Close(context.WithoutCancel(t.Context())) }()
 				handle, err := registry.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
-					SessionID: session, ProjectID: project, CommandLine: "writer", Cwd: task.WorkspaceRoot, Continued: true,
+					SessionID: session, ProjectID: project, CommandLine: "writer", Folder: bgprocess.Folder{Dir: task.WorkspaceRoot}, Continued: true,
 					Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
 						<-ctx.Done()
 						if !complete {

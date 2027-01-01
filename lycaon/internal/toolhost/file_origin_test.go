@@ -19,13 +19,18 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
@@ -69,12 +74,20 @@ func startOriginRepository(t *testing.T, f *programtest.Fixture) {
 	gittest.Run(t, f.Dir, "commit", "-q", "-m", "start")
 }
 
+// originFile names a file of the project's folder or of the session's own.
+func originFile(f *programtest.Fixture, path string) evidence.OriginFile {
+	if strings.HasPrefix(path, "@scratch") {
+		return evidence.FileInSession(f.Session, path, "")
+	}
+	return evidence.FileInRoot("r1", path)
+}
+
 // recordOrigin leaves what an earlier download, or for a folder a clone, recorded.
 func recordOrigin(t *testing.T, f *programtest.Fixture, path, url string, folder bool) {
 	t.Helper()
 	_, err := sessionstore.NewSQL(f.Database).Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{
-		SessionID: f.Session, ChatSessionID: f.Session, ProjectDir: f.Dir,
-	}, evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{Path: path, Folder: folder, URLs: []string{url}}}})
+		SessionID: f.Session, ChatSessionID: f.Session,
+	}, evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{File: originFile(f, path), Folder: folder, URLs: []string{url}}}})
 	testutil.FailErr(t, "record the origin of "+path, err)
 }
 
@@ -438,9 +451,9 @@ func TestOriginsStagedBeforeARestartAreRecorded(t *testing.T) {
 	if len(keys) != 1 || keys[0].State != "staged" {
 		t.Fatalf("pending publications = %v, want one staged move", keys)
 	}
-	before, err := f.Runtime.Provenance.ExternalCustody(t.Context(), f.Session, f.Dir, keys[0].ProgramID)
+	before, err := f.Runtime.Provenance.ExternalCustody(t.Context(), f.Session, keys[0].ProgramID)
 	testutil.FailErr(t, "read origins excluding pending move", err)
-	if before.Of("moved/code.txt", nil).Held || !slices.Equal(before.Of("repo/code.txt", nil).URLs, []string{repoURL}) {
+	if before.Of(originFile(f, "moved/code.txt"), nil).Held || !slices.Equal(before.Of(originFile(f, "repo/code.txt"), nil).URLs, []string{repoURL}) {
 		t.Fatal("move already visible without the staged publication")
 	}
 	f.Runtime.Provenance = sessionstore.NewSQL(f.Database).Evidence
@@ -495,10 +508,10 @@ func TestArchiveStopInStagingReopensWithDatabaseAndFilesOnly(t *testing.T) {
 
 func assertFileOrigins(t *testing.T, f *programtest.Fixture, want map[string]string) {
 	t.Helper()
-	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, f.Dir, "")
+	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, "")
 	testutil.FailErr(t, "read the origins", err)
 	for path, origin := range want {
-		if urls := slices.Sorted(slices.Values(custody.Of(path, nil).URLs)); strings.Join(urls, " ") != origin {
+		if urls := slices.Sorted(slices.Values(custody.Of(originFile(f, path), nil).URLs)); strings.Join(urls, " ") != origin {
 			t.Errorf("origin of %s = %v, want %q", path, urls, origin)
 		}
 	}
@@ -508,7 +521,7 @@ type unreadableOrigins struct{ command.ProgramProvenance }
 
 var errOriginsUnreadable = errors.New("origins cannot be read")
 
-func (unreadableOrigins) ExternalCustody(context.Context, string, string, string) (evidence.RecordedOrigins, error) {
+func (unreadableOrigins) ExternalCustody(context.Context, string, string) (evidence.RecordedOrigins, error) {
 	return nil, errOriginsUnreadable
 }
 
@@ -593,10 +606,10 @@ func projectFiles(t *testing.T, dir string) map[string]string {
 
 func assertFileExternalContent(t *testing.T, f *programtest.Fixture, want map[string]evidence.ExternalContent) {
 	t.Helper()
-	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, f.Dir, "")
+	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, "")
 	testutil.FailErr(t, "read the origins", err)
 	for path, expected := range want {
-		got := custody.Of(path, nil)
+		got := custody.Of(originFile(f, path), nil)
 		gotURLs := slices.Sorted(slices.Values(got.URLs))
 		wantURLs := slices.Sorted(slices.Values(expected.URLs))
 		if got.Held != expected.Held || !slices.Equal(gotURLs, wantURLs) {
@@ -625,11 +638,11 @@ func TestMoveAndCopyRealOperandsPreserveExternalContentWithAndWithoutURL(t *test
 				testutil.FailErr(t, "write marked/clean.txt", os.WriteFile(filepath.Join(f.Dir, "marked", "clean.txt"), []byte("clean\n"), 0o600))
 				testutil.FailErr(t, "write src.txt", os.WriteFile(filepath.Join(f.Dir, "src.txt"), []byte("src\n"), 0o600))
 				_, err := sessionstore.NewSQL(f.Database).Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{
-					SessionID: f.Session, ChatSessionID: f.Session, ProjectDir: f.Dir,
+					SessionID: f.Session, ChatSessionID: f.Session,
 				}, evidence.ProgramHTTPProvenance{
 					Origins: []evidence.FileOrigin{
-						{Path: "src.txt", External: variant.content.Held, URLs: variant.content.URLs},
-						{Path: "marked/ext.txt", External: variant.content.Held, URLs: variant.content.URLs},
+						{File: originFile(f, "src.txt"), External: variant.content.Held, URLs: variant.content.URLs},
+						{File: originFile(f, "marked/ext.txt"), External: variant.content.Held, URLs: variant.content.URLs},
 					},
 				})
 				testutil.FailErr(t, "record origins", err)
@@ -706,6 +719,85 @@ func TestMoveAndCopyRealOperandsPreserveExternalContentWithAndWithoutURL(t *test
 					}
 					assertFileExternalContent(t, f, tc.want)
 				})
+			}
+		})
+	}
+}
+
+// A worker in one folder of the project and its chat in another hold the same
+// files under other names, also when both work in a linked checkout. What the
+// worker writes is external for the chat where it was written, and what the chat
+// recorded is found by the worker where it is.
+func TestAWorkerAndItsChatNameTheSameFileInEveryFolder(t *testing.T) {
+	for _, linked := range []bool{false, true} {
+		name := map[bool]string{false: "project", true: "linked checkout"}[linked]
+		t.Run(name, func(t *testing.T) {
+			gittestsetup.Enable()
+			f := newComposedProgramFixture(t)
+			base, err := filepath.EvalSymlinks(f.Dir)
+			testutil.FailErr(t, "resolve the project", err)
+			repo := filepath.Join(base, "repo")
+			var refs []projectroot.RootRef
+			for _, folder := range []string{"app", "vendor"} {
+				dir := filepath.Join(repo, folder)
+				testutil.FailErr(t, "create folder", os.MkdirAll(dir, 0o700))
+				for _, file := range []string{"page.txt", "notes.txt"} {
+					testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, file), []byte("words of "+folder+"\n"), 0o600))
+				}
+				id := testdbseed.InsertProjectRootWithID(t, f.Database, testdbseed.DefaultProjectID, folder, dir)
+				refs = append(refs, projectroot.RootRef{ID: id, Label: folder, Path: dir, IsPrimary: folder == "app"})
+			}
+			gittest.Init(t, repo)
+			gittest.Run(t, repo, "config", "user.name", "Test")
+			gittest.Run(t, repo, "config", "user.email", "test@example.com")
+			gittest.Run(t, repo, "add", ".")
+			gittest.Run(t, repo, "commit", "-q", "-m", "start")
+			if linked {
+				tree := filepath.Join(base, "linked")
+				gittest.Run(t, repo, "worktree", "add", "-q", "-b", "linked", tree)
+				refs = project.SubstituteWorktreeRoots(refs, project.Binding{Toplevel: repo, WorktreePath: tree})
+				if len(refs) != 2 || refs[1].Path != filepath.Join(tree, "vendor") {
+					t.Fatalf("folders in the linked checkout = %+v", refs)
+				}
+			}
+			vendor := refs[1].Path
+
+			sessions := sessionstore.NewSQL(f.Database)
+			chat, err := sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create chat", err)
+			worker, err := sessions.Sessions.CreateChild(t.Context(), chat, api.SpawnChildRequest{AgentType: "implementer"})
+			testutil.FailErr(t, "create worker", err)
+			_, err = f.Database.ExecContext(t.Context(), `UPDATE sessions SET workspace_root_id = 'vendor' WHERE id = ?`, worker.ID)
+			testutil.FailErr(t, "move the worker to its folder", err)
+			for session, file := range map[string]evidence.OriginFile{worker.ID: evidence.FileInRoot("vendor", "page.txt"), chat.ID: evidence.FileInRoot("app", "notes.txt")} {
+				_, err := sessions.Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{SessionID: session}, evidence.ProgramHTTPProvenance{
+					Origins: []evidence.FileOrigin{{File: file, External: true, URLs: []string{pageURL}}},
+				})
+				testutil.FailErr(t, "record a download", err)
+			}
+
+			f.Session = worker.ID
+			testdbseed.InsertWorkflowRun(t, f.Database, "worker-run", worker.ID, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "give the worker its progress", f.ReplaceProgress(progress.RowSpec{Label: "Save the pages", State: progress.ProgressStatePending}))
+			f.Configure = func(tc *tools.ToolContext) {
+				tc.Source.Roots, tc.Source.ActiveRootID = refs, "vendor"
+				tc.Identity.ParentSessionID, tc.Identity.RootSessionID = chat.ID, chat.ID
+			}
+			runOriginCommand(t, f, `cp page.txt fetched.txt; cp notes.txt own.txt; cp ../app/notes.txt chats.txt`, false)
+			for _, file := range []string{"fetched.txt", "own.txt", "chats.txt"} {
+				_, err := os.Stat(filepath.Join(vendor, file))
+				testutil.FailErr(t, "find what the worker wrote", err)
+			}
+
+			held, err := sessions.Evidence.ExternalCustody(t.Context(), chat.ID, "")
+			testutil.FailErr(t, "read the chat's record", err)
+			for _, file := range []string{"fetched.txt", "chats.txt", "own.txt"} {
+				for _, folder := range []string{"app", "vendor"} {
+					want := folder == "vendor" && file != "own.txt"
+					if got := held.Of(evidence.FileInRoot(folder, file), nil).Held; got != want {
+						t.Errorf("the chat finds %s in %s external: %v, want %v", file, folder, got, want)
+					}
+				}
 			}
 		})
 	}
