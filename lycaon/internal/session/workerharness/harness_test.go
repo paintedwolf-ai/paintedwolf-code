@@ -56,6 +56,7 @@ func (f *preparationFixture) Run(_ context.Context, name string, args map[string
 	if c.Identity.WorkerJobID != "job" || c.Identity.ToolCallID == "" || c.Identity.MessageID == "" || c.ActiveRootPath() != "/isolated/worker" || c.Effects.Out == nil {
 		f.t.Fatalf("unbound invocation=%+v", c)
 	}
+	c.Effects.Out.OwnerInvoked = true
 	if f.runErr != nil {
 		return "", f.runErr
 	}

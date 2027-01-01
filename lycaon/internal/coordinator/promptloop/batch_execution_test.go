@@ -290,7 +290,7 @@ func TestTurnCancellationDoesNotReplaceOwnerOutcome(t *testing.T) {
 			settled, err := batch.settleToolResult(ctx, api.ToolCall{Name: "command"}, tools.ToolContext{}, api.Message{ID: "result"}, run)
 			testutil.FailErr(t, "settle after cancellation", err)
 			got := settled.receipt
-			if got.Status != tc.want || !got.WasInvoked() || (got.Failure == nil) != (tc.want == api.InvocationStatusCompleted) {
+			if got.Status != tc.want || got.WasInvoked() == (tc.program != nil) || (got.Failure == nil) != (tc.want == api.InvocationStatusCompleted) {
 				t.Fatalf("settlement = %+v, want %v with owner failure %v", got, tc.want, tc.failure)
 			}
 			if tc.want == api.InvocationStatusInterrupted && got.Failure.Code != policycode.ToolOwnerInterrupted.String() {

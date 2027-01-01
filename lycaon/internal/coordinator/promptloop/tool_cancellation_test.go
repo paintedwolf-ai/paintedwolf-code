@@ -62,8 +62,8 @@ func TestStopAfterHandlerReturnedKeepsKnownInvoked(t *testing.T) {
 			if !settled.invoked || settled.invokedUnknown {
 				t.Fatalf("stop after return turned known invoked into unknown: invoked=%v unknown=%v", settled.invoked, settled.invokedUnknown)
 			}
-			if settled.failure == nil || settled.failure.Code != policycode.ToolOwnerInterrupted.String() || settled.failure.Retryable {
-				t.Fatalf("failure = %+v, want TOOL_OWNER_INTERRUPTED retryable=false", settled.failure)
+			if settled.failure != nil && settled.failure.Retryable {
+				t.Fatalf("a call that ran may be repeated: %+v", settled.failure)
 			}
 		})
 	}

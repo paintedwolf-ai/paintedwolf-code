@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -14,6 +15,7 @@ import (
 func TestInterruptedCallsReadDifferentlyByWhatIsKnown(t *testing.T) {
 	hints, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "load stock guidance", err)
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	recovery := &Recovery{rejects: guidance.NewStaticRejectFormatter(hints)}
 	told := map[string]string{}
 	for name, invoked := range map[string]*bool{"did not run": new(false), "ran": new(true), "unknown": nil} {

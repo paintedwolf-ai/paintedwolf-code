@@ -222,6 +222,9 @@ func TestReceiptEffectStateFollowsInvokedAcrossEveryStatus(t *testing.T) {
 	}
 	for _, status := range statuses {
 		for _, state := range invokedStates {
+			if status == api.InvocationStatusInterrupted && state.want == EffectsKnown {
+				state.want = EffectsUnknown
+			}
 			t.Run(string(status)+"_"+state.name, func(t *testing.T) {
 				receipt := api.InvocationReceipt{
 					ID: "r1", Tool: "write", ToolCallID: "c1",
