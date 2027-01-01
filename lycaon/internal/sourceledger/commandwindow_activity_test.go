@@ -180,14 +180,14 @@ func TestUnclaimedPassMovesStartsPastADeletion(t *testing.T) {
 	testutil.FailErr(t, "remove old.txt", os.Remove(filepath.Join(root, "old.txt")))
 	deliverWrites(ctx, root, "old.txt")
 	forceTestPass(t, store, ctx, root)
-	wantOutsideEffect(t, newestEffects(t, store, ctx), "old.txt")
+	wantUnattributedEffect(t, newestEffects(t, store, ctx), "old.txt", CauseUnclaimedCommand)
 
 	closeAndSettle(t, ctx, second)
 	writeRootFile(t, root, "later.txt", "later\n")
 	deliverWrites(ctx, root, "later.txt")
 	closeAndSettle(t, ctx, first)
 	effects := newestEffects(t, store, ctx)
-	wantOutsideEffect(t, effects, "old.txt")
+	wantUnattributedEffect(t, effects, "old.txt", CauseUnclaimedCommand)
 	if effects["later.txt"].CommandWindowID != first.ID {
 		t.Fatalf("later file = %+v, want the remaining session's window", effects["later.txt"])
 	}
@@ -384,7 +384,7 @@ func TestFailedSettlementReportsUnsettledAndListsAsIncomplete(t *testing.T) {
 	if !window.IsSettled() {
 		t.Fatal("window still unsettled after the pass recorded its drift")
 	}
-	wantOutsideEffect(t, newestEffects(t, store, ctx), "gen.txt")
+	wantUnattributedEffect(t, newestEffects(t, store, ctx), "gen.txt", CauseUnclaimedCommand)
 }
 
 // failingLocks refuses observation locks until the test restores the real port.
@@ -454,7 +454,7 @@ func TestFailedGracePassListsAsIncompleteAndClearsOnTheNextPass(t *testing.T) {
 	if listed := store.Commands.OpenSessionWindows("p1", "s1"); len(listed) != 0 {
 		t.Fatalf("open windows after a completed pass = %+v", listed)
 	}
-	wantOutsideEffect(t, newestEffects(t, store, ctx), "gen.txt")
+	wantUnattributedEffect(t, newestEffects(t, store, ctx), "gen.txt", CauseUnclaimedCommand)
 }
 
 // gatedInventory holds passes until the test releases them, and runs during
