@@ -548,54 +548,60 @@ func TestADeletionInTheProjectIsQuietInTheSandbox(t *testing.T) {
 	}
 }
 
-// An answered detection holds for the command its card showed. The next command
-// of the script that matches the same detection is asked about as well, unless
-// that card showed it too.
+// A detection is asked at each deletion it names, before that folder changes, and
+// an answer holds for that deletion alone.
 func TestADetectionIsAnsweredForTheCommandsItsCardShows(t *testing.T) {
 	p := newProgramHost(t)
-	for _, tc := range []struct {
-		name, command string
-		// together is whether one card shows both commands.
-		together bool
-	}{
-		{"shown together", "find earlier -name '*.txt' -delete; find later -name '*.txt' -delete", true},
-		{"each when it is reached", `find "$(cat 1.name)" -name '*.txt' -delete; find "$(cat 2.name)" -name '*.txt' -delete`, false},
-		{"another program", `find "$(cat 1.name)" -name '*.txt' -delete; rm -rf "$(cat 2.name)"`, false},
+	for name, command := range map[string]string{
+		"written out":        "find earlier -name '*.txt' -delete; find later -name '*.txt' -delete",
+		"found by the shell": `find "$(cat 1.name)" -name '*.txt' -delete; find "$(cat 2.name)" -name '*.txt' -delete`,
+		"another program":    `find "$(cat 1.name)" -name '*.txt' -delete; rm -rf "$(cat 2.name)"`,
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := p.program(t, tc.command, "")
-			s.add(t, map[string]string{"1.name": "earlier", "2.name": "later", "earlier/a.txt": plainText, "earlier/b.txt": plainText, "later/a.txt": plainText, "later/b.txt": plainText})
-			has := func(rel string) bool {
-				_, err := os.Lstat(filepath.Join(s.dir, rel))
-				return err == nil
-			}
-			c, together, later := ruledCall{s, func() error { return s.prompt(t.Context()) }}, 0, 0
-			testutil.FailErr(t, "run", <-c.cards(t, func(card wire.CheckpointEvent) bool {
-				raw, err := json.Marshal(card.ToolApproval)
-				testutil.FailErr(t, "encode the card", err)
-				if !has("later/a.txt") || !has("later/b.txt") {
-					t.Errorf("the later folder changed before this card: %s", raw)
+		for _, declined := range []string{"", "earlier", "later"} {
+			t.Run(name+"/declined "+declined, func(t *testing.T) {
+				s := p.program(t, command, "")
+				s.add(t, map[string]string{"1.name": "earlier", "2.name": "later", "earlier/a.txt": plainText, "earlier/b.txt": plainText, "later/a.txt": plainText, "later/b.txt": plainText})
+				left := func(folder string) int {
+					found, err := filepath.Glob(filepath.Join(s.dir, folder, "*.txt"))
+					testutil.FailErr(t, "list the folder", err)
+					return len(found)
 				}
-				namesEarlier, namesLater := strings.Contains(string(raw), "earlier"), strings.Contains(string(raw), "later")
-				if namesEarlier && namesLater {
-					together++
-				} else if namesLater {
-					later++
+				c := ruledCall{s, func() error { return s.prompt(t.Context()) }}
+				var asked []string
+				testutil.FailErr(t, "run", <-c.cards(t, func(card wire.CheckpointEvent) bool {
+					raw, err := json.Marshal(card.ToolApproval)
+					testutil.FailErr(t, "encode the card", err)
+					var named []string
+					for _, folder := range []string{"earlier", "later"} {
+						if strings.Contains(string(raw), folder) {
+							named = append(named, folder)
+							if left(folder) != 2 {
+								t.Errorf("%s changed before its card", folder)
+							}
+						}
+					}
+					if len(named) != 1 {
+						t.Errorf("the card names %v: %s", named, raw)
+					}
+					asked = append(asked, named...)
+					c.answer(t, card, !slices.Contains(named, declined))
+					return true
+				}))
+				want := []string{"earlier", "later"}
+				if declined == "earlier" {
+					want = want[:1]
 				}
-				c.answer(t, card, namesEarlier || !namesLater)
-				return true
-			}))
-			if has("earlier/a.txt") || has("earlier/b.txt") {
-				t.Errorf("the approved command left its files: %s", c.result(t))
-			}
-			if tc.together {
-				if together != 1 || later != 0 || has("later/a.txt") || has("later/b.txt") {
-					t.Errorf("%d cards for both and %d for the later command: %s", together, later, c.result(t))
+				if !slices.Equal(asked, want) {
+					t.Errorf("asked about %v, want %v: %s", asked, want, c.result(t))
 				}
-			} else if together != 0 || later != 1 || !has("later/a.txt") || !has("later/b.txt") {
-				t.Errorf("%d cards for both and %d for the later command, which was declined: %s", together, later, c.result(t))
-			}
-		})
+				for _, folder := range []string{"earlier", "later"} {
+					removed := slices.Contains(want, folder) && folder != declined
+					if got := left(folder); got != 0 && removed || got != 2 && !removed {
+						t.Errorf("%s has %d files: %s", folder, got, c.result(t))
+					}
+				}
+			})
+		}
 	}
 }
 
