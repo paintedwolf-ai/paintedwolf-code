@@ -167,7 +167,7 @@ func TestLintGatePassed(t *testing.T) {
 func TestToolIsScanPack(t *testing.T) {
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
 	testutil.FailErr(t, "build conditions registry", err)
-	ok, err := reg.Evaluate("tool_is_scan_pack", conditions.EvalContext{ToolName: "scan_pack"})
+	ok, err := reg.Evaluate("tool_is_scan_pack", conditions.EvalContext{ToolName: "scan_requests.insert"})
 	if err != nil || !ok {
 		t.Fatalf("tool_is_scan_pack = %v err=%v", ok, err)
 	}

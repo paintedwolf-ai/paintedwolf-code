@@ -116,6 +116,8 @@ type ToolInvocationOut struct {
 	recordsWritten   []string
 	// operations are the row operations the call carried out.
 	operations []string
+	// workerStarts are the workers that those rows gave a round.
+	workerStarts []api.WorkerDispatch
 	// TurnEffect is what an applied record did to the turn of the call.
 	TurnEffect *TurnEffect
 	// OwnerInvoked is set at the handler boundary.

@@ -273,6 +273,12 @@ func MidTurnEvidence(ctx context.Context, reader CloseoutEvidenceReader, session
 	return UnionCloseoutEvidence(ctx, reader, sessionID, history)
 }
 
+// WorkersWithoutResult reports whether this intent started a worker that has not
+// reported back.
+func WorkersWithoutResult(history []api.Message) bool {
+	return slices.ContainsFunc(IntentWindowWorkerFacts(history), func(w MidTurnWorkerFact) bool { return w.Status == midTurnWorkerStarted })
+}
+
 // MidTurnWorkerFact is one worker's state as dispatch and result rows record it.
 type MidTurnWorkerFact struct {
 	AgentType string `json:"agent_type"`
@@ -288,8 +294,10 @@ func IntentWindowWorkerFacts(history []api.Message) []MidTurnWorkerFact {
 	var facts []MidTurnWorkerFact
 	byWorker := map[string]int{}
 	for _, msg := range intentWindow(history) {
-		if msg.ToolResult != nil && msg.ToolResult.Dispatch != nil && strings.TrimSpace(msg.ToolResult.Dispatch.WorkerID) != "" {
-			dispatch := msg.ToolResult.Dispatch
+		for _, dispatch := range msg.ToolResult.StartedWorkers() {
+			if _, known := byWorker[dispatch.WorkerID]; known {
+				continue
+			}
 			byWorker[dispatch.WorkerID] = len(facts)
 			facts = append(facts, MidTurnWorkerFact{AgentType: dispatch.AgentType, Status: midTurnWorkerStarted})
 		}

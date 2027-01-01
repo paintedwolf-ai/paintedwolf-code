@@ -34,7 +34,7 @@ func toolFeedbackParts(msg api.Message) []api.MessageContentPart {
 		if err != nil || len(raw) > budget {
 			compact := api.ToolFeedback{Code: feedback.Code}
 			limit := maxHostDiagnosticBytes
-			if msg.ToolResult.Tool == "submit_verdict" || hintregistry.InFamily(feedback.Code, hintregistry.FamilyVerdictRepairable) {
+			if hintregistry.InFamily(feedback.Code, hintregistry.FamilyVerdictRepairable) {
 				limit = maxVerdictDiagnosticBytes
 			}
 			compact.Details = boundedHostDiagnostics(feedback.Details, limit)
