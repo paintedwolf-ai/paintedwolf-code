@@ -1117,14 +1117,6 @@
         ]
       }
     },
-    "CommandProgramProgressState": {
-      "values": [
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
-    },
     "CommandProgramState": {
       "values": [
         "running",
@@ -1151,15 +1143,6 @@
           "interrupted"
         ]
       }
-    },
-    "CommandProgressReceiptState": {
-      "values": [
-        "running",
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
     },
     "CommitComparisonStage": {
       "values": [
@@ -1384,6 +1367,7 @@
         "unsupported",
         "syntax",
         "unknown_object",
+        "value_count",
         "unknown_name",
         "attach_refused",
         "recovery",
@@ -1426,6 +1410,7 @@
           "unsupported",
           "syntax",
           "unknown_object",
+          "value_count",
           "unknown_name",
           "attach_refused",
           "stale",
@@ -1443,6 +1428,7 @@
           "unsupported",
           "syntax",
           "unknown_object",
+          "value_count",
           "attach_refused",
           "admission",
           "execution",
@@ -2180,23 +2166,6 @@
         ]
       }
     },
-    "InvocationProgressRecordState": {
-      "values": [
-        "running",
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
-    },
-    "InvocationProgressState": {
-      "values": [
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
-    },
     "InvocationRecoveryPolicy": {
       "values": [
         "none",
@@ -2484,6 +2453,7 @@
         "host_secret_redaction_notice",
         "user_continuation",
         "worker_assignment",
+        "worker_card",
         "worker_continuation",
         "worker_decision_answer",
         "person_decision",

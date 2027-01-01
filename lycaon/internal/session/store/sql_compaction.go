@@ -343,6 +343,7 @@ func completeLeadingExchangeTx(ctx context.Context, qtx *db.Queries, sessionID s
 		leading := make([]api.Message, 0, len(prefix)-1+drop)
 		leading = append(leading, prefix[1:]...)
 		leading = append(leading, canonical[:drop]...)
+		leading = api.DropMisplacedWorkerCards(append([]api.Message{prefix[0]}, leading...))[1:]
 		exchangeClosed := drop < len(canonical)
 		if validLeadingExchangeOpener(prefix[0], leading, exchangeClosed) {
 			combined := make([]api.Message, 0, len(prefix)+len(canonical))

@@ -170,7 +170,7 @@ func TestRendererMapsEffects(t *testing.T) {
 
 type stubFmt struct{}
 
-func (stubFmt) Format(code string, data map[string]any) (string, error) {
+func (stubFmt) Format(_ context.Context, code string, data map[string]any) (string, error) {
 	return "Rejected:\nCode: " + code, nil
 }
 

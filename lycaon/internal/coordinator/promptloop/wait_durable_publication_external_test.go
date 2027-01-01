@@ -35,6 +35,8 @@ import (
 // parkingArgs are the arguments of a command that waits for a worker.
 var parkingArgs = map[string]any{"command": `wait "$db/records.db" "SELECT id FROM tasks WHERE kind = 'worker' AND state = 'done'"`}
 
+func waitsForWorker(args map[string]any) bool { return args["command"] == parkingArgs["command"] }
+
 // TestLoopReloadRetainsPublishedMidTurnNoteForWaitGuard verifies BR08/I9 at the
 // loop level: a note published on iteration n survives the between-iteration
 // history reload and is visible to BeforeToolRun on iteration n+1, so wait is
@@ -56,13 +58,13 @@ func TestLoopReloadRetainsPublishedMidTurnNoteForWaitGuard(t *testing.T) {
 
 	reg := tools.NewDefaultRegistry()
 	dispatched := 0
-	testutil.FailErr(t, "register task", reg.Register("task", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-		dispatched++
-		tctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: "job-1"}
-		return `{"job_id":"job-1","status":"enqueued"}`, nil
-	}))
 	waitRuns := 0
-	testutil.FailErr(t, "register command", reg.Register("command", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register command", reg.Register("command", func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+		if !waitsForWorker(args) {
+			dispatched++
+			startsWorker(tctx)
+			return `{"job_id":"job-1","status":"enqueued"}`, nil
+		}
 		waitRuns++
 		tctx.Effects.Out.Completion = &api.ToolCompletion{Operation: "wait", State: "parked", ResourceKind: "wait"}
 		return `{"status":"sleeping"}`, nil
@@ -71,7 +73,7 @@ func TestLoopReloadRetainsPublishedMidTurnNoteForWaitGuard(t *testing.T) {
 	client := &sequentialLLMClient{completions: []*modelcall.Completion{
 		{
 			Content:   "Dispatching a worker to build the app.",
-			ToolCalls: []api.ToolCall{{ID: "tc-task", Name: "task", Args: taskCallArgs("implementer", "build the app")}},
+			ToolCalls: []api.ToolCall{{ID: "tc-task", Name: "command", Args: startWorkerArgs("implementer", "build the app")}},
 		},
 		{
 			ToolCalls: []api.ToolCall{{ID: "tc-wait", Name: "command", Args: parkingArgs}},
@@ -91,7 +93,7 @@ func TestLoopReloadRetainsPublishedMidTurnNoteForWaitGuard(t *testing.T) {
 
 	deps := promptloop.StoreDeps(st)
 	deps.Context.LoadedTools = func(string) map[string]bool {
-		return map[string]bool{"task": true, "command": true}
+		return map[string]bool{"command": true}
 	}
 	deps.Model.LLM = client
 	deps.Context.Tools = reg
@@ -110,7 +112,7 @@ func TestLoopReloadRetainsPublishedMidTurnNoteForWaitGuard(t *testing.T) {
 		return assembled, nil
 	}
 	deps.Tools.BeforeToolRun = func(_ context.Context, sess *api.Session, history []api.Message, tool string, args map[string]any) (string, bool, error) {
-		if tool != "command" {
+		if !waitsForWorker(args) {
 			return "", false, nil
 		}
 		waitBeforeToolCalled = true
@@ -142,7 +144,7 @@ func TestLoopReloadRetainsPublishedMidTurnNoteForWaitGuard(t *testing.T) {
 
 	var carrierID, noteID string
 	for _, msg := range stored {
-		if msg.Role == api.MessageRoleAssistant && len(msg.ToolCalls) > 0 && msg.ToolCalls[0].Name == "task" {
+		if msg.Role == api.MessageRoleAssistant && len(msg.ToolCalls) > 0 && msg.ToolCalls[0].ID == "tc-task" {
 			carrierID = msg.ID
 		}
 		if api.IsAgentNoteMessage(msg) {
@@ -205,13 +207,13 @@ func TestLoopReloadRefusesWaitAfterWithheldUpdate(t *testing.T) {
 
 	reg := tools.NewDefaultRegistry()
 	dispatched := 0
-	testutil.FailErr(t, "register task", reg.Register("task", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-		dispatched++
-		tctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: "job-1"}
-		return `{"job_id":"job-1","status":"enqueued"}`, nil
-	}))
 	waitRuns := 0
-	testutil.FailErr(t, "register command", reg.Register("command", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register command", reg.Register("command", func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+		if !waitsForWorker(args) {
+			dispatched++
+			startsWorker(tctx)
+			return `{"job_id":"job-1","status":"enqueued"}`, nil
+		}
 		waitRuns++
 		tctx.Effects.Out.Completion = &api.ToolCompletion{Operation: "wait", State: "parked", ResourceKind: "wait"}
 		return `{"status":"sleeping"}`, nil
@@ -221,7 +223,7 @@ func TestLoopReloadRefusesWaitAfterWithheldUpdate(t *testing.T) {
 		{
 			// Invalid citation forces mid-turn publication to withhold this update.
 			Content:   "Found the issue in [read#999], dispatching worker.",
-			ToolCalls: []api.ToolCall{{ID: "tc-task", Name: "task", Args: taskCallArgs("implementer", "fix it")}},
+			ToolCalls: []api.ToolCall{{ID: "tc-task", Name: "command", Args: startWorkerArgs("implementer", "fix it")}},
 		},
 		{
 			ToolCalls: []api.ToolCall{{ID: "tc-wait", Name: "command", Args: parkingArgs}},
@@ -238,7 +240,7 @@ func TestLoopReloadRefusesWaitAfterWithheldUpdate(t *testing.T) {
 
 	deps := promptloop.StoreDeps(st)
 	deps.Context.LoadedTools = func(string) map[string]bool {
-		return map[string]bool{"task": true, "command": true}
+		return map[string]bool{"command": true}
 	}
 	deps.Model.LLM = client
 	deps.Context.Tools = reg
@@ -256,7 +258,7 @@ func TestLoopReloadRefusesWaitAfterWithheldUpdate(t *testing.T) {
 		return assembled, nil
 	}
 	deps.Tools.BeforeToolRun = func(_ context.Context, sess *api.Session, history []api.Message, tool string, args map[string]any) (string, bool, error) {
-		if tool != "command" {
+		if !waitsForWorker(args) {
 			return "", false, nil
 		}
 		waitBeforeToolCalled = true
@@ -332,7 +334,7 @@ func newWatchPromptHarness(t *testing.T, completions ...*modelcall.Completion) *
 	}
 
 	reg := toolstest.NewRegistry()
-	testutil.FailErr(t, "register recall", reg.Register("recall", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register skills_read", reg.Register("skills_read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		return `{"ok":true}`, nil
 	}))
 
@@ -448,7 +450,7 @@ func TestPromptLoopSameRequestWatchBlockCloseoutAndNote(t *testing.T) {
 		h := newWatchPromptHarness(t,
 			&modelcall.Completion{
 				Content:   "The old server has stopped [watch_match#1].",
-				ToolCalls: []api.ToolCall{{ID: "tc-1", Name: "recall", Args: map[string]any{"query": "handle:watch_match#1"}}},
+				ToolCalls: []api.ToolCall{{ID: "tc-1", Name: "skills_read", Args: map[string]any{"query": "handle:watch_match#1"}}},
 			},
 			&modelcall.Completion{
 				Content: "Confirmed the old server stopped [watch_match#1].",
@@ -558,7 +560,7 @@ func TestPromptLoopWakeTurnFirstTextMidTurnNoteRequiresCitation(t *testing.T) {
 		h, history := setupWakeTurn(t,
 			&modelcall.Completion{
 				Content:   "Checking why the server stopped.",
-				ToolCalls: []api.ToolCall{{ID: "tc-1", Name: "recall", Args: map[string]any{"query": "handle:watch_match#1"}}},
+				ToolCalls: []api.ToolCall{{ID: "tc-1", Name: "skills_read", Args: map[string]any{"query": "handle:watch_match#1"}}},
 			},
 			&modelcall.Completion{
 				Content: "The server stopped [watch_match#1].",
@@ -608,7 +610,7 @@ func TestPromptLoopWakeTurnFirstTextMidTurnNoteRequiresCitation(t *testing.T) {
 		h, history := setupWakeTurn(t,
 			&modelcall.Completion{
 				Content:   "The server stopped [watch_match#1].",
-				ToolCalls: []api.ToolCall{{ID: "tc-1", Name: "recall", Args: map[string]any{"query": "handle:watch_match#1"}}},
+				ToolCalls: []api.ToolCall{{ID: "tc-1", Name: "skills_read", Args: map[string]any{"query": "handle:watch_match#1"}}},
 			},
 			&modelcall.Completion{
 				Content: "Confirmed server stop [watch_match#1].",

@@ -19,7 +19,7 @@ modelIndependentWebE2e("the first activity arrow preserves the collapsed card he
   const program: CommandProgramReceipt = {
     id: crypto.randomUUID(), parent_receipt_id: crypto.randomUUID(), language_version: 1,
     catalog_digest: "catalog", source_digest: "source", source_ref: "source",
-    state: "running", detail_ref: "detail", progress_state: "unchanged",
+    state: "running", detail_ref: "detail",
     started_at: created, activities: activities.slice(0, 1),
   };
   let release = () => {};

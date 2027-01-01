@@ -116,7 +116,7 @@ func TestCredentialNestedDeniedCandidateRetainsFullRelativeProbePath(t *testing.
 
 	secRT := &security.Runtime{CredentialFiles: files}
 	registry := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register tool", registry.Register("wait", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register tool", registry.Register("skills_read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		return "unexpected", nil
 	}))
 	executor := toolexecution.NewExecutor(nil, registry, "implement")
@@ -132,7 +132,7 @@ func TestCredentialNestedDeniedCandidateRetainsFullRelativeProbePath(t *testing.
 		if strings.Contains(mErr.Error(), "secret-nested-sub") || strings.Contains(mErr.Error(), ".env") {
 			t.Fatalf("model error leaked nested path: %q", mErr.Error())
 		}
-		_, tErr := executor.Invoke(t.Context(), "wait", map[string]any{}, tools.ToolContext{
+		_, tErr := executor.Invoke(t.Context(), "skills_read", map[string]any{}, tools.ToolContext{
 			Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "s-tool", ToolCallID: "tc", Agent: "implement"},
 			Effects:  tools.InvocationEffects{CredentialFiles: files},
 		})

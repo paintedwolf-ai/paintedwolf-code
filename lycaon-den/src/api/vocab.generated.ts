@@ -59,9 +59,7 @@ import type {
   CommandActivityPhase,
   CommandActivityState,
   CommandExecutionState,
-  CommandProgramProgressState,
   CommandProgramState,
-  CommandProgressReceiptState,
   CommitComparisonStage,
   CompletionLegStatus,
   CompletionReportAskEffort,
@@ -1219,13 +1217,6 @@ export const COMMAND_EXECUTION_STATE = {
   INTERRUPTED: "interrupted",
 } as const satisfies Record<string, CommandExecutionState>;
 
-export const COMMAND_PROGRAM_PROGRESS_STATE = {
-  UNCHANGED: "unchanged",
-  COMMITTED: "committed",
-  REJECTED: "rejected",
-  UNKNOWN: "unknown",
-} as const satisfies Record<string, CommandProgramProgressState>;
-
 export const COMMAND_PROGRAM_STATE = {
   RUNNING: "running",
   WAITING: "waiting",
@@ -1234,14 +1225,6 @@ export const COMMAND_PROGRAM_STATE = {
   FAILED: "failed",
   INTERRUPTED: "interrupted",
 } as const satisfies Record<string, CommandProgramState>;
-
-export const COMMAND_PROGRESS_RECEIPT_STATE = {
-  RUNNING: "running",
-  UNCHANGED: "unchanged",
-  COMMITTED: "committed",
-  REJECTED: "rejected",
-  UNKNOWN: "unknown",
-} as const satisfies Record<string, CommandProgressReceiptState>;
 
 export const COMMIT_COMPARISON_STAGE = {
   WORKING: "working",

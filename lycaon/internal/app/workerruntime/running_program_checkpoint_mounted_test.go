@@ -54,7 +54,7 @@ func TestACheckpointOfARunningProgramIsOneMoment(t *testing.T) {
 	ended := make(chan string, 1)
 	go func() {
 		out, code, err := execpkg.Run(ctx, "/bin/sh", []string{"-c", countingProgram, "count", signals},
-			execpkg.ExecOpts{Launch: execpkg.HostLaunch("counting program"), Dir: root})
+			execpkg.ExecOpts{Launch: execpkg.HostLaunch("counting program"), Dir: root, NoTimeout: true})
 		if err != nil || code != 0 {
 			ended <- string(out) + " exit " + strconv.Itoa(code)
 			return

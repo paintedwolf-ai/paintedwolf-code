@@ -20,7 +20,6 @@ import (
 type receiptRecord struct {
 	Type           string                       `json:"type"`
 	Program        wire.CommandProgramReceipt   `json:"program"`
-	Progress       json.RawMessage              `json:"progress"`
 	Activity       *wire.CommandActivity        `json:"activity"`
 	ExecutionCount int                          `json:"execution_count"`
 	NodeCount      int                          `json:"node_count"`
@@ -74,9 +73,6 @@ func TestReceiptDocumentOfEntryRejectedProgram(t *testing.T) {
 	header := records[0]
 	if header.Type != "program" || header.Program.State != "rejected" || header.Program.StopCode != "COMMAND_SYNTAX" || header.ExecutionCount != 0 || header.NodeCount != 2 || header.Activity != nil {
 		t.Fatalf("header = %+v", header)
-	}
-	if _, ok := header.Keys["progress"]; ok {
-		t.Fatalf("program without progress record carries progress: %s", page.Rows[0].Text)
 	}
 	if records[1].Type != "node" || records[1].Node.ID != "cat-node" || records[2].Node.ID != "untaken-node" || records[1].ProgramID != f.program {
 		t.Fatalf("node rows = %+v", records[1:])

@@ -2501,35 +2501,20 @@ type CommandProgramOutputWindow struct {
 	Limit             *CommandProgramOutputLimit `json:"limit,omitempty"`
 }
 
-// CommandProgramProgressReceipt Existing progress owner's envelope invocation, independent of shell effects.
-type CommandProgramProgressReceipt struct {
-	ExecutionID             string                      `json:"execution_id"`
-	ProgramID               string                      `json:"program_id"`
-	RootSessionID           string                      `json:"root_session_id"`
-	State                   CommandProgressReceiptState `json:"state"`
-	OwnerInvoked            bool                        `json:"owner_invoked"`
-	ArgumentsRepresentation string                      `json:"arguments_representation,omitempty"`
-	ArgumentsDigest         string                      `json:"arguments_digest"`
-	ArgumentsRef            string                      `json:"arguments_ref"`
-	DetailRef               string                      `json:"detail_ref"`
-}
-
 // CommandProgramReceipt
 type CommandProgramReceipt struct {
-	ID              string                      `json:"id"`
-	ParentReceiptID string                      `json:"parent_receipt_id"`
-	LanguageVersion int                         `json:"language_version"`
-	CatalogDigest   string                      `json:"catalog_digest"`
-	SourceDigest    string                      `json:"source_digest"`
-	SourceRef       string                      `json:"source_ref"`
-	State           CommandProgramState         `json:"state"`
-	StatusCode      *int                        `json:"status_code,omitempty"`
-	StopCode        string                      `json:"stop_code,omitempty"`
-	DetailRef       string                      `json:"detail_ref"`
-	ProgressState   CommandProgramProgressState `json:"progress_state"`
-	ProgressRef     string                      `json:"progress_ref,omitempty"`
-	StartedAt       time.Time                   `json:"started_at"`
-	SettledAt       *time.Time                  `json:"settled_at,omitempty"`
+	ID              string              `json:"id"`
+	ParentReceiptID string              `json:"parent_receipt_id"`
+	LanguageVersion int                 `json:"language_version"`
+	CatalogDigest   string              `json:"catalog_digest"`
+	SourceDigest    string              `json:"source_digest"`
+	SourceRef       string              `json:"source_ref"`
+	State           CommandProgramState `json:"state"`
+	StatusCode      *int                `json:"status_code,omitempty"`
+	StopCode        string              `json:"stop_code,omitempty"`
+	DetailRef       string              `json:"detail_ref"`
+	StartedAt       time.Time           `json:"started_at"`
+	SettledAt       *time.Time          `json:"settled_at,omitempty"`
 	// Whole-program structural activities with complete repetition and outcome counts. Receipt paging does not change these rows.
 	Activities []CommandActivity `json:"activities,omitempty"`
 	// Monotonic receipt trace revision for live snapshot reconciliation.
@@ -2541,9 +2526,8 @@ type CommandProgramReceipt struct {
 
 // CommandProgramReceiptPage
 type CommandProgramReceiptPage struct {
-	Program    CommandProgramReceipt          `json:"program"`
-	Progress   *CommandProgramProgressReceipt `json:"progress,omitempty"`
-	Executions []CommandExecutionReceipt      `json:"executions"`
+	Program    CommandProgramReceipt     `json:"program"`
+	Executions []CommandExecutionReceipt `json:"executions"`
 	// Known static nodes only; never speculative future loop iterations.
 	Nodes []CommandProgramNode `json:"nodes"`
 	// Host-composed work for this bounded execution page, in first-touch order. Supporting operations retain their execution identities.
@@ -12336,6 +12320,8 @@ type ToolResult struct {
 	FilesChangedUnknown bool `json:"files_changed_unknown,omitempty"`
 	// Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it.
 	RecordsChanged []string `json:"records_changed,omitempty"`
+	// Workers that records of the call gave a round, one per round, in the order of the records. Absent when it started none.
+	WorkerStarts []WorkerDispatch `json:"worker_starts,omitempty"`
 	// Text changes the call made, one per file, from the text before its first write to the text after its last, in the order the files were first written.
 	FileEdits []FileEditSnapshot `json:"file_edits,omitempty"`
 	// Further text changes the call made that file_edits does not hold because the result reached its bound. Source history holds them.
