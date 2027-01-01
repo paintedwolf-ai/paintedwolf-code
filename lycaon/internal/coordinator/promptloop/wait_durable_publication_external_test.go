@@ -101,7 +101,6 @@ func TestLoopReloadRetainsPublishedMidTurnNoteForWaitGuard(t *testing.T) {
 			return nil, err
 		}
 		assembled, _ := promptassembly.Assemble(sess, stored, promptassembly.Config{
-			SurfaceID:        surfaceID,
 			CompactionConfig: compaction.DefaultCompactionConfig(),
 		})
 		return assembled, nil
@@ -248,7 +247,6 @@ func TestLoopReloadRefusesWaitAfterWithheldUpdate(t *testing.T) {
 			return nil, err
 		}
 		assembled, _ := promptassembly.Assemble(sess, stored, promptassembly.Config{
-			SurfaceID:        surfaceID,
 			CompactionConfig: compaction.DefaultCompactionConfig(),
 		})
 		return assembled, nil
