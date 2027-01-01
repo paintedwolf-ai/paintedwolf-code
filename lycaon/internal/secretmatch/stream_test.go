@@ -227,6 +227,32 @@ func TestStreamCutAnywhereReleasesNoPieceOfASecret(t *testing.T) {
 	}
 }
 
+// An end that another screen chose can lie in a value that only this one knows.
+func TestScreenableEndNeverSplitsAValue(t *testing.T) {
+	const managed = "orchard value fixture_1234"
+	m := &Matcher{detector: detect.NewDetector(config.Config{Rules: map[string]config.Rule{
+		"fixed": {RuleID: "fixed", Description: "Synthetic fixture", Regex: regexp.MustCompile(`fixture_[a-z0-9]{12}`)},
+	}})}
+	m.SetHarvestSource(func(context.Context) []HarvestedValue {
+		return []HarvestedValue{managedValue(managed, testReference)}
+	})
+	const text = "first " + managed + "56abcdef and last"
+	for cut := range len(text) + 1 {
+		for end := range cut + 1 {
+			at, err := m.ScreenableEnd(t.Context(), text[:cut], end)
+			testutil.FailErr(t, "find the end", err)
+			if at > end {
+				t.Fatalf("cut %d, end %d: moved on to %d", cut, end, at)
+			}
+			for _, value := range []string{managed, "fixture_123456abcdef"} {
+				if start := strings.Index(text, value); start < at && at < start+len(value) {
+					t.Fatalf("cut %d, end %d: shows %q, a piece of %q", cut, end, text[start:at], value)
+				}
+			}
+		}
+	}
+}
+
 // Holding back what a cut may have split costs at most the line the output was
 // cut in: no rule of the shipped catalog may take ordinary text before it.
 func TestStreamCutHoldsBackOnlyTheLineItCut(t *testing.T) {

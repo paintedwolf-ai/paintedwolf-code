@@ -2,8 +2,10 @@ package portablepython
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testsecret"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
-	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 )
 
@@ -25,7 +26,7 @@ func TestPythonEchoProjectionCountsNewlyScreenedReferences(t *testing.T) {
 	ref := f.Put(t, "projection", label, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
 	var echo secretcap.EchoScreen
 	echo.Add(f.Resolve(t, map[string]any{"fixture": ref}))
-	scr := runEvidenceScreen{&echo, pythonevidence.TestSecretScreener{}}
+	scr := runEvidenceScreen{echoScreener{&echo}, pythonevidence.TestSecretScreener{}}
 	s := Service{}
 	resp := ToolResponse{Stdout: label + " " + ref}
 	s.screenResponseOutput(t.Context(), ToolRequest{}, &resp, pythonevidence.ViewerScope{}, "test", scr, nil)
@@ -34,44 +35,58 @@ func TestPythonEchoProjectionCountsNewlyScreenedReferences(t *testing.T) {
 	}
 }
 
-// Output that stopped at the capture limit can end inside a secret.
-func TestPythonOutputCutInsideASecretKeepsNoPieceOfIt(t *testing.T) {
+// Output can be cut anywhere, and a run has several screens. What is shown of a cut
+// output begins the whole output as all of them show it, or a piece of a hidden
+// text is left at its end.
+func TestPythonOutputCutAnywhereSuitsEveryScreen(t *testing.T) {
+	const filler = "plain words\nplain words\nplain words\nplain words\nplain words\n"
+	const token = "ghp_" + "x7Kq2mB9vT4nW8sD1fG6hJ3kL5pZ0rY2cQ8e"
+	// Each text holds something that one screen hides, apart from and across what
+	// another one hides.
+	managed := []string{"orchard gate seven east", "orchard gate " + token[:14], token[30:] + " orchard gate"}
+	texts := []string{
+		managed[0] + " and " + token,
+		managed[1] + token[14:],
+		token[:30] + managed[2],
+		"https://reader:" + "orchard7731@files.example.test/a",
+	}
 	f := testsecret.New(t, "project", "session", "session")
-	const managed, before = "synthetic projection fixture", "first line\n"
-	ref := f.Put(t, "projection", managed, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
-	var echo secretcap.EchoScreen
-	echo.Add(f.Resolve(t, map[string]any{"fixture": ref}))
-	scr := runEvidenceScreen{&echo, pythonevidence.TestSecretScreener{}}
-	for name, secret := range map[string]string{"managed": managed, "shaped": "ghp_" + "x7Kq2mB9vT4nW8sD1fG6hJ3kL5pZ0rY2cQ8e", "url": "https://reader:orchard7731@files.example.test/a"} {
-		t.Run(name, func(t *testing.T) {
-			text := before + secret[:len(secret)*2/3]
-			resp := ToolResponse{Stdout: text, StdoutCut: true, Stderr: text, StderrCut: true}
-			(&Service{}).screenResponseOutput(t.Context(), ToolRequest{}, &resp, pythonevidence.ViewerScope{}, "test", scr, nil)
-			for _, shown := range []string{resp.Stdout, resp.Stderr} {
-				if !strings.HasPrefix(before, shown) || !strings.HasPrefix(shown, "first") {
-					t.Fatalf("shown %q, want what came before the secret", shown)
+	echo := &secretcap.EchoScreen{}
+	for i, value := range managed {
+		ref := f.Put(t, fmt.Sprintf("cut-%d", i), value, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
+		echo.Add(f.Resolve(t, map[string]any{"fixture": ref}))
+	}
+	matcher, err := secretmatch.BuildMatcher()
+	testutil.FailErr(t, "build matcher", err)
+	host, err := pythonevidence.NewHostSecretScreener(matcher)
+	testutil.FailErr(t, "build the stored-record screen", err)
+	s := &Service{screener: host}
+	all, ok := s.executionScreener(t.Context(), echo).(runEvidenceScreen)
+	if !ok || len(all) < 2 {
+		t.Fatalf("a run has %d screens, want several", len(all))
+	}
+	for i, screen := range all {
+		if !slices.ContainsFunc(texts, func(text string) bool { _, hidden := screen.ScreenText(text); return hidden > 0 }) {
+			t.Fatalf("screen %d (%T) hides nothing in these texts; add one that it hides", i, screen)
+		}
+	}
+	for i, text := range texts {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			t.Parallel()
+			raw := "first line\n" + text + " more\n" + filler
+			whole, _ := all.ScreenText(raw)
+			for cut := range len(raw) + 1 {
+				resp := ToolResponse{Stdout: raw[:cut], StdoutCut: true, Stderr: raw[:cut], StderrCut: true}
+				s.screenResponseOutput(t.Context(), ToolRequest{}, &resp, pythonevidence.ViewerScope{}, "test", all, nil)
+				if !strings.HasPrefix(whole, resp.Stdout) || resp.Stderr != resp.Stdout {
+					t.Fatalf("cut at %d: shown %q and %q, want a beginning of %q", cut, resp.Stdout, resp.Stderr, whole)
+				}
+				if cut == len(raw) && len(resp.Stdout) < len(whole)-len(filler) {
+					t.Fatalf("a cut far past the hidden text shows only %q", resp.Stdout)
 				}
 			}
 		})
 	}
-}
-
-// Where one screen stops must not split a whole secret that the other one finds.
-func TestPythonOutputCutNeverSplitsAWholeSecret(t *testing.T) {
-	f := testsecret.New(t, "project", "session", "session")
-	const before = "first line\n"
-	// The value ends in the start of a token, which the cut left unfinished.
-	const managed = "orchard gate ghp_x7Kq2mB9vT4nW8"
-	ref := f.Put(t, "split", managed, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
-	var echo secretcap.EchoScreen
-	echo.Add(f.Resolve(t, map[string]any{"fixture": ref}))
-	scr := runEvidenceScreen{&echo, pythonevidence.TestSecretScreener{}}
-	resp := ToolResponse{Stdout: before + managed, StdoutCut: true}
-	(&Service{}).screenResponseOutput(t.Context(), ToolRequest{}, &resp, pythonevidence.ViewerScope{}, "test", scr, nil)
-	if !strings.HasPrefix(resp.Stdout, "first") {
-		t.Fatalf("shown %q, want what came before the secret", resp.Stdout)
-	}
-	exposure.Absent(t, resp.Stdout, "orchard")
 }
 
 // The inline part of a long output is its start and its end, cut at whole
