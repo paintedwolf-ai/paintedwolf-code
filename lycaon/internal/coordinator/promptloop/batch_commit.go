@@ -35,7 +35,7 @@ func (l *toolBatch) persistClassifiedToolOutcome(
 	if err := l.enrichToolRow(ctx, sessionID, sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.presentation, st); err != nil {
 		return history, err
 	}
-	history, err := l.Projection.appendStorageSafeMessages(ctx, sessionID, history, []api.Message{stored}, []*api.Message{transient}, out.shownEnds, st)
+	history, err := l.Projection.appendStorageSafeMessages(ctx, sessionID, history, []api.Message{stored}, []*api.Message{transient}, st)
 	if err != nil {
 		return history, err
 	}
@@ -178,7 +178,7 @@ func (l *toolBatch) appendParallelOutcomeLocked(
 		return err
 	}
 	rows, transients := []api.Message{stored}, []*api.Message{transient}
-	if err := l.Projection.persistStorageSafeMessages(ctx, commit.sessionID, rows, out.shownEnds); err != nil {
+	if err := l.Projection.persistStorageSafeMessages(ctx, commit.sessionID, rows); err != nil {
 		return err
 	}
 	l.Projection.touchProgress(ctx, commit.st)
