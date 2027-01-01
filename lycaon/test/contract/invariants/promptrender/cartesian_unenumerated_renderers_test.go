@@ -266,6 +266,12 @@ func TestPythonCatalogRenderersCartesianWitness(t *testing.T) {
 		if len(ex.TaskPhrases) == 0 {
 			continue
 		}
+		// Words around what it asks for do not hide an example.
+		for _, query := range []string{ex.ID + " zz_unknown_word", "zz_unknown_word " + ex.TaskPhrases[0] + " zz_other_word"} {
+			if got := pythoncatalog.RenderTargetedHelp(manifest, query, false); !strings.Contains(got, "("+ex.ID+")") {
+				t.Errorf("RenderTargetedHelp(%q) does not lead to example %q:\n%s", query, ex.ID, got)
+			}
+		}
 		rendered, matched := pythoncatalog.RenderPackageExamples(manifest, ex.TaskPhrases[0])
 		if matched == 0 || !strings.Contains(rendered, ex.Title) {
 			t.Errorf("example %q (%q) not rendered via task phrase %q (matched=%d)", ex.ID, ex.Title, ex.TaskPhrases[0], matched)
