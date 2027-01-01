@@ -73,7 +73,6 @@ func runSed(inv *invocation) error {
 			Memory:       inv.ports.Memory,
 			MaxFileBytes: inv.limit("whole_file_bytes"),
 			ExecutionID:  inv.request.Invocation.Identity.ExecutionID,
-			Regex:        inv.owners.Regex,
 		}, inv.ports.ToolContext, inv.managedWrite)
 		if res.Published {
 			inv.published = true

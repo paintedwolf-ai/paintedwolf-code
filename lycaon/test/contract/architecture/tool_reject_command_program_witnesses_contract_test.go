@@ -35,7 +35,7 @@ func collectCommandProgramWitnesses(t *testing.T) []rejectinventory.Witness {
 
 	out.record(t, "managed_write_with_a_denied_edit", deniedManagedWrite(t), policycode.CommandOperationNotAllowed.String(),
 		"field github.com/lycaon/lycaon/internal/toolexecution.NativeEffect.ManagedWrite",
-		rejectinventory.Source{Function: executionPackage + ".checkManagedWriteLegacyDenials", Target: rejectCarrier})
+		rejectinventory.Source{Function: executionPackage + ".checkSecretWriteDenials", Target: rejectCarrier})
 	return out
 }
 

@@ -198,7 +198,9 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		// Every sqlite3 of one command shares it: what one read, none may save.
 		owners.Natives[database] = databaseOperation(t.boundary, t.catalog, memory, paths, shell.NewCopyState(), records)
 		for _, name := range pathsText {
-			owners.Natives[name] = command.NativeOperation{Tool: name, WritesReference: managedwrite.WritesReference, SelectMode: func(ctx context.Context, argv commandprogram.Fields) (string, bool) {
+			owners.Natives[name] = command.NativeOperation{Tool: name, WritesReference: func(ctx context.Context, _ commandprogram.BoundArgv, argv commandprogram.Fields) bool {
+				return textOwners.WritesReference(ctx, memory, argv)
+			}, SelectMode: func(ctx context.Context, argv commandprogram.Fields) (string, bool) {
 				return textOwners.SelectMode(ctx, memory, argv)
 			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 				request.Invocation.Scope.Directory = frame.Cwd().DisplayPath
@@ -211,7 +213,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				}
 				return command.NativePrepared{
 					Mode: prepared.Mode, Review: prepared.Review, Release: prepared.Close, DeferredSource: prepared.DeferredSource,
-					RecordSourceRead: prepared.RecordSourceRead, ManagedWrite: prepared.ManagedWrite.ToToolRequest(), PlacesSecrets: prepared.PlacesSecrets,
+					RecordSourceRead: prepared.RecordSourceRead, ManagedWrite: prepared.ManagedWrite.ToToolRequest(), PlacesSecrets: prepared.PlacesSecrets, SecretWriteTools: prepared.SecretWriteTools(),
 					Invoke: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 						admittedPaths, err := frame.Rebind(ctx, admitted)
 						if err != nil {
@@ -262,7 +264,9 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		}
 		for _, name := range queries {
 			tool, _ := queryOwners.Operation(name)
-			owners.Natives[name] = command.NativeOperation{Tool: tool, WritesReference: managedwrite.WritesReference, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
+			owners.Natives[name] = command.NativeOperation{Tool: tool, WritesReference: func(_ context.Context, bound commandprogram.BoundArgv, argv commandprogram.Fields) bool {
+				return managedwrite.WritesReference(bound, argv)
+			}, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 				return queryOwners.SelectMode(argv)
 			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 				prepared, err := queryOwners.Prepare(ctx, query.Program{Paths: frame}, request)

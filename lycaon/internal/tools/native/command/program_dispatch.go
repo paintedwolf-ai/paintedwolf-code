@@ -47,7 +47,7 @@ type NativeOperation struct {
 	SelectMode func(context.Context, commandprogram.Fields) (string, bool)
 	// WritesReference reports whether a bound form stores a managed secret in
 	// the file it changes.
-	WritesReference func(commandprogram.BoundArgv, commandprogram.Fields) bool
+	WritesReference func(context.Context, commandprogram.BoundArgv, commandprogram.Fields) bool
 }
 
 // NativePrepared is one bound owner invocation: its review record and the
@@ -56,7 +56,10 @@ type NativePrepared struct {
 	// PlacesSecrets reports that the owner takes the words with their marks and
 	// only places the secrets.
 	PlacesSecrets bool
-	DatabaseBatch toolcontract.DatabaseBatch
+	// SecretWriteTools are the older writing tools whose explicit denial in a
+	// profile also covers this write of a secret.
+	SecretWriteTools []string
+	DatabaseBatch    toolcontract.DatabaseBatch
 	// Mode is the catalog effect mode the bound form selects; empty uses the
 	// evaluator's single declared mode.
 	Mode string
@@ -634,7 +637,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	effect := toolexecution.NativeEffect{
 		Operation: bound, Streams: runStreams, Arguments: inputs, Argv: &review, Inspection: d.run.capture,
 		CheckOutputs: request.CheckOutputAdmission, Check: request.Check,
-		ManagedWrite: prepared.ManagedWrite, PlacesSecrets: prepared.PlacesSecrets, Stage: stage,
+		ManagedWrite: prepared.ManagedWrite, PlacesSecrets: prepared.PlacesSecrets, SecretWriteTools: prepared.SecretWriteTools, Stage: stage,
 		ValidateCandidate: func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool) {
 			return d.validateCandidateAlternative(ctx, request, argv)
 		},

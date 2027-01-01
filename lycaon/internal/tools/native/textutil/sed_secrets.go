@@ -6,6 +6,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil/sedscript"
 )
@@ -28,18 +30,43 @@ func searchedSecret(marks *commandprogram.SecretMarks, pattern string) error {
 	return &toolrejection.ToolReject{Code: policycode.SecretValueOpaque, NoFallback: true, Data: map[string]any{"command": "sed", "opaque_operation": "sed /" + marks.Shown(pattern) + "/"}}
 }
 
+func sedSecretOutside(place, field string) error {
+	return &toolrejection.ToolReject{Code: policycode.SecretReferenceOutsideSink, NoFallback: true, Data: map[string]any{"command": "sed", "secret_place": place, "field": field}}
+}
+
+// statedRequest is a command as its program states it, before it runs.
+func statedRequest(argv commandprogram.Fields) commandprogram.OperationRequest {
+	request := commandprogram.OperationRequest{OperationID: argv[0].Value, Argv: argv, Marks: commandprogram.NewSecretMarks()}
+	for _, word := range argv {
+		request.StatedSecrets = append(request.StatedSecrets, secretmatch.ReferenceIDs(word.Value)...)
+	}
+	return request.Public()
+}
+
+// WritesReference reports a sed that stores a secret it names in its file.
+func (o *Owners) WritesReference(ctx context.Context, memory *toolcontract.ProgramMemory, argv commandprogram.Fields) bool {
+	if len(argv) == 0 || argv[0].Value != "sed" {
+		return false
+	}
+	owners := *o
+	owners.Revisions.Memory = memory
+	prepared, err := owners.Prepare(ctx, statedRequest(argv))
+	if err != nil {
+		return false
+	}
+	defer prepared.Close()
+	return prepared.ManagedWrite != nil || prepared.SecretWriteTools() != nil
+}
+
 // checkSedPlaces admits a sed that only puts its secrets whole into its
 // output, where the one who takes the output gives them their values.
 func checkSedPlaces(request commandprogram.OperationRequest, plan *preparedSed) error {
-	outside := func(place, field string) error {
-		return &toolrejection.ToolReject{Code: policycode.SecretReferenceOutsideSink, NoFallback: true, Data: map[string]any{"command": "sed", "secret_place": place, "field": field}}
-	}
 	if plan.program == nil {
-		return outside("non_sink_option", "-f")
+		return sedSecretOutside("non_sink_option", "-f")
 	}
 	for _, file := range plan.source.Files {
 		if commandprogram.HoldsSecretMark(file.Value) {
-			return outside("path", "path")
+			return sedSecretOutside("path", "path")
 		}
 	}
 	named := 0
@@ -51,7 +78,7 @@ func checkSedPlaces(request commandprogram.OperationRequest, plan *preparedSed) 
 		return searchedSecret(request.Marks, searched)
 	}
 	if !ok || placed != named {
-		return outside("replacement", "sed")
+		return sedSecretOutside("replacement", "sed")
 	}
 	return nil
 }

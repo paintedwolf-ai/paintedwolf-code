@@ -201,6 +201,15 @@ func (p Prepared) RecordSourceRead(ctx context.Context) error {
 	return nil
 }
 
+// SecretWriteTools are the older writing tools whose denial in a profile also
+// covers a file edit that places a secret.
+func (p Prepared) SecretWriteTools() []string {
+	if !p.PlacesSecrets || p.sed == nil || !p.sed.source.InPlace {
+		return nil
+	}
+	return managedwrite.LineWriteTools()
+}
+
 // managedSed is a sed -i that replaces a secret it names.
 func (p Prepared) managedSed(edit *managedwrite.Request) Prepared {
 	p.Mode, p.ManagedWrite = "-i", edit
@@ -231,29 +240,21 @@ func (o *Owners) Prepare(ctx context.Context, request commandprogram.OperationRe
 	prepared := Prepared{Argv: bound, Review: bound.Review(spec.Name), owners: o, request: request, spec: spec, run: utilities[command]}
 	if command == "sed" {
 		_, inPlace := bound.Last("-i")
-		complete, malformed := managedwrite.InspectArgvSecrets(request.Argv)
-		var replaces *managedwrite.Request
-		if complete && !malformed && inPlace && request.Marked != nil {
-			if edit, err := managedwrite.ParseSedRequest(bound, request.Argv); err == nil && edit.GuardedLine.GuardedOldID != "" {
-				replaces = edit
+		switch complete, malformed := managedwrite.InspectArgvSecrets(request.Argv); {
+		case malformed:
+			return Prepared{}, managedwrite.MalformedReference("sed")
+		case complete && request.Marked == nil:
+			return Prepared{}, sedSecretOutside("found_text", "sed")
+		case complete:
+			if edit, ok := managedwrite.ParseSedRotation(bound); ok && inPlace {
+				return prepared.managedSed(edit), nil
 			}
-		}
-		switch {
-		case replaces != nil:
-			return prepared.managedSed(replaces), nil
-		case complete && !malformed && request.Marked != nil:
 			// The output carries the marks on to whatever takes it.
 			request.Argv = request.Marked.Argv
 			if bound, err = (commandprogram.CatalogBinder{}).Bind(spec, numericOperands(command, request.Argv)); err != nil {
 				return Prepared{}, nativeutility.ArgvRejection(err, spec)
 			}
 			prepared.PlacesSecrets, prepared.request, prepared.Argv = true, request, bound
-		case complete || malformed:
-			edit, err := managedwrite.ParseSedRequest(bound, request.Argv)
-			if err != nil {
-				return Prepared{}, err
-			}
-			return prepared.managedSed(edit), nil
 		}
 		sedPlan, mode, err := o.prepareSed(ctx, spec, request, bound)
 		if err != nil {
@@ -286,7 +287,7 @@ func (o *Owners) SelectMode(ctx context.Context, memory *toolcontract.ProgramMem
 	}
 	owners := *o
 	owners.Revisions.Memory = memory
-	prepared, err := owners.Prepare(ctx, commandprogram.OperationRequest{OperationID: argv[0].Value, Argv: argv})
+	prepared, err := owners.Prepare(ctx, statedRequest(argv))
 	if err != nil {
 		return "", false
 	}

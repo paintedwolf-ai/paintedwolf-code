@@ -62,3 +62,31 @@ func TestSedPlacesSecretsWhole(t *testing.T) {
 		}
 	}
 }
+
+// A sed that stores a secret in its file says so before it runs, and names the
+// older writing tools whose denial covers it. A sed that prints does neither.
+func TestSedSaysWhetherItStoresItsSecret(t *testing.T) {
+	h := newHarness(t)
+	for command, stores := range map[string]bool{
+		"sed -i s/@@/SECRET/ app.env":        true,
+		"sed -n -i $a,K=SECRET a.env b.env":  true,
+		"sed -i s/^K=SECRET$/K=new/ app.env": true,
+		"sed s/@@/SECRET/ app.env":           false,
+		"sed -i s/@@/plain/ app.env":         false,
+		"sed -i s/a*SECRET/plain/ app.env":   false,
+		"sed -i s/@@/plain/ SECRET":          false,
+	} {
+		words := strings.Fields(strings.ReplaceAll(command, "SECRET", secretmatch.ReferenceToken("01234567-89ab-4cde-8f01-23456789abcd")))
+		argv := make(commandprogram.Fields, len(words))
+		for i, word := range words {
+			argv[i] = commandprogram.Field{Value: strings.ReplaceAll(word, ",", " ")}
+		}
+		if got := h.owners.WritesReference(t.Context(), h.memory, argv); got != stores {
+			t.Errorf("%s stores its secret: %t, want %t", command, got, stores)
+		}
+		mode, known := h.owners.SelectMode(t.Context(), h.memory, argv)
+		if stores && (!known || mode != "-i") {
+			t.Errorf("%s has mode %q, known %t, want -i", command, mode, known)
+		}
+	}
+}
