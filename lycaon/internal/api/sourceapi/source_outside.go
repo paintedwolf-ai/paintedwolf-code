@@ -3,6 +3,7 @@ package sourceapi
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -70,6 +71,7 @@ func (s *Trees) chatLocations(ctx context.Context, scope pagedview.Scope, p *pro
 	if s.SourceLedger == nil || p.Outside.ID == "" {
 		return chatLocationProjection{}, nil
 	}
+	s.Views.Workspace.placeScratch(ctx, chatID)
 	locations, err := s.SourceLedger.ChatLocations(ctx, chatID)
 	if err != nil {
 		return chatLocationProjection{}, err
@@ -100,6 +102,31 @@ func (s *Trees) chatLocations(ctx context.Context, scope pagedview.Scope, p *pro
 		out.roots = append(out.roots, root)
 	}
 	return out, nil
+}
+
+// placeScratch lists the chat's scratch once it holds a file of its own. The
+// folder is a host fact, so listing it does not wait for a recorded change.
+func (s *Workspace) placeScratch(ctx context.Context, chatID string) {
+	if s == nil || s.ScratchFolders == nil || s.SourceLedger == nil {
+		return
+	}
+	dirs, err := s.ScratchFolders.DirectoriesFor(ctx, chatID)
+	if err != nil || !holdsMoreThanProgramTemp(dirs.Scratch) {
+		return
+	}
+	if err := s.SourceLedger.PlaceChatFolder(ctx, chatID, dirs.Scratch); err != nil {
+		slog.WarnContext(ctx, "Scratch folder could not be listed", "session_id", chatID, "error", err)
+	}
+}
+
+func holdsMoreThanProgramTemp(dir string) bool {
+	folder, err := os.Open(dir) // #nosec G304 -- The host names its own session folder.
+	if err != nil {
+		return false
+	}
+	defer func() { _ = folder.Close() }()
+	names, _ := folder.Readdirnames(2)
+	return slices.ContainsFunc(names, func(name string) bool { return name != enginepaths.ProgramTempDirName })
 }
 
 // isProgramTempPath reports whether abs is a session's program temp dir or inside it.

@@ -104,6 +104,9 @@ func (p *predicateParser) expression(level int) (*predicateExpr, error) {
 		}
 		op := p.args[p.pos+1]
 		if op != "=" && op != "!=" {
+			if HoldsSecretMark(lhs.value) || HoldsSecretMark(rhs.value) {
+				return nil, opaqueSecretError(toolcontract.SourceSpan{}, "", "[ "+op+" ]")
+			}
 			if _, ok := decimalOperand(lhs.value); !ok {
 				return nil, errPredicateUsage
 			}
@@ -282,6 +285,9 @@ func (r PredicateRuntime) unary(ctx context.Context, inv toolcontract.OperationI
 	}
 	if !predicateUnary(op) {
 		return false, errPredicateUsage
+	}
+	if HoldsSecretMark(value) {
+		return false, opaqueSecretError(toolcontract.SourceSpan{}, "", "[ "+op+" ]")
 	}
 	if r.Files == nil {
 		return false, errors.New("predicate filesystem authority port unavailable")

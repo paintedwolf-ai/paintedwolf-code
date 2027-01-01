@@ -966,6 +966,7 @@ export const APPROVAL_SECRET_DESTINATION_KIND = {
   SERVICE: "service",
   PROCESS: "process",
   FILE: "file",
+  COMPARISON: "comparison",
 } as const satisfies Record<string, ApprovalSecretDestinationKind>;
 
 export const APPROVAL_SECRET_ORIGIN_KIND = {
@@ -983,6 +984,7 @@ export const APPROVAL_SECRET_SURFACE = {
   COMMAND: "command",
   TERMINAL: "terminal",
   FILE: "file",
+  COMPARISON: "comparison",
 } as const satisfies Record<string, ApprovalSecretSurface>;
 
 export const APPROVAL_SUBJECT_KIND = {
