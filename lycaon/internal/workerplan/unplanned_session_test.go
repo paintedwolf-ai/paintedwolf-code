@@ -38,7 +38,7 @@ func TestPlanBoundWorkWithNoEvidenceFailsOnlyItsEvidenceCriteria(t *testing.T) {
 	env.startRound(t, settled.ID, "job-a")
 	env.settleRound(t, "job-a")
 	env.jobs["job-a"] = &api.WorkerTask{ID: "job-a", Status: api.WorkerStatusComplete}
-	verdict, err := env.svc.CheckSessionCloseout(t.Context(), env.coord.SessionID, "/repo")
+	verdict, err := env.svc.CheckSessionCloseout(t.Context(), env.coord.SessionID)
 	testutil.FailErr(t, "closeout", err)
 	if !verdict.OK {
 		t.Fatalf("verdict = %+v for a settled worker with no criteria", verdict)
@@ -50,8 +50,8 @@ func TestPlanBoundWorkWithNoEvidenceFailsOnlyItsEvidenceCriteria(t *testing.T) {
 	})
 	env.startRound(t, judged.ID, "job-b")
 	outcomes, err := env.svc.EvaluateRoundDelivery(t.Context(), workerplan.DeliveryInput{
-		Job:        &api.WorkerTask{ID: "job-b", ParentSessionID: env.coord.SessionID, ChildSessionID: "child"},
-		ProjectDir: "/repo", JobComplete: true, Summary: "Done.",
+		Job:         &api.WorkerTask{ID: "job-b", ParentSessionID: env.coord.SessionID, ChildSessionID: "child"},
+		JobComplete: true, Summary: "Done.",
 	})
 	testutil.FailErr(t, "evaluate", err)
 	want := []workerrecords.CriterionOutcome{

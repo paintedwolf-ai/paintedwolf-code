@@ -1308,14 +1308,15 @@ type ModelOutputs struct {
 }
 
 type OwedResults struct {
-	SessionID  string         `json:"session_id"`
-	Kind       string         `json:"kind"`
-	SourceID   string         `json:"source_id"`
-	Attempt    int64          `json:"attempt"`
-	OpenedAt   string         `json:"opened_at"`
-	StartsTurn int64          `json:"starts_turn"`
-	ClosedAt   sql.NullString `json:"closed_at"`
-	ClosedRef  sql.NullString `json:"closed_ref"`
+	SessionID      string         `json:"session_id"`
+	Kind           string         `json:"kind"`
+	SourceID       string         `json:"source_id"`
+	Attempt        int64          `json:"attempt"`
+	OpenedAt       string         `json:"opened_at"`
+	StartsTurn     int64          `json:"starts_turn"`
+	ChecklistWaits int64          `json:"checklist_waits"`
+	ClosedAt       sql.NullString `json:"closed_at"`
+	ClosedRef      sql.NullString `json:"closed_ref"`
 }
 
 type PendingCheckpointScopes struct {
@@ -1553,6 +1554,11 @@ type ResultDecisions struct {
 	ReportJson           string         `json:"report_json"`
 	RequestedAt          string         `json:"requested_at"`
 	SettledAt            sql.NullString `json:"settled_at"`
+}
+
+type ReleasedFiles struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
 }
 
 type RewindOperations struct {

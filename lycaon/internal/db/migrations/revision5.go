@@ -66,6 +66,9 @@ DROP INDEX IF EXISTS idx_sessions_active_title;
 DROP INDEX IF EXISTS idx_sessions_archived_title;
 `)
 
+//go:embed released_files.sql
+var releasedFilesSQL []byte
+
 // Revision5 composes the transformations to revision 5. Until a published
 // build holds revision 5, a schema change appends its part here.
 func Revision5() Step {
@@ -76,7 +79,8 @@ func Revision5() Step {
 		WorkerRoundSettlement(), WorkerStoppingAndBounds(), WorkerParentGenerations(), PendingCompactionEnrichment(), CheckpointDecisionStamps(), QueueHolds(),
 		PromotionRecoveryState(), WorkerReplyRequests(), WorkerAssignmentState(), ScanPassRequiredRoots(), SourceHistoryEpoch(), ProcessRuns(), WorkerHoldReasons(), WorkerIsolatedWorkspace(), WorkflowPausedChildID(),
 		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0), sqlPart(fullPassWorkflowEntrySQL, 0), sqlPart(undecidedWorkerOverlaysSQL, recoveryStorageWriteBytes), workerOutcomeReceipts(), sqlPart(scanWorkerSourceSQL, 0), sqlPart(dropSessionTitleIndexesSQL, 0), sqlPart(landingUndoneSQL, 0), DocumentEntries(), QuestionLedgers(), RecordCommits(), WorkerStartSources(), ReservationRoots(), sqlPart(workerJobRootsSQL, 0), OwedResults(), InvocationReceiptInvoked(), sqlPart(scanRequestsSQL, 0), WorkerDeliveries(), ResultDecisions(),
-		sqlPart(contentReviewSkipsSQL, recoveryStorageWriteBytes), CommandWindowStarts())
+		sqlPart(contentReviewSkipsSQL, recoveryStorageWriteBytes), CommandWindowStarts(),
+		sqlPart(releasedFilesSQL, recoveryStorageWriteBytes))
 }
 
 func composeStep(step Step, parts ...Part) Step {

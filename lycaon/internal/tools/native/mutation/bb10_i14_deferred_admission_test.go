@@ -56,10 +56,6 @@ func (printfBuiltin) Invoke(_ context.Context, req commandprogram.OperationReque
 	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 }
 
-func (b *deferredWindowBarrier) PlaceScratch(context.Context, string, string, string) error {
-	return nil
-}
-
 func i14DeferredFixture(t *testing.T, barrier *deferredWindowBarrier, launches *atomic.Int64) *programtest.Fixture {
 	t.Helper()
 	f := programtest.New(t, programtest.Options{Owners: func(ports programtest.OwnerPorts) func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {

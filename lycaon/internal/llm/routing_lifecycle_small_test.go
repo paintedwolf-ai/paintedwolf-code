@@ -244,7 +244,6 @@ func TestRouterEquivalentRootsShareCursor(t *testing.T) {
 
 func TestRouterPolicyRefreshAndCanceledSelection(t *testing.T) {
 	router := testRouter(t)
-	router.policy.globalPath = filepath.Join(t.TempDir(), "model-policy.yaml")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := router.WithOverlayRoots(nil).Select(ctx); err == nil {

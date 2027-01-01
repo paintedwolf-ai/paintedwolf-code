@@ -87,8 +87,12 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	case shell.UnknownName:
 		code = policycode.CommandDatabaseNameUnknown
 	case shell.RecordsReadOnly:
-		target, _ := shell.RecordsWrite(err)
+		target, onlyCoordinator := shell.RecordsWrite(err)
 		data["records_write_target"] = target
+		if onlyCoordinator {
+			data["records_coordinator_writes"] = true
+			data["records_directs_workers"] = recordrelations.Name(target).DirectsWorkers()
+		}
 		code = policycode.CommandRecordsReadOnly
 	case shell.RecordsFilterRequired:
 		if missing, ok := shell.RecordsFilter(err); ok {

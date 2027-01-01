@@ -123,7 +123,7 @@ func preparedProbe(ctx context.Context, launch exec.LaunchPlan) (string, int, st
 	}
 	_, _ = stdin.Write([]byte("streamed-over-stdin\n"))
 	_ = stdin.Close()
-	waitErr := cmd.Wait()
+	_, waitErr := exec.WaitPrepared(cmd)
 	code := 0
 	if waitErr != nil {
 		var exitErr *osexec.ExitError

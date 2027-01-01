@@ -6,6 +6,35 @@ INSERT INTO owed_results (session_id, kind, source_id, attempt, opened_at, start
 VALUES (sqlc.arg(session_id), sqlc.arg(kind), sqlc.arg(source_id), sqlc.arg(attempt), sqlc.arg(opened_at), sqlc.arg(starts_turn))
 ON CONFLICT (session_id, kind, source_id, attempt) DO NOTHING;
 
+-- name: OpenOwedWorkerResult :exec
+INSERT INTO owed_results (session_id, kind, source_id, attempt, opened_at, checklist_waits)
+VALUES (sqlc.arg(session_id), 'worker_result', sqlc.arg(source_id), sqlc.arg(attempt), sqlc.arg(opened_at), EXISTS (
+    SELECT 1 FROM session_progress_items step WHERE step.session_id = sqlc.arg(session_id) AND step.state = 'pending'
+))
+ON CONFLICT (session_id, kind, source_id, attempt) DO NOTHING;
+
+-- The results a session's checklist waits for, until the session accounts for
+-- them.
+-- name: ListChecklistResults :many
+SELECT job.id AS job_id, res.id AS result_id, worker.name AS worker_name, job.agent_type, job.brief,
+       CAST(COALESCE(json_extract(NULLIF(job.result_json, ''), '$.status'), '') AS TEXT) AS status,
+       CAST(COALESCE(json_extract(NULLIF(job.result_json, ''), '$.summary'), '') AS TEXT) AS summary,
+       CAST(owed.closed_ref IS NOT NULL AS INTEGER) AS shown
+FROM owed_results owed
+JOIN worker_jobs job ON job.id = owed.source_id AND job.attempt = owed.attempt
+JOIN worker_rounds this_round ON this_round.job_id = job.id AND this_round.settled_at IS NOT NULL
+JOIN workers worker ON worker.id = this_round.worker_id
+JOIN worker_results res ON res.worker_job_id = job.id
+LEFT JOIN worker_result_dispositions disposition ON disposition.result_id = res.id
+WHERE owed.session_id = sqlc.arg(session_id) AND owed.kind = 'worker_result' AND owed.checklist_waits = 1
+  AND disposition.accounted_at IS NULL
+ORDER BY owed.opened_at, owed.source_id;
+
+-- A rewind clears the checklist, so it waits for nothing any more.
+-- name: ClearChecklistResults :exec
+UPDATE owed_results SET checklist_waits = 0
+WHERE session_id = sqlc.arg(session_id) AND checklist_waits = 1;
+
 -- A question asked in place of an earlier one of the same attempt is owed again,
 -- whether or not the earlier one was shown.
 -- name: OpenOwedQuestion :exec

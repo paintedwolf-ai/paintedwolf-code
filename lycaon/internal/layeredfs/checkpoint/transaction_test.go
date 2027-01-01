@@ -423,7 +423,7 @@ func TestTransactionStagingIsInvisibleToObservers(t *testing.T) {
 	testutil.FailErr(t, "open root", err)
 	defer func() { _ = root.Close() }()
 	change := PlannedChange{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}, Action: ActionWriteRegular, Mode: 0600, MergedBytes: []byte("a\n")}
-	testutil.FailErr(t, "write", txn.targets.writeTargetRegular(root, change))
+	testutil.FailErr(t, "write", txn.targets.writeTargetRegular(root, change, targetImage{}))
 	if seen != 1 {
 		t.Fatalf("staged %d times", seen)
 	}

@@ -10,11 +10,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/owedresults/owedtest"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -34,25 +37,20 @@ func (p *progressSessions) GetMessages(context.Context, string) ([]api.Message, 
 	return nil, p.historyErr
 }
 
-type staticJobNames map[string]workerrecords.JobNames
-
-func (s staticJobNames) NamesByJob(_ context.Context, jobID string) (workerrecords.JobNames, bool, error) {
-	names, ok := s[jobID]
-	return names, ok, nil
-}
-
 func TestCurrentProgressSnapshotUsesRootStoreIndependentlyOfHistory(t *testing.T) {
-	store := progresstest.New(t, "root", "child")
+	database := testdbfixture.Open(t, "progress.db")
+	for _, id := range []string{"root", "child"} {
+		testdbseed.InsertWorkflowRun(t, database, "run-"+id, id, testdbseed.DefaultProjectID)
+	}
+	store := progresstest.Over(database, progress.NewSQLStore(database, sessionstore.NewSQL(database)))
 	progresstest.SeedRows(t, store, "root",
 		progresstest.Item{Label: "Deliver"},
 		progresstest.Item{Label: "Verify"},
 	)
 	progresstest.SeedRows(t, store, "child", progresstest.Item{Label: "Wrong scope"})
 
-	closure := progressclosure.New(workerrecords.New(testdbfixture.Open(t, "worker-progress.db")))
-	closure.SetProgress(store)
-	closure.SetNames(staticJobNames{"worker-one": {Worker: "scout", Handle: "scout#1"}})
-	closure.Arm(t.Context(), "root", "worker-one")
+	owedtest.Finish(t, database, "root", "scout", "worker-one")
+	closure := progressclosure.New(workerrecords.New(database))
 
 	sessions := &progressSessions{}
 	state := workeroutcomes.NewState(workeroutcomes.StatePorts{SessionStore: sessions, TranscriptStore: sessions})
@@ -65,8 +63,10 @@ func TestCurrentProgressSnapshotUsesRootStoreIndependentlyOfHistory(t *testing.T
 		current := state.ForSession(t.Context(), &api.Session{ID: "child", ParentSessionID: "root", RootSessionID: "root"})
 		var snapshot progress.RequestSnapshot
 		testutil.FailErr(t, "decode authoritative snapshot", json.Unmarshal([]byte(current.ProgressSnapshot), &snapshot))
-		expected, err := store.Snapshot(t.Context(), "root")
+		stored, err := store.Snapshot(t.Context(), "root")
 		testutil.FailErr(t, "read stored snapshot", err)
+		expected, err := progress.ForRequest("root", stored)
+		testutil.FailErr(t, "state the stored snapshot", err)
 		if snapshot.ScopeSessionID != "root" || snapshot.InitializationRequired || !slices.Equal(snapshot.Rows, expected.Rows) || current.ProgressOpenCount != 2 || current.ProgressMissing {
 			t.Fatalf("stored facts were lost: %+v / %+v", snapshot, current)
 		}
