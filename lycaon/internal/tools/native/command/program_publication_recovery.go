@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/outputspace"
@@ -19,26 +20,19 @@ import (
 
 // RecoverProgramPublications replays sealed output publication after restart.
 func (r *ProgramRuntime) RecoverProgramPublications(ctx context.Context, outputDir func(context.Context, string) (string, error)) error {
-	if err := r.Provenance.RecoverDirectWrites(ctx); err != nil {
-		return err
+	writesErr := r.Provenance.RecoverDirectWrites(ctx)
+	if _, fault := bootrecovery.SplitItems(writesErr); fault != nil {
+		return writesErr
 	}
-	const batchSize = 64
-	var after string
-	for {
-		keys, err := r.Provenance.ListRecoverableProgramPublications(ctx, after, batchSize)
-		if err != nil {
-			return err
-		}
-		for _, key := range keys {
-			if err := r.recoverProgramPublication(ctx, key, outputDir); err != nil {
-				slog.WarnContext(ctx, "command output publication remains pending", "program_id", key.ProgramID, "error", err)
-			}
-			after = key.ProgramID
-		}
-		if len(keys) < batchSize {
-			return recoverReleasingOutputs(ctx, r.Recorder, outputDir, r.sessionOutputs)
-		}
+	publicationsErr := bootrecovery.EachPage(ctx, "command output", func(ctx context.Context, after string) ([]evidence.ProgramPublicationKey, error) {
+		return r.Provenance.ListRecoverableProgramPublications(ctx, after, 64)
+	}, func(key evidence.ProgramPublicationKey) string { return key.ProgramID }, func(ctx context.Context, key evidence.ProgramPublicationKey) error {
+		return r.recoverProgramPublication(ctx, key, outputDir)
+	})
+	if _, fault := bootrecovery.SplitItems(publicationsErr); fault != nil {
+		return errors.Join(writesErr, publicationsErr)
 	}
+	return errors.Join(writesErr, publicationsErr, recoverReleasingOutputs(ctx, r.Recorder, outputDir, r.sessionOutputs))
 }
 
 func recoverReleasingOutputs(
@@ -54,17 +48,14 @@ func recoverReleasingOutputs(
 	if err != nil {
 		return err
 	}
-	for _, sessionID := range sessions {
+	return bootrecovery.Each(ctx, "chat", sessions, bootrecovery.Self, func(ctx context.Context, sessionID string) error {
 		dir, err := outputDir(ctx, sessionID)
 		if err != nil {
-			slog.WarnContext(ctx, "releasing command output remains pending", "session_id", sessionID, "error", err)
-			continue
+			return err
 		}
-		if _, err := connectOutputs(ctx, sessionID, dir); err != nil {
-			slog.WarnContext(ctx, "releasing command output remains pending", "session_id", sessionID, "error", err)
-		}
-	}
-	return nil
+		_, err = connectOutputs(ctx, sessionID, dir)
+		return err
+	})
 }
 
 func (r *ProgramRuntime) recoverProgramPublication(ctx context.Context, key evidence.ProgramPublicationKey, outputDir func(context.Context, string) (string, error)) error {

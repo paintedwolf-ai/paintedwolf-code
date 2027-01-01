@@ -7,8 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -237,5 +239,42 @@ func TestReviewRepairWaitsForWholeResponse(t *testing.T) {
 	testutil.FailErr(t, "inspect settled response", err)
 	if !ready {
 		t.Fatal("final candidate was not admitted for repair accounting")
+	}
+}
+
+// damagedTranscripts cannot read the messages of one chat.
+type damagedTranscripts struct {
+	reviewTranscript
+	chat string
+}
+
+func (d damagedTranscripts) GetMessages(ctx context.Context, sessionID string) ([]api.Message, error) {
+	if sessionID == d.chat {
+		return nil, errors.New("damaged")
+	}
+	return d.reviewTranscript.GetMessages(ctx, sessionID)
+}
+
+func TestStartRepairsTheReviewsBesideADamagedOne(t *testing.T) {
+	mgr, sessions, blueprints, _ := testManager(t)
+	setTestRegistry(t, mgr, blueprints, conditionstest.Dependencies())
+	run := startReviewLoopRun(t.Context(), t, mgr)
+	testdbseed.InsertWorkflowRun(t, sessions.DB(), "a-damaged-run", "a-damaged", testdbseed.DefaultProjectID)
+	_, err := sessions.DB().ExecContext(t.Context(), "UPDATE workflow_runs SET created_at = '2000-01-01T00:00:00Z', updated_at = '2000-01-01T00:00:00Z' WHERE id = 'a-damaged-run'")
+	testutil.FailErr(t, "list the damaged run first", err)
+	msg := api.Message{ID: "result", WorkflowRunID: run.ID, ToolResult: &api.ToolResult{Tool: "submit_verdict", ToolCallID: "call", AssistantMessageID: "response", Outcome: api.ToolResultOutcomeRejected, Codes: []string{"TOOL_ARGS_INVALID"}, Feedback: []api.ToolFeedback{{Code: "TOOL_ARGS_INVALID", Details: map[string]any{"workflow_phase": run.CurrentPhase, "field": "verdict.coverage"}}}}}
+	persistReviewResponse(t, mgr, run.SessionID, msg)
+	mgr.Repairs.TranscriptStore = damagedTranscripts{mgr.Repairs.TranscriptStore, "a-damaged"}
+
+	items, fault := bootrecovery.SplitItems(mgr.Repairs.Recover(t.Context()))
+	if fault != nil || len(items) != 1 || items[0].ID != "a-damaged-run" {
+		t.Fatalf("recovery reports %v and fault %v", items, fault)
+	}
+	vars, err := mgr.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
+	testutil.FailErr(t, "read recovered run", err)
+	repair, err := runstate.CurrentReviewRepair(vars, run.CurrentPhase)
+	testutil.FailErr(t, "read repair", err)
+	if repair == nil || len(repair.Responses) != 1 {
+		t.Fatalf("the healthy review was not repaired: %+v", repair)
 	}
 }

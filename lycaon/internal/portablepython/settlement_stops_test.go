@@ -16,6 +16,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/portablepython"
@@ -911,7 +912,9 @@ func TestDamagedSettlementRecordOnlyBlocksItsOwnChat(t *testing.T) {
 	// Starting up resumes healthy records without failing app start.
 	again := chat.start(t, &interruption{})
 	defer again.stop(t)
-	testutil.FailErr(t, "startup resume with damaged record", again.store.Resume(t.Context(), ""))
+	if items, fault := bootrecovery.SplitItems(again.store.Resume(t.Context(), "")); fault != nil || len(items) != 1 || items[0].ID != "damaged-record" {
+		t.Fatalf("unsettled = %v, fault = %v, want the damaged record alone", items, fault)
+	}
 
 	// The healthy chat finished its file & database changes and its databases open cleanly.
 	if got := again.saved(t); !slices.Equal(got, []bool{true}) {
