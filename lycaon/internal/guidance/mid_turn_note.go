@@ -273,13 +273,13 @@ func MidTurnEvidence(ctx context.Context, reader CloseoutEvidenceReader, session
 	return UnionCloseoutEvidence(ctx, reader, sessionID, history)
 }
 
-// WorkersWithoutResult reports whether this intent started a worker that has not
-// reported back.
+// WorkersWithoutResult reports whether a worker that this intent started at once
+// has not reported back. One that waits for others may not have begun.
 func WorkersWithoutResult(history []api.Message) bool {
 	waiting := map[string]bool{}
 	for _, msg := range intentWindow(history) {
 		for _, started := range msg.ToolResult.StartedWorkers() {
-			if _, known := waiting[started.WorkerID]; !known {
+			if _, known := waiting[started.WorkerID]; !known && !started.Waiting {
 				waiting[started.WorkerID] = true
 			}
 		}

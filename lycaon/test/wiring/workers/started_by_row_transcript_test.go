@@ -16,13 +16,13 @@ import (
 func TestWorkersStartedByOneCommandLeaveItsCallWithOneResult(t *testing.T) {
 	f := newWorkerFlow(t, "started-by-row")
 	f.seed("main.go", "package main\n")
-	row := func(name string) string {
-		return `INSERT INTO workers(name, agent_type, brief, scope) VALUES ('` + name + `', 'path-explorer', '{\"goal\":\"Read main\",\"done_when\":[\"Main is read\"]}', '{\"mode\":\"read\"}'); `
+	row := func(name, after string) string {
+		return `INSERT INTO workers(name, agent_type, after_workers, brief, scope) VALUES ('` + name + `', 'path-explorer', ` + after + `, '{\"goal\":\"Read main\",\"done_when\":[\"Main is read\"]}', '{\"mode\":\"read\"}'); `
 	}
-	for range 2 {
+	for range 3 {
 		f.scripts.Push("path-explorer", reads("main.go"), delivers("complete", "Read main"))
 	}
-	call := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "BEGIN; `+row("first")+row("second")+`COMMIT"`)
+	call := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "BEGIN; `+row("first", "NULL")+row("second", "NULL")+row("third", `'[\"first\"]'`)+`COMMIT"`)
 	f.coordinatorCalls(call)
 	f.drain()
 
@@ -57,14 +57,14 @@ func TestWorkersStartedByOneCommandLeaveItsCallWithOneResult(t *testing.T) {
 		}
 	}
 	for _, worker := range started {
-		if !ended[worker.WorkerID] || worker.AgentType != "path-explorer" {
-			t.Errorf("the command's result states %+v, which did not end here", worker)
+		if !ended[worker.WorkerID] || worker.AgentType != "path-explorer" || worker.Waiting != (worker.Label == "third") {
+			t.Errorf("the command's result states %+v", worker)
 		}
 	}
-	if len(started) != 2 {
+	if len(started) != 3 {
 		t.Errorf("the command's result states %d started workers", len(started))
 	}
-	if len(ended) != 2 || len(carded) != 2 {
+	if len(ended) != 3 || len(carded) != 3 {
 		t.Errorf("%d workers ended and %d have a card", len(ended), len(carded))
 	}
 }

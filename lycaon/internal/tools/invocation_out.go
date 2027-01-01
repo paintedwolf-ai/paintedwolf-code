@@ -154,7 +154,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.recordsWritten = appendNew(o.recordsWritten, name)
 	}
 	o.operations = append(o.operations, child.operations...)
-	o.workerStarts = append(o.workerStarts, child.workerStarts...)
+	o.workerStarts = api.AddWorkerStarts(o.workerStarts, child.workerStarts...)
 	o.SourceReads = append(o.SourceReads, child.SourceReads...)
 	for _, tag := range child.SourceDeliveries {
 		o.addSourceDelivery(tag)
@@ -612,7 +612,7 @@ func (o *ToolInvocationOut) Operations() (ids []string) {
 
 // RecordWorkerStart notes a worker that a row of the call gave a round.
 func (o *ToolInvocationOut) RecordWorkerStart(started api.WorkerDispatch) {
-	o.WithLock(func(o *ToolInvocationOut) { o.workerStarts = append(o.workerStarts, started) })
+	o.WithLock(func(o *ToolInvocationOut) { o.workerStarts = api.AddWorkerStarts(o.workerStarts, started) })
 }
 
 // WorkerStarts are the workers that rows of the call gave a round, in order.
