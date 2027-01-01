@@ -322,7 +322,7 @@ paginated_arguments:
 # Codegen: ./task codegen:native-tool-contracts
 row_operation_classes:
   workers.insert: [task_dispatch, starts_worker_round]
-  instructions.insert: [delegation, starts_worker_round]
+  instructions.insert: [starts_worker_round]
 
 # Argument carrying interactive terminal keystrokes for line-discipline decoding
 # and transcript masking.

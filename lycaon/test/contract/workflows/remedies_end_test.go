@@ -18,7 +18,7 @@ import (
 const (
 	unfinishedPlan = "---\nresearch_depth: light\n---\n## Goal\n\nx\n"
 	// This plan still owes the research that it declares.
-	writtenPlan = "---\ntitle: Ship it\nresearch_depth: light\n---\n## Goal\n\nx\n\n## Assumptions\n\nx\n\n## Plan implementation scope\n\n**Size:** small\n\n## Plan breaking changes\n\nnone\n\n" +
+	writtenPlan = "---\ntitle: Ship it\nresearch_depth: light\n---\n## Goal\n\nx\n\n## Assumptions\n\nx\n\n## Approach\n\nx\n\n## Plan implementation scope\n\n**Size:** small\n\n## Plan breaking changes\n\nnone\n\n" +
 		"<!-- lycaon:tasks [\n  {\"id\":\"first\",\"title\":\"Edit the notes\",\"files\":[\"notes.txt\"]}\n] -->\n"
 )
 
