@@ -128,7 +128,9 @@ func (m *Manager) openLayeredServices() (*layeredServices, error) {
 
 // branchLayeredView is the live state a mounted branch holds besides its claim.
 type branchLayeredView struct {
-	engine    *consumer.Engine
+	engine *consumer.Engine
+	// core has the files of a mounted view. It is nil for a copied folder.
+	core      *layeredfs.Core
 	publisher *checkpoint.Publisher
 	services  *layeredServices
 	workerID  string
@@ -207,7 +209,7 @@ func bindViewConsumer(
 		consumer.UnregisterEngine(engine)
 		return nil, err
 	}
-	return &branchLayeredView{engine: engine, publisher: publisher, services: services, workerID: cv.Identity.WorkerID, viewID: prepared.ViewID}, nil
+	return &branchLayeredView{engine: engine, core: prepared.Core, publisher: publisher, services: services, workerID: cv.Identity.WorkerID, viewID: prepared.ViewID}, nil
 }
 
 // adoptClaimedView gives recovery the view's journal and identity before any process can enter it, so
@@ -381,7 +383,7 @@ func publishWithPrivateGit(ctx context.Context, view *branchLayeredView, checkpo
 	}
 	req.Git = &gitHold{
 		mgr: view.services.privateGit, viewID: view.viewID, checkpointID: checkpointID, storeDir: view.services.recovery.CheckpointStore().RootDir(),
-		copied: view.engine == nil,
+		core: view.core,
 	}
 	if len(parents) > 0 {
 		req.CommitRetention = func(cCtx context.Context, cpID string, blobs, gitObjects []string) error {

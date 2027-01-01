@@ -258,6 +258,25 @@ func (a *ServeApp) stopRunnersWithin(ctx context.Context) {
 	a.runners.active = false
 }
 
+// waitForRunners waits for the stopped runners and names those that outlast ctx.
+func (a *ServeApp) waitForRunners(ctx context.Context) error {
+	for i := range a.runners.runners {
+		done := a.runners.runners[i].done
+		if done == nil {
+			continue
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			if names := a.unfinishedRunners(); len(names) > 0 {
+				return fmt.Errorf("runners still active: %s: %w", strings.Join(names, ", "), ctx.Err())
+			}
+			return nil
+		}
+	}
+	return nil
+}
+
 // unfinishedRunners names the runners still executing, for the drain warning.
 func (a *ServeApp) unfinishedRunners() []string {
 	var names []string

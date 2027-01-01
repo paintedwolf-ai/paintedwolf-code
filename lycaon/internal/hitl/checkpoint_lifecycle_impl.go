@@ -231,7 +231,7 @@ func (m *Checkpoints) RequestCheckpoint(ctx context.Context, req CheckpointReque
 		row.ToolName = plan.Tool
 		row.Path = plan.Path
 		if row.Title == "" {
-			row.Title = fmt.Sprintf("Review edit: %s", plan.Path)
+			row.Title = contentApplyTitle(plan)
 		}
 		row.Payload["content_apply_plan"] = stored
 	default:

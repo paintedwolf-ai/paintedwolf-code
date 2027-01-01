@@ -2,12 +2,14 @@ package worker
 
 import (
 	"bytes"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -164,6 +166,29 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Every declared cause has a sentence of its own: at most one of them may be what the text falls back
+// to. A cause that is not declared has none and is refused.
+func TestEveryDeclaredCauseHasItsOwnSentence(t *testing.T) {
+	fallback := map[string]bool{}
+	for _, facts := range ConflictCauseFacts("other.go", "utf-16le") {
+		text, err := guidance.RenderGuidance(t.Context(), "enrich/overlay-conflict-cause", facts)
+		testutil.FailErr(t, "render", err)
+		cause := facts["cause"].(string)
+		facts["cause"] = "undeclared"
+		other, err := guidance.RenderGuidance(t.Context(), "enrich/overlay-conflict-cause", facts)
+		testutil.FailErr(t, "render the fallback", err)
+		if text == other {
+			fallback[cause] = true
+		}
+	}
+	if len(fallback) > 1 {
+		t.Errorf("causes %v share one sentence", slices.Sorted(maps.Keys(fallback)))
+	}
+	if text, err := (conflictWhy{Cause: "undeclared"}).text(t.Context()); err == nil {
+		t.Errorf("an undeclared cause says %q", text)
 	}
 }
 

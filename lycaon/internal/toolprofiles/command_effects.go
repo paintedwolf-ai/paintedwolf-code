@@ -83,6 +83,21 @@ func (p *ProfilePolicyEngine) FreezeCommandProfile(ctx context.Context, profileI
 	return frozen, effects, err
 }
 
+// EffectsHeldByPosture are the profile's command effects that the session's
+// posture withholds.
+func (p *ProfilePolicyEngine) EffectsHeldByPosture(ctx context.Context, profileID string) toolcontract.CommandEffects {
+	if p == nil {
+		return 0
+	}
+	source, ok := p.boundary.(interface {
+		EffectsHeldByPosture(context.Context, string) toolcontract.CommandEffects
+	})
+	if !ok {
+		return 0
+	}
+	return source.EffectsHeldByPosture(ctx, profileID)
+}
+
 // CommandOperationAllowed retains host and profile exclusions for a native
 // binding while its standalone structured schema may be absent.
 func (p *ProfilePolicyEngine) CommandOperationAllowed(ctx context.Context, profileID, identity, command string) (bool, error) {

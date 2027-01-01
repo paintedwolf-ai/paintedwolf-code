@@ -64,7 +64,9 @@ func newWorktreeChatWorkerFixture(t *testing.T, withForeign bool) *worktreeChatW
 	testutil.FailErr(t, "Build", err)
 	t.Cleanup(func() {
 		if app != nil {
-			_ = app.Close()
+			if err := app.Close(); err != nil {
+				t.Errorf("close the engine: %v", err)
+			}
 		}
 	})
 

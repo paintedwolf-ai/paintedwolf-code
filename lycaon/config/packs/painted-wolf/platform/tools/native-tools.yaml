@@ -120,12 +120,12 @@ requires_worker_branch:
   - python
   - terminal_open
 
-# Tools whose arguments carry file content the model authored. Read by human
-# content review, the coordinator write-surface rejects, and worker completion
-# proof; a tool missing here writes past content review.
+# Tools whose arguments carry file content the model authored. Read by the
+# coordinator write-surface rejects and worker completion proof. Human content
+# review does not read it: every change of text that reaches its gate is held.
 #
 # Narrower than mutates_path: copy, move, and extract_archive change bytes on
-# disk and author none, so a review card for one would show nothing.
+# disk and author none.
 # content_apply is host-produced, so rules selecting on this fact see it even
 # though the review gate is called with the originating tool.
 # Codegen: ./task codegen:native-tool-contracts
@@ -326,6 +326,11 @@ tool_classes:
   # Runs project code as a host program (OAR tool_is_program).
   program_execution:
     - command
+  # Starts or drives an installed program in a terminal. It may run where
+  # command may start such a program.
+  terminal_program:
+    - terminal_open
+    - terminal_send
   # A call the coordinator's execution state lists as an execution row.
   execution_receipt:
     - command

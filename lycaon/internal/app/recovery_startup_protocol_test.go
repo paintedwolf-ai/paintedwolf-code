@@ -93,7 +93,7 @@ func TestRecoveryBootReportsReadyToTheStartupProtocol(t *testing.T) {
 
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "build recovery app", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 
 	if body := getHealth(t, app.Server); body["status"] != "recovery" {
 		t.Fatalf("status = %v; want recovery", body["status"])

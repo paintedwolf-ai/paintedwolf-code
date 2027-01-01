@@ -10,7 +10,7 @@ import (
 
 func TestMain(m *testing.M) {
 	testutil.SelectRaceTests(
-		"TestContentApplyHoldsEveryContentMutatingTool",
+		"TestContentApplyHoldsEveryChangeOfText",
 	)
 	gittestsetup.Enable()
 	os.Exit(Main(m))

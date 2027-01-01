@@ -1,9 +1,10 @@
 import { applyPatch, reversePatch, structuredPatch } from "diff";
 import * as Y from "yjs";
 import type { LycaonClient } from "../../api/client.ts";
-import { isApiErrorCode, type CheckoutWriteTarget } from "../../api/http.ts";
+import { isApiErrorCode, LycaonApiError, type CheckoutWriteTarget } from "../../api/http.ts";
 import type { EditorDocument } from "../../api/types.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
+import { isApiErrorCodeNoEditableFile } from "../../api/vocab-groups.generated.ts";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import { worktreeIdFromBranchId } from "../source/files-checkout-scope.ts";
 import { editorDocumentAddress } from "../source/outside-namespace.ts";
@@ -17,11 +18,6 @@ export type OpenDocuments = {
   /** The open document that has the file's project, checkout and path. */
   at: (file: EditorDocument) => DocumentReplica | undefined;
 };
-
-const NO_EDITABLE_FILE = [
-  API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND, API_ERROR_CODE.SOURCE_NOT_FOUND, API_ERROR_CODE.SOURCE_PATH_DENIED,
-  API_ERROR_CODE.SOURCE_BINARY, API_ERROR_CODE.SOURCE_CONTENT_TOO_LARGE,
-];
 
 /** What a person typed into a document that the host no longer has. */
 type EndedEdit = {
@@ -89,7 +85,7 @@ async function openSuccessor(client: LycaonClient, projectId: string, file: Edit
   try {
     return await client.openEditorDocument(projectId, { ...address, client_id: clientIdentity() }, undefined, target);
   } catch (error) {
-    if (isApiErrorCode(error, NO_EDITABLE_FILE)) return undefined;
+    if (error instanceof LycaonApiError && isApiErrorCodeNoEditableFile(error.code)) return undefined;
     throw error;
   }
 }
