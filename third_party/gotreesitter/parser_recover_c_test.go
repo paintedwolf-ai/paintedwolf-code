@@ -261,7 +261,6 @@ func TestCRecoveryParseRetryPoolAndSnippetResetsClearState(t *testing.T) {
 
 	parser.mergeScratch = nil
 	parser.errorCostCompetition = false
-	parser.recoveryInitialOnly = true
 	parser.crecoveryCostCompetitionRelevant = true
 	parser.crecoveryCostCompetitionWalkEnabled = true
 
@@ -276,7 +275,6 @@ func TestCRecoveryParseRetryPoolAndSnippetResetsClearState(t *testing.T) {
 		t.Fatalf("parse start retained recovery state relevant=%t walk=%t", parser.crecoveryCostCompetitionRelevant, parser.crecoveryCostCompetitionWalkEnabled)
 	}
 	parser.errorCostCompetition = true
-	parser.recoveryInitialOnly = false
 
 	parser.mergeScratch = scratch
 	parser.crecoveryCostCompetitionRelevant = true
