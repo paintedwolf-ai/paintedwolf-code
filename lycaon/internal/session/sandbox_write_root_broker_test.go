@@ -479,6 +479,34 @@ func (unusedWriteRootCheckpoints) ListPendingForParent(context.Context, string, 
 	return nil, nil
 }
 
+// An approved read answers an ask rule only when its card named the rule.
+func TestAnApprovedReadAnswersOnlyTheRulesItsCardNamed(t *testing.T) {
+	folder := pathgrant.Canonical(t.TempDir())
+	path := filepath.Join(folder, "kept")
+	for name, grant := range map[string]pathgrant.Path{
+		"the file":   {Path: path, Access: pathgrant.AccessRead},
+		"its folder": {Path: folder, Access: pathgrant.AccessRead, Tree: true},
+	} {
+		for _, named := range []bool{false, true} {
+			granted := grant
+			if named {
+				granted.Rules = []string{"kept"}
+			}
+			rt := approvalstate.NewSandboxPathGrantRuntime()
+			rt.SetPathGrantsSource(func(string, string) []pathgrant.Path { return []pathgrant.Path{granted} }, pathgrant.AccessRead)
+			broker := &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: &cannedWriteRootCheckpoints{}, ReadRuntime: rt,
+				Rules: func(context.Context, hitl.ActionScope, string) []settings.ApprovalRule {
+					return []settings.ApprovalRule{{Category: settings.ApprovalCategoryPath, Pattern: "kept", Effect: settings.ApprovalEffectAsk}}
+				}}
+			got, err := broker.AuthorizeRead(t.Context(), command.SandboxReadPathAsk{SessionID: "chat", ProposedReadPath: path, ReadDenyPaths: []string{folder}})
+			testutil.FailErr(t, "ask for the read", err)
+			if got.Authorized != named || got.Raised == named {
+				t.Errorf("a grant for %s, rule named %v: %+v", name, named, got)
+			}
+		}
+	}
+}
+
 func TestReadPathApprovalCoversActionExclusions(t *testing.T) {
 	for _, name := range []string{"cacert.pem", "credentials", "id_ed25519", "config.json"} {
 		for _, approved := range []bool{false, true} {
