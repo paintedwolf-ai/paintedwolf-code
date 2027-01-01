@@ -526,7 +526,7 @@ func TestI11ConfinedProxyPreRunMatchesDecideVerdictEndpointProperty(t *testing.T
 			egressBroker.mu.Lock()
 			delete(egressBroker.tokens, token)
 			egressBroker.mu.Unlock()
-			ForgetEgressAction(oracleCmd.SessionID, oracleCmd.ActionID)
+			ForgetEgressAction(oracleCmd.SessionID, token)
 
 			if preDec.Decided {
 				if verdict.Allowed != preDec.Allowed || resolverCalls.Load() != 0 {
