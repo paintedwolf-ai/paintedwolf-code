@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 ff1aefeb0a103bb0a6df3b95b05f23f8c4b85824742b997fcd19469c48da77d8
+DDL SHA-256 6f4ca7375b51908ece5978737fb46cc1aff7007e9cc6db7c0d0b11d2af12066b
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -488,7 +488,7 @@ CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, ag
 ## records.worker_rounds
 
 ```sql
-CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq INTEGER, agent_type TEXT, scope_mode TEXT CHECK(scope_mode IN ('read', 'write')), from_actor TEXT, text TEXT, settled INTEGER, changed INTEGER, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT /* JSON array of answered seq, NULL for none; answers 4: EXISTS (SELECT 1 FROM json_each(reply_to) WHERE value=4) */, reply_state TEXT CHECK(reply_state IN ('waiting', 'answered', 'ended')), unread INTEGER, read_at TEXT, read_state TEXT CHECK(read_state IN ('read', 'unread', 'blocked')), opened_round INTEGER, started_by TEXT CHECK(started_by IN ('dispatch', 'instruction', 'continuation')), next_round INTEGER, next_refused TEXT CHECK(next_refused IN ('spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'coordination_profile_required', 'instructions_unreadable')), result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
+CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq INTEGER, agent_type TEXT, scope_mode TEXT CHECK(scope_mode IN ('read', 'write')), from_actor TEXT, text TEXT, settled INTEGER, changed INTEGER, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT /* JSON array of answered seq, NULL for none; answers 4: EXISTS (SELECT 1 FROM json_each(reply_to) WHERE value=4) */, reply_state TEXT CHECK(reply_state IN ('waiting', 'answered', 'ended')), unread INTEGER, read_at TEXT, read_state TEXT CHECK(read_state IN ('read', 'unread', 'blocked')), opened_round INTEGER, started_by TEXT CHECK(started_by IN ('dispatch', 'instruction', 'continuation')), next_round INTEGER, next_refused TEXT CHECK(next_refused IN ('spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'coordination_profile_required', 'instructions_unreadable')), result_handle TEXT, decide_with TEXT /* JSON array of the relations that still take this result: landings, rejections, shelvings */, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
 ```
 
 ## records.notes
@@ -509,6 +509,12 @@ CREATE TABLE instructions(instruction_id TEXT NOT NULL PRIMARY KEY, worker_id TE
 CREATE TABLE worker_reports(task_id TEXT NOT NULL PRIMARY KEY, leg_status TEXT NOT NULL, declared_leg_status TEXT CHECK(declared_leg_status IN ('complete', 'partial', 'blocked')), report_evaluated INTEGER NOT NULL, hint_code TEXT, brief TEXT, suggested_next_task TEXT, objectives_met TEXT, remaining_risk TEXT, findings TEXT, finding_dispositions TEXT, coverage_gaps TEXT, coverage_review TEXT, cited_urls TEXT, cited_results TEXT, evidence_obligations TEXT, verification TEXT, grounding TEXT, policy_feedback TEXT, workspace_dirty INTEGER, survey_tools TEXT, receipt_count INTEGER, failure TEXT, error TEXT);
 ```
 
+## records.deliveries
+
+```sql
+CREATE TABLE deliveries(task_id TEXT NOT NULL PRIMARY KEY, leg_status TEXT NOT NULL, summary TEXT NOT NULL, findings TEXT, coverage_gaps TEXT, coverage_review TEXT, verification TEXT, cited_urls TEXT, cited_results TEXT, objectives_met TEXT, remaining_risk TEXT, suggested_next_task TEXT, delivered_at TEXT NOT NULL);
+```
+
 ## records.worker_paths
 
 ```sql
@@ -525,6 +531,30 @@ CREATE TABLE path_reservations(path TEXT NOT NULL, root_id TEXT, task_id TEXT NO
 
 ```sql
 CREATE TABLE overlay_paths(overlay_id TEXT NOT NULL, worker_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, change_kind TEXT NOT NULL, complete INTEGER NOT NULL, PRIMARY KEY(overlay_id,root_id,path));
+```
+
+## records.result_changes
+
+```sql
+CREATE TABLE result_changes(overlay_id TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL /* what landing would do with the path now; clean lands as it is */, reason TEXT, hunk_count INTEGER, conflict_tier TEXT, overlapping_results TEXT /* JSON array of the results that change it too */, worker_delta TEXT, project_delta TEXT, base TEXT, project TEXT, worker TEXT /* the three texts of a conflict */, resolution TEXT /* JSON, an element that landings.resolutions takes */, PRIMARY KEY(overlay_id,path));
+```
+
+## records.landings
+
+```sql
+CREATE TABLE landings(landing_id TEXT NOT NULL PRIMARY KEY, overlay_id TEXT NOT NULL, resolutions TEXT, dropped_paths TEXT, outcome TEXT NOT NULL /* requested until the command ends, then landed, conflicts, refused or interrupted */, code TEXT, conflicting_paths TEXT /* JSON array; result_changes holds each conflict */, report TEXT /* JSON, what the landing did path by path */, requested_at TEXT NOT NULL, settled_at TEXT);
+```
+
+## records.rejections
+
+```sql
+CREATE TABLE rejections(rejection_id TEXT NOT NULL PRIMARY KEY, overlay_id TEXT NOT NULL, reason TEXT, outcome TEXT NOT NULL /* requested until the command ends, then rejected, refused or interrupted */, code TEXT, report TEXT /* JSON, with the results built on this one that went with it */, requested_at TEXT NOT NULL, settled_at TEXT);
+```
+
+## records.shelvings
+
+```sql
+CREATE TABLE shelvings(shelving_id TEXT NOT NULL PRIMARY KEY, overlay_id TEXT NOT NULL, reason TEXT NOT NULL, outcome TEXT NOT NULL /* requested until the command ends, then shelved, refused or interrupted */, code TEXT, report TEXT /* JSON */, requested_at TEXT NOT NULL, settled_at TEXT);
 ```
 
 ## records.shared_findings

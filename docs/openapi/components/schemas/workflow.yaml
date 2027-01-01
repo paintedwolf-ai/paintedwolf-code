@@ -319,7 +319,7 @@ components:
         prompt:
           type: string
           description: >-
-            Card question (ask_user one decision; markdown OK; host-capped at 800
+            Card question (one decision; markdown OK; host-capped at 800
             code points so the prompt fits the 12rem composer-dock prompt area).
         response_type:
           $ref: feedback-response-type.generated.yaml#/components/schemas/FeedbackResponseType

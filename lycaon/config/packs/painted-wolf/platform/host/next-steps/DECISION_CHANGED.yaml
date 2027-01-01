@@ -1,5 +1,6 @@
 steps:
-  - tool: "pack_board"
+  - record: "decision_requests"
+    where: {state: "waiting"}
     complete: true
-    say: "Read the worker's current question with {% if load %}{{ load }}, then {% endif %}{{ call }}, then answer that."
+    say: "Read the questions that wait now with {% if load %}{{ load }}, then {% endif %}{{ call }}, then answer the one you mean."
     otherwise: "Answer the worker's current question."

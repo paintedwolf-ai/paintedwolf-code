@@ -2,14 +2,12 @@ spec_version: "1.0"
 id: REQUEST_DECISION_ARTIFACT_UNSUPPORTED
 kind: schema
 on: tool.rejected
-selector:
-  tools:
-    - request_decision
+selector: {}
 requires_facts: [paintedwolf.artifact_id, paintedwolf.artifact_preview_mimes, paintedwolf.mime, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "REQUEST_DECISION_ARTIFACT_UNSUPPORTED"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:request_decision
+x-paintedwolf-emit: guard:tool
 message: artifact cannot render in the decision card
 what: Artifact {{ paintedwolf.artifact_id }} has MIME {{ paintedwolf.mime }}, which the decision card cannot preview.
 cause: The artifact MIME type is not an interactive preview format.
@@ -22,4 +20,4 @@ x-paintedwolf-scenarios:
       detail: stub
       path: src/main.go
       profile: worker
-      tool: request_decision
+      tool: command

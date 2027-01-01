@@ -9,6 +9,10 @@
 {% if last_worker_decision_request.worker %}- worker: `{{ last_worker_decision_request.worker }}`
 {% endif %}- question: {{ last_worker_decision_request.question }}
 {% if last_worker_decision_request.options %}- options:{% for o in last_worker_decision_request.options %} `{{ o }}`{% if not forloop.Last %},{% endif %}{% endfor %}{% else %}- options: none; answer in your own words{% endif %}
-{% endif %}{% if evidence_digest %}
+{% if can_write.decision_answers_insert %}
+Answer it with:
+
+{% include "partials/act-answer-worker.md" with answer_request_id=last_worker_decision_request.request_id %}
+{% endif %}{% endif %}{% if evidence_digest %}
 {{ evidence_digest }}
 {% endif %}

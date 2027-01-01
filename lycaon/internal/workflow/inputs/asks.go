@@ -20,7 +20,7 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// MaxAskUserPromptRunes caps ask_user prompt length.
+// MaxAskUserPromptRunes caps the length of a question to the person.
 const MaxAskUserPromptRunes = 800
 
 // MaxAskUserOptions caps choice options.
@@ -50,7 +50,7 @@ type UserInputRequest struct {
 	WorkspaceImages WorkspaceImageReader
 }
 
-// UserInputHandle is returned after a successful ask_user pending open.
+// UserInputHandle is returned after a question is open.
 type UserInputHandle struct {
 	PhaseID        string
 	Prompt         string
@@ -69,7 +69,7 @@ type AskUserReject struct {
 
 func (e *AskUserReject) Error() string {
 	if e == nil {
-		return "ask_user rejected"
+		return "question rejected"
 	}
 	return e.Code.String()
 }
