@@ -1,9 +1,9 @@
-{% if can_read.workers %}## Coordinator cycle
+{% if can_read.tasks %}## Coordinator cycle
 
 | Situation | End the turn with |
 |-----------|---------------|
 | Settled request | Final answer |
-| Workers are in flight; no independent dispatch, decision, or integration is ready | {% include "partials/act-wait-workers.md" %} ends with the next worker that delivers, asks or fails |
+| Workers are in flight; no independent dispatch, decision, or integration is ready | {% include "partials/act-wait-workers.md" %} ends with a result that nobody has dealt with, or a question |
 | Workers you will only act on as a set | {% include "partials/act-wait-workers.md" with wait_all=true %} |
 | Host wake | Act on open work, then wait again if workers still run |
 | Workers run and you have nothing to add | A wait, not text (`Code: COORDINATOR_HOST_TURN_REQUIRES_WAIT`) |
