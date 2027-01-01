@@ -35,8 +35,7 @@ func (b *batchThenWait) Complete(context.Context, modelcall.CompletionRequest) (
 	case 2:
 		return &modelcall.Completion{
 			ToolCalls: []api.ToolCall{{
-				ID: "await-workers", Name: "wait",
-				Args: map[string]any{"conditions": []any{map[string]any{"kind": "all_workers_idle"}}},
+				ID: "await-workers", Name: "command", Args: wiring.WaitForWorkers(),
 			}},
 		}, nil
 	default:
@@ -95,7 +94,7 @@ func submitBatch(t *testing.T, h *wiring.Harness, sess *api.Session, rec *llmtes
 		jobs, jobErr := h.Workers.Tasks.ListBySession(t.Context(), sess.ProjectID, sess.ID, api.WorkerStatusPending)
 		t.Fatalf("want batch then wait, got %d requests, err=%v, lease=%+v sleep=%+v pending=%d jobErr=%v", len(requests), promptErr, lease, sleep, len(jobs), jobErr)
 	}
-	if !ok || lease.SessionID != sess.ID || lease.ToolCallID != "await-workers" || len(lease.Conditions) != 1 || lease.Conditions[0].Kind != "all_workers_idle" {
+	if !ok || lease.SessionID != sess.ID || lease.ToolCallID != "await-workers" || len(lease.Conditions) != 1 || lease.Conditions[0].Kind != "program_done" {
 		t.Fatalf("coordinator wait = %+v", lease)
 	}
 	if !armed || sleep.LeaseID != lease.ID || sleep.ToolCallID != lease.ToolCallID {
