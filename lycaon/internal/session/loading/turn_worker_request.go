@@ -39,8 +39,11 @@ func (m *Service) WorkerRequest(ctx context.Context, sess *api.Session, jobID, o
 			return text, ok, err
 		}
 	}
-	// Continuation jobs leave Prompt empty, and their Brief holds a work ID for
-	// planned workers.
+	// Continuation jobs leave Prompt empty. Their Brief may hold a work ID, which
+	// is no request.
+	if prompt == "" {
+		return "", false, nil
+	}
 	text := strings.TrimSpace(job.Brief)
-	return text, prompt != "" && text != "", nil
+	return text, text != "", nil
 }

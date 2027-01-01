@@ -53,7 +53,7 @@ type Summaries struct {
 	programsLeft    func(*api.WorkerTask) bool
 	names           workercompletion.WorkerNames
 	scratch         *scratch.Folders
-	dataDir         string
+	dataDir         func() string
 }
 
 // SetWorkerNames names the worker a summarized job's round belongs to.
@@ -74,7 +74,7 @@ type SummaryPorts struct {
 	Delivery        SummaryDelivery
 	Cards           ParentCards
 	Changed         *ChangedSummaries
-	DataDir         string
+	DataDir         func() string
 	InspectEntries  func(context.Context, *api.WorkerTask, []projectroot.RootRef) ([]workercompletion.ChangedEntry, error)
 	OverlayStatus   func(context.Context, api.WorkerSummaryStatus, *api.WorkerTask) api.WorkerSummaryStatus
 	OverlayPending  func(context.Context, *api.WorkerTask) bool

@@ -195,16 +195,17 @@ func TestWaitingInstructionKeepsOlderCallsFromStarting(t *testing.T) {
 		ran          int
 	}{
 		"before the first call":     {0, []string{"scan_list", "scan_list"}, 0},
-		"between two calls":         {1, []string{"scan_list", "scan_list"}, 1},
+		"between two calls":         {1, []string{"command", "command"}, 1},
+		"after calls run together":  {1, []string{"scan_list", "scan_list", "command"}, 2},
 		"before a report":           {0, []string{toolcontract.ToolCompleteLeg}, 1},
 		"after work, with a report": {0, []string{"scan_list", toolcontract.ToolCompleteLeg}, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ran := 0
+			var started atomic.Int32
 			reg := toolstest.NewRegistry()
-			for _, tool := range []string{"scan_list", toolcontract.ToolCompleteLeg} {
+			for _, tool := range []string{"scan_list", "command", toolcontract.ToolCompleteLeg} {
 				testutil.FailErr(t, "register "+tool, reg.Register(tool, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-					ran++
+					started.Add(1)
 					return `{"recorded":true}`, nil
 				}))
 			}
@@ -212,7 +213,7 @@ func TestWaitingInstructionKeepsOlderCallsFromStarting(t *testing.T) {
 				Context:    ContextDeps{Tools: reg},
 				Projection: ProjectionDeps{AppendMessages: func(context.Context, string, ...api.Message) error { return nil }},
 				Control: ControlDeps{WorkerInstructionWaiting: func(_ context.Context, jobID string) (bool, error) {
-					return jobID == "job" && ran >= tc.arrivesAfter, nil
+					return jobID == "job" && int(started.Load()) >= tc.arrivesAfter, nil
 				}},
 			})
 			var calls []api.ToolCall
@@ -226,7 +227,7 @@ func TestWaitingInstructionKeepsOlderCallsFromStarting(t *testing.T) {
 				&promptLoopTurnState{turnProvenanceState: turnProvenanceState{workerJobID: "job"}},
 			)
 			testutil.FailErr(t, "run batch", err)
-			if ran != tc.ran {
+			if ran := int(started.Load()); ran != tc.ran {
 				t.Fatalf("%d calls ran, want %d", ran, tc.ran)
 			}
 			results, withheld := 0, 0

@@ -179,7 +179,7 @@ func citationTargetsUnavailableBody(ev evidence.Ledger, citation citationmd.Cita
 // coordinate: the path form with the cited lines the path's numbered records showed,
 // and when they showed none of them the bare handle of its newest record. A coordinate
 // on a worker's record may have no other repair, since nothing lets the coordinator
-// re-read for that worker.
+// re-read for that worker. It names only what settles when it is sent back.
 func citationRepairOffer(roots evidence.CitationRoots, ev evidence.Ledger, citation citationmd.Citation) map[string]any {
 	if citation.Line <= 0 && citation.Path == "" {
 		return nil
@@ -208,7 +208,9 @@ func citationRepairOffer(roots evidence.CitationRoots, ev evidence.Ledger, citat
 		newest = active[i].Handle
 	}
 	if run, ok := evidence.LongestObservedRun(active, path, citation.Line, end); ok {
-		return map[string]any{"use": citationmd.Citation{Path: path, Line: run.Start, EndLine: run.End}.Token()}
+		if shown := (citationmd.Citation{Path: path, Line: run.Start, EndLine: run.End}); citationSettles(roots, ev, shown) {
+			return map[string]any{"use": shown.Token()}
+		}
 	}
 	if newest == "" && known && cited.SupersededBy == "" && !cited.IsGate() && !cited.Survey && !ev.BodyUnavailable(citation.Handle) {
 		newest = citation.Handle
@@ -216,10 +218,16 @@ func citationRepairOffer(roots evidence.CitationRoots, ev evidence.Ledger, citat
 	if newest == "" && len(ev.ByPath) == 0 {
 		newest = newestCitableHandle(ev)
 	}
-	if newest == "" {
+	if newest == "" || !citationSettles(roots, ev, citationmd.Citation{Handle: newest}) {
 		return nil
 	}
 	return map[string]any{"use": newest, "worker_output": strings.Contains(newest, ":")}
+}
+
+// citationSettles reports whether the host accepts a citation it is about to offer.
+func citationSettles(roots evidence.CitationRoots, ev evidence.Ledger, citation citationmd.Citation) bool {
+	outcome := classifyDraftFinding(roots, WorkerFindingInput{Evidence: citation.Handle, Path: citation.Path, Line: citation.Line, EndLine: citation.EndLine}, ev)
+	return outcome.class == closeoutCitationGrounded || outcome.class == closeoutCitationSurvey
 }
 
 func newestCitableHandle(ev evidence.Ledger) string {

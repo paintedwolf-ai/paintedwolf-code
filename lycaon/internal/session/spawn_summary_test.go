@@ -101,8 +101,10 @@ func TestAppendWorkerSummaryOverBudgetRetainsPolicyFeedback(t *testing.T) {
 	if !strings.Contains(msgs[2].WorkerSummary.Envelope, "<task") {
 		t.Fatalf("envelope = %v want completion envelope", msgs[2].WorkerSummary)
 	}
-	if strings.Contains(msgs[2].WorkerSummary.Envelope, long) {
-		t.Fatalf("envelope still contains the uncapped survey")
+	for _, part := range msgs[2].ContentParts {
+		if strings.Contains(part.Content, long) {
+			t.Fatalf("the model is shown %d characters of a report over the limit of %d", len(part.Content), max)
+		}
 	}
 	if !strings.Contains(msgs[2].WorkerSummary.Envelope, policycode.WorkerSummaryTooLong.String()) {
 		t.Fatalf("envelope = %q must retain %s from the evaluated budget", msgs[2].WorkerSummary.Envelope, policycode.WorkerSummaryTooLong)
@@ -461,20 +463,20 @@ func (s *currentWorkerSettings) GetForProjectRoots([]string) (llm.ModelPolicy, e
 func TestRecoverWorkerWithoutSettledObservation(t *testing.T) {
 	code := policycode.WorkerSummaryTooLong.String()
 	for _, tc := range []struct {
-		name        string
-		result      api.WorkerResult
-		budgetReads int
+		name    string
+		result  api.WorkerResult
+		checked bool
 	}{
-		{"unevaluated", api.WorkerResult{Status: "complete"}, 1},
-		{"evaluated", api.WorkerResult{Status: "complete", ReportEvaluated: true}, 0},
-		{"feedback", api.WorkerResult{Status: "partial", HintCode: code, PolicyFeedback: &api.WorkerPolicyFeedback{Code: code, Effect: "block", Copy: map[string]string{"what": "Summary exceeds the limit."}}}, 0},
-		{"failed", api.WorkerResult{Status: "failed"}, 0},
+		{"unevaluated", api.WorkerResult{Status: "complete"}, true},
+		{"evaluated", api.WorkerResult{Status: "complete", ReportEvaluated: true}, false},
+		{"feedback", api.WorkerResult{Status: "partial", HintCode: code, PolicyFeedback: &api.WorkerPolicyFeedback{Code: code, Effect: "block", Copy: map[string]string{"what": "Summary exceeds the limit."}}}, false},
+		{"failed", api.WorkerResult{Status: "failed"}, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) { recoverStoredWorkerSummary(t, tc.result, tc.budgetReads) })
+		t.Run(tc.name, func(t *testing.T) { recoverStoredWorkerSummary(t, tc.result, tc.checked) })
 	}
 }
 
-func recoverStoredWorkerSummary(t *testing.T, result api.WorkerResult, wantBudgetReads int) {
+func recoverStoredWorkerSummary(t *testing.T, result api.WorkerResult, checked bool) {
 	ctx := t.Context()
 	db := testdbfixture.Open(t, "recovered-worker.db")
 	dir := t.TempDir()
@@ -543,7 +545,7 @@ func recoverStoredWorkerSummary(t *testing.T, result api.WorkerResult, wantBudge
 				t.Fatalf("recovered summary missing saved text %q: content=%q envelope=%q", result.Summary, msg.Content, summary.Envelope)
 			}
 		}
-		if wantBudgetReads == 0 {
+		if !checked {
 			continue
 		}
 		if summary.Grounding == nil {
@@ -568,8 +570,8 @@ func recoverStoredWorkerSummary(t *testing.T, result api.WorkerResult, wantBudge
 	if len(pending) != 0 {
 		t.Fatalf("still pending: %+v", pending)
 	}
-	if current.budgetReads != wantBudgetReads {
-		t.Fatalf("receiver policy read %d times, want %d", current.budgetReads, wantBudgetReads)
+	if current.budgetReads != 1 {
+		t.Fatalf("one delivery read the receiver policy %d times", current.budgetReads)
 	}
 	if len(current.reads) != 0 {
 		t.Fatalf("read current settings for a historical gap: %v", current.reads)
