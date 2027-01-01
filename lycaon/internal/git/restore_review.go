@@ -79,6 +79,8 @@ type restoreReview struct {
 	// changed lists each file the restore changes once; a replaced blocker that
 	// neither side records is only in files.
 	changed []string
+	// named are the changed files that Git is told to restore.
+	named []string
 	// index and stored are the candidates' entries in the index and the source.
 	index, stored operationIndex
 	// replaced is the last blocker listed; files are visited in order.
@@ -215,6 +217,7 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, mode resto
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("restore target is outside the project")
 		}
+		changed := len(r.changed)
 		if mode.worktree {
 			file, err := r.worktreeChange(top, prefix, afterDir, path, scope)
 			if err != nil {
@@ -242,6 +245,10 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, mode resto
 				}
 			}
 			r.appendChange(RestoreFile{Path: filepath.ToSlash(rel), IndexOnly: true, Before: before, After: after, Blocker: blocker})
+		}
+		// Git removes a file below one that it restores, and then no longer finds it.
+		if len(r.changed) > changed && !scope.storedAbove(path) {
+			r.named = append(r.named, filepath.ToSlash(rel))
 		}
 	}
 	return mode.checkLimit(len(r.changed))
