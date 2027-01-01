@@ -31,9 +31,9 @@ type ProjectRules struct {
 // RuleDefinition is one machine-evaluated rule of a project. Where it holds,
 // the call is refused.
 type RuleDefinition struct {
-	When          string `yaml:"when"`
-	Code          string `yaml:"code"`
-	Message       string `yaml:"message,omitempty"`
+	When    string `yaml:"when"`
+	Code    string `yaml:"code"`
+	Message string `yaml:"message,omitempty"`
 	// PhaseRequired is accepted so that files with it load. It has no effect.
 	PhaseRequired string `yaml:"phase_required,omitempty"`
 	// File is the absolute path of the file that holds the rule.

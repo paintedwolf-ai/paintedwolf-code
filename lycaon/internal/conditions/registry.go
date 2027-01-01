@@ -42,14 +42,14 @@ type EvalContext struct {
 	ToolName                   string
 	ToolArgs                   map[string]any
 	// ChangesFiles judges the call as one that changes files, whatever it names.
-	ChangesFiles               bool
-	AllowedAgents              []string
-	Vars                       map[string]any
-	ConditionID                string
-	BindTopologyStage          string
-	BindParallelGroup          []string
-	EvidenceLegID              string
-	EvidenceWorkspaceID        string
+	ChangesFiles        bool
+	AllowedAgents       []string
+	Vars                map[string]any
+	ConditionID         string
+	BindTopologyStage   string
+	BindParallelGroup   []string
+	EvidenceLegID       string
+	EvidenceWorkspaceID string
 }
 
 // ConditionRegistry maps vocabulary ids to evaluators. Unknown ids fail closed.

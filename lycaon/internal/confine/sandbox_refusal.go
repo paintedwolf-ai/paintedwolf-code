@@ -223,14 +223,14 @@ func (s SandboxRefusals) Paths(access FilesystemAccess) []BoundaryPath {
 		}
 		seen[r.Target] = len(out)
 		out = append(out, BoundaryPath{
-			Path:       r.Target,
-			Access:     access,
-			Layer:      r.Layer,
-			PathRule:   r.PathRule,
+			Path:        r.Target,
+			Access:      access,
+			Layer:       r.Layer,
+			PathRule:    r.PathRule,
 			ProjectRule: r.ProjectRule,
-			Grant:      r.Grant,
-			Folder:     r.CreatesDirectory,
-			Operations: []string{r.Operation},
+			Grant:       r.Grant,
+			Folder:      r.CreatesDirectory,
+			Operations:  []string{r.Operation},
 		})
 	}
 	return out
