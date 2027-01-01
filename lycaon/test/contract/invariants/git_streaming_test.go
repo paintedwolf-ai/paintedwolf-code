@@ -54,7 +54,9 @@ func ok() {
 				"lycaon/internal/gitexec/run.go": base["lycaon/internal/gitexec/run.go"],
 				"lycaon/internal/sample/bad.go":  "package sample\nimport \"github.com/lycaon/lycaon/internal/gitexec\"\nfunc bad() {\n\t" + tc.body + "\n}\n",
 			}
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, bad), check), invariantstest.Violates, 1)
+			result := invariants.Evaluate(invariantstest.Fixture(t, bad), check)
+			invariantstest.Expect(t, result, invariantstest.Violates, 1)
+			invariantstest.ExpectSite(t, result.Violations, "internal/sample/bad.go", 4, "internal/sample/bad.go:bad")
 		})
 	}
 }
