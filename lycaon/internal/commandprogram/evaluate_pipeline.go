@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/personwait"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -56,7 +57,7 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 		return err
 	}
 	defer run.close(ctx)
-	pctx, cancel := context.WithCancel(ctx)
+	pctx, cancel := context.WithCancel(personwait.WithGroup(ctx))
 	defer cancel()
 	activities := make([]*ExecutionWait, len(stages))
 	for i := range activities {

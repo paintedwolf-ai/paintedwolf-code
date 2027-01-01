@@ -1,4 +1,4 @@
-package hitl
+package personwait
 
 import (
 	"sync"
@@ -55,7 +55,7 @@ func (c *budgetClock) advance(d time.Duration) {
 	}
 }
 
-func expired(b *WorkBudget) bool {
+func expired(b *Budget) bool {
 	select {
 	case <-b.Expired():
 		return true
@@ -66,9 +66,9 @@ func expired(b *WorkBudget) bool {
 
 // Only run time spends the budget: overlapping waits on a person pause it
 // once, and it resumes with what was left.
-func TestWorkBudgetCountsOnlyRunTime(t *testing.T) {
+func TestBudgetCountsOnlyRunTime(t *testing.T) {
 	clock := &budgetClock{now: time.Unix(0, 0), timers: map[int]budgetTimer{}}
-	b := NewWorkBudget(clock, 30*time.Second)
+	b := NewBudget(clock, 30*time.Second)
 	clock.advance(20 * time.Second)
 	endFirst := b.BeginHumanWait()
 	endSecond := b.BeginHumanWait()
@@ -92,7 +92,7 @@ func TestWorkBudgetCountsOnlyRunTime(t *testing.T) {
 	if len(clock.timers) != 0 {
 		t.Fatalf("spent budget rescheduled: %d timers", len(clock.timers))
 	}
-	closed := NewWorkBudget(clock, time.Second)
+	closed := NewBudget(clock, time.Second)
 	closed.Close()
 	closed.BeginHumanWait()()
 	clock.advance(time.Minute)
