@@ -47,6 +47,10 @@ Focus paths:
 
 File orientation (structural hints for suggested paths — not a substitute for survey first pass on layout or large files{% if command_runs_programs %}; for edits, inspect exact source windows through `command`{% endif %}):
 {% for file in file_orientations %}- **{{ file.path }}** — {{ file.total_lines }} lines, {{ file.size_bytes }} bytes{% if file.symbols %} ({% for sym in file.symbols %}{{ sym.kind }} {{ sym.name }} L{{ sym.line }}{% if not forloop.Last %}; {% endif %}{% endfor %}{% if file.symbols_elided %}; +{{ file.symbols_elided }} more not listed{% endif %}){% endif %}
+{% endfor %}{% endif %}{% if handed_over %}
+
+The coordinator gave you copies of these from its scratch folder. They are yours to change:
+{% for name in handed_over %}- `$scratch/{{ name }}`
 {% endfor %}{% endif %}{% if attachments %}
 
 Parent attachments (metadata only — page with the named tool; `prompt-attachments/` paths are host data, not project paths):
