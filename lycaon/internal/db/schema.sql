@@ -2007,41 +2007,11 @@ CREATE TABLE IF NOT EXISTS invocation_programs (
     status_code INTEGER CHECK (status_code BETWEEN 0 AND 255),
     stop_code TEXT NOT NULL DEFAULT '',
     detail_ref TEXT NOT NULL DEFAULT '',
-    progress_state TEXT NOT NULL DEFAULT 'unchanged' CHECK (progress_state IN (
-        -- codegen:InvocationProgressState:start
-        'unchanged', 'committed', 'rejected', 'unknown'
-        -- codegen:InvocationProgressState:end
-    )),
-    progress_ref TEXT NOT NULL DEFAULT '',
     trace_events INTEGER NOT NULL DEFAULT 0 CHECK (trace_events >= 0),
     trace_bytes INTEGER NOT NULL DEFAULT 0 CHECK (trace_bytes >= 0),
     started_at TEXT NOT NULL,
     settled_at TEXT
 ) STRICT;
-
--- Envelope progress has no fabricated shell node or source span.
-CREATE TABLE IF NOT EXISTS invocation_program_progress (
-    execution_id TEXT PRIMARY KEY,
-    program_id TEXT NOT NULL UNIQUE REFERENCES invocation_programs(id) ON DELETE CASCADE,
-    actor_id TEXT NOT NULL,
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    root_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    scope_json TEXT NOT NULL CHECK (json_valid(scope_json)),
-    arguments_representation TEXT NOT NULL CHECK (arguments_representation='operation_arguments_v1'),
-    arguments_digest TEXT NOT NULL,
-    arguments_ref TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN (
-        -- codegen:InvocationProgressRecordState:start
-        'running', 'unchanged', 'committed', 'rejected', 'unknown'
-        -- codegen:InvocationProgressRecordState:end
-    )),
-    owner_invoked INTEGER NOT NULL DEFAULT 0 CHECK (owner_invoked IN (0,1)),
-    detail_ref TEXT NOT NULL DEFAULT '',
-    started_at TEXT NOT NULL,
-    settled_at TEXT
-) STRICT;
-CREATE INDEX IF NOT EXISTS idx_invocation_program_progress_session ON invocation_program_progress(session_id);
-CREATE INDEX IF NOT EXISTS idx_invocation_program_progress_root_session ON invocation_program_progress(root_session_id);
 
 CREATE TABLE IF NOT EXISTS invocation_program_sources (
     program_id TEXT NOT NULL REFERENCES invocation_programs(id) ON DELETE CASCADE,

@@ -80,10 +80,6 @@ func (r *SQLRecorder) readProgramPage(ctx context.Context, sessionID, programID,
 	if err != nil {
 		return out, err
 	}
-	out.Progress, err = readProgramProgress(ctx, tx, programID)
-	if err != nil {
-		return out, err
-	}
 	out.Activities, err = readProgramActivities(ctx, tx, out.Program, display)
 	if err != nil {
 		return out, err
@@ -125,7 +121,7 @@ func readProgram(ctx context.Context, tx *sql.Tx, session, program string) (api.
 	var status sql.NullInt64
 	var started string
 	var settled sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT p.id,p.parent_receipt_id,p.language_version,p.catalog_digest,p.source_digest,p.source_ref,p.state,p.status_code,p.stop_code,p.detail_ref,p.progress_state,p.progress_ref,p.started_at,p.settled_at,p.trace_events FROM invocation_programs p JOIN invocation_receipts r ON r.id=p.parent_receipt_id WHERE p.id=? AND r.session_id=?`, program, session).Scan(&out.ID, &out.ParentReceiptID, &out.LanguageVersion, &out.CatalogDigest, &out.SourceDigest, &out.SourceRef, &out.State, &status, &out.StopCode, &out.DetailRef, &out.ProgressState, &out.ProgressRef, &started, &settled, &out.ActivityRevision)
+	err := tx.QueryRowContext(ctx, `SELECT p.id,p.parent_receipt_id,p.language_version,p.catalog_digest,p.source_digest,p.source_ref,p.state,p.status_code,p.stop_code,p.detail_ref,p.started_at,p.settled_at,p.trace_events FROM invocation_programs p JOIN invocation_receipts r ON r.id=p.parent_receipt_id WHERE p.id=? AND r.session_id=?`, program, session).Scan(&out.ID, &out.ParentReceiptID, &out.LanguageVersion, &out.CatalogDigest, &out.SourceDigest, &out.SourceRef, &out.State, &status, &out.StopCode, &out.DetailRef, &started, &settled, &out.ActivityRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, ErrProgramNotFound
 	}
@@ -175,18 +171,6 @@ func optionalStatus(in sql.NullInt64) *int {
 	}
 	status := int(in.Int64)
 	return &status
-}
-
-func readProgramProgress(ctx context.Context, tx *sql.Tx, programID string) (*api.CommandProgramProgressReceipt, error) {
-	var out api.CommandProgramProgressReceipt
-	err := tx.QueryRowContext(ctx, `SELECT execution_id,program_id,root_session_id,state,owner_invoked,arguments_representation,arguments_digest,arguments_ref,detail_ref FROM invocation_program_progress WHERE program_id=?`, programID).Scan(&out.ExecutionID, &out.ProgramID, &out.RootSessionID, &out.State, &out.OwnerInvoked, &out.ArgumentsRepresentation, &out.ArgumentsDigest, &out.ArgumentsRef, &out.DetailRef)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &out, nil
 }
 
 func (r *SQLRecorder) beginProgramRead(ctx context.Context) (*sql.Tx, error) {

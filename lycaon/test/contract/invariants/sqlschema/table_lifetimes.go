@@ -137,7 +137,6 @@ var tableLifetimes = map[string]tableLifetime{
 	"scan_pass_root_proofs":             cascadeOwnedBy("security_full_passes"),
 	"invocation_programs":               cascadeOwnedBy("invocation_receipts"),
 	"invocation_program_publications":   cascadeOwnedBy("invocation_programs"),
-	"invocation_program_progress":       cascadeOwnedBy("invocation_programs"),
 	"invocation_program_sources":        cascadeOwnedBy("invocation_programs"),
 	"invocation_program_nodes":          cascadeOwnedBy("invocation_program_sources"),
 	"invocation_program_definitions":    cascadeOwnedBy("invocation_programs"),

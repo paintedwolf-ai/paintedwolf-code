@@ -1217,10 +1217,6 @@ components:
       $ref: components/schemas/session/messages.yaml#/components/schemas/DraftStatus
     CommandProgramState:
       $ref: components/schemas/session/command-programs.yaml#/components/schemas/CommandProgramState
-    CommandProgramProgressState:
-      $ref: components/schemas/session/command-programs.yaml#/components/schemas/CommandProgramProgressState
-    CommandProgressReceiptState:
-      $ref: components/schemas/session/command-programs.yaml#/components/schemas/CommandProgressReceiptState
     CommandExecutionState:
       $ref: components/schemas/session/command-programs.yaml#/components/schemas/CommandExecutionState
     CommandActivityState:
