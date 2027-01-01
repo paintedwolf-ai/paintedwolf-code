@@ -268,6 +268,7 @@ func TestRewindBringsBackTheFileAGitRestoreReplaced(t *testing.T) {
 			testutil.FailErr(t, "remove folder", os.RemoveAll(blocker))
 			testutil.FailErr(t, "place file", tc.place(blocker))
 			if tc.ignored {
+				testutil.FailErr(t, "create exclude folder", os.MkdirAll(filepath.Join(dir, ".git", "info"), 0o755))
 				testutil.FailErr(t, "ignore file", os.WriteFile(filepath.Join(dir, ".git", "info", "exclude"), []byte("/sub\n"), 0o600))
 			}
 			before, err := os.Lstat(blocker)
