@@ -3758,6 +3758,10 @@
     "WatchQueryRefusal": {
       "values": [
         "invalid_sql",
+        "unknown_object",
+        "unknown_database",
+        "filter_required",
+        "query_fails",
         "writes",
         "no_change_source",
         "relation_history",
@@ -3796,6 +3800,10 @@
         ],
         "unwatchable": [
           "invalid_sql",
+          "unknown_object",
+          "unknown_database",
+          "filter_required",
+          "query_fails",
           "writes",
           "no_change_source",
           "relation_history",
