@@ -144,7 +144,7 @@ func (l *toolInvocations) callRecordText(ctx context.Context, run toolInvocation
 	facts["interrupted"] = run.interruption != nil
 	text, err := guidance.RenderGuidance(ctx, "utility/call-record", facts)
 	if err != nil {
-		ownerFailureLog.Error("what a call did could not be stated", "error", err)
+		ownerFailureLog.Warn("what a call did could not be stated", "error", err)
 		return ""
 	}
 	// Names have not crossed the screen that the output did.
