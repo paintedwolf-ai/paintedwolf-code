@@ -40,19 +40,20 @@ func FoldersIn(folders []Folder, projectDir string) []Folder {
 // and any other a place in each project folder. A file in a worker's copy counts
 // as the project file it stands for. A pattern that names no place gives a rule
 // that does not compile, so the caller can say so.
-func For(pattern string, folders []Folder) []Rule { return rulesFor(pattern, folders, true) }
+func For(pattern string, folders []Folder) []Rule { return rulesFor(pattern, folders, folders, true) }
 
-// In is For where the pattern holds for the files of folder alone. A place on
-// this computer stays one.
-func In(pattern string, folder Folder) []Rule {
-	rules := rulesFor(pattern, []Folder{folder}, false)
+// In is For where the pattern holds for the files of folders[at] alone. A place
+// on this computer stays one, in the copy of any of folders too.
+func In(pattern string, folders []Folder, at int) []Rule {
+	rules := rulesFor(pattern, folders[at:at+1], folders, false)
 	for i := range rules {
-		rules[i].Folder = folder.ID
+		rules[i].Folder = folders[at].ID
 	}
 	return rules
 }
 
-func rulesFor(pattern string, folders []Folder, everywhere bool) []Rule {
+// rulesFor reads pattern in the folders it is of, among those of the call.
+func rulesFor(pattern string, of, folders []Folder, everywhere bool) []Rule {
 	named := strings.TrimSpace(pattern)
 	pattern = named
 	if pattern == "~" || strings.HasPrefix(pattern, "~/") {
@@ -74,25 +75,25 @@ func rulesFor(pattern string, folders []Folder, everywhere bool) []Rule {
 	case filepath.IsAbs(pattern):
 		for _, pattern := range []string{pattern, resolved(pattern)} {
 			add("/", pattern)
-			addCopies(add, pattern, folders)
+			addCopies(add, Rule{Below: "/", Pattern: pattern}, folders)
 		}
 	case pattern != "." && pattern != ".." && !strings.Contains(strings.TrimSuffix(pattern, "/"), "/"):
-		if folder, rest, ok := labelled(pattern, folders); ok {
-			addBelow(add, []Folder{folder}, rest)
+		if folder, rest, ok := labelled(pattern, of); ok {
+			addBelow(add, []Folder{folder}, folders, rest)
 			break
 		}
 		if !everywhere {
-			addBelow(add, folders, pattern)
+			addBelow(add, of, folders, pattern)
 			break
 		}
 		add("/", pattern)
-		rules = append(rules, fromFolders(&rules[0], folders)...)
+		rules[0].Writes = fromFolders(add, rules[0], folders)
 	default:
-		if folder, rest, ok := labelled(pattern, folders); ok {
-			addBelow(add, []Folder{folder}, rest)
+		if folder, rest, ok := labelled(pattern, of); ok {
+			addBelow(add, []Folder{folder}, folders, rest)
 			break
 		}
-		addBelow(add, slices.DeleteFunc(slices.Clone(folders), func(folder Folder) bool { return folder.Area }), pattern)
+		addBelow(add, slices.DeleteFunc(slices.Clone(of), func(folder Folder) bool { return folder.Area }), folders, pattern)
 	}
 	return rules
 }
@@ -110,10 +111,21 @@ func labelled(pattern string, folders []Folder) (Folder, string, bool) {
 	return folders[at], "./" + rest, true
 }
 
-func addBelow(add func(below, pattern string), folders []Folder, pattern string) {
-	for _, folder := range folders {
-		for _, place := range placesOf(folder) {
+// addBelow counts pattern from each folder in of. One that climbs out of the
+// folder counts from the project's place alone: what lies beside a copy is not
+// what lies beside the project.
+func addBelow(add func(below, pattern string), of, folders []Folder, pattern string) {
+	climbs := slices.Contains(strings.Split(pattern, "/"), "..")
+	for _, folder := range of {
+		own, others := folder, folders
+		if climbs {
+			own.Here = own.Project
+		} else {
+			others = slices.DeleteFunc(slices.Clone(folders), func(other Folder) bool { return other == folder })
+		}
+		for _, place := range placesOf(own) {
 			add(place, pattern)
+			addCopies(add, Rule{Below: place, Pattern: pattern}, others)
 		}
 	}
 }
@@ -130,26 +142,38 @@ func placesOf(folder Folder) []string {
 
 // fromFolders counts a name from the project folder. That folder and those above
 // it can have the name too, which says nothing about the files of the project.
-func fromFolders(everywhere *Rule, folders []Folder) []Rule {
+// Seen from another folder around it, its name counts like any other. It returns the places that everywhere leaves
+// to the rules added here.
+func fromFolders(add func(below, pattern string), everywhere Rule, folders []Folder) []string {
 	compiled, err := everywhere.Compile()
 	if err != nil {
 		return nil
 	}
-	var inside []Rule
+	var left []string
+	pattern := everywhere.Pattern
 	for _, folder := range folders {
 		for _, place := range placesOf(folder) {
-			if compiled.cover.Covers(place) {
-				everywhere.Writes = append(everywhere.Writes, place)
-				inside = append(inside, Rule{Below: place, Pattern: everywhere.Pattern, Named: everywhere.Named})
+			if !compiled.cover.Covers(place) {
+				continue
+			}
+			left = append(left, place)
+			add(place, pattern)
+			for _, outer := range folders {
+				for _, around := range placesOf(outer) {
+					if around != place && fspath.NewRootMatcher(around).Contains(place) {
+						add(around, pattern)
+						addCopies(add, Rule{Below: around, Pattern: pattern}, []Folder{folder})
+					}
+				}
 			}
 		}
 	}
-	return inside
+	return left
 }
 
-// addCopies adds what pattern covers of a project in the worker's copy of it.
-func addCopies(add func(below, pattern string), pattern string, folders []Folder) {
-	compiled, err := Rule{Below: "/", Pattern: pattern}.Compile()
+// addCopies adds what rule covers of a project in the worker's copy of it.
+func addCopies(add func(below, pattern string), rule Rule, folders []Folder) {
+	compiled, err := rule.Compile()
 	if err != nil {
 		return
 	}
