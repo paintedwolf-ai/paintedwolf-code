@@ -280,12 +280,7 @@ def run_slot_c12(
         if not wait_handles and two_handle:
             wait_handles = [two_handle]
         if wait_handles:
-            _, _, wait_parsed = driver.call_wait(
-                [{"kind": "process_done", "handles": wait_handles}],
-                until_complete=True,
-                timeout_ms=int(timeout_s * 1000),
-                reason="WW04 C12 wait for bg group",
-            )
+            _, _, wait_parsed = driver.call_wait("wait " + " ".join(wait_handles), timeout_ms=int(timeout_s * 1000))
             details["wait_parsed"] = wait_parsed
         end_req = driver.await_pending("c12:final_pending")
         rendered_obs.record_pending(end_req, presentation_kind="new_model_presentation", handle=two_handle)

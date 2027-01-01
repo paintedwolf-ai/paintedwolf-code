@@ -283,7 +283,7 @@ def _observe_report_publication(
 
 
 class WaitWatchDriver:
-    """Drives command, wait, watch, and watch_control tool calls while recording all 5 observers."""
+    """Drives commands, waits and subscriptions while recording all 5 observers."""
 
     def __init__(
         self,
@@ -394,33 +394,15 @@ class WaitWatchDriver:
         cid, res = results[0]
         return cid, res, _extract_handle(res)
 
-    def call_wait(
-        self,
-        conditions: list[dict[str, Any]],
-        *,
-        until_complete: bool = True,
-        timeout_ms: int = 30000,
-        reason: str = "Wait for fixture condition",
-    ) -> tuple[str, dict[str, Any], dict[str, Any]]:
-        args: dict[str, Any] = {
-            "conditions": conditions,
-            "until_complete": until_complete,
-            "timeout_ms": timeout_ms,
-            "reason": reason,
-        }
-        _, results = self.send_calls([{"name": "wait", "args": args}], phase="wait")
-        cid, res = results[0]
+    def call_wait(self, wait: str, *, timeout_ms: int = 30000) -> tuple[str, dict[str, Any], dict[str, Any]]:
+        """Run one wait program, such as ``wait HANDLE``, with a time limit."""
+        cid, res, _ = self.call_command(f"timeout {max(1, round(timeout_ms / 1000))} {wait}")
         return cid, res, parse_content_json(res)
 
-    def call_watch(self, args: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, Any]]:
-        _, results = self.send_calls([{"name": "watch", "args": args}], phase="watch")
-        cid, res = results[0]
-        return cid, res, parse_content_json(res)
-
-    def call_watch_control(self, args: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, Any]]:
-        _, results = self.send_calls([{"name": "watch_control", "args": args}], phase="watch_control")
-        cid, res = results[0]
-        return cid, res, parse_content_json(res)
+    def call_subscribe(self, arguments: str) -> tuple[str, dict[str, Any], str]:
+        """Register a subscription. It prints its handle on the first line."""
+        cid, res, _ = self.call_command(f"subscribe {arguments}")
+        return cid, res, str(parse_content_json(res).get("stdout") or "").partition("\n")[0].strip()
 
     def finish_turn(self, pending_req: dict[str, Any], text: str = "Observed terminal receipt.") -> None:
         self.app.request("/harness/llm/respond", {"id": pending_req["id"], "content": text})
@@ -595,12 +577,7 @@ def run_case(
                 instrumentation_gaps.append("missing_report_publication_after_release")
 
             # Call wait after process already exited.
-            wait_call_id, wait_res, wait_parsed = driver.call_wait(
-                [{"kind": "process_done", "handles": [handle]}],
-                until_complete=True,
-                timeout_ms=int(timeout_s * 1000),
-                reason="C01 fast-exit control",
-            )
+            wait_call_id, wait_res, wait_parsed = driver.call_wait(f"wait {handle}", timeout_ms=int(timeout_s * 1000))
             # Capture the next pending model turn (which carries the in-turn wait tool result).
             next_req = driver.await_pending("c01-fast-exit:post_wait_pending")
             report_text, observed_exit, observed_handle = _extract_report_from_pending(next_req, expected_handle=handle)
@@ -635,12 +612,7 @@ def run_case(
 
         elif case_id == "c01-parked-exit":
             # Parked-exit: call wait BEFORE releasing gate.
-            wait_call_id, wait_res, wait_parsed = driver.call_wait(
-                [{"kind": "process_done", "handles": [handle]}],
-                until_complete=True,
-                timeout_ms=int(timeout_s * 1000),
-                reason="C01 parked-exit control",
-            )
+            wait_call_id, wait_res, wait_parsed = driver.call_wait(f"wait {handle}", timeout_ms=int(timeout_s * 1000))
             source_obs.record_event(
                 "wait_called",
                 handle=handle,

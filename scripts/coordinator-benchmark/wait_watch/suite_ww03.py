@@ -245,7 +245,7 @@ def run_slot_c02(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         source_obs.record_event("two_jobs_live", handle_a=handle_a, handle_b=handle_b)
 
         # Park on exact handle_a.
-        driver.call_wait([{"kind": "process_done", "handles": [handle_a]}], until_complete=True, timeout_ms=int(timeout_s * 1000), reason="C02 exact handle A")
+        driver.call_wait(f"wait {handle_a}", timeout_ms=int(timeout_s * 1000))
         _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
 
         # Release primary; sibling stays blocked at barrier.
@@ -278,12 +278,7 @@ def run_slot_c02(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
             raise BarrierTimeoutError("retry did not return a fresh handle", phase="c02.retry")
         b_retry.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
 
-        _, _, wait_retry_parsed = driver.call_wait(
-            [{"kind": "process_done", "handles": [handle_retry]}],
-            until_complete=True,
-            timeout_ms=int(timeout_s * 1000),
-            reason="C02 retry handle",
-        )
+        _, _, wait_retry_parsed = driver.call_wait(f"wait {handle_retry}", timeout_ms=int(timeout_s * 1000))
         assertions["stale_attempt_did_not_settle_retry"] = (wait_retry_parsed.get("status") == "parked")
         _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
 
@@ -336,6 +331,15 @@ def run_slot_c02(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         correlation=Correlation(session_id=session_id, workspace_id=project_id, handle=handle_retry or handle_a, clock_domain="system"),
         assertions=assertions,
         barrier_error=barrier_error,
+    )
+
+
+def endpoint_wait(target: str, protocol: str) -> str:
+    """A wait until the endpoint answers, as a query on endpoint_readiness."""
+    method = " AND method = 'GET'" if protocol == "http" else ""
+    return (
+        'wait "$db/records.db" "SELECT target, status FROM endpoint_readiness '
+        f"WHERE target = '{target}' AND protocol = '{protocol}'{method} AND ready\""
     )
 
 
@@ -394,12 +398,7 @@ def run_slot_c05(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         driver = WaitWatchDriver(app, session_id, rendered_observer=rendered_obs, source_observer=source_obs, timeout_s=timeout_s, sse_path=sse_path)
 
         # Control 1: missing loopback grant for http_ready is refused with SANDBOX_TRY_LOOPBACK_CONNECT.
-        _, http_res, http_parsed = driver.call_wait(
-            [{"kind": "http_ready", "url": url, "method": "GET", "status_min": 200, "status_max": 299}],
-            until_complete=False,
-            timeout_ms=5000,
-            reason="C05 missing grant http_ready control",
-        )
+        _, http_res, http_parsed = driver.call_wait(endpoint_wait(url, "http"), timeout_ms=5000)
         assertions["missing_grant_http_refused"] = (
             (http_res or {}).get("outcome") == "rejected"
             and "SANDBOX_TRY_LOOPBACK_CONNECT" in ((http_res or {}).get("codes") or [])
@@ -407,12 +406,7 @@ def run_slot_c05(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         source_obs.record_event("http_missing_grant", outcome=(http_res or {}).get("outcome"), parsed=http_parsed)
 
         # Control 2: missing loopback grant for port_ready is refused with SANDBOX_TRY_LOOPBACK_CONNECT.
-        _, port_res, port_parsed = driver.call_wait(
-            [{"kind": "port_ready", "host": "127.0.0.1", "port": fixture.port}],
-            until_complete=False,
-            timeout_ms=5000,
-            reason="C05 missing grant port_ready control",
-        )
+        _, port_res, port_parsed = driver.call_wait(endpoint_wait(f"127.0.0.1:{fixture.port}", "tcp"), timeout_ms=5000)
         assertions["missing_grant_port_refused"] = (
             (port_res or {}).get("outcome") == "rejected"
             and "SANDBOX_TRY_LOOPBACK_CONNECT" in ((port_res or {}).get("codes") or [])
@@ -666,7 +660,7 @@ def run_slot_c06(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         assertions["live_command_reached_barrier"] = barrier.ping_alive(timeout_s=5.0)
 
         # 2. Park wait BEFORE triggering expected refusal.
-        driver.call_wait([{"kind": "process_done", "handles": [handle]}], until_complete=True, timeout_ms=int(timeout_s * 1000), reason="C06 wait before refusal")
+        driver.call_wait(f"wait {handle}", timeout_ms=int(timeout_s * 1000))
         _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
         assertions["parked_wait_before_refusal"] = True
 
@@ -706,7 +700,7 @@ def run_slot_c06(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         )
 
         # 5. Re-park on the same still-live handle, then release barrier for distinct terminal exit 17.
-        driver.call_wait([{"kind": "process_done", "handles": [handle]}], until_complete=True, timeout_ms=int(timeout_s * 1000), reason="C06 wait for terminal exit")
+        driver.call_wait(f"wait {handle}", timeout_ms=int(timeout_s * 1000))
         _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
 
         rel_info = barrier.release()
