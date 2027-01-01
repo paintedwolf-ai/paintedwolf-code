@@ -40,6 +40,8 @@ func newRunGuard(priority ProcessPriority) (runGuard, error) {
 	}, nil
 }
 
+func (g *windowsGuard) start(cmd *exec.Cmd) error { return cmd.Start() }
+
 func (g *windowsGuard) configure(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
@@ -92,8 +94,10 @@ func (g *windowsGuard) confirmEnding(cmd *exec.Cmd, _ <-chan struct{}) bool {
 	return true
 }
 
-func (g *windowsGuard) settledProcesses() int { return 0 }
-func (g *windowsGuard) servedPID() int        { return 0 }
+func (g *windowsGuard) settledProcesses() osprocess.Ended { return osprocess.Ended{} }
+
+func (*windowsGuard) leftRunning() (left, outputOpen bool) { return false, false }
+func (g *windowsGuard) servedPID() int                     { return 0 }
 
 func (g *windowsGuard) kill(cmd *exec.Cmd) {
 	if g != nil && g.job != 0 {

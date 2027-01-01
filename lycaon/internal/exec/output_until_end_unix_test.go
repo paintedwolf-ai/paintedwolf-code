@@ -91,6 +91,9 @@ func TestOutputHoldsAllThatWasWrittenBeforeTheEnd(t *testing.T) {
 	for surface, run := range surfaces {
 		for _, confined := range []bool{true, false} {
 			for leader, end := range leaders {
+				if !confined && !end.stop {
+					continue // its programs go on, and so does their output
+				}
 				for child, start := range children {
 					t.Run(fmt.Sprintf("%s/confined %t/the shell %s/a child that %s", surface, confined, leader, child), func(t *testing.T) {
 						t.Parallel()
