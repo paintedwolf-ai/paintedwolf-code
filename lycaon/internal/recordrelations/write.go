@@ -289,19 +289,10 @@ type WriteOperation struct {
 	ReleasedTools []string `yaml:"released_tools,omitempty"`
 }
 
-// Tool is the tool whose call a row of the operation stands for, or empty when
-// the declaration names none.
-func (op WriteOperation) Tool() string {
-	if len(op.ReleasedTools) == 0 {
-		return ""
-	}
-	return op.ReleasedTools[0]
-}
-
 // Request completes r, a row of the relation, with what the operation declares.
 func (op WriteOperation) Request(relation Name, r WriteRequest) WriteRequest {
 	r.Relation, r.Operation = relation, op.ID
-	r.Service, r.Settles, r.Effect, r.Tool = op.Service, op.Settles, op.Effect, op.Tool()
+	r.Service, r.Settles, r.Effect = op.Service, op.Settles, op.Effect
 	return r
 }
 
@@ -414,6 +405,21 @@ func (w *WriteSpec) OperationByID(id string) (WriteOperation, bool) {
 		}
 	}
 	return WriteOperation{}, false
+}
+
+// OperationOf returns the declaration that r was admitted by. A nil relations
+// stands for the compiled catalog.
+func OperationOf(relations []Relation, r WriteRequest) (*WriteSpec, WriteOperation, bool) {
+	if relations == nil {
+		relations = compiled
+	}
+	for _, relation := range relations {
+		if relation.Name == r.Relation {
+			op, ok := relation.Write.OperationByID(r.Operation)
+			return relation.Write, op, ok
+		}
+	}
+	return nil, WriteOperation{}, false
 }
 
 // ResolveReleasedToolOperations validates every WriteOperation.ReleasedTools
@@ -754,7 +760,7 @@ func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec)
 			return fmt.Errorf("write operation %q column %q cannot appear in both defaults and host_defaults", op.ID, col)
 		}
 	}
-	if err := op.Approval.validate(cols); err != nil {
+	if err := op.Approval.validate(op.Effect, cols); err != nil {
 		return fmt.Errorf("write operation %q: %w", op.ID, err)
 	}
 	return nil

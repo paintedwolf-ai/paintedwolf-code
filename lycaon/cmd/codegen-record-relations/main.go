@@ -600,7 +600,7 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 		ops[i] = fmt.Sprintf("{ID: %q, Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Discriminator: %s, Settles: %q, Service: %q, Effect: %q, Ask: %q, StableKey: %s, IDColumn: %q, KeyAtCommit: %t, Defaults: %s, HostDefaults: %s, PermanentRows: %t, ImmutableRows: %t, ReadBackStagedOnly: %t, OpensNewRound: %t, Approval: %s, ReleasedTools: %s}",
 			op.ID, strings.Join(owners, ", "), strings.Join(forms, ", "), disc, op.Settles, op.Service, op.Effect, op.Ask,
 			strs(op.StableKey), op.IDColumn, op.KeyAtCommit, defaults, strs(op.HostDefaults), op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound,
-			fmt.Sprintf("RowApproval{Tier: %q, Title: %q, Text: %q, Unjudged: %q}", op.Approval.Tier, op.Approval.Title, op.Approval.Text, op.Approval.Unjudged), strs(op.ReleasedTools))
+			fmt.Sprintf("RowApproval{Tier: %q, Title: %q, Text: %q, IfWrong: %q, Unjudged: %q}", op.Approval.Tier, op.Approval.Title, op.Approval.Text, op.Approval.IfWrong, op.Approval.Unjudged), strs(op.ReleasedTools))
 	}
 	notices := "nil"
 	if len(w.OutcomeNotices) > 0 {

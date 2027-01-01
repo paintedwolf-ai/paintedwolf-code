@@ -46,9 +46,11 @@ type ActionEntry struct {
 
 // ActionInvocation captures tool invocation facts.
 type ActionInvocation struct {
-	NativeInputs  *NativeActionInputs `json:"-"`
-	BoundStages   []toolcontract.ExecutionStage
-	Tool          string
+	NativeInputs *NativeActionInputs `json:"-"`
+	BoundStages  []toolcontract.ExecutionStage
+	Tool         string
+	// Row is set for a row change in the host's records.
+	Row           *RowOperation
 	NativeCommand string // The bound form of Tool, independent of display arguments.
 	ActionEntry
 	Args  map[string]any
