@@ -42,8 +42,7 @@ func CanRun(ctx context.Context, words []string, reach recordrelations.Reach, wr
 		return false
 	}
 	main := path.Base(strings.Trim(opts.Operand, `"`))
-	// Preparing reads no row, so it needs the actor's role and not its identity.
-	reach.Topology = recordrelations.Topology{IsWorker: reach.Topology.IsWorker}
+	reach = reach.ForPreparing()
 	var writable map[string]recordrelations.Relation
 	if main == recordrelations.RecordsName && !opts.ReadOnly {
 		writable = writableRecords(reach, writes)
