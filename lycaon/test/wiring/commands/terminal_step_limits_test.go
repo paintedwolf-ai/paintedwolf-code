@@ -2,9 +2,13 @@ package commands
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -13,10 +17,14 @@ import (
 
 // A terminal runs an installed program, so a chat may start one, or type into
 // one it opened before, only in a posture where command starts such a program.
-// What a terminal already shows stays readable.
+// What a terminal already shows stays readable. Terminals run in the sandbox
+// here, so a write in the project is one that the sandbox permits.
 func TestATerminalFollowsThePostureAsCommandDoes(t *testing.T) {
+	testutil.RequireConfinement(t, confine.Available())
 	template := newRefusalTemplate(t)
 	host := newProgramHost(t)
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
 	for _, posture := range []wire.SessionPosture{
 		wire.SessionPostureBuild, wire.SessionPostureOrchestrate, wire.SessionPostureSpec, wire.SessionPostureVet,
 	} {
@@ -41,16 +49,26 @@ func TestATerminalFollowsThePostureAsCommandDoes(t *testing.T) {
 			terminalID := func(call string) string {
 				t.Helper()
 				var out struct {
-					ID string `json:"id"`
+					ID       string `json:"id"`
+					Confined *bool  `json:"confined"`
 				}
 				text := s.toolTextOf(t, call)
 				_, body, _, ok := hostmarker.SplitToolJSONBody(text)
 				if !ok || json.Unmarshal([]byte(body), &out) != nil || out.ID == "" {
 					t.Fatalf("%s returned no terminal: %.600s", call, text)
 				}
+				if call == "opened" && out.Confined == nil || out.Confined != nil && !*out.Confined {
+					t.Fatalf("%s names a terminal outside the sandbox: %.600s", call, text)
+				}
 				return out.ID
 			}
 			opened := terminalID("opened")
+			escaped := filepath.Join(filepath.Dir(project.project), "escaped.txt")
+			call("escape", "terminal_send", map[string]any{"id": opened, "input": "echo escaped > '" + escaped + "'{Enter}"})
+			if _, err := os.Stat(escaped); !os.IsNotExist(err) {
+				t.Fatalf("a terminal wrote outside the write roots, %v: %.600s", err, s.toolTextOf(t, "escape"))
+			}
+			t.Logf("in the sandbox, outside the write roots: %.1200s", s.toolTextOf(t, "escape"))
 
 			testutil.FailErr(t, "change posture", s.h.Store.Sessions.UpdateSession(t.Context(), s.session, func(sess *wire.Session) {
 				sess.Posture = posture
