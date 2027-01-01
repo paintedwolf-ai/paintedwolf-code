@@ -69,7 +69,7 @@ func TestOutsideEffectAndReferenceRecoverTogether(t *testing.T) {
 	testutil.FailErr(t, "restore reference publication", err)
 	testutil.FailErr(t, "make a later external edit", os.WriteFile(path, []byte("later"), 0o600))
 	store := service.settlement.recorder.(*sourceledger.Store)
-	restarted := NewSourceMutationService(database, store)
+	restarted := restartSourceMutations(t, service)
 	for range 2 {
 		testutil.FailErr(t, "recover outside write", restarted.Recover(ctx))
 		checkRows(1)

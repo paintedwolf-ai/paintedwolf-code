@@ -36,6 +36,10 @@ class AnalysisSetupTests(unittest.TestCase):
             scripts.mkdir(parents=True)
             shutil.copyfile(ROOT / "scripts/ci_policy/provision.sh", scripts / "provision.sh")
             shutil.copyfile(ROOT / "scripts/ci_policy/go_retry.py", scripts / "go_retry.py")
+            (scripts / "__init__.py").write_text("")
+            (scripts / "hosted_plan.py").write_text(
+                'def lanes():\n'
+                '    return {"external": {"targets": ["test:digest"], "arguments": ["example.com/shell/syntax"]}}\n')
             for name in ("lycaon", "scripts/commentlint", "tools"):
                 (root / name).mkdir(parents=True)
             for tool in ("go", "cargo"):
@@ -56,13 +60,14 @@ class AnalysisSetupTests(unittest.TestCase):
             environment = {**os.environ, "PATH": str(root / "tools") + os.pathsep + os.environ["PATH"], "CALLS": str(calls)}
             common = ["go mod download", "go mod download", "workflow --provision"]
             analysis = [*common, "runner_tests --provision"]
+            external = "go list -deps -test -f {{with .Error}}{{.Err}}{{end}} example.com/shell/syntax"
             sqlc = "analysis_tools ensure sqlc"
             cargo = [f"cargo fetch --locked --manifest-path {root / 'lycaon' / 'internal' / crate / 'native/Cargo.toml'}"
                      for crate in ("documentcore", "decide")]
-            verification = [*common, sqlc, "coverage_changes python --provision", *cargo]
+            verification = [*common, external, sqlc, "coverage_changes python --provision", *cargo]
             cache_profile, = cache_input_profiles()
             cases = [([], 0, verification), (["verification"], 0, verification),
-                     ([cache_profile], 0, [*common, sqlc, *cargo]), (["analysis"], 0, analysis),
+                     ([cache_profile], 0, [*common, external, sqlc, *cargo]), (["analysis"], 0, analysis),
                      (["unknown"], 2, []), (["analysis", "extra"], 2, [])]
             for args, code, expected in cases:
                 with self.subTest(args=args):
@@ -154,6 +159,18 @@ class GoRetryTests(unittest.TestCase):
                 scope["paths"] = ["lycaon/internal/app/app.go"]
                 go_retry.download_comparison_base(module)
                 self.assertEqual(download.call_count, 2)
+
+    def test_external_test_inputs_cover_every_dependency_lane(self):
+        planned = {argument for name, lane in hosted_plan.lanes().items() if name.startswith("third-party-")
+                   for argument in lane["arguments"]}
+        self.assertTrue(planned)
+        with patch.object(go_retry, "run_go") as download, \
+                patch("sys.argv", ["go_retry", "/tmp/module", "--external-tests"]):
+            go_retry.main()
+        command, = download.call_args.args
+        self.assertEqual(command[:4], ["go", "list", "-deps", "-test"])
+        self.assertLessEqual(planned, set(command))
+        self.assertFalse([argument for argument in command if argument.startswith("./")])
 
     def test_failed_download_retries_then_succeeds(self):
         command = ["go", "mod", "download"]
