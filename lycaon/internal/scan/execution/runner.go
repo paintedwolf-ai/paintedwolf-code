@@ -63,7 +63,7 @@ type Runner struct {
 	// ChunkFiles bounds the files one engine invocation receives; zero runs
 	// every scan as one invocation.
 	ChunkFiles int
-	// FileTimeout bounds one file for engines that read files one at a time.
+	// FileTimeout bounds the time an engine spends on one file.
 	FileTimeout time.Duration
 	Snapshots   *sourcesnapshot.Store
 	Coordinator *scanbase.CoordinatorImpl

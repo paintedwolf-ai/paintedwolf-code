@@ -55,7 +55,7 @@ func TestOpenGrepProductionInvocationOverridesAmbientRuleTimeout(t *testing.T) {
 	t.Setenv("SEMGREP_TIMEOUT", "1")
 	t.Setenv("SCANNER_HOLD_AFTER_REPORT", "")
 	scanner, root, files := newBudgetScanner(t)
-	result, err := scanner.scanTargets(t.Context(), root, filepath.Join(root, "scanner"), []string{"fixture-rule"}, []string{root}, nil, opengrep.Analysis{Mode: opengrep.Intraprocedural}, files)
+	result, err := scanner.scanTargets(t.Context(), root, filepath.Join(root, "scanner"), []string{"fixture-rule"}, []string{root}, opengrepPolicy{analysis: opengrep.Analysis{Mode: opengrep.Intraprocedural}}, files)
 	testutil.FailErr(t, "scan with host-owned budget", err)
 	if result == nil || result.FindingsCount != 0 || len(result.Warnings) != 0 {
 		t.Fatalf("incomplete scan admitted: %#v", result)
@@ -71,7 +71,7 @@ func TestOpenGrepCancellationRejectsUnfinishedReport(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		result, err = scanner.scanTargets(ctx, root, filepath.Join(root, "scanner"), []string{"fixture-rule"}, []string{root}, nil, opengrep.Analysis{Mode: opengrep.Intraprocedural}, files)
+		result, err = scanner.scanTargets(ctx, root, filepath.Join(root, "scanner"), []string{"fixture-rule"}, []string{root}, opengrepPolicy{analysis: opengrep.Analysis{Mode: opengrep.Intraprocedural}}, files)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -104,7 +104,7 @@ func TestOpenGrepHostDeadlineRemainsAuthoritative(t *testing.T) {
 	scanner, root, files := newBudgetScanner(t)
 	ctx, cancel := context.WithDeadline(t.Context(), time.Unix(0, 0))
 	defer cancel()
-	result, err := scanner.scanTargets(ctx, root, filepath.Join(root, "scanner"), []string{"fixture-rule"}, []string{root}, nil, opengrep.Analysis{Mode: opengrep.Intraprocedural}, files)
+	result, err := scanner.scanTargets(ctx, root, filepath.Join(root, "scanner"), []string{"fixture-rule"}, []string{root}, opengrepPolicy{analysis: opengrep.Analysis{Mode: opengrep.Intraprocedural}}, files)
 	if result != nil || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expired host deadline: result=%#v error=%v", result, err)
 	}
@@ -115,7 +115,7 @@ func TestOpenGrepBatchCannotReuseAnEarlierReport(t *testing.T) {
 	t.Setenv("SCANNER_SKIP_REPORT", "")
 	scanner, root, files := newBudgetScanner(t)
 	run := func() (*scanoutput.Result, error) {
-		return scanner.scanTargets(t.Context(), root, filepath.Join(root, "scanner"), []string{"fixture-rule"}, []string{root}, nil, opengrep.Analysis{Mode: opengrep.Intraprocedural}, files)
+		return scanner.scanTargets(t.Context(), root, filepath.Join(root, "scanner"), []string{"fixture-rule"}, []string{root}, opengrepPolicy{analysis: opengrep.Analysis{Mode: opengrep.Intraprocedural}}, files)
 	}
 	_, err := run()
 	testutil.FailErr(t, "publish first batch report", err)
