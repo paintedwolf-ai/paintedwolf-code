@@ -202,3 +202,14 @@ func TestLedgerReaderScopesOnlyToolMessageHandles(t *testing.T) {
 		}
 	}
 }
+
+// The files a worker wrote stay its own over its rounds.
+func TestLedgerReaderForWorkerMessagesKeepsOwnWrites(t *testing.T) {
+	ledger := evidence.AssembleLedger([]evidence.Record{{Handle: "read#1", Kind: "read", Path: "old.go"}})
+	ledger.SetOwnWrites(map[string][]string{"new.go": {"digest"}})
+	round, err := LedgerForMessages(fixedEvidenceLedger{ledger: ledger}, nil).LoadLedger(t.Context(), "child")
+	testutil.FailErr(t, "load scoped ledger", err)
+	if _, digests, ok := evidence.OwnWrite(evidence.CitationRoots{}, round, "new.go"); !ok || len(digests) != 1 {
+		t.Fatalf("own writes = %v, %v", digests, ok)
+	}
+}

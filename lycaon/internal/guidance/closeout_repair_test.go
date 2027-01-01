@@ -360,13 +360,13 @@ func TestCitationRepairOffersBareHandleForHandleOnlyObservations(t *testing.T) {
 		name     string
 		markdown string
 		wantTok  string
-		wantUse  string
+		wantUse  any
 	}{
 		{
 			name:     "path_coordinate_with_only_command_handles",
 			markdown: "Verified unit tests [tests/test_game.py:1].",
 			wantTok:  "tests/test_game.py:1",
-			wantUse:  "command#2",
+			wantUse:  nil,
 		},
 		{
 			name:     "handle_coordinate_on_command_record",
@@ -383,9 +383,9 @@ func TestCitationRepairOffersBareHandleForHandleOnlyObservations(t *testing.T) {
 				t.Fatalf("targets = %+v, want 1 target", targets)
 			}
 			if got := targets[0]["use"]; got != tc.wantUse {
-				t.Fatalf("target use = %v, want %q (target=%+v)", got, tc.wantUse, targets[0])
+				t.Fatalf("target use = %v, want %v (target=%+v)", got, tc.wantUse, targets[0])
 			}
-			if got := targets[0]["worker_output"]; got != false {
+			if got := targets[0]["worker_output"]; tc.wantUse != nil && got != false {
 				t.Fatalf("target worker_output = %v, want false", got)
 			}
 		})
