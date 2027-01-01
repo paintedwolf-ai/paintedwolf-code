@@ -9,10 +9,9 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-// This file is gts_parsercorephase0-tagged (positive opt-in), matching
-// admission_route_equality_swift_residual_test.go's own reasoning: loading
-// the swift grammar retains memory no always-on (untagged) test should pay
-// for, so this pin stays out of the default suite.
+// This file is gts_parsercorephase0-tagged (positive opt-in): loading the
+// swift grammar retains memory no always-on (untagged) test should pay for, so
+// this pin stays out of the default suite.
 
 // TestCompactSchedulerDeclinesContextualCloseAngleDeferralWithDistinctDetail
 // pins finding F2: the shared token source splits Swift's ">>" into two
