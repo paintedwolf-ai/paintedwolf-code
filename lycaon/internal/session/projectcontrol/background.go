@@ -64,6 +64,9 @@ func (m *Service) hydrateProjectProcess(
 ) api.ProjectBackgroundProcess {
 	meta := m.resolveOwningSessionMeta(ctx, row.SessionID, row.RootSessionID, sessionCache)
 	var rootID, workingDir string
+	if attached, ok := projectroot.RootRefByID(roots, row.RootID); ok {
+		rootID = attached.ID
+	}
 	if matched, rel, ok := projectroot.MatchRoot(roots, row.Cwd); ok {
 		rootID = matched.ID
 		workingDir = rel
@@ -184,13 +187,13 @@ func (m *Service) FenceProjectBackground(projectID string) func() {
 	return m.processes.Lifecycle.FenceProject(strings.TrimSpace(projectID))
 }
 
-// FenceRootBackground blocks new background command starts under rootPath in
+// FenceRootBackground blocks new background command starts in folder of
 // projectID until the returned release function runs.
-func (m *Service) FenceRootBackground(projectID, rootPath string) func() {
+func (m *Service) FenceRootBackground(projectID string, folder bgprocess.Folder) func() {
 	if m == nil || m.processes == nil {
 		return func() {}
 	}
-	return m.processes.Lifecycle.FenceRoot(strings.TrimSpace(projectID), strings.TrimSpace(rootPath))
+	return m.processes.Lifecycle.FenceRoot(strings.TrimSpace(projectID), folder)
 }
 
 // StopProjectBackground stops and removes all background processes in projectID for project deletion.

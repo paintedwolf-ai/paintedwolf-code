@@ -131,6 +131,48 @@ func pendingOverlay(job, overlay, root string) api.WorkerTask {
 	}
 }
 
+// A command that began before its folder moved still keeps the folder, and every
+// way to remove the folder stops it.
+func TestACommandOfAMovedFolderIsListedAndStopped(t *testing.T) {
+	roots := []project.Root{{ID: "one", Path: t.TempDir(), IsPrimary: true}, {ID: "two", Path: t.TempDir()}}
+	rest := (&project.Project{Roots: roots[:1]}).SourceRoots()
+	for name, remove := range map[string]func(*Service, RootDependents) error{
+		"confirmed": func(s *Service, deps RootDependents) error {
+			return s.ForceCancelForRootDetach(t.Context(), "project", "two", roots[1].Path, deps)
+		},
+		"folders changed": func(s *Service, _ RootDependents) error {
+			s.EnqueueRootsChangedKick(t.Context(), "project", (&project.Project{Roots: roots}).SourceRoots(), rest)
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			processes := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+			t.Cleanup(func() { _ = processes.Lifecycle.Close(context.Background()) })
+			actions := &detachActions{}
+			s := New(&detachSessions{}, nil, actions, actions, nil, nil, nil, nil)
+			s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: roots}})
+			s.SetProcesses(processes)
+			handle, err := processes.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+				SessionID: "chat", ProjectID: "project", Folder: bgprocess.Folder{RootID: "two", Dir: t.TempDir()},
+				Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+					<-ctx.Done()
+					return bgprocess.ProgramJobResult{}, ctx.Err()
+				},
+			})
+			testutil.FailErr(t, "start command", err)
+			deps, err := s.RootDependents(t.Context(), "project", "two")
+			testutil.FailErr(t, "read dependents", err)
+			if len(deps.BackgroundProcesses) != 1 || deps.BackgroundProcesses[0].Handle != handle || deps.BackgroundProcesses[0].RootID != "two" {
+				t.Fatalf("commands of the folder = %+v", deps.BackgroundProcesses)
+			}
+			testutil.FailErr(t, "remove folder", remove(s, deps))
+			if live := processes.AllRunningBackgroundProcesses(t.Context()); len(live) != 0 {
+				t.Fatalf("still running: %+v", live)
+			}
+		})
+	}
+}
+
 // Every kind of dependent in the second folder must reach the project-wide
 // recheck and, by itself, prevent removal and appear in the refusal.
 func TestEveryKindOfDependentCountsEverywhere(t *testing.T) {

@@ -87,7 +87,7 @@ func TestRestoreReviewExpandsDirectoryAndFreezesSource(t *testing.T) {
 
 func TestRestoreReviewShowsReplacedFolderLink(t *testing.T) {
 	t.Parallel()
-	for _, target := range []string{".git", "other"} {
+	for _, target := range []string{".git", "other", "missing"} {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -100,17 +100,19 @@ func TestRestoreReviewShowsReplacedFolderLink(t *testing.T) {
 			gittest.Run(t, dir, "add", ".")
 			gittest.Run(t, dir, "commit", "-m", "Seed docs")
 			testutil.FailErr(t, "remove folder", os.RemoveAll(docs))
-			testutil.FailErr(t, "create link target", os.MkdirAll(filepath.Join(dir, target), 0o755))
 			behind := filepath.Join(dir, target, "config")
-			if target != ".git" {
+			if target == "other" {
+				testutil.FailErr(t, "create link target", os.Mkdir(filepath.Join(dir, target), 0o755))
 				testutil.FailErr(t, "write file behind link", os.WriteFile(behind, []byte("private\n"), 0o644))
 			}
-			want, err := os.ReadFile(behind)
-			testutil.FailErr(t, "read file behind link", err)
+			want, wantErr := os.ReadFile(behind)
+			if missing := target == "missing"; missing != errors.Is(wantErr, os.ErrNotExist) {
+				t.Fatalf("read file behind link: %v", wantErr)
+			}
 			testutil.FailErr(t, "replace folder with link", os.Symlink(target, docs))
 
 			var reviewed []RestoreFile
-			err = NewManager().Restore(t.Context(), dir, GitRestoreOpts{Paths: []string{"docs/config", "docs/guide"}, Review: func(_ context.Context, files []RestoreFile) error {
+			err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{Paths: []string{"docs/config", "docs/guide"}, Review: func(_ context.Context, files []RestoreFile) error {
 				reviewed = files
 				return nil
 			}})
@@ -134,9 +136,8 @@ func TestRestoreReviewShowsReplacedFolderLink(t *testing.T) {
 				t.Fatalf("restored folder mode = %v", info.Mode())
 			}
 			got, err := os.ReadFile(behind)
-			testutil.FailErr(t, "read file behind replaced link", err)
-			if string(got) != string(want) {
-				t.Fatalf("restore changed the file behind the link: %q", got)
+			if string(got) != string(want) || (err == nil) != (wantErr == nil) {
+				t.Fatalf("restore changed the file behind the link: %q, %v", got, err)
 			}
 		})
 	}

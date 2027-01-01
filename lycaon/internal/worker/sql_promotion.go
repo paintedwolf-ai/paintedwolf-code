@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -113,11 +112,7 @@ func (s *SQLStore) DiscardUnreadable(ctx context.Context, jobID string) error {
 				return err
 			}
 		}
-		// Damage outside the merge status outlives the discard and has no event.
-		if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, jobID); err != nil && !errors.Is(err, db.ErrDamaged) {
-			return err
-		}
-		return nil
+		return s.enqueueReadableJobEventTx(ctx, tx, jobID)
 	})
 }
 
