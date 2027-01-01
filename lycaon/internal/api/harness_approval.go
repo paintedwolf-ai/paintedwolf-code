@@ -200,7 +200,9 @@ func harnessApprovalFacts(req harnessToolApprovalReq) gate.Facts {
 		}
 	}
 	return gate.Facts{
-		Stage: gate.StagePreSpawn, Ran: gate.ProducerFilePath | gate.ProducerLease,
+		Stage: gate.StagePreSpawn,
+		Ran: gate.ProducerContainment | gate.ProducerLease | gate.ProducerRule |
+			gate.ProducerConsent | gate.ProducerFilePath | gate.ProducerDetection,
 		File: &gate.FileTarget{
 			Path: subject.Path, Mode: mode, OutsideRoots: true, OtherTargetCount: len(req.PathSubjects) - 1,
 		},
