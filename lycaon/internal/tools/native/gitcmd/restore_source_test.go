@@ -2,14 +2,18 @@ package gitcmd
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -361,8 +365,6 @@ func TestCheckoutPathsKeepsOrReviewsWhatItReplaces(t *testing.T) {
 						} else {
 							testutil.FailErr(t, "write", os.WriteFile(target, []byte(content), 0o600))
 						}
-						before, err := os.Lstat(target)
-						testutil.FailErr(t, "before", err)
 						shown := false
 						h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
 							for _, change := range changes {
@@ -371,8 +373,12 @@ func TestCheckoutPathsKeepsOrReviewsWhatItReplaces(t *testing.T) {
 							return nil
 						}
 						r := h.exec(append([]string{"git"}, args...)...)
-						after, err := os.Lstat(target)
-						kept := err == nil && os.SameFile(before, after)
+						read := func(path string) (string, error) { raw, err := os.ReadFile(path); return string(raw), err }
+						if strings.HasSuffix(kind, "link") {
+							read = os.Readlink
+						}
+						after, err := read(target)
+						kept := err == nil && after == content
 						t.Logf("status %d, err %v, kept %v, shown %v", r.result.Status, r.err, kept, shown)
 						if !kept && !shown {
 							t.Fatal("removed or replaced without showing it")
@@ -380,6 +386,86 @@ func TestCheckoutPathsKeepsOrReviewsWhatItReplaces(t *testing.T) {
 					})
 				}
 			}
+		}
+	}
+}
+
+// Checking out named paths leaves the index and the folder as Git does.
+func TestCheckoutPathsMatchesGit(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T) *harness {
+		h := newHarness(t)
+		h.git("reset", "-q", "--hard")
+		for i := range git.DefaultGitRestoreMaxPaths + 5 {
+			h.write(fmt.Sprintf("many/%02d.txt", i), "old\n")
+		}
+		h.write("place", "a file\n")
+		h.git("add", "-A")
+		h.git("commit", "-q", "-m", "old")
+		h.git("tag", "old")
+		for i := range git.DefaultGitRestoreMaxPaths + 5 {
+			h.write(fmt.Sprintf("many/%02d.txt", i), "new\n")
+		}
+		h.write("many/added.txt", "added later\n")
+		h.git("rm", "-q", "place")
+		h.write("place/below.txt", "below\n")
+		h.git("add", "-A")
+		h.git("commit", "-q", "-m", "new")
+		testutil.FailErr(t, "remove folder", os.RemoveAll(filepath.Join(h.root, "place")))
+		h.write("many/00.txt", "edited\n")
+		h.write("many/untracked.txt", "untracked\n")
+		return h
+	}
+	state := func(t *testing.T, h *harness) string {
+		return h.git("ls-files", "--stage") + h.git("status", "--porcelain", "-uall") + h.read("many/00.txt") + h.read("many/01.txt")
+	}
+	for _, operands := range [][]string{{"--", "many"}, {"old", "--", "many"}, {"old", "--", "place"}, {"old", "--", "."}} {
+		t.Run(strings.Join(operands, " "), func(t *testing.T) {
+			t.Parallel()
+			want, got := setup(t), setup(t)
+			want.git(append([]string{"checkout", "-q"}, operands...)...)
+			if r := got.exec(append([]string{"git", "checkout"}, operands...)...); r.err != nil || r.result.Status != 0 {
+				t.Fatalf("checkout: %+v, %v, %s", r.result, r.err, r.stderr)
+			}
+			if w, g := state(t, want), state(t, got); g != w {
+				t.Fatalf("state after checkout:\n%s\nwant:\n%s", g, w)
+			}
+		})
+	}
+}
+
+// A path that Git LFS stores, or one with a conflict, is refused before a change.
+func TestRestoringPathsRefusesWhatTheReviewCannotShow(t *testing.T) {
+	t.Parallel()
+	for reason, prepare := range map[string]func(h *harness){
+		"lfs_change_unsupported": func(h *harness) { h.write(".gitattributes", "a.txt filter=lfs\n") },
+		"unresolved_conflicts": func(h *harness) {
+			h.git("checkout", "-q", "-b", "other")
+			h.write("a.txt", "theirs\n")
+			h.git("commit", "-q", "-am", "theirs")
+			h.git("checkout", "-q", "-")
+			h.write("a.txt", "ours\n")
+			h.git("commit", "-q", "-am", "ours")
+			h.write(".git/MERGE_HEAD", h.git("rev-parse", "other"))
+			h.git("read-tree", "-m", "other~1", "HEAD", "other")
+		},
+	} {
+		for _, args := range [][]string{{"git", "restore", "a.txt"}, {"git", "checkout", "--", "a.txt"}, {"git", "checkout", "HEAD", "--", "a.txt"}} {
+			t.Run(reason+"|"+strings.Join(args, " "), func(t *testing.T) {
+				t.Parallel()
+				h := newHarness(t)
+				h.git("reset", "-q", "--hard")
+				prepare(h)
+				h.write("a.txt", "typed\n")
+				r := h.exec(args...)
+				reject := toolrejection.AsToolReject(r.err)
+				if reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != reason {
+					t.Fatalf("result = %+v, %v, want %s", r.result, r.err, reason)
+				}
+				if got := h.read("a.txt"); got != "typed\n" {
+					t.Fatalf("a.txt = %q", got)
+				}
+			})
 		}
 	}
 }

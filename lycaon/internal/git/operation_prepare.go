@@ -376,10 +376,10 @@ func (p *preparedOperation) rehearseResult(ctx context.Context, repo gitrepo.Rep
 	if !hasOperationAttributes(repo, scratch, p.result.Paths, indexBefore, indexAfter) {
 		return nil
 	}
-	if err := checkOperationFilters(ctx, repo.Root, p.result.Paths); err != nil {
+	if err := checkOperationFilters(ctx, repo.Root, hermeticOpts(0), p.result.Paths); err != nil {
 		return err
 	}
-	return checkOperationFilters(ctx, scratch, p.result.Paths)
+	return checkOperationFilters(ctx, scratch, hermeticOpts(0), p.result.Paths)
 }
 
 func (p *preparedOperation) prepareFiles(root, scratch string, paths []string) error {

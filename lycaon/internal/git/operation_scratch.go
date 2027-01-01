@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -335,12 +336,17 @@ func hasOperationAttributes(repo gitrepo.Repo, scratch string, paths []string, b
 	return false
 }
 
-// Review disables smudging; LFS paths are refused.
-func checkOperationFilters(ctx context.Context, dir string, paths []string) error {
+// Review disables smudging; LFS paths are refused. With an index file, its
+// attributes decide instead of the worktree's.
+func checkOperationFilters(ctx context.Context, dir string, opts gitexec.Opts, paths []string) error {
+	command := []string{"check-attr", "-z"}
+	if opts.IndexFile != "" {
+		command = append(command, "--cached")
+	}
 	for start := 0; start < len(paths); start += 32 {
 		end := min(start+32, len(paths))
-		args := append([]string{"check-attr", "-z", "filter", "--"}, paths[start:end]...)
-		raw, err := restoreGit(ctx, dir, hermeticOpts(0), args...)
+		args := append(slices.Concat(command, []string{"filter", "--"}), paths[start:end]...)
+		raw, err := restoreGit(ctx, dir, opts, args...)
 		if err != nil {
 			return err
 		}

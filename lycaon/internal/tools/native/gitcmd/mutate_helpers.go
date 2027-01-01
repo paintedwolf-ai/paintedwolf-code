@@ -73,12 +73,12 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 	}
 }
 
-func settleRestoreError(err error, stderr io.Writer) (toolcontract.ProducerResult, error) {
+func settleRestoreError(err error, stderr io.Writer, tool string) (toolcontract.ProducerResult, error) {
 	var precondition *git.OperationError
 	if errors.As(err, &precondition) {
 		return settleMutationError(&toolrejection.ToolReject{
 			Code: policycode.GitOperationPrecondition,
-			Data: map[string]any{"reason": precondition.Reason, "paths": precondition.Paths, "tool": "git_restore"},
+			Data: map[string]any{"reason": precondition.Reason, "paths": precondition.Paths, "path": strings.Join(precondition.Paths[:min(len(precondition.Paths), 80)], ", "), "tool": tool},
 		}, toolcontract.EffectNone)
 	}
 	return settleGitError(err, stderr, toolcontract.EffectNone)

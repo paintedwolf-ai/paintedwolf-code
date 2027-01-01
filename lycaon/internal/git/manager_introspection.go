@@ -137,7 +137,7 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 			return err
 		}
 	}
-	prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
+	prepared, err := prepareRestoreReview(ctx, dir, source, restoreMode{staged: staged, worktree: worktree, checkout: opts.Checkout}, opts.Paths)
 	if err != nil {
 		return err
 	}
