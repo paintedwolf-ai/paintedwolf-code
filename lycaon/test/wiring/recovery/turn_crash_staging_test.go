@@ -62,10 +62,15 @@ func waitForCrashStaging(t *testing.T, h *wiring.Harness, crashed map[string]str
 // shared with a published manifest must survive even if another capture died.
 func unpublishedCrashRows(t *testing.T, crashed storeDump) map[string]map[string]bool {
 	t.Helper()
-	orphan := map[string]map[string]bool{}
 	if len(crashed["source_manifest_staging"]) == 0 {
-		return orphan
+		return nil
 	}
+	return unpublishedRows(t, crashed)
+}
+
+func unpublishedRows(t *testing.T, crashed storeDump) map[string]map[string]bool {
+	t.Helper()
+	orphan := map[string]map[string]bool{}
 	manifests := map[string]bool{}
 	for _, root := range rowsOf(t, crashed, "source_snapshot_roots") {
 		manifests[root["manifest_id"].(string)] = true

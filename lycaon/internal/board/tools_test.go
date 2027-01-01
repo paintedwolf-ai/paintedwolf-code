@@ -472,7 +472,6 @@ func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T
 					return &s
 				}(),
 				WorkspaceDirty: true,
-				MutationTools:  []string{"edit"},
 				ReceiptCount:   4,
 				DiffStat:       diffStats,
 			},

@@ -255,7 +255,7 @@ func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string,
 	patchedContent := content
 	if l.Tools.Deps.CommitEvidenceToolResult != nil && sess != nil {
 		artifactID := ""
-		if msg.ToolResult != nil && msg.ToolResult.Visual != nil {
+		if msg.ToolResult != nil && msg.ToolResult.Visual != nil && !view.shownAgain {
 			artifactID = msg.ToolResult.Visual.ID
 		}
 		var err error

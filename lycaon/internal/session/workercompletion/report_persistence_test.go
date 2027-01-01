@@ -91,8 +91,8 @@ func TestCompleteLegFindingAccountingSurvivesParentDeliveryAndReload(t *testing.
 	if !ok || !reflect.DeepEqual(reopened, tc.Effects.Out.WorkerReport) {
 		t.Fatalf("reopened report differs: %+v", reopened)
 	}
-	parent := workercompletion.ReportFromWire(reopened.Report).ParentReport()
-	if !reflect.DeepEqual(parent.FindingDispositions, ack.Rows) || len(parent.Findings) != 8 {
+	parent := workercompletion.ReportFromWire(reopened.Report).ParentReport("")
+	if !reflect.DeepEqual(parent.FindingDispositions, ack.Rows[8:]) || len(parent.Findings) != 8 {
 		t.Fatalf("parent rows: %+v", parent)
 	}
 	for i, f := range parent.Findings {

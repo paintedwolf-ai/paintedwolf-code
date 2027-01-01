@@ -886,6 +886,9 @@ func (p *Parser) completeConflictReduceFrontier(source []byte, s *glrStack, tok 
 		}
 		actions := p.language.ParseActions[actionIdx].Actions
 		if len(actions) != 1 {
+			if _, ok := swiftConflictChoice(p.language, source, s, tok, actions); ok {
+				return // The dispatch makes this choice without a fork.
+			}
 			if completeMultiActionFrontier(actions, step) {
 				continue
 			}

@@ -218,6 +218,23 @@ func TestFallbackToolUseExportsWithoutSyntheticRequests(t *testing.T) {
 	}
 }
 
+func TestACommandThatEditsAFileIsAChange(t *testing.T) {
+	calls, err := json.Marshal([]api.ToolCall{{ID: "call", Name: "command", Args: map[string]any{"command": "sed -i s/a/b/ a.go"}}})
+	testutil.FailErr(t, "encode calls", err)
+	for want, edits := range map[string][]api.FileEditSnapshot{turnload.KindRun: nil, turnload.KindChange: {{Path: "a.go", After: "b"}}} {
+		result, err := json.Marshal(api.ToolResult{Tool: "command", ToolCallID: "call", FileEdits: edits})
+		testutil.FailErr(t, "encode result", err)
+		labels, found := observedLabels([]db.ListSessionMessagesRow{
+			{ID: "u", Role: "user"},
+			{ID: "a", Role: "assistant", ToolCallsJson: sql.NullString{String: string(calls), Valid: true}},
+			{ID: "r", Role: "tool", ToolResultJson: sql.NullString{String: string(result), Valid: true}},
+		}, "u", []string{"command"})
+		if !found || labels.Kind == nil || *labels.Kind != want {
+			t.Errorf("with edits %v: labels = %+v, want kind %s", edits, labels, want)
+		}
+	}
+}
+
 func assertExitCode(t *testing.T, err error, want int) {
 	t.Helper()
 	if err == nil {

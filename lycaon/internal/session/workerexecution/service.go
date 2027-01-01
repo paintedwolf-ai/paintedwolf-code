@@ -60,7 +60,7 @@ type Service struct {
 	Delivery      *workeroutcomes.DeliveryPolicy
 	Summaries     *workeroutcomes.Summaries
 	Results       *workeroutcomes.Results
-	Digests       *workeroutcomes.Digests
+	Changed       *workeroutcomes.ChangedSummaries
 	State         *workeroutcomes.State
 	Notes         *workeroutcomes.Notes
 	Rejections    *workeroutcomes.PeerRejectionFeed
@@ -81,7 +81,7 @@ type Service struct {
 }
 
 func New(sessionStore Sessions, evidenceStore Evidence, workspace Workspace, gate Admission, guidance Guidance, limits Limits, router *llm.StaticModelRouter, peers PeerServices) *Service {
-	return &Service{Workspaces: peers.Workspaces, Cards: peers.Cards, Cancellations: peers.Cancellations, Delivery: peers.Delivery, Summaries: peers.Summaries, Results: peers.Results, Digests: peers.Digests, State: peers.State, Notes: peers.Notes, Rejections: peers.Rejections, sessionStore: sessionStore, evidenceStore: evidenceStore, workspace: workspace, gate: gate, guidance: guidance, limits: limits, router: router}
+	return &Service{Workspaces: peers.Workspaces, Cards: peers.Cards, Cancellations: peers.Cancellations, Delivery: peers.Delivery, Summaries: peers.Summaries, Results: peers.Results, Changed: peers.Changed, State: peers.State, Notes: peers.Notes, Rejections: peers.Rejections, sessionStore: sessionStore, evidenceStore: evidenceStore, workspace: workspace, gate: gate, guidance: guidance, limits: limits, router: router}
 }
 func (m *Service) SessionByID(ctx context.Context, id string) (*api.Session, error) {
 	sess, err := m.sessionStore.Get(ctx, id)
@@ -141,7 +141,7 @@ type PeerServices struct {
 	Delivery      *workeroutcomes.DeliveryPolicy
 	Summaries     *workeroutcomes.Summaries
 	Results       *workeroutcomes.Results
-	Digests       *workeroutcomes.Digests
+	Changed       *workeroutcomes.ChangedSummaries
 	State         *workeroutcomes.State
 	Notes         *workeroutcomes.Notes
 	Rejections    *workeroutcomes.PeerRejectionFeed

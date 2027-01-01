@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ResourcePresence reports which live resource handles a session currently has.
@@ -203,6 +204,12 @@ func IsClass(name string, class Class) bool {
 func ChangesFiles(name string) bool {
 	contract, ok := Lookup(strings.TrimSpace(strings.ToLower(name)))
 	return ok && contract.Supports(CapabilityFileChange)
+}
+
+// CallChangedFiles reports whether a completed call changed project files. The
+// host records the edits of a command, whose name does not tell.
+func CallChangedFiles(name string, result *api.ToolResult) bool {
+	return ChangesFiles(name) || result.ChangedFiles()
 }
 
 // InvocationClasses are the class facts published for one invoked tool. OAR

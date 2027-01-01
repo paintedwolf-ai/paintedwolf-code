@@ -31,6 +31,7 @@ func (l *turnCloseout) readCloseoutDraft(
 		retained = l.Deps.CloseoutStallState(ctx, sess.ID)
 	}
 	stored, _ := l.Projection.storageSafeMessage(ctx, assistantMsg)
-	opts := guidance.DraftParseOptions(l.Context.citationRoots(ctx, sess), ev.Ledger)
-	return guidance.ReadCloseoutReport(stored.Content, retained, completionReportBinding(st).PhaseDeliversRunReport, opts), nil
+	judge := &guidance.CloseoutJudge{Roots: l.Context.citationRoots(ctx, sess), SurfaceID: surfaceID, Evidence: ev, Presentable: guidance.SessionPresentableArtifactIDs(history)}
+	opts := guidance.DraftParseOptions(judge.Roots, ev.Ledger)
+	return guidance.ReadCloseoutReport(stored.Content, retained, completionReportBinding(st).PhaseDeliversRunReport, opts, judge), nil
 }

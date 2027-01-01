@@ -235,12 +235,12 @@ func TestInvokeMalformedArgsRejectsBeforeHandler(t *testing.T) {
 	wireFixtureGuidanceRenderer(t)
 	reg := tools.NewDefaultRegistry()
 	var called bool
-	_ = reg.Register("summarize", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+	registerTestDefinition(t, reg, "any_tool", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 		called = true
 		return "ok", nil
 	})
 	exec := NewExecutor(nil, reg, "implement")
-	_, err := exec.Invoke(t.Context(), "summarize", nil, tools.ToolContext{
+	_, err := exec.Invoke(t.Context(), "any_tool", nil, tools.ToolContext{
 		Effects: tools.InvocationEffects{ArgsMalformed: true},
 	})
 	if err == nil {

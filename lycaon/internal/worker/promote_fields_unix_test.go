@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -40,7 +39,7 @@ func TestKeepWorkerMergesIndependentText(t *testing.T) {
 				case "syntax":
 					worker = strings.Replace(base, "var a", "/* var a", 1) + "*/\n"
 					project = strings.Replace(base, "middle", "*/ broken", 1)
-					want = project
+					want = strings.Replace(worker, "middle", "*/ broken", 1)
 				}
 				source := t.TempDir()
 				path := filepath.Join(source, rel)
@@ -79,10 +78,7 @@ func TestKeepWorkerMergesIndependentText(t *testing.T) {
 					testutil.FailErr(t, "project mode", os.Chmod(path, 0600))
 				}
 				result, err := newMergeServiceForFixture(t, f).PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{{Path: rel, Action: api.WorkerPromoteResolutionActionKeepTheirs}}})
-				if scenario == "syntax" {
-					overlayRequireRejectCode(t, err, policycode.OverlayPromoteSyntaxUnhealthy.String())
-					mode = 0600
-				} else if err != nil || result.Status != api.WorkerMergeStatusMerged {
+				if err != nil || result.Status != api.WorkerMergeStatusMerged {
 					t.Fatalf("landing %v %v", result.Status, err)
 				}
 				assertFileHolds(t, path, want)

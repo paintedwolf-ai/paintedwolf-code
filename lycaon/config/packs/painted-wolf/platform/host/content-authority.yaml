@@ -15,11 +15,11 @@ notice: >-
 # Appended to the notice by audience. Tool results are the record of what ran.
 publisher_tool_text: >-
   Assistant text accompanying tool calls is shown directly to the user when it is
-  valid, so write it for them and keep scratchpad out of it. Cite what it reports
-  inline, such as [path:line]. Without a citation the host attaches the results that
-  arrived since your previous text. Text whose citation does not resolve, or with no
-  new result to attach, is withheld and the host tells you why. Tool results record
-  what executed and whether it succeeded.
+  valid, so write it for them and keep scratchpad out of it. Until this request has a
+  result to cite, it is shown as written. After that it must cite what it reports
+  inline, such as [path:line]. Text that cites nothing, or whose citation does not
+  resolve, is not shown to the user, and the host tells you so before your next
+  response. Tool results record what executed and whether it succeeded.
 private_tool_text: >-
   Assistant text accompanying tool calls is private working context that the user
   does not receive. Address the user in the final response. Tool results record what

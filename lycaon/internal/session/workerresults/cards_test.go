@@ -237,7 +237,7 @@ func TestCardsProjectTerminalIdentityInvariantAcrossMutableMergeAndDeliveryChang
 	envPending := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 		JobID: "job-mutable-replay", ChildSessionID: "child-mutable-replay", AgentType: "implementer",
 		State: string(api.WorkerSummaryStatusComplete), MergeStatus: string(api.WorkerMergeStatusPending),
-		Summary: "Implemented feature", Digest: "digest v1",
+		Summary: "Implemented feature",
 	})
 	testutil.FailErr(t, "first publish", cards.Project(t.Context(), parent.ID, "job-mutable-replay", &api.WorkerSummaryMeta{
 		WorkerID: "job-mutable-replay", ChildSessionID: "child-mutable-replay", AgentType: "implementer",
@@ -246,7 +246,7 @@ func TestCardsProjectTerminalIdentityInvariantAcrossMutableMergeAndDeliveryChang
 	envLandedBlocked := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 		JobID: "job-mutable-replay", ChildSessionID: "child-mutable-replay", AgentType: "implementer",
 		State: string(api.WorkerSummaryStatusFailed), MergeStatus: string(api.WorkerMergeStatusMerged),
-		Summary: "Implemented feature", Digest: "digest v2 blocked",
+		Summary: "Implemented feature",
 	})
 	testutil.FailErr(t, "replay publish", cards.Project(t.Context(), parent.ID, "job-mutable-replay", &api.WorkerSummaryMeta{
 		WorkerID: "job-mutable-replay", ChildSessionID: "child-mutable-replay", AgentType: "implementer",

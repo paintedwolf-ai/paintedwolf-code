@@ -268,7 +268,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		Preparation:    r.deps.Workers.Queue.Branches.WorkspacePreparation,
 		Touches:        r.deps.Sessions.Manager.Workers.Workspaces.Touches,
 		Shown:          shown,
-		ChangedSummary: r.deps.Sessions.Manager.Workers.Digests.ChangedSummary,
+		ChangedSummary: r.deps.Sessions.Manager.Workers.Changed.Summary,
 
 		ResultUnreadable: session.ResultUnreadable,
 	}

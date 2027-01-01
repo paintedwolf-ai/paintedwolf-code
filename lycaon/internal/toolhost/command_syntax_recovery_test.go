@@ -3,41 +3,20 @@
 package toolhost
 
 import (
-	"encoding/json"
-	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/pythondocuments"
-	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/pkg/api"
 )
-
-func TestPortableSyntaxOverrideDoesNotEscapeItsOperation(t *testing.T) {
-	fixture, _, _, _ := composedMutationEntry(t)
-	body, err := fixture.Call(t, t.Context(), `printf 'package p\nfunc (' | tee --syntax-override-reason 'intentional intermediate source' accepted.go; printf 'package p\nfunc (' > rejected.go`)
-	testutil.FailErr(t, "run portable mutation recovery", err)
-	var outcome command.ProgramOutcome
-	testutil.FailErr(t, "decode program outcome", json.Unmarshal([]byte(body), &outcome))
-	if outcome.Refusal == nil || outcome.Refusal.Code != "MUTATION_BROKE_PARSE" || outcome.CompletedEffects != 1 || outcome.UncertainEffects != 0 {
-		t.Fatalf("program lost operation scoping or completed effects: %+v", outcome)
-	}
-	accepted, err := os.ReadFile(filepath.Join(fixture.Dir, "accepted.go"))
-	if err != nil || string(accepted) != "package p\nfunc (" {
-		t.Fatalf("approved syntax bytes = %q, %v", accepted, err)
-	}
-	if _, err := os.Stat(filepath.Join(fixture.Dir, "rejected.go")); !os.IsNotExist(err) {
-		t.Fatalf("override leaked into redirect: %v", err)
-	}
-}
 
 func TestCommandCreatesAndEditsSwiftView(t *testing.T) {
 	fixture, _, _, _ := composedMutationEntry(t)
@@ -65,63 +44,82 @@ const (
 	soundGo   = "package p\n\nfunc f() {}\n"
 	brokenGo  = "package p\n\nfunc f( {\n"
 	mendedGo  = "package p\n\nfunc g() {}\n"
-	soundPy   = "def f():\n    pass\n\ndef g():\n    pass\n"
 	brokenPy  = "def f():\n    pass\n\ndef g(:\n    pass\n"
 	notes     = "Things to do (first:\n- call { them }) back\n- write [ a letter\n"
 	worsePy   = "def f(:\n    pass\n\ndef g(:\n    pass\n"
 	soundJSON = "{\"a\": 1}\n"
 )
 
-// A program's source file passes the check that a redirect to the same file
-// passes, with the same answer, at both Python entries. A refused program
-// leaves every file as it was.
-func TestAPythonProgramsSourceFilesPassTheCheckOfOtherWrites(t *testing.T) {
+// syntaxOf runs one call and returns what its result states of the syntax.
+func syntaxOf(t *testing.T, f *programtest.Fixture, run func()) map[string]any {
+	t.Helper()
+	out := &tools.ToolInvocationOut{}
+	var call tools.ToolContext
+	configure := f.Configure
+	defer func() { f.Configure = configure }()
+	f.Configure = func(tc *tools.ToolContext) {
+		if configure != nil {
+			configure(tc)
+		}
+		tc.Effects.Out = out
+		call = *tc
+	}
+	run()
+	call.StateSyntaxFindings(t.Context())
+	return out.Facts.FeedbackFor(policycode.SyntaxCheckFindings).Details
+}
+
+// ages are the facts that date the faults of a result.
+func ages(details map[string]any) []string {
+	var out []string
+	for _, age := range []string{"syntax_new", "syntax_earlier", "syntax_age_unknown"} {
+		if details[age] != nil {
+			out = append(out, age)
+		}
+	}
+	return out
+}
+
+// Every way to write a file writes it whatever its syntax, and the results say
+// the same of it.
+func TestEveryWriteLandsAndStatesItsSyntax(t *testing.T) {
 	svc := bundledPythonService(t)
+	isNew, unknown := []string{"syntax_new"}, []string{"syntax_age_unknown"}
 	for name, pair := range map[string]struct {
 		file, after string
 		before      *string
-		refused     bool
+		want        []string
 	}{
-		"new and sound":           {"a.go", soundGo, nil, false},
-		"new and broken":          {"a.go", brokenGo, nil, true},
-		"sound and broken":        {"a.go", brokenGo, new(soundGo), true},
-		"broken and worse":        {"a.py", worsePy, new(brokenPy), true},
-		"broken and unchanged":    {"a.py", brokenPy + "\n# note\n", new(brokenPy), true},
-		"broken and less so":      {"a.py", brokenPy, new(worsePy), false},
-		"broken and mended":       {"a.go", mendedGo, new(brokenGo), false},
-		"other language":          {"a.py", brokenPy, new("x = 1\n"), true},
-		"data file":               {"a.json", "{\"a\": }\n", new(soundJSON), true},
-		"no language":             {"a.txt", brokenGo, nil, false},
-		"not text before":         {"a.go", brokenGo, new("\x00\x01\xff"), true},
-		"not text before, sound":  {"a.go", soundGo, new("\x00\x01\xff"), false},
-		"empty file to broken":    {"a.go", brokenGo, new(""), true},
-		"byte order mark, broken": {"a.go", "\ufeff" + brokenGo, nil, true},
+		"new and sound":           {"a.go", soundGo, nil, nil},
+		"new and broken":          {"a.go", brokenGo, nil, isNew},
+		"sound and broken":        {"a.go", brokenGo, new(soundGo), isNew},
+		"broken and worse":        {"a.py", worsePy, new(brokenPy), isNew},
+		"broken, other lines":     {"a.py", brokenPy + "\n# note\n", new(brokenPy), nil},
+		"broken and mended":       {"a.go", mendedGo, new(brokenGo), nil},
+		"data file":               {"a.json", "{\"a\": }\n", new(soundJSON), isNew},
+		"no language":             {"a.txt", brokenGo, nil, nil},
+		"not text":                {"a.bin", "\x00\x01func (", nil, nil},
+		"not text before":         {"a.go", brokenGo, new("\x00\x01\xff"), unknown},
+		"not text before, sound":  {"a.go", soundGo, new("\x00\x01\xff"), nil},
+		"empty file to broken":    {"a.go", brokenGo, new(""), isNew},
+		"byte order mark, broken": {"a.go", "\ufeff" + brokenGo, nil, isNew},
 	} {
 		t.Run(name, func(t *testing.T) {
-			code := map[string]string{}
 			for _, entry := range []string{"redirect", "python", "pytest"} {
 				f := newComposedProgramFixture(t)
 				runner := usePython(f, svc)
-				var stop *toolrejection.ToolReject
-				f.Configure = func(tc *tools.ToolContext) {
-					tc.Effects.ReportTerminalStop = func(reject *toolrejection.ToolReject) { stop = reject }
-				}
 				target := filepath.Join(f.Dir, pair.file)
 				testutil.FailErr(t, "seed candidate", os.WriteFile(filepath.Join(f.Dir, "candidate"), []byte(pair.after), 0o600))
 				if pair.before != nil {
 					testutil.FailErr(t, "seed file", os.WriteFile(target, []byte(*pair.before), 0o600))
 				}
-				step := "open('beside.txt', 'w').write('kept'); open('" + pair.file + "', 'wb').write(open('candidate', 'rb').read())"
-				if entry == "python" {
-					_, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": step}, runner.Run)
-					testutil.FailErr(t, "run Python", err)
-					if stop != nil {
-						code[entry] = stop.Code.String()
-						if stop.Data["program_completed_effects"] != int64(0) || stop.Data["program_uncertain_effects"] != int64(0) || stop.Data["path"] != pair.file || stop.Data["mutation_new_path"] != (pair.before == nil) {
-							t.Errorf("refusal data = %v", stop.Data)
-						}
+				step := "open('" + pair.file + "', 'wb').write(open('candidate', 'rb').read())"
+				details := syntaxOf(t, f, func() {
+					if entry == "python" {
+						_, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": step}, runner.Run)
+						testutil.FailErr(t, "run Python", err)
+						return
 					}
-				} else {
 					source := "cat candidate > " + pair.file
 					if entry == "pytest" {
 						testutil.FailErr(t, "seed test", os.WriteFile(filepath.Join(f.Dir, "test_step.py"), []byte("def test_step():\n    "+step+"\n"), 0o600))
@@ -129,130 +127,126 @@ func TestAPythonProgramsSourceFilesPassTheCheckOfOtherWrites(t *testing.T) {
 					}
 					raw, err := f.Call(t, t.Context(), source)
 					testutil.FailErr(t, "run "+entry, err)
-					out := settledProgramOutcome(t, f, raw)
-					if out.Refusal != nil {
-						code[entry] = out.Refusal.Code
-						if out.CompletedEffects != 0 || out.UncertainEffects != 0 {
-							t.Errorf("%s: a refused program changed %d files, %d unknown", entry, out.CompletedEffects, out.UncertainEffects)
-						}
-					} else if out.Status != 0 {
-						t.Fatalf("%s: status %d, stderr %q", entry, out.Status, out.Stderr)
+					if out := settledProgramOutcome(t, f, raw); out.Refusal != nil || out.Status != 0 {
+						t.Fatalf("%s: %+v, refusal %+v", entry, out, out.Refusal)
 					}
+				})
+				if got, err := os.ReadFile(target); err != nil || string(got) != pair.after {
+					t.Errorf("%s left %q, %v", entry, got, err)
 				}
-				if (code[entry] != "") != pair.refused {
-					t.Errorf("%s refused = %q, want refused %t", entry, code[entry], pair.refused)
+				if got := ages(details); !slices.Equal(got, pair.want) {
+					t.Errorf("%s states %v, want %v: %v", entry, got, pair.want, details)
 				}
-				got, err := os.ReadFile(target)
-				switch {
-				case !pair.refused:
-					if err != nil || string(got) != pair.after {
-						t.Errorf("%s left %q, %v", entry, got, err)
-					}
-				case pair.before == nil:
-					if !os.IsNotExist(err) {
-						t.Errorf("%s created a refused file: %q, %v", entry, got, err)
-					}
-				default:
-					if err != nil || string(got) != *pair.before {
-						t.Errorf("%s changed a refused file: %q, %v", entry, got, err)
-					}
+				if found, _ := details["syntax_found"].([]string); len(pair.want) > 0 && !slices.Equal(found, []string{pair.file}) {
+					t.Errorf("%s names %q, want %q", entry, found, pair.file)
 				}
-				if _, err := os.Stat(filepath.Join(f.Dir, "beside.txt")); entry != "redirect" && os.IsNotExist(err) != pair.refused {
-					t.Errorf("%s: the program's other file, %v, want refused %t", entry, err, pair.refused)
-				}
-			}
-			if code["python"] != code["redirect"] || code["pytest"] != code["redirect"] {
-				t.Errorf("different answers for the same file: %v", code)
 			}
 		})
 	}
 }
 
-// Only new content is checked: moving or removing a file, and working files of
-// the chat, stay as they were. A changed and moved file is compared with what
-// it was at its old place.
-func TestThePythonWriteCheckIsOnlyForNewContentOfTheProject(t *testing.T) {
+// The result describes the files as the program left them, under the names they
+// have then.
+func TestSyntaxIsStatedOfWhatAProgramLeft(t *testing.T) {
 	svc := bundledPythonService(t)
+	quoted := func(text string) string { return "'''" + text + "'''" }
 	for name, program := range map[string]struct {
-		code    string
-		refused bool
-		want    map[string]string
+		code string
+		file string
 	}{
-		"move unchanged":            {`os.rename('broken.go', 'moved.go')`, false, map[string]string{"moved.go": brokenGo, "broken.go": ""}},
-		"remove":                    {`os.remove('broken.go')`, false, map[string]string{"broken.go": ""}},
-		"scratch":                   {`open(os.environ['scratch'] + '/new.go', 'w').write(` + "'''" + brokenGo + "'''" + `)`, false, map[string]string{"@scratch/new.go": brokenGo}},
-		"move and mend":             {`os.rename('broken.go', 'moved.go'); open('moved.go', 'w').write(` + "'''" + mendedGo + "'''" + `)`, false, map[string]string{"moved.go": mendedGo, "broken.go": ""}},
-		"move and mend in part":     {`os.rename('worse.py', 'moved.py'); open('moved.py', 'w').write(` + "'''" + brokenPy + "'''" + `)`, false, map[string]string{"moved.py": brokenPy, "worse.py": ""}},
-		"move and break":            {`os.rename('sound.go', 'moved.go'); open('moved.go', 'w').write(` + "'''" + brokenGo + "'''" + `)`, true, map[string]string{"moved.go": "", "sound.go": soundGo}},
-		"move notes and break":      {`os.rename('notes.txt', 'moved.go'); open('moved.go', 'w').write(` + "'''" + brokenGo + "'''" + `)`, true, map[string]string{"moved.go": "", "notes.txt": notes}},
-		"move Python and break":     {`os.rename('worse.py', 'moved.go'); open('moved.go', 'w').write(` + "'''" + brokenGo + "'''" + `)`, true, map[string]string{"moved.go": "", "worse.py": worsePy}},
-		"move notes to sound Go":    {`os.rename('notes.txt', 'moved.go'); open('moved.go', 'w').write(` + "'''" + soundGo + "'''" + `)`, false, map[string]string{"moved.go": soundGo, "notes.txt": ""}},
-		"break, then mend":          {`open('sound.go', 'w').write('package'); open('sound.go', 'w').write(` + "'''" + mendedGo + "'''" + `)`, false, map[string]string{"sound.go": mendedGo}},
-		"break, then fail":          {`open('sound.go', 'w').write('package'); raise SystemExit(3)`, false, map[string]string{"sound.go": soundGo}},
-		"break after another place": {`open('mended.go', 'w').write(` + "'''" + mendedGo + "'''" + `); open('sound.go', 'w').write('package')`, true, map[string]string{"sound.go": soundGo, "mended.go": ""}},
+		"move unchanged":           {"os.rename('broken.go', 'moved.go')", ""},
+		"remove":                   {"os.remove('broken.go')", ""},
+		"scratch":                  {"open(os.environ['scratch'] + '/new.go', 'w').write(" + quoted(brokenGo) + ")", "@scratch/new.go"},
+		"move and mend":            {"os.rename('broken.go', 'moved.go'); open('moved.go', 'w').write(" + quoted(mendedGo) + ")", ""},
+		"move and break":           {"os.rename('sound.go', 'moved.go'); open('moved.go', 'w').write(" + quoted(brokenGo) + ")", "moved.go"},
+		"move notes and break":     {"os.rename('notes.txt', 'moved.go'); open('moved.go', 'w').write(" + quoted(brokenGo) + ")", "moved.go"},
+		"move, other lines change": {"os.rename('worse.py', 'moved.py'); open('moved.py', 'a').write('\\n# note\\n')", ""},
+		"moved into place":         {"open('a.go.tmp', 'w').write(" + quoted(brokenGo) + "); os.replace('a.go.tmp', 'sound.go')", "sound.go"},
+		"break, then mend":         {"open('sound.go', 'w').write('package'); open('sound.go', 'w').write(" + quoted(mendedGo) + ")", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newComposedProgramFixture(t)
 			runner := usePython(f, svc)
-			var stop *toolrejection.ToolReject
-			f.Configure = func(tc *tools.ToolContext) {
-				tc.Effects.ReportTerminalStop = func(reject *toolrejection.ToolReject) { stop = reject }
-			}
 			for file, content := range map[string]string{"sound.go": soundGo, "broken.go": brokenGo, "worse.py": worsePy, "notes.txt": notes} {
 				testutil.FailErr(t, "seed "+file, os.WriteFile(filepath.Join(f.Dir, file), []byte(content), 0o600))
 			}
-			_, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": "import os\n" + program.code}, runner.Run)
-			testutil.FailErr(t, "run Python", err)
-			if (stop != nil) != program.refused {
-				t.Errorf("stop = %v, want refused %t", stop, program.refused)
-			}
-			for file, want := range program.want {
-				at := filepath.Join(f.Dir, file)
-				if rel, ok := strings.CutPrefix(file, "@scratch/"); ok {
-					at = filepath.Join(f.ScratchDir, rel)
-				}
-				got, err := os.ReadFile(at)
-				if want == "" && !os.IsNotExist(err) || want != "" && (err != nil || string(got) != want) {
-					t.Errorf("%s = %q, %v, want %q", file, got, err, want)
-				}
+			details := syntaxOf(t, f, func() {
+				_, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": "import os\n" + program.code}, runner.Run)
+				testutil.FailErr(t, "run Python", err)
+			})
+			found, _ := details["syntax_found"].([]string)
+			if program.file == "" && details != nil || program.file != "" && (!slices.Equal(found, []string{program.file}) || !slices.Equal(ages(details), []string{"syntax_new"})) {
+				t.Errorf("states %v, want new faults in %q", details, program.file)
 			}
 		})
 	}
 }
 
-// A file open in the editor is compared with its unsaved text, which is what
-// the program read, and not with the older file on disk.
-func TestThePythonWriteCheckComparesAnOpenFileWithItsUnsavedText(t *testing.T) {
-	for name, texts := range map[string]struct {
-		disk, draft string
-		refused     bool
-	}{
-		"draft sound, disk broken": {worsePy, soundPy, true},
-		"draft broken, disk sound": {soundPy, worsePy, false},
+// Each door through which a command writes a file writes it and states its syntax.
+func TestEveryCommandDoorStatesItsSyntax(t *testing.T) {
+	const patch = "--- a/a.go\n+++ b/a.go\n@@ -3 +3 @@\n-func f() {}\n+func f( {\n"
+	for name, tc := range map[string]struct{ source, file string }{
+		"redirect":         {"cat broken.txt > new.go", "new.go"},
+		"append":           {"printf 'func g( {\n' >> a.go", "a.go"},
+		"tee":              {"cat broken.txt | tee new.go", "new.go"},
+		"sed in place":     {"sed -i 's/f()/f(/' a.go", "a.go"},
+		"patch":            {"patch -p1 < change.diff", "a.go"},
+		"git apply":        {"git apply change.diff", "a.go"},
+		"download":         {"curl -sS %s/broken -o new.go", "new.go"},
+		"moved into place": {"cat broken.txt > a.go.tmp && mv a.go.tmp a.go", "a.go"},
+		"renamed to code":  {"mv broken.txt new.go", "new.go"},
+		"renamed to text":  {"cat broken.txt > new.go && mv new.go new.txt", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(dir, "a.py"), []byte(texts.disk), 0o600))
-			docs := newPythonEditorDocsStub()
-			docs.docs["r1/a.py"] = &tools.EditorDocumentText{ID: "doc", RootID: "r1", Path: "a.py", Revision: 3, Text: texts.draft}
-			tc := tools.ToolContext{
-				Identity: tools.InvocationIdentity{ProjectID: "project", SessionID: "session", ToolCallID: "call"},
-				Source: tools.InvocationSource{
-					SourceWorkspaceKind: api.SourceWorkspaceKindProject, ActiveRootID: "r1",
-					Roots: []projectroot.RootRef{{ID: "r1", Label: "workspace", Path: dir}}, EditorDocuments: docs,
-				},
+			f, _, _, _ := composedMutationEntry(t)
+			if strings.Contains(tc.source, "%s") {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(brokenGo)) }))
+				t.Cleanup(server.Close)
+				tc.source = fmt.Sprintf(tc.source, server.URL)
+				f = newLoopbackDownloadFixture(t)
 			}
-			roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
-			review := reviewPythonFiles(tc, native.NewPythonMutationDoor(tc, roots), newEditorDocumentsBridge(t.Context(), tc, roots))
-			_, err := review(t.Context(), []pythondocuments.StagedFileMutation{{
-				Operation:    pythonruntime.WorkspaceWrite,
-				Target:       pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "a.py"},
-				BaseRevision: pythondocuments.DocumentRevision{RootID: "r1", DocumentID: "doc", Version: 3, UnsavedDraft: true},
-				Data:         []byte(brokenPy),
-			}})
-			var refused *toolrejection.ChangeRefused
-			if errors.As(err, &refused) != texts.refused || err != nil && !texts.refused {
-				t.Fatalf("review = %v, want refused %t", err, texts.refused)
+			for file, text := range map[string]string{"a.go": soundGo, "broken.txt": brokenGo, "change.diff": patch} {
+				testutil.FailErr(t, "seed "+file, os.WriteFile(filepath.Join(f.Dir, file), []byte(text), 0o600))
+			}
+			details := syntaxOf(t, f, func() {
+				raw, err := f.Call(t, t.Context(), tc.source)
+				testutil.FailErr(t, "run", err)
+				if out := settledProgramOutcome(t, f, raw); out.Refusal != nil || out.Status != 0 {
+					t.Fatalf("outcome %+v, refusal %+v", out, out.Refusal)
+				}
+			})
+			found, _ := details["syntax_found"].([]string)
+			if tc.file == "" && details != nil || tc.file != "" && (!slices.Equal(found, []string{tc.file}) || !slices.Equal(ages(details), []string{"syntax_new"})) {
+				t.Errorf("states %v, want new faults in %q", details, tc.file)
+			}
+		})
+	}
+}
+
+// Steps of one command are one change: the result states what stands at its end.
+func TestCommandStatesSyntaxOncePerCall(t *testing.T) {
+	for name, tc := range map[string]struct {
+		source string
+		want   []string
+	}{
+		"edit breaks":         {"sed -i 's/f()/f(/' a.go", []string{"a.go"}},
+		"edit breaks, mended": {"sed -i 's/f()/f(/' a.go; sed -i 's/f(/f()/' a.go", nil},
+		"broken, moved":       {"printf 'package p\nfunc (' > b.go; mv b.go c.go", []string{"c.go"}},
+		"broken, removed":     {"printf 'package p\nfunc (' > b.go; rm b.go", nil},
+		"several files":       {"printf 'package p\nfunc (' > b.go; printf 'def f(:' > c.py; printf 'x (' > d.txt", []string{"b.go", "c.py"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newComposedProgramFixture(t)
+			testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(f.Dir, "a.go"), []byte(soundGo), 0o600))
+			details := syntaxOf(t, f, func() {
+				raw, err := f.Call(t, t.Context(), tc.source)
+				testutil.FailErr(t, "run", err)
+				if out := settledProgramOutcome(t, f, raw); out.Refusal != nil || out.Status != 0 {
+					t.Fatalf("outcome %+v, refusal %+v", out, out.Refusal)
+				}
+			})
+			if found, _ := details["syntax_found"].([]string); !slices.Equal(found, tc.want) {
+				t.Errorf("names %q, want %q: %v", found, tc.want, details)
 			}
 		})
 	}

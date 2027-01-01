@@ -1,13 +1,13 @@
 ---
 description: >-
   Creating, editing, or reverting project files through command and retained
-  source versions, with syntax-health rules.
+  source versions, with what the syntax check says of them.
 slot: orientation
 order: 30
 attaches: [command_mutation, restore_version]
 hosts: [coordinator, worker]
 ---
-Under normal syntax enforcement for supported languages (other files are not checked): a new file must parse; a file that parsed must still parse; a file that already had syntax faults must come out with its faults covering less of the file, or the same amount with fewer of them; a worker's result is promoted only when every file of a supported language that it would merge parses.
+A change is made whether or not its syntax is right. Where the host has a parser for the language and that parser cannot read a changed file, the result of the call names the places, and says which are new.
 
 {% if profile_command_mutation != false %}- Inspect the relevant source before editing. Use quoted here-documents or `printf` redirects for new files; `sed -i 's/OLD/NEW/' FILE`, `awk`{% if has_git %}, `patch` or `git apply`{% else %} or `patch`{% endif %} for existing content. On a conflict, inspect current state before retrying.
 {% endif %}{% if profile_has_restore_version %}- `restore_version` restores a retained ledger version or removes a newly authored file; prefer it to hand-reverting.

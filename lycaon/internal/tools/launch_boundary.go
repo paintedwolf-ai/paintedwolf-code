@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"sync"
@@ -14,8 +15,13 @@ import (
 // steps share it, so an answer about a wider one holds for the steps that
 // follow.
 type reviewedLaunch struct {
+	turn     questionTurn
 	mu       sync.Mutex
 	boundary confine.Request
+}
+
+func newReviewedLaunch(boundary confine.Request) *reviewedLaunch {
+	return &reviewedLaunch{turn: newQuestionTurn(), boundary: boundary}
 }
 
 // exceeds returns what launch may reach beyond the answers: nothing for the
@@ -111,23 +117,33 @@ func (tc ToolContext) answeredPaths() []pathgrant.Path {
 	return append(slices.Clone(tc.Files.AnsweredPaths), tc.Files.ApprovedFileAccess...)
 }
 
-// LaunchChanges returns what req may reach beyond what the person has answered
-// for this call. It is empty for a call without an execution approval.
-func (tc ToolContext) LaunchChanges(req confine.Request) []hitl.LaunchChange {
+// ReviewLaunch runs ask when req may reach more than the person has answered
+// for. ask returns the boundary that the person allowed, which then holds for
+// the other steps of the call. Steps that run together compare again after each
+// other's answer. Nothing is asked for a call without an execution approval.
+func (tc ToolContext) ReviewLaunch(ctx context.Context, req confine.Request, ask func([]hitl.LaunchChange) (confine.Request, error)) error {
 	if !tc.HasExecutionApproval() {
 		return nil
 	}
-	return tc.Execution.executionPermit.launch.exceeds(req, tc.answeredPaths())
-}
-
-// AcceptLaunch records that a person has answered for req. It holds for the
-// other steps of the call.
-func (tc ToolContext) AcceptLaunch(req confine.Request) {
-	if !tc.HasExecutionApproval() {
-		return
-	}
 	launch := tc.Execution.executionPermit.launch
+	if len(launch.exceeds(req, tc.answeredPaths())) == 0 {
+		return nil
+	}
+	release, err := launch.turn.take(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	changes := launch.exceeds(req, tc.answeredPaths())
+	if len(changes) == 0 {
+		return nil
+	}
+	allowed, err := ask(changes)
+	if err != nil {
+		return err
+	}
 	launch.mu.Lock()
 	defer launch.mu.Unlock()
-	launch.boundary = req
+	launch.boundary = allowed
+	return nil
 }

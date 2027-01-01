@@ -2,15 +2,12 @@ package oarcopy
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // PublishInvocationRecovery binds remedies to actual tool identity and arguments.
 func PublishInvocationRecovery(facts map[string]any, tool string, args map[string]any, snapshot *toolcontract.ToolCapabilitySnapshot) {
-	facts["paintedwolf.command_surface"] = tool == toolcontract.ToolCommand
-	facts["paintedwolf.syntax_override_commands"] = strings.Join(syntaxOverrideCommands(tool), "`, `")
 	PublishArgumentSchemaMatch(facts, tool)
 	contract, known := toolcontract.Lookup(tool)
 	if snapshot != nil {

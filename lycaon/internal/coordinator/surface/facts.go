@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/executionmode"
 	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -98,7 +99,7 @@ func DirectWorkReturns(
 	if err != nil {
 		return false
 	}
-	return SurfaceAdmitsProductWrites(ev.SurfaceID)
+	return toolcontract.SurfaceAdmitsProductWrites(ev.SurfaceID)
 }
 
 func computeSurfaceFactsWithOpts(

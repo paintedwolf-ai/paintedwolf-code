@@ -18,7 +18,7 @@ func TestSwiftOptionalBindingActionSelection(t *testing.T) {
 	}{
 		{name: "if-let", source: "if let x = y {\n}\n", wantIf: 1, wantBinding: 1},
 		{name: "if-var", source: "if var x = y {\n}\n", wantIf: 1, wantBinding: 1},
-		{name: "trailing-closure", source: "let value = transform(y) { item in item }\n", wantBinding: 1, wantLambda: 1, wantCallSuffix: 2},
+		{name: "trailing-closure", source: "let value = transform(y) { item in item }\n", wantBinding: 1, wantLambda: 1, wantCallSuffix: 1},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

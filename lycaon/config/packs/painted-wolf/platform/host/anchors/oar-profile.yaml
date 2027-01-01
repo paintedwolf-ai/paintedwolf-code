@@ -137,11 +137,6 @@ host_facts:
    type: string
  - name: paintedwolf.command_form
    type: string
- - name: paintedwolf.syntax_override_commands
-   type: string
-   observation: Catalog command forms accepting a scoped syntax override reason.
- - name: paintedwolf.command_surface
-   type: bool
  - name: paintedwolf.response_tools_callable
    type: bool
    observation: True when terminal-empty recovery may request an offered native tool on the frozen request.
@@ -154,6 +149,12 @@ host_facts:
    type: bool
  - name: paintedwolf.mid_turn_citation_attempted
    type: bool
+ - name: paintedwolf.mid_turn_dispatch_observed
+   type: bool
+   observation: True when the handles a refused wait names include a worker dispatch.
+ - name: paintedwolf.mid_turn_repair_moot
+   type: bool
+   observation: True when directives corrected a kept answer that the calls beside them retired.
  - name: paintedwolf.mid_turn_evidence_unreadable
    type: bool
  - name: paintedwolf.last_assistant
@@ -644,8 +645,9 @@ host_facts:
  - name: paintedwolf.ssh_client_is_native_git
    type: bool
    observation: True when the failing SSH stage ran through native Git rather than external ssh.
- - name: paintedwolf.syntax_check_overridden
+ - name: paintedwolf.syntax_check_reported
    type: bool
+   observation: The call changed a file in which the syntax check found something to name, or a file that it could not check.
  - name: paintedwolf.edit_unmatched
    type: bool
    observation: An edit in the call found no match for the text it searched for.
@@ -1100,9 +1102,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.tool_discovery_has_more
    type: bool
-   diagnostic: true
- - name: paintedwolf.syntax_override_reason
-   type: string
    diagnostic: true
  - name: paintedwolf.read_worker_with_base
    type: bool
@@ -2096,8 +2095,6 @@ host_facts:
    type: bool
  - name: paintedwolf.command_git_config_reachable
    type: bool
- - name: paintedwolf.command_tee_reachable
-   type: bool
  - name: paintedwolf.command_sed_reachable
    type: bool
  - name: paintedwolf.command_grep_reachable
@@ -2167,12 +2164,6 @@ host_facts:
    type: int
    diagnostic: true
  - name: paintedwolf.content_conflict_count
-   type: int
-   diagnostic: true
- - name: paintedwolf.unhealthy_count
-   type: int
-   diagnostic: true
- - name: paintedwolf.unhealthy_in_scope_count
    type: int
    diagnostic: true
  - name: paintedwolf.content_type
@@ -2504,57 +2495,6 @@ host_facts:
  - name: paintedwolf.page_key
    type: string
    diagnostic: true
- - name: paintedwolf.mutation_new_path
-   type: bool
-   diagnostic: true
- - name: paintedwolf.parse_timed_out
-   type: bool
-   diagnostic: true
- - name: paintedwolf.parse_canceled
-   type: bool
-   diagnostic: true
- - name: paintedwolf.parse_syntax_error
-   type: bool
-   diagnostic: true
- - name: paintedwolf.parse_reason
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_language
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_phase
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_timeout_ms
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_elapsed_ms
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_source_bytes
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_reached_bytes
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_failure
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_config
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_errors
-   type: list<string>
-   diagnostic: true
- - name: paintedwolf.python_indent_lines
-   type: list<string>
-   diagnostic: true
- - name: paintedwolf.syntax_diagnostics_truncated
-   type: bool
-   diagnostic: true
- - name: paintedwolf.parse_error
-   type: string
-   diagnostic: true
  - name: paintedwolf.path
    type: string
    diagnostic: true
@@ -2607,6 +2547,50 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.paths
    type: list<string>
+   diagnostic: true
+ - name: paintedwolf.syntax_found
+   type: list<string>
+   observation: Changed files that the syntax check could not read completely.
+   diagnostic: true
+ - name: paintedwolf.syntax_new
+   type: list<string>
+   observation: Places the syntax check could not read that the change brought in, with their lines.
+   diagnostic: true
+ - name: paintedwolf.syntax_earlier
+   type: list<string>
+   observation: Places the syntax check could not read before the change either, in or beside the changed lines.
+   diagnostic: true
+ - name: paintedwolf.syntax_age_unknown
+   type: list<string>
+   observation: Places the syntax check could not read, where the earlier text has no reading to compare with.
+   diagnostic: true
+ - name: paintedwolf.syntax_expected
+   type: list<string>
+   observation: Places with the part that the syntax check expected there.
+   diagnostic: true
+ - name: paintedwolf.syntax_more
+   type: list<string>
+   observation: Files with more such places than are named.
+   diagnostic: true
+ - name: paintedwolf.syntax_unchecked_time
+   type: list<string>
+   observation: Changed files whose syntax check ran out of time.
+   diagnostic: true
+ - name: paintedwolf.syntax_unchecked_limit
+   type: list<string>
+   observation: Changed files whose syntax check reached a limit on size, depth or memory.
+   diagnostic: true
+ - name: paintedwolf.syntax_unchecked_stopped
+   type: list<string>
+   observation: Changed files whose syntax check ended with the call.
+   diagnostic: true
+ - name: paintedwolf.syntax_unchecked_failed
+   type: list<string>
+   observation: Changed files on which the syntax check itself failed.
+   diagnostic: true
+ - name: paintedwolf.syntax_files_left_out
+   type: int
+   observation: Number of changed files with places the syntax check could not read that are not named.
    diagnostic: true
  - name: paintedwolf.searched_all
    type: list<string>
@@ -2835,6 +2819,12 @@ host_facts:
    type: bool
    diagnostic: true
  - name: paintedwolf.worker_result_unreadable
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.worker_round_unreadable
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.worker_cancels_round
    type: bool
    diagnostic: true
  - name: paintedwolf.worker_takes_instructions

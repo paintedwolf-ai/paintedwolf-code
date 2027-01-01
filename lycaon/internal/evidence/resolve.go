@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -209,6 +210,7 @@ func matchedHandleForPath(ev Ledger, path string, line int, excerpt string, hand
 			matches = append(matches, handle)
 		}
 	}
+	matches = slices.DeleteFunc(slices.Clone(matches), func(handle string) bool { return reobserved(ev, handle, matches) })
 	if len(matches) == 0 {
 		return "", false
 	}
@@ -244,6 +246,25 @@ func matchedHandleForPath(ev Ledger, path string, line int, excerpt string, hand
 		return newestWithBytes, false
 	}
 	return matches[0], false
+}
+
+// reobserved reports whether the session that made handle's record later observed the
+// same lines in a newer revision of the same file. A citation then means the newer one.
+// Another session may have read its own copy, so its records still compete.
+func reobserved(ev Ledger, handle string, matches []string) bool {
+	old := ev.Handles[handle].SourceDelivery
+	if old == nil || old.Source.SourceID == "" {
+		return false
+	}
+	session := strings.TrimSuffix(handle, terminalHandle(handle))
+	kind, ordinal := ParseHandleOrdinal(handle)
+	return slices.ContainsFunc(matches, func(other string) bool {
+		newer := ev.Handles[other].SourceDelivery
+		otherKind, otherOrdinal := ParseHandleOrdinal(other)
+		return newer != nil && otherKind == kind && otherOrdinal > ordinal &&
+			strings.TrimSuffix(other, terminalHandle(other)) == session &&
+			newer.Source.SourceID == old.Source.SourceID && newer.Source.Revision != old.Source.Revision
+	})
 }
 
 func excerptMatchesOtherPath(ev Ledger, citedPath string, line int, excerpt string) bool {

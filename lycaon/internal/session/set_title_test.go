@@ -10,9 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -150,29 +148,6 @@ func TestSetTitleWinsRaceVsIfUnset(t *testing.T) {
 	testutil.FailErr(t, "get", err)
 	if got.Title != "User wins" {
 		t.Fatalf("title = %q", got.Title)
-	}
-}
-
-func TestSyntaxOverrideFeedbackRecordsExplicitChoice(t *testing.T) {
-	mgr := newPostToolGuidanceManager(t)
-	sess := &api.Session{ID: "sess-syntax-override"}
-	data := map[string]any{
-		"path": "a.swift", "paths": []string{"a.swift"},
-		"syntax_override_reason": "the language compiler accepts this file",
-	}
-	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.SyntaxCheckOverridden, data, &api.FeedbackSubject{Kind: "path", ID: "a.swift"})
-	raised = raised.WithFeedback(policycode.SyntaxCheckOverridden, map[string]any{
-		"paths": []string{"b.swift"}, "syntax_override_reason": data["syntax_override_reason"],
-	}, &api.FeedbackSubject{Kind: "path", ID: "b.swift"})
-	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "write", map[string]any{"path": "a.swift"}, "write completed", 1, raised)
-	out += facts.HostNote
-	for _, want := range []string{"write completed", "Code: SYNTAX_CHECK_OVERRIDDEN", "a.swift", "b.swift", "the language compiler accepts this file"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("override feedback missing %q: %s", want, out)
-		}
-	}
-	if !facts.HasCode(policycode.SyntaxCheckOverridden) {
-		t.Fatalf("override code missing: %+v", facts)
 	}
 }
 
