@@ -93,14 +93,23 @@ func TestAChangeKeepsColumnsItCannotRead(t *testing.T) {
 			if content, stored := read(id, column.name); content != "after" || stored != unreadable {
 				t.Fatalf("row = %q, %q; want the change beside the stored text", content, stored)
 			}
-			if column.updatable {
-				_, _, err = s.Transcript.ChangeMessage(ctx, chat.ID, id, func(m *api.Message) (bool, error) {
-					m.Content = "replaced"
-					fill(reflect.ValueOf(column.field(m)).Elem(), 0)
-					return true, nil
-				})
+			replace := func(m *api.Message) (bool, error) {
+				m.Content = "replaced"
+				fill(reflect.ValueOf(column.field(m)).Elem(), 0)
+				return true, nil
+			}
+			refused := func(err error) {
+				t.Helper()
 				if content, stored := read(id, column.name); !errors.Is(err, ErrMessageColumnUnreadable) || content != "after" || stored != unreadable {
 					t.Fatalf("replacement = %v, row %q, %q; want it refused and the row unchanged", err, content, stored)
+				}
+			}
+			if column.updatable {
+				_, _, err = s.Transcript.ChangeMessage(ctx, chat.ID, id, replace)
+				refused(err)
+				if column.name != hostSecretRedactionColumn {
+					_, _, err = s.Transcript.RescreenMessage(ctx, chat.ID, id, replace)
+					refused(err)
 				}
 			}
 
@@ -113,6 +122,10 @@ func TestAChangeKeepsColumnsItCannotRead(t *testing.T) {
 			testutil.FailErr(t, "rescreen", err)
 			if content, stored := read(id, column.name); content != "screened" || column.updatable && strings.Contains(stored, secret) {
 				t.Fatalf("row after screening = %q, %q", content, stored)
+			}
+			if column.name == hostSecretRedactionColumn {
+				_, _, err = s.Transcript.RescreenMessage(ctx, chat.ID, id, replace)
+				testutil.FailErr(t, "record what was withheld", err)
 			}
 		})
 	}
