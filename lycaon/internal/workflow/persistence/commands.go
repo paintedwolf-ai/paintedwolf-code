@@ -219,7 +219,7 @@ func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun
 	if target == nil {
 		return nil, fmt.Errorf("target workflow run required")
 	}
-	payload := runstate.CancelCommandPayload{Reason: reason, Boundary: true}
+	payload := runstate.CancelCommandPayload{Reason: exit.Reason, Boundary: true}
 	digest, err := runstate.CommandDigest("cancel", payload)
 	if err != nil {
 		return nil, err
@@ -295,7 +295,7 @@ func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun
 	if canceledTarget.ID == "" {
 		canceledTarget = *target
 		canceledTarget.Status = api.WorkflowRunStatusCanceled
-		canceledTarget.PauseReason = reason
+		canceledTarget.PauseReason = exit.Reason
 		canceledTarget.CompletedAt = &now
 		canceledTarget.UpdatedAt = now
 		canceledTarget.Revision++
