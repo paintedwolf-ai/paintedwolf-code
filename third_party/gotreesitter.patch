@@ -39395,7 +39395,7 @@ index 66901c868f772ee49982e318308ab6201669fe15..92b534e72376c941df030374f132218b
 +	}
  }
 diff --git a/lexer.go b/lexer.go
-index 0701d5c0d4f6ef8a6b334936b8bc6fcf6100bbb0..4ba1cb8f718dd2a510e6291e8661879216935135 100644
+index 0701d5c0d4f6ef8a6b334936b8bc6fcf6100bbb0..e9562d06602b221601f40ce52f7c38f6760ae0b7 100644
 --- a/lexer.go
 +++ b/lexer.go
 @@ -101,6 +101,53 @@ type Lexer struct {
@@ -39452,7 +39452,7 @@ index 0701d5c0d4f6ef8a6b334936b8bc6fcf6100bbb0..4ba1cb8f718dd2a510e6291e86618792
  }
  
  // NewLexer creates a new Lexer that will tokenize source using the given
-@@ -145,10 +192,18 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
+@@ -145,10 +192,20 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
  	callStartPos, callStartRow, callStartCol := l.pos, l.row, l.col
  	callStartRangeIdx := l.includedRangeIdx
  	skippedPrefix := false
@@ -39463,16 +39463,18 @@ index 0701d5c0d4f6ef8a6b334936b8bc6fcf6100bbb0..4ba1cb8f718dd2a510e6291e86618792
  	for {
  		// EOF check.
 -		if l.atLogicalEOF() {
-+		if l.atLogicalEOF() || l.work.stopped() {
++		if atEnd := l.atLogicalEOF(); atEnd || l.work.stopped() {
  			lookaheadEndByte = maxUint32(lookaheadEndByte, l.lookaheadEndByteAt(l.pos, false))
-+			if tok, ok := l.emptyTokenAtEOF(startState); ok {
-+				tok.lexerLookaheadEndByte = lookaheadEndByte
-+				return tok
++			if atEnd {
++				if tok, ok := l.emptyTokenAtEOF(startState); ok {
++					tok.lexerLookaheadEndByte = lookaheadEndByte
++					return tok
++				}
 +			}
  			return Token{
  				StartByte:             uint32(l.pos),
  				EndByte:               uint32(l.pos),
-@@ -162,7 +217,7 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
+@@ -162,7 +219,7 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
  		tokenStartRow := l.row
  		tokenStartCol := l.col
  
@@ -39481,7 +39483,7 @@ index 0701d5c0d4f6ef8a6b334936b8bc6fcf6100bbb0..4ba1cb8f718dd2a510e6291e86618792
  		lookaheadEndByte = maxUint32(lookaheadEndByte, tok.lexerLookaheadEndByte)
  		if ok {
  			if tok.Symbol == 0 {
-@@ -197,7 +252,7 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
+@@ -197,7 +254,7 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
  			l.includedRangeIdx = callStartRangeIdx
  			return l.nextWithFrontier(l.errorRunLexState, true, lookaheadEndByte)
  		}
@@ -39490,7 +39492,7 @@ index 0701d5c0d4f6ef8a6b334936b8bc6fcf6100bbb0..4ba1cb8f718dd2a510e6291e86618792
  			return l.errorRunToken(&lookaheadEndByte)
  		}
  		// No accepting state was found. Skip one rune as error recovery.
-@@ -205,6 +260,21 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
+@@ -205,6 +262,21 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
  	}
  }
  
@@ -39512,7 +39514,7 @@ index 0701d5c0d4f6ef8a6b334936b8bc6fcf6100bbb0..4ba1cb8f718dd2a510e6291e86618792
  func (l *Lexer) skipLeadingBOM() {
  	if l == nil || l.pos != 0 || !bytes.HasPrefix(l.source, utf8BOM) {
  		return
-@@ -215,10 +285,10 @@ func (l *Lexer) skipLeadingBOM() {
+@@ -215,10 +287,10 @@ func (l *Lexer) skipLeadingBOM() {
  
  // canLexAt reports whether the DFA can lex a token (or whitespace skip)
  // starting at the given position, without moving the lexer.
@@ -39525,7 +39527,7 @@ index 0701d5c0d4f6ef8a6b334936b8bc6fcf6100bbb0..4ba1cb8f718dd2a510e6291e86618792
  	if frontier != nil {
  		*frontier = maxUint32(*frontier, tok.lexerLookaheadEndByte)
  	}
-@@ -258,8 +328,12 @@ func (l *Lexer) errorRunToken(frontier *uint32) Token {
+@@ -258,8 +330,12 @@ func (l *Lexer) errorRunToken(frontier *uint32) Token {
  	startPos, startRow, startCol := l.pos, l.row, l.col
  
  	l.skipOneRune()
@@ -39540,7 +39542,7 @@ index 0701d5c0d4f6ef8a6b334936b8bc6fcf6100bbb0..4ba1cb8f718dd2a510e6291e86618792
  			break
  		}
  		l.skipOneRune()
-@@ -282,13 +356,18 @@ func (l *Lexer) errorRunToken(frontier *uint32) Token {
+@@ -282,13 +358,18 @@ func (l *Lexer) errorRunToken(frontier *uint32) Token {
  // a token and true if an accepting state was reached, or false if not.
  // On a skip (whitespace) match, it returns a zero-Symbol token and true.
  func (l *Lexer) scan(startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
@@ -39562,7 +39564,7 @@ index 0701d5c0d4f6ef8a6b334936b8bc6fcf6100bbb0..4ba1cb8f718dd2a510e6291e86618792
  	// work-count-assembly: raw main-lexer invocation seam
  	workCountRecordRawMainLexerInvocation()
  	curState := int32(startState)
-@@ -303,6 +382,9 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
+@@ -303,6 +384,9 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
  	tokenStartRow := startRow
  	tokenStartCol := startCol
  	skippedPrefix := false
@@ -39572,7 +39574,7 @@ index 0701d5c0d4f6ef8a6b334936b8bc6fcf6100bbb0..4ba1cb8f718dd2a510e6291e86618792
  
  	// Track the last accepting state.
  	acceptPos := -1
-@@ -321,6 +403,17 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
+@@ -321,6 +405,17 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
  		if curState < 0 || int(curState) >= len(l.states) {
  			break
  		}
@@ -39590,7 +39592,7 @@ index 0701d5c0d4f6ef8a6b334936b8bc6fcf6100bbb0..4ba1cb8f718dd2a510e6291e86618792
  		st := &l.states[int(curState)]
  
  		if st.AcceptToken > 0 || st.Skip {
-@@ -346,6 +439,9 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
+@@ -346,6 +441,9 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
  		}
  
  		if scanPos >= len(l.source) {
@@ -39600,7 +39602,7 @@ index 0701d5c0d4f6ef8a6b334936b8bc6fcf6100bbb0..4ba1cb8f718dd2a510e6291e86618792
  			if st.EOF >= 0 && eofHops <= len(l.states) {
  				curState = int32(st.EOF)
  				eofHops++
-@@ -389,6 +485,13 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
+@@ -389,6 +487,13 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
  			nextState = int32(st.Default)
  			skipTransition = false
  		}
@@ -39614,7 +39616,7 @@ index 0701d5c0d4f6ef8a6b334936b8bc6fcf6100bbb0..4ba1cb8f718dd2a510e6291e86618792
  		if nextState < 0 {
  			break
  		}
-@@ -440,6 +543,7 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
+@@ -440,6 +545,7 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
  		acceptSkip = true
  	}
  
