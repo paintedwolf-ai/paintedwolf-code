@@ -23,7 +23,7 @@ func writeTestProjectApprovalsAllowWrite(t *testing.T, dir string) {
 	if err := os.MkdirAll(overlay, 0o700); err != nil {
 		testutil.FailErr(t, "create directory", err)
 	}
-	body := "rules:\n  - category: tool\n    pattern: write\n    effect: allow\n  - category: tool\n    pattern: edit\n    effect: allow\n"
+	body := "rules:\n  - category: tool\n    pattern: write\n    effect: allow\n"
 	if err := os.WriteFile(filepath.Join(overlay, "approvals.yaml"), []byte(body), 0o600); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
