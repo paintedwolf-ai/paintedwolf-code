@@ -360,6 +360,7 @@ func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
 		{"git remove", "git rm first.txt second.txt", "second.txt", []string{"second.txt"}, "", ""},
 		{"git remove what is below", "git rm -r into two", "two/key.txt", []string{"two/key.txt"}, "", ""},
 		{"git remove a folder", "git rm -r two", "two", []string{"two"}, "", ""},
+		{"git restore a link", "git restore turned.txt", "turned.txt", []string{"turned.txt"}, "turned.txt", plainText},
 		{"link by its name", "cat alias.txt", "alias.txt", []string{"alias.txt"}, "", plainText},
 		{"link by its path", "cat ./alias.txt", "./alias.txt", []string{"alias.txt"}, "", plainText},
 		{"link by its full path", `cat "$PWD/alias.txt"`, "./alias.txt", []string{"alias.txt"}, "", plainText},
@@ -375,7 +376,10 @@ func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
 				s.link(t, links)
 				testutil.FailErr(t, "make the empty folders", errors.Join(os.MkdirAll(filepath.Join(s.dir, "empty/one"), 0o755), os.Mkdir(filepath.Join(s.dir, "empty/two"), 0o755)))
 				if strings.HasPrefix(tc.command, "git ") {
+					s.link(t, map[string]string{"turned.txt": "first.txt"})
 					gittest.InitCommit(t, s.dir, "start")
+					testutil.FailErr(t, "remove the link", os.Remove(filepath.Join(s.dir, "turned.txt")))
+					s.link(t, map[string]string{"turned.txt": "second.txt"})
 				}
 				c := ruledCall{s, func() error { return s.prompt(t.Context()) }}
 				before := s.entries(t)
