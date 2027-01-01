@@ -31,18 +31,19 @@ func (e *Approvals) awaitApproval(
 	tc := *tcPtr
 	action := hitl.ProposedAction{
 		Mutations: hitl.ActionMutations{
-			AgentPolicy: policyWriteTargets(confReq, tc.ActiveRootPath()),
+			AgentPolicy: agentPolicyTargets(confReq, tc.Invocation.Row, tc.ActiveRootPath()),
 		},
 		Invocation: hitl.ActionInvocation{
+			Row:                tc.Invocation.Row,
 			NativeInputs:       tc.Invocation.NativeInputs,
 			BoundStages:        toolcontract.CloneExecutionStages(tc.Invocation.NativeStages),
 			Tool:               tool,
 			ActionEntry:        tc.Invocation.ActionEntry,
 			Args:               args,
-			Files:              append(filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation), policyWritePaths(confReq)...),
+			Files:              append(invocationFiles(tool, args, tc.Invocation), policyWritePaths(confReq)...),
 			EntryFiles:         append(EntryApprovalFiles(tool, args, tc), policyWritePaths(confReq)...),
 			ResolvedFiles:      append(ResolvedApprovalFiles(tool, args, tc), policyWritePaths(confReq)...),
-			NativePathTargets:  nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation),
+			NativePathTargets:  invocationTargets(tool, args, tc.Invocation),
 			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 			ActionID:           tc.EffectActionID(),
 		},
@@ -147,6 +148,10 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 		}
 	}
 	title := fmt.Sprintf("Approve %s", tool)
+	presented := tool
+	if row := action.Invocation.Row; row != nil {
+		title, presented = row.Title, row.Title
+	}
 	if len(approvalMatches) > 0 && approvalMatches[0].Command != "" {
 		title = fmt.Sprintf("Approve command: %s", approvalMatches[0].Command)
 	}
@@ -171,7 +176,7 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 		Detection:              detection,
 		AIRationalePending:     rationaleComing,
 		AttachRationale:        rationaleComing,
-		Rationale:              toolapproval.AIRationaleAttachRequest{ToolContext: tc, Tool: tool, Args: args},
+		Rationale:              toolapproval.AIRationaleAttachRequest{ToolContext: tc, Tool: presented, Args: args},
 		GrantOffers:            offers,
 		SkipGrantOfferAutofill: true,
 		GrantDelta:             grantDelta,
