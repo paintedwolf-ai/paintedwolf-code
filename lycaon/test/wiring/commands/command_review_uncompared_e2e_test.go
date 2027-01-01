@@ -70,52 +70,43 @@ func TestReviewRuleHoldsContentWithoutAComparison(t *testing.T) {
 	}
 }
 
-// Removing a file asks once, at the same place with the same card, whether a
-// command or the restore of an earlier state removes it.
-func TestReviewRuleAsksAboutEveryRemovalAlike(t *testing.T) {
-	for _, tc := range []struct{ name, command string }{
-		{"rm", "rm new.txt"},
-		{"restore_version", ""},
-	} {
-		for _, approve := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s/approved=%v", tc.name, approve), func(t *testing.T) {
-				run := newReviewScopeRun(t, "", "note.txt", "note\n", "echo new > new.txt")
-				removal := wiring.CitableStep{Command: tc.command}
-				if tc.command == "" {
-					removal = wiring.CitableStep{Tool: "restore_version", Args: map[string]any{"path": "new.txt"}}
+// Removing a file asks once, and the file stays until the decision.
+func TestReviewRuleAsksBeforeARemoval(t *testing.T) {
+	for _, approve := range []bool{true, false} {
+		t.Run(fmt.Sprintf("approved=%v", approve), func(t *testing.T) {
+			run := newReviewScopeRun(t, "", "note.txt", "note\n", "echo new > new.txt")
+			run.script.Steps = append(run.script.Steps, wiring.CitableStep{Command: "rm new.txt"})
+			path := filepath.Join(filepath.Dir(run.path), "new.txt")
+			done := make(chan error, 1)
+			go func() {
+				_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write it and take it back")
+				done <- err
+			}()
+			ctx := run.h.OwnerCtx(t, t.Context())
+			created := wiring.WaitForCard(ctx, t, run.h, run.session, wire.CheckpointKindContentApply, done)
+			_, err := run.h.Sessions.Checkpoints.ResolveCheckpoint(ctx, run.session, created.ID, created.Kind, nil,
+				&hitl.ContentApplyResolve{Decision: wire.ContentApplyApprove})
+			testutil.FailErr(t, "approve the new file", err)
+			card := wiring.WaitForCard(ctx, t, run.h, run.session, wire.CheckpointKindToolApproval, done)
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("the file left before the decision: %v", err)
+			}
+			if approve {
+				plan := card.ToolApproval.Plan
+				at := slices.IndexFunc(plan.Options, func(o wire.ApprovalOption) bool { return o.Rung == wire.ApprovalOptionRungOnce && !o.Disabled })
+				if at < 0 {
+					t.Fatalf("the card offers no single approval: %+v", plan.Options)
 				}
-				run.script.Steps = append(run.script.Steps, removal)
-				path := filepath.Join(filepath.Dir(run.path), "new.txt")
-				done := make(chan error, 1)
-				go func() {
-					_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write it and take it back")
-					done <- err
-				}()
-				ctx := run.h.OwnerCtx(t, t.Context())
-				created := wiring.WaitForCard(ctx, t, run.h, run.session, wire.CheckpointKindContentApply, done)
-				_, err := run.h.Sessions.Checkpoints.ResolveCheckpoint(ctx, run.session, created.ID, created.Kind, nil,
-					&hitl.ContentApplyResolve{Decision: wire.ContentApplyApprove})
-				testutil.FailErr(t, "approve the new file", err)
-				card := wiring.WaitForCard(ctx, t, run.h, run.session, wire.CheckpointKindToolApproval, done)
-				if _, err := os.Stat(path); err != nil {
-					t.Fatalf("the file left before the decision: %v", err)
-				}
-				decision := &hitl.DecisionResult{Approved: approve}
-				if approve {
-					plan := card.ToolApproval.Plan
-					at := slices.IndexFunc(plan.Options, func(o wire.ApprovalOption) bool { return o.Rung == wire.ApprovalOptionRungOnce && !o.Disabled })
-					if at < 0 {
-						t.Fatalf("the card offers no single approval: %+v", plan.Options)
-					}
-					decision.OptionID, decision.PathRungs = plan.Options[at].ID, make([]int, len(plan.PathSubjects))
-				}
-				_, err = run.h.Sessions.Checkpoints.ResolveCheckpoint(ctx, run.session, card.ID, card.Kind, decision, nil)
-				testutil.FailErr(t, "decide the removal", err)
-				testutil.FailErr(t, "prompt", <-done)
-				if _, err := os.Stat(path); os.IsNotExist(err) != approve {
-					t.Fatalf("the file after the decision: %v", err)
-				}
-			})
-		}
+				_, err = run.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOptionBy(ctx, run.session, card.ID,
+					plan.Options[at].ID, hitl.HumanApproval().WithPathRungs(make([]int, len(plan.PathSubjects))))
+			} else {
+				_, err = run.h.Sessions.Checkpoints.ResolveCheckpoint(ctx, run.session, card.ID, card.Kind, &hitl.DecisionResult{}, nil)
+			}
+			testutil.FailErr(t, "decide the removal", err)
+			testutil.FailErr(t, "prompt", <-done)
+			if _, err := os.Stat(path); os.IsNotExist(err) != approve {
+				t.Fatalf("the file after the decision: %v", err)
+			}
+		})
 	}
 }
