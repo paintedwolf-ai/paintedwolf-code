@@ -229,12 +229,12 @@ func TestObserveAcceptedAgentEditsWEAOwningReadWitnessAndDisabledZeroAlloc(t *te
 	if f, ok := findBy("op-rebase-with-read", cmddiag.RuleWEAEditWrongAuthor); !ok || f.Disposition != cmddiag.DispositionIncomplete {
 		t.Fatalf("missing sourceledger version witness must emit incomplete (never self-confirm), got %+v", f)
 	}
-	for _, operation := range []string{"op-partial-read", "op-program"} {
-		if f, ok := findBy(operation, cmddiag.RuleWEAEditStaleReadBasis); ok {
-			t.Fatalf("%s was made from what its author saw, got %+v", operation, f)
-		}
+	if f, ok := findBy("op-program", cmddiag.RuleWEAEditStaleReadBasis); ok {
+		t.Fatalf("a program's edit was made from the version it opened, got %+v", f)
 	}
-	if f, ok := findBy("op-other-revision", cmddiag.RuleWEAEditStaleReadBasis); !ok || f.Disposition != cmddiag.DispositionContradiction {
-		t.Fatalf("an edit from a version nobody read must emit contradiction, got %+v", f)
+	for _, operation := range []string{"op-partial-read", "op-other-revision"} {
+		if f, ok := findBy(operation, cmddiag.RuleWEAEditStaleReadBasis); !ok || f.Disposition != cmddiag.DispositionContradiction {
+			t.Fatalf("%s replaced text its author had not read whole, got %+v", operation, f)
+		}
 	}
 }

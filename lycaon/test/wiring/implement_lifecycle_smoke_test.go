@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -63,17 +62,15 @@ func newImplementLifecycleMock(state *implementLifecycleState) *llmtest.KickDriv
 	}
 	return llmtest.NewKickDrivenMock(llmtest.KickDrivenConfig{
 		Fallback: func(ctx context.Context, snap llmtest.Snapshot) modelcall.Completion {
-			if snap.KickID == "" && state.stage.Load() >= 1 {
-				switch {
-				case strings.Contains(snap.LastUserMessage, "Resolve the TODO marker."):
-					return modelcall.Completion{Content: MockWorkerCompletionJSON(
-						"complete", "Resolved TODO in main.go.", []string{"TODO marker removed"},
-					)}
-				case strings.Contains(snap.LastUserMessage, "Build a stub main.go with a TODO marker."):
+			if snap.Worker {
+				if state.stage.Load() < 2 {
 					return modelcall.Completion{Content: MockWorkerCompletionJSON(
 						"partial", "Built main.go with TODO marker.", []string{"stub main.go with TODO marker"},
 					)}
 				}
+				return modelcall.Completion{Content: MockWorkerCompletionJSON(
+					"complete", "Resolved TODO in main.go.", []string{"TODO marker removed"},
+				)}
 			}
 			return coordinator(ctx, snap)
 		},

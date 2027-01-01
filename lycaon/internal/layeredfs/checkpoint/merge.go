@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 // ConflictKind classifies a promotion conflict requiring manual or policy resolution.
@@ -94,6 +95,10 @@ func MergeLines(base, target, worker []byte) ([]byte, []ConflictSection, bool) {
 	if bytes.Equal(base, worker) || bytes.Equal(target, worker) {
 		return append([]byte(nil), target...), nil, true
 	}
+	// Lines of two different changes cannot be joined in a file that has none.
+	if isBinary(base) || isBinary(target) || isBinary(worker) {
+		return nil, nil, false
+	}
 	bLines := splitLinesKeepTerm(string(base))
 	tLines := splitLinesKeepTerm(string(target))
 	wLines := splitLinesKeepTerm(string(worker))
@@ -102,6 +107,10 @@ func MergeLines(base, target, worker []byte) ([]byte, []ConflictSection, bool) {
 	wEdits := diffLines(bLines, wLines)
 	settleSharedEdits(tEdits, wEdits)
 	return combineLineEdits(bLines, tEdits, wEdits)
+}
+
+func isBinary(body []byte) bool {
+	return textfile.Classify(body).Class == textfile.Binary
 }
 
 func combineLineEdits(base []string, tEdits, wEdits []lineEdit) ([]byte, []ConflictSection, bool) {

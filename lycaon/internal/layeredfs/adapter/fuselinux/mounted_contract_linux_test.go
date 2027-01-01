@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/fuselinux"
 	"github.com/lycaon/lycaon/internal/testutil/mappedfile"
 	"golang.org/x/sys/unix"
@@ -49,7 +48,6 @@ func prepareMountedView(t *testing.T, cfg fuselinux.Config, viewID string, seed 
 	}
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: viewID, BackingDir: v.backing, RuntimeDir: v.runtimeDir,
-		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: v.trunk, IsPrimary: true}},
 	})
 	if err != nil {
@@ -245,14 +243,11 @@ func TestInaccessibleDirtyFileDoesNotWedgeCheckpointAndIsFlushed(t *testing.T) {
 	if err := os.Chmod(path, 0o000); err != nil {
 		t.Fatalf("chmod: %v", err)
 	}
-	rec, release, err := v.adp.CheckpointBarrier(t.Context(), v.viewID)
+	_, release, err := v.adp.CheckpointBarrier(t.Context(), v.viewID)
 	if err != nil {
 		t.Fatalf("barrier on a mode-000 dirty file: %v", err)
 	}
 	defer func() { _ = release() }()
-	if !rec.DirtyDataFlushed {
-		t.Fatalf("receipt: %+v", rec)
-	}
 	got, err := v.core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "mapped"})
 	if err != nil || string(got) != string(want) {
 		t.Fatalf("mapped bytes after barrier = %q err=%v", got, err)
