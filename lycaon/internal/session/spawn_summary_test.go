@@ -3,13 +3,22 @@ package session_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -578,5 +587,120 @@ func recoverStoredWorkerSummary(t *testing.T, result api.WorkerResult, checked b
 	}
 	if len(current.reads) != 0 {
 		t.Fatalf("read current settings for a historical gap: %v", current.reads)
+	}
+}
+
+// windowedClient refuses every request that is larger than its window.
+type windowedClient struct {
+	modelcall.LLMClient
+	window   int
+	unnamed  bool
+	refused  int
+	accepted [][]api.Message
+}
+
+func (c *windowedClient) admit(req modelcall.CompletionRequest) error {
+	if used := modelcall.EstimateRequestInput(req); used > c.window {
+		c.refused++
+		if c.unnamed {
+			return &failure.ProviderContextTooSmallError{}
+		}
+		return &failure.ProviderContextTooSmallError{PromptTokens: used, MaxContext: c.window}
+	}
+	c.accepted = append(c.accepted, slices.Clone(req.Messages))
+	return nil
+}
+
+func (c *windowedClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	if err := c.admit(req); err != nil {
+		return nil, err
+	}
+	return c.LLMClient.Complete(ctx, req)
+}
+
+func (c *windowedClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	if err := c.admit(req); err != nil {
+		return nil, err
+	}
+	return c.LLMClient.Stream(ctx, req)
+}
+
+// A report that no file holds and that is larger than the model goes out
+// shortened, the same way in each request, and its card keeps all of it.
+func TestAReportLargerThanTheModelDoesNotStopTheChat(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		known        int
+		unnamed      bool
+		wantRefusals int
+	}{
+		{name: "the host knows the window", known: 60_000},
+		{name: "the provider names a smaller window", known: 400_000, wantRefusals: 1},
+		{name: "the provider names no window", known: 400_000, unnamed: true, wantRefusals: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &windowedClient{window: 60_000, unnamed: tc.unnamed, LLMClient: llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "Noted."}}})}
+			store := storetest.New(t, testdbseed.DefaultProjectID)
+			mgr := session.NewHost(store, session.Models{Client: client, Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+			wirePromptTestManager(t, mgr)
+			mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()}))
+			mgr.SetOARPipeline(sessionTestOARPipeline(t), oar.NewRenderer(nil, nil))
+			cfg := compaction.DefaultCompactionConfig()
+			cfg.WindowSource, cfg.ModelContextWindow = compaction.WindowSourceExplicit, tc.known
+			cfg.MaxLiveBudgetTokens = tc.known
+			mgr.Runner.History.SetCompactor(compaction.NewSimpleCompactor(cfg, nil))
+			blocked := filepath.Join(t.TempDir(), "a-file")
+			testutil.FailErr(t, "block the folder for kept reports", os.WriteFile(blocked, nil, 0o600))
+			parent, err := store.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create chat", err)
+			_, err = mgr.Submissions.Prompt(t.Context(), parent.ID, "Survey the sources")
+			testutil.FailErr(t, "open the chat", err)
+			child, err := store.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{AgentType: "web-researcher"})
+			testutil.FailErr(t, "create worker", err)
+			testdbseed.InsertWorkerJob(t, store.DB(), "job-1", child.ID)
+			mgr.SetDataDir(blocked)
+			_, err = mgr.Workers.Summaries.Append(t.Context(), parent.ID, workeroutcomes.SummaryInput{
+				Report: workercompletion.WorkerCompletionReport{Brief: strings.Repeat("An observation of the survey.\n", 12_000) + "END_MARKER", LegStatus: "complete"},
+				JobID:  "job-1", ChildSessionID: child.ID, AgentType: "web-researcher",
+			})
+			testutil.FailErr(t, "deliver the report", err)
+
+			isReport := func(msg api.Message) bool { return msg.WorkerSummary != nil }
+			var shown []string
+			for range 2 {
+				sess, err := store.Sessions.Get(t.Context(), parent.ID)
+				testutil.FailErr(t, "read chat", err)
+				history, err := store.Transcript.GetMessages(t.Context(), parent.ID)
+				testutil.FailErr(t, "read messages", err)
+				stored := slices.IndexFunc(history, isReport)
+				if stored < 0 || !strings.Contains(history[stored].ContentParts[len(history[stored].ContentParts)-1].Content, "END_MARKER") {
+					t.Fatal("the stored card lost part of the report")
+				}
+				before := len(client.accepted)
+				_, err = promptloop.NewPromptLoop(mgr.Coordinator.RuntimeDependencies().LoopDeps()).Run(t.Context(), promptloop.PromptRunInput{
+					SessionID: parent.ID, Session: sess, History: history, ProfileID: "coordinator", HostTurn: true,
+				})
+				testutil.FailErr(t, "run the turn on the report", err)
+				if len(client.accepted) == before {
+					t.Fatal("no request reached the model")
+				}
+				for _, request := range client.accepted[before:] {
+					at := slices.IndexFunc(request, isReport)
+					if at < 0 {
+						t.Fatal("the request lost the report")
+					}
+					shown = append(shown, request[at].Content)
+				}
+			}
+			if client.refused != tc.wantRefusals {
+				t.Errorf("%d requests were refused, want %d", client.refused, tc.wantRefusals)
+			}
+			if !strings.Contains(shown[0], "An observation of the survey.") || strings.Contains(shown[0], "END_MARKER") {
+				t.Errorf("the request does not show the start of the report alone: %.3000q", shown[0])
+			}
+			if len(slices.Compact(shown)) != 1 {
+				t.Error("later requests show the report differently")
+			}
+		})
 	}
 }

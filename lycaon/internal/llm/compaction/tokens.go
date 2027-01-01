@@ -129,7 +129,7 @@ func EstimateMessagesTokensWithVision(messages []ContextMessage, attachImages bo
 	windowStart := toolImageWindowStart(messages)
 	toolImages := 0
 	for _, m := range messages {
-		total += tokenest.EstimateDefault(m.Content)
+		total += estimateModelText(m)
 		if r := m.ModelReasoning; r != nil {
 			total += tokenest.EstimateDefault(r.Text)
 			for _, detail := range r.Details {
@@ -158,6 +158,19 @@ func EstimateMessagesTokensWithVision(messages []ContextMessage, attachImages bo
 				}
 			}
 		}
+	}
+	return total
+}
+
+// estimateModelText counts the text the model reads. A worker's row stores the
+// whole envelope, and its parts hold what the model is shown of it.
+func estimateModelText(m ContextMessage) int {
+	if m.WorkerSummary == nil || len(m.ContentParts) == 0 || m.RequestAssembly.ModelProjected {
+		return tokenest.EstimateDefault(m.Content)
+	}
+	total := 0
+	for _, part := range m.ContentParts {
+		total += tokenest.EstimateDefault(part.Content)
 	}
 	return total
 }

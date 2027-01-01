@@ -59,11 +59,13 @@ type Service struct {
 	dataDir           string
 	scratch           *scratch.Folders
 	calibration       scopedstore.LRU[tokenCalibration]
+	refusals          refusedSizes
 	synthesisAttempts scopedstore.LRU[synthesisSource]
 	enrichment        pendingEnrichment
 	cutoffs           cutoffTracker
 	continuity        continuityTracker
 	recordsReadable   func(context.Context, *api.Session) bool
+	reports           reportShortener
 }
 
 func New(sessionStore Sessions, transcriptStore Transcript, compactionStore Compaction, gate *lifecycle.State, workspace *sessionscope.Service, limits *limits.Service, router *llm.StaticModelRouter, recordsReadable func(context.Context, *api.Session) bool) *Service {
@@ -79,6 +81,7 @@ func (m *Service) SetScratch(folders *scratch.Folders) { m.scratch = folders }
 // ForgetSessionState releases calibration, cutoff, and attempt records after a reset or eviction.
 func (m *Service) ForgetSessionState(sessionID string) {
 	m.calibration.Delete(sessionID)
+	m.refusals.held.Delete(sessionID)
 	m.synthesisAttempts.Delete(sessionID)
 	m.enrichment.forget(sessionID)
 	m.cutoffs.forget(sessionID)

@@ -88,6 +88,20 @@ func Unwrap(text string) (string, bool) {
 	return body, true
 }
 
+// Reframe puts body into text's own frame, so its source, time and delimiters
+// stay as they were. Text without a frame is returned unchanged.
+func Reframe(text, body string) string {
+	old, ok := Unwrap(text)
+	if !ok {
+		return text
+	}
+	if !strings.HasSuffix(body, "\n") {
+		body += "\n"
+	}
+	at := strings.LastIndex(text, old)
+	return text[:at] + body + text[at+len(old):]
+}
+
 // sanitizeSource drops the delimiter runes and newlines from a label, which
 // could otherwise forge a close and reopen. No real attribution needs them.
 func sanitizeSource(source string) string {

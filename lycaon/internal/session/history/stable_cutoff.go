@@ -2,6 +2,7 @@ package history
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sync"
 
@@ -214,7 +215,9 @@ type cutoffState struct {
 	tail, work, fit cutoffMark
 	// bodies is the last ordinal whose recorded tool body later requests replay
 	// as a recoverable projection.
-	bodies  int64
+	bodies int64
+	// reports are the runes that later requests show of each shortened report.
+	reports map[string]int
 	tailDim string
 	workDim string
 	rebuilt bool
@@ -372,7 +375,8 @@ func (t *cutoffTracker) holdWorkingSetMark(key cutoffKey, sessionID string, rows
 func (t *cutoffTracker) noteFitMark(key cutoffKey, sessionID string, rows, fitted []api.Message) (cutoffMark, int64) {
 	_, through := omittedOrdinals(rows, compaction.ContextMessagesFromAPI(fitted))
 	bodies := lastProjectedBody(rows, fitted)
-	if through == 0 && bodies == 0 {
+	reports := shortenedReports(fitted)
+	if through == 0 && bodies == 0 && len(reports) == 0 {
 		return cutoffMark{}, 0
 	}
 	bounds := indexDraftExchanges(fitted)
@@ -393,6 +397,14 @@ func (t *cutoffTracker) noteFitMark(key cutoffKey, sessionID string, rows, fitte
 	}
 	if bodies > st.bodies {
 		st.bodies = bodies
+	}
+	if len(reports) > 0 {
+		held := maps.Clone(st.reports)
+		if held == nil {
+			held = reports
+		}
+		maps.Copy(held, reports)
+		st.reports = held
 	}
 	if fitMark.ord > st.fit.ord {
 		st.fit = fitMark
@@ -483,6 +495,17 @@ func (t *cutoffTracker) peekHeldFitMark(key cutoffKey, sessionID string, rows []
 		return cutoffMark{}, 0
 	}
 	return st.fit, st.bodies
+}
+
+// heldReports reads how much of each shortened report requests show.
+func (t *cutoffTracker) heldReports(key cutoffKey, sessionID string, rows []api.Message) map[string]int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	st, found := t.sessions.Load(sessionID)
+	if !found || st.key != key || !st.lineageHolds(rows) {
+		return nil
+	}
+	return st.reports
 }
 
 // peekTailMark reads the held tail mark and limiting dimension without mutating

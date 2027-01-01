@@ -164,8 +164,6 @@ func FormatWorkerModelParts(env WorkerCompletionEnvelope, spill ReportSpill, ret
 			shownLines, totalLines, shownRunes, totalRunes, spill.Path,
 		))
 		hostText += "\n\n" + banner
-	} else if spill.NotKept != "" {
-		hostText += "\n\n" + spill.NotKept
 	}
 
 	parts := []api.MessageContentPart{{
@@ -174,6 +172,15 @@ func FormatWorkerModelParts(env WorkerCompletionEnvelope, spill ReportSpill, ret
 		Authority: api.ContentAuthorityNone,
 		TrustTier: api.ContentTrustTierTrusted,
 	}}
+	if spill.Path == "" && spill.NotKept != "" {
+		parts = append(parts, api.MessageContentPart{
+			Content:   spill.NotKept,
+			Origin:    api.MessageOriginHost,
+			Authority: api.ContentAuthorityNone,
+			TrustTier: api.ContentTrustTierTrusted,
+			Source:    api.ContentSourceWorkerReportNote,
+		})
+	}
 	if strings.TrimSpace(displayBody) != "" {
 		label := cmp.Or(strings.TrimSpace(env.Worker), strings.TrimSpace(env.AgentType), "worker")
 		parts = append(parts, api.MessageContentPart{

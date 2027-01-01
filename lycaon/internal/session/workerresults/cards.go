@@ -349,6 +349,18 @@ func workerCompletionMessage(ctx context.Context, parentID, jobID, occurrenceID 
 	}, nil
 }
 
+// ReportRecorded reports whether the worker records hold the text of a job's report.
+func (m *Cards) ReportRecorded(ctx context.Context, jobID string) (bool, error) {
+	if m.tasks == nil {
+		return false, nil
+	}
+	task, ok, err := m.tasks.ReadTask(ctx, jobID)
+	if err != nil {
+		return false, fmt.Errorf("read the report of worker job %s: %w", jobID, err)
+	}
+	return ok && task.Result != nil && task.Result.CompletionReport != nil && task.Result.CompletionReport.Brief != "", nil
+}
+
 // reportNotKept says why no file holds a report that is over the budget.
 func reportNotKept(ctx context.Context, out tooloutput.WireSpillOutcome, chars, maxChars int) (string, error) {
 	reason := "write_failed"

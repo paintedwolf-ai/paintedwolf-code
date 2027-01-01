@@ -247,6 +247,14 @@ func renderReachBoundGuidance(
 			data map[string]any
 		}{guidance.UtilityWorkerReportNotKeptRef, map[string]any{"reason": reason, "chars": 48_000, "max_chars": 20_000, "bytes": 67_108_900, "max_bytes": 67_108_864}})
 	}
+	for _, recorded := range []bool{true, false} {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{guidance.UtilityWorkerReportShortenedRef, map[string]any{
+			"chars": 348_000, "shown_chars": 131_070, "left_out_chars": 216_930, "recorded": recorded, "task_id": "job-1",
+		}})
+	}
 	for _, check := range reportCheckStates() {
 		cases = append(cases, struct {
 			ref  string

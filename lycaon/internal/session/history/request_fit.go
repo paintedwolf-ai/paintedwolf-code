@@ -71,6 +71,9 @@ func (m *Service) fitRequestRun(ctx context.Context, sess *api.Session, history 
 	if err == nil {
 		err = validateRequestIntent(history, fitted.Messages)
 	}
+	if !preview && m != nil && sess != nil {
+		m.refusals.retryFitted(sess.ID)
+	}
 	if !preview && err == nil && m != nil && sess != nil {
 		provenanceMessages := fitted.Messages
 		if callerProjected {
@@ -176,6 +179,7 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 	}
 	req.Messages = projection.replace(projected)
 	projection = projectRequest(req.Messages, projected)
+	refused := m.refused(ctx, sess)
 	measure := func(candidate modelcall.CompletionRequest) modelcall.RequestBudget {
 		budget := modelcall.RequestBudget{Window: cfg.ModelContextWindow, Input: modelcall.EstimateRequestInput(candidate), Output: modelcall.OrchestrationMaxTokens, Headroom: min(1024, max(0, cfg.ModelContextWindow/8))}
 		if budgets != nil {
@@ -194,7 +198,7 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 			// Composition changes need room beyond the last observed ratio.
 			budget.Input = max(budget.Input, observed+(observed+9)/10)
 		}
-		if budget.Window <= 0 {
+		if budget.Window <= 0 || refused.window > 0 && refused.window < budget.Window {
 			budget.Window = cfg.ModelContextWindow
 			budget.Headroom = min(budget.Headroom, max(0, budget.Window/8))
 		}
@@ -205,6 +209,9 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 		return req, build, budget.Err
 	}
 	hard := cfg.HardCeilingTokens
+	if refused.retryInput > 0 && (hard <= 0 || refused.retryInput < hard) {
+		hard = refused.retryInput
+	}
 	if budget.Window <= 0 || (hard <= 0 || budget.Input <= hard) && budget.Input+budget.Output+budget.Headroom <= budget.Window {
 		return req, build, nil
 	}
@@ -348,6 +355,10 @@ func (m *Service) applyFitCut(ctx context.Context, sess *api.Session, key cutoff
 	}
 	if bodies > 0 && historyReadable(ctx) {
 		rows = projectToolBodiesThrough(ctx, rows, bodies)
+	}
+	rows, err := m.reports.replay(ctx, rows, m.cutoffs.heldReports(key, sess.ID, rows))
+	if err != nil {
+		return nil, omission, heldMark, bodies, err
 	}
 	if heldMark.ord == 0 {
 		return rows, omission, heldMark, bodies, nil
@@ -513,6 +524,11 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, hist
 		contexts = compaction.ContextMessagesFromAPI(rows)
 		fitted = compaction.DeterministicFitWithReserve(ctx, cfg, contexts, fitTokens, reserve)
 	}
+	rows, fitted, err := m.reports.fit(ctx, cfg, rows, fitted, fitTokens, reserve)
+	if err != nil {
+		return nil, err
+	}
+	contexts = compaction.ContextMessagesFromAPI(rows)
 	firstDropped, through := omittedOrdinals(rows, fitted)
 	if through > 0 {
 		var err error
