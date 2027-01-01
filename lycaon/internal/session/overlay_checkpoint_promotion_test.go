@@ -259,7 +259,7 @@ func commitTaskCheckpoint(t *testing.T, task *api.WorkerTask, roots []projectroo
 	}
 	txn, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "promotion"})
 	testutil.FailErr(t, "begin transaction", err)
-	if err := session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, preview); err != nil {
+	if _, err := session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, preview); err != nil {
 		return err
 	}
 	return txn.Commit()
@@ -745,7 +745,8 @@ func TestApplyTaskCheckpointWritesParentAfterChildReceipt(t *testing.T) {
 
 			parentTxn, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx-parent"), ID: "parent-land"})
 			testutil.FailErr(t, "begin parent txn", err)
-			testutil.FailErr(t, "apply parent checkpoint", session.ApplyTaskCheckpoint(ctx, parentTxn, parentTask, roots, preview))
+			_, applyErr := session.ApplyTaskCheckpoint(ctx, parentTxn, parentTask, roots, preview)
+			testutil.FailErr(t, "apply parent checkpoint", applyErr)
 			testutil.FailErr(t, "commit parent txn", parentTxn.Commit())
 
 			gotB, err := os.ReadFile(filepath.Join(primary, "b.txt"))

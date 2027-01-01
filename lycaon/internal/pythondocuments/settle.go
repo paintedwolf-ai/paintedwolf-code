@@ -1,7 +1,6 @@
 package pythondocuments
 
 import (
-	"context"
 	"io/fs"
 	"time"
 
@@ -41,7 +40,7 @@ func (a *OverlayAdapter) Discard() *pythonruntime.SettlementReport {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	report := &pythonruntime.SettlementReport{}
-	report.Discarded = changedTargets(a.collectSurvivingMutationsLocked())
+	report.Discarded = a.changedTargetsLocked()
 	clear(a.overlay)
 	a.removed = nil
 	return report
@@ -60,14 +59,23 @@ func landedOperation(op string, base DocumentRevision) string {
 	}
 }
 
-// changedTargets names what the mutations change, without the host's own
-// staging steps.
-func changedTargets(mutations []survivingMutation) []pythonruntime.CanonicalTarget {
+// changedTargetsLocked names what the program changed. Unlike a plan, it needs
+// no order and cannot fail.
+func (a *OverlayAdapter) changedTargetsLocked() []pythonruntime.CanonicalTarget {
+	p := newSettlePlan(a)
+	p.collectLocked()
 	var out []pythonruntime.CanonicalTarget
-	for _, m := range mutations {
-		if !m.stagingMove {
-			out = append(out, m.target)
+	for _, e := range p.entries {
+		switch {
+		case e.consumer != nil: // named by the entry that replaces it
+		case e.removed:
+			out = append(out, *e.host)
+		default:
+			out = append(out, e.final)
 		}
+	}
+	for _, m := range p.times {
+		out = append(out, m.target)
 	}
 	return out
 }
@@ -102,14 +110,6 @@ func (n *overlayNode) timeMutationLocked(key CanonicalKey) (survivingMutation, b
 		m.modifyTime = &t
 	}
 	return m, true
-}
-
-func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
-	mutations, err := a.planSettlementLocked(context.Background())
-	if err != nil {
-		return nil
-	}
-	return mutations
 }
 
 func (t *RevisionPinTable) pinnedBase(target pythonruntime.CanonicalTarget) (DocumentRevision, bool) {

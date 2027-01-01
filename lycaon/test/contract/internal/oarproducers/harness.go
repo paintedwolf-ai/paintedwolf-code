@@ -832,8 +832,7 @@ func resolveRejectedInvocation(
 		op := nativeOps[0]
 		hasCmd := slices.Contains(cell.Auth.Offered, "command")
 		admissible = hasCmd
-		switch op {
-		case "http_request":
+		if op == "http_request" {
 			admissible = hasCmd && cell.Auth.Reader.Held()[toolcontract.ReachCommandNetworkEgress]
 		}
 		if !admissible && !cell.IsBoundary {

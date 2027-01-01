@@ -299,8 +299,8 @@ func collectRequiredGitOIDs(pg checkpoint.PrivateGitSnapshot) ([]string, []strin
 	}
 	rootIDs := make([]string, 0, len(pg.Roots))
 	for rootID := range pg.Roots {
-		if !isSafeCheckpointIdentity(rootID) {
-			return nil, nil, fmt.Errorf("invalid git root id %q", rootID)
+		if _, _, err := checkpoint.SplitRepositoryKey(rootID); err != nil {
+			return nil, nil, err
 		}
 		rootIDs = append(rootIDs, rootID)
 	}

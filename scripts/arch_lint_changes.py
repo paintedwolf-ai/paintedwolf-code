@@ -123,6 +123,12 @@ def target_goos(reach, host=sys.platform):
     return reach["goos"][host]
 
 
+def unloaded_goos(reach, host=sys.platform):
+    """The supported platforms this host cannot type-check."""
+    supported = {goos for targets in reach["goos"].values() for goos in targets}
+    return sorted(supported - set(target_goos(reach, host)))
+
+
 def identity_flags(vet):
     """The identity fields whose constants only their owner package may declare."""
     identity = vet.get("identity")
@@ -140,7 +146,8 @@ def checks(binary, tree, policy, go=True, den=False, refs=True, env=None):
     reach = policy["reach"]
     go_env = analysis_tools.toolchain_env(tree) if go and env is None else env
     go_commands = [
-        [binary, "reach", "-dir", go_dir, "-goos", ",".join(target_goos(reach)), "-report", reach["report"],
+        [binary, "reach", "-dir", go_dir, "-goos", ",".join(target_goos(reach)),
+         "-unloaded-goos", ",".join(unloaded_goos(reach)), "-report", reach["report"],
          "-skip", support, "-schema", go_dir / reach["schema"],
          "-queried", ",".join(reach.get("queried_schemas", [])), "-scope", ",".join(reach.get("scope", [])),
          *product_flags(policy, tree), *reach["roots"]],

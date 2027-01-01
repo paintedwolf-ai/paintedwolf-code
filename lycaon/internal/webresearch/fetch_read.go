@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -78,7 +79,7 @@ func readFetchBody(head outboundhttp.ResponseHead, contentType string, r io.Read
 	if err != nil {
 		return out, err
 	}
-	out.Body = append(prefix, rest...)
+	out.Body = slices.Concat(prefix, rest)
 	if int64(len(out.Body)) <= limit {
 		return out, nil
 	}

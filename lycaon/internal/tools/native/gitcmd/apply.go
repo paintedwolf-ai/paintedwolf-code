@@ -129,7 +129,16 @@ func (r *applyRun) apply(stdin io.Reader, stdout io.Writer) error {
 			return nil
 		}
 	}
-	if err := r.compute(sections); err != nil {
+	for _, s := range sections {
+		if err := r.bind(s); err != nil {
+			return err
+		}
+	}
+	compute := r.computeReviewed
+	if r.cached || has(r.p.Argv, "--check") {
+		compute = r.compute
+	}
+	if err := compute(sections); err != nil {
 		return err
 	}
 	if r.status != 0 {

@@ -365,14 +365,15 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 	recordEdit("app.go", resEdit, "line1\nline2-edited\n")
 
 	if injectContradictions {
-		// Wired contradiction #2 (RuleWEAEditStaleReadBasis): partial span read only.
+		// Wired contradiction #2 (RuleWEAEditStaleReadBasis): part of the text read only.
 		testutil.FailErr(t, "seed partial.go", os.WriteFile(filepath.Join(editRoot, "partial.go"), []byte("a\nb\nc\n"), 0o644))
 		docPartial, ok, err := editSvc.OpenText(ctx, projectID, sourcebranch.Trunk, rootID, "partial.go")
 		testutil.FailErr(t, "OpenText partial.go", err)
 		if !ok {
 			t.Fatal("expected partial.go open")
 		}
-		editSvc.RememberAgentReadSpans(projectID, sessionID, docPartial.ID, docPartial.Revision, []documentcore.LineSpan{{StartLine: 1, EndLine: 1}})
+		editSvc.RememberAgentReadBytes(projectID, sessionID, docPartial.ID, docPartial.Revision,
+			documentcore.ReadSource{ID: "partial.go", SHA256: "original", Representation: "utf8", Bytes: 6}, 0, 2)
 		resPartial, err := editSvc.ApplyAgentEdit(ctx, editordoc.AgentEdit{
 			ProjectID: projectID, DocumentID: docPartial.ID, ExpectedRevision: docPartial.Revision,
 			Content: "a\nb-edited\nc\n", OperationID: uuid.NewString(),

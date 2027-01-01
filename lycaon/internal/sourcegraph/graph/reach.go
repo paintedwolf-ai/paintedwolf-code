@@ -40,7 +40,7 @@ var _ origins = (*reach)(nil)
 func (s *Source) newReach(ctx context.Context) (*reach, error) {
 	near, _ := s.view.(NearView)
 	var listed []File
-	partial := false
+	var partial bool
 	if near != nil {
 		var err error
 		listed, err = near.Paths(ctx)

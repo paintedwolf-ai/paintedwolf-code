@@ -21,20 +21,17 @@ const repositoriesDirName = "repositories"
 
 // copyRepositories copies each named repository folder. The copies still borrow the objects that
 // the originals borrowed.
-func copyRepositories(staging string, repositories map[string]string) (int64, error) {
-	var total int64
+func copyRepositories(staging string, repositories map[string]string) error {
 	for name, dir := range repositories {
-		written, err := copyWorkingTree(dir, filepath.Join(staging, repositoriesDirName, name))
-		total += written
-		if err != nil {
-			return total, err
+		if _, err := copyWorkingTree(dir, filepath.Join(staging, repositoriesDirName, name)); err != nil {
+			return err
 		}
 	}
-	return total, nil
+	return nil
 }
 
 // PreserveInterruptedWorkingStorage salvages incomplete working state into a quarantine directory
-// and records an InterruptedWorkingRecord and BucketInterruptedWorkingData inventory entry.
+// and records an InterruptedWorkingRecord.
 // unkept names the known paths of which the storage holds nothing to salvage.
 // repositories names the folders of repositories whose state no checkpoint holds.
 func (c *Coordinator) PreserveInterruptedWorkingStorage(
@@ -54,12 +51,11 @@ func (c *Coordinator) PreserveInterruptedWorkingStorage(
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
 		WorkerID: string(workspace), RoundID: round, ViewID: viewID, BaseCheckpointID: baseCheckpointID, InterruptedPhase: phase, Diagnostic: diag,
 	}, func(staging string) (salvagedWork, error) {
-		paths, inferredOp, inferredUnknown, copiedBytes, err := salvageBackingDir(backingDir, staging, knownPaths, op, unknownScope)
+		paths, inferredOp, inferredUnknown, err := salvageBackingDir(backingDir, staging, knownPaths, op, unknownScope)
 		if err != nil {
 			return salvagedWork{}, err
 		}
-		written, err := copyRepositories(staging, repositories)
-		return salvagedWork{paths: paths, op: inferredOp, unkept: unkept, unknownScope: inferredUnknown, bytes: copiedBytes + written}, err
+		return salvagedWork{paths: paths, op: inferredOp, unkept: unkept, unknownScope: inferredUnknown}, copyRepositories(staging, repositories)
 	})
 }
 
@@ -68,14 +64,13 @@ func (c *Coordinator) InterruptedRoundFolder(workspace WorkspaceID, round RoundI
 	return interruptedRoundDir(c, workspace, round)
 }
 
-// salvagedWork is what filling a quarantine reports for its record and inventory entry.
+// salvagedWork is what filling a quarantine reports for its record.
 type salvagedWork struct {
 	paths        []layeredfs.QualifiedPath
 	op           string
 	linked       []layeredfs.QualifiedPath
 	unkept       []layeredfs.QualifiedPath
 	unknownScope bool
-	bytes        int64
 }
 
 // preserveInQuarantine fills the view's quarantine in staging, promotes it and writes its record.
@@ -129,18 +124,6 @@ func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, fi
 	rec.FormatVersion, rec.ID, rec.QuarantineDir, rec.CreatedAt = FormatVersion, id, quarantineDir, time.Now().UTC()
 	rec.InterruptedOp, rec.AffectedPaths, rec.UnknownScope = work.op, work.paths, work.unknownScope
 	rec.LinkedPaths, rec.UnkeptPaths = work.linked, work.unkept
-	if err := upsertInventoryLocked(c, InventoryEntry{
-		ID:           "inv-interrupted-" + id,
-		Bucket:       BucketInterruptedWorkingData,
-		WorkerID:     rec.WorkerID,
-		ViewID:       rec.ViewID,
-		CheckpointID: rec.BaseCheckpointID,
-		Path:         quarantineDir,
-		Bytes:        work.bytes,
-		PinnedBy:     []string{rec.WorkerID},
-	}); err != nil {
-		return nil, err
-	}
 	if err := writeAtomicJSON(c, dir, id+".json", rec); err != nil {
 		return nil, err
 	}
@@ -206,7 +189,7 @@ func salvageBackingDir(
 	knownPaths []layeredfs.QualifiedPath,
 	op string,
 	unknownScope bool,
-) ([]layeredfs.QualifiedPath, string, bool, int64, error) {
+) ([]layeredfs.QualifiedPath, string, bool, error) {
 	seen := make(map[layeredfs.QualifiedPath]struct{}, len(knownPaths))
 	var out []layeredfs.QualifiedPath
 	addPath := func(qp layeredfs.QualifiedPath) {
@@ -245,16 +228,16 @@ func salvageBackingDir(
 		}
 	}
 	if err := os.MkdirAll(quarantineDir, 0o700); err != nil {
-		return nil, "", false, 0, err
+		return nil, "", false, err
 	}
 	copiedBytes, err := copyWorkingTree(backingDir, filepath.Join(quarantineDir, "backing"))
 	if err != nil {
-		return nil, "", false, 0, err
+		return nil, "", false, err
 	}
 	if len(out) == 0 && (copiedBytes > 0 || unknownScope) {
 		unknownScope = true
 	}
-	return out, op, unknownScope, copiedBytes, nil
+	return out, op, unknownScope, nil
 }
 
 func loadInterruptedRecordLocked(dir, id string) (*InterruptedWorkingRecord, bool, error) {

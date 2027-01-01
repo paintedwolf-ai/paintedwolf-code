@@ -54,7 +54,7 @@ func TestReopenedCheckpointKeepsEveryIntactRepository(t *testing.T) {
 			}
 			publish := func() checkpoint.Manifest {
 				t.Helper()
-				publishedID, err := PublishBranchCheckpoint(ctx, first.stateRoot, root)
+				publishedID, err := PublishBranchCheckpoint(ctx, first.placement.stateRoot, root)
 				testutil.FailErr(t, "publish checkpoint", err)
 				storeDir, id, ok := BranchCheckpoint(root)
 				if publishedID == "" || publishedID != id || !ok {
@@ -84,7 +84,7 @@ func TestReopenedCheckpointKeepsEveryIntactRepository(t *testing.T) {
 			}
 			refused := func() {
 				t.Helper()
-				publishedID, err := PublishBranchCheckpoint(ctx, first.stateRoot, root)
+				publishedID, err := PublishBranchCheckpoint(ctx, first.placement.stateRoot, root)
 				var lost *MissingRepositoryError
 				if publishedID != "" || !errors.As(err, &lost) || lost.Repository != folders[missing] || lost.Folder != root {
 					t.Fatalf("publish with %s missing: published %v, error %v", missing, publishedID, err)

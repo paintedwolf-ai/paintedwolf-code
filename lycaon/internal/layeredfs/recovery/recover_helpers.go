@@ -232,7 +232,7 @@ func recordPreparedViewIdentity(c *Coordinator, workerID string, view *adapter.P
 	if err != nil {
 		return err
 	}
-	if err := c.RecordMountIdentity(MountIdentityRecord{
+	return c.RecordMountIdentity(MountIdentityRecord{
 		ViewID:         view.ViewID,
 		WorkerID:       workerID,
 		AdapterID:      view.AdapterID,
@@ -242,16 +242,6 @@ func recordPreparedViewIdentity(c *Coordinator, workerID string, view *adapter.P
 		RuntimeViewDir: view.RuntimeViewDir,
 		BackingDir:     view.BackingDir,
 		BootID:         c.cfg.CurrentBootID,
-	}); err != nil {
-		return err
-	}
-	return c.UpsertInventoryEntry(InventoryEntry{
-		ID:       "inv-runtime-" + view.ViewID,
-		Bucket:   BucketDisposableRuntimeCache,
-		WorkerID: workerID,
-		ViewID:   view.ViewID,
-		Path:     view.RuntimeViewDir,
-		PinnedBy: []string{view.ViewID},
 	})
 }
 

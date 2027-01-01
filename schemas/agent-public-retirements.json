@@ -375,6 +375,9 @@
       "paintedwolf.can_command_stop": [
         "paintedwolf.next_steps"
       ],
+      "paintedwolf.can_edit": [
+        "paintedwolf.can_command"
+      ],
       "paintedwolf.fetch_url_deferred": [
         "paintedwolf.next_steps"
       ],
@@ -412,6 +415,9 @@
       ],
       "paintedwolf.progress_reconcile_needed": [
         "paintedwolf.rejection_code"
+      ],
+      "paintedwolf.redirection_conflict": [
+        "paintedwolf.redirection_issue"
       ],
       "paintedwolf.relocated_field": [
         "paintedwolf.misplaced_fields",

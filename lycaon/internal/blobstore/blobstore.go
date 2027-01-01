@@ -787,7 +787,7 @@ type decompressingBlob struct {
 
 func (d *decompressingBlob) Read(p []byte) (int, error) {
 	n, err := d.dec.Read(p)
-	if err != nil && err != io.EOF {
+	if err != nil && err != io.EOF { //nolint:errorlint // A reader ends with io.EOF itself. A wrapped one is a failure.
 		if d.src != nil && d.src.err != nil {
 			return n, d.src.err
 		}

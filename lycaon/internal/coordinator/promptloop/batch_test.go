@@ -5,8 +5,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/documentcore"
-
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -27,7 +25,7 @@ func TestToolContextForCallPreservesCompiledSurface(t *testing.T) {
 			},
 		},
 	})
-	base := tools.ToolContext{Source: tools.InvocationSource{EditorReadBases: tools.NewAgentReadBases(map[string]documentcore.ReadBasis{"document": {Revision: 7, Whole: true}})}, Turn: tools.InvocationTurn{TurnSurfaceID: toolcontract.SurfaceImplementInvestigate,
+	base := tools.ToolContext{Source: tools.InvocationSource{EditorReadBases: tools.NewAgentReadBases(map[string]int64{"document": 7})}, Turn: tools.InvocationTurn{TurnSurfaceID: toolcontract.SurfaceImplementInvestigate,
 		TurnToolPlan:         toolsurface.Compile([]string{"read"}, []string{"write", "web_search"}),
 		TurnOfferedToolNames: []string{"read"},
 		TurnWritePinRootID:   "root-2",

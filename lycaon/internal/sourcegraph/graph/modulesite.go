@@ -34,8 +34,6 @@ const (
 	placeNoModule
 	// placeUnread is decided by a manifest that could not be used.
 	placeUnread
-	// placeOutsideScope may be decided by files outside the analyzed prefix.
-	placeOutsideScope
 )
 
 // locate finds what an import written in the file from refers to.

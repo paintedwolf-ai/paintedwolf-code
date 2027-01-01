@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
@@ -150,10 +149,8 @@ func (s ControlPlaneAccessScope) classify(resolved string, access FilesystemAcce
 	if isControlPlaneRawDisk(resolved) {
 		return ControlPlaneRawDisk
 	}
-	for _, root := range s.Roots {
-		if recovery := settingsoverlay.RecoveryDir(root); recovery != "" && PathAtOrUnder(resolved, fspath.CanonicalPath(recovery)) {
-			return ControlPlaneProjectRecovery
-		}
+	if s.InRecoveryStore(resolved) {
+		return ControlPlaneProjectRecovery
 	}
 	viewAllowed := s.View.ReopenedPaths
 	if access == AccessRead {

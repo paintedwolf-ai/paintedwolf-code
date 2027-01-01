@@ -65,7 +65,7 @@ Command output reaches the model as printed, split into metadata, stderr and std
 
 Direct `python` and managed `command` runs emit `PYTHON_PATH_OUTSIDE_FOLDERS` (`tool.post_invoke`, `effect: warn`) when Portable Python refuses to open, list or change a path outside mounted folders (without a `/` mount). Pre-activation probes and commands without Python emit nothing. Looks (`stat`, `lstat`) find nothing there. One that the submitted code itself makes, directly or through `os.path` and `pathlib`, emits `PYTHON_LOOK_OUTSIDE_FOLDERS`: the program may build on a false "does not exist". A look by an installed library is not reported, because libraries look for optional programs and files that no run needs. The guest bootstrap tells them apart by the file of the calling frame.
 
-Facts are bounded before projection: `python_outside_attempts` (saturating, for the whole call), `python_outside_paths_display` (up to 8 first-seen distinct paths, screened, quoted and escaped, within 128 UTF-8 bytes), `python_outside_looks` and `python_outside_looks_display` (the same bounds for looks), `python_outside_withheld` (a refused path over 4096 bytes was withheld from the display), `python_folders_display` (active-first folder variables within 80 UTF-8 bytes, or empty, which the pack states), and `python_outside_read_route` (`command` or `attach`, deriving `python_outside_route_command` and `python_outside_route_read`).
+Its [facts](generated/host-facts.md) are bounded before projection. Attempts and looks are counted for the whole call and never wrap around. Only the first distinct paths are shown, screened, quoted and escaped, and a path too long to show is reported as withheld. The facts also name the folder variables, which can be empty, and whether the reader can reach the file with `command` or by attaching it.
 
 A version file no longer kept opens as missing; the result carries `VERSION_FILE_NOT_RETAINED` with the facts of `READ_PATH_NOT_FOUND`.
 
@@ -115,13 +115,3 @@ Repetition guards count model responses. Calls submitted together cannot react t
 7. Regenerate the registry with `./task codegen:guidance-registry`. It is generated from the stock packs through the production load path; the pack `policy/` unit is what you author.
 
 Never keep a second copy registry in tests or documentation.
-
-## Invariants
-
-- Agents branch on codes and typed facts, not prose.
-- Catalog templates provide explanatory sentences; anchors decide timing.
-- Remedies are reachable from the recipient's current surface.
-- Success and no-op state are producer facts.
-- Diagnostics are bounded per producer, and omissions are counted.
-- Deduplication uses structured identity.
-- Feedback never teaches a bypass of the enforcing boundary.

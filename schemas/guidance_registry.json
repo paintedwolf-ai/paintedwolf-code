@@ -2518,6 +2518,12 @@
       "emit": "guard:sandbox_read_path",
       "summary": "{{ tool }} was not granted read access to {{ paintedwolf.path }}."
     },
+    "SANDBOX_RECOVERY_STORE_REFUSED": {
+      "branch_instruction": "Continue with the project's own files",
+      "category": "control-plane",
+      "emit": "guard:sandbox",
+      "summary": "The sandbox refused changes to {{ paintedwolf.refused_recovery_paths }}."
+    },
     "SANDBOX_REFUSED_PROGRAM_FAILED": {
       "category": "informational",
       "emit": "guard:sandbox",

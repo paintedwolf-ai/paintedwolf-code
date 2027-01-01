@@ -175,8 +175,8 @@ func checkpointGitObjectPrefixesForRoot(branchRel, storePrefix, checkpointID, ro
 			add(storePrefix + "/checkpoints/" + cid + "/git-objects")
 			return
 		}
-		if isSafeCheckpointIdentity(rootID) {
-			add(storePrefix + "/checkpoints/" + cid + "/git-objects-roots/" + rootID)
+		if isSafeCheckpointIdentity(checkpoint.RepositoryDirName(rootID)) {
+			add(storePrefix + "/checkpoints/" + cid + "/git-objects-roots/" + checkpoint.RepositoryDirName(rootID))
 		}
 	}
 	addCheckpointPrefix(checkpointID)
@@ -202,7 +202,7 @@ func checkpointGitObjectPrefixes(branchRel, storePrefix, checkpointID string, pg
 	add(storePrefix + "/objects")
 	rootIDs := make([]string, 0, len(pg.Roots))
 	for rootID := range pg.Roots {
-		if isSafeCheckpointIdentity(rootID) {
+		if isSafeCheckpointIdentity(checkpoint.RepositoryDirName(rootID)) {
 			rootIDs = append(rootIDs, rootID)
 		}
 	}
@@ -213,7 +213,7 @@ func checkpointGitObjectPrefixes(branchRel, storePrefix, checkpointID string, pg
 		}
 		add(storePrefix + "/checkpoints/" + cid + "/git-objects")
 		for _, rootID := range rootIDs {
-			add(storePrefix + "/checkpoints/" + cid + "/git-objects-roots/" + rootID)
+			add(storePrefix + "/checkpoints/" + cid + "/git-objects-roots/" + checkpoint.RepositoryDirName(rootID))
 		}
 	}
 	addCheckpointPrefixes(checkpointID)

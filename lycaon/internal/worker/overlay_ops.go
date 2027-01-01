@@ -458,6 +458,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	}
 	closeCommittedPromoteTransaction(ctx, tx, work.overlayID)
 	out.OverlayPromotion = facts.overlayPromotion()
+	sayRepositories(ctx, &out, tx)
 	out.LandedTexts = landedTexts(plans.all)
 	s.reviews.replace(work.overlayID, nil, nil)
 	nameRebasedChildren(s, ctx, &out)
@@ -609,6 +610,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 		return out, failPromoteTransaction(ctx, zeroTx, revertPending, nil)
 	}
 	closeCommittedPromoteTransaction(ctx, zeroTx, work.overlayID)
+	sayRepositories(ctx, &out, zeroTx)
 	s.reviews.replace(work.overlayID, nil, nil)
 	nameRebasedChildren(s, ctx, &out)
 	return out, nil

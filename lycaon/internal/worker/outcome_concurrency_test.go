@@ -167,7 +167,7 @@ func TestDeliverOutcomePreservesProviderErrorAndUsesPackCopyForClaimRefusal(t *t
 
 	t.Run("provider_failure_keeps_reason", func(t *testing.T) {
 		queue := newTestQueue(t, 4, testdbseed.DefaultProjectID, "parent")
-		queue.failureCatalog = stubFailureRenderer{}
+		queue.store.failureCatalog = stubFailureRenderer{}
 		id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 			Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent", AgentType: "implementer",
 			ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
@@ -194,7 +194,7 @@ func TestDeliverOutcomePreservesProviderErrorAndUsesPackCopyForClaimRefusal(t *t
 
 	t.Run("claim_refusal_uses_pack_copy", func(t *testing.T) {
 		queue := newTestQueue(t, 4, testdbseed.DefaultProjectID, "parent")
-		queue.failureCatalog = stubFailureRenderer{}
+		queue.store.failureCatalog = stubFailureRenderer{}
 		id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 			Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent", AgentType: "implementer",
 			ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,

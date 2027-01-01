@@ -21,6 +21,7 @@ type SQLStore struct {
 	settlementCheck  SettlementAdmissionCheck
 	damaged          db.DamagedRows
 	outcomePageLimit int
+	failureCatalog   ExecuteFailureRenderer
 }
 
 // NewSQLStore creates a worker job store.

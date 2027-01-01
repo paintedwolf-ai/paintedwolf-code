@@ -81,7 +81,7 @@ type parameters []string
 
 // number returns the parameter's place, or false if the token is none.
 func (p *parameters) number(token string) (int, bool) {
-	if token == "" || !strings.Contains("?:@$", token[:1]) {
+	if token == "" || !strings.ContainsRune("?:@$", rune(token[0])) {
 		return 0, false
 	}
 	if at := slices.Index(*p, token); at >= 0 && token != "?" {

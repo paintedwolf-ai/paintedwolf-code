@@ -20,15 +20,15 @@ type Props = {
   onDiscardDraft?: (itemId: string) => void;
   onBeginArrange: () => void;
   onEndArrange: () => void;
-  onSetPaused: (paused: boolean) => void;
-  onFireNow: (itemId: string) => void;
+  onSetPaused: (paused: boolean) => Promise<boolean> | void;
+  onFireNow: (itemId: string) => Promise<boolean> | void;
   onRemove: (itemId: string) => Promise<boolean> | void;
   onUpdate: (itemId: string, text: string) => Promise<boolean> | void;
-  onReorder: (orderedIds: string[]) => void;
-  onLink: (itemIds: string[]) => void;
-  onUnlink: (itemIds: string[]) => void;
-  onSend: () => void;
-  onCancelSend: () => void;
+  onReorder: (orderedIds: string[]) => Promise<boolean> | void;
+  onLink: (itemIds: string[]) => Promise<boolean> | void;
+  onUnlink: (itemIds: string[]) => Promise<boolean> | void;
+  onSend: () => Promise<boolean> | void;
+  onCancelSend: () => Promise<boolean> | void;
   /** A tool approval is holding the queued send. */
   sendWaitingOnApproval: boolean;
 };
@@ -165,7 +165,7 @@ export function QueuePopover(props: Props) {
     const [moved] = order.splice(index, 1);
     if (moved === undefined) return;
     order.splice(target, 0, moved);
-    props.onReorder(order);
+    void props.onReorder(order);
   };
 
   const insertionIndexFromPointer = (clientY: number): number => {
@@ -204,7 +204,7 @@ export function QueuePopover(props: Props) {
         const [moved] = order.splice(from, 1);
         if (moved !== undefined) {
           order.splice(to > from ? to - 1 : to, 0, moved);
-          props.onReorder(order);
+          void props.onReorder(order);
         }
       }
       props.onEndArrange();
@@ -267,7 +267,7 @@ export function QueuePopover(props: Props) {
                       : "Pause — keep messages queued"
                   }
                   data-tip-pos="below"
-                  onClick={() => props.onSetPaused(!props.paused)}
+                  onClick={() => void props.onSetPaused(!props.paused)}
                 >
                   <Show when={props.paused} fallback={<ThemeIcon slot="pause" size={14} />}>
                     <ThemeIcon slot="play" size={14} />
@@ -284,7 +284,7 @@ export function QueuePopover(props: Props) {
                         props.running ? "Send to the current turn" : "Send the queue now"
                       }
                       disabled={props.arranging || props.items.length === 0}
-                      onClick={() => props.onSend()}
+                      onClick={() => void props.onSend()}
                     >
                       Send
                     </button>
@@ -299,7 +299,7 @@ export function QueuePopover(props: Props) {
                         ? "Answer the approval to let it through, or take it back"
                         : "Take the message back before the turn picks it up"
                     }
-                    onClick={() => props.onCancelSend()}
+                    onClick={() => void props.onCancelSend()}
                   >
                     Cancel send
                   </button>
@@ -403,7 +403,7 @@ export function QueuePopover(props: Props) {
                               aria-label="Move to the front"
                               data-testid="queue-fire-now"
                               disabled={props.sending}
-                              onClick={() => props.onFireNow(item().id)}
+                              onClick={() => void props.onFireNow(item().id)}
                             >
                               <ThemeIcon slot="send-next" size={14} />
                             </button>
@@ -454,9 +454,9 @@ export function QueuePopover(props: Props) {
                                     : "Link with the next message — they send as one"
                                 }
                                 onClick={() =>
-                                  isLinked()
+                                  void (isLinked()
                                     ? props.onUnlink([next().id])
-                                    : props.onLink([item().id, next().id])
+                                    : props.onLink([item().id, next().id]))
                                 }
                               >
                                 <ThemeIcon slot="chain" size={12} />

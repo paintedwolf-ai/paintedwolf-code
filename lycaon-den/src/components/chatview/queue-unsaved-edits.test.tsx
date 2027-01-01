@@ -123,7 +123,7 @@ function makeStatefulHost(initialItems: QueueItem[]) {
               try {
                 resolve(applyUpdate(body));
               } catch (err) {
-                reject(err);
+                reject(err instanceof Error ? err : new Error(String(err)));
               }
             },
             failConflict: () => {
@@ -1138,7 +1138,7 @@ describe("QueuePopover unsaved edits outlive the editor and card", () => {
       };
 
       let step = 0;
-      let views = [viewA, viewB];
+      const views = [viewA, viewB];
       for (let i = 0; i < 40; i++) {
         step += 1;
         const w = nextRand() % 2;

@@ -58,6 +58,9 @@ func TestManagedCleanupPersistsAfterPartialRemoval(t *testing.T) {
 		if err != nil || !found || r.Result.ManagedFilesState != "pending" {
 			t.Fatalf("missing durable cleanup before delete: %+v %v", r, err)
 		}
+		if ctx, err = removal.Gate.EnterPointOfNoReturn(ctx); err != nil {
+			return err
+		}
 		return del(ctx, removal)
 	}
 	result, err := o.Remove(t.Context(), id, req)
@@ -77,6 +80,34 @@ func TestManagedCleanupPersistsAfterPartialRemoval(t *testing.T) {
 	}
 	if _, err = os.Stat(staged); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("staged directory: %v", err)
+	}
+}
+
+func TestRemovalCleansTheFolderThatStoppedWorkCreated(t *testing.T) {
+	o, _, id := fixture(t)
+	m := ManagedFiles{DataDir: t.TempDir()}
+	o.Managed = m
+	req := review(t, o, id)
+	original, _, err := m.paths(id, req.OperationID)
+	testutil.FailErr(t, "identity", err)
+	testutil.FailErr(t, "projects folder", os.MkdirAll(filepath.Dir(original), 0700))
+	del := o.Delete
+	o.Delete = func(ctx context.Context, removal Removal) error {
+		testutil.FailErr(t, "work creates the folder before it stops", os.Mkdir(original, 0700))
+		testutil.FailErr(t, "work writes", os.WriteFile(filepath.Join(original, "scan"), nil, 0600))
+		ctx, err := removal.Gate.EnterPointOfNoReturn(ctx)
+		if err != nil {
+			return err
+		}
+		return del(ctx, removal)
+	}
+	result, err := o.Remove(t.Context(), id, req)
+	testutil.FailErr(t, "remove", err)
+	if result.ManagedFilesState != wire.ManagedFilesStateRemoved {
+		t.Fatalf("managed files = %q, want removed", result.ManagedFilesState)
+	}
+	if _, err := os.Stat(original); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("managed folder after removal: %v", err)
 	}
 }
 

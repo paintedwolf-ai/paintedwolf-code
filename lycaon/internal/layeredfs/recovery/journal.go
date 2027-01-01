@@ -35,14 +35,13 @@ type CoordinatorConfig struct {
 	WriteHook       func(dir, name string, raw []byte) error
 }
 
-// Coordinator manages durable worker lifecycle journals, mount identities, inventory, and retention.
+// Coordinator manages durable worker lifecycle journals, mount identities and retention.
 type Coordinator struct {
 	cfg            CoordinatorConfig
 	journalsDir    string
 	mountsDir      string
 	interruptedDir string
 	retentionDir   string
-	inventoryPath  string
 	mu             sync.Mutex
 	// identityMu serializes read-modify-write of a mount identity, since commands start concurrently.
 	identityMu sync.Mutex
@@ -79,7 +78,6 @@ func coordinatorPaths(cfg CoordinatorConfig) *Coordinator {
 		mountsDir:      filepath.Join(cfg.RootDir, "mounts"),
 		interruptedDir: filepath.Join(cfg.RootDir, "interrupted"),
 		retentionDir:   filepath.Join(cfg.RootDir, "retention"),
-		inventoryPath:  filepath.Join(cfg.RootDir, "inventory.json"),
 	}
 }
 

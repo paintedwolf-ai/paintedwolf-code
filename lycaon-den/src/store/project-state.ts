@@ -8,7 +8,7 @@ import type { AppState } from "./app-state-model.ts";
  * - chat: the open chat; opening another chat replaces it
  * - project: the open chat's project; entering another project empties it
  */
-export const APP_STATE_SCOPE = {
+const APP_STATE_SCOPE = {
   currentSession: "chat",
   sessionViewEpoch: "window",
   messages: "chat",
@@ -71,7 +71,7 @@ type ProjectState = {
 };
 
 /** The project fields as they are before anything was read; the type demands every one. */
-export function emptyProjectState(): ProjectState {
+function emptyProjectState(): ProjectState {
   return {
     stateProjectId: undefined,
     gitStatus: unloaded(),

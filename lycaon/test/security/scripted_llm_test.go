@@ -152,7 +152,7 @@ func scriptUsage() modelcall.TokenUsage {
 }
 
 // scriptedMarker returns the scenario marker from the most recent non-internal
-// user message that carries one.
+// user message that carries one, or else from the brief of a worker's round.
 func scriptedMarker(messages []api.Message) string {
 	for i := len(messages) - 1; i >= 0; i-- {
 		msg := messages[i]
@@ -160,6 +160,14 @@ func scriptedMarker(messages []api.Message) string {
 			continue
 		}
 		if m := scriptMarkerRE.FindStringSubmatch(msg.Content); m != nil {
+			return m[1]
+		}
+	}
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role != api.MessageRoleSystem {
+			continue
+		}
+		if m := scriptMarkerRE.FindStringSubmatch(messages[i].Content); m != nil {
 			return m[1]
 		}
 	}
