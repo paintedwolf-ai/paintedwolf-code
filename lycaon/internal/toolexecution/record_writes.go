@@ -157,9 +157,11 @@ func writeMode(tc tools.ToolContext) recordrelations.WriteMode {
 // recordCommit decides one commit of record writes. It keeps the folders that
 // the call has now, and what a person has reviewed.
 type recordCommit struct {
-	r    *Records
-	tc   tools.ToolContext
-	acts []*policyAct
+	r  *Records
+	tc tools.ToolContext
+	// requests are the ones that the acts stand for, as last prepared.
+	requests []recordrelations.WriteRequest
+	acts     []*policyAct
 }
 
 // admit judges the commit by the folders and profile that hold when it is
@@ -195,15 +197,17 @@ func (c *recordCommit) admit(ctx context.Context, requests []recordrelations.Wri
 	return preparers, nil
 }
 
-// approve applies the person's approval rules to each request. The requests of one commit that need a person are one card,
-// which accepts or declines all of them.
-func (c *recordCommit) approve(ctx context.Context, requests []recordrelations.WriteRequest, answered func(context.Context, string) error) error {
+// approve applies the person's approval rules to each request. The requests of
+// one commit that need a person are one card, which accepts or declines all of
+// them.
+func (c *recordCommit) approve(ctx context.Context, requests []recordrelations.WriteRequest, answered recordcommits.Answered) error {
 	r := c.r
+	c.requests = requests
 	if r.Boundary.Metadata.policy == nil {
 		return nil
 	}
 	if c.acts == nil {
-		if err := c.actsOf(requests); err != nil {
+		if err := c.actsOf(); err != nil {
 			return err
 		}
 		call, _ := ctx.Value(callApprovalsKey{}).(*callApprovals)
@@ -224,14 +228,15 @@ func (c *recordCommit) approve(ctx context.Context, requests []recordrelations.W
 		if err != nil || approval == "" {
 			return err
 		}
-		return answered(ctx, approval)
+		c.requests, err = answered(ctx, approval)
+		return err
 	})
 }
 
-// actsOf says what the rules judge of each request that they can be about.
-func (c *recordCommit) actsOf(requests []recordrelations.WriteRequest) error {
+// actsOf makes an act of each request that the rules can be about.
+func (c *recordCommit) actsOf() error {
 	c.acts = []*policyAct{}
-	for _, request := range requests {
+	for i, request := range c.requests {
 		spec, op, ok := recordrelations.OperationOf(c.r.writes.Relations, request)
 		if !ok {
 			return fmt.Errorf("record write names unknown operation %q", request.Operation)
@@ -239,16 +244,25 @@ func (c *recordCommit) actsOf(requests []recordrelations.WriteRequest) error {
 		if op.Approval.Unjudged != "" {
 			continue
 		}
-		act, err := c.r.writes.Store.Act(request)
-		if err != nil {
+		tc := requestContext(c.tc)
+		act := &policyAct{
+			tool: op.ID, profileID: tc.ProfileID(), tc: &tc,
+			refused: func(err error) error { return refusedRequest(request, err) },
+			renew: func(act *policyAct) error {
+				request := c.requests[i]
+				does, err := c.r.writes.Store.Act(request)
+				if err != nil {
+					return err
+				}
+				act.args, act.tc.Source = does.Args, c.tc.Source
+				act.tc.Invocation.Row = rowOperation(spec, op, request, does)
+				return nil
+			},
+		}
+		if err := act.renew(act); err != nil {
 			return err
 		}
-		tc := requestContext(c.tc, rowOperation(spec, op, request, act))
-		c.acts = append(c.acts, &policyAct{
-			tool: op.ID, profileID: tc.ProfileID(), args: act.Args, tc: &tc,
-			refused: func(err error) error { return refusedRequest(request, err) },
-			source:  func() tools.InvocationSource { return c.tc.Source },
-		})
+		c.acts = append(c.acts, act)
 	}
 	return nil
 }
@@ -267,8 +281,8 @@ func rowOperation(spec *recordrelations.WriteSpec, op recordrelations.WriteOpera
 
 // requestContext is the tool call's context without what belongs to the command
 // that ran the SQL.
-func requestContext(tc tools.ToolContext, row *hitl.RowOperation) tools.ToolContext {
-	tc.Invocation = tools.Invocation{ActionEntry: tc.Invocation.ActionEntry, Row: row}
+func requestContext(tc tools.ToolContext) tools.ToolContext {
+	tc.Invocation = tools.Invocation{ActionEntry: tc.Invocation.ActionEntry}
 	tc.Execution = tools.InvocationExecution{}
 	return tc
 }
