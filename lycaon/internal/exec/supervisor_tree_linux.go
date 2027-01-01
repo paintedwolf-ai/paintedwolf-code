@@ -43,20 +43,23 @@ func reapChildren(options int) bool {
 // supervision settles one primary command and every descendant of root.
 type supervision struct {
 	root, primary int
-	finished      <-chan error
-	events        <-chan os.Signal
+	// leaves says that the tree goes on once the primary has ended by itself.
+	leaves   bool
+	finished <-chan error
+	events   <-chan os.Signal
 	// gone closes when the engine that launched the command disappears.
 	gone  <-chan struct{}
 	grace time.Duration
 	ops   sessionOps
 }
 
-// settle ends the tree once the primary finishes or the engine asks, without
-// further delay on a kill request. Engine loss starts the same grace as a stop.
-// It returns the primary's outcome and what it could not end. Without an engine nobody hears of that, so it
-// returns only once everything has ended: until then the engine's companion sees
-// the supervisor and keeps the directories that its programs may use.
-func (s supervision) settle() (result, left error) {
+// settle ends the tree once the primary finishes, unless that leaves it running, or
+// once the engine asks, without further delay on a kill request. Engine loss starts
+// the same grace as a stop. It returns the primary's outcome, the programs that the
+// command had left running and that are ended now, and what it could not end. Without an engine nobody hears of that, so it returns only once everything
+// has ended: until then the engine's companion sees the supervisor and keeps the
+// directories that its programs may use.
+func (s supervision) settle() (result error, ended osprocess.Ended, left error) {
 	// The primary is known without a look at the process table.
 	var known []osprocess.Incarnation
 	if inc, ok := osprocess.IncarnationOf(s.primary); ok {
@@ -65,6 +68,9 @@ func (s supervision) settle() (result, left error) {
 	collected, hard := false, false
 	select {
 	case result = <-s.finished:
+		if s.leaves {
+			return result, ended, nil
+		}
 		collected = true
 	case sig := <-s.events:
 		hard = sig == syscall.SIGUSR2
@@ -82,6 +88,10 @@ func (s supervision) settle() (result, left error) {
 			}
 		}
 		return childless()
+	}
+	if s.leaves {
+		members, _ := s.ops.sessionMembers(s.root) // whoever was listed is named
+		ended, _ = osprocess.LeftBehind(s.primary, members)
 	}
 	end := s.ops.newSessionEnd(osprocess.Incarnation{PID: s.root}, true, known)
 	if !collected && !hard {
@@ -105,14 +115,14 @@ func (s supervision) settle() (result, left error) {
 			result = <-s.finished
 		}
 		reapChildren(0)
-		return result, nil
+		return result, ended, nil
 	default:
 	}
 	if collected {
-		return result, left
+		return result, ended, left
 	}
 	if len(known) > 0 && end.mayRun(known[0]) {
-		return errPrimaryRuns, left
+		return errPrimaryRuns, ended, left
 	}
-	return <-s.finished, left
+	return <-s.finished, ended, left
 }

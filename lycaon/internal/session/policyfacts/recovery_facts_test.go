@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -240,19 +241,24 @@ func TestObserveConfineKeepsCredentialRefusalsWithTheirStage(t *testing.T) {
 	}
 }
 
-func TestObserveConfinePublishesSettledProcesses(t *testing.T) {
-	gc := oar.NewGuardContext()
-	ObserveConfine(gc, confine.Observation{Applied: true, SettledProcesses: 2})
-	if gc.Execution.SettledProcesses != 2 {
-		t.Fatalf("SettledProcesses = %d, want 2", gc.Execution.SettledProcesses)
-	}
-	if got := gc.RejectData["COMMAND_SETTLED_PROCESSES"]["settled_processes"]; got != int64(2) {
-		t.Fatalf("reject data settled_processes = %v, want 2", got)
-	}
-	unapplied := oar.NewGuardContext()
-	ObserveConfine(unapplied, confine.Observation{Applied: false, SettledProcesses: 2})
-	if unapplied.Execution.SettledProcesses != 0 {
-		t.Fatalf("unapplied SettledProcesses = %d, want 0", unapplied.Execution.SettledProcesses)
+func TestObserveConfinePublishesWhatTheHostEndedWithAndWithoutASandbox(t *testing.T) {
+	for _, settled := range []confine.Settled{
+		{},
+		{Ended: osprocess.Ended{Count: 2, Names: []string{"node"}}, Sandboxed: true, AtEnd: true},
+		{Ended: osprocess.Ended{Count: 1, Names: []string{"colima"}}, Unsandboxed: true, AtStop: true},
+		{Ended: osprocess.Ended{Count: 1}, Unsandboxed: true, AtTimeLimit: true},
+	} {
+		gc := oar.NewGuardContext()
+		ObserveConfine(gc, confine.Observation{Applied: settled.Sandboxed, Settled: settled})
+		e := gc.Execution
+		got := confine.Settled{
+			Ended:     osprocess.Ended{Count: int(e.SettledProcesses), Names: e.SettledPrograms},
+			Sandboxed: e.SettledSandboxed, Unsandboxed: e.SettledUnsandboxed,
+			AtEnd: e.SettledAtEnd, AtStop: e.SettledAtStop, AtTimeLimit: e.SettledAtTimeLimit,
+		}
+		if !reflect.DeepEqual(got, settled) {
+			t.Errorf("published %+v, want %+v", got, settled)
+		}
 	}
 }
 

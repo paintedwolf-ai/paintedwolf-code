@@ -426,14 +426,14 @@ func TestWriteSpecOutcomeNotices(t *testing.T) {
 	if !ok || rel.Write == nil {
 		t.Fatal("path_reservations write spec missing")
 	}
-	if got := rel.Write.OutcomeNotice("blocked"); got == "" {
+	if got := rel.Write.OutcomeNotice("blocked", ""); got == "" {
 		t.Fatal("path_reservations blocked outcome notice must be non-empty")
 	}
-	if got := rel.Write.OutcomeNotice("reserved"); got != "" {
+	if got := rel.Write.OutcomeNotice("reserved", ""); got != "" {
 		t.Fatalf("path_reservations reserved outcome notice = %q, want empty", got)
 	}
 	var nilSpec *WriteSpec
-	if got := nilSpec.OutcomeNotice("blocked"); got != "" {
+	if got := nilSpec.OutcomeNotice("blocked", ""); got != "" {
 		t.Fatalf("nil WriteSpec OutcomeNotice = %q, want empty", got)
 	}
 

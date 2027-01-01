@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
@@ -33,9 +34,12 @@ type RefusalContext struct {
 	RunningHandle string
 	// TerminationReason is the executor-observed terminal state, if known.
 	TerminationReason string
-	// SettledProcesses counts live processes the host ended when the launch
-	// settled after the command's own process exited.
-	SettledProcesses int
+	// SettledProcesses are the programs that the command had left running and that
+	// the host ended.
+	SettledProcesses osprocess.Ended
+	// OutputLeftOpen says that a program the command left running still has the
+	// command's output open.
+	OutputLeftOpen bool
 	// Refusals is what the kernel reported refusing the invocation.
 	Refusals SandboxRefusals
 	// GitTransports carries host-evidenced transport outcomes for network Git executions.
@@ -69,7 +73,7 @@ func StampRefusal(tool, sessionID string, b Boundary, context RefusalContext) St
 // AttributeRefusal derives a denial's attribution from its observations. It
 // records nothing, so a read may call it.
 func AttributeRefusal(b Boundary, context RefusalContext) StampedRefusal {
-	out := StampedRefusal{Observation: Observation{Applied: b.Applied}}
+	out := StampedRefusal{Observation: Observation{Applied: b.Applied, Settled: settledBy(b.Applied, context.TerminationReason, context.SettledProcesses), OutputLeftOpen: context.OutputLeftOpen}}
 	if !b.Applied {
 		return out
 	}
@@ -79,7 +83,6 @@ func AttributeRefusal(b Boundary, context RefusalContext) StampedRefusal {
 	out.Observation.Running = context.Running
 	out.Observation.RunningHandle = context.RunningHandle
 	out.Observation.TerminationReason = context.TerminationReason
-	out.Observation.SettledProcesses = context.SettledProcesses
 	out.Observation.Refusals = context.Refusals
 	if context.FailedExecutable != "" && len(context.FailedStages) == 1 && !context.Running {
 		reader := filepath.Base(context.FailedExecutable)

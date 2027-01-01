@@ -18,6 +18,7 @@ import (
 
 func expectedSandboxPostInvokeCodes() []string {
 	codes := []string{
+		policycode.CommandOutputLeftOpen.String(),
 		policycode.CommandSettledProcesses.String(),
 		policycode.GitSshTransportDenied.String(),
 		policycode.GitSshTransportDialFailed.String(),

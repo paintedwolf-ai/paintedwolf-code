@@ -545,6 +545,11 @@
       "emit": "guard:command_composition_redirect",
       "summary": "{% if paintedwolf.command %}{{ paintedwolf.command }}{% else %}This command{% endif %} cannot use {% if paintedwolf.word %}{{ paintedwolf.word }}{% else %}the supplied option{% endif %}{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %}."
     },
+    "COMMAND_OUTPUT_LEFT_OPEN": {
+      "category": "informational",
+      "emit": "guard:command_output_left_open",
+      "summary": "A program that the command started without the sandbox is still running and has the command output open. What it writes there from now on is not kept."
+    },
     "COMMAND_OUTPUT_NO_LIVE_JOB": {
       "category": "recoverable",
       "emit": "guard:tool",
@@ -620,7 +625,7 @@
     "COMMAND_SETTLED_PROCESSES": {
       "category": "informational",
       "emit": "guard:command_settled_processes",
-      "summary": "Processes left running when the command exited and stopped with it: {{ paintedwolf.settled_processes }}."
+      "summary": "The host ended {% if paintedwolf.settled_programs %}programs that the command had left running: {{ paintedwolf.settled_programs }}. Processes ended: {{ paintedwolf.settled_processes }}.{% else %}processes that the command had left running. Processes ended: {{ paintedwolf.settled_processes }}.{% endif %}"
     },
     "COMMAND_SYNTAX_INVALID": {
       "branch_instruction": "{% if paintedwolf.diagnostic_top_level %}Resubmit the complete corrected command.{% else %}Inspect completed and uncertain operations before submitting the remaining work.{% endif %}",
@@ -1206,7 +1211,7 @@
       "branch_instruction": "Keep the current repository state until the precondition is resolved.",
       "category": "recoverable",
       "emit": "guard:git_operation_precondition",
-      "summary": "{% if paintedwolf.git_view_unavailable %}The worker could not open its private Git repository.{% else %}{% if paintedwolf.git_view_sync_failed %}Git may already have made changes, but the worker’s folder could not be synchronized.{% else %}{% if paintedwolf.git_command_failed %}The host could not complete the Git command.{% else %}{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}{% if paintedwolf.git_ignored_files_in_the_way %}This would replace files that only this folder holds. Nothing was changed.{% else %}{% if paintedwolf.git_linked_storage_missing %}This repository’s Git storage links to another Git directory that is missing or not a Git directory, so nothing was done.{% else %}{% if paintedwolf.git_storage_link_not_followed %}This repository’s Git storage contains a link that is not followed, so nothing was done. The cause names the link, then any parts that would have to link to the same Git directory as it does.{% else %}{% if paintedwolf.git_marks_of_another_bisect %}This checkout holds marks of a bisect that was not started here. A new bisect would overwrite them, so nothing was done.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
+      "summary": "{% if paintedwolf.git_view_unavailable %}The worker could not open its private Git repository.{% else %}{% if paintedwolf.git_view_sync_failed %}Git may already have made changes, but the worker’s folder could not be synchronized.{% else %}{% if paintedwolf.git_command_failed %}The host could not complete the Git command.{% else %}{% if paintedwolf.git_ignored_files_in_the_way %}This would replace files that only this folder holds. Nothing was changed.{% else %}{% if paintedwolf.git_linked_storage_missing %}This repository’s Git storage links to another Git directory that is missing or not a Git directory, so nothing was done.{% else %}{% if paintedwolf.git_storage_link_not_followed %}This repository’s Git storage contains a link that is not followed, so nothing was done. The cause names the link, then any parts that would have to link to the same Git directory as it does.{% else %}{% if paintedwolf.git_marks_of_another_bisect %}This checkout holds marks of a bisect that was not started here. A new bisect would overwrite them, so nothing was done.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
     },
     "GIT_PATH_DENIED": {
       "branch_instruction": "Branch on Code; fix args and retry once",
@@ -2022,13 +2027,13 @@
       "branch_instruction": "Do not make the changes again or land them another way unless the user asks for it.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "The result is still pending for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}."
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}The result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} is still pending for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}."
     },
     "OVERLAY_PROMOTE_TARGET_UNAVAILABLE": {
       "branch_instruction": "Do not make the changes again or land them another way unless the user asks for it.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "The result is still pending for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}."
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}The result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} is still pending for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}."
     },
     "OVERLAY_REBASE_CONFLICT": {
       "branch_instruction": "Branch on Code; resolve every conflicting path, instruct the child worker, or reject the child before promoting",
@@ -3949,7 +3954,7 @@
       "branch_instruction": "Use a separate worker for a different workspace.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "The worker did not start a new round{% if paintedwolf.base_overlay_id %} on result `{{ paintedwolf.base_overlay_id }}`{% endif %}."
+      "summary": "{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}The worker{% endif %} did not start a new round{% if paintedwolf.base_overlay_id %} on result `{{ paintedwolf.base_overlay_id }}`{% endif %}{% if paintedwolf.requested_path %} in `{{ paintedwolf.requested_path }}`{% endif %}."
     },
     "WORKER_MESSAGE_TOO_LARGE": {
       "branch_instruction": "On WORKER_MESSAGE_TOO_LARGE, shorten `{{ paintedwolf.rejection_field }}` to at most {{ paintedwolf.cap }} UTF-8 bytes{% if paintedwolf.can_write %}, or put longer content in a file or artifact reference{% endif %}.",
@@ -3965,7 +3970,7 @@
     },
     "WORKER_PROGRAMS_LEFT_RUNNING": {
       "category": "recoverable",
-      "summary": "A program this worker started may still be running, because the host could not stop it. The worker's folder is kept until that program has ended."
+      "summary": "A program this worker started may still be running. The worker's folder is kept until that program has ended."
     },
     "WORKER_REPORT_REQUIRED": {
       "branch_instruction": "Reuse completed work and its evidence.",
