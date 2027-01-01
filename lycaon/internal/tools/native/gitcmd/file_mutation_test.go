@@ -235,6 +235,58 @@ func TestMoveForceAndSymbolicLink(t *testing.T) {
 	}
 }
 
+// The folder of a tracked file was replaced by a link to another folder.
+func TestRemoveBehindLinkedFolder(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name            string
+		outside, filled bool
+		force           bool
+		status          int
+	}{
+		{name: "empty folder"},
+		{name: "empty folder outside", outside: true},
+		{name: "empty folder outside, forced", outside: true, force: true},
+		{name: "same file", filled: true, status: 1},
+		{name: "same file outside", outside: true, filled: true, status: 1},
+		{name: "same file, forced", filled: true, force: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			h := newApplyHarness(t)
+			target := filepath.Join(h.root, "other")
+			if test.outside {
+				target = filepath.Join(t.TempDir(), "other")
+			}
+			testutil.FailErr(t, "make the other folder", os.Mkdir(target, 0o755))
+			if test.filled {
+				testutil.FailErr(t, "fill the other folder", os.WriteFile(filepath.Join(target, "b.txt"), []byte(h.read("sub/b.txt")), 0o644))
+			}
+			testutil.FailErr(t, "remove the folder", os.RemoveAll(filepath.Join(h.root, "sub")))
+			testutil.FailErr(t, "link the folder", os.Symlink(target, filepath.Join(h.root, "sub")))
+			args := []string{"git", "rm", "--", "sub/b.txt"}
+			if test.force {
+				args = []string{"git", "rm", "-f", "--", "sub/b.txt"}
+			}
+			got := h.exec(args...)
+			testutil.FailErr(t, "remove", got.err)
+			if got.result.Status != test.status {
+				t.Fatalf("remove %+v %q", got.result, got.stderr)
+			}
+			if info, err := os.Lstat(filepath.Join(h.root, "sub")); err != nil || info.Mode()&os.ModeSymlink == 0 {
+				t.Fatalf("the link is gone: %v %v", info, err)
+			}
+			if tracked := h.git("ls-files", "--", "sub/b.txt") != ""; tracked != (test.status != 0) {
+				t.Fatalf("tracked = %v after status %d", tracked, test.status)
+			}
+			_, err := os.Lstat(filepath.Join(target, "b.txt"))
+			if kept := err == nil; kept != (test.filled && !test.force) {
+				t.Fatalf("file in the other folder kept = %v", kept)
+			}
+		})
+	}
+}
+
 func TestRemoveMissingAndGroupedSafety(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t)
