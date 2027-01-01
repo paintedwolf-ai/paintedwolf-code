@@ -63,11 +63,7 @@ type ProgramOutcome struct {
 	// UnlistedEffects names the kinds of file change the program may have made
 	// that changed_files does not list.
 	UnlistedEffects []string `json:"unlisted_effects,omitempty"`
-	// Signaled lists programs that kill and pkill signaled; their end is not
-	// part of this result.
-	Signaled        []tools.SignaledProgram `json:"signaled,omitempty"`
-	OmittedSignaled int                     `json:"omitted_signaled,omitempty"`
-	NativeGaps      int                     `json:"native_gaps,omitempty"`
+	NativeGaps      int      `json:"native_gaps,omitempty"`
 	// CPUTimeUnmeasured marks a time report whose user and sys count native
 	// operations as zero.
 	CPUTimeUnmeasured bool `json:"cpu_time_unmeasured,omitempty"`
@@ -86,6 +82,14 @@ type ProgramOutcome struct {
 	// settled after the command's own process exited.
 	SettledProcesses int `json:"settled_processes,omitempty"`
 	toolcontract.LaunchDrafts
+	SignaledPrograms
+}
+
+// SignaledPrograms lists what kill and pkill signaled. The end of those
+// programs is not part of the result.
+type SignaledPrograms struct {
+	Signaled        []tools.SignaledProgram `json:"signaled,omitempty"`
+	OmittedSignaled int                     `json:"omitted_signaled,omitempty"`
 }
 
 // ProgramRefusal is a typed host refusal at the program's stop point with its
