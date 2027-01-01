@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/editorturn"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -24,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -695,5 +698,57 @@ func TestACommandNamesItsWorkerByNameOrID(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The texts of a brief are limited together and by nothing else. A refused
+// start says how long the brief is and may be, and what the statements before
+// it in the script saved.
+func TestALongBriefStartsUntilTheWholeIsTooLong(t *testing.T) {
+	p := newProgramHost(t)
+	starts := func(goal int) string {
+		return recordsScript(fmt.Sprintf(`UPDATE plan SET state = 'done' WHERE id = 'p1';
+INSERT INTO plan(label) VALUES ('Build it');
+INSERT INTO workers(name, agent_type, scope, brief) VALUES ('reader', 'path-explorer', json_object('mode', 'read'),
+  json_object('goal', '%s', 'done_when', json_array('Read')));
+INSERT INTO plan(label) VALUES ('Show it');`, strings.Repeat("x", goal)))
+	}
+	const allow = "  - category: tool\n    pattern: workers.insert\n    effect: allow\n"
+	for _, tc := range []struct {
+		goal  int
+		fits  bool
+		added int
+	}{
+		{1281, true, 2},
+		{spawn.MaxTaskCharterRunes - len("Read"), true, 2},
+		{spawn.MaxTaskCharterRunes, false, 1},
+	} {
+		t.Run(strconv.Itoa(tc.goal), func(t *testing.T) {
+			s := p.startsWorkers(t, starts(tc.goal), wire.CreateSessionRequest{}, allow)
+			before := len(s.plan(t))
+			testutil.FailErr(t, "prompt", s.prompt(t.Context()))
+			text := s.toolText(t)
+			if started := len(s.startedWorkers(t)) == 1; started != tc.fits {
+				t.Fatalf("started = %t, want %t: %s", started, tc.fits, text)
+			}
+			if added := len(s.plan(t)) - before; added != tc.added {
+				t.Errorf("the plan got %d items, want %d: %s", added, tc.added, text)
+			}
+			wrote := guidance.RenderRowWrites([]guidance.RowWrites{{Relation: recordrelations.Plan, Changed: tc.added}})
+			if !strings.Contains(text, wrote[0]) || !strings.Contains(text, "UPDATE plan") {
+				t.Errorf("the result leaves out what the other statements did: %s", text)
+			}
+			if tc.fits {
+				return
+			}
+			for _, want := range []int{tc.goal + len("Read"), spawn.MaxTaskCharterRunes} {
+				if !strings.Contains(text, strconv.Itoa(want)) {
+					t.Errorf("the refusal does not state %d: %s", want, text)
+				}
+			}
+			if !strings.Contains(text, "INSERT INTO workers(name") {
+				t.Errorf("the refusal does not say where to continue: %s", text)
+			}
+		})
 	}
 }

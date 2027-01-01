@@ -889,6 +889,18 @@ host_facts:
  - name: paintedwolf.database_python
    type: bool
    diagnostic: true
+ - name: paintedwolf.brief_characters
+   type: int
+   diagnostic: true
+ - name: paintedwolf.brief_limit
+   type: int
+   diagnostic: true
+ - name: paintedwolf.record_relation
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_row
+   type: int
+   diagnostic: true
  - name: paintedwolf.database_query
    type: bool
    diagnostic: true

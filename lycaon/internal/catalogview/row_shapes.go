@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/argdiag"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -66,7 +67,21 @@ func (v *View) ValidateRow(shape RowShape, columns map[string]any) error {
 		return err
 	}
 	if reject := tools.ValidateCallArguments(string(shape.relation), columns, schema, tools.ToolContext{}); reject != nil {
+		nameColumn(reject.Data)
 		return reject
 	}
 	return nil
+}
+
+// nameColumn states the first violation by the column, or the part of it, that
+// the row's author wrote. A finding that already names its field stays.
+func nameColumn(data map[string]any) {
+	issues, _ := data["schema_issues"].([]argdiag.SchemaIssue)
+	if len(issues) == 0 || data["field"] != nil || data["conflict_keys"] != nil {
+		return
+	}
+	data["reason"] = issues[0].Problem
+	if field := issues[0].Field(); field != "" {
+		data["field"] = field
+	}
 }
