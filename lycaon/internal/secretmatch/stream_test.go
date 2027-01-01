@@ -226,3 +226,35 @@ func TestStreamCutAnywhereReleasesNoPieceOfASecret(t *testing.T) {
 		}
 	}
 }
+
+// Holding back what a cut may have split costs at most the line the output was
+// cut in: no rule of the shipped catalog may take ordinary text before it.
+func TestStreamCutHoldsBackOnlyTheLineItCut(t *testing.T) {
+	m, err := BuildMatcher()
+	testutil.FailErr(t, "build matcher", err)
+	m.SetHarvestSource(func(context.Context) []HarvestedValue {
+		return []HarvestedValue{managedValue("orchard value 7731", testReference)}
+	})
+	lines := []string{
+		"2027-01-01T10:20:30Z INFO server started on port 8080 (pid 4242)\n",
+		"ok  \tgithub.com/example/project/internal/store\t1.234s\n",
+		"  \"name\": \"example\", \"version\": \"1.2.3\", \"private\": true,\n",
+		"commit 3f786850e387550fdab836ed7e6dc881de23001b\n",
+		"src/components/App.tsx:14:7 - error TS2304: Cannot find name 'token'.\n",
+		"https://example.com/docs/guide?page=2&sort=asc\n",
+		"config.key = value # the api key is read from the environment\n",
+	}
+	before := strings.Repeat(strings.Join(lines, ""), 40)
+	for _, line := range lines {
+		for _, at := range []int{0, 1, len(line) / 2, len(line) - 1} {
+			raw := before + line[:at]
+			var out bytes.Buffer
+			_, err := m.ScreenBytes(t.Context(), strings.NewReader(raw), &out, "", StreamPolicy{ManagedEchoes: true, Cut: true},
+				StreamBounds{InputBytes: 1 << 20, OutputBytes: 1 << 20, MemoryBytes: StreamMemoryBytes, DetectorWork: StreamDetectorWork}, nil, nil, nil)
+			testutil.FailErr(t, "screen", err)
+			if out.Len() < len(before)-len(lines[len(lines)-1]) {
+				t.Errorf("cut %d bytes into %q: held back %q", at, line, raw[out.Len():])
+			}
+		}
+	}
+}

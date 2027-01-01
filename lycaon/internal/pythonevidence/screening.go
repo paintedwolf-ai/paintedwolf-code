@@ -24,6 +24,9 @@ const redactedMarker = secretmatch.RedactedMarker
 // model feedback.
 type SecretScreener interface {
 	ScreenText(text string) (screened string, redactedCount int)
+	// BeforeOpenEnd returns what of a text that was cut off can be screened: the
+	// part before any secret that may have begun at its end.
+	BeforeOpenEnd(text string) string
 }
 
 // HostSecretScreener adapts Painted Wolf's secretmatch.Matcher as the
@@ -58,6 +61,18 @@ func (h *HostSecretScreener) ScreenText(text string) (string, int) {
 	return out, total + len(replacements)
 }
 
+// BeforeOpenEnd implements SecretScreener. Text it cannot read is withheld.
+func (h *HostSecretScreener) BeforeOpenEnd(text string) string {
+	if text == "" || h == nil || h.matcher == nil {
+		return text
+	}
+	out, err := h.matcher.BeforeOpenEnd(h.ctx, text)
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
 // ScreenToOutput screens text and wraps it in Painted Wolf's typed
 // tooloutput.ScreenedOutput seam.
 func ScreenToOutput(s SecretScreener, text string) (tooloutput.ScreenedOutput, int) {
@@ -82,6 +97,15 @@ func (TestSecretScreener) ScreenText(text string) (string, int) {
 		return redactedMarker, 1
 	}
 	return (&HostSecretScreener{matcher: matcher, ctx: context.Background()}).ScreenText(text)
+}
+
+// BeforeOpenEnd implements SecretScreener with the bundled catalog.
+func (TestSecretScreener) BeforeOpenEnd(text string) string {
+	matcher, err := fixtureSecretMatcher()
+	if err != nil {
+		return ""
+	}
+	return (&HostSecretScreener{matcher: matcher, ctx: context.Background()}).BeforeOpenEnd(text)
 }
 
 func effectiveScreener(s SecretScreener) SecretScreener {

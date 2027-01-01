@@ -493,7 +493,7 @@ func (r *ProgramRuntime) bindProgramCapture(ctx context.Context, run *programRun
 		retainSerial.Lock()
 		defer retainSerial.Unlock()
 		outputScreening := screening
-		outputScreening.Policy = secretmatch.StreamPolicy{ManagedEchoes: true}
+		outputScreening.Policy = secretmatch.StreamPolicy{ManagedEchoes: true, Cut: !complete}
 		spill, redacted, err := r.retainScreened(ctx, memory, executionID+":"+stream, data, true, scope, outputScreening)
 		if err != nil {
 			return err

@@ -66,6 +66,8 @@ func (redactingScreener) ScreenText(text string) (string, int) {
 	return text, 0
 }
 
+func (redactingScreener) BeforeOpenEnd(text string) string { return text }
+
 type capturedWarnRecord struct {
 	level slog.Level
 	msg   string

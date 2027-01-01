@@ -10,7 +10,8 @@ import (
 // StreamPolicy selects publication behavior without changing execution bytes.
 type StreamPolicy struct {
 	ManagedEchoes bool
-	// Cut says the input stops where the output was cut, not where it ended.
+	// Cut says the input stops where the output was cut, not where it ended. A
+	// value that may have begun by then is held back with all that follows it.
 	Cut bool
 }
 
@@ -21,7 +22,7 @@ func (s *streamScreen) streamEncodedEchoes(ctx context.Context, text string, unt
 	}
 	largest := 0
 	for _, n := range s.needles {
-		if IsManagedRule(n.value.RuleID) && n.needle.whole && n.needle.text == n.value.Secret {
+		if n.managedWhole() {
 			largest = max(largest, len(n.value.Secret))
 		}
 	}
@@ -86,7 +87,7 @@ func (s *streamScreen) streamEncodedEchoes(ctx context.Context, text string, unt
 
 func (s *streamScreen) matchDecodedEchoes(ctx context.Context, decoded []byte, encodedStart, encodedEnd int, until int64) error {
 	for _, n := range s.needles {
-		if !IsManagedRule(n.value.RuleID) || !n.needle.whole || n.needle.text != n.value.Secret || len(n.value.Secret) == 0 {
+		if !n.managedWhole() {
 			continue
 		}
 		if err := ctx.Err(); err != nil {

@@ -393,6 +393,8 @@ func (s testLiteralScreener) ScreenText(text string) (string, int) {
 	return text, n
 }
 
+func (testLiteralScreener) BeforeOpenEnd(text string) string { return text }
+
 func indexOf(s, sub string) int {
 	if len(sub) == 0 {
 		return -1

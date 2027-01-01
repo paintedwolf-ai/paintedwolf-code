@@ -240,6 +240,12 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 	}
 	resp.InlineBudgetBytes = budget
 
+	if resp.StdoutCut {
+		resp.Stdout = scr.BeforeOpenEnd(resp.Stdout)
+	}
+	if resp.StderrCut {
+		resp.Stderr = scr.BeforeOpenEnd(resp.Stderr)
+	}
 	screenedStdout, redStdout := pythonevidence.ScreenText(scr, resp.Stdout)
 	screenedStderr, redStderr := pythonevidence.ScreenText(scr, resp.Stderr)
 	resp.UnresolvedPlaces = unresolvedPlaces(screenedStdout, screenedStderr, docs, scr)
@@ -360,4 +366,8 @@ func (s runEvidenceScreen) ScreenText(text string) (string, int) {
 		count++
 	}
 	return out, count
+}
+
+func (s runEvidenceScreen) BeforeOpenEnd(text string) string {
+	return s.durable.BeforeOpenEnd(s.echo.BeforeOpenEnd(text))
 }
