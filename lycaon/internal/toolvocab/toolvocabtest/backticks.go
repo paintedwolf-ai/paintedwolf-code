@@ -254,9 +254,6 @@ func (v *BacktickVocab) populateCatalogAndEnvelopeIDs(eff *extpacks.EffectiveCat
 	if agents, err := agentdef.LoadEffectiveWithCatalog(eff); err == nil {
 		for _, a := range agents {
 			v.catalogIDs[a.ID] = true
-			if a.Spawn.MisconfigureCode != "" {
-				v.codes[a.Spawn.MisconfigureCode] = true
-			}
 		}
 	}
 	v.catalogIDs["coordinator"] = true
