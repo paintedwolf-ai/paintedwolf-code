@@ -90,6 +90,7 @@ var readerScalarBehavioralFamily = map[string]string{
 	"plan_research_depths":             "catalog_and_runner",
 	"plan_stub_headings":               "catalog_and_runner",
 	"profile_can_park_command":         "catalog_and_runner",
+	"command_runs_programs":            "catalog_and_runner",
 	"profile_command_external_exec":    "catalog_and_runner",
 	"profile_command_mutation":         "catalog_and_runner",
 	"profile_command_network_egress":   "catalog_and_runner",

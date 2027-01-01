@@ -455,6 +455,7 @@ func publishProfileAndRunnerScalars(
 
 	return firstErr(
 		PublishReaderScalar(buildPub, ReaderFactProfileCommandMutation, deps.bool("profile_command_mutation", command.mutation, "command")),
+		PublishReaderScalar(buildPub, ReaderFactCommandRunsPrograms, deps.bool("command_runs_programs", toolcontract.HoldsTool("command", reachHeld), "command")),
 		PublishReaderScalar(buildPub, ReaderFactProfileCommandExternalExec, deps.bool("profile_command_external_exec", command.externalExec, "command")),
 		PublishReaderScalar(buildPub, ReaderFactProfileCommandNetworkEgress, deps.bool("profile_command_network_egress", command.networkEgress, "command")),
 		PublishReaderScalar(buildPub, ReaderFactTokenSessionOwnedProcessControl, deps.bool("token_session_owned_process_control", command.stopsJobs, "command")),
