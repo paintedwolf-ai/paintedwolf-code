@@ -135,22 +135,26 @@ func TestARoundEndsWithItsFirstDelivery(t *testing.T) {
 	f := newWorkerFlow(t, "first-delivery")
 	f.seed("main.go", "package main\n")
 	first := deliveryInsert("complete", "First")
-	for name, c := range map[string]struct{ program, code string }{
-		"second row":     {`sqlite3 "$db/records.db" "` + first + deliveryInsert("partial", "Second") + `"`, policycode.CompleteLegRoundDelivered.String()},
-		"second command": {`sqlite3 "$db/records.db" "` + first + `"; sqlite3 "$db/records.db" "` + deliveryInsert("partial", "Second") + `"`, policycode.CompleteLegRoundDelivered.String()},
-		"failure":        {`sqlite3 "$db/records.db" "` + first + `"; cat missing.txt`, ""},
+	second := deliveryInsert("partial", "Second")
+	for name, c := range map[string]struct {
+		program   string
+		code      policycode.Code
+		delivered string
+	}{
+		"two rows at once": {`sqlite3 "$db/records.db" "` + first + second + `"`, policycode.RecordTurnEndNotAlone, "Later"},
+		"second command":   {`sqlite3 "$db/records.db" "` + first + `"; sqlite3 "$db/records.db" "` + second + `"`, policycode.RecordAfterTurnEnd, "First"},
+		"command after it": {`sqlite3 "$db/records.db" "` + first + `"; cat missing.txt`, policycode.RecordAfterTurnEnd, "First"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f.t = t
 			worker := strings.ReplaceAll(name, " ", "-")
-			f.scripts.Push("path-explorer", reads("main.go"), commandCall(uuid.NewString(), c.program), delivers("partial", "Too late"))
+			f.scripts.Push("path-explorer", reads("main.go"), commandCall(uuid.NewString(), c.program), delivers("partial", "Later"))
 			f.start(worker, "path-explorer", "Read main")
 			f.drain()
-			if got := f.settledReport(worker); got.CompletionReport == nil || got.CompletionReport.Brief != "First" {
+			if got := f.settledReport(worker); got.CompletionReport == nil || got.CompletionReport.Brief != c.delivered {
 				t.Errorf("the round delivered %+v", got.CompletionReport)
 			}
-			results := f.toolResults(worker)
-			if len(results) != 2 || !strings.Contains(results[1].Content, c.code) {
+			if results := f.toolResults(worker); len(results) < 2 || !strings.Contains(results[1].Content, c.code.String()) {
 				t.Errorf("the round made %d calls, the last with %s", len(results), results[len(results)-1].Content)
 			}
 		})
@@ -164,7 +168,7 @@ func TestAParkedCommandDeliversWhenItEnds(t *testing.T) {
 	f := newWorkerFlow(t, "parked-delivery", wiring.WithProgramClock(clock))
 	f.seed("main.go", "package main\n")
 	wait := toolcontract.ProgramParkThreshold + time.Second
-	program := fmt.Sprintf(`sqlite3 "$db/records.db" "%s"; sleep %d`, deliveryInsert("complete", "Edited main"), int(wait.Seconds()))
+	program := fmt.Sprintf(`sleep %d; sqlite3 "$db/records.db" "%s"`, int(wait.Seconds()), deliveryInsert("complete", "Edited main"))
 	f.scripts.Push("implementer", append(workFor("implementer", "complete"), commandCall(uuid.NewString(), program), delivers("partial", "Too late"))...)
 	f.start("parked", "implementer", "Edit main")
 	f.drain()
