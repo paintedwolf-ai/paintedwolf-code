@@ -51,8 +51,10 @@ type workspaceStore struct {
 
 // session adds the ephemeral execution and presentation state for one invocation.
 type session struct {
-	store      workspaceStore
-	progress   progress
+	store    workspaceStore
+	progress progress
+	// origin is where the text of the current statement begins in its input.
+	origin     Place
 	connected  connected
 	pending    []pendingOutput
 	reader     *Cursor

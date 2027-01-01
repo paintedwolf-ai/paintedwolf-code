@@ -150,6 +150,9 @@ func EvaluateDeliveredRefusalForTest(
 	resolveNamed func(string) (toolvocabtest.ActorAuthority, error),
 ) []string {
 	var out []string
+	if obs.Kind == oarproducers.RefusalDeliveryPolicyRule && !statesRemedy(obs.Body) {
+		out = append(out, label+": the refusal gives no fix")
+	}
 	if strings.TrimSpace(obs.Historical) != "" {
 		viols := checkClaimsOnce(s, label+"#occurrence", obs.Historical, auth, mode, posture, toolvocabtest.SubjectHistoricalObservation(api.MessageOriginHost), nil, nil, resolveNamed, false)
 		out = append(out, viols...)
@@ -159,6 +162,26 @@ func EvaluateDeliveredRefusalForTest(
 		out = append(out, viols...)
 	}
 	return out
+}
+
+// statesRemedy reports that a delivered refusal says what to do about it.
+func statesRemedy(body string) bool {
+	lines := strings.Split(body, "\n")
+	for i, line := range lines {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "Fix:")
+		if !ok {
+			continue
+		}
+		if strings.TrimSpace(rest) != "" {
+			return true
+		}
+		for _, next := range lines[i+1:] {
+			if next = strings.TrimSpace(next); next != "" {
+				return !strings.HasPrefix(next, "Code:") && !strings.HasPrefix(next, "Next:") && !strings.HasPrefix(next, "Instead:")
+			}
+		}
+	}
+	return false
 }
 
 func buildOARAuthorityCells(

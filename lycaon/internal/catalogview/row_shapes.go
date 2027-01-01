@@ -149,6 +149,15 @@ func (v *View) CheckRow(r recordrelations.WriteRequest) (RowFaults, error) {
 		}
 		found.Forms = append(found.Forms, ColumnForm{Column: column, Form: form})
 	}
+	if argdiag.NeedsColumns(found.Faults) {
+		properties, _ := schema["properties"].(map[string]any)
+		for name := range properties {
+			if relation.Write.Columns[name].Authority == recordrelations.ColumnAgent {
+				found.Columns = append(found.Columns, name)
+			}
+		}
+		slices.Sort(found.Columns)
+	}
 	return found, nil
 }
 

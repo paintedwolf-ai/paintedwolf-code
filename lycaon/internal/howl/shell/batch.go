@@ -23,8 +23,12 @@ type batch struct {
 	// line is the script line being read. The statement in text begins at
 	// byte start, on line first.
 	line, first, start int
-	onDot              func(line string) error
-	onStmt             func(text string, toks []string) error
+	// column counts the characters of the line that are read, and origin is where
+	// text begins.
+	column int
+	origin Place
+	onDot  func(line string) error
+	onStmt func(text string, toks []string) error
 }
 
 func (s *session) script(ctx context.Context, r io.Reader) error {
@@ -58,10 +62,17 @@ func (b *batch) push(ch byte) error {
 	if b.text.Len() >= sqlconn.MaxSQL {
 		return reached(hardening.BoundStatement, sqlconn.MaxSQL)
 	}
+	if b.text.Len() == 0 {
+		b.origin = Place{Line: b.line, Column: b.column + 1}
+	}
 	b.text.WriteByte(ch)
+	if utf8.RuneStart(ch) {
+		b.column++
+	}
 	b.bol = ch == '\n'
 	if b.bol {
 		b.line++
+		b.column = 0
 	}
 	return nil
 }
@@ -219,5 +230,6 @@ func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
 	if started {
 		s.begin(ctx, b.first, text[b.start:])
 	}
+	s.origin = b.origin
 	return s.statement(ctx, text, toks)
 }
