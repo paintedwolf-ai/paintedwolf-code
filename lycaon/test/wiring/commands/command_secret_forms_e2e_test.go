@@ -59,6 +59,15 @@ func TestCommandSecretVariableForms(t *testing.T) {
 		{name: "sed_two", command: `printf '@A@ @B@\n' | sed "s|@A@|$TK|; s|@B@|$TK|" > out.txt`, file: value + " " + value + "\n"},
 		{name: "sed_searches", command: `printf '@A@\n' | sed "s|@A@|$TK|; s|a|b|" > out.txt`, stop: opaque},
 
+		{name: "sed_change", command: `printf 'A=1\nKEY=old\nB=2\n' > out.txt; sed -i "/^KEY=/c\KEY=$TK" out.txt`, file: "A=1\nKEY=" + value + "\nB=2\n"},
+		{name: "sed_append", command: `printf 'A=1\n' > out.txt; sed -i "\$a KEY=$TK" out.txt`, file: "A=1\nKEY=" + value + "\n"},
+		{name: "sed_insert", command: `printf 'B=2\n' > out.txt; sed -i "1i\\KEY=$TK" out.txt`, file: "KEY=" + value + "\nB=2\n"},
+		{name: "sed_delete", command: `printf '# old\nKEY=\n' > out.txt; sed -i -e '/^#/d' -e "s|^KEY=.*|KEY=$TK|" out.txt`, file: "KEY=" + value + "\n"},
+		{name: "sed_every_line", command: `printf 'a=@@\nb=@@\n' > out.txt; sed -i "s|@@|$TK|" out.txt`, file: "a=" + value + "\nb=" + value + "\n"},
+		{name: "sed_quiet", command: `printf 'A=1\nKEY=@@\nB=2\n' | sed -n "s|@@|$TK|p;3q" > out.txt`, file: "KEY=" + value + "\n"},
+		{name: "sed_searches_address", command: `printf '@A@\n' | sed "s|@A@|$TK|; /a/d" > out.txt`, stop: opaque},
+		{name: "base64_large", command: `{ head -c 3000000 /dev/zero | tr '\0' a; echo "$TK"; } | base64 -w 0 > out.txt`, file: base64.StdEncoding.EncodeToString([]byte(strings.Repeat("a", 3000000) + value + "\n"))},
+
 		{name: "unquoted", command: `echo k=$TK > out.txt`, file: "k=" + value + "\n"},
 		{name: "printf", command: `printf 'k=%s\n' "$TK" > out.txt`, file: "k=" + value + "\n"},
 		{name: "printf_escapes", command: `printf '%b' "$TK" > out.txt`, file: value},
@@ -102,7 +111,8 @@ func TestCommandSecretVariableForms(t *testing.T) {
 		{name: "declined_comparison", command: `[ "$TK" = guess ] && echo same || echo other`, stop: denied, cards: 1, decline: true},
 
 		{name: "page_saved", command: `X=$(curl -s URL/); echo "$X" > out.txt`, page: true, file: "REF\n", seen: "-"},
-		{name: "page_to_a_variable", command: `KEY="$(curl -s URL/)" sh -c 'printf %s "$KEY" > out.txt'`, page: true, stop: outside, seen: "-"},
+		{name: "page_to_a_variable", command: `KEY="$(curl -s URL/)" sh -c 'printf %s "$KEY" > out.txt'`, page: true, file: "REF", seen: "-"},
+		{name: "page_beside_a_secret", command: `KEY="$(curl -s URL/)" OWN="$TK" sh -c 'printf %s "$KEY$OWN" > out.txt'`, page: true, stop: outside, seen: "-"},
 		{name: "page_to_a_program", command: `curl -s URL/ | ` + save, page: true, file: "REF\n", seen: "-"},
 
 		{name: "count", command: `printf %s "$TK" | wc -c > out.txt`, stop: opaque},
@@ -170,6 +180,7 @@ func TestASecretOfTheProjectLeavesOnlyAfterItsCard(t *testing.T) {
 		{name: "base64", command: `printf %s "$TK" | base64 > out.txt`, file: base64.StdEncoding.EncodeToString([]byte(value)) + "\n"},
 		{name: "jq", command: `jq -rn --arg v "$TK" '$v' > out.txt`, file: value + "\n"},
 		{name: "sed", command: `echo @@ | sed "s|@@|$TK|" > out.txt`, file: value + "\n"},
+		{name: "sed_in_place", command: `echo KEY=old > out.txt; sed -i "/^KEY=/c\KEY=$TK" out.txt`, file: "KEY=" + value + "\n"},
 		{name: "environment", command: `KEY="$TK" sh -c 'echo "$KEY" > out.txt'`, file: value + "\n"},
 		{name: "argument", command: `sh -c 'echo "$1" > out.txt' x "$TK"`, file: value + "\n"},
 		{name: "input", command: `echo "$TK" | sh -c 'cat > out.txt'`, file: value + "\n", asksAlone: true},

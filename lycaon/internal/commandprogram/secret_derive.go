@@ -1,6 +1,7 @@
 package commandprogram
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"slices"
@@ -143,8 +144,48 @@ func (m *SecretMarks) Comparison() SecretComparison {
 	return m.comparison
 }
 
-// MarkedText reads up to limit bytes of r and reports whether they hold a mark.
-func MarkedText(r io.Reader, limit int64) (string, bool, error) {
-	data, err := io.ReadAll(io.LimitReader(r, limit))
-	return string(data), HoldsSecretMark(string(data)), err
+// PlainStart reads a stream up to its first mark, where it ends.
+type PlainStart struct {
+	r       io.Reader
+	pending []byte
+	err     error
+	// Found reports that a mark ended it; Rest then begins with that mark.
+	Found bool
+}
+
+// NewPlainStart reads r up to its first mark.
+func NewPlainStart(r io.Reader) *PlainStart { return &PlainStart{r: r} }
+
+// Rest is what follows the plain start.
+func (s *PlainStart) Rest() io.Reader { return io.MultiReader(bytes.NewReader(s.pending), s.r) }
+
+func (s *PlainStart) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	for {
+		ready := len(s.pending)
+		at := secretMarkPattern.FindIndex(s.pending)
+		switch {
+		case at != nil:
+			ready = at[0]
+		case s.err == nil:
+			ready -= partialMark(s.pending)
+		}
+		if ready > 0 {
+			n := copy(p, s.pending[:ready])
+			s.pending = s.pending[n:]
+			return n, nil
+		}
+		if at != nil {
+			s.Found = true
+			return 0, io.EOF
+		}
+		if s.err != nil {
+			return 0, s.err
+		}
+		buf := make([]byte, 32<<10)
+		n, err := s.r.Read(buf)
+		s.pending, s.err = append(slices.Clone(s.pending), buf[:n]...), err
+	}
 }

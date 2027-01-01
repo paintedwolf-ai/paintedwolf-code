@@ -31,6 +31,9 @@ func HoldsSecretMark(text string) bool {
 	return strings.Contains(text, secretMarkPrefix) && secretMarkPattern.MatchString(text)
 }
 
+// CountSecretMarks counts the marks in text.
+func CountSecretMarks(text string) int { return len(secretMarkPattern.FindAllStringIndex(text, -1)) }
+
 // SecretMarks are one program's marks. The evaluator computes with marks; the
 // owners of files, processes and output take them back at the program's edge.
 // A nil *SecretMarks marks nothing.

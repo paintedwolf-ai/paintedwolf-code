@@ -201,6 +201,13 @@ func (p Prepared) RecordSourceRead(ctx context.Context) error {
 	return nil
 }
 
+// managedSed is a sed -i that replaces a secret it names.
+func (p Prepared) managedSed(edit *managedwrite.Request) Prepared {
+	p.Mode, p.ManagedWrite = "-i", edit
+	p.Review.PathTargets = []commandprogram.PathTarget{{Path: edit.Target, Write: true}}
+	return p
+}
+
 // Prepare binds a reached command. The operation identity is the command name.
 func (o *Owners) Prepare(ctx context.Context, request commandprogram.OperationRequest) (Prepared, error) {
 	if err := request.Validate(); err != nil {
@@ -225,29 +232,38 @@ func (o *Owners) Prepare(ctx context.Context, request commandprogram.OperationRe
 	if command == "sed" {
 		_, inPlace := bound.Last("-i")
 		complete, malformed := managedwrite.InspectArgvSecrets(request.Argv)
-		if complete && !malformed && !inPlace && request.Marked != nil {
-			if err := managedwrite.CheckSedStream(bound); err != nil {
-				return Prepared{}, err
+		var replaces *managedwrite.Request
+		if complete && !malformed && inPlace && request.Marked != nil {
+			if edit, err := managedwrite.ParseSedRequest(bound, request.Argv); err == nil && edit.GuardedLine.GuardedOldID != "" {
+				replaces = edit
 			}
+		}
+		switch {
+		case replaces != nil:
+			return prepared.managedSed(replaces), nil
+		case complete && !malformed && request.Marked != nil:
 			// The output carries the marks on to whatever takes it.
 			request.Argv = request.Marked.Argv
 			if bound, err = (commandprogram.CatalogBinder{}).Bind(spec, numericOperands(command, request.Argv)); err != nil {
 				return Prepared{}, nativeutility.ArgvRejection(err, spec)
 			}
 			prepared.PlacesSecrets, prepared.request, prepared.Argv = true, request, bound
-		} else if complete || malformed {
-			mwReq, err := managedwrite.ParseSedRequest(bound, request.Argv)
+		case complete || malformed:
+			edit, err := managedwrite.ParseSedRequest(bound, request.Argv)
 			if err != nil {
 				return Prepared{}, err
 			}
-			prepared.Mode = "-i"
-			prepared.ManagedWrite = mwReq
-			prepared.Review.PathTargets = []commandprogram.PathTarget{{Path: mwReq.Target, Write: true}}
-			return prepared, nil
+			return prepared.managedSed(edit), nil
 		}
 		sedPlan, mode, err := o.prepareSed(ctx, spec, request, bound)
 		if err != nil {
 			return Prepared{}, tools.CommandResourceRejection(err)
+		}
+		if prepared.PlacesSecrets {
+			if err := checkSedPlaces(request, sedPlan); err != nil {
+				sedPlan.close()
+				return Prepared{}, err
+			}
 		}
 		prepared.sed = sedPlan
 		prepared.Mode = mode

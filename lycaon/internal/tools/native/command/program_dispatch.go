@@ -413,7 +413,8 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	if reader, only := d.run.recordsOnly(ctx); only {
 		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(command, reader), streams))
 	}
-	if foundLaunchReference(request) {
+	found := foundLaunchReference(request)
+	if found && request.Marked != nil {
 		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, foundSecretReference(command), streams))
 	}
 	argv := externalArgv(request.Argv.Values())
@@ -442,6 +443,10 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	arguments := externalValueArguments(request, line, display)
 	for field, value := range d.run.envelope {
 		arguments[field] = value
+	}
+	if found {
+		// The program gets the text that the command read, as it is.
+		arguments["resolve_secret_references"] = false
 	}
 	child, err := d.prepareDefinition(ctx, definition, request, arguments)
 	if err != nil {

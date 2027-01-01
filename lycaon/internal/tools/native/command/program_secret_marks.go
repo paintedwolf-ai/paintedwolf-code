@@ -44,8 +44,9 @@ func publicRequest(request commandprogram.OperationRequest) (commandprogram.Oper
 	return request, nil
 }
 
-// foundLaunchReference reports a reference that a launch would resolve though
-// the program only read it, in an argument or in an exported variable.
+// foundLaunchReference reports a reference that the command only read, in an
+// argument or in an exported variable of a launch. It never becomes a value, so
+// it cannot stand beside a secret that the command names.
 func foundLaunchReference(request commandprogram.OperationRequest) bool {
 	if request.Marks == nil {
 		return false

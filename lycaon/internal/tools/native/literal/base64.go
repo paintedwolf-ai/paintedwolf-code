@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // base64Width is the GNU -w or BSD -b wrap column; zero disables wrapping.
@@ -42,38 +43,12 @@ func runBase64(inv *invocation) error {
 		defer release()
 	}
 	input := in.reader()
-	if marks := inv.request.Marks; marks != nil {
-		refusal := toolrejection.RejectInvalidArguments(policycode.SecretValueOpaque, map[string]any{"opaque_operation": "base64"})
-		var text string
-		if !inv.flag("-d") {
-			if memory := inv.owners.Revisions.Memory; memory != nil {
-				release, err := memory.Reserve(inv.ctx, markedBase64Input)
-				if err != nil {
-					return err
-				}
-				defer release()
-			}
-			var held bool
-			if text, held, err = commandprogram.MarkedText(input, markedBase64Input); err != nil {
-				return err
-			}
-			if held && len(text) < markedBase64Input {
-				line := marks.Encode(text, func(value string) (string, error) {
-					var out strings.Builder
-					err := encodeBase64(&out, strings.NewReader(value), width, nil)
-					return strings.TrimSuffix(out.String(), "\n"), err
-				})
-				if width > 0 {
-					line += "\n"
-				}
-				_, err = io.WriteString(inv.out, line)
-				return err
-			}
-		}
-		input = marks.GuardInput(commandprogram.Streams{Input: io.MultiReader(strings.NewReader(text), input)}, refusal).Input
-	}
 	var chunk [32 << 10]byte
 	if inv.flag("-d") {
+		if marks := inv.request.Marks; marks != nil {
+			refusal := toolrejection.RejectInvalidArguments(policycode.SecretValueOpaque, map[string]any{"opaque_operation": "base64 -d"})
+			input = marks.GuardInput(commandprogram.Streams{Input: input}, refusal).Input
+		}
 		_, err = io.CopyBuffer(inv.out, base64.NewDecoder(base64.StdEncoding.Strict(), base64WhitespaceReader{input}), chunk[:])
 		var corrupt base64.CorruptInputError
 		if errors.As(err, &corrupt) || errors.Is(err, io.ErrUnexpectedEOF) {
@@ -82,11 +57,99 @@ func runBase64(inv *invocation) error {
 		}
 		return err
 	}
-	return encodeBase64(inv.out, input, width, chunk[:])
+	if inv.request.Marks == nil {
+		return encodeBase64(inv.out, input, width, chunk[:])
+	}
+	return inv.encodeMarked(input, width, chunk[:])
 }
 
-// markedBase64Input bounds a text with secrets that base64 encodes.
-const markedBase64Input = 1 << 20
+// encodeMarked encodes what comes before the first secret as it arrives. All
+// that follows depends on the value's length, so it becomes one text that is
+// encoded where the value is put in.
+func (inv *invocation) encodeMarked(input io.Reader, width int64, chunk []byte) error {
+	plain := commandprogram.NewPlainStart(input)
+	group := &base64Group{r: plain}
+	wrapped := &base64WrapWriter{out: inv.out, width: width}
+	encoder := base64.NewEncoder(base64.StdEncoding, wrapped)
+	if _, err := io.CopyBuffer(encoder, group, chunk); err != nil {
+		return err
+	}
+	if !plain.Found {
+		return closeBase64(encoder, wrapped)
+	}
+	rest, release, err := inv.readHeld(plain.Rest())
+	if err != nil {
+		return err
+	}
+	defer release()
+	column := wrapped.column
+	line := inv.request.Marks.Encode(string(group.open)+rest, func(value string) (string, error) {
+		var out strings.Builder
+		wrapped := &base64WrapWriter{out: &out, width: width, column: column}
+		encoder := base64.NewEncoder(base64.StdEncoding, wrapped)
+		_, err := io.WriteString(encoder, value)
+		if err == nil {
+			err = encoder.Close()
+		}
+		return strings.TrimSuffix(out.String(), "\n"), err
+	})
+	if width > 0 {
+		line += "\n"
+	}
+	_, err = io.WriteString(inv.out, line)
+	return err
+}
+
+// readHeld reads all of r within the limit of a stream.
+func (inv *invocation) readHeld(r io.Reader) (_ string, release func(), finalErr error) {
+	const step = 1 << 20
+	var leases []func()
+	release = func() {
+		for _, lease := range leases {
+			lease()
+		}
+	}
+	defer func() {
+		if finalErr != nil {
+			release()
+		}
+	}()
+	maximum := inv.owners.limit("stream_bytes")
+	var held strings.Builder
+	for {
+		if memory := inv.owners.Revisions.Memory; memory != nil {
+			// The text, its growth and the text made from it.
+			lease, err := memory.Reserve(inv.ctx, 4*step)
+			if err != nil {
+				return "", nil, err
+			}
+			leases = append(leases, lease)
+		}
+		n, err := io.CopyN(&held, r, step)
+		if int64(held.Len()) > maximum {
+			return "", nil, tools.CommandLimitExceeded("stream_bytes", maximum, int64(held.Len()))
+		}
+		if errors.Is(err, io.EOF) {
+			return held.String(), release, nil
+		}
+		if err != nil || n == 0 {
+			return "", nil, err
+		}
+	}
+}
+
+// base64Group keeps the bytes read since the last whole group of three.
+type base64Group struct {
+	r    io.Reader
+	open []byte
+}
+
+func (g *base64Group) Read(p []byte) (int, error) {
+	n, err := g.r.Read(p)
+	open := append(g.open, p[:n]...)
+	g.open = append([]byte(nil), open[len(open)-len(open)%3:]...)
+	return n, err
+}
 
 func encodeBase64(out io.Writer, input io.Reader, width int64, chunk []byte) error {
 	wrapped := &base64WrapWriter{out: out, width: width}
@@ -95,11 +158,13 @@ func encodeBase64(out io.Writer, input io.Reader, width int64, chunk []byte) err
 	if err != nil {
 		return err
 	}
-	if err := encoder.Close(); err != nil {
-		return err
-	}
-	if width > 0 && wrapped.column > 0 {
-		_, err = out.Write([]byte{'\n'})
+	return closeBase64(encoder, wrapped)
+}
+
+func closeBase64(encoder io.Closer, wrapped *base64WrapWriter) error {
+	err := encoder.Close()
+	if err == nil && wrapped.width > 0 && wrapped.column > 0 {
+		_, err = wrapped.out.Write([]byte{'\n'})
 	}
 	return err
 }
