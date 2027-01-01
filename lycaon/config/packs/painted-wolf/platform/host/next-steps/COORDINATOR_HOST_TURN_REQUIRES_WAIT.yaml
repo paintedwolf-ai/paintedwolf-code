@@ -15,7 +15,7 @@ steps:
     where: {id: "ID"}
     say: "Record each finished item with {% if load %}{{ load }}, then {% endif %}{{ call }}, with its number in place of ID and `na` for work you will not do."
   - when: "paintedwolf.closeout_workers_active || paintedwolf.closeout_delivery_pending"
-    program: ["wait", '"$db/records.db"', "SELECT id, outcome FROM tasks WHERE kind = 'worker' AND state = 'done' AND NOT carries_on AND NOT accounted"]
+    program: ["wait", '"$db/records.db"', "SELECT reason, subject FROM requirements WHERE kind = 'workers_idle' AND reason <> 'workers_running'"]
     operands: [1]
     complete: true
     say: "Wait for the next result with {% if load %}{{ load }}, then {% endif %}{{ call }}."
