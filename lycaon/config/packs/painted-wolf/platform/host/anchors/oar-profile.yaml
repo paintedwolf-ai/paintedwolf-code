@@ -1862,6 +1862,12 @@ host_facts:
  - name: paintedwolf.navigation_origin
    type: string
    diagnostic: true
+ - name: paintedwolf.navigation_pending
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.navigation_method
+   type: string
+   diagnostic: true
  - name: paintedwolf.navigation_url
    type: string
    diagnostic: true

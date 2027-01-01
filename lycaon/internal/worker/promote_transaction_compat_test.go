@@ -84,7 +84,7 @@ func TestPromoteTransactionWithoutHardLinkSupport(t *testing.T) {
 		primary := filepath.Join(root, "a.txt")
 		testutil.FailErr(t, "seed primary", os.WriteFile(primary, []byte("old\n"), 0o640))
 		testutil.FailErr(t, "chmod primary", os.Chmod(primary, 0o640))
-		return task, primary, []promoteMutation{{path: "a.txt", original: []byte("old\n"), originalExists: true, originalMode: 0o640, target: []byte("new\n"), targetExists: true}}
+		return task, primary, []promoteMutation{{path: "a.txt", original: checkpoint.HeldContent([]byte("old\n")), originalExists: true, originalMode: 0o640, target: checkpoint.HeldContent([]byte("new\n")), targetExists: true}}
 	}
 	settle := func(t *testing.T, dataDir string, task *api.WorkerTask, primary string, effects checkpoint.TransactionConfig, plans []promoteMutation) {
 		t.Helper()

@@ -41,6 +41,8 @@ type pageProtocol struct {
 	jpeg   []byte
 	// driver answers a semantic driver method; ok:true when nil or when it returns nil.
 	driver func(method, selector string) (any, error)
+	// document names the document the page shows, when the test moves the page.
+	document string
 	// probe answers the measurement evaluation.
 	probe func(selectors []string) (any, error)
 
@@ -77,6 +79,8 @@ func (p *pageProtocol) Call(ctx context.Context, session, method string, params 
 		return json.Marshal(map[string]string{"sessionId": fmt.Sprintf("session-%d", p.sessions)})
 	case "Target.getTargetInfo":
 		return []byte(`{"targetInfo":{"targetId":"page","type":"page","url":"` + StaticOrigin + `"}}`), nil
+	case "Page.getFrameTree":
+		return json.Marshal(map[string]any{"frameTree": map[string]any{"frame": map[string]string{"id": "page", "loaderId": p.document}}})
 	case "Target.closeTarget":
 		p.closed = true
 		return []byte(`{"success":true}`), nil

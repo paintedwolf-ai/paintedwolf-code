@@ -7,10 +7,15 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/test/commandconformance"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 // contractCase is a program whose result the command language defines itself, so
 // it has an expected result rather than a reference userland.
+// caseTurn builds the steps of a case's turn. The last one runs the case's
+// program under the call ID that runTurn reads.
+type caseTurn func(t *testing.T, r *conformanceRunner, sessionID string, c commandconformance.Case) []wiring.CitableStep
+
 type contractCase struct {
 	commandconformance.Case
 	Status int
@@ -26,11 +31,13 @@ type contractCase struct {
 	External bool
 	// Prepare supplies local services and their captured input files.
 	Prepare func(*testing.T, commandconformance.Case) commandconformance.Case
+	// Turn supplies every step of the turn when the program needs earlier ones.
+	Turn caseTurn
 	// MutatesManagedSecrets requires the shared host's serial test slot.
 	MutatesManagedSecrets bool
 }
 
-var contractCases = slices.Concat(baseContractCases, textFormContracts, pathFormContracts, metadataFormContracts, shellFormContracts, archiveFormContracts, gitReadFormContracts, gitMutationFormContracts, httpFormContracts)
+var contractCases = slices.Concat(baseContractCases, textFormContracts, pathFormContracts, metadataFormContracts, shellFormContracts, archiveFormContracts, gitReadFormContracts, gitMutationFormContracts, httpFormContracts, verifyFormContracts)
 
 var baseContractCases = []contractCase{
 	{
@@ -166,7 +173,7 @@ func TestCommandLanguageContracts(t *testing.T) {
 			if c.Prepare != nil {
 				input = c.Prepare(t, input)
 			}
-			verifyContract(t, c, runner.runCase(t, input, c.ReadBefore...))
+			verifyContract(t, c, runner.runContract(t, c, input))
 		})
 	}
 	t.Cleanup(func() {
