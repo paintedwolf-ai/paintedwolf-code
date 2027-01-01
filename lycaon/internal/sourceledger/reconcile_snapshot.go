@@ -359,13 +359,13 @@ func (s *Inventory) windowAdmissions(
 	rootIDs map[string]string,
 	transitionByRoot map[string]string,
 ) ([]RecordInput, error) {
-	startID, ok := window.startSnapshot(ctx, s.snapshots)
-	if !ok {
-		return nil, nil
+	startID, ok, err := window.startSnapshot(ctx, s.snapshots)
+	if err != nil || !ok {
+		return nil, err
 	}
 	var inputs []RecordInput
 	now := time.Now().UTC()
-	err := s.snapshots.Diff(ctx, startID, snapshot.ID, func(change sourcesnapshot.Change) error {
+	err = s.snapshots.Diff(ctx, startID, snapshot.ID, func(change sourcesnapshot.Change) error {
 		rootID, known := rootIDs[change.RootPath()]
 		if !known {
 			return nil

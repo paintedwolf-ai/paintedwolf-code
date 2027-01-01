@@ -29,8 +29,8 @@ func exclusiveRenameUnavailable(err error) bool {
 // another program saves there, so nothing is renamed over the name. Once the
 // exclusive opening has succeeded, the created file is never removed: another
 // program can open it by its name, and nothing shows whose bytes it holds then.
-func createInPlace(parent *openedParent, staged string, mode uint32, want Result, buffer []byte, sync func(int) error) (PublicationState, error) {
-	in, err := unix.Openat(parent.fd, staged, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+func createInPlace(staging, parent *openedParent, staged string, mode uint32, want Result, buffer []byte, sync func(int) error) (PublicationState, error) {
+	in, err := unix.Openat(staging.fd, staged, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return PublicationNotCommitted, err
 	}
@@ -73,6 +73,6 @@ func createInPlace(parent *openedParent, staged string, mode uint32, want Result
 	case finalizeErr != nil:
 		return PublicationReplaced, finalizeErr
 	}
-	_ = unix.Unlinkat(parent.fd, staged, 0)
+	_ = unix.Unlinkat(staging.fd, staged, 0)
 	return PublicationReplaced, nil
 }

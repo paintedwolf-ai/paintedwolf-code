@@ -143,9 +143,12 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 	}
 	if layered && use == SettleBranch {
 		// A view reopened only for browsing cannot publish private repositories.
-		branchClaimsMu.RLock()
-		view := branchClaimStates[filepath.Clean(root)].layered
-		branchClaimsMu.RUnlock()
+		rec, leave, err := enterFolder(ctx, root, sharedUse)
+		if err != nil {
+			return BranchChanges{}, err
+		}
+		defer leave()
+		view := rec.layered
 		if view == nil {
 			return BranchChanges{}, fmt.Errorf("branch %s has no checkpoint publisher", root)
 		}

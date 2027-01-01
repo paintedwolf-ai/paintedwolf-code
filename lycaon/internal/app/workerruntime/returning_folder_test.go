@@ -31,10 +31,6 @@ func (r checkedFolder) ValidateMeta(context.Context) error {
 	return err
 }
 
-func (r checkedFolder) EnsureParents(_ context.Context, rel string) error {
-	return workspace.EnsureParents(string(r), rel)
-}
-
 func TestToolAndLeaseCheckTheRegisteredFolder(t *testing.T) {
 	volume, ran := testvolume.New(t, testvolume.Movable)
 	if ran {

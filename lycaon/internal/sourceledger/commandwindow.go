@@ -118,8 +118,9 @@ type openCommandWindow struct {
 	admissionMode string
 	// attachedBoundaries are the folders the last claiming pass did not enter.
 	attachedBoundaries []sourcesnapshot.Boundary
-	// missedLaunch means a process of the window's program ran unwatched.
-	missedLaunch bool
+	// noBaseline means nothing tells the window's changes from what was there
+	// before: a process ran unwatched, or the start can no longer be read.
+	noBaseline bool
 	// coverage is the attached roots' coverage once settlement decides it.
 	coverage []FolderCoverage
 
@@ -148,20 +149,24 @@ func entryKey(rootID, path string) string {
 }
 
 // startSnapshot names the generation the window opened on. A start the
-// store no longer holds excludes untracked files from admission.
-func (w *openCommandWindow) startSnapshot(ctx context.Context, snapshots *sourcesnapshot.Store) (string, bool) {
+// store no longer holds excludes untracked files from admission, so the window
+// has not observed its folders.
+func (w *openCommandWindow) startSnapshot(ctx context.Context, snapshots *sourcesnapshot.Store) (string, bool, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if !w.startChecked {
-		w.startChecked = true
-		w.startMissing = false
-		if _, err := snapshots.Get(ctx, w.startSnapshotID); err != nil {
-			w.startMissing = true
+		_, err := snapshots.Get(ctx, w.startSnapshotID)
+		if ctx.Err() != nil {
+			return "", false, ctx.Err()
+		}
+		w.startChecked, w.startMissing = true, err != nil
+		if err != nil {
+			w.noBaseline = true
 			slog.WarnContext(ctx, "command window start snapshot unavailable; untracked files stay out of history",
 				"window_id", w.id, "snapshot_id", w.startSnapshotID, "err", err)
 		}
 	}
-	return w.startSnapshotID, !w.startMissing
+	return w.startSnapshotID, !w.startMissing, nil
 }
 
 // moveStart re-bases the window, so later admissions begin at snapshotID.
@@ -250,25 +255,9 @@ func (s *Commands) OpenCommandWindow(ctx context.Context, in CommandWindowInput)
 // attributed, and names the inventory that results; incomplete coverage cannot
 // prove the tree unchanged, so it pays a pass.
 func (s *Commands) anchorStart(ctx context.Context, projectID string, roots []RootSpec) (string, error) {
-	req, err := s.windowInventoryRequest(ctx, projectID, roots)
+	req, err := s.boundaryRequest(ctx, projectID, roots)
 	if err != nil {
 		return "", err
-	}
-	// A save that just landed moves the change token once the watcher barrier
-	// flushes and the expedited burst delivers; any root whose delivery cannot
-	// be proven (unproven platform barrier, unsettled observer, or unwatched)
-	// skips timed waits and forces an authoritative content-verified baseline.
-	deliveryProven := true
-	for _, root := range roots {
-		if repochange.SettleRootStatus(ctx, root.Path, s.startQuietWait) != repochange.SettleQuiet {
-			deliveryProven = false
-		}
-	}
-	if !deliveryProven {
-		req.Force = true
-		req.Verify = sourcesnapshot.VerifyContent
-	} else {
-		req.Force = !sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots))
 	}
 	if err := s.inventory.EnsureInventory(ctx, req); err != nil {
 		return "", err
@@ -319,6 +308,25 @@ func (s *Commands) windowInventoryRequest(ctx context.Context, projectID string,
 		ProjectID: projectID, RootsGeneration: int(project.RootsGeneration),
 		Roots: append([]RootSpec(nil), roots...),
 	}, nil
+}
+
+// boundaryRequest asks for the tree as it is now, for a window's start and end.
+// A change that just landed moves the change token once the watcher flushes and
+// its burst is delivered. Unless every root settles that way, the pass checks
+// every file: remembered changes could miss the newest.
+func (s *Commands) boundaryRequest(ctx context.Context, projectID string, roots []RootSpec) (InventoryRequest, error) {
+	req, err := s.windowInventoryRequest(ctx, projectID, roots)
+	if err != nil {
+		return req, err
+	}
+	for _, root := range roots {
+		if repochange.SettleRootStatus(ctx, root.Path, s.startQuietWait) != repochange.SettleQuiet {
+			req.Force, req.Verify = true, sourcesnapshot.VerifyContent
+			return req, nil
+		}
+	}
+	req.Force = !sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots))
+	return req, nil
 }
 
 // Close starts settlement after process exit. Without complete watcher coverage,
@@ -486,19 +494,11 @@ func (s *Commands) settleWindowObservations(ctx context.Context, w *openCommandW
 	owed, incomplete := w.active || w.incomplete, w.incomplete
 	s.windowsMu.Unlock()
 	if owed {
-		req, err := s.windowInventoryRequest(ctx, w.projectID, w.roots)
+		req, err := s.boundaryRequest(ctx, w.projectID, w.roots)
 		if err != nil {
 			passErr = err
 		} else {
-			deliveryProven := sourcesnapshot.ChangeTokenTrusted(snapshotRoots(w.roots))
-			if deliveryProven && s.startQuietWait > 0 {
-				for _, root := range w.roots {
-					if repochange.SettleRootStatus(ctx, root.Path, s.startQuietWait) != repochange.SettleQuiet {
-						deliveryProven = false
-					}
-				}
-			}
-			req.Force = incomplete || !deliveryProven
+			req.Force = req.Force || incomplete
 			passErr = s.inventory.EnsureInventory(ctx, req)
 		}
 	}
@@ -714,7 +714,7 @@ type Commands struct {
 	queries     *db.Queries
 	recordMu    *sync.Mutex
 	retention   *startRetention
-	// startQuietWait bounds a window start's watcher barrier settle.
+	// startQuietWait bounds the wait for the watcher at a window's start and end.
 	startQuietWait   time.Duration
 	sqlDB            db.Handle
 	windowRecoveryMu sync.Mutex
