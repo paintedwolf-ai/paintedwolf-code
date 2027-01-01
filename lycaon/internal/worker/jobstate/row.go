@@ -188,6 +188,7 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if task.Status.IsUnsuccessful() && task.MergeStatus == api.WorkerMergeStatusAborted && task.Result != nil && task.Result.UnsavedChanges != "" {
 		task.KeptWorkspace = task.WorkspaceRoot
 	}
+	sayUnsavedChanges(&task)
 	if r.ToolLoopsUsed.Valid && r.ToolLoopsUsed.Int64 >= 0 {
 		task.ToolLoopsUsed = int(r.ToolLoopsUsed.Int64)
 	}
@@ -224,6 +225,24 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		return nil, &DamagedError{Task: &task, Err: err}
 	}
 	return &task, nil
+}
+
+// sayUnsavedChanges adds the result's sentence on unsaved changes to the failure. Only the result stores
+// it, because it changes when the files move.
+func sayUnsavedChanges(task *api.WorkerTask) {
+	if !task.Status.IsUnsuccessful() || task.Result == nil || task.Result.UnsavedChanges == "" {
+		return
+	}
+	add := func(text string) string {
+		if strings.Contains(text, task.Result.UnsavedChanges) {
+			return text
+		}
+		return strings.TrimSpace(text + "\n\n" + task.Result.UnsavedChanges)
+	}
+	task.Error = add(task.Error)
+	if task.Failure != nil && !strings.Contains(task.Result.UnsavedChanges, task.Failure.Message) {
+		task.Failure.Message = add(task.Failure.Message)
+	}
 }
 
 func readFiles(task *api.WorkerTask, raw sql.NullString) error {

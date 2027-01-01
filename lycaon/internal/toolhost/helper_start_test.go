@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/helperprocess"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // Each confined command starts this binary several times as a helper, which
@@ -18,9 +19,7 @@ import (
 func TestAHelperStartsWithoutLargeTables(t *testing.T) {
 	const limit = 4 << 20
 	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "os.Executable failed", err)
 	// Without a profile the helper refuses and exits.
 	helper := exec.CommandContext(t.Context(), self, helperprocess.ConfineExec)
 	helper.Env = append(os.Environ(), "GODEBUG=inittrace=1")

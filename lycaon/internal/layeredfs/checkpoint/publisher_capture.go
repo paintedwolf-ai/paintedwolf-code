@@ -2,7 +2,6 @@ package checkpoint
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -17,28 +16,33 @@ import (
 
 // capturedView is what one hold of a view read: its changes, and copies of their contents.
 type capturedView struct {
-	// finishGit ends what PublishRequest.HoldGit began.
-	finishGit               func(ctx context.Context, keep bool) (PrivateGitSnapshot, error)
 	entries                 []ManifestEntry
 	blobRefs                []string
 	changedBytes, baseBytes int64
 	blobs                   *stagedBlobs
 }
 
-// captureView reads the view. The worker's writes wait for it, so it copies and leaves the flushing to
-// stageCheckpoint.
-func (p *Publisher) captureView(req PublishRequest) (view capturedView, err error) {
+// heldChanges lists the view's changes, and apart from them those that are no files of the result. A
+// repository a worker created in its view is private nodes in Core. .git is never promoted as files.
+func (p *Publisher) heldChanges() (changes, left []layeredfs.ChangeEntry, err error) {
 	enumerated, err := p.cfg.Core.EnumerateChanges(true)
 	if err != nil {
-		return capturedView{}, err
+		return nil, nil, err
 	}
-	// A repository a worker created in its view is private nodes in Core. .git is never promoted as files.
-	changes := make([]layeredfs.ChangeEntry, 0, len(enumerated))
+	changes = make([]layeredfs.ChangeEntry, 0, len(enumerated))
 	for _, ce := range enumerated {
-		if !sandbox.OmitWorkerPath(ce.Path.Rel) {
+		if sandbox.OmitWorkerPath(ce.Path.Rel) {
+			left = append(left, ce)
+		} else {
 			changes = append(changes, ce)
 		}
 	}
+	return changes, left, nil
+}
+
+// captureView reads the contents of changes. The worker's writes wait for it, so it copies and leaves the
+// flushing to stageCheckpoint.
+func (p *Publisher) captureView(req PublishRequest, changes []layeredfs.ChangeEntry) (view capturedView, err error) {
 	if p.cfg.MaxCheckpointFiles > 0 && len(changes) > p.cfg.MaxCheckpointFiles {
 		return capturedView{}, fmt.Errorf("%w: got %d files, limit %d", ErrOverlayFileLimitExceeded, len(changes), p.cfg.MaxCheckpointFiles)
 	}
@@ -247,6 +251,7 @@ func clonePrivateGit(in PrivateGitSnapshot) PrivateGitSnapshot {
 			out.Roots[id] = root
 		}
 	}
+	out.Unsaved = slices.Clone(in.Unsaved)
 	out.ObjectCheckpoints = slices.Clone(in.ObjectCheckpoints)
 	if len(in.RetainedObjects) > 0 {
 		out.RetainedObjects = append([]string(nil), in.RetainedObjects...)
@@ -266,8 +271,8 @@ func mergeBatchRequests(p *Publisher, batch []*pendingPublish) PublishRequest {
 		if r.PrivateGit.HeadRef != "" {
 			first.PrivateGit = r.PrivateGit
 		}
-		if r.HoldGit != nil {
-			first.HoldGit = r.HoldGit
+		if r.Git != nil {
+			first.Git = r.Git
 		}
 		for k, v := range r.CandidateBases {
 			if first.CandidateBases == nil {

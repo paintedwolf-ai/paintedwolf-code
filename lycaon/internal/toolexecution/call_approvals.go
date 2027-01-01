@@ -35,6 +35,8 @@ type callApprovals struct {
 	// rules holds, by program, the rules an answer covers for its further
 	// stages.
 	rules map[string][]hitl.ApprovalRuleMatch
+	// stage holds what was approved for the stage this record stands for.
+	stage []*hitl.ApprovalResult
 }
 
 // toolPolicyApproval is one tool-policy reason of the pre-run card. Empty
@@ -103,6 +105,18 @@ func (c *callApprovals) addReached(action string, approval *hitl.ApprovalResult)
 	if program := approval.FurtherStages; program != "" {
 		c.rules[program] = append(c.rules[program], approval.MatchedRules...)
 	}
+}
+
+// addStage records what a person approved for the stage of this record. Its card
+// named the files the stage changes, so the same reasons do not ask again about
+// the changes.
+func (c *callApprovals) addStage(approval *hitl.ApprovalResult) {
+	if c == nil || approval == nil || approval.Decision == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stage = append(c.stage, approval)
 }
 
 // coversFurther reports whether an earlier answer in this call covers a stage
@@ -205,10 +219,17 @@ func (c *callApprovals) wholeCallApprovals() []*hitl.ApprovalResult {
 	return out
 }
 
-// wholeCallReview is the whole command's answer as a review of action.
+// wholeCallReview is the answer about the whole command, and about the stage
+// that acts, as a review of action.
 func (c *callApprovals) wholeCallReview(action hitl.ProposedAction) *hitl.CurrentActionReview {
 	review := &hitl.CurrentActionReview{SessionID: action.Scope.SessionID, ActionID: action.Invocation.ActionID}
-	for _, approval := range c.wholeCallApprovals() {
+	approvals := c.wholeCallApprovals()
+	if c != nil {
+		c.mu.Lock()
+		approvals = append(approvals, c.stage...)
+		c.mu.Unlock()
+	}
+	for _, approval := range approvals {
 		review.Cited = append(review.Cited, approval.Decision.Cited...)
 		review.ReasonSegments = append(review.ReasonSegments, approval.Decision.ReasonSegments()...)
 		review.MatchedRules = append(review.MatchedRules, approval.MatchedRules...)

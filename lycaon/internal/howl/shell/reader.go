@@ -243,8 +243,16 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	if err := r.available(); err != nil {
 		return nil, err
 	}
+	text, toks, err := r.statementText(text)
+	if err != nil {
+		return nil, err
+	}
+	return r.execute(text, toks, params)
+}
+
+func (r *Reader) statementText(text string) (string, []string, error) {
 	if len(text) > sqlconn.MaxSQL {
-		return nil, reached(hardening.BoundStatement, sqlconn.MaxSQL)
+		return "", nil, reached(hardening.BoundStatement, sqlconn.MaxSQL)
 	}
 	// SQLite stops at the first terminator. Permit trailing SQLite space
 	// from multiline inputs without relaxing the single-statement check.
@@ -252,15 +260,18 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	text = strings.TrimRight(text, " \t\n\f\r")
 	toks, _, err := sqlconn.Lex(r.s.store.c, text)
 	if err != nil || len(toks) == 0 {
-		return nil, fail(Syntax, "invalid SQL")
+		return "", nil, fail(Syntax, "invalid SQL")
 	}
 	switch schema.Fold(toks[0]) {
 	case ".", ";":
-		return nil, fail(Unsupported, "unsupported reader operation")
+		return "", nil, fail(Unsupported, "unsupported reader operation")
 	}
-	dml := isDMLToken(toks[0])
+	return text, toks, nil
+}
+
+func (r *Reader) execute(text string, toks []string, params Parameters) (*Cursor, error) {
 	cur := &Cursor{
-		reader: r, broker: r.s.store.in.Broker, RowCount: -1, isDML: dml,
+		reader: r, broker: r.s.store.in.Broker, RowCount: -1, isDML: isDMLToken(toks[0]),
 		roots: []string{r.s.store.leases["main"].RootID},
 		ready: make(chan struct{}), next: make(chan struct{}), row: make(chan cursorRow), stop: make(chan struct{}), done: make(chan struct{}),
 	}

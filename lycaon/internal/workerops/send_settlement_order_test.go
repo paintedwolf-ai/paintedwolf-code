@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -41,7 +42,7 @@ func newOrderedFixture(t *testing.T) (*db.Store, worker.SQLServices, *workerreco
 	})
 	testutil.FailErr(t, "create worker", err)
 
-	svc := &workerops.Service{
+	svc := &workerops.Service{Coordination: admissiontest.Allow(),
 		Reader:           workerops.Reader{Records: records, Jobs: services.Tasks, Decisions: decisions{}},
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 		Agents:           func(string) (bool, bool) { return false, true },

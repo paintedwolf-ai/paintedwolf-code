@@ -71,7 +71,8 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 				if existing.ID == grant.ID && existing.Predicate.Path != nil &&
 					existing.Predicate.Path.Path == grant.Predicate.Path.Path &&
 					existing.Predicate.Path.Access == grant.Predicate.Path.Access &&
-					existing.Predicate.Path.Tree == grant.Predicate.Path.Tree {
+					existing.Predicate.Path.Tree == grant.Predicate.Path.Tree &&
+					existing.Predicate.Path.Answers(grant.Predicate.Path.Rules) {
 					return nil, nil
 				}
 			}

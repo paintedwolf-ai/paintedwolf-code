@@ -489,7 +489,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
 
     // 5. Competing intentional pause during arrange on sess-2 must NOT be released by endArrange.
     flush(() => controller.beginArrange());
-    flush(() => controller.setPaused(true));
+    flush(() => void controller.setPaused(true));
     flush(() => controller.endArrange());
     await waitFor(() => {
       for (const request of fixture.pending.splice(0)) request.resolve();

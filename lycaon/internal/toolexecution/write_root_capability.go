@@ -48,14 +48,22 @@ func (e *Boundary) preflightWriteRoot(ctx context.Context, tool string, args map
 }
 
 func (e *Boundary) preflightWriteRootTarget(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string) (*pathgrant.Subject, error) {
-	if _, policy := confine.AgentPolicyPath(root, tools.ConfineRootsForAction(*tc)...); policy {
+	roots := tools.ConfineRootsForAction(*tc)
+	settings := confine.OverlaySettings(root, roots...)
+	folder := len(settings) > 0
+	if _, policy := confine.AgentPolicyPath(root, roots...); policy {
+		settings = []string{root}
+	}
+	if len(settings) > 0 {
 		if tc.Invocation.Contract.Owner == toolcontract.OwnerTerminals {
 			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{Code: policycode.PolicyWriteRequiresCommand, Data: map[string]any{"path": root}})
 		}
-		if err := e.preparePolicyWrite(tc, root); err != nil {
-			return nil, err
+		for _, path := range settings {
+			if err := e.preparePolicyWrite(tc, path); err != nil {
+				return nil, err
+			}
 		}
-		return &pathgrant.Subject{Path: canonicalExplicitTargetPath(root), Folder: false, Access: pathgrant.AccessWrite}, nil
+		return &pathgrant.Subject{Path: canonicalExplicitTargetPath(root), Folder: folder, Access: pathgrant.AccessWrite}, nil
 	}
 	res, err := e.reviewWriteRoot(ctx, tool, args, tc, root)
 	if err != nil {

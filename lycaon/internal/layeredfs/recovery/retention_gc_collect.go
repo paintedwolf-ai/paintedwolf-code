@@ -23,6 +23,8 @@ func (c *Coordinator) CollectGarbage(ctx context.Context) (*GarbageCollectionRep
 
 func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionReport, error) {
 	report := &GarbageCollectionReport{}
+	// Earlier versions kept a list here that nothing read.
+	_ = os.Remove(filepath.Join(c.cfg.RootDir, "inventory.json"))
 	refs, err := collectReferences(c)
 	checkpointsKnown := false
 	if err == nil {
@@ -39,11 +41,7 @@ func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionRepo
 			checkpointsKnown = true
 		}
 		if listErr == nil && expandErr == nil {
-			err = errors.Join(
-				err,
-				collectBlobs(c, refs.blobs, report),
-				forgetCollectedCheckpoints(c, refs.checkpoints),
-			)
+			err = errors.Join(err, collectBlobs(c, refs.blobs, report))
 		}
 	}
 	if c.cfg.GitStore != nil && checkpointsKnown {

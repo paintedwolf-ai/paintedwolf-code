@@ -584,9 +584,7 @@ func (ev *sqlEvidence) RecoverDirectWrites(ctx context.Context) error {
 	return bootrecovery.EachPage(ctx, "saved file", func(ctx context.Context, after string) ([]db.ListInterruptedDirectWritesRow, error) {
 		return ev.core.queries.ListInterruptedDirectWrites(ctx, db.ListInterruptedDirectWritesParams{AfterID: after, BatchSize: 64})
 	}, func(key db.ListInterruptedDirectWritesRow) string { return key.WriteID }, func(ctx context.Context, key db.ListInterruptedDirectWritesRow) error {
-		rows, err := ev.core.queries.ListProgramPublicationFallbacks(ctx, db.ListProgramPublicationFallbacksParams{
-			SessionID: key.SessionID, WriteID: key.WriteID,
-		})
+		rows, err := ev.core.queries.ListProgramPublicationFallbacks(ctx, db.ListProgramPublicationFallbacksParams(key))
 		if err != nil {
 			return err
 		}

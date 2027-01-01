@@ -13,6 +13,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// changesFile writes a file the worker reserved. A worker that ends without a change
+// that can land keeps no path.
+func changesFile(path string) api.ToolCall {
+	return commandCall(uuid.NewString(), "echo '// changed' >> '"+path+"'")
+}
+
 // TestImplementerReservesAndReleasesPathsAsRows proves an implementer worker
 // inserts and deletes its own path_reservations rows through sqlite3 while
 // another worker cannot delete them and the coordinator cannot write them.
@@ -34,6 +40,7 @@ func TestImplementerReservesAndReleasesPathsAsRows(t *testing.T) {
 		commandCall(uuid.NewString(), insertSQL("src/a.go")),
 		commandCall(uuid.NewString(), insertSQL("src/b.go")),
 		commandCall(uuid.NewString(), deleteSQL("src/b.go")),
+		changesFile("src/a.go"),
 		delivers("complete", "Reserved src/a.go"),
 	)
 	f.start("worker-a", "implementer", "Reserve src/a.go")
@@ -102,6 +109,7 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 	// Worker A reserves src/a.go.
 	f.scripts.Push("implementer",
 		commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('src/a.go')"`),
+		changesFile("src/a.go"),
 		delivers("complete", "Reserved src/a.go"),
 	)
 	f.start("worker-a", "implementer", "Reserve src/a.go")
@@ -121,6 +129,7 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 		mixedCall,
 		freeCall,
 		readBoardCall,
+		changesFile("src/b.go"),
 		delivers("complete", "Round 1 done"),
 	)
 	f.start("worker-b", "implementer", "Reserve paths")
@@ -171,6 +180,7 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 	// Worker A takes src/d.go after Worker B's last look at the board.
 	f.scripts.Push("implementer",
 		commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('src/d.go')"`),
+		changesFile("src/d.go"),
 		delivers("complete", "Reserved src/d.go"),
 	)
 	f.run("instruct_worker", map[string]any{"worker": "worker-a", "instructions": "Reserve src/d.go"})
@@ -294,6 +304,7 @@ func TestPathReservationCommandReportsNormalizedPathForRelease(t *testing.T) {
 	claimCall := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('src/a.go'), ('src/b.go'), ('src/c.go')"`)
 	f.scripts.Push("implementer",
 		claimCall,
+		changesFile("src/a.go"),
 		delivers("complete", "Claimed released paths"),
 	)
 	f.start("worker-b", "implementer", "Claim released paths")
@@ -347,6 +358,7 @@ func TestPathReservationNoticesAcrossSQLiteJSONPipeAndPython(t *testing.T) {
 	// Worker A holds src/a.go.
 	f.scripts.Push("implementer",
 		commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('src/a.go')"`),
+		changesFile("src/a.go"),
 		delivers("complete", "Reserved src/a.go"),
 	)
 	f.start("worker-a", "implementer", "Reserve src/a.go")
@@ -458,11 +470,11 @@ func TestPathReservationLeadingSpaceRoundTripThroughRecordsDB(t *testing.T) {
 
 	// Worker A inserts ' foo.go' and ' keep.go', reads them back fresh through
 	// records.db, and deletes ' foo.go' using the exact read-back spelling
-	// while keeping ' keep.go' held.
+	// while keeping ' keep.go', which it changes.
 	insertA := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES (' foo.go'), (' keep.go')"`)
 	readA := commandCall(uuid.NewString(), `sqlite3 -json "$db/records.db" "SELECT path FROM path_reservations ORDER BY path"`)
 	deleteA := commandCall(uuid.NewString(), `p=$(sqlite3 "$db/records.db" "SELECT path FROM path_reservations WHERE path LIKE '%foo.go'"); sqlite3 "$db/records.db" "DELETE FROM path_reservations WHERE path = '$p'"`)
-	f.scripts.Push("implementer", insertA, readA, deleteA, delivers("complete", "Worker A reserved, read, and released ' foo.go'"))
+	f.scripts.Push("implementer", insertA, readA, deleteA, changesFile(" keep.go"), delivers("complete", "Worker A reserved, read, and released ' foo.go'"))
 	f.start("worker-a", "implementer", "Reserve ' foo.go' and ' keep.go', read path_reservations, and release ' foo.go'")
 	f.drain()
 
@@ -486,7 +498,7 @@ func TestPathReservationLeadingSpaceRoundTripThroughRecordsDB(t *testing.T) {
 	// Worker B can now reserve ' foo.go' (released by A) and neighbor 'keep.go'
 	// (free while A still holds ' keep.go').
 	reserveB := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES (' foo.go'), ('keep.go')"`)
-	f.scripts.Push("implementer", reserveB, delivers("complete", "Worker B reserved ' foo.go' and neighbor keep.go"))
+	f.scripts.Push("implementer", reserveB, changesFile(" foo.go"), delivers("complete", "Worker B reserved ' foo.go' and neighbor keep.go"))
 	f.start("worker-b", "implementer", "Reserve released ' foo.go' and neighbor keep.go")
 	f.drain()
 

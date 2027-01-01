@@ -8,6 +8,8 @@ import (
 
 	"golang.org/x/net/bpf"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // Opens that only read, and program starts, reach the supervisor only while a
@@ -30,14 +32,10 @@ func TestSeccompProgramMediatesReadsForPathRules(t *testing.T) {
 	} {
 		for reads, want := range map[bool]int{false: tc.without, true: tc.reads} {
 			raw, err := seccompProgram(reads)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "seccompProgram failed", err)
 			insts, _ := bpf.Disassemble(raw)
 			vm, err := bpf.NewVM(insts)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "bpf.NewVM failed", err)
 			data := make([]byte, 64)
 			binary.BigEndian.PutUint32(data[seccompDataNr:], tc.nr)
 			binary.BigEndian.PutUint32(data[seccompDataArch:], nativeAuditArch)

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -466,6 +467,7 @@ func TestANextRoundDoesNotStartWithoutItsPaths(t *testing.T) {
 			f.reg = tools.NewDefaultRegistry()
 			testutil.FailErr(t, "register", RegisterWorkerTools(f.reg, WorkerToolDeps{
 				Ops: &workerops.Service{
+					Coordination:     admissiontest.Allow(),
 					Reader:           workerops.Reader{Records: f.records, Jobs: queue.reads, Decisions: f.decisions},
 					Agents:           f.ops.Agents,
 					ResumeReadyWaits: f.ops.ResumeReadyWaits,

@@ -3,7 +3,6 @@ package worker
 import (
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -12,41 +11,49 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// UnsavedChangesError names the folder that holds the changes and the step that failed.
-// Recovered says that it is in the recovery folder and not the worker's own. Moving says the same of
-// a folder that the changes are still to be moved to, which a later start does if it fails now.
+// UnsavedChangesError is a round whose changes are in no checkpoint. Files is where they are instead, and
+// Continues says that the worker's next round has them. Inspection says that they could not be listed.
 // The underlying storage diagnostics stay in the worker log.
 type UnsavedChangesError struct {
-	Folder      string
-	Inspection  bool
-	FolderFound bool
-	Recovered   bool
-	Moving      bool
+	Files      workspace.WorkerFiles
+	Continues  bool
+	Inspection bool
 }
 
 func (e *UnsavedChangesError) Error() string { return "worker changes not saved" }
 
-func (k *keptChanges) describe(renderer ExecuteFailureRenderer, folder string, moving bool) {
+func (k *keptChanges) describe(renderer ExecuteFailureRenderer, files workspace.WorkerFiles) {
 	if k.unsaved == nil || renderer == nil {
 		return
 	}
 	cause := k.unsaved
 	if _, missing := errors.AsType[*workspace.MissingRepositoryError](cause); !missing {
-		recovered := k.recoveryFolder != ""
-		if recovered {
-			folder, moving = k.recoveryFolder, false
+		if k.recoveryFolder != "" {
+			files = workspace.WorkerFiles{Place: workspace.FilesRecovered, Folder: k.recoveryFolder}
 		}
-		inspection := k.changes.Err != nil
-		folderFound := !inspection
-		if inspection && strings.TrimSpace(folder) != "" {
-			if info, err := os.Stat(folder); err == nil && info.IsDir() {
-				folderFound = true
-			}
-		}
-		cause = &UnsavedChangesError{Folder: folder, Inspection: inspection, FolderFound: folderFound, Recovered: recovered, Moving: moving}
+		cause = &UnsavedChangesError{Files: files, Continues: k.held, Inspection: k.changes.Err != nil}
 	}
 	notice := renderer.RenderExecuteFailure(cause)
 	k.notice = &notice
+}
+
+// dropUnsaved takes back what a stored result says of its unsaved changes once a later result has them.
+func dropUnsaved(result *api.WorkerResult) {
+	if result.UnsavedChanges != "" {
+		result.Summary = strings.TrimSpace(strings.Replace(result.Summary, result.UnsavedChanges, "", 1))
+		result.UnsavedChanges = ""
+	}
+}
+
+// renameUnsaved replaces what a stored result says of its unsaved changes once they are somewhere else.
+func renameUnsaved(renderer ExecuteFailureRenderer, result *api.WorkerResult, files workspace.WorkerFiles) {
+	if result.UnsavedChanges == "" || renderer == nil {
+		return
+	}
+	notice := renderer.RenderExecuteFailure(&UnsavedChangesError{Files: files})
+	before, after := result.UnsavedChanges, noticeText(&notice)
+	result.UnsavedChanges = after
+	result.Summary = strings.Replace(result.Summary, before, after, 1)
 }
 
 // A caller may have surveyed the folder before the worker stopped. Replace
@@ -92,10 +99,14 @@ func (k keptChanges) addRecoveryNotice(result *api.WorkerResult) {
 }
 
 func (k keptChanges) recoveryNotice() string {
-	if k.notice == nil {
+	return noticeText(k.notice)
+}
+
+func noticeText(notice *api.WorkerFailure) string {
+	if notice == nil {
 		return ""
 	}
-	return strings.TrimSpace(k.notice.Message + " " + k.notice.SuggestedAction)
+	return strings.TrimSpace(notice.Message + " " + notice.SuggestedAction)
 }
 
 func extractWriteLossDetails(err error) []string {

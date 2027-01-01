@@ -7,6 +7,7 @@ import { clientIdentity, prepareClientIdentity } from "../../platform/connection
 import { deliverDocumentCommand, resumeDocumentCommands } from "./document-command.ts";
 import { documentOutbox, recoveryBytes, readReservedRecovery, type DocumentOutbox, type OutboxRecord } from "./document-outbox.ts";
 import { DocumentReplica } from "./document-replica.ts";
+import { carryEndedEdits, isPendingRecord, type OpenDocuments } from "./document-ended-edits.ts";
 
 type DeliveryAttempt = {
   incarnation: string;
@@ -15,6 +16,8 @@ type DeliveryAttempt = {
   failures: number;
   retryAt: number;
   revision?: number;
+  /** The path whose next opening can take the edits of this ended document. */
+  waitsFor?: { projectId: string; rootId: string; path: string };
 };
 const attempts = new WeakMap<DocumentOutbox, Map<string, DeliveryAttempt>>();
 
@@ -32,9 +35,18 @@ export function wakeDocumentOutbox(documentId: string, revision: number, outbox 
   }
 }
 
+/** An opened file can take the edits of an ended document that did not fit without a tab. */
+export function wakeEndedEdits(document: EditorDocument, outbox = documentOutbox()): void {
+  for (const attempt of deliveryAttempts(outbox).values()) {
+    const place = attempt.waitsFor;
+    if (place?.projectId === document.project_id && place.rootId === document.root_id && place.path === document.path) attempt.retryAt = 0;
+  }
+}
+
 /** Pending work follows document identity even when its tab closed or path moved. */
 export async function relayDocumentOutbox(projectId: string | undefined, client: LycaonClient,
-  resident: (id: string) => boolean, outbox: DocumentOutbox = documentOutbox(), stopped = () => false, synchronized?: (document: EditorDocument) => void): Promise<void> {
+  resident: (id: string) => boolean, outbox: DocumentOutbox = documentOutbox(), stopped = () => false, synchronized?: (document: EditorDocument) => void,
+  open: OpenDocuments = { replica: () => undefined, at: () => undefined }): Promise<void> {
   await prepareClientIdentity();
   if (stopped()) return;
   const state = deliveryAttempts(outbox);
@@ -65,7 +77,7 @@ export async function relayDocumentOutbox(projectId: string | undefined, client:
       await reservation.expand(1024 * 1024 + recoveryBytes(records) * 2);
       if (stopped()) return;
       if (opened()) continue;
-      const pending = records.filter((record) => record.kind === "format" || (record.kind === "update" && !record.acknowledged) || (record.kind === "command" && !record.result));
+      const pending = records.filter(isPendingRecord);
       if (pending.length === 0) { state.delete(item.documentId); continue; }
       if (isResident && !pending.some(record => record.kind === "command" && !record.historyBase)) continue;
       const signature = pending.map((record) => "operationId" in record ? record.operationId : "").sort().join(":");
@@ -111,9 +123,23 @@ export async function relayDocumentOutbox(projectId: string | undefined, client:
       if (stopped()) return;
       if (opened()) continue;
       if (error instanceof LycaonApiError && error.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND) {
-        // Atomically retire only the exact records observed before this
-        // failure; storage errors fall through to retry backoff.
+        // The document ended. Its records leave storage only once the typed text
+        // is somewhere else, and only those that were read for it.
         try {
+          await replica?.close();
+          replica = undefined;
+          if (!isResident) {
+            observedRecords = await readReservedRecovery(outbox, item.documentId, reservation);
+            if (stopped()) return;
+            if (opened()) continue;
+            if (!(await carryEndedEdits(client, projectId, observedRecords, open))) {
+              Object.assign(attempt, { waitsFor: item, retryAt: Infinity });
+              continue;
+            }
+          } else {
+            // The open tab sets its own edits aside.
+            observedRecords = observedRecords.filter(record => record.kind === "command" && !record.historyBase);
+          }
           const remaining = observedRecords.length > 0
             ? await outbox.retireUnchanged(item.documentId, observedRecords)
             : 0;
@@ -132,13 +158,13 @@ export async function relayDocumentOutbox(projectId: string | undefined, client:
 }
 
 export function startDocumentOutboxRelay(client: () => LycaonClient | null,
-  resident: (id: string) => boolean, synchronized?: (document: EditorDocument) => void): () => void {
+  open: OpenDocuments, synchronized?: (document: EditorDocument) => void): () => void {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const run = async () => {
     try {
       const connected = client();
-      if (connected) await relayDocumentOutbox(undefined, connected, resident, undefined, () => stopped || client() !== connected, synchronized);
+      if (connected) await relayDocumentOutbox(undefined, connected, id => !!open.replica(id), undefined, () => stopped || client() !== connected, synchronized, open);
     } finally {
       if (!stopped) timer = setTimeout(() => { void run().catch(() => undefined); }, 5_000);
     }

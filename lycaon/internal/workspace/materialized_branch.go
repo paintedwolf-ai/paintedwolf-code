@@ -97,11 +97,11 @@ func (m *Manager) prepareMaterializedWorkspaceView(ctx context.Context, binding 
 	}
 	reportPreparation(ctx, base)
 	cv, snap, err := services.coordinator.ClaimSelectedView(ctx, claim.ClaimRequest{
-		HiddenPaths: m.hiddenEnginePaths(),
-		HiddenNames: m.hiddenEngineNames(),
+		HiddenPaths: m.placement.hiddenEnginePaths(),
+		HiddenNames: m.placement.hiddenEngineNames(),
 		Identity:    claim.ClaimIdentity{WorkerID: binding.ID, ProjectID: projectID, ViewID: binding.ID, SourceGeneration: 1},
 		Storage: claim.ClaimStorage{
-			RuntimeDir:     workerRuntimeDir(m.branchRoot, binding.Root),
+			RuntimeDir:     workerRuntimeDir(m.placement.branchRoot, binding.Root),
 			BackingDir:     filepath.Join(metaDir, enginepaths.WorkerBacking.Name()),
 			MetadataPath:   filepath.Join(metaDir, enginepaths.WorkerView.Name()),
 			BranchDir:      binding.Root,
@@ -115,7 +115,7 @@ func (m *Manager) prepareMaterializedWorkspaceView(ctx context.Context, binding 
 			StatManifestPath: enginepaths.StatManifestForBranchRoot(binding.Root),
 			CopyBudget:       choice.CopyBudget,
 			GitObjectStore:   services.privateGit.Store(),
-			CloneFile:        m.filesystem.CloneFile,
+			CloneFile:        m.placement.filesystem.CloneFile,
 			Progress: func(p adapter.MaterializeProgress) {
 				progress := base
 				progress.Files, progress.Bytes = p.Entries, p.LogicalBytes
@@ -207,7 +207,7 @@ func (m *Manager) settleMaterializedRuntime(ctx context.Context, branchRoot stri
 			return err
 		}
 	}
-	m.forgetBranchViews(clean)
+	m.views.forget(clean)
 	releaseBranchClaimState(clean)
 	if meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean)); err == nil && meta.folderState() == folderMaterialized {
 		if manifest, mErr := adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(clean)); mErr == nil && manifest {
@@ -280,7 +280,7 @@ func recordMaterializedGit(services *layeredServices, view *adapter.PreparedView
 // be reopened. Nothing is read until a worker's completion or a capture asks, because that re-derives
 // the worker's changes with the same stat-and-hash capture any other capture uses.
 func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) error {
-	trees, err := ListJobTrees(ctx, m.branchRoot)
+	trees, err := ListJobTrees(ctx, m.placement.branchRoot)
 	if err != nil {
 		return err
 	}
@@ -297,7 +297,7 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 			continue
 		}
 		clean := filepath.Clean(tree.Root)
-		meta, err := ReadBranchMeta(m.stateRoot, clean)
+		meta, err := ReadBranchMeta(m.placement.stateRoot, clean)
 		if err != nil {
 			slog.WarnContext(ctx, "materialized branch metadata unreadable", "job_id", tree.JobID, "err", err)
 			continue
@@ -326,7 +326,7 @@ func (m *Manager) offerMaterializedBranch(root, jobID string, meta JobMeta) {
 			state: snapshotFromJobMeta(root, meta),
 			reopen: func(ctx context.Context) (*branchLayeredView, error) {
 				view, err := m.reopenMaterializedBranch(ctx, root, jobID)
-				return view, branchUnreadable(ctx, m.stateRoot, root, err)
+				return view, branchUnreadable(ctx, m.placement.stateRoot, root, err)
 			},
 		}
 	}
@@ -337,7 +337,7 @@ func (m *Manager) offerMaterializedBranch(root, jobID string, meta JobMeta) {
 // published again: under the same id, which the round's result is asked for by, if the tree still holds
 // what that checkpoint held, and under a new one if not.
 func (m *Manager) republishLostCheckpoint(ctx context.Context, branchRoot string) error {
-	dir, err := openBranchMeta(m.stateRoot, branchRoot)
+	dir, err := openBranchMeta(m.placement.stateRoot, branchRoot)
 	if err != nil {
 		return err
 	}
@@ -346,7 +346,7 @@ func (m *Manager) republishLostCheckpoint(ctx context.Context, branchRoot string
 	if err != nil || meta.LastPublishedCheckpointID == "" {
 		return err
 	}
-	storeDir := filepath.Join(enginepaths.WorkerRecoveryRootUnder(m.stateRoot), "checkpoints")
+	storeDir := filepath.Join(enginepaths.WorkerRecoveryRootUnder(m.placement.stateRoot), "checkpoints")
 	if m.recovery != nil && m.recovery.CheckpointStore() != nil {
 		storeDir = m.recovery.CheckpointStore().RootDir()
 	}
@@ -363,29 +363,21 @@ func (m *Manager) republishLostCheckpoint(ctx context.Context, branchRoot string
 		return writeHeldMeta(dir, meta, replaceRecord)
 	}
 	if meta.LastPublishedCheckpointDigest != "" {
-		if err := restoreCheckpoint(ctx, m.stateRoot, branchRoot, meta); !errors.Is(err, checkpoint.ErrContentChanged) {
+		if err := restoreCheckpoint(ctx, m.placement.stateRoot, branchRoot, meta); !errors.Is(err, checkpoint.ErrContentChanged) {
 			return err
 		}
 	}
-	_, err = PublishBranchCheckpoint(ctx, m.stateRoot, branchRoot)
+	_, err = PublishBranchCheckpoint(ctx, m.placement.stateRoot, branchRoot)
 	return err
 }
 
-// restoreCheckpoint publishes a lost checkpoint again under its own id, or fails with ErrContentChanged
-// and leaves nothing under that id.
+// restoreCheckpoint publishes a lost checkpoint again under its own id, or fails with ErrContentChanged.
 func restoreCheckpoint(ctx context.Context, stateRoot, branchRoot string, meta JobMeta) error {
 	view, handled, err := branchCaptureView(ctx, stateRoot, branchRoot)
 	if err != nil || !handled {
 		return err
 	}
-	id := meta.LastPublishedCheckpointID
-	_, err = publishLayeredCheckpoint(ctx, branchRoot, view, id, meta.LastPublishedCheckpointDigest, nil)
-	if errors.Is(err, checkpoint.ErrContentChanged) {
-		// The worker's Git objects were already exported beside the checkpoint that did not come back.
-		if discardErr := view.services.recovery.CheckpointStore().DiscardUnpublished(id); discardErr != nil {
-			return discardErr
-		}
-	}
+	_, err = publishLayeredCheckpoint(ctx, branchRoot, view, meta.LastPublishedCheckpointID, meta.LastPublishedCheckpointDigest, nil)
 	return err
 }
 
@@ -394,7 +386,7 @@ func (m *Manager) reopenMaterializedBranch(ctx context.Context, branchRoot, jobI
 	if err != nil {
 		return nil, err
 	}
-	dir, err := openBranchMeta(m.stateRoot, branchRoot)
+	dir, err := openBranchMeta(m.placement.stateRoot, branchRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -427,7 +419,7 @@ func (m *Manager) reopenMaterializedBranch(ctx context.Context, branchRoot, jobI
 		return nil, err
 	}
 	view, err := eager.Reopen(ctx, adapter.ReopenRequest{
-		ViewID: viewID, RuntimeDir: workerRuntimeDir(m.branchRoot, branchRoot),
+		ViewID: viewID, RuntimeDir: workerRuntimeDir(m.placement.branchRoot, branchRoot),
 		BackingDir: backing, StatManifestPath: enginepaths.StatManifestForBranchRoot(branchRoot),
 		WorkspaceDirs: targets, PristineDir: enginepaths.PristineTreeForBranchRoot(branchRoot), ParentLayers: parents.Layers,
 	})

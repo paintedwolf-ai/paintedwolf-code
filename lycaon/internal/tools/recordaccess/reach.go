@@ -4,6 +4,7 @@ package recordaccess
 import (
 	"context"
 	"errors"
+	"maps"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -26,6 +27,18 @@ func Reach(ctx context.Context, tc tools.ToolContext, profiles Profiles) (record
 	reach, ok := profiles.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), Topology(tc))
 	if !ok {
 		return recordrelations.Reach{}, ErrUnavailable
+	}
+	// A narrower profile must not hide work already in progress. This does
+	// not widen row visibility or the profile used to admit a new round.
+	if !reach.AllowedKind(recordrelations.CoordinationKind) && tc.Host.CoordinationOpen != nil {
+		open, err := tc.Host.CoordinationOpen(ctx)
+		if err != nil {
+			return recordrelations.Reach{}, err
+		}
+		if open {
+			reach.Kinds = maps.Clone(reach.Kinds)
+			reach.Kinds[recordrelations.CoordinationKind] = true
+		}
 	}
 	return reach, nil
 }

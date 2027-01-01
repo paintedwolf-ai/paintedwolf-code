@@ -136,10 +136,8 @@ func checkAgentVocabulary(ctx context.Context, release releaseSource, current re
 	if err != nil {
 		return err
 	}
-	for id, successors := range releasedCodes {
-		if !reflect.DeepEqual(retiredCodes[id], successors) {
-			return fmt.Errorf("released retirement rejection code %s was removed", id)
-		}
+	if err := checkReleasedRecords("rejection code", releasedCodes, retiredCodes); err != nil {
+		return err
 	}
 	differences = append(differences,
 		checkVocabulary("rejection code", oldCodes, newCodes, retiredCodes, keepsReleasedCode, nil),

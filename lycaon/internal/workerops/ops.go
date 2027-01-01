@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -83,9 +84,10 @@ func (r *Refusal) Error() string {
 
 // Instruction is what the coordinator sends.
 type Instruction struct {
-	Worker       string
-	Instructions string
-	AskMode      bool
+	CallerProfile string
+	Worker        string
+	Instructions  string
+	AskMode       bool
 	// Goal replaces the worker's charter with a charter of this goal.
 	Goal string
 	// AgentType changes the agent between rounds; scope mode follows its lane.
@@ -153,8 +155,9 @@ var (
 
 // Service carries out coordinator operations on workers.
 type Service struct {
-	Reader Reader
-	Agents AgentLane
+	Coordination *workeradmission.Coordination
+	Reader       Reader
+	Agents       AgentLane
 	// Accounted hears of results an operation accounted for, by job, so the
 	// checklist latch can release them.
 	Accounted func(sessionID string, jobIDs []string)
@@ -179,14 +182,6 @@ func (s *Service) accounted(sessionID, jobID string) {
 	if s.Accounted != nil && jobID != "" {
 		s.Accounted(sessionID, []string{jobID})
 	}
-}
-
-func (s *Service) resolve(ctx context.Context, actor workerrecords.Actor, name string) (Snapshot, error) {
-	w, err := s.Reader.Records.Resolve(ctx, actor, strings.TrimSpace(name))
-	if err != nil {
-		return Snapshot{}, err
-	}
-	return s.Reader.Read(ctx, actor, w)
 }
 
 func (s *Service) resolveIdentity(ctx context.Context, actor workerrecords.Actor, name string) (Snapshot, error) {
@@ -256,6 +251,13 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		}
 	} else {
 		in.AgentType = ""
+	}
+	agent := w.AgentType
+	if in.AgentType != "" {
+		agent = in.AgentType
+	}
+	if err := s.Coordination.Check(ctx, "instruct_worker", actor.SessionID, in.CallerProfile, agent); err != nil {
+		return Receipt{}, err
 	}
 	if view.State == api.WorkerStateWorking {
 		m, err := s.Reader.Records.AppendMessage(ctx, actor, op, w.ID, workerrecords.MessageSpec{

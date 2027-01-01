@@ -268,8 +268,8 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		return
 	}
 	blocked := l.Turns.hostTurnBlocked(ctx, sessionID)
-	// A worker can need attention even before its job starts.
-	perJobWake := strings.TrimSpace(completingJobID) != "" || anchor.AboutRunningWorker(wake)
+	// Such a wake is actionable while workers run, or before its worker's job starts.
+	perJobWake := strings.TrimSpace(completingJobID) != "" || anchor.ActsBesideWorkers(wake)
 	if !perJobWake {
 		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, completingJobID); readErr != nil {
 			l.holdUnread(ctx, sessionID, pending, readErr)

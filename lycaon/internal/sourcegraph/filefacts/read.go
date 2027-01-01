@@ -272,7 +272,7 @@ func (r *Reader) SitesOf(file int64, targets, references []int) ([]Site, error) 
 }
 
 func positions(at []int) string {
-	list, _ := json.Marshal(append([]int{}, at...))
+	list, _ := json.Marshal(append([]int{}, at...)) //nolint:errchkjson // Numbers always encode.
 	return string(list)
 }
 

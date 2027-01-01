@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -99,7 +100,7 @@ func TestRedirectReadReviewInstallsOnlyApprovedAccess(t *testing.T) {
 			if seen.Presentation.Command != "< "+path || !slices.Equal(seen.Invocation.Files, []string{path}) {
 				t.Fatalf("reviewed action = %+v", seen.Invocation)
 			}
-			if !slices.Equal(got.Files.ApprovedFileAccess, access) || !slices.Equal(got.Files.SessionReadPaths, []string{"/leased", path}) {
+			if !reflect.DeepEqual(got.Files.ApprovedFileAccess, access) || !slices.Equal(got.Files.SessionReadPaths, []string{"/leased", path}) {
 				t.Fatalf("approved access = %+v", got.Files)
 			}
 		})

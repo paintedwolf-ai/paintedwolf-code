@@ -33,37 +33,37 @@ const (
 
 // Every exported field of ToolInvocationOut has exactly one merge rule.
 var invocationOutRules = map[string]mergeRule{
-	"SourceContext":         committedEffect,
-	"ChangedFiles":          committedEffect,
-	"FileEdits":             committedEffect,
-	"FileEditsOmitted":      committedEffect,
-	"SourceReads":           committedEffect,
-	"SourceDeliveries":      committedEffect,
-	"RecordDeliveries":      committedEffect,
-	"ShownEnds":             shownByResult,
-	"Listener":              committedEffect,
-	"ExternalAccess":        committedEffect,
-	"Facts":                 advisoryFact,
-	"DisplaySubject":        outerEnvelope,
-	"OwnerInvoked":          outerEnvelope,
-	"OwnerRef":              outerEnvelope,
-	"Dispatch":              outerEnvelope,
-	"WorkerReport":          outerEnvelope,
-	"Instruction":           outerEnvelope,
-	"Completion":            outerEnvelope,
-	"OverlayPromotion":      outerEnvelope,
-	"Visual":                outerEnvelope,
-	"Skill":                 outerEnvelope,
-	"Process":               outerEnvelope,
-	"Verdict":               outerEnvelope,
-	"CommandProgram":        outerEnvelope,
-	"PythonReceiptID":       outerEnvelope,
-	"ProgramRefusal":        outerEnvelope,
-	"CommandStarted":        wholeProgramFact,
-	"CommandDeliveryReject": wholeProgramFact,
-	"SourceRun":             outerEnvelope,
-	"Retrieval":             outerEnvelope,
-	"CardFacts":             outerEnvelope,
+	"SourceContext":    committedEffect,
+	"ChangedFiles":     committedEffect,
+	"FileEdits":        committedEffect,
+	"OmittedEdits":     committedEffect,
+	"SourceReads":      committedEffect,
+	"SourceDeliveries": committedEffect,
+	"RecordDeliveries": committedEffect,
+	"ShownEnds":        shownByResult,
+	"Listener":         committedEffect,
+	"ExternalAccess":   committedEffect,
+	"Facts":            advisoryFact,
+	"DisplaySubject":   outerEnvelope,
+	"OwnerInvoked":     outerEnvelope,
+	"OwnerRef":         outerEnvelope,
+	"Dispatch":         outerEnvelope,
+	"WorkerReport":     outerEnvelope,
+	"Instruction":      outerEnvelope,
+	"Completion":       outerEnvelope,
+	"OverlayPromotion": outerEnvelope,
+	"Visual":           outerEnvelope,
+	"Skill":            outerEnvelope,
+	"Process":          outerEnvelope,
+	"Verdict":          outerEnvelope,
+	"CommandProgram":   outerEnvelope,
+	"PythonReceiptID":  outerEnvelope,
+	"ProgramRefusal":   outerEnvelope,
+	"Command":          wholeProgramFact,
+	"ShownFires":       wholeProgramFact,
+	"SourceRun":        outerEnvelope,
+	"Retrieval":        outerEnvelope,
+	"CardFacts":        outerEnvelope,
 }
 
 func sourceTarget(path string) api.NavigationTarget {
@@ -99,6 +99,8 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 	out.Retrieval = tools.Retrieval{Source: "fixture", MCP: &evidence.MCPContent{StructuredBytes: 7}}
 	out.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{sourceTarget("a.go")}}
 	out.ChangedFiles = tools.ChangedFilesState{Paths: []string{"/workspace/a.go"}, Omitted: 1, Incomplete: true}
+	out.Command = tools.CommandOutcome{Started: true}
+	out.OmittedEdits = tools.OmittedFileEdits{Count: 1}
 	out.SourceDeliveries = []tools.SourceDeliveryTag{{Handle: "delivery-1"}}
 	out.Facts = guidance.ToolResultFacts{ProviderErrorCode: "provider"}.WithFeedback(policycode.ToolOutputTruncated, nil, nil)
 	out.ShownEnds = []api.ShownEnd{{Kind: "scan", SourceID: "scan-1"}}

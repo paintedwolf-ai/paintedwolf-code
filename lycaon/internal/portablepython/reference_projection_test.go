@@ -33,6 +33,25 @@ func TestPythonEchoProjectionCountsNewlyScreenedReferences(t *testing.T) {
 	}
 }
 
+// The inline part of a long output is its start and its end, cut at whole
+// characters.
+func TestInlinePythonOutputKeepsStartAndEnd(t *testing.T) {
+	const budget = 15
+	s := Service{inlineBudget: budget}
+	for _, c := range []struct{ text, want string }{
+		{"first1 and more, last1", "first1… last1"},
+		{"first界 and more 界last", "first…last"},
+		{"fir界 and more 界las", "fir界…界las"},
+		{"123456789012345", "123456789012345"},
+	} {
+		resp := ToolResponse{Stdout: c.text, Stderr: c.text}
+		s.screenResponseOutput(t.Context(), ToolRequest{}, &resp, pythonevidence.ViewerScope{}, "test", pythonevidence.TestSecretScreener{}, nil)
+		if resp.Stdout != c.want || resp.Stderr != c.want || resp.StdoutTruncated != (c.want != c.text) || resp.StderrTruncated != (c.want != c.text) {
+			t.Fatalf("%q shows stdout %q stderr %q, truncated %v %v", c.text, resp.Stdout, resp.Stderr, resp.StdoutTruncated, resp.StderrTruncated)
+		}
+	}
+}
+
 func TestExecuteToolScreensEchoedSecretInOutput(t *testing.T) {
 	svc, err := NewService(t.Context(), ServiceConfig{
 		ImageDir:    bundledpython.ImageDir(t),

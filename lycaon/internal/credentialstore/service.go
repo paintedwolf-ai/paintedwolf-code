@@ -31,6 +31,7 @@ const (
 	NamespacePromptRecovery    = "prompt-recovery"
 	NamespaceHostIdentity      = "host-identity"
 	NamespaceDaemonToken       = "daemon-token"
+	NamespaceWatchKeys         = "watch-keys"
 )
 
 // Slot declares one validated namespace inside the shared encrypted vault.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,20 +94,20 @@ func (m *Manager) layered() (*layeredServices, error) {
 }
 
 func (m *Manager) openLayeredServices() (*layeredServices, error) {
-	if strings.TrimSpace(m.branchRoot) == "" {
+	if strings.TrimSpace(m.placement.branchRoot) == "" {
 		return nil, fmt.Errorf("worker branch root is unavailable")
 	}
 	gitManager := m.privateGit
 	if gitManager == nil {
 		var err error
-		gitManager, err = OpenPrivateGit(m.branchRoot)
+		gitManager, err = OpenPrivateGit(m.placement.branchRoot)
 		if err != nil {
 			return nil, err
 		}
 	}
 	claims := m.recovery
 	if claims == nil {
-		recoveryDir := filepath.Join(m.branchRoot, adapterRuntimeDirName, "recovery")
+		recoveryDir := filepath.Join(m.placement.branchRoot, adapterRuntimeDirName, "recovery")
 		store, err := checkpoint.NewStore(filepath.Join(recoveryDir, "checkpoints"))
 		if err != nil {
 			return nil, err
@@ -122,7 +121,7 @@ func (m *Manager) openLayeredServices() (*layeredServices, error) {
 		}
 	}
 	return &layeredServices{
-		stateRoot: m.stateRoot, privateGit: gitManager, recovery: claims, retention: durableRetention{claims: claims},
+		stateRoot: m.placement.stateRoot, privateGit: gitManager, recovery: claims, retention: durableRetention{claims: claims},
 		coordinator: claim.NewCoordinator(),
 	}, nil
 }
@@ -380,21 +379,9 @@ func publishWithPrivateGit(ctx context.Context, view *branchLayeredView, checkpo
 	req := checkpoint.PublishRequest{
 		CheckpointID: checkpointID, ContentDigest: contentDigest, Trigger: checkpoint.TriggerWorkerCompletion, ParentCheckpoints: parents,
 	}
-	readGit := func(ctx context.Context) (func(context.Context, bool) (checkpoint.PrivateGitSnapshot, error), error) {
-		return holdPrivateGit(ctx, view.services.privateGit, view.viewID, checkpointID, view.services.recovery.CheckpointStore().RootDir())
-	}
-	if view.engine != nil {
-		req.HoldGit = readGit
-	} else {
-		// Nothing holds a copied folder. With Git read before the files, a program that still runs can
-		// leave files newer than its last commit, but no commit without its files.
-		finish, err := readGit(ctx)
-		if err != nil {
-			return checkpoint.PublishResult{}, err
-		}
-		if req.PrivateGit, err = finish(ctx, true); err != nil {
-			return checkpoint.PublishResult{}, err
-		}
+	req.Git = &gitHold{
+		mgr: view.services.privateGit, viewID: view.viewID, checkpointID: checkpointID, storeDir: view.services.recovery.CheckpointStore().RootDir(),
+		copied: view.engine == nil,
 	}
 	if len(parents) > 0 {
 		req.CommitRetention = func(cCtx context.Context, cpID string, blobs, gitObjects []string) error {
@@ -459,71 +446,6 @@ func ReadBranchCheckpoint(branchRoot string) (storeDir, checkpointID string, err
 func BranchCheckpoint(branchRoot string) (storeDir, checkpointID string, ok bool) {
 	dir, id, err := ReadBranchCheckpoint(branchRoot)
 	return dir, id, err == nil && id != ""
-}
-
-// holdPrivateGit reads each root's private refs as they are now. What it returns keeps the objects those
-// refs add and exports them beside the checkpoint's manifest, so that promotion needs neither the private
-// repositories nor the view. A view without a repository has nothing to capture.
-func holdPrivateGit(
-	ctx context.Context, mgr *privategit.Manager, viewID, checkpointID, storeDir string,
-) (func(context.Context, bool) (checkpoint.PrivateGitSnapshot, error), error) {
-	type heldRoot struct {
-		id, viewID string
-		git        *privategit.HeldGitState
-	}
-	var roots []heldRoot
-	closeAll := func() {
-		for _, root := range roots {
-			root.git.Close()
-		}
-	}
-	for _, id := range append([]string{viewID}, mgr.SecondaryViews(viewID)...) {
-		held, err := mgr.HoldsRepository(ctx, id)
-		if err != nil {
-			closeAll()
-			return nil, err
-		}
-		if !held {
-			continue
-		}
-		git, err := mgr.ReadCheckpointGitState(ctx, id, checkpointID)
-		if err != nil {
-			closeAll()
-			return nil, err
-		}
-		root := heldRoot{viewID: id, git: git}
-		if id != viewID {
-			root.id = strings.TrimPrefix(id, viewID+"-")
-		}
-		roots = append(roots, root)
-	}
-	return func(ctx context.Context, keep bool) (checkpoint.PrivateGitSnapshot, error) {
-		defer closeAll()
-		snapshot := checkpoint.PrivateGitSnapshot{}
-		if !keep {
-			return snapshot, nil
-		}
-		for _, root := range roots {
-			state, err := root.git.Retain(ctx)
-			if err != nil {
-				return checkpoint.PrivateGitSnapshot{}, err
-			}
-			if err := mgr.ExportCheckpointObjects(ctx, root.viewID, state, checkpoint.CheckpointGitObjectsDir(storeDir, checkpointID, root.id)); err != nil {
-				return checkpoint.PrivateGitSnapshot{}, err
-			}
-			maps.Copy(state.Refs, state.Tags)
-			snapshot.RetainedObjects = append(snapshot.RetainedObjects, state.Artifact.ReachableOIDs...)
-			if root.id == "" {
-				snapshot.HeadRef, snapshot.Refs = state.HeadSymbolic, state.Refs
-				continue
-			}
-			if snapshot.Roots == nil {
-				snapshot.Roots = map[string]checkpoint.RootGitRefs{}
-			}
-			snapshot.Roots[root.id] = checkpoint.RootGitRefs{HeadRef: state.HeadSymbolic, Refs: state.Refs}
-		}
-		return snapshot, nil
-	}, nil
 }
 
 // PathInvalidator drops what a mounted view's kernel cache holds for one path.

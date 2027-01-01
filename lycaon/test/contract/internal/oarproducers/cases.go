@@ -143,7 +143,7 @@ var confineFacts = []string{
 	"paintedwolf.refused_connect_ports", "paintedwolf.refused_listen_ports", "paintedwolf.refused_listen_any_port",
 	"paintedwolf.refused_signals", "paintedwolf.refused_nested_sandbox_processes",
 	"paintedwolf.unsandboxed_refusals", "paintedwolf.refused_terminal_write_paths",
-	"paintedwolf.refused_rule_paths", "paintedwolf.refused_path_rules",
+	"paintedwolf.refused_recovery_paths", "paintedwolf.refused_rule_paths", "paintedwolf.refused_path_rules",
 	"paintedwolf.refused_project_folders", "paintedwolf.made_project_folders", "paintedwolf.unfinished_clones",
 	"paintedwolf.refused_write_paths", "paintedwolf.ordinary_write_paths", "paintedwolf.refused_terminal_read_paths",
 	"paintedwolf.refused_read_paths", "paintedwolf.refused_write_grants", "paintedwolf.ordinary_write_grants",
@@ -231,9 +231,10 @@ var sandboxRefusalSets = [][]confine.SandboxRefusal{
 }
 
 // generatedRefusalSets add the control-plane write refusal, whose path is
-// terminal, to the matrix's refusal observations.
+// terminal, and the refusals with texts of their own to the matrix's refusal observations.
 var generatedRefusalSets = append(slices.Clone(sandboxRefusalSets),
 	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/state/approvals.yaml", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorControlPlane}},
+	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/work/project/.paintedwolf/recovery/copy", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorRecoveryStore}},
 	[]confine.SandboxRefusal{{Operation: "file-read-data", Target: "/work/project/notes/private.txt", Process: "cat", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorPathRule, PathRule: "notes"}},
 	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/work/project/notes/private.txt", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorPathRule, PathRule: "notes"}},
 	[]confine.SandboxRefusal{{Operation: "file-read-data", Target: "/work/project/asked.txt", Process: "cat", Count: 1, Recovery: confine.RecoverReadPath, Grant: "/work/project/asked.txt", Layer: confine.FloorPathRuleRead, PathRule: "asked.txt"}},
@@ -815,6 +816,9 @@ func confineKnobs(sources []string, sshCauses []confine.SSHFailureCause) []caseg
 func refusalFacts(set []confine.SandboxRefusal) []string {
 	var out []string
 	for _, r := range set {
+		if r.Layer == confine.FloorRecoveryStore {
+			out = append(out, "paintedwolf.refused_recovery_paths")
+		}
 		if r.Layer == confine.FloorPathRule {
 			out = append(out, "paintedwolf.refused_rule_paths", "paintedwolf.refused_path_rules")
 		}

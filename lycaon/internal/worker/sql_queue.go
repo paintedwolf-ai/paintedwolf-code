@@ -44,7 +44,6 @@ type SQLQueue struct {
 	activeExecution   func(string) bool
 	workflowRuns      *WorkflowDomains
 	sessionAdmission  func(context.Context, string) (func(), error)
-	failureCatalog    ExecuteFailureRenderer
 	criteriaEvaluator CriteriaEvaluator
 	onRoundSettled    func(context.Context, string)
 	onJobHeldByPause  func(context.Context, string, string) error
@@ -173,7 +172,7 @@ func (q *SQLQueue) AdmitSession(ctx context.Context, sessionID string) (leave fu
 // SetFailureRenderer wires user-notice rendering for failed worker execute copy.
 func (q *SQLQueue) SetFailureRenderer(renderer ExecuteFailureRenderer) {
 	if q != nil {
-		q.failureCatalog = renderer
+		q.store.failureCatalog = renderer
 	}
 }
 

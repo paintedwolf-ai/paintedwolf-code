@@ -20,19 +20,29 @@ func ValidCommandScope(s CommandScope) bool {
 	return s == CommandScopeUnscoped || s == CommandScopeRecords
 }
 
-// Reasons a worker was refused a relation it can never have rows of.
+// Reasons a relation is not available. A worker can never have rows of the first
+// two, and nothing in this session answers for the third.
 const (
 	OnlyCoordinatorRows = "only_coordinator_rows"
 	OnlyReviewerRows    = "only_reviewer_rows"
+	WithoutReader       = "without_reader"
 )
 
-// NotAvailableError reports a relation or scope request outside the actor's reach.
+// NotAvailableError reports a relation or scope request outside the actor's
+// reach, or a relation without a reader.
 type NotAvailableError struct {
 	Relation Name
 	Kind     Kind
 	Scope    string
 	Reader   string
 	Reason   string
+}
+
+func (e *NotAvailableError) Unwrap() error {
+	if e.Reason == WithoutReader {
+		return ErrNoReader
+	}
+	return nil
 }
 
 func (e *NotAvailableError) Error() string {
@@ -235,6 +245,18 @@ func (top Topology) withoutRows(rel Relation) string {
 	default:
 		return OnlyCoordinatorRows
 	}
+}
+
+// ForPreparing is the reach as far as preparing a statement depends on it: the
+// actor's role and whether it holds a review, without any identity. It admits
+// the relations r admits and no row.
+func (r Reach) ForPreparing() Reach {
+	top := Topology{IsWorker: r.Topology.IsWorker}
+	if len(r.Topology.ReviewAssignments) > 0 {
+		top.ReviewAssignments = map[string]bool{"": true}
+	}
+	r.Topology = top
+	return r
 }
 
 // Width is how far a read of session records goes.

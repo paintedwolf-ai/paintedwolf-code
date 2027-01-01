@@ -4,11 +4,12 @@ import "../../test/document-outbox-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { DocumentFixture } from "../../test/document-fixture.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import type { LycaonClient } from "../../api/client.ts";
 import type { EditorDocument } from "../../api/types.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { createFileMutationCommands } from "../commands/file-mutation-commands.ts";
-import { renameSourcePath } from "../commands/project-files-lifecycle.ts";
 import { retargetOpenFilesUnderPath } from "../commands/project-files-retarget.ts";
+import { applyBufferSourceChanged } from "./buffer-live.ts";
 import { createFileDocumentCommands } from "./file-document-commands.ts";
 import {
   configureEditorDocuments,
@@ -284,70 +285,36 @@ describe("checkout scope and stale completion guards", () => {
     },
   );
 
-  it("scopes renameSourcePath retargeting to the root checkout, leaves siblings untouched on primary rename, and never relocates siblings on unknown-checkout retry", async () => {
-    openFilesBuffer("p1", {
-      rootId: "r1",
-      rootLabel: "repo",
-      path: "src/app.ts",
-      branchId: "",
-      intent: "permanent",
-    });
-    openFilesBuffer("p1", {
-      rootId: "r1",
-      rootLabel: "repo",
-      path: "src/app.ts",
-      worktreeId: "wt-a",
-      branchId: "worktree:wt-a",
-      intent: "permanent",
-    });
-    openFilesBuffer("p1", {
-      rootId: "r1",
-      rootLabel: "repo",
-      path: "src/app.ts",
-      worktreeId: "wt-b",
-      branchId: "worktree:wt-b",
-      intent: "permanent",
-    });
+  const openInEveryCheckout = (path: string) => {
+    for (const id of [undefined, "a", "b"]) {
+      const workspaceId = `ws-${id ?? "primary"}`;
+      const key = openFilesBuffer("p1", {
+        rootId: "r1", rootLabel: "repo", path, worktreeId: id && `wt-${id}`, branchId: id ? `worktree:wt-${id}` : "",
+        workspaceId, intent: "permanent",
+      });
+      applyFilesBufferLoad("p1", key, { ...loadedSource(path, "body"), workspace_id: workspaceId });
+    }
+  };
+  const openPaths = () => Object.values(projectFilesState("p1").byKey)
+    .map((b) => `${b.worktreeId ?? "primary"}:${b.path}`)
+    .sort();
+  const hostRenamed = (from: string, to: string, workspaceId?: string) =>
+    applyBufferSourceChanged("p1", "project", {
+      root_id: "r1", path: to, from_path: from, op: "rename", origin: "user", is_dir: false,
+      changed_at: "2026-11-15T01:00:00Z",
+    }, workspaceId);
 
-    // Retry with unknown checkout (no rootCheckouts entry and no explicit worktreeId) must not relocate any sibling buffer.
-    const retryClient = stubClient({
-      retrySourceOperation: vi.fn(async () => ({ root_id: "r1", path: "src/retried.ts" })),
-    });
-    await renameSourcePath(
-      retryClient,
-      "p1",
-      { rootId: "r1", from: "src/app.ts", to: "src/retried.ts", isDir: false, operationId: "op-1", retry: true },
-      { guardDirtyUnderPath: async () => "proceed", confirmChange: vi.fn(), rootLabelFor: () => "repo" },
-    );
-    const afterRetry = Object.values(projectFilesState("p1").byKey)
-      .map((b) => `${b.worktreeId ?? "primary"}:${b.path}`)
-      .sort();
-    expect(afterRetry).toEqual(["primary:src/app.ts", "wt-a:src/app.ts", "wt-b:src/app.ts"]);
+  it("moves only the tabs of the checkout a rename names, and none when it names no checkout", () => {
+    openInEveryCheckout("src/app.ts");
 
-    // Root checkout resolved to wt-a: renameSourcePath retargets only wt-a, leaving primary and wt-b untouched.
-    setFilesStore("p1", (state) => {
-      state.rootCheckouts.r1 = { path: "/repo-wt-a", worktreeId: "wt-a", branchId: "worktree:wt-a" };
-    });
-    const renameClient = stubClient({
-      renameProjectSource: vi.fn(async () => ({ root_id: "r1", path: "src/renamed-a.ts" })),
-    });
-    await renameSourcePath(
-      renameClient,
-      "p1",
-      { rootId: "r1", from: "src/app.ts", to: "src/renamed-a.ts", isDir: false },
-      { guardDirtyUnderPath: async () => "proceed", confirmChange: vi.fn(), rootLabelFor: () => "repo" },
-    );
-    const afterWtA = Object.values(projectFilesState("p1").byKey)
-      .map((b) => `${b.worktreeId ?? "primary"}:${b.path}`)
-      .sort();
-    expect(afterWtA).toEqual(["primary:src/app.ts", "wt-a:src/renamed-a.ts", "wt-b:src/app.ts"]);
+    hostRenamed("src/app.ts", "src/unscoped.ts");
+    expect(openPaths()).toEqual(["primary:src/app.ts", "wt-a:src/app.ts", "wt-b:src/app.ts"]);
 
-    // Primary-checkout retarget (worktreeId omitted) retargets only primary, leaving wt-b untouched.
-    retargetOpenFilesUnderPath("p1", "r1", "src/app.ts", "src/renamed-primary.ts", "r1");
-    const afterPrimary = Object.values(projectFilesState("p1").byKey)
-      .map((b) => `${b.worktreeId ?? "primary"}:${b.path}`)
-      .sort();
-    expect(afterPrimary).toEqual(["primary:src/renamed-primary.ts", "wt-a:src/renamed-a.ts", "wt-b:src/app.ts"]);
+    hostRenamed("src/app.ts", "src/renamed-a.ts", "ws-a");
+    expect(openPaths()).toEqual(["primary:src/app.ts", "wt-a:src/renamed-a.ts", "wt-b:src/app.ts"]);
+
+    hostRenamed("src/app.ts", "src/renamed-primary.ts", "ws-primary");
+    expect(openPaths()).toEqual(["primary:src/renamed-primary.ts", "wt-a:src/renamed-a.ts", "wt-b:src/app.ts"]);
   });
 
   it("preserves linked branch key on retarget without overwriting an existing dirty primary destination", () => {
@@ -382,31 +349,19 @@ describe("checkout scope and stale completion guards", () => {
     expect(linkedBuf?.key).not.toBe(primaryDestKey);
   });
 
-  it("carries original root checkout across runMoveSource retries after switching checkout", async () => {
-    openFilesBuffer("p1", {
-      rootId: "r1",
-      rootLabel: "repo",
-      path: "src/item.ts",
-      worktreeId: "wt-a",
-      branchId: "worktree:wt-a",
-      intent: "permanent",
-    });
-    openFilesBuffer("p1", {
-      rootId: "r1",
-      rootLabel: "repo",
-      path: "src/item.ts",
-      worktreeId: "wt-b",
-      branchId: "worktree:wt-b",
-      intent: "permanent",
-    });
+  it("retries a move as the same operation after switching checkout, and moves only the tab of its checkout", async () => {
+    openInEveryCheckout("src/item.ts");
     setFilesStore("p1", (state) => {
       state.rootCheckouts.r1 = { path: "/repo-wt-a", worktreeId: "wt-a", branchId: "worktree:wt-a" };
     });
 
-    const moveClient = stubClient({
-      renameProjectSource: vi.fn(async () => { throw new Error("transient failure"); }),
-      retrySourceOperation: vi.fn(async () => ({ root_id: "r1", path: "dst/item.ts" })),
-    });
+    const renameProjectSource = vi.fn(
+      async (..._args: Parameters<LycaonClient["renameProjectSource"]>): Promise<never> => {
+        throw new Error("transient failure");
+      },
+    );
+    const retrySourceOperation = vi.fn(async () => ({ root_id: "r1", path: "dst/item.ts" }));
+    const moveClient = stubClient({ renameProjectSource, retrySourceOperation });
     const mutations = createFileMutationCommands({
       projectId: () => "p1",
       client: () => moveClient,
@@ -433,10 +388,13 @@ describe("checkout scope and stale completion guards", () => {
     await mutations.runMoveSource("dst");
     flush();
 
-    const paths = Object.values(projectFilesState("p1").byKey)
-      .map((b) => `${b.worktreeId}:${b.path}`)
-      .sort();
-    expect(paths).toEqual(["wt-a:dst/item.ts", "wt-b:src/item.ts"]);
+    expect(renameProjectSource).toHaveBeenCalledTimes(1);
+    const [, request, , target] = renameProjectSource.mock.calls[0]!;
+    expect(target).toMatchObject({ worktreeId: "wt-a" });
+    expect(retrySourceOperation).toHaveBeenCalledExactlyOnceWith("p1", request.operation_id);
+
+    hostRenamed("src/item.ts", "dst/item.ts", "ws-a");
+    expect(openPaths()).toEqual(["primary:src/item.ts", "wt-a:dst/item.ts", "wt-b:src/item.ts"]);
   });
 
   it("skips stale refresh and buffer open when implicit destination checkout changes during replaceProjectSource", async () => {

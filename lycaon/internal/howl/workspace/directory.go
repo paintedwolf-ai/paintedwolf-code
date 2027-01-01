@@ -88,6 +88,9 @@ type Directory struct {
 	deciding     sync.Map
 	publishMu    sync.Mutex
 	usage        diskUsage
+	observers    map[string]map[*observer]bool
+	committed    func(Commit)
+	project      string // of the chat this directory belongs to, once one was captured
 	mu           sync.Mutex
 	ledgerMu     sync.Mutex
 	dir          string
@@ -152,6 +155,9 @@ func (d *Directory) Capture(ctx context.Context, r Registry, scope Scope) (*Fram
 		return nil, err
 	}
 	a.directory = d
+	d.publishMu.Lock()
+	d.project = scope.Project
+	d.publishMu.Unlock()
 	return a.Capture(ctx)
 }
 

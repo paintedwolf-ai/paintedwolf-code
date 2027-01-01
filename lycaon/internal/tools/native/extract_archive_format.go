@@ -21,6 +21,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type extractEntryResult struct {
@@ -115,6 +117,23 @@ func (b *extractBudget) addMade(rel, abs string, n int64, folder bool) {
 	b.entries++
 	b.bytes += n
 	b.made = append(b.made, extractMadeEntry{rel: rel, abs: abs, bytes: n, folder: folder})
+}
+
+// countEntry reads one entry for its size alone.
+func (b *extractBudget) countEntry(open func() (io.ReadCloser, error)) error {
+	rc, err := open()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rc.Close() }()
+	remaining := b.byteLimit() - b.bytes
+	n, err := io.Copy(io.Discard, io.LimitReader(rc, remaining+1))
+	b.bytes += n
+	b.entries++
+	if err == nil && n > remaining {
+		err = &toolrejection.ToolReject{Code: policycode.ExtractSizeExceeded, Data: map[string]any{"max_uncompressed_bytes": b.byteLimit(), "bytes": b.bytes}}
+	}
+	return err
 }
 
 func (b *extractBudget) addAuxiliaryDir(rel, abs string) {
@@ -324,10 +343,8 @@ func extractZipFile(sink extractSink, archive fseffect.Location, budget *extract
 				announcePaths = append(announcePaths, target.Abs)
 			}
 		}
-		if len(announcePaths) > 0 {
-			if err := evidence.AnnounceUnpackFiles(sink.ctx, sink.archiveAbs, announcePaths); err != nil {
-				return err
-			}
+		if err := sink.announce(announcePaths); err != nil {
+			return err
 		}
 		for _, zf := range zr.File[start:end] {
 			mode := zf.FileInfo().Mode()
@@ -380,10 +397,8 @@ func extractTarFile(sink extractSink, archive fseffect.Location, format string, 
 			}
 			paths = append(paths, item.target)
 		}
-		if len(paths) > 0 {
-			if err := evidence.AnnounceUnpackFiles(sink.ctx, sink.archiveAbs, paths); err != nil {
-				return err
-			}
+		if err := sink.announce(paths); err != nil {
+			return err
 		}
 		for _, item := range pending {
 			body := item.body
@@ -435,7 +450,7 @@ func extractTarFile(sink extractSink, archive fseffect.Location, format string, 
 						}
 					}
 					if !alreadyExists {
-						if err := evidence.AnnounceUnpackFiles(sink.ctx, sink.archiveAbs, []string{target.Abs}); err != nil {
+						if err := sink.announce([]string{target.Abs}); err != nil {
 							return err
 						}
 					}
@@ -473,6 +488,40 @@ type extractSink struct {
 	overwrite  bool
 	selected   func(string) bool
 	flatten    bool
+	survey     *extractSurvey
+}
+
+// extractSurvey collects what an extraction will write, and writes nothing.
+type extractSurvey struct {
+	newDest bool
+	seen    map[string]bool
+	changes []RuledChange
+}
+
+func (v *extractSurvey) add(target mutationTarget) {
+	if !v.seen[target.Abs] {
+		v.seen[target.Abs] = true
+		v.changes = append(v.changes, RuledChange{Op: api.SourceChangeOpWrite, From: projectpaths.Resolved{Abs: target.Abs}})
+	}
+}
+
+// addFolders adds the folders that are made for rel.
+func (v *extractSurvey) addFolders(s extractSink, rel string) {
+	for ; rel != "." && rel != "/"; rel = path.Dir(rel) {
+		target := s.target(rel)
+		if _, err := os.Lstat(target.Abs); err == nil {
+			return
+		}
+		v.add(target)
+	}
+}
+
+// announce says which files the extraction is about to write.
+func (s extractSink) announce(paths []string) error {
+	if s.survey != nil || len(paths) == 0 {
+		return nil
+	}
+	return evidence.AnnounceUnpackFiles(s.ctx, s.archiveAbs, paths)
 }
 
 func (s extractSink) target(rel string) mutationTarget {
@@ -508,7 +557,8 @@ func (s extractSink) resolveEntryTarget(name string, isDir, isLink bool) (string
 		rel = path.Base(rel)
 	}
 	target := s.target(rel)
-	if !pathWithinDir(s.dest.Abs, target.Abs) {
+	// Nothing in a folder that is still to be made can lead out of it.
+	if newDest := s.survey != nil && s.survey.newDest; !newDest && !pathWithinDir(s.dest.Abs, target.Abs) {
 		return "", mutationTarget{}, false, extractZipSlip(name)
 	}
 	if isLink {
@@ -534,6 +584,11 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 		return err
 	}
 	if isDir {
+		if s.survey != nil {
+			s.survey.addFolders(s, rel)
+			budget.entries++
+			return nil
+		}
 		if _, err := mkdirAgentPath(s.ctx, s.tctx, target, nil); err != nil {
 			var appliedErr *sourceeffect.AppliedError
 			if errors.As(err, &appliedErr) {
@@ -551,6 +606,11 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 		}
 	}
 	parentRel := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))
+	if s.survey != nil {
+		s.survey.addFolders(s, parentRel)
+		s.survey.add(target)
+		return budget.countEntry(open)
+	}
 	parentTarget := s.target(parentRel)
 	createdParents, err := mkdirAgentPath(s.ctx, s.tctx, parentTarget, nil)
 	if createdParents > 0 {

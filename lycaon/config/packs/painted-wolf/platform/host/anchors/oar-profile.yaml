@@ -324,6 +324,9 @@ host_facts:
  - name: paintedwolf.refused_terminal_write_paths
    type: list<string>
    observation: Kernel-observed write paths whose floor no approval opens.
+ - name: paintedwolf.refused_recovery_paths
+   type: list<string>
+   observation: Paths in a project's recovery store, or the folder around it, that the kernel refused the invocation's processes to change; empty when none.
  - name: paintedwolf.refused_rule_paths
    type: list<string>
    observation: Paths the kernel refused the invocation's processes because a path rule in the approval settings denies them; empty when none.
@@ -984,6 +987,9 @@ host_facts:
  - name: paintedwolf.records_only_reviewer
    type: bool
    diagnostic: true
+ - name: paintedwolf.records_profile
+   type: string
+   diagnostic: true
  - name: paintedwolf.records_read
    type: list<string>
    diagnostic: true
@@ -1007,6 +1013,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.records_write_target
    type: string
+   diagnostic: true
+ - name: paintedwolf.records_without_reader
+   type: bool
    diagnostic: true
  - name: paintedwolf.records_wrong_type
    type: bool
@@ -1205,6 +1214,45 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.watch_invalid_fields
    type: list<string>
+   diagnostic: true
+ - name: paintedwolf.watch_relation
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_column
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_function
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_kind
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_sql_error
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_limit
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_until
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_times_limit
+   type: int
+   diagnostic: true
+ - name: paintedwolf.watch_since_options
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.watch_parameters_needed
+   type: int
+   diagnostic: true
+ - name: paintedwolf.watch_parameters_given
+   type: int
+   diagnostic: true
+ - name: paintedwolf.watch_end
+   type: string
+   diagnostic: true
+ - name: paintedwolf.watch_permission_unknown
+   type: bool
    diagnostic: true
  - name: paintedwolf.watch_reclaimable_handles
    type: list<string>

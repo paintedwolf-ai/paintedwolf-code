@@ -1,0 +1,126 @@
+# WatchQueryRefusal: why wait or subscribe does not watch a query.
+name: WatchQueryRefusal
+go_package: lycaon/internal/tools/native/watchcommand
+go_type: QueryRefusal
+go_const_prefix: Query
+description: Why a command did not start to watch a query.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/policy/WATCH_QUERY_UNWATCHABLE.yaml
+  - lycaon/config/packs/painted-wolf/platform/policy/WATCH_QUERY_EVALUATION_FAILED.yaml
+groups:
+  unwatchable: The query itself cannot be watched, and the command says so with WATCH_QUERY_UNWATCHABLE.
+  no_answer: The host did not get an answer, and the command says so with WATCH_QUERY_EVALUATION_FAILED.
+values:
+  - id: invalid_sql
+    go: InvalidSQL
+    comment: is text that is no complete SQL.
+    groups: [unwatchable]
+  - id: unknown_object
+    comment: is a query that names something absent, or has an error in its SQL. SQLite reports both alike.
+    groups: [unwatchable]
+  - id: unknown_database
+    comment: is a name of no database in the session.
+    groups: [unwatchable]
+  - id: filter_required
+    comment: is a relation that is read only with a condition.
+    groups: [unwatchable]
+  - id: query_fails
+    comment: is a query that stops with an error.
+    groups: [unwatchable]
+  - id: writes
+    comment: is a statement that changes data.
+    groups: [unwatchable]
+  - id: no_change_source
+    comment: is a query without a table.
+    groups: [unwatchable]
+  - id: relation_history
+    comment: is a relation whose changes the host does not follow.
+    groups: [unwatchable]
+  - id: relation_feeds_delivery
+    comment: is a relation that every result of a watch changes.
+    groups: [unwatchable]
+  - id: relation_host_operation
+    comment: is a relation that the host works out for each read.
+    groups: [unwatchable]
+  - id: relation_withheld
+    comment: is a relation that the session may not read in a watch.
+    groups: [unwatchable]
+  - id: relation_undeclared
+    comment: is a relation whose changes nobody declares.
+    groups: [unwatchable]
+  - id: kind_required
+    comment: is a query that does not say which kinds of rows it reads, or names one that does not exist.
+    groups: [unwatchable]
+  - id: kind_unread
+    comment: is a query in a form whose kinds the host cannot read.
+    groups: [unwatchable]
+  - id: column_not_applicable
+    comment: is a condition on a column that is empty for the kinds read.
+    groups: [unwatchable]
+  - id: target_unbound
+    comment: is an ID that names no row.
+    groups: [unwatchable]
+  - id: snapshot_scoped_id
+    go: SnapshotScopedID
+    comment: is a column whose values hold for one reading only.
+    groups: [unwatchable]
+  - id: undeclared_function
+    comment: is a function that a watched query may not call.
+    groups: [unwatchable]
+  - id: nondeterministic
+    comment: is a function whose result is no property of the records.
+    groups: [unwatchable]
+  - id: clock_dependent
+    comment: is a query that reads the current time or time zone.
+    groups: [unwatchable]
+  - id: time_shape
+    comment: is a column of passing time in a place where its value has no next change.
+    groups: [unwatchable]
+  - id: calendar_shape
+    comment: is a query of the calendar that does not name its times.
+    groups: [unwatchable]
+  - id: never_due
+    comment: is a query of the calendar that no time fits.
+    groups: [unwatchable]
+  - id: occurrence_source
+    comment: is a relation without numbered rows.
+    groups: [unwatchable]
+  - id: since_unsupported
+    comment: is a start that the relation does not offer.
+    groups: [unwatchable]
+  - id: occurrence_shape
+    comment: is a query that does more than choose the rows of one relation.
+    groups: [unwatchable]
+  - id: order_sensitive
+    comment: is a value that depends on which row is read first.
+    groups: [unwatchable]
+  - id: subquery_rows
+    comment: is a nested SELECT used as one value whose first row is not certain.
+    groups: [unwatchable]
+  - id: unread_rows
+    comment: is a statement in a form that the host cannot check for the order of its rows.
+    groups: [unwatchable]
+  - id: unprovable
+    comment: is a query that the host cannot follow far enough.
+    groups: [unwatchable]
+  - id: unstable_order
+    comment: is a LIMIT whose rows the order does not decide.
+    groups: [unwatchable]
+  - id: transition_key
+    comment: is a key that does not name each row of the result.
+    groups: [unwatchable]
+  - id: parameters
+    comment: is a count of values that does not match the placeholders.
+    groups: [unwatchable]
+  - id: other
+    comment: is a cause that only a watch that already runs, or a future relation, can have.
+    groups: [unwatchable]
+  - id: budget
+    comment: is a look that went over one of its limits.
+    groups: [no_answer]
+  - id: records_unavailable
+    comment: is a look at records that the host could not read.
+    groups: [no_answer]
+  - id: watches_unavailable
+    comment: is a command in a place where the host follows no queries.
+    groups: [no_answer]

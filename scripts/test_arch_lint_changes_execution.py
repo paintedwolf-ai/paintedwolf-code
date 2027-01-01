@@ -280,6 +280,8 @@ Path(os.environ["TEST_BUN_INSTALL"]).write_text(json.dumps([sys.argv[1:], Path("
         reach = {"goos": {"darwin": ["darwin", "linux"], "linux": ["linux"]}}
         self.assertEqual(arch_lint_changes.target_goos(reach, "darwin"), ["darwin", "linux"])
         self.assertEqual(arch_lint_changes.target_goos(reach, "linux"), ["linux"])
+        self.assertEqual(arch_lint_changes.unloaded_goos(reach, "darwin"), [])
+        self.assertEqual(arch_lint_changes.unloaded_goos(reach, "linux"), ["darwin"])
         with self.assertRaises(RuntimeError):
             arch_lint_changes.target_goos(reach, "win32")
 

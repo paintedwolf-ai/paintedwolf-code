@@ -242,7 +242,7 @@ func (s *sequenceRun) waitGroup(ctx context.Context, group StageGroup) {
 		return
 	}
 
-	interrupted, waitErrs := waitWiredStages(ctx, wired)
+	waitErrs, interrupted := waitWiredStages(ctx, wired)
 	copy(s.waitErrs[group.Start:group.End], waitErrs)
 	allLeft := true
 	for i, stage := range wired {

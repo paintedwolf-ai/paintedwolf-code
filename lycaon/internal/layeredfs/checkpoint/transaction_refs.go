@@ -29,7 +29,7 @@ func (txn *Transaction) prepareRefs(ctx context.Context, m Manifest, targetRoots
 	}
 	var undo []refUndo
 	for _, target := range targets {
-		if target.rootID == "" {
+		if target.objectsKey == "" {
 			txn.journal.Checkpoint.PrimaryRootID = primaryID
 		}
 		refs, err := txn.rootRefUndo(ctx, m, target)
@@ -42,12 +42,12 @@ func (txn *Transaction) prepareRefs(ctx context.Context, m Manifest, targetRoots
 }
 
 func (txn *Transaction) rootRefUndo(ctx context.Context, m Manifest, target gitRefTarget) ([]refUndo, error) {
-	rootID := target.targetRootID
-	gitDir, common, err := txn.resolveRootGitDirs(rootID, target.repoRoot)
+	key := target.targetKey
+	gitDir, common, err := txn.resolveRootGitDirs(target)
 	if err != nil {
 		return nil, err
 	}
-	if err := recordRootGitDirIdentity(&txn.journal, rootID, gitDir, common); err != nil {
+	if err := recordRootGitDirIdentity(&txn.journal, key, gitDir, common); err != nil {
 		return nil, err
 	}
 	req := rootRefImport{workerID: m.WorkerID, checkpointID: m.CheckpointID, refs: target.refs, priorLandedRefs: target.priorLandedRefs}
@@ -62,12 +62,12 @@ func (txn *Transaction) rootRefUndo(ctx context.Context, m Manifest, target gitR
 		if !validRefTransition(old, w.oid, w.expectedPriorOID) {
 			return nil, ErrCheckpointRefConflict
 		}
-		refs = append(refs, refUndo{RootID: rootID, Name: w.dstRef, Before: old, After: w.oid})
+		refs = append(refs, refUndo{RootID: key, Name: w.dstRef, Before: old, After: w.oid})
 	}
 	return refs, nil
 }
 
-// rollbackRefs restores each root's refs in its own repository.
+// rollbackRefs restores the refs of each repository.
 func (txn *Transaction) rollbackRefs(ctx context.Context, refs []refUndo) error {
 	for start := 0; start < len(refs); {
 		end := start
@@ -82,9 +82,20 @@ func (txn *Transaction) rollbackRefs(ctx context.Context, refs []refUndo) error 
 	return nil
 }
 
-func (txn *Transaction) rollbackRootRefs(ctx context.Context, rootID string, refs []refUndo) error {
-	primary := txn.targets.roots[rootID]
-	gitDir, common, err := txn.verifyRecordedRootGitDirs(rootID, primary)
+func (txn *Transaction) rollbackRootRefs(ctx context.Context, key string, refs []refUndo) error {
+	rootID, rel, err := SplitRepositoryKey(key)
+	if err != nil {
+		return err
+	}
+	rootDir := txn.targets.roots[rootID]
+	repoRoot, found, err := repositoryFolder(rootDir, rel)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("%w: repository %q is gone", ErrCheckpointRefConflict, key)
+	}
+	gitDir, common, err := txn.verifyRecordedRootGitDirs(gitRefTarget{repoRoot: repoRoot, rootDir: rootDir, rootPath: rel, targetKey: key})
 	if err != nil {
 		return err
 	}
@@ -113,15 +124,26 @@ func (txn *Transaction) rollbackRootRefs(ctx context.Context, rootID string, ref
 	if input.Len() == 0 {
 		return nil
 	}
-	output, code, err := gitexec.Run(ctx, primary, []string{"--git-dir=" + common, "update-ref", "--stdin"}, gitexec.Opts{Profile: gitexec.ProfileHermetic, Input: []byte(input.String())})
+	output, code, err := gitexec.Run(ctx, repoRoot, []string{"--git-dir=" + common, "update-ref", "--stdin"}, gitexec.Opts{Profile: gitexec.ProfileHermetic, Input: []byte(input.String())})
 	if err != nil || code != 0 {
 		return errors.Join(err, fmt.Errorf("%w: rollback refs failed (exit %d): %s", ErrCheckpointRefConflict, code, strings.TrimSpace(string(output))))
 	}
 	return nil
 }
 
-func (txn *Transaction) resolveRootGitDirs(rootID, dir string) (string, string, error) {
-	if auth, ok := txn.cfg.AuthorizedRootGitDirs[rootID]; ok {
+func (txn *Transaction) resolveRootGitDirs(target gitRefTarget) (string, string, error) {
+	rootID, _, _ := strings.Cut(target.targetKey, "/")
+	dir := target.repoRoot
+	auth, linked := txn.cfg.AuthorizedRootGitDirs[rootID]
+	if target.rootPath != "." {
+		// A submodule keeps its repository in the one around it.
+		allowed := append([]string{target.rootDir}, txn.cfg.AuthorizedGitDirs...)
+		if linked {
+			allowed = append(allowed, auth.GitDir, auth.CommonDir)
+		}
+		return ResolveGitDirs(dir, allowed...)
+	}
+	if linked {
 		gitDir, common, err := ResolveGitDirs(dir, auth.GitDir, auth.CommonDir)
 		if err != nil {
 			return "", "", err
@@ -134,7 +156,7 @@ func (txn *Transaction) resolveRootGitDirs(rootID, dir string) (string, string, 
 	return ResolveGitDirs(dir, txn.cfg.AuthorizedGitDirs...)
 }
 
-func recordRootGitDirIdentity(journal *transactionJournal, rootID, gitDir, common string) error {
+func recordRootGitDirIdentity(journal *transactionJournal, key, gitDir, common string) error {
 	ident, err := captureGitDirIdentity(gitDir, common)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnauthorizedGitDir, err)
@@ -142,25 +164,25 @@ func recordRootGitDirIdentity(journal *transactionJournal, rootID, gitDir, commo
 	if journal.GitDirs == nil {
 		journal.GitDirs = map[string]gitDirIdentity{}
 	}
-	if existing, ok := journal.GitDirs[rootID]; ok && !sameGitDirIdentity(ident, existing) {
-		return fmt.Errorf("%w: git metadata changed for root %q", ErrUnauthorizedGitDir, rootID)
+	if existing, ok := journal.GitDirs[key]; ok && !sameGitDirIdentity(ident, existing) {
+		return fmt.Errorf("%w: git metadata changed for %q", ErrUnauthorizedGitDir, key)
 	}
-	journal.GitDirs[rootID] = ident
+	journal.GitDirs[key] = ident
 	return nil
 }
 
-func (txn *Transaction) verifyRecordedRootGitDirs(rootID, dir string) (string, string, error) {
-	gitDir, common, err := txn.resolveRootGitDirs(rootID, dir)
+func (txn *Transaction) verifyRecordedRootGitDirs(target gitRefTarget) (string, string, error) {
+	gitDir, common, err := txn.resolveRootGitDirs(target)
 	if err != nil {
 		return "", "", err
 	}
-	if recorded, ok := txn.journal.GitDirs[rootID]; ok {
+	if recorded, ok := txn.journal.GitDirs[target.targetKey]; ok {
 		live, err := captureGitDirIdentity(gitDir, common)
 		if err != nil {
 			return "", "", fmt.Errorf("%w: %w", ErrUnauthorizedGitDir, err)
 		}
 		if !sameGitDirIdentity(live, recorded) {
-			return "", "", fmt.Errorf("%w: git metadata changed for root %q", ErrUnauthorizedGitDir, rootID)
+			return "", "", fmt.Errorf("%w: git metadata changed for %q", ErrUnauthorizedGitDir, target.targetKey)
 		}
 	}
 	return gitDir, common, nil
@@ -251,11 +273,15 @@ func (s *Store) bindPriorRefs(m *Manifest, targets map[string]rootIdentity, prim
 		if err := rec.bindRootRefs(targets, primary, "", m.WorkerID, m.PrivateGit.Refs, &m.PrivateGit.PriorLandedRefs); err != nil {
 			return err
 		}
-		for rootID, root := range m.PrivateGit.Roots {
-			if err := rec.bindRootRefs(targets, rootID, rootID+":", m.WorkerID, root.Refs, &root.PriorLandedRefs); err != nil {
+		for key, root := range m.PrivateGit.Roots {
+			rootID, _, err := SplitRepositoryKey(key)
+			if err != nil {
 				return err
 			}
-			m.PrivateGit.Roots[rootID] = root
+			if err := rec.bindRootRefs(targets, rootID, key+":", m.WorkerID, root.Refs, &root.PriorLandedRefs); err != nil {
+				return err
+			}
+			m.PrivateGit.Roots[key] = root
 		}
 	}
 	return nil

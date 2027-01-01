@@ -430,7 +430,7 @@ func stageEnded(stages []wiredStage, i int) {
 	}
 }
 
-func waitWiredStages(runCtx context.Context, wired []wiredStage) (interrupted error, waitErrs []error) {
+func waitWiredStages(runCtx context.Context, wired []wiredStage) (waitErrs []error, interrupted error) {
 	waitErrs = make([]error, len(wired))
 	waitDone := make(chan struct{})
 	go func() {
@@ -459,7 +459,7 @@ func waitWiredStages(runCtx context.Context, wired []wiredStage) (interrupted er
 		terminateWired(wired)
 		<-waitDone
 	}
-	return interrupted, waitErrs
+	return waitErrs, interrupted
 }
 
 // RunPipeline executes connected stages and returns the first counted failure.

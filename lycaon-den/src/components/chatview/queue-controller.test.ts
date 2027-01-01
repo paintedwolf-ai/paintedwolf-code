@@ -182,7 +182,7 @@ describe("createQueueController", () => {
     });
     const queue = makeController(false);
     flush(() => queue.beginArrange());
-    queue.setPaused(true);
+    void queue.setPaused(true);
     flush(() => queue.endArrange());
     await flushPromises();
     expect(mocks.setQueueHold).toHaveBeenNthCalledWith(
@@ -256,7 +256,7 @@ describe("createQueueController", () => {
 
     flush(() => queue.beginArrange());
     await flushPromises();
-    queue.update("item-1", "edited");
+    void queue.update("item-1", "edited");
     flush(() => queue.endArrange());
     await flushPromises();
     // Release must not fire until update settles.
@@ -296,12 +296,12 @@ describe("createQueueController", () => {
 
   it("routes item actions to the queue API", async () => {
     const queue = makeController(false);
-    queue.fireNow("a");
+    void queue.fireNow("a");
     void queue.remove("a");
-    queue.reorder(["b", "a"]);
+    void queue.reorder(["b", "a"]);
     void queue.update("a", "edited");
-    queue.send();
-    queue.cancelSend();
+    void queue.send();
+    void queue.cancelSend();
     await flushPromises();
     expect(mocks.fireQueueItemNow).toHaveBeenCalledWith(
       expect.anything(),

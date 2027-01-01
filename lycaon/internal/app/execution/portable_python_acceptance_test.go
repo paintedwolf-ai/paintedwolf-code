@@ -18,7 +18,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/configdir"
-	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -273,7 +272,7 @@ func (*acceptanceEditorStub) SaveForAgentOperation(context.Context, string, sour
 	return nil
 }
 
-func (e *acceptanceEditorStub) FreezeAgentReads(_, _ string) map[string]documentcore.ReadBasis {
+func (e *acceptanceEditorStub) FreezeAgentReads(_, _ string) map[string]int64 {
 	return nil
 }
 

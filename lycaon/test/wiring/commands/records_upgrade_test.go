@@ -40,7 +40,7 @@ func everyRelation(root string) (steps []wiring.CitableStep, want map[string][]s
 		reads = append(reads, fmt.Sprintf("(%q, %q, %q)", rel.Name, db, query))
 		want[string(rel.Name)] = []string{strings.Join(rel.Columns, ",")}
 		if slices.Contains(unanswered, rel.Name) {
-			want[string(rel.Name)] = []string{policycode.CommandDatabaseStopped.String()}
+			want[string(rel.Name)] = []string{policycode.CommandRecordsNotAvailable.String()}
 		}
 	}
 	// A script's delivered output is bounded, so the relations take turns.

@@ -167,7 +167,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 		Authority:         deps.Execution.Host.Authority.ApprovalGate(),
 		ApprovalsDisabled: deps.Execution.Host.Authority.ApprovalsDisabled,
 		Posture:           deps.Execution.Host.Authority.ApprovalPosture,
-		Rule:              deps.Execution.Host.Authority.PathRule,
+		Rules:             deps.Execution.Host.Authority.PathRules,
 		Locations:         locations,
 		Authz:             authzRec,
 	}
