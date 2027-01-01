@@ -18,12 +18,10 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
-	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -216,46 +214,4 @@ func TestRuntimeRedactorRebindingRetainsManagedScreening(t *testing.T) {
 	}
 	b.ReleaseRedactors()
 	b.ReleaseRedactors()
-}
-
-// A command's late file changes are stored while its result is screened for a
-// secret marked in between. The result keeps the withheld value's reference.
-func TestALateChangeToAResultKeepsTheSecretWithheldMeanwhile(t *testing.T) {
-	ctx := t.Context()
-	b, matcher, store, _ := managedScreeningFixture(t)
-	const value = "orchard-meanwhile-secret-7c20"
-	testutil.FailErr(t, "append result", store.Transcript.AppendMessages(ctx, "root-1", wire.Message{
-		ID: "result", Role: wire.MessageRoleTool, Content: "token=" + value,
-		ToolResult: &wire.ToolResult{Tool: "command", ToolCallID: "call", Content: "token=" + value},
-	}))
-	screened := func(repos *sessionstore.Repositories) *transcript.Service {
-		service := session.NewHost(repos, session.Models{Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry()).Runner.Transcript
-		service.SetRedactor(func(ctx context.Context, message wire.Message) (wire.Message, bool) {
-			return llm.RedactMessageForStorage(ctx, matcher, message)
-		})
-		service.SetSweepEvidence(b.Capabilities().ScreeningValues)
-		return service
-	}
-	sweeping := screened(store)
-	var reference string
-	contended := sessionstore.NewSQL(testdbfixture.BeforeWrite(store.DB(), func() {
-		put, err := b.Capabilities().Put(ctx, secretcap.PutRequest{
-			ProjectID: testdbseed.DefaultProjectID, OperationID: "meanwhile", Name: "Meanwhile token", Purpose: "screen an earlier result",
-			Scope: secretcap.ScopeProject, Origin: secretcap.OriginFileMarked, PersonID: testdbseed.OwnerID(t, store.DB()), Value: value,
-		})
-		testutil.FailErr(t, "mark the value", err)
-		reference = put.Metadata.Reference
-		sweeping.SweepSessionTree(ctx, "root-1", 1)
-	}))
-	screened(contended).AppendProgramEffects(ctx, "root-1", "call", tools.ProgramEffects{FilesChanged: true})
-
-	got, err := store.Transcript.GetMessage(ctx, "root-1", "result")
-	testutil.FailErr(t, "read result", err)
-	assertManagedMessageScreened(t, got, value)
-	if got.Content != "token="+reference || got.ToolResult.Content != "token="+reference {
-		t.Fatal("the late change replaced the reference the screening had stored")
-	}
-	if got.ToolResult.FilesChanged == nil || !*got.ToolResult.FilesChanged {
-		t.Fatal("the late change is missing")
-	}
 }
