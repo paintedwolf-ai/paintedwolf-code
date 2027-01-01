@@ -127,6 +127,9 @@ func (r *CommandServices) SetBackgroundRegistry(reg *bgprocess.Registry) {
 	}
 	if programs := r.programs(); programs != nil {
 		programs.Supervisor.Background = reg
+		if programs.Executor != nil {
+			programs.Executor.Metadata.SetOpenTerminals(reg.LivePTYs)
+		}
 		if r.reviews != nil {
 			r.reviews.SetStoppedJobsResolver(programs.Supervisor.HeldJobs)
 		}

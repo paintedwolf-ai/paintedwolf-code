@@ -108,11 +108,9 @@ var (
 	CommandOptionUnsupported                    = Code{"COMMAND_OPTION_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	CommandOutputLeftOpen                       = Code{"COMMAND_OUTPUT_LEFT_OPEN", api.ToolResultUiVisibilityBenign}
 	CommandOutputNoLiveJob                      = Code{"COMMAND_OUTPUT_NO_LIVE_JOB", api.ToolResultUiVisibilityBenign}
-	CommandOutputScreenLimit                    = Code{"COMMAND_OUTPUT_SCREEN_LIMIT", api.ToolResultUiVisibilityBenign}
 	CommandPlanInvalid                          = Code{"COMMAND_PLAN_INVALID", api.ToolResultUiVisibilityBenign}
 	CommandPlatformUnavailable                  = Code{"COMMAND_PLATFORM_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	CommandPublicationPending                   = Code{"COMMAND_PUBLICATION_PENDING", api.ToolResultUiVisibilityBenign}
-	CommandPwdNotCwd                            = Code{"COMMAND_PWD_NOT_CWD", api.ToolResultUiVisibilityBenign}
 	CommandRecordsCopyRefused                   = Code{"COMMAND_RECORDS_COPY_REFUSED", api.ToolResultUiVisibilityBenign}
 	CommandRecordsFilterRequired                = Code{"COMMAND_RECORDS_FILTER_REQUIRED", api.ToolResultUiVisibilityBenign}
 	CommandRecordsNotAvailable                  = Code{"COMMAND_RECORDS_NOT_AVAILABLE", api.ToolResultUiVisibilityBenign}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"sort"
 	"strings"
 	"sync"
 	"unicode"
@@ -196,19 +195,6 @@ func (e *evaluation) rootVariables(ctx context.Context) (*Variables, error) {
 	vars, err := NewVariables(ctx, e.ports.Memory, e.programName, e.ports.Environment, nil)
 	if err != nil {
 		return nil, err
-	}
-	if len(e.ports.ShellVariables) > 0 {
-		names := make([]string, 0, len(e.ports.ShellVariables))
-		for name := range e.ports.ShellVariables {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			if err := vars.Assign(ctx, name, e.ports.ShellVariables[name]); err != nil {
-				vars.Close()
-				return nil, err
-			}
-		}
 	}
 	if len(e.ports.SecretBindings) > 0 {
 		if err := vars.SeedSecrets(ctx, e.ports.SecretBindings); err != nil {

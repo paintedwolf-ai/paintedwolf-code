@@ -36,11 +36,13 @@ func (r *refusingRecorder) Begin(_ context.Context, in invocation.Start) (*api.I
 	}, nil
 }
 
+func (r *refusingRecorder) MarkStarted(context.Context, string) error { return nil }
+
 func (r *refusingRecorder) Settle(_ context.Context, id string, in invocation.Settlement) (*api.InvocationReceipt, error) {
 	return nil, &invocation.SettlementRefusedError{
 		ReceiptID: id,
 		Receipt: &api.InvocationReceipt{
-			ID: id, Status: api.InvocationStatusError, Invoked: in.Invoked,
+			ID: id, Status: api.InvocationStatusError, Invoked: new(in.Invoked),
 			Evidence: api.InvocationEvidence{Kind: invocation.EvidenceKindHostFault},
 			Failure:  &api.InvocationFailure{Code: policycode.InvocationSettlementRefused.String(), Class: api.FailureClassHostFault},
 		},
@@ -57,6 +59,8 @@ func (r *refusingRecorder) ListSessionPage(context.Context, string, string, int)
 }
 
 func (r *refusingRecorder) InterruptRunning(context.Context) (int64, error) { return 0, nil }
+
+func (*refusingRecorder) InterruptedCallRan(context.Context, string) (*bool, error) { return nil, nil }
 
 // A refused settlement ends the turn as a host fault with the transcript whole:
 // the call's result is durable and bound to its host-fault receipt, and the

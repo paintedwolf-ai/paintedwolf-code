@@ -88,7 +88,6 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 		return ProgramOutcome{}, false, err
 	}
 	facts.apply(&assembled)
-	assembled.OutputLimit = staged.screeningLimit(assembled.State, preProjection.Program.StatusCode)
 	fitted, err := fitReceipt(ctx, run, staged, assembled, files, facts)
 	if err != nil {
 		return ProgramOutcome{}, false, err
@@ -144,14 +143,10 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 	populateOutcomeStreams(&out, staged)
 	settledStdoutRecords := false
 	for _, stream := range staged {
-		err := r.recordProgramStreamDelivery(ctx, run, stream)
-		settledStdoutRecords = settledStdoutRecords || stream.name == "stdout"
-		if err != nil {
-			if !recordOutputScreenLimit(run.tc, &out, projection.Program.StatusCode, err) {
-				return out, projection.HasAdmittedActivity, err
-			}
-			break
+		if err := r.recordProgramStreamDelivery(ctx, run, stream); err != nil {
+			return out, projection.HasAdmittedActivity, err
 		}
+		settledStdoutRecords = settledStdoutRecords || stream.name == "stdout"
 	}
 	if !settledStdoutRecords {
 		settleRecordProvenance(run, nil, nil)
@@ -303,6 +298,13 @@ func (o *screenedProgramOutput) complete() bool {
 	return !o.stream.truncated && o.spill.Complete
 }
 
+// screeningStopped reports whether screening reached a limit of its own work
+// before the stream's end. What it released by then is screened.
+func (o *screenedProgramOutput) screeningStopped() bool {
+	limit := captureprojection.ScreeningLimit(o.spill.Failure)
+	return limit != nil && !limit.StreamVolume
+}
+
 // unreadMessages finds the messages the stream carries that the session has yet
 // to read. Only message delivery projects across redactions.
 func (o *screenedProgramOutput) unreadMessages(ctx context.Context, run *programRun, unread messagereads.Unread, mappings []toolcontract.StreamSourceMapping) (messagereads.Rows, error) {
@@ -329,7 +331,7 @@ func (o *screenedProgramOutput) deliver(ctx context.Context, run *programRun, sa
 	}
 	o.inline, o.window, o.ranges, err = sample.Window(ctx, programRunOutputReach(ctx, run), outputwindow.Stream{
 		Name: o.name, Ref: invocation.ProgramOutputReference(program, o.name), Path: "$output/" + program + "." + o.name,
-		Complete: o.complete(), ReadCommand: readCommand,
+		Complete: o.complete(), Unchecked: o.screeningStopped(), ReadCommand: readCommand,
 	})
 	if err != nil {
 		return err
@@ -358,20 +360,6 @@ func (outputs screenedProgramOutputs) close() {
 		}
 		_ = output.spill.Close()
 	}
-}
-
-// screeningLimit is the output limit the receipt states for the first stream
-// whose screening stopped at a limit, as delivery recording reports it.
-func (outputs screenedProgramOutputs) screeningLimit(state api.CommandProgramState, exit *int) *api.CommandProgramOutputLimit {
-	for _, output := range outputs {
-		if output.spill == nil {
-			continue
-		}
-		if limit, _ := outputScreenLimit(state, exit, nil, output.spill.Failure); limit != nil {
-			return limit
-		}
-	}
-	return nil
 }
 
 // screenProgramOutputs screens both streams with inline windows sized from the
@@ -480,11 +468,6 @@ func (r *ProgramRuntime) recordProgramStreamDelivery(ctx context.Context, run *p
 	}
 	if window.Stream == "stdout" {
 		settleRecordProvenance(run, resolved.Mappings, creditedRecords)
-	}
-	if output.spill != nil {
-		if limit := captureprojection.ScreeningLimit(output.spill.Failure); limit != nil {
-			return limit
-		}
 	}
 	return nil
 }

@@ -68,7 +68,7 @@ func (r OperationRequest) continuing() bool {
 // whole tree for the kinds that accept it.
 func validRepositoryPaths(paths []string, whole bool) error {
 	if len(paths) > DefaultGitCommitMaxPaths {
-		return operationRefusal("explicit_path_limit")
+		return operationRefusal(RefusedPathLimit)
 	}
 	for _, path := range paths {
 		clean := filepath.Clean(path)
@@ -76,7 +76,7 @@ func validRepositoryPaths(paths []string, whole bool) error {
 			continue
 		}
 		if path == "" || clean == "." || filepath.IsAbs(path) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-			return operationRefusal("explicit_repository_paths_required", path)
+			return operationRefusal(RefusedPathOutsideRepository, path)
 		}
 	}
 	return nil
@@ -87,7 +87,7 @@ func validRepositoryPaths(paths []string, whole bool) error {
 func (p *operationPlan) add() error {
 	r := p.request
 	if len(r.Paths) == 0 && r.Mode == "" {
-		return operationRefusal("explicit_paths_required")
+		return operationRefusal(RefusedPathsRequired)
 	}
 	if err := validRepositoryPaths(r.Paths, true); err != nil {
 		return err
@@ -100,7 +100,7 @@ func (p *operationPlan) add() error {
 	case "update":
 		p.args = append(p.args, "--update")
 	default:
-		return operationRefusal("invalid_add_mode")
+		return operationRefusal(RefusedOperationUnsupported)
 	}
 	p.args = append(append(p.args, "--"), r.Paths...)
 	return nil
@@ -120,7 +120,7 @@ func (p *operationPlan) reset(ctx context.Context, dir string) error {
 	}
 	if len(r.Paths) > 0 {
 		if r.Mode != "" && r.Mode != "mixed" {
-			return operationRefusal("invalid_reset_mode")
+			return operationRefusal(RefusedOperationUnsupported)
 		}
 		if err := validRepositoryPaths(r.Paths, true); err != nil {
 			return err
@@ -135,7 +135,7 @@ func (p *operationPlan) reset(ctx context.Context, dir string) error {
 	switch mode {
 	case "soft", "mixed", "hard", "keep", "merge":
 	default:
-		return operationRefusal("invalid_reset_mode")
+		return operationRefusal(RefusedOperationUnsupported)
 	}
 	p.args = []string{"reset", "--quiet", "--" + mode, oid, "--"}
 	return nil
@@ -154,7 +154,7 @@ func (p *operationPlan) clean() error {
 	case "dirs":
 		p.args = append(p.args, "-d")
 	default:
-		return operationRefusal("invalid_clean_mode")
+		return operationRefusal(RefusedOperationUnsupported)
 	}
 	p.args = append(append(p.args, "--"), r.Paths...)
 	return nil
@@ -165,7 +165,7 @@ func (p *operationPlan) clean() error {
 func (p *operationPlan) checkoutPaths(ctx context.Context, dir string) error {
 	r := p.request
 	if len(r.Paths) == 0 {
-		return operationRefusal("explicit_paths_required")
+		return operationRefusal(RefusedPathsRequired)
 	}
 	if err := validRepositoryPaths(r.Paths, true); err != nil {
 		return err
@@ -214,7 +214,7 @@ func (p *operationPlan) sequence(ctx context.Context, dir string) error {
 		refs = []string{r.Ref}
 	}
 	if len(refs) == 0 {
-		return operationRefusal("ref_required")
+		return operationRefusal(RefusedRevisionRequired)
 	}
 	p.args = []string{kind}
 	switch kind {
@@ -229,7 +229,7 @@ func (p *operationPlan) sequence(ctx context.Context, dir string) error {
 		}
 	case "rebase":
 		if len(refs) != 1 {
-			return operationRefusal("single_upstream_required")
+			return operationRefusal(RefusedSingleUpstreamRequired)
 		}
 		p.opts.ExtraConfig = append(p.opts.ExtraConfig, "rebase.autoStash=false", "rebase.updateRefs=false", "core.editor=true", "sequence.editor=true")
 	}

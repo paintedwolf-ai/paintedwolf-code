@@ -480,7 +480,7 @@ func TestStashFailureCarriesRecoveryDetails(t *testing.T) {
 		{
 			name:   "apply refused before changing files",
 			action: "apply",
-			err:    &git.OperationError{Reason: git.ReasonIgnoredFilesInTheWay, Paths: []string{"generated"}},
+			err:    &git.OperationError{Reason: git.RefusedIgnoredFilesInTheWay, Paths: []string{"generated"}},
 		},
 	}
 
@@ -516,7 +516,7 @@ func TestStashFailureCarriesRecoveryDetails(t *testing.T) {
 					t.Fatalf("recovery command %d = %q, want %q", i, restore[i], command)
 				}
 			}
-			if tc.err != nil && (body.Details["reason"] != git.ReasonIgnoredFilesInTheWay || body.Details["path"] != "generated") {
+			if tc.err != nil && (body.Details["reason"] != string(git.RefusedIgnoredFilesInTheWay) || body.Details["path"] != "generated") {
 				t.Fatalf("refusal details lost: %+v", body.Details)
 			}
 		})

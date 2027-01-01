@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -18,6 +19,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+var proposalLog = observability.LazyComponent("workflow_start")
+
 // StateToolDeps holds dependencies for state_start.
 type StateToolDeps struct {
 	Resolver *catalog.Resolver
@@ -28,8 +31,8 @@ type StateToolDeps struct {
 
 // RegisterStateTools registers state_start, which proposes a workflow run.
 func RegisterStateTools(reg *tools.DefaultRegistry, deps StateToolDeps) error {
-	if reg == nil || deps.Starts == nil {
-		return fmt.Errorf("registry and workflow admission required")
+	if reg == nil || deps.Starts == nil || deps.Scaffold == nil || deps.Scaffold.Store == nil {
+		return fmt.Errorf("registry, workflow admission and proposal store required")
 	}
 	return reg.Register("state_start", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		return runStateStartTool(ctx, deps, args, tctx)
@@ -56,11 +59,18 @@ func runStateStartTool(ctx context.Context, deps StateToolDeps, args map[string]
 	run, err := deps.Starts.Start(ctx, tctx.Identity.SessionID, req)
 	if err != nil {
 		if errors.Is(err, runstate.ErrWorkflowStartRequiresHumanApproval) {
-			_ = deps.Scaffold.NoteWorkflowStartProposal(ctx, tctx.Identity.SessionID, req.WorkflowID, req.WorkflowVersion)
-			return "", &toolrejection.ToolReject{
+			reject := &toolrejection.ToolReject{
 				Code: policycode.WorkflowStartRequiresHumanApproval,
 				Data: map[string]any{"workflow_id": req.WorkflowID},
 			}
+			if err := deps.Scaffold.NoteWorkflowStartProposal(ctx, tctx.Identity.SessionID, req.WorkflowID, req.WorkflowVersion); err != nil {
+				if ctx.Err() != nil {
+					return "", err
+				}
+				reject.Data["proposal_not_stored"] = true
+				proposalLog.Warn("workflow proposal not stored", "session", tctx.Identity.SessionID, "workflow", req.WorkflowID, "error", err)
+			}
+			return "", reject
 		}
 		return "", err
 	}

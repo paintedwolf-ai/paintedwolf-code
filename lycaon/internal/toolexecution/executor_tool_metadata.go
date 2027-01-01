@@ -92,6 +92,9 @@ func (e *Metadata) SetPythonAvailability(available func() bool) {
 	e.pythonAvailable = available
 }
 
+// SetOpenTerminals binds the running terminals that a refused terminal call names.
+func (e *Metadata) SetOpenTerminals(open func(sessionID string) []string) { e.openTerminals = open }
+
 // SetRecordServices binds what a turn may write to the records it can query.
 func (e *Metadata) SetRecordServices(serves func(service string) bool) { e.recordServes = serves }
 
@@ -152,7 +155,7 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 	case toolcontract.ToolPython:
 		effects := e.commandEffectsForFilter(ctx, filter)
 		authority := filter.PythonSession.RequestAuthority(true, e.PythonServices(), effects)
-		meta = tools.ProjectPythonDescription(meta, authority.ResolvesSecrets)
+		meta = tools.ProjectPythonDescription(meta, authority)
 	case "command":
 		if len(meta.DescriptionEffects) == 0 {
 			if cfg := e.schemasFor(ctx, ""); cfg != nil {

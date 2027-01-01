@@ -3,7 +3,8 @@
 {% for s in compacted_sources %}- {% if s.handles %}`{% for h in s.handles %}{{ h }}{% if not forloop.Last %}`, `{% endif %}{% endfor %}`{% if s.tool %} ({{ s.tool }}){% endif %}{% else %}{% if s.tool %}{{ s.tool }}, {% endif %}message `{{ s.message_id }}`{% endif %}{% if s.conclusion %} · completion report: {{ s.conclusion }}{% else %}{% if s.command %} · command: {{ s.command }}{% endif %}{% if s.exit_code %} · exit {{ s.exit_code }}{% endif %}{% if s.verdict %} · verification verdict: {{ s.verdict }}{% endif %}{% if s.program_state %} · program state: {{ s.program_state }}{% endif %}{% if s.stop_code %} · stop code: {{ s.stop_code }}{% endif %}{% endif %}
 {% endfor %}{% if sources_omitted %}Omitted: {{ sources_omitted }} earlier.
 {% endif %}{% else %}## Compacted continuation record
-{% if summary_through_ord %}Latest summarized observation: ordinal {{ summary_through_ord }}. This is a selective summary.{% if summary_through_ord < through_ord %} Newer covered observations remain references.{% endif %}
+{% if summary_through_ord %}Latest summarized observation: ordinal {{ summary_through_ord }}. This is a selective summary.
+{% endif %}{% if unsummarized_from_ord %}{% if unsummarized_from_ord == unsummarized_through_ord %}The observation at ordinal {{ unsummarized_from_ord }} has{% else %}Some observations from ordinal {{ unsummarized_from_ord }} through {{ unsummarized_through_ord }} have{% endif %} no summary here. {% if can_read_history %}Read their records{% else %}Reacquire them{% endif %} before relying on their details.
 {% endif %}
 {% if facts %}
 ### Summary clues from the transcript
@@ -22,5 +23,4 @@
 {% if through_ord %}### Covered history
 Observations through ordinal {{ through_ord }} remain on record. {% if can_read_history %}{% include "partials/session-record-queries.md" %} {% endif %}Recorded execution facts take precedence over summary prose. Re-read changed sources and reacquire missing verification.
 {% endif %}
-{% endif %}{% if reference_only %}Some covered observations have no accepted prose summary. {% if can_read_history %}Read their records{% else %}Reacquire them{% endif %} before relying on their details.
 {% endif %}

@@ -243,7 +243,7 @@ func (h *redirectExecHarness) invokeWithOfferCheck(t *testing.T, exec DatabaseRe
 	if exec.Role == "worker" {
 		tc.Identity.ParentSessionID = "coord-parent-" + h.fixture.Session
 	}
-	tc.Invocation.ID = parent.ID
+	tc.Invocation = tools.RecordedInvocation(parent, h.fixture.Recorder, testdbseed.DefaultProjectID, h.fixture.Session, "", callID, exec.Tool, parent.ArgsDigest, contract)
 	tc.Host.SessionScratchDir, tc.Host.SessionOutputDir = h.fixture.ScratchDir, h.fixture.OutputDir
 	tc.Host.Databases = frame
 	tc.Turn.TurnSurfaceID = exec.SurfaceID

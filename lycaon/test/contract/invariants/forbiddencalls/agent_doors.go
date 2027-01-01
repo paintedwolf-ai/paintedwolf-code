@@ -166,7 +166,6 @@ var agentDoors = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/fseffect"), invariants.Package("internal/tools/projectpaths")},
 	Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "internal/tools/native/command/command_not_found.go:resolvableNeighbours", Reason: "lists PATH directories for command-not-found suggestions; names only, never project content"},
-		{Call: "check", Finding: "violation", Key: "internal/tools/native/gitcmd/remove.go:(*fileMutation).pruneEmptyParents", Reason: "checks emptiness of directories inside the bound repository before the delete door removes them"},
 		{Call: "check", Finding: "violation", Key: "internal/tools/native/sourceview/rejects.go:PathNotFound", Reason: "lists the parent of a resolved missing path for spelling suggestions"},
 	},
 	Check: func(r *invariants.Run) {

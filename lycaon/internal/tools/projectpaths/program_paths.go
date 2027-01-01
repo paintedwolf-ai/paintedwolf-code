@@ -236,10 +236,6 @@ func (p *ProgramPaths) ToolContext() tools.ToolContext { return p.context }
 // Boundary returns the profile boundary this program frame resolves against.
 func (p *ProgramPaths) Boundary() *sandbox.Boundary { return p.boundary }
 
-// FolderVariables returns the unexported shell variables seeded for this
-// program frame and its forks.
-func (p *ProgramPaths) FolderVariables() map[string]string { return FolderVariables(p.context) }
-
 // LookupOperand reports the entry at a name before a command selects a write
 // target. Only absence during a confined walk permits a fallback name.
 func (p *ProgramPaths) LookupOperand(ctx context.Context, operand string) (fseffect.EntryStat, bool, error) {

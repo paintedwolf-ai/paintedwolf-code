@@ -56,8 +56,8 @@ func stopOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification, pl
 		}
 		review := bound.Review(spec.Name)
 		review.StopTargets = stop.reviewed()
-		return NativePrepared{Review: review, BoundOnce: true, Invoke: func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-			return jobs.stop(ctx, spec.Name, stop, streams)
+		return NativePrepared{Review: review, BoundOnce: true, Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+			return jobs.stop(ctx, spec.Name, stop, streams, tc.Effects.Out)
 		}}, nil
 	}}
 }
@@ -166,7 +166,8 @@ var errTargetEnded = errors.New("the program ended before it was signaled")
 
 // stop signals exactly the plan's targets. One that has ended is reported and
 // stops nothing else; as in a shell, the status is 0 when any was signaled.
-func (j *SessionJobs) stop(ctx context.Context, command string, plan stopPlan, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+// The effect is the signal, so it is complete once every target has it.
+func (j *SessionJobs) stop(ctx context.Context, command string, plan stopPlan, streams commandprogram.Streams, out *tools.ToolInvocationOut) (toolcontract.ProducerResult, error) {
 	ended, signaled := slices.Clone(plan.ended), false
 	for _, target := range plan.targets {
 		err := j.signalTarget(ctx, command, target, plan.signal, signaled)
@@ -182,6 +183,12 @@ func (j *SessionJobs) stop(ctx context.Context, command string, plan stopPlan, s
 			return result, err
 		}
 		signaled = true
+		_, name, _ := jobSignal(plan.signal)
+		out.WithLock(func(out *tools.ToolInvocationOut) {
+			out.Command.Signaled = append(out.Command.Signaled, tools.SignaledProgram{
+				Handle: target.handle, PID: target.process.PID, Command: target.line, Signal: name,
+			})
+		})
 	}
 	for _, line := range ended {
 		if _, err := fmt.Fprintf(nonNilWriter(streams.Error), "%s: %s: no longer running\n", command, line); err != nil && !signaled {
@@ -191,7 +198,7 @@ func (j *SessionJobs) stop(ctx context.Context, command string, plan stopPlan, s
 	if !signaled {
 		return readResult(1), nil
 	}
-	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectAttempted}, nil
+	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectCompleted}, nil
 }
 
 // signalTarget accepts the catalog's TERM/INT/KILL. A job's signal requests

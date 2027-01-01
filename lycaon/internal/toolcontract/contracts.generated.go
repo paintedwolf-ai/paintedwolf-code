@@ -262,6 +262,7 @@ const (
 	ClassStartsWorkerRound
 	ClassStaticPageTarget
 	ClassTaskDispatch
+	ClassTerminalProgram
 	ClassWorkerLifecycle
 )
 
@@ -292,8 +293,9 @@ var compiledClasses = map[string]Class{
 	"source_history":      ClassSourceExcerptProjection,
 	"submit_verdict":      ClassDefersPhaseExit,
 	"task":                ClassStartsWorkerRound | ClassTaskDispatch,
-	"terminal_open":       ClassCommandSurface | ClassExecutionReceipt | ClassHeldTerminalView | ClassProducesVisual,
+	"terminal_open":       ClassCommandSurface | ClassExecutionReceipt | ClassHeldTerminalView | ClassProducesVisual | ClassTerminalProgram,
 	"terminal_read":       ClassExecutionReceipt | ClassPollsWork,
+	"terminal_send":       ClassTerminalProgram,
 	"terminal_snapshot":   ClassHeldTerminalView | ClassPollsWork | ClassProducesVisual,
 	"wait":                ClassPollsWork | ClassWorkerLifecycle,
 	"worker_history":      ClassWorkerLifecycle,
@@ -330,6 +332,7 @@ var compiledClassMembers = map[Class][]string{
 	ClassStartsWorkerRound:       {"task", "instruct_worker"},
 	ClassStaticPageTarget:        {"page_open", "measure_page"},
 	ClassTaskDispatch:            {"task"},
+	ClassTerminalProgram:         {"terminal_open", "terminal_send"},
 	ClassWorkerLifecycle:         {"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay", "wait", "answer_decision", "pack_board", "worker_history"},
 }
 

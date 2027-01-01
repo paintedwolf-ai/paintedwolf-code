@@ -76,7 +76,7 @@ func (s *ContentApplyService) RequiresReview(ctx context.Context, tool string, r
 		}
 	}
 	cfg := s.Review.Get(llm.SettingsScopeProject, root)
-	return ReviewNeed{Required: toolcontract.MutatesContent(tool) && cfg.MatchesReviewPath(tool, root, path) && !s.exceptions(ctx, tctx.Identity.ProjectID).contains(reviewTarget(tctx, resolved), confine.FoldsCase(resolved.Abs))}, nil
+	return ReviewNeed{Required: cfg.MatchesReviewPath(tool, root, path) && !s.exceptions(ctx, tctx.Identity.ProjectID).contains(reviewTarget(tctx, resolved), confine.FoldsCase(resolved.Abs))}, nil
 }
 
 // ReviewNeedForChanges reports whether any prepared file change requires a
@@ -282,8 +282,13 @@ type preparedContentReview struct {
 	workflow string
 }
 
+// ApproveText blocks until the person decides the change, then returns the one
+// host-composed text the tool may write. Text that stays as it is needs no
+// decision.
 func (r *preparedContentReview) ApproveText(ctx context.Context, before *string, after string, tctx tools.ToolContext) (string, error) {
-	path := r.resolved.DisplayPath
+	if before != nil && *before == after {
+		return after, nil
+	}
 	// The invocation's content decisions key on the resolved destination.
 	reviewedPath := r.resolved.Abs
 	// The person reviews the change with managed values echoed as their
@@ -299,7 +304,7 @@ func (r *preparedContentReview) ApproveText(ctx context.Context, before *string,
 			return tctx.Effects.Secrets.RestoreReviewed(final, stringOrEmpty(before), after)
 		}
 	}
-	final, err := r.requestApproval(ctx, fmt.Sprintf("Review edit: %s", path), maskedBefore, maskedAfter, false, tctx)
+	final, err := r.requestApproval(ctx, maskedBefore, maskedAfter, false, tctx)
 	if err != nil {
 		return "", err
 	}
@@ -310,7 +315,6 @@ func (r *preparedContentReview) ApproveText(ctx context.Context, before *string,
 }
 
 func (r *preparedContentReview) ApproveRemoval(ctx context.Context, before *string, tctx tools.ToolContext) error {
-	path := r.resolved.DisplayPath
 	var maskedBefore *string
 	if before != nil {
 		mb := tctx.Effects.Secrets.ReferenceEchoes(*before)
@@ -319,17 +323,16 @@ func (r *preparedContentReview) ApproveRemoval(ctx context.Context, before *stri
 		note := "Binary or non-text file"
 		maskedBefore = &note
 	}
-	_, err := r.requestApproval(ctx, fmt.Sprintf("Review removal: %s", path), maskedBefore, "", true, tctx)
+	_, err := r.requestApproval(ctx, maskedBefore, "", true, tctx)
 	return err
 }
 
 func (r *preparedContentReview) ApproveBinary(ctx context.Context, beforeSummary *string, afterSummary string, tctx tools.ToolContext) error {
-	path := r.resolved.DisplayPath
-	_, err := r.requestApproval(ctx, fmt.Sprintf("Review binary change: %s", path), beforeSummary, afterSummary, true, tctx)
+	_, err := r.requestApproval(ctx, beforeSummary, afterSummary, true, tctx)
 	return err
 }
 
-func (r *preparedContentReview) requestApproval(ctx context.Context, title string, before *string, after string, wholeOnly bool, tctx tools.ToolContext) (*hitl.ContentApplyResolve, error) {
+func (r *preparedContentReview) requestApproval(ctx context.Context, before *string, after string, wholeOnly bool, tctx tools.ToolContext) (*hitl.ContentApplyResolve, error) {
 	path := r.resolved.DisplayPath
 	payload := &hitl.ContentApplyPayload{
 		Tool:       r.tool,
@@ -344,7 +347,6 @@ func (r *preparedContentReview) requestApproval(ctx context.Context, title strin
 	resp, err := r.service.Mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
 		SessionID:    tctx.Identity.SessionID,
 		Kind:         api.CheckpointKindContentApply,
-		Title:        title,
 		ProjectID:    tctx.Identity.ProjectID,
 		ContentApply: payload,
 	})

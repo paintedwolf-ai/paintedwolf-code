@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/programtest"
@@ -23,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/command/programstages"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -366,5 +370,167 @@ func awaitProgramResult(t *testing.T, done <-chan callResult) callResult {
 	case <-t.Context().Done():
 		t.Fatalf("timed out waiting for command call: %v", t.Context().Err())
 		return callResult{}
+	}
+}
+
+// listenerLease is the sandbox of a program whose listeners the test reports.
+type listenerLease struct {
+	refusedLease
+	tell chan func(port uint16)
+	// unreported are ports that only a look finds.
+	unreported atomic.Pointer[[]uint16]
+}
+
+func (l *listenerLease) OnListening(tell func(port uint16)) func(context.Context) {
+	l.tell <- tell
+	return func(context.Context) {
+		if found := l.unreported.Load(); found != nil {
+			for _, port := range *found {
+				tell(port)
+			}
+		}
+	}
+}
+
+// A program that listens on every port approved for it is handed over at once.
+// Until then the inline wait holds it, and a call that asked for the end gets the end.
+func TestAProgramIsHandedOverOnceItListensOnEveryApprovedPort(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		listens       []uint16
+		limit         bool
+		untilComplete bool
+		lost          bool
+	}{
+		{name: "every port", listens: []uint16{9000, 8000}},
+		{name: "one of two at the limit", listens: []uint16{9000}, limit: true},
+		{name: "none at the limit", limit: true},
+		{name: "every port and no report", listens: []uint16{8000, 9000}, lost: true},
+		{name: "every port of a call that waits for the end", listens: []uint16{8000, 9000}, untilComplete: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newProgramFixture(t)
+			clock := programtest.NewManualClock()
+			f.Runtime.Clock = clock
+			reported, release := make(chan struct{}), make(chan struct{})
+			f.Runtime.Evaluate = func(ctx context.Context, _ commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
+				if !tc.lost {
+					fmt.Fprint(ports.Streams.Output, "serving\n")
+				}
+				lease := &listenerLease{tell: make(chan func(uint16), 1)}
+				settle := programstages.Attach(ctx, bgprocess.ProgramStage{
+					Boundary: confine.Boundary{Applied: true}, Lease: lease,
+					Report: confine.Report{ListenGranted: true, ListenPorts: []uint16{8000, 9000}},
+				})
+				tell := <-lease.tell
+				if tc.lost {
+					lease.unreported.Store(&tc.listens)
+					fmt.Fprint(ports.Streams.Output, "serving\n")
+				} else {
+					for _, port := range tc.listens {
+						tell(port)
+					}
+				}
+				close(reported)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+				settle(bgprocess.StageEnd{})
+				fmt.Fprint(ports.Streams.Output, "stopped\n")
+				return commandprogram.ProgramOutcome{}, nil
+			}
+			done := make(chan callResult, 1)
+			go func() {
+				defer close(done)
+				content, err := f.CallArgs(t, t.Context(), map[string]any{"command": "server", "until_complete": tc.untilComplete})
+				done <- callResult{content, err}
+			}()
+			awaitProgramSignal(t, "listener reports", reported, done)
+			if tc.limit {
+				clock.Advance(toolcontract.ProgramInlineWait)
+			}
+			if tc.untilComplete {
+				close(release)
+			}
+			got := awaitProgramResult(t, done)
+			testutil.FailErr(t, "return from the server", got.err)
+			if tc.untilComplete {
+				if outcome := decodeOutcome(t, got.content); outcome.State != "completed" || outcome.Stdout != "serving\nstopped\n" {
+					t.Fatalf("result = %s, want the program's end", got.content)
+				}
+				return
+			}
+			var running command.RunningProgramResult
+			testutil.FailErr(t, "decode running server", json.Unmarshal([]byte(got.content), &running))
+			want := slices.Sorted(slices.Values(tc.listens))
+			if running.State != "running" || !slices.Equal(running.ListeningPorts, want) {
+				t.Fatalf("result = %s, want a running program on ports %v", got.content, want)
+			}
+			if len(running.Chunks) != 1 || running.Chunks[0].Text != "serving\n" || running.UnreadBytes != 0 {
+				t.Fatalf("output so far = %+v", running)
+			}
+			close(release)
+			_, _, err := f.Background.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
+			testutil.FailErr(t, "join the server", err)
+			rest, err := f.Background.Output.ReadCommandOutput(t.Context(), f.Session, running.Handle, running.OutputCursor)
+			testutil.FailErr(t, "read on from the cursor", err)
+			if len(rest.Output.Chunks) != 1 || rest.Output.Chunks[0].Text != "stopped\n" {
+				t.Fatalf("output after the cursor = %+v", rest.Output.Chunks)
+			}
+		})
+	}
+}
+
+// However much a program printed, the shown output and a read from its cursor
+// give every byte once.
+func TestHandedOverOutputContinuesAtItsCursor(t *testing.T) {
+	for _, tc := range []struct{ name, output string }{
+		{"none", ""},
+		{"lines past the window", strings.Repeat("a line of start-up output\n", 8000)},
+		{"one line past the window", strings.Repeat("\u00e9", 100_000)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newProgramFixture(t)
+			clock := programtest.NewManualClock()
+			f.Runtime.Clock = clock
+			printed, release := make(chan struct{}), make(chan struct{})
+			f.Runtime.Evaluate = func(ctx context.Context, _ commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
+				_, err := io.WriteString(ports.Streams.Output, tc.output)
+				close(printed)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+				return commandprogram.ProgramOutcome{}, err
+			}
+			done := make(chan callResult, 1)
+			go func() {
+				defer close(done)
+				content, err := f.call(t, t.Context(), "server")
+				done <- callResult{content, err}
+			}()
+			awaitProgramSignal(t, "start-up output", printed, done)
+			clock.Advance(toolcontract.ProgramInlineWait)
+			got := awaitProgramResult(t, done)
+			testutil.FailErr(t, "hand over the program", got.err)
+			var running command.RunningProgramResult
+			testutil.FailErr(t, "decode running program", json.Unmarshal([]byte(got.content), &running))
+			close(release)
+			rest, err := f.Background.Output.ReadCommandOutput(t.Context(), f.Session, running.Handle, running.OutputCursor)
+			testutil.FailErr(t, "read on from the cursor", err)
+			var shown, later strings.Builder
+			for _, chunk := range running.Chunks {
+				shown.WriteString(chunk.Text)
+			}
+			for _, chunk := range rest.Output.Chunks {
+				later.WriteString(chunk.Text)
+			}
+			if shown.Len() > command.CommandOutputBudget(0) || shown.String()+later.String() != tc.output || running.UnreadBytes != int64(later.Len()) {
+				t.Fatalf("shown %d bytes, %d after the cursor, %d said to be unread, of %d", shown.Len(), later.Len(), running.UnreadBytes, len(tc.output))
+			}
+			_, _, err = f.Background.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
+			testutil.FailErr(t, "join the program", err)
+		})
 	}
 }

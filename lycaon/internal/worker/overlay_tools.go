@@ -102,6 +102,9 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 			tctx.Effects.Out.OwnerRef = strings.TrimSpace(out.JobID)
 			tctx.Effects.Out.Completion = overlayCompletion("overlay_promotion", out, "promoted")
 			tctx.Effects.Out.OverlayPromotion = out.OverlayPromotion
+			for _, path := range out.LandedPaths {
+				tctx.RecordChangedFile(ctx, path)
+			}
 		}
 		return formatOverlayPromoteHostContent(ctx, handle, out, state, err)
 	}); err != nil {

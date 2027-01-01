@@ -25,7 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/navigationref"
 	"github.com/lycaon/lycaon/internal/outputspace"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scratch"
@@ -43,6 +42,31 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
+
+// resolvedTempDir returns a temp directory with symlinks resolved, so root
+// matching compares the same spelling the host canonicalizes to.
+func resolvedTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve temp dir", err)
+	return dir
+}
+
+func dirDisplayContext(t *testing.T) (tools.ToolContext, string, string, string, string) {
+	t.Helper()
+	app, lib, scratch, output := resolvedTempDir(t), resolvedTempDir(t), resolvedTempDir(t), resolvedTempDir(t)
+	tctx := tools.ToolContext{
+		Source: tools.InvocationSource{
+			Roots: []projectroot.RootRef{
+				{ID: "app", Label: "app", Path: app, IsPrimary: true},
+				{ID: "lib", Label: "lib", Path: lib},
+			},
+			ActiveRootID: "app",
+		},
+		Host: tools.InvocationHost{SessionScratchDir: scratch, SessionOutputDir: output},
+	}
+	return tctx, app, lib, scratch, output
+}
 
 func TestCommandOutputBudgetAndStreamSplitting(t *testing.T) {
 	if got := CommandOutputBudget(0); got != 64<<10 {
@@ -166,67 +190,52 @@ func TestRetentionQuotaKeepsTypedScreenedPrefix(t *testing.T) {
 	hold.Close()
 }
 
-func TestRejectOutputScreenLimitPreservesExitAndAvailableOutput(t *testing.T) {
-	exit := 0
-	paths := []api.CommandProgramOutputWindow{{OutputPath: "$output/program.stdout"}, {}}
-	for _, cause := range []error{
-		&captureprojection.LimitError{Resource: "screen_work_units", Maximum: 8, Observed: 9},
-		&secretmatch.StreamLimitError{Resource: "screen_work_units", Maximum: 8, Observed: 9},
-	} {
-		t.Run(fmt.Sprintf("%T", cause), func(t *testing.T) {
-			reject := rejectOutputScreenLimit(captureprojection.ScreeningLimit(fmt.Errorf("deliver output: %w", cause)), &exit, paths)
-			if reject == nil || reject.Code != policycode.CommandOutputScreenLimit {
-				t.Fatalf("limit classified as %+v", reject)
-			}
-			details := reject.Data
-			if details["resource"] != "screen_work_units" || details["maximum"] != int64(8) || details["observed"] != int64(9) ||
-				details["command_exit_recorded"] != true || details["command_exit_status"] != 0 ||
-				!slices.Equal(details["saved_output_paths"].([]string), []string{"$output/program.stdout"}) {
-				t.Fatalf("limit facts = %+v", details)
-			}
-			reject = rejectOutputScreenLimit(captureprojection.ScreeningLimit(cause), nil, nil)
-			if reject.Data["command_exit_recorded"] != nil || reject.Data["saved_output_paths"] != nil {
-				t.Fatalf("unobserved exit or path reported: %+v", reject.Data)
-			}
-		})
+// Output whose screening reached a limit is shown as far as it was screened. The
+// command's own result stays what it was.
+func TestOutputPastTheScreeningLimitShowsItsScreenedBeginning(t *testing.T) {
+	const programID, secret = "00000000-0000-0000-0000-000000000015", "abcd"
+	f := newChangedFilesFixture(t, "sess-screen-limit", programID, 16384)
+	f.rt.Provenance = noopProgramProvenance{}
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{Secret: secret, RuleID: secretmatch.ManagedRuleID, NonDisclosable: true}}
+	})
+	f.rt.Projector = captureprojection.New(matcher, nil)
+	f.out.AddShownEnd(api.ShownEnd{Kind: "process", SourceID: "cut"})
+	f.out.AddLastingEnd(api.ShownEnd{Kind: "process", SourceID: "lasting"})
+	stdout := newProgramStream(t.Context(), 16<<20, &outputSpillAccount{}, nil)
+	defer func() { _ = stdout.Close() }()
+	stderr := newProgramStream(t.Context(), 16<<20, &outputSpillAccount{}, nil)
+	defer func() { _ = stderr.Close() }()
+	for _, part := range []string{strings.Repeat("ordinary line\n", 200_000), strings.Repeat(secret, 500_000)} {
+		_, err := stdout.Write([]byte(part))
+		testutil.FailErr(t, "write stdout", err)
 	}
-	if reject := rejectOutputScreenLimit(captureprojection.ScreeningLimit(errors.New("other fault")), nil, nil); reject != nil {
-		t.Fatalf("non-limit classified as %+v", reject)
-	}
-}
+	_, err := stderr.Write([]byte("the other stream\n"))
+	testutil.FailErr(t, "write stderr", err)
 
-func TestProgramDeliveryLimitRetainsExecutionOutcome(t *testing.T) {
-	child := &tools.ToolInvocationOut{Command: tools.CommandOutcome{Started: true}}
-	tc := tools.ToolContext{Effects: tools.InvocationEffects{Out: child}}
-	out := ProgramOutcome{State: "completed", Status: 7}
-	limit := &captureprojection.LimitError{Resource: "screen_work_units", Maximum: 8, Observed: 9}
-	if !recordOutputScreenLimit(tc, &out, &out.Status, limit) {
-		t.Fatal("output screen limit was not recorded")
+	out, _, err := f.rt.outcome(t.Context(), f.run, f.outputs, toolcontract.ProducerResult{Status: 7}, stdout, stderr, f.scope, receiptFacts{checks: &programChecks{}})
+	testutil.FailErr(t, "outcome", err)
+	if out.Status != 7 || out.Stderr != "the other stream\n" || len(out.Outputs) != 2 {
+		t.Fatalf("the limit changed what the command did: status %d, stderr %q, windows %+v", out.Status, out.Stderr, out.Outputs)
 	}
-	if out.State != "completed" || out.Status != 7 || out.OutputLimit == nil || out.OutputLimit.Code != "COMMAND_OUTPUT_SCREEN_LIMIT" {
-		t.Fatalf("output delivery rewrote the execution outcome: %+v", out)
+	window := out.Outputs[0]
+	if window.Complete || window.Limit == nil || window.Limit.LimitID != "screen_memory_bytes" || window.TotalBytes == 0 || window.OutputPath == "" {
+		t.Fatalf("window = %+v (limit %+v), want an incomplete beginning with its limit", window, window.Limit)
 	}
-	parent := &tools.ToolInvocationOut{}
-	parent.MergeChild(t.Context(), child, tools.MergeProgram)
-	if !parent.Command.Started || parent.Command.DeliveryReject == nil || parent.Command.DeliveryReject.Data["command_exit_status"] != 7 {
-		t.Fatalf("call lost the program's invocation or delivery facts: %+v", parent.Command.DeliveryReject)
+	if !strings.HasPrefix(out.Stdout, "ordinary line\n") {
+		t.Fatalf("the screened beginning is missing: %.200q", out.Stdout)
 	}
-}
-
-// A program whose output is withheld shows no end that the output told of.
-func TestAProgramWithWithheldOutputShowsNoEnd(t *testing.T) {
-	for _, withheld := range []bool{false, true} {
-		child := &tools.ToolInvocationOut{}
-		child.AddShownEnd(api.ShownEnd{Kind: "process", SourceID: "job"})
-		run := &programRun{tc: tools.ToolContext{Effects: tools.InvocationEffects{Out: child}}}
-		out := ProgramOutcome{State: "completed"}
-		if withheld {
-			recordOutputScreenLimit(run.tc, &out, &out.Status, &captureprojection.LimitError{Resource: "screen_work_units", Maximum: 8, Observed: 9})
-		}
-		ending := &programEnding{settlement: programSettlement{outcome: out}, jobs: func() []ProgramBackgroundJob { return nil }}
-		if shown := ending.shownEnds(run); len(shown) == 0 != withheld {
-			t.Errorf("withheld output: %t, shown ends %v", withheld, shown)
-		}
+	exposure.Absent(t, out.Stdout, secret)
+	saved, err := os.ReadFile(filepath.Join(f.run.tc.Host.SessionOutputDir, programID+".stdout"))
+	testutil.FailErr(t, "read saved output", err)
+	exposure.Absent(t, string(saved), secret)
+	if int64(len(saved)) != window.TotalBytes {
+		t.Fatalf("saved %d bytes, the window says %d", len(saved), window.TotalBytes)
+	}
+	ending := &programEnding{settlement: programSettlement{outcome: out}, jobs: func() []ProgramBackgroundJob { return nil }}
+	if shown := ending.shownEnds(f.run); len(shown) != 0 {
+		t.Fatalf("shown ends = %+v, want none: what a program printed can be lost in the cut", shown)
 	}
 }
 
@@ -390,7 +399,7 @@ func TestCommandEffectsEndToEndSessionFolderAmbiguityTrimmedFailureAndUncertain(
 				ToolCallID: callID,
 				Content:    string(raw),
 				Outcome:    api.ToolResultOutcomeCompleted,
-				Invocation: &api.InvocationReceipt{ID: "inv-" + callID, Tool: "command", ToolCallID: callID, Invoked: true},
+				Invocation: &api.InvocationReceipt{ID: "inv-" + callID, Tool: "command", ToolCallID: callID, Invoked: new(true)},
 				CommandProgram: &api.CommandProgramReceipt{
 					ID:              progID,
 					ParentReceiptID: "inv-" + callID,

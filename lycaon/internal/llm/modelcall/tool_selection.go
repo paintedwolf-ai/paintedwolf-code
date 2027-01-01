@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 // ToolAuthority identifies the decision that admitted or withheld an offer.
@@ -27,14 +26,14 @@ const (
 	ToolVerdict        ToolAuthority = "phase_verdict"
 	ToolProgress       ToolAuthority = "progress"
 	ToolCommandEffects ToolAuthority = "command_effects"
-	ToolPythonSecrets  ToolAuthority = toolschema.PythonSecretClause
+	ToolPythonEffects  ToolAuthority = "python_effects"
 )
 
 // IsAdmittedSchemaAuthority reports whether a is an admitted schema-projection
 // authority for a surviving tool definition change.
 func IsAdmittedSchemaAuthority(a ToolAuthority) bool {
 	switch a {
-	case ToolSpawnScope, ToolVerdict, ToolProgress, ToolCommandEffects, ToolPythonSecrets:
+	case ToolSpawnScope, ToolVerdict, ToolProgress, ToolCommandEffects, ToolPythonEffects:
 		return true
 	default:
 		return false

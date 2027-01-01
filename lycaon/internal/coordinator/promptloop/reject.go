@@ -333,12 +333,10 @@ func isTaskToolName(tool string) bool {
 	return toolcontract.IsClass(tool, toolcontract.ClassTaskDispatch)
 }
 
-// taskSpawnCommitted is a successful task() enqueue.
-func taskSpawnCommitted(toolName string, result *api.ToolResult, succeeded bool) bool {
-	if !succeeded || !isTaskToolName(toolName) {
-		return false
-	}
-	return result != nil && result.Outcome == api.ToolResultOutcomeCompleted && result.Dispatch != nil && strings.TrimSpace(result.Dispatch.WorkerID) != ""
+// startedWorker reports whether a task call started its worker, whatever became
+// of its output.
+func (t toolInvocation) startedWorker(tool string) bool {
+	return isTaskToolName(tool) && t.captures.dispatch != nil && strings.TrimSpace(t.captures.dispatch.WorkerID) != ""
 }
 
 func (l *toolInvocations) overlayIntegrateRejectEndsToolLoop(

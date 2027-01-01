@@ -17,7 +17,7 @@ func TestPDFTargetedHelpAndTokenOrderIndependence(t *testing.T) {
 	}{
 		{
 			query:     "make a PDF report",
-			wantMatch: []string{"(fpdf2)", "DejaVuSans.ttf"},
+			wantMatch: []string{"(fpdf2)", "(reportlab)", "DejaVuSans.ttf"},
 			wantOmit:  []string{"(pypdf-inspect-pdf)", "(pypdf-merge-pdf)", "(python-pptx)"},
 		},
 		{

@@ -242,6 +242,13 @@ func (w *refusalWatchT) deliver(line streamLine) (becameLive bool) {
 			becameLive = w.state != watchLive
 			w.state = watchLive
 		}
+	case line.listen.Port != 0:
+		feed := w.feeds[line.listen.Tag]
+		w.mu.Unlock()
+		if feed != nil {
+			feed.listens(line.listen.Port)
+		}
+		return false
 	default:
 		if probe, ok := w.probes[line.refusal.Tag]; ok {
 			if !probe.reported {
@@ -416,6 +423,10 @@ type refusalFeed struct {
 	ledger     refusalLedger
 	// lineage is the action's descendant lineage, once bound.
 	lineage string
+	// listening are the approved ports the action's processes began to listen
+	// on. onListen learns of each once.
+	listening []uint16
+	onListen  func(port uint16)
 }
 
 func newRefusalFeed(rules FilesystemRules) *refusalFeed {
@@ -455,6 +466,31 @@ func (f *refusalFeed) record(k kernelRefusal) {
 		}
 	}
 	f.ledger.add(refusal)
+}
+
+// listens records a port on which a process of the action now listens.
+func (f *refusalFeed) listens(port uint16) {
+	f.mu.Lock()
+	known := slices.Contains(f.listening, port)
+	if !known {
+		f.listening = append(f.listening, port)
+	}
+	tell := f.onListen
+	f.mu.Unlock()
+	if tell != nil && !known {
+		tell(port)
+	}
+}
+
+// tellListening tells of every port listened on, before and after the call.
+func (f *refusalFeed) tellListening(tell func(port uint16)) {
+	f.mu.Lock()
+	before := slices.Clone(f.listening)
+	f.onListen = tell
+	f.mu.Unlock()
+	for _, port := range before {
+		tell(port)
+	}
 }
 
 // awaitReports waits, within the settle bound, for every launch's report pipe

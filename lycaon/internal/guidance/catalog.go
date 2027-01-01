@@ -30,11 +30,13 @@ const (
 	UtilityWorkerReportNotKeptRef  = "utility/worker-report-not-kept"
 )
 
-// RenderCommandOutputOmitted renders the bounded command output notice against the turn's frozen reach.
-func RenderCommandOutputOmitted(ctx context.Context, reach toolreach.Request, omittedLines, omittedSize, outputPath string, nextLine, endLine, totalLines int, totalBytes int64, complete bool, readCommand string) (string, error) {
+// RenderCommandOutputOmitted renders the bounded command output notice against the
+// turn's frozen reach. A nextLine of zero means that the whole saved output is shown.
+func RenderCommandOutputOmitted(ctx context.Context, reach toolreach.Request, omittedLines, omittedSize, outputPath string, nextLine, endLine, totalLines int, totalBytes int64, complete, unchecked bool, readCommand string) (string, error) {
 	data := map[string]any{
 		"omitted_lines":      omittedLines,
 		"complete":           complete,
+		"unchecked":          unchecked,
 		"total_lines":        totalLines,
 		"total_bytes":        totalBytes,
 		"omitted_size":       omittedSize,

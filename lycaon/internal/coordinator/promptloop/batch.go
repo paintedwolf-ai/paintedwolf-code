@@ -776,7 +776,7 @@ func (l *toolBatch) executeOneToolCall(
 	if !run.invoked && run.reject != nil {
 		settled, err := l.settlePreInvokeReject(ctx, run)
 		if err != nil {
-			return l.settlementHostFault(tc, assistantMessageID, run, err)
+			return l.settlementHostFault(ctx, sess, sessionID, tc, assistantMessageID, run, err)
 		}
 		refused := l.refusePreInvokeReject(ctx, sess, sessionID, tc, assistantMessageID, settled.reject)
 		return attachRejectReceipt(refused, settled.receipt)
@@ -786,7 +786,7 @@ func (l *toolBatch) executeOneToolCall(
 	}
 	// Policy and transcript use the same result provenance.
 	toolOrigin := api.MessageOriginTool
-	if ingestion.IsRetrievalTool(tc.Name) {
+	if ingestion.IsRetrievalTool(tc.Name) && !run.outputRefused() {
 		toolOrigin = api.MessageOriginRetrieval
 	}
 	if refused, ok := l.fitToolOutputToProjectedWire(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, toolCtx, limits, &run); ok {
@@ -795,21 +795,29 @@ func (l *toolBatch) executeOneToolCall(
 	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentToolResult, oar.ContentObservation{Segments: []oar.ContentSegment{
 		oarContentSegment(run.content, api.MessageRoleTool, toolOrigin, api.ContentAuthorityNone, api.ContentTrustTierUntrusted, tc.Name),
 	}}, tc.Name, tc.Args); blocked {
-		run.failure = rejectionFailure(reject.Code().String(), "content_policy_rejection", invocationFailureOwner(run.contract, run.captures), reject.Facts.FeedbackFor(reject.Code()).Details)
-		settled, settleErr := l.Tools.settleInvocation(ctx, run, api.InvocationStatusRejected, "content_policy", reject.Code().String(), run.captures.ownerRef)
-		if settleErr != nil {
-			return l.settlementHostFault(tc, assistantMessageID, run, settleErr)
+		run = l.Tools.withholdOutput(ctx, run, hostWords{
+			content: reject.Body, facts: reject.Facts,
+			failure: rejectionFailure(reject.Code().String(), "content_policy_rejection", invocationFailureOwner(run.contract, run.captures), reject.Facts.FeedbackFor(reject.Code()).Details),
+		})
+		if run.interruption == nil {
+			settled, settleErr := l.Tools.settleInvocation(ctx, run, api.InvocationStatusRejected, "content_policy", reject.Code().String(), run.captures.ownerRef)
+			if settleErr != nil {
+				return l.settlementHostFault(ctx, sess, sessionID, tc, assistantMessageID, run, settleErr)
+			}
+			return l.rejectedOutcome(ctx, sess, sessionID, tc, assistantMessageID, settled)
 		}
-		return attachRejectReceipt(l.refuseToolCall(tc, assistantMessageID, reject), settled.receipt)
 	}
 
 	if program := run.captures.commandProgram; program != nil && program.State == api.CommandProgramStateRejected {
 		run.facts = run.facts.WithOutcome(api.ToolResultOutcomeRejected).WithCode(l.Tools.storedCode(ctx, sessionID, program.StopCode))
 	}
+	if run.outputRefused() {
+		toolOrigin = api.MessageOriginTool
+	}
 	toolMsg := l.Tools.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, &run)
 	settled, settleErr := l.settleToolResult(ctx, tc, toolCtx, toolMsg, run)
 	if settleErr != nil {
-		return l.settlementHostFault(tc, assistantMessageID, run, settleErr)
+		return l.settlementHostFault(ctx, sess, sessionID, tc, assistantMessageID, run, settleErr)
 	}
 	run = settled
 	l.Tools.recordReturnedText(ctx, sessionID, tc, run)
@@ -827,7 +835,7 @@ func (l *toolBatch) executeOneToolCall(
 		presentation:      run.presentation(toolOrigin, tc.Name),
 		completion:        run.captures.completion,
 		breakToolLoop:     tc.Name == toolcontract.ToolAskUser && run.succeeded(),
-		taskCommitted:     taskSpawnCommitted(tc.Name, toolMsg.ToolResult, run.succeeded()),
+		taskCommitted:     run.startedWorker(tc.Name),
 		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),
 		deliveries:        run.captures.sourceDeliveries,
 		planItemCompleted: run.captures.planItemCompleted,

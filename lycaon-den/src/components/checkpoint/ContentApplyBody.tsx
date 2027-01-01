@@ -8,7 +8,8 @@ import { DenCheckboxControl } from "../primitives/DenCheckbox.tsx";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 import { resolveSourceRequest } from "../../platform/navigation/open-source.ts";
 import { ActionsZone, approvalKeyHandler, RedirectRail, ShellCard, ShellHeader, ShellScroll, useApprovalCollapse } from "./ApprovalShell.tsx";
-import { checkpointRowLabel } from "./checkpoint-row-label.ts";
+import { restoresVersion } from "../../chat/checkpoint/approval-display.ts";
+import { checkpointRowLabel, contentApplyAction } from "./checkpoint-row-label.ts";
 import type { ApprovalCardProps } from "./approval-card-types.ts";
 
 export function ContentApplyBody(props: ApprovalCardProps) {
@@ -99,8 +100,8 @@ export function ContentApplyBody(props: ApprovalCardProps) {
       peek={checkpointRowLabel(props.checkpoint)}
       header={
         <ShellHeader
-          state={copy.state.editReview}
-          action={copy.action.applyChanges}
+          state={restoresVersion(payload()?.tool) ? copy.state.needsApproval : copy.state.editReview}
+          action={contentApplyAction(payload()?.tool)}
           reasonChip={requiredBy()}
           reasonChipTestid="content-apply-workflow"
           chip={payload()?.tool}

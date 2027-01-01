@@ -164,8 +164,9 @@ func (w wrapper) expressionCommands(args []string) []exec.Stage {
 	return out
 }
 
+// writtenCommands are the commands that a shell text in memory names.
 //
-//nolint:contextcheck,nolintlint // The text is in memory and bounded. A canceled reading would pass for an unreadable command.
+//nolint:contextcheck,nolintlint // A canceled reading would pass for an unreadable command.
 func writtenCommands(text string) (stages []exec.Stage, unread bool) {
 	stages, unread, err := commandsurface.WrittenCommands(context.Background(), text)
 	return stages, unread || err != nil

@@ -147,6 +147,9 @@ host_facts:
    type: bool
  - name: paintedwolf.mid_turn_citation_attempted
    type: bool
+ - name: paintedwolf.mid_turn_uncited_told
+   type: bool
+   observation: True when this request already told the agent that uncited text stays hidden, and the agent has published no update since.
  - name: paintedwolf.mid_turn_dispatch_observed
    type: bool
    observation: True when the handles a refused wait names include a worker dispatch.
@@ -700,6 +703,18 @@ host_facts:
    type: (string) -> int
  - name: paintedwolf.tool_arg_bool
    type: (string) -> bool
+ - name: paintedwolf.call_did_not_run
+   type: bool
+   observation: True when an interrupted tool call never reached its tool.
+   diagnostic: true
+ - name: paintedwolf.call_result_lost
+   type: bool
+   observation: True when an interrupted tool call ran and its result was not kept.
+   diagnostic: true
+ - name: paintedwolf.call_run_unknown
+   type: bool
+   observation: True when the host does not know whether an interrupted tool call ran.
+   diagnostic: true
  - name: paintedwolf.changes_conflicted
    type: list<string>
    diagnostic: true
@@ -1766,14 +1781,13 @@ host_facts:
  - name: paintedwolf.git_too_many_pack_files
    type: bool
    diagnostic: true
- - name: paintedwolf.git_ignored_files_in_the_way
-   type: bool
+ - name: paintedwolf.git_operation
+   type: string
+   observation: The merge, rebase, cherry-pick or revert that a refused Git operation found, or missed, under way.
    diagnostic: true
- - name: paintedwolf.git_view_unavailable
-   type: bool
-   diagnostic: true
- - name: paintedwolf.git_command_failed
-   type: bool
+ - name: paintedwolf.git_ref
+   type: string
+   observation: The branch or stash entry that a refused Git operation names.
    diagnostic: true
  - name: paintedwolf.git_pull_branch
    type: string
@@ -1792,18 +1806,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.git_pull_upstream
    type: string
-   diagnostic: true
- - name: paintedwolf.git_linked_storage_missing
-   type: bool
-   observation: All linked Git storage parts point to a Git directory that is missing or not a Git directory.
-   diagnostic: true
- - name: paintedwolf.git_marks_of_another_bisect
-   type: bool
-   observation: The checkout holds bisect marks from a bisect that was not started there.
-   diagnostic: true
- - name: paintedwolf.git_storage_link_not_followed
-   type: bool
-   observation: The repository's Git storage contains a symbolic link that is not followed.
    diagnostic: true
  - name: paintedwolf.git_stash_applied
    type: bool
@@ -2838,9 +2840,6 @@ host_facts:
  - name: paintedwolf.provider
    type: string
    diagnostic: true
- - name: paintedwolf.pwd
-   type: string
-   diagnostic: true
  - name: paintedwolf.redirect
    type: bool
    diagnostic: true
@@ -2876,9 +2875,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.command_exit_status
    type: int
-   diagnostic: true
- - name: paintedwolf.saved_output_paths
-   type: list<string>
    diagnostic: true
  - name: paintedwolf.receipt_token
    type: string
@@ -3119,6 +3115,14 @@ host_facts:
  - name: paintedwolf.replacement_args_json
    type: string
    diagnostic: true
+ - name: paintedwolf.denied_by_posture
+   type: bool
+   diagnostic: true
+   observation: Whether the session's posture withholds every refused effect class that the tool profile grants.
+ - name: paintedwolf.denied_by_step
+   type: bool
+   diagnostic: true
+   observation: Whether the tool profile grants every refused effect class, and the current step withholds at least one that the posture leaves.
  - name: paintedwolf.denied_external_exec
    type: bool
    diagnostic: true
@@ -3211,6 +3215,10 @@ host_facts:
  - name: paintedwolf.later_round_unsettled
    type: bool
    observation: True when a later round of the worker has not settled.
+   diagnostic: true
+ - name: paintedwolf.proposal_not_stored
+   type: bool
+   observation: True when the host could not store the workflow proposal that this call made.
    diagnostic: true
  - name: paintedwolf.promotion_in_flight
    type: bool

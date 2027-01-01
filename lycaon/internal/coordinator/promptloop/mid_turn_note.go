@@ -76,6 +76,7 @@ func (l *toolBatch) publishMidTurnText(
 			roots := l.Context.citationRoots(ctx, sess)
 			audit.Data = attachUncreditedCitationFacts(sessionID, currentUserTurn(sess, history), audit.Offenders, reach, roots.VisibleRootIDs(), audit.Data)
 		}
+		audit.UncitedTold = guidance.UncitedTextTold(history)
 		l.notifyMidTurnWithheld(ctx, sess, sessionID, surfaceID, audit)
 	}
 	return history, nil
@@ -232,6 +233,7 @@ func (l *toolBatch) notifyMidTurnWithheld(ctx context.Context, sess *api.Session
 	gc.Session.Surface = strings.TrimSpace(surfaceID)
 	gc.Session.MidTurnCitationsRequired = audit.CitationsRequired
 	gc.Session.MidTurnCitationAttempted = audit.Attempted
+	gc.Session.MidTurnUncitedTold = audit.UncitedTold
 	gc.Session.MidTurnRepairMoot = audit.RepairMoot
 	gc.Session.MidTurnEvidenceUnreadable = audit.EvidenceUnreadable
 	gc.Rejection.RejectObservation = guidance.MidTurnObservation(audit.Code)
