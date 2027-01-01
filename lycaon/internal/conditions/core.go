@@ -471,8 +471,7 @@ func NamedAgentChangesFiles(name string, args map[string]any) bool {
 	return ok && agentProfileChangesFiles(agent)
 }
 
-// agentProfileChangesFiles reports whether agent's tool profile grants a tool
-// that changes files, or command with the mutation effect.
+// agentProfileChangesFiles reports whether agent's tool profile can change files.
 func agentProfileChangesFiles(agent string) bool {
 	profileID, ok := agentdef.ToolProfileFor(agent)
 	if !ok {
@@ -483,16 +482,8 @@ func agentProfileChangesFiles(agent string) bool {
 		return false
 	}
 	for _, profile := range profiles {
-		if profile.ID != profileID {
-			continue
-		}
-		if toolcontract.ReachMarks(profile.ToolAllowed(toolcontract.ToolCommand), profile.CommandEffects)[toolcontract.ReachCommandMutation] {
-			return true
-		}
-		for tool, granted := range profile.Tools {
-			if granted && toolcontract.ChangesFiles(tool) && profile.ToolAllowed(tool) {
-				return true
-			}
+		if profile.ID == profileID {
+			return toolcontract.CanChangeFiles(profile.ToolAllowed, profile.CommandEffects)
 		}
 	}
 	return false

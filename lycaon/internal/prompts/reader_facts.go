@@ -454,7 +454,7 @@ func publishProfileAndRunnerScalars(
 	}
 	deps.bool("private_tmp_programs", len(privateTmpPrograms) > 0, "command")
 	allReachable := toolNameSet(append(slices.Clone(offered), requestable...))
-	mutationCapable := toolSetMutationCapable(allReachable, runnerMutates)
+	mutationCapable := toolcontract.CanChangeFiles(func(name string) bool { return allReachable[name] }, effects)
 	connects := command.mutation && command.externalExec
 	localListenTools := runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityLocalListen, "capability_request.local_listen", connects)
 	loopbackConnectTools := runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityLoopbackConnect, "capability_request.loopback_connect", connects)

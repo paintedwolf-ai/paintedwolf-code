@@ -19,7 +19,6 @@ import (
 var (
 	surveyToolDisplayOrder   = []string{toolcontract.ToolCommand}
 	nativeToolFamiliesOnce   sync.Once
-	nativeMutationTools      []string
 	nativeWriteTools         []string
 	nativeSecretTools        []string
 	nativeProgressGatedTools []string
@@ -37,7 +36,6 @@ func loadNativeToolFamilies() {
 		for _, name := range cfg.AllOperations() {
 			nativeOperationSet[name] = true
 		}
-		nativeMutationTools = cfg.WorkerBranchTools()
 		for _, name := range cfg.Group("filesystem") {
 			nativeWriteTools = append(nativeWriteTools, name)
 		}
@@ -262,26 +260,13 @@ func toolViewNames(views []AgentToolArgView) []string {
 // ProfileMutationCapable reports whether a surface can change the tree.
 func ProfileMutationCapable(data AgentToolSurfaceData) bool {
 	enabled := toolNameSet(append(toolViewNames(data.Tools), requestableToolNames(data.Requestable)...))
-	return toolSetMutationCapable(enabled, commandEffectFlags(true, data.CommandEffects).mutation)
+	return toolcontract.CanChangeFiles(func(name string) bool { return enabled[name] }, data.CommandEffects)
 }
 
 // IsCoordinatorSurfaceID reports whether id is a declared coordinator turn surface.
 func IsCoordinatorSurfaceID(id string) bool {
 	_, err := loadCoordinatorSurfaceRow(id)
 	return err == nil
-}
-
-func toolSetMutationCapable(enabled map[string]bool, runnerMutates bool) bool {
-	loadNativeToolFamilies()
-	for _, name := range nativeMutationTools {
-		if !runnerMutates && (name == toolcontract.ToolCommand || name == toolcontract.ToolPython) {
-			continue
-		}
-		if enabled[name] && !strings.HasSuffix(name, "*") {
-			return true
-		}
-	}
-	return false
 }
 
 func loadAgentSurfaceForCheckWithCatalog(catalog *extpacks.EffectiveCatalog, agentType string) (AgentToolSurfaceData, []sandbox.ToolProfile, string, bool, error) {
@@ -381,10 +366,7 @@ func AgentMutationCapable(agentType string) (capable bool, ok bool) {
 
 // ToolProfileMutationCapable reports ProfileMutationCapable for one tool profile.
 func ToolProfileMutationCapable(profile sandbox.ToolProfile) bool {
-	if strings.TrimSpace(profile.ID) == "" {
-		return false
-	}
-	return toolSetMutationCapable(profile.Tools, commandEffectFlags(true, profile.CommandEffects).mutation)
+	return toolcontract.CanChangeFiles(profile.ToolAllowed, profile.CommandEffects)
 }
 
 // ProfileSurveysProjectTree reports whether a surface can survey the tree.

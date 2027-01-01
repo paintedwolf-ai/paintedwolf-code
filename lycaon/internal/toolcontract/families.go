@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 )
@@ -231,3 +232,26 @@ func InvocationClassesOf(name string) InvocationClasses {
 	}
 	return out
 }
+
+// CanChangeFiles reports whether a reader that holds these tools can change
+// project files. command and python do so only with the mutation effect.
+func CanChangeFiles(holds func(tool string) bool, effects CommandEffects) bool {
+	for _, tool := range fileChangingTools() {
+		if (tool == ToolCommand || tool == ToolPython) && !effects.Allows(commandEffectBit(CommandMutation)) {
+			continue
+		}
+		if holds(tool) {
+			return true
+		}
+	}
+	return false
+}
+
+// fileChangingTools are the tools that need a private branch in a worker.
+var fileChangingTools = sync.OnceValue(func() []string {
+	cfg, err := nativemanifest.Load()
+	if err != nil {
+		return nil
+	}
+	return cfg.WorkerBranchTools()
+})
