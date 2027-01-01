@@ -74,7 +74,7 @@ The Linux vault custodian keeps its identity under a separate system identity. I
 
 Both platforms execute only the app's immutable generation and platform-authorized code, never user-writable files: Apple signatures and library validation on macOS; root-installed packages selected by launch policy on Linux.
 
-The Linux package starts the desktop through a setuid bootstrap, `pw-launch`, that places the app in a user namespace owned by root. A same-user process outside holds no capability over it, so the kernel refuses its `ptrace` and memory reads. The vault custodian releases an identity only to an engine and desktop inside that boundary. The bootstrap scrubs the environment, drops every privilege before admitting the desktop, and refuses rather than launching unprotected. Inside, execution is limited to the selected generation and administrator-selected library roots.
+The Linux package starts the desktop through a setuid bootstrap, `pw-launch`, that places the app in a user namespace owned by root. A same-user process outside holds no capability over it, so the kernel refuses its `ptrace` and memory reads. The vault custodian releases an identity only to an engine and desktop inside that boundary. The bootstrap drops every privilege before admitting the desktop and refuses rather than launching unprotected.
 
 A same-user process can still kill the app (availability, not access) or run the display server or session bus it connects to. The NixOS module installs the same launcher. Process roles and mount handling are in [`cmd/pw-launch`](../lycaon/cmd/pw-launch).
 
@@ -116,7 +116,7 @@ One ordered rule list, `confine.FilesystemRules`, renders the macOS profile, com
 
 ### Host processes and exceptional execution
 
-Native process tools inspect and signal the session's own descendants without a sandbox, rechecked before delivery so PID reuse cannot redirect a signal. Otherwise, `command` accepts `process_control`, which also lists other programs' names, owners, resource use and open ports, for `lsof` too; `credential_store` (read-only OS credential store, never the app vault); or `host_execution` (no sandbox). Each asks once per chat at every posture. Revocation applies from the next decision; a running process keeps what the kernel already admitted. A program that a `host_execution` command started keeps running after that command has ended by itself, and after the app quits, as it would from a terminal. Stopping the command ends the programs it started.
+Native process tools inspect and signal the session's own descendants without a sandbox, rechecked before delivery so PID reuse cannot redirect a signal. Otherwise, `command` accepts `process_control`, which also shows other programs and their open ports; `credential_store` (read-only OS credential store, never the app vault); or `host_execution` (no sandbox). Each asks once per chat at every posture. Revocation applies from the next decision; a running process keeps what the kernel already admitted. As in a terminal, a program that a `host_execution` command started outlives that command and the app; stopping the command ends it.
 
 ### Egress
 
@@ -136,8 +136,8 @@ Operating system refusals are reported separately, with a cause only when errno,
 
 Linux and macOS enforce the same policy. A capability a platform cannot represent fails that launch rather than running unconfined.
 
-- **Linux** adds private PID, IPC and network namespaces and a rebuilt `/dev`. Its seccomp supervisor performs every `connect`, `bind` and `listen` from its own address copy, blocking post-check tampering. Outside write roots, protected paths stay closed even if replaced or created mid-run: sibling entries are granted individually, so newly appearing files in that folder stay unreadable until the next command. Floor: Landlock ABI 3 and unprivileged user namespaces (missing facts fail typed; the package's AppArmor profile grants them only to its executables).
-- **macOS** allows Mach service lookup broadly minus a short list (a posture limit, not a boundary) and allows System V shared memory and semaphores for confined tools like PostgreSQL; because the namespace is machine-wide, a confined command can reach same-user objects its mode admits (Linux isolates IPC per launch). A command can open only the terminal it started on and terminals it allocates, under every grant (as Linux's rebuilt `/dev` enforces).
+- **Linux** adds private PID, IPC and network namespaces and a rebuilt `/dev`. Its seccomp supervisor performs every `connect`, `bind` and `listen` from its own address copy, blocking post-check tampering. Outside write roots, protected paths stay closed even if replaced or created mid-run: sibling entries are granted individually, so newly appearing files in that folder stay unreadable until the next command. Floor: Landlock ABI 3 and unprivileged user namespaces (the package's AppArmor profile grants these only to its own executables).
+- **macOS** allows Mach service lookup broadly minus a short list (a posture limit, not a boundary) and allows System V shared memory and semaphores for confined tools like PostgreSQL; because the namespace is machine-wide, a confined command can reach same-user objects its mode admits (Linux isolates IPC per launch). A command can open only the terminal it started on and terminals it allocates, under every grant.
 
 ### Newly downloaded package code
 

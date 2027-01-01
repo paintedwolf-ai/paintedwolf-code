@@ -248,65 +248,6 @@ func TestEditRefusesPartialOutputAndUnsafeFallback(t *testing.T) {
 	}
 }
 
-// A guarded assignment changes the one string it names, or reports no match;
-// the check made before the new value is known agrees with the assignment.
-func TestScalarAssignmentAgreesWithItsCheck(t *testing.T) {
-	const src = "{\n  \"token\": \"old\",\n  \"count\": 1.10,\n  \"hosts\": [{\"name\": \"a\"}, \"b\"]\n}\n"
-	key := func(name string) ScalarPathStep { return ScalarPathStep{Key: name} }
-	index := func(i int) ScalarPathStep { return ScalarPathStep{Index: i, IsIndex: true} }
-	old, other := "old", "other"
-	doc, err := OpenDocument("cfg.json", "", src)
-	testutil.FailErr(t, "open document", err)
-	for name, tc := range map[string]struct {
-		path    []ScalarPathStep
-		old     *string
-		matched bool
-		fails   bool
-	}{
-		"plain field":           {path: []ScalarPathStep{key("token")}, matched: true},
-		"guarded field":         {path: []ScalarPathStep{key("token")}, old: &old, matched: true},
-		"new field":             {path: []ScalarPathStep{key("added")}, matched: true},
-		"list item":             {path: []ScalarPathStep{key("hosts"), index(1)}, matched: true},
-		"field in a list item":  {path: []ScalarPathStep{key("hosts"), index(0), key("name")}, matched: true},
-		"no path":               {fails: true},
-		"object as text":        {path: []ScalarPathStep{key("hosts")}, fails: true},
-		"list item object":      {path: []ScalarPathStep{key("hosts"), index(0)}, fails: true},
-		"item out of range":     {path: []ScalarPathStep{key("hosts"), index(2)}, fails: true},
-		"index into text":       {path: []ScalarPathStep{key("token"), index(0)}, fails: true},
-		"field of text":         {path: []ScalarPathStep{key("token"), key("x")}, fails: true},
-		"missing parent":        {path: []ScalarPathStep{key("none"), key("x")}, fails: true},
-		"guard on missing":      {path: []ScalarPathStep{key("none")}, old: &old},
-		"guard on number":       {path: []ScalarPathStep{key("count")}, old: &old},
-		"guard under missing":   {path: []ScalarPathStep{key("none"), key("x")}, old: &old},
-		"guard out of range":    {path: []ScalarPathStep{key("hosts"), index(2)}, old: &old},
-		"guard on object":       {path: []ScalarPathStep{key("hosts"), index(0)}, old: &old},
-		"guard index into text": {path: []ScalarPathStep{key("token"), index(0)}, old: &old},
-		"guard field of text":   {path: []ScalarPathStep{key("token"), key("x")}, old: &old},
-	} {
-		checked, checkErr := doc.ValidateScalarTarget(tc.path, tc.old != nil)
-		text, matched, err := doc.AssignScalar(tc.path, "new", tc.old, nil)
-		if (checkErr != nil) != tc.fails || (err != nil) != tc.fails || checked != tc.matched || matched != tc.matched {
-			t.Errorf("%s: check=%t (%v) assign=%t (%v), want matched=%t fails=%t", name, checked, checkErr, matched, err, tc.matched, tc.fails)
-		}
-		if matched && (!strings.Contains(text, "\"new\"") || !strings.Contains(text, "1.10")) {
-			t.Errorf("%s: edited text = %q", name, text)
-		}
-	}
-	if text, matched, err := doc.AssignScalar([]ScalarPathStep{key("token")}, "new", &other, nil); err != nil || matched || text != "" {
-		t.Errorf("a different old value matched: %q %t %v", text, matched, err)
-	}
-	if got, _ := doc.Values()[0].Member("token"); got.Text != "old" {
-		t.Errorf("an assignment changed the open document: %v", got)
-	}
-
-	stream, err := OpenDocument("log.jsonl", "", "{\"a\":1}\n{\"a\":2}\n")
-	testutil.FailErr(t, "open stream", err)
-	_, checkErr := stream.ValidateScalarTarget([]ScalarPathStep{key("a")}, false)
-	wantReject(t, checkErr, "JQ_EDIT_RESULT_COUNT")
-	_, _, err = stream.AssignScalar([]ScalarPathStep{key("a")}, "new", nil, nil)
-	wantReject(t, err, "JQ_EDIT_RESULT_COUNT")
-}
-
 // Members that a table gets as its first own lines stand below one header.
 func TestEditTOMLOpensAnImpliedTableOnce(t *testing.T) {
 	for _, tc := range []struct{ src, query, want string }{

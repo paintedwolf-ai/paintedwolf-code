@@ -2,9 +2,12 @@ package secretcap
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"iter"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -16,13 +19,44 @@ var base64Run = regexp.MustCompile(`[A-Za-z0-9+/_-]{8,}={0,2}`)
 // ReferenceEchoes rewrites echoed secret values, plain and in every serialized
 // spelling secretmatch.EncodedForms lists, back to their secret references. A
 // base64 span that embeds a value among other bytes, such as a Basic
-// credential, is masked whole.
+// credential, is masked whole, and so is a line that stands apart from the rest
+// of its value.
 func (r *Resolution) ReferenceEchoes(text string) string {
 	if r == nil || len(r.values) == 0 || text == "" {
 		return text
 	}
+	text = r.notedEncodings(text)
 	text = base64Run.ReplaceAllStringFunc(text, r.decodedEcho)
-	return r.ReferenceValues(text)
+	return r.maskLines(r.ReferenceValues(text))
+}
+
+// notedEncodings names the encodings this call made, which would else be
+// masked as any other.
+func (r *Resolution) notedEncodings(text string) string {
+	for _, id := range slices.Sorted(maps.Keys(r.spellings)) {
+		for _, noted := range r.spellings[id] {
+			if base64Run.FindString(noted) == noted {
+				text = strings.ReplaceAll(text, noted, secretmatch.ReferenceToken(id))
+			}
+		}
+	}
+	return text
+}
+
+// maskLines hides the single lines of a value, as a diff or an excerpt shows
+// them.
+func (r *Resolution) maskLines(text string) string {
+	var lines []string
+	for _, v := range r.values {
+		for _, line := range secretmatch.ManagedLines(v.value) {
+			lines = append(append(lines, line), secretmatch.EncodedForms(line)...)
+		}
+	}
+	slices.SortFunc(lines, func(a, b string) int { return cmp.Or(cmp.Compare(len(b), len(a)), cmp.Compare(a, b)) })
+	for _, line := range lines {
+		text = strings.ReplaceAll(text, line, executionRedaction)
+	}
+	return text
 }
 
 // decodedEcho also tries the run past a glued prefix of up to three

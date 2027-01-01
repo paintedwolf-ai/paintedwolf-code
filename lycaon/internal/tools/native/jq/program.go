@@ -37,6 +37,8 @@ type ProgramOptions struct {
 	// Position names the current input for input_filename and
 	// input_line_number; nil reports null and 0.
 	Position func() (name any, line int)
+	// Functions are the host's own functions the query may call.
+	Functions []gojq.CompilerOption
 }
 
 // CompileProgram parses and compiles query once.
@@ -53,6 +55,7 @@ func CompileProgram(query string, options ProgramOptions) (*Program, error) {
 	}
 	environ := options.Environ
 	compilerOptions := append([]gojq.CompilerOption{gojq.WithEnvironLoader(func() []string { return environ })}, queryDiagnostics(options)...)
+	compilerOptions = append(compilerOptions, options.Functions...)
 	if len(names) > 0 {
 		compilerOptions = append(compilerOptions, gojq.WithVariables(names))
 	}

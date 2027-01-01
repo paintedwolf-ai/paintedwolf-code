@@ -64,6 +64,8 @@ type Variables struct {
 	// on first lookup of an unassigned variable name, avoiding store reads and
 	// allocations on secret-free programs.
 	secretLoader *lazySecretBindings
+	// secrets are the bindings seeded at the start.
+	secrets      map[string]string
 	unsetSecrets map[string]bool
 	// changes counts assignments, export marks and removals.
 	changes int
@@ -120,6 +122,7 @@ func (v *Variables) SeedSecrets(ctx context.Context, bindings map[string]string)
 	if len(bindings) == 0 {
 		return nil
 	}
+	v.secrets = bindings
 	names := make([]string, 0, len(bindings))
 	for name := range bindings {
 		names = append(names, name)
@@ -175,6 +178,15 @@ func (v *Variables) SetSecretBindingLoader(load func() (map[string]string, error
 		return
 	}
 	v.secretLoader = &lazySecretBindings{load: load}
+}
+
+// secretBinding is the reference the host bound to name, whatever the program
+// has assigned since.
+func (v *Variables) secretBinding(name string) (string, bool) {
+	if bound, ok := v.secrets[name]; ok {
+		return bound, true
+	}
+	return v.secretLoader.lookup(name)
 }
 
 func (v *Variables) secretLookup(name string) (string, bool) {
@@ -280,7 +292,7 @@ func (v *Variables) Clone(ctx context.Context) (*Variables, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	clone := &Variables{memory: v.memory, bounds: v.bounds, values: map[string]variable{}, program: v.program, status: v.status, pipeStatus: v.pipeStatus, singlePipeStatus: v.singlePipeStatus, hasSinglePipe: v.hasSinglePipe, background: v.background, hasJob: v.hasJob, ifsUnset: v.ifsUnset, secretLoader: v.secretLoader}
+	clone := &Variables{memory: v.memory, bounds: v.bounds, values: map[string]variable{}, program: v.program, status: v.status, pipeStatus: v.pipeStatus, singlePipeStatus: v.singlePipeStatus, hasSinglePipe: v.hasSinglePipe, background: v.background, hasJob: v.hasJob, ifsUnset: v.ifsUnset, secretLoader: v.secretLoader, secrets: v.secrets}
 	if len(v.unsetSecrets) > 0 {
 		clone.unsetSecrets = make(map[string]bool, len(v.unsetSecrets))
 		for name, removed := range v.unsetSecrets {

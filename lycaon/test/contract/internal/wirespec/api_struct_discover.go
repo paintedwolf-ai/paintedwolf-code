@@ -298,6 +298,7 @@ func wireFieldNames(fields []Field) []string {
 var StructGoInternal = map[string]string{
 	"WorkerFolders":         "host-only branch and state paths excluded from WorkerTask JSON",
 	"ShownEnd":              "finished work that a stored message shows; Message leaves it out of its JSON",
+	"LandedText":            "content of a promoted file for the host's syntax reading; WorkerMergeResult leaves it out of its JSON",
 	"ScanClaim":             "host-only scanner lease excluded from CodeScan JSON",
 	"BoardSnapshot":         "board assembly shape; BoardView is what serializes",
 	"BoardHostSlice":        "BoardSnapshot member; not carried by BoardView",

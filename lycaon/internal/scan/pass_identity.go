@@ -55,9 +55,8 @@ type PassRecord struct {
 }
 
 // RequiredRootMatchesScope reports whether a frozen required root matches the
-// caller's (project, root, incarnation) scope using the same rule as
-// ListFullPassesInOrder. An empty project_id on a frozen root never matches a
-// named project.
+// caller's (project, root, incarnation) scope. An empty project_id on a frozen
+// root never matches a named project.
 func RequiredRootMatchesScope(root RequiredRoot, projectID, rootID, incarnation string) bool {
 	if projectID != "" && root.ProjectID != projectID {
 		return false
@@ -447,7 +446,10 @@ func (p PassWithScans) OwesOnPath(canonicalPath string) bool {
 // PassStatusOptions bounds which passes hydrate findings during a project
 // pass status read.
 type PassStatusOptions struct {
-	PassID          string
+	PassID string
+	// Folders are the project's folders, for passes whose own roots do not say
+	// for which project they ran.
+	Folders         []string
 	HasCurrent      bool
 	WantCurrent     bool
 	HasLatest       bool
@@ -480,14 +482,94 @@ func (s *FullPassStore) ListPassesWithScansForProject(ctx context.Context, proje
 	return view.PassesForProject(ctx, projectID, opts)
 }
 
-// PassIDsWithoutRoots names the passes over a folder that were recorded without
-// their roots, so the project they were made for is not known.
-func (s *FullPassStore) PassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error) {
-	canonicalPath = strings.TrimSpace(canonicalPath)
-	if s == nil || s.tx.db == nil || canonicalPath == "" {
+// passScope asks for passes. A pass whose roots can be read belongs to the
+// project they name, any other to the folder it was requested for.
+type passScope struct {
+	projectID, rootID, incarnation string
+	folders                        []string
+}
+
+func newPassScope(projectID, rootID, incarnation string, folders ...string) passScope {
+	return passScope{
+		projectID: strings.TrimSpace(projectID), rootID: strings.TrimSpace(rootID), incarnation: strings.TrimSpace(incarnation),
+		folders: uniqueNonEmpty(folders),
+	}
+}
+
+func (s passScope) holds(roots []RequiredRoot, folder string) bool {
+	if len(roots) == 0 {
+		return slices.Contains(s.folders, folder)
+	}
+	return s.projectID != "" && slices.ContainsFunc(roots, func(root RequiredRoot) bool {
+		return RequiredRootMatchesScope(root, s.projectID, s.rootID, s.incarnation)
+	})
+}
+
+// scopedPass is one pass of a scope. Damaged says what of its own row could not
+// be read; without damage, a pass that has no roots never recorded them.
+type scopedPass struct {
+	db.ListFullPassesInOrderRow
+	roots   []RequiredRoot
+	damaged error
+}
+
+// passes lists the passes of the scope newest first, all of them or those that
+// hold scanID.
+func (s passScope) passes(ctx context.Context, q *db.Queries, scanID string) ([]scopedPass, error) {
+	rows, err := q.ListFullPassesInOrder(ctx, scanID)
+	if err != nil {
+		return nil, err
+	}
+	var out []scopedPass
+	for _, row := range rows {
+		roots, damaged := placedRoots(row.ID, row.RequiredRootsJson)
+		if !s.holds(roots, row.CanonicalPath) {
+			continue
+		}
+		var scanners []string
+		if err := json.Unmarshal([]byte(row.ScannersJson), &scanners); damaged == nil && err != nil {
+			damaged = fmt.Errorf("full pass %s scanners: %w", row.ID, err)
+		}
+		if _, err := db.ParseTime(row.EffectiveAt); damaged == nil && err != nil {
+			damaged = fmt.Errorf("full pass %s start: %w", row.ID, err)
+		}
+		out = append(out, scopedPass{ListFullPassesInOrderRow: row, roots: roots, damaged: damaged})
+	}
+	return out, nil
+}
+
+// placedRoots reads roots that name their project. Releases that did not record
+// roots stored an empty list.
+func placedRoots(passID, raw string) ([]RequiredRoot, error) {
+	if raw == "[]" {
 		return nil, nil
 	}
-	return s.tx.queries.ListFullPassIDsWithoutRoots(ctx, canonicalPath)
+	roots, err := parseRequiredRoots(passID, raw)
+	if err != nil {
+		return nil, err
+	}
+	if len(roots) == 0 || roots[0].ProjectID == "" {
+		return nil, fmt.Errorf("%w: pass %s names no project", ErrCorruptPassRoots, passID)
+	}
+	return roots, nil
+}
+
+// PassGap is a pass of which something is not known: what its row says is
+// damaged, or its roots were never recorded.
+type PassGap struct {
+	PassID  string
+	Damaged bool
+}
+
+// PassGaps lists the passes of a scope with such a gap. Without a project it
+// lists those of the folder that name none.
+func (s *FullPassStore) PassGaps(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]PassGap, error) {
+	view, err := s.OpenReadView(ctx)
+	if err != nil || view == nil {
+		return nil, err
+	}
+	defer view.Close()
+	return view.PassGaps(ctx, projectID, rootID, incarnation, canonicalPath)
 }
 
 // ListScopedScans lists scans authorized for (projectID, rootID, incarnation,
@@ -503,7 +585,7 @@ func (s *FullPassStore) ListScopedScans(ctx context.Context, projectID, rootID, 
 }
 
 // encodePassOrder hands ListScansWithPass the passes in their order.
-func encodePassOrder(passes []db.ListFullPassesInOrderRow) (string, error) {
+func encodePassOrder(passes []scopedPass) (string, error) {
 	type orderedPass struct {
 		ID string `json:"id"`
 		At string `json:"at"`
@@ -550,18 +632,19 @@ type passSummary struct {
 	damaged       error
 }
 
-func (s *FullPassStore) readPassSummaries(ctx context.Context, qtx *db.Queries, raw []db.ListFullPassesInOrderRow, fallbackCanonicalPath string) ([]passSummary, error) {
-	out := make([]passSummary, 0, len(raw))
-	for _, r := range raw {
-		sum, err := s.readPassSummary(ctx, qtx, r.ID, fallbackCanonicalPath, r.ScannersJson, r.RequiredRootsJson, r.EffectiveAt, r.StartOrder)
-		if _, dateErr := db.ParseTime(r.EffectiveAt); err == nil && dateErr != nil {
-			err = fmt.Errorf("full pass %s start: %w", r.ID, dateErr)
-		}
-		if err != nil && !db.IsDamaged(err) {
-			return nil, err
+func (s *FullPassStore) readPassSummaries(ctx context.Context, qtx *db.Queries, passes []scopedPass, fallbackCanonicalPath string) ([]passSummary, error) {
+	out := make([]passSummary, 0, len(passes))
+	for _, p := range passes {
+		var sum passSummary
+		err := p.damaged
+		if err == nil {
+			sum, err = s.readPassSummary(ctx, qtx, p.ID, fallbackCanonicalPath, p.ScannersJson, p.RequiredRootsJson, p.EffectiveAt, p.StartOrder)
+			if err != nil && !db.IsDamaged(err) {
+				return nil, err
+			}
 		}
 		if err != nil {
-			sum = passSummary{rec: PassRecord{PassID: r.ID, StartedAt: r.EffectiveAt, StartOrder: r.StartOrder}, damaged: err}
+			sum = passSummary{rec: PassRecord{PassID: p.ID, StartedAt: p.EffectiveAt, StartOrder: p.StartOrder}, damaged: err}
 		}
 		out = append(out, sum)
 	}

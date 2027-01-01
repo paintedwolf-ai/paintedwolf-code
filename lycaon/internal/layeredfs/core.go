@@ -37,6 +37,8 @@ type backingWorkspace struct {
 	// can be ejected. parkedAs is what reopening them must find again.
 	parked   bool
 	parkedAs [3]os.FileInfo
+	// place is the folder that holds the backing.
+	place os.FileInfo
 }
 
 // park syncs and closes the backing directories.
@@ -79,6 +81,9 @@ func (b *backingWorkspace) unpark() error {
 		f, err := openDirNoFollow(dir)
 		if err != nil {
 			closeAll()
+			if state := b.check(); state != nil {
+				return state
+			}
 			return fmt.Errorf("%w: %w", ErrBackingUnavailable, err)
 		}
 		files[i] = f
@@ -351,7 +356,10 @@ func openBackingDirectories(workDir, baseDir, journalDir string) (*backingWorksp
 		_ = baseFile.Close()
 		return nil, err
 	}
+	// nil leaves the place unchecked.
+	place, _ := os.Stat(filepath.Dir(filepath.Dir(workDir)))
 	return &backingWorkspace{
+		place:          place,
 		workDir:        workFile.Name(),
 		baseDir:        baseFile.Name(),
 		journalDir:     journalFile.Name(),

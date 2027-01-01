@@ -42,11 +42,7 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 	}
 	// Each state present on the roster gates the guidance for it, and each
 	// action on a result names the workers whose result admits it.
-	vars, err := prompts.Vars(reader, nil)
-	if err != nil {
-		return "", fmt.Errorf("read the reader's mode: %w", err)
-	}
-	ask := vars["session_mode"] == string(api.SessionModeAsk)
+	ask := reader.AskMode()
 	for _, w := range in.Workers {
 		state, _ := w["state"].(string)
 		if state != "" {
@@ -69,24 +65,16 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 }
 
 // addResultActions names a worker in the list of each operation that its latest
-// result admits, and reports whether that result has unsettled changes.
+// result admits on its changes, and reports whether that result has unsettled
+// changes: every such result admits a preview.
 func addResultActions(occ map[string]any, w map[string]any) bool {
 	ops, _ := w["result_ops"].([]string)
-	for _, op := range ops {
-		if list, ok := resultActionLists[workerstate.Operation(op)]; ok {
-			addName(occ, list, w)
+	for _, op := range workerstate.ChangeOps() {
+		if slices.Contains(ops, string(op)) {
+			addName(occ, "workers_to_"+string(op), w)
 		}
 	}
 	return slices.Contains(ops, string(workerstate.OpPreview))
-}
-
-// resultActionLists are the lists that name workers by what their latest result
-// admits. Every result with unsettled changes admits a preview.
-var resultActionLists = map[workerstate.Operation]string{
-	workerstate.OpPreview: "workers_with_unsettled_changes",
-	workerstate.OpPromote: "workers_to_promote",
-	workerstate.OpReject:  "workers_to_reject",
-	workerstate.OpShelve:  "workers_to_shelve",
 }
 
 func addName(occ map[string]any, key string, w map[string]any) {
@@ -95,10 +83,10 @@ func addName(occ map[string]any, key string, w map[string]any) {
 	occ[key] = append(names, name)
 }
 
-// addInstructable names a worker between rounds in each list that an
-// instruction to it serves. Ask mode refuses one to a write worker. Only a
-// worker with a conversation knows the work it did; a read worker that just
-// delivered is listed for corrections alone, because its result is read first.
+// addInstructable names a worker in each list that an instruction to it serves.
+// Ask mode refuses one to a write worker. Only a worker with a conversation
+// knows the work it did; a read worker that just delivered is listed for
+// corrections alone, because its result is read first.
 func addInstructable(occ map[string]any, w map[string]any, state string, changes, ask bool) {
 	takes, _ := w["takes_instruction"].(bool)
 	reads := w["scope_mode"] == string(api.TaskScopeModeRead)
@@ -108,6 +96,9 @@ func addInstructable(occ map[string]any, w map[string]any, state string, changes
 	add := func(key string) { addName(occ, key, w) }
 	known, _ := w["has_conversation"].(bool)
 	switch api.WorkerState(state) {
+	case api.WorkerStateWorking:
+		add("working_workers_to_redirect")
+		return
 	case api.WorkerStateFailed:
 		add("failed_workers_to_send_on")
 		return
@@ -119,7 +110,8 @@ func addInstructable(occ map[string]any, w map[string]any, state string, changes
 		}
 		known = known && !reads
 	case api.WorkerStateIdle:
-	default:
+	case api.WorkerStatePlanned, api.WorkerStateWaiting,
+		api.WorkerStateAsking, api.WorkerStateRecovering, api.WorkerStateClosed:
 		return
 	}
 	switch {

@@ -14,13 +14,14 @@ import (
 // maxEncodedExpansion bytes per source byte plus base64Padding: escaping a
 // byte as \u00XX inside a further JSON string takes seven.
 const (
-	maxEncodedForms     = 22
+	maxEncodedForms     = 25
 	maxEncodedExpansion = 7
 	base64Padding       = 4
 )
 
 // EncodedForms lists the spellings a serializer gives value on its way into a
-// transcript, request, or file: percent-encoded for a URL, escaped inside a
+// transcript, request, or file: percent-encoded for a URL with a space as + or
+// %20, escaped inside a
 // JSON string with and without HTML-safe escaping, with the doubled quotes of a
 // single-quoted YAML string, as QuotedLine writes it, each of those inside one
 // further JSON string, and base64 of the whole value. A form equal to value
@@ -39,7 +40,7 @@ func EncodedForms(value string) []string {
 		forms = append(forms, form)
 	}
 	nested := []func(string) string{jsonEscaped(true), jsonEscaped(false)}
-	for _, serialize := range []func(string) string{url.QueryEscape, url.PathEscape, jsonEscaped(true), jsonEscaped(false), quotedBody, singleQuoted} {
+	for _, serialize := range []func(string) string{url.QueryEscape, url.PathEscape, URIComponent, jsonEscaped(true), jsonEscaped(false), quotedBody, singleQuoted} {
 		encoded := serialize(value)
 		add(encoded)
 		for _, again := range nested {
@@ -51,6 +52,35 @@ func EncodedForms(value string) []string {
 		add(encoding.EncodeToString(raw))
 	}
 	return forms
+}
+
+// URIComponent percent-encodes all but the unreserved characters of a URI.
+func URIComponent(value string) string {
+	return strings.ReplaceAll(url.QueryEscape(value), "+", "%20")
+}
+
+const (
+	// minBase64Part is the shortest part of an encoding that identifies a value.
+	minBase64Part  = 8
+	maxBase64Parts = 6
+)
+
+// base64Parts lists what base64 makes of value inside a longer text: the
+// characters that value alone decides, for each position value can start at and
+// in both alphabets.
+func base64Parts(value string) []string {
+	var parts []string
+	for before := range 3 {
+		padded := append(make([]byte, before), value...)
+		from, to := (before*8+5)/6, len(padded)*8/6
+		if to-from < minBase64Part {
+			continue
+		}
+		for _, encoding := range []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding} {
+			parts = append(parts, encoding.EncodeToString(padded)[from:to])
+		}
+	}
+	return parts
 }
 
 // QuotedLine is the one spelling the host gives a protected text in a JSON,

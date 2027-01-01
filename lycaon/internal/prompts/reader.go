@@ -503,6 +503,12 @@ func (r Reader) WebSearch() bool {
 	return ws
 }
 
+// AskMode reports whether the session only answers questions.
+func (r Reader) AskMode() bool {
+	mode, _ := ReaderFactSessionMode.Read(r.view.Facts)
+	return mode == string(api.SessionModeAsk)
+}
+
 // Offered returns the sorted tools offered on this request.
 func (r Reader) Offered() []string { return slices.Clone(r.view.Offered) }
 

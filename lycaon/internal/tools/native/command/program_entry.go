@@ -362,7 +362,8 @@ func buildProgramEvaluationPorts(
 		DocumentUnresolvable: func(body string) bool {
 			return secretmatch.ContainsReferenceToken(body) || secretmatch.ContainsMalformedReferenceToken(body)
 		},
-		Executions: dispatcher, Supervision: runSupervision{ProgramSupervisor: supervisor, run: run},
+		SecretReferences: secretmatch.ReferenceIDs,
+		Executions:       dispatcher, Supervision: runSupervision{ProgramSupervisor: supervisor, run: run},
 		Memory:              memory,
 		Clock:               clock,
 		Source:              run.source,

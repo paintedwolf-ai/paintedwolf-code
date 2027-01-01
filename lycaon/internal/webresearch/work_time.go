@@ -27,7 +27,7 @@ func withWorkTime(parent context.Context, limit time.Duration) (context.Context,
 	w := &workTime{Context: parent, done: make(chan struct{}), left: limit, running: time.Now()}
 	w.timer = time.AfterFunc(limit, func() { w.expire() })
 	detach := context.AfterFunc(parent, func() { w.end(parent.Err()) })
-	return w, func() {
+	return context.WithValue(w, workTimeCtxKey{}, w), func() {
 		detach()
 		w.end(context.Canceled)
 	}
@@ -39,13 +39,6 @@ func (w *workTime) Err() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.err
-}
-
-func (w *workTime) Value(key any) any {
-	if key == (workTimeCtxKey{}) {
-		return w
-	}
-	return w.Context.Value(key)
 }
 
 func (w *workTime) end(err error) {

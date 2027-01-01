@@ -360,6 +360,14 @@
     "paintedwolf.timeout_ms": {
       "version": 1,
       "summary": "Host fact of type string; no observation was declared."
+    },
+    "paintedwolf.declared": {
+      "version": 1,
+      "summary": "Host fact of type string; no observation was declared."
+    },
+    "paintedwolf.git_addressed_session_required": {
+      "version": 1,
+      "summary": "Host fact of type bool; no observation was declared."
     }
   },
   "vocabularies": {
@@ -881,7 +889,15 @@
       ],
       "paintedwolf.syntax_override_reason": [
         "paintedwolf.syntax_check_reported"
-      ]
+      ],
+      "paintedwolf.declared": {
+        "content_contract": "paintedwolf.declared",
+        "version": 1
+      },
+      "paintedwolf.git_addressed_session_required": {
+        "content_contract": "paintedwolf.git_addressed_session_required",
+        "version": 1
+      }
     },
     "tools": {
       "chmod": [

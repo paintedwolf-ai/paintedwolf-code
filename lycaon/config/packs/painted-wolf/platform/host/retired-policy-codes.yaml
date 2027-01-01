@@ -123,6 +123,7 @@ retired_codes:
   USE_STAT_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
   USE_WC_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
   USE_WRITE_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  VERIFY_DECLARED_COMMAND_OVERRIDE: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   WORKER_BUDGET_DECLINE_NO_REQUEST: {ui_visibility: benign, successors: [WORKER_CANCEL_TERMINAL]}
   WORKER_BUDGET_DECLINE_SESSION_MISMATCH: {ui_visibility: benign, successors: [WORKER_CANCEL_SESSION_MISMATCH]}
   WORKER_BUDGET_EXHAUSTED: {ui_visibility: benign, successors: [WORKER_COMPLETION_REPORT_MISSING]}

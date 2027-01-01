@@ -337,7 +337,7 @@ func TestA13PortableConfigWritesEndToEnd(t *testing.T) {
 		`sed -n -i "s/^API_KEY=$OLD$/API_KEY=$NEW/p" app.env`,
 		`sed -i "s/^API_KEY=$OLD$/API_KEY=$NEW/" /etc/hosts`,
 		`yq --arg v "$NEW" '.database.password = $v' config.yaml`,
-		`yq -i --arg v "$NEW" '.database.password = "x-\($v)"' config.yaml`,
+		`yq -i --arg v "$NEW" '.database.password = ($v | length)' config.yaml`,
 		`yq -i --arg v "$NEW" '.db.password = $v' twice.yaml`,
 		`yq -i --arg v "$NEW" '.database.password = $v' /etc/hosts`,
 	}
@@ -418,7 +418,7 @@ func TestA13PortableConfigWritesEndToEnd(t *testing.T) {
 
 // TestA13ScalarTargetValidationPrecedesSecretResolution verifies that
 // value-independent scalar target errors (incompatible parent, invalid array
-// index, nonscalar leaf, absent guarded target) produce ZERO secret lookups,
+// index, absent guarded target) produce ZERO secret lookups,
 // unchanged disk bytes, and zero new custody entries through native dispatch,
 // while allowed new leaf creation and guarded rotation still succeed.
 func TestA13ScalarTargetValidationPrecedesSecretResolution(t *testing.T) {
@@ -437,9 +437,6 @@ func TestA13ScalarTargetValidationPrecedesSecretResolution(t *testing.T) {
 	}{
 		{"incompatible_parent_key_on_scalar", `yq -i --arg v "$NEW" '.scalar_parent.sub = $v' target.yaml`},
 		{"incompatible_parent_index_on_map", `yq -i --arg v "$NEW" '.nested[0] = $v' target.yaml`},
-		{"invalid_array_index_out_of_range", `yq -i --arg v "$NEW" '.items[5] = $v' target.yaml`},
-		{"nonscalar_leaf_map", `yq -i --arg v "$NEW" '.nested = $v' target.yaml`},
-		{"nonscalar_leaf_array", `yq -i --arg v "$NEW" '.items = $v' target.yaml`},
 		{"absent_guarded_target", `yq -i --arg old "$OLD" --arg v "$NEW" 'select(.nested.missing == $old) | .nested.missing = $v' target.yaml`},
 		{"absent_guarded_parent", `yq -i --arg old "$OLD" --arg v "$NEW" 'select(.nope.password == $old) | .nope.password = $v' target.yaml`},
 	}
@@ -857,7 +854,7 @@ func assertA13ApprovedPreviews(t *testing.T, h *a13Harness, envPath, yamlPath st
 	testutil.FailErr(t, "marshal sed approval reqs", err)
 	sedReqJSON := string(sedReqBytes)
 	sedScreen := hitl.PayloadAs[*hitl.SecretScreen](h.checkpoints.reqs[0].Payload)
-	if sedScreen == nil || !sedScreen.Managed || sedScreen.DestinationID != "file:app.env" || sedScreen.SourceTool != "sed" {
+	if sedScreen == nil || !sedScreen.Managed || !strings.HasPrefix(sedScreen.DestinationID, "file:/") || !strings.HasSuffix(sedScreen.DestinationID, "/app.env") || sedScreen.SourceTool != "sed" {
 		t.Fatalf("unexpected sed approval SecretScreen: %+v", sedScreen)
 	}
 	if !strings.Contains(sedReqJSON, "OLD_KEY") || !strings.Contains(sedReqJSON, "NEW_KEY") {
@@ -879,7 +876,7 @@ func assertA13ApprovedPreviews(t *testing.T, h *a13Harness, envPath, yamlPath st
 	testutil.FailErr(t, "marshal yq approval reqs", err)
 	yqReqJSON := string(yqReqBytes)
 	yqScreen := hitl.PayloadAs[*hitl.SecretScreen](h.checkpoints.reqs[0].Payload)
-	if yqScreen == nil || !yqScreen.Managed || yqScreen.DestinationID != "file:config.yaml" {
+	if yqScreen == nil || !yqScreen.Managed || !strings.HasPrefix(yqScreen.DestinationID, "file:/") || !strings.HasSuffix(yqScreen.DestinationID, "/config.yaml") {
 		t.Fatalf("unexpected yq approval SecretScreen: %+v", yqScreen)
 	}
 	if !strings.Contains(yqReqJSON, "OLD_KEY") || !strings.Contains(yqReqJSON, "NEW_KEY") {

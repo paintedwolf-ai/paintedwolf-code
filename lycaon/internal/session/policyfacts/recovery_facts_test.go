@@ -97,6 +97,17 @@ func TestObserveConfineDropsAncestorMetadataReadGrant(t *testing.T) {
 
 // Every post-invoke refusal code carries the observed destination, so a guard
 // keyed on any of them can name it.
+func TestFailedStagesAreThoseOfAFinishedInvocation(t *testing.T) {
+	failed := []string{"devtool --probe"}
+	for _, running := range []bool{false, true} {
+		gc := &oar.GuardContext{}
+		ObserveConfine(gc, confine.Observation{Applied: true, Running: running, FailedStages: failed})
+		if got := gc.Execution.FailedStages; (len(got) == 0) != running {
+			t.Errorf("running=%t published failed stages %v", running, got)
+		}
+	}
+}
+
 func TestObserveConfinePublishesPostInvokeRefusalData(t *testing.T) {
 	gc := oar.NewGuardContext()
 	gc.Invocation.Tool = "command"
@@ -161,9 +172,9 @@ func TestObserveConfinePublishesSSHGitTransportAndGHCredentialStoreFacts(t *test
 	gc := oar.NewGuardContext()
 	gc.Invocation.Tool = "command"
 	stamped := confine.AttributeRefusal(confine.Boundary{Applied: true}, confine.RefusalContext{
-		FailedExecutable: "/usr/local/bin/gh",
-		FailedStages:     []string{"GH_HOST=github.com external -- /usr/local/bin/gh api user"},
-		SucceededStages:  []string{"git status"},
+		Program:         "/usr/local/bin/gh",
+		FailedStages:    []string{"GH_HOST=github.com external -- /usr/local/bin/gh api user"},
+		SucceededStages: []string{"git status"},
 		Refusals: confine.SandboxRefusals{
 			Refusals: []confine.SandboxRefusal{
 				{Operation: "file-read-data", Target: "/Users/person/Library/Keychains/login.keychain-db", Layer: confine.FloorReadCredentialStore, Recovery: confine.RecoverCredentialStore},
@@ -213,7 +224,7 @@ func TestObserveConfinePublishesSSHGitTransportAndGHCredentialStoreFacts(t *test
 
 func TestObserveConfineKeepsCredentialRefusalsWithTheirStage(t *testing.T) {
 	failed := func(name, process string) confine.Observation {
-		facts := confine.RefusalContext{FailedExecutable: name, FailedStages: []string{"gh api user"}}
+		facts := confine.RefusalContext{Program: name, FailedStages: []string{"gh api user"}}
 		if process != "" {
 			facts.Refusals.Refusals = []confine.SandboxRefusal{{
 				Operation: "file-read-data", Target: "/credentials", Process: process,
@@ -226,7 +237,6 @@ func TestObserveConfineKeepsCredentialRefusalsWithTheirStage(t *testing.T) {
 	for _, obs := range []confine.Observation{
 		other.Merge(failed("gh", "")),
 		failed("gh", "").Merge(other),
-		failed("gh", "child"),
 	} {
 		gc := oar.NewGuardContext()
 		ObserveConfine(gc, obs)
@@ -234,10 +244,15 @@ func TestObserveConfineKeepsCredentialRefusalsWithTheirStage(t *testing.T) {
 			t.Fatalf("cross-stage attribution or missing refusal: %+v", obs)
 		}
 	}
-	gc := oar.NewGuardContext()
-	ObserveConfine(gc, other.Merge(failed("/path with spaces/gh", "gh")))
-	if !gc.Execution.GHCredentialStoreRefused {
-		t.Fatal("lost matching credential refusal during merge")
+	// gh reads the store itself or through a helper it starts; either way gh could not read it.
+	for _, process := range []string{"gh", "security"} {
+		for _, obs := range []confine.Observation{failed("gh", process), other.Merge(failed("/path with spaces/gh", process))} {
+			gc := oar.NewGuardContext()
+			ObserveConfine(gc, obs)
+			if !gc.Execution.GHCredentialStoreRefused {
+				t.Fatalf("process %q: lost the credential refusal of a failed gh: %+v", process, obs)
+			}
+		}
 	}
 }
 

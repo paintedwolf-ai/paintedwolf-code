@@ -41,6 +41,13 @@ func CheckRepository(ctx context.Context, source projectroot.RootRef, rel string
 	return nil
 }
 
+func rootViewID(viewID string, root layeredfs.RootSpec) string {
+	if root.IsPrimary {
+		return viewID
+	}
+	return privategit.SecondaryViewID(viewID, root.ID)
+}
+
 // Only repositories that were accounted for separately may be left out
 // of the path comparison. A new .git tree in the overlay is worker data.
 func (c *Coordinator) accountMountedGit(ctx context.Context, viewID string, m checkpoint.Manifest, changes []layeredfs.ChangeEntry) ([]layeredfs.ChangeEntry, error) {
@@ -50,11 +57,7 @@ func (c *Coordinator) accountMountedGit(ctx context.Context, viewID string, m ch
 	}
 	stores := []string{git.Store().ObjectsDir()}
 	for _, spec := range m.SelectedRoots {
-		id := viewID
-		if !spec.IsPrimary {
-			id = privategit.SecondaryViewID(viewID, spec.ID)
-		}
-		states, err := git.DisconnectedRepositories(ctx, id)
+		states, err := git.DisconnectedRepositories(ctx, rootViewID(viewID, spec))
 		if err != nil {
 			return nil, err
 		}

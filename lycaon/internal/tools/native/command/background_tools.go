@@ -65,7 +65,7 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 		return "", fmt.Errorf("command_output encode: %w", err)
 	}
 	if snapshot.Output.ExitCode != nil {
-		tctx.Effects.Out.AddShownEnd(owedresults.KindProcess.End(handle))
+		tctx.Effects.Out.AddLastingEnd(owedresults.KindProcess.End(handle))
 	}
 	return string(encoded), nil
 }
@@ -217,12 +217,11 @@ func missingCommandHandleReject(reg *bgprocess.Registry, sessionID, handle strin
 	for _, job := range reg.ActiveJobs(sessionID) {
 		running = append(running, job.Handle)
 	}
-	reject := &toolrejection.ToolReject{Code: policycode.BackgroundHandleNotFound, Data: map[string]any{"handle": handle}}
+	code := policycode.BackgroundHandleNotFound
 	if len(running) == 0 {
-		reject.Code = policycode.CommandOutputNoLiveJob
+		code = policycode.CommandOutputNoLiveJob
 	}
-	reject.SetOpenHandles(running)
-	return reject
+	return &toolrejection.ToolReject{Code: code, Data: toolrejection.WithOpenHandles(map[string]any{"handle": handle}, running)}
 }
 
 func commandStartError(err error) error {

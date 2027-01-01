@@ -392,3 +392,18 @@ func TestResolveLineRangesOpenSectionAfterWorkerDeletionAndInsertion(t *testing.
 		}
 	})
 }
+
+// A file that is not text has no lines to join, so two different changes of it
+// conflict even where they are far apart.
+func TestTwoChangesOfABinaryFileConflict(t *testing.T) {
+	base := []byte("\x00head\nmiddle\nlast\n")
+	target, worker := []byte("\x00HEAD\nmiddle\nlast\n"), []byte("\x00head\nmiddle\nLAST\n")
+	if merged, clean := ThreeWayMergeLines(base, target, worker); clean {
+		t.Fatalf("joined two binary versions to %q", merged)
+	}
+	for _, sides := range [][3][]byte{{base, base, worker}, {base, worker, base}, {base, worker, worker}} {
+		if merged, clean := ThreeWayMergeLines(sides[0], sides[1], sides[2]); !clean || string(merged) != string(worker) {
+			t.Fatalf("one change gives %q (clean %v), want the changed version", merged, clean)
+		}
+	}
+}

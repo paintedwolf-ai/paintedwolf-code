@@ -3,6 +3,7 @@ package releasecontract
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -116,15 +117,16 @@ func CheckCompatibility(ctx context.Context, repoRoot, baseline string, out io.W
 		if err != nil {
 			return err
 		}
+		var differences []error
 		for _, rel := range releasedPaths {
 			if strings.HasSuffix(rel, "/meta.yaml") {
 				if err := checkReleasedSuite(git, diskRelease{root: repoRoot}, rel); err != nil {
-					return err
+					differences = append(differences, err)
 				}
 			}
 			if strings.HasSuffix(rel, "/extension.yaml") {
 				if err := checkReleasedPack(git, repoRoot, strings.TrimSuffix(rel, "/extension.yaml"), releasedPaths); err != nil {
-					return fmt.Errorf("%s: %w", tag, err)
+					differences = append(differences, fmt.Errorf("%s: %w", tag, err))
 				}
 			}
 		}
@@ -134,9 +136,13 @@ func CheckCompatibility(ctx context.Context, repoRoot, baseline string, out io.W
 				continue
 			}
 			if err := checkReleasedWorkflow(git, repoRoot, pack, workflow); err != nil {
-				return fmt.Errorf("%s %s: %w", tag, rel, err)
+				differences = append(differences, fmt.Errorf("%s %s: %w", tag, rel, err))
+				continue
 			}
 			fmt.Fprintf(out, "Preserved workflow: %s/%s\n", pack, workflow)
+		}
+		if err := errors.Join(differences...); err != nil {
+			return err
 		}
 	}
 	return nil

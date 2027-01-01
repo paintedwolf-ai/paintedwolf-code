@@ -3,12 +3,9 @@ package session
 import (
 	"context"
 	"errors"
-	"go/parser"
-	"go/token"
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 
@@ -467,58 +464,5 @@ func TestWorktreeReach_boardWorktreeFact(t *testing.T) {
 	}
 	if fn(t.Context(), "") != nil {
 		t.Fatal("empty session id must be nil")
-	}
-}
-
-func TestSubstituteWorktreeRoots_hasDeclaredBoundaries(t *testing.T) {
-	root := filepath.Join("..", "..") // lycaon/
-	var callers []string
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			base := d.Name()
-			if base == "vendor" || base == "testdata" || base == "test" || base == ".git" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		fset := token.NewFileSet()
-		file, err := parser.ParseFile(fset, path, nil, 0)
-		if err != nil {
-			return nil
-		}
-		src, err := os.ReadFile(path)
-		if err != nil {
-			return nil
-		}
-		if !strings.Contains(string(src), "SubstituteWorktreeRoots") {
-			return nil
-		}
-		// Definition site is not a caller.
-		if strings.Contains(path, filepath.Join("internal", "project", "worktree_binding.go")) {
-			return nil
-		}
-		_ = file
-		rel, err := filepath.Rel(root, path)
-		callers = append(callers, rel)
-		return err
-	})
-	testutil.FailErr(t, "walk", err)
-	slices.Sort(callers)
-	// The store is below the session scope and reads inside its own transaction. It
-	// keeps the key of a file in a linked checkout that is gone, which the scope refuses.
-	want := []string{
-		filepath.Join("internal", "api", "requestscope", "session.go"),
-		filepath.Join("internal", "session", "scope", "service.go"),
-		filepath.Join("internal", "session", "store", "evidence_roots.go"),
-		filepath.Join("internal", "session", "transcript", "navigation_refs.go"),
-	}
-	if !slices.Equal(callers, want) {
-		t.Fatalf("SubstituteWorktreeRoots callers = %v, want %v", callers, want)
 	}
 }

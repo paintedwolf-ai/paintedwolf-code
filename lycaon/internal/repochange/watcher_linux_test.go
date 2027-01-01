@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -177,6 +178,11 @@ func TestInotifyBurstKeepsCoverageComplete(t *testing.T) {
 		t.Fatal("neither the marker nor a post-marker root resync covered after-burst.txt")
 	}
 
+	// Coverage is complete between two dropped windows too. Only a quiet barrier
+	// shows that no backlog is left that could drop the next write's own event.
+	testutil.WaitFor(t, "the burst's backlog is drained", func() bool {
+		return fixture.registry.SettleStatus(t.Context(), fixture.root, time.Minute) == SettleQuiet
+	})
 	// After settling, a fresh write must still be delivered directly.
 	testutil.FailErr(t, "write post-settle file", os.WriteFile(filepath.Join(fixture.root, "post-settle.txt"), []byte("y"), 0o644))
 	fixture.waitFor("post-settle.txt", WorktreeChangeUnknown)

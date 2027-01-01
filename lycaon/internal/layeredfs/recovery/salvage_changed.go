@@ -31,8 +31,9 @@ type ChangedWorkingFile struct {
 // PreserveChangedWorkingFiles retains the changed paths of a canceled materialized worker in
 // its view's quarantine, under the same record and inventory as interrupted mounted work.
 // Nothing else holds a materialized worker's unpromoted bytes once its tree is deleted.
-func (c *Coordinator) PreserveChangedWorkingFiles(workspace WorkspaceID, round RoundID, viewID, diag string, changed []ChangedWorkingFile) (*InterruptedWorkingRecord, error) {
-	if len(changed) == 0 {
+// repositories names the folders of its repositories whose state no checkpoint holds.
+func (c *Coordinator) PreserveChangedWorkingFiles(workspace WorkspaceID, round RoundID, viewID, diag string, changed []ChangedWorkingFile, repositories map[string]string) (*InterruptedWorkingRecord, error) {
+	if len(changed) == 0 && len(repositories) == 0 {
 		return nil, nil
 	}
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
@@ -53,7 +54,9 @@ func (c *Coordinator) PreserveChangedWorkingFiles(workspace WorkspaceID, round R
 				return work, err
 			}
 		}
-		return work, nil
+		written, err := copyRepositories(staging, repositories)
+		work.bytes += written
+		return work, err
 	})
 }
 

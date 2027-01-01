@@ -176,6 +176,40 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 	}
 }
 
+// An implementation counts for a service unless only tests can link it.
+func TestRecordWriteServiceIgnoresTestImplementations(t *testing.T) {
+	t.Parallel()
+	const (
+		service = "github.com/lycaon/lycaon/internal/fx.Apply"
+		fx      = "package fx\n\ntype Store interface { Save() error }\ntype rows struct{}\n\nfunc (rows) Save() error { return nil }\nfunc Apply(s Store) error { return s.Save() }\n"
+		writer  = "type Files struct{}\n\nfunc (Files) Save() error { return os.WriteFile(\"x\", nil, 0o600) }\n"
+	)
+	for name, tc := range map[string]struct {
+		imports string
+		want    invariantstest.Outcome
+		count   int
+	}{
+		"host implementation": {"import \"os\"\n", invariantstest.Violates, 1},
+		"test implementation": {"import (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc New(testing.TB) Files { return Files{} }\n", invariantstest.Passes, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rule := invariants.Invariant{
+				Name:    "fixture-record-write-effect",
+				Claim:   "The service stays within the declared effect class.",
+				Anchors: []invariants.Anchor{invariants.Package("internal/fx")},
+				Check: func(r *invariants.Run) {
+					forbiddencalls.CheckServiceEffectClass(r, r.Types(), "fixture_rel", service, recordrelations.EffectHostState)
+				},
+			}
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+				"lycaon/internal/fx/fx.go":       fx,
+				"lycaon/internal/files/files.go": "package files\n\n" + tc.imports + "\n" + writer,
+			}), rule), tc.want, tc.count)
+		})
+	}
+}
+
 // A service of the shipped catalog that writes a file is reported where it writes.
 func TestRecordWriteServicesStayWithinTheirDeclaredEffect(t *testing.T) {
 	t.Parallel()

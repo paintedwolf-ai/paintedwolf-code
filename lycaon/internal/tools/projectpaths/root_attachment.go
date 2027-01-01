@@ -85,7 +85,10 @@ func (p *ProgramPaths) commandAddressReject(err error, operand string, write boo
 	switch reject.Code {
 	case policycode.RootNotAttached:
 	case policycode.SurveyPathEscape:
-		reject.Data["outside_read_asks"] = Reviewable(p.context, reject, p.absolute(operand), write) && !write
+		path := p.absolute(operand)
+		reject.Data["path"] = operand
+		reject.Data["app_storage"] = appStorage(p.context, path, write)
+		reject.Data["outside_read_asks"] = !write && Reviewable(p.context, reject, path, false)
 	default:
 		return err
 	}

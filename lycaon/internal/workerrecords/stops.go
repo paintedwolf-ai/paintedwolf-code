@@ -94,18 +94,9 @@ const requestStopKind = "request_stop"
 
 // RequestStop records the coordinator's stop for the worker's unsettled round
 // and binds the operation ID to the chosen job so repeating the call never
-// stops a later round.
-func (s *Store) RequestStop(ctx context.Context, actor Actor, op Op, workerID, reason string) (string, error) {
-	return s.requestStop(ctx, actor, op, workerID, reason, false)
-}
-
-// RequestWithdrawStop also closes the worker: here when no round is
-// unsettled, and otherwise with the settlement of the round it stops.
-func (s *Store) RequestWithdrawStop(ctx context.Context, actor Actor, op Op, workerID, reason string) (string, error) {
-	return s.requestStop(ctx, actor, op, workerID, reason, true)
-}
-
-func (s *Store) requestStop(ctx context.Context, actor Actor, op Op, workerID, reason string, withdraw bool) (string, error) {
+// stops a later round. With withdraw it also closes the worker: here when no
+// round is unsettled, and otherwise with the settlement of the round it stops.
+func (s *Store) RequestStop(ctx context.Context, actor Actor, op Op, workerID, reason string, withdraw bool) (string, error) {
 	trimmedReason := strings.TrimSpace(reason)
 	closeReason := trimmedReason
 	if withdraw && closeReason == "" {

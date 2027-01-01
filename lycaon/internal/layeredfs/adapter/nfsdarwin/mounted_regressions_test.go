@@ -20,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/nfsdarwin"
 )
 
@@ -52,7 +51,6 @@ func prepareRealMount(t *testing.T, cfg nfsdarwin.Config, seed map[string]string
 	}
 	prep, err := v.adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: v.id, BackingDir: filepath.Join(tmp, "backing"), RuntimeDir: v.runtimeDir,
-		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: v.trunk, IsPrimary: true}},
 	})
 	if err != nil {

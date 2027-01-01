@@ -17,7 +17,7 @@ func Project(c *Context) map[string]any {
 // Family builds a fact name from a field of a family.
 func Family(name string) string { return "paintedwolf.family_" + name }
 
-var explanations = map[string]string{"cause": "looked_up"}
+var explanations = map[string]string{"cause": "looked_up", "full": "paintedwolf.looked_up_by_full_name"}
 
 // Explain publishes the fact a table names for a cause.
 func Explain(cause string) map[string]any {
