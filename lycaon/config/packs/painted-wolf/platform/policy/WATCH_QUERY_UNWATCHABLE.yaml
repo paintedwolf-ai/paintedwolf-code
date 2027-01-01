@@ -99,7 +99,7 @@ x-paintedwolf-reasons:
       cause: '{% if paintedwolf.watch_function %}The result of {{ paintedwolf.watch_function }}{% else %}{% if paintedwolf.watch_column %}The value of {{ paintedwolf.watch_column }}{% else %}A value of the result{% endif %}{% endif %} depends on the order in which the rows are read, and that order can change while the records stay the same.'
       fix: '{% if paintedwolf.watch_function %}Order the rows that {{ paintedwolf.watch_function }} reads by columns that name each row, or use count, min or max in a plain SELECT.{% else %}{% if paintedwolf.watch_column %}Add {{ paintedwolf.watch_column }} to GROUP BY, or show its min or max.{% else %}Show only columns that GROUP BY names, and count, min or max of the others.{% endif %}{% endif %}'
     subquery_rows:
-      cause: 'A nested SELECT used as one value can have several rows, and the one that gives the value can change while the records stay the same.'
+      cause: 'A nested SELECT used as one value takes it from its first row, and which row is first can change while the records stay the same.'
       fix: '{% if paintedwolf.watch_column %}Show the min or max of {{ paintedwolf.watch_column }} in the nested SELECT, or order it by columns that together name each row.{% else %}Show a count, min or max in the nested SELECT, or order it by columns that together name each row.{% endif %}'
     unread_rows:
       cause: 'The host cannot tell whether the order in which the rows are read changes the result of this query.'
