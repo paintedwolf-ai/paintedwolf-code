@@ -132,7 +132,11 @@ func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID str
 			continue
 		}
 		if err := endpoint(root, file.Expected).Check(); err != nil {
-			issue("working_file_changed")
+			if file.Expected.State == api.SourceVersionStateAbsent {
+				issue("destination_occupied")
+			} else {
+				issue("working_file_changed")
+			}
 			continue
 		}
 		if file.Expected.State == api.SourceVersionStateContent {
