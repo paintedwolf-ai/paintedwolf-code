@@ -43,7 +43,7 @@ func TestRecoverAgentEffectNeverReplaysFileMutation(t *testing.T) {
 		t.Run(body, func(t *testing.T) {
 			service, journal, path := preparedAgentWrite(t)
 			testutil.FailErr(t, "set state at crash", os.WriteFile(path, []byte(body), 0o600))
-			restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+			restarted := restartSourceMutations(t, service)
 			testutil.FailErr(t, "recover interrupted effect", restarted.Recover(t.Context()))
 			row, found, err := restarted.Journal.load(t.Context(), journal.ID())
 			testutil.FailErr(t, "read recovered journal", err)
@@ -90,7 +90,7 @@ func TestAgentEffectRecordingFailureRecoversOriginalBytesAfterLaterEdit(t *testi
 	testutil.FailErr(t, "make later user edit", os.WriteFile(path, []byte("later"), 0o600))
 	_, err = service.Journal.db.ExecContext(t.Context(), `DROP TRIGGER reject_agent_record`)
 	testutil.FailErr(t, "restore recording", err)
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	testutil.FailErr(t, "recover recording", restarted.Recover(t.Context()))
 	row, _, err = restarted.Journal.load(t.Context(), journal.ID())
 	testutil.FailErr(t, "read settled journal", err)

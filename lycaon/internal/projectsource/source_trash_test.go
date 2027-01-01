@@ -42,7 +42,7 @@ func TestRetainedTrashRecoverySurvivesEmptyTrashAndRestart(t *testing.T) {
 	req := SourceDeleteRequest{RootID: p.Roots[0].ID, Path: "folder", Recursive: true}
 	testutil.FailErr(t, "trash folder", legacyTrash(t, service, id, p, req))
 	testutil.FailErr(t, "empty test trash", os.RemoveAll(trash))
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	installTestTrash(t, restarted)
 	testutil.FailErr(t, "replay committed delete", restarted.Delete(t.Context(), id, p, req))
 	undoHistoryHead(t, restarted, p, id)
@@ -150,7 +150,7 @@ func TestTrashFailureIsNotRetriedAtStartup(t *testing.T) {
 	if err := service.Delete(t.Context(), id, p, SourceDeleteRequest{RootID: p.Roots[0].ID, Path: "file"}); !errors.Is(err, ErrSourceTrashFailed) {
 		t.Fatalf("delete error = %v", err)
 	}
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	restarted.Effects.SetTrashMover(func(context.Context, string) (desktoptrash.Receipt, error) {
 		t.Fatal("startup retried a failed deletion")
 		return desktoptrash.Receipt{}, nil
@@ -184,7 +184,7 @@ func TestTrashRecoveryFinishesInterruptedNativeEffect(t *testing.T) {
 	row := &sourceMutationRow{memory: testSourceOperationMemory(t), ID: id, ProjectID: p.ID, Kind: "delete", Plan: plan, Status: SourceMutationPrepared, CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	testutil.FailErr(t, "persist intent", service.Journal.insert(t.Context(), row))
 	testutil.FailErr(t, "native effect before crash", service.Effects.applySourceDelete(t.Context(), row))
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	restarted.Effects.SetTrashMover(func(context.Context, string) (desktoptrash.Receipt, error) {
 		t.Fatal("completed native effect repeated")
 		return desktoptrash.Receipt{}, nil
@@ -242,7 +242,7 @@ func TestInterruptedPreparationReleasesUnclaimedRecovery(t *testing.T) {
 		Path:                      "file",
 	}
 	testutil.FailErr(t, "capture before interruption", service.recovery.captureRecovery(t.Context(), &plan, abs, testSourceOperationMemory(t)))
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	testutil.FailErr(t, "startup", restarted.Recover(t.Context()))
 	testutil.FailErr(t, "background reclamation", service.settlement.recorder.(*sourceledger.Store).Retention.SweepBlobs(t.Context()))
 	var refs int
@@ -326,7 +326,7 @@ func TestTrashPreflightFailureWaitsForExplicitRetry(t *testing.T) {
 		t.Fatalf("missing selected file error = %v", err)
 	}
 	testutil.FailErr(t, "return selected file", os.Rename(abs+".held", abs))
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	restarted.Effects.SetTrashMover(func(context.Context, string) (desktoptrash.Receipt, error) {
 		t.Fatal("startup retried a failed preflight")
 		return desktoptrash.Receipt{}, nil

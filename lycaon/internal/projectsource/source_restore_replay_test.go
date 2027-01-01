@@ -42,7 +42,7 @@ func restartRestoreService(t *testing.T, s *SourceMutationService) *SourceMutati
 	if s.Journal.db == nil {
 		return s
 	}
-	next := NewSourceMutationService(s.Journal.db, s.settlement.recorder.(*sourceledger.Store))
+	next := restartSourceMutations(t, s)
 	testutil.FailErr(t, "run reclamation explicitly", next.Close())
 	return next
 }
