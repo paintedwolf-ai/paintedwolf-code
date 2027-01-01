@@ -30,11 +30,10 @@ import (
 // jobs, wait, kill and command_output share one set of handles.
 // A native job has a session numeric identifier; its stop cancels its context.
 type SessionJobs struct {
-	Registry       *bgprocess.Registry
-	Supervisor     *ProgramSupervisor
-	DerivedWatches DerivedWatchRegistrar
-	SessionID      string
-	ProjectID      string
+	Registry   *bgprocess.Registry
+	Supervisor *ProgramSupervisor
+	SessionID  string
+	ProjectID  string
 
 	mu            sync.Mutex
 	closed        atomic.Bool
@@ -513,25 +512,9 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 	if job != nil {
 		outcome = job.outcome
 	}
-	registrar := j.DerivedWatches
 	j.mu.Unlock()
 	if waitErr != nil && !(outcome != nil && errors.Is(waitErr, bgprocess.ErrProcessNotFound)) {
 		return toolcontract.ProducerResult{}, j.jobLookupError(waitErr, handle)
-	}
-	var tc tools.ToolContext
-	if binding, hasBinding := ctx.Value(sessionJobsKey{}).(programJobsBinding); hasBinding {
-		tc = binding.origin.ToolContext
-	}
-	if registrar != nil {
-		if tc.Identity.SessionID == "" {
-			tc.Identity.SessionID = j.SessionID
-		}
-		if tc.Identity.ProjectID == "" {
-			tc.Identity.ProjectID = j.ProjectID
-		}
-		if err := registrar.ReconcileShellJoin(context.WithoutCancel(ctx), tc, handle); err != nil {
-			return toolcontract.ProducerResult{}, err
-		}
 	}
 	tools.ResultOf(ctx).AddShownEnd(owedresults.KindProcess.End(handle))
 	if outcome == nil {

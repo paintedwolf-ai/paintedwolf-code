@@ -139,6 +139,7 @@ func runScanDeltaNoticeScenario(
 	runner.DataDir = t.TempDir()
 
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+	rt.Anchors().SetSessions(testutil.ChatSession)
 	rt.Anchors().Kicks().SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
 	scans := &coordinatorcontrol.Scans{
 		Runtime:  rt,
