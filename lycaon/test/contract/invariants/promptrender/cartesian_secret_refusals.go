@@ -76,7 +76,7 @@ func runSecretRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, c
 	for r := range refusals {
 		for i := range cells {
 			called = called || faultsOf[i] != nil
-			if faultsOf[i] != nil && faultsOf[i][r] != nil {
+			if len(faultsOf[i]) > r && faultsOf[i][r] != nil {
 				faults = append(faults, faultsOf[i][r])
 				break
 			}

@@ -57,10 +57,7 @@ type invocation struct {
 
 // fileExports holds the cross-file export payload of one summarized file.
 type fileExports struct {
-	file File
-	// module and modules are empty until inLayout names them.
-	module      string
-	modules     []string
+	file        File
 	recovered   bool
 	loss        *loss
 	gaps        []SyntaxGap

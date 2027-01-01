@@ -143,7 +143,7 @@ func (s *Service) DirtyDraftsForRoot(ctx context.Context, projectID string, bran
 	defer func() { _ = tx.Rollback() }()
 
 	metaRows, err := tx.QueryContext(ctx,
-		`SELECT id, path, length(CAST(draft AS BLOB)) FROM editor_documents WHERE project_id = ? AND branch_id = ? AND root_id = ? AND `+storedb.UnsavedEditorText+` ORDER BY path, id`,
+		`SELECT id, path, length(CAST(draft AS BLOB)) FROM editor_documents WHERE project_id = ? AND branch_id = ? AND root_id = ? AND `+storedb.UnsavedEditorText+` ORDER BY path, id`, // #nosec G202 -- a fixed condition
 		p.ID, targetBranch, rootID,
 	)
 	if err != nil {

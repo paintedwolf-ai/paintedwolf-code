@@ -2,6 +2,7 @@ package portablepython
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -159,7 +160,7 @@ func (r workspaceReply) encode(limit int) ([]byte, bool) {
 			return nil, false
 		}
 		end, err := r.pageEnd()
-		data := append(r.page.data, end...)
+		data := slices.Concat(r.page.data, end)
 		return data, err == nil && len(data) <= limit
 	}
 	data, err := json.Marshal(r)
