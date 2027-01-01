@@ -73,7 +73,7 @@ func TestNoFolderDenyGateAndSurfaceAgree(t *testing.T) {
 		}
 	}
 	// Host-effect tools require a project root.
-	for _, name := range []string{"command", "terminal_open", "read", "write", "grep", "git_status"} {
+	for _, name := range []string{"python", "terminal_open", "read", "write", "grep", "git_status"} {
 		if !requiresRoots(name) {
 			t.Errorf("%q reaches a project at 0 roots — the deny rule must refuse it", name)
 		}

@@ -96,8 +96,10 @@ type Reach struct {
 	// Withheld lists relations whose required tool the profile does not allow.
 	Withheld map[Name]bool
 	// WriteOperations are the catalog operations that the profile grants.
-	WriteOperations  map[string]bool
-	CommandScope     CommandScope
+	WriteOperations map[string]bool
+	CommandScope    CommandScope
+	// WithoutFolder says that CommandScope is narrow for want of a folder.
+	WithoutFolder    bool
 	RootRelations    []string
 	CommandExecution bool
 	LoopbackProbe    bool

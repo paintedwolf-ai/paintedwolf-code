@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -145,7 +146,7 @@ func CoordinatorReader(stock *Stock, surfaceID string, roots int) (prompts.Reade
 		return prompts.Reader{}, err
 	}
 	return prompts.NewReader(prompts.HostFacts{
-		Profiles:  stock.Profiles,
+		Profiles:  sandbox.ProfilesFor(stock.Profiles, roots > 0),
 		RootCount: roots,
 		WebSearch: true,
 	}, prompts.TurnProjection{

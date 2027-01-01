@@ -215,7 +215,7 @@ func promptDumpReader(sess *api.Session, profile surface.TurnProfile, rootCount 
 	}
 	return prompts.NewReader(prompts.HostFacts{
 		SessionMode:     string(api.SessionModeAgent),
-		Profiles:        profiles,
+		Profiles:        sandbox.ProfilesFor(profiles, rootCount > 0),
 		RootCount:       rootCount,
 		HasGit:          hasGit,
 		HasAnyGitRoot:   hasGit,

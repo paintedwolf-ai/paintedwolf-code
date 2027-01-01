@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -282,9 +283,9 @@ func (d *ProgramDispatcher) Files() commandprogram.FrameFiles {
 	return files
 }
 
-func (run *programRun) recordsOnly(ctx context.Context) (reader string, only bool) {
+func (run *programRun) recordsOnly(ctx context.Context) (limit toolexecution.RecordsLimit, only bool) {
 	if run == nil || run.executor == nil {
-		return "", false
+		return toolexecution.RecordsLimit{}, false
 	}
 	return run.executor.Metadata.ProfileCommandScope(ctx, run.tc)
 }
@@ -292,8 +293,8 @@ func (run *programRun) recordsOnly(ctx context.Context) (reader string, only boo
 // File operations performed by the evaluator do not pass through native
 // command dispatch. Check the invocation and the live profile at each use.
 func (run *programRun) checkFile(ctx context.Context, paths *projectpaths.ProgramPaths, command, path string, write bool) error {
-	if reader, only := run.recordsOnly(ctx); only && (write || !isAdmittedSkillPath(ctx, paths, path)) {
-		return recordsScopeReject(command, reader)
+	if limit, only := run.recordsOnly(ctx); only && (write || !isAdmittedSkillPath(ctx, paths, path)) {
+		return recordsScopeReject(command, limit)
 	}
 	return nil
 }
@@ -303,7 +304,7 @@ func recordsScopeCommand(name string) bool {
 	return ok
 }
 
-func recordsScopeReject(cmd, reader string) *toolrejection.ToolReject {
+func recordsScopeReject(cmd string, limit toolexecution.RecordsLimit) *toolrejection.ToolReject {
 	// A command this scope knows was refused for its form; any other is refused whole.
 	known := recordsScopeCommand(cmd)
 	return &toolrejection.ToolReject{
@@ -313,7 +314,8 @@ func recordsScopeReject(cmd, reader string) *toolrejection.ToolReject {
 			"records_command_refused":      !known,
 			"records_command_form_refused": known,
 			"records_kind":                 string(recordrelations.RootKind),
-			"records_reader":               reader,
+			"records_reader":               limit.Reader,
+			"records_without_folder":       limit.WithoutFolder,
 		},
 		NoFallback: true,
 	}
@@ -348,32 +350,32 @@ func checkRecordsScopePrepared(
 	mode string,
 	request commandprogram.OperationRequest,
 	prepared NativePrepared,
-	reader string,
+	limit toolexecution.RecordsLimit,
 ) error {
 	form, ok := recordrelations.LookupRecordsCommandForm(spec.Name)
 	if !ok {
-		return recordsScopeReject(spec.Name, reader)
+		return recordsScopeReject(spec.Name, limit)
 	}
 	if form.ManagedDatabaseOnly {
 		if d.DeviceOperand(spec, request.Argv) || mode != "query" {
-			return recordsScopeReject(spec.Name, reader)
+			return recordsScopeReject(spec.Name, limit)
 		}
 		return nil
 	}
 	if form.RequireQuietFlag {
 		bound, err := d.binder.Bind(spec, request.Argv)
 		if err != nil {
-			return recordsScopeReject(spec.Name, reader)
+			return recordsScopeReject(spec.Name, limit)
 		}
 		if len(bound.Options("-n")) == 0 || len(bound.Options("-i")) > 0 || len(bound.Options("-I")) > 0 ||
 			mode == "-i" || mode == "w-files" || mode == "w-command" {
-			return recordsScopeReject(spec.Name, reader)
+			return recordsScopeReject(spec.Name, limit)
 		}
 	}
 	if form.SkillReadOnlyTargets {
 		for _, target := range prepared.Review.PathTargets {
 			if target.Write || !isAdmittedSkillPath(ctx, d.paths, target.Path) {
-				return recordsScopeReject(spec.Name, reader)
+				return recordsScopeReject(spec.Name, limit)
 			}
 		}
 	}
