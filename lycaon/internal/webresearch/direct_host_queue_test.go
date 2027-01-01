@@ -179,3 +179,21 @@ func TestPacedPageKeepsTheProvidersSnippet(t *testing.T) {
 		}
 	})
 }
+
+// Only an answer that a host has no robots.txt allows everything.
+func TestRobotsTroubleIsNoPermission(t *testing.T) {
+	for status, allowed := range map[int]bool{
+		http.StatusNotFound: true, http.StatusGone: true, http.StatusForbidden: true,
+		http.StatusTooManyRequests: false, http.StatusInternalServerError: false, http.StatusServiceUnavailable: false,
+	} {
+		crawler := NewCrawler(func(_ context.Context, request outboundhttp.Request) (outboundhttp.Response, error) {
+			return outboundhttp.Response{Status: status, FinalURL: request.URL, Body: []byte("User-agent: *\nDisallow: /\n")}, nil
+		})
+		crawler.interval = 0
+		_, err := crawler.robotsFor(t.Context(), pacedHost+"/page")
+		_, remembered := crawler.cachedRobotsBody("paced.example")
+		if (err == nil) != allowed || remembered != allowed {
+			t.Errorf("status %d: err = %v, remembered = %v, want allowed = %v", status, err, remembered, allowed)
+		}
+	}
+}

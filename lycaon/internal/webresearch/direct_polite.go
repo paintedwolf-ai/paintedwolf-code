@@ -3,6 +3,7 @@ package webresearch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -150,8 +151,9 @@ func (crawler *Crawler) cachedRobotsBody(host string) (string, bool) {
 
 // robotsFor returns the robots.txt of the page's host. One caller fetches it
 // and the others wait for that answer, so a host is asked once. A host without
-// one allows everything. A fetch that got no answer says nothing about the
-// rules: it is an error for its caller and is not remembered.
+// one allows everything. A fetch without an answer, and an answer that only
+// reports trouble, say nothing about the rules: they are an error for their
+// caller and are not remembered.
 func (crawler *Crawler) robotsFor(ctx context.Context, pageURL string) (string, error) {
 	host := strings.ToLower(urlHost(pageURL))
 	if body, ok := crawler.cachedRobotsBody(host); ok {
@@ -174,12 +176,26 @@ func (crawler *Crawler) robotsFor(ctx context.Context, pageURL string) (string, 
 	if err != nil {
 		return "", err
 	}
-	if status < 200 || status >= 300 {
+	switch {
+	case status >= 200 && status < 300:
+	case robotsAbsent(status):
 		body = ""
+	default:
+		return "", fmt.Errorf("robots.txt of %s: status %d", host, status)
 	}
 	crawler.storeRobotsBody(host, body)
 	crawler.politeSetCrawlDelay(host, robotsCrawlDelay(body))
 	return body, nil
+}
+
+// robotsAbsent reports a status that says a host offers no robots.txt (RFC
+// 9309, section 2.3.1.3). A timeout or a request to slow down is no such answer.
+func robotsAbsent(status int) bool {
+	switch status {
+	case http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests:
+		return false
+	}
+	return status >= 400 && status < 500
 }
 
 // politeGuardedGet reads a page under its host's robots.txt, or an index file,
