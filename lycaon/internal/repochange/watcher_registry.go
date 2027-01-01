@@ -34,7 +34,7 @@ type watcherRegistry struct {
 	attachments *attachmentRegistry
 	// openings holds the watch each root is opening now. The platform opens it
 	// without mu held, and callers of that root wait for it or leave.
-	openings map[string]*watchOpening
+	openings map[string]*openingWatch
 	maxDirs  int
 	// budget is process-wide: one descriptor pool for every worktree watcher.
 	budget         *descriptors.WatchRegistrations
@@ -54,7 +54,7 @@ func newWatcherRegistryWithAttachments(attachments *attachmentRegistry) *watcher
 	return &watcherRegistry{
 		byDir:       map[string]*worktreeWatcher{},
 		fences:      map[string]map[*watchFence]struct{}{},
-		openings:    map[string]*watchOpening{},
+		openings:    map[string]*openingWatch{},
 		attachments: attachments,
 		maxDirs:     descriptors.MaxWatchDirectories,
 		budget:      descriptors.NewWatchRegistrations(descriptors.MaxWatchDirectories),

@@ -10,15 +10,15 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 )
 
-// watchOpening is one root's watch while the platform opens it. Its fence tells
+// openingWatch is one root's watch while the platform opens it. Its fence tells
 // it that the root was closed meanwhile.
-type watchOpening struct {
+type openingWatch struct {
 	fence *watchFence
 	// done closes once the watch is registered with its opening cut, or given up.
 	done chan struct{}
 }
 
-func (o *watchOpening) wait(ctx context.Context) error {
+func (o *openingWatch) wait(ctx context.Context) error {
 	if o == nil {
 		return nil
 	}
@@ -44,7 +44,7 @@ func (r *watcherRegistry) joinWatchLocked(ctx context.Context, key string) error
 
 // openLocked starts to open the watch of key in place of lost. The opening is
 // registry work of its own: it outlives the caller that asked for it.
-func (r *watcherRegistry) openLocked(ctx context.Context, key string, lost *worktreeWatcher) *watchOpening {
+func (r *watcherRegistry) openLocked(ctx context.Context, key string, lost *worktreeWatcher) *openingWatch {
 	loopCtx, finish, err := r.work.Begin(context.WithoutCancel(ctx))
 	if err != nil {
 		return nil
@@ -56,10 +56,10 @@ func (r *watcherRegistry) openLocked(ctx context.Context, key string, lost *work
 		r.debounce = newDebouncer(DefaultDebounce)
 	}
 	if r.openings == nil {
-		r.openings = map[string]*watchOpening{}
+		r.openings = map[string]*openingWatch{}
 	}
 	delete(r.byDir, key)
-	opening := &watchOpening{fence: r.addFenceLocked(key), done: make(chan struct{})}
+	opening := &openingWatch{fence: r.addFenceLocked(key), done: make(chan struct{})}
 	r.openings[key] = opening
 	go func() {
 		defer finish()
@@ -70,7 +70,7 @@ func (r *watcherRegistry) openLocked(ctx context.Context, key string, lost *work
 
 // open opens the watch of key, registers it, and runs its loop until it closes.
 // When it cannot start, the next caller tries again.
-func (r *watcherRegistry) open(ctx context.Context, key string, opening *watchOpening, lost *worktreeWatcher) {
+func (r *watcherRegistry) open(ctx context.Context, key string, opening *openingWatch, lost *worktreeWatcher) {
 	if lost != nil {
 		lost.close()
 	}
@@ -103,7 +103,7 @@ func (r *watcherRegistry) open(ctx context.Context, key string, opening *watchOp
 
 // register ends the opening and reports whether w is now the watch of key. It is
 // not when nothing opened, or when key or the registry closed meanwhile.
-func (r *watcherRegistry) register(ctx context.Context, key string, opening *watchOpening, w *worktreeWatcher) bool {
+func (r *watcherRegistry) register(ctx context.Context, key string, opening *openingWatch, w *worktreeWatcher) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.removeFenceLocked(key, opening.fence)
