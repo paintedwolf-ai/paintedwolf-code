@@ -441,7 +441,7 @@ describe("FilesTree Workers section UI", () => {
 
     const client = Object.assign(fixture.client, { restoreWorkerWorkspace: restoreSpy });
     const onOpenFile = vi.fn();
-    const onOpenWorkerDetail = vi.fn();
+    const onOpenFromTree = vi.fn();
 
     render(() => (
       <FilesTree
@@ -454,7 +454,7 @@ describe("FilesTree Workers section UI", () => {
         selectedEntry={null}
         onSelectEntry={vi.fn()}
         onOpenFile={onOpenFile}
-        onOpenWorkerDetail={onOpenWorkerDetail}
+        onOpenWorker={onOpenFromTree}
         createEntry={vi.fn(async () => "x")}
       />
     ));
@@ -820,6 +820,7 @@ describe("FilesTree Workers section UI", () => {
         workspace_key: "ws-nav",
         workspace_state: "ready",
         incarnation: "inc-1",
+        change_summary: { changed: 0, deleted: 2 },
       },
       {
         address: { workspace_key: "ws-nav", root_id: "r1", path: "src/imports.ts" },
@@ -867,6 +868,7 @@ describe("FilesTree Workers section UI", () => {
     });
     const onOpenFile = vi.fn();
     const onRowMenu = vi.fn();
+    const onOpenWorker = vi.fn();
 
     render(() => (
       <FilesNavigationPane
@@ -895,6 +897,7 @@ describe("FilesTree Workers section UI", () => {
         onOpenFile={onOpenFile}
         onRevertFile={vi.fn()}
         onRowMenu={onRowMenu}
+        onOpenWorker={onOpenWorker}
         createEntry={vi.fn(async () => "x")}
       />
     ));
@@ -905,6 +908,9 @@ describe("FilesTree Workers section UI", () => {
       expect.objectContaining({ rootId: "r1", path: "src/imports.ts", workspaceKey: "ws-nav" }),
       "permanent",
     );
+
+    fireEvent.click(screen.getByTestId("files-tree-workspace-deleted-count"));
+    expect(onOpenWorker).toHaveBeenCalledWith("job-nav");
 
     fireEvent.mouseOver(fileBtn);
     const moreBtn = await screen.findByTestId("files-tree-more-actions");
@@ -977,7 +983,7 @@ describe("FilesTree Workers section UI", () => {
     const buf = projectFilesState("p1").byKey[bufKey];
     if (!buf) throw new Error("missing worker buffer");
 
-    const onOpenWorkerDetail = vi.fn();
+    const onOpenFromTree = vi.fn();
     const onOpenWorker = vi.fn();
     const onReload = vi.fn();
 
@@ -993,7 +999,7 @@ describe("FilesTree Workers section UI", () => {
           selectedEntry={null}
           onSelectEntry={vi.fn()}
           onOpenFile={vi.fn()}
-          onOpenWorkerDetail={onOpenWorkerDetail}
+          onOpenWorker={onOpenFromTree}
           createEntry={vi.fn(async () => "x")}
         />
         <WorkerDocumentBanner
@@ -1008,7 +1014,7 @@ describe("FilesTree Workers section UI", () => {
       </div>
     ));
 
-    return { client, bufKey, onOpenWorker, onOpenWorkerDetail, onReload };
+    return { client, bufKey, onOpenWorker, onOpenFromTree, onReload };
   }
 
   function pendingRestore() {
@@ -1120,7 +1126,7 @@ describe("FilesTree Workers section UI", () => {
     const clearedWs = { ...cleared, binding_job_id: "previous-job" };
     const { promise, resolve: resolveRestore } = pendingRestore();
     const restoreSpy = vi.fn(() => promise);
-    const { client, onOpenWorker, onOpenWorkerDetail } = renderRestoreReaders(clearedWs, restoreSpy);
+    const { client, onOpenWorker, onOpenFromTree } = renderRestoreReaders(clearedWs, restoreSpy);
     const treeRestoreBtn = await screen.findByTestId("files-tree-workspace-restore");
     const bannerRestoreBtn = screen.getByTestId("files-editor-worker-restore");
 
@@ -1155,7 +1161,7 @@ describe("FilesTree Workers section UI", () => {
     expect(treeUnavail.getAttribute("data-tip")).toBe("1 file couldn't be restored");
     expect(screen.queryByTestId("files-tree-workspace-restore-substituted")).toBeNull();
     fireEvent.click(treeUnavail);
-    expect(onOpenWorkerDetail).toHaveBeenCalledWith("job-sf", "restore-report");
+    expect(onOpenFromTree).toHaveBeenCalledWith("job-sf");
 
     // Document banner shows full copy for both restore counts and links to worker detail.
     const bannerUnavail = await screen.findByTestId("files-editor-worker-restore-unavailable");
@@ -1166,6 +1172,17 @@ describe("FilesTree Workers section UI", () => {
     fireEvent.click(bannerSub);
     expect(onOpenWorker).toHaveBeenNthCalledWith(1, "job-sf");
     expect(onOpenWorker).toHaveBeenNthCalledWith(2, "job-sf");
+  });
+
+  it("opens the worker from the count of files that use the project's copy", async () => {
+    const clearedWs = { ...cleared, binding_job_id: "job-sf" };
+    const { client, onOpenFromTree } = renderRestoreReaders(clearedWs, async () => ({
+      descriptor: { ...clearedWs, state: "ready", incarnation: "inc-2" },
+      restored: true, incarnation: "inc-2", unavailable_files: [], substituted_files: ["data/base.bin"],
+    }));
+    await restoreWorkerWorkspace(client, "p1", "chat-sf", "ws-single-flight");
+    fireEvent.click(await screen.findByTestId("files-tree-workspace-restore-substituted"));
+    expect(onOpenFromTree).toHaveBeenCalledWith("job-sf");
   });
 
   it("Show in Files waits for Files to list a worker's workspace before revealing it", () => {
