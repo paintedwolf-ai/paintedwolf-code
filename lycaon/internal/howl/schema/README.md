@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 a6dea21a54a77330ae3d10c0b6d6c50d5e68a51f60f06bac137eeab9aa9623d4
+DDL SHA-256 ed4313fd22e477f12bdb3d96c2801a1e026b22794ceebd79694df88e2d4960bc
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -701,10 +701,22 @@ CREATE TABLE scan_details(id TEXT NOT NULL PRIMARY KEY, categories TEXT, finding
 CREATE TABLE verification_details(id TEXT NOT NULL PRIMARY KEY, check_id INTEGER NOT NULL, tool_call_id TEXT, disposition TEXT, exit_status INTEGER, receipt_id TEXT, method TEXT, executed INTEGER, observed TEXT, count INTEGER, decision TEXT, reason TEXT, refusal_code TEXT, note TEXT, same_content INTEGER);
 ```
 
-## records.decision_details
+## records.decision_requests
 
 ```sql
-CREATE TABLE decision_details(id TEXT NOT NULL PRIMARY KEY, question TEXT NOT NULL, options TEXT, blocker_class TEXT, artifact_ids TEXT, retry_of TEXT);
+CREATE TABLE decision_requests(request_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT, worker TEXT, round INTEGER, question TEXT NOT NULL, options TEXT /* JSON array of two or more texts; NULL asks an open question */, blocker_class TEXT CHECK(blocker_class IN ('decision', 'checkpoint', 'sandbox')) /* who must decide: checkpoint is for the user, sandbox is a boundary of this host; decision when left out */, artifact_id TEXT, artifact_ids TEXT /* JSON array of 2 to 4 images to choose between */, retry_of TEXT, state TEXT CHECK(state IN ('waiting', 'answered', 'withdrawn')), created_at TEXT, answered_at TEXT);
+```
+
+## records.decision_answers
+
+```sql
+CREATE TABLE decision_answers(request_id TEXT NOT NULL PRIMARY KEY, answer TEXT NOT NULL /* the text or number of an option, or other words */, relayed_question_id TEXT /* the user_questions row whose answer this passes on */);
+```
+
+## records.user_questions
+
+```sql
+CREATE TABLE user_questions(question_id TEXT NOT NULL PRIMARY KEY, prompt TEXT NOT NULL, options TEXT /* JSON array of 2 to 6 texts, for a choice; the user can always answer in other words */, response_type TEXT CHECK(response_type IN ('text', 'single_choice', 'multi_choice', 'secret')), purpose TEXT CHECK(purpose IN ('clarify', 'review', 'compare')), artifacts TEXT /* JSON array of up to 4 images: visual UUIDs, evidence handles or paths */, secret TEXT /* JSON object for response_type secret: name, variable, purpose, scope, agent_use_ttl_seconds */, state TEXT CHECK(state IN ('waiting', 'answered', 'withdrawn')), answer TEXT, secret_variable TEXT, created_at TEXT, answered_at TEXT);
 ```
 
 ## records.elapsed
