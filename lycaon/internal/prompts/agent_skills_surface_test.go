@@ -37,7 +37,7 @@ func TestNamedSkillReferencesRequireExactRosterMembership(t *testing.T) {
 		{
 			ref: "partials/coordinator-ask-user-discipline.md",
 			vars: map[string]any{
-				"profile_has_ask_user": true,
+				"can_write":     map[string]any{"user_questions_insert": true},
 				"agent_skills":         listedSkills("unrelated-skill"),
 			},
 			name: "ask-for-a-decision",

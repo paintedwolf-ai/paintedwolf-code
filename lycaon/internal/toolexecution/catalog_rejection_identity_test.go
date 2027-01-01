@@ -47,7 +47,7 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		{"git_merge", policycode.GitCommitPathDenied},
 		{"git_stash", policycode.GitCommitPathDenied},
 
-		{"answer_decision", policycode.DecisionChanged},
+		{"command", policycode.DecisionChanged},
 		{"worker_cancel", policycode.WorkerCancelTerminal},
 		{"task", policycode.WorkerTypeUnavailable},
 		{"promote_overlay", policycode.OverlayPromoteNotFound},
