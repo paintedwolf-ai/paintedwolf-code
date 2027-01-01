@@ -130,6 +130,18 @@ func TestTheResultThatShowsAJobsEndSaysSo(t *testing.T) {
 	}
 }
 
+// A command that cut its own output shows no job's end, so the end stays owed.
+func TestACommandThatCutItsOutputShowsNoJobsEnd(t *testing.T) {
+	f := newProgramFixture(t)
+	call := &tools.ToolInvocationOut{}
+	f.Configure = func(tc *tools.ToolContext) { tc.Effects.Out = call }
+	out, err := f.call(t, t.Context(), "external -- /bin/sh -c 'exit 3' &\nwait $!\nexternal -- /bin/sh -c 'yes line | head -n 200000'")
+	testutil.FailErr(t, "wait, then print more than fits", err)
+	if outcome := decodeOutcome(t, out); !outcome.Truncated || len(call.ShownEnds) != 0 {
+		t.Fatalf("cut output: %t, shown ends %v; want cut output that shows none", outcome.Truncated, call.ShownEnds)
+	}
+}
+
 // A command that fails without a result shows no job's end, so the end stays owed.
 func TestACommandWithoutAResultShowsNoJobsEnd(t *testing.T) {
 	f := newProgramFixture(t)

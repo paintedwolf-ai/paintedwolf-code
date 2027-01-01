@@ -102,6 +102,7 @@ func (l *toolInvocations) composeToolResultMessage(
 		Content:         content,
 		EvidenceHandles: deliveryHandles(run.captures.sourceDeliveries),
 		ShownEnds:       run.captures.shownEnds,
+		Loss:            run.captures.loss,
 		ToolResult:      result,
 	}
 }

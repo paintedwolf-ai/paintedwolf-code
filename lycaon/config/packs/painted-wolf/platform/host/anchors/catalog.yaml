@@ -714,6 +714,7 @@ anchors:
         failed_workers_to_send_on: { type: "string[]" }
         write_workers_to_return_to: { type: "string[]" }
         read_workers_to_return_to: { type: "string[]" }
+        working_workers_to_redirect: { type: "string[]" }
 
   - id: inject.command_jobs
     title: Live handles inject

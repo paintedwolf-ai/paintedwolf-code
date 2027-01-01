@@ -246,8 +246,8 @@ func workerStateRows() ([]map[string]any, error) {
 }
 
 // instructableRosterInputs crosses every state that decides whether a worker
-// takes an instruction between rounds with its scope and its conversation,
-// alone and beside each other worker.
+// takes an instruction with its scope and its conversation, alone and beside
+// each other worker.
 func instructableRosterInputs(reader prompts.Reader) []inject.TurnStateInjectInput {
 	settled := &workerstate.Round{Settled: true, Reported: true}
 	var rows []workerroster.Row

@@ -166,7 +166,7 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 					return promoteMutation{}, false, fmt.Errorf("cannot read merge inputs for %q", path)
 				}
 				if !v.isConflict && !v.noop {
-					plan.target, err = textfile.EncodeBounded(v.merged, v.encoding, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+					plan.target = v.landed
 				}
 			}
 		} else if entry.Deleted || entry.Kind == layeredfs.EntryAbsent {

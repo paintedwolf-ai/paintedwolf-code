@@ -85,10 +85,12 @@ type owedModel struct {
 	// refused receives what the host answered when it did not take the call
 	// that starts the work.
 	refused chan string
+	// goal is what the worker is asked to do.
+	goal string
 }
 
 func newOwedModel(kind owedKind, state owedState) *owedModel {
-	return &owedModel{kind: kind, state: state, work: newHoldPoint(), turn: newHoldPoint(), refused: make(chan string, 1)}
+	return &owedModel{kind: kind, state: state, work: newHoldPoint(), turn: newHoldPoint(), refused: make(chan string, 1), goal: "Read main.go."}
 }
 
 func (m *owedModel) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
@@ -99,7 +101,7 @@ func (m *owedModel) Complete(ctx context.Context, req modelcall.CompletionReques
 		return m.worker(ctx, req)
 	}
 	starts := "task"
-	args := wiring.TaskToolArgs("path-explorer", "Read main.go.")
+	args := wiring.TaskToolArgs("path-explorer", m.goal)
 	if m.kind == owedScan {
 		starts, args = "scan_pack", map[string]any{"categories": []any{"security"}, "paths": []any{"main.go"}}
 	}

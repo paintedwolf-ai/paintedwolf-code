@@ -83,10 +83,10 @@ func addName(occ map[string]any, key string, w map[string]any) {
 	occ[key] = append(names, name)
 }
 
-// addInstructable names a worker between rounds in each list that an
-// instruction to it serves. Ask mode refuses one to a write worker. Only a
-// worker with a conversation knows the work it did; a read worker that just
-// delivered is listed for corrections alone, because its result is read first.
+// addInstructable names a worker in each list that an instruction to it serves.
+// Ask mode refuses one to a write worker. Only a worker with a conversation
+// knows the work it did; a read worker that just delivered is listed for
+// corrections alone, because its result is read first.
 func addInstructable(occ map[string]any, w map[string]any, state string, changes, ask bool) {
 	takes, _ := w["takes_instruction"].(bool)
 	reads := w["scope_mode"] == string(api.TaskScopeModeRead)
@@ -96,6 +96,9 @@ func addInstructable(occ map[string]any, w map[string]any, state string, changes
 	add := func(key string) { addName(occ, key, w) }
 	known, _ := w["has_conversation"].(bool)
 	switch api.WorkerState(state) {
+	case api.WorkerStateWorking:
+		add("working_workers_to_redirect")
+		return
 	case api.WorkerStateFailed:
 		add("failed_workers_to_send_on")
 		return
@@ -107,7 +110,7 @@ func addInstructable(occ map[string]any, w map[string]any, state string, changes
 		}
 		known = known && !reads
 	case api.WorkerStateIdle:
-	case api.WorkerStatePlanned, api.WorkerStateWaiting, api.WorkerStateWorking,
+	case api.WorkerStatePlanned, api.WorkerStateWaiting,
 		api.WorkerStateAsking, api.WorkerStateRecovering, api.WorkerStateClosed:
 		return
 	}
