@@ -183,7 +183,7 @@ func (h *RecordRequestHost) admission() recordcommits.Admission {
 	}
 	admission := h.Admission()
 	if approve := admission.Approve; approve != nil {
-		admission.Approve = func(ctx context.Context, requests []recordrelations.WriteRequest, answered func(context.Context, string) error) error {
+		admission.Approve = func(ctx context.Context, requests []recordrelations.WriteRequest, answered recordcommits.Answered) error {
 			return approvalFailure(approve(ctx, requests, answered))
 		}
 	}

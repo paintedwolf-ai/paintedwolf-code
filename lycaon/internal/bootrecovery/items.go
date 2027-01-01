@@ -61,6 +61,29 @@ func Each[T any](ctx context.Context, kind string, items []T, id func(T) string,
 	return pass.Err()
 }
 
+// EachPage settles the items of every page. page lists, in the order of their
+// IDs, items after the one it is given. An item that fails stays listed, so the
+// next page starts after the last ID seen and not at the first open item.
+func EachPage[T any](ctx context.Context, kind string, page func(ctx context.Context, after string) ([]T, error), id func(T) string, settle func(context.Context, T) error) error {
+	pass := Items{Kind: kind}
+	after := ""
+	for {
+		items, err := page(ctx, after)
+		if err != nil || len(items) == 0 {
+			return errors.Join(pass.Err(), err)
+		}
+		for _, item := range items {
+			if err := pass.Settle(ctx, id(item), func(ctx context.Context) error { return settle(ctx, item) }); err != nil {
+				return errors.Join(pass.Err(), err)
+			}
+		}
+		after = id(items[len(items)-1])
+	}
+}
+
+// Self is the ID of an item that is listed by its ID alone.
+func Self(id string) string { return id }
+
 // SplitItems separates the items that failed from a fault of the step itself.
 func SplitItems(err error) ([]*ItemError, error) {
 	if err == nil {

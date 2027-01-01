@@ -67,7 +67,7 @@ func gitRefusals() ([]gitRefusal, error) {
 		out = append(out, states...)
 		if slices.Contains(reads, oar.KeyPath.Name) {
 			for _, state := range states {
-				state.refused.Paths = []string{"src/one.go", "docs/two.md"}
+				state.refused.Paths = []string{"src/one.go", "src/two.go"}
 				state.names = append(slices.Clone(state.names), state.refused.Paths...)
 				out = append(out, state)
 			}
