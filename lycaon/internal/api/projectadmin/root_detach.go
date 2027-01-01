@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/projectcontrol"
@@ -48,7 +49,7 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 			break
 		}
 	}
-	unfenceBg := s.Sessions.ProjectControl.FenceRootBackground(id, detachedPath)
+	unfenceBg := s.Sessions.ProjectControl.FenceRootBackground(id, bgprocess.Folder{RootID: rootID, Dir: detachedPath})
 	defer unfenceBg()
 	dependents, err := s.Sessions.ProjectControl.RootDependents(r.Context(), id, rootID)
 	if err != nil {

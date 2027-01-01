@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -398,7 +399,7 @@ func (m *Service) ProjectDependents(ctx context.Context, projectID string) (Root
 		}
 	}
 	if m.processes != nil {
-		rows := m.processes.ProjectProcessesUnderRoot(ctx, projectID, projectSessionIDs, "")
+		rows := m.processes.ProjectProcessesUnderRoot(ctx, projectID, projectSessionIDs, bgprocess.Folder{})
 		sessionCache := make(map[string]hydratedSessionMeta, len(rows))
 		for _, row := range rows {
 			if !row.Running {
@@ -502,7 +503,7 @@ func (m *Service) rootDependentsFor(ctx context.Context, projectID string, detac
 	}
 	if m.processes != nil {
 		sessionCache := make(map[string]hydratedSessionMeta)
-		for _, proc := range m.processes.ProjectProcessesUnderRoot(ctx, projectID, projectSessionIDs, detached.Path) {
+		for _, proc := range m.processes.ProjectProcessesUnderRoot(ctx, projectID, projectSessionIDs, bgprocess.Folder{RootID: detached.ID, Dir: detached.Path}) {
 			hydrated := m.hydrateProjectProcess(ctx, proc, projectRoots, sessionCache)
 			rootID := hydrated.RootID
 			if rootID == "" {

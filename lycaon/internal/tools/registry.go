@@ -686,6 +686,13 @@ func (c ToolContext) ActiveRootPath() string {
 	return ""
 }
 
+// FolderID names the attached folder that holds dir, or is empty. A place in a
+// worker's own copy lies in none.
+func (c ToolContext) FolderID(dir string) string {
+	root, _, _ := projectroot.MatchRoot(c.Source.Roots, dir)
+	return root.ID
+}
+
 // ToolHandler executes a registered tool.
 type ToolHandler func(ctx context.Context, args map[string]any, tctx ToolContext) (string, error)
 

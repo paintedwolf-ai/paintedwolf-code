@@ -48,7 +48,7 @@ func TestProgramCustodyKeepsRootIdentityOutsideSessionFolder(t *testing.T) {
 	}
 
 	for _, spelling := range []string{"@vendor/payload.tar", filepath.Join(other, "payload.tar")} {
-		urls, err := sessions.Evidence.ExternalCustodyForPaths(t.Context(), sess.ID, session, []string{spelling})
+		urls, err := sessions.Evidence.ExternalCustodyForPaths(t.Context(), evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: session}, []string{spelling})
 		testutil.FailErr(t, "custody lookup", err)
 		if len(urls.URLs) != 1 || urls.URLs[0] != url {
 			t.Fatalf("custody for %q = %v, want [%s]", spelling, urls.URLs, url)
@@ -56,7 +56,7 @@ func TestProgramCustodyKeepsRootIdentityOutsideSessionFolder(t *testing.T) {
 	}
 	// The same relative path in the session folder is a different file.
 	for _, spelling := range []string{"payload.tar", filepath.Join(session, "payload.tar")} {
-		urls, err := sessions.Evidence.ExternalCustodyForPaths(t.Context(), sess.ID, session, []string{spelling})
+		urls, err := sessions.Evidence.ExternalCustodyForPaths(t.Context(), evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: session}, []string{spelling})
 		testutil.FailErr(t, "session-folder custody lookup", err)
 		if len(urls.URLs) != 0 {
 			t.Fatalf("custody for %q = %v, want none", spelling, urls.URLs)
@@ -101,21 +101,26 @@ func TestSharedCustodyKeepsTheWorkersFolder(t *testing.T) {
 	chat, err := sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create chat", err)
 
-	_, err = sessions.Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{SessionID: chat.ID, ProjectDir: workerDir}, evidence.ProgramHTTPProvenance{
+	worker, err := sessions.Sessions.CreateChild(t.Context(), chat, api.SpawnChildRequest{AgentType: "implementer"})
+	testutil.FailErr(t, "create worker", err)
+	_, err = database.ExecContext(t.Context(), `UPDATE sessions SET workspace_root_id = 'vendor' WHERE id = ?`, worker.ID)
+	testutil.FailErr(t, "place worker", err)
+
+	_, err = sessions.Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{SessionID: chat.ID, WriterID: worker.ID, ProjectDir: workerDir}, evidence.ProgramHTTPProvenance{
 		ObservedURLs: []string{"https://downloads.example/payload.tar"},
 		CustodyPaths: []string{"payload.tar"},
 	})
 	testutil.FailErr(t, "share worker custody", err)
 
 	for _, tc := range []struct {
-		dir, path string
-		held      bool
+		session, dir, path string
+		held               bool
 	}{
-		{workerDir, "payload.tar", true},
-		{chatDir, "@vendor/payload.tar", true},
-		{chatDir, "payload.tar", false},
+		{worker.ID, workerDir, "payload.tar", true},
+		{chat.ID, chatDir, "@vendor/payload.tar", true},
+		{chat.ID, chatDir, "payload.tar", false},
 	} {
-		got, err := sessions.Evidence.ExternalCustodyForPaths(t.Context(), chat.ID, tc.dir, []string{tc.path})
+		got, err := sessions.Evidence.ExternalCustodyForPaths(t.Context(), evidence.ProgramProvenanceTarget{SessionID: tc.session, ChatSessionID: chat.ID, ProjectDir: tc.dir}, []string{tc.path})
 		testutil.FailErr(t, "custody lookup", err)
 		if got.Held != tc.held {
 			t.Fatalf("custody of %s seen from %s = %+v, want held %v", tc.path, filepath.Base(tc.dir), got, tc.held)

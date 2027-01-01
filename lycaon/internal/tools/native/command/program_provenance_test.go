@@ -33,7 +33,7 @@ func (f *fakeProvenanceStore) seed(sessionID, path string, urls ...string) {
 	f.custody[sessionID+"\x00"+path] = append([]string(nil), urls...)
 }
 
-func (f *fakeProvenanceStore) ExternalCustodyForPaths(_ context.Context, sessionID, _ string, paths []string) (evidence.ExternalContent, error) {
+func (f *fakeProvenanceStore) ExternalCustodyForPaths(_ context.Context, target evidence.ProgramProvenanceTarget, paths []string) (evidence.ExternalContent, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.lookupErr != nil {
@@ -41,7 +41,7 @@ func (f *fakeProvenanceStore) ExternalCustodyForPaths(_ context.Context, session
 	}
 	var urls []string
 	for _, p := range paths {
-		for _, u := range f.custody[sessionID+"\x00"+p] {
+		for _, u := range append(slices.Clone(f.custody[target.SessionID+"\x00"+p]), f.custody[target.ChatSessionID+"\x00"+p]...) {
 			if !slices.Contains(urls, u) {
 				urls = append(urls, u)
 			}

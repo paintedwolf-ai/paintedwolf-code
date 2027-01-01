@@ -121,11 +121,10 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 			handles = append(handles, bgprocess.RootProcess{
 				Handle:    proc.Handle,
 				SessionID: proc.SessionID,
-				Cwd:       proc.Cwd,
 			})
 		}
 		recordStop()
-		if err := m.processes.Lifecycle.StopUnderRoot(ctx, projectID, m.projectSessionIDs(ctx, projectID), detachedPath, handles, stopReason); err != nil {
+		if err := m.processes.Lifecycle.StopUnderRoot(ctx, projectID, m.projectSessionIDs(ctx, projectID), bgprocess.Folder{RootID: rootID, Dir: detachedPath}, handles, stopReason); err != nil {
 			stopErrs = append(stopErrs, err)
 		}
 	}

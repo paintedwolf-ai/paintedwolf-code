@@ -44,7 +44,7 @@ func (f *layeredWorkerFixture) damage(t *testing.T, jobID, column, value string)
 func TestConfirmedRemovalGivesUpUnreadableChanges(t *testing.T) {
 	for _, rootID := range []string{"", "root-id"} {
 		for column, value := range map[string]string{
-			"merge_status": "bogus", "completed_at": "not-a-time", "workspace_relpath": "../damaged",
+			"merge_status": "bogus", "created_at": "not-a-time", "completed_at": "not-a-time", "workspace_relpath": "../damaged",
 		} {
 			t.Run(rootID+"/"+column, func(t *testing.T) {
 				f := newLayeredWorkerFixture(t, nil)
@@ -69,6 +69,13 @@ func TestConfirmedRemovalGivesUpUnreadableChanges(t *testing.T) {
 					}
 					testutil.FailErr(t, "read dependents", err)
 					return deps
+				}
+				merge := newMergeServiceForFixture(t, f)
+				if _, err := merge.PromoteOverlay(t.Context(), "", job.ID, api.PromoteOverlayInput{}); err == nil {
+					t.Error("landed changes of a job that cannot be read")
+				}
+				if _, err := merge.RejectOverlay(t.Context(), "", job.ID, "discard"); err == nil {
+					t.Error("rejected changes of a job that cannot be read")
 				}
 				listed := list()
 				if len(listed.Overlays) != 1 || !listed.Overlays[0].Unreadable || listed.Overlays[0].Worker == "" {

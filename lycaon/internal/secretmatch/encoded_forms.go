@@ -11,13 +11,23 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// EncodedForms returns at most maxEncodedForms spellings. None is longer than
-// maxEncodedExpansion bytes per source byte plus base64Padding: escaping a
-// byte as \u00XX inside a further JSON string takes seven.
+// No spelling is longer than maxEncodedExpansion bytes per source byte plus
+// base64Padding: escaping a byte as \u00XX inside a further JSON string takes seven.
 const (
-	maxEncodedForms     = 28
 	maxEncodedExpansion = 7
 	base64Padding       = 4
+)
+
+var (
+	nestedSerializers = []func(string) string{jsonEscaped(true), jsonEscaped(false)}
+	serializers       = []func(string) string{
+		url.QueryEscape, url.PathEscape, jsonEscaped(true), jsonEscaped(false),
+		fileEscaped(`\u%04x`), fileEscaped(`\u%04X`), yamlDoubleQuoted, yamlSingleQuoted,
+	}
+	wholeValueEncodings = []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding}
+
+	// maxEncodedForms is the most spellings EncodedForms returns for one value.
+	maxEncodedForms = int64(len(serializers)*(1+len(nestedSerializers)) + len(wholeValueEncodings))
 )
 
 // EncodedForms lists the spellings a serializer gives value on its way into a
@@ -39,16 +49,15 @@ func EncodedForms(value string) []string {
 		seen[form] = struct{}{}
 		forms = append(forms, form)
 	}
-	nested := []func(string) string{jsonEscaped(true), jsonEscaped(false)}
-	for _, serialize := range []func(string) string{url.QueryEscape, url.PathEscape, jsonEscaped(true), jsonEscaped(false), fileEscaped(`\u%04x`), fileEscaped(`\u%04X`), yamlDoubleQuoted, yamlSingleQuoted} {
+	for _, serialize := range serializers {
 		encoded := serialize(value)
 		add(encoded)
-		for _, again := range nested {
+		for _, again := range nestedSerializers {
 			add(again(encoded))
 		}
 	}
 	raw := []byte(value)
-	for _, encoding := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+	for _, encoding := range wholeValueEncodings {
 		add(encoding.EncodeToString(raw))
 	}
 	return forms
