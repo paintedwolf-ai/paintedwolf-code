@@ -1,5 +1,5 @@
 id: coordinator
-description: Coordinator tools without worker dispatch, waiting, progress rows or mutating commands
+description: Coordinator tools without worker dispatch, progress rows or mutating commands
 command_effects: [read_only, external_exec, network_egress]
 record_write_operations:
   - landings.insert
@@ -16,7 +16,6 @@ record_write_operations:
   - workflow_proposals.insert
   - blueprint_plans.insert
 tools:
-  inspect_source: sticky
   restore_version: true
   web_search: sticky
   command: sticky

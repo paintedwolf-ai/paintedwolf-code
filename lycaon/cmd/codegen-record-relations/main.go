@@ -651,9 +651,9 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 			}
 			defaults = "map[string]any{" + strings.Join(defParts, ", ") + "}"
 		}
-		ops[i] = fmt.Sprintf("{ID: %q, Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Discriminator: %s, Settles: %q, Turn: %q, Service: %q, Effect: %q, Ask: %q, StableKey: %s, IDColumn: %q, KeyAtCommit: %t, Defaults: %s, HostDefaults: %s, PermanentRows: %t, ImmutableRows: %t, ReadBackStagedOnly: %t, OpensNewRound: %t, Facts: %s, Approval: %s, ReleasedTools: %s, ReleasedCalls: %s}",
+		ops[i] = fmt.Sprintf("{ID: %q, Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Discriminator: %s, Settles: %q, Turn: %q, Service: %q, Effect: %q, Ask: %q, StableKey: %s, IDColumn: %q, KeyAtCommit: %t, Defaults: %s, HostDefaults: %s, PermanentRows: %t, ImmutableRows: %t, ReadBackStagedOnly: %t, OpensNewRound: %t, Alone: %t, Facts: %s, Approval: %s, ReleasedTools: %s, ReleasedCalls: %s}",
 			op.ID, strings.Join(owners, ", "), strings.Join(forms, ", "), disc, op.Settles, op.Turn, op.Service, op.Effect, op.Ask,
-			strs(op.StableKey), op.IDColumn, op.KeyAtCommit, defaults, strs(op.HostDefaults), op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound, operationFacts(op.Facts),
+			strs(op.StableKey), op.IDColumn, op.KeyAtCommit, defaults, strs(op.HostDefaults), op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound, op.Alone, operationFacts(op.Facts),
 			fmt.Sprintf("RowApproval{Tier: %q, Title: %q, Text: %q, IfWrong: %q, Unjudged: %q}", op.Approval.Tier, op.Approval.Title, op.Approval.Text, op.Approval.IfWrong, op.Approval.Unjudged), strs(op.ReleasedTools), releasedCalls(op.ReleasedCalls))
 	}
 	notices := "nil"

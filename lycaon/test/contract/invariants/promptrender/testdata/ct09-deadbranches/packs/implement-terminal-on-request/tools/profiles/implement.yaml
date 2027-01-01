@@ -2,12 +2,11 @@ id: implement
 description: Implementer that edits without command and loads the terminal on request
 command_effects: [read_only, mutation, external_exec, network_egress]
 record_write_operations:
+  - notes.insert
   - deliveries.insert
   - shared_findings.insert
 tools:
   restore_version: sticky
-  pack_board: sticky
-  message_coordinator: sticky
   web_search: true
   fetch_url: true
   secret_generate: true

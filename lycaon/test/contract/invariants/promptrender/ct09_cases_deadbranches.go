@@ -17,13 +17,13 @@ var _ = hoststate.AddCustomizationCases(deadBranchCases()...)
 
 func deadBranchCases() []hoststate.CustomizationCase {
 	return []hoststate.CustomizationCase{
-		// Previews worker results and restores files, with read-only command
-		// and no dispatch: the worker-finished kick's inspect arm
-		// with worker_history, a surface card that may only edit, and a
-		// rootless orchestrate turn without task.
+		// Reads the changes of results and restores files, with read-only
+		// command and no dispatch: the worker-finished kick's inspect arm, a
+		// surface card that may only edit, and a rootless orchestrate turn
+		// that starts no worker.
 		ownCoordinatorProfile("coordinator-without-landing", pendingOverlaySeed(), investigateAllLoadedSeed(), rootlessOrchestrateSeed()),
-		// Previews without worker_history, restores or dispatch: the inspect
-		// arm without worker_history.
+		// Reads the changes of results without restores or dispatch: the
+		// inspect arm of a coordinator that changes nothing.
 		ownCoordinatorProfile("coordinator-preview-only", pendingOverlaySeed()),
 		// Restores files and dispatches without a mutating command: a
 		// surface card that may edit and dispatch without running commands.

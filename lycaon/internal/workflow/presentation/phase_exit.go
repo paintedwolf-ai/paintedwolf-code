@@ -1,9 +1,10 @@
 package presentation
 
 import (
-	"github.com/lycaon/lycaon/pkg/api"
 	"net/url"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/vocabulary"

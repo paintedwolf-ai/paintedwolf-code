@@ -3,6 +3,9 @@ description: Coordinator tools that run commands but deliver no file contents
 command_effects: [read_only, mutation, external_exec, network_egress]
 command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
 record_write_operations:
+  - workers.insert
+  - workers.stop
+  - instructions.insert
   - landings.insert
   - rejections.insert
   - shelvings.insert
@@ -23,12 +26,6 @@ record_write_operations:
   - workflow_proposals.insert
   - blueprint_plans.insert
 tools:
-  recall: sticky
-  pack_board: sticky
-  task: sticky
-  worker_cancel: sticky
-  instruct_worker: sticky
-  worker_history: sticky
   restore_version: true
   web_search: sticky
   fetch_url: sticky

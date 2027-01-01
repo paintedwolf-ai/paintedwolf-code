@@ -242,8 +242,10 @@ type toolBatchOutcome struct {
 	turnTools            []string
 	taskEnqueuedThisTurn int
 	breakToolLoop        bool
-	progress             batchProgressOutcome
-	planItemCompleted    bool
+	// parked means a wait of the last call holds the turn.
+	parked            bool
+	progress          batchProgressOutcome
+	planItemCompleted bool
 }
 
 func applyTurnStateToToolContext(
@@ -491,7 +493,6 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 		return true, err
 	}
 	result.turnTools = l.settleToolRow(ctx, sess, sessionID, out.toolName, out.operations, out.toolMsg.ToolResult, result.turnTools, st)
-	result.turnTools = append(result.turnTools, out.operations...)
 	if out.taskCommitted {
 		result.taskEnqueuedThisTurn++
 	}
@@ -499,7 +500,8 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 		*result, err = endBatch(out.endTurn)
 		return true, err
 	}
-	ends := out.breakToolLoop || loopwake.ParkedCompletionEndsCycle(out.completion) ||
+	result.parked = loopwake.ParkedCompletionEndsCycle(out.completion)
+	ends := out.breakToolLoop || result.parked ||
 		native.EndsTurn(out.toolMsg.ToolResult)
 	if !ends {
 		if ends, err = l.Control.hostHITLParked(ctx, sessionID, startHolds); err != nil {

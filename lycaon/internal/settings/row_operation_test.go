@@ -71,12 +71,20 @@ func TestRulesAndAnswersReachEveryRowOperation(t *testing.T) {
 					t.Errorf("%s under a rule for %s offers no answer for the chat: %+v", id, name, offers)
 					continue
 				}
+				covers := func(other hitl.ProposedAction) bool {
+					return other.Invocation.Tool == id || name != id && slices.Contains(other.Invocation.Row.ReleasedTools, name)
+				}
+				// Two operations can be the same act in words.
+				acts := map[string]bool{}
 				for _, other := range rows {
-					covered := other.Invocation.Tool == id || name != id && slices.Contains(other.Invocation.Row.ReleasedTools, name)
+					acts[other.Invocation.Row.Title] = acts[other.Invocation.Row.Title] || covers(other)
+				}
+				for _, other := range rows {
+					covered := covers(other)
 					if got := grantMatchesAction(offers[chat].Grant, other); got != covered {
 						t.Errorf("an answer about %s, asked by a rule for %s, holds for %s: %t", id, name, other.Invocation.Tool, got)
 					}
-					if named := strings.Contains(offers[chat].Coverage, other.Invocation.Row.Title); named != covered {
+					if named := strings.Contains(offers[chat].Coverage, other.Invocation.Row.Title); named != acts[other.Invocation.Row.Title] {
 						t.Errorf("the card for %s, asked by a rule for %s, names %q: %t in %q", id, name, other.Invocation.Row.Title, named, offers[chat].Coverage)
 					}
 				}

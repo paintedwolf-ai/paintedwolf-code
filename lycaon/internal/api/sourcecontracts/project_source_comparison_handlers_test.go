@@ -205,7 +205,7 @@ func TestSeedRewrittenReadmeResumesInventoryWithoutSyntheticDrift(t *testing.T) 
 	ledger := srv.Sources.Workspace.SourceLedger
 	roots := []sourceledger.RootSpec{{ID: p.Roots[0].ID, Path: p.Roots[0].Path}}
 	req := sourceledger.InventoryRequest{
-		ProjectID: p.ID, RootsGeneration: p.RootsGeneration, Roots: roots, Force: true, Wait: true,
+		ProjectID: p.ID, RootsGeneration: p.RootsGeneration, Roots: roots, Force: true,
 	}
 	// Pass 1 seeds tracking; Pass 2 reconciles tracked heads against disk.
 	// Both must succeed (inventory resumed) and record no synthetic drift.

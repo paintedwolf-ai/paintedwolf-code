@@ -98,7 +98,7 @@ func (f *ackFixture) seedWorkerResult(t *testing.T, rootSession, name, childSess
 }
 
 func unaccountedHandles(closure *progressclosure.Service, session string) []string {
-	items := closure.UnaccountedResults(session)
+	items := progresstest.Unaccounted(closure, session)
 	out := make([]string, len(items))
 	for i, item := range items {
 		out[i] = item.Handle
@@ -134,7 +134,7 @@ func TestUnsettledJobDoesNotAdvertiseAnAcknowledgementHandle(t *testing.T) {
 	if _, armed := f.closure.Baseline("session"); armed {
 		t.Fatal("unsettled job armed the progress gate")
 	}
-	if got := f.closure.UnaccountedResults("session"); len(got) != 0 {
+	if got := progresstest.Unaccounted(f.closure, "session"); len(got) != 0 {
 		t.Fatalf("unsettled job exposed result handles: %+v", got)
 	}
 }

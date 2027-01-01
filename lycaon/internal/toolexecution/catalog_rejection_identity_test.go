@@ -71,7 +71,7 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		{"page_open", policycode.BrowserEngineUnavailable},
 		{"render_view", policycode.RenderAssetDenied},
 		{"render_view", policycode.RenderMarkupForbidden},
-		{"wait", policycode.WaitProbeSecretUnsupported},
+		{"command", policycode.WaitProbeSecretUnsupported},
 	} {
 		t.Run(tc.code.String(), func(t *testing.T) {
 			gc := oar.NewGuardContext()

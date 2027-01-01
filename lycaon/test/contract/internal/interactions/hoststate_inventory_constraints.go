@@ -14,6 +14,7 @@ const (
 	srcRunnerTimings        = "internal/toolcontract:ProgramInlineWait and ProgramParkThreshold"
 	srcPlanFields           = "internal/conditions:PlanStubHeadings and PlanBlueprintField over the bundled plan fields"
 	srcStartLimits          = "internal/prompts/worker_start_limits.go reads them from the schema of a worker's start"
+	srcFindingLimits        = "internal/findings:SummaryMaxChars and BodyMaxBytes"
 	srcCadence              = "internal/prompts/reader_facts.go:fillCoordinatorReaderFacts sets visual_review_cadence on_request"
 	srcWorkerReadScope      = "config/packs/painted-wolf/*/tools/profiles: no worker profile sets read_scope"
 )
@@ -30,6 +31,8 @@ var readerFactConstraints = map[string]map[string]string{
 		"plan_stub_headings":                 srcPlanFields,
 		"runner_inline_wait_seconds":         srcRunnerTimings,
 		"runner_park_seconds":                srcRunnerTimings,
+		"finding_summary_characters":         srcFindingLimits,
+		"finding_body_bytes":                 srcFindingLimits,
 		"tool_profile":                       srcCoordinatorRole,
 		"visual_review_cadence":              srcCadence,
 		"visual_show_terminal_needs_request": srcTerminalOpenSticky,
@@ -49,6 +52,8 @@ var readerFactConstraints = map[string]map[string]string{
 		"read_scope_set":             srcWorkerReadScope,
 		"runner_inline_wait_seconds": srcRunnerTimings,
 		"runner_park_seconds":        srcRunnerTimings,
+		"finding_summary_characters": srcFindingLimits,
+		"finding_body_bytes":         srcFindingLimits,
 		"surface_card_label":         srcCoordinatorOnlyFacts,
 		"surface_card_rule":          srcCoordinatorOnlyFacts,
 		"surface_id":                 srcCoordinatorOnlyFacts,

@@ -543,15 +543,23 @@ func (t *table) Delete(oldRowid int64) error {
 	if !ok {
 		return fmt.Errorf("row %d not found in %s", oldRowid, t.rel.object.Name)
 	}
-	// If deleting a row inserted earlier in this same transaction, simply drop it.
+	// A deletion takes the place of what this transaction did to the row before:
+	// an inserted row was never there, and a changed one goes as it was saved.
 	mutations := t.m.staging.mutations
-	if index < len(mutations) && mutations[index].Op == recordrelations.RequestInsert {
-		t.m.staging.mutations = slices.Delete(mutations, index, index+1)
-		return nil
+	changed := index < len(mutations)
+	if changed {
+		if mutations[index].Op == recordrelations.RequestInsert {
+			t.m.staging.mutations = slices.Delete(mutations, index, index+1)
+			return nil
+		}
+		before = recordrelations.CloneRow(mutations[index].Before)
 	}
 	op, err := t.authorize(rel, recordrelations.WriteAttempt{Form: recordrelations.WriteFormDelete, Values: before, Before: before, TargetRow: before})
 	if err != nil {
 		return err
+	}
+	if changed {
+		t.m.staging.mutations = slices.Delete(mutations, index, index+1)
 	}
 	t.stage(oldRowid, op.Request(recordrelations.Name(t.rel.object.Name), recordrelations.WriteRequest{Op: recordrelations.RequestDelete, Before: before}), recordrelations.WriteFormDelete)
 	return nil

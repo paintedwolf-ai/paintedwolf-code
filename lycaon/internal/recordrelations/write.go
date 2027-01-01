@@ -298,6 +298,9 @@ type WriteOperation struct {
 	ImmutableRows      bool `yaml:"immutable_rows,omitempty"`
 	ReadBackStagedOnly bool `yaml:"read_back_staged_only,omitempty"`
 	OpensNewRound      bool `yaml:"opens_new_round,omitempty"`
+	// Alone keeps every other change out of the row's transaction: its effect
+	// lies outside the database, where a refusal of another row cannot undo it.
+	Alone bool `yaml:"alone,omitempty"`
 	// Facts are what rules of a workflow, a posture or a project can be about.
 	// Every operation states them, if only as an empty list.
 	Facts []OperationFact `yaml:"facts"`

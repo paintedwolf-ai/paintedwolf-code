@@ -32,7 +32,7 @@ Gate rules are reviewed source artifacts, not runtime downloads. Each vendored r
 
 ## Scanner execution
 
-The runner confines each scanner to its declared root, environment, and egress, bounds its output, runs it below normal priority under shared CPU admission, and cancels only the process tree it launched. A soft runtime limit records `long_running` while the scan continues; only a positive hard limit stops it, and the bundled catalog sets none, so repository size never decides whether a scan can finish. The policy is captured on the run, so later catalog edits cannot reinterpret it. Cancellation, supersession, timeout, failure, and completion are distinct terminal outcomes, and none of the first four reports a clean scan.
+The runner confines each scanner to its declared root, environment, and egress, bounds its output, runs it below normal priority under shared CPU admission, and cancels only the process tree it launched. A soft runtime limit records `long_running` while the scan continues; only a positive hard limit stops it, and the bundled catalog sets none, so repository size never decides whether a scan can finish. One file has its own time budget (`file_timeout_ms` in [`runner.yaml`](../lycaon/config/runtime/scanners/runner.yaml)): a file over it is named as unscanned and the scan goes on with the others. The policy is captured on the run, so later catalog edits cannot reinterpret it. Cancellation, supersession, timeout, failure, and completion are distinct terminal outcomes, and none of the first four reports a clean scan.
 
 ## Output normalization
 
