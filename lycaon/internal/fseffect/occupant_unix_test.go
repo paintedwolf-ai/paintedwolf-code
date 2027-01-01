@@ -159,3 +159,43 @@ func TestTheLastSaveIsPutBack(t *testing.T) {
 		})
 	}
 }
+
+// When a return to the name ends in an error, a version that only the staged
+// name holds is kept, and another copy of the host's own content is not.
+func TestOnlyAnotherProgramsVersionIsKeptAside(t *testing.T) {
+	t.Parallel()
+	failed := errors.New("the disk failed")
+	for _, beside := range []string{"", "ours", "theirs"} {
+		for _, atName := range []string{"", "ours", "last"} {
+			t.Run(beside+" beside "+atName, func(t *testing.T) {
+				t.Parallel()
+				folder := t.TempDir()
+				ours := filepath.Join(folder, "ours")
+				savedInPlace(t, ours, "ours")
+				for name, holds := range map[string]string{"staged": beside, "document.txt": atName} {
+					switch path := filepath.Join(folder, name); holds {
+					case "":
+					case "ours":
+						testutil.FailErr(t, "link our content", os.Link(ours, path))
+					default:
+						savedInPlace(t, path, holds)
+					}
+				}
+				root, err := os.OpenRoot(folder)
+				testutil.FailErr(t, "open folder", err)
+				defer func() { _ = root.Close() }()
+				testutil.FailErr(t, "look", withHeldChild(root, "document.txt", func(parent *openedParent) error {
+					stamp, err := stampAt(parent.fd, "ours")
+					if err != nil {
+						return err
+					}
+					err = keptAside(parent, "staged", stamp, failed)
+					if !errors.Is(err, failed) || errors.Is(err, errKeptAside) != (beside == "theirs") {
+						t.Errorf("error = %v", err)
+					}
+					return nil
+				}))
+			})
+		}
+	}
+}

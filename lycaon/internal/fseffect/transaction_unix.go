@@ -211,7 +211,9 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 			}
 		}
 		if err := commitStagedFile(parent, tmpName, req, result, inject); err != nil {
-			keptAside = errors.Is(err, errKeptAside)
+			if keptAside = errors.Is(err, errKeptAside); keptAside {
+				result.Publication = PublicationUnknown
+			}
 			return result, err
 		}
 		committed = true

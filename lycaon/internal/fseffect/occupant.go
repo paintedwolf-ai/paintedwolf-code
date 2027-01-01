@@ -20,6 +20,7 @@ type Occupant struct {
 var (
 	// errStagedGone ends a publication whose staged entry another save replaced.
 	errStagedGone = errors.New("the prepared file was replaced before it was published")
-	// errKeptAside reports another program's entry that stays at the staged name.
-	errKeptAside = errors.New("a newer version is kept beside the file")
+	// errKeptAside reports an entry that stays at the staged name because the
+	// host could neither return it nor tell that it is only a copy of its own.
+	errKeptAside = errors.New("another program saved the file while it was being replaced, and both versions were kept")
 )

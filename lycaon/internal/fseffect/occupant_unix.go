@@ -53,7 +53,7 @@ func RemoveChild(dir *os.Root, aside, name string, was Occupant) error {
 			// Saved once more meanwhile, which supersedes the one set aside.
 			return errors.Join(ErrPredicateChanged, unix.Unlinkat(parent.fd, aside, 0))
 		} else if back != nil {
-			return fmt.Errorf("%w: %s is %s: %w", errKeptAside, name, aside, back)
+			return keptAside(parent, aside, "", back)
 		}
 		return errors.Join(ErrPredicateChanged, err)
 	})
@@ -170,9 +170,7 @@ func renameOver(parent *openedParent, staged string) (bool, error) {
 // lies. Each exchange shows what lay at the name. If that is not what was put
 // there last, the program saved again, and its latest save stays there.
 func putBack(parent *openedParent, staged string, ours string) error {
-	keep := func(err error) error {
-		return fmt.Errorf("%w: %s is %s: %w", errKeptAside, parent.name, staged, err)
-	}
+	keep := func(err error) error { return keptAside(parent, staged, ours, err) }
 	atName := ours
 	for {
 		newer, err := stampAt(parent.fd, staged)
@@ -201,6 +199,27 @@ func putBack(parent *openedParent, staged string, ours string) error {
 		}
 		atName = newer
 	}
+}
+
+// keptAside says what the two names hold after cause ended a return to the name.
+// ours is the stamp of the host's own new content, or "" where there is none. A
+// staged name that holds only that again is no loss, and the caller clears it.
+func keptAside(parent *openedParent, staged, ours string, cause error) error {
+	beside, err := stampAt(parent.fd, staged)
+	if errors.Is(err, unix.ENOENT) || err == nil && beside == ours {
+		return errors.Join(ErrPredicateChanged, cause)
+	}
+	atName, nameErr := stampAt(parent.fd, parent.name)
+	state := fmt.Sprintf("%s and %s hold different versions", parent.name, staged)
+	switch {
+	case err != nil || nameErr != nil && !errors.Is(nameErr, unix.ENOENT):
+		state = fmt.Sprintf("it is not known which version is %s and which is %s", parent.name, staged)
+	case nameErr != nil:
+		state = fmt.Sprintf("%s is gone, and its newer version is %s", parent.name, staged)
+	case atName == ours:
+		state = fmt.Sprintf("%s holds the new content, and the version the other program saved is %s", parent.name, staged)
+	}
+	return fmt.Errorf("%w: %s: %w", errKeptAside, state, cause)
 }
 
 // occupantAt looks at name without following a link.

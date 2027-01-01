@@ -12,7 +12,7 @@ import (
 
 var writeDoor = []invariants.Invariant{{
 	Name:    "durable-writes-go-through-one-door",
-	Claim:   "Durable writes go through internal/fseffect, which stages a whole replacement, commits it atomically, and leaves a newer file that another program saved meanwhile. No other code renames over a file.",
+	Claim:   "Durable writes go through internal/fseffect, which stages a whole replacement, commits it atomically, and leaves a newer file that another program saved meanwhile. No new code may rename over a file: the exemptions name every place that does and what its rename can replace.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/fseffect")},
 	Exempt:  doorExemptions,
 	Check: func(r *invariants.Run) {
@@ -165,20 +165,20 @@ var doorExemptions = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/sourceblob/store.go", Reason: "stream-then-name: the object's destination is its digest"},
 
 	// The door's replacing rename and its equals below the os package.
-	{Call: "check", Finding: "violation", Key: "internal/modelstore/revisions.go", Reason: "directory promotion of a complete model revision"},
-	{Call: "check", Finding: "violation", Key: "internal/modelstore/partial.go", Reason: "names a verified download by its digest"},
-	{Call: "check", Finding: "violation", Key: "internal/modelstore/artifacts.go", Reason: "names a verified artifact by its digest"},
+	{Call: "check", Finding: "violation", Key: "internal/modelstore/revisions.go", Reason: "promotes a complete model revision whole in the host's model store, where nobody edits"},
+	{Call: "check", Finding: "violation", Key: "internal/modelstore/partial.go", Reason: "names a verified download by its digest, so what it replaces has the same content or is damaged"},
+	{Call: "check", Finding: "violation", Key: "internal/modelstore/artifacts.go", Reason: "names a verified artifact by its digest, so what it replaces has the same content or is damaged"},
 	{Call: "check", Finding: "violation", Key: "internal/projectremoval/managed_files.go", Reason: "moves a managed folder that carries its removal marker aside to remove it"},
-	{Call: "check", Finding: "violation", Key: "internal/confine/linuxsandbox/perform_calls_linux.go", Reason: "performs the rename a confined program asked for"},
-	{Call: "check", Finding: "violation", Key: "internal/pythonruntime/native_wasi_host_fs.go", Reason: "performs the rename a Python program asked for"},
-	{Call: "check", Finding: "violation", Key: "internal/pythonruntime/temp_fs.go", Reason: "performs the rename a Python program asked for in its temporary files"},
-	{Call: "check", Finding: "violation", Key: "internal/pythonruntime/image_stage.go", Reason: "directory promotion of a runtime image with backup and rollback"},
-	{Call: "check", Finding: "violation", Key: "internal/blobstore/blobstore.go", Reason: "commits a digest-verified blob in the store that owns the name"},
-	{Call: "check", Finding: "violation", Key: "internal/scan/drivers/bundled/opengrep_runtime.go", Reason: "directory promotion of a prepared runtime in its own cache"},
-	{Call: "check", Finding: "violation", Key: "internal/layeredfs/checkpoint/store.go", Reason: "publishes and retires checkpoints by digest or ID in the store that owns the names"},
-	{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/private_repo.go", Reason: "rewrites the object lookup of a worker's private repository, which only the view writes"},
-	{Call: "check", Finding: "violation", Key: "internal/backup/apply_publication.go", Reason: "installs restored files while the recovery transaction holds the originals"},
-	{Call: "check", Finding: "violation", Key: "internal/backup/upgrade_recovery.go", Reason: "publishes a recovery snapshot under its new random name"},
+	{Call: "check", Finding: "violation", Key: "internal/confine/linuxsandbox/perform_calls_linux.go", Reason: "a confined program's own rename in a project: it replaces what lies there because the program asked, as outside the sandbox, and the kernel gives that program the answer"},
+	{Call: "check", Finding: "violation", Key: "internal/pythonruntime/native_wasi_host_fs.go", Reason: "a Python program's own rename in a project: it replaces what lies there because the program asked, as any Python does"},
+	{Call: "check", Finding: "violation", Key: "internal/pythonruntime/temp_fs.go", Reason: "a Python program's own rename among its temporary files, which hold nothing of a person's"},
+	{Call: "check", Finding: "violation", Key: "internal/pythonruntime/image_stage.go", Reason: "promotes a runtime image whole in the host's own store, with backup and rollback"},
+	{Call: "check", Finding: "violation", Key: "internal/blobstore/blobstore.go", Reason: "names a verified blob by its digest, so what it replaces has the same content or is damaged"},
+	{Call: "check", Finding: "violation", Key: "internal/scan/drivers/bundled/opengrep_runtime.go", Reason: "promotes a prepared runtime whole in the host's own cache, where nobody edits"},
+	{Call: "check", Finding: "violation", Key: "internal/layeredfs/checkpoint/store.go", Reason: "names blobs by digest and manifests by checkpoint ID inside the checkpoint store; project files are landed elsewhere, through the door"},
+	{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/private_repo.go", Reason: "rewrites the object lookup of a worker's private repository, which only the host writes"},
+	{Call: "check", Finding: "violation", Key: "internal/backup/apply_publication.go", Reason: "installs the backup a person chose into the host's own folder at startup, over files the recovery snapshot already holds"},
+	{Call: "check", Finding: "violation", Key: "internal/backup/upgrade_recovery.go", Reason: "gives a recovery snapshot a new random name, which replaces nothing"},
 
 	// Directory transactions promote and roll back whole trees.
 	{Call: "check", Finding: "violation", Key: "cmd/codegen-detection-packs/structured_cloud.go:generateStructuredCloudPacksWithCatalog:rename", Reason: "whole-directory exchange with backup and rollback of the replaced generated pack tree"},
