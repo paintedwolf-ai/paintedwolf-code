@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 8068cd68d5192e5f7d3b63c22bcf5a12b8c426baceb5cd50e1406c04ce0627ae
+DDL SHA-256 a6dea21a54a77330ae3d10c0b6d6c50d5e68a51f60f06bac137eeab9aa9623d4
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -491,6 +491,18 @@ CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, ag
 CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq INTEGER, agent_type TEXT, scope_mode TEXT CHECK(scope_mode IN ('read', 'write')), from_actor TEXT, text TEXT, settled INTEGER, changed INTEGER, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT /* JSON array of answered seq, NULL for none; answers 4: EXISTS (SELECT 1 FROM json_each(reply_to) WHERE value=4) */, reply_state TEXT CHECK(reply_state IN ('waiting', 'answered', 'ended')), unread INTEGER, read_at TEXT, read_state TEXT CHECK(read_state IN ('read', 'unread', 'blocked')), opened_round INTEGER, started_by TEXT CHECK(started_by IN ('dispatch', 'instruction', 'continuation')), next_round INTEGER, next_refused TEXT CHECK(next_refused IN ('spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'coordination_profile_required', 'instructions_unreadable')), result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
 ```
 
+## records.notes
+
+```sql
+CREATE TABLE notes(note_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, seq INTEGER, round INTEGER, text TEXT NOT NULL, needs_reply INTEGER NOT NULL CHECK(needs_reply IN (0,1)), reply_to TEXT /* JSON array of the numbers it answers */, created_at TEXT);
+```
+
+## records.instructions
+
+```sql
+CREATE TABLE instructions(instruction_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, text TEXT NOT NULL, goal TEXT /* a new standing goal, only when the goal changes */, agent_type TEXT /* another agent for the next round */, seq INTEGER, outcome TEXT CHECK(outcome IN ('started','queued')), round INTEGER, job_id TEXT, created_at TEXT);
+```
+
 ## records.worker_reports
 
 ```sql
@@ -590,7 +602,7 @@ CREATE TABLE command_results(rerun_key TEXT NOT NULL PRIMARY KEY, command TEXT N
 ## records.endpoint_readiness
 
 ```sql
-CREATE TABLE endpoint_readiness(target TEXT NOT NULL, protocol TEXT NOT NULL, method TEXT NOT NULL, probe_generation TEXT NOT NULL, ready INTEGER NOT NULL, status INTEGER, observed_at TEXT, PRIMARY KEY(target,protocol,method,probe_generation));
+CREATE TABLE endpoint_readiness(target TEXT NOT NULL /* an http or https URL, or HOST:PORT on this machine; it is asked only while a wait or subscribe names it with = */, protocol TEXT NOT NULL /* http or tcp */, method TEXT NOT NULL /* GET or HEAD, GET unless the query names one; empty for tcp */, probe_generation TEXT NOT NULL, ready INTEGER NOT NULL /* 1 when a connection was accepted, and for http when status is 200 to 399 */, status INTEGER, observed_at TEXT, PRIMARY KEY(target,protocol,method,probe_generation));
 ```
 
 ## records.coverage
@@ -705,4 +717,10 @@ CREATE TABLE elapsed(ms INTEGER NOT NULL);
 
 ```sql
 CREATE TABLE calendar(seq INTEGER NOT NULL, epoch TEXT NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, weekday TEXT NOT NULL, is_weekday INTEGER NOT NULL, at TEXT NOT NULL, zone TEXT NOT NULL);
+```
+
+## records.standing_watches
+
+```sql
+CREATE TABLE standing_watches(watch_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, prompt TEXT NOT NULL /* what each run is asked to do */, conditions TEXT NOT NULL /* a JSON array of {"kind":"timer"} with at, delay_ms or calendar {days,times} and time_zone; {"kind":"git_ref"} with root and ref; {"kind":"file_change"} with root and path or glob */, replaces TEXT, state TEXT NOT NULL /* proposed or dismissed for what this chat proposed; enabled, paused, disabled or completed for what the person keeps */, state_reason TEXT, last_outcome TEXT, created_at TEXT NOT NULL, ended_at TEXT);
 ```

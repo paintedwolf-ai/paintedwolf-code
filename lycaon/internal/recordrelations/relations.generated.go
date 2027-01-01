@@ -73,6 +73,7 @@ const (
 	SourceDiff             Name = "source_diff"
 	SourceFiles            Name = "source_files"
 	SourceLines            Name = "source_lines"
+	StandingWatches        Name = "standing_watches"
 	SystemInfo             Name = "system_info"
 	Tasks                  Name = "tasks"
 	VerificationDetails    Name = "verification_details"
@@ -170,6 +171,7 @@ var queryTables = []QueryTable{
 	{Name: "source_diff", Database: "root"},
 	{Name: "source_files", Database: "root"},
 	{Name: "source_lines", Database: "root"},
+	{Name: "standing_watches", Database: "records"},
 	{Name: "system_info", Database: "records"},
 	{Name: "tasks", Database: "records"},
 	{Name: "unresolved_calls", Database: "root"},
@@ -248,6 +250,7 @@ var compiled = []Relation{
 	{Name: SourceDiff, Database: "root", Kind: "root", FurtherKinds: nil, Owner: "source_ledger", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "provenance", Identity: []string{"path", "base_version_id", "head_version_id", "hunk"}, Content: []string{"text"}}, Untrusted: nil, Persistable: true, Completeness: "ledger_window", Subject: "", Requires: []Require{{Column: "path", From: Source{Relation: "source_changes", Column: "path", Order: "seq"}}, {Column: "base_version_id", From: Source{Relation: "source_changes", Column: "parent_version_id", Order: "seq"}}, {Column: "head_version_id", From: Source{Relation: "source_changes", Column: "version_id", Order: "seq"}}}, Disambiguates: nil, ReadsFrom: "", Presentation: Presentation{Tool: "source_history", Noun: "", Total: nil}, Columns: []string{"hunk", "old_line", "new_line", "op", "actor", "text"}, Arguments: []string{"path", "base_version_id", "head_version_id"}, Write: nil},
 	{Name: SourceFiles, Database: "root", Kind: "root", FurtherKinds: nil, Owner: "source_ledger", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "ledger_window", Subject: "", Requires: nil, Disambiguates: nil, ReadsFrom: "", Presentation: Presentation{Tool: "source_history", Noun: "", Total: nil}, Columns: []string{"root_id", "path", "branch", "current_version_id", "head_version_id", "baseline_version_id", "tip_state", "tip_sha256_12", "head_path", "baseline_path", "last_actor", "change_count", "unrecorded", "settled"}, Arguments: nil, Write: nil},
 	{Name: SourceLines, Database: "root", Kind: "root", FurtherKinds: nil, Owner: "source_ledger", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "provenance", Identity: []string{"root_id", "path", "start_line"}, Content: []string{"actor"}}, Untrusted: nil, Persistable: true, Completeness: "ledger_window", Subject: "", Requires: nil, Disambiguates: nil, ReadsFrom: "", Presentation: Presentation{Tool: "source_history", Noun: "", Total: nil}, Columns: []string{"root_id", "path", "start_line", "end_line", "actor", "detail", "turn", "at"}, Arguments: nil, Write: nil},
+	{Name: StandingWatches, Database: "records", Kind: "coordination", FurtherKinds: nil, Owner: "watches", ExecutionCapability: "", RequiresTool: "", WorkerRows: "none", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"name", "prompt", "conditions"}, Persistable: false, Completeness: "retained_body", Subject: "standing watches", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"watch_id", "name", "prompt", "conditions", "replaces", "state", "state_reason", "last_outcome", "created_at", "ended_at"}, Arguments: nil, Write: &WriteSpec{Columns: map[string]WriteColumnSpec{"conditions": {Authority: "agent", Shape: "json"}, "created_at": {Authority: "host", Shape: ""}, "ended_at": {Authority: "host", Shape: ""}, "last_outcome": {Authority: "host", Shape: ""}, "name": {Authority: "agent", Shape: "text"}, "prompt": {Authority: "agent", Shape: "text"}, "replaces": {Authority: "agent", Shape: "text", References: &ColumnReference{Relation: "standing_watches", Column: "watch_id"}}, "state": {Authority: "host", Shape: ""}, "state_reason": {Authority: "host", Shape: ""}, "watch_id": {Authority: "host", Shape: ""}}, OwnRows: false, JobColumn: "", OutcomeNotices: map[string]string{"overlaps": "proposed; the person already has {other} on one of these conditions"}, Operations: []WriteOperation{{ID: "standing_watches.propose", Owner: []WriteOwnerRule{{Role: "coordinator_session", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "insert", Columns: nil}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/watch.(*ProposalRows).Apply", Effect: "host_state", Ask: "", StableKey: []string{"watch_id"}, IDColumn: "", KeyAtCommit: true, Defaults: nil, HostDefaults: nil, PermanentRows: true, ImmutableRows: false, ReadBackStagedOnly: false, OpensNewRound: false, Approval: RowApproval{Tier: "", Title: "", Text: "", IfWrong: "", Unjudged: "nothing is watched until the person confirms the proposal"}, ReleasedTools: nil, ReleasedCalls: nil}}}},
 	{Name: SystemInfo, Database: "records", Kind: "sandbox", FurtherKinds: nil, Owner: "processes", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "host_snapshot", Subject: "system", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"os", "arch", "os_version", "cpu_count", "memory_bytes"}, Arguments: nil, Write: nil},
 	{Name: Tasks, Database: "records", Kind: "session", FurtherKinds: []Kind{"coordination"}, Owner: "sessions", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "tasks", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"id", "kind", "state", "sub_state", "outcome", "result_ref", "accounted", "carries_on", "started_seq", "settled_seq", "running_ms"}, Arguments: nil, Write: nil, Watch: &Watch{Kind: "state", RevisionInputs: []WatchRevisionInput{{Store: "clock", Table: "", Contract: "clock", ClockColumn: "running_ms", Generated: false}}, RevisionScope: "session", Keys: []WatchKey{{Columns: []string{"id"}, Stability: "stable", Disclosure: "retained"}}, Kinds: []WatchKindEntry{{Kind: "worker", RevisionInputs: []WatchRevisionInput{{Store: "main", Table: "worker_jobs", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_rounds", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "workers", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_results", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_result_dispositions", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "landed_changes", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "event_log_state", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "event_log_visibility_epochs", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "task_visible_watermarks", Contract: "transactional", ClockColumn: "", Generated: false}}, InapplicableColumns: nil}, {Kind: "scan", RevisionInputs: []WatchRevisionInput{{Store: "main", Table: "code_scans", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "session_scan_bindings", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "task_event_watermarks", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "event_log_state", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "event_log_visibility_epochs", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "task_visible_watermarks", Contract: "transactional", ClockColumn: "", Generated: false}}, InapplicableColumns: []string{"accounted"}}}}},
 	{Name: VerificationDetails, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "progress", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"observed", "note"}, Persistable: false, Completeness: "delivery_only", Subject: "", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"id", "check_id", "tool_call_id", "disposition", "exit_status", "receipt_id", "method", "executed", "observed", "count", "decision", "reason", "refusal_code", "note", "same_content"}, Arguments: nil, Write: nil},
@@ -1541,6 +1544,27 @@ func (r SourceLinesRow) values() []any {
 }
 func (r SourceLinesRow) isUntrusted() bool { return false }
 
+// StandingWatchesRow is one row of standing_watches.
+type StandingWatchesRow struct {
+	WatchId     string
+	Name        string
+	Prompt      string
+	Conditions  string
+	Replaces    *string
+	State       string
+	StateReason *string
+	LastOutcome *string
+	CreatedAt   string
+	EndedAt     *string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
+}
+
+func (r StandingWatchesRow) values() []any {
+	return []any{r.WatchId, r.Name, r.Prompt, r.Conditions, text(r.Replaces), r.State, text(r.StateReason), text(r.LastOutcome), r.CreatedAt, text(r.EndedAt)}
+}
+func (r StandingWatchesRow) isUntrusted() bool { return r.RowUntrusted }
+
 // SystemInfoRow is one row of system_info.
 type SystemInfoRow struct {
 	Os          string
@@ -1935,6 +1959,7 @@ type Readers struct {
 	SourceDiff             func(context.Context, Request) ([]SourceDiffRow, []Incomplete, error)
 	SourceFiles            func(context.Context, Request) ([]SourceFilesRow, []Incomplete, error)
 	SourceLines            func(context.Context, Request) ([]SourceLinesRow, []Incomplete, error)
+	StandingWatches        func(context.Context, Request) ([]StandingWatchesRow, []Incomplete, error)
 	SystemInfo             func(context.Context, Request) ([]SystemInfoRow, []Incomplete, error)
 	Tasks                  func(context.Context, Request) ([]TasksRow, []Incomplete, error)
 	VerificationDetails    func(context.Context, Request) ([]VerificationDetailsRow, []Incomplete, error)
@@ -2070,6 +2095,8 @@ func (r *Readers) reader(name Name) reader {
 		return adapt(SourceFiles, r.SourceFiles)
 	case SourceLines:
 		return adapt(SourceLines, r.SourceLines)
+	case StandingWatches:
+		return adapt(StandingWatches, r.StandingWatches)
 	case SystemInfo:
 		return adapt(SystemInfo, r.SystemInfo)
 	case Tasks:
