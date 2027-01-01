@@ -100,7 +100,7 @@ func TestCoordinatorSurfacesWatchPlacementAndPromotionMatrix(t *testing.T) {
 			testutil.FailErr(t, "list tools", err)
 			compiled := loop.Context.compileRuntimeToolPlan(listCtx, newOfferSelection(), basePlan, api.CoordinatorRunContext{}, all, nil, tools.MCPToolPlan{}, basePlan.Immediate("request_tools"), sess)
 			compiled = filterToolPlanForRootCount(compiled, rootCount)
-			offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), compiled, surfaceID, all, nil, nil, nil)
+			offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), compiled, surfaceID, all, nil, nil)
 
 			hasTool := func(name string) bool {
 				return slices.ContainsFunc(offered, func(m tools.ToolMeta) bool { return m.Name == name })
@@ -153,7 +153,7 @@ func TestCoordinatorSurfacesWatchPlacementAndPromotionMatrix(t *testing.T) {
 	all, err := policyEngine.ListForPrompt(toolpolicy.WithCoordinatorSurface(t.Context(), "implement_investigate"), sess, prompts.CoordinatorProfileID)
 	testutil.FailErr(t, "list tools", err)
 	compiled := filterToolPlanForRootCount(loop.Context.compileRuntimeToolPlan(t.Context(), newOfferSelection(), basePlan, api.CoordinatorRunContext{}, all, nil, tools.MCPToolPlan{}, true, sess), 0)
-	offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), compiled, "implement_investigate", all, nil, nil, nil)
+	offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), compiled, "implement_investigate", all, nil, nil)
 
 	var watchMeta *tools.ToolMeta
 	hasControl := false

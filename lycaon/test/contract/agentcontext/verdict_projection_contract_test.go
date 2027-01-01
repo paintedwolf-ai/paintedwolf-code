@@ -2,14 +2,11 @@ package contract
 
 import (
 	"maps"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolschema"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
@@ -48,30 +45,26 @@ func TestVerdictProjectionMatchesCatalogAdmission(t *testing.T) {
 	}
 }
 
-// catalogVerdictCall loads the shipped submit_verdict call schema that review
-// phases compose their accepted call from.
-func catalogVerdictCall(t *testing.T) map[string]any {
+// phaseVerdict composes the verdict that a shipped review phase accepts.
+func phaseVerdict(t *testing.T, manifest workflowdef.Manifest, phase workflowdef.PhaseDef) map[string]any {
 	t.Helper()
-	cfg, err := toolschema.LoadSchemaDir(filepath.Join(configlayout.FindModuleRoot(), "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
-	contractcheck.FailErr(t, "load tool schemas", err)
-	meta, ok := cfg.ToolMeta("submit_verdict")
-	if !ok {
-		t.Fatal("submit_verdict schema missing")
-	}
-	return meta.ArgsSchema
+	catalog, err := verdictcall.Shipped()
+	contractcheck.FailErr(t, "load verdict members", err)
+	verdict, err := catalog.Compose(*phase.ReviewLoop, manifest.ReportBrief())
+	contractcheck.FailErr(t, "compose the verdict of "+manifest.ID+" "+phase.ID, err)
+	return verdict
 }
 
-// assertVerdictProjection holds the prompt outline, the offered call schema,
-// and admission to one phase declaration.
+// assertVerdictProjection holds the prompt outline, the composed verdict, and
+// admission to one phase declaration.
 func assertVerdictProjection(t *testing.T, manifest workflowdef.Manifest, phase workflowdef.PhaseDef) {
 	t.Helper()
 	def := *phase.ReviewLoop
 	def.VerdictSchema = maps.Clone(def.VerdictSchema)
 	phase.ReviewLoop = &def
-	catalog := catalogVerdictCall(t)
 	project := func() *inject.PhaseExitView {
 		view := workflowpresentation.ProjectPhaseExit(manifest, phase, nil, nil).InjectView()
-		contractcheck.FailErr(t, "attach verdict call", verdictcall.Attach(view, catalog, *phase.ReviewLoop, manifest.ReportBrief()))
+		verdictcall.Attach(view, phaseVerdict(t, manifest, phase))
 		return view
 	}
 	exit := project()
@@ -81,8 +74,8 @@ func assertVerdictProjection(t *testing.T, manifest workflowdef.Manifest, phase 
 		return inject.ActiveWorkflowInjectToMap(data, nil, nil)["phase_exit"].(map[string]any)["verdict_outline"].(string)
 	}
 	raw := projectedOutline()
-	offered := tools.ProjectProviderToolMeta(tools.ToolMeta{Name: "submit_verdict", ArgsSchema: exit.SubmitVerdictArgsSchema}).ArgsSchema
-	if raw != verdictcall.Outline(exit.SubmitVerdictArgsSchema) {
+	offered := map[string]any{"type": "object", "properties": map[string]any{"verdict": phaseVerdict(t, manifest, phase)}, "required": []any{"verdict"}}
+	if raw != verdictcall.Outline(phaseVerdict(t, manifest, phase)) {
 		t.Fatalf("projected outline = %q, want the offered schema's outline", raw)
 	}
 	schema := phase.ReviewLoop.VerdictSchema
