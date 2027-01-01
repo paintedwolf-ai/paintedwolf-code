@@ -62,7 +62,7 @@ func (d *ResultDecisionRows) Prepare(ctx context.Context, c recordcommits.Commit
 		}
 		_, unlock, err := d.Results.Result(ctx, sessionCoordinator(c.SessionID), request.ResultID, decisionOperation(r.Relation))
 		if err != nil {
-			return nil, rowRefusal(r, ToolRejectFromError(r.Operation, "", "", err, request.ResultID))
+			return nil, rowRefusal(r, ToolRejectFromError(string(r.Relation), "", "", err, request.ResultID))
 		}
 		unlock()
 		if out[i], err = json.Marshal(request); err != nil {

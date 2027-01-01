@@ -1,4 +1,6 @@
 steps:
-  - tool: "update_progress"
-    say: 'Account for the settled result handle in progress with {% if load %}{{ load }}, then {% endif %}{{ call }} (`acknowledge_results`).'
+  - record: "result_acknowledgements"
+    set: {task_id: "{{ paintedwolf.overlay_id }}"}
+    complete: true
+    say: "Once you have reviewed the result, say so with {% if load %}{{ load }}, then {% endif %}{{ call }}."
     otherwise: "There is nothing to shelve for this result."

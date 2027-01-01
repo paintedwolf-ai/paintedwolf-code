@@ -22,10 +22,8 @@ import (
 	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
-	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recall"
-	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
@@ -46,7 +44,6 @@ import (
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
@@ -59,7 +56,6 @@ import (
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	workflowstatetools "github.com/lycaon/lycaon/internal/workflow/statetools"
-	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/workflowfixture"
 )
@@ -71,7 +67,7 @@ func contractRegistryStore(t *testing.T) *db.Store {
 	return sqlDB
 }
 
-func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *db.Store, queue *worker.SQLQueue, tasks *worker.TaskReads) {
+func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *db.Store) {
 	t.Helper()
 	repositories := store.NewSQL(sqlDB)
 	workflowMgr := workflow.NewManager(workflowpersistence.New(sqlDB), repositories, contractcheck.CatalogRegistry(t), nil)
@@ -157,8 +153,7 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 	contractcheck.FailErr(t, "toolhost.NewRuntime failed", err)
 	applyStockToolSchemas(t, rt)
 	sqlDB := contractRegistryStore(t)
-	queue, tasks := workertest.OnDatabase(t, sqlDB, 2)
-	registerCatalogToolsOnto(t, rt.Registry, sqlDB, queue, tasks)
+	registerCatalogToolsOnto(t, rt.Registry, sqlDB)
 	scanStore := scan.NewSQLStore(sqlDB)
 	coord := scantest.Coordinator(t, scanStore, nil)
 	if err := scantoolapi.RegisterScanTools(rt.Registry, coord, scantoolapi.ResultViews{Reads: scanStore.Reads, FullPasses: scanStore.FullPasses}, &scannerfixture.MockRegistry{Scanner: &scannerfixture.MockScanner{}}, scancadence.New(scanStore, coord, &scannerfixture.MockRegistry{Scanner: &scannerfixture.MockScanner{}}, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil); err != nil {
@@ -176,32 +171,7 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 		contractcheck.FailErr(t, "bind HTTP owner", err)
 	}
 
-	agents := orchestration.NewMemoryAgentRegistry()
-	contractcheck.FailErr(t, "LoadRequiredAgentRegistry", orchestration.LoadRequiredAgentRegistry(context.Background(), agents))
-	planSvc := plantest.New(t, plantest.Deps(workerrecords.New(sqlDB)))
-	if err := worker.RegisterTaskTool(rt.Registry, worker.TaskToolDeps{
-		Queue:         queue,
-		Agents:        agents,
-		Workers:       worker.DefaultWorkersConfig(),
-		WorkerRecords: workerrecords.New(sqlDB),
-		Reviews:       &workerops.Service{},
-		Plan:          planSvc,
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
-			return brief.Goal, nil
-		},
-	}); err != nil {
-		contractcheck.FailErr(t, "worker.RegisterTaskTool failed", err)
-	}
-	if err := worker.RegisterWorkerTools(rt.Registry, worker.WorkerToolDeps{
-		Ops:     &workerops.Service{},
-		Queue:   queue,
-		Tasks:   tasks,
-		Workers: worker.DefaultWorkersConfig(),
-		Plan:    planSvc,
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
-			return brief.Goal, nil
-		},
-	}); err != nil {
+	if err := worker.RegisterWorkerTools(rt.Registry, worker.WorkerToolDeps{Ops: &workerops.Service{}}); err != nil {
 		contractcheck.FailErr(t, "worker.RegisterWorkerTools failed", err)
 	}
 	if err := loopwake.RegisterWaitTool(rt.Registry, loopwake.NewLoopEngine().Subscriptions, loopwake.WaitToolDeps{
@@ -262,8 +232,7 @@ func RegisterCatalogToolsForContract(t *testing.T) *tools.DefaultRegistry {
 	reg, err := tools.NewCatalogRegistry(schemas)
 	contractcheck.FailErr(t, "NewCatalogRegistry", err)
 	sqlDB := contractRegistryStore(t)
-	queue, tasks := workertest.OnDatabase(t, sqlDB, 2)
-	registerCatalogToolsOnto(t, reg, sqlDB, queue, tasks)
+	registerCatalogToolsOnto(t, reg, sqlDB)
 	return reg
 }
 

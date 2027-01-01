@@ -2,9 +2,7 @@ spec_version: "1.0"
 id: OVERLAY_PROMOTE_CHECKPOINT_UNAVAILABLE
 kind: policy
 on: tool.rejected
-selector:
-  x-paintedwolf-tools:
-    - {class: overlay_promote}
+selector: {}
 requires_facts: [paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.reason_cause, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.worker]
 when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_CHECKPOINT_UNAVAILABLE"
 effect: block

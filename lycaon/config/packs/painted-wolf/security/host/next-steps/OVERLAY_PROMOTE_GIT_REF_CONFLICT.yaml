@@ -1,9 +1,9 @@
 steps:
-  - tool: "preview_overlay"
-    args:
-      overlay_id: "{{ paintedwolf.overlay_id }}"
-    say: "Preview the current state with {% if load %}{{ load }}, then {% endif %}{{ call }}."
-  - tool: "promote_overlay"
-    args:
-      overlay_id: "{{ paintedwolf.overlay_id }}"
-    say: "Then retry landing with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+  - record: "result_changes"
+    where: {overlay_id: "{{ paintedwolf.overlay_id }}"}
+    complete: true
+    say: "Look at the changes again with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+  - record: "landings"
+    set: {overlay_id: "{{ paintedwolf.overlay_id }}"}
+    complete: true
+    say: "Then land the result with {% if load %}{{ load }}, then {% endif %}{{ call }}."

@@ -1,9 +1,8 @@
 package worker
 
 import (
-	"context"
+	"cmp"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -15,26 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 )
-
-// Coordinator tools that act on long-lived workers.
-const (
-	ShelveOverlayTool = "shelve_overlay"
-)
-
-// WorkerToolDeps wires the worker tools.
-type WorkerToolDeps struct {
-	Ops *workerops.Service
-}
-
-// RegisterWorkerTools registers shelve_overlay.
-func RegisterWorkerTools(reg *tools.DefaultRegistry, deps WorkerToolDeps) error {
-	if reg == nil || deps.Ops == nil {
-		return fmt.Errorf("registry and worker operations required")
-	}
-	return reg.Register(ShelveOverlayTool, shelveOverlayHandler(deps))
-}
 
 func coordinatorActor(tctx tools.ToolContext) workerrecords.Actor {
 	return sessionCoordinator(tctx.Identity.SessionID)
@@ -43,41 +23,6 @@ func coordinatorActor(tctx tools.ToolContext) workerrecords.Actor {
 func sessionCoordinator(sessionID string) workerrecords.Actor {
 	id := strings.TrimSpace(sessionID)
 	return workerrecords.Actor{SessionID: id, Role: workerrecords.RoleCoordinator, PrincipalID: id}
-}
-
-// toolOp is a tool call's operation identity: a replayed call returns its
-// first receipt.
-func toolOp(tool string, tctx tools.ToolContext) (workerrecords.Op, error) {
-	call := strings.TrimSpace(tctx.Identity.ToolCallID)
-	if call == "" {
-		return workerrecords.Op{}, fmt.Errorf("%s requires a tool call identity", tool)
-	}
-	return workerrecords.Op{ID: tool + ":" + strings.TrimSpace(tctx.Identity.SessionID) + ":" + call}, nil
-}
-
-func shelveOverlayHandler(deps WorkerToolDeps) tools.ToolHandler {
-	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		op, err := toolOp(ShelveOverlayTool, tctx)
-		if err != nil {
-			return "", err
-		}
-		handle, reason := strings.TrimSpace(stringArg(args["overlay_id"])), strings.TrimSpace(stringArg(args["reason"]))
-		if handle == "" || reason == "" {
-			return "", fmt.Errorf("overlay_id and reason are required")
-		}
-		d, err := deps.Ops.Shelve(ctx, coordinatorActor(tctx), op, handle, reason)
-		if err != nil {
-			return "", ToolRejectFromError(ShelveOverlayTool, "", "", err, handle)
-		}
-		raw, err := literaljson.Marshal(struct {
-			OverlayID string `json:"overlay_id"`
-			Status    string `json:"status"`
-			Reason    string `json:"reason"`
-			Accounted bool   `json:"accounted"`
-			api.ResultWorkerState
-		}{d.ResultID, d.ChangeState, d.ShelveReason, d.AccountedAt != "", resultWorkerState(ctx, deps.Ops, coordinatorActor(tctx), handle)})
-		return string(raw), err
-	}
 }
 
 // instructRefusalCode names the state an instruction cannot reach.
@@ -156,8 +101,9 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 			ops = refusal.ResultOps
 		}
 		data := map[string]any{"tool": tool, "worker": refusal.Worker, "state": string(refusal.View.State), "admitted": admittedOps(ops),
-			"overlay_id": refusal.ChangedResult, "workflow_work_id": refusal.WorkflowWorkID}
+			"overlay_id": cmp.Or(refusal.ChangedResult, firstOf(handle)), "workflow_work_id": refusal.WorkflowWorkID}
 		if refusal.ResultScoped {
+			data["change_action"] = string(refusal.Op)
 			data["result_change"] = string(refusal.ResultFacts.Change)
 			data["later_round_unsettled"] = refusal.ResultFacts.LaterRoundUnsettled
 			data["promotion_in_flight"] = refusal.ResultFacts.PromotionInFlight

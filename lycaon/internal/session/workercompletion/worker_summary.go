@@ -81,7 +81,7 @@ type workerSummaryObs struct {
 	UnobservedCitedHandles    []string
 	UnobservedCitationHandles []string
 	// CitationFaults lists every refused citation with what the round observed there.
-	CitationFaults   string
+	CitationFaults      string
 	UnobservedCitedURLs []string
 	NoArtifact          bool
 	RejectDataCodes     []string // PutRejectData keys for render vars only

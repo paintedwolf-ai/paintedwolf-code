@@ -375,6 +375,9 @@
       "paintedwolf.can_command_stop": [
         "paintedwolf.next_steps"
       ],
+      "paintedwolf.cited_handle_ranges": [
+        "paintedwolf.citation_faults"
+      ],
       "paintedwolf.can_edit": [
         "paintedwolf.can_command"
       ],
@@ -1123,6 +1126,15 @@
         "command"
       ],
       "answer_decision": [
+        "command"
+      ],
+      "preview_overlay": [
+        "command"
+      ],
+      "promote_overlay": [
+        "command"
+      ],
+      "reject_overlay": [
         "command"
       ],
       "handoff_reserve": [
