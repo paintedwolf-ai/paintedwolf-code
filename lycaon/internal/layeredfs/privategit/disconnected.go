@@ -9,9 +9,27 @@ import (
 	"path/filepath"
 )
 
-// DisconnectedRepositories reads both sides of the durable binding. A
-// repository without a record cannot be treated as an unused mount.
+type disconnectedRepository struct {
+	record durableRepoRecord
+	state  RepositoryState
+}
+
+// DisconnectedRepositories reads the state of every private repository of a view from disk.
 func (m *Manager) DisconnectedRepositories(ctx context.Context, viewID string) (map[string]RepositoryState, error) {
+	repos, err := m.disconnectedRepositories(ctx, viewID)
+	if err != nil {
+		return nil, err
+	}
+	states := make(map[string]RepositoryState, len(repos))
+	for rel, repo := range repos {
+		states[rel] = repo.state
+	}
+	return states, nil
+}
+
+// disconnectedRepositories reads both sides of the durable binding. A
+// repository without a record cannot be treated as an unused mount.
+func (m *Manager) disconnectedRepositories(ctx context.Context, viewID string) (map[string]disconnectedRepository, error) {
 	if viewID == "." || !filepath.IsLocal(viewID) || filepath.Base(viewID) != viewID {
 		return nil, ErrInvalidRepoStateRecord
 	}
@@ -31,7 +49,7 @@ func (m *Manager) DisconnectedRepositories(ctx context.Context, viewID string) (
 	if err != nil {
 		return nil, err
 	}
-	states := make(map[string]RepositoryState)
+	states := make(map[string]disconnectedRepository)
 	for _, name := range names {
 		path := filepath.Join(records, name.Name())
 		raw, _, err := readBoundedRegularFromRoot(root, path, maxDurableRepoRecordBytes)
@@ -64,7 +82,7 @@ func (m *Manager) DisconnectedRepositories(ctx context.Context, viewID string) (
 		if err != nil {
 			return nil, fmt.Errorf("inspect mounted repository %s: %w", rel, err)
 		}
-		states[rel] = state
+		states[rel] = disconnectedRepository{record: rec, state: state}
 	}
 	if len(states) != len(dirs) {
 		return nil, fmt.Errorf("%w: unmatched private repositories for %s", ErrInvalidRepoStateRecord, viewID)

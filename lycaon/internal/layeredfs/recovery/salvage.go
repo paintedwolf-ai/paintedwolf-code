@@ -16,18 +16,32 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
+// repositoriesDirName is where a quarantine keeps the repositories whose state no checkpoint holds.
+const repositoriesDirName = "repositories"
+
+// copyRepositories copies each named repository folder. The copies still borrow the objects that
+// the originals borrowed.
+func copyRepositories(staging string, repositories map[string]string) (int64, error) {
+	var total int64
+	for name, dir := range repositories {
+		written, err := copyWorkingTree(dir, filepath.Join(staging, repositoriesDirName, name))
+		total += written
+		if err != nil {
+			return total, err
+		}
+	}
+	return total, nil
+}
+
 // PreserveInterruptedWorkingStorage salvages incomplete working state into a quarantine directory
 // and records an InterruptedWorkingRecord and BucketInterruptedWorkingData inventory entry.
 // unkept names the known paths of which the storage holds nothing to salvage.
-func (c *Coordinator) PreserveInterruptedWorkingStorage(workspace WorkspaceID, round RoundID, viewID, baseCheckpointID, backingDir string, phase TransitionPhase, op string, knownPaths, unkept []layeredfs.QualifiedPath, unknownScope bool, diag string) (*InterruptedWorkingRecord, error) {
-	return preserveInterruptedWorkingStorage(c, workspace, round, viewID, baseCheckpointID, backingDir, phase, op, knownPaths, unkept, unknownScope, diag)
-}
-
-func preserveInterruptedWorkingStorage(
-	c *Coordinator,
+// repositories names the folders of repositories whose state no checkpoint holds.
+func (c *Coordinator) PreserveInterruptedWorkingStorage(
 	workspace WorkspaceID,
 	round RoundID,
 	viewID, baseCheckpointID, backingDir string,
+	repositories map[string]string,
 	phase TransitionPhase,
 	op string,
 	knownPaths, unkept []layeredfs.QualifiedPath,
@@ -41,8 +55,17 @@ func preserveInterruptedWorkingStorage(
 		WorkerID: string(workspace), RoundID: round, ViewID: viewID, BaseCheckpointID: baseCheckpointID, InterruptedPhase: phase, Diagnostic: diag,
 	}, func(staging string) (salvagedWork, error) {
 		paths, inferredOp, inferredUnknown, copiedBytes, err := salvageBackingDir(backingDir, staging, knownPaths, op, unknownScope)
-		return salvagedWork{paths: paths, op: inferredOp, unkept: unkept, unknownScope: inferredUnknown, bytes: copiedBytes}, err
+		if err != nil {
+			return salvagedWork{}, err
+		}
+		written, err := copyRepositories(staging, repositories)
+		return salvagedWork{paths: paths, op: inferredOp, unkept: unkept, unknownScope: inferredUnknown, bytes: copiedBytes + written}, err
 	})
+}
+
+// InterruptedRoundFolder is where the salvaged work of one round is kept.
+func (c *Coordinator) InterruptedRoundFolder(workspace WorkspaceID, round RoundID) string {
+	return interruptedRoundDir(c, workspace, round)
 }
 
 // salvagedWork is what filling a quarantine reports for its record and inventory entry.

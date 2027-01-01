@@ -3,7 +3,6 @@
 package fuselinux
 
 import (
-	"context"
 	"os/exec"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -168,23 +167,6 @@ func (a *Adapter) LastFlushStatsForView(viewID string) (filesSynced, dirsSynced 
 	st.flushStatsMu.Lock()
 	defer st.flushStatsMu.Unlock()
 	return st.lastFilesSynced, st.lastDirsSynced
-}
-
-// SetBarrierHooks configures the QuiesceHook and FlushClientHook for viewID.
-func (a *Adapter) SetBarrierHooks(
-	viewID string,
-	quiesceHook func(ctx context.Context, viewID string) error,
-	flushClientHook func(ctx context.Context, viewID string) error,
-) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	st, ok := a.views[viewID]
-	if !ok || st == nil {
-		return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "set_barrier_hooks", ReasonCode: adapter.ReasonViewNotFound, Diagnostic: viewID}
-	}
-	st.quiesceHook = quiesceHook
-	st.flushHook = flushClientHook
-	return nil
 }
 
 // IsBarrierActive reports whether the server is gating mutations for a checkpoint barrier.

@@ -248,7 +248,9 @@ func TestARepositorySwappedDuringTheCheckIsRefused(t *testing.T) {
 	if _, err := opened.retain(t.Context(), h.mgr.store, tips); !errors.Is(err, ErrUnauthorizedGitTarget) {
 		t.Fatalf("a swapped repository after a command: %v", err)
 	}
-	if _, _, err := opened.checkpointState(t.Context(), h.mgr.store); !errors.Is(err, ErrUnauthorizedGitTarget) {
+	_, tips, err = opened.checkpointState(t.Context(), h.mgr.store.ObjectsDir())
+	testutil.FailErr(t, "read the opened repository", err)
+	if _, err := opened.retain(t.Context(), h.mgr.store, tips); !errors.Is(err, ErrUnauthorizedGitTarget) {
 		t.Fatalf("a swapped repository at a checkpoint: %v", err)
 	}
 	if storeHasObjectOnDisk(h.mgr.store, h.secretHead) {

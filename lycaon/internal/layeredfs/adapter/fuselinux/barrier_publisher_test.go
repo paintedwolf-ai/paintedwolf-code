@@ -102,13 +102,10 @@ func TestBoundedTrackedPathClientFlushSkipsUntouchedUnreadableAndFIFOEntries(t *
 		syncMu.Unlock()
 		return nil
 	}, nil)
-	_ = adp.SetBarrierHooks(viewID, adaptertest.NoHook, func(_ context.Context, _ string) error {
-		return mapping.Sync()
-	})
 
-	rec1, rel1, err := adp.CheckpointBarrier(t.Context(), viewID)
-	if err != nil || !rec1.DirtyDataFlushed {
-		t.Fatalf("CheckpointBarrier 1 failed: rec=%+v err=%v", rec1, err)
+	_, rel1, err := adp.CheckpointBarrier(t.Context(), viewID)
+	if err != nil {
+		t.Fatalf("CheckpointBarrier 1 failed: %v", err)
 	}
 	_ = rel1()
 	files1, dirs1 := adp.LastFlushStatsForView(viewID)
@@ -140,9 +137,9 @@ func TestBoundedTrackedPathClientFlushSkipsUntouchedUnreadableAndFIFOEntries(t *
 	for i := 10; i < 210; i++ {
 		_ = os.WriteFile(filepath.Join(untouchedDir, fmt.Sprintf("file-%03d.txt", i)), []byte("extra\n"), 0o644)
 	}
-	rec2, rel2, err := adp.CheckpointBarrier(t.Context(), viewID)
-	if err != nil || !rec2.DirtyDataFlushed {
-		t.Fatalf("CheckpointBarrier 2 failed: rec=%+v err=%v", rec2, err)
+	_, rel2, err := adp.CheckpointBarrier(t.Context(), viewID)
+	if err != nil {
+		t.Fatalf("CheckpointBarrier 2 failed: %v", err)
 	}
 	_ = rel2()
 	checkSynced("round 2")
@@ -174,7 +171,6 @@ func TestCheckpointBarrierCancellationDuringHeldInFlightFUSEMutation(t *testing.
 	const viewID = "view-cancel-inflight"
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: viewID, BackingDir: backingDir, RuntimeDir: runtimeDir,
-		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 	})
 	if err != nil {
@@ -218,9 +214,9 @@ func TestCheckpointBarrierCancellationDuringHeldInFlightFUSEMutation(t *testing.
 	if wErr := <-writeDone; wErr != nil {
 		t.Fatalf("held write failed after unblock: %v", wErr)
 	}
-	rec, release, err := adp.CheckpointBarrier(t.Context(), viewID)
-	if err != nil || !rec.OperationsDrained || !rec.DirtyDataFlushed {
-		t.Fatalf("expected subsequent CheckpointBarrier to succeed, got rec=%+v err=%v", rec, err)
+	_, release, err := adp.CheckpointBarrier(t.Context(), viewID)
+	if err != nil {
+		t.Fatalf("expected subsequent CheckpointBarrier to succeed, got %v", err)
 	}
 	_ = release()
 }
@@ -254,9 +250,6 @@ func TestPublisherHoldsAdapterServerBarrierDuringCaptureAndPreservesPriorCheckpo
 		t.Fatalf("write mapping: %v", err)
 	}
 
-	_ = adp.SetBarrierHooks(viewID, adaptertest.NoHook, func(_ context.Context, _ string) error {
-		return mapping.Sync()
-	})
 	cpStore, err := checkpoint.NewStore(cpDir)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)

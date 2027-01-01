@@ -40,7 +40,6 @@ func TestCheckpointBarrierDrainsPendingUnstableWritesAndExcludesNewMutations(t *
 	const viewID = "view-unstable-barrier"
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: viewID, BackingDir: backingDir, RuntimeDir: runtimeDir,
-		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 	})
 	if err != nil {
@@ -105,7 +104,7 @@ func TestCheckpointBarrierDrainsPendingUnstableWritesAndExcludesNewMutations(t *
 	}
 }
 
-func TestCheckpointBarrierHookAndDirtyMmapFlushContract(t *testing.T) {
+func TestCheckpointHoldsWhatARunningProgramWroteToItsMapping(t *testing.T) {
 	adp := nfsdarwin.New(nfsdarwin.Config{})
 	tmp := t.TempDir()
 	trunkDir, backingDir, runtimeDir, cpStoreDir := filepath.Join(tmp, "trunk"), filepath.Join(tmp, "backing"), filepath.Join(tmp, "runtime"), filepath.Join(tmp, "cp-store")
@@ -129,25 +128,11 @@ func TestCheckpointBarrierHookAndDirtyMmapFlushContract(t *testing.T) {
 	}
 	releaseWhenDone(t, adp, viewID)
 
-	if rec1, _, bErr := adp.CheckpointBarrier(t.Context(), viewID); bErr == nil || rec1.WritersQuiesced || rec1.WritableMappingsFlushed {
-		t.Fatalf("expected CheckpointBarrier without QuiesceHook to fail with false flags, got rec=%+v err=%v", rec1, bErr)
-	}
-	if err := adp.SetBarrierHooks(viewID, adaptertest.NoHook, nil); err != nil {
-		t.Fatalf("SetBarrierHooks: %v", err)
-	}
-	if rec2, _, bErr := adp.CheckpointBarrier(t.Context(), viewID); bErr == nil || !rec2.WritersQuiesced || rec2.WritableMappingsFlushed {
-		t.Fatalf("expected CheckpointBarrier without FlushClientHook to fail, got rec=%+v err=%v", rec2, bErr)
-	}
-
+	// A program keeps its mapping and writes to it without a sync of its own.
 	mapping := mappedfile.Map(t, filepath.Join(prep.PrimaryWorkPath, "mapped.txt"), len(initialBytes))
 	wantMapped := []byte("mutated-by-mmap!\n")
 	if err := mapping.Write(wantMapped); err != nil {
 		t.Fatalf("write mapping: %v", err)
-	}
-	if err := adp.SetBarrierHooks(viewID, adaptertest.NoHook, func(_ context.Context, _ string) error {
-		return mapping.Sync()
-	}); err != nil {
-		t.Fatalf("SetBarrierHooks with mmap sync: %v", err)
 	}
 
 	cpStore, err := checkpoint.NewStore(cpStoreDir)
