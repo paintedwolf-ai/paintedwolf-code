@@ -368,7 +368,7 @@ func TestWriteRootRulesEnforceDenyAndRouteAskThroughGate(t *testing.T) {
 	denyBroker := &session.WriteRootCheckpointBroker{
 		Store:       testutil.StandaloneChats{},
 		Checkpoints: mgr, Runtime: runtime,
-		Rule: func(context.Context, string, string, string) (settings.ApprovalRule, bool) {
+		Rule: func(context.Context, hitl.ActionScope, string) (settings.ApprovalRule, bool) {
 			return settings.ApprovalRule{
 				Category: settings.ApprovalCategoryPath,
 				Effect:   settings.ApprovalEffectDeny,
@@ -387,7 +387,7 @@ func TestWriteRootRulesEnforceDenyAndRouteAskThroughGate(t *testing.T) {
 	askBroker := &session.WriteRootCheckpointBroker{
 		Store:       testutil.StandaloneChats{},
 		Checkpoints: mgr, Runtime: runtime,
-		Rule: func(context.Context, string, string, string) (settings.ApprovalRule, bool) {
+		Rule: func(context.Context, hitl.ActionScope, string) (settings.ApprovalRule, bool) {
 			return settings.ApprovalRule{
 				Category: settings.ApprovalCategoryPath,
 				Pattern:  outside,
