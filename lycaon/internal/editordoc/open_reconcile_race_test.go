@@ -306,13 +306,7 @@ func openMeetsMove(t *testing.T, writes int, open func(*stepFixture) (*Document,
 	testutil.FailErr(t, "move the file", os.Rename(filepath.Join(f.root, "a.txt"), filepath.Join(f.root, "b.txt")))
 	database := f.store.db
 	handle := &beforeInsert{Handle: database, writes: writes}
-	handle.step = func() {
-		place := db.EditorPlace{ProjectID: f.project.ID, BranchID: f.project.BranchForRoot(f.rootID).String(), RootID: f.rootID, Path: "a.txt"}
-		to := place
-		to.Path = "b.txt"
-		_, err := db.MoveEditorDocuments(t.Context(), db.New(database), db.EditorDocumentMove{From: place, To: to, At: time.Now()})
-		testutil.FailErr(t, "record the move", err)
-	}
+	handle.step = func() { f.recordMove(t, database) }
 	f.store.db = handle
 
 	opened, err := open(f)
@@ -329,4 +323,67 @@ func openMeetsMove(t *testing.T, writes int, open func(*stepFixture) (*Document,
 		t.Fatalf("move at write %d: %d documents, want one", writes, len(documents))
 	}
 	return true
+}
+
+// recordMove records that a.txt is at b.txt now.
+func (f *stepFixture) recordMove(t *testing.T, database db.Handle) {
+	t.Helper()
+	place := db.EditorPlace{ProjectID: f.project.ID, BranchID: f.project.BranchForRoot(f.rootID).String(), RootID: f.rootID, Path: "a.txt"}
+	to := place
+	to.Path = "b.txt"
+	_, err := db.MoveEditorDocuments(t.Context(), db.New(database), db.EditorDocumentMove{From: place, To: to, At: time.Now()})
+	testutil.FailErr(t, "record the move", err)
+}
+
+// beforeRegistration runs a step just before a window's replica is stored, and
+// ends a search for a free replica number that goes on after that.
+type beforeRegistration struct {
+	db.Handle
+	step     func()
+	giveUp   context.CancelFunc
+	attempts int
+}
+
+func (h *beforeRegistration) run() {
+	if step := h.step; step != nil {
+		h.step = nil
+		step()
+	}
+}
+
+func (h *beforeRegistration) BeginTx(ctx context.Context, options *sql.TxOptions) (*sql.Tx, error) {
+	h.run()
+	return h.Handle.BeginTx(ctx, options)
+}
+
+func (h *beforeRegistration) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if strings.HasPrefix(query, "INSERT INTO editor_replicas ") {
+		h.run()
+		if h.attempts++; h.attempts > 2 {
+			h.giveUp()
+		}
+	}
+	return h.Handle.ExecContext(ctx, query, args...)
+}
+
+// A document that gives way to a moved one while a window joins it has no free
+// replica number to find.
+func TestJoiningADocumentThatEndsMeanwhileIsRefused(t *testing.T) {
+	f := newStepFixture(t)
+	testutil.FailErr(t, "write the other file", os.WriteFile(filepath.Join(f.root, "b.txt"), []byte("other\n"), 0o600))
+	other, err := f.service.Open(t.Context(), f.project, "b.txt", f.rootID, "", "window", nil)
+	testutil.FailErr(t, "open the other file", err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	database := f.store.db
+	handle := &beforeRegistration{Handle: database, step: func() { f.recordMove(t, database) }, giveUp: cancel}
+	f.store.db = handle
+
+	_, err = f.service.Join(ctx, other.ID, f.project.ID, ReplicaJoin{ClientID: "window", Incarnation: uuid.NewString(), Epoch: other.Epoch})
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("join = %v after %d searches, want %v", err, handle.attempts, ErrNotFound)
+	}
+	if handle.step != nil {
+		t.Fatal("the join stored no replica, so the move did not fall inside it")
+	}
 }
