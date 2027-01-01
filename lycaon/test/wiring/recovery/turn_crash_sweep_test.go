@@ -743,7 +743,8 @@ func runBootChild(t *testing.T, dir string) {
 			}
 			h := wiring.BuildForTestAt(t, dir, opts...)
 			h.Start(t)
-			waitForOutboxDrained(t, h)
+			// Recovery goes on after the start and writes events of its own.
+			testutil.FailErr(t, "let the host come to rest", h.Server.WaitForBackground(t.Context()))
 			if stagingDeletes != nil {
 				waitForCrashStaging(t, h, staging, stagingDeletes)
 			}

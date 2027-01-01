@@ -55,6 +55,7 @@ type LocalWorkerExecutor struct {
 	TouchPaths          session.WorkerPhaseTouchPathsSource
 	Reports             ChangeReportDeps
 	Waits               *awaitstore.Store
+	Questions           OpenQuestions
 	Touches             interface{ BeginJob(string) }
 	SettlementRounds    SettlementRoundReader
 }
@@ -73,6 +74,11 @@ type WorkerExecutionSessions interface {
 	SessionByID(ctx context.Context, id string) (*api.Session, error)
 	// WorkerRequestReader projects the worker child's first request.
 	WorkerRequestReader(ctx context.Context, parentID, childSessionID, agentType string) (prompts.Reader, error)
+}
+
+// OpenQuestions reads the question a job's worker still waits to have answered.
+type OpenQuestions interface {
+	GetByJob(ctx context.Context, jobID string) (api.WorkerDecisionRequest, bool, error)
 }
 
 // WorkerStops reads the coordinator's stop that a child session's round has yet
@@ -283,7 +289,8 @@ func (e *LocalWorkerExecutor) settlementRoundStartedBy(ctx context.Context, jobI
 }
 
 // resumeReusedChild reads what a job claimed again still needs. A job whose
-// report was accepted needs no turn: delivered is true and it only settles.
+// report was accepted, or whose question is still open, needs no turn:
+// delivered is true and it only settles.
 //
 // Retries reuse the job's persisted assignment or continuation entry, found by its declared kind.
 // A row released builds wrote carries no kind and reads as an ordinary user
@@ -293,6 +300,11 @@ func (e *LocalWorkerExecutor) resumeReusedChild(ctx context.Context, childID, jo
 	messages, err := e.Transcripts.GetWorkerJobMessages(ctx, childID, jobID)
 	if err != nil {
 		return "", false, fmt.Errorf("read worker job history: %w", err)
+	}
+	if e.Questions != nil {
+		if _, asked, err := e.Questions.GetByJob(ctx, jobID); err != nil || asked {
+			return "", asked, err
+		}
 	}
 	if _, _, accepted := workercompletion.AcceptedWorkerReport(messages, jobID); accepted {
 		return "", true, nil

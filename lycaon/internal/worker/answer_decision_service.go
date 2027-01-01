@@ -141,7 +141,9 @@ const (
 	decisionAnswerContinue    = "Continue the task with this choice."
 )
 
-// DecisionAnswerMessage renders the resume message for a resolved decision. Its
+// DecisionAnswerMessage renders the resume message for a resolved decision. It
+// repeats the question, because a process can end before the worker's own call
+// has a result, and a call without one is not shown to the model. Its
 // content is what the worker's model reads; its kind and workflow feedback
 // carry the question and answer for every other reader.
 func DecisionAnswerMessage(decision api.WorkerDecisionRequest, chosen, resolvedBy string) api.Message {
@@ -155,7 +157,7 @@ func DecisionAnswerMessage(decision api.WorkerDecisionRequest, chosen, resolvedB
 	}
 	return api.Message{
 		Role:    api.MessageRoleUser,
-		Content: provenance + ": " + chosen + "\n" + decisionAnswerContinue,
+		Content: "Your question: " + decision.Question + "\n" + provenance + ": " + chosen + "\n" + decisionAnswerContinue,
 		Kind:    api.MessageKindWorkerDecisionAnswer,
 		WorkflowFeedback: &api.WorkflowFeedbackMeta{
 			Prompt:       decision.Question,
