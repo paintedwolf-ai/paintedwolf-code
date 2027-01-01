@@ -58,6 +58,8 @@ func TestDifferentialAgainstHostUtilities(t *testing.T) {
 		{"seq 2 3 11", []string{"2", "3", "11"}, ""},
 		{"fold -w 4", []string{"-w", "4"}, "a\tb\n"},
 		{"printf '%s-%d|%5.2f|%x\\n' a 42 3.14159 255", []string{"%s-%d|%5.2f|%x\\n", "a", "42", "3.14159", "255"}, ""},
+		{"printf '%*d|%-*s|%.*s|%*.*f|\\n' 5 42 4 ab 2 abcdef 8 2 3.14159", []string{"%*d|%-*s|%.*s|%*.*f|\\n", "5", "42", "4", "ab", "2", "abcdef", "8", "2", "3.14159"}, ""},
+		{"printf '%*s|%.*s|\\n' -4 ab -1 whole", []string{"%*s|%.*s|\\n", "-4", "ab", "-1", "whole"}, ""},
 	}
 	h := newHarness(t)
 	for _, c := range cases {
