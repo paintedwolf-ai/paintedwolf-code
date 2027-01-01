@@ -23,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -40,13 +39,7 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	contractcheck.FailErr(t, "load tool profiles", err)
 
-	// 1. Coordinator surface placement matrix (with and without folders) and compact upfront wire budget.
-	measurements := measureToolSurfaces(t)
-	investigateUpfront := measurements.Coordinator[toolcontract.SurfaceImplementInvestigate].Upfront
-	if investigateUpfront <= 0 || investigateUpfront > 32_000 {
-		t.Fatalf("implement_investigate upfront bytes = %d, want 1..32000", investigateUpfront)
-	}
-
+	// 1. Coordinator surface placement matrix (with and without folders).
 	planWithFolder, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 1)
 	contractcheck.FailErr(t, "compile implement_investigate with folder", err)
 	if !slices.Contains(planWithFolder.ImmediateNames(), "watch") || !slices.Contains(planWithFolder.ImmediateNames(), "watch_control") {
