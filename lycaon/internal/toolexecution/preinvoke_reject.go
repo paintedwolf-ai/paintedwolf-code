@@ -18,7 +18,7 @@ var bareRejectLog = observability.LazyComponent("tool_reject")
 
 // renderUnrenderedReject renders a reject still typed at the boundary, meaning
 // the raising path skipped its own render. The warn names that path.
-func (e *Rejections) renderUnrenderedReject(qualifiedName string, err error) error {
+func (e *Rejections) renderUnrenderedReject(ctx context.Context, qualifiedName string, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -31,7 +31,7 @@ func (e *Rejections) renderUnrenderedReject(qualifiedName string, err error) err
 	}
 	bareRejectLog.Warn("tool reject reached the executor boundary unrendered",
 		"tool", qualifiedName, "code", reject.Code)
-	return e.renderReject(reject)
+	return e.renderReject(ctx, reject)
 }
 
 func rejectWithReach(ctx context.Context, rej *toolrejection.ToolReject) *toolrejection.ToolReject {
@@ -72,13 +72,13 @@ func (e *Rejections) rejectBeforeInvoke(
 	}
 	enriched := rejectWithReach(ctx, rej)
 	if e.blockPlane == nil {
-		return e.renderRejectWithCause(enriched, rej)
+		return e.renderRejectWithCause(ctx, enriched, rej)
 	}
 	if err := e.blockPlane.RejectObservation(ctx, qualifiedName, profileID, args, enriched); err != nil {
 		return err
 	}
 	// No Decision claimed the observation, so the executor renders it.
-	return e.renderRejectWithCause(enriched, rej)
+	return e.renderRejectWithCause(ctx, enriched, rej)
 }
 
 // settleReject publishes a post-invoke observation to the block plane and renders
@@ -98,7 +98,7 @@ func (e *Rejections) settleReject(
 			return ferr
 		}
 	}
-	return e.renderRejectWithCause(enriched, tr)
+	return e.renderRejectWithCause(ctx, enriched, tr)
 }
 
 func (e *Rejections) SetRejectFormatter(f *guidance.StaticRejectFormatter) {
@@ -107,11 +107,11 @@ func (e *Rejections) SetRejectFormatter(f *guidance.StaticRejectFormatter) {
 	}
 }
 
-func (e *Rejections) renderReject(rej *toolrejection.ToolReject) error {
-	return e.renderRejectWithCause(rej, rej)
+func (e *Rejections) renderReject(ctx context.Context, rej *toolrejection.ToolReject) error {
+	return e.renderRejectWithCause(ctx, rej, rej)
 }
 
-func (e *Rejections) renderRejectWithCause(renderRej, cause *toolrejection.ToolReject) error {
+func (e *Rejections) renderRejectWithCause(ctx context.Context, renderRej, cause *toolrejection.ToolReject) error {
 	if renderRej == nil {
 		return nil
 	}
@@ -119,7 +119,7 @@ func (e *Rejections) renderRejectWithCause(renderRej, cause *toolrejection.ToolR
 	if e != nil {
 		fmt = e.rejectFmt
 	}
-	return toolrejection.RenderRejectBlock(renderRej.Code, renderRej.Data, cause, fmt)
+	return toolrejection.RenderRejectBlock(ctx, renderRej.Code, renderRej.Data, cause, fmt)
 }
 
 func (e *Rejections) SetBlockPlane(bp *toolfeedback.BlockPlane) {

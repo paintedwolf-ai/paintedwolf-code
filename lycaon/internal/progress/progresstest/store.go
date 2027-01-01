@@ -140,7 +140,7 @@ func (s *Store) Apply(ctx context.Context, sessionID string, edit Edit, turn Tur
 	if err := s.Write(ctx, sessionID, writes); err != nil {
 		return Result{}, err
 	}
-	out.Snapshot, err = s.Snapshot(ctx, sessionID)
+	out.Snapshot, err = s.Snapshot(context.WithoutCancel(ctx), sessionID)
 	return out, err
 }
 
@@ -153,20 +153,25 @@ func (s *Store) See(ctx context.Context, sessionID string, seen progress.Observe
 	return Result{Snapshot: snapshot}, err
 }
 
-// Write commits writes as they are.
+// Write commits writes as they are and then announces them, as the commit of
+// rows does: no longer holding the plan, and whatever became of the caller.
 func (s *Store) Write(ctx context.Context, sessionID string, writes progress.Writes) error {
+	if err := s.commit(ctx, sessionID, writes); err != nil {
+		return err
+	}
+	return s.Announce(context.WithoutCancel(ctx), sessionID)
+}
+
+func (s *Store) commit(ctx context.Context, sessionID string, writes progress.Writes) error {
 	release, err := s.Hold(ctx, sessionID)
 	if err != nil {
 		return err
 	}
 	defer release()
-	if err := db.InTx(ctx, s.database, nil, nil, func(_ *db.Queries, tx *sql.Tx) error {
+	return db.InTx(ctx, s.database, nil, nil, func(_ *db.Queries, tx *sql.Tx) error {
 		_, err := s.WriteTx(ctx, tx, sessionID, writes)
 		return err
-	}); err != nil {
-		return err
-	}
-	return s.Announce(ctx, sessionID)
+	})
 }
 
 // present is an update of an item that changes nothing yet.

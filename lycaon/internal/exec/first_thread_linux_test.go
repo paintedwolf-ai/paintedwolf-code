@@ -51,6 +51,7 @@ func firstThreadEnded(pid int) bool {
 // The kernel shows a program by its first thread. One that has only lost that
 // thread is still at work, and every end has to reach it.
 func TestAProgramIsEndedAfterItsFirstThread(t *testing.T) {
+	t.Parallel()
 	self, err := os.Executable()
 	testutil.FailErr(t, "find the program", err)
 	for name, end := range map[string]func(t *testing.T, supervisor *exec.Cmd, loseEngine func()){

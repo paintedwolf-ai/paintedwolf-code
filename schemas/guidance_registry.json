@@ -2667,7 +2667,7 @@
       "summary": "scan_id does not match a stored scan row in this root database."
     },
     "SCAN_PACK_CATEGORY_INVALID": {
-      "branch_instruction": "Use only the listed categories; lint, types and container are none of them",
+      "branch_instruction": "Use only the listed categories",
       "category": "recoverable",
       "emit": "guard:scan_pack",
       "summary": "The scan request names an invalid category: {{ paintedwolf.detail }}."

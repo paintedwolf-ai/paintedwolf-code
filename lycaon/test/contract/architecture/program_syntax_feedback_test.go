@@ -56,7 +56,7 @@ func TestProgramSyntaxFeedbackUsesTypedSpansWithoutGuessedRepairs(t *testing.T) 
 						t.Fatalf("sourced=%t: limit facts = %+v, want %s in bytes", sourced, rejection.Data, wantLimit)
 					}
 				}
-				out, err := formatter.Format(rejection.Code.String(), rejection.Data)
+				out, err := formatter.Format(t.Context(), rejection.Code.String(), rejection.Data)
 				contractcheck.FailErr(t, "render syntax feedback", err)
 				if !strings.Contains(out, "Code: "+rejection.Code.String()) {
 					t.Fatalf("sourced=%t: feedback lost its code: %s", sourced, out)

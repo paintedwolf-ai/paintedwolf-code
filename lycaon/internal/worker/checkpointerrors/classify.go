@@ -3,6 +3,7 @@
 package checkpointerrors
 
 import (
+	"context"
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -62,7 +63,7 @@ func Classify(err error) (code policycode.Code, reason string, ok bool) {
 
 // Translate wraps a checkpoint sentinel error into a structured rejection while
 // preserving the underlying sentinel for errors.Is callers.
-func Translate(err error, data map[string]any, formatter *guidance.StaticRejectFormatter) error {
+func Translate(ctx context.Context, err error, data map[string]any, formatter *guidance.StaticRejectFormatter) error {
 	if err == nil {
 		return nil
 	}
@@ -82,5 +83,5 @@ func Translate(err error, data map[string]any, formatter *guidance.StaticRejectF
 		}
 		data["reason"] = reason
 	}
-	return toolrejection.FormatDecisionRejectWithCause(code, data, err, formatter)
+	return toolrejection.FormatDecisionRejectWithCause(ctx, code, data, err, formatter)
 }

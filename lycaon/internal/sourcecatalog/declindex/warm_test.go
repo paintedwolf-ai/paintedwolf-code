@@ -396,7 +396,7 @@ func TestQuestionLeavesSharedRead(t *testing.T) {
 	expired, cancel := context.WithDeadline(t.Context(), time.Time{})
 	defer cancel()
 	for _, ctx := range []context.Context{canceled, expired} {
-		if read, err := joined.Wait(ctx, unread); read != 1 || err != ctx.Err() {
+		if read, err := joined.Wait(ctx, unread); read != 1 || !errors.Is(err, ctx.Err()) {
 			t.Fatalf("left after %d of 2 files with %v, want 1 and %v", read, err, ctx.Err())
 		}
 	}
@@ -429,7 +429,7 @@ func TestFillTracksQuestionsWhileTheyWait(t *testing.T) {
 		defer cancel()
 		wait := func(ctx context.Context, want int, why error) {
 			n, err := fill.Wait(ctx, missing)
-			if n != want || err != why {
+			if n != want || !errors.Is(err, why) {
 				t.Errorf("got %d, %v, want %d, %v", n, err, want, why)
 			}
 		}

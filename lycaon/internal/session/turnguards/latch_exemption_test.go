@@ -38,14 +38,14 @@ func TestLatchExemptsOnlyCallsThatAccountForTheLatchedResult(t *testing.T) {
 		args   map[string]any
 		exempt bool
 	}{
-		{"instruct_worker", map[string]any{"worker": "fixer"}, true},
-		{"instruct_worker", map[string]any{"worker": "scout"}, false},
-		{"instruct_worker", map[string]any{"worker": "nobody"}, false},
-		{"instruct_worker", map[string]any{"worker": "broken"}, false},
-		{"task", map[string]any{"review_of": "result-held"}, true},
-		{"task", map[string]any{"review_of": "result-other"}, false},
-		{"task", map[string]any{"worker": "fixer"}, false},
-		{"reject_overlay", map[string]any{"review_of": "result-held"}, false},
+		{instructWorkerRow, map[string]any{"worker_id": "fixer"}, true},
+		{instructWorkerRow, map[string]any{"worker_id": "scout"}, false},
+		{instructWorkerRow, map[string]any{"worker_id": "nobody"}, false},
+		{instructWorkerRow, map[string]any{"worker_id": "broken"}, false},
+		{startWorkerRow, map[string]any{"review_of": "result-held"}, true},
+		{startWorkerRow, map[string]any{"review_of": "result-other"}, false},
+		{startWorkerRow, map[string]any{"worker": "fixer"}, false},
+		{"rejections.insert", map[string]any{"review_of": "result-held"}, false},
 	} {
 		if got := m.accountsLatchedResult(t.Context(), sess, tc.tool, tc.args, baseline); got != tc.exempt {
 			t.Fatalf("%s %v: exempt=%v, want %v", tc.tool, tc.args, got, tc.exempt)

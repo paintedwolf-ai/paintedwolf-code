@@ -284,6 +284,14 @@ func (e *HostOwnedError) Error() string {
 	return fmt.Sprintf("host-owned column %s.%s cannot be written", e.Table, e.Column)
 }
 
+// HostFaultError is a record write that failed through no value of it.
+type HostFaultError struct {
+	Relation string
+	What     string
+}
+
+func (e *HostFaultError) Error() string { return e.Relation + ": " + e.What }
+
 // RequestInvalidError is a typed refusal of a record request, by the statement
 // rules or by the service that owns the rows (COMMAND_PLAN_INVALID).
 type RequestInvalidError struct {

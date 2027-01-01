@@ -319,7 +319,7 @@ func TestPauseWhileFirstWorkerIsRunningThenResumeStartsEachWorkerOnce(t *testing
 			if settled, err := f.queue.Complete(ctx, claimed, result); err != nil || !settled {
 				return nil, errors.New("complete first worker after pause failed")
 			}
-			return rec.TopologyWorkers.GetUnit(ctx, batchID, unitID)
+			return rec.GetUnit(ctx, batchID, unitID)
 		}
 		return origDispatch(dCtx, batchID, unitID, result)
 	}

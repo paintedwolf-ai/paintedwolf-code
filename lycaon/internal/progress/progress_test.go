@@ -95,7 +95,7 @@ func TestRenderMarkdownAndBuildDigest(t *testing.T) {
 		t.Fatalf("RenderMarkdown = %q", out.Snapshot.RenderMarkdown())
 	}
 	digest := progress.BuildDigest(out.Snapshot)
-	if digest.Revision != 1 || len(digest.Steps) != 1 || digest.Steps[0].Label != "a" {
+	if digest.Revision != out.Snapshot.DocumentVersion() || len(digest.Steps) != 1 || digest.Steps[0].Label != "a" {
 		t.Fatalf("BuildDigest = %+v", digest)
 	}
 	other, err := s.Snapshot(t.Context(), "other")
