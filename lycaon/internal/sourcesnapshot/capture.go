@@ -211,8 +211,18 @@ func confirmTogether(captures []rootCapture) {
 	}
 }
 
-// survey reuses verified content identities for unchanged files.
+// survey writes what differs from the last publication of the same roots.
 func (s *Store) survey(ctx context.Context, req Request, root Root, phase SurveyPhase, reason SurveyReason) (*rootCandidate, error) {
+	base, err := s.latestManifest(ctx, req.Roots, root)
+	if err != nil {
+		return nil, err
+	}
+	return s.surveyFrom(ctx, req, root, phase, reason, base)
+}
+
+// surveyFrom reuses verified content identities for unchanged files and the
+// entries of base.
+func (s *Store) surveyFrom(ctx context.Context, req Request, root Root, phase SurveyPhase, reason SurveyReason, base string) (*rootCandidate, error) {
 	proof := req.proofs[root.Path]
 	if proof == nil {
 		proof = s.takeProof(root.Path)
@@ -232,11 +242,18 @@ func (s *Store) survey(ctx context.Context, req Request, root Root, phase Survey
 		return nil, err
 	}
 	baseline.proof = proof
+	held := s.pins.holdManifests(base)
+	kept, err := s.heldBase(ctx, base)
+	if err != nil {
+		held.release()
+		baseline.close()
+		return nil, err
+	}
 	c := &rootCandidate{
 		root: root, scope: s.scopeFor(ctx, req, root), baseline: baseline,
 		ids:        &identifier{root: root.Path, eager: true},
 		boundaries: make(map[string]Boundary), surveyed: true,
-		build: newBuildID(), pin: s.pins.holdManifests(),
+		build: newBuildID(), pin: held, kept: kept,
 	}
 	c.pin.addBuild(c.build)
 	files := 0
@@ -274,12 +291,22 @@ func (s *Store) survey(ctx context.Context, req Request, root Root, phase Survey
 	slog.DebugContext(ctx, "source snapshot root surveyed",
 		"root", root.Path, "files", files, "boundaries", len(boundaries),
 		"verify", string(req.Verify), "reused", c.baseline.hits, "hashed", c.baseline.reads,
-		"proof_gap", string(proof.missing))
+		"written", c.written, "proof_gap", string(proof.missing))
 	return c, nil
 }
 
 func (s *Store) resurvey(ctx context.Context, req Request, c *rootCandidate, phase SurveyPhase, reason SurveyReason) error {
-	fresh, err := s.survey(ctx, req, c.root, phase, reason)
+	base := c.base
+	if c.built != nil {
+		base = c.built.id
+	}
+	var fresh *rootCandidate
+	var err error
+	if base == "" {
+		fresh, err = s.survey(ctx, req, c.root, phase, reason)
+	} else {
+		fresh, err = s.surveyFrom(ctx, req, c.root, phase, reason, base)
+	}
 	if err != nil {
 		return err
 	}
