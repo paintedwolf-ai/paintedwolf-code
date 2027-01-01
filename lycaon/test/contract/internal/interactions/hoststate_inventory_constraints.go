@@ -13,6 +13,7 @@ const (
 	srcSessionParent        = "internal/session/readerfacts/resolver.go:Derive sets WorkerLeg from the session's parent, which every worker has and a coordinator has not"
 	srcRunnerTimings        = "internal/toolcontract:ProgramInlineWait and ProgramParkThreshold"
 	srcPlanFields           = "internal/conditions:PlanStubHeadings and PlanBlueprintField over the bundled plan fields"
+	srcStartLimits          = "internal/prompts/worker_start_limits.go reads them from the schema of a worker's start"
 	srcCadence              = "internal/prompts/reader_facts.go:fillCoordinatorReaderFacts sets visual_review_cadence on_request"
 	srcWorkerReadScope      = "config/packs/painted-wolf/*/tools/profiles: no worker profile sets read_scope"
 	srcAskUser              = "config/packs/painted-wolf/*/tools/profiles: no worker profile admits ask_user"
@@ -34,6 +35,7 @@ var readerFactConstraints = map[string]map[string]string{
 		"tool_profile":                       srcCoordinatorRole,
 		"visual_review_cadence":              srcCadence,
 		"visual_show_terminal_needs_request": srcTerminalOpenSticky,
+		"worker_start_limits":                srcStartLimits,
 		"worker_leg":                         srcSessionParent,
 	},
 	RecipientWorker: {
@@ -56,6 +58,7 @@ var readerFactConstraints = map[string]map[string]string{
 		"surface_id":                 srcCoordinatorOnlyFacts,
 		"surface_publishes_text":     srcCoordinatorOnlyFacts,
 		"visual_review_cadence":      srcCoordinatorOnlyFacts,
+		"worker_start_limits":        srcStartLimits,
 		"worker_leg":                 srcSessionParent,
 	},
 }

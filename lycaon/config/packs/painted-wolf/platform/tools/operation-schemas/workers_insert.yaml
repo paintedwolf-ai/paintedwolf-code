@@ -16,6 +16,7 @@ schema:
         Producer names to wait on (complete results and landed writes). Incompatible with base_overlay_id.
     shared_context:
       type: string
+      maxLength: 8192
       description: >-
         Shared contracts/assumptions (8192 UTF-8 bytes); workers cannot see parent chat or unlanded
         sibling files.

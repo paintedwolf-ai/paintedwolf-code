@@ -41,47 +41,24 @@ func (m *Recovery) RecoverOrphanedTurns(ctx context.Context) error {
 	if _, fault := bootrecovery.SplitItems(outputsErr); fault != nil {
 		return outputsErr
 	}
-	chats := bootrecovery.Items{Kind: "chat"}
-	err := m.recoverOrphanedChats(ctx, &chats)
-	return errors.Join(outputsErr, chats.Err(), err)
+	return errors.Join(outputsErr, m.recoverOrphanedChats(ctx))
 }
 
-func (m *Recovery) recoverOrphanedChats(ctx context.Context, chats *bootrecovery.Items) error {
+func (m *Recovery) recoverOrphanedChats(ctx context.Context) error {
 	recovering, err := m.turnStore.RecoverTurns(ctx)
 	if err != nil {
 		return err
 	}
-	for _, turn := range recovering {
-		if err := chats.Settle(ctx, turn.SessionID, func(ctx context.Context) error {
+	draftsErr := bootrecovery.Each(ctx, "chat", recovering, func(turn store.Turn) string { return turn.SessionID },
+		func(ctx context.Context, turn store.Turn) error {
 			return m.transcript.WithdrawUnsettledDrafts(ctx, turn.SessionID)
-		}); err != nil {
-			return err
-		}
-	}
+		})
 	if _, err := m.turnStore.SettleAbandonedTurnClocks(ctx); err != nil {
-		return err
+		return errors.Join(draftsErr, err)
 	}
-	// A chat that stays busy is listed again, so only new ones go on.
-	tried := map[string]bool{}
-	for {
-		sessionIDs, err := m.sessionStore.ListBusySessionIDs(ctx, sessionRecoveryPageSize)
-		if err != nil {
-			return err
-		}
-		before := len(tried)
-		for _, sessionID := range sessionIDs {
-			if tried[sessionID] {
-				continue
-			}
-			tried[sessionID] = true
-			if err := chats.Settle(ctx, sessionID, func(ctx context.Context) error { return m.idleLeftBusy(ctx, sessionID) }); err != nil {
-				return err
-			}
-		}
-		if len(sessionIDs) < sessionRecoveryPageSize || len(tried) == before {
-			return nil
-		}
-	}
+	return errors.Join(draftsErr, bootrecovery.EachPage(ctx, "chat", func(ctx context.Context, after string) ([]string, error) {
+		return m.sessionStore.ListBusySessionIDs(ctx, after, sessionRecoveryPageSize)
+	}, bootrecovery.Self, m.idleLeftBusy))
 }
 
 // RecoverOrphanedTurnsForSession repairs projections and fences one session after
@@ -134,7 +111,9 @@ func (m *Recovery) RecoverSettledToolResults(ctx context.Context) error {
 	if !ok {
 		return fmt.Errorf("invocation recorder does not support bounded projection recovery")
 	}
-	return m.recoverUnansweredPages(ctx, lister.ListSettledWithoutResult)
+	return bootrecovery.EachPage(ctx, "chat", func(ctx context.Context, after string) ([]string, error) {
+		return lister.ListSessionsWithoutResults(ctx, after, sessionRecoveryPageSize)
+	}, bootrecovery.Self, m.ReconcileToolResults)
 }
 
 // ReconcileToolResults restores missing result rows for one session before its
@@ -147,33 +126,21 @@ func (m *Recovery) ReconcileToolResults(ctx context.Context, sessionID string) e
 	if !ok {
 		return nil
 	}
-	return m.recoverUnansweredPages(ctx, func(ctx context.Context) ([]invocation.UnansweredReceipt, error) {
-		return lister.ListSettledWithoutResultForSession(ctx, sessionID)
-	})
-}
-
-func (m *Recovery) recoverUnansweredPages(ctx context.Context, list func(context.Context) ([]invocation.UnansweredReceipt, error)) error {
 	for {
-		pending, err := list(ctx)
-		if err != nil {
+		pending, err := lister.ListSettledWithoutResultForSession(ctx, sessionID)
+		if err != nil || len(pending) == 0 {
 			return err
 		}
-		bySession := make(map[string][]api.Message)
-		order := make([]string, 0)
+		messages := make([]api.Message, 0, len(pending))
 		for _, item := range pending {
-			if _, seen := bySession[item.SessionID]; !seen {
-				order = append(order, item.SessionID)
-			}
 			message, err := m.unansweredToolMessage(ctx, item)
 			if err != nil {
 				return err
 			}
-			bySession[item.SessionID] = append(bySession[item.SessionID], message)
+			messages = append(messages, message)
 		}
-		for _, sessionID := range order {
-			if err := m.transcript.AppendPlain(ctx, sessionID, bySession[sessionID]...); err != nil {
-				return err
-			}
+		if err := m.transcript.AppendPlain(ctx, sessionID, messages...); err != nil {
+			return err
 		}
 		if len(pending) < sessionRecoveryPageSize {
 			return nil
