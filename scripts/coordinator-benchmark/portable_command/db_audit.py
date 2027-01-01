@@ -48,7 +48,7 @@ def query_db_audit(db_path, session_id, prelude_call_ids=()):
             for r in _rows(db, PLAN_COMMITS, (session_id,)) if r['tool_call_id'] not in prelude_set
         ] if _table_exists(db, 'record_commits') else []
         program_sources = _rows(db, f'SELECT program_id,source_unit_id,source_id,revision,sha256 FROM invocation_program_sources WHERE program_id IN ({p_ph})', p_ids) if p_ids and _table_exists(db, 'invocation_program_sources') else []
-        session_progress = _rows(db, 'SELECT * FROM session_progress WHERE session_id=?', (session_id,)) if _table_exists(db, 'session_progress') else []
+        plan_items = _rows(db, 'SELECT * FROM session_progress_items WHERE session_id=? ORDER BY ord', (session_id,)) if _table_exists(db, 'session_progress_items') else []
         o_ids = [o['id'] for o in outputs]
         o_ph = ','.join('?' for _ in o_ids) or "''"
         deliveries = _rows(db, f'SELECT * FROM invocation_program_deliveries WHERE output_id IN ({o_ph}) ORDER BY rowid', o_ids) if o_ids and _table_exists(db, 'invocation_program_deliveries') else []
@@ -67,7 +67,7 @@ def query_db_audit(db_path, session_id, prelude_call_ids=()):
         'invocation_program_executions': executions, 'invocation_program_revision_pins': pins,
         'invocation_program_outputs': outputs, 'invocation_program_publications': publications,
         'plan_commits': plan_commits, 'invocation_program_sources': program_sources,
-        'session_progress': session_progress, 'invocation_program_deliveries': deliveries,
+        'plan_items': plan_items, 'invocation_program_deliveries': deliveries,
         'invocation_program_revision_pin_segments': pin_segments,
         'source_inventory_state': inventory, 'source_snapshots': snapshots, 'source_snapshot_roots': snap_roots,
         'source_command_windows': windows, 'tool_result_messages': messages,

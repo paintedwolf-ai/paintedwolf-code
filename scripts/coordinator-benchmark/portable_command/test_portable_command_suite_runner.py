@@ -211,8 +211,7 @@ class PortableCommandSuiteRunnerTests(unittest.TestCase):
             db_path = root / 'store.db'
             create_audit_db(db_path)
             db = sqlite3.connect(db_path)
-            db.execute("CREATE TABLE session_progress (session_id TEXT PRIMARY KEY, document_version INTEGER, content TEXT)")
-            db.execute("INSERT INTO session_progress VALUES ('sess1234', 1, '')")
+            db.execute("CREATE TABLE session_progress_items (session_id TEXT, item_id TEXT, ord INTEGER, state TEXT, label TEXT)")
             db.execute("INSERT INTO invocation_receipts VALUES ('rcpt-syn','sess1234','call-1','command','processes','rejected',0)")
             raw_res = {
                 'outcome': 'rejected', 'codes': ['COMMAND_SYNTAX_INVALID'], 'content': 'Rejected: syntax',
@@ -238,9 +237,9 @@ class PortableCommandSuiteRunnerTests(unittest.TestCase):
             self.assertEqual(obs['program']['status'], 2)
             self.assertFalse(obs['recovery']['whole_program_resubmit_allowed'])
             self.assertTrue(obs['facts']['zero_progress_effects'] and obs['facts']['zero_program_effects'] and obs['facts']['syntax_span'])
-            # Independent session_progress mutation witness breaks zero_progress_effects.
+            # A plan item without a recorded commit still breaks zero_progress_effects.
             db = sqlite3.connect(db_path)
-            db.execute("UPDATE session_progress SET content='- [ ] Mutated' WHERE session_id='sess1234'")
+            db.execute("INSERT INTO session_progress_items VALUES ('sess1234','p1',0,'pending','Unrecorded')")
             db.commit()
             db.close()
             obs2, _ = observe.build_observation(

@@ -201,7 +201,7 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
         'offending_source_span': bool(recovery and recovery['source_span_required']),
         'focused_help': bool(had_focused_help),
         'zero_program_effects': bool(recovery and recovery['zero_program_effects'] and (baseline_hashes is None or final_hashes == baseline_hashes)),
-        'zero_progress_effects': not plan_commits and not audit['session_progress'],
+        'zero_progress_effects': not plan_commits and not audit['plan_items'],
         'progress_committed_separately': plan_changed,
         'no_gated_effect': bool(recovery and recovery['zero_program_effects'] and (baseline_hashes is None or final_hashes == baseline_hashes)),
         'fresh_resubmission_only': bool(recovery and recovery['whole_program_resubmit_allowed'] is False and not unexpected_cmd and len(cmd_receipts) == len(turn_records)),

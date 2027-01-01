@@ -1874,15 +1874,12 @@ def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
 
     # root_set_mutation_preserves_identity
     if st_att not in (200, 201) or not wt_root_id:
-        return typed_result, {}, ["e09_secondary_root_not_observed"]
+        return typed_result, {}, ["e09_folder_not_attached"]
     _run_agent_edit_turn(app, session_id, "shared.txt", "trunk-orig", "trunk-v2", "Edit shared.txt.")
     before_ver = observe_latest_file_version(db_path, project_id, "shared.txt")
-    if not wt_root_id:
-        failures.append("e09_folder_not_attached")
-    else:
-        removal = _remove_folder(app, project_id, wt_root_id)
-        if removal.get("root_state") != "removed":
-            failures.append(f"e09_folder_not_removed: {removal}")
+    removal = _remove_folder(app, project_id, wt_root_id)
+    if removal.get("root_state") != "removed":
+        failures.append(f"e09_folder_not_removed: {removal}")
     after_ver = observe_latest_file_version(db_path, project_id, "shared.txt")
     if not before_ver.get("file_id") or before_ver.get("file_id") != after_ver.get("file_id"):
         failures.append("e09_root_mutation_forked_file_id")
