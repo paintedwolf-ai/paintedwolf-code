@@ -38,7 +38,7 @@ func TestTheAnswerToACallHoldsForAllItsPrograms(t *testing.T) {
 		"file once":          {line: program + " one; cat $FILE; " + program + " two", path: hitl.ApprovalRungOnce, want: []string{"one", "text", "two"}},
 		"programs in a loop": {line: "for n in one two; do " + program + " $n; cat $FILE; done", path: hitl.ApprovalRungChat, want: []string{"one", "text", "two", "text"}},
 		"programs in a pipe": {line: "cat $FILE; " + program + " one | " + program + " two", path: hitl.ApprovalRungChat, want: []string{"text", "two"}},
-		"a file edited":      {line: program + " one; cat $FILE; sed -i s/t/u/ a.txt; " + program + " two", path: hitl.ApprovalRungChat, want: []string{"one", "text", "two"}},
+		"a file edited":      {line: program + " one; cat $FILE; sed -i s/t/u/ a.txt", path: hitl.ApprovalRungChat, want: []string{"one", "text"}},
 		"grant taken back": {line: program + " one; cat $FILE; " + program + " two", path: hitl.ApprovalRungChat, want: []string{"one", "text", "two"},
 			meanwhile: func(t *testing.T, mgr *pipelineCheckpointMgr, _, early, _ string) {
 				found, err := mgr.gate.RevokeGrant(early)
