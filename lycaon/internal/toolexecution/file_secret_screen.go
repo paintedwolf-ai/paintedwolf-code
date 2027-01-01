@@ -140,7 +140,7 @@ func managedFileWriteResolver(secrets *Secrets) tools.FileSecretWriteResolver {
 			ProjectID:     strings.TrimSpace(tc.Identity.ProjectID),
 			ChatSessionID: tc.ChatSessionID(),
 			SessionID:     strings.TrimSpace(tc.Identity.SessionID),
-			ToolName:      strings.TrimSpace(command),
+			ToolName:      strings.TrimSpace(req.Command),
 			ToolCallID:    tc.Identity.ToolCallID,
 			Derived:       tc.Effects.DerivedTexts,
 		})
@@ -151,7 +151,7 @@ func managedFileWriteResolver(secrets *Secrets) tools.FileSecretWriteResolver {
 			if misplaced := resolution.Misplaced(operands, secretcap.TextFragment); misplaced != nil {
 				resolution.Withhold(ctx)
 				resolution.Finish(ctx)
-				return nil, misplacedSecretReject(command, misplaced)
+				return nil, misplacedSecretReject(req.Command, misplaced)
 			}
 		}
 		screenTC := tc
@@ -160,7 +160,7 @@ func managedFileWriteResolver(secrets *Secrets) tools.FileSecretWriteResolver {
 		screenArgs := map[string]any{"path": req.TargetAbsPath}
 		screenTC.Effects.CanonicalArgs = screenArgs
 		screenCtx := secretcap.WithResolution(ctx, resolution)
-		if err := secrets.screenFileSecrets(screenCtx, command, screenArgs, screenTC); err != nil {
+		if err := secrets.screenFileSecrets(screenCtx, req.Command, screenArgs, screenTC); err != nil {
 			resolution.Withhold(ctx)
 			resolution.Finish(ctx)
 			return nil, err
