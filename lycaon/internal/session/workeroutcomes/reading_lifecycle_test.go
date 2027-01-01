@@ -1014,8 +1014,13 @@ func TestStoppingDamagedRoundLeavesWaitForItsPeer(t *testing.T) {
 				t.Fatalf("unaffected peer's wait=%+v", selected)
 			}
 			checkRoster(true)
-			stopped, err := svc.Stop(ctx, f.actor, workerrecords.Op{ID: "stop"}, blocked.Name, "", func(ctx context.Context, id string) error { return f.queue.Cancel(ctx, id, nil) })
-			testutil.FailErr(t, "stop", err)
+			var stopped workerops.Stop
+			err = db.InTx(ctx, f.db, db.New(f.db), nil, func(_ *db.Queries, tx *sql.Tx) (err error) {
+				stopped, err = svc.StopTx(ctx, tx, f.actor, workerrecords.Op{ID: "stop"}, blocked.ID, "")
+				return err
+			})
+			testutil.FailErr(t, "record stop", err)
+			testutil.FailErr(t, "stop round", f.queue.Cancel(ctx, stopped.JobID, nil))
 			if stopped.JobID != "blocked" {
 				t.Fatalf("stopped %+v", stopped)
 			}

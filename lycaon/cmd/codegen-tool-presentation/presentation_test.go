@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -602,23 +603,13 @@ func TestLoadToolRetirements_RejectsDuplicateKeysAndAllowsSharedSuccessor(t *tes
 	}
 }
 
-func TestValidateWorkerDispatchTools_RejectsInvalidAndDuplicateNames(t *testing.T) {
+func TestWorkerDispatchToolsAreTheRetiredOnesThatCanBeShown(t *testing.T) {
 	cfg, _, _ := loadBundled(t)
-	got, err := cfg.ValidateWorkerDispatchTools([]string{"task"})
-	if err != nil || len(got) != 1 || got[0] != "task" {
-		t.Fatalf("ValidateWorkerDispatchTools([task]) = (%v, %v), want ([task], nil)", got, err)
+	got, err := cfg.WorkerDispatchTools(map[string][]string{"task": {"task_dispatch"}, "no_such_tool": {"other"}})
+	if err != nil || !slices.Equal(got, []string{"task"}) {
+		t.Fatalf("dispatch tools = %v, %v", got, err)
 	}
-	for name, raw := range map[string][]string{
-		"empty":      nil,
-		"blank":      {" "},
-		"whitespace": {" task "},
-		"duplicate":  {"task", "task"},
-		"unknown":    {"no_such_tool"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if _, err := cfg.ValidateWorkerDispatchTools(raw); err == nil {
-				t.Fatalf("ValidateWorkerDispatchTools(%v) unexpectedly succeeded", raw)
-			}
-		})
+	if got, err := cfg.WorkerDispatchTools(map[string][]string{"no_such_tool": {"task_dispatch"}}); err == nil {
+		t.Fatalf("a tool that cannot be shown was accepted: %v", got)
 	}
 }

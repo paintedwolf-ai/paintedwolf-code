@@ -275,7 +275,7 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 					if fault == "missing" {
 						testdbseed.InsertSession(t, f.db, "child", testdbseed.DefaultProjectID)
 						testutil.FailErr(t, "bind child", q.SetChildSessionID(ctx, task.ID, "child"))
-						acceptReport(t, q, task.ID, "child")
+						acceptReport(t, q, task.ID)
 					}
 					won, err := q.Complete(ctx, task, api.WorkerResult{Status: "complete"})
 					if saveFails {

@@ -16,7 +16,7 @@ import (
 
 // Host is what carries out a decision.
 type Host struct {
-	DB      db.Handle
+	DB      db.ReadHandle
 	Merge   *worker.MergeService
 	Results *workerops.Service
 }

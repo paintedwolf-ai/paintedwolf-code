@@ -1,40 +1,24 @@
 package api
 
 import (
-	"context"
-	"encoding/json"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
-	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
-	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestReleasedWorkerHistoryAndDecisions(t *testing.T) {
-	testdbfixture.ReleasedWorkers(t, func(t *testing.T, store *db.Store, project string) {
+	testdbfixture.ReleasedWorkers(t, func(t *testing.T, store *db.Store, _ string) {
 		ctx := t.Context()
 		records := workerrecords.New(store)
 		services := worker.NewSQLServices(store, 1)
 		reader := workerops.NewReader(records, services.Tasks, nil, nil, nil)
 		ops := &workerops.Service{Reader: reader}
-		reg := tools.NewDefaultRegistry()
-		testutil.FailErr(t, "register worker tools", worker.RegisterWorkerTools(reg, worker.WorkerToolDeps{
-			Ops: ops, Queue: services.Queue, Tasks: services.Tasks, Plan: plantest.New(t, plantest.Deps(records)),
-			ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief wire.WorkerTaskCharter, task *wire.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
-				if task != nil && task.Prompt != "" {
-					return task.Prompt, nil
-				}
-				return brief.Goal, nil
-			},
-		}))
 		actor := workerrecords.Actor{SessionID: "coord", PrincipalID: "coord", Role: workerrecords.RoleCoordinator}
 		workers, err := records.Workers(ctx, actor)
 		testutil.FailErr(t, "read workers", err)
@@ -69,25 +53,11 @@ func TestReleasedWorkerHistoryAndDecisions(t *testing.T) {
 			}
 			row, err := (&Workers{tasks: services.Tasks}).projectHistoryRound(ctx, actor, round, full.Dispositions)
 			testutil.FailErr(t, "project history", err)
-			out, err := reg.Run(ctx, worker.WorkerHistoryTool, map[string]any{"worker": w.Name}, tools.ToolContext{
-				Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: project, ToolCallID: "read-" + id},
-				Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-			})
-			testutil.FailErr(t, "worker history", err)
-			var history struct {
-				Rounds []struct {
-					Changed *bool  `json:"changed"`
-					Handle  string `json:"overlay_id"`
-				} `json:"rounds"`
+			if row.ResultHandle != round.ResultID {
+				t.Fatalf("%s row %+v", id, row)
 			}
-			testutil.FailErr(t, "decode worker history", json.Unmarshal([]byte(out), &history))
-			if len(history.Rounds) != 1 || history.Rounds[0].Handle != row.ResultHandle || row.ResultHandle != round.ResultID {
-				t.Fatalf("%s history %s, row %+v", id, out, row)
-			}
-			for _, changed := range []*bool{row.Changed, history.Rounds[0].Changed} {
-				if (changed != nil) != (id == "saved") || (changed != nil && !*changed) {
-					t.Fatalf("%s changed = %v", id, changed)
-				}
+			if (row.Changed != nil) != (id == "saved") || (row.Changed != nil && !*row.Changed) {
+				t.Fatalf("%s changed = %v", id, row.Changed)
 			}
 			if !waiting {
 				continue

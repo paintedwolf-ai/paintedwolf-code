@@ -19,7 +19,7 @@ func TestAffordancesForSession(t *testing.T) {
 			return AffordanceSnapshot{}, errors.New("db unavailable")
 		})
 		snap := st.AffordancesForSession(ctx, sess)
-		if !snap.ObservationFailed || snap.ObservedKnown || len(snap.Tools) != 0 {
+		if !snap.ObservationFailed || snap.ObservedKnown || len(snap.ObservedRounds) != 0 {
 			t.Fatalf("failed read snapshot = %+v, want ObservationFailed=true ObservedKnown=false", snap)
 		}
 	})
