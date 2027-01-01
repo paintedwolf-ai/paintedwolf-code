@@ -265,8 +265,8 @@ func TestInspectionNamesWhatRecoveryCannotRestore(t *testing.T) {
 					testutil.FailErr(t, "merge", os.WriteFile(primary, []byte("new\n"), 0o644))
 				} else {
 					tx, err := beginPromoteTransaction(dataDir, task.ID, []promoteMutation{{
-						path: "a.txt ", original: []byte("old\n"), originalExists: true, originalMode: 0o644,
-						target: []byte("new\n"), targetExists: true,
+						path: "a.txt ", original: checkpoint.HeldContent([]byte("old\n")), originalExists: true, originalMode: 0o644,
+						target: checkpoint.HeldContent([]byte("new\n")), targetExists: true,
 					}})
 					testutil.FailErr(t, "begin", err)
 					testutil.FailErr(t, "merge", tx.apply(t.Context(), promote, task))

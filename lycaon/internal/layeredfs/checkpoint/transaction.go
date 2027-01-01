@@ -350,7 +350,10 @@ func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChan
 			after := txn.journal.Targets[idx].After
 			change.Mode = after.workingMode()
 			if change.Action == ActionWriteRegular || change.Action == ActionReplaceDirWithRegular {
-				change.MergedBytes = after.body
+				change.MergedSHA256 = after.SHA256
+				if after.body != nil {
+					change.MergedBytes = after.body
+				}
 			}
 		}
 		if err := txn.targets.applyPlannedChange(change); err != nil {

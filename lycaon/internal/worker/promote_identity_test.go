@@ -87,7 +87,7 @@ func pendingInspector(t *testing.T, roots []projectroot.RootRef, branch string) 
 	}
 }
 
-func TestReadPairBytesAtResolvesStructuredIdentity(t *testing.T) {
+func TestReadPairAtResolvesStructuredIdentity(t *testing.T) {
 	base := t.TempDir()
 	primary := filepath.Join(base, "a")
 	secondary := filepath.Join(base, "b")
@@ -110,15 +110,15 @@ func TestReadPairBytesAtResolvesStructuredIdentity(t *testing.T) {
 	promote, err := OpenPromoteResult(t.Context(), task, roots)
 	testutil.FailErr(t, "open worker result", err)
 
-	primaryBytes, branchBytes, present, err := promote.ReadPairBytesAt(t.Context(), "secondary-id", "notes.md")
-	testutil.FailErr(t, "ReadPairBytesAt docs", err)
-	if !present || string(primaryBytes) != "docs primary\n" || string(branchBytes) != "docs branch\n" {
-		t.Fatalf("docs pair = (%q, %q, %v)", primaryBytes, branchBytes, present)
+	primaryFile, branchFile, present, err := promote.ReadPairAt(t.Context(), "secondary-id", "notes.md")
+	testutil.FailErr(t, "ReadPairAt docs", err)
+	if !present || string(primaryFile.Body) != "docs primary\n" || string(branchFile.Body) != "docs branch\n" {
+		t.Fatalf("docs pair = (%q, %q, %v)", primaryFile.Body, branchFile.Body, present)
 	}
-	primaryBytes, branchBytes, present, err = promote.ReadPairBytesAt(t.Context(), "primary-id", "notes.md")
-	testutil.FailErr(t, "ReadPairBytesAt primary", err)
-	if present || string(primaryBytes) != "primary\n" || len(branchBytes) != 0 {
-		t.Fatalf("primary pair = (%q, %q, %v)", primaryBytes, branchBytes, present)
+	primaryFile, branchFile, present, err = promote.ReadPairAt(t.Context(), "primary-id", "notes.md")
+	testutil.FailErr(t, "ReadPairAt primary", err)
+	if present || string(primaryFile.Body) != "primary\n" || !branchFile.Empty() {
+		t.Fatalf("primary pair = (%q, %q, %v)", primaryFile.Body, branchFile.Body, present)
 	}
 }
 
@@ -215,10 +215,10 @@ func TestPromotePreservesEscapedPrimaryRootNames(t *testing.T) {
 	promote, err := OpenPromoteResult(t.Context(), task, roots)
 	testutil.FailErr(t, "open worker result", err)
 	for _, tc := range []struct{ path, primary, branch string }{{"./@library/file.txt", "primary literal", "literal branch"}, {"@library/file.txt", "secondary", "secondary branch"}} {
-		current, modified, present, err := promote.ReadPairBytes(t.Context(), tc.path)
+		current, modified, present, err := promote.ReadPair(t.Context(), tc.path)
 		testutil.FailErr(t, "read rooted pair", err)
-		if !present || string(current) != tc.primary || string(modified) != tc.branch {
-			t.Fatalf("%s = %q/%q, present=%v", tc.path, current, modified, present)
+		if !present || string(current.Body) != tc.primary || string(modified.Body) != tc.branch {
+			t.Fatalf("%s = %q/%q, present=%v", tc.path, current.Body, modified.Body, present)
 		}
 	}
 	testutil.FailErr(t, "write escaped primary path", promote.writePrimaryBytes(task, "./@library/file.txt", []byte("promoted"), nil, nil))
@@ -245,7 +245,7 @@ func TestPromoteRejectsPathsOutsideRoot(t *testing.T) {
 	promote, err := OpenPromoteResult(t.Context(), task, nil)
 	testutil.FailErr(t, "open worker result", err)
 	for _, path := range []string{"../outside", filepath.Join(t.TempDir(), "outside"), "bad\x00name"} {
-		if _, _, _, err := promote.ReadPairBytes(t.Context(), path); err == nil {
+		if _, _, _, err := promote.ReadPair(t.Context(), path); err == nil {
 			t.Fatalf("accepted %q", path)
 		}
 	}
@@ -258,7 +258,7 @@ func TestPromoteRejectsUnknownSingleRootIdentity(t *testing.T) {
 	promote, err := OpenPromoteResult(t.Context(), task, []projectroot.RootRef{{ID: "primary", Path: primary, IsPrimary: true}})
 	testutil.FailErr(t, "open worker result", err)
 	for _, id := range []string{"", "other"} {
-		if _, _, _, err := promote.ReadPairBytesAt(t.Context(), id, "file.txt"); err == nil {
+		if _, _, _, err := promote.ReadPairAt(t.Context(), id, "file.txt"); err == nil {
 			t.Fatalf("accepted unknown root %q", id)
 		}
 	}
@@ -320,9 +320,9 @@ func TestPromotePairsDoNotReadThroughLinks(t *testing.T) {
 				testbaseline.RecordBranch(t, "primary", task.WorkspacePath, task.WorkspaceRoot)
 				result, err := OpenPromoteResult(t.Context(), task, []projectroot.RootRef{{ID: "primary", Path: task.WorkspacePath, IsPrimary: true}})
 				testutil.FailErr(t, "open worker result", err)
-				before, after, _, err := result.ReadPairBytesAt(t.Context(), "primary", path)
-				if err == nil || before != nil || after != nil {
-					t.Fatalf("read linked pair %q %q, error %v", before, after, err)
+				before, after, _, err := result.ReadPairAt(t.Context(), "primary", path)
+				if err == nil || before.SHA256 != "" || after.SHA256 != "" {
+					t.Fatalf("read linked pair %q %q, error %v", before.Body, after.Body, err)
 				}
 			})
 		}
