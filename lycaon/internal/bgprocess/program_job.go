@@ -2,9 +2,9 @@ package bgprocess
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -180,12 +180,14 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 
 // onlyCanceled reports that err is a cancellation with no other error beside it.
 func onlyCanceled(err error) bool {
-	for ; err != nil; err = errors.Unwrap(err) {
-		if err == context.Canceled { //nolint:errorlint // A match inside a joined error hides the one beside it.
-			return true
-		}
+	switch wrapped := err.(type) { //nolint:errorlint // The tree is walked here; errors.Is hides an error beside the cancellation.
+	case interface{ Unwrap() []error }:
+		members := wrapped.Unwrap()
+		return len(members) > 0 && !slices.ContainsFunc(members, func(member error) bool { return !onlyCanceled(member) })
+	case interface{ Unwrap() error }:
+		return onlyCanceled(wrapped.Unwrap())
 	}
-	return false
+	return err == context.Canceled //nolint:errorlint // A leaf of the tree.
 }
 
 // Wait blocks until the handle settles or ctx ends, then returns its exit state.
