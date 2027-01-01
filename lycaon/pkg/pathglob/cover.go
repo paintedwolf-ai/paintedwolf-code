@@ -4,11 +4,14 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // Cover matches the places a pattern names below a folder, and everything
 // below each of them. A pattern without "/" names an entry at any depth. A name
-// that cannot be read as a pattern stands for itself.
+// that cannot be read as a pattern stands for itself. Two spellings of one
+// accented letter count as the same.
 type Cover struct {
 	segments []coverSegment
 }
@@ -32,6 +35,7 @@ func (p Progress) Open() bool { return p.Covered || strings.ContainsRune(p.open,
 
 // NewCover compiles pattern as it applies below the absolute folder below.
 func NewCover(below, pattern string) (Cover, error) {
+	pattern = norm.NFC.String(pattern)
 	var c Cover
 	for _, name := range names(below) {
 		c.segments = append(c.segments, coverSegment{text: name, literal: true})
@@ -40,7 +44,7 @@ func NewCover(below, pattern string) (Cover, error) {
 	if pattern == "" {
 		return Cover{}, fmt.Errorf("path pattern is empty")
 	}
-	if !strings.Contains(pattern, "/") && pattern != "**" {
+	if !strings.Contains(pattern, "/") && pattern != "**" && pattern != "." && pattern != ".." {
 		c.segments = append(c.segments, coverSegment{text: "**"})
 	}
 	for _, text := range strings.Split(strings.TrimPrefix(pattern, "/"), "/") {
@@ -166,7 +170,7 @@ func (s coverSegment) matches(name string) bool {
 }
 
 func names(path string) []string {
-	path = strings.Trim(filepath.ToSlash(path), "/")
+	path = strings.Trim(norm.NFC.String(filepath.ToSlash(path)), "/")
 	if path == "" {
 		return nil
 	}

@@ -54,6 +54,11 @@ var Covers = []Cover{
 	{"/", "/p/a.c", "/p/abc", false},
 	{"/", "**", "/p", true},
 	{"/", "*", "/p/a", true},
+	{"/", "/p/e\u0301", "/p/\u00e9", true},
+	{"/", "/p/\u00e9", "/p/e\u0301/key", true},
+	{"/", "/p/[[]x", "/p/[x", true},
+	{"/p", ".", "/p/a", true},
+	{"/p", ".", "/q/a", false},
 	{"/", "/p/[a", "/p/[a/key", true},
 	{"/", "/p/[a", "/p/a", false},
 	{"/", `/p/a\`, `/p/a\`, true},
@@ -65,3 +70,7 @@ var Covers = []Cover{
 	{"/p/[x]", "src/a*", "/p/[x]/deep/src/ab", false},
 	{"/p/**", "a", "/p/q/a", false},
 }
+
+// Wider are the rows a macOS expression closes although the pattern does not
+// cover them: it cannot tell one letter outside ASCII from two.
+var Wider = map[Cover]bool{{"/", "/p/??", "/p/é", false}: true}

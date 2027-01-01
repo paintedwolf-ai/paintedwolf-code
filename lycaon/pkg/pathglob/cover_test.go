@@ -1,7 +1,10 @@
 package pathglob_test
 
 import (
+	"regexp"
 	"testing"
+
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/lycaon/lycaon/pkg/pathglob"
 	"github.com/lycaon/lycaon/pkg/pathglob/pathglobtest"
@@ -15,6 +18,10 @@ func TestCoverFollowsTheSharedTable(t *testing.T) {
 		}
 		if got := cover.Covers(tc.Path); got != tc.Want {
 			t.Errorf("%q below %q covers %q = %v, want %v", tc.Pattern, tc.Below, tc.Path, got, tc.Want)
+		}
+		expression := regexp.MustCompile("(?s)" + cover.Expression())
+		if got := expression.MatchString(norm.NFD.String(tc.Path)); got != (tc.Want || pathglobtest.Wider[tc]) {
+			t.Errorf("expression %s matches %q = %v, want %v", expression, tc.Path, got, tc.Want)
 		}
 	}
 	for _, pattern := range []string{"", "/", ".", "a/.."} {

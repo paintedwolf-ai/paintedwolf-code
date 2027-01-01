@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -67,9 +69,25 @@ func (c Compiled) At(path string) pathglob.Progress { return c.cover.At(path) }
 // Exact is the one place the rule names, or "" for a pattern.
 func (c Compiled) Exact() string { return c.cover.Exact() }
 
+// Expression is the rule's pattern for the macOS sandbox.
+func (c Compiled) Expression() string { return c.cover.Expression() }
+
+// Folders are the fixed folders above the places the rule covers.
+func (c Compiled) Folders() []string { return c.cover.Folders() }
+
+// Approved are the places opened for access.
+func (c Compiled) Approved(access Access) []string {
+	if access == Write {
+		return c.writes
+	}
+	return slices.Concat(c.reads, c.writes)
+}
+
 // Opened reports an approval of access to path.
 func (c Compiled) Opened(path string, access Access) bool {
+	path = norm.NFC.String(path)
 	opens := func(place string) bool {
+		place = norm.NFC.String(place)
 		return path == place || strings.HasPrefix(path, strings.TrimSuffix(place, "/")+"/")
 	}
 	return slices.ContainsFunc(c.writes, opens) || access == Read && slices.ContainsFunc(c.reads, opens)

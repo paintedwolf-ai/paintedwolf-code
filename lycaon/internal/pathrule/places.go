@@ -55,7 +55,7 @@ func For(pattern string, folders []Folder) []Rule {
 			add("/", pattern)
 			addCopies(add, pattern, folders)
 		}
-	case !strings.Contains(strings.TrimSuffix(pattern, "/"), "/"):
+	case pattern != "." && pattern != ".." && !strings.Contains(strings.TrimSuffix(pattern, "/"), "/"):
 		add("/", pattern)
 	default:
 		for _, folder := range folders {
