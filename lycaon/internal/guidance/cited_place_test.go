@@ -105,8 +105,10 @@ func TestLinesOfAnOwnWriteCountWhileTheFileHoldsThem(t *testing.T) {
 	write("unwritten.html", wrote)
 	root := projectroot.RootRef{ID: "app", Label: "app", Path: dir, IsPrimary: true}
 	roots := evidence.CitationRoots{ActiveRootID: "app", ProjectDir: dir, Roots: []projectroot.RootRef{root}}
-	fetched := evidence.Record{Handle: "command#2", Kind: "command", Shape: evidence.ShapeCommand, SourceTool: "command", Path: "fetched.html"}
-	evidence.ApplyRecordAux(&fetched, evidence.RecordAux{UntrustedContent: true, ExternalCustody: true, CustodySeq: 1})
+	fetched := evidence.BuildEvidenceRecord(roots, "http_request",
+		map[string]any{"url": "https://api.external.example/fetched.html", "response_path": "fetched.html"},
+		evidence.ToolOutput{Body: `{"status":200,"url":"https://api.external.example/fetched.html","response_path":"fetched.html"}`})
+	fetched.Handle = "http_request#1"
 	ev := evidence.AssembleLedger([]evidence.Record{
 		{Handle: "command#1", Kind: "command", Shape: evidence.ShapeCommand, SourceTool: "command"},
 		fetched, pageOf("page#6", "index.html"),

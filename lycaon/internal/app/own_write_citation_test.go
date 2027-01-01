@@ -22,6 +22,7 @@ func TestAChatCitesTheLinesItWrote(t *testing.T) {
 		roots := evidence.CitationRoots{Roots: a.context.Source.Roots, ActiveRootID: a.context.Source.ActiveRootID, ProjectDir: a.dir}
 		return guidance.FindingCitation(roots, ev, path, line, "")
 	}
+	a.run(t, `sqlite3 "$db/records.db" "INSERT INTO plan(label) VALUES ('Write the files')"`)
 	a.run(t, "mkdir -p draft; cat > draft/index.html <<'HTML'\n<html>\n<body></body>\n</html>\nHTML")
 	a.python(t, "with open('notes.txt', 'w') as f:\n    f.write('one\\ntwo\\n')\n")
 	a.run(t, "sed -i 's/package a/package b/' a.go")
