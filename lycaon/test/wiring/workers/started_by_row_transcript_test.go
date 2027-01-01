@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // A command can start several workers. When they end, its call still has the one
