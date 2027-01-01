@@ -103,7 +103,7 @@ for path in ['stdout', 'a" (3), "b', 'line\nbreak']:
 		t.Fatalf("no result body in %.200q", results[4].Content)
 	}
 	testutil.FailErr(t, "decode long output", json.Unmarshal([]byte(body), &printed))
-	if size := len(printed.Stdout); !printed.StdoutTruncated || size == 0 || size > portablepython.DefaultInlineBudgetBytes {
+	if size := len(printed.Stdout); !printed.StdoutTruncated || size != portablepython.DefaultInlineBudgetBytes {
 		t.Fatalf("stdout of %d bytes, truncated %v, inline limit %d", size, printed.StdoutTruncated, portablepython.DefaultInlineBudgetBytes)
 	}
 	if size := len(results[4].Content); size > limits.MaxToolResultBytes {
