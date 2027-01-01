@@ -1365,8 +1365,8 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 			},
 		}
 		err = empty.validatePromoteTargets(ctx, task.ID, task, twoRoots, checkpoint.Manifest{}, false, []string{"primary.go"})
-		rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
-		if rej.Data["chat_folders_unread"] != true {
+		rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetMismatch.String())
+		if rej.Data["chat_folders_unread"] != nil || rej.Data["requested_path"] != "" {
 			t.Fatalf("empty session roots data = %+v", rej.Data)
 		}
 
