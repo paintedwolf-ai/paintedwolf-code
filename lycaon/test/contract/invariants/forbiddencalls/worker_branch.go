@@ -11,11 +11,11 @@ import (
 
 var workerBranchReferences = []invariants.Invariant{{
 	Name:  "worker-folder-references",
-	Claim: "Both worker folder sweeps read the same durable references. Only branch disposal releases them after the last holder settles, and only branch inspection proves disposal. Only rebuilding a view writes its checkpoint entries. JobMeta classifies folder readiness and settlement. Only a retained child claim supplies inherited files and Git state.",
+	Claim: "Both worker folder sweeps remove only what the store records as released. Only branch disposal releases them after the last holder settles, and only branch inspection proves disposal. Only rebuilding a view writes its checkpoint entries. JobMeta classifies folder readiness and settlement. Only a retained child claim supplies inherited files and Git state.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/workspace", "ReconcileStaleSandboxes"),
 		invariants.Func("internal/workspace", "ReconcileSandboxRoots"),
-		invariants.Func("internal/workerrecords", "Store.ReferencedBranchNames"),
+		invariants.Func("internal/workerrecords", "Store.ReleasedFolders"),
 		invariants.Func("internal/workerrecords", "ReleaseBranchReference"),
 		invariants.Func("internal/workspace", "InspectBranch"),
 		invariants.Func("internal/workspace", "JobMeta.folderState"),
@@ -195,7 +195,7 @@ func checkBranchReferences(r *invariants.Run) {
 		{Pkg: recovery, Recv: "WorkingProof", Name: "retireBacking"},
 		{Pkg: recovery, Name: "clearDirEntries"},
 	}
-	reader := invariants.Identity{Pkg: records, Recv: "Store", Name: "ReferencedBranchNames"}
+	reader := invariants.Identity{Pkg: records, Recv: "Store", Name: "ReleasedFolders"}
 	sweeps := []invariants.Identity{
 		{Pkg: workspace, Name: "ReconcileStaleSandboxes"},
 		{Pkg: workspace, Name: "ReconcileSandboxRoots"},
@@ -228,7 +228,7 @@ func checkBranchReferences(r *invariants.Run) {
 			}, doors...)
 			r.RefsTo(f, file, func(ref invariants.Reference) {
 				if !sweepReadsReferences(pkg.Info, file, ref, reader) {
-					r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "%s must receive Store.ReferencedBranchNames directly", ref.Object)
+					r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "%s must receive Store.ReleasedFolders directly", ref.Object)
 				}
 			}, sweeps...)
 		}

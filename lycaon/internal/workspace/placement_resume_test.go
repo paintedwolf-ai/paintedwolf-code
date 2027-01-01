@@ -96,9 +96,9 @@ func TestPlacementOtherDiskAtSameMountPoint(t *testing.T) {
 	testutil.FailErr(t, "remove unrelated tree", os.Remove(old.Root))
 	meta := enginepaths.MetaDirForBranchRoot(old.Root)
 	writeTree(t, meta, map[string]string{"foreign": "kept"})
-	removed, err := ReconcileStaleSandboxes(t.Context(), f.mgr.placement.branchRoot, project, nil, func(context.Context) (map[string]struct{}, error) {
+	removed, err := ReconcileStaleSandboxes(t.Context(), f.mgr.placement.branchRoot, project, nil, testutil.AllBut(func(context.Context) (map[string]struct{}, error) {
 		return map[string]struct{}{"second": {}}, nil
-	})
+	}))
 	foreign := filepath.Join(meta, "foreign")
 	body, readErr := os.ReadFile(foreign)
 	if err != nil || removed != 0 || readErr != nil || string(body) != "kept" {
@@ -167,9 +167,9 @@ func TestPlacementSweepLosesItsFolderDuringSettlement(t *testing.T) {
 		load := func(context.Context) (map[string]struct{}, error) { return nil, nil }
 		var removed int
 		if replaceProject {
-			removed, err = ReconcileSandboxRoots(t.Context(), f.mgr.placement.branchRoot, nil, settle, load)
+			removed, err = ReconcileSandboxRoots(t.Context(), f.mgr.placement.branchRoot, nil, settle, testutil.AllBut(load))
 		} else {
-			removed, err = ReconcileStaleSandboxes(t.Context(), f.mgr.placement.branchRoot, project, settle, load)
+			removed, err = ReconcileStaleSandboxes(t.Context(), f.mgr.placement.branchRoot, project, settle, testutil.AllBut(load))
 		}
 		data, readErr := os.ReadFile(filepath.Join(binding.Root, "foreign"))
 		if !swapped || !errors.Is(err, ErrBranchVolumeUnavailable) || removed != 0 || readErr != nil || string(data) != "untouched" {

@@ -2,8 +2,10 @@ package workerrecords
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -19,7 +21,69 @@ func BranchReferences(ctx context.Context, q *db.Queries) ([]db.ListReferencedWo
 	return q.ListReferencedWorkerBranches(ctx, terminal.String)
 }
 
-// ReferencedBranchNames supplies both sweeps and their under-lock recheck.
+// ReleasedFolders returns which of the named worker folders this store held and
+// nothing in it holds any longer. It supplies both sweeps and their under-lock
+// recheck. A folder the store knows nothing of is not among them.
+func (s *Store) ReleasedFolders(ctx context.Context, names []string) (map[string]struct{}, error) {
+	recorded, err := s.q.ReleasedFiles(ctx, db.ReleasedWorkerFolder)
+	if err != nil {
+		return nil, err
+	}
+	known := make(map[string]struct{}, len(recorded))
+	for _, folder := range recorded {
+		known[filepath.Base(folder)] = struct{}{}
+	}
+	ids, err := json.Marshal(names)
+	if err != nil {
+		return nil, err
+	}
+	// A job that ended before it had a folder can have left the one named by its id.
+	jobs, err := s.q.ListExistingWorkerJobIDs(ctx, string(ids))
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range jobs {
+		known[id] = struct{}{}
+	}
+	held, err := s.ReferencedBranchNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	released := make(map[string]struct{})
+	for _, name := range names {
+		_, isKnown := known[name]
+		if _, isHeld := held[name]; isKnown && !isHeld {
+			released[name] = struct{}{}
+		}
+	}
+	return released, nil
+}
+
+// ReserveFolder records a folder before it is made. Until a worker holds it, a
+// crash leaves it to the sweeps.
+func (s *Store) ReserveFolder(ctx context.Context, name string) error {
+	return s.q.ReleaseFiles(ctx, db.ReleasedWorkerFolder, name)
+}
+
+// ForgetMissingFolders drops the records of released folders that onDisk, which
+// runs after the records are read, no longer finds.
+func (s *Store) ForgetMissingFolders(ctx context.Context, onDisk func() (map[string]struct{}, error)) error {
+	recorded, err := s.q.ReleasedFiles(ctx, db.ReleasedWorkerFolder)
+	if err != nil || len(recorded) == 0 {
+		return err
+	}
+	names, err := onDisk()
+	if err != nil {
+		return err
+	}
+	gone := slices.DeleteFunc(recorded, func(folder string) bool {
+		_, present := names[filepath.Base(folder)]
+		return present
+	})
+	return s.q.ForgetReleased(ctx, db.ReleasedWorkerFolder, gone)
+}
+
+// ReferencedBranchNames names the folders that a job or a lane holds.
 func (s *Store) ReferencedBranchNames(ctx context.Context) (map[string]struct{}, error) {
 	refs, err := BranchReferences(ctx, s.q)
 	if err != nil {

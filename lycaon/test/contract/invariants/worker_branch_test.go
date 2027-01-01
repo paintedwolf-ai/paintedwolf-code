@@ -19,8 +19,8 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 )
 func run(s *workerrecords.Store, q *db.Queries) {
-	w.ReconcileSandboxRoots(s.ReferencedBranchNames)
-	w.ReconcileStaleSandboxes(s.ReferencedBranchNames)
+	w.ReconcileSandboxRoots(s.ReleasedFolders)
+	w.ReconcileStaleSandboxes(s.ReleasedFolders)
 	workerrecords.BranchReferences(q)
 	w.InspectBranch()
 }
@@ -63,7 +63,7 @@ func (*Queries) ReleaseWorkerPreparationFolder() {}
 		"lycaon/internal/workerrecords/branch_references.go": `package workerrecords
 import "github.com/lycaon/lycaon/internal/db"
 type Store struct{}
-func (*Store) ReferencedBranchNames() {}
+func (*Store) ReleasedFolders() {}
 func BranchReferences(q *db.Queries) { q.ListReferencedWorkerBranches() }
 func ReleaseBranchReference(q *db.Queries) {
 	q.ClearWorkerJobWorkspaceRoot()
@@ -177,11 +177,11 @@ func (*Manager) reopenMaterializedBranch() { _ = os.RemoveAll("backing") }`,
 	invariantstest.Expect(t, result, invariantstest.Passes, 0)
 
 	files["lycaon/"+caller] += `type other struct{}
-func (other) ReferencedBranchNames() {}
+func (other) ReleasedFolders() {}
 func bypass(o other, q *db.Queries) {
-	w.ReconcileSandboxRoots(o.ReferencedBranchNames)
+	w.ReconcileSandboxRoots(o.ReleasedFolders)
 	run := w.ReconcileStaleSandboxes
-	run(o.ReferencedBranchNames)
+	run(o.ReleasedFolders)
 	clear := q.ClearWorkerJobWorkspaceRoot
 	clear()
 	workerrecords.ReleaseBranchReference(q)

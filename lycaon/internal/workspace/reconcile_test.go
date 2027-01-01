@@ -38,7 +38,7 @@ func TestReconcileStaleSandboxesRemovesOrphans(t *testing.T) {
 	keep := seedSandbox(t, sandboxRoot, primary, "keep-id")
 
 	retain := map[string]struct{}{"keep-id": {}}
-	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, retainedJobIDs(retain))
+	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, testutil.AllBut(retainedJobIDs(retain)))
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d want 1", removed)
@@ -59,10 +59,10 @@ func TestReconcileStaleSandboxesIgnoresConcurrentCreate(t *testing.T) {
 
 	removed, err := workspace.ReconcileStaleSandboxes(
 		context.Background(), sandboxRoot, primary, nil,
-		func(context.Context) (map[string]struct{}, error) {
+		testutil.AllBut(func(context.Context) (map[string]struct{}, error) {
 			created = seedSandbox(t, sandboxRoot, primary, "new-id")
 			return nil, nil
-		},
+		}),
 	)
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)
 	if removed != 1 {
@@ -83,7 +83,7 @@ func TestReconcileStaleSandboxesScopedPerProject(t *testing.T) {
 	other := seedSandbox(t, sandboxRoot, projB, "b-job")
 	seedSandbox(t, sandboxRoot, projA, "a-job")
 
-	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, projA, nil, retainedJobIDs(nil))
+	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, projA, nil, testutil.AllBut(retainedJobIDs(nil)))
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d want 1 (project A only)", removed)
@@ -106,7 +106,7 @@ func TestReconcileStaleSandboxesRemovesJobAndMetaTogether(t *testing.T) {
 	staleJob, staleMeta := seedSandboxPair(t, sandboxRoot, primary, "stale-id")
 	keepJob, keepMeta := seedSandboxPair(t, sandboxRoot, primary, "keep-id")
 
-	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, retainedJobIDs(map[string]struct{}{"keep-id": {}}))
+	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, testutil.AllBut(retainedJobIDs(map[string]struct{}{"keep-id": {}})))
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d want 1", removed)
@@ -130,9 +130,9 @@ func TestReconcileStaleSandboxesDoesNotTreatMetaAsJob(t *testing.T) {
 	primary := t.TempDir()
 	job, meta := seedSandboxPair(t, sandboxRoot, primary, "81157094-653f-4496-b675-dcf887c2d4b4")
 
-	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, retainedJobIDs(map[string]struct{}{
+	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, testutil.AllBut(retainedJobIDs(map[string]struct{}{
 		"81157094-653f-4496-b675-dcf887c2d4b4": {},
-	}))
+	})))
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)
 	if removed != 0 {
 		t.Fatalf("removed = %d want 0 — live meta is not a job", removed)
@@ -157,7 +157,7 @@ func TestReconcileStaleSandboxesRemovesOrphanMeta(t *testing.T) {
 		testutil.FailErr(t, "remove job tree", err)
 	}
 
-	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, retainedJobIDs(nil))
+	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, testutil.AllBut(retainedJobIDs(nil)))
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d want 1 orphan meta", removed)
@@ -203,7 +203,7 @@ func TestOrphanMetadataRequiresAMissingTree(t *testing.T) {
 			}
 			return nil, nil
 		}
-		removed, err := workspace.ReconcileStaleSandboxes(t.Context(), base, primary, nil, load)
+		removed, err := workspace.ReconcileStaleSandboxes(t.Context(), base, primary, nil, testutil.AllBut(load))
 		data, readErr := os.ReadFile(filepath.Join(meta, "record"))
 		if removed != 0 || err == nil || readErr != nil || string(data) != "kept" {
 			t.Fatalf("unexpected file on read %d: removed=%d err=%v record=%q read=%v", step, removed, err, data, readErr)

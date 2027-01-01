@@ -171,18 +171,18 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 			if _, err := makeOrch("stop_before_dispatch").Run(ctx, req); !errors.Is(err, context.Canceled) {
 				t.Fatalf("stop before dispatch err = %v, want context.Canceled", err)
 			}
-			_, err := workspace.ReconcileStaleSandboxes(ctx, branchDir, f.dir, nil, func(context.Context) (map[string]struct{}, error) {
+			_, err := workspace.ReconcileStaleSandboxes(ctx, branchDir, f.dir, nil, testutil.AllBut(func(context.Context) (map[string]struct{}, error) {
 				return map[string]struct{}{}, nil
-			})
+			}))
 			testutil.FailErr(t, "reconcile in pre-job gap", err)
 
 			// Gap 2: restart ended after job admission, before claim/start; cleanup runs in the gap.
 			if _, err := makeOrch("stop_after_job_before_claim").Run(ctx, req); !errors.Is(err, context.Canceled) {
 				t.Fatalf("stop after job admission err = %v, want context.Canceled", err)
 			}
-			_, err = workspace.ReconcileStaleSandboxes(ctx, branchDir, f.dir, nil, func(context.Context) (map[string]struct{}, error) {
+			_, err = workspace.ReconcileStaleSandboxes(ctx, branchDir, f.dir, nil, testutil.AllBut(func(context.Context) (map[string]struct{}, error) {
 				return map[string]struct{}{}, nil
-			})
+			}))
 			testutil.FailErr(t, "reconcile in post-job pre-claim gap", err)
 
 			// Settle the already-admitted pending jobs through the real claim path on restart.

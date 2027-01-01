@@ -236,9 +236,9 @@ func checkSweepBesideDeadMount(t *testing.T, engine *Runtime, project string, wo
 		}
 		return engine.Workspace.PrepareFolderRelease(ctx, binding)
 	}
-	n, err := workspace.ReconcileStaleSandboxes(t.Context(), engine.BranchRoot, project, settle, func(context.Context) (map[string]struct{}, error) {
+	n, err := workspace.ReconcileStaleSandboxes(t.Context(), engine.BranchRoot, project, settle, testutil.AllBut(func(context.Context) (map[string]struct{}, error) {
 		return map[string]struct{}{workers[0].Task: {}, workers[1].Task: {}}, nil
-	})
+	}))
 	if n != 1 || !checked || !errors.Is(err, workspace.ErrBranchMounted) {
 		t.Fatalf("sweep removed=%d checked foreign=%v err=%v", n, checked, err)
 	}

@@ -53,20 +53,4 @@ func TestCapturedPromotionAndBlueprintRemainInCheckpoint(t *testing.T) {
 	if manifest.BlueprintPath != "plans/original.md" || len(manifest.Paths) != 2 {
 		t.Fatalf("retained checkpoint=%+v", manifest)
 	}
-	orphan, err := repository.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create orphan session", err)
-	_, err = checkpoints.Open(ctx, orphan.ID, "orphan")
-	testutil.FailErr(t, "seed orphan", err)
-	testutil.FailErr(t, "delete orphan session", repository.Sessions.Delete(ctx, orphan.ID))
-	if n := rewinds.captures.RemoveOrphanCheckpoints(ctx, dir); n != 1 {
-		t.Fatalf("removed %d orphan checkpoint trees", n)
-	}
-	if _, err = checkpoints.Load(ctx, sessionID, "promotion"); err != nil {
-		t.Fatalf("live checkpoint removed: %v", err)
-	}
-	ids, err := repository.Sessions.ExistingSessionIDs(ctx, []string{sessionID})
-	testutil.FailErr(t, "live session", err)
-	if !ids[sessionID] {
-		t.Fatal("checkpoint cleanup removed live session")
-	}
 }

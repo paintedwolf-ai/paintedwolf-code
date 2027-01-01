@@ -53,7 +53,7 @@ func TestReconcileStaleSandboxesWaitsAndRevalidatesUnderPreparationGuard(t *test
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), sandboxRoot, primary, settle,
-			func(context.Context) (map[string]struct{}, error) {
+			testutil.AllBut(func(context.Context) (map[string]struct{}, error) {
 				mu.Lock()
 				cp := make(map[string]struct{}, len(retained))
 				for k := range retained {
@@ -62,7 +62,7 @@ func TestReconcileStaleSandboxesWaitsAndRevalidatesUnderPreparationGuard(t *test
 				mu.Unlock()
 				snapshotOnce.Do(func() { close(snapshotTaken) })
 				return cp, nil
-			},
+			}),
 		)
 	}()
 
@@ -140,7 +140,7 @@ func TestReconcileStaleSandboxesProtectsOrphanMetaDuringPreparation(t *testing.T
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), sandboxRoot, primary, nil,
-			func(context.Context) (map[string]struct{}, error) {
+			testutil.AllBut(func(context.Context) (map[string]struct{}, error) {
 				mu.Lock()
 				cp := make(map[string]struct{}, len(retained))
 				for k := range retained {
@@ -149,7 +149,7 @@ func TestReconcileStaleSandboxesProtectsOrphanMetaDuringPreparation(t *testing.T
 				mu.Unlock()
 				snapshotOnce.Do(func() { close(snapshotTaken) })
 				return cp, nil
-			},
+			}),
 		)
 	}()
 
@@ -197,12 +197,12 @@ func TestReconcileStaleSandboxesReclaimsInterruptedPreparation(t *testing.T) {
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), sandboxRoot, primary, nil,
-			func(context.Context) (map[string]struct{}, error) {
+			testutil.AllBut(func(context.Context) (map[string]struct{}, error) {
 				if calls.Add(1) == 1 {
 					close(snapshotTaken)
 				}
 				return map[string]struct{}{"sibling.1": {}}, nil
-			},
+			}),
 		)
 	}()
 
@@ -246,10 +246,10 @@ func TestReconcileStaleSandboxesHonorsContextCancelWhileWaiting(t *testing.T) {
 	go func() {
 		_, err := workspace.ReconcileStaleSandboxes(
 			ctx, sandboxRoot, primary, nil,
-			func(context.Context) (map[string]struct{}, error) {
+			testutil.AllBut(func(context.Context) (map[string]struct{}, error) {
 				close(snapshotTaken)
 				return nil, nil
-			},
+			}),
 		)
 		reconcileDone <- err
 	}()

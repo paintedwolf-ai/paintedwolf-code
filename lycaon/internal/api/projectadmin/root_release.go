@@ -95,7 +95,7 @@ func (s *Roots) removeRootCheckpoints(ctx context.Context, projectID, root strin
 	if attached, err := project.HasFolder(own, root); err != nil || attached {
 		return err
 	}
-	keys, _ := sessioncheckpoint.RootKeys(root)
+	keys := sessioncheckpoint.RootKeys(root)
 	for _, key := range keys {
 		if err := s.Checkpoints.DropRootCheckpoints(ctx, projectID, key); err != nil {
 			return err

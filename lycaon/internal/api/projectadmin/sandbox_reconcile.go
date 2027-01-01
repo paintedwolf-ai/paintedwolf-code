@@ -66,16 +66,13 @@ func (s *Sandboxes) reconcileProjectSandboxes(ctx context.Context, projectID, wo
 	if projectID == "" || workspacePath == "" {
 		return 0
 	}
-	removed, err := workspace.ReconcileStaleSandboxes(ctx, s.WorkerBranchRoot, workspacePath, s.SettleWorker, s.Records.ReferencedBranchNames)
+	removed, err := workspace.ReconcileStaleSandboxes(ctx, s.WorkerBranchRoot, workspacePath, s.SettleWorker, s.Records.ReleasedFolders)
 	if err != nil {
 		slog.WarnContext(ctx, "reconcile worker sandboxes", "project_id", projectID, "workspace_path", workspacePath, "err", err)
 		return removed
 	}
 	if removed > 0 && s.Board != nil && s.Board.Repo != nil {
 		s.Board.Repo.Changed(ctx, workspacePath)
-	}
-	if removedCheckpoints := s.Sessions.Chats.Captures.RemoveOrphanCheckpoints(ctx, workspacePath); removedCheckpoints > 0 {
-		slog.InfoContext(ctx, "removed orphan session checkpoints", "workspace_path", workspacePath, "removed", removedCheckpoints)
 	}
 	return removed
 }

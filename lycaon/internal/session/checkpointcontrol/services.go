@@ -15,7 +15,6 @@ import (
 )
 
 type Sessions interface {
-	ExistingSessionIDs(ctx context.Context, ids []string) (map[string]bool, error)
 	Get(ctx context.Context, id string) (*api.Session, error)
 }
 

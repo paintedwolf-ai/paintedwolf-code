@@ -453,9 +453,9 @@ func TestEjectedVolumeKeepsRecordsAndTheWorkerRecoversOnRemount(t *testing.T) {
 		[]projectroot.RootRef{{ID: "primary", Label: "primary", Path: project, IsPrimary: true}}, "primary", "job"); !errors.Is(err, ErrBranchVolumeUnavailable) {
 		t.Fatalf("reclaim err = %v", err)
 	}
-	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.placement.branchRoot, project, nil, func(context.Context) (map[string]struct{}, error) {
+	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.placement.branchRoot, project, nil, testutil.AllBut(func(context.Context) (map[string]struct{}, error) {
 		return map[string]struct{}{}, nil
-	})
+	}))
 	testutil.FailErr(t, "reconcile while ejected", err)
 	if removed != 0 {
 		t.Fatalf("reconciliation removed %d entries for an absent volume", removed)
@@ -539,9 +539,9 @@ func TestPlacedBranchIsFoundByRetentionAndLifecycle(t *testing.T) {
 	if !restored {
 		t.Fatal("restore did not run")
 	}
-	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.placement.branchRoot, project, nil, func(context.Context) (map[string]struct{}, error) {
+	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.placement.branchRoot, project, nil, testutil.AllBut(func(context.Context) (map[string]struct{}, error) {
 		return map[string]struct{}{}, nil
-	})
+	}))
 	testutil.FailErr(t, "reconcile", err)
 	if removed == 0 {
 		t.Fatal("reconciliation did not find the placed branch")
@@ -582,9 +582,9 @@ func TestStateFolderTreeWinsOverAStaleRecordAfterRestore(t *testing.T) {
 	}
 	// Reads prefer the restored tree, but both locations share the job's
 	// recovery claims until the job is released.
-	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.placement.branchRoot, project, fixture.mgr.PrepareFolderRelease, func(context.Context) (map[string]struct{}, error) {
+	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.placement.branchRoot, project, fixture.mgr.PrepareFolderRelease, testutil.AllBut(func(context.Context) (map[string]struct{}, error) {
 		return map[string]struct{}{"job": {}}, nil
-	})
+	}))
 	testutil.FailErr(t, "reconcile", err)
 	if removed != 0 {
 		t.Fatalf("removed = %d", removed)
