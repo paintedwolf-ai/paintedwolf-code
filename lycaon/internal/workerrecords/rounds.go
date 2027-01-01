@@ -1,6 +1,7 @@
 package workerrecords
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
