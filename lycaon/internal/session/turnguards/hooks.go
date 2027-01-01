@@ -79,7 +79,7 @@ func (m *Service) beforeTool(
 		return "", false, implState.WorkflowUnread
 	}
 	surfaceID := m.surface.PromptTurnSurfaceID(sess.ID)
-	progressState, _, err := m.progressPrerequisitesWithSnapshot(ctx, sess)
+	progressState, err := m.progressPrerequisitesOf(ctx, sess)
 	if err != nil {
 		return "", false, err
 	}
@@ -124,8 +124,14 @@ func (m *Service) BeforeFinish(
 	if m == nil || sess == nil {
 		return nil, false
 	}
-	if sess.IsWorkerChild() && m.decisions.DecisionPending(ctx, sess.ID) {
-		return nil, false
+	if sess.IsWorkerChild() {
+		pending, err := m.decisions.DecisionPending(ctx, sess.ID)
+		if err != nil {
+			return refuseUnread(err)
+		}
+		if pending {
+			return nil, false
+		}
 	}
 	defer func() {
 		if !blocked {

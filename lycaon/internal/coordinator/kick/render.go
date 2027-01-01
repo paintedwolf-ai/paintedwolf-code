@@ -129,7 +129,7 @@ func buildKickRenderData(ctx context.Context, meta kickMeta, live CoordinatorKic
 		data["suppress_group_action"] = true
 	}
 	if live.splitPartsDelim != "" {
-		data["split_parts"] = live.splitPartsDelim
+		data[SplitPartsVar] = live.splitPartsDelim
 	}
 	return data
 }

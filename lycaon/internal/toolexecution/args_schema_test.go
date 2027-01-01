@@ -86,9 +86,9 @@ func TestValidateToolArgsHTTPRequestRequiresStructuredJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSchemaDir: %v", err)
 	}
-	meta, ok := cfg.ToolMeta("secret_revoke")
+	meta, ok := cfg.ToolMeta("http_request")
 	if !ok {
-		t.Fatal("secret_revoke schema missing")
+		t.Fatal("http_request schema missing")
 	}
 	base := map[string]any{"url": "https://example.test", "method": "POST"}
 	for _, body := range []any{map[string]any{"ok": true}, []any{"one", "two"}} {

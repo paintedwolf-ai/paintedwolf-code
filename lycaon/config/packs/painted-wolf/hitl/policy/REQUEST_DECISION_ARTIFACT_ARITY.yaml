@@ -15,7 +15,7 @@ what: request_decision compare mode received {{ paintedwolf.count }} artifacts; 
 cause: artifact_ids has an invalid number of entries.
 why: The compare card labels each submitted artifact.
 fix: Pass 2–4 distinct observed artifact UUIDs for the intended comparison, or artifact_id for a single review. Do not drop required candidates silently.
-instead: Branch on Code REQUEST_DECISION_ARTIFACT_ARITY; pass a valid artifact count
+instead: Pass a valid artifact count
 x-paintedwolf-scenarios:
   - id: default
     vars:

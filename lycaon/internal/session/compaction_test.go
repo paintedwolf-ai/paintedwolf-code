@@ -508,6 +508,7 @@ func TestForceCompactHTTP(t *testing.T) {
 func TestCompactOversizedSplitReadsInSession(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 20000, TriggerPct: 50, HardCeilingPct: 60, TargetPct: 40})
 	mgr, store := newCompactionManager(t, cfg)
 	ctx := context.Background()
 
@@ -583,6 +584,7 @@ func TestCompactOversizedSplitReadsInSession(t *testing.T) {
 func TestCompactOversizedPreservesBoundedReadPagesInSession(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 40000, TriggerPct: 50, HardCeilingPct: 60, TargetPct: 40})
 	mgr, store := newCompactionManager(t, cfg)
 	ctx := context.Background()
 
@@ -643,6 +645,7 @@ func TestCompactOversizedPreservesBoundedReadPagesInSession(t *testing.T) {
 func TestWorkerChildSessionDietsOversizedToolResultsInView(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 20000, TriggerPct: 50, HardCeilingPct: 60, TargetPct: 40})
 	mgr, store := newCompactionManager(t, cfg)
 	ctx := context.Background()
 

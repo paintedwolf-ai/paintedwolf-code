@@ -54,7 +54,6 @@ func TestDiscoveryRenderingPreservesCancellation(t *testing.T) {
 func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *testing.T) {
 	allFactRefs := []string{
 		"paintedwolf.command_loader_call",
-		"paintedwolf.uncompressed_reader_call",
 		"paintedwolf.admitted_process_capability_fields",
 		"paintedwolf.command_loadable_without_schema",
 		"paintedwolf.admitted_stream_edit_forms",
@@ -118,8 +117,8 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 			},
 		})
 	gotCallable := assemble(callableReq)
-	if gotCallable["command_loader_call"] != "" || gotCallable["uncompressed_reader_call"] != "" {
-		t.Fatalf("callable loader/reader = %v / %v", gotCallable["command_loader_call"], gotCallable["uncompressed_reader_call"])
+	if gotCallable["command_loader_call"] != "" {
+		t.Fatalf("callable loader = %v", gotCallable["command_loader_call"])
 	}
 	if !slices.Equal(gotCallable["admitted_process_capability_fields"].([]string), []string{"capability_request.process_control"}) {
 		t.Fatalf("admitted_process_capability_fields = %v", gotCallable["admitted_process_capability_fields"])
@@ -159,25 +158,23 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 		t.Fatalf("loader-only facts leaked concrete argv or dropped loader: %+v", gotLoaderOnly)
 	}
 
-	loadableOmittedFieldReq := toolreach.Freeze([]string{"request_tools", "read"}, toolsurface.Compile([]string{"request_tools", "read"}, []string{"command"})).
+	loadableOmittedFieldReq := toolreach.Freeze([]string{"request_tools"}, toolsurface.Compile([]string{"request_tools"}, []string{"command"})).
 		WithPrograms(func(name string) bool { return name == "unzip" || name == "rg" }).
 		WithSchemas(map[string]map[string]any{
 			"command": {"properties": map[string]any{"cwd": map[string]any{"type": "string"}}},
-			"read":    {"properties": map[string]any{"path": map[string]any{"type": "string"}}},
 		})
 	gotOmitted := assemble(loadableOmittedFieldReq)
 	if gotOmitted["command_loader_call"] != "`request_tools(need=\"command\")`" ||
 		gotOmitted["archive_forms_loadable_without_schema"] != false ||
 		len(gotOmitted["admitted_archive_forms"].([]string)) != 0 ||
-		gotOmitted["archive_unzip_stream_call"] != "" ||
-		gotOmitted["uncompressed_reader_call"] != "`read(…)`" {
+		gotOmitted["archive_unzip_stream_call"] != "" {
 		t.Fatalf("omitted-command-field facts = %+v", gotOmitted)
 	}
 
-	absentReq := toolreach.Freeze([]string{"read"}, toolsurface.Compile([]string{"read"}, []string{"command"})).
+	absentReq := toolreach.Freeze([]string{"recall"}, toolsurface.Compile([]string{"recall"}, []string{"command"})).
 		WithPrograms(func(string) bool { return true })
 	gotAbsent := assemble(absentReq)
-	if gotAbsent["command_loader_call"] != "" || len(gotAbsent["admitted_read_addressing_forms"].([]string)) != 0 || gotAbsent["read_symbol_call"] != "" || gotAbsent["uncompressed_reader_call"] != "" {
+	if gotAbsent["command_loader_call"] != "" || len(gotAbsent["admitted_read_addressing_forms"].([]string)) != 0 || gotAbsent["read_symbol_call"] != "" {
 		t.Fatalf("absent-loader facts = %+v", gotAbsent)
 	}
 }

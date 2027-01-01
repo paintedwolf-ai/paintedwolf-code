@@ -27,9 +27,7 @@ var Family = invariants.Family{Name: "closure", Invariants: slices.Concat(planWa
 	{Name: "worker-facts-have-one-reader", Claim: "Operations and waits derive worker facts through the same reader.", Anchors: []invariants.Anchor{invariants.Decl("internal/workerstate", "Facts"), invariants.Func("internal/session/workeroutcomes", "StateReader.Observe")}, Check: workerFactsHaveOneReader},
 	{Name: "capture-scripts-name-only-catalog-files", Claim: "Capture scripts use the debug catalog names so redirects reach the intended files.", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
 	{Name: "evidence-producers-match-fingerprint-arms", Claim: "Every evidence producer has a matching fingerprint branch so its records can be identified.", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
-	{Name: "briefing-settings-are-read", Claim: "Production code reads each file briefing setting so configured limits take effect.", Anchors: []invariants.Anchor{invariants.Decl("internal/filebriefing", "Config")}, Exempt: []invariants.Exemption{
-		{Call: "check", Finding: "violation", Key: "Version", Reason: "the schema version the loader checks"},
-	}, Check: briefingSettingsAreRead},
+	{Name: "briefing-settings-are-read", Claim: "Production code reads each file briefing setting so configured limits take effect.", Anchors: []invariants.Anchor{invariants.Decl("internal/filebriefing", "Config")}, Check: briefingSettingsAreRead},
 	{Name: "event-topics-have-publish-sites", Claim: "Every event topic has a production publisher so subscribers do not wait for an impossible event.", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "EventTopic")}, Check: eventTopicsHavePublishSites},
 	{Name: "revisioned-event-topics-never-regress", Claim: "Each event with a revision publishes it under the key its subscribers use.", Anchors: []invariants.Anchor{
 		invariants.Decl("pkg/api", "EventTopic"),

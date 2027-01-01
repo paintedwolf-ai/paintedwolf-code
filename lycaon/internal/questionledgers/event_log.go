@@ -58,11 +58,10 @@ func CurrentEpochTx(ctx context.Context, tx *sql.Tx) (string, error) {
 		return epoch, nil
 	}
 	epoch := uuid.NewString()
-	now := timelayout.Format(time.Now().UTC())
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO event_log_state (singleton, epoch, updated_at) VALUES (1, ?, ?)
+		`INSERT INTO event_log_state (singleton, epoch) VALUES (1, ?)
 		 ON CONFLICT(singleton) DO NOTHING`,
-		epoch, now); err != nil {
+		epoch); err != nil {
 		return "", fmt.Errorf("init event_log epoch: %w", err)
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT epoch FROM event_log_state WHERE singleton = 1`).Scan(&epoch); err != nil {

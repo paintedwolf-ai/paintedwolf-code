@@ -73,7 +73,7 @@ func TestAFireIsToldAndReadOnce(t *testing.T) {
 				rows, err := owedresults.Open(t.Context(), f.sessions.DB(), f.route.SessionID)
 				testutil.FailErr(t, "list owed results", err)
 				testutil.FailErr(t, "tell", db.InTx(t.Context(), f.sessions.DB(), db.New(f.sessions.DB()), nil, func(_ *db.Queries, tx *sql.Tx) error {
-					_, err := owedresults.CloseTx(t.Context(), tx, f.route.SessionID, owedresults.ClosedByOpening, "notice", []owedresults.Occurrence{rows[0].Occurrence})
+					_, err := owedresults.CloseTx(t.Context(), tx, f.route.SessionID, "notice", []owedresults.Occurrence{rows[0].Occurrence})
 					return err
 				}))
 				f.start(t)

@@ -290,9 +290,7 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 		}
 	}
 	p.places = a.places
-	if ref, err := a.checkRecordTargetDDL(tokens); err != nil {
-		return nil, err
-	} else if ref != nil {
+	if ref := a.checkRecordTargetDDL(tokens); ref != nil {
 		return nil, ref
 	}
 	var denied error

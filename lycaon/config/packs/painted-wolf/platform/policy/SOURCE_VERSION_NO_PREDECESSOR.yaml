@@ -15,7 +15,6 @@ what: No predecessor version for {{ paintedwolf.path }} — {{ paintedwolf.detai
 cause: The file has no earlier recorded version in this project's source ledger.
 why: Omitted version_id defaults to the immediate predecessor, which requires at least two recorded states.
 fix: '{{ paintedwolf.next_steps }} Otherwise pass an explicit version_id.'
-instead: 'Branch on Code.'
 x-paintedwolf-scenarios:
   - id: default
     vars:

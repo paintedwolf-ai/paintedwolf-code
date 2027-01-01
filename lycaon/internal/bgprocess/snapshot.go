@@ -486,18 +486,24 @@ func (r *Registry) RunsByLineage(sessionID string) map[string]string {
 
 // CountLivePTYs returns the number of running pty-backed handles in a session.
 func (r *Registry) CountLivePTYs(sessionID string) int {
+	return len(r.LivePTYs(sessionID))
+}
+
+// LivePTYs returns a session's running pty-backed handles, sorted.
+func (r *Registry) LivePTYs(sessionID string) []string {
 	if r == nil {
-		return 0
+		return nil
 	}
 	r.jobs.mu.Lock()
 	defer r.jobs.mu.Unlock()
-	n := 0
+	var handles []string
 	for _, proc := range r.jobs.ownedProcessesLocked(strings.TrimSpace(sessionID)) {
 		if (proc.running || proc.pendingDrainLocked()) && proc.kind == processKindPTY {
-			n++
+			handles = append(handles, proc.Handle)
 		}
 	}
-	return n
+	sort.Strings(handles)
+	return handles
 }
 
 // exitState reads the wait goroutine's exit fields under r.jobs.mu.

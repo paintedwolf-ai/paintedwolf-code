@@ -144,6 +144,8 @@ const (
 const (
 	// SocketWhatFormat takes the number of local service targets.
 	SocketWhatFormat = "Connect to %d local service target(s)."
+	// SocketReplacedFormat takes the paths of sockets that were allowed before.
+	SocketReplacedFormat = "You allowed %s in this chat before. That answer held until the service or this app was started again, so this asks anew."
 	// SocketWhatOne takes one already-formatted socket path.
 	SocketWhatOne   = "Connect to the local service at %s."
 	SocketIfWrong   = "The command still runs inside the filesystem sandbox, and direct outbound network stays blocked unless separately approved. The service behind each socket acts with its own authority outside the sandbox; a container engine can reach any file it mounts."

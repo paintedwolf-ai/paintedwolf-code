@@ -1,6 +1,6 @@
 id: implementer
 name: Implementer
-description: Product edits only — dispatch with scope.mode write + paths; host rejects read/default. A read-only survey takes a read worker
+description: Edits product files in a private view. Start it with scope.mode write and the paths; the host refuses it without them. For reading alone, take a read worker
 tool_profile: implement
 skills: all
 topology_roles:

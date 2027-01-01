@@ -22,14 +22,10 @@ CREATE TABLE owed_results (
     -- a turn that starts for another reason shows it.
     starts_turn INTEGER NOT NULL DEFAULT 1 CHECK (starts_turn IN (0, 1)),
     closed_at TEXT,
-    closed_by TEXT CHECK (closed_by IN (
-        -- values:internal/owedresults.ClosedBy
-        'opening', 'wait', 'read', 'subscription', 'source_gone'
-    )),
     -- The message or response that showed the result; null when its source is gone.
     closed_ref TEXT CHECK (closed_ref != ''),
     PRIMARY KEY (session_id, kind, source_id, attempt),
-    CHECK ((closed_at IS NULL) = (closed_by IS NULL) AND (closed_ref IS NULL) = (closed_by IS NULL OR closed_by = 'source_gone'))
+    CHECK (closed_ref IS NULL OR closed_at IS NOT NULL)
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX idx_owed_results_open ON owed_results(session_id, opened_at) WHERE closed_at IS NULL;

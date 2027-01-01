@@ -62,7 +62,6 @@ type promptProjection interface {
 	sessionState(context.Context, *api.Session) surface.ImplementSessionState
 	stampCurrentState(*inject.CoordinatorTurnFrame)
 	taskOffered(*api.Session, string, int) bool
-	toolAddressable(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch, string) bool
 	turnReader(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (prompts.Reader, error)
 	workerTurnReader(context.Context, *api.Session, inject.CoordinatorTurnFrame, *TurnAssemblyScratch) (prompts.Reader, error)
 	withWorkspaceRoots(context.Context, *api.Session, prompts.Reader, *TurnAssemblyScratch) prompts.Reader
@@ -90,7 +89,7 @@ func newAssemblyDomains(snapshot AssemblyDeps, cache *SessionPromptCache) (*prom
 		Workflows:               snapshot.Workflows,
 	}
 	prompt := &promptSurface{deps: surfaceDeps, cache: cache}
-	turn := &turnContextAssembler{surface: prompt, deps: turnContextDeps{
+	turn := &turnContextAssembler{surface: prompt, cache: cache, deps: turnContextDeps{
 		AgentsMD:          snapshot.AgentsMD,
 		Board:             snapshot.Board,
 		BoardOrientReady:  snapshot.BoardOrientReady,

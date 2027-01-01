@@ -161,6 +161,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	expired := budget.Expired()
 	e.waits = &programWaits{clock: e.ports.Clock, budget: budget}
 	e.stages = &programstages.Tracker{}
+	e.park.wentOn = e.stages.WentOn
 	e.ctx = programstages.WithTracker(hitl.WithHumanWaitObserver(e.ctx, e.waits), e.stages)
 	//nolint:contextcheck // Detached evaluation outlives a parked call.
 	go func() {
@@ -313,7 +314,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 		<-ending.done
 		settleParked(r, settleCtx, run, ending, parked)
 	}()
-	e.stages.OnHeldRefusal(func() { r.promoteParked(settleCtx, e, ending, parked) })
+	e.stages.OnWentOn(func() { r.promoteParked(settleCtx, e, ending, parked) })
 	if out := e.callTC.Effects.Out; out != nil {
 		out.MergeChild(settleCtx, run.tc.Effects.Out.TakeCommitted(), tools.MergeProgram)
 		if receipt, err := r.Recorder.ActivitySummary(callCtx, run.tc.Identity.SessionID, programID); err == nil {
@@ -342,7 +343,7 @@ func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, 
 		if content, err := ending.content(); err == nil {
 			return tools.ProgramReceipt{
 				State:  foregroundEnd(ending.settlement.outcome.State, ending.settlement.foreground),
-				Result: content, Shown: ending.shownEnds(run),
+				Result: r.renderParkedResult(context.WithoutCancel(ctx), run, content, guidance.ToolResultFacts{}), Shown: ending.shownEnds(run),
 			}
 		}
 	}

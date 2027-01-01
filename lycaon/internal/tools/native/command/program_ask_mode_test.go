@@ -510,9 +510,7 @@ func assertReadOnlyProfilesAttributeDenials(t *testing.T, f *askComposedFixture)
 	outWorkerRO := decodeOutcome(t, rawWorkerRO)
 	for _, want := range []string{
 		"Rejected: `find` (`-delete`) at 1:1 is outside profile **worker_readonly**.",
-		"Cause: Its bound effect set (`mutation`) is not permitted by the active command surface.",
 		"Fix: Run `find src -name '*.tmp'` to list the paths selected for deletion and report the affected files without deleting them.",
-		"report the required change to the coordinator",
 	} {
 		if outWorkerRO.Refusal == nil || !strings.Contains(outWorkerRO.Refusal.Feedback, want) {
 			t.Fatalf("worker_readonly feedback missing %q:\n%+v", want, outWorkerRO.Refusal)
@@ -545,7 +543,6 @@ func assertReadOnlyProfilesAttributeDenials(t *testing.T, f *askComposedFixture)
 	outMixedWithForm := decodeOutcome(t, rawMixedWithForm)
 	for _, want := range []string{
 		"Rejected: `find` (`-delete`) at 1:1 is outside profile **web_research**.",
-		"Cause: Its bound effect set (`mutation`) is not permitted by the active command surface.",
 		"Fix: Available forms on this surface: find [default-predicates-print].",
 	} {
 		if outMixedWithForm.Refusal == nil || !strings.Contains(outMixedWithForm.Refusal.Feedback, want) {
@@ -562,7 +559,6 @@ func assertReadOnlyProfilesAttributeDenials(t *testing.T, f *askComposedFixture)
 	outMixedNoForm := decodeOutcome(t, rawMixedNoForm)
 	for _, want := range []string{
 		"Rejected: `mkdir` (`each-target`) at 1:1 is outside profile **web_research**.",
-		"Cause: Its bound effect set (`mutation`) is not permitted by the active command surface.",
 		"Fix: Do not retry this operation on the active surface.",
 	} {
 		if outMixedNoForm.Refusal == nil || !strings.Contains(outMixedNoForm.Refusal.Feedback, want) {

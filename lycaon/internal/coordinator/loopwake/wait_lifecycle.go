@@ -16,6 +16,7 @@ import (
 type WaitsDeps struct {
 	PublishWaitLease     func(ctx context.Context, sessionID string, lease WaitLease)
 	CheckProcessRefusals func(ctx context.Context, sessionID string, handles []string, anyProcess bool)
+	RefusedWhileRunning  func(sessionID string, handles []string, anyProcess bool) string
 }
 type Waits struct {
 	depsMu        sync.RWMutex
@@ -328,7 +329,7 @@ func (l *Waits) SessionSleepingOnProcess(sessionID, handle string) bool {
 		return false
 	}
 	if conditions := l.sleep.activeConditions(sessionID); len(conditions) > 0 {
-		return conditionsMatchHandle(conditions, WaitTriggerProcessDone, handle)
+		return processConditionsMatch(conditions, handle)
 	}
 	triggers := l.Triggers(sessionID)
 	if !waitSubscribesProcessDone(triggers) {
@@ -348,8 +349,8 @@ func (l *Waits) sleepsUnstored(sessionID string) bool {
 	return st.leaseID == ""
 }
 
-// SessionSleepingOnRefusal reports whether a refusal by handle ends the
-// session's wait: a wait on the process, or a watch on it.
+// SessionSleepingOnRefusal reports whether a failed refused program of handle
+// ends the session's wait: a wait on the process, or a watch on it.
 func (l *Waits) SessionSleepingOnRefusal(sessionID, handle string) bool {
 	if l.SessionSleepingOnProcess(sessionID, handle) {
 		return true

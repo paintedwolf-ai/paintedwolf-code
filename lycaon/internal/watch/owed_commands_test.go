@@ -39,7 +39,7 @@ func TestAWatchedCommandsEndIsShownOnce(t *testing.T) {
 				showNow := func(handles []string) {
 					t.Helper()
 					inTx(func(tx *sql.Tx) error {
-						_, err := owedresults.CloseSourcesTx(ctx, tx, owner.SessionID, owedresults.ClosedByRead, "message",
+						_, err := owedresults.CloseSourcesTx(ctx, tx, owner.SessionID, "message",
 							map[owedresults.Kind][]string{owedresults.KindProcess: handles})
 						return err
 					})
@@ -98,7 +98,7 @@ func TestAClosedEndSettlesTheHandedOffWatch(t *testing.T) {
 	for name, closeEnd := range map[string]func(context.Context, *db.Store, string, owedresults.Occurrence) error{
 		"a message shows it": func(ctx context.Context, database *db.Store, sessionID string, end owedresults.Occurrence) error {
 			return db.InTx(ctx, database, db.New(database), nil, func(_ *db.Queries, tx *sql.Tx) error {
-				_, err := owedresults.CloseTx(ctx, tx, sessionID, owedresults.ClosedByOpening, "message", []owedresults.Occurrence{end})
+				_, err := owedresults.CloseTx(ctx, tx, sessionID, "message", []owedresults.Occurrence{end})
 				return err
 			})
 		},

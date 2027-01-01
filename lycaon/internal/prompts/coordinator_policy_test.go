@@ -45,7 +45,7 @@ func TestCoordinatorPolicyGuidanceTracksOfferedTools(t *testing.T) {
 	})
 	testutil.FailErr(t, "NewReader", err)
 	vars := reader.Facts()
-	if vars["profile_has_recall"] != true || vars["more_tools_loadable"] != true {
+	if vars["profile_has_recall"] != true || len(reader.Requestable()) == 0 {
 		t.Fatalf("offered tool guidance: %#v", vars)
 	}
 	// A loadable tool is untaught until it loads; its schema is not on the call.
@@ -81,7 +81,6 @@ func TestCoordinatorPolicyFactKeys(t *testing.T) {
 	for _, key := range []string{
 		"is_coordinator",
 		"lane_s_sync_tools",
-		"more_tools_loadable",
 		"recall_may_widen",
 		"visual_review_cadence",
 	} {

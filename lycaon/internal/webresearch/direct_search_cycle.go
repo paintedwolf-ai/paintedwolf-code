@@ -50,6 +50,7 @@ type directSearchSetup struct {
 	emitContribution   func(seedContribution)
 	asyncChannels      []seedChannel
 	providerPending    atomic.Int64
+	providerTurns      *turnWaits
 	providerSeedCtx    context.Context
 	providerSeedCancel context.CancelFunc
 	providerSeedStart  time.Time
@@ -96,11 +97,12 @@ func (d *directDiscoverer) beginDirectSearch(ctx context.Context, dreq DirectReq
 		}
 		async = append(async, ch)
 	}
-	providerSeedCtx, providerSeedCancel := context.WithCancel(sctx)
+	providerTurns := &turnWaits{}
+	providerSeedCtx, providerSeedCancel := context.WithCancel(withTurnWaits(sctx, providerTurns))
 	return &directSearchSetup{
 		ops: ops, sctx: sctx, cancel: cancel, fr: fr, crawler: crawler, origin: origin,
 		req: req, merge: merge, scorer: scorer, contribWake: contribWake, emitContribution: emit,
-		asyncChannels: async, providerSeedCtx: providerSeedCtx,
+		asyncChannels: async, providerTurns: providerTurns, providerSeedCtx: providerSeedCtx,
 		providerSeedCancel: providerSeedCancel, providerSeedStart: time.Now(),
 	}
 }
@@ -155,7 +157,7 @@ func (d *directDiscoverer) search(ctx context.Context, dreq DirectRequest, stats
 
 	wait := &discoveryWait{
 		fr: fr, crawler: crawler, stats: stats, contribWake: contribWake,
-		providerPending: providerPending, providerSeedCancel: s.providerSeedCancel,
+		providerPending: providerPending, providerTurns: s.providerTurns, providerSeedCancel: s.providerSeedCancel,
 		providerSeedStart: s.providerSeedStart,
 	}
 	memorySlot := false

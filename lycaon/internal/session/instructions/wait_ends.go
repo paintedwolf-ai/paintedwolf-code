@@ -51,7 +51,7 @@ func (m *Service) appendShowing(ctx context.Context, id string, msg api.Message,
 		return m.transcript.AppendOnce(ctx, id, msg, nil)
 	}
 	err := m.transcript.AppendOnce(ctx, id, msg, func(tx *sql.Tx) error {
-		_, err := owedresults.CloseSourcesTx(ctx, tx, id, owedresults.ClosedByWait, msg.ID, shows)
+		_, err := owedresults.CloseSourcesTx(ctx, tx, id, msg.ID, shows)
 		return err
 	})
 	if err == nil && m.waitTold != nil {

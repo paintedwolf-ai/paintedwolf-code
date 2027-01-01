@@ -293,7 +293,7 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []Ow
 	}
 	err = m.transcript.AppendWith(ctx, sessionID, func(tx *sql.Tx) error {
 		for i, entry := range described {
-			closed, err := owedresults.CloseTx(ctx, tx, sessionID, owedresults.ClosedByOpening, msgs[i].ID, entry.Covers)
+			closed, err := owedresults.CloseTx(ctx, tx, sessionID, msgs[i].ID, entry.Covers)
 			if err != nil {
 				return err
 			}

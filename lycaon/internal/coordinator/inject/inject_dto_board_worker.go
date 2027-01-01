@@ -56,7 +56,6 @@ type WorkerLegInjectData struct {
 	RequiresIsolation   bool
 	FailedLeaves        []string
 	CompletionCriteria  []string
-	AllowedTools        []string
 	Checklist           []ChecklistItemView
 	ScanDigest          []string
 	HasPeerFindings     bool
@@ -303,7 +302,6 @@ func BuildWorkerLegInjectData(ctx WorkerLegContext) WorkerLegInjectData {
 		RequiresIsolation:   ctx.RequiresIsolation,
 		FailedLeaves:        append([]string(nil), ctx.FailedLeaves...),
 		CompletionCriteria:  append([]string(nil), ctx.CompletionCriteria...),
-		AllowedTools:        append([]string(nil), ctx.LegTools...),
 		Checklist:           checklist,
 		ScanDigest:          append([]string(nil), ctx.ScanDigest...),
 		HasPeerFindings:     ctx.HasPeerFindings || len(ctx.SiblingNotes) > 0,
@@ -366,10 +364,6 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 	if omitted > 0 {
 		partial = append(partial, CutList{List: CutListCompletionCriteria, Shown: len(completionCriteria), Omitted: omitted})
 	}
-	allowedTools, omitted := boundWorkerRows(data.AllowedTools)
-	if omitted > 0 {
-		partial = append(partial, CutList{List: CutListAllowedTools, Shown: len(allowedTools), Omitted: omitted})
-	}
 	scanDigest, omitted := boundWorkerRows(data.ScanDigest)
 	if omitted > 0 {
 		partial = append(partial, CutList{List: CutListScanDigest, Shown: len(scanDigest), Omitted: omitted})
@@ -391,7 +385,6 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 		"requires_isolation":    data.RequiresIsolation,
 		"failed_leaves":         failedLeaves,
 		"completion_criteria":   completionCriteria,
-		"allowed_tools":         allowedTools,
 		"checklist":             checklist,
 		"scan_digest":           scanDigest,
 		"has_peer_findings":     data.HasPeerFindings,

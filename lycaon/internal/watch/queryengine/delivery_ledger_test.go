@@ -435,7 +435,7 @@ func TestAFireInTheOutputOfAJobIsToldWithTheJobsEnd(t *testing.T) {
 				return
 			}
 			testutil.FailErr(t, "tell the end", db.InTx(t.Context(), database, db.New(database), nil, func(_ *db.Queries, tx *sql.Tx) error {
-				_, err := owedresults.CloseTx(t.Context(), tx, f.route.SessionID, owedresults.ClosedByOpening, "message",
+				_, err := owedresults.CloseTx(t.Context(), tx, f.route.SessionID, "message",
 					[]owedresults.Occurrence{{Kind: owedresults.KindProcess, SourceID: "job", Attempt: 1}})
 				return err
 			}))

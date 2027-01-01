@@ -131,7 +131,7 @@ func (x *exchange) turn(ctx context.Context, sessionID, submissionID, _ string, 
 		told, shown = append(told, strings.TrimPrefix(row.Handle, "w_")), append(shown, row.Occurrence)
 	}
 	if err := x.inTx(ctx, func(tx *sql.Tx) error {
-		_, err := owedresults.CloseTx(ctx, tx, sessionID, owedresults.ClosedByOpening, submissionID, shown)
+		_, err := owedresults.CloseTx(ctx, tx, sessionID, submissionID, shown)
 		return err
 	}); err != nil {
 		return err

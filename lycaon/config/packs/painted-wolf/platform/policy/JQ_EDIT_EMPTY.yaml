@@ -13,7 +13,7 @@ what: The program produced no document for {{ paintedwolf.path }}; nothing was w
 cause: The program emitted no value, for example through select, empty, or a failed optional path.
 why: Writing an empty result would erase the document rather than edit it.
 fix: Make the program return the whole updated document, for example `.key = value` or `del(.key)` instead of a filter that selects nothing.
-instead: Branch on Code; return the full document from the program
+instead: Return the full document from the program
 x-paintedwolf-scenarios:
   - id: default
     vars:

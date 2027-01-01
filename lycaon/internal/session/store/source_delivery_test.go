@@ -349,3 +349,38 @@ func TestProgramRetainedNativeSourceOnlyQualifiesActuallyDeliveredExactPages(t *
 		t.Fatalf("source delivery lifetime leaked: %+v", f.quota)
 	}
 }
+
+func TestTheLastDeliveredSourceIsTheNewestOfItsFile(t *testing.T) {
+	dir := t.TempDir()
+	database := testdbfixture.OpenPath(t, filepath.Join(dir, "delivery-last.db"))
+	rootID := testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, dir)
+	owner := NewSQL(database)
+	owner.SetDataDir(dir)
+	session, err := owner.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	read := func(path, content string) toolcontract.SourcePin {
+		t.Helper()
+		sum := sha256.Sum256([]byte(content))
+		size := int64(len(content))
+		pin := toolcontract.SourcePin{SourceID: "source:" + path, Revision: "revision:" + content, Representation: toolcontract.UTF8SourceBytes, SHA256: hex.EncodeToString(sum[:]), EndByte: size}
+		observation, err := evidence.ConfirmDeliveredSource(path, pin, []byte(content), []byte(content), toolcontract.StreamSourceMapping{Source: pin, SourceEndByte: size, OutputEndByte: size}, "response:"+content, "delivery:"+content)
+		testutil.FailErr(t, "confirm", err)
+		_, err = owner.Evidence.CommitDeliveredSource(t.Context(), session.ID, observation)
+		testutil.FailErr(t, "commit", err)
+		return pin
+	}
+	read("a.txt", "one\n")
+	newest := read("a.txt", "two\n")
+	read("b.txt", "three\n")
+	got, found, err := owner.Evidence.LastDeliveredSource(t.Context(), session.ID, rootID, "a.txt")
+	if err != nil || !found || got != newest {
+		t.Fatalf("last reading = %+v, %v, %v; want %+v", got, found, err, newest)
+	}
+	for name, at := range map[string][3]string{
+		"another session": {"none", rootID, "a.txt"}, "another folder": {session.ID, "other", "a.txt"}, "not read": {session.ID, rootID, "c.txt"},
+	} {
+		if _, found, err := owner.Evidence.LastDeliveredSource(t.Context(), at[0], at[1], at[2]); err != nil || found {
+			t.Errorf("%s: found %v, %v", name, found, err)
+		}
+	}
+}

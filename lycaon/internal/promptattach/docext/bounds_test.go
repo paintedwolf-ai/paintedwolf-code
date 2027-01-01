@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -112,43 +113,18 @@ func TestBuiltInWorkerCancellationIsKillableAndCleansStaging(t *testing.T) {
 		done <- err
 	}()
 
-	// Wait until the worker process has actually started and created its output staging directory
-	// (either directly under tmp or nested inside the parent's pw-document-worker-* directory).
-	deadline := time.Now().Add(10 * time.Second)
-	sawWorkerDir := false
-	for time.Now().Before(deadline) && !sawWorkerDir {
-		entries, err := os.ReadDir(tmp)
-		if err == nil {
-			for _, e := range entries {
-				if strings.HasPrefix(e.Name(), "pw-document-worker-output-") {
-					sawWorkerDir = true
-					break
-				}
-				if strings.HasPrefix(e.Name(), "pw-document-worker-") {
-					sub, subErr := os.ReadDir(tmp + "/" + e.Name())
-					if subErr == nil {
-						for _, se := range sub {
-							if strings.HasPrefix(se.Name(), "pw-document-worker-output-") {
-								sawWorkerDir = true
-								break
-							}
-						}
-					}
-				}
-			}
+	// The request is staged right before the worker starts.
+	for {
+		staged, err := filepath.Glob(filepath.Join(tmp, "pw-document-worker-*", "request.json"))
+		testutil.FailErr(t, "look for the staged request", err)
+		if len(staged) > 0 {
+			break
 		}
-		if !sawWorkerDir {
-			select {
-			case err := <-done:
-				t.Fatalf("worker exited before creating output staging directory: err=%v", err)
-			case <-time.After(5 * time.Millisecond):
-			}
+		select {
+		case err := <-done:
+			t.Fatalf("extraction ended before its request was staged: %v", err)
+		case <-time.After(time.Millisecond):
 		}
-	}
-	if !sawWorkerDir {
-		cancel()
-		<-done
-		t.Fatal("timed out waiting for worker to create staging directory")
 	}
 
 	cancel()
@@ -160,5 +136,15 @@ func TestBuiltInWorkerCancellationIsKillableAndCleansStaging(t *testing.T) {
 	testutil.FailErr(t, "read worker temp dir", err)
 	if len(entries) != 0 {
 		t.Fatalf("stopped worker left temp entries: %v", entries)
+	}
+}
+
+// Text beyond the bound is cut and says so, in every format.
+func TestLongTextIsCut(t *testing.T) {
+	raw := []byte(`{\rtf1 ` + strings.Repeat("word ", 1<<20) + `}`)
+	got, err := docext.New(testBounds()).Extract(t.Context(), docext.Request{Filename: "long.rtf", MIME: "application/rtf", Bytes: raw})
+	testutil.FailErr(t, "extract long text", err)
+	if !got.TextCut || len(got.Text) == 0 || len(got.Text) > testBounds().MaxExtractedBytes {
+		t.Fatalf("cut = %v, %d bytes", got.TextCut, len(got.Text))
 	}
 }

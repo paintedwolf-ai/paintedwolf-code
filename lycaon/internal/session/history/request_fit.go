@@ -111,7 +111,8 @@ func (m *Service) prepareRequestBuild(
 	rawView := m.requestView(ctx, sess)
 	appliedView := m.applyViewForRequest(ctx, sess, canonicalSource, rawView, preview)
 	view := appliedView.view
-	projected := api.DropDerivedMidTurnNotes(messageview.PreserveRequestIntent(appliedView.messages, canonicalSource))
+	// A view keeps stored rows; they return in the form earlier requests sent.
+	projected := api.FilterProviderPromptHistory(messageview.PreserveRequestIntent(appliedView.messages, canonicalSource))
 	key := m.cutoffKey(ctx, sess, cfg, view)
 	build := &requestBuild{
 		view:            view,

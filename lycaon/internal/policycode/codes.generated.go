@@ -173,6 +173,7 @@ var (
 	DoomLoopRepeat                              = Code{"DOOM_LOOP_REPEAT", api.ToolResultUiVisibilityBenign}
 	DoomLoopRepeatWarn                          = Code{"DOOM_LOOP_REPEAT_WARN", api.ToolResultUiVisibilityBenign}
 	DraftVersionSuperseded                      = Code{"DRAFT_VERSION_SUPERSEDED", api.ToolResultUiVisibilityBenign}
+	EditDidNotMatch                             = Code{"EDIT_DID_NOT_MATCH", api.ToolResultUiVisibilityBenign}
 	EditFileTooLarge                            = Code{"EDIT_FILE_TOO_LARGE", api.ToolResultUiVisibilityBenign}
 	EditOldStringAmbiguous                      = Code{"EDIT_OLD_STRING_AMBIGUOUS", api.ToolResultUiVisibilityBenign}
 	EditOldStringNotFound                       = Code{"EDIT_OLD_STRING_NOT_FOUND", api.ToolResultUiVisibilityBenign}
@@ -374,6 +375,7 @@ var (
 	ProjectHasNoRoots                           = Code{"PROJECT_HAS_NO_ROOTS", api.ToolResultUiVisibilityNormal}
 	PythonCancelled                             = Code{"PYTHON_CANCELLED", api.ToolResultUiVisibilityBenign}
 	PythonDatabaseProtected                     = Code{"PYTHON_DATABASE_PROTECTED", api.ToolResultUiVisibilityBenign}
+	PythonLookOutsideFolders                    = Code{"PYTHON_LOOK_OUTSIDE_FOLDERS", api.ToolResultUiVisibilityBenign}
 	PythonMemoryLimitExceeded                   = Code{"PYTHON_MEMORY_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	PythonOutputLimitExceeded                   = Code{"PYTHON_OUTPUT_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	PythonPathOutsideFolders                    = Code{"PYTHON_PATH_OUTSIDE_FOLDERS", api.ToolResultUiVisibilityBenign}
@@ -445,6 +447,8 @@ var (
 	SandboxPathTooLong                          = Code{"SANDBOX_PATH_TOO_LONG", api.ToolResultUiVisibilityBenign}
 	SandboxProjectFolderRefused                 = Code{"SANDBOX_PROJECT_FOLDER_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxReadPathDenied                       = Code{"SANDBOX_READ_PATH_DENIED", api.ToolResultUiVisibilityBenign}
+	SandboxRefusedProgramFailed                 = Code{"SANDBOX_REFUSED_PROGRAM_FAILED", api.ToolResultUiVisibilityBenign}
+	SandboxRefusedProgramStopped                = Code{"SANDBOX_REFUSED_PROGRAM_STOPPED", api.ToolResultUiVisibilityBenign}
 	SandboxSocketPathChanged                    = Code{"SANDBOX_SOCKET_PATH_CHANGED", api.ToolResultUiVisibilityBenign}
 	SandboxSocketPathDenied                     = Code{"SANDBOX_SOCKET_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	SandboxSocketPathInvalid                    = Code{"SANDBOX_SOCKET_PATH_INVALID", api.ToolResultUiVisibilityBenign}
@@ -520,6 +524,7 @@ var (
 	SkillTemplateInvalid                        = Code{"SKILL_TEMPLATE_INVALID", api.ToolResultUiVisibilityBenign}
 	SkillUnknown                                = Code{"SKILL_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	SnapshotFileNotProduced                     = Code{"SNAPSHOT_FILE_NOT_PRODUCED", api.ToolResultUiVisibilityBenign}
+	SnapshotProgramRunning                      = Code{"SNAPSHOT_PROGRAM_RUNNING", api.ToolResultUiVisibilityBenign}
 	SourceEvidenceUnmetBeforeCloseout           = Code{"SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	SourceHistoryModeInvalid                    = Code{"SOURCE_HISTORY_MODE_INVALID", api.ToolResultUiVisibilityBenign}
 	SourceHistoryUnavailable                    = Code{"SOURCE_HISTORY_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
@@ -654,7 +659,6 @@ var (
 	WorkerRoundCanceled                         = Code{"WORKER_ROUND_CANCELED", api.ToolResultUiVisibilityBenign}
 	WorkerScoutNoSurveyEvidence                 = Code{"WORKER_SCOUT_NO_SURVEY_EVIDENCE", api.ToolResultUiVisibilityBenign}
 	WorkerSpendLimitReached                     = Code{"WORKER_SPEND_LIMIT_REACHED", api.ToolResultUiVisibilityBenign}
-	WorkerStartedInNewChat                      = Code{"WORKER_STARTED_IN_NEW_CHAT", api.ToolResultUiVisibilityBenign}
 	WorkerSummaryNoArtifact                     = Code{"WORKER_SUMMARY_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}
 	WorkerSummaryTooLong                        = Code{"WORKER_SUMMARY_TOO_LONG", api.ToolResultUiVisibilityBenign}
 	WorkerTurnNoProse                           = Code{"WORKER_TURN_NO_PROSE", api.ToolResultUiVisibilityBenign}

@@ -19,45 +19,12 @@ func TestCompiledBatchContracts(t *testing.T) {
 	}
 	for _, name := range []string{"web_search", "fetch_url"} {
 		contract := mustContract(t, name)
-		if contract.ConcurrentFor(nil) || contract.ConcurrentFor(map[string]any{"parallel": false}) {
-			t.Fatalf("%q should remain serial without opt-in", name)
-		}
-		if !contract.ConcurrentFor(map[string]any{"parallel": true}) {
-			t.Fatalf("%q should admit explicit parallel opt-in", name)
+		if !contract.Concurrent() {
+			t.Fatalf("%q should be concurrent", name)
 		}
 		if contract.BatchConcurrencyLimit != 4 {
 			t.Fatalf("%q concurrency cap = %d want 4", name, contract.BatchConcurrencyLimit)
 		}
-	}
-}
-
-func TestOptInBatchRequiresBothCalls(t *testing.T) {
-	search := mustContract(t, "web_search")
-	parallel := map[string]any{"parallel": true}
-	if !toolcontract.BatchGroupableCalls("web_search", parallel, search, "web_search", parallel, search) {
-		t.Fatal("two opted-in web searches should group")
-	}
-	if toolcontract.BatchGroupableCalls("web_search", parallel, search, "web_search", nil, search) {
-		t.Fatal("an omitted opt-in must keep the pair serial")
-	}
-	fetch := mustContract(t, "fetch_url")
-	if !toolcontract.BatchGroupableCalls("fetch_url", parallel, fetch, "fetch_url", parallel, fetch) {
-		t.Fatal("independent research reads should group")
-	}
-}
-
-func TestSameToolBatchIsolation(t *testing.T) {
-	sameOnly := toolcontract.Contract{Owner: "fixture", Batch: toolcontract.BatchSameTool}
-	read := mustContract(t, "read")
-	grep := mustContract(t, "grep")
-	if !toolcontract.BatchGroupableCalls("same_only", nil, sameOnly, "same_only", nil, sameOnly) {
-		t.Fatal("same-tool batch should group with itself")
-	}
-	if toolcontract.BatchGroupableCalls("same_only", nil, sameOnly, "read", nil, read) {
-		t.Fatal("same-tool batch must not group with read")
-	}
-	if !toolcontract.BatchGroupableCalls("read", nil, read, "grep", nil, grep) {
-		t.Fatal("shared reads should group")
 	}
 }
 

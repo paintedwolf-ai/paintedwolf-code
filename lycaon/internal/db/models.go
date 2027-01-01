@@ -611,7 +611,6 @@ type EventLogAudience struct {
 type EventLogState struct {
 	Singleton int64  `json:"singleton"`
 	Epoch     string `json:"epoch"`
-	UpdatedAt string `json:"updated_at"`
 }
 
 type EventLogVisibilityEpochs struct {
@@ -1327,7 +1326,6 @@ type OwedResults struct {
 	OpenedAt   string         `json:"opened_at"`
 	StartsTurn int64          `json:"starts_turn"`
 	ClosedAt   sql.NullString `json:"closed_at"`
-	ClosedBy   sql.NullString `json:"closed_by"`
 	ClosedRef  sql.NullString `json:"closed_ref"`
 }
 

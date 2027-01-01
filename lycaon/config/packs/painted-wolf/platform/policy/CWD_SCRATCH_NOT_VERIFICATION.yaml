@@ -15,7 +15,7 @@ what: Verification commands cannot run with scratch working directory {{ painted
 cause: Verification checks validate workspace or repository state and must run in an attached folder.
 why: Session scratch (@scratch) is ephemeral and outside the version-controlled project tree.
 fix: Run verification commands within the session folder or another attached folder (@label/path), not in @scratch.
-instead: Branch on Code; run verification targets against session-folder or @label paths
+instead: Run verification targets against session-folder or @label paths
 x-paintedwolf-scenarios:
   - id: default
     vars:

@@ -11,7 +11,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"log/slog"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -150,9 +149,6 @@ type Service struct {
 	closed          bool
 	restores        map[restoreKey]*restoreFlight
 	restoreJoinHook func()
-
-	treeErrMu      sync.Mutex
-	treeReadFailed map[string]bool
 }
 
 // A workspace key survives a new preparation, even one with no job.
@@ -620,23 +616,4 @@ func (s *Service) ComputeChangeMarks(ctx context.Context, branchRoot string, roo
 		return UnavailableChangeMarks(), err
 	}
 	return BuildChangeMarks(set), nil
-}
-
-func (s *Service) logBranchTreeReadErr(branchRoot string, err error) {
-	s.treeErrMu.Lock()
-	if s.treeReadFailed == nil {
-		s.treeReadFailed = make(map[string]bool)
-	}
-	alreadyFailed := s.treeReadFailed[branchRoot]
-	s.treeReadFailed[branchRoot] = true
-	s.treeErrMu.Unlock()
-	if !alreadyFailed {
-		slog.Warn("worker branch tree could not be read", "component", "workerworkspace", "branch_root", branchRoot, "error", err)
-	}
-}
-
-func (s *Service) clearBranchTreeReadErr(branchRoot string) {
-	s.treeErrMu.Lock()
-	delete(s.treeReadFailed, branchRoot)
-	s.treeErrMu.Unlock()
 }

@@ -8,13 +8,11 @@ type PythonOutsideReadRoute string
 
 const (
 	PythonOutsideReadRouteCommand PythonOutsideReadRoute = "command"
-	PythonOutsideReadRouteRead    PythonOutsideReadRoute = "read"
 	PythonOutsideReadRouteAttach  PythonOutsideReadRoute = "attach"
 )
 
 var pythonOutsideReadRoutes = [...]PythonOutsideReadRoute{
 	PythonOutsideReadRouteCommand,
-	PythonOutsideReadRouteRead,
 	PythonOutsideReadRouteAttach,
 }
 

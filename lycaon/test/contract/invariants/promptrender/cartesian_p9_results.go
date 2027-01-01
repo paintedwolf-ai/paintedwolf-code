@@ -185,6 +185,9 @@ func workerStateRows() ([]map[string]any, error) {
 		{Latest: settled},
 		{Recovery: workerstate.RecoveryNeeded},
 		{InstructionsUnreadable: true},
+		{Latest: settled, LatestUnreadable: true},
+		{Latest: &workerstate.Round{}, LatestUnreadable: true},
+		{Latest: settled, ResultUnreadable: true},
 		{Closed: true, ShelvedChanges: true},
 		{SessionUnusable: true, OpenChanges: true},
 	} {
@@ -193,6 +196,7 @@ func workerStateRows() ([]map[string]any, error) {
 		rows = append(rows, workerroster.Row{
 			Name: fmt.Sprintf("w-%d", i), Agent: "implementer", ScopeMode: "write",
 			State: view.State, Reason: view.Reason, WorkspaceState: folders[i%len(folders)],
+			TakesInstruction: view.Admits(workerstate.OpInstruct), ChildSessionID: "chat",
 		})
 	}
 	dispositions, err := enumvalues.Of[api.WorkerResultDisposition]()
@@ -224,4 +228,50 @@ func workerStateRows() ([]map[string]any, error) {
 		}
 	}
 	return workerroster.Roster{Rows: rows}.Vars(), nil
+}
+
+// instructableRosterInputs crosses every state that decides whether a worker
+// takes an instruction between rounds with its scope and its conversation,
+// alone and beside each other worker.
+func instructableRosterInputs(reader prompts.Reader) []inject.TurnStateInjectInput {
+	settled := &workerstate.Round{Settled: true, Reported: true}
+	var rows []workerroster.Row
+	for _, state := range []struct {
+		facts  workerstate.Facts
+		change workerstate.ResultChange
+	}{
+		{workerstate.Facts{Latest: settled}, workerstate.ResultChangeNone},
+		{workerstate.Facts{Latest: settled, ShelvedChanges: true}, workerstate.ResultChangeShelved},
+		{workerstate.Facts{Latest: settled, OpenChanges: true}, workerstate.ResultChangeOpen},
+		{workerstate.Facts{Latest: settled, UnaccountedComplete: true}, workerstate.ResultChangeNone},
+		{workerstate.Facts{Latest: &workerstate.Round{Settled: true}}, workerstate.ResultChangeNone},
+		{workerstate.Facts{Latest: &workerstate.Round{}}, workerstate.ResultChangeNone},
+		{workerstate.Facts{Latest: settled, ResultUnreadable: true}, workerstate.ResultChangeNone},
+	} {
+		view := workerstate.Derive(state.facts)
+		for _, scope := range api.AllTaskScopeModeValues() {
+			for _, chat := range []string{"", "chat"} {
+				name := fmt.Sprintf("parser-%d", len(rows))
+				rows = append(rows, workerroster.Row{
+					Name: name, Agent: "implementer", ScopeMode: string(scope), State: view.State, Reason: view.Reason,
+					TakesInstruction: view.Admits(workerstate.OpInstruct), ChildSessionID: chat,
+					Result: &workerroster.Result{Handle: "result-" + name},
+					ResultOps: workerstate.DeriveResult(state.facts, workerstate.ResultFacts{
+						Settled: true, Change: state.change, Reviewable: state.change != workerstate.ResultChangeNone,
+					}),
+				})
+			}
+		}
+	}
+	var out []inject.TurnStateInjectInput
+	for i, row := range rows {
+		out = append(out, inject.TurnStateInjectInput{Reader: reader, Workers: workerroster.Roster{Rows: rows[i : i+1]}.Vars()})
+		for _, other := range rows[i+1:] {
+			if row.ChildSessionID == "" || other.ChildSessionID == "" {
+				continue
+			}
+			out = append(out, inject.TurnStateInjectInput{Reader: reader, Workers: workerroster.Roster{Rows: []workerroster.Row{row, other}}.Vars()})
+		}
+	}
+	return out
 }

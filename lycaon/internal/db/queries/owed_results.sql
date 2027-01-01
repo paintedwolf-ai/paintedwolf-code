@@ -12,7 +12,7 @@ ON CONFLICT (session_id, kind, source_id, attempt) DO NOTHING;
 INSERT INTO owed_results (session_id, kind, source_id, attempt, opened_at, starts_turn)
 VALUES (sqlc.arg(session_id), 'worker_question', sqlc.arg(source_id), sqlc.arg(attempt), sqlc.arg(opened_at), 1)
 ON CONFLICT (session_id, kind, source_id, attempt) DO UPDATE
-SET opened_at = excluded.opened_at, starts_turn = 1, closed_at = NULL, closed_by = NULL, closed_ref = NULL;
+SET opened_at = excluded.opened_at, starts_turn = 1, closed_at = NULL, closed_ref = NULL;
 
 -- name: OpenOwedScanResults :exec
 INSERT INTO owed_results (session_id, kind, source_id, attempt, opened_at)
@@ -22,7 +22,7 @@ ON CONFLICT (session_id, kind, source_id, attempt) DO NOTHING;
 
 -- name: CloseOwedResult :execrows
 UPDATE owed_results
-SET closed_at = sqlc.arg(closed_at), closed_by = sqlc.arg(closed_by), closed_ref = sqlc.arg(closed_ref)
+SET closed_at = sqlc.arg(closed_at), closed_ref = sqlc.arg(closed_ref)
 WHERE session_id = sqlc.arg(session_id) AND kind = sqlc.arg(kind) AND source_id = sqlc.arg(source_id)
   AND attempt = sqlc.arg(attempt) AND closed_at IS NULL;
 
@@ -138,7 +138,7 @@ WHERE owed_results.session_id = sqlc.arg(session_id)
 -- starting a turn.
 -- name: ReopenOwedResultsForRewind :exec
 UPDATE owed_results
-SET closed_at = NULL, closed_by = NULL, closed_ref = NULL, starts_turn = 0
+SET closed_at = NULL, closed_ref = NULL, starts_turn = 0
 WHERE owed_results.session_id = sqlc.arg(session_id)
   AND owed_results.closed_ref IN (
       SELECT cut.id FROM session_entries cut

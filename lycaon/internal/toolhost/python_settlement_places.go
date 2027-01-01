@@ -2,14 +2,17 @@ package toolhost
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PythonChangePlaces finds the sessions whose Python changes a stop of the
@@ -79,4 +82,28 @@ func (r *CommandServices) InterruptedChanges(ctx context.Context, tool, sessionI
 		return nil, nil
 	}
 	return &toolrejection.ToolReject{Code: policycode.ToolOwnerInterrupted, Data: map[string]any{"tool": tool, "changes_saved": saved}}, nil
+}
+
+// StoredResult returns the output of a completed call, as its program stored it,
+// or the files and databases the call changed.
+func (r *CommandServices) StoredResult(ctx context.Context, sessionID string, receipt api.InvocationReceipt) (output string, changed []string, err error) {
+	if programs := r.programs(); programs != nil && programs.Recorder != nil {
+		program, err := programs.Recorder.ProgramForReceipt(ctx, sessionID, receipt.ID)
+		if err == nil {
+			stored, err := programs.ReceiptResult(ctx, sessionID, program)
+			return stored.Result, nil, err
+		}
+		if !errors.Is(err, invocation.ErrProgramNotFound) {
+			return "", nil, err
+		}
+	}
+	python := r.PortablePython()
+	if python == nil {
+		return "", nil, nil
+	}
+	records, err := python.Settlements().ForCall(ctx, sessionID, receipt.ToolCallID)
+	for _, record := range records {
+		changed = append(changed, programChanges{databases: record.Databases(), files: record.Files}.names()...)
+	}
+	return "", sortedCompact(changed), err
 }

@@ -80,6 +80,7 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 			Running:                true,
 			Refusals:               observed,
 			GitTransports:          history.GitTransports,
+			Programs:               &history.Programs,
 		})
 		cwdDisplay := e.paths.Cwd().DisplayPath
 		if abs := e.paths.Cwd().Abs; abs != "" {

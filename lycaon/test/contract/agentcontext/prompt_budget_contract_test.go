@@ -236,7 +236,6 @@ func promptBudgetWorkerLegFixture() inject.WorkerLegContext {
 		AgentType:          "path-explorer",
 		PhaseID:            "implement",
 		CompletionCriteria: []string{"tests pass", "docs updated"},
-		LegTools:           []string{"read", "grep", "find", "list_dir"},
 		Checklist:          []string{"survey repo", "cite paths", "finish handoff"},
 	}
 }

@@ -18,6 +18,7 @@ import (
 type turnContextAssembler struct {
 	surface promptProjection
 	deps    turnContextDeps
+	cache   *SessionPromptCache
 }
 
 func (e *turnContextAssembler) prependCoordinatorRunInject(

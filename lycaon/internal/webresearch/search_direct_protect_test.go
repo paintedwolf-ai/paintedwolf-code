@@ -94,7 +94,7 @@ func TestFinalizeSearchResultSoftFillsOnlyWhenPrimaryEmpty(t *testing.T) {
 	withDirect := finalizeSearchResult("q", 10, []providerOutcome{
 		{providerID: string(api.WebSearchProviderDirect), ok: true, hits: []WebHit{directHit}},
 		{providerID: "mdn", ok: true, hits: []WebHit{softHit}},
-	}, soft)
+	}, soft, nil)
 	if len(withDirect.Results) != 1 || withDirect.Results[0].Provider != string(api.WebSearchProviderDirect) {
 		t.Fatalf("with Direct hits = %+v want only Direct", withDirect.Results)
 	}
@@ -102,7 +102,7 @@ func TestFinalizeSearchResultSoftFillsOnlyWhenPrimaryEmpty(t *testing.T) {
 	softOnly := finalizeSearchResult("q", 10, []providerOutcome{
 		{providerID: string(api.WebSearchProviderDirect), ok: false, reason: "search_error"},
 		{providerID: "mdn", ok: true, hits: []WebHit{softHit}},
-	}, soft)
+	}, soft, nil)
 	if len(softOnly.Results) != 1 || softOnly.Results[0].Provider != "mdn" {
 		t.Fatalf("Direct empty = %+v want soft fallback", softOnly.Results)
 	}
