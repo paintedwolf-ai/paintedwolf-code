@@ -21,6 +21,10 @@ type openAIToolCallSpec struct {
 	Args map[string]any
 }
 
+func callSpec(call api.ToolCall) openAIToolCallSpec {
+	return openAIToolCallSpec{ID: call.ID, Name: call.Name, Args: call.Args}
+}
+
 func writeOpenAIMultiToolOrTextResponse(w http.ResponseWriter, rawReq []byte, id string, res *promptcachesim.SimResult, calls []openAIToolCallSpec, text string) {
 	isStream := strings.Contains(string(rawReq), `"stream":true`)
 	usage := map[string]any{
