@@ -221,3 +221,40 @@ func requireGone(t *testing.T, folder string) {
 		t.Errorf("%s remains: %v", folder, err)
 	}
 }
+
+// A deletion can stop after the marker and before the folder itself.
+func TestEmptyFolderLeftByADeletionIsFinished(t *testing.T) {
+	for _, used := range []bool{false, true} {
+		t.Run(fmt.Sprintf("used=%v", used), func(t *testing.T) {
+			o, reg, id := fixture(t)
+			managed := ManagedFiles{DataDir: t.TempDir(), Projects: reg}
+			o.Managed = managed
+			original := project.HostDataDir(managed.DataDir, id)
+			writeWork(t, original)
+			operation := interruptRemoval(t, o, managed, reg.rows[id])
+			delete(reg.rows, id)
+			_, staged, err := managed.paths(id, operation)
+			testutil.FailErr(t, "paths", err)
+			testutil.FailErr(t, "delete the folder", os.RemoveAll(original))
+			testutil.FailErr(t, "leave it empty", os.MkdirAll(staged, 0o700))
+			if used {
+				attachProject(reg, original)
+			}
+			testutil.FailErr(t, "recover", o.Recover(t.Context()))
+			requireGone(t, staged)
+			want := wire.ManagedFilesStateRemoved
+			if used {
+				want = wire.ManagedFilesStateRetained
+				_, err := os.Stat(original)
+				testutil.FailErr(t, "find the folder of the other project", err)
+			} else {
+				requireGone(t, original)
+			}
+			receipt, err := o.Result(t.Context(), id, operation)
+			testutil.FailErr(t, "read receipt", err)
+			if receipt.ManagedFilesState != want {
+				t.Errorf("receipt = %s, want %s", receipt.ManagedFilesState, want)
+			}
+		})
+	}
+}
