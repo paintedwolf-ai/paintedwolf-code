@@ -31,6 +31,9 @@ func TestExactBaseScenariosAndThreeWayPromotion(t *testing.T) {
 	testutil.FailErr(t, "seed hard_a.txt", os.WriteFile(filepath.Join(trunk, "hard_a.txt"), []byte("link-seed"), 0o644))
 	testutil.FailErr(t, "seed file_to_dir", os.WriteFile(filepath.Join(trunk, "file_to_dir"), []byte("was-a-file"), 0o644))
 
+	large := func(version string) []byte { return bytes.Repeat([]byte("\x00film "+version+"\n"), 1<<19) }
+	testutil.FailErr(t, "seed film.bin", os.WriteFile(filepath.Join(trunk, "film.bin"), large("1"), 0o644))
+
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID:     "view-promo",
 		BackingDir: backing,
@@ -72,6 +75,10 @@ func TestExactBaseScenariosAndThreeWayPromotion(t *testing.T) {
 	testutil.FailErr(t, "mkdir file_to_dir", err)
 	_, err = core.WriteFile(qp("file_to_dir/child.txt"), []byte("inside-replaced-dir"), 0o644)
 	testutil.FailErr(t, "write file_to_dir/child.txt", err)
+
+	// 7. A large binary that only the worker changed.
+	_, err = core.WriteFile(qp("film.bin"), large("2"), 0o644)
+	testutil.FailErr(t, "write film.bin", err)
 
 	store, err := NewStore(storeDir)
 	testutil.FailErr(t, "NewStore", err)
@@ -133,6 +140,11 @@ func TestExactBaseScenariosAndThreeWayPromotion(t *testing.T) {
 		t.Fatalf("unexpected apply record: %+v", rec)
 	}
 
+	gotLarge, err := os.ReadFile(filepath.Join(trunk, "film.bin"))
+	testutil.FailErr(t, "read promoted film.bin", err)
+	if !bytes.Equal(gotLarge, large("2")) {
+		t.Fatalf("film.bin holds %d bytes other than the worker's", len(gotLarge))
+	}
 	gotAppend, err := os.ReadFile(filepath.Join(trunk, "append.txt"))
 	testutil.FailErr(t, "read promoted append.txt", err)
 	if string(gotAppend) != "header-source-updated\nshared-middle\nfooter-worker-appended\n" {
@@ -286,11 +298,11 @@ func TestAmbiguousCandidateBasesStaleTargetAndRetryIdempotency(t *testing.T) {
 	})
 	testutil.FailErr(t, "NewPromoter", err)
 
-	// 1. Two plausible candidate bases that both merge cleanly but produce different outputs MUST conflict!
+	// 1. Two plausible bases that would each merge cleanly still conflict.
 	prevConflict, err := promoter.Preview(context.Background(), PreviewRequest{CheckpointID: "chk-ambig"})
 	testutil.FailErr(t, "Preview conflict", err)
-	if len(prevConflict.Conflicts) != 1 || prevConflict.Conflicts[0].Kind != ConflictAmbiguousBase || len(prevConflict.Conflicts[0].AmbiguousOutputs) != 2 {
-		t.Fatalf("expected ConflictAmbiguousBase with 2 distinct outputs, got %+v", prevConflict.Conflicts)
+	if len(prevConflict.Conflicts) != 1 || prevConflict.Conflicts[0].Kind != ConflictAmbiguousBase || prevConflict.Conflicts[0].Cause != CauseSeveralBases || len(prevConflict.Conflicts[0].CandidateBases) != 2 {
+		t.Fatalf("expected ConflictAmbiguousBase with 2 possible bases, got %+v", prevConflict.Conflicts)
 	}
 
 	// 2. Resolve conflict manually, then mutate target before Apply -> ErrStalePreviewTargetChanged.

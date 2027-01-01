@@ -664,7 +664,7 @@ func TestIndexFactsCountACompletelyObservedRoot(t *testing.T) {
 	source := materializedSource(t)
 	project := "project-" + filepath.Base(source)
 	root := sourcecatalog.Root{ID: "primary", Path: source}
-	_, _, err := sourcecatalog.Process().ObserveWithin(t.Context(), project, []sourcecatalog.Root{root}, time.Minute)
+	_, err := sourcecatalog.Process().Snapshot(t.Context(), project, []sourcecatalog.Root{root})
 	testutil.FailErr(t, "observe", err)
 	grants := withIndexFacts(t.Context(), project, []adapter.RootGrant{{RootID: "primary", SourcePath: source, IsPrimary: true}})
 	if grants[0].Estimate == nil {

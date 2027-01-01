@@ -13,12 +13,14 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// A result with broken source lands, and the landing says what the syntax check
-// found in the files it changed, and nothing of the others.
+// A result with broken source and with files that are not text lands as the worker
+// left it, and the landing says what the syntax check found in the files it
+// changed, and nothing of the others.
 func TestLandingStatesTheSyntaxOfWhatItLands(t *testing.T) {
 	const older, broken = "package app\n\nfunc old( {}\n", "package app\nfunc Ready( {\n"
-	h := overlayNewDispositionHarness(t, map[string][]byte{"sound.go": []byte("package app\n"), "old.go": []byte(older)})
-	edits := map[string][]byte{"sound.go": []byte(broken), "new.py": []byte("def f(:\n    pass\n"), "notes.txt": []byte(broken)}
+	h := overlayNewDispositionHarness(t, map[string][]byte{"sound.go": []byte("package app\n"), "old.go": []byte(older), "icon.png": []byte("\x89PNG\x00old")})
+	edits := map[string][]byte{"sound.go": []byte(broken), "new.py": []byte("def f(:\n    pass\n"), "notes.txt": []byte(broken),
+		"icon.png": []byte("\x89PNG\x00\r\nnew\xff"), "font.bin": []byte("\x00\x01\xfe"), "clip.bin": []byte(strings.Repeat("\x00clip", promoteConflictMaxFileBytes/4))}
 	_, _, handle := h.createWorkerAndRound(t, "w-syntax", "implementer", "write", "job-syntax", []string{"**"}, edits)
 	out := &tools.ToolInvocationOut{}
 	tc := tools.ToolContext{
@@ -32,7 +34,7 @@ func TestLandingStatesTheSyntaxOfWhatItLands(t *testing.T) {
 		got, err := os.ReadFile(filepath.Join(h.primary, name))
 		testutil.FailErr(t, "read landed file", err)
 		if string(got) != string(want) {
-			t.Errorf("%s holds %q, want %q", name, got, want)
+			t.Errorf("%s holds %d other bytes than the %d the worker left", name, len(got), len(want))
 		}
 	}
 	tc.StateSyntaxFindings(t.Context())

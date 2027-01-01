@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
@@ -161,7 +162,9 @@ func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tc
 	if err != nil {
 		return "", err
 	}
-	showScanEnd(tctx.Effects.Out, rec.ID, rec.Status)
+	if scanbase.StatusTerminal(rec.Status) {
+		tctx.Effects.Out.AddLastingEnd(owedresults.KindScan.End(rec.ID))
+	}
 	return out, nil
 }
 
@@ -293,6 +296,8 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 	if err != nil {
 		return "", scanbase.MapDrilldownReject(err, rejectFmt)
 	}
+	// Only this view names its scan in a value of its own.
+	tctx.Effects.Out.AddLastingEnd(owedresults.KindScan.End(scanID))
 	return marshalDrilldownJSON(resp)
 }
 

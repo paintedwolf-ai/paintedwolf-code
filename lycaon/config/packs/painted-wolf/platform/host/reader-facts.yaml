@@ -53,15 +53,6 @@ facts:
   - name: card_may_dispatch
     type: bool
     states: The surface card can dispatch worker tasks.
-  - name: card_may_edit
-    type: bool
-    states: This step can change project files.
-  - name: card_may_run
-    type: bool
-    states: This step can run commands that do more than read.
-  - name: card_only_tools
-    type: "[]string"
-    states: Surface card tool list when the surface offers a fixed read-only floor.
   - name: command_external_hidden
     type: bool
     states: The explicit external selector on command is hidden for this session.
@@ -92,9 +83,6 @@ facts:
   - name: is_coordinator
     type: bool
     states: The reader is a coordinator surface rather than a worker.
-  - name: lane_s_sync_tools
-    type: "[]string"
-    states: Offered tools that synchronize on the serial lane.
   - name: multi_root
     type: bool
     states: More than one workspace root is attached to the session.
@@ -233,6 +221,9 @@ facts:
   - name: session_scratch_dir
     type: string
     states: Session-private scratch directory path when allocated.
+  - name: step_writes
+    type: string
+    states: Where the tools of this step may change files. project is every project path, named is the paths in write_globs only, empty is nowhere.
   - name: surface_card_label
     type: string
     states: Human-readable label for the active coordinator surface card.
@@ -278,9 +269,6 @@ facts:
   - name: write_globs
     type: "[]string"
     states: Writable path globs for this reader scope.
-  - name: write_scope_set
-    type: bool
-    states: The profile or surface names the project paths that can be written. Without names, every project path is in the write scope.
 
 families:
   - pattern: profile_has_{tool}

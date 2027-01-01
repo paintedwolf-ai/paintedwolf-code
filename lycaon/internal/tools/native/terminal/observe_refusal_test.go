@@ -35,8 +35,8 @@ func TestTerminalHandlersRefuseMalformedArgumentsWithTheirCode(t *testing.T) {
 		{"send without id", SendHandler(nil), map[string]any{"input": "x"}, policycode.TerminalIdRequired},
 		{"send without input", SendHandler(nil), map[string]any{"id": "t"}, policycode.ToolArgsInvalid},
 		{"snapshot without id", SnapshotHandler(nil), map[string]any{}, policycode.TerminalIdRequired},
-		{"open with pipeline", OpenHandler(nil), map[string]any{"command": "sh", "pipeline": []any{}}, policycode.ToolArgsInvalid},
 		{"open with scalar winsize", OpenHandler(nil), map[string]any{"command": "sh", "winsize": "80x24"}, policycode.ToolArgsInvalid},
+		{"open with a reserved env name", OpenHandler(nil), map[string]any{"command": "sh", "env": map[string]any{"GIT_EXEC_PATH": "/x"}}, policycode.EnvKeyInvalid},
 		{"open with non-string env", OpenHandler(nil), map[string]any{"command": "sh", "env": map[string]any{"A": float64(1)}}, policycode.ToolArgsInvalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -36,11 +36,11 @@ type promoteOutputOpts struct {
 	Dropped []string
 }
 
-func projectConflictForOutput(c PromoteConflict, detail string) api.WorkerMergeConflict {
+func projectConflictForOutput(c PromoteConflict, detail string, why []string) api.WorkerMergeConflict {
 	out := api.WorkerMergeConflict{
 		Path:              c.Path,
 		Reason:            c.Reason,
-		Summary:           append([]string(nil), c.Summary...),
+		Summary:           why,
 		Hunks:             append([]api.WorkerMergeHunk(nil), c.Hunks...),
 		OverlapOverlayIDs: append([]string(nil), c.OverlapOverlayIDs...),
 		BranchDelta:       BranchDelta(c.Primary, c.Branch),

@@ -448,6 +448,7 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	}
 	owned := proc.resources.take()
 	completion.ProgramStop = owned.programStop
+	completion.Feedback = owned.feedback
 	completion.ProgramReceipt = proc.programReceipt
 	completion.ReleaseNotices = owned.releaseNotices
 	completion.IndexWatch = owned.indexWatch

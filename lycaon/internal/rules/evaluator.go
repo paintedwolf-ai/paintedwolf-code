@@ -34,8 +34,8 @@ func evaluateOrderedRules(ctx context.Context, registry *conditions.ConditionReg
 	return &RuleOutcome{Allowed: true}, nil
 }
 
-// fileChangingWorkerTask reports a worker-round call whose named agent's
-// tool profile grants a tool that changes files.
+// fileChangingWorkerTask reports a worker-round call whose named agent can
+// change files.
 func fileChangingWorkerTask(tool string, args map[string]any) bool {
 	return conditions.NamedAgentChangesFiles(tool, args)
 }

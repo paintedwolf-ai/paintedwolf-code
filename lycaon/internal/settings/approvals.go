@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"gopkg.in/yaml.v3"
 )
@@ -886,9 +887,28 @@ var allowedEffects = map[ApprovalEffect]bool{
 	ApprovalEffectAsk:  true,
 }
 
+// PathPatternError is a path rule whose pattern names no place to protect.
+type PathPatternError struct{ Cause error }
+
+func (e *PathPatternError) Error() string {
+	return e.Cause.Error() + "; write the file or folder that the rule is for"
+}
+
+func (e *PathPatternError) Unwrap() error { return e.Cause }
+
 // ValidatePolicyRules validates client-authored deny/ask policy without treating
 // malformed authority as an internal persistence failure.
 func ValidatePolicyRules(rules []ApprovalRule) error {
+	for _, rule := range rules {
+		// An unreadable pattern in a saved file does not stop the host from
+		// loading it, so only a new rule is refused for it.
+		if normalizeApprovalRule(rule).Category != ApprovalCategoryPath || strings.TrimSpace(rule.Pattern) == "" {
+			continue
+		}
+		if err := pathrule.Readable(rule.Pattern); err != nil {
+			return &PathPatternError{Cause: err}
+		}
+	}
 	return validateApprovalConfig(normalizeApprovalConfig(ApprovalConfig{Rules: rules}))
 }
 

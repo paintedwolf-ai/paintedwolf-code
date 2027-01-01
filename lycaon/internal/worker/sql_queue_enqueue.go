@@ -492,14 +492,14 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 			}
 			if published := q.uninspectedRoundCheckpoint(ctx, task, &kept); !published {
 				if retainedRec != nil {
-					kept.inRecoveryFolder = true
+					kept.recoveryFolder = retainedRec.QuarantineDir
 					if inspect {
 						// Mandatory retention ran without surveying this round.
 						kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
 					}
-				} else if paths, ok := q.Branches.recoveredWorkPaths(task); ok {
-					kept.inRecoveryFolder = true
-					kept.changes.Paths = paths
+				} else if saved, ok := q.Branches.recoveredWork(task); ok {
+					kept.recoveryFolder = saved.Folder
+					kept.changes.Paths = saved.Paths
 					kept.changes.observed = true
 				} else {
 					kept.held = q.Branches.keepWorkspace(ctx, task)
@@ -543,7 +543,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 	if stopped.Summary == "" && stopped.ChangeReport != nil {
 		stopped.Summary = cancellationSummary(*task, reason, *stopped.ChangeReport)
 	}
-	kept.describe(q.failureCatalog, task.WorkspaceRoot)
+	kept.describe(q.failureCatalog, task.WorkspaceRoot, false)
 	kept.addRecoveryNotice(&stopped)
 	addWriteLossNotice(&stopped, task, "was canceled", q.recordCancelWriteLoss(jobID, nil))
 	var won bool

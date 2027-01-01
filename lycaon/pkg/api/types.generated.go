@@ -12296,6 +12296,8 @@ type ToolResult struct {
 	// Transcript reads carry one summary and reference per recorded file edit, in order, in place of the edits' text.
 	FileEditPreviews  []FileEditPreview `json:"file_edit_previews,omitempty"`
 	PromotionPreviews []FileEditPreview `json:"promotion_previews,omitempty"`
+	// True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Absent on a result stored before the host recorded it; file_edits and file_edits_omitted are then the only sign.
+	FilesChanged *bool `json:"files_changed,omitempty"`
 	// Text changes the call made, one per file, from the text before its first write to the text after its last, in the order the files were first written.
 	FileEdits []FileEditSnapshot `json:"file_edits,omitempty"`
 	// Further text changes the call made that file_edits does not hold because the result reached its bound. Source history holds them.

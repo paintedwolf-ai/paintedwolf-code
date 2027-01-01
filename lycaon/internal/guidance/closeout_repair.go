@@ -226,7 +226,7 @@ func citationRepairOffer(roots evidence.CitationRoots, ev evidence.Ledger, citat
 
 // citationSettles reports whether the host accepts a citation it is about to offer.
 func citationSettles(roots evidence.CitationRoots, ev evidence.Ledger, citation citationmd.Citation) bool {
-	outcome := classifyDraftFinding(roots, WorkerFindingInput{Evidence: citation.Handle, Path: citation.Path, Line: citation.Line, EndLine: citation.EndLine}, ev)
+	outcome := classifyDraftFinding(roots, WorkerFindingInput{Evidence: citation.Handle, Path: citation.Path, Line: citation.Line, EndLine: citation.EndLine, Excerpt: citation.Excerpt}, ev)
 	return outcome.class == closeoutCitationGrounded || outcome.class == closeoutCitationSurvey
 }
 

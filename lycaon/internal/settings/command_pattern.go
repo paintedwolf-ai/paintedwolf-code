@@ -87,44 +87,7 @@ func commandUnitsFromArgs(args map[string]any) []string {
 		}
 	}
 
-	stages := pipelineStageTexts(args)
-	if len(stages) > 0 {
-		add(strings.Join(stages, " | "))
-		for _, stage := range stages {
-			add(stage)
-		}
-	}
 	return units
-}
-
-// pipelineStageTexts normalizes each accepted pipeline shape.
-func pipelineStageTexts(args map[string]any) []string {
-	var raw []any
-	switch v := args["pipeline"].(type) {
-	case []any:
-		raw = v
-	case []string:
-		for _, s := range v {
-			raw = append(raw, s)
-		}
-	default:
-		return nil
-	}
-	var stages []string
-	for _, item := range raw {
-		line, ok := item.(string)
-		if !ok {
-			continue
-		}
-		env, name, cmdArgs, err := argv.SplitCommandLine(line)
-		if err != nil {
-			// Preserve unparseable text for exact deny rules.
-			stages = append(stages, strings.TrimSpace(line))
-			continue
-		}
-		stages = append(stages, argv.JoinCommandLine(env, name, cmdArgs))
-	}
-	return stages
 }
 
 func commandUnitsForAction(action hitl.ProposedAction) []string {

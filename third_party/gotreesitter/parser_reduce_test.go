@@ -416,7 +416,6 @@ func TestFastVisibleReduceFromGSSDeclinesMultiLinkSpan(t *testing.T) {
 func TestFastUnaryCollapseFromGSSReplacesLeafReceipt(t *testing.T) {
 	arena := newNodeArena(arenaClassFull)
 	language := &Language{
-		CompactPackedGSSVersionOrderCertified: true,
 		SymbolMetadata: []SymbolMetadata{
 			{Name: "eof", Visible: false},
 			{Name: "child", Visible: true, Named: true},
@@ -486,7 +485,7 @@ func TestFastUnaryCollapseFromGSSClearsReceiptOutsideCertifiedRoute(t *testing.T
 
 func TestFastVisibleTransientReduceFromGSSCapturesRawShapeAndPrecedence(t *testing.T) {
 	arena := newNodeArena(arenaClassFull)
-	language := &Language{CompactPackedGSSVersionOrderCertified: true, SymbolMetadata: []SymbolMetadata{
+	language := &Language{SymbolMetadata: []SymbolMetadata{
 		{Name: "eof", Visible: false},
 		{Name: "left", Visible: true, Named: true},
 		{Name: "right", Visible: true, Named: true},

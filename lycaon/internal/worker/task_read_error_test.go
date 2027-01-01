@@ -67,7 +67,7 @@ func TestKeptChangesDescribeSetsFolderFoundOnlyWhenFolderExists(t *testing.T) {
 		unsaved: errors.New("inspect failed"),
 	}
 	rFound := &captureFailureRenderer{}
-	kFound.describe(rFound, existing)
+	kFound.describe(rFound, existing, false)
 	uFound, ok := errors.AsType[*UnsavedChangesError](rFound.seen)
 	if !ok || !uFound.Inspection || !uFound.FolderFound || uFound.Folder != existing {
 		t.Fatalf("existing folder describe = %+v, want Inspection=true FolderFound=true", uFound)
@@ -78,7 +78,7 @@ func TestKeptChangesDescribeSetsFolderFoundOnlyWhenFolderExists(t *testing.T) {
 		unsaved: errors.New("inspect failed"),
 	}
 	rMissing := &captureFailureRenderer{}
-	kMissing.describe(rMissing, missing)
+	kMissing.describe(rMissing, missing, false)
 	uMissing, ok := errors.AsType[*UnsavedChangesError](rMissing.seen)
 	if !ok || !uMissing.Inspection || uMissing.FolderFound || uMissing.Folder != missing {
 		t.Fatalf("missing folder describe = %+v, want Inspection=true FolderFound=false", uMissing)

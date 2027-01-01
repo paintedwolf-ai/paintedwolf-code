@@ -14,10 +14,11 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/linuxbus"
+	"github.com/lycaon/lycaon/internal/pathrule"
 )
 
 // PlanVersion is the plan shape this helper reads.
-const PlanVersion = 3
+const PlanVersion = 4
 
 // Plan is the typed boundary the helper applies. The host renders it from the
 // same policy inputs as the macOS profile; the helper never widens it.
@@ -79,6 +80,9 @@ type Filesystem struct {
 	// ReadOnlyNames are basenames protected at any depth below a directory,
 	// including entries created after launch.
 	ReadOnlyNames []NamedFloor `json:"read_only_names,omitempty"`
+	// PathRules keep what they cover closed for reading and writing, including
+	// entries created after launch.
+	PathRules []pathrule.Rule `json:"path_rules,omitempty"`
 	// PinnedAncestors hold directory entries against unlink and rename.
 	PinnedAncestors []string `json:"pinned_ancestors,omitempty"`
 	// HeldNames refuse any new entry at or below them, without a mount.
@@ -235,6 +239,11 @@ func (p Plan) Validate() error {
 	for _, named := range p.Filesystem.ReadOnlyNames {
 		if !filepath.IsAbs(named.Below) || named.Name == "" || strings.ContainsRune(named.Name, '/') {
 			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "protected name " + named.Name + " below " + named.Below}
+		}
+	}
+	for _, rule := range p.Filesystem.PathRules {
+		if _, err := rule.Compile(); err != nil || !filepath.IsAbs(rule.Below) || filepath.Clean(rule.Below) != rule.Below {
+			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "path rule " + rule.Pattern + " below " + rule.Below}
 		}
 	}
 	for _, path := range p.Filesystem.ControlPlaneWriteFiles {

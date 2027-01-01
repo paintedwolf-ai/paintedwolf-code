@@ -143,8 +143,8 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 			}
 			return err
 		}
-		if len(msg.ShownEnds) > 0 {
-			if err := owedresults.CloseShownTx(ctx, tx, id, msg.ID, msg.ShownEnds); err != nil {
+		if shown := owedresults.StillShown(msg.ShownEnds, msg.Loss); len(shown) > 0 {
+			if err := owedresults.CloseShownTx(ctx, tx, id, msg.ID, shown); err != nil {
 				return err
 			}
 		}
@@ -195,28 +195,38 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 
 // UpdateMessage replaces one message.
 func (s *sqlTranscript) UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, false, nil, nil)
+	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, messageUpdate{})
 }
 
-// PromoteMessageIfCurrent promotes a message inside the immediate SQLite writer
-// transaction only if sessions.worker_generation and session_progress still
-// match guard; otherwise it rolls back and returns ErrStalePromotionVersion.
-func (s *sqlTranscript) PromoteMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message, guard PromotionVersionGuard) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, false, nil, &guard)
+// StoreAnswer publishes the answer that ends the session's running turn and, in
+// the same transaction, marks the turn as finished but for its closeout. With a
+// guard it returns ErrStalePromotionVersion and writes nothing once the worker
+// generation or the progress document has moved on.
+func (s *sqlTranscript) StoreAnswer(ctx context.Context, sessionID, messageID string, msg api.Message, guard *PromotionVersionGuard) (api.Message, error) {
+	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, messageUpdate{guard: guard, answer: true})
 }
 
 // ReplaceScreenedMessage supersedes undelivered projections of this row before publishing the patch.
 func (s *sqlTranscript) ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, true, nil, nil)
+	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, messageUpdate{rescreen: true})
 }
 
 // ReplaceScreenedMessageIfCurrent reshapes a screened row only at its observed sequence.
 // A zero message means a newer mutation won.
 func (s *sqlTranscript) ReplaceScreenedMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, true, &msg.Seq, nil)
+	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, messageUpdate{rescreen: true, expectedSeq: &msg.Seq})
 }
 
-func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID string, msg api.Message, rescreen bool, expectedSeq *int64, promoGuard *PromotionVersionGuard) (api.Message, error) {
+// messageUpdate says what one replacement of a message does besides the write.
+type messageUpdate struct {
+	rescreen    bool
+	expectedSeq *int64
+	guard       *PromotionVersionGuard
+	// answer ends the running turn with this message.
+	answer bool
+}
+
+func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID string, msg api.Message, update messageUpdate) (api.Message, error) {
 	if err := ctx.Err(); err != nil {
 		return api.Message{}, err
 	}
@@ -229,8 +239,8 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := s.queries.WithTx(tx)
-	if promoGuard != nil {
-		if err := verifyPromotionVersionsTx(ctx, qtx, sessionID, *promoGuard); err != nil {
+	if update.guard != nil {
+		if err := verifyPromotionVersionsTx(ctx, qtx, sessionID, *update.guard); err != nil {
 			return api.Message{}, err
 		}
 	}
@@ -243,13 +253,13 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 		SessionID: sessionID,
 		ID:        messageID,
 	})
-	if expectedSeq != nil && errors.Is(err, sql.ErrNoRows) {
+	if update.expectedSeq != nil && errors.Is(err, sql.ErrNoRows) {
 		return api.Message{}, nil
 	}
 	if err != nil {
 		return api.Message{}, err
 	}
-	if expectedSeq != nil && existing.Seq != *expectedSeq {
+	if update.expectedSeq != nil && existing.Seq != *update.expectedSeq {
 		return api.Message{}, nil
 	}
 	msg.Ord = existing.Ord
@@ -320,7 +330,7 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	if err != nil {
 		return api.Message{}, err
 	}
-	if rescreen {
+	if update.rescreen {
 		// Preserve append/patch delivery order for clients still catching up.
 		// Keep the sequence of each pending event and replace its rendered row.
 		projected, err := json.Marshal(observerMessage)
@@ -338,10 +348,15 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	}); err != nil {
 		return api.Message{}, err
 	}
+	if update.answer {
+		if err := endTurnWithAnswerTx(ctx, qtx, sessionID, messageID); err != nil {
+			return api.Message{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return api.Message{}, err
 	}
-	if rescreen {
+	if update.rescreen {
 		if database, ok := s.db.(*db.Store); ok {
 			database.RequestWALTruncation()
 		}

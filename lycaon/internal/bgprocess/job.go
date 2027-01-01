@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/processruns"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // JobMode describes how a command enters the process registry.
@@ -217,6 +218,8 @@ type ProgramReceipt struct {
 type Completion struct {
 	ProgramStop    ProgramStop
 	ProgramReceipt *ProgramReceipt
+	// Feedback is what the job raised that no result has told yet.
+	Feedback []api.ToolFeedback
 	// ReleaseNotices returns admission after the completion consumer finishes.
 	ReleaseNotices    func()
 	IsCheck           bool

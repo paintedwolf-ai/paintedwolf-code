@@ -56,6 +56,7 @@ func TestYqPlacesASecretInEveryOrdinaryForm(t *testing.T) {
 		"json text":         {[]string{"--arg", "v", "$SECRET", `.db.key = "{\"t\":" + ($v | tojson) + "}"`}, map[string]any{"key": `{"t":` + quoted(formSecret) + `}`}},
 		"chosen item":       {[]string{"--arg", "v", "$SECRET", `(.db | select(.user | test("^a")) | .key) = $v`}, map[string]any{"key": formSecret}},
 		"public work first": {[]string{"--arg", "v", "$SECRET", `.db.port += 1 | .db.key = $v | del(.db.user)`}, map[string]any{"key": formSecret, "user": nil}},
+		"signed number":     {[]string{"--arg", "v", "$SECRET", `.db.key = ["x", $v][-1] | .db.port = -1`}, map[string]any{"key": formSecret, "port": -1}},
 		"named":             {[]string{"--arg", "v", "$SECRET", `("user:" + $v) as $pair | .db.key = $pair`}, map[string]any{"key": "user:" + formSecret}},
 	} {
 		for format, file := range secretFiles {
@@ -181,6 +182,12 @@ func TestYqRefusesToLookIntoASecret(t *testing.T) {
 		".a = ($v | @sh)":               {"encoding", "@sh"},
 		".a = ([$v] | @json)":           {"structure", ".a = ([$v] | @json)"},
 		`.a = "x"`:                      {"unused", "$v"},
+		// A sign makes a calculation no less of one.
+		".a = $v | .n = .[-(.a | length)]":                        {"key", ".[-(.a | length)]"},
+		".a = $v | .n = {(-(.a | length)): 1}":                    {"key", "(-(.a | length))"},
+		".a = $v | .n = has(-(.a | length))":                      {"inspects", "has(-(.a | length))"},
+		`.a = $v | .n = .[-(if .a == "guess" then 0 else 1 end)]`: {"key", `.[-(if .a == "guess" then 0 else 1 end)]`},
+		".a = ($v | -.)": {"inspects", "-."},
 	} {
 		t.Run(query, func(t *testing.T) {
 			calls := env.resolveCalls.Load()

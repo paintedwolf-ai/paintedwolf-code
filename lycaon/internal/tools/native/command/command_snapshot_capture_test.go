@@ -27,27 +27,13 @@ func TestCommandSnapshotCaptureIncompatibleArgs(t *testing.T) {
 	root := t.TempDir()
 	tctx := commandToolContext(root, "sess-1", "worker-1")
 
-	for _, field := range []string{"terminal_capture", "pipeline", "stdin", "background"} {
-		args := map[string]any{
-			"command":          "echo hello",
-			"snapshot_capture": map[string]any{},
-		}
-		switch field {
-		case "pipeline":
-			delete(args, "command")
-			args["pipeline"] = []any{"echo hello"}
-		case "background":
-			args[field] = true
-		case "terminal_capture":
-			args[field] = map[string]any{}
-		default:
-			args[field] = "some input"
-		}
-
-		_, err := cmd.Run(context.Background(), args, tctx)
-		tr := toolrejection.AsToolReject(err)
-		if tr == nil || tr.Code != policycode.ToolArgsInvalid {
-			t.Fatalf("field %s: expected TOOL_ARGS_INVALID reject, got %v", field, err)
+	for want, args := range map[policycode.Code]map[string]any{
+		policycode.ToolArgsInvalid: {"command": "echo hello", "snapshot_capture": map[string]any{}, "terminal_capture": map[string]any{}},
+		policycode.EnvKeyInvalid:   {"command": "echo hello", "snapshot_capture": map[string]any{"env_var": "GIT_EXEC_PATH"}},
+	} {
+		_, err := cmd.Run(t.Context(), args, tctx)
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != want {
+			t.Fatalf("%v: got %v, want %s", args, err, want)
 		}
 	}
 }

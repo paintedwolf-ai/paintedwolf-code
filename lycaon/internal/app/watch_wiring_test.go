@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
@@ -49,9 +50,15 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 		t.Fatal("expected watch store from database")
 	}
 
+	run, err := procs.Runs.Start(t.Context(), processruns.Start{
+		Handle: "cmd-done-1", SessionID: "sess-1", ProjectID: testdbseed.DefaultProjectID, Mode: "background", Backgrounded: true,
+		Command: "make", StartedAt: now,
+	})
+	testutil.FailErr(t, "record the command's start", err)
 	procs.HandleCommandCompletion(t.Context(), bgprocess.Completion{
 		SessionID:         "sess-1",
 		Handle:            "cmd-done-1",
+		Attempt:           run.Attempt,
 		OriginTool:        "command",
 		ExitCode:          0,
 		TerminationReason: bgprocess.TerminationStoppedByAgent,

@@ -11,15 +11,18 @@ import (
 // External token indexes for the powershell grammar.
 const (
 	powershellTokStatementTerminator = 0
+	powershellTokBareDashes          = 1
 )
 
 const (
-	powershellSymStatementTerminator gotreesitter.Symbol = 232
+	powershellSymStatementTerminator gotreesitter.Symbol = 235
+	powershellSymBareDashes          gotreesitter.Symbol = 236
 )
 
-// PowershellExternalScanner handles statement termination detection for PowerShell.
+// PowershellExternalScanner handles statement ends and bare dashes for PowerShell.
 // A statement terminator is a zero-width token that fires when the next
-// significant character is EOF, }, ;, ), or newline.
+// significant character is EOF, }, ;, ), or newline. A bare `-` or `--` is an
+// argument of a native command, told from the operators by what follows it.
 type PowershellExternalScanner struct{}
 
 func (PowershellExternalScanner) Create() any                           { return nil }
@@ -28,7 +31,7 @@ func (PowershellExternalScanner) Serialize(payload any, buf []byte) int { return
 func (PowershellExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // SupportsIncrementalReuse certifies changed-edit subtree reuse. The scanner
-// has no payload and recognizes only a statement terminator from the current
+// has no payload and recognizes its tokens only from the current
 // lookahead and parser-provided valid-symbol set.
 func (PowershellExternalScanner) SupportsIncrementalReuse() bool { return true }
 
@@ -43,6 +46,10 @@ func (PowershellExternalScanner) ExternalScannerIsStateless() bool { return true
 func (PowershellExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (PowershellExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+	// The statement terminator is empty, so the dashes win where both may stand.
+	if powershellValid(validSymbols, powershellTokBareDashes) && powershellScanBareDashes(lexer) {
+		return true
+	}
 	if !powershellValid(validSymbols, powershellTokStatementTerminator) {
 		return false
 	}
@@ -59,6 +66,26 @@ func (PowershellExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalL
 		}
 		lexer.Advance(true)
 	}
+}
+
+func powershellScanBareDashes(lexer *gotreesitter.ExternalLexer) bool {
+	for lexer.Lookahead() == ' ' || lexer.Lookahead() == '\t' {
+		lexer.Advance(true)
+	}
+	if lexer.Lookahead() != '-' {
+		return false
+	}
+	lexer.Advance(false)
+	if lexer.Lookahead() == '-' {
+		lexer.Advance(false)
+	}
+	lexer.MarkEnd()
+	switch lexer.Lookahead() {
+	case 0, ' ', '\t', '\r', '\n', ';', '|', '&', ')', '}':
+		lexer.SetResultSymbol(powershellSymBareDashes)
+		return true
+	}
+	return false
 }
 
 func powershellValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }

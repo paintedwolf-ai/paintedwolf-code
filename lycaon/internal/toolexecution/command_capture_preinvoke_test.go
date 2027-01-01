@@ -47,16 +47,6 @@ func TestCommandCaptureValidationRejectsBeforeApprovalAndOwnerDispatch(t *testin
 			wantCode: "COMMAND_REDIRECTION_UNSUPPORTED",
 		},
 		{
-			name:     "terminal_capture incompatible stdin",
-			args:     map[string]any{"command": "python3 src/main.py", "stdin": "1\n", "terminal_capture": map[string]any{}},
-			wantCode: "TOOL_ARGS_INVALID",
-		},
-		{
-			name:     "snapshot_capture incompatible background",
-			args:     map[string]any{"command": "python3 src/main.py", "background": true, "snapshot_capture": map[string]any{}},
-			wantCode: "TOOL_ARGS_INVALID",
-		},
-		{
 			name:     "terminal_capture incompatible progress_update",
 			args:     map[string]any{"command": "python3 src/main.py", "progress_update": map[string]any{"replace": []any{map[string]any{"label": "Capture"}}}, "terminal_capture": map[string]any{}},
 			wantCode: "TOOL_ARGS_INVALID",

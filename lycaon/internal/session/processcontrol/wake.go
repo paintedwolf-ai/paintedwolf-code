@@ -56,9 +56,13 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	}
 	digest := CommandCompletionDigest(completion)
 	if sess != nil {
-		digest = m.withPostToolGuidance(ctx, sess, completion.OriginTool, digest, guidance.ToolResultFacts{
-			Confine: completion.Observation, IndexWatch: completion.IndexWatch,
-		})
+		facts := guidance.ToolResultFacts{Confine: completion.Observation, IndexWatch: completion.IndexWatch}
+		for _, raised := range completion.Feedback {
+			if code, ok := policycode.Resolve(raised.Code); ok {
+				facts = facts.WithFeedback(code, raised.Details, raised.Subject)
+			}
+		}
+		digest = m.withPostToolGuidance(ctx, sess, completion.OriginTool, digest, facts)
 	}
 	if m.Background != nil {
 		safe, err := m.Background.Output.ProjectCapturedText(ctx, completion.ProjectID, completion.RootSessionID, completion.SessionID, "command completion", digest)

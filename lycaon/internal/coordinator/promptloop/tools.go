@@ -48,6 +48,7 @@ type toolCaptures struct {
 	ownerRef                 string
 	fileEdits                []api.FileEditSnapshot
 	fileEditsOmitted         int
+	filesChanged             bool
 	visual                   *tools.VisualCapture
 	externalAccess           *api.ExternalAccess
 	displaySubject           string
@@ -59,6 +60,7 @@ type toolCaptures struct {
 	commandStarted           bool
 	sourceDeliveries         []tools.SourceDeliveryTag
 	shownEnds                []api.ShownEnd
+	loss                     api.ResultLoss
 	sourceRun                *tools.SourceRunCapture
 	listener                 *api.LoopbackListenerFact
 	cardFacts                []api.ActionFact
@@ -127,6 +129,7 @@ func (t toolInvocation) refusedBy(reject *guidance.Refusal) toolInvocation {
 	}
 	t.content = reject.Body
 	t.captures.mcpEvidence = nil
+	t.captures.loss = api.ResultWithheld
 	t.facts.HostNote = ""
 	// The final refusal selects the card; earlier observations remain attached.
 	t.facts = reject.Facts.Merge(t.facts)
@@ -445,7 +448,7 @@ func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
 		displaySubject:           out.DisplaySubject,
 		overlayPromotion:         out.OverlayPromotion,
 		sourceContext:            out.SourceContext,
-		ownerRef:                 out.OwnerRef, fileEdits: out.FileEdits, fileEditsOmitted: out.FileEditsOmitted, visual: out.Visual,
+		ownerRef:                 out.OwnerRef, fileEdits: out.FileEdits, fileEditsOmitted: out.FileEditsOmitted, filesChanged: out.FilesChanged(), visual: out.Visual,
 		externalAccess: out.ExternalAccess,
 		skill:          out.Skill, process: out.Process, verdict: out.Verdict,
 		commandProgram: out.CommandProgram, pythonReceiptID: out.PythonReceiptID, commandStarted: out.CommandStarted,

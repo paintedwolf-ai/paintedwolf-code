@@ -22,8 +22,13 @@ const (
 // itself into one file: cat of one here-document or here-string, echo or printf.
 func savedText(statement commandsurface.Statement) textSource {
 	simple, ok := statement.Command.(commandsurface.SimpleCommand)
-	if !ok || len(simple.Assignments) > 0 || len(simple.Words) == 0 {
+	if !ok || len(simple.Words) == 0 {
 		return noText
+	}
+	for _, assigned := range simple.Assignments {
+		if _, literal := plainWord(assigned.Value); !literal || len(assigned.Array) > 0 {
+			return noText
+		}
 	}
 	name, literal := plainWord(simple.Words[0])
 	if !literal {
@@ -53,11 +58,14 @@ func savedText(statement commandsurface.Statement) textSource {
 				return noText
 			}
 			inputs++
-		case ">", ">>":
-			if redirectDescriptor(r) != 1 {
+		case ">", ">>", "&>", "&>>":
+			if takesText(r) {
+				outputs++
+			}
+		case ">&":
+			if redirectDescriptor(r) != 2 || copiedDescriptor(r) != 1 {
 				return noText
 			}
-			outputs++
 		default:
 			return noText
 		}
@@ -66,6 +74,18 @@ func savedText(statement commandsurface.Statement) textSource {
 		return noText
 	}
 	return source
+}
+
+// takesText reports a redirect to a file that receives standard output.
+func takesText(r commandsurface.ProgramRedirect) bool {
+	switch r.Operator {
+	case "&>", "&>>":
+		return true
+	case ">", ">>":
+		return redirectDescriptor(r) == 1
+	default:
+		return false
+	}
 }
 
 // plainWord is a word written without an expansion.
@@ -128,28 +148,32 @@ func documentWord(r commandsurface.ProgramRedirect) []commandsurface.DeferredWor
 	return []commandsurface.DeferredWord{r.Target}
 }
 
-var printfConversion = regexp.MustCompile(`%(?:%|[-+ #0]*[0-9*]*(?:\.[0-9*]*)?[a-zA-Z])`)
+var printfConversion = regexp.MustCompile(`%[-+ #0]*(\*|[0-9]*)(\.(?:\*|[0-9]*))?([a-zA-Z%])`)
 
 // measuringConversion is the printf conversion that would print a secret
-// reference by its length or characters: with a width or precision, or %q.
+// reference by its length or characters. Only a plain %s prints it whole.
 func (f *frame) measuringConversion(format string, operands Fields) string {
-	var conversions []string
-	for _, conversion := range printfConversion.FindAllString(format, -1) {
-		if conversion == "%%" {
+	// By operand of one pass, the conversion that takes it, and "" for plain %s.
+	var takes []string
+	for _, c := range printfConversion.FindAllStringSubmatch(format, -1) {
+		whole, width, precision, verb := c[0], c[1], c[2], c[3]
+		if verb == "%" {
 			continue
 		}
-		conversions = append(conversions, conversion)
-		if strings.Contains(conversion, "*") {
-			return conversion
+		if width == "*" {
+			takes = append(takes, whole)
 		}
+		if precision == ".*" {
+			takes = append(takes, whole)
+		}
+		if verb == "s" && width == "" && precision == "" {
+			whole = ""
+		}
+		takes = append(takes, whole)
 	}
 	for i, operand := range operands {
-		if len(conversions) == 0 || len(f.e.ports.SecretReferences(operand.Value)) == 0 {
-			continue
-		}
-		conversion := conversions[i%len(conversions)]
-		if strings.ContainsAny(conversion, ".0123456789") || strings.HasSuffix(conversion, "q") {
-			return conversion
+		if len(takes) > 0 && takes[i%len(takes)] != "" && len(f.e.ports.SecretReferences(operand.Value)) > 0 {
+			return takes[i%len(takes)]
 		}
 	}
 	return ""
@@ -179,6 +203,14 @@ func (s *descriptorScope) placeWordSecrets(f *frame, c commandsurface.SimpleComm
 	}
 	s.secretIDs = ids
 	return nil
+}
+
+// secretsFor are the secrets that the file of this redirect receives.
+func (s *descriptorScope) secretsFor(r commandsurface.ProgramRedirect) []string {
+	if !takesText(r) {
+		return nil
+	}
+	return s.secretIDs
 }
 
 func (s *statedReferences) text(text string) {

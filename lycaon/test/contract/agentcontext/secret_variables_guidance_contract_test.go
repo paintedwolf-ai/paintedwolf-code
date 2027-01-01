@@ -10,8 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
-	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -46,29 +44,6 @@ func TestSecretVariablesFactsDeclared_Card05(t *testing.T) {
 		if !oar.DeclaresCopyFact("paintedwolf." + fact) {
 			t.Errorf("host fact %q is not declared in the OAR engine declaration", fact)
 		}
-	}
-}
-
-func TestSecretUsageForTurnRespectsOfferedTools_Card05(t *testing.T) {
-	t.Parallel()
-	var tcCmdOnly tools.ToolContext
-	tcCmdOnly.Turn.TurnOfferedToolNames = []string{"command", "secret_generate"}
-	usage := native.SecretUsageForTurn(tcCmdOnly, "GRAFANA_PASS")
-	if !strings.Contains(usage, `"$GRAFANA_PASS"`) || !strings.Contains(usage, "command") {
-		t.Fatalf("command-only usage should mention command and $GRAFANA_PASS: %q", usage)
-	}
-	if strings.Contains(usage, "terminal") || strings.Contains(usage, "argument tools") {
-		t.Fatalf("command-only usage must not name unoffered tools: %q", usage)
-	}
-
-	var tcWriteOnly tools.ToolContext
-	tcWriteOnly.Turn.TurnOfferedToolNames = []string{"write", "secret_generate"}
-	usageWrite := native.SecretUsageForTurn(tcWriteOnly, "GRAFANA_PASS")
-	if strings.Contains(usageWrite, "command") || strings.Contains(usageWrite, "terminal") {
-		t.Fatalf("write-only usage must not name unoffered command/terminal: %q", usageWrite)
-	}
-	if !strings.Contains(usageWrite, "reference token") {
-		t.Fatalf("write-only usage should mention reference token: %q", usageWrite)
 	}
 }
 

@@ -98,10 +98,8 @@ func promoteChanges(promote PromoteRoots, task *api.WorkerTask, plans []promoteM
 		if plan.live.createsDirectory() {
 			change.Action, change.Mode = checkpoint.ActionMkdir, plan.live.workerEntry.perm
 		} else if plan.targetExists {
-			change.Action, change.MergedBytes = checkpoint.ActionWriteRegular, plan.target
-			if change.MergedBytes == nil {
-				change.MergedBytes = []byte{}
-			}
+			change.Action = checkpoint.ActionWriteRegular
+			change.SetContent(plan.target)
 			change.Mode = plan.originalMode.Perm()
 			if plan.live != nil {
 				change.Mode = plan.live.mode.Perm()
@@ -179,7 +177,7 @@ func verifyPromoteOriginal(promote PromoteRoots, task *api.WorkerTask, plan prom
 		}
 		return nil
 	}
-	if !promoteStateMatches(project.exists, project.mode, project.content, plan.originalExists, plan.originalMode, contentSHA256(plan.original)) {
+	if !promoteStateMatches(project.exists, project.mode, project.content, plan.originalExists, plan.originalMode, plan.original.SHA256) {
 		return fmt.Errorf("primary changed while promoting %q", plan.path)
 	}
 	return nil
@@ -285,14 +283,14 @@ func removePromoteRecords(dataDir, jobID string) error {
 	)
 }
 
-func promoteStateMatches(exists bool, mode os.FileMode, content []byte, wantExists bool, wantMode os.FileMode, wantSHA string) bool {
+func promoteStateMatches(exists bool, mode os.FileMode, content checkpoint.Content, wantExists bool, wantMode os.FileMode, wantSHA string) bool {
 	if exists != wantExists {
 		return false
 	}
 	if !exists {
 		return true
 	}
-	return mode.Perm() == wantMode.Perm() && contentSHA256(content) == wantSHA
+	return mode.Perm() == wantMode.Perm() && content.SHA256 == wantSHA
 }
 
 func contentSHA256(content []byte) string {

@@ -811,6 +811,11 @@ func (d *dfaTokenSource) preferGLRUnionDFAOverExternalToken(extTok Token, extEnd
 	if extSupport <= 0 {
 		return Token{}, 0, 0, 0, false
 	}
+	if extTok.EndByte == extTok.StartByte && len(d.language.ExternalLexStates) != 0 {
+		// The stacks that read the empty token take it first. It moves no
+		// position, so the others read their own token at the same place next.
+		return Token{}, 0, 0, 0, false
+	}
 
 	d.lexer.pos = startPos
 	d.lexer.row = startRow
@@ -1451,6 +1456,20 @@ func (d *dfaTokenSource) glrUnionScanForState(state StateID) (Token, int, uint32
 	return tok, endPos, endRow, endCol
 }
 
+// readingInState returns what state alone reads from the start of tok. The
+// cursor and the live states are as before on return.
+func (d *dfaTokenSource) readingInState(state StateID, tok Token) Token {
+	pos, row, col, rangeIdx := d.lexer.pos, d.lexer.row, d.lexer.col, d.lexer.includedRangeIdx
+	live := d.glrStates
+	d.glrStates = nil
+	d.lexer.pos, d.lexer.row, d.lexer.col = int(tok.StartByte), tok.StartPoint.Row, tok.StartPoint.Column
+	d.lexer.includedRangeIdx = d.lexer.includedRangeIndexForPosition(int(tok.StartByte))
+	own, _, _, _ := d.scanPreferredTokenForState(state)
+	d.glrStates = live
+	d.lexer.pos, d.lexer.row, d.lexer.col, d.lexer.includedRangeIdx = pos, row, col, rangeIdx
+	return own
+}
+
 func (d *dfaTokenSource) beginGLRUnionScanCache() {
 	if cap(d.glrUnionScanScratch) > len(d.glrUnionScanInline) {
 		d.glrUnionScanScratch = d.glrUnionScanScratch[:0]
@@ -1631,11 +1650,7 @@ func (d *dfaTokenSource) scanDFATokenForState(state StateID, lexState uint32) (T
 			d.lexer.includedRangeIdx = savedRangeIdx
 		}
 	}
-	var keywordDemoted bool
-	tok, keywordDemoted = d.promoteKeyword(tok)
-	if !keywordDemoted {
-		tok = d.promoteActiveLiteralForCurrentState(tok, savedPos, savedRow, savedCol)
-	}
+	tok, _ = d.promoteKeyword(tok)
 	tok = d.demoteSwiftMemberKeyword(tok)
 	tok, endPos, endRow, endCol := d.normalizeDFAToken(tok, d.lexer.pos, d.lexer.row, d.lexer.col)
 
@@ -1645,53 +1660,6 @@ func (d *dfaTokenSource) scanDFATokenForState(state StateID, lexState uint32) (T
 	d.lexer.includedRangeIdx = savedRangeIdx
 	d.state = savedState
 
-	return tok, endPos, endRow, endCol
-}
-
-func (d *dfaTokenSource) scanRawPreferredTokenForState(state StateID) (Token, int, uint32, uint32) {
-	if d == nil || d.lexer == nil {
-		return Token{}, 0, 0, 0
-	}
-	lexModes := d.lexModeStartRows()
-	if int(state) >= len(lexModes) {
-		return Token{}, d.lexer.pos, d.lexer.row, d.lexer.col
-	}
-	mode := lexModes[state]
-	if mode.afterWhitespaceLexState == 0 {
-		return d.scanRawDFATokenForLexState(mode.lexState)
-	}
-	if !d.isAtWhitespacePosition() && !d.isAfterWhitespacePosition() {
-		return d.scanRawDFATokenForLexState(mode.lexState)
-	}
-
-	baseTok, baseEndPos, baseEndRow, baseEndCol := d.scanRawDFATokenForLexState(mode.lexState)
-	afterTok, afterEndPos, afterEndRow, afterEndCol := d.scanRawDFATokenForLexState(mode.afterWhitespaceLexState)
-	frontier := maxUint32(tokenLookaheadEndByte(baseTok), tokenLookaheadEndByte(afterTok))
-	baseTok.lexerLookaheadEndByte, afterTok.lexerLookaheadEndByte = frontier, frontier
-	if d.shouldPreferBaseLexStateToken(baseTok, afterTok) {
-		return baseTok, baseEndPos, baseEndRow, baseEndCol
-	}
-	return afterTok, afterEndPos, afterEndRow, afterEndCol
-}
-
-func (d *dfaTokenSource) scanRawDFATokenForLexState(lexState uint32) (Token, int, uint32, uint32) {
-	if d == nil || d.lexer == nil {
-		return Token{}, 0, 0, 0
-	}
-	savedPos := d.lexer.pos
-	savedRow := d.lexer.row
-	savedCol := d.lexer.col
-	savedRangeIdx := d.lexer.includedRangeIdx
-
-	tok := d.nextTokenForLexState(lexState)
-	endPos := d.lexer.pos
-	endRow := d.lexer.row
-	endCol := d.lexer.col
-
-	d.lexer.pos = savedPos
-	d.lexer.row = savedRow
-	d.lexer.col = savedCol
-	d.lexer.includedRangeIdx = savedRangeIdx
 	return tok, endPos, endRow, endCol
 }
 
@@ -1744,7 +1712,7 @@ scanReal:
 	// falls through to the zero-width sentinel, letting the parser close
 	// off the enclosing construct (if_statement) one token too early and
 	// treat the keyword text as a bare identifier from then on.
-	realTok = d.promoteActiveLiteralForCurrentState(realTok, pos, row, col)
+	realTok, _ = d.promoteKeyword(realTok)
 	if !d.hasActionForStateSymbol(state, realTok.Symbol) {
 		d.lexer.pos = startPos
 		d.lexer.row = startRow
@@ -4938,131 +4906,6 @@ func (d *dfaTokenSource) promoteKeyword(tok Token) (Token, bool) {
 	tok.Symbol = kwTok.Symbol
 	tok.isKeyword = true
 	return tok, false
-}
-
-func (d *dfaTokenSource) promoteActiveLiteralForCurrentState(tok Token, scanStartPos int, scanStartRow, scanStartCol uint32) Token {
-	if d == nil || d.language == nil || d.lexer == nil || d.lookupActionIndex == nil || tok.Symbol == 0 {
-		return tok
-	}
-	meta, ok := d.symbolMetadata(tok.Symbol)
-	if ok && !meta.Named {
-		return tok
-	}
-	text := tok.Text
-	if text == "" {
-		start := int(tok.StartByte)
-		end := int(tok.EndByte)
-		if start < 0 || end <= start || end > len(d.lexer.source) {
-			return tok
-		}
-		text = bytesToStringNoCopy(d.lexer.source[start:end])
-	}
-	// Exact shape pre-filter: promotion below requires an ANONYMOUS token
-	// symbol whose name equals text (the loop skips Named candidates and
-	// name-mismatched candidates). When no anonymous token name shares text's
-	// first byte and length, that is impossible, so skip the per-token
-	// string-map lookup — the dominant cost for ordinary identifiers.
-	if !d.language.anonymousTokenNameShapePossible(text) {
-		return tok
-	}
-	if text == "" || !isIdentifierLikeLiteralText(text) || d.symbolName(tok.Symbol) == text {
-		return tok
-	}
-	for _, sym := range d.language.TokenSymbolsByName(text) {
-		if sym == 0 || sym == tok.Symbol || d.symbolName(sym) != text {
-			continue
-		}
-		if symMeta, ok := d.symbolMetadata(sym); ok && symMeta.Named {
-			continue
-		}
-		if !d.activeStateCanPromoteLiteral(tok, sym, scanStartPos, scanStartRow, scanStartCol) {
-			continue
-		}
-		tok.Symbol = sym
-		return tok
-	}
-	return tok
-}
-
-func (d *dfaTokenSource) activeStateCanPromoteLiteral(tok Token, sym Symbol, scanStartPos int, scanStartRow, scanStartCol uint32) bool {
-	if d == nil || d.lookupActionIndex == nil {
-		return false
-	}
-	if d.stateCanPromoteLiteral(d.state, tok, sym, scanStartPos, scanStartRow, scanStartCol) {
-		return true
-	}
-	for i, state := range d.glrStates {
-		if state == d.state || d.priorGLRState(i, state) {
-			continue
-		}
-		if d.stateCanPromoteLiteral(state, tok, sym, scanStartPos, scanStartRow, scanStartCol) {
-			return true
-		}
-	}
-	return false
-}
-
-func (d *dfaTokenSource) stateCanPromoteLiteral(state StateID, tok Token, sym Symbol, scanStartPos int, scanStartRow, scanStartCol uint32) bool {
-	if d == nil || d.lookupActionIndex == nil || sym == 0 {
-		return false
-	}
-	if d.lookupActionIndex(state, sym) == 0 {
-		return false
-	}
-	if d.isImmediateSymbol(sym) && int(tok.StartByte) > scanStartPos {
-		return false
-	}
-	return d.stateLexModeProducesSameSpan(state, tok, scanStartPos, scanStartRow, scanStartCol)
-}
-
-func (d *dfaTokenSource) stateLexModeProducesSameSpan(state StateID, tok Token, scanStartPos int, scanStartRow, scanStartCol uint32) bool {
-	if d == nil || d.lexer == nil {
-		return false
-	}
-	savedPos := d.lexer.pos
-	savedRow := d.lexer.row
-	savedCol := d.lexer.col
-	savedRangeIdx := d.lexer.includedRangeIdx
-	d.lexer.pos = scanStartPos
-	d.lexer.row = scanStartRow
-	d.lexer.col = scanStartCol
-	d.lexer.includedRangeIdx = 0
-	d.lexer.normalizeIncludedPosition()
-	rawTok, rawEndPos, _, _ := d.scanRawPreferredTokenForState(state)
-	d.lexer.pos = savedPos
-	d.lexer.row = savedRow
-	d.lexer.col = savedCol
-	d.lexer.includedRangeIdx = savedRangeIdx
-	if rawTok.Symbol == 0 || rawTok.Symbol == errorSymbol {
-		return false
-	}
-	if rawTok.StartByte != tok.StartByte || rawTok.EndByte != tok.EndByte {
-		return false
-	}
-	return rawEndPos == int(tok.EndByte)
-}
-
-func (d *dfaTokenSource) isImmediateSymbol(sym Symbol) bool {
-	if d == nil || d.language == nil || len(d.language.ImmediateTokens) == 0 {
-		return false
-	}
-	idx := int(sym)
-	return idx >= 0 && idx < len(d.language.ImmediateTokens) && d.language.ImmediateTokens[idx]
-}
-
-func isIdentifierLikeLiteralText(text string) bool {
-	for i, r := range text {
-		if i == 0 {
-			if r != '_' && !unicode.IsLetter(r) {
-				return false
-			}
-			continue
-		}
-		if r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			return false
-		}
-	}
-	return text != ""
 }
 
 func (d *dfaTokenSource) shouldPreferSwiftMemberIdentifier(tok, kwTok Token) bool {

@@ -12,22 +12,30 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// UnsavedChangesError identifies the recovery folder and the step that failed.
+// UnsavedChangesError names the folder that holds the changes and the step that failed.
+// Recovered says that it is in the recovery folder and not the worker's own. Moving says the same of
+// a folder that the changes are still to be moved to, which a later start does if it fails now.
 // The underlying storage diagnostics stay in the worker log.
 type UnsavedChangesError struct {
 	Folder      string
 	Inspection  bool
 	FolderFound bool
+	Recovered   bool
+	Moving      bool
 }
 
 func (e *UnsavedChangesError) Error() string { return "worker changes not saved" }
 
-func (k *keptChanges) describe(renderer ExecuteFailureRenderer, folder string) {
+func (k *keptChanges) describe(renderer ExecuteFailureRenderer, folder string, moving bool) {
 	if k.unsaved == nil || renderer == nil {
 		return
 	}
 	cause := k.unsaved
 	if _, missing := errors.AsType[*workspace.MissingRepositoryError](cause); !missing {
+		recovered := k.recoveryFolder != ""
+		if recovered {
+			folder, moving = k.recoveryFolder, false
+		}
 		inspection := k.changes.Err != nil
 		folderFound := !inspection
 		if inspection && strings.TrimSpace(folder) != "" {
@@ -35,7 +43,7 @@ func (k *keptChanges) describe(renderer ExecuteFailureRenderer, folder string) {
 				folderFound = true
 			}
 		}
-		cause = &UnsavedChangesError{Folder: folder, Inspection: inspection, FolderFound: folderFound}
+		cause = &UnsavedChangesError{Folder: folder, Inspection: inspection, FolderFound: folderFound, Recovered: recovered, Moving: moving}
 	}
 	notice := renderer.RenderExecuteFailure(cause)
 	k.notice = &notice
@@ -61,13 +69,13 @@ func (c RoundChanges) report(previous *api.WorkerChangeReport, saved bool) *api.
 }
 
 func (k keptChanges) applyStorageLocations(report *api.WorkerChangeReport) *api.WorkerChangeReport {
-	if !k.inRecoveryFolder && k.inWorkspace == "" {
+	if k.recoveryFolder == "" && k.inWorkspace == "" {
 		return report
 	}
 	if report == nil {
 		report = &api.WorkerChangeReport{}
 	}
-	if k.inRecoveryFolder {
+	if k.recoveryFolder != "" {
 		report.ChangesInRecoveryFolder = true
 	}
 	if k.inWorkspace != "" {

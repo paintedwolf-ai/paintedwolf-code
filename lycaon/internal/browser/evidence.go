@@ -54,6 +54,7 @@ type NetworkRecord struct {
 	EarlierDocument bool `json:"earlier_document,omitempty"`
 	requestID       proto.NetworkRequestID
 	loaderID        proto.NetworkLoaderID
+	frameID         proto.PageFrameID
 	wallMS          float64
 	monotonicSec    float64
 }
@@ -84,6 +85,14 @@ type PageEvidence struct {
 	NetworkOmitted  int             `json:"network_omitted,omitempty"`
 	Errors          []PageError     `json:"errors,omitempty"`
 	ErrorsOmitted   int             `json:"errors_omitted,omitempty"`
+	// PendingNavigation is the document the page is loading while it still shows another.
+	PendingNavigation *PendingNavigation `json:"pending_navigation,omitempty"`
+}
+
+// PendingNavigation is a request for the page's next document that has not led there yet.
+type PendingNavigation struct {
+	Method string `json:"method"`
+	URL    string `json:"url"`
 }
 
 // evidenceMark is a position in the page's evidence streams.
@@ -117,6 +126,7 @@ type pageEvidence struct {
 	mu           sync.Mutex
 	screen       func(string) (string, error)
 	shown        *pageDocument
+	mainFrame    proto.PageFrameID
 	documents    map[proto.NetworkLoaderID]*pageDocument
 	console      []recorded[consoleRecord]
 	consoleSeq   int
@@ -198,6 +208,7 @@ func (ev *pageEvidence) frameNavigated(e *proto.PageFrameNavigated) {
 	}
 	ev.mu.Lock()
 	defer ev.mu.Unlock()
+	ev.mainFrame = e.Frame.ID
 	// Going back can show a document the browser kept, with what it did before.
 	if document, ok := ev.documents[e.Frame.LoaderID]; ok {
 		ev.shown = document
@@ -357,7 +368,7 @@ func (ev *pageEvidence) requestSent(e *proto.NetworkRequestWillBeSent) {
 	}
 	record := NetworkRecord{
 		Method: e.Request.Method, URL: clipURL(e.Request.URL), Type: strings.ToLower(string(e.Type)),
-		Pending: true, requestID: e.RequestID, loaderID: e.LoaderID, wallMS: wallMS, monotonicSec: float64(e.Timestamp),
+		Pending: true, requestID: e.RequestID, loaderID: e.LoaderID, frameID: e.FrameID, wallMS: wallMS, monotonicSec: float64(e.Timestamp),
 	}
 	if s, ok := ev.served[e.RequestID]; ok {
 		record.ServedBy, record.Route = s.by, s.route
@@ -459,6 +470,27 @@ func (ev *pageEvidence) ofShownDocument() PageEvidence {
 	)
 }
 
+func (ev *pageEvidence) pendingNavigation() *PendingNavigation {
+	ev.mu.Lock()
+	defer ev.mu.Unlock()
+	return ev.pendingDocument()
+}
+
+// pendingDocument finds the newest unfinished request for the main frame's next document.
+// A document's own request carries its loader's id, and one the page already showed has arrived.
+func (ev *pageEvidence) pendingDocument() *PendingNavigation {
+	for i := len(ev.network) - 1; i >= 0; i-- {
+		r := ev.network[i].value
+		if !r.Pending || r.frameID == "" || r.frameID != ev.mainFrame || string(r.requestID) != string(r.loaderID) {
+			continue
+		}
+		if _, arrived := ev.documents[r.loaderID]; !arrived {
+			return &PendingNavigation{Method: r.Method, URL: r.URL}
+		}
+	}
+	return nil
+}
+
 func ofDocument[T any](items []recorded[T], document *pageDocument) []recorded[T] {
 	var out []recorded[T]
 	for _, item := range items {
@@ -474,7 +506,7 @@ func ofDocument[T any](items []recorded[T], document *pageDocument) []recorded[T
 func (ev *pageEvidence) report(
 	console []recorded[consoleRecord], network []recorded[NetworkRecord], errs []recorded[PageError], dropped pageDocument,
 ) PageEvidence {
-	out := PageEvidence{LogTruncated: dropped.droppedConsole > 0}
+	out := PageEvidence{LogTruncated: dropped.droppedConsole > 0, PendingNavigation: ev.pendingDocument()}
 	var shownLines []string
 	for _, line := range console {
 		out.LogTruncated = out.LogTruncated || line.value.clipped
@@ -577,7 +609,7 @@ func projectEvidence(ctx context.Context, projector *captureprojection.Projector
 	for _, field := range []struct {
 		channel string
 		value   any
-	}{{"capture.browser.network", &ev.Network}, {"capture.browser.errors", &ev.Errors}} {
+	}{{"capture.browser.network", &ev.Network}, {"capture.browser.errors", &ev.Errors}, {"capture.browser.navigation", &ev.PendingNavigation}} {
 		raw, err := literaljson.Marshal(field.value)
 		if err != nil {
 			return PageEvidence{}, err

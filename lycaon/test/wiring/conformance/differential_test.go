@@ -44,9 +44,9 @@ func TestCatalogCoverageInConformanceCorpus(t *testing.T) {
 	}
 
 	var mu sync.Mutex
-	recordCase := func(t *testing.T, input commandconformance.Case, readBefore ...string) {
+	recordCase := func(t *testing.T, c contractCase, input commandconformance.Case) {
 		t.Helper()
-		obs := runner.runCase(t, input, readBefore...)
+		obs := runner.runContract(t, c, input)
 		if obs.TopLevelReject != "" || obs.Outcome.Refusal != nil || obs.Outcome.State != "completed" {
 			t.Fatalf("case %s did not complete (reject=%q refusal=%+v state=%s)", input.ID, obs.TopLevelReject, obs.Outcome.Refusal, obs.Outcome.State)
 		}
@@ -66,7 +66,7 @@ func TestCatalogCoverageInConformanceCorpus(t *testing.T) {
 				if c.Prepare != nil {
 					input = c.Prepare(t, input)
 				}
-				recordCase(t, input, c.ReadBefore...)
+				recordCase(t, c, input)
 			})
 		}
 		for _, c := range contractCases {
@@ -79,7 +79,7 @@ func TestCatalogCoverageInConformanceCorpus(t *testing.T) {
 				if c.Prepare != nil {
 					input = c.Prepare(t, input)
 				}
-				recordCase(t, input, c.ReadBefore...)
+				recordCase(t, c, input)
 			})
 		}
 		for _, c := range corpusCases {
@@ -88,7 +88,7 @@ func TestCatalogCoverageInConformanceCorpus(t *testing.T) {
 				if status, ok := commandconformance.OwnerKindStatusOf(c); ok {
 					c = status.Case
 				}
-				recordCase(t, c)
+				recordCase(t, contractCase{}, c)
 			})
 		}
 	})

@@ -53,7 +53,7 @@ const stopReason = "no longer needed"
 // requestStop records a new stop by the coordinator.
 func (f *settlementFixture) requestStop(t *testing.T) {
 	t.Helper()
-	_, err := f.records.RequestStop(t.Context(), f.coord, workerrecords.Op{ID: uuid.NewString()}, f.worker.WorkerID, stopReason)
+	_, err := f.records.RequestStop(t.Context(), f.coord, workerrecords.Op{ID: uuid.NewString()}, f.worker.WorkerID, stopReason, false)
 	testutil.FailErr(t, "request stop", err)
 }
 
@@ -412,6 +412,33 @@ func TestStoppedWorkerStaysStopped(t *testing.T) {
 // A stop that lands after a job is queued and before its round is admitted
 // leaves no open round behind, however far the stop got, and the worker takes
 // its next round.
+// The result of a stopped worker gives the reason that the last request for a
+// stop gave. The host's own fence asks for nothing new.
+func TestAStoppedResultGivesTheLastReasonAsked(t *testing.T) {
+	for name, c := range map[string]struct {
+		again    workerrecords.Stop
+		reported bool
+	}{
+		"coordinator without a reason": {workerrecords.NewStop(workerrecords.StopByCoordinator, ""), false},
+		"person without a reason":      {workerrecords.NewStop(workerrecords.StopByPerson, ""), false},
+		"host ends the job":            {workerrecords.NewStop(workerrecords.StopByHost, ""), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSettlementFixture(t, 4)
+			f.startReadRound(t)
+			f.requestStop(t)
+			_, err := f.q.RequestCancellation(t.Context(), "job-1", c.again)
+			testutil.FailErr(t, "stop again", err)
+			f.fence(t)
+			testutil.FailErr(t, "finish canceled", f.q.FinishCanceled(t.Context(), "job-1", nil))
+			task, ok := f.q.reads.Get("job-1")
+			if !ok || task.Result == nil || strings.Contains(task.Result.Summary, stopReason) != c.reported {
+				t.Fatalf("result = %+v, want the first reason reported: %v", task.Result, c.reported)
+			}
+		})
+	}
+}
+
 func TestStopBetweenQueueingAndAdmissionBeginsNoRound(t *testing.T) {
 	for name, stop := range map[string]func(*settlementFixture) error{
 		"requested": func(f *settlementFixture) error {
@@ -686,7 +713,7 @@ func TestARequestedStopHoldsUntilItsRoundSettles(t *testing.T) {
 	op := workerrecords.Op{ID: "stop-1"}
 	stop := func() {
 		t.Helper()
-		_, err := f.records.RequestStop(t.Context(), f.coord, op, f.worker.WorkerID, stopReason)
+		_, err := f.records.RequestStop(t.Context(), f.coord, op, f.worker.WorkerID, stopReason, false)
 		testutil.FailErr(t, "request stop", err)
 	}
 	stop()
@@ -711,7 +738,7 @@ func TestPostStopInstructionIsNotShownOrMarkedReadByOldRound(t *testing.T) {
 	f.startReadRound(t)
 
 	before := f.instruct(t, "before-stop", "still for round 1")
-	_, err := f.records.RequestStop(t.Context(), f.coord, workerrecords.Op{ID: "stop-border"}, f.worker.WorkerID, stopReason)
+	_, err := f.records.RequestStop(t.Context(), f.coord, workerrecords.Op{ID: "stop-border"}, f.worker.WorkerID, stopReason, false)
 	testutil.FailErr(t, "request stop", err)
 	after := f.instruct(t, "after-stop", "for round 2 only")
 

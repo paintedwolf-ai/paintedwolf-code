@@ -40,43 +40,6 @@ func bindNativeOperation(t *testing.T, operation string) toolcontract.BoundOpera
 	return bound
 }
 
-// TestCommandFormFollowsCanonicalNativeOperation pins the catalog-derived
-// command spelling fact: it follows the observed native operation, is absent
-// on tool legs and multi-form operations, and cannot be invented by
-// diagnostic data.
-func TestCommandFormFollowsCanonicalNativeOperation(t *testing.T) {
-	gc := NewGuardContext()
-	gc.ObserveToolCall("command", map[string]any{"command": "git commit -m message"})
-	testutil.FailErr(t, "observe git_commit", gc.ObserveNativeOperation(bindNativeOperation(t, "git_commit")))
-	facts := mustActivation(t, gc)
-	if facts["paintedwolf.command_form"] != "git commit" {
-		t.Fatalf("command_form = %#v", facts["paintedwolf.command_form"])
-	}
-
-	toolLeg := NewGuardContext()
-	toolLeg.ObserveToolCall("restore_version", map[string]any{"path": "a.go"})
-	toolFacts := mustActivation(t, toolLeg)
-	if _, present := toolFacts["paintedwolf.command_form"]; present {
-		t.Fatal("tool leg invented a command form")
-	}
-
-	multiForm := NewGuardContext()
-	multiForm.ObserveToolCall("command", map[string]any{"command": "tee out.txt"})
-	testutil.FailErr(t, "observe write", multiForm.ObserveNativeOperation(bindNativeOperation(t, "write")))
-	multiFacts := mustActivation(t, multiForm)
-	if _, present := multiFacts["paintedwolf.command_form"]; present {
-		t.Fatal("multi-form operation invented a canonical command spelling")
-	}
-
-	spoof := NewGuardContext()
-	spoof.ObserveToolCall("command", map[string]any{"command": "fixture"})
-	spoof.PutRejectData("FIXTURE", map[string]any{"native_operation": "git_commit"})
-	spoofFacts := mustActivation(t, spoof)
-	if _, present := spoofFacts["paintedwolf.command_form"]; present {
-		t.Fatal("diagnostic data invented a command form")
-	}
-}
-
 // A post-invoke sandbox refusal states each refused socket's endpoint
 // references, which the socket recovery copy hands the model.
 func TestSocketReferencesFollowTheRefusedSockets(t *testing.T) {

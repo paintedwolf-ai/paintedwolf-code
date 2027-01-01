@@ -450,10 +450,3 @@ func TestPathHandleReadsNothingProtected(t *testing.T) {
 		}
 	}
 }
-
-func resolvedDir(t *testing.T) string {
-	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	testutil.FailErr(t, "filepath.EvalSymlinks failed", err)
-	return dir
-}

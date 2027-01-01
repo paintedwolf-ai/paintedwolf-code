@@ -110,13 +110,17 @@ func (t *CommandTool) Run(ctx context.Context, args map[string]any, tctx tools.T
 
 // confined binds this tool's wiring to the shared confined-foreground path.
 func (t *CommandTool) confined() ConfinedForeground {
-	return ConfinedForeground{
+	c := ConfinedForeground{
 		Background:     t.Background,
 		FailureTracker: t.FailureTracker,
 		Runner:         t.Runner,
 		Boundary:       t.Boundary,
 		ToolName:       "command",
 	}
+	if t.Programs != nil {
+		c.Effects = t.Programs.Effects
+	}
+	return c
 }
 
 // CommandConfinementReport builds the process boundary report.
@@ -148,10 +152,6 @@ func CommandResultFromOutcome(
 		TerminationReason: string(outcome.Snapshot.TerminationReason),
 		Network:           outcome.Network,
 		Report:            CommandConfinementReport(outcome.Boundary, outcome.NetworkPosture, local, packageExecution).WithSandboxRefusals(outcome.Refusals),
-		StdinProvided:     outcome.IO.StdinProvided,
-		StdinFrom:         outcome.IO.StdinFrom,
-		StdoutTo:          outcome.IO.StdoutTo,
-		StderrTo:          outcome.IO.StderrTo,
 		EnvKeys:           outcome.IO.EnvKeys,
 		Cwd:               outcome.Cwd,
 		LeftRunning:       outcome.LeftRunning,

@@ -30,8 +30,6 @@ func TestIsCommandSurfaceError(t *testing.T) {
 	}
 	for _, err := range []error{
 		commandsurface.ErrArgvRequired,
-		commandsurface.ErrArgvConflict,
-		commandsurface.ErrPipelineShape,
 	} {
 		if commandsurface.IsCommandSurfaceError(err) {
 			t.Fatalf("argv-shape error must not classify as command-surface: %v", err)

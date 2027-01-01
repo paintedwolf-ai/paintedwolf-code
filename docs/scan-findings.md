@@ -2,7 +2,7 @@
 
 Every scanner result becomes one SARIF-aligned `SecurityFinding`, so workflow gates, comparison, search, Den, and model summaries agree on what a finding means without understanding each engine's native output.
 
-**See also:** [Scan supply chain](scan-supply-chain.md) · [Grounding](grounding.md) · [Tools](tools.md#scan-visibility-host-inject) · [Search](search.md)
+**See also:** [Scan supply chain](scan-supply-chain.md) · [Grounding](grounding.md) · [Tools](tools.md#scans) · [Search](search.md)
 
 **Machine truth:** `docs/openapi/components/schemas/scan/` · `lycaon/internal/scan` · `lycaon/config/runtime/scanners/`
 

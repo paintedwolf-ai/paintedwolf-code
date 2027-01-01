@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
+	"github.com/lycaon/lycaon/internal/settings"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -47,19 +48,17 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 			ProposedReadPath: proposed,
 		}, nil
 	}
-	if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: in.SessionScratchRoot, Access: pathgrant.AccessRead, Tree: true}, proposed, pathgrant.AccessRead) {
-		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
-	}
 	invokingSessionID, rootSessionID, err := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
 	if err != nil {
 		return command.SandboxReadPathResult{}, err
 	}
 	projectDir := strings.TrimSpace(in.ProjectDir)
+	call := hitl.ActionScope{ProjectID: in.ProjectID, ProjectDir: projectDir, Folders: in.Folders, SessionID: invokingSessionID, RootSessionID: rootSessionID}
 	// Deny rules apply before any shortcut; an unevaluated rule set grants nothing.
 	if b.Authority != nil {
 		evalRes, err := b.Authority.Evaluate(ctx, hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{Files: []string{proposed}},
-			Scope:      hitl.ActionScope{ProjectID: in.ProjectID, ProjectDir: projectDir, SessionID: invokingSessionID, RootSessionID: rootSessionID},
+			Scope:      call,
 		})
 		if err != nil {
 			return out, err
@@ -75,7 +74,18 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 			}, nil
 		}
 	}
-	if !b.readPathNeedsApproval(proposed, in.ReadDenyPaths, in.ControlPlaneScope.Roots) {
+	// An ask rule needs an answer that was given for the path, not for a wider folder.
+	var userRules []gate.UserRule
+	var approvalMatches []hitl.ApprovalRuleMatch
+	if rule, ok := b.pathRule(ctx, call, proposed); ok {
+		approvalMatches = []hitl.ApprovalRuleMatch{approvalRuleMatch(rule)}
+		userRules = []gate.UserRule{{Category: string(settings.ApprovalCategoryPath), Pattern: rule.Pattern, Subject: proposed}}
+	}
+	ruled := len(userRules) > 0
+	if !ruled && pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: in.SessionScratchRoot, Access: pathgrant.AccessRead, Tree: true}, proposed, pathgrant.AccessRead) {
+		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
+	}
+	if !ruled && !b.readPathNeedsApproval(proposed, in.ReadDenyPaths, in.ControlPlaneScope.Roots) {
 		// No protection covers this read; the declaration needs no grant.
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
@@ -88,6 +98,9 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 				continue
 			}
 			if protectedTarget && confine.ClassifyBlockedWrite(pathgrant.Canonical(g.Path)).Kind == confine.WriteSubjectOrdinary {
+				continue
+			}
+			if ruled && !b.answersGuard(ctx, call, pathgrant.Canonical(g.Path), true, nil) {
 				continue
 			}
 			return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
@@ -113,7 +126,7 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		Stage: gate.StagePreSpawn,
 		Ran: gate.ProducerContainment | gate.ProducerDetection | gate.ProducerConsent |
 			gate.ProducerFilePath | gate.ProducerLease | gate.ProducerRule,
-		File: target,
+		File: target, UserRules: userRules,
 	}
 	posture := b.posture(projectDir)
 	if in.AfterRefusal {
@@ -145,7 +158,7 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		}
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
-	return b.raiseReadPathCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, pathSubject, decision)
+	return b.raiseReadPathCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, pathSubject, decision, approvalMatches)
 }
 
 // readPathAskSubject builds the reviewed subject. ok is false when the
@@ -223,6 +236,7 @@ func (b *WriteRootCheckpointBroker) raiseReadPathCard(
 	invokingSessionID, rootSessionID, projectDir string,
 	pathSubject pathgrant.Subject,
 	decision *gate.Decision,
+	approvalMatches []hitl.ApprovalRuleMatch,
 ) (command.SandboxReadPathResult, error) {
 	proposed := pathSubject.Path
 	if !in.AfterRefusal {
@@ -234,7 +248,7 @@ func (b *WriteRootCheckpointBroker) raiseReadPathCard(
 		ProjectID: in.ProjectID, Tool: "read_path",
 		AskFamily: authzledger.AskFamilyReadPath, CheckpointLabel: "read-path",
 		BuildCard: func() (sandboxAskCard, error) {
-			return b.buildReadPathCard(in, invokingSessionID, rootSessionID, projectDir, pathSubject, decision)
+			return b.buildReadPathCard(in, invokingSessionID, rootSessionID, projectDir, pathSubject, decision, approvalMatches)
 		},
 	})
 	if err != nil || !resolved.Answered {
@@ -260,6 +274,7 @@ func (b *WriteRootCheckpointBroker) buildReadPathCard(
 	invokingSessionID, rootSessionID, projectDir string,
 	pathSubject pathgrant.Subject,
 	decision *gate.Decision,
+	approvalMatches []hitl.ApprovalRuleMatch,
 ) (sandboxAskCard, error) {
 	proposed := pathSubject.Path
 	summary := sandboxAskCommandSummary(in.Command)
@@ -290,11 +305,11 @@ func (b *WriteRootCheckpointBroker) buildReadPathCard(
 		[]pathgrant.Subject{pathSubject},
 		grantAction,
 		hitl.WithPathDecision(decision),
-		hitl.WithPathPresentation(strings.TrimSpace(in.ToolName), summary, band, code, nil),
+		hitl.WithPathPresentation(strings.TrimSpace(in.ToolName), summary, band, code, approvalMatches),
 		hitl.WithPathAfterRefusal(in.AfterRefusal),
 	)
 	if err != nil {
 		return sandboxAskCard{}, toolrejection.ApprovalPlanInvalid()
 	}
-	return sandboxAskCard{Action: grantAction, Title: plan.Subject.Title, Plan: plan, Decision: decision}, nil
+	return sandboxAskCard{Action: grantAction, Title: plan.Subject.Title, Plan: plan, Decision: decision, ApprovalMatches: approvalMatches}, nil
 }

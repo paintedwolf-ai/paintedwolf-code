@@ -21,13 +21,13 @@ func TestListInterruptedRecordsIsolatesDamagedWorkerRecord(t *testing.T) {
 	testutil.FailErr(t, "NewCoordinator", err)
 
 	recA, err := coord.PreserveInterruptedWorkingStorage(
-		WorkspaceID("worker-A"), RoundID("round-1"), "view-1", "cp-1", "", PhaseActiveMutation, "write",
+		WorkspaceID("worker-A"), RoundID("round-1"), "view-1", "cp-1", "", nil, PhaseActiveMutation, "write",
 		[]layeredfs.QualifiedPath{{RootID: "r1", Rel: "a.txt"}}, nil, false, "interrupted A",
 	)
 	testutil.FailErr(t, "preserve A", err)
 
 	recB, err := coord.PreserveInterruptedWorkingStorage(
-		WorkspaceID("worker-B"), RoundID("round-1"), "view-1", "cp-1", "", PhaseActiveMutation, "write",
+		WorkspaceID("worker-B"), RoundID("round-1"), "view-1", "cp-1", "", nil, PhaseActiveMutation, "write",
 		[]layeredfs.QualifiedPath{{RootID: "r1", Rel: "b.txt"}}, nil, false, "interrupted B",
 	)
 	testutil.FailErr(t, "preserve B", err)
@@ -45,7 +45,7 @@ func TestListInterruptedRecordsIsolatesDamagedWorkerRecord(t *testing.T) {
 	// Worker A gets a second good record in round-2. Round-2 sees only its own
 	// readable record with no unread error, while round-1 still reports unread.
 	recA2, err := coord.PreserveInterruptedWorkingStorage(
-		WorkspaceID("worker-A"), RoundID("round-2"), "view-2", "cp-1", "", PhaseActiveMutation, "write",
+		WorkspaceID("worker-A"), RoundID("round-2"), "view-2", "cp-1", "", nil, PhaseActiveMutation, "write",
 		[]layeredfs.QualifiedPath{{RootID: "r1", Rel: "a2.txt"}}, nil, false, "interrupted A2",
 	)
 	testutil.FailErr(t, "preserve A2", err)
@@ -115,7 +115,7 @@ func TestInterruptedRecordsKeepRoundsApartWhateverTheirNames(t *testing.T) {
 			orig := filepath.Join(base, "app.txt")
 			testutil.FailErr(t, "write original", os.WriteFile(orig, []byte("escaped\n"), 0o600))
 			changed := []ChangedWorkingFile{{Path: layeredfs.QualifiedPath{RootID: "r1", Rel: "app.txt"}, Source: orig}}
-			rec, err := coord.PreserveChangedWorkingFiles(tc.ws, tc.round, "view-esc", "cancel", changed)
+			rec, err := coord.PreserveChangedWorkingFiles(tc.ws, tc.round, "view-esc", "cancel", changed, nil)
 			testutil.FailErr(t, "preserve "+tc.name, err)
 			if rec == nil {
 				t.Fatalf("expected preserved record for %s", tc.name)

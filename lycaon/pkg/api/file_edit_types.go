@@ -128,8 +128,3 @@ func fileEditTotalBytes(edits []FileEditSnapshot) int {
 	}
 	return total
 }
-
-// ChangedFiles reports whether the host recorded file edits under the call.
-func (r *ToolResult) ChangedFiles() bool {
-	return r != nil && (len(r.FileEdits) > 0 || r.FileEditsOmitted > 0)
-}

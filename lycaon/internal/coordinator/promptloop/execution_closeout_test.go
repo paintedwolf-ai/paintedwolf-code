@@ -560,6 +560,7 @@ func editsFile(check func(context.Context, map[string]any, tools.ToolContext) (s
 		}
 		before := "a"
 		tctx.Effects.Out.RecordFileEdit(api.FileEditSnapshot{Path: "a.go", Before: &before, After: "b"})
+		tctx.Effects.Out.NoteFilesChanged()
 		return "edited", nil
 	}
 }
@@ -679,7 +680,7 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		if r := findInvocationReceipt(t, history, "c-pass"); r.SourceVerdict != api.SourceVerdictPassed {
 			t.Fatalf("c-pass verdict = %q, want passed", r.SourceVerdict)
 		}
-		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, ""); msg.Content != "" {
+		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, inject.ExecutionStateScope{}); msg.Content != "" {
 			t.Fatalf("expected failed check cleared after edit and passing rerun, got reminder:\n%s", msg.Content)
 		}
 	})
@@ -706,7 +707,7 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		if r := findInvocationReceipt(t, history, "c-pass"); r.SourceVerdict != api.SourceVerdictPassed {
 			t.Fatalf("c-pass verdict = %q, want passed", r.SourceVerdict)
 		}
-		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, ""); msg.Content != "" {
+		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, inject.ExecutionStateScope{}); msg.Content != "" {
 			t.Fatalf("expected failed check cleared after read and passing rerun, got reminder:\n%s", msg.Content)
 		}
 	})
@@ -728,7 +729,7 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		}
 		// Simulate an overlapping pass that started before the failed run settled.
 		passReceipt.StartedAt = failReceipt.SettledAt.Add(-time.Second)
-		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, ""); msg.Content == "" {
+		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, inject.ExecutionStateScope{}); msg.Content == "" {
 			t.Fatal("expected pass started before failed check settled to keep failure reminder live")
 		}
 	})
@@ -755,7 +756,7 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		editSettled := failReceipt.SettledAt.Add(2 * time.Second)
 		editReceipt.SettledAt = &editSettled
 		passReceipt.StartedAt = failReceipt.SettledAt.Add(time.Second)
-		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, ""); msg.Content == "" {
+		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, inject.ExecutionStateScope{}); msg.Content == "" {
 			t.Fatal("expected pass started before edit settled to keep failure reminder live")
 		}
 	})
@@ -776,7 +777,7 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		if r := findInvocationReceipt(t, history, "c-pass"); r.SourceVerdict != api.SourceVerdictPassed || r.SourceRootDigest != rootDigestB {
 			t.Fatalf("c-pass receipt = (%q, %q), want (passed, %q)", r.SourceVerdict, r.SourceRootDigest, rootDigestB)
 		}
-		msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, "")
+		msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, inject.ExecutionStateScope{})
 		if msg.Content == "" {
 			t.Fatal("expected pass on another root to keep failure reminder live")
 		}

@@ -3,6 +3,7 @@ package migrations_test
 import (
 	"database/sql"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -25,7 +26,7 @@ var shippedRawDrops = map[string]map[string]string{
 		"managed_secret_reveals": "rebuilt under the same name with a widened CHECK; every row is copied first",
 		"vault_unlocks":          "rebuilt under the same name with a widened CHECK; every row is copied first",
 	},
-	"source_manifest_layout.sql": {
+	"sourcemanifest/layout.sql": {
 		"source_manifest_staging": "rebuilt under the same name for the per-root manifest layout; staging rows are ephemeral build scratch",
 	},
 	"source_namespace_projection.sql": {
@@ -113,16 +114,20 @@ func corpusColumns(t *testing.T, database *sql.DB) map[string][]string {
 // apart from the shipped drops above.
 func TestMigrationsDropReleasedNamesOnlyThroughTheHelper(t *testing.T) {
 	released := releasedNames(t)
-	sources, err := filepath.Glob("*")
-	testutil.FailErr(t, "list migration sources", err)
+	var sources []string
+	testutil.FailErr(t, "list migration sources", fs.WalkDir(os.DirFS("."), ".", func(source string, entry fs.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			sources = append(sources, source)
+		}
+		return err
+	}))
 	var checked []string
-	for _, source := range sources {
-		name := filepath.Base(source)
+	for _, name := range sources {
 		if name == "retire.go" || strings.HasSuffix(name, "_test.go") || (!strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, ".sql")) {
 			continue
 		}
 		checked = append(checked, name)
-		raw, err := os.ReadFile(source)
+		raw, err := os.ReadFile(name)
 		testutil.FailErr(t, "read migration source", err)
 		for _, target := range rawDropTargets(string(raw)) {
 			if !released[target] {

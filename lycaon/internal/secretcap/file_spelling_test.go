@@ -34,30 +34,45 @@ func TestAReviewedTextGetsItsSpellingBack(t *testing.T) {
 			t.Errorf("%q became %q, want %q", approved, got, want)
 		}
 	}
-	// Two spellings of one value leave no single answer once the text changed.
-	if _, err := r.RestoreReviewed(edited, value, after); err == nil {
+	// Each place keeps its own spelling. For a place the person adds, two
+	// spellings of one value leave no single answer.
+	if got, err := r.RestoreReviewed(edited, value, after); err != nil || got != strings.Replace(after, "port: 1", "port: 2", 1) {
+		t.Errorf("an edit beside the value became %q: %v", got, err)
+	}
+	if _, err := r.RestoreReviewed(edited+"again: "+secretmatch.ReferenceToken(id), value, after); err == nil {
 		t.Error("an unclear spelling was put back")
 	}
 }
 
-// The mask is ordinary text in a review that hides no part of a value, as in
-// Markdown. Where a part is hidden, an edit that keeps it is refused.
-func TestAnEditedReviewMayHoldTheMaskAsText(t *testing.T) {
-	const id, value = "9451ac87-2ef0-4647-b55d-92fda6921ec9", "first line of it\nsecond line of it"
-	r := &Resolution{values: map[string]resolvedValue{id: {id: id, value: value}}}
+// A hidden part comes back where its mask still stands, and nowhere is a mask
+// saved in its stead. The same characters typed by a person stay text.
+func TestHiddenPartsComeBackByPlace(t *testing.T) {
+	const id, first, second = "9451ac87-2ef0-4647-b55d-92fda6921ec9", "first line of it", "second line of it"
+	r := &Resolution{values: map[string]resolvedValue{id: {id: id, value: first + "\n" + second}}}
 	ref := secretmatch.ReferenceToken(id)
-	got, err := r.RestoreReviewed("***bold***\n***\nkey: "+ref+"\n", "key: "+value+"\n")
-	testutil.FailErr(t, "restore", err)
-	if want := "***bold***\n***\nkey: " + value + "\n"; got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
-	const part = "***\n+second line of it\n"
-	masked := r.ReferenceEchoes(part)
-	if _, err := r.RestoreReviewed(strings.Replace(masked, "***\n", "", 1)+"more", part); err == nil {
-		t.Error("a hidden part was saved as its mask")
-	}
-	if got, err := r.RestoreReviewed("nothing hidden", part); err != nil || got != "nothing hidden" {
-		t.Errorf("got %q and %v", got, err)
+	part := "***bold***\na: " + first + "\nb: " + second + "\nport: 1\n"
+	for name, tc := range map[string]struct {
+		shown          []string
+		approved, want string
+	}{
+		"no part is hidden":     {[]string{"key: " + first + "\n" + second + "\n"}, "***bold***\n***\nkey: " + ref + "\n", "***bold***\n***\nkey: " + first + "\n" + second + "\n"},
+		"text beside":           {[]string{part}, "***bold***\na: ***\nb: ***\nport: 2\n", strings.Replace(part, "1", "2", 1)},
+		"less ordinary stars":   {[]string{part}, "bold\na: ***\nb: ***\nport: 1\n", strings.Replace(part, "***bold***", "bold", 1)},
+		"more ordinary stars":   {[]string{part}, "***bold***\na: ***\nb: ***\nport: 1\n***end***\n", part + "***end***\n"},
+		"one part removed":      {[]string{part}, "***bold***\nb: ***\nport: 1\n", strings.Replace(part, "a: "+first+"\n", "", 1)},
+		"all parts removed":     {[]string{part}, "***bold***\nport: 1\n", "***bold***\nport: 1\n"},
+		"earlier part kept":     {[]string{part, "port: 2\n"}, "a: ***\nport: 2\n", "a: " + first + "\nport: 2\n"},
+		"same review as before": {[]string{"a: " + first + "\n", "a: " + second + "\n"}, "a: ***\n", "a: " + second + "\n"},
+		"stars for a part":      {[]string{part}, "***bold***\nb: ***\nport: ***\n", ""},
+		"one of two alike":      {[]string{"+" + first + "\n+" + second + "\nend"}, "+***\nend!", ""},
+		"both of two alike":     {[]string{"+" + first + "\n+" + second + "\nend"}, "+***\n+***\nend!", "+" + first + "\n+" + second + "\nend!"},
+		"note beside a part":    {[]string{part}, "***bold***\na: *** # old\nb: ***\nport: 1\n", strings.Replace(part, first, first+" # old", 1)},
+		"stars for a bare part": {[]string{"key\n" + first + "\nport: 1\n"}, "key\nport: 1\n***note***\n", ""},
+	} {
+		got, err := r.RestoreReviewed(tc.approved, tc.shown...)
+		if (err != nil) != (tc.want == "") || got != tc.want {
+			t.Errorf("%s: got %q and %v, want %q", name, got, err, tc.want)
+		}
 	}
 }
 

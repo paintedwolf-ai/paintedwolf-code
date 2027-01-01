@@ -66,6 +66,8 @@ type ProgramJobOrigin struct {
 	Tool, ToolCallID, RootSessionID string
 	ToolContext                     tools.ToolContext
 	reviewPathRefusals              PathRefusalReviewer
+	// late records and returns what a job did after its program's result.
+	late func(context.Context) []api.ToolFeedback
 }
 
 type programJobsBinding struct {
@@ -230,6 +232,9 @@ func (j *SessionJobs) start(ctx context.Context, dir, commandLine string, rest *
 			j.record(handle, result, err)
 			settled := bgprocess.ProgramJobResult{ExitCode: result.Status, ActivityState: jobActivityState(result, err)}
 			settled.ProgramStop.Unstarted = rest.unstarted()
+			if late := binding.origin.late; late != nil {
+				settled.Feedback = late(context.WithoutCancel(ctx))
+			}
 			return settled, err
 		},
 	})

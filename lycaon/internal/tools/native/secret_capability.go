@@ -68,54 +68,20 @@ func generateSecret(ctx context.Context, service *secretcap.Service, args map[st
 	return string(encoded), err
 }
 
-// SecretUsageForTurn renders the secret usage hint strictly from the tools
-// offered in tctx's turn reach, never naming unoffered tools or surfaces.
+// SecretUsageForTurn tells how to use the secret in the tools that tctx's turn
+// offers, and names no other.
 func SecretUsageForTurn(tctx tools.ToolContext, variable string) string {
 	reach := tools.TurnReach(tctx)
 	if !reach.Known() {
-		text := secretcap.Usage(variable, nil)
-		if variable == "" {
-			return text.AnyToolNoVariable
-		}
-		return text.AnyTool
+		return secretcap.UsageAnywhere(variable)
 	}
-	var varTools []string
-	for _, name := range toolcontract.ClassMembers(toolcontract.ClassProgramExecution) {
-		if reach.Status(name) == toolreach.Callable {
-			varTools = append(varTools, name)
-		}
-	}
-	hasTerminalOpen := reach.Status(toolcontract.ToolTerminalOpen) == toolreach.Callable
-	hasTerminalSend := reach.Status(toolcontract.ToolTerminalSend) == toolreach.Callable
-	hasArgTool := false
+	var offered []string
 	for _, name := range toolcontract.ContractNames() {
-		c, ok := toolcontract.Lookup(name)
-		if ok && (c.SecretReferenceSurface.IsFile() || c.SecretReferenceSurface == toolcontract.SecretSurfaceHTTPRequest) && reach.Status(name) == toolreach.Callable {
-			hasArgTool = true
-			break
+		if c, ok := toolcontract.Lookup(name); ok && c.AcceptsSecretReferences() && reach.Status(name) == toolreach.Callable {
+			offered = append(offered, name)
 		}
 	}
-	envKey := variable
-	if envKey == "" {
-		envKey = "ADMIN_PASSWORD"
-	}
-	text := secretcap.Usage(envKey, varTools)
-	var parts []string
-	if variable != "" && len(varTools) > 0 {
-		parts = append(parts, text.Programs)
-	}
-	if hasTerminalOpen {
-		parts = append(parts, text.TerminalOpen)
-	} else if hasTerminalSend {
-		parts = append(parts, text.TerminalSend)
-	}
-	if hasArgTool {
-		parts = append(parts, text.Arguments)
-	} else if len(parts) == 0 {
-		parts = append(parts, text.Fallback)
-	}
-	parts = append(parts, text.Closing)
-	return strings.Join(parts, " ")
+	return secretcap.UsageIn(variable, offered, tctx.Turn.OffersConnectedTool())
 }
 
 func secretCapabilityFailure(err error) error {

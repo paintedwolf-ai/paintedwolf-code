@@ -47,6 +47,8 @@ type OpenOpts struct {
 	Routes       []RouteRule
 	CaptureScope captureprojection.Scope
 	Loopback     LoopbackPolicy
+	// AdmitFile decides about each file served from ProjectDir.
+	AdmitFile AdmitFile
 	// DownloadDir is the user-chosen destination for attachments; empty denies downloads.
 	DownloadDir string
 	// RecordDownload sees each saved attachment's path before the file appears there.
@@ -118,7 +120,7 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 	projector := pool.captureProjector()
 	evidence := attachPageEvidence(ctx, page, projector, opts.CaptureScope)
 	drive := newPageDrive(newRouteTable(opts.Routes))
-	mount, merr := AttachCaptureFetch(ctx, page, target.RootDir, drive.routes, evidence, opts.Loopback)
+	mount, merr := AttachCaptureFetch(ctx, page, target.RootDir, drive.routes, evidence, opts.AdmitFile, opts.Loopback)
 	if merr != nil {
 		_ = closePage(ctx, page)
 		_ = proxy.Close()
@@ -216,6 +218,13 @@ func (h *HeldPage) SetLoopbackPolicy(policy LoopbackPolicy) {
 	}
 }
 
+// SetAdmitFile updates which project files this held page may have.
+func (h *HeldPage) SetAdmitFile(admit AdmitFile) {
+	if h != nil {
+		h.Mount.SetAdmitFile(admit)
+	}
+}
+
 // LoopbackPolicy returns the currently active loopback port policy on this held page.
 func (h *HeldPage) LoopbackPolicy() LoopbackPolicy {
 	if h == nil || h.Mount == nil {
@@ -296,7 +305,9 @@ func (h *HeldPage) Act(ctx context.Context, actions []CaptureAction, onAction fu
 	if err != nil {
 		return ActReport{}, err
 	}
-	return h.actReport(ctx, results, mark)
+	// The steps are done even when they used up the drive's time, so they are still reported.
+	report, err := h.actReport(context.WithoutCancel(ctx), results, mark)
+	return report, withCompleted(err, actions, results)
 }
 
 func (h *HeldPage) actReport(ctx context.Context, results []json.RawMessage, mark evidenceMark) (ActReport, error) {
@@ -336,10 +347,10 @@ func (h *HeldPage) snapshotWith(
 		page,
 		CaptureRequest{Caption: caption, Selector: opts.Selector},
 		h, h.Width, h.Height,
-		evidence(h.Evidence), nil, h.Projector, h.CaptureScope,
+		evidence, nil, h.Projector, h.CaptureScope,
 	)
 	out.RoutesActive = h.drive.routes.len()
-	return out, err
+	return out, h.withPendingNavigation(err)
 }
 
 // Filmstrip runs actions while collecting per-settle frames (keeps page open).
@@ -433,7 +444,7 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 		URL: req.URL, ProjectDir: req.ProjectDir, Path: req.Path,
 		Width: req.Width, Height: req.Height, Wait: req.Wait,
 		Routes: req.Routes, CaptureScope: req.CaptureScope,
-		Loopback: req.Loopback, DownloadDir: req.DownloadDir, RecordDownload: req.RecordDownload,
+		Loopback: req.Loopback, AdmitFile: req.AdmitFile, DownloadDir: req.DownloadDir, RecordDownload: req.RecordDownload,
 	})
 	if err != nil {
 		return CaptureResult{}, err
@@ -475,7 +486,7 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 		return CaptureResult{
 			ActionLog: report.Results,
 			Downloads: held.downloads.finish(ctx),
-		}, err
+		}, withCompleted(err, req.Actions, report.Results)
 	}
 	out.ActionLog = report.Results
 	out.Downloads = held.downloads.finish(ctx)
@@ -503,6 +514,11 @@ func (h *HeldPage) timelineCapture(ctx context.Context, req CaptureRequest) (Cap
 		}
 		return projected, err
 	}
+	out, err := h.timelineResult(ctx, req, rec)
+	return out, withCompleted(err, req.Actions, rec.Results)
+}
+
+func (h *HeldPage) timelineResult(ctx context.Context, req CaptureRequest, rec Recording) (CaptureResult, error) {
 	ctx, cancel := pageOperationContext(ctx, h.Page, RasterizeTimeout)
 	defer cancel()
 	page := h.Page.Context(ctx)
@@ -510,6 +526,7 @@ func (h *HeldPage) timelineCapture(ctx context.Context, req CaptureRequest) (Cap
 	if err != nil {
 		return CaptureResult{}, err
 	}
+	rec.Evidence.PendingNavigation = h.Evidence.pendingNavigation()
 	finalURL, err := h.captureURL(page)
 	if err != nil {
 		return CaptureResult{}, err

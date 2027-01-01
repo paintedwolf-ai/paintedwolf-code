@@ -2,7 +2,6 @@ package commandsurface
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/argv"
@@ -11,22 +10,12 @@ import (
 )
 
 var (
-	// ErrArgvRequired reports a call with neither command nor pipeline.
-	ErrArgvRequired = errors.New("missing command or pipeline argument")
-	// ErrArgvConflict reports a call that set both command and pipeline.
-	ErrArgvConflict = errors.New("command and pipeline are mutually exclusive")
-	// ErrPipelineShape reports a pipeline value that is not an array of non-empty strings.
-	ErrPipelineShape = errors.New("pipeline must be an array of non-empty strings")
+	// ErrArgvRequired reports a call without a command.
+	ErrArgvRequired = errors.New("missing command argument")
 	// ErrDirectoryChangeCommand reports `cd` run as a program.
 	ErrDirectoryChangeCommand = errors.New("`cd` changes only its own process; pass cwd")
-	// ErrStdinWithSequence reports stdin passed to a sequenced command line.
-	ErrStdinWithSequence = errors.New("stdin feeds one program; a sequence runs several")
 	// ErrSequenceUnsupported reports sequences on single-process surfaces.
 	ErrSequenceUnsupported = errors.New("this surface runs one program; `&&`, `||`, and `;` run several")
-	// ErrStdinSources reports literal stdin and stdin_from on one call.
-	ErrStdinSources = errors.New("stdin and stdin_from are mutually exclusive")
-	// ErrAppendWithoutTarget reports append with neither stdout_to nor stderr_to.
-	ErrAppendWithoutTarget = errors.New("append requires stdout_to or stderr_to")
 )
 
 // shellBuiltinRedirects maps builtins whose effects cannot escape a child process.
@@ -39,20 +28,7 @@ var shellBuiltinRedirects = map[string]error{
 // mutates the arguments it reads.
 type Plan struct {
 	Stages []exec.Stage
-	IO     IOBinding
-}
-
-// IOBinding is the call's explicit stream fields. Inline redirections stay on
-// their stages; Plan joins both views.
-type IOBinding struct {
-	// Stdin is literal input for the plan's first stage.
-	Stdin     string
-	StdinFrom string
-	StdoutTo  string
-	StderrTo  string
-	// Append applies to stdout_to and stderr_to.
-	Append bool
-	// Cwd is the caller's working directory; inline paths resolve under it.
+	// Cwd is the caller's working directory; redirection paths resolve under it.
 	Cwd string
 }
 
@@ -72,7 +48,7 @@ func (p Plan) InlineWrites() []RedirectPath {
 		for _, written := range stage.Streams.WritePaths() {
 			if !seen[written] {
 				seen[written] = true
-				out = append(out, RedirectPath{Written: written, Path: joinCwd(p.IO.Cwd, written)})
+				out = append(out, RedirectPath{Written: written, Path: joinCwd(p.Cwd, written)})
 			}
 		}
 	}
@@ -87,7 +63,7 @@ func (p Plan) InlineReads() []RedirectPath {
 		written := stage.Streams.Stdin.Path
 		if written != "" && !seen[written] {
 			seen[written] = true
-			out = append(out, RedirectPath{Written: written, Path: joinCwd(p.IO.Cwd, written)})
+			out = append(out, RedirectPath{Written: written, Path: joinCwd(p.Cwd, written)})
 		}
 	}
 	return out
@@ -96,11 +72,6 @@ func (p Plan) InlineReads() []RedirectPath {
 // WritePaths names every file the call writes, as project paths.
 func (p Plan) WritePaths() []string {
 	var out []string
-	for _, path := range []string{p.IO.StdoutTo, p.IO.StderrTo} {
-		if path != "" {
-			out = append(out, path)
-		}
-	}
 	for _, inline := range p.InlineWrites() {
 		out = append(out, inline.Path)
 	}
@@ -110,26 +81,19 @@ func (p Plan) WritePaths() []string {
 // ReadPaths names every file the call reads as a stream, as project paths.
 func (p Plan) ReadPaths() []string {
 	var out []string
-	if p.IO.StdinFrom != "" {
-		out = append(out, p.IO.StdinFrom)
-	}
 	for _, inline := range p.InlineReads() {
 		out = append(out, inline.Path)
 	}
 	return out
 }
 
-// ParsePlan normalizes command or pipeline arguments and binds their streams.
+// ParsePlan parses the command argument and its redirections.
 func ParsePlan(args map[string]any) (Plan, error) {
 	stages, err := parseStages(args)
 	if err != nil {
 		return Plan{}, err
 	}
-	io, err := bindIO(stages, args)
-	if err != nil {
-		return Plan{}, err
-	}
-	return Plan{Stages: stages, IO: io}, nil
+	return Plan{Stages: stages, Cwd: strings.TrimSpace(stringArg(args, "cwd"))}, nil
 }
 
 // ResolvePlan inserts opaque values into an already parsed command plan.
@@ -169,34 +133,15 @@ func ResolvePlan(args map[string]any, substitute func(string) (string, error)) (
 			stage.Env = subEnv
 		}
 	}
-	if plan.IO.Stdin, err = substitute(plan.IO.Stdin); err != nil {
-		return Plan{}, err
-	}
 	return plan, nil
 }
 
 func parseStages(args map[string]any) ([]exec.Stage, error) {
-	command, _ := args["command"].(string)
-	command = strings.TrimSpace(command)
-
-	pipelineLines, err := pipelineLinesFromArg(args["pipeline"])
-	if err != nil {
-		return nil, err
-	}
-
-	hasPipeline := len(pipelineLines) > 0
-	if command != "" && hasPipeline {
-		return nil, ErrArgvConflict
-	}
-	var stages []exec.Stage
-	switch {
-	case command != "":
-		stages, err = exec.StagesFromCommandLine(command)
-	case hasPipeline:
-		stages, err = exec.StagesFromCommandLines(pipelineLines)
-	default:
+	command := strings.TrimSpace(stringArg(args, "command"))
+	if command == "" {
 		return nil, ErrArgvRequired
 	}
+	stages, err := exec.StagesFromCommandLine(command)
 	if err != nil {
 		return nil, err
 	}
@@ -224,42 +169,6 @@ func validatePlan(stages []exec.Stage) error {
 	}
 	return nil
 }
-
-// bindIO reads the explicit stream fields and refuses a stream named twice.
-func bindIO(stages []exec.Stage, args map[string]any) (IOBinding, error) {
-	io := IOBinding{
-		Stdin:     stringArg(args, "stdin"),
-		StdinFrom: strings.TrimSpace(stringArg(args, "stdin_from")),
-		StdoutTo:  strings.TrimSpace(stringArg(args, "stdout_to")),
-		StderrTo:  strings.TrimSpace(stringArg(args, "stderr_to")),
-		Cwd:       strings.TrimSpace(stringArg(args, "cwd")),
-	}
-	io.Append, _ = args["append"].(bool)
-	if io.Stdin != "" && io.StdinFrom != "" {
-		return io, ErrStdinSources
-	}
-	if io.Append && io.StdoutTo == "" && io.StderrTo == "" {
-		return io, ErrAppendWithoutTarget
-	}
-	if (io.Stdin != "" || io.StdinFrom != "") && sequencesPrograms(stages) {
-		return io, ErrStdinWithSequence
-	}
-	for i, stage := range stages {
-		streams := stage.Streams
-		if io.StdoutTo != "" && writesFile(streams.StdoutSink()) {
-			return io, &argv.RedirectionError{Issue: argv.IssueStdoutConflict, Operator: stage.CommandLine()}
-		}
-		if io.StderrTo != "" && writesFile(streams.StderrSink()) {
-			return io, &argv.RedirectionError{Issue: argv.IssueStderrConflict, Operator: stage.CommandLine()}
-		}
-		if i == 0 && (io.Stdin != "" || io.StdinFrom != "") && streams.Stdin != (argv.Source{}) {
-			return io, &argv.RedirectionError{Issue: argv.IssueStdinConflict, Operator: stage.CommandLine()}
-		}
-	}
-	return io, nil
-}
-
-func writesFile(sink argv.Sink) bool { return sink.Kind == argv.SinkFile }
 
 func stringArg(args map[string]any, key string) string {
 	s, _ := args[key].(string)
@@ -325,49 +234,6 @@ func foldExportStages(stages []exec.Stage) ([]exec.Stage, error) {
 	return out, nil
 }
 
-func sequencesPrograms(stages []exec.Stage) bool {
-	for _, stage := range stages {
-		if stage.Connector.Sequencing() {
-			return true
-		}
-	}
-	return false
-}
-
-// pipelineLinesFromArg accepts wire and in-process pipeline values.
-func pipelineLinesFromArg(raw any) ([]string, error) {
-	switch v := raw.(type) {
-	case nil:
-		return nil, nil
-	case []string:
-		out := make([]any, len(v))
-		for i, s := range v {
-			out[i] = s
-		}
-		return pipelineLinesFromAny(out)
-	case []any:
-		return pipelineLinesFromAny(v)
-	default:
-		return nil, ErrPipelineShape
-	}
-}
-
-func pipelineLinesFromAny(raw []any) ([]string, error) {
-	var lines []string
-	for i, item := range raw {
-		line, ok := item.(string)
-		if !ok {
-			return nil, fmt.Errorf("pipeline[%d] must be a string: %w", i, ErrPipelineShape)
-		}
-		line = strings.TrimSpace(line)
-		if line == "" {
-			return nil, fmt.Errorf("pipeline[%d] is empty: %w", i, ErrPipelineShape)
-		}
-		lines = append(lines, line)
-	}
-	return lines, nil
-}
-
 // PlanGroups returns each process group's stage lines from the executor's parse.
 func PlanGroups(args map[string]any) ([][]string, bool) {
 	stages, err := parseStages(args)
@@ -391,11 +257,12 @@ func PrimaryCommandLine(args map[string]any, stages []exec.Stage) string {
 	if cmd, _ := args["command"].(string); strings.TrimSpace(cmd) != "" {
 		return strings.TrimSpace(cmd)
 	}
-	if lines, err := pipelineLinesFromArg(args["pipeline"]); err == nil && len(lines) > 0 {
+	// Calls stored before commands took one line listed their stages.
+	if lines := stringWords(args["pipeline"]); len(lines) > 0 {
 		return strings.Join(lines, " | ")
 	}
 	// A program's hosted child carries its reached argv.
-	if argv := argvWords(args["argv"]); len(argv) > 0 {
+	if argv := stringWords(args["argv"]); len(argv) > 0 {
 		return exec.Stage{Name: argv[0], Args: argv[1:]}.CommandLine()
 	}
 	if len(stages) > 0 {
@@ -404,7 +271,7 @@ func PrimaryCommandLine(args map[string]any, stages []exec.Stage) string {
 	return ""
 }
 
-func argvWords(raw any) []string {
+func stringWords(raw any) []string {
 	switch words := raw.(type) {
 	case []string:
 		return words

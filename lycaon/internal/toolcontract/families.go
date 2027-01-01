@@ -4,9 +4,9 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ResourcePresence reports which live resource handles a session currently has.
@@ -206,12 +206,6 @@ func ChangesFiles(name string) bool {
 	return ok && contract.Supports(CapabilityFileChange)
 }
 
-// CallChangedFiles reports whether a completed call changed project files. The
-// host records the edits of a command, whose name does not tell.
-func CallChangedFiles(name string, result *api.ToolResult) bool {
-	return ChangesFiles(name) || result.ChangedFiles()
-}
-
 // InvocationClasses are the class facts published for one invoked tool. OAR
 // facts and workflow conditions both read them, so the two always agree.
 type InvocationClasses struct {
@@ -238,3 +232,33 @@ func InvocationClassesOf(name string) InvocationClasses {
 	}
 	return out
 }
+
+// CanChangeFiles reports whether a reader that holds these tools can change
+// project files.
+func CanChangeFiles(holds func(tool string) bool, effects CommandEffects) bool {
+	return len(FileChangingTools(holds, effects)) > 0
+}
+
+// FileChangingTools are the held tools that can change project files. command
+// and python do so only with the mutation effect.
+func FileChangingTools(holds func(tool string) bool, effects CommandEffects) []string {
+	var out []string
+	for _, tool := range workerBranchTools() {
+		if (tool == ToolCommand || tool == ToolPython) && !effects.Allows(commandEffectBit(CommandMutation)) {
+			continue
+		}
+		if holds(tool) {
+			out = append(out, tool)
+		}
+	}
+	return out
+}
+
+// workerBranchTools are the tools that need a private branch in a worker.
+var workerBranchTools = sync.OnceValue(func() []string {
+	cfg, err := nativemanifest.Load()
+	if err != nil {
+		return nil
+	}
+	return cfg.WorkerBranchTools()
+})

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -95,6 +96,16 @@ func TestProductionProgramTablesFollowProfileMutation(t *testing.T) {
 		}
 		if got := r.ProgramInvocation(t.Context(), "tar", "-x", "-f", "a.tar"); got != tc.mutating {
 			t.Errorf("%s/%s: tar extract admitted=%t, want %t", tc.profile, tc.surface, got, tc.mutating)
+		}
+		// A replaced tool that changed files is replaced by a program only where
+		// that program may change them; reading the same archive stays admitted.
+		for tool, form := range map[string]string{"extract_archive": "tar", "write": "tee"} {
+			if got := slices.Contains(oar.RouteTool(r, tool).Forms, form); got != tc.mutating {
+				t.Errorf("%s/%s: %s offered for %s = %t, want %t", tc.profile, tc.surface, form, tool, got, tc.mutating)
+			}
+		}
+		if got := oar.RouteTool(r, "read").Forms; !slices.Contains(got, "cat") {
+			t.Errorf("%s/%s: read forms = %v, want cat", tc.profile, tc.surface, got)
 		}
 		if r.ProgramMode("sed", "unknown-mode") {
 			t.Errorf("%s/%s: unknown sed mode admitted", tc.profile, tc.surface)

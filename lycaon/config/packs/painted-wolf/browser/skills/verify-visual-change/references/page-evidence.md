@@ -24,23 +24,12 @@ Selectors must resolve to one node. Take them from structural snapshot evidence,
 1. Navigate with the chosen binding.
 2. `wait: idle` (network-quiet and DOM-stable).
 3. Read structural `state` / snapshot and console/`log` — decide from those facts.
-4. Drive `actions` to the state under test; `wait: idle` again. When the next target depends on the page’s response, act once, inspect the settled `state`, then choose an enabled control. Stop on the terminal state; do not pre-script later choices. Locator precedence is testid, selector, role+(label|text), label, text. `label` and `text` match accessible name (button text, `aria-label`, labelled-by, or an associated form label). A failure returns `CAPTURE_ACTION_FAILED` with the original action index, `completed_actions`, and bounded `interactive_controls` including disabled state and text. Earlier actions remain applied; inspect the current state before retrying the failed step.
+4. Drive `actions` to the state under test; `wait: idle` again. When the next target depends on the page’s response, act once, inspect the settled `state`, then choose an enabled control. Stop on the terminal state; do not pre-script later choices. Locator precedence is testid, selector, role+(label|text), label, text. `label` and `text` match accessible name (button text, `aria-label`, labelled-by, or an associated form label). A failure returns `CAPTURE_ACTION_FAILED` with the original action index, `completed_actions`, and bounded `interactive_controls` including disabled state and text. Earlier actions remain applied; inspect the current state before retrying the failed step. When the failure carries `input_sent`, that step had already sent input and may have taken effect too. An action that moved the page to another document is done: its `effect.document_replaced` says so, and `state` is the new document's. `idle.reached: false` on a result means the action was carried out but the page did not become idle afterwards; do not repeat the action for that.
 5. Keep the resulting `page#` evidence handle. The screenshot corroborates; it does not replace structural or log facts.
 
 The capture raster comes from the protected page environment and remains visible in full. `coverage.structured` describes the targeted text-geometry screening pass; it does not downgrade canvas, image, video, or other pixels, and it is not a reason to ignore the attached raster.
 
-## Timelines
-
-Settled captures show where a page ends up, not what happened on the way. When the claim is about motion, a flash, a late element, or content that moves, record the drive: `page_act` with `record: {watch: [...], tail_ms: N}` (or `capture_page` with `capture: "timeline"`). The recording keeps painting frames for `tail_ms` after the last action so late effects are caught.
-
-Read the `timeline` summary before the sheet:
-
-- `visual_changes`, `visually_stable_at_ms`, and `still_changing_at_end` say when the page stopped changing. A page still changing at the end needs a longer `tail_ms`.
-- `layout_shift.total` counts movement the user did not cause; `after_input` is movement within the browser's window after the drive's own input, which is usually expected.
-- `watch[].jumps` gives each watched element's moves with their times; compare them with `actions[].start_ms`.
-- `long_tasks` names main-thread stalls.
-
-The sheet shows the start, the end, the last change, the moment after each action, and the largest changes, each labeled with its time.
+For ordering, motion, flicker, late content, or an attached video, see [motion evidence](references/motion-evidence.md).
 
 ## Network, errors, and route fixtures
 
@@ -55,20 +44,6 @@ Each held page has its own cookies and storage, so two pages can hold two signed
 ## Pointer reach
 
 `measure_page` reports `reach` for each element: `receives` (with how many of five sampled points hit it), `covered` (with the covering element), `clipped` (with the clipping ancestor), `outside_viewport`, or `not_rendered`. A `pointer_blocked` relation marks covered and clipped elements. Clicks from `page_act` aim at a point the target receives and fail when none exists, as a user's click would.
-
-## Recordings
-
-For a screen recording or an attached video, read the attachment's overview sheet, then use `view_video` at the moments that matter: `times_ms` for exact moments, `start_ms` and `end_ms` with `count` for a window, and `crop` to read small text. Cite the frame times you looked at.
-
-## Filmstrip vs screenshot
-
-| Claim | Capture mode | Cite |
-|---|---|---|
-| Static page, no drive script | default `capture: "screenshot"` | The single page handle |
-| Ordering, post-async settlement, multi-step flow | `capture: "filmstrip"` with `actions` | Per-frame page handles (`frames[].evidence_handle` / `frame_index`) for "after step K" |
-| Motion, flicker, late content, layout shift | `capture: "timeline"`, or `page_act` with `record` | The timeline summary's times and values |
-
-N action steps produce N+1 settled frames (navigate idle + after each action). Do not cite only the final after-shot for a sequence claim.
 
 ## Fallback tree
 

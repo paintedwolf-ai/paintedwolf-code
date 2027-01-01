@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -44,6 +45,12 @@ const (
 	// FloorReadControlPlane holds the read floor of the host state tree and of
 	// the terminals of other programs.
 	FloorReadControlPlane FloorLayer = "read_control_plane"
+	// FloorPathRule holds the person's path rules that deny.
+	FloorPathRule FloorLayer = "path_rule"
+	// FloorPathRuleRead and FloorPathRuleWrite hold the person's path rules that
+	// ask, for reading and for writing.
+	FloorPathRuleRead  FloorLayer = "path_rule_read"
+	FloorPathRuleWrite FloorLayer = "path_rule_write"
 )
 
 // FloorGrant is how a recovery names the authority it requests.
@@ -68,9 +75,9 @@ func (r FloorRecovery) Terminal() bool { return r.Capability == "" }
 // Recovery returns the route from this layer's deny to an ask.
 func (l FloorLayer) Recovery() FloorRecovery {
 	switch l {
-	case FloorOutsideWriteRoots, FloorBaseline, FloorProtected, FloorAgentPolicy:
+	case FloorOutsideWriteRoots, FloorBaseline, FloorProtected, FloorAgentPolicy, FloorPathRuleWrite:
 		return FloorRecovery{Capability: "write_root", Grant: GrantExactPath}
-	case FloorReadConfigured, FloorReadKeyMaterial:
+	case FloorReadConfigured, FloorReadKeyMaterial, FloorPathRuleRead:
 		return FloorRecovery{Capability: "read_path", Grant: GrantExactPath}
 	case FloorReadCredentialStore:
 		return FloorRecovery{Capability: "credential_store", Grant: GrantExactPath}
@@ -89,6 +96,8 @@ type FloorVerdict struct {
 	Allowed bool
 	// Layer names the deny that decided a refused path.
 	Layer FloorLayer
+	// PathRule is the person's path rule that decided, as they wrote it.
+	PathRule string
 }
 
 type fsOperation int
@@ -101,6 +110,8 @@ const (
 	opUnlink
 	// opCreate decides what may newly take a name. Writing there is opWrite's.
 	opCreate
+	// opStart starts a program from a file.
+	opStart
 )
 
 func (op fsOperation) sbpl() string {
@@ -115,6 +126,8 @@ func (op fsOperation) sbpl() string {
 		return "file-write-unlink"
 	case opCreate:
 		return fileWriteCreateOperation
+	case opStart:
+		return "process-exec*"
 	default:
 		return "file-write*"
 	}
@@ -126,6 +139,8 @@ type fsMatch struct {
 	subpath string
 	regex   string
 	except  []string
+	// exceptEntries are left out of regex without what lies below them.
+	exceptEntries []string
 	// extension narrows regex to the files macOS has marked with it for the
 	// process that asks.
 	extension string
@@ -155,6 +170,8 @@ type FilesystemRules struct {
 	// resolve against.
 	roots []string
 	view  ViewBoundary
+	// pathRules are the person's path rules. They hold over every allow.
+	pathRules []heldPathRule
 }
 
 func (r *FilesystemRules) add(rule fsRule) {
@@ -321,6 +338,15 @@ func (m fsMatch) render(b *strings.Builder, indent string) {
 	case m.regex != "" && m.subpath != "":
 		b.WriteString(indent + "(require-all\n" + indent + "  (subpath " + sbplString(m.subpath) + ")\n")
 		b.WriteString(indent + "  (regex " + sbplString(m.regex) + ")\n" + indent + ")\n")
+	case m.regex != "" && len(m.except)+len(m.exceptEntries) > 0:
+		b.WriteString(indent + "(require-all\n" + indent + "  (regex " + sbplString(m.regex) + ")\n")
+		for _, path := range m.except {
+			b.WriteString(indent + "  (require-not (subpath " + sbplString(path) + "))\n")
+		}
+		for _, path := range m.exceptEntries {
+			b.WriteString(indent + "  (require-not (literal " + sbplString(path) + "))\n")
+		}
+		b.WriteString(indent + ")\n")
 	case m.regex != "":
 		b.WriteString(indent + "(regex " + sbplString(m.regex) + ")\n")
 	case len(m.except) == 0:
@@ -385,6 +411,9 @@ func (r FilesystemRules) verdict(access FilesystemAccess, path, operation string
 			break
 		}
 	}
+	if held, ok := r.heldBy(access, path); ok {
+		return held
+	}
 	return verdict
 }
 
@@ -419,7 +448,7 @@ const maxSBPLStringBytes = 1023
 func (r FilesystemRules) checkStringLengths() error {
 	for _, rule := range r.rules {
 		for _, m := range rule.matches {
-			for _, s := range append([]string{m.literal, m.subpath, m.regex}, m.except...) {
+			for _, s := range slices.Concat([]string{m.literal, m.subpath, m.regex}, m.except, m.exceptEntries) {
 				if len(s) > maxSBPLStringBytes {
 					return fmt.Errorf("confine: filesystem rule %.64q... is %d bytes; the profile reader accepts at most %d",
 						s, len(s), maxSBPLStringBytes)
