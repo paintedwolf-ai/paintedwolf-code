@@ -41,12 +41,12 @@ func TestCheckDoomLoopUsesRejectFormatter(t *testing.T) {
 	loop := NewPromptLoop(PromptLoopDeps{
 		Nudges: NudgesDeps{
 			DoomLoop: guard,
-			FormatDoomLoopReject: func(_ context.Context, _, tool string, _ map[string]any, count int, repeatedCode string) (*guidance.Refusal, error) {
+			FormatDoomLoopReject: func(ctx context.Context, _, tool string, _ map[string]any, count int, repeatedCode string) (*guidance.Refusal, error) {
 				data := map[string]any{"count": count, "tool": tool}
 				if repeatedCode != "" {
 					data["code"] = repeatedCode
 				}
-				block, ferr := fmttr.Format("DOOM_LOOP_REPEAT", data)
+				block, ferr := fmttr.Format(ctx, "DOOM_LOOP_REPEAT", data)
 				if ferr != nil {
 					return nil, ferr
 				}
