@@ -69,6 +69,9 @@ func (m ManagedFiles) Prepare(ctx context.Context, row *project.Project, operati
 	if err != nil {
 		return err
 	}
+	if err := os.MkdirAll(filepath.Dir(staged), 0o700); err != nil {
+		return err
+	}
 	if _, err := fseffect.CreateExclusive(fseffect.ReplaceRequest{
 		Location: fseffect.PathLocation(proofPath(staged)), Source: bytes.NewReader(proof), Mode: 0o600, DirMode: 0o700,
 	}); err != nil {
