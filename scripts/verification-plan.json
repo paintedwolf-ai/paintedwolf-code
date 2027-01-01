@@ -334,6 +334,7 @@
       ],
       "packages": [
         "./internal/db",
+        "./internal/editordoc",
         "./internal/findings",
         "./internal/git",
         "./internal/sourcecatalog",
@@ -2143,6 +2144,7 @@
       "setup": "verification",
       "arguments": [
         "./internal/db",
+        "./internal/editordoc",
         "./internal/findings",
         "./internal/git",
         "./internal/sourcecatalog",

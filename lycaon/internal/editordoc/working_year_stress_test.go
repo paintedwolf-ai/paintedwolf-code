@@ -1,6 +1,6 @@
 //go:build stress
 
-package db_test
+package editordoc_test
 
 import (
 	"context"
