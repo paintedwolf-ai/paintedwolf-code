@@ -23,8 +23,7 @@ const (
 type ParsedBuiltin struct {
 	Kind BuiltinKind
 	// Bash job wait fields (when Kind == BuiltinBashJobWait).
-	WaitNext bool   // -n
-	WaitVar  string // -p VAR
+	WaitNext bool // -n
 	JobIDs   []string
 	// Handle wait / control fields.
 	Handle    string
@@ -67,7 +66,7 @@ func ParseWaitArgs(args []string, hasRecordsDB bool) (ParsedBuiltin, *sqlshape.R
 			hasQueryFlag = true
 		}
 	}
-	// Detect bash 5.1 `wait [-n] [-p var] [--] [id ...]` and reject unsupported short options.
+	// Detect `wait [-n] [--] [id ...]` and reject unsupported short options.
 	if !hasQueryFlag && strings.HasPrefix(args[0], "-") && !strings.HasPrefix(args[0], "--") {
 		parsed, err := parseBashJobWait(args)
 		if err != nil {
@@ -325,12 +324,6 @@ func parseBashJobWait(args []string) (ParsedBuiltin, error) {
 			switch a {
 			case "-n":
 				out.WaitNext = true
-			case "-p":
-				if i+1 >= len(args) || !isShellIdent(args[i+1]) {
-					return ParsedBuiltin{}, fmt.Errorf("wait -p requires a valid shell variable name")
-				}
-				i++
-				out.WaitVar = args[i]
 			default:
 				return ParsedBuiltin{}, fmt.Errorf("unsupported wait option %q", a)
 			}
@@ -339,24 +332,6 @@ func parseBashJobWait(args []string) (ParsedBuiltin, error) {
 		out.JobIDs = append(out.JobIDs, a)
 	}
 	return out, nil
-}
-
-func isShellIdent(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
-		isDigit := c >= '0' && c <= '9'
-		if i == 0 && !isAlpha {
-			return false
-		}
-		if !isAlpha && !isDigit {
-			return false
-		}
-	}
-	return true
 }
 
 func isWatchHandle(s string) bool {

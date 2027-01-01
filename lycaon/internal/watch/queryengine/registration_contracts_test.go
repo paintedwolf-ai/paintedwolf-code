@@ -497,13 +497,12 @@ func TestWaitJobSpecsOptionsAndMalformedExpiry(t *testing.T) {
 	if err != nil || ref != nil || p.Kind != BuiltinBashJobWait || len(p.JobIDs) != 2 || p.JobIDs[0] != "%1" || p.JobIDs[1] != "%2" {
 		t.Fatalf("expected wait %%1 %%2 as bash job wait, got %+v ref=%v err=%v", p, ref, err)
 	}
-	// -n and -p var parse cleanly.
-	p, ref, err = ParseWaitArgs([]string{"-n", "-p", "done_pid", "%1", "%2"}, true)
-	if err != nil || ref != nil || p.Kind != BuiltinBashJobWait || !p.WaitNext || p.WaitVar != "done_pid" {
-		t.Fatalf("expected wait -n -p done_pid to parse, got %+v ref=%v err=%v", p, ref, err)
+	p, ref, err = ParseWaitArgs([]string{"-n", "%1", "%2"}, true)
+	if err != nil || ref != nil || p.Kind != BuiltinBashJobWait || !p.WaitNext {
+		t.Fatalf("expected wait -n to parse, got %+v ref=%v err=%v", p, ref, err)
 	}
 	// Unsupported options rejected.
-	for _, bad := range [][]string{{"-f", "%1"}, {"-z"}, {"-p"}, {"-p", "123bad"}} {
+	for _, bad := range [][]string{{"-f", "%1"}, {"-z"}, {"-p", "done_pid", "%1"}} {
 		if _, _, err := ParseWaitArgs(bad, true); err == nil {
 			t.Fatalf("expected ParseWaitArgs(%v) to reject unsupported/malformed option", bad)
 		}

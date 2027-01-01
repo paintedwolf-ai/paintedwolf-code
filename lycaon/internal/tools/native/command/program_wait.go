@@ -53,13 +53,6 @@ func waitBuiltin(jobs *SessionJobs, watches watchcommand.Builtins, maxSleep func
 			}
 			return readResult(status), nil
 		}
-		if parsed.WaitVar != "" {
-			return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
-				"command": "wait",
-				"option":  "-p",
-				"reason":  "wait -p variable assignment is not supported in host command programs",
-			})
-		}
 		return waitForJobs(parsed.JobIDs, parsed.WaitNext)
 	})
 }

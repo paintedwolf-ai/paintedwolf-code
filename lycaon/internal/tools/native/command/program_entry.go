@@ -269,18 +269,19 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 	outputs, scope, screening := run.capture.Outputs, run.capture.Scope, run.capture.Screening
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
-	// A join belongs to the program's result, which may come after its call's.
-	programOut, joinTC := &tools.ToolInvocationOut{}, tc
-	joinTC.Effects.Out = programOut
+	// What a wait shows belongs to the program's result, which may come after its
+	// call's.
+	programOut, resultTC := &tools.ToolInvocationOut{}, tc
+	resultTC.Effects.Out = programOut
 	ctx, err = jobs.BeginProgram(ctx, ProgramJobOrigin{
 		Tool: run.tool, ToolCallID: tc.Identity.ToolCallID, RootSessionID: tc.ChatSessionID(),
-		ToolContext: joinTC, reviewPathRefusals: r.PathRefusals,
+		ToolContext: resultTC, reviewPathRefusals: r.PathRefusals,
 	})
 	if err != nil {
 		return "", err
 	}
 	call.ctx = ctx
-	dispatcher, releaseSurface, err := r.bindProgramSurface(ctx, run, owners, paths)
+	dispatcher, releaseSurface, err := r.bindProgramSurface(ctx, run, owners, paths, resultTC)
 	if err != nil {
 		return "", err
 	}
@@ -525,7 +526,9 @@ func (r *ProgramRuntime) bindProgramCapture(ctx context.Context, run *programRun
 
 // bindProgramSurface composes the reached owners and freezes their operation
 // surface before the program receipt begins. Its utility lease follows the run.
-func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun, owners ProgramOwners, paths *projectpaths.ProgramPaths) (*ProgramDispatcher, func(), error) {
+// bindProgramSurface binds the commands of a program. resultTC holds the result
+// that shows what its waits print.
+func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun, owners ProgramOwners, paths *projectpaths.ProgramPaths, resultTC tools.ToolContext) (*ProgramDispatcher, func(), error) {
 	tc, memory := run.tc, run.memory
 	external, err := run.externalDefinition()
 	if err != nil {
@@ -545,7 +548,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		watches:   watchcommand.Builtins{Databases: watchcommand.ProgramDatabases(paths), Untrusted: MarkUntrustedOutput},
 	}
 	if r.WatchBuiltins != nil {
-		ports.watches.Port = r.WatchBuiltins(tc)
+		ports.watches.Port = r.WatchBuiltins(resultTC)
 	}
 	if r.MaxSleep != nil {
 		ports.maxSleep = func(ctx context.Context) time.Duration { return r.MaxSleep(ctx, tc.Identity.SessionID) }

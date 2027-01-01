@@ -114,8 +114,18 @@
       "aliases": [],
       "family": "process",
       "owner": "processes",
-      "argv": "wait [-n] [-p VAR] [JOB ...] | wait HANDLE | wait [--new | --change [--on TRANSITIONS] [--key COLUMNS]] [--since start|retained|open] [--param LITERAL]... [--attach ALIAS=DATABASE]... [--preview] [DATABASE] \"SELECT\"",
+      "argv": "wait [-n] [JOB ...] | wait HANDLE | wait [--new | --change [--on TRANSITIONS] [--key COLUMNS]] [--since start|retained|open] [--param LITERAL]... [--attach ALIAS=DATABASE]... [--preview] [DATABASE] \"SELECT\"",
       "forms": [
+        {
+          "spellings": [
+            "-n"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "wait-option-n",
+          "consumption": "fixed",
+          "sample_values": []
+        },
         {
           "spellings": [
             "--new"
@@ -276,6 +286,7 @@
       "fixture_ids": [
         "wait-operands-valid",
         "wait-rejection",
+        "wait-option-n",
         "wait-option-new",
         "wait-option-change",
         "wait-option-on",

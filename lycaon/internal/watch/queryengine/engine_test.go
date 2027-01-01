@@ -418,9 +418,8 @@ func TestDueTimeIsTheFirstChangeOfAComparison(t *testing.T) {
 }
 
 func TestBuiltinParsing(t *testing.T) {
-	// Bash 5.1 wait -n -p won 12 34 preserved
-	b, ref, err := ParseWaitArgs([]string{"-n", "-p", "won", "12", "34"}, true)
-	if err != nil || ref != nil || b.Kind != BuiltinBashJobWait || !b.WaitNext || b.WaitVar != "won" || len(b.JobIDs) != 2 {
+	b, ref, err := ParseWaitArgs([]string{"-n", "12", "34"}, true)
+	if err != nil || ref != nil || b.Kind != BuiltinBashJobWait || !b.WaitNext || len(b.JobIDs) != 2 {
 		t.Fatalf("ParseWaitArgs bash -n: %+v ref=%+v err=%v", b, ref, err)
 	}
 
