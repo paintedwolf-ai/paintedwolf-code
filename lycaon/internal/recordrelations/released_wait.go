@@ -167,7 +167,7 @@ func outputForCall(args map[string]any, database string) (CommandCall, bool) {
 		after = " AND end_offset > " + strconv.FormatInt(cursor, 10)
 	}
 	sql := "SELECT text, end_offset FROM output WHERE task_id = " + literal(handle) + after + " ORDER BY seq;\n" +
-		"SELECT ended_at, exit_code, reason FROM process_details WHERE id = " + literal(handle) + ";"
+		"SELECT id, ended_at, exit_code, reason FROM process_details WHERE id = " + literal(handle) + ";"
 	return CommandCall{
 		Command: SQLiteCommand(database, sql), Words: []string{"sqlite3", database, sql},
 		Reads: []Name{Output, ProcessDetails}, Unplaced: unplacedBut(args, "handle", "cursor"),
