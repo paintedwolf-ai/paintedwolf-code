@@ -31,6 +31,9 @@ const (
 	CauseCommitRestore      = "git_commit_restore"
 	// CauseFilesystemReconcile marks drift observed outside a command window.
 	CauseFilesystemReconcile = "filesystem_reconcile"
+	// CauseUnclaimedCommand marks drift observed while commands ran and nothing
+	// said whether one of them made it.
+	CauseUnclaimedCommand = "unclaimed_command"
 	// CauseCommandWindow attributes observed drift to a command window.
 	CauseCommandWindow = "command_window"
 	// CauseGitOperation records paths changed by a managed Git invocation.

@@ -655,7 +655,7 @@ func TestOutsideOnlyWorkerWindowValidationAndIsolation(t *testing.T) {
 	testutil.FailErr(t, "open outside-only worker window", err)
 
 	// While worker outside-only window is open, it must neither claim nor suppress project attribution.
-	if attr := store.Commands.attributionWindow("p1", onDiskRoots(root)); attr != nil {
+	if attr, _ := store.Commands.attributionWindow("p1", onDiskRoots(root)); attr != nil {
 		t.Fatalf("outside-only worker window claimed project attribution: %+v", attr)
 	}
 	if unclaimed := store.Commands.unclaimedWindows("p1", onDiskRoots(root)); len(unclaimed) != 0 {
@@ -666,7 +666,7 @@ func TestOutsideOnlyWorkerWindowValidationAndIsolation(t *testing.T) {
 		ToolCallID: "call-proj", ToolName: "command", CommandLine: "proj run",
 	})
 	testutil.FailErr(t, "open project window", err)
-	if attr := store.Commands.attributionWindow("p1", onDiskRoots(root)); attr == nil || attr.id != projWin.ID {
+	if attr, _ := store.Commands.attributionWindow("p1", onDiskRoots(root)); attr == nil || attr.id != projWin.ID {
 		t.Fatalf("simultaneous outside-only worker window interfered with project attribution: got %+v, want %s", attr, projWin.ID)
 	}
 

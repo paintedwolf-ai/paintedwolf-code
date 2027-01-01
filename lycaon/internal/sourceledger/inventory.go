@@ -379,10 +379,9 @@ func (s *Inventory) reconcileInventoryRequest(
 	if gitErr != nil {
 		transitionByRoot = nil
 	}
-	outcome, err = s.reconcileSnapshot(
-		ctx, req.ProjectID,
-		snapshot, req.Roots, transitionByRoot, s.commands.attributionWindow(req.ProjectID, req.Roots),
-	)
+	cause := observationCause{}
+	cause.window, cause.inDoubt = s.commands.attributionWindow(req.ProjectID, req.Roots)
+	outcome, err = s.reconcileSnapshot(ctx, req.ProjectID, snapshot, req.Roots, transitionByRoot, cause)
 	if err != nil {
 		return outcome, snapshot.ID, req.requestedEpoch, err
 	}
@@ -486,7 +485,7 @@ type observationRecorder interface {
 }
 
 type inventoryCommandsPort interface {
-	attributionWindow(projectID string, roots []RootSpec) *openCommandWindow
+	attributionWindow(projectID string, roots []RootSpec) (claimant *openCommandWindow, inDoubt bool)
 	notePassCompleted(projectID string, roots []RootSpec)
 	unclaimedWindows(projectID string, roots []RootSpec) []*openCommandWindow
 }
