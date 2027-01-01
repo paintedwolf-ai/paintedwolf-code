@@ -7,6 +7,22 @@ import (
 	"testing"
 )
 
+func TestCommandNotFoundErrorMessage(t *testing.T) {
+	err := &CommandNotFoundError{Name: "missing-bin"}
+	if got := err.Error(); got != `command not found: "missing-bin"` {
+		t.Fatalf("Error() = %q", got)
+	}
+	if !IsCommandNotFound(err) {
+		t.Fatal("IsCommandNotFound direct")
+	}
+	if !IsCommandNotFound(errors.Join(errors.New("wrap"), err)) {
+		t.Fatal("IsCommandNotFound wrapped")
+	}
+	if IsCommandNotFound(errors.New("other")) {
+		t.Fatal("false positive")
+	}
+}
+
 func asExecDenied(err error) bool {
 	var denied *ExecDeniedError
 	return errors.As(err, &denied)
