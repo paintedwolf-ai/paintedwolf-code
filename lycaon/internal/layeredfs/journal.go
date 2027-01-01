@@ -60,7 +60,7 @@ type ChangeEntry struct {
 	Path       QualifiedPath `json:"path"`
 	NodeID     NodeID        `json:"node_id,omitempty"`
 	Generation Generation    `json:"generation,omitempty"`
-	// Writes counts the content changes of the live node. Unlike its times, no program can set it.
+	// Writes counts the content changes of the node while the view is open. Unlike its times, no program can set it.
 	Writes            uint64          `json:"-"`
 	Kind              EntryKind       `json:"kind"`
 	PhysicalCopyUp    bool            `json:"physical_copy_up"`

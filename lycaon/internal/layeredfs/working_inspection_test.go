@@ -58,6 +58,9 @@ func TestInspectDisconnectedWorkingState(t *testing.T) {
 				got, err := ReadWorkingChanges(f.backing)
 				if damage == "intact" {
 					testutil.FailErr(t, "inspect", err)
+					for i := range want {
+						want[i].Writes = 0 // counted while the view is open
+					}
 					if diff := cmp.Diff(want, got.Changes); diff != "" {
 						t.Fatalf("changed after disconnect (-live +stored):\n%s", diff)
 					}
