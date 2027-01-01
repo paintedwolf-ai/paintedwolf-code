@@ -5,6 +5,7 @@ command_tokens: [session-owned-process-control]
 record_write_operations:
   - deliveries.insert
   - shared_findings.insert
+  - decision_requests.insert
 tools:
   command: sticky
   python: sticky
@@ -12,7 +13,6 @@ tools:
   recall: sticky
   pack_board: sticky
   read_review: sticky
-  request_decision: sticky
   message_coordinator: sticky
   restore_version: sticky
   render_view: sticky

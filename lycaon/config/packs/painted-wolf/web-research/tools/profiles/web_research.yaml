@@ -7,12 +7,12 @@ root_relations: [scans]
 record_write_operations:
   - deliveries.insert
   - shared_findings.insert
+  - decision_requests.insert
 tools:
   command: sticky
   recall: sticky
   pack_board: sticky
   read_review: sticky
-  request_decision: sticky
   message_coordinator: sticky
   web_search: sticky
   fetch_url: sticky

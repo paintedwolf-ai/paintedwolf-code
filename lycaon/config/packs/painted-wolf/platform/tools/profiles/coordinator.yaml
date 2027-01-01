@@ -14,6 +14,9 @@ record_write_operations:
   - plan.remove
   - plan_checks.insert
   - result_acknowledgements.insert
+  - decision_answers.insert
+  - user_questions.insert
+  - user_questions.insert_secret
 merge_reconcile_writes: true
 tools:
   recall: sticky
@@ -22,7 +25,6 @@ tools:
   plan_from_blueprint: sticky
   task: sticky
   worker_cancel: sticky
-  answer_decision: sticky
   instruct_worker: sticky
   worker_history: sticky
   promote_overlay: sticky
@@ -33,7 +35,6 @@ tools:
   workflow_compose_from_template: sticky
   workflow_catalog_summaries: sticky
   workflow_persist: sticky
-  ask_user: sticky
   workflow_advance: sticky
   workflow_transition: sticky
   fanout_plan: sticky

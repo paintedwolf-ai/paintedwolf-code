@@ -21,7 +21,6 @@ tools:
   - workflow_catalog_summaries
   - workflow_persist
   - workflow_advance
-  - ask_user
   - fanout_plan
   - submit_verdict
 
@@ -31,9 +30,6 @@ tools:
   # pack_board and read_review orientation and review readers
   - pack_board
   - read_review
-
-  # request_decision worker escalation (resumable)
-  - request_decision
 
   # message_coordinator worker note to its coordinator
   - message_coordinator

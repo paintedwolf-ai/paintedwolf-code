@@ -144,9 +144,6 @@ tools:
   worker_history: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
   read_review: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
   submit_verdict: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
-  ask_user: { without_evidence: "Carries a person's or coordinator's words, not an observation." }
-  answer_decision: { without_evidence: "Carries a person's or coordinator's words, not an observation." }
-  request_decision: { without_evidence: "Carries a person's or coordinator's words, not an observation." }
   message_coordinator: { without_evidence: "Carries a person's or coordinator's words, not an observation." }
   pack_board: { without_evidence: "Lists the host's own records, which the interface shows." }
   workflow_catalog_summaries: { without_evidence: "Lists the host's own records, which the interface shows." }

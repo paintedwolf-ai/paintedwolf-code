@@ -193,16 +193,6 @@ func (r Request) EnumValues(tool, field string) []string {
 	return values
 }
 
-// AskUserAcceptsSecret reports whether ask_user is reachable and its projected
-// schema can request a secret response.
-func (r Request) AskUserAcceptsSecret() bool {
-	if r.Status("ask_user") == Absent {
-		return false
-	}
-	schema, ok := r.ToolSchema("ask_user")
-	return ok && toolschema.AskUserAcceptsSecret(schema)
-}
-
 // Program reports whether a native program can enter the reader's next call.
 func (r Request) Program(name string) bool {
 	return r.Status(ProgramTool) != Absent && r.programs != nil && r.programs(name)
