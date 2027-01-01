@@ -25,6 +25,9 @@ func observationOfSameContent(roots evidence.CitationRoots, finding WorkerFindin
 		return evidence.Resolution{}, false
 	}
 	pin := named.SourceDelivery.Source
+	if pin.SHA256 == "" {
+		return evidence.Resolution{}, false
+	}
 	same := slices.DeleteFunc(currentRecords(ev, path), func(rec evidence.Record) bool {
 		return rec.SourceDelivery == nil || rec.SourceDelivery.Source.SHA256 != pin.SHA256 ||
 			rec.SourceDelivery.Source.Representation != pin.Representation || handleLeg(rec.Handle) != handleLeg(named.Handle)
