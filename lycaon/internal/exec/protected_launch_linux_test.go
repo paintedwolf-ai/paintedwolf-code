@@ -213,12 +213,21 @@ func TestEveryLaunchIsRelayedInsideTheProtectedLaunch(t *testing.T) {
 }
 
 func TestBrokerRelaySubprocess(t *testing.T) {
-	if os.Getenv("PW_TEST_BROKER_RELAY_SUBPROCESS") == "1" {
-		if code := runBrokerRelay([]string{"0", "/bin/true", "true"}); code != 9 {
-			t.Fatalf("runBrokerRelay = %d, want 9", code)
-		}
-		return
+	for _, tc := range []struct {
+		name string
+		end  launchbroker.Event
+	}{
+		{"service exit", launchbroker.Event{Exited: true, Code: 9}},
+		{"service exit 125", launchbroker.Event{Exited: true, Code: 125}},
+		{"broker failure", launchbroker.Event{Error: "failed"}},
+		{"lost final event", launchbroker.Event{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { runServiceRelay(t, tc.end) })
 	}
+}
+
+func runServiceRelay(t *testing.T, end launchbroker.Event) {
+	t.Helper()
 	self, err := os.Executable()
 	testutil.FailErr(t, "locate test binary", err)
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
@@ -250,20 +259,42 @@ func TestBrokerRelaySubprocess(t *testing.T) {
 			return
 		}
 		launchbroker.SendEvent(fds[0], launchbroker.Event{Started: os.Getpid()})
-		launchbroker.SendEvent(fds[0], launchbroker.Event{Exited: true, Code: 9})
+		if end.Exited || end.Error != "" {
+			launchbroker.SendEvent(fds[0], end)
+		}
 		_ = unix.Close(fds[0])
 		done <- nil
 	}()
 
-	cmd := exec.Command(self, "-test.run=^TestBrokerRelaySubprocess$", "-test.v=false")
-	cmd.Env = append(os.Environ(), "PW_TEST_BROKER_RELAY_SUBPROCESS=1")
+	cmd := exec.CommandContext(t.Context(), self, relayCommand, "0", "/bin/true", "true")
+	cmd.Env = os.Environ()
 	if coverDir := os.Getenv("PW_GO_CHILD_COVERDIR"); coverDir != "" {
 		cmd.Env = append(cmd.Env, "GOCOVERDIR="+coverDir)
 	}
 	// Slot 0 (fd 3) is nil to exercise closed-slot padding; slot 1 (fd 4) is the broker.
 	cmd.ExtraFiles = []*os.File{nil, brokerChild}
-	testutil.FailErr(t, "run broker relay subprocess", cmd.Run())
+	state := &preparedLifecycle{}
+	write, err := state.reportDelivery(cmd)
+	testutil.FailErr(t, "attach delivery pipe", err)
+	preparedLifecycles.Store(cmd, state)
+	defer func() {
+		preparedLifecycles.Delete(cmd)
+		_ = state.delivery.Close()
+	}()
+	startErr := cmd.Start()
+	_ = brokerChild.Close()
+	_ = write.Close()
+	testutil.FailErr(t, "start broker relay subprocess", startErr)
+	status, waitErr := WaitPrepared(cmd)
 	testutil.FailErr(t, "serve broker relay request", <-done)
+	var exit *exec.ExitError
+	if end.Exited {
+		if status == nil || status.ExitCode() != end.Code || !errors.As(waitErr, &exit) || exit.ExitCode() != end.Code {
+			t.Fatalf("delivered %d: status %v error %v", end.Code, status, waitErr)
+		}
+	} else if status != nil || !errors.Is(waitErr, ErrBrokerExitUnknown) || errors.As(waitErr, &exit) || cmd.ProcessState.ExitCode() != 125 {
+		t.Fatalf("lost delivery: status %v error %v relay %v", status, waitErr, cmd.ProcessState)
+	}
 }
 
 func TestPreparedInputsSurviveBrokerAndSupervisorPrefixes(t *testing.T) {

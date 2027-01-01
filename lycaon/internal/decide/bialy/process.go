@@ -33,7 +33,6 @@ type process struct {
 	pending    map[int64]*pendingRequest
 	done       chan struct{}
 	exitErr    error
-	exitCode   int
 	device     *inference.Device
 	generation uint64
 	lifetime   context.Context
@@ -196,11 +195,13 @@ func (p *process) read(stdout io.Reader) {
 	// A closed response pipe cannot acknowledge outstanding physical work.
 	p.kill()
 	// Reaped before done closes, so a waiter on done reads the exit status.
-	_ = p.cmd.Wait()
-	if p.cmd.ProcessState != nil {
-		p.exitCode = p.cmd.ProcessState.ExitCode()
+	state, waitErr := execpkg.WaitPrepared(p.cmd)
+	if state != nil {
+		p.exitErr = &EngineExitError{Status: state.ExitCode(), Stderr: p.stderr.lines()}
+	} else {
+		p.exitErr = errors.Join(errEngineExited, waitErr)
 	}
-	p.exitErr = errors.Join(&EngineExitError{Status: p.exitCode, Stderr: p.stderr.lines()}, protocolErr, scanner.Err())
+	p.exitErr = errors.Join(p.exitErr, protocolErr, scanner.Err())
 	p.reaped()
 	p.startup.release()
 	p.pendingMu.Lock()
