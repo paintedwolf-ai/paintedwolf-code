@@ -27,6 +27,9 @@ type openWork struct {
 	refuse, when string
 	// settled selects 1 once the work of chat ?1 is done.
 	settled string
+	// item selects the ID that the step reports for chat ?1, where the host made
+	// the ID up. Any other ID starts with the chat's.
+	item string
 	// ownLog marks a step that writes what it could not settle to its own log.
 	ownLog bool
 	// alwaysReported marks work that a start ends as failed for every chat.
@@ -120,6 +123,7 @@ var openWorkOfStep = map[string]openWork{
 	"answered-turns": {
 		leave: answeredTurn, refuse: "INSERT ON turn_attempt_closeouts",
 		when:    "(SELECT turn.session_id FROM turn_attempts attempt JOIN turns turn ON turn.id = attempt.turn_id WHERE attempt.id = NEW.turn_attempt_id) = ?chat",
+		item:    `SELECT a.id FROM turn_attempts a JOIN turns t ON t.id = a.turn_id WHERE t.session_id = ?1`,
 		settled: `SELECT count(*) FROM turn_attempt_closeouts c JOIN turn_attempts a ON a.id = c.turn_attempt_id JOIN turns t ON t.id = a.turn_id WHERE t.session_id = ?1`,
 	},
 	"record-commits": {
@@ -271,10 +275,13 @@ func TestEveryStartStepSettlesTheChatsBesideADamagedOne(t *testing.T) {
 			if !seeded {
 				continue
 			}
-			named := false
+			named, reported := false, damaged(outcome.Name)
+			if work.item != "" {
+				testutil.FailErr(t, "read the ID of the damaged item", app.DB.QueryRowContext(t.Context(), work.item, reported).Scan(&reported))
+			}
 			for _, item := range outcome.Unsettled {
 				switch {
-				case strings.HasPrefix(item.ID, damaged(outcome.Name)):
+				case strings.HasPrefix(item.ID, reported):
 					named = true
 				case !work.alwaysReported || !strings.HasPrefix(item.ID, healthy(outcome.Name)):
 					t.Errorf("step %s reports %s %s: %v", outcome.Name, item.Kind, item.ID, item.Err)
