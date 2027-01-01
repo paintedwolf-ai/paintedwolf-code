@@ -550,9 +550,6 @@ host_facts:
    type: bool
  - name: paintedwolf.profile_surveys_project_tree
    type: bool
- - name: paintedwolf.task_callable
-   type: bool
-   observation: True when task is callable on the frozen turn request.
  - name: paintedwolf.surface_snapshot_handles
    type: list<string>
    observation: Runtime surface snapshot handle prefixes (page#, tui#, terminal_session#) that tools callable on the frozen turn request can mint; empty when none is callable.

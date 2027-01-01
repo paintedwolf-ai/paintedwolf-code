@@ -985,7 +985,6 @@ var (
 	KeySyntaxUncheckedTime                      = NewFactKey[[]string]("paintedwolf.syntax_unchecked_time", oarcore.TypeListString)
 	KeySynthesisWrapupToolForbidden             = NewFactKey[bool]("paintedwolf.synthesis_wrapup_tool_forbidden", oarcore.TypeBool)
 	KeySystemRefusalKind                        = NewFactKey[string]("paintedwolf.system_refusal_kind", oarcore.TypeString)
-	KeyTaskCallable                             = NewFactKey[bool]("paintedwolf.task_callable", oarcore.TypeBool)
 	KeyTaskEnvelopeEcho                         = NewFactKey[bool]("paintedwolf.task_envelope_echo", oarcore.TypeBool)
 	KeyTerminalNotPty                           = NewFactKey[bool]("paintedwolf.terminal_not_pty", oarcore.TypeBool)
 	KeyTextActionCallableTools                  = NewFactKey[[]string]("paintedwolf.text_action_callable_tools", oarcore.TypeListString)
