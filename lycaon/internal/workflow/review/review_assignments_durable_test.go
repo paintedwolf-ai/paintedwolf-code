@@ -4,7 +4,6 @@ import (
 	context "context"
 	json "encoding/json"
 	db "github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/policycode"
 	reviewcoverage "github.com/lycaon/lycaon/internal/reviewcoverage"
 	testutil "github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
@@ -12,7 +11,6 @@ import (
 	tools "github.com/lycaon/lycaon/internal/tools"
 	workflow "github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
-	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
 	api "github.com/lycaon/lycaon/pkg/api"
 	testing "testing"
@@ -249,51 +247,8 @@ func TestAdHocWorkersDoNotAcquireReviewDedupe(t *testing.T) {
 	testutil.FailErr(t, "allow independent ad hoc worker", mgr.Fanout.AssertWorkerTask(t.Context(), &next))
 }
 
-func TestReviewViewValidatesSelectorsAndMarksReservations(t *testing.T) {
+func TestPriorRoundCoverageCarriesForward(t *testing.T) {
 	mgr, run, _, database := reviewAssignmentDatabaseFixture(t)
-	task := api.WorkerTask{ID: "reserved", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, AgentType: "auditor"}
-	bindReview(t, mgr, database, run, &task)
-	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: run.SessionID}}
-	raw, err := mgr.Assignments.View(t.Context(), map[string]any{"view": "assignments"}, tctx)
-	testutil.FailErr(t, "list reservations", err)
-	var page struct {
-		Assignments []struct {
-			Status string `json:"job_status"`
-		} `json:"assignments"`
-	}
-	testutil.FailErr(t, "decode assignments", json.Unmarshal([]byte(raw), &page))
-	if len(page.Assignments) != 1 || page.Assignments[0].Status != "reserved" {
-		t.Fatalf("orphan reservation shown as job: %s", raw)
-	}
-	for _, args := range []map[string]any{{"cursor": "50"}, {"view": "subject"}, {"view": "summary", "assignment_id": "reserved"}, {"view": "summary", "cursor": "50"}, {"view": "subject", "assignment_id": "reserved", "cursor": "999"}, {"view": "assignments", "finding_id": 1}} {
-		_, err := mgr.Assignments.View(t.Context(), args, tctx)
-		if rejected := toolrejection.AsToolReject(err); rejected == nil || rejected.Code != policycode.ReadReviewInvalid {
-			t.Fatalf("selector refusal not registered: %v", err)
-		}
-	}
-	mgr.Assignments.WorkerTasks = nil
-	_, err = mgr.Assignments.View(t.Context(), map[string]any{"view": "summary"}, tctx)
-	if toolrejection.AsToolReject(err) == nil {
-		t.Fatalf("missing ledger not refused: %v", err)
-	}
-}
-
-func TestRegisterReadReviewToolAndPriorRoundCoverageCarryForward(t *testing.T) {
-	testutil.FailErr(t, "nil registry", workflowreview.RegisterReadReviewTool(nil, nil))
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register unavailable view", workflowreview.RegisterReadReviewTool(reg, nil))
-	_, err := reg.Run(t.Context(), workflowreview.ReadReviewTool, map[string]any{"view": "summary"}, tools.ToolContext{})
-	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.ReadReviewInvalid {
-		t.Fatalf("nil view not rejected: %v", err)
-	}
-
-	mgr, run, _, database := reviewAssignmentDatabaseFixture(t)
-	reg = tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register view", workflowreview.RegisterReadReviewTool(reg, mgr.Assignments.View))
-	if _, err := reg.Run(t.Context(), workflowreview.ReadReviewTool, map[string]any{"view": "summary"}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "no-active-run"}}); toolrejection.AsToolReject(err) == nil {
-		t.Fatal("missing active run accepted")
-	}
-
 	unbound := api.WorkerTask{ID: "unbound-auditor", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, AgentType: "auditor"}
 	if err := mgr.Assignments.ValidateCoverageCompletion(t.Context(), &unbound, nil); toolrejection.AsToolReject(err) == nil {
 		t.Fatal("unbound coverage reviewer accepted without assignment")

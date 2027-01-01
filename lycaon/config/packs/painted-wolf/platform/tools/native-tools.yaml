@@ -324,9 +324,6 @@ tool_classes:
     - wait
     - pack_board
     - worker_history
-  # A turn that calls one of these hands the workflow phase's exit to the
-  # human or the workflow, so the host does not nudge it to leave.
-  defers_phase_exit:
   # Shows a rendered page.
   page_view:
     - capture_page

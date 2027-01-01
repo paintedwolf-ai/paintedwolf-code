@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -78,5 +79,14 @@ func TestCallerScopeNarrowsAScan(t *testing.T) {
 	narrowedPruned, pCounts, pWithheld := scope.NarrowScan(pruned, folder)
 	if pWithheld || pCounts.Known || !pCounts.Unchecked || narrowedPruned.FindingsCount != 0 || narrowedPruned.CoverageStatus != "" || narrowedPruned.Result != nil {
 		t.Fatalf("restricted pruned scan mismatch: withheld=%v known=%v unchecked=%v rec=%+v", pWithheld, pCounts.Known, pCounts.Unchecked, narrowedPruned)
+	}
+
+	// A pass without frozen roots matches by folder path.
+	scoped, omitted, _ := scope.ScopeFullPass(scanbase.FullPass{
+		ID: "pass", CanonicalPath: "/repo/a",
+		Members: []scanbase.FullPassMember{{CanonicalPath: "/repo/a", ScannerID: "first"}, {CanonicalPath: "/repo/other", ScannerID: "second"}},
+	})
+	if !omitted || len(scoped.Members) != 1 || scoped.Members[0].ScannerID != "first" {
+		t.Fatalf("a pass keeps %+v, omitted %v", scoped.Members, omitted)
 	}
 }
