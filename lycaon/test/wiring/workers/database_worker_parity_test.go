@@ -173,7 +173,7 @@ func TestSingleSessionAndStackedWorkersReachIdenticalDurableOutcomes(t *testing.
 	stackedArgs["name"] = "upper"
 	stackedArgs["scope"].(map[string]any)["base_overlay_id"] = r1.ResultID
 	stackedFlow.scripts.Push("implementer", reads("origin.go"), writes("caller.go", afterCaller), delivers("complete", "Updated caller.go to call Helper."))
-	stackedFlow.run("task", stackedArgs)
+	stackedFlow.starts(stackedArgs)
 	stackedFlow.drain()
 	stackedFlow.wantState("upper", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	r2 := stackedFlow.result("upper", 1)

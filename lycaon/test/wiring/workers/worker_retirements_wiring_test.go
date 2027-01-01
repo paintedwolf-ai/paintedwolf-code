@@ -68,8 +68,6 @@ func TestRetirementsAbsentFromActiveSurfacesAndMapped(t *testing.T) {
 		}
 	}
 
-	assertSchemaOmitsProps(t, h, "task", "max_tool_loops", "child_session_id")
-
 	for _, route := range []string{"/v1/delegations", "/v1/delegations/del-1"} {
 		req := httptest.NewRequest(http.MethodGet, route, nil)
 		req.Header.Set("Authorization", "Bearer "+h.APIToken)
@@ -87,20 +85,6 @@ func TestRetirementsAbsentFromActiveSurfacesAndMapped(t *testing.T) {
 	).Scan(&count))
 	if count != 0 {
 		t.Fatalf("delegation table count = %d, want 0", count)
-	}
-}
-
-func assertSchemaOmitsProps(t *testing.T, h *wiring.Harness, toolName string, forbidden ...string) {
-	t.Helper()
-	def, ok := h.ToolRegistry.Definition(toolName)
-	if !ok {
-		t.Fatalf("tool %q missing from registry", toolName)
-	}
-	props, _ := def.Meta.ArgsSchema["properties"].(map[string]any)
-	for _, prop := range forbidden {
-		if _, exists := props[prop]; exists {
-			t.Fatalf("tool %q schema still exposes retired property %q", toolName, prop)
-		}
 	}
 }
 
@@ -122,10 +106,7 @@ func TestRetirementsReplacementRoutesAndKeptTools(t *testing.T) {
 	actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
 
 	scripts.Push("implementer",
-		api.ToolCall{ID: "m1", Name: "message_coordinator", Args: map[string]any{
-			"text":        "Scope touches validation too.",
-			"needs_reply": true,
-		}},
+		runsOnRecords("INSERT INTO notes(text, needs_reply) VALUES ('Scope touches validation too.', 1)"),
 		api.ToolCall{ID: "observe-mod", Name: "command", Args: map[string]any{"command": "cat -n mod.go"}},
 		api.ToolCall{ID: "f1", Name: "command", Args: wiring.RowsCommand("INSERT INTO shared_findings(summary, ref) VALUES ('Input parser skips empty lines', 'mod.go')")},
 		asks("How should empty input be handled?", "decision"),
@@ -135,7 +116,7 @@ func TestRetirementsReplacementRoutesAndKeptTools(t *testing.T) {
 	args := wiring.TaskToolArgs("implementer", "Fix mod.go.", "mod.go")
 	args["name"] = "mod-fixer"
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "task", args, call)
+	_, err = h.StartWorker(t, call, args)
 	testutil.FailErr(t, "start mod-fixer", err)
 	testutil.FailErr(t, "drain to open question", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
@@ -158,10 +139,10 @@ func verifyFindingsAndHistoryReplacements(t *testing.T, h *wiring.Harness, ctx c
 	}
 
 	call.Identity.ToolCallID = uuid.NewString()
-	histRaw, err := h.ToolRegistry.Run(ctx, "worker_history", map[string]any{"worker": "mod-fixer"}, call)
-	testutil.FailErr(t, "worker_history", err)
+	histRaw, err := h.ToolRegistry.Run(ctx, "command", wiring.RowsCommand("SELECT text FROM notes"), call)
+	testutil.FailErr(t, "read the worker's notes", err)
 	if !strings.Contains(histRaw, "Scope touches validation too.") {
-		t.Fatalf("worker_history missing worker message: %s", histRaw)
+		t.Fatalf("notes lack the worker message: %s", histRaw)
 	}
 }
 
@@ -196,8 +177,8 @@ func verifyOverlayHandlesAndWithdraw(
 	)
 	call.Identity.ToolCallID = uuid.NewString()
 	call.Turn.TurnWorkerRoster = wiring.ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
-	_, err = h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{"worker": "mod-fixer", "instructions": "Try V=999."}, call)
-	testutil.FailErr(t, "instruct_worker R2", err)
+	_, err = h.InstructWorker(t, call, map[string]any{"worker_id": "mod-fixer", "text": "Try V=999."})
+	testutil.FailErr(t, "instruct for R2", err)
 	testutil.FailErr(t, "drain R2", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
 	rounds, err = h.Workers.Records.Rounds(ctx, actor, ws[0].ID)

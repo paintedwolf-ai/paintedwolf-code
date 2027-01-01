@@ -37,7 +37,8 @@ type recordWriter struct {
 }
 
 // bindRecordWrites makes the record relations writable.
-func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows, decided *worker.ResultDecisionRows) error {
+func (b *serveBuilder) bindRecordWrites(decided *worker.ResultDecisionRows) error {
+	workers := b.workerRuntime.Rows
 	plan := &planrows.Service{Plans: b.boards.Progress, Deliver: b.events.Outbox.Notify}
 	closure := b.sessions.Manager.Coordinator.ProgressClosure
 	reservations := call.NewReservationRows(b.boards.Calls, b.events.Agents)

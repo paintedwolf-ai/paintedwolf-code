@@ -47,7 +47,7 @@ func TestAStopEndsTheRoundOfADamagedWorkerChat(t *testing.T) {
 				f.start("reader", orchestration.ProfileRepoResearcher, "Inspect the project.")
 				f.drain()
 				chat := f.worker("reader").Worker.ChildSessionID
-				f.run("instruct_worker", map[string]any{"worker": "reader", "instructions": "Look again."})
+				f.instruct("reader", "Look again.")
 				rounds := f.worker("reader").Rounds
 				jobID := rounds[len(rounds)-1].JobID
 				f.damageChat(chat)
@@ -80,7 +80,7 @@ func TestDeletingAnotherChatRefusesDamagedWorkerChatFromAnotherTree(t *testing.T
 	f.start("reader", orchestration.ProfileRepoResearcher, "Inspect the project.")
 	f.drain()
 	chat := f.worker("reader").Worker.ChildSessionID
-	f.run("instruct_worker", map[string]any{"worker": "reader", "instructions": "Look again."})
+	f.instruct("reader", "Look again.")
 	rounds := f.worker("reader").Rounds
 	jobID := rounds[len(rounds)-1].JobID
 	otherID := f.damageChat(chat)
@@ -132,13 +132,10 @@ func TestUnreadableScopeOnLatestJobStartsNoRound(t *testing.T) {
 	_, err := f.h.Store.DB().ExecContext(f.ctx, `UPDATE worker_jobs SET scope_json = '{"mode":"unknown"}' WHERE id = ?`, rounds[0].JobID)
 	testutil.FailErr(t, "corrupt scope_json", err)
 
-	_, instructErr := f.invoke("instruct_worker", map[string]any{"worker": "reader", "instructions": "Second pass."}, tools.TurnWorkerRoster{
-		Known:  true,
-		Rounds: map[string]int64{"reader": rounds[0].Ordinal},
-	})
-	if rej := toolrejection.AsToolReject(instructErr); rej == nil || rej.Code != policycode.InstructWorkerRecovering {
-		t.Fatalf("instruct_worker with unreadable scope err = %v, want %s", instructErr, policycode.InstructWorkerRecovering)
-	}
+	call := f.newCall()
+	call.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{"reader": rounds[0].Ordinal}}
+	_, err = f.h.InstructWorker(t, call, map[string]any{"worker_id": "reader", "text": "Second pass."})
+	refusedWith(t, err, policycode.InstructWorkerRecovering)
 	var roundCount int
 	err = f.h.Store.DB().QueryRowContext(f.ctx, `SELECT COUNT(*) FROM worker_rounds WHERE worker_id = ?`, snap.Worker.ID).Scan(&roundCount)
 	testutil.FailErr(t, "count worker rounds", err)
@@ -183,7 +180,7 @@ func TestDamagedScopeJobCanBeStopped(t *testing.T) {
 				f.start("reader", orchestration.ProfileRepoResearcher, "Inspect the project.")
 				f.drain()
 				chat := f.worker("reader").Worker.ChildSessionID
-				f.run("instruct_worker", map[string]any{"worker": "reader", "instructions": "Second pass."})
+				f.instruct("reader", "Second pass.")
 				rounds := f.worker("reader").Rounds
 				jobID := rounds[len(rounds)-1].JobID
 				f.bringRoundTo(jobID, chat, status)
@@ -225,7 +222,7 @@ func TestRefusedCrossTreeDeletionLeavesWaitingWorkerUntouched(t *testing.T) {
 	f.start("reader", orchestration.ProfileRepoResearcher, "Inspect the project.")
 	f.drain()
 	workerChat := f.worker("reader").Worker.ChildSessionID
-	f.run("instruct_worker", map[string]any{"worker": "reader", "instructions": "Wait on second pass."})
+	f.instruct("reader", "Wait on second pass.")
 	rounds := f.worker("reader").Rounds
 	waitingJobID := rounds[len(rounds)-1].JobID
 	f.bringRoundTo(waitingJobID, workerChat, api.WorkerStatusWaiting)
