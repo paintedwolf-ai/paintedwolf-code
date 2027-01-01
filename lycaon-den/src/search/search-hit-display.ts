@@ -70,7 +70,7 @@ export function resolveSearchHitOpenAction(hit: SearchHit): SearchHitOpenAction 
     return { kind: "chat" };
   }
   const projectId = hit.project_id?.trim() ?? "";
-  const path = hit.path?.trim() || undefined;
+  const path = hit.path || undefined;
   const line = hit.line && hit.line > 0 ? hit.line : undefined;
   if (path && projectId) {
     return {
@@ -132,7 +132,7 @@ function previewForHit(hit: SearchHit): SearchHitDisplay["preview"] {
 }
 
 export function searchHitDisplay(hit: SearchHit): SearchHitDisplay {
-  const path = hit.path?.trim() || undefined;
+  const path = hit.path || undefined;
   const line = hit.line && hit.line > 0 ? hit.line : undefined;
   const title = softTitle(hit.title);
   const matches = hit.title_highlights?.length ? highlightIndexes(hit.title, hit.title_highlights) : [];

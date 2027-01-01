@@ -143,15 +143,15 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		parent.close()
 		return nil, Result{}, err
 	}
-	staging := parent
+	staging, stagedIn := parent, parent
 	closed := false
-	committed := false
+	committed, keptAside := false, false
 	cleanup := func() {
 		if !closed {
 			_ = unix.Close(tmpFD)
 		}
-		if !committed {
-			_ = unix.Unlinkat(staging.fd, tmpName, 0)
+		if !committed && !keptAside {
+			_ = unix.Unlinkat(stagedIn.fd, tmpName, 0)
 		}
 		held.retire()
 		if parent != staging {
@@ -240,28 +240,54 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err := injectAt(inject, stageFileClosed); err != nil {
 			return result, err
 		}
-		if err := req.precondition(targetAt{parent: parent}, result); err != nil {
-			return result, err
-		}
-		if err := injectAt(inject, stageValidated); err != nil {
-			return result, err
-		}
 		stagingUnchanged := false
-		if stagedStatOK {
-			var currentStat unix.Stat_t
-			if err := unix.Fstatat(staging.fd, tmpName, &currentStat, unix.AT_SYMLINK_NOFOLLOW); err == nil {
-				stagingUnchanged = matchesStagedContent(&currentStat, &stagedStat, result.Bytes) &&
-					currentStat.Nlink == 1 && currentStat.Ctim == stagedStat.Ctim
+		stillStaged := func() error {
+			var current unix.Stat_t
+			err := unix.Fstatat(stagedIn.fd, tmpName, &current, unix.AT_SYMLINK_NOFOLLOW)
+			if errors.Is(err, unix.ENOENT) {
+				// The publication itself reports a staged file that is gone.
+				return nil
 			}
-		}
-		if !stagingUnchanged {
-			stagedParent := *staging
+			stagingUnchanged = err == nil && stagedStatOK && matchesStagedContent(&current, &stagedStat, result.Bytes) &&
+				current.Nlink == 1 && current.Ctim == stagedStat.Ctim
+			if stagingUnchanged {
+				return nil
+			}
+			stagedParent := *stagedIn
 			stagedParent.name, stagedParent.missing = tmpName, false
 			if err := verifyTarget(targetAt{parent: &stagedParent}, result, req.CopyBuffer); err != nil {
-				return result, fmt.Errorf("staged file changed: %w", err)
+				return fmt.Errorf("staged file changed: %w", err)
+			}
+			return nil
+		}
+		lastLook := func() error {
+			if err := req.precondition(targetAt{parent: parent}, result); err != nil {
+				return err
+			}
+			if err := injectAt(inject, stageValidated); err != nil {
+				return err
+			}
+			return stillStaged()
+		}
+		// What is compared and replaced is looked at again until nothing newer
+		// lies there. Every other publication looks once, before it makes folders.
+		compared := req.BeforeCommit != nil && !req.NoReplace && !req.CreateOnly && !parent.missing
+		if !compared {
+			if err := lastLook(); err != nil {
+				return result, err
 			}
 		}
 		commit := func(into *openedParent, noReplace bool) error {
+			if compared {
+				if stagedIn != into {
+					// Names are exchanged within one folder.
+					if err := renameNoReplace(stagedIn.fd, tmpName, into.fd, tmpName); err != nil {
+						return fmt.Errorf("commit replacement: %w", err)
+					}
+					stagedIn = into
+				}
+				return publishCompared(into, tmpName, req.CopyBuffer, lastLook)
+			}
 			if !req.CreateOnly {
 				return commitStagedFile(staging, into, tmpName, noReplace)
 			}
@@ -284,6 +310,9 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		}
 		folder, err := commitReplacement(req, parent, commit)
 		if err != nil {
+			if keptAside = errors.Is(err, errKeptAside); keptAside {
+				result.Publication = PublicationUnknown
+			}
 			return result, err
 		}
 		if folder != parent {
@@ -333,10 +362,12 @@ func matchesStagedContent(current, staged *unix.Stat_t, size int64) bool {
 		current.Mode == staged.Mode && current.Size == size && current.Mtim == staged.Mtim
 }
 
+// commitStagedFile gives the staged file its name without comparing what it
+// replaces.
 func commitStagedFile(staging, parent *openedParent, tmpName string, noReplace bool) error {
 	if noReplace {
 		if err := renameNoReplace(staging.fd, tmpName, parent.fd, parent.name); err != nil {
-			if errors.Is(err, unix.EEXIST) || errors.Is(err, os.ErrExist) {
+			if errors.Is(err, unix.EEXIST) {
 				return ErrDestinationExists
 			}
 			return fmt.Errorf("commit exclusive create: %w", err)

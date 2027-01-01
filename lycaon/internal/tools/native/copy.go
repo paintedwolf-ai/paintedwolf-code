@@ -200,6 +200,7 @@ func (op *CopyOperation) copyFile(ctx context.Context, tctx tools.ToolContext, p
 		return err
 	}
 	target := resolvedMutationTarget(dstResolved)
+	// The caller saved open text at the target, so the file holds it.
 	taken, err := checkTaken(ctx, tctx, op.memory, taking{}, target)
 	if err != nil {
 		return err

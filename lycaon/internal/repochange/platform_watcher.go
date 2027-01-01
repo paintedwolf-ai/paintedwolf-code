@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 
 	"github.com/fsnotify/fsnotify"
+
 	"github.com/lycaon/lycaon/internal/descriptors"
 )
 

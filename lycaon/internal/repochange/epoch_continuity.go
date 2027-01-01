@@ -1,9 +1,10 @@
 package repochange
 
 import (
-	"github.com/lycaon/lycaon/internal/fspath"
 	"path/filepath"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // ContiguousAfter reports whether ev covers every generation after prior without a gap.

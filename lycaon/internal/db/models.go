@@ -1541,6 +1541,11 @@ type RecoveryStorage struct {
 	State string `json:"state"`
 }
 
+type ReleasedFiles struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
 type ResultDecisions struct {
 	ID                   string         `json:"id"`
 	SessionID            string         `json:"session_id"`

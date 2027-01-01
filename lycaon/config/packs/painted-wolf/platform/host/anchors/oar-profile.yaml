@@ -1086,6 +1086,12 @@ host_facts:
  - name: paintedwolf.records_version_lost
    type: bool
    diagnostic: true
+ - name: paintedwolf.records_coordinator_writes
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_directs_workers
+   type: bool
+   diagnostic: true
  - name: paintedwolf.records_write_target
    type: string
    diagnostic: true
