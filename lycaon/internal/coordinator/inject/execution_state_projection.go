@@ -156,7 +156,7 @@ func newExecutionStateRow(ctx context.Context, result *api.ToolResult, age int, 
 	}
 	for _, edit := range result.FileEdits {
 		if edit.RootID == scope.RootID {
-			row.editedPaths = append(row.editedPaths, edit.Path)
+			row.editedPaths = append(row.editedPaths, path.Clean(edit.Path))
 		}
 	}
 	row.rawCommand, _ = result.ToolArgs["command"].(string)
