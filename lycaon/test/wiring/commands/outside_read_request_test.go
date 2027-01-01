@@ -27,6 +27,10 @@ func TestAnOutsideFolderInReadPathAsksAndOpens(t *testing.T) {
 		"list then tail":     {"ls {outside}/logs && tail -n 1 {outside}/logs/run.log", "{outside}"},
 		"list in a pipe":     {"ls {outside}/logs | tail -n 1", "{outside}"},
 		"enter and list":     {"cd {outside} && ls logs", "{outside}"},
+		"test a folder":      {"test -d {outside}/logs && echo logs", "{outside}"},
+		"test then list":     {"[ -d {outside}/logs ] && ls {outside}/logs", "{outside}"},
+		"tails by relation":  {"tail -n 1 {relative}/logs/*.log", "{outside}"},
+		"loop over files":    {"for f in {outside}/logs/*.log; do tail -n 1 \"$f\"; done", "{outside}"},
 		"several tails":      {"tail -n 1 {outside}/logs/*.log", "{outside}"},
 	} {
 		for _, requested := range []bool{false, true} {
