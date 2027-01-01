@@ -50,7 +50,7 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 	}
 	gateStates := []string{"open", "failed", "satisfied", "dormant", "none", "open-two", "dormant-two", "failed-two", "failed-coordinator", "unread", "unread-two"}
 	knobs := []casegen.Knob{
-		repKnob([]string{"can_write.landings_insert", "can_write.user_questions_insert", "profile_has_workflow_advance", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
+		repKnob([]string{"can_write.landings_insert", "can_write.user_questions_insert", "can_write.phase_exits_insert", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("gates", []string{"unsatisfied_gate_leaves", "failed_leaves", "current_phase_gates", "phase_exit.open_gates", "phase_exit.dormant_gates", "phase_exit.unread_gates"}, gateStates),
 		indexKnob("complete_when", []string{"complete_when", "phase_exit.complete_when"}, []string{"none", "set"}),
 		indexKnob("blueprint", []string{"blueprint_approval", "blueprint_approval.status == \"approved\""}, []string{"none", "approved", "invalid"}),

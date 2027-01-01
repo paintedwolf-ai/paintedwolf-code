@@ -182,6 +182,12 @@ facts:
   - name: runner_loopback_connect_tools
     type: "[]string"
     states: Offered host-runner tools that can connect to loopback ports.
+  - name: finding_summary_characters
+    type: int
+    states: Most characters in the summary of a finding shared with other workers.
+  - name: finding_body_bytes
+    type: int
+    states: Most bytes in the body of a finding shared with other workers.
   - name: runner_park_seconds
     type: int
     states: Seconds a command call holds a waiting program before parking it in the background.
