@@ -198,7 +198,7 @@ func (c *Controller) reserveLocked(class Class, slots int) bool {
 		if !s.Sampled || s.Pressure || s.Unmanaged+ordinaryUsed+slots > s.Capacity-margin-criticalReserve-primaryFloor {
 			return false
 		}
-	} else if s.Capacity > 0 && s.Capacity < criticalReserve+primaryFloor+margin {
+	} else if c.reserveUnavailableLocked() {
 		return false
 	}
 	// The protected allowance is carved out before ordinary grants. At a real
@@ -207,6 +207,12 @@ func (c *Controller) reserveLocked(class Class, slots int) bool {
 	s.Reserved += slots
 	s.ByClass[class] += slots
 	return true
+}
+
+// reserveUnavailableLocked reports a process limit too low for the protected
+// allowance. No release changes that.
+func (c *Controller) reserveUnavailableLocked() bool {
+	return c.state.Capacity > 0 && c.state.Capacity < criticalReserve+primaryFloor+margin
 }
 
 func (c *Controller) tryLocked(class Class, slots int) (*Lease, bool) {
@@ -291,13 +297,15 @@ func (c *Controller) TryAcquire(class Class, slots int) (*Lease, bool) {
 	return c.tryLocked(class, slots)
 }
 
+// Acquire waits for a release until ctx ends. Critical callers already hold
+// finished work, so the bound on waiters does not refuse them.
 func (c *Controller) Acquire(ctx context.Context, class Class, slots int) (*Lease, error) {
 	if class >= classCount || slots < 1 || slots > caps[class] {
 		return nil, ErrCapacity
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.waiters >= maxWaiters {
+	if class != Critical && c.waiters >= maxWaiters {
 		return nil, ErrCapacity
 	}
 	c.waiters++
@@ -308,6 +316,9 @@ func (c *Controller) Acquire(ctx context.Context, class Class, slots int) (*Leas
 		}
 		if lease, ok := c.tryLocked(class, slots); ok {
 			return lease, nil
+		}
+		if class == Critical && c.reserveUnavailableLocked() {
+			return nil, ErrCapacity
 		}
 		c.waitLocked(ctx, sampleInterval)
 	}

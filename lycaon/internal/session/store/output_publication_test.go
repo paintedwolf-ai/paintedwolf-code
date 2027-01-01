@@ -11,7 +11,10 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -100,5 +103,54 @@ func TestModelOutputStagingFailureLeavesTheResponseUnpublished(t *testing.T) {
 	testutil.FailErr(t, "publish same response after restoring storage", err)
 	if output.ID != input.ID || output.Content != input.Content || output.Iteration != input.Iteration {
 		t.Fatalf("publication changed the response: %+v", output)
+	}
+}
+
+func TestFinishedOutputWaitsForStorageUntilItsTurnEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+	}{
+		{"slots return", false}, {"turn canceled", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				held, ok := descriptors.Process().TryAcquire(descriptors.Critical, descriptors.CriticalSlots)
+				if !ok {
+					t.Fatal("critical capacity unavailable")
+				}
+				defer held.Release()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				input := ModelOutput{ID: "output", Content: "Finished answer."}
+				var stored ModelOutput
+				done := make(chan error, 1)
+				go func() {
+					_, err := publishModelOutput(ctx, input, func(_ context.Context, out ModelOutput) (ModelOutput, error) {
+						stored = out
+						return out, nil
+					})
+					done <- err
+				}()
+				// The bubble's clock passes any deadline the wait could carry.
+				time.Sleep(time.Hour)
+				select {
+				case err := <-done:
+					t.Fatalf("publication ended while the slots were held: %v", err)
+				default:
+				}
+				if tc.cancel {
+					cancel()
+					if err := <-done; !errors.Is(err, context.Canceled) || !reflect.DeepEqual(stored, ModelOutput{}) {
+						t.Fatalf("canceled publication: stored=%+v err=%v", stored, err)
+					}
+					return
+				}
+				held.Release()
+				if err := <-done; err != nil || !reflect.DeepEqual(stored, input) {
+					t.Fatalf("publication after release: stored=%+v err=%v", stored, err)
+				}
+			})
+		})
 	}
 }
