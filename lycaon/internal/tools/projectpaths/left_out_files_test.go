@@ -101,19 +101,29 @@ func TestNewLeftOutFilesTracksHeldReadsAndWorkerBranchNames(t *testing.T) {
 		t.Fatal("the approved change does not stand for its file alone")
 	}
 
-	// A listing reports only the names that its own options would show.
+	// A call for names leaves out in the listing, and only names that its own
+	// options would show. A walk that reads content decides at the read.
 	listed := &tools.LeftOutRecord{}
 	tc.Effects.LeftOut = listed
 	folder := filepath.Dir(secretPath)
-	bound := BoundPath{Resolved: Resolved{Abs: folder, ScopeRel: "sub", DisplayPath: "sub"}, leftOut: NewLeftOutFiles(tc, nil, places, always)}
-	for _, options := range []DirectoryNames{{}, {IncludeHidden: true, Excluded: func(name string) bool { return name == ".env" }}} {
+	walked := NewLeftOutFiles(tc, nil, places, always)
+	bound := BoundPath{Resolved: Resolved{Abs: folder, ScopeRel: "sub", DisplayPath: "sub"}, leftOut: walked}
+	names := func(options DirectoryNames) []string {
+		t.Helper()
 		file, err := os.Open(folder)
 		testutil.FailErr(t, "open the folder", err)
-		names, err := (&BoundDir{dir: bound, file: file}).Names(options)
+		found, err := (&BoundDir{dir: bound, file: file}).Names(options)
 		testutil.FailErr(t, "list the folder", err)
 		testutil.FailErr(t, "close the folder", file.Close())
-		if len(names) != 0 {
-			t.Fatalf("listed %v", names)
+		return found
+	}
+	if found := names(DirectoryNames{IncludeHidden: true}); len(found) != 2 || walked.CopyLacks() {
+		t.Fatalf("a walk for content listed %v", found)
+	}
+	bound.leftOut = walked.ForNames()
+	for _, options := range []DirectoryNames{{}, {IncludeHidden: true, Excluded: func(name string) bool { return name == ".env" }}} {
+		if found := names(options); len(found) != 0 {
+			t.Fatalf("listed %v", found)
 		}
 	}
 	var out tools.ToolInvocationOut
