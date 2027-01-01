@@ -9,7 +9,7 @@ import (
 
 func TestPathRulesHoldWhatTheSharedTableCovers(t *testing.T) {
 	t.Parallel()
-	for _, tc := range pathglobtest.Covers {
+	for _, tc := range pathglobtest.Covers() {
 		f := newCreationFloors(Filesystem{WriteRoots: []string{"/"}, PathRules: []pathrule.Rule{{Below: tc.Below, Pattern: tc.Pattern}}})
 		for _, kind := range []creation{createEntry, createDirectory, renameSource, placeEntry} {
 			if got := f.refuses(kind, tc.Path); got != tc.Want {
