@@ -95,6 +95,9 @@ func runOARNextStepsMatrix(
 	if err := runScanRefusals(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
+	if err := runSecretRefusals(ctx, s, harness, cells, sum); err != nil {
+		return err
+	}
 	if err := runCommandEffectRefusals(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}

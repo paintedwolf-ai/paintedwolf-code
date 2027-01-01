@@ -77,8 +77,7 @@ func (e *Secrets) prepareSecretPermission(ctx context.Context, tool string, args
 		// card never treats an HTTP recipient as local.
 		destination, label = secretmatch.HTTPDestination(target)
 	case declared == toolcontract.SecretSurfaceFile:
-		filePath, _ := args["path"].(string)
-		destination, label = fileSecretDestination(filePath)
+		destination, label = fileSecretDestination(fileSecretPath(args))
 		local = true
 	default:
 		return nil, nil

@@ -148,6 +148,9 @@ func (f *frame) simple(ctx context.Context, s commandsurface.Statement, c comman
 		if fields, err = g.expandWords(ctx, c.Words); err == nil {
 			assigns, err = expandAssignmentList(ctx, g, c.Assignments)
 		}
+		if err == nil && swappedIO && len(fields) > 1 {
+			err = savedIO.scope.placeWordSecrets(g, c, fields)
+		}
 		return err
 	})
 	if swappedIO {
@@ -409,6 +412,9 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	}
 	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: streams,
 		Process: ChildProcess{Limits: f.state.limits.pinned(), Times: f.times}, Check: f.judged}
+	if scope := f.io.scope; scope != nil && scope.statementID == s.ID {
+		request.SecretText = len(scope.secretIDs) > 0
+	}
 	if f.producerPipe != nil {
 		request.Process.ConsumerClosed = f.producerPipe.rejected
 	}

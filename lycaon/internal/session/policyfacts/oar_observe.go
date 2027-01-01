@@ -47,7 +47,7 @@ func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
 	gc.Execution.CompletedStages = append([]string(nil), obs.SucceededStages...)
 	gc.Execution.ProcessRunning = obs.Running
 	observeRefusedPrograms(gc, obs)
-	gc.Execution.GHCredentialStoreRefused = len(gc.Refusals.RefusedCredentialStorePaths) > 0 && slices.Contains(obs.FailedCredentialReaders, "gh")
+	gc.Execution.GHCredentialStoreRefused = obs.RefusedFailed.RefusedRecovery("gh", confine.RecoverCredentialStore)
 	data := map[string]any{"tool": gc.Invocation.Tool}
 	if obs.Running && obs.RunningHandle != "" {
 		data["live_command_handles"] = []string{obs.RunningHandle}

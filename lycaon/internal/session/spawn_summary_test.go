@@ -3,6 +3,8 @@ package session_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -22,12 +25,15 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workflow"
 	"github.com/lycaon/lycaon/internal/workflow/persistence"
+	"github.com/lycaon/lycaon/internal/zstdcodec"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -108,6 +114,60 @@ func TestAppendWorkerSummaryOverBudgetRetainsPolicyFeedback(t *testing.T) {
 	}
 	if !strings.Contains(msgs[2].WorkerSummary.Envelope, policycode.WorkerSummaryTooLong.String()) {
 		t.Fatalf("envelope = %q must retain %s from the evaluated budget", msgs[2].WorkerSummary.Envelope, policycode.WorkerSummaryTooLong)
+	}
+}
+
+// The data folder is set after the host is built. A long report lies there, and
+// the chat that reads its card opens it at the path the card names.
+func TestALongReportIsKeptInTheDataFolderOfTheHost(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "default"))
+	dataDir := filepath.Join(t.TempDir(), "other")
+	store := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+	mgr.SetDataDir(dataDir)
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	mgr.SetOARPipeline(sessionTestOARPipeline(t), oar.NewRenderer(nil, nil))
+	parent, err := store.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create chat", err)
+	child, err := store.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{AgentType: "web-researcher"})
+	testutil.FailErr(t, "create worker", err)
+	opts, err := mgr.Workers.WorkerSummaryFinalizeOpts(t.Context(), child)
+	testutil.FailErr(t, "read the report limit", err)
+	testdbseed.InsertWorkerJob(t, store.DB(), "job-1", child.ID)
+	_, err = mgr.Workers.Summaries.Append(t.Context(), parent.ID, workeroutcomes.SummaryInput{
+		Report: workercompletion.WorkerCompletionReport{Brief: strings.Repeat("An observation.\n", opts.MaxChars/8) + "END_MARKER", LegStatus: "complete"},
+		JobID:  "job-1", ChildSessionID: child.ID, AgentType: "web-researcher",
+	})
+	testutil.FailErr(t, "deliver the report", err)
+
+	messages, err := store.Transcript.GetMessages(t.Context(), parent.ID)
+	testutil.FailErr(t, "read chat", err)
+	var paths []string
+	for _, part := range messages[len(messages)-1].ContentParts {
+		if part.Origin == api.MessageOriginHost {
+			paths = append(paths, tooloutput.SpillPaths(part.Content)...)
+		}
+	}
+	if len(paths) != 1 {
+		t.Fatalf("the card names %d files, want 1: %+v", len(paths), messages[len(messages)-1].ContentParts)
+	}
+	reader, err := mgr.ToolContext.BuildSourceContext(t.Context(), parent, "coordinator")
+	testutil.FailErr(t, "build the chat's tool context", err)
+	resolved, err := projectpaths.ResolveRead(t.Context(), nil, reader, "@output/"+paths[0])
+	testutil.FailErr(t, "resolve the path on the card", err)
+	if want := tooloutput.DiskPath(project.HostDataDir(dataDir, parent.ProjectID), paths[0]); filepath.Clean(resolved.Abs) != filepath.Clean(want) {
+		t.Fatalf("the card's path leads to %s, want %s", resolved.Abs, want)
+	}
+	file, err := os.Open(resolved.Abs)
+	testutil.FailErr(t, "open the kept report", err)
+	defer func() { _ = file.Close() }()
+	kept, err := zstdcodec.ReadBounded(file, 1<<22)
+	testutil.FailErr(t, "read the kept report", err)
+	if !strings.Contains(string(kept), "END_MARKER") {
+		t.Fatal("the kept report lost its end")
+	}
+	if _, err := os.Stat(project.HostDataDir("", parent.ProjectID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the default folder holds project data: %v", err)
 	}
 }
 
