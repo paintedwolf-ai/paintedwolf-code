@@ -3,7 +3,7 @@ id: PATH_RULE_LEFT_OUT
 kind: policy
 on: tool.post_invoke
 selector:
-  tools: [command, python]
+  tools: [command, python, capture_page, measure_page, page_open, page_act, page_snapshot]
 requires_facts: [paintedwolf.left_out_asked, paintedwolf.left_out_denied, paintedwolf.left_out_more, paintedwolf.left_out_rules, paintedwolf.worker_leg]
 when: size(paintedwolf.left_out_denied) > 0 || size(paintedwolf.left_out_asked) > 0
 effect: warn

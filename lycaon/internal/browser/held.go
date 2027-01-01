@@ -47,6 +47,8 @@ type OpenOpts struct {
 	Routes       []RouteRule
 	CaptureScope captureprojection.Scope
 	Loopback     LoopbackPolicy
+	// AdmitFile decides about each file served from ProjectDir.
+	AdmitFile AdmitFile
 	// DownloadDir is the user-chosen destination for attachments; empty denies downloads.
 	DownloadDir string
 	// RecordDownload sees each saved attachment's path before the file appears there.
@@ -118,7 +120,7 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 	projector := pool.captureProjector()
 	evidence := attachPageEvidence(ctx, page, projector, opts.CaptureScope)
 	drive := newPageDrive(newRouteTable(opts.Routes))
-	mount, merr := AttachCaptureFetch(ctx, page, target.RootDir, drive.routes, evidence, opts.Loopback)
+	mount, merr := AttachCaptureFetch(ctx, page, target.RootDir, drive.routes, evidence, opts.AdmitFile, opts.Loopback)
 	if merr != nil {
 		_ = closePage(ctx, page)
 		_ = proxy.Close()
@@ -213,6 +215,13 @@ func (h *HeldPage) SetLoopbackPolicy(policy LoopbackPolicy) {
 	}
 	if h.proxy != nil {
 		h.proxy.SetPolicy(policy)
+	}
+}
+
+// SetAdmitFile updates which project files this held page may have.
+func (h *HeldPage) SetAdmitFile(admit AdmitFile) {
+	if h != nil {
+		h.Mount.SetAdmitFile(admit)
 	}
 }
 
@@ -433,7 +442,7 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 		URL: req.URL, ProjectDir: req.ProjectDir, Path: req.Path,
 		Width: req.Width, Height: req.Height, Wait: req.Wait,
 		Routes: req.Routes, CaptureScope: req.CaptureScope,
-		Loopback: req.Loopback, DownloadDir: req.DownloadDir, RecordDownload: req.RecordDownload,
+		Loopback: req.Loopback, AdmitFile: req.AdmitFile, DownloadDir: req.DownloadDir, RecordDownload: req.RecordDownload,
 	})
 	if err != nil {
 		return CaptureResult{}, err

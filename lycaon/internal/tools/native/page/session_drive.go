@@ -31,7 +31,7 @@ func ActHandler(pages *pagesession.Registry, live LivePreview, objectives ...pro
 		if err != nil {
 			return "", err
 		}
-		entry.Held.SetLoopbackPolicy(loopbackPolicy(tctx))
+		limitToCall(entry.Held, tctx)
 		if live != nil {
 			live.PublishDriving(ctx, tctx.Identity.SessionID, in.ID, true)
 			defer live.PublishDriving(ctx, tctx.Identity.SessionID, in.ID, false)
@@ -96,7 +96,7 @@ func SnapshotHandler(pages *pagesession.Registry, live LivePreview) tools.ToolHa
 		if err != nil {
 			return "", err
 		}
-		entry.Held.SetLoopbackPolicy(loopbackPolicy(tctx))
+		limitToCall(entry.Held, tctx)
 		out, err := entry.Held.Snapshot(ctx, browser.SnapshotOpts{Selector: in.Selector, Caption: in.Caption})
 		if err != nil {
 			return "", mapBrowserReject(err)
@@ -123,7 +123,7 @@ func CloseHandler(pages *pagesession.Registry, live LivePreview) tools.ToolHandl
 		if err != nil {
 			return "", err
 		}
-		entry.Held.SetLoopbackPolicy(loopbackPolicy(tctx))
+		limitToCall(entry.Held, tctx)
 		result := pageUniversalResult{ID: in.ID}
 		if in.Snapshot {
 			out, serr := entry.Held.Snapshot(ctx, browser.SnapshotOpts{Selector: in.Selector, Caption: in.Caption})

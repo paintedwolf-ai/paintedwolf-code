@@ -697,6 +697,9 @@ func (f creationFloors) metadata(dir int, call pathCall) pathResult {
 	fd := dir
 	if call.Path != "" {
 		handle, err := unix.Openat(dir, call.Path, int(call.Flags)|unix.O_PATH|unix.O_CLOEXEC, 0)
+		if err != nil && len(f.rules) > 0 {
+			return errnoResult(err)
+		}
 		if err != nil {
 			return pathResult{}
 		}
@@ -711,7 +714,12 @@ func (f creationFloors) metadata(dir int, call pathCall) pathResult {
 		if ruled := f.ruledName(fd, "", access); ruled != "" {
 			return ruledRefusal(call.Content, ruled)
 		}
-		if path, err := entryPath(fd, dir, call.Path); err == nil && f.ruleHolds(path, access) {
+		path, err := entryPath(fd, dir, call.Path)
+		if err != nil {
+			// A rule cannot be decided for a file without a name.
+			return errnoResult(unix.EACCES)
+		}
+		if f.ruleHolds(path, access) {
 			return ruledRefusal(call.Content, path)
 		}
 	}

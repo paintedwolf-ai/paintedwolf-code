@@ -39,6 +39,8 @@ type CaptureRequest struct {
 	Preview      *CapturePreview
 	CaptureScope captureprojection.Scope
 	Loopback     LoopbackPolicy
+	// AdmitFile decides about each file served from ProjectDir.
+	AdmitFile AdmitFile
 	// DownloadDir is the user-chosen attachment destination; empty denies downloads.
 	DownloadDir string
 	// RecordDownload sees each saved attachment's path before the file appears there.

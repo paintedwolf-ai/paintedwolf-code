@@ -43,7 +43,7 @@ flowchart TD
 
 A **policy rule**, from device settings, an admitted extension or a tighten-only project overlay, is an exact structured predicate with an `ask` or `deny` effect. A **grant** is revocable authority the host installs from the option a person chose.
 
-Deny wins before ask, across layers and whatever the breadth or order of the patterns. Project and extension policy may ask or deny; they never grant and never remove the host floor ([approvals overlay](project-overlay.md#approvalsyaml--additive-tightening)).
+Deny wins before ask, across layers and whatever the breadth or order of the patterns. A path rule covers the place it names and everything below it, for reading and writing, however the path is spelled and whether a built-in command, a page, Python or an installed program reaches it. Project and extension policy may ask or deny; they never grant and never remove the host floor ([approvals overlay](project-overlay.md#approvalsyaml--additive-tightening)).
 
 A grant is not a fuzzy memory of consent. Reuse matches typed action identity, canonical paths and destinations, project and chat identity, expiry and the confinement witness in force when it was granted. Changed material facts ask again. Package operations are granted per package coordinate.
 
@@ -63,7 +63,7 @@ Posture chooses which eligible gates ask. **Light** keeps fewer judgement asks, 
 
 ### Approvals off
 
-Turning approvals off (Settings → Advanced → Approvals, `never_ask`) suppresses eligible asks and grants requested capabilities without a card. Commands still start sandboxed, deny rules and unsupported-capability refusals still apply, and the sealed context records the posture and grants.
+Turning approvals off (Settings → Advanced → Approvals, `never_ask`) suppresses eligible asks and grants requested capabilities without a card. Commands still start sandboxed, deny rules and unsupported-capability refusals still apply, and a program that would leave the sandbox still asks while a path rule denies something, because that rule could not hold there. The sealed context records the posture and grants.
 
 ### Gates
 
