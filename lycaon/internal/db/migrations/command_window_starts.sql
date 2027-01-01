@@ -1,5 +1,4 @@
 -- A command names the file list it began from, not each content in it.
-DROP TABLE source_command_window_objects;
 CREATE TABLE source_command_window_starts (
     window_id TEXT NOT NULL REFERENCES source_command_windows(id) ON DELETE CASCADE,
     path TEXT NOT NULL,
