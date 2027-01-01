@@ -9,8 +9,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // Remove unlinks a file or empty directory without following symlinks.

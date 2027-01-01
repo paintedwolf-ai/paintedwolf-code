@@ -8,9 +8,10 @@ import (
 	"regexp"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/pkg/api"
-	"gopkg.in/yaml.v3"
 )
 
 // Device mappers: declarative JSON-pointer field maps for the

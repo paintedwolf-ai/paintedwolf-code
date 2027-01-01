@@ -1,9 +1,10 @@
 package cadence
 
 import (
-	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 

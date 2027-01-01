@@ -4,8 +4,9 @@ import (
 	"go/ast"
 	"go/types"
 
-	"github.com/lycaon/lycaon/test/contract/invariants"
 	"golang.org/x/tools/go/types/typeutil"
+
+	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 const sourceSnapshotDir = "internal/sourcesnapshot"

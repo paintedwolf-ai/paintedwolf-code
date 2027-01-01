@@ -2,8 +2,9 @@ package execution
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 

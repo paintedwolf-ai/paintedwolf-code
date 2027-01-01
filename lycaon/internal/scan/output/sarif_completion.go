@@ -3,8 +3,9 @@ package output
 import (
 	"strings"
 
-	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/owenrumney/go-sarif/v2/sarif"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // sarifRun decodes the finding surface and what the run says about its own

@@ -2,9 +2,10 @@ package scan
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 
 	"github.com/lycaon/lycaon/internal/db"
 

@@ -3,11 +3,12 @@ package search
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbseed"

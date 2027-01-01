@@ -2,11 +2,13 @@ package execution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
+
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/projectignore"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"

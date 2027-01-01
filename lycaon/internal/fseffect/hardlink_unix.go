@@ -7,8 +7,9 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // LinkIntoStaging gives a regular file a second name through held parents. It never replaces an

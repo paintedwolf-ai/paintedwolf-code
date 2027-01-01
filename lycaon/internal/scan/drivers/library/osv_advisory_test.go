@@ -6,10 +6,11 @@ import (
 
 	"github.com/google/osv-scalibr/extractor"
 	"github.com/google/osv-scalibr/inventory"
-	"github.com/lycaon/lycaon/internal/advisory/severity"
-	"github.com/lycaon/lycaon/pkg/api"
 	osv "github.com/ossf/osv-schema/bindings/go/osvschema"
 	"google.golang.org/protobuf/types/known/structpb"
+
+	"github.com/lycaon/lycaon/internal/advisory/severity"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestAdvisorySeverityPreservesUnknownAndPublishedScores(t *testing.T) {

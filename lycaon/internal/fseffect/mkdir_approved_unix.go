@@ -5,8 +5,9 @@ package fseffect
 import (
 	"os"
 
-	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // MkdirApproved creates one directory under the reviewed parent, with mode as

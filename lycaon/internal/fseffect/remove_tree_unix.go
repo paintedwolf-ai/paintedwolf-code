@@ -11,8 +11,9 @@ import (
 	"os"
 	"path"
 
-	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // Remove deletes the entry at loc after proving it is still expected.

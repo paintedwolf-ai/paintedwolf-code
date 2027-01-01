@@ -5,11 +5,12 @@ import (
 	"strings"
 
 	"github.com/google/osv-scalibr/inventory"
+	osv "github.com/ossf/osv-schema/bindings/go/osvschema"
+
 	"github.com/lycaon/lycaon/internal/advisory"
 	"github.com/lycaon/lycaon/internal/advisory/severity"
 	"github.com/lycaon/lycaon/internal/ecosystem"
 	"github.com/lycaon/lycaon/pkg/api"
-	osv "github.com/ossf/osv-schema/bindings/go/osvschema"
 )
 
 // Severity provenance stamped on advisory findings.

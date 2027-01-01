@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
+
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 

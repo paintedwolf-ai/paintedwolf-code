@@ -6,11 +6,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/owenrumney/go-sarif/v2/sarif"
+
 	"github.com/lycaon/lycaon/internal/advisory"
 	"github.com/lycaon/lycaon/internal/ecosystem"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/owenrumney/go-sarif/v2/sarif"
 )
 
 type sarifParser struct{}

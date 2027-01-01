@@ -5,21 +5,23 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectignore"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+
+	"gopkg.in/yaml.v3"
 
 	scanignore "github.com/lycaon/lycaon/internal/scan/ignores"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"gopkg.in/yaml.v3"
 )
 
 func ledgerCadence(store *scanbase.SQLStore) *IgnoreService {
