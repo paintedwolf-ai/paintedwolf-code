@@ -207,69 +207,6 @@ func TestDelegateDispatchUsesStartWorkerLabel(t *testing.T) {
 	}
 }
 
-func TestInstructWorkerStartedAndQueued(t *testing.T) {
-	baseArgs := map[string]any{"worker": "fixer", "instructions": "Add edge-case tests\nCover empty input"}
-
-	// Started round before completion.
-	started := ForResult(ResultInput{
-		Result: api.ToolResult{
-			Tool:     "instruct_worker",
-			ToolArgs: baseArgs,
-			Dispatch: &api.WorkerDispatch{WorkerID: "round-2", ChildSessionID: "child-1", AgentType: "implementer"},
-		},
-	})
-	checkBounded(t, *started)
-	assertNoTookOrReceipt(t, started)
-	if started.Label != "Instruct worker" || started.RowTarget != "fixer" || started.Ran.Text != "Add edge-case tests\nCover empty input" || started.Ran.Noun != "message" {
-		t.Fatalf("instruct started = %+v", started)
-	}
-	if !reflect.DeepEqual(started.Facts, []api.ActionFact{{Kind: api.ActionFactWorker, Role: "implementer", State: "started"}}) || started.Preview != nil {
-		t.Fatalf("instruct started facts/preview = %+v / %+v", started.Facts, started.Preview)
-	}
-
-	// Started round after completion rewrite.
-	env := makeWorkerEnvelope("implementer", api.WorkerSummaryStatusComplete, "Added edge-case tests")
-	completed := ForResult(ResultInput{
-		Result: api.ToolResult{
-			Tool:     "instruct_worker",
-			ToolArgs: baseArgs,
-			Dispatch: &api.WorkerDispatch{WorkerID: "round-2", ChildSessionID: "child-1", AgentType: "implementer"},
-		},
-		WorkerSummary: &api.WorkerSummaryMeta{
-			WorkerID: "round-2", ChildSessionID: "child-1", WorkerName: "fixer", AgentType: "implementer",
-			Status: api.WorkerSummaryStatusComplete, Envelope: env,
-		},
-	})
-	checkBounded(t, *completed)
-	if !reflect.DeepEqual(completed.Facts, []api.ActionFact{{Kind: api.ActionFactWorker, Role: "implementer", State: "complete"}}) {
-		t.Fatalf("instruct completed facts = %+v", completed.Facts)
-	}
-	if completed.Preview == nil || len(completed.Preview.Lines) != 1 || completed.Preview.Lines[0].Text != "Added edge-case tests" {
-		t.Fatalf("instruct completed preview = %+v", completed.Preview)
-	}
-
-	// Queued instructions keep their stated send outcome permanently.
-	for _, state := range []string{"queued"} {
-		t.Run(state, func(t *testing.T) {
-			d := ForResult(ResultInput{
-				Result: api.ToolResult{
-					Tool:      "instruct_worker",
-					ToolArgs:  baseArgs,
-					CardFacts: []api.ActionFact{{Kind: api.ActionFactWorker, Role: "implementer", State: state}},
-				},
-			})
-			checkBounded(t, *d)
-			assertNoTookOrReceipt(t, d)
-			if !reflect.DeepEqual(d.Facts, []api.ActionFact{{Kind: api.ActionFactWorker, Role: "implementer", State: state}}) {
-				t.Fatalf("%s facts = %+v", state, d.Facts)
-			}
-			if !reflect.DeepEqual(d.Row, []api.ActionFactKind{api.ActionFactWorker}) || d.Preview != nil {
-				t.Fatalf("%s row/preview = %v / %+v", state, d.Row, d.Preview)
-			}
-		})
-	}
-}
-
 func TestWorkerCancelGracefulAndFinal(t *testing.T) {
 	graceful := ForResult(ResultInput{
 		Result: api.ToolResult{
@@ -330,7 +267,6 @@ func TestAnswerDecisionAndRefusedWorkerCalls(t *testing.T) {
 		code string
 	}{
 		{"task", map[string]any{"name": "fixer", "brief": map[string]any{"goal": "Edit files"}}, "WORKER_DISPATCH_REFUSED"},
-		{"instruct_worker", map[string]any{"worker": "fixer", "instructions": "Retry"}, "INSTRUCT_WORKER_ASKING"},
 		{"worker_cancel", map[string]any{"worker": "fixer", "reason": "Stop"}, "WORKER_CANCEL_NOT_RUNNING"},
 		{"answer_decision", map[string]any{"worker": "asker", "answer": "Yes"}, "DECISION_NOT_FOUND"},
 	} {

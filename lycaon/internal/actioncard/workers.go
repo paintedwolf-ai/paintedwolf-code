@@ -14,8 +14,7 @@ const (
 )
 
 func init() {
-	register(taskResult, "task")
-	register(instructWorkerResult, "instruct_worker")
+	register(taskResult, "task", "delegate_dispatch")
 	register(workerCancelResult, "worker_cancel")
 	register(answerDecisionResult, "answer_decision")
 }
@@ -27,12 +26,9 @@ type workerArgs struct{ target, ran, noun string }
 
 func workerArgParts(tool string, args map[string]any, summaryName string) (workerArgs, bool) {
 	switch tool {
-	case "task":
+	case "task", "delegate_dispatch":
 		stated := firstNonEmpty(trimmedArg(args, "name"), summaryName)
 		return workerArgs{target: firstNonEmpty(stated, "Worker"), ran: firstNonEmpty(briefGoal(args), stated), noun: "brief"}, true
-	case "instruct_worker":
-		worker := firstNonEmpty(trimmedArg(args, "worker"), summaryName)
-		return workerArgs{target: worker, ran: firstNonEmpty(trimmedArg(args, "instructions"), worker), noun: "message"}, true
 	case "worker_cancel":
 		worker := firstNonEmpty(trimmedArg(args, "worker"), summaryName)
 		if reason := trimmedArg(args, "reason"); reason != "" {
@@ -85,39 +81,6 @@ func taskResult(in ResultInput) Parts {
 		workerSummaryAgentType(ws),
 		trimmedArg(result.ToolArgs, "agent_type"),
 		trimmedArg(result.ToolArgs, "subagent_type"),
-	)
-	if ws != nil && ws.Status != "" {
-		parts.Facts = append(parts.Facts, api.ActionFact{
-			Kind:  api.ActionFactWorker,
-			Role:  role,
-			State: string(ws.Status),
-		})
-		if ws.Status == api.WorkerSummaryStatusFailed {
-			parts.Status = statusError
-		}
-		parts.Preview, parts.HostNote = workerSummaryText(ws)
-	} else if result.Dispatch != nil && strings.TrimSpace(result.Dispatch.WorkerID) != "" {
-		parts.Facts = append(parts.Facts, api.ActionFact{
-			Kind:  api.ActionFactWorker,
-			Role:  role,
-			State: "started",
-		})
-	}
-	return parts
-}
-
-func instructWorkerResult(in ResultInput) Parts {
-	result := in.Result
-	ws := in.WorkerSummary
-	parts := workerResultParts(in)
-	if resultStatus(result) == statusError {
-		return parts
-	}
-
-	role := firstNonEmpty(
-		dispatchAgentType(result.Dispatch),
-		workerSummaryAgentType(ws),
-		statedWorkerRole(result.CardFacts),
 	)
 	if ws != nil && ws.Status != "" {
 		parts.Facts = append(parts.Facts, api.ActionFact{
@@ -201,13 +164,6 @@ func workerSummaryAgentType(ws *api.WorkerSummaryMeta) string {
 		return ""
 	}
 	return strings.TrimSpace(ws.AgentType)
-}
-
-func statedWorkerRole(facts []api.ActionFact) string {
-	if fact, ok := factOf(facts, api.ActionFactWorker); ok {
-		return strings.TrimSpace(fact.Role)
-	}
-	return ""
 }
 
 // workerSummaryText is the worker's own words and, apart from them, what the

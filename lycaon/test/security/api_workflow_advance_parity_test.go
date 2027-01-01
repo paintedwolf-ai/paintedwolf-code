@@ -251,11 +251,14 @@ func (p *advanceParityRig) advanceHTTPBody(t *testing.T, runID string, body *str
 // advanceRow leaves the phase as the coordinator does, with a phase_exits row.
 func (p *advanceParityRig) advanceRow(t *testing.T) (*wire.WorkflowRun, error) {
 	t.Helper()
-	_, err := workflowrowstest.New(t, p.database, p.wfMgr).Insert(t.Context(), p.toolSession.ID, runrows.LeavePhase, map[string]any{})
+	active, err := p.wfMgr.Store.Runs.ActiveBySession(t.Context(), p.toolSession.ID)
+	testutil.FailErr(t, "find the run", err)
+	_, err = workflowrowstest.New(t, p.database, p.wfMgr).Insert(t.Context(), p.toolSession.ID, runrows.LeavePhase, map[string]any{})
 	if err != nil {
 		return nil, err
 	}
-	run, err := p.wfMgr.Store.Runs.ActiveBySession(t.Context(), p.toolSession.ID)
+	// The exit may have ended the run, so it is read by its ID.
+	run, err := p.wfMgr.Store.Runs.Get(t.Context(), active.ID)
 	testutil.FailErr(t, "read the run", err)
 	return run, nil
 }

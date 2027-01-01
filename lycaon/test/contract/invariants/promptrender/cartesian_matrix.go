@@ -335,6 +335,10 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	} {
 		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, stockLocalNetwork)
 	}
+	const stockRosterLimits = "no stock profile grants network without installed programs; TestRosterRowsShowWhatBuiltInWorkersCannotDo renders the rows of those that do"
+	for _, id := range []string{"guidance/implement-spawn@L13:C304:if", "guidance/implement-spawn@L13:C334:if"} {
+		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, stockRosterLimits)
+	}
 	tracker.ExpectZeroTemplateBranch("shared/partials/large-file-write-discipline@L1:C64:if", hoststate.ExpectedZeroFalse,
 		"prompts/reader_facts.go sets the profile_command_* effect flags only when command is offered, and native-edit-tool includes this partial only under profile_command_mutation")
 	commandRoots := "command reaches no turn without workspace roots: coordinator-surfaces.yaml no_folder_allowlist omits it, and internal/worker/task_tool.go refuses a rootless worker whose profile surveys with command (WORKER_WORKSPACE_REQUIRED)"

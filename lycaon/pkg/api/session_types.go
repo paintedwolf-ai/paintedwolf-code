@@ -759,6 +759,17 @@ func (t *ToolResult) MayHaveChangedFiles() bool {
 	return t.ChangedFiles() || t != nil && t.FilesChangedUnknown
 }
 
+// AddWorkerStarts adds the workers that known does not name yet.
+func AddWorkerStarts(known []WorkerDispatch, more ...WorkerDispatch) []WorkerDispatch {
+	out := slices.Clone(known)
+	for _, started := range more {
+		if !slices.ContainsFunc(out, func(have WorkerDispatch) bool { return have.WorkerID == started.WorkerID }) {
+			out = append(out, started)
+		}
+	}
+	return out
+}
+
 // StartedWorkers lists the workers that the call gave a round.
 func (t *ToolResult) StartedWorkers() []WorkerDispatch {
 	if t == nil {

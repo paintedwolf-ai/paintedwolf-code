@@ -254,6 +254,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}
 	decided := &worker.ResultDecisionRows{Store: b.storage.Sessions.ResultDecisions, Merge: workerMergeSvc, Results: workerOps}
 	rows := worker.NewWorkerRows(starts, stops, b.workerRuntime.Queue, rounds, guard)
+	rows.SetScratchHandover(b.sessions.Scratch, b.workflows.Manager.Fanout)
 	rows.OnStart(b.sessions.Manager.Coordinator.Batch.TaskEnqueued)
 	b.workerRuntime.Rows = rows
 	if err := b.bindRecordWrites(decided); err != nil {

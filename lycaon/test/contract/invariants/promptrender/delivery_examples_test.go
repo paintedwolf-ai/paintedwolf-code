@@ -87,12 +87,16 @@ func deliver(t *testing.T, statement string, view *catalogview.View, ev evidence
 	for i, name := range columns {
 		row[name] = cells[i]
 	}
+	found, err := view.CheckRow(recordrelations.WriteRequest{
+		Relation: recordrelations.Deliveries, Op: recordrelations.RequestInsert, Position: 1, Columns: columns, Values: row,
+	})
+	requireRender(t, err)
+	if len(found.Faults) > 0 {
+		return fmt.Errorf("the columns do not take the row: %+v", found.Faults)
+	}
 	submitted := false
 	_, err = workerdeliveries.RowPreparer{Submit: func(_ context.Context, values map[string]any) (*api.WorkerReportAcceptance, error) {
 		submitted = true
-		if err := view.ValidateRow(catalogview.DeliveryShape, values); err != nil {
-			return nil, err
-		}
 		report, err := workercompletion.DecodeReport(values)
 		if err != nil {
 			return nil, err
@@ -180,9 +184,9 @@ func TestEveryShownDeliveryIsAccepted(t *testing.T) {
 		}
 	}
 	for _, want := range []citable{
-		{page: true},
+		{page: true}, {page: true, scan: true},
 		{file: true, program: true}, {file: true, scan: true, program: true},
-		{file: true, page: true, program: true}, {file: true, page: true, scan: true, program: true},
+		{file: true, page: true, scan: true, program: true},
 	} {
 		if covered[want] == 0 {
 			t.Errorf("no worker can cite exactly %+v; seen %v", want, covered)

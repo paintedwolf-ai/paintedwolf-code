@@ -10,7 +10,7 @@ Workers run in separate sessions and private workspaces. Each round settles one 
 
 ## Why workers are isolated
 
-Each worker has its own child session and, for write work, its own private workspace, kept across rounds. Workers share no transcript scratch, no write tree and no authority merely because the coordinator has it; what the coordinator needs comes back in the result or a message.
+Each worker has its own child session and, for write work, a private workspace, kept across rounds. Workers share no transcript scratch, no write tree and no authority because the coordinator has it; scratch files it names at a start are copied, and what it needs comes back in the result or a message.
 
 Private workspaces can share a storage folder on a volume. Each worker reserves its place before preparation, so cancelling one worker leaves the others’ files in place.
 

@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -125,6 +126,7 @@ func TestSavedDownloadsAreReviewedAtTheirFinalPath(t *testing.T) {
 		{name: "ordinary file in the project", files: []string{"report.txt"}},
 		{name: "agent instructions in the project", files: []string{"AGENTS.md"}, asks: [][]string{{"AGENTS.md"}}},
 		{name: "ordinary file in an approved outside folder", files: []string{"report.txt"}, outside: true, asks: [][]string{{"."}}},
+		{name: "credential file in an approved outside folder", files: []string{"credentials.json", "report.txt"}, outside: true, asks: [][]string{{"."}, {"credentials.json"}}},
 		{name: "ordinary file when captures ask", files: []string{"report.txt"}, rules: askForCapture, asks: [][]string{{"."}}},
 		{name: "outside folder when captures ask", files: []string{"report.txt"}, outside: true, rules: askForCapture, asks: [][]string{{"."}}},
 		{name: "path rule for the file when captures ask", files: []string{"report.txt"}, rules: askForCapture + rule("path", "report.txt", "ask"), asks: [][]string{{"."}, {"report.txt"}}},
@@ -169,7 +171,10 @@ func TestSavedDownloadsAreReviewedAtTheirFinalPath(t *testing.T) {
 			}
 			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 			testutil.FailErr(t, "create approval store", err)
-			gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+			sources := settingstest.EmptySources()
+			sources.Locations, err = sensitivepath.Load(sensitivepath.Bundled())
+			testutil.FailErr(t, "load protected places", err)
+			gate := settings.NewRuleApprovalGate(store, sources)
 			boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, profiles)
 			registry := tools.NewDefaultRegistry()
 			testutil.FailErr(t, "register capture", registry.Register("capture_page", page.CaptureHandler(pool, nil, nil)))

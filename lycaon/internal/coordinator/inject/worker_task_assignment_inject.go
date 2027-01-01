@@ -45,6 +45,9 @@ type WorkerTaskAssignmentInput struct {
 	WorkerJobID        string
 	Scope              api.TaskScope
 	Attachments        []promptattach.ForwardedAttachment
+	// HandedOver names what the host copied from the coordinator's scratch into
+	// the worker's.
+	HandedOver []string
 	// RecordedVerdicts are the run's stamped verdicts in phase order.
 	RecordedVerdicts []RecordedVerdict
 }
@@ -65,6 +68,7 @@ type WorkerTaskAssignmentData struct {
 	LinkedCheckout     bool
 	FileOrientations   []ScopeFileOrientation
 	Attachments        []promptattach.ForwardedAttachment
+	HandedOver         []string
 	RecordedVerdicts   []RecordedVerdict
 	// Elisions names every list this assignment shortened.
 	Elisions []CutList
@@ -106,6 +110,7 @@ func BuildWorkerTaskAssignmentData(ctx context.Context, in WorkerTaskAssignmentI
 		LinkedCheckout:    norm.Mode == api.TaskScopeModeWrite && gitrepo.ScopeIncludesLinkedCheckout(in.ProjectDir, norm.Paths),
 		Attachments:       attachments,
 
+		HandedOver:       in.HandedOver,
 		RecordedVerdicts: verdicts,
 		ScanInventory:    in.ScanInventory,
 	}
@@ -202,6 +207,7 @@ func WorkerTaskAssignmentToMap(data WorkerTaskAssignmentData) map[string]any {
 		"linked_checkout":     data.LinkedCheckout,
 		"file_orientations":   orientations,
 		"attachments":         attachments,
+		"handed_over":         data.HandedOver,
 		"recorded_verdicts":   recorded,
 		"elisions":            cutListRows(data.Elisions),
 	}

@@ -56,8 +56,7 @@ type RunOutcome struct {
 	// finished, and what a running result shows otherwise.
 	Refusals confine.SandboxRefusals
 	// IndexWatch is the Git index captured at spawn; the result's facts own it.
-	IndexWatch      indexwatch.Snapshot
-	SnapshotCapture *SnapshotCaptureResult
+	IndexWatch indexwatch.Snapshot
 	// SourceWindow is the window ConfinedForeground observed this dispatch with.
 	SourceWindow *hostcmd.SourceWindow
 	// Drafts names the person's drafts the launch could not save.
@@ -125,8 +124,6 @@ func runCommandForeground(
 	tctx tools.ToolContext,
 	budget time.Duration,
 	confineJob bool,
-	extraWriteRoots []string,
-	hostEnv map[string]string,
 	toolName string,
 ) (RunOutcome, error) {
 	if runner == nil {
@@ -137,7 +134,7 @@ func runCommandForeground(
 		return RunOutcome{}, err
 	}
 	stages := plan.Stages
-	ioParams, err := CommandIO(ctx, boundary, tctx, plan, hostEnv, toolName)
+	ioParams, err := CommandIO(ctx, boundary, tctx, plan, toolName)
 	if err != nil {
 		return RunOutcome{}, err
 	}
@@ -161,7 +158,7 @@ func runCommandForeground(
 	if err := runner.ValidateStages(ctx, stages); err != nil {
 		return RunOutcome{}, err
 	}
-	bound, err := bindCommandForegroundConfine(ctx, tctx, extraWriteRoots, nil, cmdKey, toolName, confineJob)
+	bound, err := bindCommandForegroundConfine(ctx, tctx, nil, cmdKey, toolName, confineJob)
 	if err != nil {
 		return RunOutcome{}, err
 	}
@@ -354,7 +351,7 @@ func (b commandForegroundConfine) close(ctx context.Context) []confine.EgressHos
 // program itself, so they need no user capability. release closes its action
 // lease.
 func BindAgentLaunch(ctx context.Context, tctx tools.ToolContext, subject, commandLine string, services []confine.HostService) (exec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
-	bound, err := bindCommandForegroundConfine(ctx, tctx, nil, services, commandLine, subject, true)
+	bound, err := bindCommandForegroundConfine(ctx, tctx, services, commandLine, subject, true)
 	if err != nil {
 		return exec.LaunchPlan{}, nil, err
 	}
@@ -465,7 +462,6 @@ func observeAgentLaunch(ctx context.Context, tctx tools.ToolContext, bound comma
 func bindCommandForegroundConfine(
 	ctx context.Context,
 	tctx tools.ToolContext,
-	extraWriteRoots []string,
 	services []confine.HostService,
 	cmdKey string,
 	toolName string,
@@ -474,7 +470,7 @@ func bindCommandForegroundConfine(
 	bound := commandForegroundConfine{}
 	if confineJob {
 		// One confinement result feeds execution and approval facts.
-		confReq, tr := tools.ConfineRequestForSpawn(ctx, tctx, extraWriteRoots)
+		confReq, tr := tools.ConfineRequestForSpawn(ctx, tctx, nil)
 		if tr != nil {
 			return commandForegroundConfine{}, tr
 		}
