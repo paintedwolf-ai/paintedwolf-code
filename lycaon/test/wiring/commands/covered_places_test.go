@@ -295,6 +295,15 @@ func approvalCards(t *testing.T, s *commandProgramSession) int {
 	return cards
 }
 
+// storedCards is what the questions of the session said.
+func storedCards(t *testing.T, s *commandProgramSession) string {
+	t.Helper()
+	var said string
+	testutil.FailErr(t, "read the approvals", s.h.DB.QueryRowContext(t.Context(),
+		`SELECT COALESCE(group_concat(title || ' ' || COALESCE(payload_json, ''), char(10)), '') FROM checkpoints WHERE session_id = ?`, s.session).Scan(&said))
+	return said
+}
+
 // Every form does its work when no rule covers its files, so that what a rule
 // stops in the tests below is stopped by the rule.
 func TestPathCallsSucceedWithoutARule(t *testing.T) {
@@ -358,8 +367,12 @@ func TestAskedPathsRaiseOneApprovalPerOperation(t *testing.T) {
 					if answer.name == "approved" && (call.covers == "cd '{d}' && cat < target.json" || call.covers == "gzip -k '{f}' && gunzip -c '{f}.gz'" || strings.Contains(call.covers, " -delete")) {
 						wantCards = 2
 					}
+					// The index goes back to a commit. The file is neither read nor changed.
+					if call.covers == "tracked reset -q HEAD -- '{r}'" {
+						wantCards = 0
+					}
 					if cards != wantCards {
-						t.Errorf("%d approvals, want %d: %s", cards, wantCards, describePath(t, s, call.pathTemplate))
+						t.Errorf("%d approvals, want %d: %s\n%s", cards, wantCards, describePath(t, s, call.pathTemplate), storedCards(t, s))
 					}
 					if answer.name == "declined" && (delivered || len(changed) > 0) {
 						t.Errorf("declined, yet delivered = %v, changed = %v: %s", delivered, changed, describePath(t, s, call.pathTemplate))
