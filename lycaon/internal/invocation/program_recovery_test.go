@@ -1,6 +1,7 @@
 package invocation_test
 
 import (
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 	"testing"
@@ -47,17 +48,21 @@ func TestProgramBootRecoverySettlesParentAndChildrenAtomically(t *testing.T) {
 }
 
 // A command is safe to repeat only while nothing in it has started.
-func TestInterruptedProgramIsRepeatableOnlyBeforeItsFirstStart(t *testing.T) {
+func TestInterruptedCommandStatesWhatItsProgramDid(t *testing.T) {
 	for name, tc := range map[string]struct {
 		reach func(*testing.T, programReceiptFixture)
-		ran   bool
+		want  *bool
 	}{
-		"nothing reached": {reach: func(*testing.T, programReceiptFixture) {}},
+		"nothing reached": {reach: func(*testing.T, programReceiptFixture) {}, want: new(false)},
 		"waiting for approval": {reach: func(t *testing.T, f programReceiptFixture) {
 			child := f.childFor(t, "write")
 			testutil.FailErr(t, "hold child", f.recorder.WaitChild(t.Context(), child.Invocation().Identity.ExecutionID, "approval:1"))
-		}},
-		"started": {reach: func(t *testing.T, f programReceiptFixture) { f.start(t, f.childFor(t, "write")) }, ran: true},
+		}, want: new(false)},
+		"started": {reach: func(t *testing.T, f programReceiptFixture) { f.start(t, f.childFor(t, "write")) }},
+		"finished": {reach: func(t *testing.T, f programReceiptFixture) {
+			_, err := f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET state=? WHERE id=?`, db.InvocationProgramStateCompleted, f.program)
+			testutil.FailErr(t, "finish program", err)
+		}, want: new(true)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newProgramReceiptFixture(t)
@@ -69,8 +74,9 @@ func TestInterruptedProgramIsRepeatableOnlyBeforeItsFirstStart(t *testing.T) {
 			if len(receipts) != 1 || receipts[0].Failure == nil {
 				t.Fatalf("receipts = %+v", receipts)
 			}
-			if got := receipts[0]; got.NotInvoked() == tc.ran || (got.Invoked == nil) != tc.ran || got.Failure.Retryable == tc.ran {
-				t.Fatalf("invoked = %v, retryable = %v after %s", got.Invoked, got.Failure.Retryable, name)
+			got := receipts[0]
+			if (got.Invoked == nil) != (tc.want == nil) || got.WasInvoked() != (tc.want != nil && *tc.want) || got.Failure.Retryable != got.NotInvoked() {
+				t.Fatalf("invoked = %v, retryable = %v", got.Invoked, got.Failure.Retryable)
 			}
 		})
 	}
