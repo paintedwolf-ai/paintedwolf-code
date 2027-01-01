@@ -10,8 +10,8 @@ when: paintedwolf.surface_execution_mode == "investigate" && paintedwolf.reject_
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_investigate
-message: Investigate cited only evidence from a prior closeout
-what: Investigate repeated {{ paintedwolf.offender_count }} citation(s) already committed in an earlier report this turn — no new evidence.
+message: Your answer cites only evidence from a prior closeout
+what: Your answer repeats {{ paintedwolf.offender_count }} citation(s) already committed in an earlier report this turn — no new evidence.
 cause: The current cited evidence locations and URLs are all present in the earlier committed report
 why: '{{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}'
 fix: Keep the earlier report as the delivered result. Do not dispatch work merely to manufacture new citations or repeat the same report. If required work remains, preserve that gap for an actionable turn; the report-only turn does not reopen tools.
