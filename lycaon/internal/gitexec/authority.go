@@ -82,6 +82,31 @@ func MakeScratch(ctx context.Context, pattern string) (string, error) {
 	return os.MkdirTemp(root, pattern)
 }
 
+// InCopy runs every Git process under ctx for folder, a copy of a repository that
+// MakeScratch made room for. The person's path rules hold for the files in their
+// own place; the caller judges each change there before it makes it.
+func InCopy(ctx context.Context, folder string) (context.Context, error) {
+	launch, ok := AgentLaunchFrom(ctx)
+	if !ok || launch.Plan.Confinement == nil || launch.Plan.ActionLease == nil {
+		return ctx, nil
+	}
+	boundary, unchanged, err := launch.Plan.ActionLease.InCopy(folder)
+	if err != nil {
+		return nil, err
+	}
+	admitted := launch.Plan.CurrentAuthority
+	launch.Plan.Confinement = boundary
+	launch.Plan.CurrentAuthority = func(ctx context.Context) error {
+		if admitted != nil {
+			if err := admitted(ctx); err != nil {
+				return err
+			}
+		}
+		return unchanged()
+	}
+	return WithAgentLaunch(ctx, launch), nil
+}
+
 // launchPlan selects the process authority for one Git subprocess.
 func launchPlan(ctx context.Context, subject string) (exec.LaunchPlan, error) {
 	a, _ := ctx.Value(authorityKey{}).(authority)

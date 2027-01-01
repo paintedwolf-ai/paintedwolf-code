@@ -48,6 +48,52 @@ var gitChanges = map[string][]gitChange{
 	"git commit":      {{command: "git commit -a -m change", edited: true}},
 }
 
+// seed makes the repository that the command changes.
+func (change gitChange) seed(t *testing.T, s *commandProgramSession, link bool) {
+	t.Helper()
+	git := func(args ...string) { gittest.Run(t, s.dir, args...) }
+	put := func(version string) {
+		path := filepath.Join(s.dir, "held.txt")
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if link {
+			s.link(t, map[string]string{"held.txt": version + ".txt"})
+		} else {
+			s.add(t, map[string]string{"held.txt": version + "\n"})
+		}
+	}
+	s.add(t, map[string]string{"beside.txt": "first\n"})
+	put("first")
+	gittest.InitCommit(t, s.dir, "first")
+	git("branch", "-M", "main")
+	put("second")
+	gittest.CommitAll(t, s.dir, "second")
+	git("checkout", "-q", "-b", "aside")
+	s.add(t, map[string]string{"beside.txt": "aside\n"})
+	gittest.CommitAll(t, s.dir, "aside")
+	git("checkout", "-q", "-b", "theirs", "main")
+	put("theirs")
+	gittest.CommitAll(t, s.dir, "theirs")
+	git("checkout", "-q", "main")
+	if change.from != "" {
+		git("checkout", "-q", change.from)
+	}
+	if change.edited {
+		put("edited")
+	}
+	if change.before != nil {
+		git(change.before...)
+	}
+}
+
+// state is everything of the repository that the command can change.
+func (change gitChange) state(t *testing.T, s *commandProgramSession) []string {
+	t.Helper()
+	git := func(args ...string) string { return gittest.Run(t, s.dir, args...) }
+	return append(s.entries(t), git("status", "--porcelain"), git("rev-parse", "HEAD^{tree}"), git("branch", "--show-current"), git("stash", "list"))
+}
+
 // A path rule holds for a file in the same way whether it names the file alone
 // or its place in the project, and an approved command ends as it does without a
 // rule. So nothing that Git prepares before the question can fail on the rule.
@@ -62,42 +108,9 @@ func TestAGitCommandAsksTheSameHoweverARuleNamesTheFile(t *testing.T) {
 	run := func(t *testing.T, change gitChange, link bool, rule string, approve bool) outcome {
 		t.Helper()
 		s := p.program(t, change.command, rule)
-		git := func(args ...string) string { return gittest.Run(t, s.dir, args...) }
-		put := func(version string) {
-			path := filepath.Join(s.dir, "held.txt")
-			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-				t.Fatal(err)
-			}
-			if link {
-				s.link(t, map[string]string{"held.txt": version + ".txt"})
-			} else {
-				s.add(t, map[string]string{"held.txt": version + "\n"})
-			}
-		}
-		s.add(t, map[string]string{"beside.txt": "first\n"})
-		put("first")
-		gittest.InitCommit(t, s.dir, "first")
-		git("branch", "-M", "main")
-		put("second")
-		gittest.CommitAll(t, s.dir, "second")
-		git("checkout", "-q", "-b", "aside")
-		s.add(t, map[string]string{"beside.txt": "aside\n"})
-		gittest.CommitAll(t, s.dir, "aside")
-		git("checkout", "-q", "-b", "theirs", "main")
-		put("theirs")
-		gittest.CommitAll(t, s.dir, "theirs")
-		git("checkout", "-q", "main")
-		if change.from != "" {
-			git("checkout", "-q", change.from)
-		}
-		if change.edited {
-			put("edited")
-		}
-		if change.before != nil {
-			git(change.before...)
-		}
+		change.seed(t, s, link)
 		state := func() []string {
-			return append(s.entries(t), git("status", "--porcelain"), git("rev-parse", "HEAD^{tree}"), git("branch", "--show-current"), git("stash", "list"))
+			return change.state(t, s)
 		}
 		before, got := state(), outcome{}
 		c := ruledCall{s, func() error { return s.prompt(t.Context()) }}

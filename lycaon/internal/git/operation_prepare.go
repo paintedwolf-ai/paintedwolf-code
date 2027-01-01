@@ -73,7 +73,12 @@ func prepareOperation(ctx context.Context, repo gitrepo.Repo, plan operationPlan
 	if err != nil {
 		return nil, err
 	}
-	if err = p.rehearse(gitstate.Rehearse(ctx), repo); err != nil {
+	rehearsing, err := gitexec.InCopy(ctx, p.scratch)
+	if err != nil {
+		p.close()
+		return nil, err
+	}
+	if err = p.rehearse(gitstate.Rehearse(rehearsing), repo); err != nil {
 		var precondition *OperationError
 		if errors.As(err, &precondition) {
 			p.close()

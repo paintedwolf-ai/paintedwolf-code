@@ -482,7 +482,7 @@ func writeFilesystemRules(b *strings.Builder, c Confinement, deny, denyDir strin
 // filesystemRules builds the ordered filesystem policy for a confinement.
 // Later rules override earlier decisions.
 func filesystemRules(c Confinement) (FilesystemRules, error) {
-	rules := FilesystemRules{roots: slices.Clone(c.Roots), staging: c.Workspaces.Action.Path()}
+	rules := FilesystemRules{roots: slices.Clone(c.Roots), staging: fspath.CanonicalPath(c.Workspaces.Action.Path())}
 	var err error
 	if rules.pathRules, err = holdPathRules(c.PathRules); err != nil {
 		return rules, err
