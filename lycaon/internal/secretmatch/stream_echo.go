@@ -8,7 +8,11 @@ import (
 )
 
 // StreamPolicy selects publication behavior without changing execution bytes.
-type StreamPolicy struct{ ManagedEchoes bool }
+type StreamPolicy struct {
+	ManagedEchoes bool
+	// Cut says the input stops where the output was cut, not where it ended.
+	Cut bool
+}
 
 // streamEncodedEchoes masks whole encoded quanta containing known managed bytes.
 func (s *streamScreen) streamEncodedEchoes(ctx context.Context, text string, until int64) error {

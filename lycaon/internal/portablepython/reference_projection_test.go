@@ -33,6 +33,28 @@ func TestPythonEchoProjectionCountsNewlyScreenedReferences(t *testing.T) {
 	}
 }
 
+// Output that stopped at the capture limit can end inside a secret.
+func TestPythonOutputCutInsideASecretKeepsNoPieceOfIt(t *testing.T) {
+	f := testsecret.New(t, "project", "session", "session")
+	const managed, before = "synthetic projection fixture", "first line\n"
+	ref := f.Put(t, "projection", managed, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
+	var echo secretcap.EchoScreen
+	echo.Add(f.Resolve(t, map[string]any{"fixture": ref}))
+	scr := runEvidenceScreen{&echo, pythonevidence.TestSecretScreener{}}
+	for name, secret := range map[string]string{"managed": managed, "shaped": "ghp_" + "x7Kq2mB9vT4nW8sD1fG6hJ3kL5pZ0rY2cQ8e", "url": "https://reader:orchard7731@files.example.test/a"} {
+		t.Run(name, func(t *testing.T) {
+			text := before + secret[:len(secret)*2/3]
+			resp := ToolResponse{Stdout: text, StdoutCut: true, Stderr: text, StderrCut: true}
+			(&Service{}).screenResponseOutput(t.Context(), ToolRequest{}, &resp, pythonevidence.ViewerScope{}, "test", scr, nil)
+			for _, shown := range []string{resp.Stdout, resp.Stderr} {
+				if !strings.HasPrefix(before, shown) || !strings.HasPrefix(shown, "first") {
+					t.Fatalf("shown %q, want what came before the secret", shown)
+				}
+			}
+		})
+	}
+}
+
 // The inline part of a long output is its start and its end, cut at whole
 // characters.
 func TestInlinePythonOutputKeepsStartAndEnd(t *testing.T) {

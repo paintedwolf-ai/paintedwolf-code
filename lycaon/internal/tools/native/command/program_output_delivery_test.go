@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/bytebound"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -237,6 +238,98 @@ func TestOutputPastTheScreeningLimitShowsItsScreenedBeginning(t *testing.T) {
 	if shown := ending.shownEnds(f.run); len(shown) != 1 || shown[0].SourceID != "lasting" {
 		t.Fatalf("shown ends = %+v, want only the lasting one of a cut output", shown)
 	}
+}
+
+// A write that is refused ends the stream inside whatever the program was
+// writing. What was captured of a secret by then is withheld, shown and saved.
+func TestOutputCutInsideASecretKeepsNoPieceOfIt(t *testing.T) {
+	const managed, before = "orchard value 7731", "first line\nlast line before it: "
+	shaped := "ghp_" + "x7Kq2mB9vT4nW8sD1fG6hJ3kL5pZ0rY2cQ8e"
+	for _, cut := range []string{"size", "room", "stop"} {
+		for name, secret := range map[string]string{"managed": managed, "shaped": shaped} {
+			t.Run(cut+"/"+name, func(t *testing.T) {
+				const programID = "00000000-0000-0000-0000-000000000016"
+				f := newChangedFilesFixture(t, "sess-cut", programID, 16384)
+				f.rt.Provenance = noopProgramProvenance{}
+				matcher, err := secretmatch.BuildMatcher()
+				testutil.FailErr(t, "build matcher", err)
+				matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+					return []secretmatch.HarvestedValue{{Secret: managed, RuleID: secretmatch.ManagedRuleID, NonDisclosable: true}}
+				})
+				f.rt.Projector = captureprojection.New(matcher, nil)
+				half := len(secret) - 4
+				limit := int64(16 << 20)
+				if cut == "size" {
+					limit = int64(len(before) + half)
+				}
+				account := &outputSpillAccount{}
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				stdout := newProgramStream(ctx, limit, account, nil)
+				defer func() { _ = stdout.Close() }()
+				stderr := newProgramStream(ctx, limit, account, nil)
+				defer func() { _ = stderr.Close() }()
+				_, err = stdout.Write([]byte(before + secret[:half]))
+				testutil.FailErr(t, "write the first half", err)
+				switch cut {
+				case "room":
+					account.full = true
+				case "stop":
+					stop()
+				}
+				if _, err := stdout.Write([]byte(secret[half:] + strings.Repeat("\nmore", 1<<20))); err == nil {
+					t.Fatal("the second write was not refused")
+				}
+
+				out, _, err := f.rt.outcome(t.Context(), f.run, f.outputs, toolcontract.ProducerResult{Status: 1}, stdout, stderr, f.scope, receiptFacts{checks: &programChecks{}})
+				testutil.FailErr(t, "outcome", err)
+				shown := out.Stdout
+				if len(out.Outputs) == 0 || out.Outputs[0].Complete {
+					t.Fatalf("windows = %+v, want an incomplete stdout", out.Outputs)
+				}
+				if path := out.Outputs[0].OutputPath; path != "" {
+					saved, err := os.ReadFile(filepath.Join(f.run.tc.Host.SessionOutputDir, programID+".stdout"))
+					testutil.FailErr(t, "read saved output", err)
+					shown += string(saved)
+				}
+				if !strings.HasPrefix(out.Stdout, "first line\n") {
+					t.Fatalf("the output before the secret is missing: %q", out.Stdout)
+				}
+				exposure.Absent(t, shown, secret[:6])
+			})
+		}
+	}
+}
+
+// The copy kept of a failed child holds its first bytes, which can end inside a
+// secret too.
+func TestChildOutputCutInsideASecretKeepsNoPieceOfIt(t *testing.T) {
+	const secret, execution, programID = "orchard value 7731", "00000000-0000-0000-0000-0000000000ff", "00000000-0000-0000-0000-000000000017"
+	f := newChangedFilesFixture(t, "sess-child-cut", programID, 16384)
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{Secret: secret, RuleID: secretmatch.ManagedRuleID, NonDisclosable: true}}
+	})
+	f.rt.Projector = captureprojection.New(matcher, nil)
+	testutil.FailErr(t, "bind capture", f.rt.bindProgramCapture(t.Context(), f.run))
+	request := commandprogram.OperationRequest{Invocation: toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ExecutionID: execution}}}
+	streams, finish, err := f.run.childOutputs(t.Context(), request, commandprogram.Streams{})
+	testutil.FailErr(t, "admit child capture", err)
+	const line = "sixteen letters\n"
+	_, err = io.WriteString(streams.Output, strings.Repeat(line, childOutputBytes/len(line)-1)+"ends: "+secret+"\n")
+	testutil.FailErr(t, "write child output", err)
+	testutil.FailErr(t, "finish capture", finish(t.Context(), toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true}, nil))
+
+	outputs, err := f.rt.sessionOutputs(t.Context(), f.session, f.folders.Output)
+	testutil.FailErr(t, "session outputs", err)
+	read, err := outputs.Open(t.Context(), f.session, programID, invocation.ExecutionOutputReference(execution, "stdout"))
+	testutil.FailErr(t, "open the kept output", err)
+	kept, err := io.ReadAll(read.Reader)
+	testutil.FailErr(t, "read the kept output", errors.Join(err, read.Reader.Close()))
+	if !strings.HasPrefix(string(kept), line) {
+		t.Fatalf("kept %d bytes, want the lines before the secret", len(kept))
+	}
+	exposure.Absent(t, string(kept), secret[:6])
 }
 
 func TestFitChangedFilesExactBoundaryAndEscapedBytes(t *testing.T) {

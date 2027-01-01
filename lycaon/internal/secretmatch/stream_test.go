@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -162,5 +163,66 @@ func TestStreamStoppedAnywhereReleasesNoPieceOfASecret(t *testing.T) {
 				t.Fatal("no stop released a part")
 			}
 		})
+	}
+}
+
+// The capture of an output can stop anywhere too. The screening then treats the
+// end as open: what it holds back is at most the word a secret can begin in.
+func TestStreamCutAnywhereReleasesNoPieceOfASecret(t *testing.T) {
+	const managed = "orchard value 7731\nsecond line"
+	rules := map[string]config.Rule{}
+	for id, expression := range map[string]string{
+		"fixed":  `fixture_[a-z0-9]{12}`,
+		"named":  `(?i)\b[\w.-]{0,20}token[ \t]*[=:][ \t]*["']?([a-z0-9]{10,})["']?\b`,
+		"block":  `(?s)-----BEGIN KEY-----.{8,200}?-----END KEY-----`,
+		"either": `\b(?:one|two)_(?:[a-f]{4}-){2}[a-f]{4}\b`,
+	} {
+		rules[id] = config.Rule{RuleID: id, Description: "Synthetic fixture", Regex: regexp.MustCompile(expression)}
+	}
+	m := &Matcher{detector: detect.NewDetector(config.Config{Rules: rules})}
+	m.SetScreenWindow(512, 256)
+	m.SetHarvestSource(func(context.Context) []HarvestedValue {
+		return []HarvestedValue{managedValue(managed, testReference)}
+	})
+	screen := func(t *testing.T, raw string, cut bool) string {
+		t.Helper()
+		var out bytes.Buffer
+		_, err := m.ScreenBytes(t.Context(), strings.NewReader(raw), &out, "", StreamPolicy{ManagedEchoes: true, Cut: cut}, StreamBounds{InputBytes: 1 << 20, OutputBytes: 1 << 20, MemoryBytes: 32 << 20, DetectorWork: 1 << 36}, nil, nil, nil)
+		testutil.FailErr(t, "screen", err)
+		return out.String()
+	}
+	for name, secret := range map[string]string{
+		"managed": managed,
+		"encoded": base64.StdEncoding.EncodeToString([]byte("user:" + managed + "!")),
+		"fixed":   "fixture_123456abcdef",
+		"named":   `my.token = "abcdefghij0123456789"`,
+		"block":   "-----BEGIN KEY-----\nabcd efgh\nijkl mnop\n-----END KEY-----",
+		"either":  "two_abcd-efab-cdef",
+	} {
+		for _, filler := range []int{0, 100, 600} {
+			t.Run(fmt.Sprintf("%s/%d", name, filler), func(t *testing.T) {
+				before := strings.Repeat("plain words\n", filler/12) + "start "
+				raw := before + secret + " after\n" + strings.Repeat("plain words\n", 60)
+				whole := screen(t, raw, false)
+				if strings.Contains(whole, secret) {
+					t.Fatal("the whole screening released the secret")
+				}
+				for at := len(before) + 1; at < len(raw); at++ {
+					released := screen(t, raw[:at], true)
+					if !strings.HasPrefix(whole, released) {
+						t.Fatalf("cut at %d: released %q, not a beginning of %q", at, released, whole)
+					}
+					if at < len(before)+len(secret) && !strings.HasPrefix(before, released) {
+						t.Fatalf("cut at %d: a piece of the secret was released: %q", at, released)
+					}
+					if len(released) < len(before)-len("start ") {
+						t.Fatalf("cut at %d: %q is missing from %q", at, before, released)
+					}
+				}
+				if end := screen(t, raw, true); !strings.HasPrefix(whole, end) || len(whole)-len(end) > len("words\n") {
+					t.Fatalf("a cut far past the secret held back %q", strings.TrimPrefix(whole, end))
+				}
+			})
+		}
 	}
 }
