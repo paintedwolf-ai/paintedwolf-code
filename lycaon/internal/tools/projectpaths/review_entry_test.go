@@ -29,14 +29,14 @@ func TestReviewEntryBelowFile(t *testing.T) {
 		Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root",
 	}}
 	for path, code := range map[string]policycode.Code{
-		"sub/b.txt":        "",
-		"sub/deep/b.txt":   "",
-		"away/b.txt":       policycode.SurveyPathEscape,
-		"sub/.git/config":  policycode.GitInternalsWriteDenied,
-		"away/deep/b.text": policycode.SurveyPathEscape,
+		"sub/b.txt":       {},
+		"sub/deep/b.txt":  {},
+		"away/b.txt":      policycode.SurveyPathEscape,
+		"sub/.git/config": policycode.GitInternalsWriteDenied,
+		"away/deep/b.txt": policycode.SurveyPathEscape,
 	} {
 		entry, err := projectpaths.ResolveReviewEntry(t.Context(), boundary, tc, path)
-		if code == "" {
+		if code.IsZero() {
 			if err != nil || entry.ScopeRel != path {
 				t.Errorf("%s: %v, entry %q", path, err, entry.ScopeRel)
 			}
