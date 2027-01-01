@@ -32,7 +32,8 @@ var gitDoor = []invariants.Invariant{{
 		}
 	},
 }, {
-	Name: "private-git-uses-the-recorded-branch",
+	Name:  "private-git-uses-the-recorded-branch",
+	Claim: "A tool opens a worker's private Git once, through PrepareGitView, for the worker branch recorded on the call.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/tools", "PrepareGitView"),
 		invariants.Func("internal/layeredfs/privategit", "PrepareManagerViewOperation"),
@@ -206,7 +207,6 @@ var gitChanges = []invariants.Invariant{{
 		{Call: "check", Finding: "violation", Key: "internal/git:Manager.FetchPull", Reason: "a fetch stops with the request; Operate takes what it brought"},
 		{Call: "check", Finding: "violation", Key: "internal/git:Manager.NetworkCommand", Reason: "transfers stop with the request"},
 		{Call: "check", Finding: "violation", Key: "internal/git:CloneCommand", Reason: "a stopped clone says what became of the folder it claimed"},
-		{Call: "check", Finding: "violation", Key: "internal/git:gitBranchManager.Clone", Reason: "a stopped clone leaves no repository behind"},
 	},
 	Check: func(r *invariants.Run) {
 		lease := []invariants.Identity{
