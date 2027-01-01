@@ -468,6 +468,8 @@ type Message struct {
 type ShownEnd struct {
 	Kind     string `json:"kind"`
 	SourceID string `json:"source_id"`
+	// Stays says that the message still shows the end once it is shortened.
+	Stays bool `json:"-"`
 }
 
 // ModelReasoning stores provider-specific replay state for one assistant turn.

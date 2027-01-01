@@ -127,6 +127,7 @@ func (t toolInvocation) refusedBy(reject *guidance.Refusal) toolInvocation {
 	}
 	t.content = reject.Body
 	t.captures.mcpEvidence = nil
+	t.captures.shownEnds = nil
 	t.facts.HostNote = ""
 	// The final refusal selects the card; earlier observations remain attached.
 	t.facts = reject.Facts.Merge(t.facts)

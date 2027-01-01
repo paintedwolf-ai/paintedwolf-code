@@ -345,6 +345,9 @@ func (l *toolBatch) compactToolWireOnCommit(ctx context.Context, sess *api.Sessi
 		msg.ToolResult.Content = out
 	}
 	msg.CompactedChunk = meta
+	if meta != nil {
+		msg.ShownEnds = lastingEnds(msg.ShownEnds)
+	}
 }
 
 // retrievalSourceLabel formats host-observed retrieval attribution.

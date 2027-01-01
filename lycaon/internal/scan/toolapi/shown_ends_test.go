@@ -98,7 +98,9 @@ func TestEveryScanToolNamesTheEndsItShows(t *testing.T) {
 			if ended {
 				testutil.FailErr(t, tool.Name, err)
 			}
-			if named := slices.Contains(out.ShownEnds, owedresults.KindScan.End(call.reads)); named != ended {
+			if named := slices.ContainsFunc(out.ShownEnds, func(end api.ShownEnd) bool {
+				return end.Kind == string(owedresults.KindScan) && end.SourceID == call.reads
+			}); named != ended {
 				t.Errorf("%s names the end of the scan: %t, ended: %t", tool.Name, named, ended)
 			}
 		}
