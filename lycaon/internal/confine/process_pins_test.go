@@ -341,7 +341,10 @@ func TestHelperReportDecidesTheLaunch(t *testing.T) {
 			testutil.FailErr(t, "report as the helper", err)
 
 			delivery := &recordedDelivery{outcome: "not prepared"}
-			err = ConfirmProcessLaunchWithDelivery(t.Context(), cmd, func(context.Context) (ProcessDelivery, error) {
+			err = ConfirmProcessLaunchWithDelivery(t.Context(), cmd, func(ctx context.Context) (ProcessDelivery, error) {
+				if _, limited := ctx.Deadline(); limited {
+					t.Error("the launch has a time limit its caller did not set")
+				}
 				delivery.outcome = ""
 				return delivery, nil
 			})
