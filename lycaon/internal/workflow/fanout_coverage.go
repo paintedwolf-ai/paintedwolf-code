@@ -4,10 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
-	toolguard "github.com/lycaon/lycaon/internal/workflow/toolguard"
 	"slices"
 	"strings"
+
+	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
+	toolguard "github.com/lycaon/lycaon/internal/workflow/toolguard"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
