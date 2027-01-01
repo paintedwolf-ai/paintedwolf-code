@@ -133,28 +133,6 @@ func (p *operationPlan) clean() error {
 	return nil
 }
 
-// checkoutPaths writes paths from the index, or from a pinned commit into
-// both index and work tree (git checkout [REF] -- PATH).
-func (p *operationPlan) checkoutPaths(ctx context.Context, dir string) error {
-	r := p.request
-	if len(r.Paths) == 0 {
-		return operationRefusal("explicit_paths_required")
-	}
-	if err := validRepositoryPaths(r.Paths, true); err != nil {
-		return err
-	}
-	p.args = []string{"--literal-pathspecs", "checkout", "--no-recurse-submodules"}
-	if r.Ref != "" {
-		oid, err := p.pin(ctx, dir, r.Ref)
-		if err != nil {
-			return err
-		}
-		p.args = append(p.args, oid)
-	}
-	p.args = append(append(p.args, "--"), r.Paths...)
-	return nil
-}
-
 // detach checks out a pinned commit with HEAD detached.
 func (p *operationPlan) detach(ctx context.Context, dir string) error {
 	oid, err := p.pin(ctx, dir, p.request.Ref)

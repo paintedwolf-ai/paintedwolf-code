@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -115,7 +116,7 @@ func (m *gitDiffStatusManager) Blame(ctx context.Context, projectDir string, opt
 }
 
 // Restore applies Git's native restore modes to explicit paths.
-func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, opts GitRestoreOpts) error {
+func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, opts GitRestoreOpts) (err error) {
 	dir, err := repositoryProjectDir(projectDir)
 	if err != nil {
 		return err
@@ -136,12 +137,12 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 			return err
 		}
 	}
-	prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
+	prepared, err := prepareRestoreReview(ctx, dir, source, restoreMode{staged: staged, worktree: worktree, checkout: opts.Checkout}, opts.Paths)
 	if err != nil {
 		return err
 	}
 	defer prepared.close()
-	if len(prepared.files) == 0 {
+	if len(prepared.named) == 0 {
 		return nil
 	}
 	if opts.Review != nil {
@@ -164,10 +165,19 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	if worktree {
 		args = append(args, "--worktree")
 	}
+	finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{Exact: prepared.worktreePaths()})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if historyErr := finish(ctx); historyErr != nil {
+			err = errors.Join(err, fmt.Errorf("record Git history: %w", historyErr))
+		}
+	}()
 	// Git gets the compared files, not the folders: it cannot reach a file the
 	// review did not show.
 	run := hermeticOpts(0)
-	run.Input = []byte(strings.Join(prepared.changed, "\x00"))
+	run.Input = []byte(strings.Join(prepared.named, "\x00"))
 	out, code, err := gitexec.Run(ctx, dir, args, run)
 	if err != nil {
 		return err

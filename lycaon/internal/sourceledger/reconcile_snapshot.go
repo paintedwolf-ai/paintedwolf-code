@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -202,7 +203,7 @@ func observedLink(rootPath, rel string) (*observedFile, error) {
 	}
 	defer func() { _ = root.Close() }()
 	info, err := root.Lstat(rel)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return nil, nil
 	}
 	if err != nil {
