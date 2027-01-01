@@ -1,6 +1,7 @@
 package promptrender
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,24 @@ import (
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
+
+// leftOutCells are the cells, one for each set of tools, with a tool that can
+// come to a file a path rule covers. Some have page tools and no command.
+func leftOutCells(cells []oarproducers.AuthCell) []oarproducers.AuthCell {
+	var out []oarproducers.AuthCell
+	seen := map[string]bool{}
+	for _, cell := range cells {
+		offered := slices.Clone(cell.Auth.Offered)
+		slices.Sort(offered)
+		key := fmt.Sprint(cell.Role, offered)
+		if seen[key] || !slices.ContainsFunc(oarproducers.LeftOutTools, func(tool string) bool { return slices.Contains(offered, tool) }) {
+			continue
+		}
+		seen[key] = true
+		out = append(out, cell)
+	}
+	return out
+}
 
 // A result names each file that a path rule kept out of it, for every tool that
 // can come to one, and says of a file that it can be asked for only if it can.
@@ -34,7 +53,7 @@ func TestResultsNameEveryFileThatPathRulesKeptOut(t *testing.T) {
 		states[state.Name] = state
 	}
 	seen, offers := map[string]map[string]bool{}, map[bool]bool{}
-	outcomes, err := h.RunLifecycleHookProducers(ctx, writerCells(all, "command"))
+	outcomes, err := h.RunLifecycleHookProducers(ctx, leftOutCells(all))
 	contractcheck.FailErr(t, "raise left-out files", err)
 	for _, out := range outcomes {
 		_, label, ok := strings.Cut(out.EventLabel, policycode.PathRuleLeftOut.String()+":")

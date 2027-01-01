@@ -53,8 +53,7 @@ func leftOutStates() []LeftOutState {
 // runLeftOutFiles raises what path rules kept out of a call that returned.
 func (h *Harness) runLeftOutFiles(ctx context.Context, sess *api.Session, cell AuthCell, out *[]FiredOutcome) {
 	for _, tool := range LeftOutTools {
-		offered := slices.Contains(cell.Auth.Offered, tool)
-		if !offered && !cell.IsBoundary {
+		if !slices.Contains(cell.Auth.Offered, tool) {
 			continue
 		}
 		for _, state := range LeftOutStates {
@@ -63,7 +62,7 @@ func (h *Harness) runLeftOutFiles(ctx context.Context, sess *api.Session, cell A
 			facts.LeftOutMore = state.More
 			_, _ = h.Policy.AfterTool(ctx, sess, tool, nil, "ok", 1, facts)
 			h.EvalCount++
-			h.drainAdvisoriesTo(out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/%s:%s:%s", policycode.PathRuleLeftOut, tool, state.Name), cell, offered)
+			h.drainAdvisoriesTo(out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/%s:%s:%s", policycode.PathRuleLeftOut, tool, state.Name), cell, true)
 		}
 	}
 }

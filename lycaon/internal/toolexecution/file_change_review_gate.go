@@ -79,7 +79,9 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 			action.Mutations.RecoveryLoss = action.Mutations.RecoveryLoss || change.RecoveryLoss
 			// A copy only reads the file it comes from.
 			copies := change.Preview.Operation == string(api.SourceChangeOpCreate)
-			for _, path := range []string{change.Path, change.FromPath} {
+			// The file that exists comes first, so a refusal names it when a rule
+			// covers both places.
+			for _, path := range []string{change.FromPath, change.Path} {
 				if path != "" && !files[path] {
 					files[path] = true
 					action.Invocation.Files = append(action.Invocation.Files, path)
