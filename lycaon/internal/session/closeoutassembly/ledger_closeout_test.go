@@ -369,7 +369,7 @@ func TestHostAttachedCloseoutPreservesReportMetadata(t *testing.T) {
 	const artifact = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	read := guidance.ReadCloseoutReport(answer+"\n[artifact:"+artifact+"]\n\n```json\n"+
 		`{"headline":"Project overview","summary":"Architecture inspected.","limits":["Runtime behavior not exercised."],"findings":[{"title":"Desktop application","impact":"Runs locally"}]}`+"\n```",
-		guidance.RetainedCloseout{}, true, citationmd.Options{})
+		guidance.RetainedCloseout{}, true, citationmd.Options{}, nil)
 	report, grounding := assembleGroundedLedgerCloseout(evidence.CitationRoots{}, "implement_investigate", ev, nil, read.Draft, []string{artifact}, []string{policycode.InvestCitationsRequired.String()}, 0)
 	if report.Synthesis != answer || report.Headline != "Project overview" || report.Summary != "Architecture inspected." || len(report.ArtifactIDs) != 1 || len(report.Findings) != 1 || len(report.Limits) != 1 {
 		t.Fatalf("host attachment changed report metadata: %+v", report)

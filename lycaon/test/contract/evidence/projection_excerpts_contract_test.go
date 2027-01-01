@@ -90,6 +90,14 @@ func projectionRows() map[string]evidenceProjectionRow {
 			forbidden: []string{"\"state\":"},
 			hidden:    []string{"output:program-source:", "program_id", "detail_ref"},
 		},
+		"python": {
+			payload: `{"execution_id":"e1","exit_code":1,"stdout":"printed \"hello\" twice\nand more","stderr":"a warning followed"}`,
+			quotes: map[string]string{
+				`printed "hello" twice and more`: `printed \"hello\" twice\nand more`,
+				"a warning followed":             "a warning followed",
+				`"exit_code":1`:                  `"exit_code":1`,
+			},
+		},
 		"recall": {
 			payload: `{"hits":[{"hit_id":"hidden-recall-hit-id","path":"fixture.go","body":["recall says \"hello\" today"]}]}`,
 			quotes:  map[string]string{"recall says \"hello\" today": "recall says \"hello\" today"},
@@ -140,7 +148,7 @@ func projectionRows() map[string]evidenceProjectionRow {
 preview_overlay promote_overlay reject_overlay shelve_overlay diff
 git_commit git_restore git_checkout git_merge git_stash git_branches git_ref git_compare git_stash_list git_status
 git_diff git_log git_show git_blame scan_pack scan_list scan_summary scan_query scan_compare
-survey_repo skills_read capture_page page_open page_snapshot measure_page secret_generate secret_list secret_revoke
+survey_repo skills_read capture_page page_open page_act page_snapshot page_close measure_page view_image view_video secret_generate secret_list secret_revoke
 http_request terminal_open terminal_send terminal_read terminal_snapshot terminal_close`) {
 		rows[tool] = text
 	}

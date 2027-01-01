@@ -238,7 +238,7 @@ func TestFormatCloseoutGroundingReject_rendersFullCitationKick(t *testing.T) {
 		draft,
 	)
 	testutil.FailErr(t, "guard.FormatCloseoutGroundingReject failed", err)
-	for _, want := range []string{"c2", "missing.go:1", "not_observed"} {
+	for _, want := range []string{"c2", "missing.go:1"} {
 		if !strings.Contains(nudge, want) {
 			t.Errorf("nudge lost supplied %q; got:\n%s", want, nudge)
 		}

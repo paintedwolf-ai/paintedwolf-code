@@ -1,8 +1,10 @@
 package guard
 
 import (
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/limits"
@@ -98,8 +100,13 @@ func ObserveWaitVisibility(sess *api.Session, history []api.Message, tool string
 	gc.Session.MidTurnCitationAttempted = visibility.CitationAttempted
 	gc.Session.MidTurnCitationsRequired = visibility.Pending() && !visibility.CitationAttempted
 	if visibility.Pending() {
+		handles := guidance.IntentWindowHandles(history, waitHandleSampleSize)
+		gc.Session.MidTurnDispatchObserved = slices.ContainsFunc(handles, func(handle string) bool {
+			kind, _ := evidence.ParseHandleOrdinal(handle)
+			return kind == evidence.KindTask
+		})
 		gc.PutRejectData(policycode.WaitHiddenText.String(), map[string]any{
-			"observed_handles_sample": strings.Join(guidance.IntentWindowHandles(history, waitHandleSampleSize), ", "),
+			"observed_handles_sample": strings.Join(handles, ", "),
 		})
 	}
 }

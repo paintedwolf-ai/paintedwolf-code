@@ -10,6 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
+	"github.com/lycaon/lycaon/internal/egress"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -590,6 +592,10 @@ func citationGroundingCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 				report := guidance.FormatOffenderReport(list(sizes[knobValue[int](knobs, set, part.knob)], part.item))
 				data[part.key+"_count"], data[part.key+"_sample"], data[part.key+"_omitted"] = report.Count, report.Sample, report.Omitted
 			}
+			data["source_needed"], data["citation_directive"] = true, "c1"
+			if sizes[knobValue[int](knobs, set, "urls")] > 0 {
+				data["link_directive"], data["link_directive_url"] = "c2", "https://example.test/page1"
+			}
 			if err := prompts.MergeCoordinatorKickVarsForTools(data, cr.auth.Reader); err != nil {
 				return guidanceRender{}, err
 			}
@@ -599,5 +605,100 @@ func citationGroundingCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 			}
 			return coordinatorRender(text, cr), nil
 		},
-	}}, nil
+	}, citationRepairOfferCase(reps)}, nil
+}
+
+// citationRepairOfferCase crosses what each rejected reference is with the pages
+// observed and with why the last reply changed nothing. Together they decide which
+// answers the text may offer.
+func citationRepairOfferCase(reps []coordRep) guidanceCase {
+	targets := []struct{ label, markdown string }{
+		{"unknown-path", "The timeout moved [gone.go:42]."},
+		{"lines-not-shown", "The timeout moved [src/a.go:42]."},
+		{"several-paths", "The timeout moved [b.go:3]."},
+		{"wrong-excerpt", `The timeout moved [read#1:3 "other text"].`},
+		{"address", "See https://example.test/unseen."},
+		{"labelled-link", "Per [the guide](https://example.test/unseen)."},
+		{"path-and-address", "The timeout moved [gone.go:42]. See https://example.test/unseen."},
+		{"damaged-source", `The timeout moved [read#4:3 "moved"].`},
+		{"worker-output", "The timeout moved [leg-a:command#1:42]."},
+	}
+	pages := []struct{ label, url string }{
+		{"no-page", ""}, {"observed-page", "https://example.test/seen"}, {"this-machine", "http://localhost:8080/"}, {"project-capture", egress.StaticCaptureOrigin},
+	}
+	replies := []guidance.RepairDefect{
+		{},
+		{Reason: guidance.RepairUnknownTarget, Target: "c9", Value: "read#1"},
+		{Reason: guidance.RepairStaleTarget, Target: "c9", Value: "read#1"},
+		{Reason: guidance.RepairDuplicateTarget, Target: "c1", Value: "read#1"},
+		{Reason: guidance.RepairWrongKind, Target: "c1", Value: "https://example.test/seen"},
+		{Reason: guidance.RepairCitationBag},
+		{Reason: guidance.RepairOutsideCycle, Target: "c1", Value: "read#1"},
+		{Reason: guidance.RepairNothingObserved},
+		{Reason: guidance.RepairMoreOpen},
+		{Reason: guidance.RepairMalformed, Value: "[cite: c1 =>]"},
+	}
+	type offer struct {
+		markdown, page string
+		reply          guidance.RepairDefect
+		tools          bool
+	}
+	// The sweep moves one input at a time, and these decide the text together.
+	var offers []offer
+	var labels []string
+	for _, target := range targets {
+		for _, page := range pages {
+			for _, reply := range replies {
+				for _, tools := range []bool{true, false} {
+					offers = append(offers, offer{target.markdown, page.url, reply, tools})
+					labels = append(labels, fmt.Sprintf("%s/%s/reply=%s/tools=%t", target.label, page.label, reply.Reason, tools))
+				}
+			}
+		}
+	}
+	knobs := []casegen.Knob{
+		repKnob([]string{"session_records", "profile_has_recall", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
+		indexKnob("offer", []string{
+			"repair_targets", "target.web_link", "target.address", "target.use", "target.candidates", "target.defect", "citation_directive", "link_directive",
+			"link_directive_url", "observed_urls_sample", "source_needed", "repair_observations", "drafted_synthesis", "refused_repairs", "refused.reason",
+			"target.body_unavailable", "target.worker_output", "resume_work_allowed",
+		}, labels),
+		indexKnob("answer", []string{"retained_answer_cut"}, []string{"whole", "cut"}),
+	}
+	return guidanceCase{
+		unit: "guidance/coordinator-citation-grounding", recipient: interactions.RecipientCoordinator, knobs: knobs,
+		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
+			cr := reps[knobValue[int](knobs, set, "rep")]
+			chosen := offers[knobValue[int](knobs, set, "offer")]
+			var records []evidence.Record
+			for i, path := range []string{"src/a.go", "one/b.go", "two/b.go", "src/damaged.go"} {
+				records = append(records, evidence.Record{Handle: fmt.Sprintf("read#%d", i+1), Kind: "read", Shape: evidence.ShapeFileRegion, Path: path, Body: []string{"3|moved"}, LineRanges: []evidence.LineRange{{Start: 3, End: 3}}})
+			}
+			records = append(records, evidence.Record{Handle: "leg-a:command#1", Kind: "command", Shape: evidence.ShapeOpaque, Body: []string{"moved"}})
+			if chosen.page != "" {
+				records = append(records, evidence.Record{Handle: "web#1", Kind: "web", Shape: evidence.ShapeURL, URL: chosen.page})
+			}
+			ev := guidance.CloseoutEvidence{Ledger: evidence.AssembleLedgerWithUnavailable(records, map[string]struct{}{"read#4": {}})}
+			var roots evidence.CitationRoots
+			draft := guidance.ParseCloseoutDraft(chosen.markdown, guidance.DraftParseOptions(roots, ev.Ledger))
+			resolved := guidance.ResolveDraftCitations(roots, "implement_investigate", draft, ev, nil)
+			eval := guidance.EvaluateDraftCitations(draft, resolved)
+			data := guidance.CloseoutRepairHintData(roots, draft, resolved, ev, eval.Offenders)
+			if chosen.reply.Reason != "" {
+				maps.Copy(data, guidance.CitationRepairRefusalData([]guidance.RepairDefect{chosen.reply}))
+			}
+			data["drafted_synthesis"] = draft.Synthesis
+			data["retained_answer_cut"] = knobValue[int](knobs, set, "answer") == 1
+			data["resume_work_allowed"] = chosen.tools
+			data["attempt"], data["max_attempts"] = 1, 3
+			if err := prompts.MergeCoordinatorKickVarsForTools(data, cr.auth.Reader); err != nil {
+				return guidanceRender{}, err
+			}
+			text, err := e.s.Engine().RenderKick(ctx, cr.auth.Reader, "coordinator-citation-grounding", data)
+			if err != nil {
+				return guidanceRender{}, err
+			}
+			return coordinatorRender(text, cr), nil
+		},
+	}
 }

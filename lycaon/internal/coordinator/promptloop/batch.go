@@ -334,31 +334,34 @@ func (l *toolBatch) executeToolCallsInTurn(
 		return nil
 	}
 	// A batch that stops at a failed read ends the turn held; the next turn reads again.
+	runStopped := false
 	stopBatch := func(unread error) (toolBatchOutcome, error) {
 		var err error
-		result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, unread != nil)
+		result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, callHold{unread: unread != nil, stopped: runStopped})
 		result.breakToolLoop = unread == nil
 		return result, cmp.Or(err, unread)
 	}
+	var notRunnable error
 	if l.Control.Deps.AssertRunnable != nil {
-		if err := l.Control.Deps.AssertRunnable(ctx, sessionID); err != nil {
-			if stopsAnsweredTurn(assistantMessageID, err) {
-				result.breakToolLoop = true
-				return result, nil
-			}
-			if commitErr := commitAssistant(); commitErr != nil {
-				return result, commitErr
-			}
-			return stopBatch(err)
-		}
+		notRunnable = l.Control.Deps.AssertRunnable(ctx, sessionID)
+		runStopped = notRunnable != nil && stopsAnsweredTurn(assistantMessageID, notRunnable)
+	}
+	var startHolds batchHolds
+	if notRunnable == nil {
+		startHolds, notRunnable = l.Control.batchStartHolds(ctx, sessionID, turnSurfaceID)
 	}
 	var frame inject.CoordinatorTurnFrame
 	var machine inject.Machine
 	ctx, frame, machine = applyTurnStateToToolContext(ctx, &baseToolCtx, history, turnSurfaceID, st)
 	taskAllowlist := taskSpawnAllowlistForTurn(frame)
 	// Publication precedes every tool, and the wait guard reads its result. It
-	// also precedes the tool cards, which a reader sees below the note.
-	published, err := l.publishMidTurnText(ctx, sess, sessionID, result.history, assistantMessageID, turnSurfaceID, toolCalls, &lastToolTS, st)
+	// also precedes the tool cards, which a reader sees below the note. A batch that
+	// cannot start keeps its text for the model, so that text is settled here too.
+	starting := toolCalls
+	if notRunnable != nil {
+		starting = nil
+	}
+	published, err := l.publishMidTurnText(ctx, sess, sessionID, result.history, assistantMessageID, turnSurfaceID, starting, &lastToolTS, st)
 	result.history = published
 	if err != nil {
 		return result, err
@@ -367,14 +370,16 @@ func (l *toolBatch) executeToolCallsInTurn(
 	if err := commitAssistant(); err != nil {
 		return result, err
 	}
+	if runStopped {
+		return stopBatch(nil)
+	}
+	if notRunnable != nil {
+		return stopBatch(notRunnable)
+	}
 	endBatch := func(fault error) (toolBatchOutcome, error) {
 		var err error
 		result.history, result.turnTools, err = l.closeBatchForHostFault(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, fault)
 		return result, err
-	}
-	startHolds, err := l.Control.batchStartHolds(ctx, sessionID, turnSurfaceID)
-	if err != nil {
-		return stopBatch(err)
 	}
 	// Batch closure survives request cancellation.
 	l.Nudges.publishWorkerProgress(ctx, sess, st.workerRunID(), st.progress().BeginBatch(toolCallNames(toolCalls), time.Now()), false)

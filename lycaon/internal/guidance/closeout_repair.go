@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
+	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
@@ -28,7 +30,9 @@ const citationRepairKeyField = "citation_repair_key"
 // CloseoutRepairHintData names the rejected occurrences by repair ID and offers
 // observed choices. Valid occurrences need no mention: the host retains them.
 func CloseoutRepairHintData(roots evidence.CitationRoots, draft CloseoutDraft, resolved DraftCitationResolution, ev CloseoutEvidence, offenders []string) map[string]any {
-	data := GroundingHintData(offenders, ev.Ledger)
+	data := draftHintData(offenders, ev.Ledger)
+	links := linkableURLs(ev.Ledger)
+	citationID, linkID, linkURL, sourceNeeded := "", "", "", false
 	outcomes := make(map[int]OccurrenceResolution, len(resolved.Occurrences))
 	for _, outcome := range resolved.Occurrences {
 		outcomes[outcome.OccurrenceIndex] = outcome
@@ -65,18 +69,56 @@ func CloseoutRepairHintData(roots evidence.CitationRoots, draft CloseoutDraft, r
 					}
 				}
 			}
+			if occurrence.Kind == citationmd.KindWebLink {
+				if occurrence.Link.Form == citationmd.LinkAutolink {
+					target["address"] = occurrence.Link.Destination
+				}
+				if linkID == "" && len(links) > 0 {
+					linkID, linkURL = occurrence.RepairID, links[0]
+				}
+			} else {
+				if citationID == "" {
+					citationID = occurrence.RepairID
+				}
+				_, usable := target["use"]
+				_, several := target["candidates"]
+				sourceNeeded = sourceNeeded || !usable && !several
+			}
 			targets = append(targets, target)
 		case occurrence.Owner != DraftFieldSynthesis:
 			document = append(document, occurrence.Owner+": "+occurrence.Token)
 		}
 	}
 	data["repair_targets"] = targets
+	data["citation_directive"], data["link_directive"], data["link_directive_url"] = citationID, linkID, linkURL
+	data["source_needed"] = sourceNeeded
+	data["refused_repairs"] = []map[string]any{}
+	data["repair_observations"] = ""
 	data["document_citation_targets"] = document
 	data["retained_document"] = ReportDocumentFence(draft)
-	if raw, err := json.Marshal(citationRepairObservations(roots, ev.Ledger, rejected)); err == nil {
-		data["repair_observations"] = string(raw)
+	if choices := citationRepairObservations(roots, ev.Ledger, rejected); len(choices) > 0 {
+		if raw, err := json.Marshal(choices); err == nil {
+			data["repair_observations"] = string(raw)
+		}
 	}
 	return data
+}
+
+// draftHintData is GroundingHintData for Markdown, where a web citation is a link the
+// reader can follow.
+func draftHintData(offenders []string, ev evidence.Ledger) map[string]any {
+	data := GroundingHintData(offenders, ev)
+	report := FormatOffenderReport(linkableURLs(ev))
+	data["observed_urls_count"], data["observed_urls_sample"], data["observed_urls_omitted"] = report.Count, report.Sample, report.Omitted
+	return data
+}
+
+// linkableURLs lists the observed URLs a link can cite. A page on this machine is
+// cited by its handle, as is a capture of a project file, which has no address.
+func linkableURLs(ev evidence.Ledger) []string {
+	return slices.DeleteFunc(evidence.ObservedURLsSorted(ev), func(observed string) bool {
+		return namesThisMachine(observed) || strings.HasPrefix(observed, egress.StaticCaptureOrigin)
+	})
 }
 
 // citedFileOperand is the command word that opens the file a citation names, or
@@ -160,18 +202,10 @@ func citationRepairOffer(roots evidence.CitationRoots, ev evidence.Ledger, citat
 		path = cited.Path
 	}
 	end := max(citation.EndLine, citation.Line)
-	var active []evidence.Record
+	active := currentRecords(ev, path)
 	newest := ""
-	handles := ev.ByPath[path]
-	for i := len(handles) - 1; i >= 0; i-- {
-		rec, ok := evidence.ResolveHandle(ev, handles[i])
-		if !ok || rec.SupersededBy != "" || rec.IsGate() {
-			continue
-		}
-		active = append(active, rec)
-		if newest == "" && !rec.Survey {
-			newest = handles[i]
-		}
+	if i := slices.IndexFunc(active, func(rec evidence.Record) bool { return !rec.Survey }); i >= 0 {
+		newest = active[i].Handle
 	}
 	if run, ok := evidence.LongestObservedRun(active, path, citation.Line, end); ok {
 		return map[string]any{"use": citationmd.Citation{Path: path, Line: run.Start, EndLine: run.End}.Token()}
@@ -239,6 +273,11 @@ func CitationRepairRefusalData(defects []RepairDefect) map[string]any {
 	}
 	data := OffenderHintData(offenders)
 	data[citationRepairKeyField] = strings.Join(keys, ",")
+	refused := make([]map[string]any, 0, len(defects))
+	for _, defect := range defects {
+		refused = append(refused, map[string]any{"target": defect.Target, "value": defect.Value, "reason": string(defect.Reason)})
+	}
+	data["refused_repairs"] = refused
 	return data
 }
 

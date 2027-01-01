@@ -15,12 +15,18 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// settleUnattemptedCalls records calls skipped after a cycle boundary, or held
-// because the workflow of the session was unread.
+// callHold is why the calls of a batch did not start, beyond an earlier call that
+// ended the cycle.
+type callHold struct {
+	unread  bool // the workflow of the session was unread
+	stopped bool // the run had stopped before the batch
+}
+
+// settleUnattemptedCalls records calls that a batch left unstarted.
 func (l *toolBatch) settleUnattemptedCalls(
 	ctx context.Context, sess *api.Session, sessionID, assistantID string,
 	history []api.Message, calls []api.ToolCall, turnTools []string,
-	lastToolTS *time.Time, st *promptLoopTurnState, unread bool,
+	lastToolTS *time.Time, st *promptLoopTurnState, hold callHold,
 ) ([]api.Message, []string, error) {
 	settled := make(map[string]bool)
 	for _, msg := range history {
@@ -32,7 +38,7 @@ func (l *toolBatch) settleUnattemptedCalls(
 		if settled[call.ID] {
 			continue
 		}
-		reject := l.Tools.toolReject(policycode.ToolBatchNotRun, map[string]any{"tool": call.Name, "workflow_unread": unread})
+		reject := l.Tools.toolReject(policycode.ToolBatchNotRun, map[string]any{"tool": call.Name, "workflow_unread": hold.unread, "run_stopped": hold.stopped})
 		msg := l.Tools.toolRejectMessage(call.Name, call.ID, assistantID, call.Args, reject)
 		var err error
 		history, err = l.persistClassifiedToolOutcome(ctx, sessionID, sess, history,

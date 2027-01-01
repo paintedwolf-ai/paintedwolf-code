@@ -93,6 +93,8 @@ type turnStreamState struct {
 }
 
 type turnBatchState struct {
+	// carrierRepairs holds when the batch's own text corrects the kept report.
+	carrierRepairs       bool
 	turnTools            []string
 	tasksDispatchedCount int
 	// Read-only streaks count consecutive batches that observed without acting.
@@ -273,7 +275,7 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 	}
 
 	if completion != nil && len(completion.ToolCalls) > 0 {
-		return l.processPromptLoopToolTurn(ctx, sess, sessionID, in, surfaceID, userPrompt, st, assistantMsg, completion)
+		return l.processPromptLoopToolTurn(ctx, sess, sessionID, in, surfaceID, userPrompt, st, assistantMsg, completion, !sess.IsWorkerChild() && step+1 >= maxIter)
 	}
 
 	l.Projection.touchProgress(ctx, st)
@@ -355,12 +357,17 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 	st *promptLoopTurnState,
 	assistantMsg api.Message,
 	completion *modelcall.Completion,
+	lastTurn bool,
 ) (promptLoopAssistantTurnResult, error) {
 	var out promptLoopAssistantTurnResult
 	if st != nil {
 		st.toollessResponses = 0
 	}
-	settleRetained := l.Closeout.keepRetainedForObservers(ctx, sessionID, st, completion.ToolCalls)
+	repairs := l.Closeout.repairsRetained(ctx, sess, surfaceID, assistantMsg.Content)
+	if st != nil {
+		st.carrierRepairs = repairs
+	}
+	l.Closeout.retireBeforeEffects(ctx, sessionID, st, completion.ToolCalls)
 	if st != nil && st.turnID != "" && st.attemptID != "" && l.Projection.Deps.CheckpointTurn != nil {
 		checkpoint := fmt.Sprintf(`{"model_output_id":%q,"assistant_message_id":%q}`, st.output.id, assistantMsg.ID)
 		if err := l.Projection.Deps.CheckpointTurn(ctx, st.turnID, st.attemptID, store.TurnPhaseTools, checkpoint); err != nil {
@@ -375,7 +382,25 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 		return out, err
 	}
 	l.observeBatchCompletionCue(sess, sessionID, st, st.history, batchResult)
-	settleRetained(st.history, assistantMsg.ID)
+	l.Closeout.retireAfterCommands(ctx, sessionID, st, completion.ToolCalls, st.history, assistantMsg.ID)
+	out, err = l.endOrContinueAfterBatch(ctx, sess, sessionID, st, assistantMsg, completion, batchResult)
+	if repairs {
+		return l.settleRepairBesideTools(ctx, sess, sessionID, surfaceID, st, assistantMsg, lastTurn, out, err)
+	}
+	return out, err
+}
+
+// endOrContinueAfterBatch is what a settled batch alone decides about the run.
+func (l *PromptLoop) endOrContinueAfterBatch(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID string,
+	st *promptLoopTurnState,
+	assistantMsg api.Message,
+	completion *modelcall.Completion,
+	batchResult toolBatchOutcome,
+) (promptLoopAssistantTurnResult, error) {
+	var out promptLoopAssistantTurnResult
 	batchTurnTools := batchResult.turnTools
 	taskEnqueuedThisTurn := batchResult.taskEnqueuedThisTurn
 	breakToolLoop := batchResult.breakToolLoop
@@ -408,6 +433,7 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 		out.exit = loopExitToolBoundary
 		return out, nil
 	}
+	var err error
 	st.history, err = l.Tools.reloadHistoryAfterToolCompaction(ctx, sessionID, sess, st.history, st)
 	if err != nil {
 		return out, err

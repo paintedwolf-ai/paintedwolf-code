@@ -6,7 +6,7 @@ import type { CitationGrounding } from "../../api/types.ts";
 import { renderMarkdownHtml } from "./markdown-render.ts";
 import { buildProseCitationIndex } from "./prose-path-opens.ts";
 
-type Corpus = { validated: string[]; cases: { source: string; present: string }[] };
+type Corpus = { addresses: string[]; validated: string[]; cases: { source: string; present: string }[] };
 
 const corpus = JSON.parse(
   readFileSync(
@@ -32,10 +32,11 @@ function liveWebHrefs(holder: HTMLElement): string[] {
     .filter((href) => /^\s*(https?:|\/\/)/i.test(href));
 }
 
-// The host presents each source with only the validated URLs observed. Nothing else
-// may come out live, whatever the Markdown parser and sanitizer make of it.
+// The host presents each source with only the validated URLs observed. Only those
+// and the addresses of the reader's machine may come out live, whatever the Markdown
+// parser and sanitizer make of it.
 describe("accepted speech renders no unvalidated live link", () => {
-  const validated = new Set(corpus.validated);
+  const validated = new Set([...corpus.validated, ...corpus.addresses]);
 
   it.each([false, true])("covers the corpus, with a citation index: %s", (cited) => {
     const escaped: { source: string; present: string; href: string }[] = [];

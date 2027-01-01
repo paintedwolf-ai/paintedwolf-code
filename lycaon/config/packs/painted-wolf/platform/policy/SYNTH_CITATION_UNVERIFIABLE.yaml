@@ -13,8 +13,8 @@ message: 'Synthesis citation location or excerpt did not match recorded evidence
 what: 'Synthesis supplied {{ paintedwolf.offender_count }} citation(s) whose location or excerpt does not match the recorded evidence.'
 cause: 'The citation does not resolve to the claimed recorded passage.{% if paintedwolf.citation_uncredited_relation %} A query read `{{ paintedwolf.citation_uncredited_relation }}` without earning evidence credit ({{ paintedwolf.citation_uncredited_reason }}). A row earns it when {{ paintedwolf.citation_uncredited_columns }} are selected and printed unchanged.{% endif %}'
 why: '{{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}'
-fix: 'Repair only the rejected citations, using the exact observed path and printed line, such as `[internal/a.go:42]`, or the bare path or handle. {{ paintedwolf.next_steps }} Keep the retained answer and drop any citation that cannot be supported.'
-instead: 'Use existing coordinator or worker observations. Resuming work requires a fresh report.'
+fix: 'Correct each listed citation or leave it out. {{ paintedwolf.next_steps }}'
+instead: Leave every other citation as it is.
 x-paintedwolf-evidence:
   ui_label: Evidence citations
   ui_check_id: cited_evidence

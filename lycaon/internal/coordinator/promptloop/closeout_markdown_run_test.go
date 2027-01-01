@@ -306,7 +306,7 @@ func TestFinalTurnRefusalStillDeliversTheAnswer(t *testing.T) {
 		present        string
 	}{
 		{"invalid citation", statement + " [read#99:2].", policycode.SynthHandleNotInLegs.String(), statement + "."},
-		{"unverifiable range", statement + " [a.go:2-9].", policycode.SynthCitationUnverifiable.String(), statement + "."},
+		{"unverifiable range", statement + " [a.go:7-9].", policycode.SynthCitationUnverifiable.String(), statement + "."},
 		{"presentation refusal", statement + " [read#1:2].\n\n![chart](https://example.test/unseen.png)", policycode.PresentImageUnobserved.String(), statement},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -432,10 +432,8 @@ func TestWorkerCoordinateRepairsToTheOfferedBareHandle(t *testing.T) {
 		return evaluate(ctx, sess, gc)
 	}
 	result, message := r.run(t, []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Inspect it."}})
-	for _, want := range []string{"[cite: c1 => leg-a:read#2]", "cannot re-read"} {
-		if !strings.Contains(kick, want) {
-			t.Fatalf("kick lacks %q:\n%s", want, kick)
-		}
+	if offer := "[cite: c1 => leg-a:read#2]"; !strings.Contains(kick, offer) {
+		t.Fatalf("kick lacks %q:\n%s", offer, kick)
 	}
 	if message.Grounding == nil || message.Grounding.HostAssembled || !strings.Contains(result.LastAssistantContent, "main.go") {
 		t.Fatalf("repair did not land: %q grounding=%+v", result.LastAssistantContent, message.Grounding)

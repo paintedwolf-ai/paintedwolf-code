@@ -83,9 +83,10 @@ var (
 	camelIdentRe     = regexp.MustCompile(`^[a-z]+[A-Z][A-Za-z0-9]*$`)
 	plainWordLitRe   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*:?$`)
 	callSpanShapeRe  = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\((.*)\)$`)
-	handleSpanRe     = regexp.MustCompile(`^(?:handle:)?(?:\[)?(?:[a-z0-9_-]+:)?([a-z][a-z0-9_]*)#[0-9Nn]*(?:\s+"[^"]*"|\s+[^\]]+)?(?:\])?$`)
+	handleSpanRe     = regexp.MustCompile(`^(?:handle:)?(?:\[)?(?:[a-z0-9_-]+:)?([a-z][a-z0-9_]*)#[0-9Nn]*(?::\d+(?:-\d+)?)?(?:\s+"[^"]*"|\s+[^\]]+)?(?:\])?$`)
 	virtualRootRe    = regexp.MustCompile(`^@(<[a-z_]+>|[A-Za-z0-9_-]+)(?:/.*)?$`)
 	uuidRe           = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	fileLinesRe      = regexp.MustCompile(`^([^\s:]+):\d+(?:-\d+)?$`)
 	fileExtLikeRe    = regexp.MustCompile(`^(?:\.[a-z0-9]{1,8}|[A-Za-z0-9_./-]+\.(?:md|go|ts|tsx|js|json|yaml|yml|toml|sql|py|sh|css|html|svg|png|jpg|webp|gif|txt|lock))$`)
 	cssOrMathExprRe  = regexp.MustCompile(`^(?:(?:var|rgba?|hsla?|url|calc|clamp|min|max)\(.*\)|[0-9.]+(?:px|rem|em|vh|vw|%|ms|s)|count\(\*\)|.+==.+)$`)
 	standardEnvNames = map[string]bool{
@@ -434,6 +435,9 @@ func (v *BacktickVocab) classifyHandleOrRoot(s string) (BacktickKind, string, bo
 			return BacktickHandleOrRoot, "evidence handle", true
 		}
 		return BacktickUnclassified, fmt.Sprintf("undeclared evidence handle kind %q", kind), true
+	}
+	if m := fileLinesRe.FindStringSubmatch(s); len(m) == 2 && fileExtLikeRe.MatchString(m[1]) {
+		return BacktickHandleOrRoot, "file lines", true
 	}
 	root, _, _ := strings.Cut(s, "/")
 	if root == "$"+projectroot.VirtualScratchLabel || root == "$"+projectroot.VirtualOutputLabel {

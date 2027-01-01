@@ -14,7 +14,7 @@ Model prose is useful communication but weak authority. It can omit context, con
 
 ## Evidence model
 
-Evidence-producing tool results mint durable records addressed by append-only handles (`kind#ordinal`). A kind is an open category declared by the producing tool's catalog; a shape is the closed resolution behavior (file region, URL, command, artifact, opaque observation). A failed command or Git effect may mint an outcome receipt that records the failure and never establishes success.
+Evidence-producing tool results mint durable records addressed by append-only handles (`kind#ordinal`). Every tool a model can call declares the kind of its results, or why they prove nothing by themselves. A kind is an open category; a shape is the closed resolution behavior (file region, URL, command, artifact, opaque observation). A failed command or Git effect may mint an outcome receipt that records the failure and never establishes success.
 
 The transcript is presentation history; the evidence ledger is the resolution substrate. Output is screened for secrets before either commits. Compaction may drop a tool row from the model's context but never rewrites the evidence row, which stays addressable in the session records, so prompt optimization cannot weaken auditability.
 
@@ -28,17 +28,17 @@ Tool receipts, the delegation ledger, source verification, citation evaluation, 
 
 ## Verifiable citations
 
-A citation names enough structure to resolve one observation: a handle, a path with a line or excerpt, an observed URL, or a present artifact id. A bare path names a file, not a claim: on every surface it resolves to the newest current observation of any part of that file, and a path never observed resolves to nothing. A bare handle suffices for a listing, command result, or scan artifact.
+A citation names enough structure to resolve one observation: a handle, a path with a line or excerpt, an observed URL, or a present artifact id. A bare path names a file, not a claim: on every surface it resolves to the newest current observation of any part of that file, and a path never observed resolves to nothing. A bare handle suffices for a listing, command result, or scan artifact. A few plain words beside a handle in its bracket stay text and claim nothing. Words that name lines are checked as lines, or refused when they cannot be.
 
 Resolution yields one of five verdicts (`internal/evidence/resolve.go`). **Matched**: claim and observation agree directly. **Traced**: the reference reaches the observation without a quoted excerpt, or a coordinate falls in a delivered range whose numbers the reader counted. **Bound**: the exact resolver bounced the citation, but exactly one record satisfies every structured field, so the host adopts its handle. **Ambiguous**: several records fit. **Unverifiable**: none does. The first three are grounded. Binding saves repair on correct citations that miss an exact match; ambiguity stays a verdict because picking one record would manufacture provenance.
 
-Excerpts must match one contiguous span of the cited observation. Each worker round has its own current-source boundary.
+Excerpts must match one contiguous span of the cited observation. Each worker round has its own current-source boundary. A worker finding that names an unobserved line of an observed source keeps the source and loses the line, and the report says so.
 
 ---
 
 ## Evidence-grounded prose
 
-A coordinator's speech is Markdown with citations inline where each claim is made. Citations make observations verifiable by the reader; they do not certify the answer. One form per kind: `[read#3:42-58]` for a handle and range, `[internal/a.go:42]` for a path and line, `[RFC 9110](https://example.test/spec)` for an observed URL, `[auth.go](internal/auth.go#L42)` for a workspace link, `[artifact:<uuid>]` to present a visual artifact. The parser owns the full grammar.
+A coordinator's speech is Markdown with citations inline where each claim is made. Citations make observations verifiable by the reader; they do not certify the answer. One form per kind: `[read#3:42-58]` for a handle and range, `[internal/a.go:42]` for a path and line, `[RFC 9110](https://example.test/spec)` for an observed URL, `[auth.go](internal/auth.go#L42)` for a workspace link, `[artifact:<uuid>]` to present a visual artifact. Further lines of one source may follow it, as in `[internal/a.go:42,50-54]`. A link to the reader's own machine is an address to open, not a citation: it needs no observation and supports no claim. The parser owns the full grammar.
 
 A bracket counts as a citation only on a structural signal, so ordinary prose stays prose and code is literal. Narrative text is advisory: a path mentioned outside a citation never creates an observation.
 
@@ -48,7 +48,7 @@ Notes and closeouts read as plain prose: presentation hides handles, job ids, an
 
 **Host attachment.** Missing citations never force another turn. The host keeps the answer and attaches a bounded set of recorded references, the newest first, labelled **Host-added (observed)**. Unobserved references cannot enter that set, and an empty ledger never produces invented sources.
 
-**Citation repair.** When supplied references fail, the host pins the narrative, keeps valid citations, and asks only for corrected ones. A repair applies whole or not at all, and a changed narrative is refused; a reference is never narrative, however it is spelled. An offered replacement keeps the cited lines that were observed. Choices come from the rejected citation's structured fields, never from guessing intent, and a missing handle never makes the host repeat an effect. When repair is exhausted, the host keeps the report with the references it can resolve; rejected references never become matched citations.
+**Citation repair.** The host first repairs what it can prove: a coordinate its own source showed only in part shrinks to the lines that were shown. It picks no source, because that would manufacture provenance. Then it keeps the answer and asks only about the citations still open. Directives change those and nothing else, whole or not at all; beside tool calls that only observe they count once the calls have settled, however the batch ends, and the other words beside them are an update. A call that may have changed something retires the kept answer, and the model is told that its directives changed nothing. A whole new answer is judged by its own citations and replaces the kept one. Two cases keep the earlier answer: the new one says something else and cites nothing observed, as a remark about the repair does, or it leaves more citations open. Leaving out a citation is always allowed. Choices come from the rejected citation's structured fields, never from guessing intent, and a missing handle never makes the host repeat an effect. When repair is exhausted, the host publishes the latest kept answer with the references it can resolve; rejected references never become matched citations.
 
 **Reading the report.** On a workflow's report phase, a closing top-level `json` fence is the report document, read strictly against its declared type with every misfit named by path. Report fields are conclusions, not references, so document repair has its own budget, and a document still refused is stored with its defects, never as accepted ([Workflows § Reports](workflows.md#reports)).
 
@@ -56,7 +56,7 @@ Notes and closeouts read as plain prose: presentation hides handles, job ids, an
 
 ## Mid-turn notes
 
-A coordinator speaks before the turn ends by writing text beside its tool calls. On a surface that declares `publishes_mid_turn_text`, the host audits that text against evidence observed before the tool batch runs and publishes it as an `agent_note` row or withholds it with a typed code; the decision never stops the tools. Uncited text publishes as exempt speech until citable observations exist. After that the host attaches references as it does for a final answer, but only from results the model received since its previous text; with none, the text is withheld.
+A coordinator speaks before the turn ends by writing text beside its tool calls. On a surface that declares `publishes_mid_turn_text`, the host audits that text against evidence observed before the tool batch runs and publishes it as an `agent_note` row or withholds it with a typed code; the decision never stops the tools. Uncited text publishes as exempt speech until citable observations exist. After that, text that cites nothing is withheld, whatever it says: the host attaches references only to a final answer. Each withheld text is answered by one notice before the next model request, also when the batch could not start or a person's message came in between, so the model never takes unseen text for something the person read. A reply that the host never decided on, because its turn died first, is withdrawn from model history before the next turn.
 
 Each handle proves only its own fact: `[task#1]` the accepted dispatch, `[command#4]` that execution. A watch match delivered to a session mints a citable `watch_match#N` receipt; it proves only that the watch reported that match. An unresolved reference spends the shared grounding friction; missing citations and syntax errors charge nothing, because they make no evidence claim.
 
