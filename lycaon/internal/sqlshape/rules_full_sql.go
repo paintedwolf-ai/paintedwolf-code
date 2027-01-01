@@ -32,36 +32,41 @@ func checkFullSQL(req AnalyzeRequest, tokens []Token, specs map[string]RelationS
 	}
 }
 
-// checkFullSQLRows applies the rules of checkRowChoice to every SELECT of a
-// statement. One that cannot be read here is refused when it combines rows.
+// checkFullSQLRows applies the rules of checkRowChoice and of function calls to every
+// SELECT of a statement. One that cannot be read here is refused when its answer may
+// depend on which row SQLite reads first.
 func checkFullSQLRows(tokens []Token, specs map[string]RelationSpec, rc *refusalCollector) {
 	ast, err := ParseFull(tokens)
 	if err == nil {
-		checkQueryRows(ast, specs, rc)
+		checkQueryRows(ast, false, specs, rc)
 		return
 	}
 	for i, tok := range tokens {
-		if tok.Kind == TokIdent && slices.Contains([]string{"GROUP", "HAVING", "ROWS"}, tok.Upper) {
-			rc.add(Refusal{Reason: RefusalOrderSensitive})
-		}
-		spec, ok := LookupFunction(tok.Value)
-		if ok && (spec.Aggregate || spec.OrderSensitive) && i+1 < len(tokens) && tokens[i+1].Raw == "(" {
+		called := i+1 < len(tokens) && tokens[i+1].Raw == "("
+		spec, known := LookupFunction(tok.Value)
+		switch {
+		case tok.Kind == TokIdent && tok.Upper == "ROWS", known && called && spec.OrderSensitive:
 			rc.add(Refusal{Reason: RefusalOrderSensitive, Function: spec.Name})
+		case tok.Kind == TokIdent && (tok.Upper == "GROUP" || tok.Upper == "HAVING"), known && called && spec.Aggregate:
+			rc.add(Refusal{Reason: RefusalUnprovable, Function: spec.Name})
+		case tok.Upper == "SELECT" && i > 1 && tokens[i-1].Raw == "(" && !slices.Contains([]string{"FROM", "JOIN", "IN", "EXISTS", "AS", "MATERIALIZED"}, tokens[i-2].Upper):
+			rc.add(Refusal{Reason: RefusalUnprovable})
 		}
 	}
 }
 
 // checkQueryRows checks a query and those inside it, and describes its result as a
-// table for the query around it.
-func checkQueryRows(query *QueryAST, around map[string]RelationSpec, rc *refusalCollector) RelationSpec {
+// table for the query around it. A query used as one value must have one row to take
+// it from.
+func checkQueryRows(query *QueryAST, value bool, around map[string]RelationSpec, rc *refusalCollector) RelationSpec {
 	specs := maps.Clone(around)
 	for _, named := range query.With {
 		key := qualifiedReadKey("", named.Name)
 		// A recursive query reads its own rows, which have no known key.
 		specs[key] = RelationSpec{}
-		result := checkQueryRows(named.Query, specs, rc)
+		result := checkQueryRows(named.Query, false, specs, rc)
 		if len(named.Columns) > 0 {
-			result = RelationSpec{}
+			result = RelationSpec{OneRow: result.OneRow}
 			for _, column := range named.Columns {
 				result.Columns = append(result.Columns, strings.ToLower(column))
 			}
@@ -71,18 +76,21 @@ func checkQueryRows(query *QueryAST, around map[string]RelationSpec, rc *refusal
 	inner := func(exprs []Expr) {
 		for _, e := range exprs {
 			walk(e, func(node Expr) bool {
-				sub, ok := node.(SubqueryExpr)
-				if ok {
-					checkQueryRows(sub.Query, specs, rc)
+				switch n := node.(type) {
+				case FuncCallExpr:
+					checkFuncCallExpr(n, rc)
+				case SubqueryExpr:
+					checkQueryRows(n.Query, !n.Set, specs, rc)
+					return false
 				}
-				return !ok
+				return true
 			})
 		}
 	}
 	for _, br := range query.Branches {
 		for _, tr := range branchTables(br) {
 			if tr.Query != nil {
-				specs[qualifiedReadKey(tr.Schema, tr.Name)] = checkQueryRows(tr.Query, specs, rc)
+				specs[qualifiedReadKey(tr.Schema, tr.Name)] = checkQueryRows(tr.Query, false, specs, rc)
 			}
 		}
 		checkRowChoice(br, branchAliases(br), specs, rc)
@@ -91,7 +99,96 @@ func checkQueryRows(query *QueryAST, around map[string]RelationSpec, rc *refusal
 	if len(query.Branches) > 1 {
 		inner(query.exprs())
 	}
-	return queryResult(query, specs)
+	result := queryResult(query, specs)
+	if value && !result.OneRow && !firstRowIsCertain(query, specs) {
+		refusal := Refusal{Reason: RefusalOrderSensitive}
+		if c, ok := query.Branches[0].Columns[0].Expr.(ColumnRef); ok {
+			refusal.Column = c.Column
+		}
+		rc.add(refusal)
+	}
+	return result
+}
+
+// firstRowIsCertain reports whether the first row of a query has the same values
+// however SQLite reads the tables. A LIMIT says that the query means one of its rows.
+func firstRowIsCertain(query *QueryAST, specs map[string]RelationSpec) bool {
+	if query.Limit != nil {
+		return true
+	}
+	if len(query.Branches) > 1 {
+		return false
+	}
+	br := query.Branches[0]
+	scope, fixed := fixedColumns(br, specs)
+	if !br.grouped() && scope.ordersEveryRow(orderColumns(br.OrderBy)) {
+		return true
+	}
+	return !slices.ContainsFunc(br.Columns, func(item SelectItem) bool { return item.Star || !isFixed(item.Expr, scope, fixed) })
+}
+
+// hasOneRow reports whether a query never returns more than one row.
+func hasOneRow(query *QueryAST, specs map[string]RelationSpec) bool {
+	if n, ok := query.Limit.(LiteralExpr); ok && n.Value.Type == ParamInteger && (n.Value.Int64 == 0 || n.Value.Int64 == 1) {
+		return true
+	}
+	if len(query.Branches) > 1 {
+		return false
+	}
+	br := query.Branches[0]
+	if br.From == nil {
+		return !br.values
+	}
+	scope, fixed := fixedColumns(br, specs)
+	if br.grouped() {
+		return len(br.GroupExprs) == 0 && !slices.ContainsFunc(br.GroupBy, func(c ColumnRef) bool { return !fixed[scope.resolve(c)] })
+	}
+	return scope.identified(fixed)
+}
+
+// fixedColumns returns the columns that the conditions of a SELECT hold to one value
+// from outside of its tables.
+func fixedColumns(br *SelectBranch, specs map[string]RelationSpec) (rowScope, map[ColumnRef]bool) {
+	scope := branchScope(br, specs)
+	scope.joins = append(slices.Clone(scope.joins), JoinClause{Kind: "INNER", On: br.Where})
+	var fixed []ColumnRef
+	for _, join := range scope.joins {
+		if join.Kind != "INNER" {
+			continue
+		}
+		for _, term := range topLevelConjuncts(join.On) {
+			eq, ok := term.(BinaryExpr)
+			if !ok || eq.Op != "=" {
+				continue
+			}
+			for _, side := range [][2]Expr{{eq.Left, eq.Right}, {eq.Right, eq.Left}} {
+				if c, ok := side[0].(ColumnRef); ok && scope.has(c) && isFixed(side[1], scope, nil) {
+					fixed = append(fixed, c)
+				}
+			}
+		}
+	}
+	known := map[ColumnRef]bool{}
+	scope.know(known, fixed)
+	return scope, known
+}
+
+// isFixed reports whether an expression has one value for all rows of the scope.
+func isFixed(e Expr, scope rowScope, fixed map[ColumnRef]bool) bool {
+	same := true
+	walk(e, func(node Expr) bool {
+		switch n := node.(type) {
+		case SubqueryExpr, ExistsExpr:
+			same = false
+		case FuncCallExpr:
+			same = same && n.Over == nil && !n.aggregates()
+		case ColumnRef:
+			own := scope.has(n) || n.Table == "" && !scope.complete()
+			same = same && (!own || fixed[scope.resolve(n)])
+		}
+		return same
+	})
+	return same
 }
 
 // queryResult describes the columns that a query shows. It knows a key when each
@@ -99,7 +196,7 @@ func checkQueryRows(query *QueryAST, around map[string]RelationSpec, rc *refusal
 func queryResult(query *QueryAST, specs map[string]RelationSpec) RelationSpec {
 	br := query.Branches[0]
 	scope, aliases := branchScope(br, specs), branchAliases(br)
-	var out RelationSpec
+	out := RelationSpec{OneRow: hasOneRow(query, specs)}
 	shown := map[ColumnRef]string{}
 	var integers []string
 	show := func(c ColumnRef, name string) {
@@ -118,7 +215,7 @@ func queryResult(query *QueryAST, specs map[string]RelationSpec) RelationSpec {
 					continue
 				}
 				if len(scope.spec(tr).Columns) == 0 {
-					return RelationSpec{}
+					return RelationSpec{OneRow: out.OneRow}
 				}
 				for _, name := range scope.spec(tr).Columns {
 					show(ColumnRef{Table: tr.EffectiveName(), Column: name}, name)

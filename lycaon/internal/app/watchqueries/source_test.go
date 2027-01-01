@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -502,9 +503,18 @@ func TestWatchRowsKeepTheirTrust(t *testing.T) {
 // A result that can change without a revision cannot be watched.
 func TestWatchRefusesFunctionsOutsideTheRevisions(t *testing.T) {
 	f := newWatchReadFixture(t, oneRowReaders(false, nil), everyRecordKind()...)
-	for _, call := range []string{"random()", "hex(randomblob(4))"} {
-		if _, refusal := f.admit(t, f.request("$db/records.db", "SELECT "+call+" FROM shared_findings")); refusal == nil {
-			t.Errorf("%s was admitted", call)
+	for _, call := range []string{"random()", "hex(randomblob(4))", "changes()", "date('now')"} {
+		for _, statement := range []string{
+			"SELECT %s FROM shared_findings",
+			"WITH f AS (SELECT * FROM shared_findings) SELECT 1 FROM f WHERE %s > 0",
+			"SELECT count(*) OVER (ORDER BY %s) FROM shared_findings",
+			"SELECT 1 FROM shared_findings WHERE 1 IN (SELECT %s FROM shared_findings)",
+			"SELECT count(*) FROM (shared_findings f JOIN shared_findings g ON %s > 0)",
+		} {
+			statement = fmt.Sprintf(statement, call)
+			if _, refusal := f.admit(t, f.request("$db/records.db", statement)); refusal == nil {
+				t.Errorf("%s was admitted", statement)
+			}
 		}
 	}
 }

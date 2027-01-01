@@ -3,13 +3,12 @@ package sqlshape
 import (
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 )
 
 // ParseFull parses a statement outside the strict grammar as far as is needed to
-// know where its columns and its rows come from. It must not be used to judge the
-// time or the values that a statement compares.
+// know where its columns and its rows come from, and which functions it calls. It
+// does not show when a comparison with the time changes its answer.
 func ParseFull(tokens []Token) (*QueryAST, error) {
 	return parseStatement(&parser{tokens: tokens, full: true})
 }
@@ -33,6 +32,9 @@ func (PartsExpr) exprNode() {}
 // SubqueryExpr is a query inside an expression.
 type SubqueryExpr struct {
 	Query *QueryAST
+	// Set says that all of its rows count, as in IN and EXISTS. Otherwise it is one
+	// value, and SQLite takes the first row.
+	Set bool
 }
 
 func (SubqueryExpr) exprNode() {}
@@ -48,6 +50,10 @@ type Window struct {
 func (p *parser) peekKW(words ...string) bool {
 	tok := p.peek()
 	return tok.Kind == TokIdent && slices.Contains(words, tok.Upper)
+}
+
+func (p *parser) startsQuery(at int) bool {
+	return at < len(p.tokens) && slices.Contains([]string{"SELECT", "WITH", "VALUES"}, p.tokens[at].Upper)
 }
 
 func (p *parser) expect(s string) error {
@@ -121,7 +127,7 @@ func (p *parser) parseInnerQuery() (*QueryAST, error) {
 }
 
 func (p *parser) parseValues() (*SelectBranch, error) {
-	var b SelectBranch
+	b := SelectBranch{values: true}
 	for {
 		if err := p.expect("("); err != nil {
 			return nil, err
@@ -279,6 +285,7 @@ func (p *parser) parseWindow() (w *Window, err error) {
 func (p *parser) parseFullExpr() (Expr, error) {
 	var conjuncts Expr
 	joined, form, operands := true, "", []Expr(nil)
+	set := false // IN stands before the next operand
 	all := PartsExpr{}
 	between := false
 	finish := func() {
@@ -301,6 +308,11 @@ func (p *parser) parseFullExpr() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
+		if sub, ok := operand.(SubqueryExpr); ok && set {
+			sub.Set = true
+			operand = sub
+		}
+		set = false
 		operands = append(operands, operand)
 		more := false
 		for !more {
@@ -329,8 +341,11 @@ func (p *parser) parseFullExpr() (Expr, error) {
 				between = tok.Upper == "BETWEEN"
 				joined = joined && tok.Upper != "OR"
 				form, more = form+" "+tok.Upper, true
-				if tok.Upper == "IN" && p.peek().Raw != "(" {
-					return nil, fmt.Errorf("expected '(' after IN, got %q", p.peek().Raw)
+				if tok.Upper == "IN" {
+					if p.peek().Raw != "(" {
+						return nil, fmt.Errorf("expected '(' after IN, got %q", p.peek().Raw)
+					}
+					set = p.startsQuery(p.pos + 1)
 				}
 			case tok.Upper == "IS":
 				p.pos++
@@ -379,7 +394,7 @@ func (p *parser) parseFullOperand() (Expr, error) {
 	switch {
 	case tok.Raw == "(":
 		p.pos++
-		if p.peekKW("SELECT", "WITH", "VALUES") {
+		if p.startsQuery(p.pos) {
 			query, err := p.parseInnerQuery()
 			return SubqueryExpr{Query: query}, err
 		}
@@ -401,7 +416,7 @@ func (p *parser) parseFullOperand() (Expr, error) {
 			return nil, err
 		}
 		query, err := p.parseInnerQuery()
-		return PartsExpr{Form: "exists", Parts: []Expr{SubqueryExpr{Query: query}}}, err
+		return PartsExpr{Form: "exists", Parts: []Expr{SubqueryExpr{Query: query, Set: true}}}, err
 	case p.matchKW("CASE"):
 		return p.parseCase()
 	case p.peekKW("CAST"):
@@ -513,21 +528,23 @@ func (p *parser) parseFullCall(name string) (Expr, error) {
 
 // groupTerm places one term of a GROUP BY: a column, the result column at a
 // position, or an expression.
-func (b *SelectBranch) groupTerm(e Expr) error {
+func (b *SelectBranch) groupTerm(e Expr) {
 	if c, ok := e.(ColumnRef); ok {
 		b.GroupBy = append(b.GroupBy, c)
-		return nil
+		return
 	}
 	if n, ok := e.(LiteralExpr); ok && n.Value.Type == ParamInteger {
-		if n.Value.Int64 < 1 || n.Value.Int64 > int64(len(b.Columns)) || slices.ContainsFunc(b.Columns, func(item SelectItem) bool { return item.Star }) {
-			return fmt.Errorf("no known result column %s", strconv.FormatInt(n.Value.Int64, 10))
+		at := n.Value.Int64
+		if at < 1 || at > int64(len(b.Columns)) || slices.ContainsFunc(b.Columns[:at], func(item SelectItem) bool { return item.Star }) {
+			// It is not known here which column has this position.
+			b.GroupExprs = append(b.GroupExprs, PartsExpr{Form: "position"})
+			return
 		}
-		e = b.Columns[n.Value.Int64-1].Expr
+		e = b.Columns[at-1].Expr
 		if c, ok := e.(ColumnRef); ok {
 			b.GroupBy = append(b.GroupBy, c)
-			return nil
+			return
 		}
 	}
 	b.GroupExprs = append(b.GroupExprs, e)
-	return nil
 }

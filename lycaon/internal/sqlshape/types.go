@@ -272,6 +272,7 @@ type RelationSpec struct {
 	SnapshotScoped   []string
 	ClockColumns     []ClockColumnSpec
 	IntegerColumns   []string
+	OneRow           bool // it never has more than one row
 	QuestionRelation bool
 	Kinds            map[string]KindSpec
 	Columns          []string
