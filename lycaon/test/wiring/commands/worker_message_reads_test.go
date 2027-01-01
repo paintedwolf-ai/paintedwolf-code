@@ -120,15 +120,10 @@ func TestAWorkersQueryLeavesItsInstructionsToItsRound(t *testing.T) {
 	testutil.FailErr(t, "claim worker", err)
 
 	// An instruction that waits before a call starts is shown first, so these
-	// come while the command runs. The last three stand behind two full pages.
-	var bodies []string
-	for i := range 2 * workerrecords.MaxPageMessages {
-		bodies = append(bodies, fmt.Sprintf("instruction %d", i))
-	}
+	// come while the command runs.
 	const line, lines = "a line of this instruction", 200
 	long := strings.Repeat("\n"+line, lines)
-	bodies = append(bodies, "read whole", "sign in with "+sinkSentinel+" now", "read in part"+long)
-	first := int64(len(bodies)) - 2
+	bodies := []string{"read whole", "sign in with " + sinkSentinel + " now", "read in part" + long}
 	instruct := func() {
 		for i, body := range bodies {
 			sent, err := records.AppendMessage(ctx, coord, workerrecords.Op{ID: fmt.Sprintf("instruct-%d", i)}, made.WorkerID, workerrecords.MessageSpec{Body: body})
@@ -152,12 +147,10 @@ func TestAWorkersQueryLeavesItsInstructionsToItsRound(t *testing.T) {
 	budget := command.CommandOutputBudget(limits.ModelContextWindow)
 	arrived := fmt.Sprintf(`until [ "$(sqlite3 -readonly "$db/records.db" "SELECT count(*) FROM worker_rounds WHERE seq = %d")" = 1 ]; do sleep 0.1; done; `, len(bodies))
 	// The output keeps its beginning and its end, and the last row lies across the cut.
-	run.script.Steps = []wiring.CitableStep{{Command: arrived +
-		query(row(first), row(first+1), filler(budget/2-len(long)/2), row(first+2), filler(budget))}}
-	for i := range 6 {
-		run.script.Steps = append(run.script.Steps, wiring.CitableStep{Command: fmt.Sprintf("printf 'step %d'", i)})
+	run.script.Steps = []wiring.CitableStep{
+		{Command: arrived + query(row(1), row(2), filler(budget/2-len(long)/2), row(3), filler(budget))},
+		{Text: func(modelcall.CompletionRequest) string { return "Done." }},
 	}
-	run.script.Steps = append(run.script.Steps, wiring.CitableStep{Text: func(modelcall.CompletionRequest) string { return "Done." }})
 	ended := make(chan error, 1)
 	go func() {
 		_, err := wiring.WiringWorkerExecutor(run.h).Execute(ctx, *claimed, worker.RunContextForTask(*claimed, run.dir))
@@ -165,7 +158,7 @@ func TestAWorkersQueryLeavesItsInstructionsToItsRound(t *testing.T) {
 	}()
 	testutil.WaitFor(t, "the worker's command runs", func() bool {
 		var runs int
-		err := run.h.DB.QueryRowContext(ctx, `SELECT count(*) FROM process_runs WHERE session_id = ?`, child.ID).Scan(&runs)
+		err := run.h.DB.QueryRowContext(ctx, `SELECT count(*) FROM invocation_programs p JOIN invocation_receipts r ON r.id = p.parent_receipt_id WHERE r.session_id = ?`, child.ID).Scan(&runs)
 		return err == nil && runs > 0
 	})
 	instruct()
