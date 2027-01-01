@@ -270,7 +270,7 @@ func (g *RuleApprovalGate) makeGrantOffer(action hitl.ProposedAction, rule Appro
 		// Single-use permits are minted per call, never offered as a lease.
 	case hitl.ApprovalGrantScopeChat:
 		rung = hitl.ApprovalRungChat
-		grant.Title = hitl.TitleAllowForThisChat
+		grant.Title = predicate.ChatTitle()
 		grant.ExpiresWhen = hitl.ExpiresWhenChatDeleted
 	case hitl.ApprovalGrantScopeProject:
 		rung = hitl.ApprovalRungProject
