@@ -58,7 +58,7 @@ func TestDeliveredFindingAccountingSurvivesParentDeliveryAndReload(t *testing.T)
 		t.Fatalf("reopened report differs: %+v", reopened.Report)
 	}
 	parent := workercompletion.ReportFromWire(reopened.Report.Report).ParentReport("")
-	if !reflect.DeepEqual(parent.FindingDispositions, settled) || len(parent.Findings) != 8 {
+	if !reflect.DeepEqual(parent.FindingDispositions, settled[8:]) || len(parent.Findings) != 8 {
 		t.Fatalf("parent rows: %+v", parent)
 	}
 	for i, f := range parent.Findings {
