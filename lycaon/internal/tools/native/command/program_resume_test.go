@@ -283,6 +283,7 @@ func TestInterruptedProgramStatesWhyItCannotResume(t *testing.T) {
 		`{ sleep 600; echo in; }`:                                           commandprogram.ResumeGapPosition,
 		`for i in 1 2; do sleep 600; done`:                                  commandprogram.ResumeGapPosition,
 		`i=0; while [ $i -lt 2 ]; do sleep 600; i=$((i+1)); done`:           commandprogram.ResumeGapPosition,
+		`i=0; while [ $i -lt 2 ]; do i=$((i+1)); sleep 7200; done`:          commandprogram.ResumeGapPosition,
 		`v=$(sleep 1; sleep 600)`:                                           commandprogram.ResumeGapPosition,
 		`f() { sleep 600; }; f`:                                             commandprogram.ResumeGapPosition,
 		`sleep 900 & v=$(kill $!; sleep 600)`:                               commandprogram.ResumeGapEffects,
