@@ -1,6 +1,7 @@
 package projectcontrol
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -200,31 +201,31 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if overlay.Unreadable {
+		sessionID := strings.TrimSpace(overlay.SessionID)
+		overlayID := strings.TrimSpace(overlay.OverlayID)
+		var err error
+		switch {
+		case overlay.Unreadable:
 			if m.overlayPromoter == nil {
 				return errors.New("worker results are not configured")
 			}
-			if err := m.overlayPromoter.DiscardUnreadable(ctx, overlay.SessionID, overlay.JobID); err != nil {
-				return &ForceStopError{Message: fmt.Sprintf("could not discard the changes of worker %s: %v", overlay.Worker, err), Err: err}
-			}
-			if hooks.OnOverlayDiscarded != nil {
-				hooks.OnOverlayDiscarded()
-			}
+			err = m.overlayPromoter.GiveUpChanges(ctx, overlay.SessionID, overlay.JobID)
+		case sessionID == "" || overlayID == "":
 			continue
+		default:
+			_, err = m.RejectOverlay(ctx, sessionID, overlayID, reason)
+			if err != nil && overlay.Landing && m.overlayPromoter != nil {
+				err = m.overlayPromoter.GiveUpChanges(ctx, sessionID, overlay.JobID)
+			}
 		}
-		sessionID := strings.TrimSpace(overlay.SessionID)
-		overlayID := strings.TrimSpace(overlay.OverlayID)
-		if sessionID == "" || overlayID == "" {
-			continue
-		}
-		if _, err := m.RejectOverlay(ctx, sessionID, overlayID, reason); err != nil {
+		if err != nil {
 			after, recheckErr := m.recheckDependents(ctx, projectID, rootID, hooks.ReadDocuments)
 			if recheckErr != nil {
 				return recheckErr
 			}
 			if containsOverlay(after.Overlays, overlayID) {
 				return &ForceStopError{
-					Message: fmt.Sprintf("could not discard unmerged worker result %s: %v", overlayID, err),
+					Message: fmt.Sprintf("could not discard unmerged worker result %s: %v", cmp.Or(overlay.Worker, overlayID), err),
 					Err:     err,
 				}
 			}

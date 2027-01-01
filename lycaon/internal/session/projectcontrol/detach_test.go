@@ -344,6 +344,7 @@ func TestForceCancelForProjectDeleteReturnsStopErrors(t *testing.T) {
 
 type fakeOverlayPromoter struct {
 	rejected []string
+	givenUp  []string
 	failID   string
 	onReject func(overlayID string)
 }
@@ -352,7 +353,10 @@ func (f *fakeOverlayPromoter) PromoteOverlay(context.Context, string, string, ap
 	return api.WorkerMergeResult{}, nil
 }
 
-func (f *fakeOverlayPromoter) DiscardUnreadable(context.Context, string, string) error { return nil }
+func (f *fakeOverlayPromoter) GiveUpChanges(_ context.Context, _, jobID string) error {
+	f.givenUp = append(f.givenUp, jobID)
+	return nil
+}
 
 func (f *fakeOverlayPromoter) RejectOverlay(_ context.Context, _, overlayID, _ string) (api.OverlayRejectOutcome, error) {
 	f.rejected = append(f.rejected, overlayID)
@@ -468,6 +472,29 @@ func TestForceCancelSecondOfThreeOverlaysFails(t *testing.T) {
 	}
 	if !reflect.DeepEqual(overlays.rejected, []string{"ov-1", "ov-2"}) {
 		t.Fatalf("overlays rejected = %v, want [ov-1 ov-2] (ov-3 preserved)", overlays.rejected)
+	}
+}
+
+func TestConfirmedRemovalGivesUpOnlyInterruptedLandings(t *testing.T) {
+	for status, want := range map[api.WorkerMergeStatus][]string{
+		api.WorkerMergeStatusApplying: {"job"}, api.WorkerMergeStatusPending: nil,
+	} {
+		t.Run(string(status), func(t *testing.T) {
+			task := pendingOverlay("job", "overlay", "one")
+			task.MergeStatus = status
+			overlays := &fakeOverlayPromoter{failID: "overlay"}
+			s := newDetachTestService(&detachSessions{}, &detachActions{}, overlays)
+			s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "one", Path: t.TempDir(), IsPrimary: true}}}})
+			s.SetWorkers(detachWorkers{tasks: []api.WorkerTask{task}})
+			listed, err := s.ProjectDependents(t.Context(), "project")
+			if err != nil || len(listed.Overlays) != 1 {
+				t.Fatalf("listed = %+v, err = %v", listed.Overlays, err)
+			}
+			err = s.ForceCancelForProjectDelete(t.Context(), "project", listed)
+			if (err == nil) != (want != nil) || !reflect.DeepEqual(overlays.givenUp, want) {
+				t.Fatalf("given up = %v, err = %v, want %v", overlays.givenUp, err, want)
+			}
+		})
 	}
 }
 

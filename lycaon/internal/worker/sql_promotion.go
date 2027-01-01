@@ -82,9 +82,18 @@ func (s *SQLStore) SetMergeStatuses(ctx context.Context, updates []MergeStatusUp
 	})
 }
 
-// DiscardUnreadable gives up the changes of an ended job that cannot be read.
-// It refuses a job that can be read again or whose changes are decided.
-func (s *SQLStore) DiscardUnreadable(ctx context.Context, jobID string) error {
+// ReadableJob reads a job, a damaged one as far as it can be read.
+func (s *SQLStore) ReadableJob(ctx context.Context, jobID string) (*api.WorkerTask, error) {
+	row, err := s.queries.GetWorkerJob(ctx, jobID)
+	if err != nil {
+		return nil, err
+	}
+	return jobstate.ReadableTask(s.jobs.FromRow(ctx, s.db, row))
+}
+
+// GiveUpChanges gives up changes that cannot be read or whose landing was
+// interrupted. It refuses changes that can be decided or are decided.
+func (s *SQLStore) GiveUpChanges(ctx context.Context, jobID string) error {
 	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
 		row, err := q.GetWorkerJob(ctx, jobID)
 		if err != nil {
@@ -94,8 +103,8 @@ func (s *SQLStore) DiscardUnreadable(ctx context.Context, jobID string) error {
 		if err != nil {
 			return err
 		}
-		if !job.HasUnreadableChange() {
-			return fmt.Errorf("worker job %s has no unreadable changes to discard", jobID)
+		if !job.HasUnreadableChange() && job.MergeStatus != api.WorkerMergeStatusApplying {
+			return fmt.Errorf("worker job %s has no unreadable or interrupted changes to give up", jobID)
 		}
 		if _, err := q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{
 			MergeStatus: db.NullString(string(api.WorkerMergeStatusOrphaned)), ID: jobID,

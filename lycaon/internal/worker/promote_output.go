@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 
@@ -162,6 +163,12 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 	if strings.TrimSpace(task.ParentSessionID) != sessionID {
 		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteSessionMismatch, map[string]any{"job_id": overlayID})
 	}
+	if task.MergeStatus == api.WorkerMergeStatusApplying {
+		if err := s.recoverInterruptedPromote(ctx, task, overlayID); err != nil {
+			return api.OverlayRejectOutcome{}, err
+		}
+		task.MergeStatus = api.WorkerMergeStatusPending
+	}
 	if !task.MergeStatus.IsUnclaimed() {
 		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
 			"job_id": overlayID, "merge_status": string(task.MergeStatus),
@@ -244,16 +251,40 @@ func releaseReservations(ctx context.Context, coord WorkerCoordinationCleanup, s
 	}
 }
 
-// DiscardUnreadable gives up the changes of an ended job that cannot be read,
-// once a person confirmed that they are lost with their folder.
-func (s *MergeService) DiscardUnreadable(ctx context.Context, sessionID, jobID string) error {
+// GiveUpChanges gives up changes that cannot be read or whose landing was
+// interrupted, once a person confirmed that they are lost with their folder.
+// Project files that an interrupted landing cannot put back stay as they are.
+func (s *MergeService) GiveUpChanges(ctx context.Context, sessionID, jobID string) error {
 	if s == nil || s.Store == nil {
 		return fmt.Errorf("merge service not configured")
 	}
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
+	task, err := s.Store.ReadableJob(ctx, jobID)
+	if err != nil {
+		return err
+	}
+	lock, err := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
+	if err != nil {
+		return fmt.Errorf("acquire promote lock: %w", err)
+	}
+	defer lock.release()
+	if task, err = s.Store.ReadableJob(ctx, jobID); err != nil {
+		return err
+	}
+	if task.MergeStatus == api.WorkerMergeStatusApplying {
+		reclaimed, err := s.reclaimOrphanedApply(ctx, task, jobID)
+		switch {
+		case !reclaimed && err != nil:
+			return err
+		case !reclaimed:
+			return s.applyingElsewhere(ctx, jobID)
+		case err != nil:
+			slog.WarnContext(ctx, "interrupted landing given up with its project files as they are", "job_id", jobID, "err", err)
+		}
+	}
 	commitCtx, cancel := promoteCleanupContext(ctx)
 	defer cancel()
-	if err := s.Store.DiscardUnreadable(commitCtx, jobID); err != nil {
+	if err := s.Store.GiveUpChanges(commitCtx, jobID); err != nil {
 		return err
 	}
 	s.reviews.replace(jobID, nil, nil)

@@ -53,7 +53,7 @@ func (*promotionFixture) RejectOverlay(context.Context, string, string, string) 
 	return api.OverlayRejectOutcome{}, nil
 }
 
-func (*promotionFixture) DiscardUnreadable(context.Context, string, string) error { return nil }
+func (*promotionFixture) GiveUpChanges(context.Context, string, string) error { return nil }
 
 func TestPromotionAndRejectionRecordHostEventsAtCurrentTurn(t *testing.T) {
 	f := &promotionFixture{}

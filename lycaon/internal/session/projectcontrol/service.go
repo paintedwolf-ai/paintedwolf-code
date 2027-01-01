@@ -60,8 +60,8 @@ type Anchors interface {
 type OverlayPromoter interface {
 	PromoteOverlay(context.Context, string, string, api.PromoteOverlayInput) (api.WorkerMergeResult, error)
 	RejectOverlay(context.Context, string, string, string) (api.OverlayRejectOutcome, error)
-	// DiscardUnreadable gives up the changes of an ended job that cannot be read.
-	DiscardUnreadable(ctx context.Context, sessionID, jobID string) error
+	// GiveUpChanges gives up changes that cannot be read or whose landing was interrupted.
+	GiveUpChanges(ctx context.Context, sessionID, jobID string) error
 }
 type Service struct {
 	sessionStore              Sessions

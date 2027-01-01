@@ -281,6 +281,7 @@ func (s *MergeService) RecoverOrphanedMergeApplies(ctx context.Context) error {
 		return fmt.Errorf("merge apply sweep requires queue and store")
 	}
 	settleCommittedPromotes(ctx, s.Queue, s.DataDir)
+	deferred := map[string]struct{}{}
 	for {
 		ids, err := s.Store.ListMergeApplying(ctx)
 		if err != nil {
@@ -291,8 +292,8 @@ func (s *MergeService) RecoverOrphanedMergeApplies(ctx context.Context) error {
 		}
 		repaired := false
 		for _, id := range ids {
-			task, ok := s.Queue.Get(id)
-			if !ok || task == nil || task.MergeStatus != api.WorkerMergeStatusApplying {
+			task, err := s.Store.ReadableJob(ctx, id)
+			if err != nil || task.MergeStatus != api.WorkerMergeStatusApplying {
 				continue
 			}
 			lock, lockErr := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
@@ -300,7 +301,8 @@ func (s *MergeService) RecoverOrphanedMergeApplies(ctx context.Context) error {
 				return lockErr
 			}
 			reclaimed, err := s.reclaimOrphanedApply(ctx, task, id)
-			if err != nil {
+			if _, told := deferred[id]; err != nil && !told {
+				deferred[id] = struct{}{}
 				slog.WarnContext(ctx, "orphaned merge apply repair deferred", "job_id", id, "err", err)
 			}
 			repaired = repaired || (reclaimed && err == nil)
