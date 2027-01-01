@@ -68,6 +68,7 @@ type Request struct {
 	databaseCommands    DatabaseCommands
 	redirectPublication bool
 	recordsDatabase     string
+	rootDatabases       map[string]string
 	schemas             map[string]map[string]any
 	known               bool
 }
@@ -119,6 +120,7 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 		r.databaseCommands = nil
 		r.redirectPublication = false
 		r.recordsDatabase = ""
+		r.rootDatabases = nil
 		return r
 	}
 	r.programs = table.Program
@@ -127,6 +129,7 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 	r.databaseCommands = table.databaseCommands
 	r.redirectPublication = table.RedirectPublication()
 	r.recordsDatabase = table.recordsDatabase
+	r.rootDatabases = table.rootDatabases
 	return r
 }
 
@@ -301,6 +304,15 @@ func (r Request) RecordsDatabase(relation recordrelations.Name) string {
 		return ""
 	}
 	return r.recordsDatabase
+}
+
+// RootDatabase is the command word under which this request can query the
+// relation of one folder now, or empty when it cannot.
+func (r Request) RootDatabase(relation recordrelations.Name, rootID string) string {
+	if r.Status(ProgramTool) != Callable || !r.RecordRelation(string(relation), rootID, nil) {
+		return ""
+	}
+	return r.rootDatabases[rootID]
 }
 
 // ReadsHistory reports whether the reader can get back what its session said and

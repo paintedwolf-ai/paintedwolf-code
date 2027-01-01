@@ -1012,6 +1012,8 @@ var (
 	KeyToolPayloadChunkable                     = NewFactKey[bool]("paintedwolf.tool_payload_chunkable", oarcore.TypeBool)
 	KeyToolProfile                              = NewFactKey[string]("paintedwolf.tool_profile", oarcore.TypeString)
 	KeyToolRecordCommand                        = NewFactKey[string]("paintedwolf.tool_record_command", oarcore.TypeString)
+	KeyToolRecordOpens                          = NewFactKey[bool]("paintedwolf.tool_record_opens", oarcore.TypeBool)
+	KeyToolRecordReads                          = NewFactKey[bool]("paintedwolf.tool_record_reads", oarcore.TypeBool)
 	KeyToolRecordSchema                         = NewFactKey[string]("paintedwolf.tool_record_schema", oarcore.TypeString)
 	KeyToolRecordUnplaced                       = NewFactKey[[]string]("paintedwolf.tool_record_unplaced", oarcore.TypeListString)
 	KeyToolRetiredToCommand                     = NewFactKey[bool]("paintedwolf.tool_retired_to_command", oarcore.TypeBool)
