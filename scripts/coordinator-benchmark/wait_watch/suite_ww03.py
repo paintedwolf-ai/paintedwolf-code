@@ -24,6 +24,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 
 from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
 from portable_command.harness import SSECollector, create_isolated_session  # noqa: E402
+from record_rows import wait_for_endpoint  # noqa: E402
 
 from wait_watch.barriers import (  # noqa: E402
     BarrierTimeoutError,
@@ -334,15 +335,6 @@ def run_slot_c02(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
     )
 
 
-def endpoint_wait(target: str, protocol: str) -> str:
-    """A wait until the endpoint answers, as a query on endpoint_readiness."""
-    method = " AND method = 'GET'" if protocol == "http" else ""
-    return (
-        'wait "$db/records.db" "SELECT target, status FROM endpoint_readiness '
-        f"WHERE target = '{target}' AND protocol = '{protocol}'{method} AND ready\""
-    )
-
-
 def run_slot_c05(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed: int, timeout_s: float) -> dict[str, Any]:
     """C05-http-port-readiness: real HTTPReadinessFixture (503 -> 204), missing-grant refusal vs loopback readiness."""
     started = time.monotonic() * 1000.0
@@ -398,7 +390,7 @@ def run_slot_c05(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         driver = WaitWatchDriver(app, session_id, rendered_observer=rendered_obs, source_observer=source_obs, timeout_s=timeout_s, sse_path=sse_path)
 
         # Control 1: missing loopback grant for http_ready is refused with SANDBOX_TRY_LOOPBACK_CONNECT.
-        _, http_res, http_parsed = driver.call_wait(endpoint_wait(url, "http"), timeout_ms=5000)
+        _, http_res, http_parsed = driver.call_wait(wait_for_endpoint(url, "http"), timeout_ms=5000)
         assertions["missing_grant_http_refused"] = (
             (http_res or {}).get("outcome") == "rejected"
             and "SANDBOX_TRY_LOOPBACK_CONNECT" in ((http_res or {}).get("codes") or [])
@@ -406,7 +398,7 @@ def run_slot_c05(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         source_obs.record_event("http_missing_grant", outcome=(http_res or {}).get("outcome"), parsed=http_parsed)
 
         # Control 2: missing loopback grant for port_ready is refused with SANDBOX_TRY_LOOPBACK_CONNECT.
-        _, port_res, port_parsed = driver.call_wait(endpoint_wait(f"127.0.0.1:{fixture.port}", "tcp"), timeout_ms=5000)
+        _, port_res, port_parsed = driver.call_wait(wait_for_endpoint(f"127.0.0.1:{fixture.port}", "tcp"), timeout_ms=5000)
         assertions["missing_grant_port_refused"] = (
             (port_res or {}).get("outcome") == "rejected"
             and "SANDBOX_TRY_LOOPBACK_CONNECT" in ((port_res or {}).get("codes") or [])

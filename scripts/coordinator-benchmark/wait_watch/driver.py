@@ -23,6 +23,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 
 from harness_requests import tool_call
 import plan_rows  # noqa: E402
+import record_rows  # noqa: E402
 import smoke  # noqa: E402
 import smoke_workers  # noqa: E402
 from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
@@ -392,7 +393,7 @@ class WaitWatchDriver:
 
     def call_wait(self, wait: str, *, timeout_ms: int = 30000) -> tuple[str, dict[str, Any], dict[str, Any]]:
         """Run one wait program, such as ``wait HANDLE``, with a time limit."""
-        cid, res, _ = self.call_command(f"timeout {max(1, round(timeout_ms / 1000))} {wait}")
+        cid, res, _ = self.call_command(record_rows.wait(wait, max(1, round(timeout_ms / 1000)))["command"])
         return cid, res, parse_content_json(res)
 
     def call_subscribe(self, arguments: str) -> tuple[str, dict[str, Any], str]:
