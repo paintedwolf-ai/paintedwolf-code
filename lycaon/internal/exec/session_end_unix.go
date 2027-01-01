@@ -79,8 +79,8 @@ type sessionEnd struct {
 	// known members stay known by incarnation, whatever session they move to.
 	known []osprocess.Incarnation
 	// origins are the kernel's numbers of what the known members ran, read at each
-	// look while they lived.
-	origins map[uint32]bool
+	// look while they lived, with the member's start: nothing it started is older.
+	origins map[uint32]int64
 	refused map[osprocess.Incarnation]error
 	// asked took a request to exit, killed a SIGKILL.
 	asked, killed []osprocess.Incarnation
@@ -92,7 +92,7 @@ type sessionEnd struct {
 }
 
 func (ops sessionOps) newSessionEnd(leader osprocess.Incarnation, held bool, known []osprocess.Incarnation) *sessionEnd {
-	e := &sessionEnd{ops: ops, leader: leader, held: held, origins: map[uint32]bool{}, refused: map[osprocess.Incarnation]error{}}
+	e := &sessionEnd{ops: ops, leader: leader, held: held, origins: map[uint32]int64{}, refused: map[osprocess.Incarnation]error{}}
 	for _, inc := range known {
 		e.learn(inc)
 	}
@@ -100,10 +100,21 @@ func (ops sessionOps) newSessionEnd(leader osprocess.Incarnation, held bool, kno
 }
 
 func (e *sessionEnd) learn(inc osprocess.Incarnation) {
-	if program, _, ok := e.ops.origin(inc); ok {
-		e.origins[program] = true
+	if program, _, ok := e.ops.origin(inc); ok && program != 0 {
+		e.origins[program] = inc.Start
 	}
 	e.known = appendIncarnation(e.known, inc)
+}
+
+// startedByKnown reports that the kernel names a known member as the one that
+// started inc.
+func (e *sessionEnd) startedByKnown(inc osprocess.Incarnation) bool {
+	_, startedBy, ok := e.ops.origin(inc)
+	if !ok || startedBy == 0 {
+		return false
+	}
+	start, known := e.origins[startedBy]
+	return known && inc.Start >= start
 }
 
 // run ends the session beside the others and reports what it could not end.
@@ -187,8 +198,9 @@ func (e *sessionEnd) finishing() bool {
 }
 
 // vacant reports whether the session is proven to hold nobody once no known
-// member can run, and learns whom a known member started. A later process with the leader's ID proves it too, since a
-// session's ID is not given away while the session has a member.
+// member can run, and learns whom a known member started. A later process with the
+// leader's ID proves it too, since a session's ID is not given away while the
+// session has a member. Nobody in such a listing is the command's.
 func (e *sessionEnd) vacant() bool {
 	e.unproven = nil
 	members, err := e.ops.sessionMembers(e.leader.PID)
@@ -196,19 +208,20 @@ func (e *sessionEnd) vacant() bool {
 	if err != nil {
 		return false
 	}
+	if slices.ContainsFunc(members, func(inc osprocess.Incarnation) bool {
+		return inc.PID == e.leader.PID && e.leader.Start > 0 && inc.Start != e.leader.Start
+	}) {
+		return true
+	}
 	var strangers []int
 	found := false
 	for _, inc := range members {
 		switch {
-		case inc.PID == e.leader.PID && e.leader.Start > 0 && inc.Start != e.leader.Start:
-			return true
 		case slices.Contains(e.known, inc) || !e.mayRun(inc):
+		case e.startedByKnown(inc):
+			e.learn(inc)
+			found = true
 		default:
-			if _, startedBy, ok := e.ops.origin(inc); ok && e.origins[startedBy] {
-				e.learn(inc)
-				found = true
-				continue
-			}
 			strangers = append(strangers, inc.PID)
 		}
 	}
