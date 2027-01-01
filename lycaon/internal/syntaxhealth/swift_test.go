@@ -83,6 +83,8 @@ func TestSwiftExpressionGrouping(t *testing.T) {
 		{"let r = f(x) { y }", "call_expression", []string{"f(x) { y }"}},
 		{"let r = try f(x) + 1", "try_expression", []string{"try f(x) + 1"}},
 		{"let r = a >> (b - 1) + c<<2", "bitwise_operation", []string{"a >> (b - 1)", "c<<2"}},
+		{"let r = a | b & c << 1", "bitwise_operation", []string{"a | b & c << 1", "b & c << 1", "c << 1"}},
+		{"let r = a & b + -c << d.e", "bitwise_operation", []string{"a & b", "-c << d.e"}},
 		{"let prefix = open\nlet r = prefix.a(copy)", "call_expression", []string{"prefix.a(copy)"}},
 		{"for i in 0..<n { f(i) }", "call_expression", []string{"f(i)"}},
 		{"struct A { }\n/* b */\nstruct C { }", "class_declaration", []string{"struct A { }", "struct C { }"}},

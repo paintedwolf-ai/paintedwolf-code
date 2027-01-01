@@ -93,8 +93,8 @@ func SwiftGrammar() *Grammar {
 			Str("nonmutating"),
 			// The precedence of the expression that each can begin, so that the
 			// parser decides from the next word.
-			Prec(12, Str("consume")),
-			Prec(12, Str("copy")),
+			Prec(14, Str("consume")),
+			Prec(14, Str("copy")),
 			Prec(-2, Str("unsafe")),
 		))
 
@@ -839,7 +839,7 @@ func SwiftGrammar() *Grammar {
 		))
 
 	g.Define("postfix_expression",
-		PrecLeft(13,
+		PrecLeft(15,
 			Seq(
 				Field("target",
 					Sym("_expression"),
@@ -851,7 +851,7 @@ func SwiftGrammar() *Grammar {
 		))
 
 	g.Define("constructor_expression",
-		PrecLeft(13,
+		PrecLeft(15,
 			Seq(
 				Field("constructed_type",
 					Choice(
@@ -883,7 +883,7 @@ func SwiftGrammar() *Grammar {
 
 	// A member belongs to the last operand: x == y.z compares x with y.z.
 	g.Define("navigation_expression",
-		PrecLeft(13,
+		PrecLeft(15,
 			Seq(
 				Field("target",
 					Choice(
@@ -937,7 +937,7 @@ func SwiftGrammar() *Grammar {
 	// (.a).b, while !a.b is !(a.b).
 	g.Define("prefix_expression",
 		Choice(
-			PrecLeft(12,
+			PrecLeft(14,
 				Seq(
 					Field("operation",
 						Sym("_prefix_unary_operator"),
@@ -957,7 +957,7 @@ func SwiftGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(14,
+			PrecLeft(16,
 				Seq(
 					Field("operation",
 						Sym("_dot"),
@@ -1171,17 +1171,46 @@ func SwiftGrammar() *Grammar {
 			),
 		))
 
+	// A shift binds tighter than a product, & like one, and | and ^ like a sum.
 	g.Define("bitwise_operation",
-		PrecLeft(10,
-			Seq(
-				Field("lhs",
-					Sym("_expression"),
+		Choice(
+			PrecLeft(12,
+				Seq(
+					Field("lhs",
+						Sym("_expression"),
+					),
+					Field("op",
+						Sym("_shift_operator"),
+					),
+					Field("rhs",
+						Sym("_expr_hack_at_ternary_binary_suffix"),
+					),
 				),
-				Field("op",
-					Sym("_bitwise_binary_operator"),
+			),
+			PrecLeft(11,
+				Seq(
+					Field("lhs",
+						Sym("_expression"),
+					),
+					Field("op",
+						Str("&"),
+					),
+					Field("rhs",
+						Sym("_expr_hack_at_ternary_binary_suffix"),
+					),
 				),
-				Field("rhs",
-					Sym("_expr_hack_at_ternary_binary_suffix"),
+			),
+			PrecLeft(10,
+				Seq(
+					Field("lhs",
+						Sym("_expression"),
+					),
+					Field("op",
+						Sym("_bitwise_or_operator"),
+					),
+					Field("rhs",
+						Sym("_expr_hack_at_ternary_binary_suffix"),
+					),
 				),
 			),
 		))
@@ -1424,7 +1453,7 @@ func SwiftGrammar() *Grammar {
 		))
 
 	g.Define("consume_expression",
-		PrecRight(12,
+		PrecRight(14,
 			Seq(
 				Str("consume"),
 				Field("expr",
@@ -1434,7 +1463,7 @@ func SwiftGrammar() *Grammar {
 		))
 
 	g.Define("copy_expression",
-		PrecRight(12,
+		PrecRight(14,
 			Seq(
 				Str("copy"),
 				Field("expr",
@@ -1493,7 +1522,7 @@ func SwiftGrammar() *Grammar {
 
 	// Arguments belong to the last operand: 1 + f(x) calls f.
 	g.Define("call_expression",
-		PrecLeft(13,
+		PrecLeft(15,
 			PrecDynamic(1,
 				Seq(
 					Sym("_expression"),
@@ -2248,13 +2277,16 @@ func SwiftGrammar() *Grammar {
 			),
 		))
 
-	g.Define("_bitwise_binary_operator",
+	g.Define("_shift_operator",
 		Choice(
-			Str("&"),
-			Str("|"),
-			Str("^"),
 			Str("<<"),
 			Str(">>"),
+		))
+
+	g.Define("_bitwise_or_operator",
+		Choice(
+			Str("|"),
+			Str("^"),
 		))
 
 	g.Define("_postfix_unary_operator",
