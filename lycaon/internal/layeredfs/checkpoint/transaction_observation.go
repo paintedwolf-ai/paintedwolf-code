@@ -62,10 +62,11 @@ func observeLanding(ctx context.Context, txn *Transaction, read func(map[string]
 		}
 		before := target.Before
 		if before.Kind == layeredfs.EntryRegular {
-			before.body, err = txn.readOriginal(before.SHA256)
-			if err != nil {
+			var kept keptBody
+			if _, _, err := txn.targets.copyContent(&kept, txn.originalContent(target.Path, before)); err != nil {
 				return err
 			}
+			before.body = kept.bytes()
 		}
 		name := filepath.Join(txn.targets.roots[placement.asked.RootID], placement.asked.Rel)
 		changes[name] = LandedChange{Before: before.landedEntry(), After: after.landedEntry()}

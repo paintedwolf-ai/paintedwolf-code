@@ -289,7 +289,7 @@ func scrollSelector(page *rod.Page, selector string) {
 func finalizeCapture(
 	ctx context.Context,
 	page *rod.Page, req CaptureRequest, held *HeldPage, width, height int,
-	evidence PageEvidence, actionResults []json.RawMessage,
+	readEvidence func(*pageEvidence) PageEvidence, actionResults []json.RawMessage,
 	projector *captureprojection.Projector, scope captureprojection.Scope,
 ) (CaptureResult, error) {
 	shown, err := captureShownPage(
@@ -305,7 +305,7 @@ func finalizeCapture(
 	}
 	out := CaptureResult{
 		State: shown.state, Snapshot: shown.snapshot,
-		PageEvidence: evidence, Mime: shown.mime, Bytes: shown.raster, Width: width, Height: height,
+		PageEvidence: readEvidence(held.Evidence), Mime: shown.mime, Bytes: shown.raster, Width: width, Height: height,
 		Caption: strings.TrimSpace(req.Caption), FinalURL: finalURL, ActionLog: actionResults,
 		Coverage: coverageOf(shown.coverage),
 	}
@@ -506,13 +506,16 @@ func evalDriver(page *rod.Page, method string, args map[string]any) (any, error)
 	return res.Value, nil
 }
 
-// driverAct makes the one driver call that acts on the page. It is sent once: an answer
-// that never came does not show that the page did nothing.
-func driverAct(page *rod.Page, method string, args map[string]any) ([]byte, error) {
+// driverAct makes the one driver call that acts on the page, on the document its target was
+// found in. It is sent once: an answer that never came does not show that the page did nothing.
+func driverAct(page *rod.Page, document proto.NetworkLoaderID, method string, args map[string]any) ([]byte, error) {
 	ctx, cancel := pageOperationContext(page.GetContext(), page, ActionTimeout)
 	defer cancel()
 	page = page.Context(ctx)
 	if err := page.WaitLoad(); err != nil {
+		return nil, err
+	}
+	if err := requireDocument(page, document); err != nil {
 		return nil, err
 	}
 	value, err := evalDriver(page, method, args)

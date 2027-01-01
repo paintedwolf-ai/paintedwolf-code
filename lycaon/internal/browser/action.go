@@ -81,23 +81,40 @@ func (a CaptureAction) kind() string {
 
 func (h *HeldPage) runAction(page *rod.Page, act CaptureAction) (json.RawMessage, error) {
 	defer h.syncLiveURL(page)
-	drive := h.drive
-	if !stepKinds[act.kind()].sendsInput {
-		res, err := dispatchAction(page, drive, act)
-		if err != nil {
-			return res, err
+	var effect *actionEffect
+	if stepKinds[act.kind()].sendsInput {
+		begun := beginActionEffect(page)
+		effect = &begun
+	}
+	res, err := dispatchAction(page, h.drive, act)
+	if err != nil || !driverOK(res) {
+		return res, err
+	}
+	return observeAction(page, act, effect, res)
+}
+
+// observeAction adds to a finished step's result what the page became after it. With a wait
+// for idle, the state and the effect are those of one document: the one the page settled on.
+func observeAction(page *rod.Page, act CaptureAction, effect *actionEffect, res json.RawMessage) (json.RawMessage, error) {
+	var out json.RawMessage
+	observe := func() error {
+		settled, err := settleAction(page, act, res)
+		if err == nil && effect != nil {
+			settled, err = effect.attach(page, settled)
 		}
-		return settleAction(page, act, res)
+		out = settled
+		return err
 	}
-	effect := beginActionEffect(page)
-	res, err := dispatchAction(page, drive, act)
-	if err != nil {
-		return res, err
+	if strings.TrimSpace(act.Wait) != DefaultWaitIdle {
+		err := observe()
+		return out, err
 	}
-	if res, err = settleAction(page, act, res); err != nil || !driverOK(res) {
-		return res, err
+	if err := onOneDocument(page, observe); err != nil && out == nil {
+		// The page could not be read at all; the step is done and its result says so.
+		err = observe()
+		return out, err
 	}
-	return effect.attach(page, res)
+	return out, nil
 }
 
 func dispatchAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMessage, error) {
@@ -115,13 +132,7 @@ func dispatchAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.R
 	case "type":
 		return typeAction(page, drive, act)
 	case "select":
-		opts := act.driverArgs()
-		opts["value"] = act.Value
-		found, err := driverCall(page, "awaitSelect", withTimeout(opts, act.TimeoutMS))
-		if err != nil || !driverOK(found) {
-			return found, err
-		}
-		return driverAct(page, "select", opts)
+		return selectAction(page, act)
 	case "press":
 		return pressAction(page, act)
 	case "route":
@@ -133,6 +144,21 @@ func dispatchAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.R
 	default:
 		return nil, fmt.Errorf("unknown action type %q", act.Type)
 	}
+}
+
+func selectAction(page *rod.Page, act CaptureAction) (json.RawMessage, error) {
+	opts := withTimeout(act.driverArgs(), act.TimeoutMS)
+	opts["value"] = act.Value
+	var report json.RawMessage
+	document, found, err := findOnOneDocument(page, opts, func() (bool, error) {
+		var err error
+		report, err = driverCall(page, "awaitSelect", opts)
+		return err == nil && driverOK(report), err
+	})
+	if err != nil || !found {
+		return report, err
+	}
+	return driverAct(page, document, "select", opts)
 }
 
 func (act CaptureAction) waitForArgs() map[string]any {

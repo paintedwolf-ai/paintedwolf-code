@@ -14,6 +14,7 @@ import (
 
 	"context"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -819,6 +820,11 @@ func (m ToolMeta) BindingIdentity() (string, bool) {
 		return "", false
 	}
 	return ToolSourceMCP + ":" + id, true
+}
+
+// OffersConnectedTool reports that the request offers a tool of an MCP provider.
+func (turn InvocationTurn) OffersConnectedTool() bool {
+	return slices.ContainsFunc(turn.TurnOfferedToolNames, func(name string) bool { return turn.TurnOfferedToolBindings[name] != "" })
 }
 
 // BindingDenial keeps a replacement provider from inheriting an offered call.
