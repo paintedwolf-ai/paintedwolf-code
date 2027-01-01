@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -97,7 +98,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 		for i := range rows {
 			rows[i] = map[string]any{"variable": fmt.Sprintf("src_%d", i), "is_active": i == 0}
 		}
-		vars := map[string]any{"root_count": n, "profile_has_command": pk.command}
+		vars := map[string]any{"root_count": n, "command_runs_programs": pk.command}
 		prompts.SetWorkspaceRootRows(vars, rows, 0)
 		text, err := engine.Render(ctx, "partials/multi-root-addressing.md", vars)
 		if err != nil {
@@ -133,7 +134,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 		if err := checkUnreadDatabases(ctx, engine, auth, rows, roots, read); err != nil {
 			return fmt.Errorf("unread databases %s topology %d: %w", label, axis, err)
 		}
-		vars := map[string]any{"root_count": len(rows), "profile_has_command": auth.Reader.Held()["command"]}
+		vars := map[string]any{"root_count": len(rows), "command_runs_programs": toolcontract.HoldsTool("command", auth.Reader.Held())}
 		prompts.SetWorkspaceRootRows(vars, projected, omitted)
 		key := renderCacheKeyForVars("database-workspace", revision, nil, vars)
 		rendered, reused, err := cache.RenderOrReuse(key, func() (string, error) { return engine.Render(ctx, "partials/workspace-roots.md", vars) })

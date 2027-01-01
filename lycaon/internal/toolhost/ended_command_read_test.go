@@ -34,7 +34,7 @@ func TestARecordsReadShowsTheEndsItDelivers(t *testing.T) {
 		tc.Effects.Out = out
 	}
 	notice, err := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}).Render(t.Context(), "kicks/coordinator-process-finished.md",
-		map[string]any{"commands_omitted": 2, "commands_omitted_since": late, "profile_has_command": true})
+		map[string]any{"commands_omitted": 2, "commands_omitted_since": late, "can_read": map[string]bool{"process_details": true}})
 	testutil.FailErr(t, "render the notice", err)
 	named := regexp.MustCompile("`(sqlite3 [^`]+)`").FindStringSubmatch(notice)
 	if named == nil {

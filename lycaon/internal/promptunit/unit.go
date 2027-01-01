@@ -285,7 +285,7 @@ func (u Unit) ModeFits(mode string) bool {
 // AttachedTo reports whether one of the unit's tools is in set.
 func (u Unit) AttachedTo(set map[string]bool) bool {
 	for _, tool := range u.Attaches {
-		if set[tool] {
+		if toolcontract.HoldsTool(tool, set) {
 			return true
 		}
 	}

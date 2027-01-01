@@ -1838,7 +1838,7 @@ relations:
         round: host
         question: agent
         options: { authority: agent, shape: json }
-        blocker_class: agent
+        blocker_class: { authority: agent, values: [decision, checkpoint, sandbox] }
         artifact_id: agent
         artifact_ids: { authority: agent, shape: json }
         retry_of: host
@@ -1974,6 +1974,7 @@ relations:
             text: |-
               Question: {prompt}
               Secret: {secret}
+            if_wrong: You are asked for a secret that is not needed. Nothing is stored until you enter one.
           released_tools: [ask_user]
   elapsed:
     database: records
