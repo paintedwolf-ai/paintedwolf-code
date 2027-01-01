@@ -25,9 +25,10 @@ func (e *outputStagingError) Error() string {
 	}
 }
 
-// acquireTurnStorage takes every critical slot, so turns save one at a time. A
-// turn waits for the ones before it until its own context ends.
-func acquireTurnStorage(ctx context.Context) (*descriptors.Lease, error) {
+// acquireTurnWriter makes the caller the one turn that saves. It reserves every
+// critical slot, so it works as a lock rather than a count. A turn waits for the
+// ones before it until its own context ends.
+func acquireTurnWriter(ctx context.Context) (*descriptors.Lease, error) {
 	return descriptors.Process().Acquire(ctx, descriptors.Critical, descriptors.CriticalSlots)
 }
 
@@ -44,7 +45,7 @@ func publishModelOutput(ctx context.Context, out ModelOutput, publish func(conte
 			case <-timer.C:
 			}
 		}
-		lease, err := acquireTurnStorage(ctx)
+		lease, err := acquireTurnWriter(ctx)
 		if err != nil {
 			if lastErr != nil {
 				return ModelOutput{}, lastErr
