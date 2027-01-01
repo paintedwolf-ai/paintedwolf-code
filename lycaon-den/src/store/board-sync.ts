@@ -64,61 +64,51 @@ export function createBoardCoalescer(
   };
 }
 
-// A run event may change the waiting state without changing the run revision.
-// Keep unrelated board data when an older snapshot arrives after that event.
-export function boardAtWorkflowEpoch(
-  board: BoardView,
-  expected: number,
-  current: number,
-): BoardView {
-  if (current === expected || !board.active_workflow_run) return board;
-  return { ...board, active_workflow_run: undefined };
+type WorkflowView = Pick<AppState, "workflowEventEpoch" | "activeWorkflowRun" | "workflowRuns">;
+
+/** What was known of the workflow runs when a board was asked for or began to wait. */
+export type WorkflowMark = { epoch: number; selectedRunId: string | undefined };
+
+export function workflowMark(state: WorkflowView): WorkflowMark {
+  return { epoch: state.workflowEventEpoch, selectedRunId: state.activeWorkflowRun?.id };
+}
+
+/**
+ * The board with its active run as it is known now. A run event can change the
+ * waiting state without a new revision, and a refetch can select another run,
+ * so revisions alone do not show that the board's run is older.
+ */
+export function boardSinceWorkflowMark(board: BoardView, mark: WorkflowMark, state: WorkflowView): BoardView {
+  const incoming = board.active_workflow_run;
+  if (!incoming || state.workflowEventEpoch === mark.epoch) return board;
+  const selected = state.activeWorkflowRun;
+  const listed = state.workflowRuns.find((run) => run.id === incoming.id);
+  if (selected?.id !== incoming.id && !listed) return board;
+  if (selected?.id === incoming.id || selected?.id !== mark.selectedRunId) {
+    return { ...board, active_workflow_run: selected ? storeSnapshot(selected) : undefined };
+  }
+  // Run events never select a run, so the board's choice stands.
+  return listed?.ui && listed.revision >= incoming.revision
+    ? { ...board, active_workflow_run: storeSnapshot(listed) }
+    : board;
 }
 
 export function createStoreBoardCoalescer(
   actions: AppStoreActions,
-  state?: Pick<
-    AppState,
-    "boardEventEpoch" | "workflowEventEpoch" | "sessionViewEpoch" | "currentSession" | "activeWorkflowRun" | "workflowRuns"
-  >,
+  state?: WorkflowView & Pick<AppState, "boardEventEpoch" | "sessionViewEpoch" | "currentSession">,
 ): BoardCoalescer {
-  let workflowEpoch = 0;
-  let scheduledRunId: string | undefined;
+  if (!state) return createBoardCoalescer((snapshot) => actions.setBoard(snapshot));
+  let mark = workflowMark(state);
   return createBoardCoalescer(
-    (snapshot) => {
-      if (!state) {
-        actions.setBoard(snapshot);
-        return;
-      }
-      const next = boardAtWorkflowEpoch(snapshot, workflowEpoch, state.workflowEventEpoch);
-      const boardRunId = next.active_workflow_run?.id;
-      const selected = state.activeWorkflowRun;
-      // While the board waited, a refetch that knew the board's run chose another one.
-      // Keep that choice and take the rest of the board.
-      const overtaken =
-        boardRunId !== undefined &&
-        selected?.id !== scheduledRunId &&
-        selected?.id !== boardRunId &&
-        (boardRunId === scheduledRunId || state.workflowRuns.some((run) => run.id === boardRunId));
-      actions.setBoard(
-        overtaken
-          ? { ...next, active_workflow_run: selected ? storeSnapshot(selected) : undefined }
-          : next,
-      );
+    (snapshot) => actions.setBoard(boardSinceWorkflowMark(snapshot, mark, state)),
+    {
+      accepts: (snapshot) => boardMatchesCurrentSession(state.currentSession?.id, snapshot),
+      acceptedEpoch: () => `${state.sessionViewEpoch}:${state.boardEventEpoch}`,
+      onSchedule: (snapshot) => {
+        mark = workflowMark(state);
+        actions.markBoardEventScheduled(snapshot);
+      },
+      onCancel: () => actions.cancelPendingBoardEvent(),
     },
-    state
-      ? {
-          accepts: (snapshot) =>
-            boardMatchesCurrentSession(state.currentSession?.id, snapshot),
-          acceptedEpoch: () =>
-            `${state.sessionViewEpoch}:${state.boardEventEpoch}`,
-          onSchedule: (snapshot) => {
-            workflowEpoch = state.workflowEventEpoch;
-            scheduledRunId = state.activeWorkflowRun?.id;
-            actions.markBoardEventScheduled(snapshot);
-          },
-          onCancel: () => actions.cancelPendingBoardEvent(),
-        }
-      : undefined,
   );
 }

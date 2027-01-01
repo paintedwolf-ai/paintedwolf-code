@@ -59,7 +59,9 @@ function createHistoryStream<T>(
     // A page covers the rows below its request down to its oldest row.
     // Preserve gaps outside that span, including ones opened by a newer refresh.
     const remaining = priorGaps.filter((cursor) => cursor > (requested ?? Infinity) || cursor <= next);
-    if (next > 0 && !remaining.includes(next) && !priorRows.some((row) => key(row) === next)) {
+    // Keys are whole numbers, so a page that ends right after a loaded row leaves nothing between.
+    const meetsLoadedRow = priorRows.some((row) => key(row) === next || key(row) === next - 1);
+    if (next > 0 && !remaining.includes(next) && !meetsLoadedRow) {
       remaining.push(next);
     }
     setGaps(remaining.sort((a, b) => b - a));

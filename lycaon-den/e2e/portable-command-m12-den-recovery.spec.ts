@@ -60,7 +60,7 @@ webE2e("M12 Den recovery: rendered approval-no denies outside write_root, allowe
     const progRaw = await driver.completed(await driver.invoke("update_progress", {
       replace: [{ label: "Handle outside write-root refusal and write allowed in-project file" }],
     }));
-    const [progItemId] = (JSON.parse(progRaw) as { added_item_ids: string[] }).added_item_ids;
+    const [progItemId] = (JSON.parse(progRaw) as { open_rows: { id: string }[] }).open_rows.map((row) => row.id);
 
     // 1. Trigger a real write_root approval checkpoint for an outside-project path.
     const refusalCommand = `external -- /bin/sh -c ${shellWord(`printf 'denied\\n' > ${shellWord(outsideTarget)}`)}`;
