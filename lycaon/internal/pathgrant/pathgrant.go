@@ -5,6 +5,7 @@ package pathgrant
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -77,6 +78,24 @@ func NamedLink(spelled, target string) string {
 
 // absoluteSpelling expands a home-relative path. It returns "" for a path that
 // is not absolute.
+// LeadsOutside returns the physical path that abs reaches when it is spelled
+// inside one of roots and a link on the way leaves all of them, else "". A
+// change of the link itself stays where the link is.
+func LeadsOutside(abs string, roots []string, write bool) string {
+	within := func(path string) bool {
+		return path == "" || slices.ContainsFunc(roots, func(root string) bool {
+			return confine.PathAtOrUnder(path, root) || confine.PathAtOrUnder(path, Canonical(root))
+		})
+	}
+	if !filepath.IsAbs(abs) || !within(abs) || write && within(Canonical(filepath.Dir(filepath.Clean(abs)))) {
+		return ""
+	}
+	if reached := Canonical(abs); !within(reached) {
+		return reached
+	}
+	return ""
+}
+
 func absoluteSpelling(path string) string {
 	if strings.TrimSpace(path) == "" || strings.ContainsRune(path, 0) {
 		return ""

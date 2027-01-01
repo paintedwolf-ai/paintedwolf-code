@@ -112,6 +112,11 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 			continue
 		}
 		path := raw
+		// The question about a file reached over a link that leaves the folders
+		// names the file, as if the action had.
+		if reached := leavesOverLink(action, roots, operand); reached != "" {
+			path = reached
+		}
 		mode := gate.ModeRead
 		catalogMode := sensitivepath.ModeRead
 		if pathWrite {
@@ -205,6 +210,24 @@ func changesCredentials(action hitl.ProposedAction, declared []hitl.NativePathTa
 	change := declared[i].Change
 	return (change == hitl.FileRemoval || change == hitl.FileMove) && link == "" &&
 		isFolder(action.Scope.ProjectDir, declared[i].Path) && slices.ContainsFunc(names, protectedpath.IsCredentialFolder)
+}
+
+// leavesOverLink returns the file outside the attached folders that target
+// reaches over a link inside them, else "". A worker with its own branch works
+// only there, so no answer could open the file for it.
+func leavesOverLink(action hitl.ProposedAction, roots []string, target hitl.NativePathTarget) string {
+	path := strings.TrimSpace(target.Path)
+	if _, _, session := projectroot.SessionAddress(path); session || slices.ContainsFunc(roots, enginepaths.IsWorkerBranchPath) {
+		return ""
+	}
+	if !filepath.IsAbs(path) {
+		abs, _, err := projectroot.ResolveAbs(action.Scope.Folders, "", path)
+		if !projectroot.IsFolderAddress(path) || err != nil {
+			abs = filepath.Join(action.Scope.ProjectDir, path)
+		}
+		path = abs
+	}
+	return pathgrant.LeadsOutside(path, roots, target.Write)
 }
 
 // changedLink is the physical path of the link that the i-th change removes,

@@ -127,6 +127,11 @@ func PathEscapesWorkspace(action hitl.ProposedAction) bool {
 			return true
 		}
 	}
+	for _, target := range action.FileTargets() {
+		if leavesOverLink(action, roots, target) != "" {
+			return true
+		}
+	}
 	return false
 }
 

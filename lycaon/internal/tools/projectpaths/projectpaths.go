@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -211,7 +212,11 @@ func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.T
 		return Resolved{}, err
 	}
 	// Resolution can expose repository metadata hidden by its input spelling.
-	if class, denied := repositoryMetadataClass(resolved.ScopeRel); denied {
+	place := resolved.ScopeRel
+	if resolved.External {
+		place = resolved.Abs
+	}
+	if class, denied := repositoryMetadataClass(place); denied {
 		return Resolved{}, gitInternalsWriteReject(resolved.DisplayPath, class)
 	}
 	return resolved, nil
@@ -265,10 +270,14 @@ func WriteRefusal(tctx tools.ToolContext, modelPath string) error {
 	names := []string{modelPath}
 	if path, err := tools.ApprovalFilePath(tctx, modelPath); err == nil {
 		path = fspath.CanonicalPath(path)
+		inside := false
 		for _, root := range workspaceRoots(tctx) {
 			if rel, err := filepath.Rel(fspath.CanonicalPath(root), path); err == nil && filepath.IsLocal(rel) {
-				names = append(names, rel)
+				names, inside = append(names, rel), true
 			}
+		}
+		if !inside {
+			names = append(names, path)
 		}
 	}
 	for _, name := range names {
@@ -388,19 +397,22 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 		return Resolved{}, &os.PathError{Op: "stat", Path: modelPath, Err: os.ErrNotExist}
 	}
 	if b != nil {
-		switch op {
-		case sandbox.PathOpRead:
-			if err := b.AssertReadScope(ctx, root.Path, scopeRel, tctx.ProfileID()); err != nil {
-				return Resolved{}, mapResolveErr(err, modelPath)
+		check := b.AssertPathAllowed(ctx, root.Path, scopeRel, op)
+		if op == sandbox.PathOpRead {
+			check = b.AssertReadScope(ctx, root.Path, scopeRel, tctx.ProfileID())
+		}
+		if errors.Is(check, sandbox.ErrPathEscape) {
+			if reached := pathgrant.LeadsOutside(abs, workspaceRoots(tctx), op != sandbox.PathOpRead); reached != "" {
+				if reject := controlPlaneReject(tctx, reached, op); reject != nil {
+					return Resolved{}, reject
+				}
+				if granted, ok := resolveGranted(tctx, reached, op); ok {
+					return granted, nil
+				}
 			}
-		case sandbox.PathOpWrite:
-			if err := b.AssertPathAllowed(ctx, root.Path, scopeRel, sandbox.PathOpWrite); err != nil {
-				return Resolved{}, mapResolveErr(err, modelPath)
-			}
-		default:
-			if err := b.AssertPathAllowed(ctx, root.Path, scopeRel, op); err != nil {
-				return Resolved{}, mapResolveErr(err, modelPath)
-			}
+		}
+		if check != nil {
+			return Resolved{}, mapResolveErr(check, modelPath)
 		}
 	}
 	return Resolved{

@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -107,5 +108,32 @@ func TestExactFileWriteRootReadsItsFile(t *testing.T) {
 	}
 	if data, err := readBound(t, paths, other); err == nil {
 		t.Fatalf("a sibling of the granted file opened %q", data)
+	}
+}
+
+// A granted folder is also reached over a link inside the project. A write that
+// names the link itself never acts on the folder, and Git's own files stay closed.
+func TestOutsideGrantIsReachedOverAProjectLink(t *testing.T) {
+	target, _, _ := outsideGrantFixture(t)
+	outside := filepath.Dir(pathgrant.Canonical(target))
+	tc := outsideGrantContext(t)
+	project := tc.Source.Roots[0].Path
+	testutil.FailErr(t, "create the metadata folder", os.Mkdir(filepath.Join(outside, ".git"), 0o755))
+	for name, place := range map[string]string{"linked": outside, "metadata": filepath.Join(outside, ".git")} {
+		testutil.FailErr(t, "link "+name, os.Symlink(place, filepath.Join(project, name)))
+	}
+	boundary := sandbox.NewBoundary(sandbox.Config{RejectSymlinkEscape: true}, nil)
+	resolve := func(path string) (string, error) {
+		got, err := projectpaths.ResolveWrite(t.Context(), boundary, tc, path)
+		return got.Abs, err
+	}
+	if got, err := resolve("linked/tool"); err == nil {
+		t.Fatalf("resolved %q without a grant", got)
+	}
+	tc.Files.PathGrants = []pathgrant.Path{{Path: outside, Access: pathgrant.AccessWrite, Tree: true}}
+	for path, want := range map[string]string{"linked/tool": filepath.Join(outside, "tool"), "linked/new": filepath.Join(outside, "new"), "linked": "", "metadata/config": ""} {
+		if got, err := resolve(path); got != want || (err == nil) != (want != "") {
+			t.Errorf("%s resolved to %q (%v), want %q", path, got, err, want)
+		}
 	}
 }
