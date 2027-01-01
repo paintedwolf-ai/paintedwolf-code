@@ -3,11 +3,11 @@ package releasecontract
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
 	"slices"
-	"sort"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"gopkg.in/yaml.v3"
@@ -20,6 +20,16 @@ type factSignature struct {
 	Type        string `yaml:"type"`
 	Observation string `yaml:"observation"`
 }
+
+// keepsReleasedFact allows a description where the release had none.
+func keepsReleasedFact(released, current factSignature) bool {
+	if released.Observation == "" {
+		released.Observation = current.Observation
+	}
+	return released == current
+}
+
+func sameSignature[T any](released, current T) bool { return reflect.DeepEqual(released, current) }
 
 type factDeclaration struct {
 	Name              string `yaml:"name"`
@@ -89,11 +99,9 @@ func checkAgentVocabulary(ctx context.Context, release releaseSource, current re
 	for name, decl := range afterDecls {
 		after[name] = decl.signature()
 	}
-	if err := checkVocabulary("host fact", before, after, retired.Vocabularies["host_facts"], oarcopy.IsPortableFact); err != nil {
-		return err
-	}
-	if err := checkCompatibilityOnlyFacts(before, afterDecls); err != nil {
-		return err
+	differences := []error{
+		checkVocabulary("host fact", before, after, retired.Vocabularies["host_facts"], keepsReleasedFact, oarcopy.IsPortableFact),
+		checkCompatibilityOnlyFacts(before, afterDecls),
 	}
 	oldCodes, err := codeVocabulary(release)
 	if err != nil {
@@ -121,12 +129,9 @@ func checkAgentVocabulary(ctx context.Context, release releaseSource, current re
 			return fmt.Errorf("released retirement rejection code %s was removed", id)
 		}
 	}
-	if err := checkVocabulary("rejection code", oldCodes, newCodes, retiredCodes, nil); err != nil {
-		return err
-	}
-	if err := checkPolicyReceipts(ctx, release, current, oldCodes, newCodes); err != nil {
-		return err
-	}
+	differences = append(differences,
+		checkVocabulary("rejection code", oldCodes, newCodes, retiredCodes, sameSignature, nil),
+		checkPolicyReceipts(ctx, release, current, oldCodes, newCodes))
 	beforePublic, err := publicVocabularies(release)
 	if err != nil {
 		return err
@@ -135,17 +140,13 @@ func checkAgentVocabulary(ctx context.Context, release releaseSource, current re
 	if err != nil {
 		return err
 	}
-	if err := checkContractIdentities(retired.ContentContracts, beforePublic["tools"], afterPublic["tools"], retired.Vocabularies["tools"]); err != nil {
-		return err
-	}
+	differences = append(differences, checkContractIdentities(retired.ContentContracts, beforePublic["tools"], afterPublic["tools"], retired.Vocabularies["tools"]))
 	kinds := maps.Clone(beforePublic)
 	maps.Copy(kinds, afterPublic)
 	for _, kind := range slices.Sorted(maps.Keys(kinds)) {
-		if err := checkVocabulary(kind, beforePublic[kind], afterPublic[kind], retired.Vocabularies[kind], nil); err != nil {
-			return err
-		}
+		differences = append(differences, checkVocabulary(kind, beforePublic[kind], afterPublic[kind], retired.Vocabularies[kind], sameSignature, nil))
 	}
-	return nil
+	return errors.Join(differences...)
 }
 
 func factVocabulary(source releaseSource) (map[string]factSignature, error) {
@@ -182,28 +183,22 @@ func factDeclarations(source releaseSource) (map[string]factDeclaration, error) 
 }
 
 func checkCompatibilityOnlyFacts(before map[string]factSignature, current map[string]factDeclaration) error {
-	names := make([]string, 0, len(current))
-	for name := range current {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
+	var differences []error
+	for _, name := range slices.Sorted(maps.Keys(current)) {
 		decl := current[name]
 		if !decl.CompatibilityOnly {
 			continue
 		}
 		if !decl.Diagnostic || decl.ReviewDetail != "" || decl.ToolProperty != "" {
-			return fmt.Errorf("host fact %s marks compatibility_only without diagnostic-only classification", name)
+			differences = append(differences, fmt.Errorf("host fact %s marks compatibility_only without diagnostic-only classification", name))
 		}
-		prior, ok := before[name]
-		if !ok {
-			return fmt.Errorf("host fact %s marks compatibility_only without a released baseline signature", name)
-		}
-		if prior != decl.signature() {
-			return fmt.Errorf("host fact %s marks compatibility_only with signature differing from released baseline", name)
+		if prior, ok := before[name]; !ok {
+			differences = append(differences, fmt.Errorf("host fact %s marks compatibility_only without a released baseline signature", name))
+		} else if !keepsReleasedFact(prior, decl.signature()) {
+			differences = append(differences, fmt.Errorf("host fact %s marks compatibility_only with signature differing from released baseline", name))
 		}
 	}
-	return nil
+	return errors.Join(differences...)
 }
 
 func codeVocabulary(source releaseSource) (map[string]codeSignature, error) {
@@ -223,34 +218,34 @@ func codeVocabulary(source releaseSource) (map[string]codeSignature, error) {
 	return document.Codes, nil
 }
 
-// checkVocabulary refuses removals without a named successor. A successor is
-// available when it is still active or, for host facts, part of the portable
-// vocabulary the capability document does not list.
-func checkVocabulary[T any](kind string, before, after map[string]T, retired map[string]retirementSuccessors, external func(string) bool) error {
-	for name, successors := range retired {
+// checkVocabulary names every name that was removed without a successor or no
+// longer keeps what was released. A successor is available when it is still active
+// or, for host facts, part of the portable vocabulary the capability document does
+// not list.
+func checkVocabulary[T any](kind string, before, after map[string]T, retired map[string]retirementSuccessors, keeps func(released, current T) bool, external func(string) bool) error {
+	var differences []error
+	for _, name := range slices.Sorted(maps.Keys(retired)) {
+		successors := retired[name]
 		if len(successors.Names) == 0 && successors.Contract == nil {
-			return fmt.Errorf("retired %s %s has no named successor", kind, name)
+			differences = append(differences, fmt.Errorf("retired %s %s has no named successor", kind, name))
 		}
 		if _, active := after[name]; active {
-			return fmt.Errorf("retired %s %s was reused", kind, name)
+			differences = append(differences, fmt.Errorf("retired %s %s was reused", kind, name))
 		}
 		for _, successor := range successors.Names {
 			if _, ok := after[successor]; !ok && (external == nil || !external(successor)) {
-				return fmt.Errorf("retired %s %s names unavailable successor %s", kind, name, successor)
+				differences = append(differences, fmt.Errorf("retired %s %s names unavailable successor %s", kind, name, successor))
 			}
 		}
 	}
-	for name, prior := range before {
-		current, exists := after[name]
-		if exists {
-			if !reflect.DeepEqual(prior, current) {
-				return fmt.Errorf("%s %s changed its signature", kind, name)
+	for _, name := range slices.Sorted(maps.Keys(before)) {
+		if current, exists := after[name]; exists {
+			if !keeps(before[name], current) {
+				differences = append(differences, fmt.Errorf("%s %s changed its signature", kind, name))
 			}
-			continue
-		}
-		if _, ok := retired[name]; !ok {
-			return fmt.Errorf("%s %s was removed without a named successor", kind, name)
+		} else if _, ok := retired[name]; !ok {
+			differences = append(differences, fmt.Errorf("%s %s was removed without a named successor", kind, name))
 		}
 	}
-	return nil
+	return errors.Join(differences...)
 }
