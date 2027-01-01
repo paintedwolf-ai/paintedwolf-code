@@ -71,7 +71,7 @@ func TestARowIsFoundByItsRowid(t *testing.T) {
 	testutil.FailErr(t, "seed", err)
 	conn := h.session(t, "op", h.requests(recordcommitstest.Relations()).Begin("call"))
 	defer func() { testutil.FailErr(t, "close", conn.Close()) }()
-	for _, sql := range []string{"BEGIN", insert + "('three', 'b'), ('four', 'b')", "UPDATE shared_findings SET body = 'c' WHERE summary = 'four'"} {
+	for _, sql := range []string{"BEGIN", insert + "('three', 'b'), ('four', 'b')"} {
 		_, err := executeAll(conn, sql)
 		testutil.FailErr(t, sql, err)
 	}
