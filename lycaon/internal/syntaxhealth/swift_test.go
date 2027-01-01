@@ -99,21 +99,7 @@ func TestSwiftExpressionGrouping(t *testing.T) {
 		{"let r = unsafe(a) + copy (b)", "call_expression", []string{"unsafe(a)", "copy (b)"}},
 	} {
 		t.Run(strings.ReplaceAll(test.source, "/", "|"), func(t *testing.T) {
-			src := []byte(test.source + "\n")
-			lang := resolveEntry(t.Context(), "swift", "group.swift", src).Language()
-			tree, err := tsparse.Parse(t.Context(), lang, src, tsparse.Validation)
-			testutil.FailErr(t, "parse Swift expression", err)
-			defer tree.Release()
-			root := tree.RootNode()
-			var got []string
-			eachNode(t.Context(), root, func(n *gotreesitter.Node) {
-				if n.Type(lang) == test.kind {
-					got = append(got, string(src[n.StartByte():n.EndByte()]))
-				}
-			})
-			if root.HasError() || !slices.Equal(got, test.want) {
-				t.Fatalf("%s = %q, want %q; tree: %s", test.kind, got, test.want, root.SExpr(lang))
-			}
+			expectGroups(t, "swift", test.source, test.kind, test.want)
 		})
 	}
 }
