@@ -35,19 +35,28 @@ func openPrivateRepo(base, gitDir string) (*openedRepo, error) {
 	if !filepath.IsLocal(rel) || rel == "." {
 		return nil, ErrUnauthorizedGitTarget
 	}
-	root, err := os.OpenRoot(base)
+	root, err := openFolderBelow(base, filepath.ToSlash(rel))
 	if err != nil {
 		return nil, err
 	}
-	for name := range strings.SplitSeq(filepath.ToSlash(rel), "/") {
-		next, err := openFolderIn(root, name)
-		_ = root.Close()
+	return &openedRepo{base: base, path: gitDir, root: root}, nil
+}
+
+// openFolderBelow opens rel below base one folder at a time, following no link.
+func openFolderBelow(base, rel string) (*os.Root, error) {
+	folder, err := os.OpenRoot(base)
+	if err != nil || rel == "." {
+		return folder, err
+	}
+	for name := range strings.SplitSeq(rel, "/") {
+		next, err := openFolderIn(folder, name)
+		_ = folder.Close()
 		if err != nil {
 			return nil, err
 		}
-		root = next
+		folder = next
 	}
-	return &openedRepo{base: base, path: gitDir, root: root}, nil
+	return folder, nil
 }
 
 // openViewRepo opens one of view's repositories below the folder that holds it.
