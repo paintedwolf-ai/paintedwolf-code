@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -180,6 +181,8 @@ type WorkflowRunSource interface {
 	Latest(ctx context.Context, sessionID string) (*api.WorkflowRun, error)
 	Plans(ctx context.Context, runID string) ([]runstate.FanoutPlan, error)
 	Verdicts(ctx context.Context, runID string) ([]runstate.VerdictReceipt, error)
+	// Refused is the last refused verdict of the run's phase, or nil.
+	Refused(ctx context.Context, run *api.WorkflowRun) (*runstate.ReviewRepair, error)
 }
 
 // SecretListSource lists managed secret metadata for a project/chat.

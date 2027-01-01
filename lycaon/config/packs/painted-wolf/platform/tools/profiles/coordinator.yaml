@@ -14,6 +14,7 @@ record_write_operations:
   - phase_exits.insert
   - verdicts.insert
   - verdicts.repair
+  - verdicts.repair
   - workflow_compositions.insert
   - workflow_saves.insert
   - workflow_proposals.insert

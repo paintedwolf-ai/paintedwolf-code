@@ -3127,7 +3127,7 @@
       "summary": "The remote SSH server rejected public-key authentication{% if paintedwolf.ssh_stage %} in `{{ paintedwolf.ssh_stage }}`{% endif %}{% if paintedwolf.ssh_destination %} at `{{ paintedwolf.ssh_destination }}`{% endif %}."
     },
     "SUBMIT_VERDICT_CITATIONS_REQUIRED": {
-      "branch_instruction": "Add citations from retained review evidence and write the row again; do not invent tokens or repeat completed reviews merely to cite them.",
+      "branch_instruction": "Cite what the review has read; do not invent handles or repeat completed reviews merely to cite them.",
       "category": "recoverable",
       "emit": "guard:workflow",
       "summary": "The terminal verdict cites nothing that can be checked."
@@ -3139,7 +3139,7 @@
       "summary": "Some submitted citations do not resolve to the active review evidence union."
     },
     "SUBMIT_VERDICT_INVALID": {
-      "branch_instruction": "Correct the named fields using exact missing_claim_ids and expected_claim_ids when supplied, then write the whole row again with observed citations.",
+      "branch_instruction": "Correct the named fields using exact missing_claim_ids and expected_claim_ids when supplied.",
       "category": "recoverable",
       "emit": "guard:workflow",
       "summary": "The verdict payload does not match the active review phase contract."
@@ -3148,7 +3148,7 @@
       "branch_instruction": "Do not re-page the scan to rediscover the listed ids, and do not clear a group merely because it was listed.",
       "category": "recoverable",
       "emit": "guard:workflow",
-      "summary": "{{ paintedwolf.rejection_reason }}{% if paintedwolf.unaccounted_group_ids %}: {{ paintedwolf.unaccounted_group_ids }}{% if paintedwolf.unaccounted_omitted %} and {{ paintedwolf.unaccounted_omitted }} more{% endif %}{% endif %}."
+      "summary": "{{ paintedwolf.rejection_reason }}{% if paintedwolf.unaccounted_examples %}, for example {{ paintedwolf.unaccounted_examples }}{% if paintedwolf.unaccounted_omitted %} and {{ paintedwolf.unaccounted_omitted }} more{% endif %}{% endif %}."
     },
     "SUBMIT_VERDICT_ITERATION_CAP": {
       "branch_instruction": "If the evidence cannot support a terminal ruling, report the unresolved issue and seek a user decision through the available channel. Do not invent approval or reset the review to evade the cap.",

@@ -208,7 +208,7 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 		for i, meta := range filtered {
 			selection.offer(meta, out.Metas[i], "", nil, unprojected)
 		}
-		out.DeferredSchemas = deferredToolSchemas(plan, "", all, nil, false, nil)
+		out.DeferredSchemas = deferredToolSchemas(plan, "", all, nil, false)
 		return out, nil
 	}
 	profile := surface.TurnProfile{SurfaceID: surfaceID}

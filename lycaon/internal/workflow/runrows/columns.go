@@ -27,7 +27,7 @@ func (p *prepared) read(r recordrelations.WriteRequest) error {
 		p.Leg, p.Plan = &leg, planText{Rationale: strings.TrimSpace(c.Text("rationale")), ThreatModel: strings.TrimSpace(c.Text("threat_model"))}
 	case LeavePhase:
 		p.Transition = strings.TrimSpace(c.Text("transition_id"))
-	case GiveVerdict:
+	case GiveVerdict, RepairVerdict:
 		p.Verdict = map[string]any{}
 		for _, column := range []string{"verdict", "cited_evidence", "cited_urls"} {
 			if r.Values[column] == nil {

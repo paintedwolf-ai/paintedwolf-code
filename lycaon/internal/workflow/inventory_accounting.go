@@ -32,6 +32,11 @@ type InventoryAccounting struct {
 	Verdicts        *workflowreview.Verdicts
 }
 
+// reviewTranscript holds the refused verdicts of runs that an earlier version left.
+type reviewTranscript interface {
+	GetMessages(context.Context, string) ([]api.Message, error)
+}
+
 // InventoryAccountRow is one group's accounting status in a workflow run.
 type InventoryAccountRow struct {
 	ID             string `json:"id"`
