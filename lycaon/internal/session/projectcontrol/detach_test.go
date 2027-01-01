@@ -191,7 +191,7 @@ func TestEveryKindOfDependentCountsEverywhere(t *testing.T) {
 	})
 	s.SetProcesses(processes)
 	handle, err := processes.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
-		ProjectID: "project", SessionID: "parent", Cwd: second, CommandLine: "background job",
+		ProjectID: "project", SessionID: "parent", Folder: bgprocess.Folder{Dir: second}, CommandLine: "background job",
 		Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
 			<-ctx.Done()
 			return bgprocess.ProgramJobResult{}, ctx.Err()

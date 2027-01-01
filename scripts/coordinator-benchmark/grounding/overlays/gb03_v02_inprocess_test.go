@@ -32,7 +32,7 @@ type gb03V02Result struct {
 }
 
 // TestGB03V02InProcessLookalikes executes the GB03 V02 generated lookalike corpus
-// against D1's real evidence.BuildEvidenceRecordRooted and evidence.Resolve via a
+// against D1's real evidence.BuildEvidenceRecord and evidence.Resolve via a
 // test-only Go overlay (zero edits to any shipped D1 file).
 func TestGB03V02InProcessLookalikes(t *testing.T) {
 	inFile, err := os.Open(gb03V02CasesPath)
@@ -66,7 +66,7 @@ func TestGB03V02InProcessLookalikes(t *testing.T) {
 		}
 		total++
 
-		rec := evidence.BuildEvidenceRecordRooted(
+		rec := evidence.BuildEvidenceRecord(
 			roots,
 			"command",
 			map[string]any{"command": "cat lookalike.txt"},
