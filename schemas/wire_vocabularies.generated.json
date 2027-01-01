@@ -545,6 +545,13 @@
           "unauthorized",
           "forbidden"
         ],
+        "no_editable_file": [
+          "source_path_denied",
+          "source_not_found",
+          "source_binary",
+          "source_content_too_large",
+          "editor_document_not_found"
+        ],
         "notice_rail_suppressed": [
           "source_view_not_found",
           "source_workspace_mismatch",
