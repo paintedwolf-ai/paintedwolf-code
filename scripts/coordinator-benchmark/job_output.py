@@ -5,7 +5,7 @@ from typing import Any
 import record_rows
 
 
-def content_json(tool_result):
+def parse_content_json(tool_result):
     """The JSON body of a tool result, without the labels above it; {} when it has none."""
     body = (tool_result or {}).get('content') if (tool_result or {}).get('content') is not None else (tool_result or {}).get('result')
     if isinstance(body, dict):
@@ -36,7 +36,7 @@ def read_job(result) -> dict[str, Any]:
     """What `record_rows.job_output` showed: whether the command is known and has ended, its exit code and its output."""
     if (result or {}).get('outcome') == 'rejected':
         return {'known': False, 'gap': 'command_output_rejected'}
-    body = content_json(result)
+    body = parse_content_json(result)
     try:
         rows = _rows(body.get('stdout') or '')
     except ValueError:

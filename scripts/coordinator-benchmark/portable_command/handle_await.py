@@ -1,10 +1,10 @@
 """Follow a command that still runs until it has ended."""
-from job_output import await_job, content_json
+from job_output import await_job, parse_content_json
 
 
 def await_running_handle(application, session_id, cmd_result, *, send_calls):
     """What became of a command that came back while it still ran; None for one that had ended."""
-    payload = content_json(cmd_result)
+    payload = parse_content_json(cmd_result)
     if (payload.get('state') or (cmd_result or {}).get('outcome')) != 'running':
         return None
     handle = payload.get('handle') or ((cmd_result or {}).get('data') or {}).get('handle') or (cmd_result or {}).get('handle') or ''
