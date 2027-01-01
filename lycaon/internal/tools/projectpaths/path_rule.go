@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"syscall"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -32,4 +33,11 @@ func AdmitRuledRead(tc tools.ToolContext, actual string) error {
 		return &PathRuleError{Path: actual, Rule: rule}
 	}
 	return nil
+}
+
+// RecordLeftOut puts a file that a path rule kept closed on the call's result.
+func RecordLeftOut(out *tools.ToolInvocationOut, ruled *PathRuleError) {
+	out.WithLock(func(o *tools.ToolInvocationOut) {
+		o.Facts = o.Facts.WithLeftOut(guidance.LeftOutPath{Path: ruled.Path, Rule: ruled.Rule.Named, Asks: ruled.Rule.Asks})
+	})
 }

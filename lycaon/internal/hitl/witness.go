@@ -28,7 +28,7 @@ func BoundaryWitness(c Contained) ApprovalGrantWitness {
 		Egress:      strings.TrimSpace(c.Egress),
 		RootsDigest: RootsDigest(c.Roots),
 
-		UnheldPathRules: slices.Clone(c.UnheldPathRules),
+		UnheldPathRules: append([]string(nil), c.UnheldPathRules...),
 	}
 }
 

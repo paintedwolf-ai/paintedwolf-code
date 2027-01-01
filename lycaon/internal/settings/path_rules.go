@@ -45,10 +45,16 @@ func actionFiles(action hitl.ProposedAction) []string {
 			out = append(out, resolved[i])
 		}
 		switch {
+		case strings.TrimSpace(file) == "":
 		case filepath.IsAbs(file):
 			out = append(out, file)
-		case len(resolved) != len(files) && strings.TrimSpace(file) != "" && len(folders) > 0:
+		case len(resolved) == len(files) && filepath.IsAbs(resolved[i]):
+		case len(folders) > 0:
 			out = append(out, filepath.Join(folders[0].Here, file))
+		default:
+			// An action without a folder still has the entry's name and its
+			// parents, which a pattern can cover anywhere.
+			out = append(out, filepath.Join("/", file))
 		}
 	}
 	return out

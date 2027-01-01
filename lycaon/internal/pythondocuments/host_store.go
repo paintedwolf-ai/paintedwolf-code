@@ -80,6 +80,9 @@ type HostRootConfig struct {
 	AdmitPath func(ctx context.Context, rel string, write, directory bool) error
 	// AdmitListLink checks the link's own name before directory enumeration.
 	AdmitListLink func(rel string) error
+	// AdmitText checks a file before the program gets its text. A write that
+	// reads nothing, and the host's own comparison of revisions, do not ask it.
+	AdmitText func(rel string) error
 }
 
 // HostDocumentStore reads the workspace roots and the text of open documents. It
@@ -142,6 +145,18 @@ func (s *HostDocumentStore) rootFor(target pythonruntime.CanonicalTarget) (HostR
 
 func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno) {
 	return s.lookAt(ctx, target, true)
+}
+
+// AdmitText reports whether the program may have the text of target.
+func (s *HostDocumentStore) AdmitText(target pythonruntime.CanonicalTarget) pythonruntime.Errno {
+	root, errno := s.rootFor(target)
+	if errno != pythonruntime.ErrnoSuccess {
+		return errno
+	}
+	if root.AdmitText != nil && root.AdmitText(cleanRelPath(target.RelPath)) != nil {
+		return pythonruntime.ErrnoEACCES
+	}
+	return pythonruntime.ErrnoSuccess
 }
 
 // lookAt describes a document. Only with read does it open a file on disk, to

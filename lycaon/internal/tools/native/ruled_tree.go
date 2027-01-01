@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -20,71 +21,89 @@ import (
 // rule that denies refuses the change, and the files of rules that ask go on
 // one card. The returned context has the approved places open.
 func reviewRuledTree(ctx context.Context, tc tools.ToolContext, memory *toolcontract.ProgramMemory, op api.SourceChangeOp, folder projectpaths.Resolved, to string) (tools.ToolContext, error) {
-	closed := tc.Files.ClosedPlaces
-	if !closed.Below(folder.Abs) && (to == "" || !closed.Below(to)) {
-		return tc, nil
-	}
-	root, err := fseffect.OpenReadRoot(folder.EffectLocation().Root)
-	if err != nil {
+	tree, err := ruledTreeChanges(ctx, tc, memory, op, folder.EffectLocation(), folder.Abs, to)
+	if err != nil || len(tree.changes) == 0 {
 		return tc, err
 	}
+	defer tree.release()
+	if tc.Files.FileChangeReview == nil {
+		return tc, &toolrejection.ToolReject{Code: policycode.FileChangeApprovalUnavailable, Data: map[string]any{"path": tree.changes[0].Path}}
+	}
+	if err := tc.ReviewRuledFiles(ctx, tree.changes); err != nil {
+		return tc, err
+	}
+	if tree.denied != nil {
+		// The gate refuses a denied file and names the rule. Without that
+		// answer the change still does not go on.
+		return tc, &toolrejection.ToolReject{Code: policycode.ApprovalRuleDenied, Data: map[string]any{
+			"path": tree.changes[0].Path, "rule_category": "path", "rule_pattern": tree.denied.Named,
+		}}
+	}
+	tc.Files.ClosedPlaces = tree.opened
+	return tc, nil
+}
+
+// ruledTree is what path rules hold inside a folder: the files that one of them
+// covers, or only the first that a rule denies.
+type ruledTree struct {
+	changes  []tools.FileChange
+	denied   *pathrule.Rule
+	opened   *pathrule.Closed
+	releases []func()
+}
+
+func (t *ruledTree) release() {
+	for _, release := range t.releases {
+		release()
+	}
+}
+
+// errRuleDenies ends the walk at the first file that a rule denies.
+var errRuleDenies = errors.New("a path rule denies a file in the folder")
+
+func ruledTreeChanges(ctx context.Context, tc tools.ToolContext, memory *toolcontract.ProgramMemory, op api.SourceChangeOp, location fseffect.Location, folder, to string) (ruledTree, error) {
+	tree := ruledTree{opened: tc.Files.ClosedPlaces}
+	if !tree.opened.Below(folder) && (to == "" || !tree.opened.Below(to)) {
+		return tree, nil
+	}
+	root, err := fseffect.OpenReadRoot(location.Root)
+	if err != nil {
+		return tree, err
+	}
 	defer func() { _ = root.Close() }()
-	var changes []tools.FileChange
-	var releases []func()
-	defer func() {
-		for _, release := range releases {
-			release()
-		}
-	}()
 	add := func(path string, info os.FileInfo) error {
-		rule, held := closed.At(path, pathrule.Write)
+		rule, held := tree.opened.At(path, pathrule.Write)
 		if !held {
 			return nil
 		}
-		change := ruledChange(tc, op, path, info)
 		if !rule.Asks {
-			return refuseRuledChange(ctx, tc, change, rule)
+			tree.changes, tree.denied = []tools.FileChange{ruledChange(tc, op, path, info)}, &rule
+			return errRuleDenies
 		}
 		release, err := memory.ReserveProgramState(ctx, int64(1024+2*len(path)))
 		if err != nil {
 			return err
 		}
-		releases = append(releases, release)
-		changes = append(changes, change)
-		closed = closed.Open(path, pathrule.Write)
+		tree.releases = append(tree.releases, release)
+		tree.changes = append(tree.changes, ruledChange(tc, op, path, info))
+		tree.opened = tree.opened.Open(path, pathrule.Write)
 		return nil
 	}
 	visit := func(rel string, info os.FileInfo) error {
 		if rel == "." {
 			return nil
 		}
-		if err := add(filepath.Join(folder.Abs, rel), info); err != nil || to == "" {
+		if err := add(filepath.Join(folder, rel), info); err != nil || to == "" {
 			return err
 		}
 		return add(filepath.Join(to, rel), info)
 	}
-	if err := walkMutationTree(ctx, root, folder.EffectLocation().Rel, ".", nil, visit, nil, memory); err != nil || len(changes) == 0 {
-		return tc, err
+	err = walkMutationTree(ctx, root, location.Rel, ".", nil, visit, nil, memory)
+	if err != nil && !errors.Is(err, errRuleDenies) {
+		tree.release()
+		return ruledTree{}, err
 	}
-	if tc.Files.FileChangeReview == nil {
-		return tc, &toolrejection.ToolReject{Code: policycode.FileChangeApprovalUnavailable, Data: map[string]any{"path": changes[0].Path}}
-	}
-	if err := tc.ReviewRuledFiles(ctx, changes); err != nil {
-		return tc, err
-	}
-	tc.Files.ClosedPlaces = closed
-	return tc, nil
-}
-
-// refuseRuledChange lets the approval gate refuse the file, which names the
-// rule. The change never goes on without that answer.
-func refuseRuledChange(ctx context.Context, tc tools.ToolContext, change tools.FileChange, rule pathrule.Rule) error {
-	if err := tc.ReviewRuledFiles(ctx, []tools.FileChange{change}); err != nil {
-		return err
-	}
-	return &toolrejection.ToolReject{Code: policycode.ApprovalRuleDenied, Data: map[string]any{
-		"path": change.Path, "rule_category": "path", "rule_pattern": rule.Named,
-	}}
+	return tree, nil
 }
 
 func ruledChange(tc tools.ToolContext, op api.SourceChangeOp, path string, info os.FileInfo) tools.FileChange {

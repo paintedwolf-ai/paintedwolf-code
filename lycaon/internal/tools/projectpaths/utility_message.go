@@ -6,7 +6,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/osrefusal"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -35,9 +34,7 @@ func UtilityFailure(out *tools.ToolInvocationOut, operand string, err error) (st
 	var ruled *PathRuleError
 	switch {
 	case errors.As(err, &ruled):
-		out.WithLock(func(o *tools.ToolInvocationOut) {
-			o.Facts = o.Facts.WithLeftOut(guidance.LeftOutPath{Path: ruled.Path, Rule: ruled.Rule.Named, Asks: ruled.Rule.Asks})
-		})
+		RecordLeftOut(out, ruled)
 		return UtilityMessage(syscall.EACCES), true
 	case errors.As(err, &pathErr):
 		return "", false

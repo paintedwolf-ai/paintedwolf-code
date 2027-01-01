@@ -84,7 +84,7 @@ type ApprovalGrantWitness struct {
 	Egress      string `json:"egress"`
 	RootsDigest string `json:"roots_digest"`
 	// UnheldPathRules are the path rules the card named as not holding.
-	UnheldPathRules []string `json:"unheld_path_rules,omitempty"`
+	UnheldPathRules []string `json:"unheld_path_rules,omitzero"`
 }
 
 // ApprovalGrant is reusable authority minted by the host from one pending checkpoint.
