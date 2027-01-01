@@ -3,7 +3,6 @@ package promptrender
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -12,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
 
