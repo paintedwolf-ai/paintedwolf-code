@@ -339,7 +339,7 @@ func reviewerCitation(childID, agent string) api.CitationGroundingCitedEvidence 
 	}
 }
 
-func satisfyWorkerCycleAndAdvance(t *testing.T, h *Harness, ctx context.Context, sess *api.Session, runID string, legs []runstate.FanoutPlanLeg, holdPhase, nextPhase string) {
+func satisfyWorkerCycleAndAdvance(t *testing.T, h *Harness, ctx context.Context, sess *api.Session, runID, dir string, legs []runstate.FanoutPlanLeg, holdPhase, nextPhase string) {
 	t.Helper()
 	call := coordinatorToolContext(t, h, ctx, sess, dir)
 	for i, leg := range legs {
