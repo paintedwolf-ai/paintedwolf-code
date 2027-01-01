@@ -118,7 +118,7 @@ func TestAnApprovalHoldsForWhatItShowed(t *testing.T) {
 	}{
 		"file rule, a file known when reached":        {command: `F=saved/two; sed -i 's/alpha/beta/' saved/one "$F"`, fileRules: true, cards: 1, after: map[string]string{"saved/one": "beta\n", "saved/two": "beta\nold\n"}},
 		"command rule, a file known when reached":     {command: `F=saved/two; sed -i 's/alpha/beta/' saved/one "$F"`, approvals: sedCommandRule, cards: 1, after: map[string]string{"saved/one": "beta\n", "saved/two": "beta\nold\n"}},
-		"tool rule, a file known when reached":        {command: `F=saved/two; sed -i 's/alpha/beta/' saved/one "$F"`, approvals: sedToolRule, cards: 2, after: map[string]string{"saved/one": "beta\n", "saved/two": "beta\nold\n"}},
+		"tool rule, a file known when reached":        {command: `F=saved/two; sed -i 's/alpha/beta/' saved/one "$F"`, approvals: sedToolRule, cards: 1, after: map[string]string{"saved/one": "beta\n", "saved/two": "beta\nold\n"}},
 		"tool rule, a later file known when reached":  {command: `sed -i 's/alpha/beta/' saved/one; for f in saved/t*; do sed -i 's/alpha/beta/' "$f"; done`, approvals: sedToolRule, cards: 2, after: map[string]string{"saved/one": "beta\n", "saved/two": "beta\nold\n"}},
 		"command rule, a script writes a second file": {command: `sed -n -f both.sed saved/one`, approvals: sedCommandRule, cards: 1, after: map[string]string{"saved/two": "alpha\n"}},
 		"tool rule, a script writes a second file":    {command: `sed -n -f both.sed saved/one`, approvals: sedToolRule, cards: 2, after: map[string]string{"saved/two": "alpha\n"}},
@@ -227,7 +227,7 @@ func TestOneCardNamesAndOpensEveryFile(t *testing.T) {
 		"write first": "sed -n 'w %[2]s' %[1]s && sed -n 'w %[2]s' %[1]s && sed -n 'w %[1]s' %[2]s",
 	} {
 		for option, cards := range map[string]int{
-			"decline": 1, "path_access_once": 3, "path_access_day": 2, "path_access_chat": 2, "path_access_project": 2, "path_access_device": 2,
+			"decline": 1, "path_access_once": 2, "path_access_day": 2, "path_access_chat": 2, "path_access_project": 2, "path_access_device": 2,
 		} {
 			t.Run(name+"/"+option, func(t *testing.T) {
 				outside := outsideCommandFolder(t)
