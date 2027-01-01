@@ -45,12 +45,12 @@ func TestRecordFindingPublishesFindingsSSE(t *testing.T) {
 			"summary": "peer-visible finding",
 			"ref":     ref,
 		}},
-		wire.ToolCall{ID: "complete-finding-leg", Name: "complete_leg", Args: map[string]any{
+		Delivery("complete-finding-leg", map[string]any{
 			"leg_status":     "partial",
-			"brief":          "Recorded the finding.",
+			"summary":        "Recorded the finding.",
 			"objectives_met": []any{"Recorded a finding about the observed file."},
 			"remaining_risk": []any{"No edit was requested."},
-		}},
+		}),
 	)
 	call := h.CoordinatorToolContext(t, ctx, sess1, dir)
 	call.Identity.ToolCallID = "dispatch-findings-worker"

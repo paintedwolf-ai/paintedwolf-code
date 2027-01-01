@@ -146,6 +146,13 @@ func (f *workerToolsFixture) run(t *testing.T, tool, call string, args map[strin
 	return out, err
 }
 
+// shelve sets a result's changes aside by a row.
+func (f *workerToolsFixture) shelve(t *testing.T, call, handle, reason string) (string, error) {
+	t.Helper()
+	return decideByRow(t, f.db, nil, f.ops, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "coord", ToolCallID: call}},
+		recordrelations.Shelvings, map[string]any{"overlay_id": handle, "reason": reason})
+}
+
 func (f *workerToolsFixture) observedRoster(t *testing.T) tools.TurnWorkerRoster {
 	t.Helper()
 	aff, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord, time.Time{})
@@ -245,13 +252,13 @@ func TestWorkerToolRejections(t *testing.T) {
 	f.deliver(t, "job-1")
 	_, err = f.run(t, InstructWorkerTool, "call-2", map[string]any{"worker": "surveyor", "instructions": "go", "agent_type": "no-such-agent"})
 	wantReject(t, err, "WORKER_TYPE_UNAVAILABLE")
-	_, err = f.run(t, ShelveOverlayTool, "call-3", map[string]any{"overlay_id": "result-job-1", "reason": "later"})
+	_, err = f.shelve(t, "call-3", "result-job-1", "later")
 	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 	var changeReject *toolrejection.ToolReject
 	if !errors.As(err, &changeReject) || changeReject.Data["result_change"] != "none" || changeReject.Data["later_round_unsettled"] != false || changeReject.Data["promotion_in_flight"] != false {
 		t.Fatalf("RESULT_CHANGES_NOT_ADMITTED data = %v, want result_change=none later_round_unsettled=false promotion_in_flight=false", changeReject.Data)
 	}
-	_, err = f.run(t, ShelveOverlayTool, "call-4", map[string]any{"overlay_id": "result-missing", "reason": "later"})
+	_, err = f.shelve(t, "call-4", "result-missing", "later")
 	wantReject(t, err, "RESULT_HANDLE_UNKNOWN")
 
 	_, err = f.run(t, InstructWorkerTool, "call-5", map[string]any{"worker": "surveyor", "instructions": "keep going"})
@@ -426,7 +433,7 @@ func TestShelvedChangesLeavePendingPromotion(t *testing.T) {
 	if len(pending) != 1 {
 		t.Fatalf("pending before shelving = %d", len(pending))
 	}
-	_, err = f.run(t, ShelveOverlayTool, "call-1", map[string]any{"overlay_id": "result-job-1", "reason": "waits for the API freeze"})
+	_, err = f.shelve(t, "call-1", "result-job-1", "waits for the API freeze")
 	testutil.FailErr(t, "shelve", err)
 	pending, err = f.queue.reads.OpenResults(t.Context(), testdbseed.DefaultProjectID, "coord", "")
 	testutil.FailErr(t, "pending after", err)
@@ -577,7 +584,7 @@ func TestLandingDisposesEarlierRoundsByAncestry(t *testing.T) {
 	testutil.FailErr(t, "reject first", f.queue.store.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: "job-1", Status: api.WorkerMergeStatusRejected}}))
 	f.deliverWith(t, "job-2", "checkpoint-2")
 	f.deliverWith(t, "job-3", "checkpoint-3")
-	_, err := f.run(t, ShelveOverlayTool, "call-shelve", map[string]any{"overlay_id": "result-job-2", "reason": "later"})
+	_, err := f.shelve(t, "call-shelve", "result-job-2", "later")
 	testutil.FailErr(t, "shelve second", err)
 	f.deliverWith(t, "job-4", "checkpoint-4")
 

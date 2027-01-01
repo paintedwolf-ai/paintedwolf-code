@@ -7,7 +7,6 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -46,14 +45,13 @@ func TestFlowFailedRoundKeepsItsWorkAndHistoryReadsQuietly(t *testing.T) {
 		t.Fatalf("reading history left %d unread messages, want %d", after, before)
 	}
 
-	var preview tooloutput.OverlayToolResult
-	testutil.FailErr(t, "decode preview", json.Unmarshal([]byte(f.run("preview_overlay", map[string]any{"overlay_id": round.ResultID})), &preview))
+	preview := f.changes(round.ResultID)
 	if preview.StatusCounts[api.WorkerPromotePathOutcomeConflict] != 0 || len(preview.NotClean) != 0 {
 		t.Fatalf("kept work previews as not clean %+v (counts %v)", preview.NotClean, preview.StatusCounts)
 	}
-	f.run("shelve_overlay", map[string]any{"overlay_id": round.ResultID, "reason": "Hold what the failed round kept."})
+	f.shelve(round.ResultID, "Hold what the failed round kept.")
 	f.wantChange("long-runner", round.ResultID, workerrecords.ChangeShelved)
-	f.run("promote_overlay", map[string]any{"overlay_id": round.ResultID})
+	f.land(round.ResultID, nil)
 	f.wantPrimary("long.go", kept)
 }
 
@@ -74,7 +72,7 @@ func TestFlowShelvedChangesWaitForALaterLanding(t *testing.T) {
 	if pending := closure.Reconciliation(f.sess.ID); pending == nil || len(pending.Jobs) != 1 || pending.Jobs[0] != r1.JobID {
 		t.Fatalf("expected pending result before shelving, got %+v", pending)
 	}
-	f.run("shelve_overlay", map[string]any{"overlay_id": r1.ResultID, "reason": reason})
+	f.shelve(r1.ResultID, reason)
 	if pending := closure.Reconciliation(f.sess.ID); pending != nil {
 		t.Fatalf("shelved result still pending on its parent: %+v", pending)
 	}
@@ -92,7 +90,7 @@ func TestFlowShelvedChangesWaitForALaterLanding(t *testing.T) {
 		t.Fatalf("roster = %+v, want the shelved worker with its reason", board.Workers)
 	}
 
-	f.run("promote_overlay", map[string]any{"overlay_id": r1.ResultID})
+	f.land(r1.ResultID, nil)
 	f.wantPrimary("fix.go", ready)
 	f.wantChange("parser-fix", r1.ResultID, workerrecords.ChangeLanded)
 	if rounds := f.worker("parser-fix").Rounds; len(rounds) != 1 {
@@ -181,7 +179,7 @@ func TestFlowReviewerReadsTheSealedResult(t *testing.T) {
 	}
 
 	// Both results still hold exactly what their rounds wrote.
-	f.run("promote_overlay", map[string]any{"overlay_id": r2.ResultID})
+	f.land(r2.ResultID, nil)
 	f.wantPrimary("handler.go", v2)
 	f.wantChange("impl", r1.ResultID, workerrecords.ChangeLanded)
 }
@@ -244,7 +242,7 @@ func TestFlowSurveyorIsReusedAsImplementer(t *testing.T) {
 	if f.workerCount() != 1 {
 		t.Fatalf("reuse created another worker: %d workers", f.workerCount())
 	}
-	f.run("promote_overlay", map[string]any{"overlay_id": f.result("token", 2).ResultID})
+	f.land(f.result("token", 2).ResultID, nil)
 	f.wantPrimary("token.go", fixed)
 }
 
@@ -278,7 +276,7 @@ func TestFlowWaitingOutsideTheHostStartsNothingByItself(t *testing.T) {
 	f.start("deployer", "implementer", "Stage the deploy change.", "deploy.go")
 	f.drain()
 	r1 := f.result("deployer", 1)
-	f.run("shelve_overlay", map[string]any{"overlay_id": r1.ResultID, "reason": "Waiting on the external check."})
+	f.shelve(r1.ResultID, "Waiting on the external check.")
 
 	f.run("wait", map[string]any{"timeout_ms": float64(1000), "reason": "External check."})
 	f.drain()
@@ -292,6 +290,6 @@ func TestFlowWaitingOutsideTheHostStartsNothingByItself(t *testing.T) {
 	if finished := f.worker("deployer"); len(finished.Rounds) != 2 {
 		t.Fatalf("one instruction started %d rounds, want 1 more", len(finished.Rounds)-1)
 	}
-	f.run("promote_overlay", map[string]any{"overlay_id": r1.ResultID})
+	f.land(r1.ResultID, nil)
 	f.wantPrimary("deploy.go", staged)
 }

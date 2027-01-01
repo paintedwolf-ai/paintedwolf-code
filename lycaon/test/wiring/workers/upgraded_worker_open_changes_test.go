@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -25,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/decisiontest"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -163,14 +165,10 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 		Names:     records,
 		DataDir:   dataDir,
 	}
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register overlay tools", worker.RegisterOverlayTools(reg, worker.OverlayToolDeps{
-		Merge: merge, Results: ops,
-	}))
-
+	decider := decisiontest.Host{DB: store, Merge: merge, Results: ops}
 	coord := workerrecords.Actor{SessionID: "parent-up", Role: workerrecords.RoleCoordinator, PrincipalID: "parent-up"}
 	tctx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "parent-up", ProjectID: projectID},
+		Identity: tools.InvocationIdentity{SessionID: "parent-up", ProjectID: projectID, ToolCallID: "decide"},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	}
 
@@ -264,7 +262,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	}
 
 	// 2. Promote r-promote through the coordinator tool; file lands and dependent j-dep starts.
-	_, err = reg.Run(ctx, "promote_overlay", map[string]any{"overlay_id": "r-promote"}, tctx)
+	_, err = decider.Decide(t, tctx, recordrelations.Landings, map[string]any{"overlay_id": "r-promote"})
 	testutil.FailErr(t, "promote_overlay r-promote", err)
 	assertClearedEverywhere("after promote j-promote", "j-promote", "landed")
 
@@ -300,7 +298,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 			t.Fatalf("shelved j-reject: ReadStateSummary open=%t shelved=%t, want (false, true)", summary.HasOpenChanges, summary.HasShelvedChanges)
 		}
 	}
-	_, err = reg.Run(ctx, "reject_overlay", map[string]any{"overlay_id": "r-reject", "reason": "not needed"}, tctx)
+	_, err = decider.Decide(t, tctx, recordrelations.Rejections, map[string]any{"overlay_id": "r-reject", "reason": "not needed"})
 	testutil.FailErr(t, "reject_overlay r-reject", err)
 	assertClearedEverywhere("after reject j-reject", "j-reject", "rejected")
 	gotOther, err := os.ReadFile(filepath.Join(primaryDir, "other.txt"))
@@ -329,7 +327,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	testutil.FailErr(t, "lookup j-open result", store.QueryRowContext(ctx, `SELECT id FROM worker_results WHERE worker_job_id = 'j-open'`).Scan(&openResultID))
 	assertPendingEverywhere("still-open 1.0.x round j-open", "j-open", openResultID)
 
-	_, err = reg.Run(ctx, "promote_overlay", map[string]any{"overlay_id": openResultID}, tctx)
+	_, err = decider.Decide(t, tctx, recordrelations.Landings, map[string]any{"overlay_id": openResultID})
 	testutil.FailErr(t, "promote_overlay j-open", err)
 	gotOpen, err := os.ReadFile(filepath.Join(primaryDir, "open.txt"))
 	testutil.FailErr(t, "read landed open.txt", err)

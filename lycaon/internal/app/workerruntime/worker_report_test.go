@@ -41,7 +41,7 @@ func TestWorkerReportPartialLegSkipsCoverageValidation(t *testing.T) {
 		return errors.New("coverage validation must be skipped for partial legs")
 	}
 	invocation := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: "child"}}
-	record, err := runtime.DecodeCompleteLeg(t.Context(), map[string]any{"leg_status": "partial", "brief": "Observed result"}, invocation, validate)
+	record, err := runtime.CheckDelivery(t.Context(), map[string]any{"leg_status": "partial", "brief": "Observed result"}, invocation, validate)
 	if record != nil || err == nil || !strings.Contains(err.Error(), "worker report services unavailable") || calls != 0 {
 		t.Fatalf("partial leg misrouted: %+v, %v, calls=%d", record, err, calls)
 	}
@@ -59,7 +59,7 @@ func TestWorkerReportRejectsForeignChildSession(t *testing.T) {
 		Sessions: &sessions.Runtime{Manager: &session.Host{}},
 	})
 	invocation := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: "child"}}
-	record, err := runtime.DecodeCompleteLeg(t.Context(), map[string]any{"leg_status": "partial", "brief": "Observed result"}, invocation, nil)
+	record, err := runtime.CheckDelivery(t.Context(), map[string]any{"leg_status": "partial", "brief": "Observed result"}, invocation, nil)
 	if record != nil || err == nil || !strings.Contains(err.Error(), "does not match job") {
 		t.Fatalf("foreign child session accepted: %+v, %v", record, err)
 	}
@@ -76,14 +76,16 @@ func TestWorkerReportRequiresDurableChildSession(t *testing.T) {
 		Sessions: &sessions.Runtime{Manager: &session.Host{}},
 	})
 	invocation := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: "ghost"}}
-	record, err := runtime.DecodeCompleteLeg(t.Context(), map[string]any{"leg_status": "partial", "brief": "Observed result"}, invocation, nil)
+	record, err := runtime.CheckDelivery(t.Context(), map[string]any{"leg_status": "partial", "brief": "Observed result"}, invocation, nil)
 	if record != nil || !errors.Is(err, sessionstore.ErrSessionNotFound) {
 		t.Fatalf("missing child session misreported: %+v, %v", record, err)
 	}
 }
 
-func TestWorkerReportAssemblesSummaryInputFromDurableChild(t *testing.T) {
-	database := testdbfixture.Open(t, "worker-report-deep.db")
+// reportingWorker is a runtime with a worker that runs in a chat of its own.
+func reportingWorker(t *testing.T, name string) (*Runtime, tools.ToolContext) {
+	t.Helper()
+	database := testdbfixture.Open(t, name)
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	store := sessionstore.NewSQL(database)
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
@@ -93,39 +95,38 @@ func TestWorkerReportAssemblesSummaryInputFromDurableChild(t *testing.T) {
 	testutil.FailErr(t, "create child session", err)
 	host := session.NewHost(store, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 	runtime := New(database, nil, worker.WorkersConfig{})
+	runtime.Records = workerrecords.New(database)
 	id, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal})
-	testutil.FailErr(t, "enqueue deep worker", err)
+	testutil.FailErr(t, "enqueue worker", err)
 	testutil.FailErr(t, "bind child session", runtime.Queue.SetChildSessionID(t.Context(), id, child.ID))
 	runtime.SetDependencies(Dependencies{
 		Storage:  persistence.Runtime{Sessions: store},
 		Sessions: &sessions.Runtime{Manager: host},
 	})
-	invocation := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: child.ID}}
-	record, err := runtime.DecodeCompleteLeg(t.Context(), map[string]any{"leg_status": "partial", "brief": "Observed result"}, invocation, nil)
+	return runtime, tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: child.ID}}
+}
+
+func TestWorkerReportAssemblesSummaryInputFromDurableChild(t *testing.T) {
+	runtime, invocation := reportingWorker(t, "worker-report-deep.db")
+	record, err := runtime.CheckDelivery(t.Context(), map[string]any{"leg_status": "partial", "brief": "Observed result"}, invocation, nil)
 	testutil.FailErr(t, "assemble worker report from durable child", err)
-	if record == nil || record.WorkerID != id || record.Report == nil || record.Report.LegStatus != "partial" || record.Report.Brief != "Observed result" {
+	if record == nil || record.WorkerID != invocation.Identity.WorkerJobID || record.Report == nil || record.Report.LegStatus != "partial" || record.Report.Brief != "Observed result" {
 		t.Fatalf("unexpected assembled worker report: %+v", record)
 	}
 }
 
 func TestWorkerReportRefusesAResultThatIsNotTheWorkersEarlier(t *testing.T) {
-	database := testdbfixture.Open(t, "worker-report-cited-results.db")
-	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
-	runtime := New(database, nil, worker.WorkersConfig{})
-	runtime.Records = workerrecords.New(database)
-	id, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal})
-	testutil.FailErr(t, "enqueue citing worker", err)
-	invocation := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: "child"}}
-	record, err := runtime.DecodeCompleteLeg(t.Context(), map[string]any{"leg_status": "partial", "brief": "Observed result", "cited_results": []any{"res-9"}}, invocation, nil)
+	runtime, invocation := reportingWorker(t, "worker-report-cited-results.db")
+	record, err := runtime.CheckDelivery(t.Context(), map[string]any{"leg_status": "partial", "brief": "Observed result", "cited_results": []any{"res-9"}}, invocation, nil)
 	var reject *toolrejection.ToolReject
 	if record != nil || !errors.As(err, &reject) || reject.Code != policycode.CompleteLegResultNotEarlier {
 		t.Fatalf("foreign result citation accepted: %+v, %v", record, err)
 	}
 }
 
-// complete_leg takes the handle of every settled result, and no other kind of
+// A delivery takes the handle of every settled result, and no other kind of
 // handle the worker sees.
-func TestCompleteLegTakesOnlyTheHandlesOfSettledResults(t *testing.T) {
+func TestADeliveryTakesOnlyTheHandlesOfSettledResults(t *testing.T) {
 	database := testdbfixture.Open(t, "worker-report-result-handles.db")
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	runtime := New(database, nil, worker.WorkersConfig{})
@@ -152,15 +153,15 @@ func TestCompleteLegTakesOnlyTheHandlesOfSettledResults(t *testing.T) {
 
 	schemas, err := toolschema.LoadSchemaDirWithOperations(filepath.Join(testutil.CheckoutRoot(t), "lycaon/config/packs/painted-wolf/platform/tools/schemas"))
 	testutil.FailErr(t, "load tool schemas", err)
-	meta, ok := schemas.ToolMeta("complete_leg")
+	meta, ok := schemas.ToolMeta("deliveries_insert")
 	if !ok {
-		t.Fatal("complete_leg schema missing")
+		t.Fatal("the shape of a delivery is missing")
 	}
 	for handle, want := range map[string]bool{
 		completed: true, failed: true, "migrated-result-" + completed: true,
 		"read#1": false, "scan#3": false, "call_0a1b2c3d": false, completed + ":read#1": false,
 	} {
-		err := tools.ValidateToolArgs(meta.ArgsSchema, map[string]any{"leg_status": "partial", "brief": "Observed result", "cited_results": []any{handle}})
+		err := tools.ValidateToolArgs(meta.ArgsSchema, map[string]any{"leg_status": "partial", "summary": "Observed result", "cited_results": []any{handle}})
 		if (err == nil) != want {
 			t.Errorf("cited_results %q: %v, want accepted=%v", handle, err, want)
 		}

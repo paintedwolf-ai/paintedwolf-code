@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -59,9 +58,13 @@ func (b *bench) insert(ctx context.Context, call *recordcommits.Call, summaries 
 		}
 	}
 	accept := workerdeliveries.RowPreparer{Submit: func(_ context.Context, args map[string]any) (*api.WorkerReportAcceptance, error) {
-		return report(args["brief"].(string)), nil
+		return report(args["summary"].(string)), nil
 	}}
-	p, err := call.Propose(ctx, fmt.Sprintf("op-%d", b.calls), requests, map[string]recordcommits.Preparer{deliveryService: accept})
+	p, err := call.Propose(ctx, fmt.Sprintf("op-%d", b.calls), requests, recordcommits.Admission{
+		Admit: func(context.Context, []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
+			return map[string]recordcommits.Preparer{deliveryService: accept}, nil
+		},
+	})
 	if err != nil {
 		return err
 	}
@@ -81,53 +84,25 @@ func (b *bench) delivered(t *testing.T) string {
 
 func alreadyDelivered(err error) bool {
 	var row *recordrelations.RequestRefusedError
-	if errors.As(err, &row) {
-		return row.Code == policycode.CompleteLegRoundDelivered && row.Data["reason"] == "round_delivered"
-	}
-	reject := toolrejection.AsToolReject(err)
-	return reject != nil && reject.Code == policycode.CompleteLegRoundDelivered
+	return errors.As(err, &row) && row.Code == policycode.CompleteLegRoundDelivered && row.Data["reason"] == "round_delivered"
 }
 
-// A job delivers once. Whatever delivered first, by row or by tool, stands, and
-// every later delivery is refused where it is made.
+// A job delivers once: what delivered first stands, and every later delivery is
+// refused where it is made.
 func TestAJobDeliversOnce(t *testing.T) {
-	byTool := func(b *bench) func(context.Context) error {
-		return func(ctx context.Context) error {
-			return b.deliveries.Accept(ctx, workerdeliveries.Delivery{JobID: workerJob, Report: report("second")})
+	t.Run("a later call", func(t *testing.T) {
+		b := newBench(t)
+		call := b.records().Begin(workerSession, "call", "worker")
+		testutil.FailErr(t, "deliver", b.insert(t.Context(), call, "first"))
+		_, err := call.End(t.Context())
+		testutil.FailErr(t, "end the call", err)
+		if err := b.insert(t.Context(), b.records().Begin(workerSession, "later", "worker"), "second"); !alreadyDelivered(err) {
+			t.Errorf("second delivery = %v", err)
 		}
-	}
-	for name, second := range map[string]func(*bench) func(context.Context) error{
-		"tool": byTool,
-		"row in another call": func(b *bench) func(context.Context) error {
-			return func(ctx context.Context) error {
-				return b.insert(ctx, b.records().Begin(workerSession, "later", "worker"), "second")
-			}
-		},
-	} {
-		t.Run("tool, then "+name, func(t *testing.T) {
-			b := newBench(t)
-			testutil.FailErr(t, "deliver by tool", b.deliveries.Accept(t.Context(), workerdeliveries.Delivery{JobID: workerJob, Report: report("first")}))
-			if err := second(b)(t.Context()); !alreadyDelivered(err) {
-				t.Errorf("second delivery = %v", err)
-			}
-			if got := b.delivered(t); got != "first" {
-				t.Errorf("the job delivered %q", got)
-			}
-		})
-		t.Run("row, then "+name, func(t *testing.T) {
-			b := newBench(t)
-			call := b.records().Begin(workerSession, "call", "worker")
-			testutil.FailErr(t, "deliver by row", b.insert(t.Context(), call, "first"))
-			_, err := call.End(t.Context())
-			testutil.FailErr(t, "end the call", err)
-			if err := second(b)(t.Context()); !alreadyDelivered(err) {
-				t.Errorf("second delivery = %v", err)
-			}
-			if got := b.delivered(t); got != "first" {
-				t.Errorf("the job delivered %q", got)
-			}
-		})
-	}
+		if got := b.delivered(t); got != "first" {
+			t.Errorf("the job delivered %q", got)
+		}
+	})
 	t.Run("two rows of one commit", func(t *testing.T) {
 		b := newBench(t)
 		call := b.records().Begin(workerSession, "call", "worker")

@@ -105,12 +105,12 @@ func TestTaskStacksOnTheNamedResult(t *testing.T) {
 	f.wantState("consumer", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	second := f.result("consumer", 1)
 	f.wantPrimary("source.txt", "original\n")
-	f.run("promote_overlay", map[string]any{"overlay_id": first.ResultID})
+	f.land(first.ResultID, nil)
 	rej := f.refused("task", stale, policycode.OverlayBaseNotPending.String())
 	if rej.Data["base_overlay_id"] != first.ResultID || f.workerCount() != 2 {
 		t.Fatalf("late task rejection = %+v, workers = %d", rej, f.workerCount())
 	}
-	f.run("promote_overlay", map[string]any{"overlay_id": second.ResultID})
+	f.land(second.ResultID, nil)
 	f.wantPrimary("copy.txt", "pending\n")
 }
 
@@ -173,21 +173,22 @@ func TestWorkerRowStacksOnTheNamedResult(t *testing.T) {
 		t.Fatalf("consumer did not record the selected job: %+v", child)
 	}
 	f.wantPrimary("source.txt", "original\n")
-	f.run("promote_overlay", map[string]any{"overlay_id": first.ResultID})
-	f.run("promote_overlay", map[string]any{"overlay_id": second.ResultID})
+	f.land(first.ResultID, nil)
+	f.land(second.ResultID, nil)
 	f.wantPrimary("copy.txt", "pending\n")
 }
 
 func TestClosedWorkerAdviceStartsAWorker(t *testing.T) {
-	for _, action := range []string{"pending", "promote_overlay", "reject_overlay", "shelve_overlay"} {
+	for _, action := range []string{"pending", "landed", "rejected", "shelved"} {
 		t.Run(action, func(t *testing.T) {
 			f, first := pendingSource(t, "closed-producer")
-			if action != "pending" {
-				change := map[string]any{"overlay_id": first.ResultID}
-				if action != "promote_overlay" {
-					change["reason"] = "Set this result aside."
-				}
-				f.run(action, change)
+			switch action {
+			case "landed":
+				f.land(first.ResultID, nil)
+			case "rejected":
+				f.reject(first.ResultID, "Set this result aside.")
+			case "shelved":
+				f.shelve(first.ResultID, "Set this result aside.")
 			}
 			_, err := f.h.Workers.Records.Close(f.ctx, f.actor, workerrecords.Op{ID: "close"}, first.WorkerID, workerrecords.CloseWithdrawn)
 			testutil.FailErr(t, "close producer", err)
@@ -215,11 +216,11 @@ func TestClosedWorkerAdviceStartsAWorker(t *testing.T) {
 			f.drain()
 			second := f.result("consumer", 1)
 			if action == "pending" {
-				f.run("promote_overlay", map[string]any{"overlay_id": first.ResultID})
+				f.land(first.ResultID, nil)
 			}
-			f.run("promote_overlay", map[string]any{"overlay_id": second.ResultID})
+			f.land(second.ResultID, nil)
 			want := "original\n"
-			if action == "pending" || action == "promote_overlay" {
+			if action == "pending" || action == "landed" {
 				want = "pending\n"
 			}
 			f.wantPrimary("copy.txt", want)

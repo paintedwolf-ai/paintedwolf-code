@@ -3,6 +3,7 @@ package workers
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,11 +13,14 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -42,6 +46,19 @@ func newWorkerFlow(t *testing.T, name string, beforeSession ...func(dir string))
 	state := t.TempDir()
 	wiring.CleanupBundledRuntime(t, filepath.Join(state, "config"))
 	return openWorkerFlow(t, state, name, "", beforeSession...)
+}
+
+// timedWorkerFlow is newWorkerFlow on a host whose program waits follow clock.
+func timedWorkerFlow(t *testing.T, name string, clock commandprogram.Clock) *workerFlow {
+	t.Helper()
+	state := t.TempDir()
+	wiring.CleanupBundledRuntime(t, filepath.Join(state, "config"))
+	var h *wiring.Harness
+	scripts := wiring.NewQueuedWorkerScripts()
+	h = wiring.BuildForTestAt(t, state, wiring.WithLLMClient(scripts.Mock(&h)), wiring.WithoutCoordinatorLoop(), wiring.WithProgramClock(clock))
+	f := workerFlowOn(t, h, name)
+	f.scripts = scripts
+	return f
 }
 
 func openWorkerFlow(t *testing.T, state, name, sessionID string, beforeSession ...func(dir string)) *workerFlow {
@@ -140,7 +157,44 @@ func (f *workerFlow) refused(tool string, args map[string]any, code string) *too
 	return rej
 }
 
-// start starts a worker with task.
+// decide decides on a result by a row of the coordinator.
+func (f *workerFlow) decide(relation recordrelations.Name, resultID string, columns map[string]any) {
+	f.t.Helper()
+	row := map[string]any{"overlay_id": resultID}
+	maps.Copy(row, columns)
+	call := f.call
+	call.Identity.ToolCallID = uuid.NewString()
+	call.Turn.TurnWorkerRoster = wiring.ObserveTurnWorkerRoster(f.t, f.ctx, f.h, f.sess.ID)
+	_, err := f.h.Decide(f.t, call, relation, row)
+	testutil.FailErr(f.t, "insert into "+string(relation), err)
+}
+
+func (f *workerFlow) land(resultID string, columns map[string]any) {
+	f.t.Helper()
+	f.decide(recordrelations.Landings, resultID, columns)
+}
+
+func (f *workerFlow) reject(resultID, reason string) {
+	f.t.Helper()
+	f.decide(recordrelations.Rejections, resultID, map[string]any{"reason": reason})
+}
+
+func (f *workerFlow) shelve(resultID, reason string) {
+	f.t.Helper()
+	f.decide(recordrelations.Shelvings, resultID, map[string]any{"reason": reason})
+}
+
+// changes is what landing a result would do now.
+func (f *workerFlow) changes(resultID string) tooloutput.OverlayToolResult {
+	f.t.Helper()
+	out, err := worker.PreviewResult(f.ctx, f.h.Workers.Merge, f.h.Workers.Ops, f.sess.ID, resultID)
+	testutil.FailErr(f.t, "look at the changes", err)
+	projected, err := worker.ProjectOverlayToolResult(out)
+	testutil.FailErr(f.t, "project the changes", err)
+	return projected
+}
+
+// start starts a worker
 func (f *workerFlow) start(name, agentType, goal string, writePaths ...string) {
 	f.t.Helper()
 	args := wiring.TaskToolArgs(agentType, goal, writePaths...)
@@ -261,11 +315,9 @@ func reads(rel string) api.ToolCall {
 	return api.ToolCall{ID: uuid.NewString(), Name: "command", Args: map[string]any{"command": "cat " + rel}}
 }
 
-// delivers is a worker's complete_leg call.
-func delivers(status, brief string) api.ToolCall {
-	return api.ToolCall{ID: uuid.NewString(), Name: "complete_leg", Args: map[string]any{
-		"leg_status": status, "brief": brief, "objectives_met": []any{brief},
-	}}
+// delivers is a worker's delivery of its result.
+func delivers(status, summary string) api.ToolCall {
+	return wiring.Delivery(uuid.NewString(), map[string]any{"leg_status": status, "summary": summary, "objectives_met": []any{summary}})
 }
 
 func asks(question, class string) api.ToolCall {

@@ -73,7 +73,7 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 		if assignment != nil && assignment.CoverageRequired {
 			args["coverage_review"] = CompleteCoverageReview(assignment.Subject.Facts, api.CitationGroundingCitedEvidence{Path: "audit.go", Line: 1, Excerpt: "package audit"})
 		}
-		return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "complete_leg", Args: args}}}
+		return modelcall.Completion{ToolCalls: []api.ToolCall{Delivery(uuid.NewString(), args)}}
 	}})
 	h = BuildForTest(t, WithLLMClient(mock), WithoutCoordinatorLoop(), WithWebResearchExchange(surveyAdvisoryExchange))
 	ctx := h.OwnerCtx(t, t.Context())
