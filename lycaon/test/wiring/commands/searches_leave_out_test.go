@@ -313,7 +313,11 @@ func TestPortablePythonAsksAtTheCoveredFileItOpens(t *testing.T) {
 			{name: "denied", effect: "deny", code: policycode.ApprovalRuleDenied},
 		} {
 			t.Run(tc.name+"/"+answer.name, func(t *testing.T) {
-				c := host.inChat(t, ruledAttempt{calls: toolcontract.ToolPython, args: map[string]any{"code": tc.code}}, pathRule(tc.pattern, answer.effect))
+				chat := host.withClient(t, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
+					Pattern: "run the program", ToolCalls: []llm.MockToolCall{{ID: "program-1", Name: toolcontract.ToolPython, Args: map[string]any{"code": tc.code}}}, FollowUpText: "Program finished.",
+				}}}), wire.CreateSessionRequest{}, pathRule(tc.pattern, answer.effect))
+				chat.h.SeedProgress(t, t.Context(), chat.session)
+				c := ruledCall{chat, func() error { return chat.prompt(t.Context()) }}
 				c.add(t, boxFiles)
 				c.link(t, tc.links)
 				cards := 0
