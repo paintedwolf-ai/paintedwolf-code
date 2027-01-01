@@ -6,19 +6,31 @@ import (
 	"strings"
 )
 
-// OfferOrder orders the tools a request offers and records the result as the
-// session's offer order. Tools already offered keep their relative order across
-// floor/joined membership changes, and newly offered tools append in present's
-// deterministic order.
+// OfferOrder orders the tools a request would offer. Tools already offered keep
+// their relative order across floor/joined membership changes, and newly offered
+// tools append in present's deterministic order. It records nothing: a plan that
+// is only projected must not move the tools of the next request.
 func (l *Ledger) OfferOrder(sessionID string, present []string) []string {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return dedupOrder(present)
 	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	s := l.sessions[strings.TrimSpace(sessionID)]
+	if s == nil {
+		return dedupOrder(present)
+	}
+	return extendOrder(s.offered, present)
+}
+
+// RecordOffered stores the tools of a request as the session's offer order.
+func (l *Ledger) RecordOffered(sessionID string, offered []string) {
+	if l == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	s := l.session(sessionID)
-	s.offered = extendOrder(s.offered, present)
-	return slices.Clone(s.offered)
+	l.session(sessionID).offered = slices.Clone(offered)
 }
 
 // extendOrder keeps the names of prior that remain in present in their prior

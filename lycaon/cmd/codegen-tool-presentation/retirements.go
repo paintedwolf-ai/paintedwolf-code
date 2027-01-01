@@ -123,6 +123,8 @@ func (c Config) RetiredSuccessors(retirements map[string]toolRetirement) map[str
 	return out
 }
 
+// validateRetirements lets a retired tool with a successor declare its own
+// entry, because "Run command" does not say what its saved calls did.
 func (c Config) validateRetirements(retirements map[string]toolRetirement) []string {
 	var problems []string
 	for _, name := range sortedKeys(retirements) {
@@ -190,6 +192,10 @@ func validateBaseEntry(label string, entry Entry) []string {
 	if _, known := activityRoleTiers[entry.Activity.Role]; entry.Activity.Role != "" && !known {
 		problems = append(problems, fmt.Sprintf(
 			"%s: unknown activity.role %q", label, entry.Activity.Role))
+	}
+	if entry.ProgramActivity != "" && !validProgramActivity[entry.ProgramActivity] {
+		problems = append(problems, fmt.Sprintf(
+			"%s: unknown program_activity %q", label, entry.ProgramActivity))
 	}
 	return problems
 }

@@ -15,8 +15,8 @@ func TestClosureInputs(t *testing.T) {
 		capture     = "scripts/debug-capture.sh"
 		evidence    = "lycaon/config/packs/painted-wolf/platform/guidance/evidence-kinds.yaml"
 		fingerprint = "lycaon/internal/evidence/build.go"
-		caps        = "lycaon/internal/summarize/caps.go"
-		use         = "lycaon/internal/summarize/use.go"
+		settings    = "lycaon/internal/filebriefing/config.go"
+		use         = "lycaon/internal/filebriefing/use.go"
 		topics      = "lycaon/pkg/api/topic.go"
 		publish     = "lycaon/internal/events/publish.go"
 		extension   = "lycaon/config/packs/painted-wolf/scan-guidance/extension.yaml"
@@ -81,12 +81,12 @@ func buildEvidenceRecord(toolName string) {
 			evidence, "kind: report}}\n", "kind: report}}\n  look: {without_evidence: why}\n", "lycaon/config/packs/painted-wolf/platform/tools/schemas/look.yaml", 1, invariants.ID{Call: "check", Finding: "violation", Key: "look"},
 		},
 		{
-			"summarize-caps-are-read",
+			"briefing-settings-are-read",
 			map[string]string{
-				caps: "package summarize\ntype Caps struct {\n Limit int `yaml:\"limit\"`\n}\n",
-				use:  "package summarize\nfunc apply(c Caps) int { c.Limit = 3; return 3 }\n",
+				settings: "package filebriefing\ntype Config struct {\n Limit int `yaml:\"limit\"`\n}\n",
+				use:      "package filebriefing\nfunc apply(c Config) int { c.Limit = 3; return 3 }\n",
 			},
-			use, "return 3", "return c.Limit", "lycaon/internal/summarize/caps.go", 3, invariants.ID{Call: "check", Finding: "violation", Key: "Limit"},
+			use, "return 3", "return c.Limit", settings, 3, invariants.ID{Call: "check", Finding: "violation", Key: "Limit"},
 		},
 		{
 			"event-topics-have-publish-sites",

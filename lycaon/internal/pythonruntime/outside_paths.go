@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"math"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,11 +43,16 @@ type OutsidePathSummary struct {
 	Attempts   int32
 	Samples    []OutsidePathSample
 	HasOmitted bool
+
+	// Looked holds the outside paths that the submitted code itself looked for
+	// and was told are absent. A library's own looks are not among them.
+	Looked        []OutsidePathSample
+	LookedOmitted bool
 }
 
-// Empty reports whether no outside-path denials were observed.
+// Empty reports whether nothing outside was refused or looked for.
 func (s *OutsidePathSummary) Empty() bool {
-	return s == nil || s.Attempts <= 0
+	return s == nil || s.Attempts <= 0 && len(s.Looked) == 0
 }
 
 // Clone returns a deep copy of s, or nil when s is empty.
@@ -54,55 +60,59 @@ func (s *OutsidePathSummary) Clone() *OutsidePathSummary {
 	if s.Empty() {
 		return nil
 	}
-	var samples []OutsidePathSample
-	if len(s.Samples) > 0 {
-		samples = make([]OutsidePathSample, len(s.Samples))
-		copy(samples, s.Samples)
-	}
 	return &OutsidePathSummary{
-		Attempts:   s.Attempts,
-		Samples:    samples,
-		HasOmitted: s.HasOmitted,
+		Attempts:      s.Attempts,
+		Samples:       slices.Clone(s.Samples),
+		HasOmitted:    s.HasOmitted,
+		Looked:        slices.Clone(s.Looked),
+		LookedOmitted: s.LookedOmitted,
 	}
 }
 
 // MergeOutsidePathSummaries combines two summaries in execution order,
 // saturating Attempts at MaxOutsidePathAttempts and retaining up to
-// MaxOutsidePathSamples distinct samples by PathID in first-seen order.
+// MaxOutsidePathSamples distinct samples of each kind by PathID in first-seen
+// order.
 func MergeOutsidePathSummaries(a, b *OutsidePathSummary) *OutsidePathSummary {
-	if a.Empty() && b.Empty() {
-		return nil
-	}
 	if a.Empty() {
 		return b.Clone()
 	}
 	if b.Empty() {
 		return a.Clone()
 	}
-	out := &OutsidePathSummary{
-		Attempts:   addSaturatingInt32(a.Attempts, b.Attempts),
-		Samples:    make([]OutsidePathSample, 0, min(len(a.Samples)+len(b.Samples), MaxOutsidePathSamples)),
-		HasOmitted: a.HasOmitted || b.HasOmitted,
-	}
-	appendUnique := func(sample OutsidePathSample) {
-		for _, existing := range out.Samples {
-			if existing.PathID == sample.PathID {
-				return
-			}
-		}
-		if len(out.Samples) >= MaxOutsidePathSamples {
-			out.HasOmitted = true
-			return
-		}
-		out.Samples = append(out.Samples, sample)
-	}
-	for _, sample := range a.Samples {
-		appendUnique(sample)
-	}
+	out := a.Clone()
+	out.Attempts = addSaturatingInt32(a.Attempts, b.Attempts)
+	out.HasOmitted = a.HasOmitted || b.HasOmitted
+	out.LookedOmitted = a.LookedOmitted || b.LookedOmitted
 	for _, sample := range b.Samples {
-		appendUnique(sample)
+		out.Samples, out.HasOmitted = addOutsideSample(out.Samples, sample, out.HasOmitted)
+	}
+	for _, sample := range b.Looked {
+		out.Looked, out.LookedOmitted = addOutsideSample(out.Looked, sample, out.LookedOmitted)
 	}
 	return out
+}
+
+// addOutsideSample keeps a path once, up to the bound, and reports whether any
+// was left out.
+func addOutsideSample(samples []OutsidePathSample, sample OutsidePathSample, omitted bool) ([]OutsidePathSample, bool) {
+	if slices.ContainsFunc(samples, func(other OutsidePathSample) bool { return other.PathID == sample.PathID }) {
+		return samples, omitted
+	}
+	if len(samples) >= MaxOutsidePathSamples {
+		return samples, true
+	}
+	return append(samples, sample), omitted
+}
+
+func outsideSample(normalized string) OutsidePathSample {
+	sample := OutsidePathSample{PathID: sha256.Sum256([]byte(normalized))}
+	if len(normalized) > maxRetainedRawOutsidePathBytes {
+		sample.Withheld = true
+		return sample
+	}
+	sample.Path = normalized
+	return sample
 }
 
 func addSaturatingInt32(a, b int32) int32 {
@@ -127,10 +137,10 @@ func addSaturatingInt32(a, b int32) int32 {
 type OutsidePathRecorder struct {
 	active atomic.Bool
 
-	mu         sync.Mutex
-	attempts   int32
-	samples    []OutsidePathSample
-	hasOmitted bool
+	mu      sync.Mutex
+	summary OutsidePathSummary
+	// lastLook is the outside path that was last found absent.
+	lastLook string
 }
 
 // NewOutsidePathRecorder constructs a recorder subscribed to gate's one-way
@@ -157,50 +167,45 @@ func (r *OutsidePathRecorder) Record(rawPath string) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.attempts < MaxOutsidePathAttempts {
-		r.attempts++
-	}
-	norm := normalizeOutsideGuestPath(rawPath)
-	digest := sha256.Sum256([]byte(norm))
-	for _, existing := range r.samples {
-		if existing.PathID == digest {
-			return
-		}
-	}
-	if len(r.samples) >= MaxOutsidePathSamples {
-		r.hasOmitted = true
-		return
-	}
-	if len(norm) > maxRetainedRawOutsidePathBytes {
-		r.samples = append(r.samples, OutsidePathSample{
-			PathID:   digest,
-			Withheld: true,
-		})
-		return
-	}
-	r.samples = append(r.samples, OutsidePathSample{
-		Path:   norm,
-		PathID: digest,
-	})
+	r.summary.Attempts = addSaturatingInt32(r.summary.Attempts, 1)
+	r.summary.Samples, r.summary.HasOmitted = addOutsideSample(r.summary.Samples, outsideSample(normalizeOutsideGuestPath(rawPath)), r.summary.HasOmitted)
 }
 
-// Summary returns a snapshot of recorded denials, or nil if none occurred.
+// look notes that an outside path was found absent.
+func (r *OutsidePathRecorder) look(rawPath string) {
+	if !r.Active() {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.lastLook = normalizeOutsideGuestPath(rawPath)
+}
+
+// looked records the last look as the submitted code's own. The bootstrap says
+// so right after the look, and a path that was not just looked for outside is
+// none.
+func (r *OutsidePathRecorder) looked(rawPath string) {
+	if !r.Active() {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p := normalizeOutsideGuestPath(rawPath)
+	if r.lastLook == "" || r.lastLook != p {
+		return
+	}
+	r.lastLook = ""
+	r.summary.Looked, r.summary.LookedOmitted = addOutsideSample(r.summary.Looked, outsideSample(p), r.summary.LookedOmitted)
+}
+
+// Summary returns a snapshot of what was recorded, or nil if nothing was.
 func (r *OutsidePathRecorder) Summary() *OutsidePathSummary {
 	if r == nil {
 		return nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.attempts <= 0 {
-		return nil
-	}
-	samples := make([]OutsidePathSample, len(r.samples))
-	copy(samples, r.samples)
-	return &OutsidePathSummary{
-		Attempts:   r.attempts,
-		Samples:    samples,
-		HasOmitted: r.hasOmitted,
-	}
+	return r.summary.Clone()
 }
 
 func normalizeOutsideGuestPath(raw string) string {
@@ -217,59 +222,16 @@ func normalizeOutsideGuestPath(raw string) string {
 // refusingRootFS is mounted at "/" only when the invocation has no slash
 // document attachment. Before view activation it supplies minimal preopen
 // directory metadata without enumeration and records nothing. After activation
-// every filesystem operation is refused with EACCES and recorded once, except
-// Stat/Lstat on exact non-root strict ancestor components of active guest
-// mounts (still refused with EACCES, without recording).
+// a look at a path finds nothing there and counts only if the submitted code
+// asked, because libraries probe for optional programs and files. Every open,
+// listing or change is refused with EACCES and recorded once.
 type refusingRootFS struct {
 	experimentalsys.UnimplementedFS
-	recorder        *OutsidePathRecorder
-	strictAncestors map[string]struct{}
+	recorder *OutsidePathRecorder
 }
 
-func newRefusingRootFS(recorder *OutsidePathRecorder, activeGuestMounts ...string) *refusingRootFS {
-	f := &refusingRootFS{recorder: recorder}
-	f.setActiveMounts(activeGuestMounts)
-	return f
-}
-
-func (f *refusingRootFS) setActiveMounts(guestMounts []string) {
-	if f == nil || len(guestMounts) == 0 {
-		return
-	}
-	anc := make(map[string]struct{})
-	for _, m := range guestMounts {
-		trimmed := strings.TrimSpace(m)
-		if !strings.HasPrefix(trimmed, "/") {
-			continue
-		}
-		cleanMount := path.Clean(trimmed)
-		for p := path.Dir(cleanMount); p != "/" && p != "." && p != ""; p = path.Dir(p) {
-			anc[p] = struct{}{}
-		}
-	}
-	if len(anc) > 0 {
-		f.strictAncestors = anc
-	}
-}
-
-func (f *refusingRootFS) isStrictMountAncestorStat(raw string) bool {
-	if f == nil || len(f.strictAncestors) == 0 {
-		return false
-	}
-	if raw == "" || raw == "." || raw == "/" {
-		return false
-	}
-	for _, seg := range strings.Split(raw, "/") {
-		if seg == ".." {
-			return false
-		}
-	}
-	cleaned := path.Clean("/" + strings.TrimPrefix(raw, "/"))
-	if cleaned == "/" {
-		return false
-	}
-	_, ok := f.strictAncestors[cleaned]
-	return ok
+func newRefusingRootFS(recorder *OutsidePathRecorder) *refusingRootFS {
+	return &refusingRootFS{recorder: recorder}
 }
 
 func (f *refusingRootFS) active() bool {
@@ -305,9 +267,7 @@ func (f *refusingRootFS) Stat(p string) (sys.Stat_t, experimentalsys.Errno) {
 		}
 		return sys.Stat_t{}, experimentalsys.ENOENT
 	}
-	if !f.isStrictMountAncestorStat(p) {
-		f.record(p)
-	}
+	f.recorder.look(p)
 	return sys.Stat_t{}, experimentalsys.ENOENT
 }
 
@@ -318,9 +278,7 @@ func (f *refusingRootFS) Lstat(p string) (sys.Stat_t, experimentalsys.Errno) {
 		}
 		return sys.Stat_t{}, experimentalsys.ENOENT
 	}
-	if !f.isStrictMountAncestorStat(p) {
-		f.record(p)
-	}
+	f.recorder.look(p)
 	return sys.Stat_t{}, experimentalsys.ENOENT
 }
 
@@ -352,7 +310,6 @@ func (f *refusingRootFS) Readlink(p string) (string, experimentalsys.Errno) {
 	if !f.active() {
 		return "", experimentalsys.ENOENT
 	}
-	f.record(p)
 	return "", experimentalsys.EACCES
 }
 

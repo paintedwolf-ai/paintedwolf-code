@@ -19,7 +19,7 @@ import (
 
 // ErrCorruptPassRoots is returned when a pass's frozen required_roots_json is
 // malformed or contains empty or contradictory root entries.
-var ErrCorruptPassRoots = errors.New("corrupt scan pass required roots")
+var ErrCorruptPassRoots = fmt.Errorf("corrupt scan pass required roots: %w", db.ErrDamaged)
 
 // PassCompletionAudience identifies host-level root completion proofs persisted
 // independently of any bound session/workflow recipient.
@@ -423,6 +423,8 @@ type PassWithScans struct {
 	Scans        []api.CodeScan
 	MemberPhases map[FullPassTarget]api.FullPassMemberPhase
 	OwedOnPath   map[string]bool
+	// Damaged says which stored values of the pass could not be read.
+	Damaged error
 	// FindingsHydrated reports whether Scans carry hydrated findings and
 	// MemberPhases rather than summary-only rows.
 	FindingsHydrated bool
@@ -433,6 +435,9 @@ func (p PassWithScans) MemberPhase(canonicalPath, scannerID string) (api.FullPas
 	phase, ok := p.MemberPhases[FullPassTarget{CanonicalPath: canonicalPath, ScannerID: scannerID}]
 	return phase, ok
 }
+
+// Unread reports that of the pass only its id and start are known.
+func (p PassWithScans) Unread() bool { return p.Damaged != nil && p.Pass.State == "" }
 
 // OwesOnPath reports whether any scanner still owes this pass a scan on canonicalPath.
 func (p PassWithScans) OwesOnPath(canonicalPath string) bool {
@@ -542,14 +547,21 @@ type passSummary struct {
 	obligations   []FullPassMemberObligation
 	owedOnPath    map[string]bool
 	scanRows      []db.CodeScans
+	damaged       error
 }
 
 func (s *FullPassStore) readPassSummaries(ctx context.Context, qtx *db.Queries, raw []db.ListFullPassesInOrderRow, fallbackCanonicalPath string) ([]passSummary, error) {
 	out := make([]passSummary, 0, len(raw))
 	for _, r := range raw {
 		sum, err := s.readPassSummary(ctx, qtx, r.ID, fallbackCanonicalPath, r.ScannersJson, r.RequiredRootsJson, r.EffectiveAt, r.StartOrder)
-		if err != nil {
+		if _, dateErr := db.ParseTime(r.EffectiveAt); err == nil && dateErr != nil {
+			err = fmt.Errorf("full pass %s start: %w", r.ID, dateErr)
+		}
+		if err != nil && !db.IsDamaged(err) {
 			return nil, err
+		}
+		if err != nil {
+			sum = passSummary{rec: PassRecord{PassID: r.ID, StartedAt: r.EffectiveAt, StartOrder: r.StartOrder}, damaged: err}
 		}
 		out = append(out, sum)
 	}

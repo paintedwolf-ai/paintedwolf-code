@@ -3,6 +3,7 @@ package textutil
 import (
 	"context"
 	"errors"
+	"hash"
 	"strconv"
 	"strings"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil/sedscript"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -124,6 +126,15 @@ type sedRun struct {
 	stages  map[string]commandprogram.StagedOutput
 	// stdin carries mapped stdin through records sed prints unchanged.
 	stdin *commandprogram.InputProjection
+	// paths binds the files edited in place.
+	paths *projectpaths.ProgramPaths
+	// found is set once an edited file held what the script searched for;
+	// unmatched are those that did not. searched and written cover the current
+	// file and its output.
+	found     bool
+	searched  *sourceview.TextDigest
+	written   hash.Hash
+	unmatched []sourceview.Unmatched
 }
 
 func (r *sedRun) execute(script commandmode.SedSource) error {

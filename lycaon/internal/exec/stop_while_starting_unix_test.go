@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/osprocess"
@@ -20,33 +19,25 @@ import (
 // A command that is ended while its shell is starting the next program leaves none
 // of them, whether the engine ends it or the companion does once the engine is
 // gone. The moment is short: on macOS one signal to the group misses such a program
-// in about 7 of 1000 ends, so many commands are ended there.
+// in about 7 of 1000 ends, so many commands are ended there. The companion is told
+// of a command as the engine tells it: of its supervisor where it has one.
 func TestAStopEndsAProgramThatIsJustBeingStarted(t *testing.T) {
 	const workers, stops = 4, 300
-	for by, begin := range map[string]func(t *testing.T, script []string) (leader int, end func()){
-		"the engine": func(t *testing.T, script []string) (int, func()) {
-			cmd, cleanup, err := PrepareCommand(context.WithoutCancel(t.Context()), script[0], script[1:], ExecOpts{Launch: HostLaunch("exec test")})
-			testutil.FailErr(t, "prepare", err)
-			group, err := StartInOwnGroup(t.Context(), cmd)
-			testutil.FailErr(t, "start", err)
-			return cmd.Process.Pid, func() {
-				group.Stop()
-				_ = group.Wait() // the stopped shell's exit
-				cleanup()
-			}
+	for by, endWith := range map[string]func(t *testing.T, cmd *exec.Cmd, group *ProcessGroup){
+		"the engine": func(_ *testing.T, _ *exec.Cmd, group *ProcessGroup) {
+			group.Stop()
+			_ = group.Wait() // the stopped shell's exit
 		},
-		"the companion": func(t *testing.T, script []string) (int, func()) {
-			cmd := exec.Command(script[0], script[1:]...)
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-			testutil.FailErr(t, "start", cmd.Start())
+		"the companion": func(t *testing.T, cmd *exec.Cmd, _ *ProcessGroup) {
 			leader, ok := osprocess.IncarnationOf(cmd.Process.Pid)
 			if !ok {
-				t.Fatal("the shell has no identity")
+				t.Fatal("the command has no identity")
 			}
-			return leader.PID, func() {
-				reap(strings.NewReader(fmt.Sprintf("+g%d:%d\n", leader.PID, leader.Start)))
-				_ = cmd.Wait() // the killed shell's exit
+			kind := reaperGroup
+			if commandSupervisor(cmd) {
+				kind = reaperSupervisor
 			}
+			reap(strings.NewReader(fmt.Sprintf("+%c%d:%d\n", kind, leader.PID, leader.Start)))
 		},
 	} {
 		for worker := range workers {
@@ -55,15 +46,22 @@ func TestAStopEndsAProgramThatIsJustBeingStarted(t *testing.T) {
 				dir := t.TempDir()
 				for stop := range stops {
 					reported := filepath.Join(dir, strconv.Itoa(stop))
-					leader, end := begin(t, []string{"/bin/sh", "-c", `sleep 20 & echo $! > "$0"; sleep 20`, reported})
+					cmd, cleanup, err := PrepareCommand(context.WithoutCancel(t.Context()), "/bin/sh",
+						[]string{"-c", `sleep 20 & echo $! > "$0"; sleep 20`, reported}, ExecOpts{Launch: HostLaunch("exec test")})
+					testutil.FailErr(t, "prepare", err)
+					group, err := StartInOwnGroup(t.Context(), cmd)
+					testutil.FailErr(t, "start", err)
+					leader := cmd.Process.Pid
 					for {
 						if info, err := os.Stat(reported); err == nil && info.Size() > 0 {
 							break
 						}
 					}
-					end()
-					if left := groupMembers(t, leader); len(left) > 0 {
-						_ = syscall.Kill(-leader, syscall.SIGKILL)
+					endWith(t, cmd, group)
+					left := groupMembers(t, leader)
+					_ = group.Wait() // also ends what the companion left
+					cleanup()
+					if len(left) > 0 {
 						t.Fatalf("end %d left %q running", stop, left)
 					}
 				}

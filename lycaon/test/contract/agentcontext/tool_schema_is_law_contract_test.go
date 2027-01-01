@@ -39,7 +39,7 @@ func TestSchemaRejectsMissingRequiredFields(t *testing.T) {
 	}
 }
 
-func TestRetiredEditSchemaRejectCarriesCommandOperationCode(t *testing.T) {
+func TestOperationCalledAsAToolNamesTheCommandOperation(t *testing.T) {
 	root := contractcheck.RepoRoot(t)
 	schemas, err := toolschema.LoadSchemaDir(filepath.Join(root, "lycaon", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	contractcheck.FailErr(t, "LoadSchemaDir failed", err)
@@ -48,7 +48,7 @@ func TestRetiredEditSchemaRejectCarriesCommandOperationCode(t *testing.T) {
 
 	turn := tools.InvocationTurn{TurnToolPlan: toolsurface.Compile([]string{"command"}, nil)}
 	toolstest.OfferNative(t, &turn, "command")
-	_, err = exec.Invoke(t.Context(), "edit", map[string]any{"path": "source.py", "symbol": "entry"}, tools.ToolContext{
+	_, err = exec.Invoke(t.Context(), "delete", map[string]any{"path": "source.py"}, tools.ToolContext{
 		Identity: tools.InvocationIdentity{Agent: "implementer"}, Turn: turn,
 	})
 	assertStructuredRejectCode(t, err, "TOOL_COMMAND_OPERATION")

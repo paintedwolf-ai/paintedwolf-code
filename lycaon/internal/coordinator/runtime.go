@@ -415,7 +415,7 @@ func (r *Runtime) SetIncludeScanLegend(fn func() bool) {
 	r.Board().SetIncludeScanLegend(fn)
 }
 
-// SetActiveReservations wires handoff_reserve holds into pack board inject.
+// SetActiveReservations wires worker path holds into pack board inject.
 func (r *Runtime) SetActiveReservations(fn func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)) {
 	if r == nil {
 		return

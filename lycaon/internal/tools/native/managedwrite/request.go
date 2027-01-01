@@ -191,3 +191,19 @@ func InspectArgvSecrets(argv commandprogram.Fields) (complete, malformed bool) {
 	}
 	return complete, malformed
 }
+
+var requestParsers = map[string]func(commandprogram.BoundArgv, commandprogram.Fields) (*Request, error){
+	"sed": ParseSedRequest,
+	"yq":  ParseYqRequest,
+}
+
+// WritesReference reports whether a bound in-place form stores a managed
+// secret in its file.
+func WritesReference(bound commandprogram.BoundArgv, argv commandprogram.Fields) bool {
+	parse := requestParsers[bound.Command]
+	if complete, _ := InspectArgvSecrets(argv); !complete || parse == nil {
+		return false
+	}
+	_, err := parse(bound, argv)
+	return err == nil
+}

@@ -216,8 +216,10 @@ const (
 	// pickSeeds). Sized for a slow hosted model streaming a slim plan.
 	seedCallTimeoutSec = 60
 	// seedSlimRetryTimeoutSec bounds the slim seed retry for background hedge.
-	seedSlimRetryTimeoutSec   = 45
-	directDiscoverMaxParallel = 2
+	seedSlimRetryTimeoutSec = 45
+	// directDiscoverMaxParallel admits every search that one reply may run side
+	// by side.
+	directDiscoverMaxParallel = 4
 	// seedCallMaxTokens caps the seed completion used by warmSeed / pickSeeds.
 	seedCallMaxTokens = 1536
 	// streamParseStride throttles incremental parsing of the streaming seed

@@ -29,14 +29,3 @@ On `Code: WRITE_SCOPE_DENIED`, choose a path matching a glob above.
 {% if profile_has_write_tools and (profile_has_command or profile_can_request.command) %}
 {% include "partials/worker-write-leg-verify.md" %}
 {% endif %}
-
-{% if reject_codes %}
-### Pre-empt these tool rejections
-
-Avoid the wasted call — the rest arrive inline at reject time, keyed by `Code:`.
-
-| Code | Do this on the first call |
-|------|---------------------------|
-{% for row in reject_codes %}| `{{ row.code }}` | {{ row.branch_instruction }} |
-{% endfor %}
-{% endif %}

@@ -15,7 +15,7 @@ what: ask_user with 2–4 artifacts synthesizes A… options; caller must not pa
 cause: artifacts length is 2–4 with caller options or non-single_choice response_type.
 why: The host defines compare choice labels; Other+text is always available. Compare is always single_choice.
 fix: Omit options; pass 2–4 artifact UUIDs. Omit response_type or use single_choice.
-instead: Branch on Code ASK_USER_COMPARE_OPTIONS; omit options and pass artifacts only
+instead: Omit options and pass artifacts only
 x-paintedwolf-scenarios:
   - id: default
     vars:

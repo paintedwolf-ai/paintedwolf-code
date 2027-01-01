@@ -10,7 +10,6 @@ agents:
     must_substrings_rendered:
       - "plan"
       - "PLAN_MODE"
-      - "Assignment tools"
     delta:
       role_title: Plan Writer
       focus: "Author plan files; do not implement product code."
@@ -44,4 +43,4 @@ agents:
       focus: "Stress-test plans with alternative hypotheses."
       process:
         - "Propose at least one credible alternative reading."
-        - "Debate output does not satisfy closeout or inspector evidence."
+        - "Say what would have to be true for each reading to hold."

@@ -15,7 +15,7 @@ what: request_decision referenced an unavailable artifact.
 cause: The host could not resolve a usable artifact for this decision. A lookup failure does not prove the artifact never existed.
 why: The coordinator cannot review a missing artifact.
 fix: Check the artifact ID from an actual result in this session tree. Preserve the review requirement while the artifact or its storage is unavailable; do not substitute unrelated evidence.
-instead: Branch on Code REQUEST_DECISION_ARTIFACT_NOT_FOUND; pass an in-tree artifact UUID
+instead: Pass an in-tree artifact UUID
 x-paintedwolf-scenarios:
   - id: default
     vars:

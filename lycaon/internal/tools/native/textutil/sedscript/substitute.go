@@ -23,7 +23,7 @@ func (s *substitution) apply(m *Machine) error {
 	copied, from, count, previousEnd := 0, 0, 0, -1
 	replaced := false
 	for from <= len(space) {
-		match, err := regex.Find(m.ctx, space, from)
+		match, err := m.find(&s.seen, regex, space, from)
 		if err != nil {
 			return err
 		}

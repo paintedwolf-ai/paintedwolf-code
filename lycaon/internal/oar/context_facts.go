@@ -22,13 +22,13 @@ type InvocationFacts struct {
 	ToolIsPython                    bool
 	ToolIsProgram                   bool
 	ToolPayloadChunkable            bool
-	ToolIsHandoff                   bool
 	ToolChangesFiles                bool
 	CommandNotArgv                  bool
 	HTTPRequestWebPage              bool
 	HTTPRequestLoopbackOtherSession bool
 	GitChangeUnrecorded             bool
 	PythonOutsideAttempts           int64
+	PythonOutsideLooks              int64
 	PythonOutsideReadRoute          PythonOutsideReadRoute
 	compiledClasses                 toolcontract.InvocationClasses
 	compiledClassesTool             string
@@ -254,8 +254,8 @@ type SourceFacts struct {
 	WorktreeConflictPaths     []string
 	EditorConfigMismatch      bool
 	GitNoRepositoryOnWriteLeg bool
-	SourceAnalysisUnavailable bool
 	SyntaxCheckOverridden     bool
+	EditUnmatched             bool
 	ReproducedSourceLines     int64
 	ReproducedSourceFileLines int64
 	ReproducedSourcePath      string
@@ -296,7 +296,6 @@ type RejectionFacts struct {
 	BinaryDenied      bool
 	ModeDenied        bool
 	PathEscape        bool
-	BeyondEOF         bool
 	NotRunning        bool
 	Unsupported       bool
 	ResourceLimit     bool

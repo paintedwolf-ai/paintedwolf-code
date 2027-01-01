@@ -27,7 +27,6 @@ func TestMidTurnNoteNeighboursMatchStoredRowsProperty(t *testing.T) {
 		stored, publishedCarriers := generateMidTurnNoteWindow(rng, trial)
 		filtered := api.FilterPromptHistory(stored)
 		assembled, _ := promptassembly.Assemble(sess, stored, promptassembly.Config{
-			SurfaceID:        publishingSurface,
 			CompactionConfig: compaction.DefaultCompactionConfig(),
 		})
 

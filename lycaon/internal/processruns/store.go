@@ -70,8 +70,8 @@ func (s *Store) Background(ctx context.Context, run Run) error {
 		err := tx.QueryRowContext(ctx, `
 			UPDATE process_runs SET backgrounded = 1
 			WHERE handle = ? AND attempt = ? AND incarnation = ? AND backgrounded = 0
-			RETURNING session_id, backgrounded, ended_at, COALESCE(outcome, ''), COALESCE(sub_state, ''), COALESCE(reason, ''), COALESCE(refusals, 0)
-		`, run.Handle, run.Attempt, s.incarnation).Scan(&to.session, &to.backgrounded, &endedAt, &end.Outcome, &end.SubState, &end.Reason, &end.UnshownRefusals)
+			RETURNING session_id, backgrounded, ended_at, COALESCE(outcome, ''), COALESCE(sub_state, ''), COALESCE(reason, '')
+		`, run.Handle, run.Attempt, s.incarnation).Scan(&to.session, &to.backgrounded, &endedAt, &end.Outcome, &end.SubState, &end.Reason)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && end.Outcome == "") {
 			return nil
 		}

@@ -88,7 +88,6 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 			return err
 		},
 		ProgramReach:     m.Guards.ProgramTable,
-		HeldCalls:        m.Processes,
 		BlockPlane:       &toolfeedback.BlockPlane{Pipeline: m.Results.Policy.Pipeline, Renderer: m.Feedback.Renderer()},
 		BeforeToolRun:    m.Guards.BeforeTool,
 		AfterToolRun:     m.Results.AfterTool,
@@ -126,11 +125,11 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 		}
 		return m.History.ToolWire(ctx, sess, toolName, content, opts)
 	}
-	deps.ReloadHistory = func(ctx context.Context, sessionID string, sess *api.Session, surfaceID string) ([]api.Message, error) {
+	deps.ReloadHistory = func(ctx context.Context, sessionID string, sess *api.Session) ([]api.Message, error) {
 		if m == nil {
 			return nil, fmt.Errorf("session store not configured")
 		}
-		return m.History.Reload(ctx, sessionID, sess, surfaceID)
+		return m.History.Reload(ctx, sessionID, sess)
 	}
 
 	return deps

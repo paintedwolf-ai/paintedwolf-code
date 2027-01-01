@@ -50,12 +50,7 @@ func PrepareGitView(ctx context.Context, tc ToolContext, manager *privategit.Man
 		return GitView{}, nil, gitViewError("git_view_unavailable", privategit.ErrIdentityMismatch)
 	}
 	view := GitView{dir: dir, branch: tc.Source.WorkerBranchID, root: tc.Source.ActiveRootID}
-	return view, func() error {
-		if err := finish(); err != nil {
-			return gitViewError("git_view_sync_failed", err)
-		}
-		return nil
-	}, nil
+	return view, finish, nil
 }
 
 func gitViewError(reason string, cause error) error {

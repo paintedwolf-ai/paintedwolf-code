@@ -95,7 +95,13 @@ func runOARNextStepsMatrix(
 	if err := runScanRefusals(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
+	if err := runCommandEffectRefusals(ctx, s, harness, cells, sum); err != nil {
+		return err
+	}
 	if err := runFolderRefusals(ctx, s, harness, cells, sum); err != nil {
+		return err
+	}
+	if err := runPathRefusals(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
 	runPythonRoutingMatrix(cells, sum)
@@ -321,7 +327,6 @@ func buildOARBoundaryCells(s *Stock, existing []oarproducers.AuthCell) []oarprod
 	}
 
 	var extra []oarproducers.AuthCell
-	extra = append(extra, buildHeldControlsCell(s, base))
 	cmdMeta, _ := s.Schemas.ToolMeta("command")
 	cmdOnly := base
 	cmdOnly.Metas = []tools.ToolMeta{{Name: "command", Description: cmdMeta.Description, ArgsSchema: cmdMeta.ArgsSchema}}
@@ -459,43 +464,6 @@ func buildOARBoundaryCells(s *Stock, existing []oarproducers.AuthCell) []oarprod
 		})
 	}
 	return extra
-}
-
-func buildHeldControlsCell(s *Stock, base hoststate.TurnAuthority) oarproducers.AuthCell {
-	offered := []string{"command", "held_result", "held_stop"}
-	schemas := make(map[string]map[string]any, len(offered))
-	metas := make([]tools.ToolMeta, 0, len(offered))
-	for _, name := range offered {
-		meta, _ := s.Schemas.ToolMeta(name)
-		schemas[name] = meta.ArgsSchema
-		metas = append(metas, tools.ToolMeta{Name: name, Description: meta.Description, ArgsSchema: meta.ArgsSchema})
-	}
-	heldAuth := base
-	heldAuth.Metas = metas
-	heldAuth.Offered = offered
-	heldAuth.Plan = toolsurface.Compile(offered, nil)
-	heldAuth.Schemas = schemas
-	heldAuth.PostLoadSchemas = nil
-	heldAuth.Reach = toolreach.Freeze(offered, heldAuth.Plan).WithProgramTable(base.ProgramTable).WithSchemas(schemas)
-	if r, rErr := prompts.NewReader(prompts.HostFacts{
-		Profiles:  s.Profiles,
-		Schemas:   s.Schemas,
-		RootCount: 1,
-		HasGit:    true,
-	}, prompts.TurnProjection{
-		ProfileID:        prompts.CoordinatorProfileID,
-		Plan:             heldAuth.Plan,
-		Offered:          offered,
-		ProjectedSchemas: schemas,
-	}); rErr == nil {
-		heldAuth.Reader = r
-	}
-	heldAuth.Digest = "oar-held-controls"
-	return oarproducers.AuthCell{
-		Label: "boundary:held-controls", Role: "coordinator", SurfaceID: "implement_investigate",
-		ProfileID: prompts.CoordinatorProfileID, Mode: api.SessionModeAgent, Posture: api.SessionPostureBuild,
-		Auth: heldAuth, Reach: heldAuth.Reach, IsBoundary: true,
-	}
 }
 
 // LoadOARRuleForTest loads a single effective OAR rule by ID from stock.
@@ -687,7 +655,7 @@ func runBoundedWorkerRejectionMatrix(
 						"results_pending":     pending,
 						"direct_work_returns": dwr,
 					}
-					obs := harness.ObserveRejectedTool(ctx, cell, "edit", map[string]any{"path": "src/main.go"}, &toolrejection.ToolReject{
+					obs := harness.ObserveRejectedTool(ctx, cell, "write", map[string]any{"path": "src/main.go"}, &toolrejection.ToolReject{
 						Code: policycode.CoordinatorOrchestrateWriteDenied,
 						Data: data,
 					})
@@ -746,6 +714,10 @@ func runBoundedWorkerRejectionMatrix(
 			lbl := fmt.Sprintf("oar/OVERLAY_PROMOTE_SYNTAX_UNHEALTHY:unhealthy=%d:in_scope=%d (%s)", pair[0], pair[1], cell.Label)
 			checkRefusal(lbl, cell, obs, data)
 		}
+	}
+
+	if err := sweepUnmatchedEdits(ctx, harness, cells, checkRefusal); err != nil {
+		return err
 	}
 
 	// 3. OVERLAY_PROMOTE_CONFLICT with paths_omitted at 0, 1, and many, with and without paths that are one file.

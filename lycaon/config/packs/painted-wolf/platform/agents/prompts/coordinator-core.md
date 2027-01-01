@@ -4,7 +4,7 @@
 
 {% if execution_mode == "orchestrate" %}Direct the workers: resolve decisions, review results, and track remaining deliverables.{% elif execution_mode == "wrapup" %}Report the observed results and remaining limits from the available evidence.{% else %}Carry out the user's request and report what you observed.{% endif %}
 
-A scout is a read-only worker; a leg is one planned unit of worker work, which may take more than one attempt; an envelope is the result a worker returns; promotion merges a worker's result into the project.
+A leg is one planned unit of worker work, which may take more than one attempt; an envelope is the result a worker returns; promotion merges a worker's result into the project.
 
 {% include "partials/workspace-roots.md" %}
 {% if profile_has_command or profile_can_request.command %}{% include "partials/temporary-storage.md" %}{% endif %}{% include "partials/command-search.md" %}

@@ -44,32 +44,8 @@ func settleIndexRoot(t *testing.T, c *Catalog, projectID string, root Root) {
 	})
 }
 
-func settleSummaryRoot(t *testing.T, c *Catalog, projectID string, root Root, scope TreeScope) {
-	t.Helper()
-	reader, status, err := c.Trees.OpenSummary(t.Context(), projectID, root, scope, 5*time.Second)
-	testutil.FailErr(t, "open summary to settle", err)
-	if status.State != StateReady || reader == nil {
-		t.Fatalf("expected settled ready summary, got state=%q reader=%v", status.State, reader != nil)
-	}
-	testutil.FailErr(t, "close settled summary reader", reader.Close())
-	testutil.WaitFor(t, "summary background build idle", func() bool {
-		c.Trees.mu.Lock()
-		defer c.Trees.mu.Unlock()
-		for _, s := range c.Trees.trees {
-			core := s.core()
-			if core.projectID == projectID && core.root.Path == root.Path {
-				core.mu.Lock()
-				idle := !core.building
-				core.mu.Unlock()
-				return idle
-			}
-		}
-		return true
-	})
-}
-
 func TestTreeStoresAtomicPinAndDeferredRetirement(t *testing.T) {
-	t.Run("atomic_pin_blocks_capacity_eviction_for_index_and_summary", testTreeStoresAtomicPinBlocksEviction)
+	t.Run("atomic_pin_blocks_capacity_eviction", testTreeStoresAtomicPinBlocksEviction)
 	t.Run("over_limit_pinned_store_evicts_on_release_without_new_open", testTreeStoresOverLimitEvictsOnRelease)
 	t.Run("most_recently_used_store_not_evicted_when_other_stores_held", testTreeStoresMRUNotEvictedWhenOthersHeld)
 	t.Run("suspend_project_stores_retires_immediately_and_expires_pinned_readers", testTreeStoresSuspendRetiresImmediately)
@@ -109,32 +85,6 @@ func testTreeStoresAtomicPinBlocksEviction(t *testing.T) {
 	testutil.FailErr(t, "readTx index A under over-limit capacity", err)
 	_ = tx.Rollback()
 	_ = db.Close()
-
-	// Verify the same atomic pin guarantee for summaryStore.
-	cSum := New()
-	cSum.Trees.treeDir = t.TempDir()
-	cSum.Trees.limit = 1
-	t.Cleanup(func() { _ = cSum.Drain(context.Background()) })
-	scope := TreeScope{Key: "default"}
-	settleSummaryRoot(t, cSum, "pA", rootA, scope)
-
-	sumA, relSumA, err := cSum.Trees.acquireSummaryStore(t.Context(), "pA", rootA, scope)
-	testutil.FailErr(t, "acquire summary A", err)
-	defer relSumA()
-
-	_, relSumB, err := cSum.Trees.acquireSummaryStore(t.Context(), "pB", rootB, scope)
-	testutil.FailErr(t, "acquire summary B", err)
-	defer relSumB()
-
-	sumStatus, err := openStore(t.Context(), sumA, 0, cSum.Trees)
-	testutil.FailErr(t, "openStore summary A under over-limit capacity", err)
-	if sumStatus.State != StateReady {
-		t.Fatalf("summary A state = %q, want ready", sumStatus.State)
-	}
-	sdb, stx, _, err := sumA.readTx(t.Context(), sumStatus)
-	testutil.FailErr(t, "readTx summary A under over-limit capacity", err)
-	_ = stx.Rollback()
-	_ = sdb.Close()
 }
 
 func testTreeStoresOverLimitEvictsOnRelease(t *testing.T) {
@@ -456,26 +406,16 @@ func testTreeStoresUnconditionalRetirement(t *testing.T) {
 	// retired store fails fast with pagedview.ErrExpired (no blind retry).
 	rootC := setupSeededRoot(t, "c.txt")
 	settleIndexRoot(t, c, "pC", rootC)
-	settleSummaryRoot(t, c, "pC", rootC, TreeScope{Key: "default"})
 	sC, relC, err := c.Trees.acquireIndexStore(t.Context(), "pC", rootC)
 	testutil.FailErr(t, "acquire index C", err)
-	sumC, relSumC, err := c.Trees.acquireSummaryStore(t.Context(), "pC", rootC, TreeScope{Key: "default"})
-	testutil.FailErr(t, "acquire summary C", err)
 	testutil.FailErr(t, "Drain catalog while pinned", c.Drain(t.Context()))
 	relC()
-	relSumC()
 
 	sC.mu.Lock()
 	sC.retired = true
 	sC.mu.Unlock()
-	sumC.mu.Lock()
-	sumC.retired = true
-	sumC.mu.Unlock()
 	if _, _, err := c.Trees.acquireIndexStore(t.Context(), "pC", rootC); !errors.Is(err, pagedview.ErrExpired) {
 		t.Fatalf("acquireIndexStore on retired store = %v, want pagedview.ErrExpired", err)
-	}
-	if _, _, err := c.Trees.acquireSummaryStore(t.Context(), "pC", rootC, TreeScope{Key: "default"}); !errors.Is(err, pagedview.ErrExpired) {
-		t.Fatalf("acquireSummaryStore on retired store = %v, want pagedview.ErrExpired", err)
 	}
 	ioErr := errors.New("synthetic read error")
 	if got := (&storeCore{}).retiredReadErr(ioErr); !errors.Is(got, ioErr) {

@@ -47,11 +47,12 @@ func writeShellRefusal(w io.Writer, command, subject, code string, policyCopy ma
 }
 
 // writeUncodedFailure reports a failure that has no policy code. Whoever ended
-// ctx reports that, and a consumer that has read enough is no failure. A wait
-// that ran out inside a running program is one. A command told to be quiet
-// about its failure stays quiet.
+// ctx reports that, as does a producer that ended early, and a consumer that has
+// read enough is no failure. A wait that ran out inside a running program is one.
+// A command told to be quiet about its failure stays quiet.
 func writeUncodedFailure(ctx context.Context, w io.Writer, command, subject string, cause error) {
-	if w == nil || cause == nil || ctx.Err() != nil || errors.Is(cause, commandprogram.ErrConsumerClosed) {
+	if w == nil || cause == nil || ctx.Err() != nil ||
+		errors.Is(cause, commandprogram.ErrConsumerClosed) || errors.Is(cause, commandprogram.ErrStageIncomplete) {
 		return
 	}
 	if errornode.Direct[*commandprogram.QuietFailure](cause) != nil {

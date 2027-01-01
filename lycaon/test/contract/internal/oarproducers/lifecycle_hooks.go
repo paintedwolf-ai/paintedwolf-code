@@ -448,7 +448,7 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 			}
 		}
 		if hasCmd || cell.IsBoundary {
-			for _, code := range []policycode.Code{policycode.GitNoRepositoryOnWriteLeg, policycode.HttpRequestWebPage, policycode.SourceAnalysisUnavailable, policycode.GitChangeNotInHistory} {
+			for _, code := range []policycode.Code{policycode.GitNoRepositoryOnWriteLeg, policycode.HttpRequestWebPage, policycode.GitChangeNotInHistory} {
 				_ = h.takeAdvisories()
 				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "ls"}, "ok", 1, guidance.ToolResultFacts{
 					Codes: []policycode.Code{code}, Feedback: []api.ToolFeedback{{Code: code.String(), Details: map[string]any{"url": "https://example.com", "detail": "git commit"}}},
@@ -467,6 +467,7 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/doom_warn_handle", cell, slices.Contains(cell.Auth.Offered, "command_output"))
 			}
 		}
+		h.runUnmatchedEdits(cctx, sess, cell, &out)
 		if slices.Contains(cell.Auth.Offered, "python") || hasCmd || cell.IsBoundary {
 			_ = h.takeAdvisories()
 			outsideFacts := guidance.ToolResultFacts{}.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
@@ -475,6 +476,10 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 					Samples: []pythonruntime.OutsidePathSample{{
 						Path:   "/etc/hosts",
 						PathID: sha256.Sum256([]byte("/etc/hosts")),
+					}},
+					Looked: []pythonruntime.OutsidePathSample{{
+						Path:   "/opt/data.csv",
+						PathID: sha256.Sum256([]byte("/opt/data.csv")),
 					}},
 				},
 				FolderVars: []string{"repo"},

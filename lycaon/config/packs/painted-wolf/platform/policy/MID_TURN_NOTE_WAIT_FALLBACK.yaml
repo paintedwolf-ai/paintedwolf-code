@@ -13,7 +13,7 @@ what: 'The user has not received your latest text beside tool calls. The host no
 cause: '{% if paintedwolf.mid_turn_evidence_unreadable %}The host could not read the evidence for the text beside this `wait`. Nothing in it is at fault.{% else %}{% if paintedwolf.offenders_sample %}The text beside this `wait` holds something that could not be used: {{ paintedwolf.offenders_sample }}.{% else %}{% if paintedwolf.mid_turn_citations_required %}The text beside this `wait` cites nothing.{% else %}An earlier notice says why it was not published.{% endif %}{% endif %}{% endif %}'
 why: 'The host reports worker state it can read from dispatches and results, when it has any. It does not speak for your conclusions.'
 fix: 'When you resume, include the relevant explanation in your next cited update or your final reply.'
-instead: 'Branch on Code MID_TURN_NOTE_WAIT_FALLBACK; carry the explanation forward'
+instead: 'Carry the explanation forward'
 x-paintedwolf-scenarios:
   - id: default
     vars:

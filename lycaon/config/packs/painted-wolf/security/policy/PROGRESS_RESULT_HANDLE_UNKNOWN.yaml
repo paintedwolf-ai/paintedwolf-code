@@ -16,7 +16,7 @@ what: 'acknowledge_results named unknown or unsettled result handles: {{ painted
 cause: A handle in acknowledge_results does not belong to a settled worker round in this root session.
 why: Result acknowledgement records durable review of settled worker outputs in the current session.
 fix: '{{ paintedwolf.next_steps }} Pass only settled result_handle values listed in the current snapshot unaccounted_results or worker completion notices.'
-instead: Branch on Code; pass settled result_handle values from this session and retry update_progress
+instead: Pass settled result_handle values from this session and retry update_progress
 x-paintedwolf-scenarios:
   - id: default
     vars:

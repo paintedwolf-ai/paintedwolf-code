@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"go/format"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -171,7 +173,6 @@ func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]to
 		cfg.ValidateToolClasses,
 		cfg.ValidateBoundedInProcess,
 		cfg.ValidateChunkablePayload,
-		cfg.ValidateDetachAfterBudget,
 		cfg.ValidateSessionScope,
 		cfg.ValidateSocketArg,
 		cfg.ValidateCommandActivity,
@@ -181,7 +182,6 @@ func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]to
 		cfg.ValidatePaginatedArguments,
 		cfg.ValidateKeystrokeArg,
 		cfg.ValidateDisplayOnlyArgs,
-		cfg.ValidateRootlessCallArgs,
 		cfg.ValidateMultiRoot,
 	} {
 		if err := check(known); err != nil {
@@ -273,17 +273,9 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 	b.WriteString(rev)
 	b.WriteString(", Batch: ")
 	b.WriteString(batch)
-	if row.BatchOptInArg != "" {
-		b.WriteString(", BatchOptInArg: ")
-		b.WriteString(strconv.Quote(row.BatchOptInArg))
-	}
 	if row.BatchConcurrencyLimit > 0 {
 		b.WriteString(", BatchConcurrencyLimit: ")
 		b.WriteString(strconv.Itoa(row.BatchConcurrencyLimit))
-	}
-	if row.BatchSerialWhenArg != "" {
-		b.WriteString(", BatchSerialWhenArg: ")
-		b.WriteString(strconv.Quote(row.BatchSerialWhenArg))
 	}
 	b.WriteString(", Order: ")
 	b.WriteString(order)
@@ -299,9 +291,6 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 	}
 	if row.SurveyNeutral {
 		b.WriteString(", SurveyNeutral: true")
-	}
-	if row.DetachAfterBudget {
-		b.WriteString(", DetachAfterBudget: true")
 	}
 	if row.SessionScope != "" {
 		scope, err := sessionScopeConstant(row.SessionScope)
@@ -382,20 +371,9 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 	}
 	b.WriteString("}\n\n")
 	writeToolArgTable(&b, "compiledGrantIdentityNeutralArgs", cfg.GrantIdentityNeutralArgRows())
-	writeToolArgTable(&b, "compiledRootlessCallArgs", cfg.RootlessCallArgRows())
-	b.WriteString("var compiledResourceImplied = map[string][]string{\n")
-	for _, fact := range cfg.ResourceImpliedFacts() {
-		b.WriteString("\t")
-		b.WriteString(strconv.Quote(fact))
-		b.WriteString(": {\n")
-		for _, tool := range cfg.ResourceImpliedTools(fact) {
-			b.WriteString("\t\t")
-			b.WriteString(strconv.Quote(tool))
-			b.WriteString(",\n")
-		}
-		b.WriteString("\t},\n")
-	}
-	b.WriteString("}\n\n")
+	writeResourceTools(&b, "compiledResourceImplied", cfg.ResourceImpliedFacts(), cfg.ResourceImpliedTools)
+	writeResourceTools(&b, "compiledResourceLaunchers", cfg.ResourceImpliedFacts(), cfg.ResourceLaunchers)
+	fmt.Fprintf(&b, "var compiledWorkerControls = %#v\n\n", cfg.WorkerControls)
 	b.WriteString("// Content mutations include host-produced tools without contract rows.\n")
 	b.WriteString("var compiledMutatesContent = map[string]struct{}{\n")
 	for _, tool := range cfg.ContentMutatingTools() {
@@ -440,6 +418,12 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 	}
 	b.WriteString("}\n\n")
 	renderRetirements(&b, retirements)
+	b.WriteString("\n// Command operations nothing can run any more.\n")
+	b.WriteString("var compiledRetiredOperations = map[string]bool{\n")
+	for _, operation := range slices.Sorted(maps.Keys(cfg.CommandActivity.Retired.Operations)) {
+		b.WriteString("\t" + strconv.Quote(operation) + ": true,\n")
+	}
+	b.WriteString("}\n")
 	return b.Bytes(), nil
 }
 
@@ -526,8 +510,6 @@ func turnOrderConstant(value string) (string, error) {
 	switch value {
 	case "", nativemanifest.TurnOrderNormal:
 		return "TurnOrderNormal", nil
-	case nativemanifest.TurnOrderLate:
-		return "TurnOrderLate", nil
 	case nativemanifest.TurnOrderTerminal:
 		return "TurnOrderTerminal", nil
 	default:
@@ -541,8 +523,6 @@ func batchConstant(value string) (string, error) {
 		return "BatchSerial", nil
 	case nativemanifest.BatchShared:
 		return "BatchShared", nil
-	case nativemanifest.BatchSameTool:
-		return "BatchSameTool", nil
 	default:
 		return "", fmt.Errorf("unknown batch %q", value)
 	}
@@ -627,6 +607,18 @@ func writeToolArgTable(b *bytes.Buffer, name string, rows []nativemanifest.ToolA
 			b.WriteString("\t\t")
 			b.WriteString(strconv.Quote(arg))
 			b.WriteString(",\n")
+		}
+		b.WriteString("\t},\n")
+	}
+	b.WriteString("}\n\n")
+}
+
+func writeResourceTools(b *bytes.Buffer, table string, facts []string, tools func(fact string) []string) {
+	b.WriteString("var " + table + " = map[string][]string{\n")
+	for _, fact := range facts {
+		b.WriteString("\t" + strconv.Quote(fact) + ": {\n")
+		for _, tool := range tools(fact) {
+			b.WriteString("\t\t" + strconv.Quote(tool) + ",\n")
 		}
 		b.WriteString("\t},\n")
 	}

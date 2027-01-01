@@ -383,7 +383,7 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 	}
 	l.observeBatchCompletionCue(sess, sessionID, st, st.history, batchResult)
 	settleRetained(st.history, assistantMsg.ID)
-	out, err = l.endOrContinueAfterBatch(ctx, sess, sessionID, surfaceID, st, assistantMsg, completion, batchResult)
+	out, err = l.endOrContinueAfterBatch(ctx, sess, sessionID, st, assistantMsg, completion, batchResult)
 	if repairs {
 		return l.settleRepairBesideTools(ctx, sess, sessionID, surfaceID, st, assistantMsg, lastTurn, out, err)
 	}
@@ -394,7 +394,7 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 func (l *PromptLoop) endOrContinueAfterBatch(
 	ctx context.Context,
 	sess *api.Session,
-	sessionID, surfaceID string,
+	sessionID string,
 	st *promptLoopTurnState,
 	assistantMsg api.Message,
 	completion *modelcall.Completion,
@@ -434,7 +434,7 @@ func (l *PromptLoop) endOrContinueAfterBatch(
 		return out, nil
 	}
 	var err error
-	st.history, err = l.Tools.reloadHistoryAfterToolCompaction(ctx, sessionID, sess, surfaceID, st.history, st)
+	st.history, err = l.Tools.reloadHistoryAfterToolCompaction(ctx, sessionID, sess, st.history, st)
 	if err != nil {
 		return out, err
 	}

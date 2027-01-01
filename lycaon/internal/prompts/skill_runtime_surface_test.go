@@ -89,7 +89,7 @@ func TestPromptSurfaceRespectsClosedRuntimePlan(t *testing.T) {
 	})
 	testutil.FailErr(t, "closed runtime surface", err)
 	vars := reader.Facts()
-	if len(reader.Offered()) != 0 || vars["more_tools_loadable"] != false {
+	if len(reader.Offered()) != 0 || len(reader.Requestable()) != 0 {
 		t.Fatalf("closed plan widened: %v", vars)
 	}
 }

@@ -30,6 +30,11 @@ type wrapper struct {
 	WordsFlags []string `yaml:"words_flags"`
 	// NoCommandFlags have the wrapper start nothing that its words name.
 	NoCommandFlags []string `yaml:"no_command_flags"`
+	// EncodedFlags take a shell's text in base64 of UTF-16.
+	EncodedFlags []string `yaml:"encoded_flags"`
+	// Switches are a shell's other options. With one it does not declare, what the
+	// shell runs is not known.
+	Switches []string `yaml:"switches"`
 	// Assignments is whether NAME=VALUE words come before the command.
 	Assignments bool `yaml:"assignments"`
 	// Operands is how many words of its own the wrapper takes before the command.
@@ -138,10 +143,9 @@ func loadCatalog() (*catalog, error) {
 	for i := range parsed.Wrappers {
 		w := parsed.Wrappers[i]
 		w.Executable = strings.TrimSpace(w.Executable)
-		w.CommandFlags = trimmedStrings(w.CommandFlags)
-		w.ValueFlags = trimmedStrings(w.ValueFlags)
-		w.WordsFlags = trimmedStrings(w.WordsFlags)
-		w.NoCommandFlags = trimmedStrings(w.NoCommandFlags)
+		for _, flags := range []*[]string{&w.CommandFlags, &w.ValueFlags, &w.WordsFlags, &w.NoCommandFlags, &w.EncodedFlags, &w.Switches} {
+			*flags = flagSpellings(trimmedStrings(*flags))
+		}
 		if w.Executable == "" || !validWrapperMode(w.Mode) {
 			return nil, fmt.Errorf("package execution catalog: wrapper %d is incomplete", i)
 		}
@@ -169,23 +173,51 @@ func WrapperValueFlags() (map[string][]string, error) {
 var bundledCatalog = sync.OnceValues(loadCatalog)
 
 // StartedPrograms are the programs that stage's words have it start, as env,
-// timeout and a shell do; none for any other program. A Python module is no
-// program, whatever its name.
-func StartedPrograms(stage exec.Stage) []exec.Stage {
+// timeout and a shell do; none for any other program. A Python module counts as a
+// program only where the catalog knows it as one, as pip. unread says that stage
+// starts a command which its words do not name.
+func StartedPrograms(stage exec.Stage) (started []exec.Stage, unread bool) {
 	cat, err := bundledCatalog()
 	if err != nil {
-		return nil
+		return nil, true
 	}
-	w := cat.wrappers[filepath.Base(stage.Name)]
+	w := cat.wrapper(filepath.Base(stage.Name))
+	started, unread = w.started(stage.Args)
 	if w.Mode == wrapperModule {
-		return nil
+		started = slices.DeleteFunc(started, func(module exec.Stage) bool { return len(cat.byExecutable[module.Name]) == 0 })
 	}
-	return w.started(stage.Args)
+	return started, unread
+}
+
+// wrapper is the entry for a program, whose name can end in its version.
+func (c *catalog) wrapper(executable string) wrapper {
+	if w, ok := c.wrappers[executable]; ok {
+		return w
+	}
+	return c.wrappers[strings.TrimRight(executable, "0123456789.")]
+}
+
+// flagSpellings are every way to write each flag: "-c[ommand]" stands for "-c",
+// "-co" and so on.
+func flagSpellings(flags []string) []string {
+	var out []string
+	for _, flag := range flags {
+		least, rest, shortened := strings.Cut(flag, "[")
+		out = append(out, least)
+		if !shortened {
+			continue
+		}
+		rest = strings.TrimSuffix(rest, "]")
+		for i := range rest {
+			out = append(out, least+rest[:i+1])
+		}
+	}
+	return out
 }
 
 func validWrapperMode(mode string) bool {
 	switch mode {
-	case wrapperCommand, wrapperModule, wrapperShell, wrapperPOSIXShell, wrapperExpression:
+	case wrapperCommand, wrapperModule, wrapperShell, wrapperPOSIXShell, wrapperExpression, wrapperWritten:
 		return true
 	default:
 		return false
@@ -230,7 +262,8 @@ func (c *catalog) classifyStages(stages []exec.Stage, depth int) []classified {
 		if matched {
 			continue
 		}
-		matches = append(matches, c.classifyStages(c.wrappers[executable].started(stage.Args), depth+1)...)
+		started, _ := c.wrapper(executable).started(stage.Args)
+		matches = append(matches, c.classifyStages(started, depth+1)...)
 	}
 	return matches
 }

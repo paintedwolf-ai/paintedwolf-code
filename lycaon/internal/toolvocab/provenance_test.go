@@ -180,7 +180,7 @@ func TestBundledCopyNamesAToolOnlyAsSubjectMentionOrCheckedStep(t *testing.T) {
 func TestProfileDenyMayNameANativeOperation(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, readOnlyProfiles(), toolvocab.Provenance{})
 	testutil.FailErr(t, "create catalog", err)
-	valid := []sandbox.ToolProfile{{ID: "reader", DenyTools: []string{"write", "git_*"}}}
+	valid := []sandbox.ToolProfile{{ID: "reader", DenyTools: []string{"write", "git_*", "code_*"}}}
 	if err := toolvocab.ValidateProfiles(catalog, valid); err != nil {
 		t.Fatalf("operation deny refused: %v", err)
 	}

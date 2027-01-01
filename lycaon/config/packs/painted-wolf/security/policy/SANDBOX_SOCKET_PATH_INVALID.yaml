@@ -14,7 +14,6 @@ what: 'The requested socket (`capability_request.socket_paths` or a tool''s sock
 cause: 'The structured path failed validation: {{ paintedwolf.rejection_reason }}.'
 why: AF_UNIX grants must name exact absolute paths the host can validate before any process starts.
 fix: Use nonempty valid UTF-8 absolute paths without NUL, naming the intended service sockets. Correct the reported input and retain the requested service scope; do not infer socket paths by parsing stderr.
-instead: Branch on Code; correct structured args — never parse stderr
 x-paintedwolf-scenarios:
   - id: command_socket_path_invalid
     vars: {}

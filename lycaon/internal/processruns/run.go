@@ -86,19 +86,18 @@ type End struct {
 	// Signal names the signal that ended the process.
 	Signal string
 	// Refusals is nil when reports of them were lost.
-	Refusals        *int
-	UnshownRefusals int
+	Refusals *int
 	// Returned marks a run whose starting call returned its end.
 	Returned bool
 	At       time.Time
 }
 
+// owed reports whether the session has yet to learn of the end. An agent that
+// stopped its command has nothing to learn, whatever the sandbox had refused it.
 func (e End) owed() bool {
 	switch {
-	case e.Returned, e.SubState == SubStateUnavailable, e.Reason == ReasonSessionEnded:
+	case e.Returned, e.SubState == SubStateUnavailable, e.Reason == ReasonSessionEnded, e.Reason == ReasonStoppedByAgent:
 		return false
-	case e.Reason == ReasonStoppedByAgent:
-		return e.UnshownRefusals > 0
 	}
 	return true
 }

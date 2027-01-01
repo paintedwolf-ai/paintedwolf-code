@@ -11,9 +11,10 @@ import (
 )
 
 // Grants and denies of retired tools are refused with the recorded successor;
-// live tools, command operations and patterns are not retired uses.
+// live tools, command operations, patterns and denials of a retired operation
+// are not.
 func TestRetiredNamesRefusesProfileReferences(t *testing.T) {
-	live := []sandbox.ToolProfile{{ID: "live", Tools: map[string]bool{"command": true, "state_start": true}, DenyTools: []string{"state_*", "git_commit", "read"}}}
+	live := []sandbox.ToolProfile{{ID: "live", Tools: map[string]bool{"command": true, "state_start": true}, DenyTools: []string{"state_*", "git_commit", "read", "code_rewrite"}}}
 	if err := toolvocab.RetiredNames(live, nil, nil); err != nil {
 		t.Fatalf("live names refused: %v", err)
 	}

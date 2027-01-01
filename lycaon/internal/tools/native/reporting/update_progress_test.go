@@ -134,13 +134,9 @@ func TestUpdateProgress_unchangedUpdateNoops(t *testing.T) {
 		Identity: tools.InvocationIdentity{SessionID: "sess-1", RootSessionID: "sess-1"},
 	})
 	testutil.FailErr(t, "update_progress noop replay", err)
-	var result struct {
-		Status          string `json:"status"`
-		DocumentChanged bool   `json:"document_changed"`
-		StateChanged    bool   `json:"state_changed"`
-	}
+	var result progress.UpdateReceipt
 	testutil.FailErr(t, "decode replay result", json.Unmarshal([]byte(second), &result))
-	if result.Status != "unchanged" || result.DocumentChanged || result.StateChanged {
+	if result.Status != "unchanged" || len(result.ChangedRows) != 0 || len(result.OpenRows) != 1 {
 		t.Fatalf("replay must retain its no-op outcome: %+v", result)
 	}
 	if writes != 1 {
@@ -221,14 +217,10 @@ func TestProgressHandlerPublishesAdvancementFromTheCommittedResult(t *testing.T)
 			Effects:  tools.InvocationEffects{Out: out},
 		})
 		testutil.FailErr(t, "publish checklist", err)
-		var result struct {
-			StateChanged        bool     `json:"state_changed"`
-			AcknowledgedResults []string `json:"acknowledged_results"`
-		}
-		testutil.FailErr(t, "decode display for comparison", json.Unmarshal([]byte(body), &result))
-		wantAdvanced := result.StateChanged || len(result.AcknowledgedResults) > 0
-		if out.Facts.WorkflowAdvanced == nil || *out.Facts.WorkflowAdvanced != tc.advanced || wantAdvanced != tc.advanced {
-			t.Fatalf("typed/display result mismatch: %+v / %s", out.Facts, body)
+		var result progress.UpdateReceipt
+		testutil.FailErr(t, "decode receipt", json.Unmarshal([]byte(body), &result))
+		if out.Facts.WorkflowAdvanced == nil || *out.Facts.WorkflowAdvanced != tc.advanced || (len(result.OpenRows) == 0) != tc.advanced {
+			t.Fatalf("advancement = %+v, receipt = %s, want advanced %v", out.Facts, body, tc.advanced)
 		}
 	}
 }

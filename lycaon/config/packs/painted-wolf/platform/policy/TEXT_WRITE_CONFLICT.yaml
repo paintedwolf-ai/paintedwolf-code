@@ -13,10 +13,10 @@ what: '{% if paintedwolf.text_base_changed %}{{ paintedwolf.path }} no longer ma
 cause: '{% if paintedwolf.text_base_changed %}The expected absent path now exists, or the current bytes differ from the opened snapshot.{% else %}The current source could not be read and validated as a regular bounded file; this alone does not prove its contents changed.{% endif %}'
 why: Writing now could erase a concurrent human, editor, agent, or filesystem change.
 fix: Preserve the current file. Re-read and recompute the intended edit once the base is readable and valid; do not overwrite unseen state or replay against stale bytes.
-instead: Branch on Code; re-read before producing another mutation
+instead: Re-read before producing another mutation
 x-paintedwolf-scenarios:
   - id: default
     vars:
       path: src/main.go
       profile: implement
-      tool: edit
+      tool: write
