@@ -56,7 +56,7 @@ type PlannedChange struct {
 	MergedBytes  []byte                  `json:"merged_bytes,omitempty"`
 	MergedSHA256 string                  `json:"merged_sha256,omitempty"`
 	// Source holds the content when it is neither in memory nor in the checkpoint's store.
-	Source            *ContentSource           `json:"-"`
+	Source            ContentSource            `json:"-"`
 	LinkTarget        string                   `json:"link_target,omitempty"`
 	HardLinkGroup     string                   `json:"hard_link_group,omitempty"`
 	HardLinkSource    *layeredfs.QualifiedPath `json:"hard_link_source,omitempty"`

@@ -58,7 +58,7 @@ func observePromoteFile(root, abs string) (promotePrimarySnapshot, error) {
 	if err != nil {
 		return promotePrimarySnapshot{}, err
 	}
-	content, size, err := checkpoint.ReadContent(file, info.Size(), checkpoint.ContentSource{Root: root, Rel: rel})
+	content, size, err := checkpoint.ReadContent(file, info.Size(), checkpoint.FileContent(root, rel))
 	if err != nil {
 		return promotePrimarySnapshot{}, err
 	}

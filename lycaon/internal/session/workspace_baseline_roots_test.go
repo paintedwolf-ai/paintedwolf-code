@@ -5,6 +5,7 @@ package session
 // manifest format.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -283,6 +285,8 @@ func TestWorkerResultPublishedContentReadsEffectiveEndState(t *testing.T) {
 	testutil.FailErr(t, "replace item with symlink", os.Symlink("target", filepath.Join(branch, "item")))
 	writeFile("keep.txt", "after")
 	writeFile("added.txt", "added")
+	film := strings.Repeat("\x00film", checkpoint.MaxMergeBytes/4)
+	writeFile("film.bin", film)
 
 	capture, err := store.CaptureOverlay(ctx, "worker", baselinePath, roots, branch)
 	testutil.FailErr(t, "capture overlay", err)
@@ -316,6 +320,18 @@ func TestWorkerResultPublishedContentReadsEffectiveEndState(t *testing.T) {
 		if !present || string(content.Body) != want {
 			t.Fatalf("PublishedContent(%q): got (%q, %v), want (%q, true)", rel, content.Body, present, want)
 		}
+	}
+
+	// A large file is named by its digest, and its source still has every byte.
+	large, present, err := result.PublishedContent(ctx, "root", "film.bin")
+	testutil.FailErr(t, "published large file", err)
+	if !present || !large.Large || large.Body != nil {
+		t.Fatalf("large file: present %v, large %v, %d bytes held", present, large.Large, len(large.Body))
+	}
+	var copied bytes.Buffer
+	testutil.FailErr(t, "copy large file", large.Source(&copied))
+	if copied.String() != film {
+		t.Fatalf("large file: copied %d other bytes", copied.Len())
 	}
 
 	// Non-regular replacement entry returns an error.

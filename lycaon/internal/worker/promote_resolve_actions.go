@@ -219,19 +219,36 @@ func resolvedPrimaryBytes(project checkpoint.Content, originalExists bool, path 
 	if strings.TrimSpace(res.Content) == "" {
 		return nil, fmt.Errorf("keep_both for %q needs merged content or hunks; choose keep_theirs, keep_ours, or drop for an overlapping edit", path)
 	}
-	original, err := project.Read()
-	if err != nil {
-		return nil, err
-	}
-	encoding := textfile.UTF8
+	encoding, limits := textfile.UTF8, resolvedTextLimits(project.Body)
 	if originalExists {
-		doc, _, err := textfile.Open(original, resolvedTextLimits(original))
-		if err != nil {
+		var err error
+		if encoding, err = contentEncoding(project, limits); err != nil {
 			return nil, err
 		}
-		encoding = doc.Encoding()
 	}
-	return textfile.EncodeBounded(res.Content, encoding, resolvedTextLimits(original))
+	return textfile.EncodeBounded(res.Content, encoding, limits)
+}
+
+// contentEncoding judges a large file by how it starts.
+func contentEncoding(content checkpoint.Content, limits textfile.Limits) (string, error) {
+	body := content.Body
+	if content.Large {
+		var start fileStart
+		if err := content.Source(&start); err != nil {
+			return "", err
+		}
+		body, limits = textfile.TrimIncompleteTail(start.body), resolvedTextLimits(start.body)
+	}
+	doc, _, err := textfile.Open(body, limits)
+	return doc.Encoding(), err
+}
+
+// fileStart keeps the start of what is written to it.
+type fileStart struct{ body []byte }
+
+func (s *fileStart) Write(raw []byte) (int, error) {
+	s.body = append(s.body, raw[:min(len(raw), promoteConflictMaxFileBytes-len(s.body))]...)
+	return len(raw), nil
 }
 
 func resolveHunkBytes(
@@ -250,13 +267,11 @@ func resolveHunkBytes(
 	if store != nil && hasShown && !shown.matches(project, live) {
 		return nil, errHunkConflictReopen
 	}
-	if !originalExists {
+	// A file this large was never shown in sections.
+	if !originalExists || project.content.Large {
 		return nil, errHunkConflictReopen
 	}
-	original, err := project.content.Read()
-	if err != nil {
-		return nil, err
-	}
+	original := project.content.Body
 	doc, _, err := textfile.Open(original, resolvedTextLimits(original))
 	if err != nil {
 		if hasShown {
@@ -273,16 +288,13 @@ func resolveHunkBytes(
 	}
 	var baseText, workerText string
 	if store == nil {
-		if live == nil || !live.worker.exists {
+		if live == nil || !live.worker.exists || live.worker.content.Large {
 			return nil, errHunkConflictReopen
 		}
 		if baseline == nil {
 			return nil, fmt.Errorf("hunk resolution for %q requires a workspace baseline", path)
 		}
-		wRaw, err := live.worker.content.Read()
-		if err != nil {
-			return nil, err
-		}
+		wRaw := live.worker.content.Body
 		wDoc, _, err := textfile.Open(wRaw, resolvedTextLimits(wRaw))
 		if err != nil || (len(original) > 0 && wDoc.Encoding() != doc.Encoding()) {
 			return nil, errHunkConflictReopen
@@ -296,7 +308,10 @@ func resolveHunkBytes(
 		if entry.Deleted || entry.DirectoryReplaced || entry.Kind != layeredfs.EntryRegular || entry.Final.SHA256 == "" || len(entry.CandidateBases) != 0 {
 			return nil, errHunkConflictReopen
 		}
-		wRaw, err := store.ReadBlob(entry.Final.SHA256)
+		wRaw, err := store.ReadBlobLimited(entry.Final.SHA256, checkpoint.MaxMergeBytes)
+		if errors.Is(err, textfile.ErrRawTooLarge) {
+			return nil, errHunkConflictReopen
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -309,7 +324,10 @@ func resolveHunkBytes(
 		case entry.Base.Kind == layeredfs.EntryAbsent:
 			baseText = ""
 		case entry.Base.Kind == layeredfs.EntryRegular && entry.Base.SHA256 != "":
-			bRaw, err := store.ReadBlob(entry.Base.SHA256)
+			bRaw, err := store.ReadBlobLimited(entry.Base.SHA256, checkpoint.MaxMergeBytes)
+			if errors.Is(err, textfile.ErrRawTooLarge) {
+				return nil, errHunkConflictReopen
+			}
 			if err != nil {
 				return nil, err
 			}

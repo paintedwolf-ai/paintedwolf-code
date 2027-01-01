@@ -77,7 +77,7 @@ func TestContentThatChangedAfterPlanningDoesNotLand(t *testing.T) {
 	testutil.FailErr(t, "seed project", os.WriteFile(target, []byte("project"), 0o640))
 	body := largeBody(t)
 	testutil.FailErr(t, "seed worker", os.WriteFile(source, body, 0o640))
-	content, _, err := ReadContent(bytes.NewReader(body), int64(len(body)), ContentSource{Root: worker, Rel: "film.bin"})
+	content, _, err := ReadContent(bytes.NewReader(body), int64(len(body)), FileContent(worker, "film.bin"))
 	testutil.FailErr(t, "read content", err)
 	change := PlannedChange{Path: inPrimary("film.bin"), Action: ActionWriteRegular, Mode: 0o640}
 	change.SetContent(content)

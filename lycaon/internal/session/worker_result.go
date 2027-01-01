@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"sync"
 
@@ -186,8 +187,14 @@ func (r *WorkerResult) PublishedContent(ctx context.Context, rootID, rel string)
 	if change.Final.Opaque || change.Final.SHA256 == "" {
 		return checkpoint.Content{}, false, fmt.Errorf("no captured regular file for %q", rel)
 	}
+	blobs := workspacebaseline.ContentStore(r.task.WorkspaceBaselinePath)
+	if change.Final.Size > checkpoint.MaxMergeBytes {
+		return checkpoint.Content{SHA256: change.Final.SHA256, Large: true, Source: func(to io.Writer) error {
+			return blobs.CopySHA(context.WithoutCancel(ctx), change.Final.SHA256, to)
+		}}, true, nil
+	}
 	var content bytes.Buffer
-	if err := workspacebaseline.ContentStore(r.task.WorkspaceBaselinePath).CopySHA(ctx, change.Final.SHA256, &content); err != nil {
+	if err := blobs.CopySHA(ctx, change.Final.SHA256, &content); err != nil {
 		return checkpoint.Content{}, false, err
 	}
 	return checkpoint.HeldContent(content.Bytes()), true, nil

@@ -1,13 +1,12 @@
 package checkpoint
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
-	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/sourceblob"
@@ -18,20 +17,25 @@ import (
 // whole.
 const MaxMergeBytes = 16 << 20
 
-// ContentSource is a file below a folder that no link may lead out of.
-type ContentSource struct{ Root, Rel string }
+// ContentSource writes out the whole content from where it is kept.
+type ContentSource func(to io.Writer) error
 
-func (s ContentSource) open() (io.ReadCloser, error) {
-	root, err := fseffect.OpenReadRoot(s.Root)
-	if err != nil {
-		return nil, err
+// FileContent reads a file below a folder that no link may lead out of.
+func FileContent(folder, rel string) ContentSource {
+	return func(to io.Writer) error {
+		root, err := fseffect.OpenReadRoot(folder)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = root.Close() }()
+		file, _, err := root.OpenCanonicalFile(rel)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = file.Close() }()
+		_, err = io.Copy(to, file)
+		return err
 	}
-	defer func() { _ = root.Close() }()
-	file, _, err := root.OpenCanonicalFile(s.Rel)
-	if err != nil {
-		return nil, err
-	}
-	return file, nil
 }
 
 // Content is what a file holds. The body of a large file stays at its source.
@@ -39,7 +43,7 @@ type Content struct {
 	Body   []byte
 	SHA256 string
 	Large  bool
-	Source *ContentSource
+	Source ContentSource
 }
 
 // HeldContent is content that is in memory.
@@ -54,28 +58,11 @@ func ReadContent(from io.Reader, size int64, source ContentSource) (Content, int
 		return HeldContent(body), int64(len(body)), err
 	}
 	sha, read, err := hashCopy(io.Discard, from)
-	return Content{SHA256: sha, Large: true, Source: &source}, read, err
+	return Content{SHA256: sha, Large: true, Source: source}, read, err
 }
 
 // Empty reports that the file has no bytes.
 func (c Content) Empty() bool { return !c.Large && len(c.Body) == 0 }
-
-// Read returns the whole body, whatever its size.
-func (c Content) Read() ([]byte, error) {
-	if !c.Large {
-		return c.Body, nil
-	}
-	from, err := c.Source.open()
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = from.Close() }()
-	body, err := io.ReadAll(from)
-	if err == nil && sha256Hex(body) != c.SHA256 {
-		err = fmt.Errorf("%w: %s changed", ErrCorruptBlob, c.Source.Rel)
-	}
-	return body, err
-}
 
 // SetContent makes the change write this content.
 func (ch *PlannedChange) SetContent(content Content) {
@@ -89,41 +76,60 @@ func (ch *PlannedChange) SetContent(content Content) {
 func (s *Store) Content(sha string, limit int64) (Content, error) {
 	body, err := s.ReadBlobLimited(sha, limit)
 	if errors.Is(err, textfile.ErrRawTooLarge) {
-		dir, name := filepath.Split(s.BlobPath(sha))
-		return Content{SHA256: sha, Large: true, Source: &ContentSource{Root: dir, Rel: name}}, nil
+		return Content{SHA256: sha, Large: true, Source: s.blobContent(sha)}, nil
 	}
 	return Content{Body: body, SHA256: sha}, err
 }
 
-func (tree *promotionTargets) openContent(ch PlannedChange) (io.ReadCloser, error) {
-	switch {
-	case ch.MergedBytes != nil || ch.MergedSHA256 == "":
-		return io.NopCloser(bytes.NewReader(ch.MergedBytes)), nil
-	case ch.Source != nil:
-		return ch.Source.open()
-	default:
-		return tree.store.openBlob(ch.MergedSHA256)
+func (s *Store) blobContent(sha string) ContentSource {
+	return func(to io.Writer) error {
+		blob, err := s.openBlob(sha)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = blob.Close() }()
+		_, err = io.Copy(to, blob)
+		return err
 	}
 }
 
 // copyContent writes a change's content and refuses bytes that are not the planned ones.
 func (tree *promotionTargets) copyContent(to io.Writer, ch PlannedChange) (string, int64, error) {
-	from, err := tree.openContent(ch)
-	if err != nil {
+	source := ch.Source
+	switch {
+	case ch.MergedBytes != nil || ch.MergedSHA256 == "":
+		source = func(to io.Writer) error { _, err := to.Write(ch.MergedBytes); return err }
+	case source == nil:
+		source = tree.store.blobContent(ch.MergedSHA256)
+	}
+	copied := digestWriter{to: to, hash: sha256.New()}
+	if err := source(&copied); err != nil {
 		return "", 0, err
 	}
-	defer func() { _ = from.Close() }()
-	sha, size, err := hashCopy(to, from)
-	if err == nil && ch.MergedSHA256 != "" && sha != ch.MergedSHA256 {
-		err = fmt.Errorf("%w: planned content of %s changed", ErrCorruptBlob, pathKey(ch.Path))
+	sha := hex.EncodeToString(copied.hash.Sum(nil))
+	if ch.MergedSHA256 != "" && sha != ch.MergedSHA256 {
+		return sha, copied.size, fmt.Errorf("%w: planned content of %s changed", ErrCorruptBlob, pathKey(ch.Path))
 	}
-	return sha, size, err
+	return sha, copied.size, nil
+}
+
+type digestWriter struct {
+	to   io.Writer
+	hash hash.Hash
+	size int64
+}
+
+func (w *digestWriter) Write(raw []byte) (int, error) {
+	n, err := w.to.Write(raw)
+	_, _ = w.hash.Write(raw[:n])
+	w.size += int64(n)
+	return n, err
 }
 
 func hashCopy(to io.Writer, from io.Reader) (string, int64, error) {
-	hash := sha256.New()
-	size, err := io.Copy(io.MultiWriter(hash, to), from)
-	return hex.EncodeToString(hash.Sum(nil)), size, err
+	copied := digestWriter{to: to, hash: sha256.New()}
+	_, err := io.Copy(&copied, from)
+	return hex.EncodeToString(copied.hash.Sum(nil)), copied.size, err
 }
 
 // keptBody keeps what the source history keeps of a file, which is nothing of a larger one.

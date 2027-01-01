@@ -315,7 +315,7 @@ func (txn *Transaction) originalContent(path layeredfs.QualifiedPath, before tar
 		Action:       ActionWriteRegular,
 		Mode:         before.Mode,
 		MergedSHA256: before.SHA256,
-		Source:       &ContentSource{Root: txn.originalsDir(), Rel: before.SHA256},
+		Source:       FileContent(txn.originalsDir(), before.SHA256),
 		Xattrs:       before.Xattrs,
 	}
 }
