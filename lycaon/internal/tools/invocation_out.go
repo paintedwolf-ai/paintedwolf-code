@@ -153,6 +153,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	for _, name := range child.recordsWritten {
 		o.recordsWritten = appendNew(o.recordsWritten, name)
 	}
+	o.operations = append(o.operations, child.operations...)
 	o.SourceReads = append(o.SourceReads, child.SourceReads...)
 	for _, tag := range child.SourceDeliveries {
 		o.addSourceDelivery(tag)
@@ -224,6 +225,7 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	o.ChangedFiles = ChangedFilesState{}
 	taken.changedDatabases, o.changedDatabases = o.changedDatabases, nil
 	taken.recordsWritten, o.recordsWritten = o.recordsWritten, nil
+	taken.operations, o.operations = o.operations, nil
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.RecordDeliveries, o.RecordDeliveries = o.RecordDeliveries, RecordDeliveries{}
@@ -587,6 +589,17 @@ func (o *ToolInvocationOut) SetTurnEffect(effect TurnEffect) {
 			o.TurnEffect = &effect
 		}
 	})
+}
+
+// RecordOperation notes a row operation that the call carried out, once for each row.
+func (o *ToolInvocationOut) RecordOperation(id string) {
+	o.WithLock(func(o *ToolInvocationOut) { o.operations = append(o.operations, id) })
+}
+
+// Operations are the row operations that the call carried out, in order.
+func (o *ToolInvocationOut) Operations() (ids []string) {
+	o.WithLock(func(o *ToolInvocationOut) { ids = slices.Clone(o.operations) })
+	return ids
 }
 
 func appendNew(names []string, name string) []string {
