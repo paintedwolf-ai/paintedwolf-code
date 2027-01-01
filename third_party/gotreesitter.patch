@@ -2819,6 +2819,39 @@ index 2bfb04190c82a47576e74e58a19d2da05e821166..f501eb29273917f8063e538b4a2a2ffb
  		packedGSSVersionOrderActive: true,
  	}
  	if !gssMainCanMergeWithScratch(&scratch, &incumbent, &candidate) {
+diff --git a/grammargen/diagnostics.go b/grammargen/diagnostics.go
+index 3bdb970247203f76f602529458df16623092a401..01579d8798276c938140c213f723c217349b7440 100644
+--- a/grammargen/diagnostics.go
++++ b/grammargen/diagnostics.go
+@@ -96,28 +96,6 @@ func lexModeFollowTokenName(name string) bool {
+ // state-specific pattern/identifier-shaped lookaheads that were driving
+ // lex-mode (and DFA state) proliferation without a matching recovery
+ // benefit.
+-//
+-// KNOWN GAP: because the allowlist admits only closing/terminator
+-// punctuation and keywords, missing-token recovery can no longer see
+-// expression-start lookaheads (identifiers, literals, prefix operators) that
+-// the raw BFS would otherwise have surfaced. An incomplete-expression tail
+-// with NO trailing closing punctuation at all is therefore not flagged as an
+-// error: `let x = ` (EOF right after the assignment), `1 + ` followed by
+-// EOF, or a `[1: ]`-style container literal missing its value all parse
+-// clean today, because inserting the missing identifier/literal requires an
+-// identifier/literal lookahead that this allowlist drops. Incomplete
+-// expressions that DO retain trailing closing punctuation are unaffected and
+-// still flag correctly — e.g. `(1 + )` and `obj.` immediately followed by a
+-// `)`/`}`/`;` recover via the missing-token insertion exactly as before,
+-// since that punctuation lookahead is in the allowlist.
+-//
+-// Follow-up (not done here): widen the allowlist with a bounded
+-// expression-start first-set (a small, capped set of identifier/literal-
+-// shaped lookaheads, NOT the full raw BFS result) to close this gap without
+-// reintroducing the per-state lex-mode proliferation this narrowing fixed.
+-// Evaluate this as a dedicated experiment in the blob-consolidation round —
+-// both swift and go consume this function, so any change here re-triggers a
+-// full regen+reverify of both blobs.
+ func buildLexModeMissingRecoveryTokensFunc(ctx context.Context, tables *LRTables, tokenCount int, terminalPatterns []TerminalPattern, skipExtras map[int]bool, ng *NormalizedGrammar, keywordSymbols map[int]bool) func(int) []int {
+ 	raw := buildMissingRecoveryTokensFuncWithContext(ctx, tables, tokenCount, terminalPatterns, skipExtras)
+ 	if raw == nil {
 diff --git a/grammargen/grammar_source_test.go b/grammargen/grammar_source_test.go
 index 7589932dd01c6fdb408a041f350de0eae50ebeed..20c265b854d834fe35c84679a2ddbd2c42c96613 100644
 --- a/grammargen/grammar_source_test.go
@@ -35619,7 +35652,7 @@ index 3112607a5e3e4be4d2d248bb48da581b83eeecc8..916b5169088463098cdd76eb37d21fb3
  	for _, test := range tests {
  		t.Run(test.name, func(t *testing.T) {
 diff --git a/grammars/swift_parse_regression_test.go b/grammars/swift_parse_regression_test.go
-index a75067f771fca8324211ff95ddc3ea2c57d00151..0cbf3a050d902e5664778da6336907e7c0fce18f 100644
+index a75067f771fca8324211ff95ddc3ea2c57d00151..e5b665dbbfec5917f8dc0346104e9b637a906def 100644
 --- a/grammars/swift_parse_regression_test.go
 +++ b/grammars/swift_parse_regression_test.go
 @@ -61,7 +61,8 @@ func TestSwiftMemberKeywordSelfAfterDotStaysNavigable(t *testing.T) {
@@ -35632,7 +35665,74 @@ index a75067f771fca8324211ff95ddc3ea2c57d00151..0cbf3a050d902e5664778da6336907e7
  		t.Fatalf("navigation suffix count = %d, want %d; tree: %s", got, want, sexpr)
  	}
  }
-@@ -574,8 +575,8 @@ func TestSwiftForRangeThenMethodRecoversFunction(t *testing.T) {
+@@ -166,42 +167,43 @@ func TestSwiftOptionalGenericTypeParses(t *testing.T) {
+ // TestSwiftOptionalGenericCloseDoesNotStarveCustomOperator guards the fix for
+ // issue #556 against a regression the fix itself introduced: deferring the
+ // `>?` close-angle split to the DFA must fire only when a `>` genuinely
+-// closes an open generic argument list. A standalone trailing `>?` (no open
+-// generic in scope) must still reach the external scanner as one
+-// `_custom_operator` token and parse exactly as it does without the #556
+-// fix in place: as its own custom_operator node, never a full parse
+-// failure and never a bare anonymous `>` / `?` pair with no error reported.
++// closes an open generic argument list. A trailing `>?` (no open generic in
++// scope) has no operands, so it is a fault in Swift, and it must never be read as
++// a bare `>` and `?` with no fault reported.
+ func TestSwiftOptionalGenericCloseDoesNotStarveCustomOperator(t *testing.T) {
+ 	lang := SwiftLanguage()
+ 	for _, tc := range []struct {
+ 		name string
+ 		src  string
+ 		want string
++		// clean: the grammar takes an operator alone as a statement here.
++		clean bool
+ 	}{
+ 		{
+ 			name: "trailing after property",
+ 			src:  "let a = 1\n>?",
+-			want: "(source_file (property_declaration (value_binding_pattern) (pattern (simple_identifier)) (integer_literal)) (custom_operator))",
++			want: "(source_file (property_declaration (value_binding_pattern) (pattern (simple_identifier)) (integer_literal)) (ERROR (custom_operator)))",
+ 		},
+ 		{
+ 			name: "trailing after import",
+ 			src:  "import Foundation\n>?",
+-			want: "(source_file (import_declaration (identifier (simple_identifier))) (custom_operator))",
++			want: "(source_file (import_declaration (identifier (simple_identifier))) (ERROR))",
+ 		},
+ 		{
+ 			name: "trailing after function",
+ 			src:  "func f() {}\n>?",
+-			want: "(source_file (function_declaration (simple_identifier) (function_body)) (custom_operator))",
++			want: "(source_file (function_declaration (simple_identifier) (function_body)) (ERROR))",
+ 		},
+ 		{
+ 			name: "trailing after bare identifier",
+ 			src:  "let a = 1\nb >?",
+-			want: "(source_file (property_declaration (value_binding_pattern) (pattern (simple_identifier)) (integer_literal)) (simple_identifier) (custom_operator))",
++			want: "(source_file (property_declaration (value_binding_pattern) (pattern (simple_identifier)) (integer_literal)) (simple_identifier) (ERROR (custom_operator)))",
+ 		},
+ 		{
+-			name: "trailing after class",
+-			src:  "class C {}\n>?",
+-			want: "(source_file (class_declaration (type_identifier) (class_body)) (custom_operator))",
++			name:  "trailing after class",
++			src:   "class C {}\n>?",
++			want:  "(source_file (class_declaration (type_identifier) (class_body)) (custom_operator))",
++			clean: true,
+ 		},
+ 	} {
+ 		t.Run(tc.name, func(t *testing.T) {
+@@ -212,8 +214,8 @@ func TestSwiftOptionalGenericCloseDoesNotStarveCustomOperator(t *testing.T) {
+ 			}
+ 			defer tree.Release()
+ 			root := tree.RootNode()
+-			if root.HasError() {
+-				t.Fatalf("trailing >? fixture has parse errors: %s", root.SExpr(lang))
++			if root.HasError() == tc.clean {
++				t.Fatalf("has error = %v: %s", root.HasError(), root.SExpr(lang))
+ 			}
+ 			if got := root.SExpr(lang); got != tc.want {
+ 				t.Fatalf("s-expr = %s, want %s", got, tc.want)
+@@ -574,8 +576,8 @@ func TestSwiftForRangeThenMethodRecoversFunction(t *testing.T) {
  			if got := countSwiftNodeType(lang, root, "lambda_literal"); got != 0 {
  				t.Fatalf("range upper bound absorbed a trailing closure: %s", root.SExpr(lang))
  			}
@@ -35643,7 +35743,7 @@ index a75067f771fca8324211ff95ddc3ea2c57d00151..0cbf3a050d902e5664778da6336907e7
  			}
  		})
  	}
-@@ -716,8 +717,8 @@ func TestSwiftElseIfChainRecoversFunction(t *testing.T) {
+@@ -716,8 +718,8 @@ func TestSwiftElseIfChainRecoversFunction(t *testing.T) {
  				t.Fatalf("else-if body misparsed as trailing-closure lambda_literal: %s", root.SExpr(lang))
  			}
  			// The synthetic parens injected during recovery must be unwrapped.
@@ -35654,7 +35754,7 @@ index a75067f771fca8324211ff95ddc3ea2c57d00151..0cbf3a050d902e5664778da6336907e7
  			}
  		})
  	}
-@@ -864,8 +865,8 @@ func TestSwiftComparisonThenBranchMemberAccessRecoversElse(t *testing.T) {
+@@ -864,8 +866,8 @@ func TestSwiftComparisonThenBranchMemberAccessRecoversElse(t *testing.T) {
  			if got := countSwiftNodeType(lang, root, "lambda_literal"); got != 0 {
  				t.Fatalf("then-branch misparsed as trailing-closure lambda_literal: %s", root.SExpr(lang))
  			}
@@ -35665,7 +35765,7 @@ index a75067f771fca8324211ff95ddc3ea2c57d00151..0cbf3a050d902e5664778da6336907e7
  			}
  			if got := countSwiftNodeType(lang, root, "else"); got < 1 {
  				t.Fatalf("else keyword count = %d, want >= 1 (else clause not reconstructed): %s", got, root.SExpr(lang))
-@@ -876,8 +877,7 @@ func TestSwiftComparisonThenBranchMemberAccessRecoversElse(t *testing.T) {
+@@ -876,8 +878,7 @@ func TestSwiftComparisonThenBranchMemberAccessRecoversElse(t *testing.T) {
  
  // TestSwiftComparisonThenBranchMemberAccessTreeIsFaithful checks the recovered
  // tree for the 28-byte repro is structurally correct: a proper if_statement
@@ -35675,7 +35775,7 @@ index a75067f771fca8324211ff95ddc3ea2c57d00151..0cbf3a050d902e5664778da6336907e7
  // block both preserved as ordinary siblings of the if_statement.
  func TestSwiftComparisonThenBranchMemberAccessTreeIsFaithful(t *testing.T) {
  	lang := SwiftLanguage()
-@@ -942,8 +942,8 @@ func TestSwiftComparisonThenBranchGuardVariantsUnaffected(t *testing.T) {
+@@ -942,8 +943,8 @@ func TestSwiftComparisonThenBranchGuardVariantsUnaffected(t *testing.T) {
  			if got := countSwiftNodeType(lang, root, "lambda_literal"); got != 0 {
  				t.Fatalf("clean source misparsed a trailing-closure lambda_literal: %s", root.SExpr(lang))
  			}
@@ -35816,6 +35916,71 @@ index b8bfd0260722522f466adc51916e8326408423f1..7e18acd42473b023aeb3058618342f00
  			}
  			break
  		}
+diff --git a/grammars/swift_ternary_regression_test.go b/grammars/swift_ternary_regression_test.go
+index 08f999e3b2599d1d2399bfe3f87ced415fea646b..a6c5849af622ed849ba03a41a5cd1579172706c7 100644
+--- a/grammars/swift_ternary_regression_test.go
++++ b/grammars/swift_ternary_regression_test.go
+@@ -33,8 +33,7 @@ import (
+ //     that widening through a follow-token allowlist, swift.bin would
+ //     regenerate correctly but multiple times larger and far slower to
+ //     build. See buildLexModeMissingRecoveryTokensFunc in
+-//     grammargen/diagnostics.go for the narrowing (and its known, accepted
+-//     recovery gap — see TestSwiftIncompleteExpressionKnownGap below).
++//     grammargen/diagnostics.go for the narrowing.
+ func TestSwiftTernaryExpressionParses(t *testing.T) {
+ 	lang := SwiftLanguage()
+ 	cases := []struct {
+@@ -86,44 +85,16 @@ func TestSwiftTernaryFreeControlFlowUnaffected(t *testing.T) {
+ 	}
+ }
+ 
+-// TestSwiftIncompleteExpressionKnownGap PINS a known, accepted parse-error
+-// recovery gap introduced as a side effect of the missing-token-recovery
+-// lex-mode narrowing in grammargen/diagnostics.go's
+-// buildLexModeMissingRecoveryTokensFunc (needed to keep swift.bin's compiled
+-// DFA state count sane on regeneration — see the package doc comment above).
+-//
+-// LOUD NOTE: `let x = ` is an incomplete expression — the reference C
+-// tree-sitter oracle for Swift flags this as a parse ERROR (missing the
+-// right-hand-side expression). Our generated grammar currently does NOT,
+-// because missing-token recovery's lookahead widening no longer admits
+-// expression-start (identifier/literal) tokens into this state's lex mode,
+-// only closing/terminator punctuation and keywords (see the KNOWN GAP note
+-// on buildLexModeMissingRecoveryTokensFunc). This test asserts the CURRENT,
+-// accepted behavior (HasError() == false) specifically so that behavior
+-// cannot drift silently in either direction:
+-//
+-//   - If a future change narrows recovery further and this starts producing
+-//     an ERROR tree for a DIFFERENT reason, investigate before "fixing" this
+-//     test.
+-//   - If a future recovery-widening experiment (see the diagnostics.go
+-//     follow-up note) closes this gap and `let x = ` starts correctly
+-//     reporting HasError() == true, UPDATE this test to assert true and
+-//     delete this gap note — do not just flip the assertion blindly without
+-//     removing the now-stale commentary.
+-func TestSwiftIncompleteExpressionKnownGap(t *testing.T) {
++// TestSwiftIncompleteExpressionIsAFault covers a declaration whose value is
++// missing at the end of the file.
++func TestSwiftIncompleteExpressionIsAFault(t *testing.T) {
+ 	lang := SwiftLanguage()
+-	src := []byte("let x = ")
+-	parser := gotreesitter.NewParser(lang)
+-	tree, err := parser.Parse(src)
++	tree, err := gotreesitter.NewParser(lang).Parse([]byte("let x = "))
+ 	if err != nil {
+ 		t.Fatalf("parse: %v", err)
+ 	}
+ 	defer tree.Release()
+-	root := tree.RootNode()
+-	if root.HasError() {
+-		t.Fatalf("known gap regression: `let x = ` now reports a parse error (%s) — "+
+-			"if this is from the intended recovery-widening fix, update this test to "+
+-			"assert HasError()==true and remove the known-gap commentary; otherwise "+
+-			"investigate the unrelated cause", root.SExpr(lang))
++	if root := tree.RootNode(); !root.HasError() {
++		t.Fatalf("no fault reported: %s", root.SExpr(lang))
+ 	}
+ }
 diff --git a/grammars/swift_ternary_retirement_test.go b/grammars/swift_ternary_retirement_test.go
 index 72ec4912b2394710dc87546b8820637f117d38b1..4acca208975b609790b9963a974b26e7d4a16293 100644
 --- a/grammars/swift_ternary_retirement_test.go
