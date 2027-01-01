@@ -147,7 +147,7 @@ func TestSingleTxRollbackAcrossRowsTranscriptAndWorkerDisposition(t *testing.T) 
 		t.Fatalf("dispositions after rollback = %+v, want empty", disps)
 	}
 	if got := f.waiting(t); !slices.Equal(got, []string{handle}) {
-		t.Fatalf("latch cleared despite rollback: %v", got)
+		t.Fatalf("after the rollback the checklist waits for %v", got)
 	}
 
 	// Clearing the fault lets the exact retry commit cleanly without duplicating the added row.

@@ -441,7 +441,7 @@ func (s *Service) Asking(ctx context.Context, actor workerrecords.Actor, name st
 	return latest.JobID, unlock, nil
 }
 
-// Publish the whole accepted set to the progress latch after all receipts are durable.
+// AccountVerdictJobs accounts for the results that an accepted verdict names.
 func (s *Service) AccountVerdictJobs(ctx context.Context, sessionID, toolCallID string, jobIDs []string) error {
 	if len(jobIDs) == 0 {
 		return nil

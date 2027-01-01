@@ -122,8 +122,7 @@ func (m *Host) SetJobNames(names turnguards.JobNames) {
 	}
 }
 
-// SetWorkerResults sets how a worker name resolves to its latest result for
-// the checklist latch.
+// SetWorkerResults sets how a worker name resolves to its latest result.
 func (m *Host) SetWorkerResults(results turnguards.LatestResultJobs) {
 	if m != nil && m.Coordinator.Guards != nil {
 		m.Coordinator.Guards.SetWorkerResults(results)

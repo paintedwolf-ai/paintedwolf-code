@@ -52,8 +52,11 @@ func TestAnInstructionEndsTheWaitWithItsCommit(t *testing.T) {
 	if got := f.waiting(t); !slices.Equal(got, []string{"result-job-1"}) {
 		t.Fatalf("after the rollback the checklist waits for %v", got)
 	}
-	for range 2 {
-		_, err := f.instruct(t, "start", in, f.enqueue("job-2"))
+	for _, send := range []func() (workerops.Receipt, error){
+		func() (workerops.Receipt, error) { return f.instruct(t, "start", in, f.enqueue("job-2")) },
+		func() (workerops.Receipt, error) { return f.again(t, "start", f.enqueue("job-2")) },
+	} {
+		_, err := send()
 		testutil.FailErr(t, "instruct", err)
 		if got := f.waiting(t); len(got) != 0 {
 			t.Fatalf("after the commit the checklist waits for %v", got)
