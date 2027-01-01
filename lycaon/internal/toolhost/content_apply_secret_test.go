@@ -34,11 +34,11 @@ func (*approver) PhaseContentReview(context.Context, string) (*PhaseContentRevie
 
 func (a *approver) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	a.card = req.ContentApply
-	return &hitl.CheckpointResponse{CheckpointID: "review", Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "review", Status: api.CheckpointStatusPending}, nil
 }
 
 func (a *approver) PollCheckpoint(context.Context, string) (*hitl.CheckpointResponse, error) {
-	return &hitl.CheckpointResponse{CheckpointID: "review", Status: hitl.DecisionStatusApproved, ContentResult: &hitl.ContentApplyResolve{
+	return &hitl.CheckpointResponse{CheckpointID: "review", Status: api.CheckpointStatusApproved, ContentResult: &hitl.ContentApplyResolve{
 		Decision: api.ContentApplyApprove, FinalAfter: a.edit(a.card.After),
 	}}, nil
 }
