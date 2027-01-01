@@ -190,6 +190,7 @@ func (l *toolBatch) toolContextForCall(ctx context.Context, sess *api.Session, b
 	refreshed.Turn.WorkflowRunID = base.Turn.WorkflowRunID
 	refreshed.Turn.TurnToolPlan = base.Turn.TurnToolPlan
 	refreshed.Turn.CitationRepair = base.Turn.CitationRepair
+	refreshed.Turn.SpendWindDown = base.Turn.SpendWindDown
 	refreshed.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{
 		Known:      base.Turn.TurnWorkerRoster.Known,
 		Unreadable: base.Turn.TurnWorkerRoster.Unreadable,

@@ -33,7 +33,7 @@ implement_routing:
   exit: none
   prose_finish: true
   publishes_mid_turn_text: true
-  floor: [recall, command, python, plan_from_blueprint, promote_overlay, shelve_overlay, pack_board, read_review, web_search, fetch_url, scan_query, scan_summary, scan_list, request_tools]
+  floor: [recall, command, python, plan_from_blueprint, pack_board, read_review, web_search, fetch_url, scan_query, scan_summary, scan_list, request_tools]
   loadable: [scan_compare]
 
 implement_dispatch:
@@ -47,7 +47,7 @@ implement_dispatch:
     label: orchestrate
   exit: none
   publishes_mid_turn_text: true
-  floor: [recall, command, python, plan_from_blueprint, promote_overlay, reject_overlay, shelve_overlay, read_review, submit_verdict]
+  floor: [recall, command, python, plan_from_blueprint, read_review, submit_verdict]
 
 # Report assembly surface.
 implement_synthesis:
@@ -97,7 +97,7 @@ implement_overlay_promote:
   publishes_mid_turn_text: true
   # skills_read resolves a described need and opens one procedure.
   # terminal_open stays beside command so a running program can be shown.
-  floor: [recall, promote_overlay, reject_overlay, shelve_overlay, preview_overlay, pack_board, read_review, skills_read, command, python, terminal_open, scan_query, scan_summary, scan_list, request_tools]
+  floor: [recall, pack_board, read_review, skills_read, command, python, terminal_open, scan_query, scan_summary, scan_list, request_tools]
   # Web, visual, browser, and secret checks load when the landed
   # change needs them.
   loadable: [web_search, fetch_url, render_view, view_image, view_video, capture_page, measure_page, page_open, secret_generate, secret_list, secret_revoke]
@@ -115,7 +115,7 @@ implement_overlay_review:
     rule: Review pending results; instruct workers that need another round.
   exit: none
   publishes_mid_turn_text: true
-  floor: [recall, promote_overlay, reject_overlay, shelve_overlay, preview_overlay, pack_board, read_review, skills_read, command, python]
+  floor: [recall, pack_board, read_review, skills_read, command, python]
 
 # The open-intent surface: read the project on the floor, load everything
 # else per turn.

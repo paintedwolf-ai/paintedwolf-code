@@ -32,5 +32,3 @@ tools:
   - read_review
 
 
-  # shelve_overlay: long-lived worker control
-  - shelve_overlay

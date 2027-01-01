@@ -129,7 +129,7 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 			if coordinator {
 				surface = "coordinator"
 			}
-			if reader, rErr := e.surface.commandJobsReader(ctx, sess, coordinator, frame, history, turn); rErr == nil {
+			if reader, rErr := e.surface.recipientReader(ctx, sess, coordinator, frame, history, turn); rErr == nil {
 				if block := inject.RenderCommandJobsBlock(ctx, deps.Injects, reader, sess.ID, jobs, time.Now().UTC(), surface); block != "" {
 					tail = append(tail, api.Message{
 						Role: api.MessageRoleSystem, Content: block,
@@ -148,7 +148,7 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 	} else if ok {
 		tail = append(tail, msg)
 	}
-	if msg, ok, err := e.workerMessagesInject(ctx, sess, turn); err != nil {
+	if msg, ok, err := e.workerMessagesInject(ctx, sess, coordinator, frame, history, turn); err != nil {
 		return tail, closeoutObs, err
 	} else if ok {
 		tail = append(tail, msg)

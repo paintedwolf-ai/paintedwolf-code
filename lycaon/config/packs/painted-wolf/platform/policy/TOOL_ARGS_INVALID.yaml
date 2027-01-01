@@ -133,6 +133,6 @@ x-paintedwolf-scenarios:
       workflow_allowed_agents: [implementer, repo-researcher]
   - id: unsupported-nested-property
     vars:
-      tool: promote_overlay
-      argument_schema_tool: promote_overlay
+      tool: command
+      argument_schema_tool: command
       unsupported_property_paths: ['"/resolutions/0/unexpected"']

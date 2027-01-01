@@ -26,10 +26,6 @@ tools:
   pack_board: sticky
   read_review: sticky
   plan_from_blueprint: sticky
-  promote_overlay: sticky
-  reject_overlay: sticky
-  preview_overlay: sticky
-  shelve_overlay: sticky
   workflow_compose: sticky
   workflow_compose_from_template: sticky
   workflow_catalog_summaries: sticky

@@ -56,7 +56,7 @@ x-paintedwolf-scenarios:
       syntax_unchecked_stopped: [src/d.go]
   - id: landing
     vars:
-      tool: promote_overlay
+      tool: command
       syntax_check_reported: true
       syntax_found: [src/main.go, src/b.go]
       syntax_new: ['src/main.go:12:5 `func main( {`', 'src/b.go:3:1 `}}`']

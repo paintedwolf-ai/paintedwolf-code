@@ -891,30 +891,6 @@
       "command_forms": []
     },
     {
-      "tool": "preview_overlay",
-      "owner": "worker_merge",
-      "disposition": "retain-domain-structured",
-      "command": "",
-      "lifecycle": "read_only",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/preview_overlay.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Retain domain capability",
-      "behavior_change_or_retention": "Keep explicit domain contract; language exposure only if it improves a real task",
-      "existing_semantic_difference": "Host-owned worker_merge state and lifecycle; see current description",
-      "implementing_issues": [
-        "P03",
-        "P09",
-        "P10",
-        "P23",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": []
-    },
-    {
       "tool": "process_list",
       "owner": "processes",
       "disposition": "replace-routine-schema",
@@ -967,30 +943,6 @@
         "kill",
         "pkill"
       ]
-    },
-    {
-      "tool": "promote_overlay",
-      "owner": "worker_merge",
-      "disposition": "retain-domain-structured",
-      "command": "",
-      "lifecycle": "journaled_mutation",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/promote_overlay.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Retain domain capability",
-      "behavior_change_or_retention": "Keep explicit domain contract; language exposure only if it improves a real task",
-      "existing_semantic_difference": "Host-owned worker_merge state and lifecycle; see current description",
-      "implementing_issues": [
-        "P03",
-        "P09",
-        "P10",
-        "P23",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": []
     },
     {
       "tool": "python",
@@ -1084,30 +1036,6 @@
       "implementing_issues": [
         "P10",
         "P24",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": []
-    },
-    {
-      "tool": "reject_overlay",
-      "owner": "worker_merge",
-      "disposition": "retain-domain-structured",
-      "command": "",
-      "lifecycle": "effect_attempt",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/reject_overlay.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Retain domain capability",
-      "behavior_change_or_retention": "Keep explicit domain contract; language exposure only if it improves a real task",
-      "existing_semantic_difference": "Host-owned worker_merge state and lifecycle; see current description",
-      "implementing_issues": [
-        "P03",
-        "P09",
-        "P10",
-        "P23",
         "P32",
         "P33"
       ],
@@ -1366,23 +1294,6 @@
         "P32",
         "P33"
       ],
-      "existing_rejection_code": "",
-      "command_forms": []
-    },
-    {
-      "tool": "shelve_overlay",
-      "owner": "worker_merge",
-      "disposition": "retain-domain-structured",
-      "command": "",
-      "lifecycle": "db_transaction",
-      "reuse": "Native registration over worker operations; records a result's changes as shelved with a reason.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/shelve_overlay.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Retain domain capability",
-      "behavior_change_or_retention": "Keep explicit domain contract; language exposure only if it improves a real task",
-      "existing_semantic_difference": "Host-held worker records; see current description",
-      "implementing_issues": [],
       "existing_rejection_code": "",
       "command_forms": []
     },

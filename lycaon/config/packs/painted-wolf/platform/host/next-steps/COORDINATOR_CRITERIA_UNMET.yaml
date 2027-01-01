@@ -11,16 +11,14 @@ steps:
     say: "Send the worker back with {% if load %}{{ load }}, then {% endif %}{{ call }} to meet them."
     otherwise: "The worker has to be sent back to meet them."
   - when: "paintedwolf.closeout_changes_pending"
-    tool: "promote_overlay"
-    args:
-      overlay_id: "{{ paintedwolf.overlay_id }}"
+    record: "landings"
+    set: {overlay_id: "{{ paintedwolf.overlay_id }}"}
     complete: true
     say: "Call {% if load %}{{ load }}, then {% endif %}{{ call }} to land them."
     otherwise: "The changes have to land before closeout."
   - when: "paintedwolf.closeout_changes_shelved"
-    tool: "promote_overlay"
-    args:
-      overlay_id: "{{ paintedwolf.overlay_id }}"
+    record: "landings"
+    set: {overlay_id: "{{ paintedwolf.overlay_id }}"}
     complete: true
     say: "Call {% if load %}{{ load }}, then {% endif %}{{ call }} to land the shelved changes."
     otherwise: "The shelved changes have to land before closeout."

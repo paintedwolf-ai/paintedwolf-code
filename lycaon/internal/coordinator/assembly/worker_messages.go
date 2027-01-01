@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -81,7 +82,7 @@ type WorkerRoundDelivery struct {
 
 // workerMessagesInject renders the messages the recorder prepared, for a
 // coordinator or a worker alike.
-func (e *turnContextAssembler) workerMessagesInject(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) (api.Message, bool, error) {
+func (e *turnContextAssembler) workerMessagesInject(ctx context.Context, sess *api.Session, coordinator bool, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch) (api.Message, bool, error) {
 	recorder := e.deps.Deliveries.Messages
 	if recorder == nil || sess == nil {
 		return api.Message{}, false, nil
@@ -90,7 +91,17 @@ func (e *turnContextAssembler) workerMessagesInject(ctx context.Context, sess *a
 	if err != nil {
 		return api.Message{}, false, err
 	}
-	block, err := inject.RenderWorkerMessagesBlock(ctx, e.deps.Injects, sess.ID, delivery.Recipient, delivery.Lines, delivery.More, delivery.Notes)
+	if len(delivery.Lines) == 0 && delivery.Notes == 0 {
+		return api.Message{}, false, nil
+	}
+	if e.surface == nil {
+		return api.Message{}, false, errors.New("worker messages need the turn's tools")
+	}
+	reader, err := e.surface.recipientReader(ctx, sess, coordinator, frame, history, turn)
+	if err != nil {
+		return api.Message{}, false, err
+	}
+	block, err := inject.RenderWorkerMessagesBlock(ctx, e.deps.Injects, reader, sess.ID, delivery.Recipient, delivery.Lines, delivery.More, delivery.Notes)
 	if err != nil {
 		return api.Message{}, false, err
 	}

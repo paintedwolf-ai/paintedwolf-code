@@ -204,9 +204,6 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		b.workflows.Manager.Verdicts.OnVerdictWorkersAccounted = workerOps.AccountVerdictJobs
 	}
 	b.boards.DecisionAnswers.Workers = workerOps
-	if err := worker.RegisterWorkerTools(b.execution.Host.Registry, worker.WorkerToolDeps{Ops: workerOps}); err != nil {
-		return fmt.Errorf("worker tools: %w", err)
-	}
 	b.execution.Host.Boundary.SetMergeReconcileAllowlister(promotionstate.ConflictWrites{Previews: b.sessions.Manager.Promotion, ReadTask: b.workerRuntime.Tasks.ReadTask})
 	workerMergeSvc := &worker.MergeService{
 		Lanes: lanes, Queue: b.workerRuntime.Tasks, Branches: b.workerRuntime.Queue.Branches, Store: b.workerRuntime.Promotions, Workspace: b.workerRuntime.Workspace,
@@ -268,12 +265,6 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		return err
 	}
 	b.sessions.Manager.ProjectControl.SetOpenChanges(workerMergeSvc)
-	if err := worker.RegisterOverlayTools(b.execution.Host.Registry, worker.OverlayToolDeps{
-		Merge:   workerMergeSvc,
-		Results: workerOps,
-	}); err != nil {
-		return fmt.Errorf("overlay tools: %w", err)
-	}
 	if err := tools.ValidateBootToolClaimsHonest(b.execution.Host.Registry); err != nil {
 		return fmt.Errorf("boot tool claims: %w", err)
 	}

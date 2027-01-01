@@ -249,9 +249,8 @@ func (e *promptSurface) workerProfileID(ctx context.Context, sess *api.Session) 
 	return prompts.ToolProfileForAgent(agentType)
 }
 
-// commandJobsReader is the request Reader the command-jobs ledger renders
-// against.
-func (e *promptSurface) commandJobsReader(
+// recipientReader is what the coordinator or worker reading this turn can do.
+func (e *promptSurface) recipientReader(
 	ctx context.Context,
 	sess *api.Session,
 	coordinator bool,
@@ -259,11 +258,11 @@ func (e *promptSurface) commandJobsReader(
 	history []api.Message,
 	turn *TurnAssemblyScratch,
 ) (prompts.Reader, error) {
-	if coordinator {
-		if frame.Roster == nil {
-			frame.Roster = e.resolveTurnRoster(ctx, sess, frame, history, turn)
-		}
-		return e.turnReader(ctx, sess, frame, history, turn)
+	if !coordinator {
+		return e.workerTurnReader(ctx, sess, frame, turn)
 	}
-	return e.workerTurnReader(ctx, sess, frame, turn)
+	if frame.Roster == nil {
+		frame.Roster = e.resolveTurnRoster(ctx, sess, frame, history, turn)
+	}
+	return e.turnReader(ctx, sess, frame, history, turn)
 }
