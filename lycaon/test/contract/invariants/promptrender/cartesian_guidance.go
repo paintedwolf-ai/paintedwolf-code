@@ -247,6 +247,12 @@ func renderReachBoundGuidance(
 			data map[string]any
 		}{guidance.UtilityWorkerReportNotKeptRef, map[string]any{"reason": reason, "chars": 48_000, "max_chars": 20_000, "bytes": 67_108_900, "max_bytes": 67_108_864}})
 	}
+	for _, check := range reportCheckStates() {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{guidance.UtilityWorkerReportCheckRef, check})
+	}
 	for _, answer := range openSearchAnswers() {
 		cases = append(cases, struct {
 			ref  string
@@ -265,6 +271,26 @@ func renderReachBoundGuidance(
 		}
 	}
 	return nil
+}
+
+// reportCheckStates are the reports a host check can refuse: with or without a
+// brief, with and without rejected references, and with copy that names a next
+// step for the coordinator or none.
+func reportCheckStates() []map[string]any {
+	var out []map[string]any
+	for _, reported := range []bool{true, false} {
+		for _, message := range []string{"Worker cited a source it never read", ""} {
+			for _, nextStep := range []string{"", "Preview what it changed."} {
+				for _, rejected := range [][2]int{{0, 0}, {1, 0}, {3, 0}, {9, 4}} {
+					out = append(out, map[string]any{
+						"code": "WORKER_EVIDENCE_HANDLE_UNKNOWN", "reported": reported, "message": message, "next_step": nextStep,
+						"rejected_count": rejected[0], "rejected_omitted": rejected[1],
+					})
+				}
+			}
+		}
+	}
+	return out
 }
 
 // openSearchAnswers are the answers a recall search can give: every resolution

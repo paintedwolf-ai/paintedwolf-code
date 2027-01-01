@@ -57,6 +57,9 @@ func FormatWorkerReportBody(env WorkerCompletionEnvelope) string {
 	if reportJSON != "" {
 		sections = append(sections, reportJSON)
 	}
+	if rejectedJSON := marshalRejected(env.Rejected); rejectedJSON != "" {
+		sections = append(sections, rejectedJSON)
+	}
 	if decisionJSON != "" {
 		sections = append(sections, decisionJSON)
 	}

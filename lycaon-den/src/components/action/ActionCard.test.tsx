@@ -222,6 +222,21 @@ describe("ActionCard", () => {
     for (const text of visible) expect(allowed).toContain(text);
   });
 
+  it.each([
+    { name: "beside the result's words", given: { host_note: "by-host" } },
+    { name: "without any words", given: { host_note: "by-host", preview: undefined } },
+    { name: "without facts", given: { host_note: "by-host", facts: [], row: [] } },
+    { name: "alone", given: { host_note: "by-host", facts: [], row: [], preview: undefined } },
+    { name: "not at all when the host says nothing", given: {} },
+  ] satisfies { name: string; given: Partial<ActionDescriptor> }[])("shows the host's note in the open card, $name", ({ given }) => {
+    const action: ActionDescriptor = { ...descriptor, ...given };
+    const { container } = render(() => <ActionCard part={part()} action={action} />);
+    expect(container.textContent).not.toContain("by-host");
+    open(container);
+    expect(container.querySelector('[data-testid="action-host-note"] dd')?.textContent).toBe(action.host_note);
+    expect(container.querySelector('[data-testid="action-preview"]')?.textContent ?? "").not.toContain("by-host");
+  });
+
   it("offers to block each allowed host on the network fact, and nothing more", () => {
     const reached = (host: string, decision: "allow" | "deny"): ToolPartView => ({
       ...part(), id: host, toolCallId: host,

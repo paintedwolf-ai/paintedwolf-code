@@ -105,6 +105,9 @@ func TestAppendWorkerSummaryOverBudgetRetainsPolicyFeedback(t *testing.T) {
 		if strings.Contains(part.Content, long) {
 			t.Fatalf("the model is shown %d characters of a report over the limit of %d", len(part.Content), max)
 		}
+		if fromHost := part.Origin == api.MessageOriginHost; fromHost != strings.Contains(part.Content, policycode.WorkerSummaryTooLong.String()) || fromHost == strings.Contains(part.Content, long[:max/2]) {
+			t.Fatalf("host check and worker words are not in their own parts: %s part %.400q", part.Origin, part.Content)
+		}
 	}
 	if !strings.Contains(msgs[2].WorkerSummary.Envelope, policycode.WorkerSummaryTooLong.String()) {
 		t.Fatalf("envelope = %q must retain %s from the evaluated budget", msgs[2].WorkerSummary.Envelope, policycode.WorkerSummaryTooLong)
@@ -469,7 +472,7 @@ func TestRecoverWorkerWithoutSettledObservation(t *testing.T) {
 	}{
 		{"unevaluated", api.WorkerResult{Status: "complete"}, true},
 		{"evaluated", api.WorkerResult{Status: "complete", ReportEvaluated: true}, false},
-		{"feedback", api.WorkerResult{Status: "partial", HintCode: code, PolicyFeedback: &api.WorkerPolicyFeedback{Code: code, Effect: "block", Copy: map[string]string{"what": "Summary exceeds the limit."}}}, false},
+		{"feedback", api.WorkerResult{Status: "partial", HintCode: code, PolicyFeedback: &api.WorkerPolicyFeedback{Code: code, Effect: "block", Copy: map[string]string{"message": "Summary exceeds the limit"}}}, false},
 		{"failed", api.WorkerResult{Status: "failed"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) { recoverStoredWorkerSummary(t, tc.result, tc.checked) })
@@ -533,7 +536,7 @@ func recoverStoredWorkerSummary(t *testing.T, result api.WorkerResult, checked b
 			t.Fatalf("recovered summary status = %q, want %q", summary.Status, result.Status)
 		}
 		if result.PolicyFeedback != nil {
-			wantWhat := result.PolicyFeedback.Copy["what"]
+			wantWhat := result.PolicyFeedback.Copy["message"]
 			if !strings.Contains(msg.Content, wantWhat) && !strings.Contains(summary.Envelope, wantWhat) {
 				t.Fatalf("recovered feedback text missing %q: content=%q envelope=%q", wantWhat, msg.Content, summary.Envelope)
 			}

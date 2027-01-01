@@ -38,6 +38,8 @@ type ActionDescriptor struct {
 	// Fact kinds whose compact form makes the row's outcome text, in order.
 	Row     []ActionFactKind `json:"row"`
 	Preview *ActionPreview   `json:"preview,omitempty"`
+	// What the host says about the result, apart from the result's own text in the preview.
+	HostNote string `json:"host_note,omitempty"`
 	// Records the action has, in the order Input, Output, Receipt; absent kinds are omitted.
 	Links  []ActionLink  `json:"links"`
 	Opener *ActionOpener `json:"opener,omitempty"`

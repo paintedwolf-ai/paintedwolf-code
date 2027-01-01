@@ -35,9 +35,11 @@ type Parts struct {
 	Facts     []api.ActionFact
 	Row       []api.ActionFactKind
 	Preview   *api.ActionPreview
-	Opener    *api.ActionOpener
-	FoldKey   string
-	OmitTook  bool
+	// HostNote is what the host says about the result, apart from what the result says.
+	HostNote string
+	Opener   *api.ActionOpener
+	FoldKey  string
+	OmitTook bool
 	// A successful observation of a session does not complete that session.
 	RequireStatedResult bool
 }
@@ -155,6 +157,7 @@ func ForResult(in ResultInput) *api.ActionDescriptor {
 		Facts:     facts,
 		Row:       commandObservationRow(row, facts),
 		Preview:   parts.Preview,
+		HostNote:  parts.HostNote,
 		Links:     resultLinks(result),
 		Opener:    opener,
 		FoldKey:   parts.FoldKey,

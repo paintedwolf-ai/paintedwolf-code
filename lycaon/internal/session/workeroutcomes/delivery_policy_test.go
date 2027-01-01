@@ -36,7 +36,7 @@ func TestProf10WorkerFinalizationGatesSuccessfulAndFailedEnvelopes(t *testing.T)
 				deliveryPolicy := workeroutcomes.NewDeliveryPolicy(workeroutcomes.DeliveryPolicyPorts{Pipeline: pipeline, Facts: policyfacts.New(nil), Feedback: policyfeedback.New()})
 				env := workercompletion.WorkerCompletionEnvelope{
 					JobID: "job", ChildSessionID: "child", AgentType: "implement", State: status,
-					Summary: "original-secret-summary", Body: "original-secret-body",
+					PolicyNotice: "earlier-host-check", Summary: "original-secret-summary", Body: "original-secret-body",
 					Report: workercompletion.WorkerCompletionReport{Brief: "original-secret-report"},
 					Proof:  workercompletion.WorkerCompletionProof{ChangedPaths: []string{"original-secret-path"}},
 				}
@@ -57,6 +57,9 @@ func TestProf10WorkerFinalizationGatesSuccessfulAndFailedEnvelopes(t *testing.T)
 				}
 				if !strings.Contains(hostPart, "DELIVERY_POLICY") || strings.Contains(workerPart, "DELIVERY_POLICY") || effect == "block" && workerPart != "" {
 					t.Fatalf("the policy's sentence is not the host's alone:\nhost: %s\nworker: %s", hostPart, workerPart)
+				}
+				if strings.Contains(workerPart, "earlier-host-check") || strings.Contains(hostPart, "earlier-host-check") != (effect == "warn") {
+					t.Fatalf("an earlier check belongs to the host and stands beside a warning only: %s", hostPart)
 				}
 				if effect == "block" {
 					if !delivery.Blocked || strings.Contains(body, "original-secret") || delivery.Envelope.State != "partial" || len(delivery.Envelope.Proof.ChangedPaths) != 0 {
