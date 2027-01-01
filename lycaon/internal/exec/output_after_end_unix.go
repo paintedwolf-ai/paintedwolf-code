@@ -3,10 +3,11 @@
 package exec
 
 import (
+	"cmp"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
-	"sync/atomic"
 	"time"
 )
 
@@ -23,8 +24,8 @@ type keptOutput struct {
 type outputReader struct {
 	from *os.File
 	to   io.Writer
-	// ended is set once nobody waits for the command's output any more.
-	ended  atomic.Bool
+	// cut says that the copying ended at the wait's limit, before the output did.
+	cut    bool
 	copied chan error
 }
 
@@ -87,42 +88,44 @@ func (k *keptOutput) started() {
 func (r *outputReader) copy() {
 	defer func() { _ = r.from.Close() }()
 	_, err := io.Copy(r.to, r)
+	cut := r.cut
 	r.copied <- err
-	if r.ended.Load() {
+	if cut {
+		_ = r.from.SetReadDeadline(time.Time{})
 		_, _ = io.Copy(io.Discard, r.from)
 	}
 }
 
 func (r *outputReader) Read(p []byte) (int, error) {
 	n, err := r.from.Read(p)
-	if r.ended.Load() {
-		return 0, io.EOF
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		r.cut, err = true, io.EOF
 	}
 	return n, err
 }
 
 // wait returns once the output has ended, or once the command has for the given
-// time, as exec.Cmd.Wait does with its WaitDelay.
+// time, as exec.Cmd.Wait does with its WaitDelay. Like that one it returns only
+// after the last write to the command's writers: at the limit it ends the reading,
+// which a program can hold up, and then waits for what was read to be written.
 func (k *keptOutput) wait(within time.Duration) error {
-	var late <-chan time.Time
 	if within > 0 {
-		timer := time.NewTimer(within)
-		defer timer.Stop()
-		late = timer.C
+		limit := time.AfterFunc(within, func() {
+			for _, reader := range k.readers {
+				_ = reader.from.SetReadDeadline(time.Now())
+			}
+		})
+		defer limit.Stop()
 	}
 	var first error
+	cut := false
 	for _, reader := range k.readers {
-		select {
-		case err := <-reader.copied:
-			if first == nil {
-				first = err
-			}
-		case <-late:
-			for _, open := range k.readers {
-				open.ended.Store(true)
-			}
-			return exec.ErrWaitDelay
-		}
+		err := <-reader.copied
+		first = cmp.Or(first, err)
+		cut = cut || reader.cut
+	}
+	if cut {
+		return exec.ErrWaitDelay
 	}
 	return first
 }
