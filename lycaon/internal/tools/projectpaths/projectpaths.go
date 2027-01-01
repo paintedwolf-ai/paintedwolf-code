@@ -210,6 +210,24 @@ func ResolveReview(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolCont
 	return resolved, nil
 }
 
+// ResolveReviewEntry is ResolveReview for a place whose own entry counts, as in
+// the Git index. A symbolic link there is not followed, so it can lead nowhere.
+func ResolveReviewEntry(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
+	folder, err := ResolveReview(ctx, b, tctx, filepath.Dir(modelPath))
+	if err == nil {
+		name := filepath.Base(modelPath)
+		if info, err := os.Lstat(filepath.Join(folder.Abs, name)); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			if entry := ChildResolved(tctx, folder, name); !IsSpecialMutationRel(entry.ScopeRel) {
+				if err := ReachedEntryReject(entry, modelPath); err != nil {
+					return Resolved{}, err
+				}
+				return entry, checkUnfollowedEntry(ctx, tctx, entry)
+			}
+		}
+	}
+	return ResolveReview(ctx, b, tctx, modelPath)
+}
+
 // resolveMutationScope resolves a write that follows the links above the entry.
 func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
 	resolved, err := resolveWriteScope(ctx, b, tctx, modelPath)

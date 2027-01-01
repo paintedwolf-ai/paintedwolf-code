@@ -184,7 +184,7 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 	if cfg.hasReuseCeiling {
 		ceiling = cfg.reuseCeiling
 	}
-	options := pathAccessDurationOptions(wireSubjects, action, ceiling, cfg.creations)
+	options := pathAccessDurationOptions(wireSubjects, PathRulePatterns(cfg.approvalRules), action, ceiling, cfg.creations)
 	if cfg.afterRefusal {
 		for i := range options {
 			if options[i].Rung == ApprovalRungOnce {
@@ -224,6 +224,17 @@ func cloneApprovalPathSubjects(in []ApprovalPathSubject) []ApprovalPathSubject {
 	for i, s := range in {
 		s.Create = append([]string(nil), s.Create...)
 		out[i] = s
+	}
+	return out
+}
+
+// PathRulePatterns are the patterns of the path rules among rules.
+func PathRulePatterns(rules []ApprovalRuleMatch) []string {
+	var out []string
+	for _, rule := range rules {
+		if rule.Category == string(ApprovalGrantCategoryPath) {
+			out = append(out, rule.Pattern)
+		}
 	}
 	return out
 }
@@ -293,6 +304,7 @@ func pathAccessGateFacts(decision *gate.Decision, subjects []ApprovalPathSubject
 
 func pathAccessDurationOptions(
 	subjects []ApprovalPathSubject,
+	rules []string,
 	action ProposedAction,
 	ceiling gate.Scope,
 	creations map[string][]ApprovedWriteRootCreation,
@@ -366,6 +378,7 @@ func pathAccessDurationOptions(
 				Path:   subj.Path,
 				Access: subj.Access,
 				Tree:   subj.Folder,
+				Rules:  rules,
 			}
 			grant := ApprovalGrant{
 				ID:            pathGrantID(action, predicatePath, spec.scope, spec.rung),
@@ -475,7 +488,7 @@ func pathGrantID(action ProposedAction, p pathgrant.Path, scope ApprovalGrantSco
 	}
 	sum := sha256.Sum256([]byte(strings.Join([]string{
 		string(scope), string(rung), string(ApprovalGrantCategoryPath), p.Path, string(p.Access), shape,
-		action.Scope.ChatSession(), action.Scope.ProjectID,
+		action.Scope.ChatSession(), action.Scope.ProjectID, strings.Join(p.Rules, "\x00"),
 	}, "\x00")))
 	return "grant_" + hex.EncodeToString(sum[:8])
 }
@@ -575,6 +588,7 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 			Path:   chosenPath,
 			Access: chosen.subject.Access,
 			Tree:   chosen.tree,
+			Rules:  delta.Grant.Predicate.Path.Rules,
 		}
 		grantCopy.Predicate.Path = &p
 		grantCopy.Predicate.Pattern = chosenPath
