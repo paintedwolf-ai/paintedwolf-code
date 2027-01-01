@@ -336,6 +336,7 @@ func (e *ToolReject) Clone() *ToolReject {
 	clone.ProtectedRedirect = cloned(e.ProtectedRedirect)
 	clone.CapabilityContract = cloned(e.CapabilityContract)
 	clone.ReviewDetails = cloned(e.ReviewDetails)
+	clone.History = cloned(e.History)
 	return &clone
 }
 

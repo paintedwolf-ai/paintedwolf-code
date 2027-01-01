@@ -151,7 +151,7 @@ func TestProgramsAndEntriesHonorProfileAndSurfaceAdmission(t *testing.T) {
 	testutil.FailErr(t, "load stock profiles", err)
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, profiles)
 	registry := tools.NewDefaultRegistry()
-	for _, name := range []string{"command"} {
+	for _, name := range []string{"command", "terminal_open"} {
 		contract, _ := toolcontract.Lookup(name)
 		testutil.FailErr(t, "register "+name, registry.RegisterDefinition(tools.Definition{
 			Meta:     tools.ToolMeta{Name: name, ArgsSchema: map[string]any{"type": "object"}},
@@ -194,7 +194,8 @@ func TestProgramsAndEntriesHonorProfileAndSurfaceAdmission(t *testing.T) {
 		wantAllowed   bool
 	}{
 		{"implement", "command", true},
-		{"web_research", "command", false},
+		{"web_research", "command", true}, // It reaches the records only.
+		{"web_research", "terminal_open", false},
 	} {
 		_, err := executor.Invoke(t.Context(), tc.tool, map[string]any{"command": "true"}, tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: "sess", Agent: tc.profile},

@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/promptunit"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -33,15 +32,11 @@ func testProcedureReader(t *testing.T, profileID string, offered []string) promp
 	if visible == nil {
 		visible = []string{}
 	}
-	planService, err := recordrelations.WriteService(recordrelations.Plan)
-	testutil.FailErr(t, "plan service", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:        profiles,
-		RootCount:       1,
-		WebSearch:       true,
-		RecordsDatabase: `"$db/records.db"`,
-		RecordServices:  []string{planService},
-	}, prompts.TurnProjection{
+	reader, err := prompts.NewReader(promptstest.WithRecords(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+		WebSearch: true,
+	}), prompts.TurnProjection{
 		ProfileID: profileID,
 		Plan:      readerLoadedPlan(toolsurface.Compile(offered, nil), loaded),
 		Offered:   readerLoadedOffer(toolsurface.Compile(offered, nil), visible, loaded),
@@ -69,7 +64,7 @@ func TestToolProceduresRenderTheUnitsTheirOfferedToolsAttach(t *testing.T) {
 	}
 	block, err := inject.RenderToolProceduresBlock(
 		t.Context(), renderer, "session",
-		testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "update_progress"}),
+		testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command"}),
 	)
 	testutil.FailErr(t, "render tool procedures block", err)
 	if !strings.Contains(block, "Snapshot the running UI") || !strings.Contains(block, "Snapshot the terminal") {
@@ -81,7 +76,7 @@ func TestToolProcedureUnitsAreTheUnitsTheBlockRenders(t *testing.T) {
 	renderer := promptstest.InjectRenderer(t)
 	catalog, err := renderer.UnitCatalog()
 	testutil.FailErr(t, "load instruction catalog", err)
-	offered := []string{"command", "update_progress"}
+	offered := []string{"command"}
 	reader := testProcedureReader(t, prompts.CoordinatorProfileID, offered)
 	units, err := inject.ToolProcedureUnits(renderer, reader)
 	testutil.FailErr(t, "list rendered units", err)
@@ -118,23 +113,23 @@ func TestToolProcedureUnitsAreTheUnitsTheBlockRenders(t *testing.T) {
 
 func TestToolProcedureInputsTracksRenderedProcedureFactInputsAndExcludesUnrelatedTools(t *testing.T) {
 	renderer := promptstest.InjectRenderer(t)
-	baseReader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "update_progress"})
+	baseReader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command"})
 	baseInputs, err := inject.ToolProcedureInputs(t.Context(), renderer, baseReader, baseReader.Offered())
 	testutil.FailErr(t, "base ToolProcedureInputs", err)
-	if slices.Contains(baseInputs, "task") {
-		t.Fatalf("base inputs unexpectedly contain unoffered task: %v", baseInputs)
+	if slices.Contains(baseInputs, "restore_version") {
+		t.Fatalf("base inputs unexpectedly contain unoffered restore_version: %v", baseInputs)
 	}
 
-	// Offering task participates in coordinator-progress-procedure via progress_gated_tools.
-	withTaskReader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "update_progress", "task"})
-	withTaskInputs, err := inject.ToolProcedureInputs(t.Context(), renderer, withTaskReader, withTaskReader.Offered())
-	testutil.FailErr(t, "with-task ToolProcedureInputs", err)
-	if !slices.Contains(withTaskInputs, "task") {
-		t.Fatalf("with-task inputs = %v, want task included", withTaskInputs)
+	// Offering a gated tool participates in coordinator-progress-procedure via progress_gated_tools.
+	withGatedReader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "restore_version"})
+	withGatedInputs, err := inject.ToolProcedureInputs(t.Context(), renderer, withGatedReader, withGatedReader.Offered())
+	testutil.FailErr(t, "with-gated ToolProcedureInputs", err)
+	if !slices.Contains(withGatedInputs, "restore_version") {
+		t.Fatalf("with-gated inputs = %v, want restore_version included", withGatedInputs)
 	}
 
 	// Offering an unrelated tool (web_search) does not participate in any rendered procedures unit.
-	withUnrelatedReader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "update_progress", "web_search"})
+	withUnrelatedReader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "web_search"})
 	withUnrelatedInputs, err := inject.ToolProcedureInputs(t.Context(), renderer, withUnrelatedReader, withUnrelatedReader.Offered())
 	testutil.FailErr(t, "with-unrelated ToolProcedureInputs", err)
 	if slices.Contains(withUnrelatedInputs, "web_search") {
@@ -164,12 +159,12 @@ func TestToolProcedureInputsExcludesUnrelatedListsAndInactiveBranches(t *testing
 			loaded[name] = true
 		}
 		plan := readerLoadedPlan(toolsurface.Compile(offered, nil), loaded)
-		reader, err := prompts.NewReader(prompts.HostFacts{
+		reader, err := prompts.NewReader(promptstest.WithRecords(prompts.HostFacts{
 			SessionMode: sessionMode,
 			Profiles:    profiles,
 			RootCount:   1,
 			WebSearch:   true,
-		}, prompts.TurnProjection{
+		}), prompts.TurnProjection{
 			ProfileID: prompts.CoordinatorProfileID,
 			Plan:      plan,
 			Offered:   readerLoadedOffer(plan, offered, loaded),
@@ -180,7 +175,7 @@ func TestToolProcedureInputsExcludesUnrelatedListsAndInactiveBranches(t *testing
 
 	// (a) Unrelated []string fact containing an offered tool name must stay excluded.
 	unrelatedListRenderer := newRendererWithUnit(`{% for g in read_globs %}{{ g }}{% endfor %}`)
-	unrelatedListReader := makeReader("agent", []string{"web_search"}, []string{"update_progress", "web_search"})
+	unrelatedListReader := makeReader("agent", []string{"web_search"}, []string{"command", "web_search"})
 	unrelatedInputs, err := inject.ToolProcedureInputs(t.Context(), unrelatedListRenderer, unrelatedListReader, unrelatedListReader.Offered())
 	testutil.FailErr(t, "unrelated list ToolProcedureInputs", err)
 	if slices.Contains(unrelatedInputs, "web_search") {
@@ -189,13 +184,13 @@ func TestToolProcedureInputsExcludesUnrelatedListsAndInactiveBranches(t *testing
 
 	// (b) Inactive template branch referencing a tool fact must stay excluded, while the active branch includes it.
 	branchRenderer := newRendererWithUnit(`{% if session_mode == "ask" %}{% if profile_has_web_search %}ask-only web search{% endif %}{% endif %}`)
-	inactiveReader := makeReader("agent", nil, []string{"update_progress", "web_search"})
+	inactiveReader := makeReader("agent", nil, []string{"command", "web_search"})
 	inactiveInputs, err := inject.ToolProcedureInputs(t.Context(), branchRenderer, inactiveReader, inactiveReader.Offered())
 	testutil.FailErr(t, "inactive branch ToolProcedureInputs", err)
 	if slices.Contains(inactiveInputs, "web_search") {
 		t.Fatalf("inactive branch reference to profile_has_web_search must stay excluded: %v", inactiveInputs)
 	}
-	activeReader := makeReader("ask", nil, []string{"update_progress", "web_search"})
+	activeReader := makeReader("ask", nil, []string{"command", "web_search"})
 	activeInputs, err := inject.ToolProcedureInputs(t.Context(), branchRenderer, activeReader, activeReader.Offered())
 	testutil.FailErr(t, "active branch ToolProcedureInputs", err)
 	if !slices.Contains(activeInputs, "web_search") {
@@ -205,7 +200,7 @@ func TestToolProcedureInputsExcludesUnrelatedListsAndInactiveBranches(t *testing
 
 func TestToolProcedureInputsJudgesEachToolAlike(t *testing.T) {
 	renderer := promptstest.InjectRenderer(t)
-	offered := []string{"command", "update_progress", "task", "web_search"}
+	offered := []string{"command", "restore_version", "web_search"}
 	reader := testProcedureReader(t, prompts.CoordinatorProfileID, offered)
 	together, err := inject.ToolProcedureInputs(t.Context(), renderer, reader, offered)
 	testutil.FailErr(t, "judge the tools together", err)
@@ -228,7 +223,7 @@ func TestToolProcedureInputsJudgesEachToolAlike(t *testing.T) {
 
 func TestToolProcedureInputsHonorsContextCancellation(t *testing.T) {
 	renderer := promptstest.InjectRenderer(t)
-	reader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "update_progress", "task"})
+	reader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "restore_version"})
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 

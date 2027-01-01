@@ -96,10 +96,10 @@ func TestRequestToolsRecoveryListsOnlyLoadableTools(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			reg := tools.NewDefaultRegistry()
 			store := tools.NewMemoryActivation()
-			boundary := fakeRequestBoundary{deferred: map[string]bool{"record_finding": true, "mcp_fixture_lookup": true}}
+			boundary := fakeRequestBoundary{deferred: map[string]bool{"capture_page": true, "mcp_fixture_lookup": true}}
 			testutil.FailErr(t, "register request tools", tools.RegisterRequestTools(reg, tools.RequestToolsDeps{Activation: store, Boundary: boundary}))
 			handler := func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil }
-			testutil.FailErr(t, "register stock tool", reg.Register("record_finding", handler))
+			testutil.FailErr(t, "register stock tool", reg.Register("capture_page", handler))
 			testutil.FailErr(t, "register external tool", reg.RegisterDefinition(tools.Definition{
 				Meta:     tools.ToolMeta{Name: "mcp_fixture_lookup", Source: tools.ToolSourceMCP, SourceID: "fixture", ArgsSchema: map[string]any{"type": "object"}},
 				Contract: toolcontract.External("mcp:fixture"), Handler: handler,
@@ -111,7 +111,7 @@ func TestRequestToolsRecoveryListsOnlyLoadableTools(t *testing.T) {
 			want := []string{"mcp_fixture_lookup"}
 			switch mode {
 			case "profile":
-				want = append(want, "record_finding")
+				want = append(want, "capture_page")
 			case "compiled":
 				tctx.Turn.TurnToolPlan = toolsurface.Compile([]string{"request_tools"}, want)
 			case "uncompiled surface":

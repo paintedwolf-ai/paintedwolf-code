@@ -319,7 +319,7 @@ func TestAskModeRefusalProducersRenderSpecificCausesAndConditionedRecovery(t *te
 		for k, v := range extra {
 			data[k] = v
 		}
-		raw, err := fmtReject.Format(rej.Code.String(), data)
+		raw, err := fmtReject.Format(t.Context(), rej.Code.String(), data)
 		testutil.FailErr(t, "Format "+rej.Code.String(), err)
 		parsed, err := fmtReject.Parse(raw)
 		testutil.FailErr(t, "Parse "+rej.Code.String(), err)

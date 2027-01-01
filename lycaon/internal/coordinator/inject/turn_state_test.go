@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -21,11 +22,11 @@ func TestRenderTurnStateBlock(t *testing.T) {
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	plans, err := surface.CompileToolPlans(1)
 	testutil.FailErr(t, "CompileToolPlans", err)
-	withProgress, err := prompts.NewReader(prompts.HostFacts{
+	withProgress, err := prompts.NewReader(promptstest.WithRecords(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 		WebSearch: true,
-	}, prompts.TurnProjection{
+	}), prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_investigate",
 		Plan:      plans["implement_investigate"],
@@ -57,24 +58,24 @@ func TestRenderTurnStateBlock(t *testing.T) {
 		}
 	})
 
-	t.Run("progress missing with update_progress", func(t *testing.T) {
+	t.Run("progress missing with a plan", func(t *testing.T) {
 		block, err := inject.RenderTurnStateBlock(context.Background(), renderer, "sess-progress", inject.TurnStateInjectInput{
 			ProgressMissing: true,
 			Reader:          withProgress,
 		})
 		testutil.FailErr(t, "RenderTurnStateBlock", err)
-		if !strings.Contains(block, "No progress rows are stored") {
+		if !strings.Contains(block, "`plan` table") {
 			t.Fatalf("expected missing-progress warning, got: %q", block)
 		}
 	})
 
-	t.Run("progress missing without update_progress", func(t *testing.T) {
+	t.Run("progress missing without a plan", func(t *testing.T) {
 		block, err := inject.RenderTurnStateBlock(context.Background(), renderer, "sess-progress-no-tool", inject.TurnStateInjectInput{
 			ProgressMissing: true,
 			Reader:          withoutProgress,
 		})
 		testutil.FailErr(t, "RenderTurnStateBlock", err)
-		if strings.Contains(block, "No progress rows are stored") {
+		if strings.Contains(block, "`plan` table") {
 			t.Fatalf("unexpected missing-progress warning without tool, got: %q", block)
 		}
 	})
@@ -105,11 +106,11 @@ func TestTurnStateCarriesCurrentProgressSnapshot(t *testing.T) {
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	plans, err := surface.CompileToolPlans(1)
 	testutil.FailErr(t, "CompileToolPlans", err)
-	withProgress, err := prompts.NewReader(prompts.HostFacts{
+	withProgress, err := prompts.NewReader(promptstest.WithRecords(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 		WebSearch: true,
-	}, prompts.TurnProjection{
+	}), prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_investigate",
 		Plan:      plans["implement_investigate"],
@@ -189,11 +190,11 @@ func coordinatorTurnReader(t *testing.T) prompts.Reader {
 	t.Helper()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{
+	reader, err := prompts.NewReader(promptstest.WithRecords(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 		WebSearch: true,
-	}, prompts.TurnProjection{
+	}), prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,
 	})
