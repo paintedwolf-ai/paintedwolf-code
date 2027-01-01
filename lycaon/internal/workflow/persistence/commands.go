@@ -139,41 +139,7 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 			return err
 		}
 	}
-	if mutation.Workers.CancelAll && mutation.Workers.CancelRunning {
-		return fmt.Errorf("workflow worker mutation cannot cancel all and running-only")
-	}
-	if mutation.Workers.HoldPending {
-		if err = queries.SetWorkflowRunHoldsWorkers(ctx, run.ID); err == nil {
-			err = queries.HoldWorkflowWorkers(ctx, db.NullString(run.ID))
-		}
-	}
-	if err == nil && mutation.Workers.CancelRunning {
-		err = queries.RequestRunningWorkflowWorkerCancellation(ctx, db.RequestRunningWorkflowWorkerCancellationParams{
-			RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())), WorkflowRunID: db.NullString(run.ID),
-		})
-	}
-	if err == nil && mutation.Workers.CancelAll {
-		err = queries.RequestWorkflowWorkerCancellation(ctx, db.RequestWorkflowWorkerCancellationParams{
-			RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())), WorkflowRunID: db.NullString(run.ID),
-		})
-	}
-	if phase := strings.TrimSpace(mutation.Workers.SupersedePhase); err == nil && phase != "" {
-		now := timelayout.Format(time.Now().UTC())
-		err = queries.SupersedePhaseWorkers(ctx, db.SupersedePhaseWorkersParams{
-			ClosedAt:      db.NullString(now),
-			ClosedReason:  workerrecords.CloseSuperseded,
-			WorkflowRunID: db.NullString(run.ID),
-			WorkflowPhase: phase,
-		})
-		if err == nil {
-			err = queries.RequestPhaseWorkerCancellation(ctx, db.RequestPhaseWorkerCancellationParams{
-				RequestedAt:   db.NullString(now),
-				WorkflowRunID: db.NullString(run.ID),
-				WorkflowPhase: phase,
-			})
-		}
-	}
-	if err != nil {
+	if err := applyWorkerMutation(ctx, queries, run.ID, mutation.Workers); err != nil {
 		return err
 	}
 	if mutation.Workers != (runstate.WorkerMutation{}) || endsPause(previous.Status, run.Status) {
@@ -213,6 +179,46 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 	committed = true
 	s.transactions.announce()
 	return nil
+}
+
+// applyWorkerMutation holds, cancels or supersedes the run's workers in the caller's transaction.
+func applyWorkerMutation(ctx context.Context, queries *db.Queries, runID string, workers runstate.WorkerMutation) error {
+	if workers.CancelAll && workers.CancelRunning {
+		return fmt.Errorf("workflow worker mutation cannot cancel all and running-only")
+	}
+	var err error
+	if workers.HoldPending {
+		if err = queries.SetWorkflowRunHoldsWorkers(ctx, runID); err == nil {
+			err = queries.HoldWorkflowWorkers(ctx, db.NullString(runID))
+		}
+	}
+	if err == nil && workers.CancelRunning {
+		err = queries.RequestRunningWorkflowWorkerCancellation(ctx, db.RequestRunningWorkflowWorkerCancellationParams{
+			RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())), WorkflowRunID: db.NullString(runID),
+		})
+	}
+	if err == nil && workers.CancelAll {
+		err = queries.RequestWorkflowWorkerCancellation(ctx, db.RequestWorkflowWorkerCancellationParams{
+			RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())), WorkflowRunID: db.NullString(runID),
+		})
+	}
+	if phase := strings.TrimSpace(workers.SupersedePhase); err == nil && phase != "" {
+		now := timelayout.Format(time.Now().UTC())
+		err = queries.SupersedePhaseWorkers(ctx, db.SupersedePhaseWorkersParams{
+			ClosedAt:      db.NullString(now),
+			ClosedReason:  workerrecords.CloseSuperseded,
+			WorkflowRunID: db.NullString(runID),
+			WorkflowPhase: phase,
+		})
+		if err == nil {
+			err = queries.RequestPhaseWorkerCancellation(ctx, db.RequestPhaseWorkerCancellationParams{
+				RequestedAt:   db.NullString(now),
+				WorkflowRunID: db.NullString(runID),
+				WorkflowPhase: phase,
+			})
+		}
+	}
+	return err
 }
 
 func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun, exit runstate.TreeExit) ([]api.WorkflowRun, error) {
