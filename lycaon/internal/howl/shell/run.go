@@ -121,6 +121,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	if err := s.store.leases["main"].Validate(ctx); err != nil {
 		return err
 	}
+	given := text
 	text, toks, secret, err := s.storedText(text, toks)
 	if err != nil {
 		return err
@@ -148,7 +149,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			if errors.As(err, &ref) && ref.NotAvailable != nil {
 				return s.wrapFailedDatabase(prepareError(toks, err), ref.Database)
 			}
-			return prepareError(toks, err)
+			return s.compileError(ctx, given, toks, err)
 		}
 		if secret && !p.HasRequestWrites() {
 			return s.misplacedSecret()
