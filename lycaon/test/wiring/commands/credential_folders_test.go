@@ -83,3 +83,31 @@ func TestAWriteNoAnswerOpensIsRefusedWithoutACard(t *testing.T) {
 		})
 	}
 }
+
+// Repository metadata and the recovery store stay as they are under every name
+// that leads to them, whatever is answered.
+func TestNoNameOpensAPrivateFileForRemoval(t *testing.T) {
+	p := newProgramHost(t, gate.PostureBalanced)
+	for _, command := range []string{
+		"rm .git/config", "rm linked/config", "rm -r linked/hooks",
+		"rm .paintedwolf/recovery/x", "rm kept/x", "rm deep/recovery/x",
+	} {
+		t.Run(command, func(t *testing.T) {
+			folder, s := savedFolder(t, p, command, "")
+			private := []string{".git/config", ".git/hooks/pre-commit", ".paintedwolf/recovery/x"}
+			for _, path := range private {
+				testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(filepath.Join(folder, path)), 0o755))
+				testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(folder, path), []byte("alpha\n"), 0o600))
+			}
+			for name, target := range map[string]string{"linked": ".git", "kept": ".paintedwolf/recovery", "deep": ".paintedwolf"} {
+				testutil.FailErr(t, "link to the folder", os.Symlink(target, filepath.Join(folder, name)))
+			}
+			allowEveryCard(t, s)
+			for _, path := range private {
+				if _, err := os.Lstat(filepath.Join(folder, filepath.FromSlash(path))); err != nil {
+					t.Errorf("%s: %v", path, err)
+				}
+			}
+		})
+	}
+}

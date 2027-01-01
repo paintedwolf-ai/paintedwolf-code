@@ -9,7 +9,7 @@ import (
 )
 
 // A project link gives no way to change what a command may not change under its
-// own name. The same commands work through a link to an ordinary folder.
+// own name. A file in an ordinary folder can be removed through its link.
 func TestALinkDoesNotOpenAPrivateFolderForChanges(t *testing.T) {
 	for folder, private := range map[string]bool{".paintedwolf/recovery": true, ".git": true, "ordinary": false} {
 		for name, argv := range map[string][]string{
@@ -22,8 +22,8 @@ func TestALinkDoesNotOpenAPrivateFolderForChanges(t *testing.T) {
 				result := h.run("", argv...)
 				content, err := os.ReadFile(h.path(folder + "/file"))
 				unchanged := err == nil && string(content) == "before" && h.absent(folder+"/new")
-				if unchanged != private {
-					t.Errorf("%q: unchanged = %t, want %t: %+v, error %v", argv, unchanged, private, result.result, result.err)
+				if want := private || name != "remove"; unchanged != want {
+					t.Errorf("%q: unchanged = %t, want %t: %+v, error %v", argv, unchanged, want, result.result, result.err)
 				}
 			})
 		}
