@@ -146,15 +146,6 @@ func TestMissingCapabilityFactsCoverNewestCapabilityFields(t *testing.T) {
 	}
 }
 
-func TestCommandRecoveryUsesInvocationIdentity(t *testing.T) {
-	for _, tool := range []string{"command", "write", ""} {
-		facts := FactsFromData(map[string]any{"tool": tool, "command_surface": true})
-		if facts["paintedwolf.command_surface"] != (tool == "command") {
-			t.Fatalf("wrong recovery surface for %q: %v", tool, facts)
-		}
-	}
-}
-
 func TestFactsFromDataPublishesTheToolProfile(t *testing.T) {
 	got := FactsFromData(map[string]any{"profile": "plan_write_only"})
 	if got["paintedwolf.tool_profile"] != "plan_write_only" {

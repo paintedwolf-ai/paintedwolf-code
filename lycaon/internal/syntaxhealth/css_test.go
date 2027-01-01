@@ -57,54 +57,26 @@ func TestCSSSourceHealth(t *testing.T) {
 	}
 }
 
-func TestCSSMutationMustPreserveSyntax(t *testing.T) {
-	before := []byte("body {\n  margin: 0;\n  background: #f0f0f0;\n}\n")
-	if change := Evaluate(t.Context(), "style.css", nil, false, []byte("<css>body { color: red; }</css>")); change.Transition != TransitionNewFileBroken {
-		t.Fatalf("new file wrapper change = %+v, want %s", change, TransitionNewFileBroken)
-	}
+func TestBrokenCSSIsReportedAsNew(t *testing.T) {
+	sound := BeforeText(new("body {\n  margin: 0;\n  background: #f0f0f0;\n}\n"))
 	for _, tc := range []struct {
-		name  string
-		after string
+		name   string
+		before Before
+		after  string
 	}{
-		{"html wrapper", "<css>body { color: red; }</css>"},
-		{"stripped rule header", "  margin: 0;\n  background: #f0f0f0;\n}\n"},
-		{"missing closing brace", "body {\n  margin: 0;\n  background: #f0f0f0;\n"},
-		{"truncated declaration", "body {\n  margin: ;\n}\n"},
+		{"new html wrapper", Before{}, "<css>body { color: red; }</css>"},
+		{"html wrapper", sound, "<css>body { color: red; }</css>"},
+		{"stripped rule header", sound, "  margin: 0;\n  background: #f0f0f0;\n}\n"},
+		{"missing closing brace", sound, "body {\n  margin: 0;\n  background: #f0f0f0;\n"},
+		{"truncated declaration", sound, "body {\n  margin: ;\n}\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			change := Evaluate(t.Context(), "style.css", before, true, []byte(tc.after))
-			if change.Transition != TransitionBrokeClean {
-				t.Fatalf("change = %+v, want %s", change, TransitionBrokeClean)
-			}
-			if len(change.After.Diagnostics) == 0 {
-				t.Fatalf("expected syntax diagnostics for broken CSS mutation %q", tc.name)
+			var written Written
+			written.Wrote(Check(t.Context(), "style.css", tc.before, tc.after))
+			facts := written.Findings(t.Context(), strings.Clone)
+			if places, _ := facts["syntax_new"].([]string); len(places) == 0 {
+				t.Fatalf("findings = %v, want a new fault", facts)
 			}
 		})
-	}
-}
-
-func TestCSSMarkupBoundary(t *testing.T) {
-	for _, source := range []string{"<!-- body { color: red; } -->", "/* <css> */ body {}", "body::before { content: '<css>'; }"} {
-		report := Analyze(t.Context(), "", "style.css", []byte(source), tsparse.Validation)
-		if report.Status != StatusClean {
-			t.Fatalf("valid CSS classified as %s: %+v", report.Status, report)
-		}
-	}
-	report := Analyze(t.Context(), "", "style.css", []byte("\n  <style>body {}</style>"), tsparse.Validation)
-	if report.Status != StatusBroken || report.Diagnostics[0].Row != 2 || report.Diagnostics[0].Col != 3 {
-		t.Fatalf("wrapper diagnostic = %+v", report)
-	}
-}
-
-// The first line that could not be read stays the first one, however many
-// shorter faults follow it in a report that names only some.
-func TestTheFirstFaultIsNamed(t *testing.T) {
-	entry := grammars.DetectLanguageByName("css")
-	for _, more := range []int{0, 1, 3 * maxDiagnostics} {
-		read := Read(t.Context(), *entry, []byte("a {\n  background-color:;\n"+strings.Repeat("  b:;\n", more)+"}\n"), tsparse.Analysis)
-		if read.Report.Status != StatusBroken || read.FaultLine != 2 {
-			t.Errorf("%d more faults: %s from line %d", more, read.Report.Status, read.FaultLine)
-		}
-		read.Release()
 	}
 }

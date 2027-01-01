@@ -1738,30 +1738,6 @@
       "emit": "guard:move",
       "summary": "The link at {{ paintedwolf.path }} does not resolve within the allowed move scope."
     },
-    "MUTATION_BROKE_PARSE": {
-      "branch_instruction": "Correct the candidate and retry one atomic mutation",
-      "category": "recoverable",
-      "emit": "guard:write",
-      "summary": "{{ tool }} on {{ paintedwolf.path }} was not applied because the parser reports a syntax error in the proposed file ({{ paintedwolf.parse_error }})."
-    },
-    "MUTATION_PARSE_FAILED": {
-      "branch_instruction": "{% if paintedwolf.parse_errors %}Repair the candidate diagnostics and retry{% else %}Preserve the work and report the host failure with these diagnostics{% endif %}",
-      "category": "recoverable",
-      "emit": "guard:write",
-      "summary": "{{ tool }} did not change {{ paintedwolf.path }}: {{ paintedwolf.parse_language }} syntax validation failed inside the host."
-    },
-    "MUTATION_PARSE_INCOMPLETE": {
-      "branch_instruction": "{% if paintedwolf.parse_errors %}Repair the candidate diagnostics and retry{% else %}Preserve the work and report the host failure with these diagnostics{% endif %}",
-      "category": "recoverable",
-      "emit": "guard:write",
-      "summary": "{{ tool }} did not change {{ paintedwolf.path }}: {{ paintedwolf.parse_language }} syntax validation could not finish."
-    },
-    "MUTATION_REPAIR_NOT_IMPROVED": {
-      "branch_instruction": "Reduce syntax burden with one atomic repair",
-      "category": "recoverable",
-      "emit": "guard:write",
-      "summary": "{{ tool }} on {{ paintedwolf.path }} was not applied because the file already has syntax errors and the proposed edit does not reduce them."
-    },
     "OPERATION_ADDRESSED_SESSION_ONLY": {
       "branch_instruction": "Report the needed operation, do not retry here",
       "category": "recoverable",
@@ -1906,12 +1882,6 @@
       "emit": "banner",
       "severity": "info",
       "summary": "{% if paintedwolf.overlay_id %}The assessment of result `{{ paintedwolf.overlay_id }}`{% else %}This assessment{% endif %} is summarised here; the complete assessment is retained.{% if paintedwolf.spill_path %} Retained output is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes).{% else %} No spill file is available.{% endif %}"
-    },
-    "OVERLAY_PROMOTE_SYNTAX_UNHEALTHY": {
-      "branch_instruction": "Preserve accepted work and resolve the reported validation failure before promotion",
-      "category": "recoverable",
-      "emit": "guard:overlay_promote_syntax",
-      "summary": "The worker overlay was not promoted because validation of {{ paintedwolf.path }} did not succeed."
     },
     "OVERLAY_PROMOTE_TARGET_MISMATCH": {
       "branch_instruction": "Do not make the changes again or land them another way unless the user asks for it.",
@@ -3215,11 +3185,11 @@
       "emit": "guard:survey",
       "summary": "{{ tool }} did not open {{ paintedwolf.path }}."
     },
-    "SYNTAX_CHECK_OVERRIDDEN": {
-      "branch_instruction": "Retain the recorded override when reviewing this change",
+    "SYNTAX_CHECK_FINDINGS": {
+      "branch_instruction": "The language's own compiler or checker decides whether a file is valid",
       "category": "informational",
-      "emit": "guard:syntax_override",
-      "summary": "Parser validation was explicitly overridden for {{ paintedwolf.paths }}."
+      "emit": "guard:syntax_check",
+      "summary": "The change is made.{% if paintedwolf.syntax_found %} The syntax check could not read all of {{ paintedwolf.syntax_found }}.{% endif %}{% if paintedwolf.syntax_new %} New with this change: {{ paintedwolf.syntax_new }}.{% endif %}{% if paintedwolf.syntax_age_unknown %} New or there before, which the check could not tell: {{ paintedwolf.syntax_age_unknown }}.{% endif %}{% if paintedwolf.syntax_earlier %} There before, in or beside the changed lines: {{ paintedwolf.syntax_earlier }}.{% endif %}{% if paintedwolf.syntax_expected %} What the check expected: {{ paintedwolf.syntax_expected }}.{% endif %}{% if paintedwolf.syntax_more %} More places like these are in {{ paintedwolf.syntax_more }}.{% endif %}{% if paintedwolf.syntax_files_left_out %} Changed files that the syntax check could not read completely and that are not named here: {{ paintedwolf.syntax_files_left_out }}.{% endif %}{% if paintedwolf.syntax_unchecked_time %} Syntax not checked, because the check ran out of time: {{ paintedwolf.syntax_unchecked_time }}.{% endif %}{% if paintedwolf.syntax_unchecked_limit %} Syntax not checked, because the check reached its limit on size, depth or memory: {{ paintedwolf.syntax_unchecked_limit }}.{% endif %}{% if paintedwolf.syntax_unchecked_stopped %} Syntax not checked, because the call was stopped before: {{ paintedwolf.syntax_unchecked_stopped }}.{% endif %}{% if paintedwolf.syntax_unchecked_failed %} Syntax not checked, because the check itself failed: {{ paintedwolf.syntax_unchecked_failed }}.{% endif %}"
     },
     "SYNTH_CITATIONS_REQUIRED": {
       "branch_instruction": "The preserved report remains untraced and marked host_assembled. Attached observations do not establish that they support its claims.",

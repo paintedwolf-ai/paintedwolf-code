@@ -115,8 +115,8 @@ func TestWorkerPathsFollowCommittedEffects(t *testing.T) {
 	}
 	refused := func() {
 		t.Helper()
-		got, _ := f.RunToCompletion(t, "printf 'package p\nfunc (' > broken.go")
-		if got.Refusal == nil || got.Refusal.Code != policycode.MutationBrokeParse.String() {
+		got, _ := f.RunToCompletion(t, "yq -i --raw-output0 . note.txt")
+		if got.Refusal == nil {
 			t.Fatalf("refused write: %+v, refusal %+v", got, got.Refusal)
 		}
 	}

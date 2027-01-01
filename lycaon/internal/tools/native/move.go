@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -151,10 +152,19 @@ func moveAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutati
 	if err != nil {
 		return err
 	}
+	var replaced syntaxhealth.Before
+	if held, heldErr := captureAgentFileAt(to.Location, ctx, memory, true); !folder && heldErr == nil && held.exists {
+		text, ok := held.text()
+		replaced = syntaxhealth.Before{Text: text, Exists: ok, Unknown: !ok}
+		if held.release != nil {
+			held.release()
+		}
+	}
 	done, err := renameAgentEntry(ctx, tctx, from, to, summary, memory)
 	switch {
 	case done.moved == fseffect.Made:
 		recordOrigins(change)
+		tctx.MovedPath(from.Abs, to.Abs, replaced)
 	case done.moved == fseffect.PerhapsMade:
 		change.Kind = evidence.FileJoined
 		recordOrigins(change)

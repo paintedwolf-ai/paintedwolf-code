@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
@@ -266,6 +267,7 @@ func (b *editorDocumentsBridge) PublishDraft(
 			before = &doc.Text
 		}
 		native.RecordFileEdit(b.tc, rootID, relPath, before, res.Document.Text, false)
+		b.tc.WroteText(ctx, target.Abs, syntaxhealth.BeforeText(before), res.Document.Text)
 	}
 
 	diskSHA := ""
