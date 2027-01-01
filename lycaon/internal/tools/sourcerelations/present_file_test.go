@@ -302,3 +302,35 @@ func TestEveryTextOfAFileIsRecordedBeforeItIsGiven(t *testing.T) {
 		})
 	}
 }
+
+// However the branches interleave, a reader is given the changes of its own
+// branch.
+func TestChangesAreThoseOfTheReadersBranch(t *testing.T) {
+	for _, worker := range []bool{false, true} {
+		t.Run(fmt.Sprintf("worker=%t", worker), func(t *testing.T) {
+			c := newPresentCase(t, worker, &startState{})
+			c.begin()
+			own, other := c.branch(), sourcebranch.Trunk
+			if !worker {
+				other = "job-1"
+			}
+			for n := range 6 {
+				path, branch := "own.go", own
+				if n%2 == 1 {
+					path, branch = "other.go", other
+				}
+				c.record("s1", branch, sourceledger.RecordInput{RecordLocation: sourceledger.RecordLocation{Path: path}, Op: api.SourceChangeOpWrite, After: fmt.Appendf(nil, "%d\n", n)})
+			}
+			rows, gaps, err := c.readers(0).SourceChanges(t.Context(), recordrelations.Request{})
+			testutil.FailErr(t, "source_changes", err)
+			for _, row := range rows {
+				if row.Path != "own.go" {
+					t.Errorf("row of another branch: %+v", row)
+				}
+			}
+			if len(rows) != 3 || len(gaps) > 0 {
+				t.Errorf("%d rows, gaps %v, want the 3 own changes", len(rows), gaps)
+			}
+		})
+	}
+}

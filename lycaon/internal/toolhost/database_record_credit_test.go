@@ -715,8 +715,8 @@ func evidenceReaders(session, rootID string) *recordrelations.Readers {
 			req.ShowsFileText(recordrelations.FileText{RootID: rootID, Path: "a.go", Text: "line"})
 			return []recordrelations.SourceDiffRow{{Hunk: 1, Op: "+", Text: "line"}}, nil, nil
 		},
-		FileTextShown:     func(context.Context, recordrelations.FileText) error { return nil },
-		SourceLines:       oneRow(recordrelations.SourceLinesRow{RootId: rootID, Path: "a.go", StartLine: 1, EndLine: 2, Actor: "coordinator"}),
+		FileTextShown: func(context.Context, recordrelations.FileText) error { return nil },
+		SourceLines:   oneRow(recordrelations.SourceLinesRow{RootId: rootID, Path: "a.go", StartLine: 1, EndLine: 2, Actor: "coordinator"}),
 	}
 }
 
