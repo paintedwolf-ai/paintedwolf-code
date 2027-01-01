@@ -15,7 +15,7 @@ message: Records cannot be copied to persistent storage
 what: >-
   {% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} tried to save into {% if paintedwolf.records_save_target %}{{ paintedwolf.records_save_target }}{% else %}persistent storage{% endif %}{% if paintedwolf.records_read %} after reading {{ paintedwolf.records_read }}{% endif %} and was refused.
 cause: >-
-  These host records may not be copied into persistent tables, saved investigations, or shared findings.
+  These host records may not be copied into a saved table.
 why: >-
   This statement and all uncommitted changes in this invocation were discarded.{% if paintedwolf.database_commits %} {{ paintedwolf.database_commits }} confirmed database commit(s) before the refusal remain.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Earlier completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
 fix: >-

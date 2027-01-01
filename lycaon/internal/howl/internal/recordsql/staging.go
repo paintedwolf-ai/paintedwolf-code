@@ -34,10 +34,6 @@ func (r stagedRow) on(t *table, rowID int64) bool {
 // rollback, or transaction rollback.
 type IDMinter func(ctx context.Context, relation, column string) (any, error)
 
-// CopyCheck validates a staged row against the host invocation's copy-refusal
-// policy before the row enters transaction staging.
-type CopyCheck func(relation string, columns []string, values map[string]any) error
-
 // stagedRowKey uniquely identifies a row within a transaction by schema alias,
 // relation name, and SQLite rowid.
 type stagedRowKey struct {
@@ -67,7 +63,6 @@ type stagingState struct {
 	host          WriteHost
 	statement     StatementWrite
 	minter        IDMinter
-	copyCheck     CopyCheck
 	nextBaseRowID int64
 	nextRowID     int64
 	mutations     []stagedRow
@@ -129,14 +124,6 @@ func (m *Module) SetIDMinter(fn IDMinter) {
 		m.staging = newStagingState()
 	}
 	m.staging.minter = fn
-}
-
-// SetCopyCheck sets the pre-stage copy-protection validator.
-func (m *Module) SetCopyCheck(fn CopyCheck) {
-	if m.staging == nil {
-		m.staging = newStagingState()
-	}
-	m.staging.copyCheck = fn
 }
 
 // StagedRequests returns the current transaction's requests in the order their
@@ -350,26 +337,11 @@ func (t *table) checkValues(rel recordrelations.Relation, cols []string, values 
 		if _, whole := value.(int64); spec.Shape == recordrelations.ShapeInteger && !whole {
 			return t.refuseValue(rel, position, map[string]any{"field": col, "reason": "whole_number_required"})
 		}
-		if len(spec.Values) > 0 && !spec.ContentFree(value) {
+		if len(spec.Values) > 0 && !spec.Lists(value) {
 			return t.refuseValue(rel, position, map[string]any{
 				"field": col, "reason": "value_not_allowed", "database_allowed_values": slices.Clone(spec.Values),
 			})
 		}
-	}
-	return nil
-}
-
-// checkCopy applies the saved-copy rule to the columns a statement names.
-func (t *table) checkCopy(cols []string, values map[string]any) error {
-	if t.m.staging.copyCheck == nil || len(cols) == 0 {
-		return nil
-	}
-	written := make(map[string]any, len(cols))
-	for _, c := range cols {
-		written[c] = values[c]
-	}
-	if err := t.m.staging.copyCheck(t.rel.object.Name, cols, written); err != nil {
-		return t.refuse(err)
 	}
 	return nil
 }
@@ -440,9 +412,6 @@ func (t *table) Insert(cols []vtab.Value, rowid *int64) error {
 	if err := t.checkRequired(rel, dec, attempt, len(t.m.staging.mutations)+1); err != nil {
 		return err
 	}
-	if err := t.checkCopy(named, values); err != nil {
-		return err
-	}
 	if err := t.checkValues(rel, named, values, len(t.m.staging.mutations)+1); err != nil {
 		return err
 	}
@@ -498,9 +467,6 @@ func (t *table) Update(oldRowid int64, cols []vtab.Value, newRowid *int64) error
 	}
 	op := dec.Operation
 	if err := t.checkRequired(rel, dec, attempt, index+1); err != nil {
-		return err
-	}
-	if err := t.checkCopy(changed, after); err != nil {
 		return err
 	}
 	if err := t.checkValues(rel, changed, after, index+1); err != nil {

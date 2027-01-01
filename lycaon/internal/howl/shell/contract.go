@@ -24,6 +24,9 @@ type Invocation struct {
 	Broker         Broker
 	Budget         relation.Budget
 	OperationID    string
+	// WrittenOut says that the agent's command contains the statements as they
+	// are, so a value comes from their text or from what they read.
+	WrittenOut bool
 	// CopyState optionally shares host-invocation copy-refusal and untrusted
 	// state across multiple connections or readers in one invocation.
 	CopyState *CopyState

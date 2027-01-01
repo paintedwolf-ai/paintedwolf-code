@@ -65,6 +65,10 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 		}
 	}
+	if count, ok := shell.RowCounts(err); ok {
+		data["database_columns_named"] = count.Columns
+		data["database_values_given"] = count.Values
+	}
 	if reason == shell.Filling {
 		var filling *relation.Filling
 		if errors.As(err, &filling) {
@@ -179,7 +183,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			data["database_limit_relation"] = string(limit.Relation)
 			data["database_limit_filters"] = limit.NarrowBy
 		}
-	case shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownObject,
+	case shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownObject, shell.ValueCount,
 		shell.AttachRefused, shell.Recovery, shell.Stale, shell.Admission,
 		shell.Execution, shell.UncommittedTransaction, shell.Uncertain, shell.Unreadable,
 		shell.RecordsHeld, shell.Busy, shell.SourceChanged, shell.Interrupted,
