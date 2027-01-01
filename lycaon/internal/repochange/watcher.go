@@ -55,7 +55,7 @@ type worktreeWatcher struct {
 	faulted         bool
 	closed          bool
 	startup         watchStartup
-	opened          Epoch
+	folders         folderRegistration
 	overflow        droppedWindows
 	watchLimit      watchCapacity
 	streamErrors    uint64
@@ -96,17 +96,19 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 		watcher:   fw,
 		budget:    budget,
 		maxDirs:   maxDirs,
-		recursive: descriptors.RecursiveWatch,
+		recursive: watchesRecursively(fw),
 		done:      make(chan struct{}),
 		watched:   map[string]int{},
 		rootInfo:  rootInfo,
 		refs:      refObserver{root: root, repositories: repositories, work: repositories.work},
 		syncCh:    make(chan chan SettleStatus),
+		folders:   folderRegistration{interrupted: make(chan struct{}, 1)},
 	}
 	w.mountMissing = watchMountOutage(root, physicalRoot)
 	if w.addMeasuredDir(root) != addRegistered {
 		w.setTruncated(1)
 	}
+	w.markUnreadLocked(root)
 	return w, nil
 }
 
@@ -225,6 +227,7 @@ func (w *worktreeWatcher) forgetRemovedTree(path string) {
 func (w *worktreeWatcher) removeWatchLocked(watched string, cost int) {
 	_ = w.watcher.Remove(watched)
 	delete(w.watched, watched)
+	w.folders.forgetLocked(watched)
 	w.spent -= cost
 	w.budget.Give(cost)
 	if watched == w.root {
@@ -447,9 +450,9 @@ func (w *worktreeWatcher) coverageLocked() WatchCoverage {
 	return WatchCoverage{
 		Root: w.root, Watching: true, Watched: len(w.watched),
 		Truncated: w.truncated, PolicyUnwatched: w.policyUnwatched,
-		Complete:  w.truncated == 0 && !w.startup.starting && !w.startup.openingPending && !w.faulted && !w.overflow.open,
+		Complete:  w.truncated == 0 && !w.folders.openLocked() && w.startup.openingDeliveredLocked() && !w.startup.starting && !w.startup.openingPending && !w.faulted && !w.overflow.open,
 		Recursive: w.recursive, Faulted: w.faulted, Overflows: w.overflow.count, WatchLimit: w.watchLimit.reached,
-		Incarnation: w.incarnation, Opened: w.opened,
+		Incarnation: w.incarnation, Opened: w.startup.opened,
 	}
 }
 
@@ -469,8 +472,16 @@ func (w *worktreeWatcher) reportCoverage() {
 }
 
 func (w *worktreeWatcher) loop(ctx context.Context, initial <-chan struct{}) {
+	ctx, stop := context.WithCancel(ctx)
+	var passes sync.WaitGroup
+	defer passes.Wait()
+	defer stop()
 	for {
+		if initial == nil {
+			w.registerUnread(ctx, &passes)
+		}
 		select {
+		case <-w.folders.interrupted:
 		case <-w.done:
 			return
 		case <-initial:
@@ -627,6 +638,7 @@ func (w *worktreeWatcher) recoverOverflow(ctx context.Context) {
 	w.mu.Lock()
 	w.overflow.open = true
 	w.overflow.count++
+	w.markAllUnreadLocked()
 	count := w.overflow.count
 	w.mu.Unlock()
 	slog.WarnContext(ctx, "worktree watcher event queue overflowed; rescanning the root", "root_hash", observability.OpaqueRootHash(w.root), "overflows", count)

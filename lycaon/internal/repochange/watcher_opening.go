@@ -128,11 +128,7 @@ func (r *watcherRegistry) register(ctx context.Context, key string, opening *ope
 func (w *worktreeWatcher) reserveOpening(ctx context.Context) <-chan struct{} {
 	initial, reserved := w.debounce.NotifyOpeningResync(ctx, w.root, w.incarnation)
 	w.mu.Lock()
-	if !w.closed && reserved.Value != 0 {
-		w.opened = reserved
-	} else if !w.closed {
-		w.faulted = true
-	}
+	w.noteOpeningLocked(initial, reserved)
 	openingReady := w.startup.finishOpening()
 	var ready chan struct{}
 	if initial == nil {

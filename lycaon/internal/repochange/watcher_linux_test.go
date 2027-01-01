@@ -292,10 +292,7 @@ func TestInotifyRootsShareOneInstance(t *testing.T) {
 	}
 	for _, fixture := range fixtures {
 		fixture.waitFor("edit.txt", WorktreeChangeUnknown)
-		fixture.awaitStarted()
-		if coverage := fixture.registry.Coverage(fixture.root); !coverage.Watching || !coverage.Complete {
-			t.Fatalf("root coverage = %+v", coverage)
-		}
+		fixture.waitComplete()
 	}
 }
 
@@ -326,10 +323,7 @@ func TestInotifyEditDuringHeldOpeningLeavesCoverageIncomplete(t *testing.T) {
 		t.Fatalf("coverage while the opening resync is held = %+v, want watching and incomplete", coverage)
 	}
 	releaseOpening()
-	fixture.awaitStarted()
-	if coverage := fixture.registry.Coverage(fixture.root); !coverage.Watching || !coverage.Complete {
-		t.Fatalf("coverage after the opening resync = %+v, want complete", coverage)
-	}
+	fixture.waitComplete()
 }
 
 func inotifyWatchedInodes(t *testing.T) map[uint64]bool {

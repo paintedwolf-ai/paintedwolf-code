@@ -426,7 +426,7 @@ func (s *Watch) publishWatchCoverageChangesForState(ctx context.Context, p *proj
 	s.sourceWatchMu.Unlock()
 }
 
-// Platforms with per-directory watches need the catalog to complete coverage.
+// Platforms with per-directory watches register folders in the order of the catalog.
 func (s *Watch) seedSourceWatch(ctx context.Context, p *project.Project, attemptEpoch uint64) {
 	needsSeed := s.WatchNeedsSeed
 	if needsSeed == nil {
@@ -449,7 +449,7 @@ func (s *Watch) seedSourceWatch(ctx context.Context, p *project.Project, attempt
 	if snapshot == nil {
 		snapshot = sourcecatalog.Process().Snapshot
 	}
-	// Seed each root once with its complete directory list.
+	// The list only orders the registration: without one the watch reads the folders itself.
 	catalog, err := snapshot(ctx, p.ID, catalogRoots)
 	if err != nil {
 		return

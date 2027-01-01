@@ -9,6 +9,9 @@ type watchStartup struct {
 	ready          chan struct{}
 	openingPending bool
 	openingReady   chan struct{}
+	opened         Epoch
+	// openingDelivered closes once every observer has the resync at opened.
+	openingDelivered <-chan struct{}
 }
 
 func (s *watchStartup) begin() {
@@ -30,6 +33,31 @@ func (s *watchStartup) finish() chan struct{} {
 	ch := s.ready
 	s.ready = nil
 	return ch
+}
+
+// noteOpeningLocked records the watch's latest opening. Without a reservation
+// the watch cannot prove one.
+func (w *worktreeWatcher) noteOpeningLocked(delivered <-chan struct{}, reserved Epoch) {
+	if w.closed {
+		return
+	}
+	if reserved.Value == 0 {
+		w.faulted = true
+		return
+	}
+	w.startup.opened, w.startup.openingDelivered = reserved, delivered
+}
+
+func (s *watchStartup) openingDeliveredLocked() bool {
+	if s.openingDelivered == nil {
+		return true
+	}
+	select {
+	case <-s.openingDelivered:
+		return true
+	default:
+		return false
+	}
 }
 
 func (w *worktreeWatcher) waitOpeningReservation(ctx context.Context) {
