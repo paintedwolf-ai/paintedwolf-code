@@ -37,7 +37,8 @@ func openGuardedDirectory(loc Location, expected string) (*os.File, error) {
 	return dir, nil
 }
 
-// MkdirAll ensures a directory exists without traversing child symlinks.
+// MkdirAll ensures a directory exists without traversing child symlinks. The
+// directory itself needs no search permission, because nothing goes through it.
 func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 	clean, err := cleanReadLocation(loc)
 	if err != nil {
@@ -59,7 +60,8 @@ func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 		}
 	}()
 	anyCreated := false
-	for _, component := range strings.Split(filepath.ToSlash(clean.Rel), "/") {
+	components := strings.Split(filepath.ToSlash(clean.Rel), "/")
+	for i, component := range components {
 		created := false
 		next, openErr := unix.Openat(currentFD, component,
 			metadataOpenFlags(true)|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
@@ -73,6 +75,12 @@ func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 			}
 			next, openErr = unix.Openat(currentFD, component,
 				metadataOpenFlags(true)|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+		}
+		if i == len(components)-1 && errors.Is(openErr, unix.EACCES) && isDirectoryAt(currentFD, component) {
+			if !created && !anyCreated {
+				return createdCount, nil
+			}
+			return createdCount, syncParentFD(currentFD)
 		}
 		if openErr != nil {
 			if errors.Is(openErr, unix.ELOOP) || errors.Is(openErr, unix.ENOTDIR) {
@@ -97,6 +105,12 @@ func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 		return createdCount, nil
 	}
 	return createdCount, syncParentFD(currentFD)
+}
+
+func isDirectoryAt(parentFD int, name string) bool {
+	var st unix.Stat_t
+	err := unix.Fstatat(parentFD, name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	return err == nil && st.Mode&unix.S_IFMT == unix.S_IFDIR
 }
 
 func platformHardLink(req HardLinkRequest) error { return hardLinkWithSync(req, syncParentFD) }
