@@ -100,7 +100,7 @@ func TestTheTurnIsJudgedBeforeAndAfterApproval(t *testing.T) {
 	_, err = later.Commit(t.Context(), p)
 	testutil.FailErr(t, "commit", err)
 	_, err = later.Propose(t.Context(), "asks", finding("late"), recordcommits.Admission{
-		Approve: func(context.Context, []recordrelations.WriteRequest, func(context.Context, string) error) error {
+		Approve: func(context.Context, []recordrelations.WriteRequest, recordcommits.Answered) error {
 			t.Error("a person was asked about a change that cannot be made")
 			return nil
 		},
