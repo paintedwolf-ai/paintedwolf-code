@@ -118,9 +118,6 @@ func buildKickRenderData(ctx context.Context, meta kickMeta, live CoordinatorKic
 	if live.DirectWorkReturns {
 		data["direct_work_returns"] = true
 	}
-	if live.CanResumeWait {
-		data["can_resume_wait"] = true
-	}
 	if live.SuppressGroupAction {
 		data["suppress_group_action"] = true
 	}

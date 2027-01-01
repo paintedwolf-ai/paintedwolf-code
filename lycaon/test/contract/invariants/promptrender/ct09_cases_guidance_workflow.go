@@ -407,9 +407,7 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 		// independently (guidancedelivery.kickRenderContext). One knob covers
 		// all four combinations so sweepSettings witnesses both together.
 		indexKnob("roster", []string{"pending_overlays", "partial_workers"}, []string{"none", "pending", "partial", "both"}),
-		// Coupled wait-resumption states: active siblings and open worker
-		// decisions each pair with an interrupted wait lease independently.
-		indexKnob("wait_resume", []string{"siblings_in_flight", "can_resume_wait", "last_worker_decision_request", "decision_pending"}, []string{"none", "siblings", "siblings-resume", "decision", "decision-resume"}),
+		indexKnob("open_work", []string{"siblings_in_flight", "last_worker_decision_request", "decision_pending"}, []string{"none", "siblings", "decision"}),
 		// Delivery mode exercises the unsplit path (RenderPendingNudge), the
 		// split instruction/data path (RenderPendingNudgeParts), and a real
 		// grouped-action suppression with data.
@@ -446,20 +444,13 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 				pending, partial = 1, 1
 			}
 			var workersInFlight int
-			var canResumeWait, decisionPending bool
+			var decisionPending bool
 			opts := []kick.KickOption{kick.WithVars(map[string]any{"worker_result": notice})}
-			switch knobValue[int](knobs, set, "wait_resume") {
+			switch knobValue[int](knobs, set, "open_work") {
 			case 1:
 				workersInFlight = 1
 			case 2:
-				workersInFlight, canResumeWait = 1, true
-			case 3:
 				decisionPending = true
-				opts = append(opts, kick.WithWorkerDecisionRequest(api.WorkerDecisionRequest{
-					Question: "Use v2?", Options: []string{"yes", "no"}, BlockerClass: api.WorkerBlockerDecision,
-				}, "impl-1"))
-			case 4:
-				decisionPending, canResumeWait = true, true
 				opts = append(opts, kick.WithWorkerDecisionRequest(api.WorkerDecisionRequest{
 					Question: "Use v2?", Options: []string{"yes", "no"}, BlockerClass: api.WorkerBlockerDecision,
 				}, "impl-1"))
@@ -476,7 +467,7 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 			engine.TakePendingKickIDUnless("sess-finished", nil)
 			rc := kick.CoordinatorKickRenderContext{
 				Reader: cr.auth.Reader, WorkersInFlight: workersInFlight, PendingOverlays: pending, PartialWorkers: partial,
-				DecisionPending: decisionPending, CanResumeWait: canResumeWait, SuppressGroupAction: suppress,
+				DecisionPending: decisionPending, SuppressGroupAction: suppress,
 				ProgressClosureArmed: true, ProgressOpenItems: knobValue[int](knobs, set, "progress_open"),
 				DirectWorkReturns: knobValue[bool](knobs, set, "work_returns"),
 			}
