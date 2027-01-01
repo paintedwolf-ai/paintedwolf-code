@@ -90,17 +90,27 @@ func (s *JSONLStore) Append(ctx context.Context, projectDir string, record evide
 	if err != nil {
 		return err
 	}
+	existing, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	if record.RecordID != "" {
-		if existing, readErr := os.ReadFile(path); readErr == nil {
-			for _, candidate := range bytes.Split(existing, []byte{'\n'}) {
-				var row jsonlRecord
-				if json.Unmarshal(candidate, &row) == nil && row.RecordID == record.RecordID {
-					if bytes.Equal(bytes.TrimSpace(candidate), line) {
-						return nil
-					}
-					return fmt.Errorf("evidence record id %s was already used for different content", record.RecordID)
+		for _, candidate := range bytes.Split(existing, []byte{'\n'}) {
+			var row jsonlRecord
+			if json.Unmarshal(candidate, &row) == nil && row.RecordID == record.RecordID {
+				if bytes.Equal(bytes.TrimSpace(candidate), line) {
+					return nil
 				}
+				return fmt.Errorf("evidence record id %s was already used for different content", record.RecordID)
 			}
+		}
+	}
+	// A crash can cut the last append short. The next record starts on its own line.
+	if whole := bytes.LastIndexByte(existing, '\n') + 1; whole < len(existing) {
+		if json.Valid(existing[whole:]) {
+			line = append([]byte{'\n'}, line...)
+		} else if err := os.Truncate(path, int64(whole)); err != nil {
+			return err
 		}
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
@@ -115,6 +125,7 @@ func (s *JSONLStore) Append(ctx context.Context, projectDir string, record evide
 }
 
 // ReadAll returns all evidence records for a gate type.
+// It fails while the last record is cut short, since that record may hold a failed check.
 func (s *JSONLStore) ReadAll(ctx context.Context, projectDir, runID, slot string, gateType evidence.GateType) ([]evidence.Record, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
