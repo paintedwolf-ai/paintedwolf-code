@@ -1,0 +1,1 @@
+`wait "SELECT id, exit_code FROM process_details WHERE id = 'HANDLE' AND (ended_at IS NOT NULL OR reason = 'end_unknown')"`

@@ -1,0 +1,1 @@
+{% if wait_all %}`wait "SELECT name, state FROM workers WHERE NOT EXISTS (SELECT 1 FROM workers WHERE state IN ('planned', 'waiting', 'working', 'recovering'))"`{% else %}`wait "SELECT name, state FROM workers WHERE state IN ('delivered', 'asking', 'failed')"`{% endif %}

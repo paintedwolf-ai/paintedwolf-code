@@ -1,0 +1,1 @@
+`sqlite3 -readonly {{ session_records }} "SELECT seq, text FROM output WHERE task_id = 'HANDLE' ORDER BY seq"`
