@@ -48,10 +48,7 @@ func (why conflictWhy) text(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("render conflict cause %s: %w", why.Cause, err)
 	}
-	if text = strings.TrimSpace(text); text == "" {
-		return "", fmt.Errorf("conflict cause %q has no text", why.Cause)
-	}
-	return text, nil
+	return strings.TrimSpace(text), nil
 }
 
 func (c PromoteConflict) whyText(ctx context.Context) ([]string, error) {
