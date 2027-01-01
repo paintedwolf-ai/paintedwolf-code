@@ -31,8 +31,9 @@ type StageLease interface {
 	// OnListening calls changed whenever a process of the stage may have begun to
 	// listen on an approved port. complete says that no beginning goes unreported.
 	OnListening(changed func()) (complete bool)
-	// Listening are the approved ports on which its processes listen now.
-	Listening(ctx context.Context) []uint16
+	// Listening are the approved ports on which its processes listen now. An error
+	// says that they could not be read, which is not the same as none.
+	Listening(ctx context.Context) ([]uint16, error)
 	LineageID() string
 	ObservedHosts() []confine.EgressHost
 	HostsOmitted() int
