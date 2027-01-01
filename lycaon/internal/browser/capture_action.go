@@ -2,6 +2,7 @@ package browser
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -31,14 +32,18 @@ func actionFailedData(index int, act CaptureAction, res json.RawMessage, runErr 
 	}
 	if runErr != nil {
 		data["error"] = runErr.Error()
+		var sent inputSentError
+		if errors.As(runErr, &sent) {
+			data["input_sent"] = true
+		}
 	}
 	var parsed map[string]any
 	if len(res) > 0 && json.Unmarshal(res, &parsed) == nil {
 		if errStr, ok := parsed["error"].(string); ok && strings.TrimSpace(errStr) != "" {
 			data["error"] = errStr
 		}
-		// The driver call that failed reports the deadline it ran under.
-		for from, to := range map[string]string{"deadline_ms": "step_timeout_ms", "elapsed_ms": "elapsed_ms", "deadline_expired": "step_deadline_expired"} {
+		// The failed step's report carries the deadline it ran under and whether input was sent.
+		for from, to := range map[string]string{"deadline_ms": "step_timeout_ms", "elapsed_ms": "elapsed_ms", "deadline_expired": "step_deadline_expired", "input_sent": "input_sent"} {
 			if value, ok := parsed[from]; ok {
 				data[to] = value
 			}

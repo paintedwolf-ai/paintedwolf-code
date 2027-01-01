@@ -282,6 +282,10 @@ func TestSnapshotFailureKeepsWhatTheFinishedDriveProduced(t *testing.T) {
 		if !errors.Is(err, gone) {
 			t.Fatalf("err = %v, want the snapshot failure", err)
 		}
+		rej := &browserengine.RejectError{}
+		if !errors.As(err, &rej) || rej.Data["completed_action_count"] != 1 {
+			t.Fatalf("err = %v, want it to name the step already carried out", err)
+		}
 		assertScreenedLog(t, out.ActionLog)
 		assertAttachmentSaved(t, pool, saved, out.Downloads)
 	})

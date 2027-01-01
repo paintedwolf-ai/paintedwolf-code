@@ -2973,6 +2973,12 @@ host_facts:
  - name: paintedwolf.jobs_stopped
    type: int
    diagnostic: true
+ - name: paintedwolf.input_sent
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.completed_action_count
+   type: int
+   diagnostic: true
  - name: paintedwolf.step_timeout_ms
    type: int
    diagnostic: true
