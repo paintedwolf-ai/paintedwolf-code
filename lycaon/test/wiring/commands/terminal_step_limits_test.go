@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -37,10 +38,19 @@ func TestATerminalFollowsThePostureAsCommandDoes(t *testing.T) {
 				return len(changedEntries("project", before, treeEntries(t, project.project))) > 0, cards
 			}
 			call("opened", "terminal_open", map[string]any{"command": "sh"})
-			var opened struct {
-				ID string `json:"id"`
+			terminalID := func(call string) string {
+				t.Helper()
+				var out struct {
+					ID string `json:"id"`
+				}
+				text := s.toolTextOf(t, call)
+				_, body, _, ok := hostmarker.SplitToolJSONBody(text)
+				if !ok || json.Unmarshal([]byte(body), &out) != nil || out.ID == "" {
+					t.Fatalf("%s returned no terminal: %.600s", call, text)
+				}
+				return out.ID
 			}
-			testutil.FailErr(t, "read opened terminal", json.Unmarshal([]byte(s.toolTextOf(t, "opened")), &opened))
+			opened := terminalID("opened")
 
 			testutil.FailErr(t, "change posture", s.h.Store.Sessions.UpdateSession(t.Context(), s.session, func(sess *wire.Session) {
 				sess.Posture = posture
@@ -54,7 +64,7 @@ func TestATerminalFollowsThePostureAsCommandDoes(t *testing.T) {
 				args     map[string]any
 			}{
 				{"start", "terminal_open", map[string]any{"command": "go work init"}},
-				{"type", "terminal_send", map[string]any{"id": opened.ID, "input": "echo typed > typed.txt{Enter}"}},
+				{"type", "terminal_send", map[string]any{"id": opened, "input": "echo typed > typed.txt{Enter}"}},
 			} {
 				changed, cards := call(witness.id, witness.tool, witness.args)
 				if changed != allowed || !allowed && cards > 0 {
@@ -62,17 +72,17 @@ func TestATerminalFollowsThePostureAsCommandDoes(t *testing.T) {
 						witness.tool, changed, allowed, cards, s.toolTextOf(t, witness.id))
 				}
 			}
-			if !allowed && !strings.Contains(s.toolTextOf(t, "start"), opened.ID) {
-				t.Errorf("the refusal does not name the terminal still open, %s: %.600s", opened.ID, s.toolTextOf(t, "start"))
+			if !allowed && !strings.Contains(s.toolTextOf(t, "start"), opened) {
+				t.Errorf("the refusal does not name the terminal still open, %s: %.600s", opened, s.toolTextOf(t, "start"))
 			}
-			call("read", "terminal_read", map[string]any{"id": opened.ID})
-			var read struct {
-				ID string `json:"id"`
+			call("read", "terminal_read", map[string]any{"id": opened})
+			if read := terminalID("read"); read != opened {
+				t.Errorf("reading terminal %s returned %s", opened, read)
 			}
-			if err := json.Unmarshal([]byte(s.toolTextOf(t, "read")), &read); err != nil || read.ID != opened.ID {
-				t.Errorf("an open terminal was not readable (%v): %.400s", err, s.toolTextOf(t, "read"))
+			call("close", "terminal_close", map[string]any{"id": opened})
+			if closed := terminalID("close"); closed != opened {
+				t.Errorf("closing terminal %s returned %s", opened, closed)
 			}
-			call("close", "terminal_close", map[string]any{"id": opened.ID})
 		})
 	}
 }

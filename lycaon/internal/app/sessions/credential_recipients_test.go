@@ -27,12 +27,15 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
@@ -468,7 +471,12 @@ func runCoverageCommandAndTerminalControls(
 		termRan.Add(1)
 		return "terminal-open-ok", nil
 	}))
-	exec := toolexecution.NewExecutor(nil, reg, "")
+	effects, err := toolcontract.ExternalLaunchEffects()
+	testutil.FailErr(t, "read external launch effects", err)
+	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{
+		ID: "fixture", Tools: map[string]bool{"command": true, "terminal_open": true}, CommandEffects: effects,
+	}})
+	exec := toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(boundary), reg, "fixture")
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-recipient-tools", ToolCallID: "tc-1"},
 		Effects:  tools.InvocationEffects{CredentialFiles: files},
