@@ -41,7 +41,7 @@ func TestWorkerPlanPromotesOnlyPermittedResourcesAndActivations(t *testing.T) {
 	if !plan.Deferred("page_open") {
 		t.Fatal("resource promoted its opener")
 	}
-	for _, name := range []string{"git_commit", "workflow_advance", "page_snapshot"} {
+	for _, name := range []string{"git_commit", "restore_version", "page_snapshot"} {
 		if plan.Addressable(name) {
 			t.Fatalf("promoted unavailable tool %s", name)
 		}

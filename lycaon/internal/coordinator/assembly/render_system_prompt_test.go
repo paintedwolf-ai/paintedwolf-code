@@ -71,7 +71,7 @@ func TestReviewEvidenceUnitsRenderOnTheReviewSurface(t *testing.T) {
 		t.Fatalf("surface = %q, want review_adjudicate", profile.SurfaceID)
 	}
 	// Selected review_adjudicate mode contribution must appear in the rendered prompt.
-	if !strings.Contains(reviewOut, "## Review adjudication") || !strings.Contains(reviewOut, "submit_verdict") {
+	if !strings.Contains(reviewOut, "## Review adjudication") || !strings.Contains(reviewOut, "`verdicts`") {
 		t.Fatalf("review_adjudicate standing prompt missing review mode contribution:\n%s", reviewOut)
 	}
 

@@ -373,7 +373,7 @@ func TestValidateNextStepsRefusesRetiredTool(t *testing.T) {
 	}}}
 	var retired *toolcontract.RetiredToolError
 	if err := loader.validateNextSteps(rule); !errors.As(err, &retired) || retired.Tool != "state_update" ||
-		!slices.Equal(retired.Retirement.Successors, []string{"workflow_advance", "workflow_transition"}) {
+		!slices.Equal(retired.Retirement.Successors, []string{"command"}) {
 		t.Fatalf("retired next step = %v", err)
 	}
 }

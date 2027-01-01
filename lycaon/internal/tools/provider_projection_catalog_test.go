@@ -85,7 +85,6 @@ func TestProviderProjectionLeavesHostRelationsAuthoritative(t *testing.T) {
 		args map[string]any
 	}{
 		{"recall", map[string]any{"history": map[string]any{}}},
-		{"submit_verdict", map[string]any{"verdict": map[string]any{"verdict": "CLAIMED"}, "cited_evidence": []any{map[string]any{}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			meta, ok := cfg.ToolMeta(tc.name)

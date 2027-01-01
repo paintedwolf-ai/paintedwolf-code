@@ -29,7 +29,7 @@ func TestAskFinalPlanClampsLoadedAndImpliedCalls(t *testing.T) {
 		{Name: "terminal_open"}, {Name: "restore_version"}, {Name: "promote_overlay"},
 		{Name: "mcp_doc_lookup", Source: tools.ToolSourceMCP, SourceID: "docs", ReadOnlyHint: true},
 		{Name: "mcp_doc_update", Source: tools.ToolSourceMCP, SourceID: "docs"},
-		{Name: "workflow_advance"}, {Name: "unknown_dynamic"},
+		{Name: "unknown_dynamic"},
 	}
 	loop := NewPromptLoopForTest(PromptLoopDeps{Context: ContextDeps{
 		Policy:             registryTestPolicy{metas: metas},
@@ -48,7 +48,7 @@ func TestAskFinalPlanClampsLoadedAndImpliedCalls(t *testing.T) {
 		sess := &api.Session{ID: "session", Mode: api.SessionModeAsk, Posture: posture, WorkspacePath: "/project", AgentType: "coordinator"}
 		frame := inject.CoordinatorTurnFrame{RunContext: api.CoordinatorRunContext{AdvanceWhenGateMet: "coordinator"}}
 		meta, plan := mustCoordinatorToolsForTurn(t, loop, sess, frame)
-		for _, name := range []string{"command", "command_output", "mcp_doc_lookup", "request_tools", "workflow_advance"} {
+		for _, name := range []string{"command", "command_output", "mcp_doc_lookup", "request_tools"} {
 			if !containsMeta(meta, name) {
 				t.Errorf("%s: missing %s", posture, name)
 			}

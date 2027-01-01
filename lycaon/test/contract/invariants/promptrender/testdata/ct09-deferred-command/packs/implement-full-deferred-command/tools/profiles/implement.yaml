@@ -34,5 +34,4 @@ tools:
   terminal_snapshot: true
   terminal_close: sticky
 deny_tools:
-  - plan_from_blueprint
   - state_*

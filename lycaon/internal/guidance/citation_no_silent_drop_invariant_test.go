@@ -79,7 +79,7 @@ func TestNonEmptyClaimInputNeverSilentlyDroppedInvariant(t *testing.T) {
 			`read#999`,
 			`not a path`,
 		},
-		"submit_verdict": {
+		"verdict": {
 			`src/app.go`,
 			`src/missing.go:10`,
 			`read#999`,

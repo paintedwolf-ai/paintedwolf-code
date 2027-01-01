@@ -22,8 +22,8 @@ func TestGroundingRejectionsReadRecordsOnlyWhenReadable(t *testing.T) {
 		fallback string
 		data     map[string]any
 	}{
-		{policycode.SubmitVerdictCitationUngrounded, "submit_verdict", "Cite only handles shown", map[string]any{"review_ungrounded_sample": []string{"read#9"}}},
-		{policycode.SubmitVerdictCitationsRequired, "submit_verdict", "Cite only handles shown", nil},
+		{policycode.SubmitVerdictCitationUngrounded, "command", "Cite only handles shown", map[string]any{"review_ungrounded_sample": []string{"read#9"}}},
+		{policycode.SubmitVerdictCitationsRequired, "command", "Cite only handles shown", nil},
 		{policycode.FindingUngrounded, "record_finding", "acquire missing evidence through an available tool", map[string]any{"offenders_sample": "grep#9"}},
 	} {
 		for name, reach := range map[string]*toolreach.Request{
