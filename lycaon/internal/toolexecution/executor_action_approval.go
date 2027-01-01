@@ -141,6 +141,9 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 // answerForAction asks about one action and returns how the request ended.
 func (e *Approvals) answerForAction(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) (*hitl.CheckpointResponse, error) {
 	tool := action.Invocation.Tool
+	if err := e.refuseProjectChange(ctx, tool, args, tc, action.Invocation.NativeCommand, action.FileTargets()); err != nil {
+		return nil, err
+	}
 	approvalMatches := approvalRuleMatches(approvalResult)
 	decision := approvalDecision(approvalResult)
 	detection := detectionOf(approvalResult)

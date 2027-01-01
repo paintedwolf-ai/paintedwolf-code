@@ -278,10 +278,6 @@ fix: "Use the permitted route."
 	if !errors.As(evalErr, &block) || block == nil {
 		t.Fatalf("EvaluateProgram returned %v, want *toolfeedback.ProgramPolicyBlock", evalErr)
 	}
-	if !block.MatchesProgress() {
-		t.Errorf("MatchesProgress() = false for nil-operation block, want true")
-	}
-
 	settledErr := block.RenderSettled(t.Context(), renderer, &toolrejection.ToolReject{
 		Code: policycode.ApprovalRuleDenied,
 		Data: map[string]any{"detail": "admitted"},

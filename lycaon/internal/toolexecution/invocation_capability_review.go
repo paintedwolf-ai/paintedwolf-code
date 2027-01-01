@@ -88,6 +88,9 @@ func reviewPreInvokeApprovals(
 	if err != nil || len(collected.reviews) == 0 {
 		return ctx, err
 	}
+	if err := e.Boundary.refuseProjectChange(ctx, tool, inspectArgs, tc); err != nil {
+		return ctx, err
+	}
 	confReq := e.Boundary.actionConfineRequest(ctx, tc)
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
@@ -461,6 +464,10 @@ func collectToolPolicyReviews(
 					evalTC.Invocation.NativeOperation = boundOp
 				}
 			}
+			// Where the project forbids changes, what a stage changes decides
+			// before its question, and that is known when it is reached.
+			held := reached && evalTC.Files.ChangeRule != nil && evalTC.Invocation.Contract.Supports(toolcontract.CapabilityFileChange)
+			undecided = undecided || held
 			evalConfReq := e.Boundary.actionConfineRequest(prepCtx, evalTC)
 			if unbound {
 				// An operation that binds only to what the stage reaches, such
@@ -482,7 +489,7 @@ func collectToolPolicyReviews(
 					return e.stageDenyRule(prepCtx, evalTool, profileID, evalArgs, evalTC, evalConfReq)
 				}
 			}
-			if capture.change != nil {
+			if capture.change != nil && !held {
 				changes = append(changes, capture.change)
 				if undecided {
 					changes = append(changes, capture.change)

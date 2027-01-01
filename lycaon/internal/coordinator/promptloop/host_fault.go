@@ -46,7 +46,7 @@ func (l *toolBatch) settlementHostFault(ctx context.Context, sess *api.Session, 
 		receipt = refused.Receipt
 		fault.CallRan = !receipt.NotInvoked()
 	}
-	reject := l.Tools.toolReject(policycode.InvocationSettlementRefused, map[string]any{"tool": tc.Name})
+	reject := l.Tools.toolReject(ctx, policycode.InvocationSettlementRefused, map[string]any{"tool": tc.Name})
 	// The copy renders as a refusal; the call failed rather than being refused.
 	facts := reject.Facts
 	facts.Outcome = api.ToolResultOutcomeError

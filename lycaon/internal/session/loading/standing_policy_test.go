@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -66,7 +67,7 @@ func TestDispatchRecordsWithdrawalsAndRouteChanges(t *testing.T) {
 	ledger.Activate(sess.ID, []string{"mcp_alpha", "git_diff"}, "inspect")
 	permitted := []tools.ToolMeta{{Name: "git_diff"}, {Name: "web_search"}, alpha.Meta}
 	for range 2 {
-		svc.ReconcileStandingTools(ctx, sess, permitted, reg)
+		svc.ReconcileStandingTools(ctx, sess, permitted, toolsurface.Compile(nil, []string{"git_diff", "web_search", "mcp_alpha"}), reg)
 	}
 	ledger.Activate(sess.ID, []string{"edit", "mcp_gone"}, "retry")
 	if active := svc.LoadedTools(sess.ID); len(active) != 2 || !active["git_diff"] || !active["mcp_alpha"] {

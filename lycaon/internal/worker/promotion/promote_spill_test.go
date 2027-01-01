@@ -743,7 +743,7 @@ func TestPromoteRejectionsBoundedI11(t *testing.T) {
 			}
 
 			// Render OVERLAY_PROMOTE_CONFLICT through OAR.
-			errConflict := toolrejection.FormatDecisionReject(policycode.OverlayPromoteConflict, map[string]any{
+			errConflict := toolrejection.FormatDecisionReject(t.Context(), policycode.OverlayPromoteConflict, map[string]any{
 				"overlay_id":     "result-1",
 				"worker":         "worker-a",
 				"conflict_count": count,
@@ -760,7 +760,7 @@ func TestPromoteRejectionsBoundedI11(t *testing.T) {
 			}
 
 			// Render OVERLAY_PROMOTE_NO_PATHS through OAR.
-			errNoPaths := toolrejection.FormatDecisionReject(policycode.OverlayPromoteNoPaths, map[string]any{
+			errNoPaths := toolrejection.FormatDecisionReject(t.Context(), policycode.OverlayPromoteNoPaths, map[string]any{
 				"overlay_id":              "result-1",
 				"worker":                  "worker-a",
 				"remaining_overlay_paths": sample,
@@ -836,7 +836,7 @@ func TestBR02RenderReceipts(t *testing.T) {
 			paths[i] = fmt.Sprintf("pkg/mod/file_%05d.go", i)
 		}
 		sample, omitted := worker.BoundRejectPathList(paths)
-		errC := toolrejection.FormatDecisionReject(policycode.OverlayPromoteConflict, map[string]any{
+		errC := toolrejection.FormatDecisionReject(t.Context(), policycode.OverlayPromoteConflict, map[string]any{
 			"overlay_id":     "result-1",
 			"worker":         "worker-a",
 			"conflict_count": count,
@@ -846,7 +846,7 @@ func TestBR02RenderReceipts(t *testing.T) {
 		}, fmtReject)
 		writeReceipt(fmt.Sprintf("reject-conflict-%d.txt", count), fmt.Sprintf("bytes=%d\n\n%s\n", len(errC.Error()), errC.Error()))
 
-		errN := toolrejection.FormatDecisionReject(policycode.OverlayPromoteNoPaths, map[string]any{
+		errN := toolrejection.FormatDecisionReject(t.Context(), policycode.OverlayPromoteNoPaths, map[string]any{
 			"overlay_id":              "result-1",
 			"worker":                  "worker-a",
 			"remaining_overlay_paths": sample,

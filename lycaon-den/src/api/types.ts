@@ -8690,7 +8690,7 @@ export interface components {
             note_carrier_id?: string;
         };
         /** @enum {string} */
-        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "standing_watch_prompt" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_continuation" | "worker_decision_answer" | "person_decision" | "closeout_blocked" | "prompt_not_restored";
+        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "standing_watch_prompt" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_card" | "worker_continuation" | "worker_decision_answer" | "person_decision" | "closeout_blocked" | "prompt_not_restored";
         /** @enum {string} */
         MessageRole: "user" | "assistant" | "tool" | "system";
         /**
@@ -8710,16 +8710,6 @@ export interface components {
          * @enum {string}
          */
         CommandProgramState: "running" | "waiting" | "completed" | "rejected" | "failed" | "interrupted";
-        /**
-         * @description What a command program's progress envelope did to the checklist.
-         * @enum {string}
-         */
-        CommandProgramProgressState: "unchanged" | "committed" | "rejected" | "unknown";
-        /**
-         * @description State of the progress envelope invocation inside one command program.
-         * @enum {string}
-         */
-        CommandProgressReceiptState: "running" | "unchanged" | "committed" | "rejected" | "unknown";
         /**
          * @description Lifecycle state of one host execution inside a command program.
          * @enum {string}
@@ -9233,6 +9223,8 @@ export interface components {
             files_changed_unknown?: boolean;
             /** @description Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it. */
             records_changed?: string[];
+            /** @description Workers that records of the call gave a round, one per round, in the order of the records. Absent when it started none. */
+            worker_starts?: components["schemas"]["WorkerDispatch"][];
             /** @description Text changes the call made, one per file, from the text before its first write to the text after its last, in the order the files were first written. */
             file_edits?: components["schemas"]["FileEditSnapshot"][];
             /** @description Further text changes the call made that file_edits does not hold because the result reached its bound. Source history holds them. */
@@ -12628,8 +12620,6 @@ export interface components {
             status_code?: number;
             stop_code?: string;
             detail_ref: string;
-            progress_state: components["schemas"]["CommandProgramProgressState"];
-            progress_ref?: string;
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */
@@ -14277,21 +14267,6 @@ export interface components {
             /** @description Opaque cursor for the next search page; absent when the search reached the end of the content. */
             next_cursor?: string;
         };
-        /** @description Existing progress owner's envelope invocation, independent of shell effects. */
-        CommandProgramProgressReceipt: {
-            /** Format: uuid */
-            execution_id: string;
-            /** Format: uuid */
-            program_id: string;
-            /** Format: uuid */
-            root_session_id: string;
-            state: components["schemas"]["CommandProgressReceiptState"];
-            owner_invoked: boolean;
-            arguments_representation?: string;
-            arguments_digest: string;
-            arguments_ref: string;
-            detail_ref: string;
-        };
         CommandExecutionOutput: {
             /** @enum {string} */
             stream: "stdout" | "stderr";
@@ -14456,7 +14431,6 @@ export interface components {
         };
         CommandProgramReceiptPage: {
             program: components["schemas"]["CommandProgramReceipt"];
-            progress?: components["schemas"]["CommandProgramProgressReceipt"];
             executions: components["schemas"]["CommandExecutionReceipt"][];
             /** @description Known static nodes only; never speculative future loop iterations. */
             nodes: components["schemas"]["CommandProgramNode"][];
@@ -35557,8 +35531,6 @@ export type MessageLiveStatus = components["schemas"]["MessageLiveStatus"];
 export type ActionResultOutcome = components["schemas"]["ActionResultOutcome"];
 export type DraftStatus = components["schemas"]["DraftStatus"];
 export type CommandProgramState = components["schemas"]["CommandProgramState"];
-export type CommandProgramProgressState = components["schemas"]["CommandProgramProgressState"];
-export type CommandProgressReceiptState = components["schemas"]["CommandProgressReceiptState"];
 export type CommandExecutionState = components["schemas"]["CommandExecutionState"];
 export type CommandActivityState = components["schemas"]["CommandActivityState"];
 export type CommandActivityPhase = components["schemas"]["CommandActivityPhase"];
@@ -36067,7 +36039,6 @@ export type RestoreWorkerWorkspaceResponse = components["schemas"]["RestoreWorke
 export type ChatContentPage = components["schemas"]["ChatContentPage"];
 export type ChatContentMatch = components["schemas"]["ChatContentMatch"];
 export type ChatContentSearchPage = components["schemas"]["ChatContentSearchPage"];
-export type CommandProgramProgressReceipt = components["schemas"]["CommandProgramProgressReceipt"];
 export type CommandExecutionOutput = components["schemas"]["CommandExecutionOutput"];
 export type CommandRevisionConflict = components["schemas"]["CommandRevisionConflict"];
 export type CommandExecutionTransportAttempt = components["schemas"]["CommandExecutionTransportAttempt"];

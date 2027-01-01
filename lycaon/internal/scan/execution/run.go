@@ -42,23 +42,8 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 		r.fail(ctx, job, err)
 		return
 	}
-	contract, err := scanbase.SelectedScannerContract(ctx, r.Registry, scanbase.PolicyRoot(job.CanonicalPath, worker), job.ScannerID, job.Categories...)
-	if err != nil {
-		code := scanbase.FailureDefinitionChanged
-		var unread *scancatalog.UnreadSelectionError
-		if errors.As(err, &unread) {
-			code = scanbase.FailureSelectionUnread
-		}
-		r.failWithCode(ctx, job, code, err)
-		return
-	}
-	_, currentFingerprint, err := scancatalog.ExecutionManifest(contract)
-	strictManifest := job.ExecutionManifest != nil && job.ExecutionManifest.DefinitionFingerprint != ""
-	if err != nil || (strictManifest && (job.ExecutionFingerprint == "" || currentFingerprint != job.ExecutionFingerprint)) {
-		if err == nil {
-			err = fmt.Errorf("captured scanner definition no longer matches selected definition")
-		}
-		r.failWithCode(ctx, job, scanbase.FailureDefinitionChanged, err)
+	contract, ok := r.capturedContract(ctx, job, worker)
+	if !ok {
 		return
 	}
 	policy := contract.Runtime.Normalized()
@@ -91,8 +76,8 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 	}
 	job.Runtime = runtimePolicyAPI(policy)
 	job.StartedAt = &startedAt
-	source, ok := r.resolveScanSource(ctx, job, contract, livePaths)
-	if !ok {
+	source, resolved := r.resolveScanSource(ctx, job, contract, livePaths)
+	if !resolved {
 		return
 	}
 	defer func() { _ = os.RemoveAll(source.ProjectDir) }()
@@ -184,6 +169,31 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 	}
 	r.recordFindingHistoryWithBase(ctx, updated, worker, baseDelta)
 	r.notifyTerminalForWorker(ctx, updated, worker)
+}
+
+// capturedContract returns the scanner definition of the job. It fails the job
+// where the definition cannot be read or is not the one that the job captured.
+func (r *Runner) capturedContract(ctx context.Context, job *api.CodeScan, worker *scanbase.WorkerSource) (scancatalog.ScannerContract, bool) {
+	contract, err := scanbase.SelectedScannerContract(ctx, r.Registry, scanbase.PolicyRoot(job.CanonicalPath, worker), job.ScannerID, job.Categories...)
+	if err != nil {
+		code := scanbase.FailureDefinitionChanged
+		var unread *scancatalog.UnreadSelectionError
+		if errors.As(err, &unread) {
+			code = scanbase.FailureSelectionUnread
+		}
+		r.failWithCode(ctx, job, code, err)
+		return contract, false
+	}
+	_, currentFingerprint, err := scancatalog.ExecutionManifest(contract)
+	strictManifest := job.ExecutionManifest != nil && job.ExecutionManifest.DefinitionFingerprint != ""
+	if err != nil || (strictManifest && (job.ExecutionFingerprint == "" || currentFingerprint != job.ExecutionFingerprint)) {
+		if err == nil {
+			err = fmt.Errorf("captured scanner definition no longer matches selected definition")
+		}
+		r.failWithCode(ctx, job, scanbase.FailureDefinitionChanged, err)
+		return contract, false
+	}
+	return contract, true
 }
 
 func runtimePolicyAPI(policy scancatalog.RuntimePolicy) *api.ScanRuntimePolicy {

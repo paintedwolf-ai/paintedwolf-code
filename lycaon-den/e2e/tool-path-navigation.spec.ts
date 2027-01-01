@@ -114,7 +114,6 @@ const program: CommandProgramReceipt = {
   status_code: 1,
   stop_code: "HTTP_REQUEST_FAILED",
   detail_ref: "output:program-detail",
-  progress_state: "unchanged",
   started_at: "2026-10-20T10:00:00Z",
   settled_at: "2026-10-20T10:00:02Z",
 };
@@ -187,7 +186,7 @@ modelIndependentWebE2e(`command activities contain long text at narrow card widt
   const id = `action-${index}`;
   return { id, group, headline_tier: 1, label: "Run process", subject: `${id}-${"x".repeat(256)}`, directory: `/${"directory/".repeat(24)}`, state: "completed", outcome: "Exited 0", status_code: 0, execution_ids: [id], spans: [], steps: [{id, command: id, count: 1, running: 0, waiting: 0, failed: 0, refused: 0, interrupted: 0, state: "completed", outcome: "Finished"}] };
  });
- const program: CommandProgramReceipt = { id: crypto.randomUUID(), parent_receipt_id: crypto.randomUUID(), language_version: 1, catalog_digest: "catalog", source_digest: "source", source_ref: "source", state: "completed", detail_ref: "detail", progress_state: "unchanged", started_at: "2026-10-30T10:00:00Z", activities: facts };
+ const program: CommandProgramReceipt = { id: crypto.randomUUID(), parent_receipt_id: crypto.randomUUID(), language_version: 1, catalog_digest: "catalog", source_digest: "source", source_ref: "source", state: "completed", detail_ref: "detail", started_at: "2026-10-30T10:00:00Z", activities: facts };
  await page.route("**/program-receipts/**", route => route.fulfill({ json: { program, executions: [], nodes: [], executions_omitted: 0, nodes_omitted: 0 } }));
  await apiSeedSessionTranscript(request, session, transcriptMessages([
   { id: assistant, role: "assistant", content: "", ord: 1, tool_calls: [{ id: call, name: "command", args: { command: source } }], created_at: "2026-10-30T10:00:00Z" },
@@ -336,7 +335,6 @@ modelIndependentWebE2e("process rows keep outcome visible and yield target space
     source_ref: "source",
     state: "completed",
     detail_ref: "detail",
-    progress_state: "unchanged",
     started_at: "2026-10-30T10:00:00Z",
     activities: facts,
   };

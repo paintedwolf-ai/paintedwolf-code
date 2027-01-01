@@ -48,6 +48,7 @@ func RenderPolicyCopy(ctx context.Context, code, effect string, copy map[string]
 	return RenderGuidance(ctx, "reject/_reject", map[string]any{
 		"code": code, "effect": effect, "category": "", "what": what,
 		"execution": commandRecoveryView(details),
+		"resume":    statementResume(details, copy["fix"]),
 		"cause":     strings.TrimSpace(copy["cause"]), "why": strings.TrimSpace(copy["why"]), "fix": strings.TrimSpace(copy["fix"]), "instead": strings.TrimSpace(copy["instead"]),
 	})
 }

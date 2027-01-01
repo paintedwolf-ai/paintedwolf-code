@@ -182,14 +182,15 @@ func (t *Tracker) lookSoon(ctx context.Context) {
 }
 
 // Look asks the system on which approved ports the running stages listen now.
-// Where it cannot tell, what was last seen stays, and nothing is signaled.
+// For a stage it cannot tell of, what was last seen stays. A look that can tell
+// of none signals nothing.
 func (t *Tracker) Look(ctx context.Context) {
 	t.oneLook.Lock()
 	defer t.oneLook.Unlock()
 	t.mu.Lock()
 	stages := slices.Clone(t.held)
 	t.mu.Unlock()
-	complete := true
+	told := false
 	for _, held := range stages {
 		if !held.mayListen() {
 			continue
@@ -197,14 +198,14 @@ func (t *Tracker) Look(ctx context.Context) {
 		listening, err := held.stage.Lease.Listening(ctx)
 		if err != nil {
 			slog.DebugContext(ctx, "look for listeners", "error", err)
-			complete = false
 			continue
 		}
 		t.mu.Lock()
 		held.listening = listening
 		t.mu.Unlock()
+		told = true
 	}
-	if !complete {
+	if !told {
 		return
 	}
 	t.mu.Lock()

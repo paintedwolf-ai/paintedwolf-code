@@ -3,6 +3,7 @@ package oarproducers
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -100,8 +101,8 @@ func (s UnmatchedEditState) Facts() map[string]any {
 	return facts
 }
 
-// runUnmatchedEdits raises what a command's edits report after it returned.
-func (h *Harness) runUnmatchedEdits(ctx context.Context, sess *api.Session, cell AuthCell, emit func(FiredOutcome)) {
+// runWriteReports raises what a command reports of its writes after it returned.
+func (h *Harness) runWriteReports(ctx context.Context, sess *api.Session, cell AuthCell, emit func(FiredOutcome)) {
 	offered := slices.Contains(cell.Auth.Offered, "command")
 	if !offered && !cell.IsBoundary {
 		return
@@ -112,4 +113,90 @@ func (h *Harness) runUnmatchedEdits(ctx context.Context, sess *api.Session, cell
 		h.EvalCount++
 		h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/%s:%s", policycode.EditDidNotMatch, state.Name), cell, offered)
 	}
+	for _, state := range UnreadChangeReports {
+		_ = h.takeAdvisories()
+		_, _ = h.Policy.AfterTool(ctx, sess, "command", nil, "ok", 1, guidance.ToolResultFacts{}.WithFeedback(policycode.UnreadChangeReplaced, state.Facts, nil))
+		h.EvalCount++
+		h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/%s:%s", policycode.UnreadChangeReplaced, state.Name), cell, offered)
+	}
+}
+
+// UnreadChangeState is one answer about a change that the session has not read.
+type UnreadChangeState struct {
+	Name  string
+	Path  string
+	Facts map[string]any
+}
+
+// unreadAuthors are the people and programs that a certain change can name.
+var unreadAuthors = []struct {
+	name                   string
+	person, agent, outside bool
+}{
+	{"person", true, false, false}, {"agent", false, true, false}, {"outside", false, false, true},
+	{"person_agent", true, true, false}, {"person_outside", true, false, true}, {"agent_outside", false, true, true}, {"all", true, true, true},
+}
+
+// UnreadChangeStops are all states of the answer that stops a command before it
+// takes such a change away.
+var UnreadChangeStops = unreadChangeStops()
+
+func unreadChangeStops() []UnreadChangeState {
+	var states []UnreadChangeState
+	for _, author := range unreadAuthors {
+		for _, removes := range []bool{false, true} {
+			for _, onlyRemoves := range []bool{false, true} {
+				for _, leftOut := range []bool{false, true} {
+					for _, others := range []bool{false, true} {
+						facts := map[string]any{
+							"path": "src/main.go", "file_removal": removes, "change_by_person": author.person, "change_outside": author.outside,
+							"change_first_line": 3, "change_last_line": 4, "change_text": "const limit = 20\nconst step = 5",
+							"change_lines_left_out": leftOut, "change_only_removes": onlyRemoves,
+						}
+						if author.agent {
+							facts["changing_agents"] = []string{"parser-fix"}
+						}
+						if others {
+							facts["other_unread_files"] = []string{"src/b.go"}
+						}
+						states = append(states, UnreadChangeState{
+							Name: fmt.Sprintf("%s/removal=%t/only_removes=%t/left_out=%t/others=%t", author.name, removes, onlyRemoves, leftOut, others),
+							Path: "src/main.go", Facts: facts,
+						})
+					}
+				}
+			}
+		}
+	}
+	return states
+}
+
+// UnreadChangeReports are all states of the answer that names what a command
+// took away.
+var UnreadChangeReports = unreadChangeReports()
+
+func unreadChangeReports() []UnreadChangeState {
+	authors := map[string][]string{
+		"person": {"changed_by_person"}, "agent": {"changed_by_agents", "changing_agents"}, "outside": {"changed_outside"},
+		"unknown": {"changed_by_unknown"}, "person_unknown": {"changed_by_person", "changed_by_unknown"},
+	}
+	var states []UnreadChangeState
+	for _, author := range slices.Sorted(maps.Keys(authors)) {
+		for _, taken := range []string{"unread_replaced", "unread_removed", "unread_saved_during_run"} {
+			for _, kept := range []string{"earlier_content", "earlier_content_missing"} {
+				facts := map[string]any{taken: []string{"src/main.go"}, kept: []string{"src/main.go"}}
+				if kept == "earlier_content" {
+					facts[kept] = []string{"/tmp/versions/v1/src/main.go"}
+				}
+				for _, name := range authors[author] {
+					facts[name] = []string{"src/main.go"}
+				}
+				if author == "agent" {
+					facts["changing_agents"] = []string{"parser-fix"}
+				}
+				states = append(states, UnreadChangeState{Name: author + "/" + taken + "/" + kept, Path: "src/main.go", Facts: facts})
+			}
+		}
+	}
+	return states
 }

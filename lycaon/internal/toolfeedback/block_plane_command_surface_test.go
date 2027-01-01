@@ -8,6 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -153,21 +155,28 @@ func TestSandboxCapabilityRejectsRenderGuidance(t *testing.T) {
 	}
 }
 
-func TestDuplicateCommandRecoveryTargetsOnlyKnownJobs(t *testing.T) {
+// A refusal for a command that still runs offers to wait for it, read its
+// output and stop it, each naming that command, exactly when the request can.
+func TestRunningCommandRefusalsOfferCallsOnThatCommand(t *testing.T) {
+	const running = "3f0c9a52-6d1e-4b7a-9c58-2e4f7b81d603"
 	bp := stockBlockPlane(t)
-	for _, code := range []policycode.Code{policycode.CommandDuplicateRunning, policycode.CommandInFlight} {
-		for mask := range 16 {
+	for _, code := range []policycode.Code{policycode.CommandDuplicateRunning, policycode.CommandInFlight, policycode.CommandConcurrencyCapReached} {
+		for mask := range 32 {
 			offered, known := mask&1 != 0, mask&2 != 0
-			programs := map[string]bool{"wait": mask&4 != 0, "kill": mask&8 != 0}
+			programs := map[string]bool{"wait": mask&4 != 0, "kill": mask&8 != 0, "sqlite3": mask&16 != 0}
+			modes := map[string]map[string]bool{
+				"wait": {"jobs": programs["wait"]}, "kill": {"default": programs["kill"]}, "sqlite3": {"query": programs["sqlite3"]},
+			}
 			var names []string
 			if offered {
 				names = []string{"command"}
 			}
-			data := map[string]any{"handles_text": "command-1"}
+			data := map[string]any{"handles_text": running}
 			if known {
-				data["live_command_handles"] = []string{"command-1"}
+				data["live_command_handles"] = []string{running}
 			}
-			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).WithPrograms(func(name string) bool { return programs[name] }))
+			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).
+				WithProgramTable(promptstest.DatabasePrograms(recordrelations.Reach{}, programs, modes)))
 			err := bp.RejectObservation(ctx, "command", "implement", nil, &toolrejection.ToolReject{Code: code, Data: data})
 			ref, ok := guidance.RefusalFromError(err)
 			if !ok || ref.Code() != code {
@@ -177,8 +186,8 @@ func TestDuplicateCommandRecoveryTargetsOnlyKnownJobs(t *testing.T) {
 			named := map[string]bool{}
 			for _, call := range calls {
 				named[call.Program] = true
-				if call.Partial || call.Args["command"] != toolreach.ProgramCall(call.Program, "command-1").Args["command"] {
-					t.Errorf("invalid call: %+v", call)
+				if written, _ := call.Args["command"].(string); call.Partial || !strings.Contains(written, running) || !strings.Contains(err.Error(), call.Text()) {
+					t.Errorf("%s: call does not act on the running command: %+v", code, call)
 				}
 			}
 			for program, reachable := range programs {

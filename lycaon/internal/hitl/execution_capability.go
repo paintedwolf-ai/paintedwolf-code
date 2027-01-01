@@ -18,10 +18,13 @@ const (
 	ExecutionCapabilityProcessSignal   ExecutionCapability = "process_signal"
 )
 
-// ExecutionCapabilitySpec declares the coverage copy and elevated effect for one capability.
+// ExecutionCapabilitySpec declares what an approval of one capability covers and its elevated effect.
 type ExecutionCapabilitySpec struct {
-	Capability     ExecutionCapability
-	Coverage       string
+	Capability ExecutionCapability
+	// Reach names everything the approval allows, beyond the command that asked.
+	Reach string
+	// Limits completes the coverage with what stays restricted or unseen.
+	Limits         string
 	ElevatedEffect api.ElevatedAccessEffect
 	// Within names the wider capability whose approval also allows this one.
 	Within ExecutionCapability
@@ -31,27 +34,32 @@ type ExecutionCapabilitySpec struct {
 var executionCapabilityRegistry = []ExecutionCapabilitySpec{
 	{
 		Capability:     ExecutionCapabilityHostExecution,
-		Coverage:       "commands outside the sandbox in this chat, including sudo and setuid programs; filesystem, network, and process effects are unobserved",
+		Reach:          "commands outside the sandbox",
+		Limits:         ", including sudo and setuid programs; filesystem, network, and process effects are unobserved",
 		ElevatedEffect: api.ElevatedAccessEffectHostExecution,
 	},
 	{
 		Capability:     ExecutionCapabilityProcessControl,
-		Coverage:       "commands in this chat signaling outside their sandbox and listing other programs' processes and open ports; filesystem and network restrictions remain applied",
+		Reach:          "commands with process control",
+		Limits:         ", which can signal outside their sandbox and list other programs' processes and open ports; filesystem and network restrictions remain applied",
 		ElevatedEffect: api.ElevatedAccessEffectProcessControl,
 	},
 	{
 		Capability:     ExecutionCapabilityCredentialStore,
-		Coverage:       "commands reading the OS credential store in this chat; filesystem, write, and network restrictions remain applied",
+		Reach:          "commands reading the OS credential store",
+		Limits:         "; filesystem, write, and network restrictions remain applied",
 		ElevatedEffect: api.ElevatedAccessEffectCredentialStore,
 	},
 	{
 		Capability: ExecutionCapabilityProcessList,
-		Coverage:   "listing other programs' processes and open ports in this chat, without arguments or environment",
+		Reach:      "listings of other programs' processes and open ports",
+		Limits:     ", without arguments or environment",
 		Within:     ExecutionCapabilityProcessControl,
 	},
 	{
 		Capability:     ExecutionCapabilityProcessSignal,
-		Coverage:       "signaling host processes in this chat; every call still resolves exact process instances",
+		Reach:          "signals to processes this session started",
+		Limits:         "; every call still resolves exact process instances",
 		ElevatedEffect: api.ElevatedAccessEffectProcessControl,
 	},
 }
@@ -108,5 +116,44 @@ func ExecutionCapabilityCoverage(capability string) string {
 	if !ok {
 		return ""
 	}
-	return spec.Coverage
+	return coverageOfReach(spec.Reach) + spec.Limits
+}
+
+// DirectIPReach names everything a direct network approval allows.
+const DirectIPReach = "commands with direct network access"
+
+// CoverageDirectIP is the coverage of a direct network approval.
+func CoverageDirectIP() string {
+	return coverageOfReach(DirectIPReach) + " under these project roots, to any destination"
+}
+
+func coverageOfReach(reach string) string { return "all " + reach + " in this chat" }
+
+// reach names what the grant allows beyond the action that asked, or nothing
+// when the card's own subject already shows all of it.
+func (p ApprovalGrantPredicate) reach() string {
+	switch p.Category {
+	case ApprovalGrantCategoryExecutionCapability:
+		spec, _ := ExecutionCapabilitySpecFor(p.Pattern)
+		return spec.Reach
+	case ApprovalGrantCategoryDirectIP:
+		return DirectIPReach
+	}
+	return ""
+}
+
+// ChatTitle is the title of the choice that grants p for the chat.
+func (p ApprovalGrantPredicate) ChatTitle() string {
+	if reach := p.reach(); reach != "" {
+		return "Allow all " + reach + " for this chat"
+	}
+	return TitleAllowForThisChat
+}
+
+// DayTitle is the title of the choice that grants p for one day.
+func (p ApprovalGrantPredicate) DayTitle() string {
+	if reach := p.reach(); reach != "" {
+		return "Allow all " + reach + " for 1 day"
+	}
+	return TitleAllowFor1Day
 }

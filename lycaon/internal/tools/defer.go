@@ -9,8 +9,9 @@ type SchemaActivation interface {
 	// Active returns the loaded tool names for sessionID, or nil.
 	Active(sessionID string) map[string]bool
 	// Activate records names as loaded for sessionID; need is the text
-	// request_tools resolved, kept for the receipt.
-	Activate(sessionID string, names []string, need string)
+	// request_tools resolved, kept for the receipt. It returns the names that
+	// the next request offers as loaded.
+	Activate(sessionID string, names []string, need string) []string
 }
 
 // HideSkillsReadWhenEmpty drops skills_read when the compiled skill catalog is empty.

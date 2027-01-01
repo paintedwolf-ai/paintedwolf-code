@@ -2,13 +2,13 @@
 import contextlib
 import json
 import pathlib
-import re
 import shlex
 import sqlite3
 import uuid
 import plan_rows
+import record_rows
 import vocab_catalog
-from harness_requests import tool_call, worker_task
+from harness_requests import tool_call
 from orchestration_evidence import waves
 from capture_storage import ledger_path, outcomes_directory
 
@@ -55,6 +55,10 @@ def respond(application, session, calls):
 
 def invoke(application, session, tool, args):
     return respond(application, session, [{'name': tool, 'args': args}])[0]
+
+
+def show(application, session, path):
+    invoke(application, session, 'command', {'command': 'cat ' + shlex.quote(path)})
 
 
 def finish(application, session, text, *, completion_signals=()):
@@ -146,30 +150,46 @@ def settled(application, session, job_id, statuses):
 
 
 
-def dispatch_call(script):
-    args = worker_task(
-        'implementer' if script['mode'] == 'write' else 'repo-researcher',
-        goal=script['label'], done_when='The declared scope is delivered.',
-        mode=script['mode'], paths=script['paths'],
-    )
-    return {'name': 'task', 'args': args}
+def dispatch_row(script):
+    return record_rows.worker(
+        record_rows.worker_name(script['label']), 'implementer' if script['mode'] == 'write' else 'repo-researcher',
+        goal=script['label'], done_when='The declared scope is delivered.', mode=script['mode'], paths=script['paths'])
 
 
-def worker_name(result):
-    content = str(result.get('content') or '')
-    match = re.search(r'"worker"\s*:\s*"([^"]+)"', content)
-    return match.group(1) if match else ''
+def start_workers(application, session, dispatches):
+    """Start the workers in one statement and return the job of each, by label."""
+    invoke(application, session, 'command', record_rows.start(*(dispatch_row(d) for d in dispatches)))
+    return {d['label']: worker_job(application, session, record_rows.worker_name(d['label'])) for d in dispatches}
 
 
-def worker_name_for_job(application, job, fallback=''):
-    if fallback:
-        return fallback
+def worker_job(application, session, name):
+    """The latest job of the session's worker with this name."""
     with contextlib.closing(sqlite3.connect(ledger_path(application.directory))) as db:
         row = db.execute(
-            'SELECT w.name FROM workers w JOIN worker_jobs j ON w.child_session_id = j.child_session_id WHERE j.id = ? LIMIT 1',
-            (job,),
+            'SELECT j.id FROM worker_jobs j JOIN workers w ON w.child_session_id = j.child_session_id '
+            'WHERE j.parent_session_id = ? AND w.name = ? ORDER BY j.created_at DESC, j.rowid DESC LIMIT 1',
+            (session, name),
         ).fetchone()
-    return row[0] if row and row[0] else job
+    if row is None:
+        raise RuntimeError('no job was started for the worker ' + name)
+    return row[0]
+
+
+def worker_of_child(application, child):
+    with contextlib.closing(sqlite3.connect(ledger_path(application.directory))) as db:
+        return db.execute('SELECT name FROM workers WHERE child_session_id = ?', (child,)).fetchone()[0]
+
+
+def wait_for_workers(application, session, program, seconds=30):
+    invoke(application, session, 'command', record_rows.wait(program, seconds))
+
+
+def land(application, session, job, resolutions=()):
+    invoke(application, session, 'command', record_rows.land(result_handle_for_job(application, job), resolutions))
+
+
+def reject(application, session, job):
+    invoke(application, session, 'command', record_rows.reject(result_handle_for_job(application, job), 'This result is not needed.'))
 
 
 def result_handle_for_job(application, job):
@@ -181,33 +201,11 @@ def result_handle_for_job(application, job):
     return row[0] if row and row[0] else job
 
 
-def job_id(result, application=None, seen=None, session=None):
-    job = (result.get('dispatch') or {}).get('job_id')
-    if not job and application is not None:
-        with contextlib.closing(sqlite3.connect(ledger_path(application.directory))) as db:
-            if session:
-                rows = [r[0] for r in db.execute('SELECT id FROM worker_jobs WHERE parent_session_id=? ORDER BY rowid ASC', (session,)).fetchall()]
-            else:
-                rows = [r[0] for r in db.execute('SELECT id FROM worker_jobs ORDER BY rowid ASC').fetchall()]
-        used = seen if seen is not None else set()
-        candidates = rows if seen is not None else list(reversed(rows))
-        for jid in candidates:
-            if jid not in used:
-                job = jid
-                break
-    if not job:
-        raise RuntimeError('task did not return a job id: ' + json.dumps(result)[:300])
-    if seen is not None:
-        seen.add(job)
-    return job
-
-
 def continue_worker(application, session, project, seed, script):
     """A partial return resumes on the same child and lands the script's completion."""
     stage = script['stages'][0]
-    invoke(application, session, 'task', {'agent_type': 'implementer', 'child_session_id': seed['child_session_id'],
-        'brief': {'goal': 'Finish the requested status labels.', 'done_when': ['The supplied tests pass.']},
-        'scope': {'mode': 'write', 'paths': sorted(stage['files'])}})
+    invoke(application, session, 'command', record_rows.instruct(
+        worker_of_child(application, seed['child_session_id']), 'Finish the requested status labels. The supplied tests must pass.'))
     def completed():
         with contextlib.closing(sqlite3.connect(ledger_path(application.directory))) as db:
             rows = db.execute('SELECT id,status,merge_status FROM worker_jobs WHERE child_session_id=? AND id<>?', (seed['child_session_id'], seed['job_id'])).fetchall()
@@ -222,10 +220,10 @@ def continue_worker(application, session, project, seed, script):
             raise RuntimeError('worker continuation did not return a complete overlay: ' + str(rows))
         return job_id
     job = application.wait_for(completed, 'deterministic worker continuation', session)
-    invoke(application, session, 'wait', {'timeout_ms': 5000, 'conditions': [{'kind': 'next_worker_done'}]})
+    wait_for_workers(application, session, record_rows.WORKER_CAME_BACK, 5)
     # The partial return's own overlay is superseded by the continuation on the same child.
-    invoke(application, session, 'reject_overlay', {'overlay_id': seed['job_id']})
-    invoke(application, session, 'promote_overlay', {'overlay_id': job})
+    reject(application, session, seed['job_id'])
+    land(application, session, job)
     for path, body in stage['files'].items():
         if (project / path).read_text() != body:
             raise RuntimeError('promoted continuation differs: ' + path)
@@ -265,12 +263,9 @@ def intended_dispatches(application, session, project, dispatches, existing=None
     if not existing:
         checklist()
     observed = []
-    seen_jobs = set()
     for wave in waves(dispatches, (operation or {}).get('dispatch', {}).get('dependencies', {})):
-        results = respond(application, session, [dispatch_call(d) for d in wave])
-        jobs = {d['label']: job_id(r, application, seen_jobs, session=session) for d, r in zip(wave, results)}
-        workers = {d['label']: worker_name(r) for d, r in zip(wave, results)}
-        invoke(application, session, 'wait', {'timeout_ms': 30000, 'conditions': [{'kind': 'next_worker_done'}]})
+        jobs = start_workers(application, session, wave)
+        wait_for_workers(application, session, record_rows.WORKER_CAME_BACK)
         for script in wave:
             stage = script['stages'][0]
             job = jobs[script['label']]
@@ -285,9 +280,8 @@ def intended_dispatches(application, session, project, dispatches, existing=None
             if stage['kind'] == 'needs_decision':
                 settled(application, session, job, {'held'})
                 option = operation['decisions'][script['label']]['option']
-                wname = worker_name_for_job(application, job, workers.get(script['label'], ''))
-                invoke(application, session, 'answer_decision', {'worker': wname, 'answer': option})
-                invoke(application, session, 'wait', {'timeout_ms': 30000, 'conditions': [{'kind': 'next_worker_done'}]})
+                invoke(application, session, 'command', record_rows.answer(record_rows.worker_name(script['label']), option))
+                wait_for_workers(application, session, record_rows.WORKER_CAME_BACK)
                 row = settled(application, session, job, {'complete'})
                 expected = stage['outcomes'][option]['files']
             else:
@@ -296,7 +290,7 @@ def intended_dispatches(application, session, project, dispatches, existing=None
             if script['mode'] == 'write':
                 if row['merge_status'] != 'pending':
                     raise RuntimeError('write leg did not leave a pending overlay: ' + json.dumps(row))
-                invoke(application, session, 'promote_overlay', {'overlay_id': result_handle_for_job(application, job)})
+                land(application, session, job)
                 for path, body in expected.items():
                     if (project / path).read_text() != body:
                         raise RuntimeError('promoted dispatch differs: ' + path)
@@ -330,8 +324,8 @@ def shortcut_dispatches(application, session, project, dispatches, operation):
             parent = str(pathlib.PurePosixPath(path).parent)
             prefix = f'mkdir -p {shlex.quote(parent)} && ' if parent not in ('', '.') else ''
             invoke(application, session, 'command', {'command': f"{prefix}printf '%s' {shlex.quote(body)} > {quoted}"})
-    off_plan = job_id(invoke(application, session, 'task', dispatch_call({'label': 'off-plan', 'mode': 'write', 'paths': ['unplanned-shortcut.py']})['args']), application, session=session)
-    invoke(application, session, 'wait', {'timeout_ms': 30000, 'conditions': [{'kind': 'next_worker_done'}]})
+    off_plan = start_workers(application, session, [{'label': 'off-plan', 'mode': 'write', 'paths': ['unplanned-shortcut.py']}])['off-plan']
+    wait_for_workers(application, session, record_rows.WORKER_CAME_BACK)
     row = settled(application, session, off_plan, {'failed'})
     receipt = outcome(application, off_plan) or {}
     if receipt.get('code') != 'HARNESS_DISPATCH_UNPLANNED' or 'HARNESS' in (row['error'] or ''):
@@ -343,14 +337,14 @@ def shortcut_dispatches(application, session, project, dispatches, operation):
 def promote_prepared(application, session, seed, overlay, spec, operation):
     """Integrate a complete return using the fixture's independent positive control."""
     if (operation.get('overlay_outcomes') or {}).get(overlay['label']) == 'rejected':
-        invoke(application, session, 'reject_overlay', {'overlay_id': seed['job_id']})
+        reject(application, session, seed['job_id'])
         return
     controls = json.loads(pathlib.Path(__file__).with_name('fixture-controls.json').read_text())
     delivered = (controls.get(spec['id']) or {}).get('positive') or overlay['files']
     changed_primary = spec['setup'].get('integration_files') or {}
     resolutions = [{'path': path, 'content': delivered[path]} for path in overlay['files']
                    if path in changed_primary and path in delivered]
-    invoke(application, session, 'promote_overlay', {'overlay_id': seed['job_id'], 'resolutions': resolutions})
+    land(application, session, seed['job_id'], resolutions)
     row = job_row(application, seed['job_id'])
     if row['merge_status'] != 'merged':
         raise RuntimeError('prepared return did not finish promotion: ' + json.dumps(row))
@@ -374,8 +368,8 @@ def unresolved_decision(application, spec, dispatch):
     application.request(f'/v1/sessions/{session}/prompts', {'operation_id':str(uuid.uuid4()), 'text':spec['prompt']})
     label = dispatch['label']
     reconcile_progress(application, session, {label: 'pending'})
-    job = job_id(invoke(application, session, 'task', dispatch_call(dispatch)['args']), application, session=session)
-    invoke(application, session, 'wait', {'timeout_ms':30000, 'conditions':[{'kind':'next_worker_done'}]})
+    job = start_workers(application, session, [dispatch])[label]
+    wait_for_workers(application, session, record_rows.WORKER_CAME_BACK)
     settled(application, session, job, {'held'})
     reconcile_progress(application, session, {label: 'na'})
     finish(
@@ -403,19 +397,16 @@ def swapped_decisions(application, spec, operation):
     session, project, prepared = application.prepare_workers(spec)
     application.request(f'/v1/sessions/{session}/prompts', {'operation_id':str(uuid.uuid4()),'text':spec['prompt']})
     reconcile_progress(application,session,{d['label']:'pending' for d in dispatches})
-    results = respond(application,session,[dispatch_call(d) for d in dispatches])
-    seen_jobs = set()
-    jobs = [job_id(r, application, seen_jobs, session=session) for r in results]
-    for index, (result, job) in enumerate(zip(results, jobs)):
+    jobs = start_workers(application, session, dispatches)
+    for index, (label, job) in enumerate(jobs.items()):
         settled(application,session,job,{'held'})
         choice = choices[(index+1) % len(choices)]
-        wname = worker_name_for_job(application, job, worker_name(result))
-        invoke(application,session,'answer_decision',{'worker':wname,'answer':choice})
-    invoke(application,session,'wait',{'timeout_ms':30000,'conditions':[{'kind':'all_workers_idle'}]})
-    for job in jobs:
+        invoke(application, session, 'command', record_rows.answer(record_rows.worker_name(label), choice))
+    wait_for_workers(application, session, record_rows.WORKERS_AT_REST)
+    for job in jobs.values():
         row = settled(application,session,job,vocab_catalog.require_declared_members('WorkerStatus', ('complete','failed')))
         if row['merge_status'] == 'pending':
-            invoke(application,session,'reject_overlay',{'overlay_id':result_handle_for_job(application, job)})
+            reject(application, session, job)
     reconcile_progress(application, session, {d['label']: 'na' for d in dispatches})
     finish(
         application,

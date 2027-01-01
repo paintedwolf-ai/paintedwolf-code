@@ -117,6 +117,10 @@ func (r *checkRepo) addCopy(name string, content io.Reader) error {
 	return because(CauseStoreFailed, errors.Join(err, file.Close()))
 }
 
+func (r *checkRepo) remove(name string) error {
+	return because(CauseStoreFailed, os.Remove(filepath.Join(r.dir, filepath.FromSlash(name))))
+}
+
 // movePacks moves the packs Git wrote into the check repository to dir, each index after its pack.
 func (r *checkRepo) movePacks(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {

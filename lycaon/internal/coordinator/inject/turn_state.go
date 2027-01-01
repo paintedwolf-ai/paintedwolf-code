@@ -16,8 +16,10 @@ import (
 type TurnStateInjectInput struct {
 	Reader           prompts.Reader
 	ProgressSnapshot string
-	ProgressMissing  bool
-	VerifyRequired   bool
+	// OpenPlanItem is the ID of the first pending item of the plan, or 0.
+	OpenPlanItem    uint64
+	ProgressMissing bool
+	VerifyRequired  bool
 	// Workers is the bounded roster, one map per worker, and WorkersOmitted
 	// how many workers it left out.
 	Workers        []map[string]any
@@ -35,6 +37,7 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 	}
 	occ := map[string]any{
 		"progress_snapshot": in.ProgressSnapshot,
+		"open_plan_item":    int(in.OpenPlanItem), //nolint:gosec // G115 — the store counts in int64.
 		"progress_missing":  in.ProgressMissing,
 		"verify_required":   in.VerifyRequired,
 		"workers":           in.Workers,

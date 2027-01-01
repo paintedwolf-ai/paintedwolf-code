@@ -232,13 +232,14 @@ func sqliteShadowTable(table string) bool {
 // snapshot identity in source_checkpoints. DocumentEntries settles
 // editor_retargets in the documents themselves.
 var retiredByRegisteredSteps = map[string]string{
-	"delegations":               "workers",
-	"delegation_legs":           "workers",
-	"editor_retargets":          "",
-	"live_model_outputs":        "",
-	"source_branch_heads":       "source_head_entries",
-	"source_checkpoint_entries": "",
-	"source_snapshot_chunks":    "source_manifest_layout",
+	"delegations":                   "workers",
+	"delegation_legs":               "workers",
+	"editor_retargets":              "",
+	"live_model_outputs":            "",
+	"source_branch_heads":           "source_head_entries",
+	"source_checkpoint_entries":     "",
+	"source_command_window_objects": "",
+	"source_snapshot_chunks":        "source_manifest_layout",
 }
 
 // seedReleasedCredentials writes device credential, vault, grant and delegation

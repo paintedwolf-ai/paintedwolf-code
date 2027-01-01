@@ -143,7 +143,7 @@ func TestToolRejectCodesFormatAsStructuredRejectedBlocks(t *testing.T) {
 
 func checkStructuredRejectBlock(t *testing.T, cfg *guidance.HintConfig, formatter *guidance.StaticRejectFormatter, code policycode.Code) {
 	t.Helper()
-	formatted := toolrejection.FormatDecisionReject(code, map[string]any{
+	formatted := toolrejection.FormatDecisionReject(t.Context(), code, map[string]any{
 		"tool": "summarize", "path": "README.md", "profile": "coordinator",
 		"bytes": 10, "cap": 400000, "floor": 200, "detail": "test",
 		"need_one_of": []string{"path", "paths", "pattern", "content"},

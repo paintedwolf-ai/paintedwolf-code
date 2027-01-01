@@ -11,9 +11,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"golang.org/x/text/transform"
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 )
 
 // errIllegal and errIncomplete stop a conversion with a diagnostic.
@@ -231,7 +232,7 @@ func runIconv(inv *invocation) error {
 		return inv.convertSources(sources, from, to, translit, ignore, inv.out)
 	}
 	// -o publishes only a complete conversion, like a redirect.
-	stage, err := inv.openDestination(destination)
+	stage, err := inv.openDestination(destination, false)
 	if err != nil {
 		return err
 	}

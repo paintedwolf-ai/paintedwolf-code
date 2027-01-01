@@ -84,15 +84,8 @@ func hasOfferedToolWithProps(defs []tools.ToolMeta, name string, wantProps ...st
 	return false
 }
 
-// The waits of a coordinator that wants every worker done, or enough results.
-const (
-	workersIdle = "SELECT id FROM requirements WHERE kind = 'workers_idle' AND state = 'met'"
-	sixResults  = "SELECT count(*) FROM tasks WHERE kind = 'worker' AND state = 'done' AND NOT accounted HAVING count(*) >= 6"
-)
-
-func waitsOnRecords(sql string) api.ToolCall {
-	return commandCall(uuid.NewString(), `wait "$db/records.db" "`+sql+`"`)
-}
+// sixResults waits until six workers have a result that nobody has accounted for.
+const sixResults = `wait "$db/records.db" "SELECT count(*) FROM tasks WHERE kind = 'worker' AND state = 'done' AND NOT accounted HAVING count(*) >= 6"`
 
 type workerRoundCounters struct {
 	requests     atomic.Int32
@@ -213,9 +206,9 @@ func buildWorkerRoundCoordinatorStep(
 			stage.Store(3)
 			counters.waits.Add(1)
 			if resumesWhileWorking {
-				return modelcall.Completion{ToolCalls: []api.ToolCall{waitsOnRecords(sixResults)}}
+				return modelcall.Completion{ToolCalls: []api.ToolCall{commandCall(uuid.NewString(), sixResults)}}
 			}
-			return modelcall.Completion{ToolCalls: []api.ToolCall{waitsOnRecords(workersIdle)}}
+			return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "command", Args: wiring.WaitForWorkers()}}}
 		case 3:
 			stage.Store(4)
 			handles := ackHandles(t, ctx, *h, projectID, sessID)
@@ -274,7 +267,7 @@ func buildWorkerRoundCoordinatorStep(
 		case 6:
 			stage.Store(7)
 			counters.waits.Add(1)
-			return modelcall.Completion{ToolCalls: []api.ToolCall{waitsOnRecords(workersIdle)}}
+			return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "command", Args: wiring.WaitForWorkers()}}}
 		case 7:
 			stage.Store(8)
 			handles := ackHandles(t, ctx, *h, projectID, sessID)
@@ -329,8 +322,8 @@ func requireWorkerStarts(t *testing.T, ctx context.Context, h *wiring.Harness, s
 		messages, err := h.Store.Transcript.GetMessages(ctx, sess.ID)
 		testutil.FailErr(t, "read worker start results", err)
 		for _, m := range messages {
-			if r := m.ToolResult; r != nil && r.Tool == "command" && r.Outcome != api.ToolResultOutcomeCompleted {
-				t.Logf("%s call %s ended as %s with codes %v", r.Tool, r.ToolCallID, r.Outcome, r.Codes)
+			if r := m.ToolResult; r != nil && r.Tool == "command" {
+				t.Logf("command %s ended as %s with codes %v: %s", r.ToolCallID, r.Outcome, r.Codes, r.Content)
 			}
 		}
 		t.Fatalf("worker %s did not start round %d", name, round)

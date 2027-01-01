@@ -231,7 +231,7 @@ func TestObserveTaskDispatch(t *testing.T) {
 	if !evaluateHasCode(t, gc, policycode.CoordinatorWorkerInFlight.String()) {
 		t.Fatal("expected COORDINATOR_WORKER_IN_FLIGHT")
 	}
-	formatted, err := guidance.NewStaticRejectFormatter(cfg).Format(policycode.CoordinatorWorkerInFlight.String(), gc.RejectData[policycode.CoordinatorWorkerInFlight.String()])
+	formatted, err := guidance.NewStaticRejectFormatter(cfg).Format(t.Context(), policycode.CoordinatorWorkerInFlight.String(), gc.RejectData[policycode.CoordinatorWorkerInFlight.String()])
 	testutil.FailErr(t, "Format", err)
 	if !strings.Contains(formatted, "Rejected:") {
 		t.Fatalf("expected formatted reject block: %v", formatted)

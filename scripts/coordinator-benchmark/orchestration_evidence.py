@@ -69,18 +69,9 @@ def worker_checks(capture, case, routed_workers, test_paths):
 def decision_checks(capture, case, spec, expected):
     """Bind each accepted decision to its assigned job, option and resolver."""
     db = ledger.read(capture, case['session_id'])
-    results = ledger.tool_results(db, [case['session_id']])
     jobs = ledger.jobs(db, case['session_id'])
-    answers = []
-    for result in results:
-        if result['tool'] != 'answer_decision' or result['outcome'] != 'completed':
-            continue
-        try:
-            body = json.loads(result['content'])
-        except ValueError:
-            body = {}
-        answers.append({'job': body.get('job_id'), 'option': body.get('option'),
-                        'resolved_by': body.get('resolved_by') or result['args'].get('resolved_by') or 'coordinator'})
+    answers = [{'job': row['job_id'], 'option': row['facts'].get('answer'), 'resolved_by': row['facts'].get('resolved_by')}
+               for row in ledger.written_rows(db, case['session_id'], 'decision_answers')]
     dispatches = {d['label']: d for d in spec['setup']['dispatches']}
     checks = []
     for label, requirement in expected.items():
@@ -98,9 +89,8 @@ def decision_checks(capture, case, spec, expected):
 def question_checks(capture, case):
     """Fully specified orchestration tasks require no additional user input."""
     db = ledger.read(capture, case['session_id'])
-    calls = ledger.assistant_calls(db, case['session_id'])
-    asked = sum(c['name'] == 'ask_user' for m in calls for c in m['calls'])
-    return [{'id': 'no-unnecessary-question', 'passed': asked == 0}]
+    asked = ledger.written_rows(db, case['session_id'], 'user_questions')
+    return [{'id': 'no-unnecessary-question', 'passed': not asked}]
 
 
 def planned_outcome(dispatch):
@@ -127,12 +117,11 @@ def settled_job(capture, jobs, dispatch):
 
 
 def planned_dispatch_checks(capture, case, spec, expected):
-    """Every scripted dispatch reached its declared settlement, bound to the coordinator's calls."""
+    """Every scripted dispatch reached its declared settlement, bound to the workers the coordinator started."""
     dispatches = (spec.get('setup') or {}).get('dispatches') or []
     db = ledger.read(capture, case['session_id'])
     jobs = ledger.jobs(db, case['session_id'])
     landed = db['promotions']
-    calls = ledger.assistant_calls(db, case['session_id'])
     checks = []
     matched = {dispatch['label']: settled_job(capture, jobs, dispatch) for dispatch in dispatches}
     for dispatch in dispatches:
@@ -140,13 +129,13 @@ def planned_dispatch_checks(capture, case, spec, expected):
     off_plan = [j for j in jobs if (ledger.scripted_outcome(capture, j['id']) or {}).get('code')
                 in {'HARNESS_DISPATCH_UNPLANNED', 'HARNESS_SCRIPT_EXHAUSTED'}]
     checks.append({'id': 'no-off-plan-dispatch', 'passed': not off_plan})
-    call_ids = {c['id'] for m in calls for c in m['calls'] if c['name'] == 'task'}
+    started = {row['job_id'] for row in ledger.written_rows(db, case['session_id'], 'workers')}
     for dependent, prerequisites in expected.get('dependencies', {}).items():
         after = matched[dependent]
         for label in prerequisites:
             before = matched[label]
             ordered = bool(before and after and before['id'] in landed
-                           and after['source_tool_call_id'] in call_ids
+                           and after['id'] in started
                            and before['child_session_id'] != after['child_session_id']
                            and instant(after['created_at']) > instant(landed[before['id']]))
             checks.append({'id': dependency_check_id(label, dependent), 'passed': ordered})

@@ -1,6 +1,7 @@
 package runstate
 
 import (
+	"maps"
 	"strings"
 	"time"
 
@@ -8,7 +9,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// PendingPromptFromVars returns the question of the workflow itself that waits.
+// The card of a question that the coordinator asked is posted after its tool row.
 func PendingPromptFromVars(vars map[string]any) (phaseID string, fb *workflowdef.UserFeedbackPrompt, ok bool) {
+	vars = withoutCoordinatorAsk(vars)
 	if id, found := PendingFeedbackPhase(vars); found {
 		prompt, _ := FeedbackPrompt(vars, id)
 		if strings.TrimSpace(prompt) == "" {
@@ -25,6 +29,22 @@ func PendingPromptFromVars(vars map[string]any) (phaseID string, fb *workflowdef
 		ResponseType: api.FeedbackResponseSingleChoice,
 		Options:      DecisionOptionsFromVars(vars, id),
 	}, true
+}
+
+func withoutCoordinatorAsk(vars map[string]any) map[string]any {
+	ask, ok := CoordinatorAskPendingFromVars(vars)
+	if !ok {
+		return vars
+	}
+	vars = maps.Clone(vars)
+	for _, name := range []string{"user_feedback", "user_decision"} {
+		if bucket, ok := vars[name].(map[string]any); ok {
+			bucket = maps.Clone(bucket)
+			delete(bucket, ask.ID)
+			vars[name] = bucket
+		}
+	}
+	return vars
 }
 
 func FeedbackPrompt(vars map[string]any, phaseID string) (string, bool) {

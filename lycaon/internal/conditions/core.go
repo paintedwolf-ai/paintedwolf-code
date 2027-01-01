@@ -222,7 +222,7 @@ func registerCoreTools(reg *ConditionRegistry) error {
 		}},
 		{"tool_is_scan_pack", func(ec EvalContext) (bool, error) {
 			op, _ := recordrelations.OperationNamed(ec.ToolName)
-			return ec.ToolName == scanPackTool || slices.Contains(op.ReleasedTools, scanPackTool), nil
+			return slices.Contains(op.ReleasedTools, scanPackTool), nil
 		}},
 	}
 	for _, e := range entries {
@@ -242,7 +242,7 @@ func registerCoreTools(reg *ConditionRegistry) error {
 
 // toolIsWrite reads the call's declared effect from toolcontract.WritesFiles.
 func toolIsWrite(ec EvalContext) bool {
-	return toolcontract.WritesFiles(ec.ToolName, ec.ToolArgs)
+	return ec.ChangesFiles || toolcontract.WritesFiles(ec.ToolName, ec.ToolArgs)
 }
 
 func registerCoreSpawnGuards(reg *ConditionRegistry) error {

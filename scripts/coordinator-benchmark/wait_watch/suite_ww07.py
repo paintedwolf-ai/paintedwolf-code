@@ -317,27 +317,21 @@ def run_c23_draft_sidecar_restart(
         )
 
         # 1. Agent proposes Draft A (to dismiss) and Draft B (to Keep after restart).
-        _, _, draft_a = driver.call_watch(
-            {
-                "conditions": [{"kind": "timer", "calendar": {"days": ["weekdays"], "times": ["09:00"]}, "time_zone": "UTC"}],
-                "repeat": True,
-                "standing": {"name": "WW07 Draft A Dismiss", "prompt": "Check morning build."},
-            }
+        draft_a = driver.propose_standing_watch(
+            "WW07 Draft A Dismiss", "Check morning build.",
+            [{"kind": "timer", "calendar": {"days": ["weekdays"], "times": ["09:00"]}, "time_zone": "UTC"}],
         )
         handle_a = str(draft_a.get("handle") or "")
         if not handle_a or not draft_a.get("standing_draft"):
-            raise RuntimeError(f"Draft A did not return standing_draft=true: {draft_a}")
+            raise RuntimeError(f"Draft A is not listed as a proposal: {draft_a}")
 
-        _, _, draft_b = driver.call_watch(
-            {
-                "conditions": [{"kind": "timer", "calendar": {"days": ["weekdays"], "times": ["11:00"]}, "time_zone": "UTC"}],
-                "repeat": True,
-                "standing": {"name": "WW07 Draft B Keep", "prompt": "Check midday status."},
-            }
+        draft_b = driver.propose_standing_watch(
+            "WW07 Draft B Keep", "Check midday status.",
+            [{"kind": "timer", "calendar": {"days": ["weekdays"], "times": ["11:00"]}, "time_zone": "UTC"}],
         )
         handle_b = str(draft_b.get("handle") or "")
         if not handle_b or not draft_b.get("standing_draft"):
-            raise RuntimeError(f"Draft B did not return standing_draft=true: {draft_b}")
+            raise RuntimeError(f"Draft B is not listed as a proposal: {draft_b}")
 
         # 2. Person dismisses Draft A before restart.
         dismiss_resp = app.request(f"/v1/sessions/{session_id}/watches/{handle_a}/cancel", method="POST")
@@ -565,12 +559,9 @@ def run_c25_sidecar_dispatch_restart(
         )
 
         # 1. Agent proposes standing draft; person Keeps it.
-        _, _, draft = driver.call_watch(
-            {
-                "conditions": [{"kind": "timer", "delay_ms": 30 * 60 * 1000}],
-                "repeat": True,
-                "standing": {"name": "WW07 Dispatch Watch", "prompt": "Report repo health."},
-            }
+        draft = driver.propose_standing_watch(
+            "WW07 Dispatch Watch", "Report repo health.",
+            [{"kind": "timer", "every_minutes": 30}],
         )
         handle = str(draft.get("handle") or "")
         keep_resp = app.request(

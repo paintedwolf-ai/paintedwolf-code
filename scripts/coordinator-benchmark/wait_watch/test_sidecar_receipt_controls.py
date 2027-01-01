@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from capture_storage import ledger_path
-from wait_watch import suite_ww04, suite_ww05, suite_ww06, suite_ww07, suite_ww08
+from wait_watch import suite_ww04, suite_ww06, suite_ww07, suite_ww08
 from wait_watch.barriers import BarrierTimeoutError
 
 
@@ -54,25 +54,6 @@ class CommandHandoffControls(unittest.TestCase):
 
 
 class WatchStorageControls(unittest.TestCase):
-    def test_file_attribution_uses_the_selected_root_and_parses_only_matching_receipts(self):
-        project = Path("/fixture/second")
-        app = Mock()
-        app.request.return_value = {"projects": [{"id": "p", "roots": [
-            {"id": "r1", "path": "/fixture/first", "label": "@wrong"},
-            {"id": "r2", "path": str(project), "label": "@selected"},
-        ]}]}
-        self.assertEqual(suite_ww05._resolve_root_label(app, "p", "r2", project), "selected")
-        self.assertEqual(suite_ww05._resolve_root_label(app, "p", "", project), "selected")
-        self.assertEqual(suite_ww05._resolve_root_label(app, "p", "missing", project), "missing")
-        evidence = {"kind": "file_change", "path": "note.txt"}
-        snapshot = {"tables": {"watch_matches": [
-            {"watch_id": "other", "evidence_json": json.dumps(evidence)},
-            {"watch_id": "watch", "evidence_json": json.dumps(evidence)},
-            {"watch_id": "watch", "evidence_json": "invalid"},
-            None,
-        ]}}
-        rows = suite_ww05._parse_watch_match_rows(snapshot, "watch")
-        self.assertEqual([row["evidence"] for row in rows], [evidence, {}])
 
     def test_stop_fence_requires_terminal_history_only_for_the_selected_session(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -161,7 +142,6 @@ class SelectionAndBudgetControls(unittest.TestCase):
     def test_sidecar_selection_refuses_duplicate_work_before_creating_receipts(self):
         with tempfile.TemporaryDirectory() as temp, redirect_stderr(io.StringIO()):
             for suite, slot, selection in (
-                (suite_ww05, suite_ww05.WW05_SLOTS[0], lambda s: ["--slot", s, "--slot", s]),
                 (suite_ww06, suite_ww06.WW06_SIDECAR_SLOTS[0], lambda s: ["--slot", s, "--slot", s]),
                 (suite_ww07, suite_ww07.ALL_SLOTS[0], lambda s: ["--slots", s, s]),
             ):

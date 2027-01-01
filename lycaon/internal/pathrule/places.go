@@ -130,6 +130,24 @@ func addBelow(add func(below, pattern string), of, folders []Folder, pattern str
 	}
 }
 
+// ClosedToChanges keeps every project folder among folders closed for writing
+// and open for reading, as the project's rule asks. What Git records in a
+// repository is not one of the project's files and stays open.
+func ClosedToChanges(folders []Folder, rule Rule) []Rule {
+	var rules []Rule
+	for _, folder := range folders {
+		if folder.Area {
+			continue
+		}
+		for _, place := range placesOf(folder) {
+			rule.Below, rule.Pattern, rule.WritesOpen, rule.Project = place, "**", "**/.git", true
+			rule.Reads = []string{place}
+			rules = append(rules, rule)
+		}
+	}
+	return rules
+}
+
 // placesOf is where the files of folder lie, before and after links.
 func placesOf(folder Folder) []string {
 	var places []string

@@ -20,11 +20,11 @@ func RegisterRuleConditions(reg *conditions.ConditionRegistry) error {
 		// two still decide in rules that a project wrote for the tools.
 		{"tool_is_workflow_advance", func(e EvalContext) (bool, error) {
 			next, leaves := phaseExit(e)
-			return e.ToolName == "workflow_advance" || leaves && next, nil
+			return leaves && next, nil
 		}},
 		{"tool_is_workflow_transition", func(e EvalContext) (bool, error) {
 			next, leaves := phaseExit(e)
-			return e.ToolName == "workflow_transition" || leaves && !next, nil
+			return leaves && !next, nil
 		}},
 		{"research_task", func(e EvalContext) (bool, error) {
 			return isResearchAgentTask(e.ToolArgs), nil

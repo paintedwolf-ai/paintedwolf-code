@@ -416,7 +416,7 @@ func rejectCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) 
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			label := labels[knobValue[int](knobs, set, "rep")]
 			if code, ok := strings.CutPrefix(label, "hint:"); ok {
-				text, err := formatter.Format(code, map[string]any{})
+				text, err := formatter.Format(ctx, code, map[string]any{})
 				if err != nil {
 					return guidanceRender{}, err
 				}

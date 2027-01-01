@@ -79,7 +79,7 @@ type Written struct {
 	// Outcomes has one entry for each written item, in order.
 	Outcomes []WriteOutcome
 	// Pending are the items that are still to be done afterwards.
-	Pending []uint64
+	Pending []Row
 }
 
 // WriteOutcome is what became of one written row.
@@ -154,11 +154,7 @@ func (s *SQLStore) WriteTx(ctx context.Context, tx *sql.Tx, sessionID string, wr
 	out := Written{Outcomes: outcomes}
 	for _, row := range after.Rows {
 		if row.State == ProgressStatePending {
-			n, err := ItemNumber(row.ID)
-			if err != nil {
-				return Written{}, err
-			}
-			out.Pending = append(out.Pending, n)
+			out.Pending = append(out.Pending, row)
 		}
 	}
 	messages := transitionMessages(before, after)

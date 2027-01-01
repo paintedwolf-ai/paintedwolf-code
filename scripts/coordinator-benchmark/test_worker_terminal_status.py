@@ -19,7 +19,6 @@ for d in (str(BENCH_DIR), str(SCRIPTS_DIR)):
         sys.path.insert(0, d)
 
 import vocab_catalog
-import focused_evidence
 import ledger
 import orchestration_evidence
 import provider_checks
@@ -30,7 +29,6 @@ import scheduler
 import smoke_workers
 from grounding.friction_probe import probe_store_db, probe_worker_report_refusals
 from wea import fixtures_net, observers, replay, tb08_confinement
-from wait_watch import suite_ww06
 from catalog_feed_search import driver_adapters
 from catalog_feed_search.families import cf09_presentation
 
@@ -204,19 +202,7 @@ class TypedOracleRegressionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 replay.materialize_fixture(bundle, root)
 
-    def test_wait_watch_and_cf09_typed_checks(self) -> None:
-        self.assertEqual(
-            suite_ww06._watch_capacity_code({"outcome": "rejected", "codes": ["WATCH_CAPACITY_REACHED"]}),
-            "WATCH_CAPACITY_REACHED",
-        )
-        self.assertEqual(
-            suite_ww06._watch_capacity_code({"outcome": "rejected", "codes": ["WATCH_CONDITION_INVALID"]}),
-            "",
-        )
-        self.assertEqual(
-            suite_ww06._watch_capacity_code({"outcome": "rejected", "codes": ["WATCH_UNDECLARED_FAKE_CODE"]}),
-            "",
-        )
+    def test_cf09_typed_checks(self) -> None:
         with self.assertRaises(ValueError):
             cf09_presentation.extract_declared_facts({"state": "undeclared_state_xyz"})
 

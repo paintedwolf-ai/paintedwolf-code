@@ -122,7 +122,7 @@ func (c *changeConverger) queue(ctx context.Context, root RootSpec, rel string) 
 	return true
 }
 
-// queueRefsChanged schedules a flush for a changed tag or remote branch.
+// queueRefsChanged schedules a flush for a ref that moved while the checkout stayed.
 func (c *changeConverger) queueRefsChanged(ctx context.Context) bool {
 	if c == nil {
 		return true
