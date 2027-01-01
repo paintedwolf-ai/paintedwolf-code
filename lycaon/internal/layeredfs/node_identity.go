@@ -3,6 +3,7 @@ package layeredfs
 import (
 	"io/fs"
 	"os"
+	"path"
 	"syscall"
 	"time"
 )
@@ -249,6 +250,10 @@ func anyNodePathLocked(node *privateNode) QualifiedPath {
 	return best
 }
 
+// GitFolderIno is the file number of every .git folder in a view. It stays the same when the private
+// repository takes the place of the source's, so the folder is the same object before and after.
+const GitFolderIno = 1
+
 func originNodeID(qpath QualifiedPath, base BaseCapture) NodeID {
 	if base.Layer == LayerParent {
 		return syntheticNodeID(qpath, 1)
@@ -262,7 +267,11 @@ func keepIdentityLocked(c *Core, node *privateNode, qpath QualifiedPath, target 
 	if err != nil {
 		return
 	}
-	onHost, inView := syntheticNodeID(qpath, fileInfoIno(info)), nodeToAttrLocked(node).StableID()
+	ino := fileInfoIno(info)
+	if path.Base(qpath.Rel) == ".git" {
+		ino = GitFolderIno
+	}
+	onHost, inView := syntheticNodeID(qpath, ino), nodeToAttrLocked(node).StableID()
 	if onHost == inView {
 		delete(c.state.keptIDs, onHost)
 		return

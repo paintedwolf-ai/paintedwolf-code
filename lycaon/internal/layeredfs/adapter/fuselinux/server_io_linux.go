@@ -300,7 +300,7 @@ func (s *Server) opReaddirplus(nodeID uint64, body []byte) ([]byte, int32) {
 		if d.name != "." && d.name != ".." {
 			childRel := joinRel(parentRel, d.name)
 			// An entry gone since the snapshot keeps its place without a node, as for a plain listing.
-			if attr, err := s.core.ListedAttrs(s.qpath(childRel)); err == nil {
+			if attr, err := s.core.LstatAttrs(s.qpath(childRel)); err == nil {
 				fn := s.nodes.acquireNode(childRel, attr)
 				copy(rec[:128], encodeEntryOut(s, fn.fuseID, fn.ino, attr))
 				ino = fn.ino

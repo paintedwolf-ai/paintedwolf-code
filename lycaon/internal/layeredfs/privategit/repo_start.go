@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
@@ -24,8 +25,7 @@ const (
 )
 
 // repoStart makes or checks one private repository. It works without view.mu: the folder's requests take
-// that lock, and the work can read the folder. A view has one start at a time, which everyone who needs
-// a repository waits for.
+// that lock, and the work can read the folder. Everyone who needs the repository waits for the one start.
 type repoStart struct {
 	repoRel string
 	makes   bool
@@ -41,6 +41,7 @@ type repoStart struct {
 // joinStart gives the start to wait for, or none when the repository's state is already known. Everyone
 // who joins is counted until leaveStart.
 func (view *managedView) joinStart(ctx context.Context, mgr *Manager, repoRel string, purpose startPurpose) (*repoStart, error) {
+	_, hasSource := view.sourceRepository(repoRel)
 	view.mu.Lock()
 	defer view.mu.Unlock()
 	known := view.repos[repoRel]
@@ -59,14 +60,47 @@ func (view *managedView) joinStart(ctx context.Context, mgr *Manager, repoRel st
 			return nil, known.failure
 		}
 	}
-	if view.start == nil {
+	start := view.startInTheWay(repoRel, hasSource)
+	if start == nil {
 		if view.released {
 			return nil, fmt.Errorf("%w: the view is released", layeredfs.ErrGitPending)
 		}
-		view.start = beginStart(ctx, mgr, view, repoRel, purpose != startExisting)
+		start = beginStart(ctx, mgr, view, repoRel, purpose != startExisting)
+		view.starts[repoRel] = start
 	}
-	view.start.waiting++
-	return view.start, nil
+	start.waiting++
+	return start, nil
+}
+
+// startInTheWay is the start to wait for first. The start of the root's repository also makes those of its
+// submodules, so it excludes the start of any other repository the source has. view.mu is held.
+func (view *managedView) startInTheWay(repoRel string, hasSource bool) *repoStart {
+	if start := view.starts[repoRel]; start != nil {
+		return start
+	}
+	if repoRel == "." {
+		for _, start := range view.starts {
+			return start
+		}
+	}
+	if hasSource {
+		return view.starts["."]
+	}
+	return nil
+}
+
+// sourceRepository reads what the source has as .git at repoRel.
+func (view *managedView) sourceRepository(repoRel string) (os.FileInfo, bool) {
+	info, err := os.Lstat(filepath.Join(view.trunkDir, filepath.FromSlash(repoRel), ".git"))
+	return info, err == nil
+}
+
+// unprepared reports a repository nobody has asked for yet, or whose start is under way.
+func (view *managedView) unprepared(repoRel string) bool {
+	view.mu.Lock()
+	defer view.mu.Unlock()
+	repo := view.repos[repoRel]
+	return repo == nil || !repo.verified && !repo.noSourceRepo && repo.failure == nil
 }
 
 // leaveStart stops a start nobody waits for any more.
@@ -112,16 +146,16 @@ func ensureViewRepoInitialized(ctx context.Context, mgr *Manager, view *managedV
 	return startRepo(ctx, mgr, view, repoRel, startForHost)
 }
 
-// endStart stops the view's start and admits no other.
-func (view *managedView) endStart() {
+// endStarts stops the view's starts and admits no other.
+func (view *managedView) endStarts() {
 	view.mu.Lock()
 	view.released = true
-	start := view.start
-	if start != nil {
+	starts := slices.Collect(maps.Values(view.starts))
+	for _, start := range starts {
 		start.stopped = true
 	}
 	view.mu.Unlock()
-	if start != nil {
+	for _, start := range starts {
 		start.stop()
 		<-start.done
 	}
@@ -161,7 +195,7 @@ func beginStart(ctx context.Context, mgr *Manager, view *managedView, repoRel st
 			}
 		}
 		maps.Copy(view.repos, made)
-		view.start = nil
+		delete(view.starts, repoRel)
 		start.err = err
 	}()
 	return start
