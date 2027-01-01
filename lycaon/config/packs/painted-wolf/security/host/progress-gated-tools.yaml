@@ -3,5 +3,4 @@ tools:
   - restore_version
   - task
   - instruct_worker
-  - plan_from_blueprint
   - write

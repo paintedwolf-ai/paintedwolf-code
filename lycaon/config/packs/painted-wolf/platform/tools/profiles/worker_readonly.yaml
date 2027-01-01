@@ -32,6 +32,5 @@ deny_tools:
   - git_checkout
   - git_merge
   - git_stash
-  - state_*
 wait_conditions: [process_done, watch_match, http_ready, port_ready]
 watch_conditions: [process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]

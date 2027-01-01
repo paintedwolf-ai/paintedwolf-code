@@ -35,6 +35,7 @@ var longRunningSet = map[string]struct{}{
 	"python":          {},
 	"task":            {},
 	"wait":            {},
+	"workers_insert":  {},
 }
 
 // IsLongRunning reports whether tool activity is visible before its result.
@@ -160,6 +161,7 @@ var activityRoles = map[string]string{
 	"web_search":                     "research",
 	"worker_cancel":                  "coordination",
 	"worker_history":                 "investigation",
+	"workers_insert":                 "coordination",
 	"workflow_advance":               "coordination",
 	"workflow_catalog_summaries":     "coordination",
 	"workflow_compose":               "coordination",
@@ -281,6 +283,7 @@ var activityHeadlines = map[string]string{
 	"web_search":                     "researching",
 	"worker_cancel":                  "directing workers",
 	"worker_history":                 "reviewing workers",
+	"workers_insert":                 "delegating work",
 	"workflow_advance":               "managing workflow",
 	"workflow_catalog_summaries":     "managing workflow",
 	"workflow_compose":               "managing workflow",
@@ -402,6 +405,7 @@ var actionLabels = map[string]string{
 	"web_search":                     "Search the web",
 	"worker_cancel":                  "Cancel worker",
 	"worker_history":                 "Read worker history",
+	"workers_insert":                 "Start worker",
 	"workflow_advance":               "Workflow step",
 	"workflow_catalog_summaries":     "Workflow catalog",
 	"workflow_compose":               "Workflow",
@@ -456,6 +460,7 @@ var titleFallbacks = map[string]string{
 	"watch":            "Watch conditions",
 	"watch_control":    "Watch",
 	"worker_cancel":    "Worker",
+	"workers_insert":   "Worker",
 	"workflow_compose": "Workflow definition",
 }
 
@@ -559,6 +564,7 @@ var titleKeys = map[string][]string{
 	"web_search":                     {"query", "period"},
 	"worker_cancel":                  {"worker", "reason"},
 	"worker_history":                 {"worker"},
+	"workers_insert":                 {"name"},
 	"workflow_advance":               {},
 	"workflow_catalog_summaries":     {},
 	"workflow_compose":               {},

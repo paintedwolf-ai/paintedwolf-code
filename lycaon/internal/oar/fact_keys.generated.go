@@ -109,7 +109,6 @@ var (
 	KeyCanUpdateProgress                        = NewFactKey[bool]("paintedwolf.can_update_progress", oarcore.TypeBool)
 	KeyCanViewImage                             = NewFactKey[bool]("paintedwolf.can_view_image", oarcore.TypeBool)
 	KeyCanWait                                  = NewFactKey[bool]("paintedwolf.can_wait", oarcore.TypeBool)
-	KeyCanWorkflowAdvance                       = NewFactKey[bool]("paintedwolf.can_workflow_advance", oarcore.TypeBool)
 	KeyCanWrite                                 = NewFactKey[bool]("paintedwolf.can_write", oarcore.TypeBool)
 	KeyCap                                      = NewFactKey[string]("paintedwolf.cap", oarcore.TypeString)
 	KeyCapability                               = NewFactKey[string]("paintedwolf.capability", oarcore.TypeString)
@@ -491,6 +490,7 @@ var (
 	KeyLeftOutDenied                            = NewFactKey[[]string]("paintedwolf.left_out_denied", oarcore.TypeListString)
 	KeyLeftOutMore                              = NewFactKey[bool]("paintedwolf.left_out_more", oarcore.TypeBool)
 	KeyLeftOutRules                             = NewFactKey[[]string]("paintedwolf.left_out_rules", oarcore.TypeListString)
+	KeyLeg                                      = NewFactKey[int64]("paintedwolf.leg", oarcore.TypeInt)
 	KeyLegID                                    = NewFactKey[string]("paintedwolf.leg_id", oarcore.TypeString)
 	KeyLimit                                    = NewFactKey[int64]("paintedwolf.limit", oarcore.TypeInt)
 	KeyLimitID                                  = NewFactKey[string]("paintedwolf.limit_id", oarcore.TypeString)
@@ -581,6 +581,7 @@ var (
 	KeyNetworkMode                              = NewFactKey[string]("paintedwolf.network_mode", oarcore.TypeString)
 	KeyNextAction                               = NewFactKey[string]("paintedwolf.next_action", oarcore.TypeString)
 	KeyNextOffset                               = NewFactKey[string]("paintedwolf.next_offset", oarcore.TypeString)
+	KeyNextPhaseOpen                            = NewFactKey[bool]("paintedwolf.next_phase_open", oarcore.TypeBool)
 	KeyNextSteps                                = NewFactKey[string]("paintedwolf.next_steps", oarcore.TypeString)
 	KeyNoneOpen                                 = NewFactKey[bool]("paintedwolf.none_open", oarcore.TypeBool)
 	KeyNotFound                                 = NewProfileFactKey[bool]("not_found", oarcore.TypeBool, "filesystem")
@@ -602,6 +603,7 @@ var (
 	KeyOpaqueOperation                          = NewFactKey[string]("paintedwolf.opaque_operation", oarcore.TypeString)
 	KeyOpaqueOverflow                           = NewFactKey[bool]("paintedwolf.opaque_overflow", oarcore.TypeBool)
 	KeyOpenHandles                              = NewFactKey[[]string]("paintedwolf.open_handles", oarcore.TypeListString)
+	KeyOpenTransitions                          = NewFactKey[[]string]("paintedwolf.open_transitions", oarcore.TypeListString)
 	KeyOperandReason                            = NewFactKey[string]("paintedwolf.operand_reason", oarcore.TypeString)
 	KeyOperation                                = NewFactKey[string]("paintedwolf.operation", oarcore.TypeString)
 	KeyOperator                                 = NewFactKey[string]("paintedwolf.operator", oarcore.TypeString)
@@ -1109,34 +1111,33 @@ var (
 )
 
 var generatedCanCallFactKeys = map[string]FactKey[bool]{
-	"can_ask_user":         KeyCanAskUser,
-	"can_capture_page":     KeyCanCapturePage,
-	"can_command":          KeyCanCommand,
-	"can_command_output":   KeyCanCommandOutput,
-	"can_complete_leg":     KeyCanCompleteLeg,
-	"can_fetch_url":        KeyCanFetchURL,
-	"can_find":             KeyCanFind,
-	"can_grep":             KeyCanGrep,
-	"can_list_dir":         KeyCanListDir,
-	"can_measure_page":     KeyCanMeasurePage,
-	"can_page_act":         KeyCanPageAct,
-	"can_page_close":       KeyCanPageClose,
-	"can_page_snapshot":    KeyCanPageSnapshot,
-	"can_preview_overlay":  KeyCanPreviewOverlay,
-	"can_read":             KeyCanRead,
-	"can_recall":           KeyCanRecall,
-	"can_render_view":      KeyCanRenderView,
-	"can_request_tools":    KeyCanRequestTools,
-	"can_secret_generate":  KeyCanSecretGenerate,
-	"can_skills_read":      KeyCanSkillsRead,
-	"can_stat":             KeyCanStat,
-	"can_task":             KeyCanTask,
-	"can_terminal_close":   KeyCanTerminalClose,
-	"can_terminal_open":    KeyCanTerminalOpen,
-	"can_terminal_read":    KeyCanTerminalRead,
-	"can_update_progress":  KeyCanUpdateProgress,
-	"can_view_image":       KeyCanViewImage,
-	"can_wait":             KeyCanWait,
-	"can_workflow_advance": KeyCanWorkflowAdvance,
-	"can_write":            KeyCanWrite,
+	"can_ask_user":        KeyCanAskUser,
+	"can_capture_page":    KeyCanCapturePage,
+	"can_command":         KeyCanCommand,
+	"can_command_output":  KeyCanCommandOutput,
+	"can_complete_leg":    KeyCanCompleteLeg,
+	"can_fetch_url":       KeyCanFetchURL,
+	"can_find":            KeyCanFind,
+	"can_grep":            KeyCanGrep,
+	"can_list_dir":        KeyCanListDir,
+	"can_measure_page":    KeyCanMeasurePage,
+	"can_page_act":        KeyCanPageAct,
+	"can_page_close":      KeyCanPageClose,
+	"can_page_snapshot":   KeyCanPageSnapshot,
+	"can_preview_overlay": KeyCanPreviewOverlay,
+	"can_read":            KeyCanRead,
+	"can_recall":          KeyCanRecall,
+	"can_render_view":     KeyCanRenderView,
+	"can_request_tools":   KeyCanRequestTools,
+	"can_secret_generate": KeyCanSecretGenerate,
+	"can_skills_read":     KeyCanSkillsRead,
+	"can_stat":            KeyCanStat,
+	"can_task":            KeyCanTask,
+	"can_terminal_close":  KeyCanTerminalClose,
+	"can_terminal_open":   KeyCanTerminalOpen,
+	"can_terminal_read":   KeyCanTerminalRead,
+	"can_update_progress": KeyCanUpdateProgress,
+	"can_view_image":      KeyCanViewImage,
+	"can_wait":            KeyCanWait,
+	"can_write":           KeyCanWrite,
 }

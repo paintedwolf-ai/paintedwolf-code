@@ -57,7 +57,9 @@ This is the last phase. There is nothing to leave it for.
 {% elif phase_exit.kind == "review_loop" %}{% if phase_exit.review_work_ids %}Use these exact `workflow_work_id` values: {% for agent, work_id in phase_exit.review_work_ids %}`{{ agent }}` → `{{ work_id }}`. {% endfor %}
 {% endif %}{% if phase_exit.review_agents %}
 1. Start every owed reviewer ({% for a in phase_exit.review_agents %}`{{ a }}`{% if not forloop.Last %}, {% endif %}{% endfor %}) together, each with the `workflow_work_id` of its review assignment, within user limits. Ask before conflicting review. A terminal verdict needs each completed review.
-{% endif %}{% if phase_exit.review_agents %}2{% else %}1{% endif %}. Weigh the critique, then record the verdict as a row in `verdicts`{% if phase_exit.verdict_outline %}, its column `verdict` shaped `{{ phase_exit.verdict_outline }}` (the first `verdict` value is terminal); arrays may be empty when no entry exists{% endif %}. Only that row records a verdict.{% if can_write.verdicts_insert %} {% include "partials/act-give-verdict.md" %}{% endif %}
+{% endif %}{% if phase_exit.review_agents %}2{% else %}1{% endif %}. Weigh the critique, then record the verdict as a row in `verdicts`{% if phase_exit.verdict_outline %}, its column `verdict` shaped `{{ phase_exit.verdict_outline }}` (the first `verdict` value is terminal); arrays may be empty when no entry exists{% endif %}. Only that row records a verdict.{% if can_write.verdicts_insert %}
+
+{% include "partials/act-give-verdict.md" %}{% endif %}
 {% if phase_exit.review_agents %}3{% else %}2{% endif %}. A terminal verdict satisfies `evidence_passed:{{ phase_exit.review_loop_key }}`. {% if phase_exit.followup_attempts %}A non-terminal verdict registers open questions; start their `workflow_work_id` for focused investigation ({{ phase_exit.followup_attempts }} completed attempts each).{% else %}A non-terminal verdict runs the loop again, up to {{ phase_exit.review_loop_cap }} time(s).{% endif %}
 {% elif phase_exit.kind == "human_approval" %}
 End the turn. The user approves the bound document themselves — chat prose is not approval{% if can_write.phase_exits_insert %}, and a row in `phase_exits` does not stand in for it{% endif %}. Treat any message they send meanwhile as revision feedback on that document.
@@ -80,11 +82,9 @@ Leaving is your call, when the gates pass.{% if can_write.phase_exits_insert %} 
 {% else %}
 The host advances on its own once the gates pass.
 {% endif %}{% endif %}{% if phase_exit.choice_transitions %}
-**Choice transitions out of this phase**{% if can_write.phase_exits_insert %} — name one in `transition_id`; do not invent phase ids{% endif %}.
-{% for arm in phase_exit.choice_transitions %}- `{{ arm.id }}` — {{ arm.label }}{% if not arm.coordinator_may_fire %}: {% for a in arm.actors %}{{ a }}{% endfor %} takes this one — you cannot fire it{% endif %}
-{% endfor %}{% if can_write.phase_exits_insert %}
-{% include "partials/act-leave-phase.md" %}
-{% endif %}{% endif %}{% if phase_exit.depth_param %}
+**Choice transitions out of this phase**.
+{% for arm in phase_exit.choice_transitions %}- `{{ arm.id }}` — {{ arm.label }}{% if arm.coordinator_may_fire %}{% if can_write.phase_exits_insert %}: {% include "partials/act-leave-phase.md" with transition=arm.id %}{% endif %}{% else %}: {% for a in arm.actors %}{{ a }}{% endfor %} takes this one — you cannot fire it{% endif %}
+{% endfor %}{% endif %}{% if phase_exit.depth_param %}
 Depth parameter: {{ phase_exit.depth_param }}.
 {% endif %}{% endif %}{% if next_phase %}Next: {{ next_phase }}.
 {% endif %}

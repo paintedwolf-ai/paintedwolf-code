@@ -8,7 +8,7 @@ Compose a workflow for this session when the user wants to:
 
 After compose succeeds, **paraphrase** `coordinator_brief` from the host context, then propose it with its `workflow_id` and `workflow_version`. The user starts it.
 
-Prefer a bundled template, as `template_id` with `params`. {% if can_read.workflows %}List them with `sqlite3 -readonly {{ coordination_records }} "SELECT id, source, name, summary, parameters FROM workflows"`; do not invent an id.{% else %}Do not invent an id.{% endif %}{% if can_write.workflow_compositions_insert %}
+Prefer a bundled template, as `template_id` with `params`. Do not invent an id.{% if can_write.workflow_compositions_insert %}
 
 {% include "partials/act-compose-workflow.md" %}{% endif %}{% if can_write.workflow_proposals_insert %}
 

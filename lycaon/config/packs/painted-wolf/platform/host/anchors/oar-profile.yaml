@@ -2195,8 +2195,6 @@ host_facts:
    type: bool
  - name: paintedwolf.can_fetch_url
    type: bool
- - name: paintedwolf.can_workflow_advance
-   type: bool
  - name: paintedwolf.admitted_process_capability_fields
    type: list<string>
  - name: paintedwolf.command_loadable_without_schema

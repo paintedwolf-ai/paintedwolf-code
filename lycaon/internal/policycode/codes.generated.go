@@ -666,10 +666,11 @@ var (
 	WorkerUrlNotObserved                        = Code{"WORKER_URL_NOT_OBSERVED", api.ToolResultUiVisibilityBenign}
 	WorkerWorkspaceRequired                     = Code{"WORKER_WORKSPACE_REQUIRED", api.ToolResultUiVisibilityBenign}
 	WorkerWriteWithoutBranch                    = Code{"WORKER_WRITE_WITHOUT_BRANCH", api.ToolResultUiVisibilityBenign}
-	WorkflowAdvanceInactive                     = Code{"WORKFLOW_ADVANCE_INACTIVE", api.ToolResultUiVisibilityBenign}
 	WorkflowAdvanceNotCoordinatorMode           = Code{"WORKFLOW_ADVANCE_NOT_COORDINATOR_MODE", api.ToolResultUiVisibilityBenign}
 	WorkflowComposeSucceeded                    = Code{"WORKFLOW_COMPOSE_SUCCEEDED", api.ToolResultUiVisibilityBenign}
 	WorkflowDelegationNotReady                  = Code{"WORKFLOW_DELEGATION_NOT_READY", api.ToolResultUiVisibilityNormal}
+	WorkflowFanoutInvalid                       = Code{"WORKFLOW_FANOUT_INVALID", api.ToolResultUiVisibilityBenign}
+	WorkflowFanoutUnavailable                   = Code{"WORKFLOW_FANOUT_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	WorkflowFeedbackAnswerReceived              = Code{"WORKFLOW_FEEDBACK_ANSWER_RECEIVED", api.ToolResultUiVisibilityBenign}
 	WorkflowFeedbackCardPending                 = Code{"WORKFLOW_FEEDBACK_CARD_PENDING", api.ToolResultUiVisibilityNormal}
 	WorkflowFeedbackPending                     = Code{"WORKFLOW_FEEDBACK_PENDING", api.ToolResultUiVisibilityBenign}
@@ -677,10 +678,12 @@ var (
 	WorkflowGateUnmet                           = Code{"WORKFLOW_GATE_UNMET", api.ToolResultUiVisibilityBenign}
 	WorkflowGatesOpenBeforeCloseout             = Code{"WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	WorkflowObligationPending                   = Code{"WORKFLOW_OBLIGATION_PENDING", api.ToolResultUiVisibilityBenign}
+	WorkflowOneStepPerCommit                    = Code{"WORKFLOW_ONE_STEP_PER_COMMIT", api.ToolResultUiVisibilityBenign}
 	WorkflowPhaseExitRequired                   = Code{"WORKFLOW_PHASE_EXIT_REQUIRED", api.ToolResultUiVisibilityNormal}
 	WorkflowReportPhaseRequiredBeforeCloseout   = Code{"WORKFLOW_REPORT_PHASE_REQUIRED_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	WorkflowReviewCapReached                    = Code{"WORKFLOW_REVIEW_CAP_REACHED", api.ToolResultUiVisibilityNormal}
 	WorkflowReviewRoundContinues                = Code{"WORKFLOW_REVIEW_ROUND_CONTINUES", api.ToolResultUiVisibilityBenign}
+	WorkflowRunChanged                          = Code{"WORKFLOW_RUN_CHANGED", api.ToolResultUiVisibilityBenign}
 	WorkflowSessionComposeRequired              = Code{"WORKFLOW_SESSION_COMPOSE_REQUIRED", api.ToolResultUiVisibilityNormal}
 	WorkflowStartRequiresHumanApproval          = Code{"WORKFLOW_START_REQUIRES_HUMAN_APPROVAL", api.ToolResultUiVisibilityBenign}
 	WorkflowTransitionActorDenied               = Code{"WORKFLOW_TRANSITION_ACTOR_DENIED", api.ToolResultUiVisibilityBenign}
