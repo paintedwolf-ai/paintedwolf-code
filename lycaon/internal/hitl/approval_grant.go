@@ -259,7 +259,7 @@ func DayRung(base ApprovalGrantOffer) ApprovalGrantOffer {
 	offer.Rung = ApprovalRungDay
 	offer.TTLSeconds = DayRungTTLSeconds
 	offer.Grant.TTLSeconds = DayRungTTLSeconds
-	offer.Title = TitleAllowFor1Day
+	offer.Title = base.Grant.Predicate.DayTitle()
 	offer.Grant.Title = offer.Title
 	if base.Scope == ApprovalGrantScopeChat {
 		offer.ExpiresWhen = ExpiresIn1DayOrChatDeleted
