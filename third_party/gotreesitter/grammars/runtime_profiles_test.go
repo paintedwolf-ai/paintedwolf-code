@@ -810,35 +810,6 @@ func TestBuiltinHaskellConflictPolicyRequiresCertifiedBlobAndAttachesOnce(t *tes
 // repeat-boundary rows (enum bodies, extension bodies, top-level declaration
 // lists) that replaced the hardcoded dartRepetitionShiftConflictChoice helper
 // through the generic policy path.
-func TestBuiltinDartConflictPoliciesAttach(t *testing.T) {
-	PurgeEmbeddedLanguageCache()
-	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
-
-	lang := DartLanguage()
-	wantStates := map[gotreesitter.StateID]gotreesitter.Symbol{596: 509, 602: 512, 479: 467}
-	gotStates := map[gotreesitter.StateID]bool{}
-	for _, policy := range lang.ConflictPolicies {
-		wantReduce, known := wantStates[policy.State]
-		if !known {
-			continue
-		}
-		gotStates[policy.State] = true
-		if policy.Lookahead != gotreesitter.ConflictPolicyAnyLookahead ||
-			policy.Kind != gotreesitter.ConflictPolicyRepetitionShift ||
-			len(policy.ReduceSymbols) != 1 || policy.ReduceSymbols[0] != wantReduce {
-			t.Fatalf("dart conflict policy at state %d = %+v, want repetition-shift over reduce symbol %d", policy.State, policy, wantReduce)
-		}
-	}
-	for state := range wantStates {
-		if !gotStates[state] {
-			t.Fatalf("dart conflict policy for state %d was not attached", state)
-		}
-	}
-	if got, want := len(lang.ConflictPolicies), 3; got != want {
-		t.Fatalf("dart ConflictPolicies = %d rows, want %d", got, want)
-	}
-}
-
 func TestBuiltinMarkdownInlineConflictPolicyRequiresExactBlob(t *testing.T) {
 	PurgeEmbeddedLanguageCache()
 	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })

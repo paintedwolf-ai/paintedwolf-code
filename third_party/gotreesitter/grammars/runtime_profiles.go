@@ -207,20 +207,10 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// These scanner-backed grammars have certified the first retry ladder's
 	// selected accepted-error tree as authoritative. Repeating the whole ladder
 	// does not improve the selected tree and imposes a full additional parse.
-	//
-	// Dart also certifies its three profiled repeat-boundary folds (enum
-	// bodies, extension bodies, and top-level declaration lists) against this
-	// exact blob. The state and reduce-symbol checks preserve the retired
-	// helper's scope without a linear scan over every lookahead at each state.
 	"dart": {
-		blobSHA256:                    mustRuntimeProfileSHA256("06bac15a9921a2e6af2810fb37ecb29a358b120e137345b9af5fb5f6c6632f59"),
+		blobSHA256:                    mustRuntimeProfileSHA256("5ebd8504e053503aa12e3f02385b4bee0af063f9944f197ef066288fd6bb31ad"),
 		externalScannerFullParseRetry: gotreesitter.ExternalScannerFullParseRetrySkipRepeat,
 		nativeResultCompatibility:     gotreesitter.ResultCompatibilityNativeCollapsedChildren,
-		conflictPolicies: []gotreesitter.ConflictPolicy{
-			{State: 596, Lookahead: gotreesitter.ConflictPolicyAnyLookahead, Kind: gotreesitter.ConflictPolicyRepetitionShift, ReduceSymbols: []gotreesitter.Symbol{509}},
-			{State: 602, Lookahead: gotreesitter.ConflictPolicyAnyLookahead, Kind: gotreesitter.ConflictPolicyRepetitionShift, ReduceSymbols: []gotreesitter.Symbol{512}},
-			{State: 479, Lookahead: gotreesitter.ConflictPolicyAnyLookahead, Kind: gotreesitter.ConflictPolicyRepetitionShift, ReduceSymbols: []gotreesitter.Symbol{467}},
-		},
 	},
 	// C#'s certified low-pressure accepted-error trees are authoritative. A
 	// fresh no-stacks parse instead benefits from a bounded cap-16 retry; the

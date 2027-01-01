@@ -89,15 +89,17 @@ carries the best dynamic precedence of the paths to it, as in C. Tables from
 `grammargen` (Go, Swift, YAML) rank their conflicts by rules of their own and keep
 the older order, and so does an incremental parse, which the product does not use.
 One token is still read for all versions; a version whose lexer mode reads the
-same bytes as another symbol is dispatched with that symbol.
+same bytes as another symbol is dispatched with that symbol, and a version in the
+error state whose mode reads nothing there waits, as in C.
 
 The Dockerfile scanner ends a heredoc only at a line that is exactly its word,
 after tabs alone for `<<-`, as Docker does, and needs a word after `<<`. The
 original scanner ends it at any line that starts with the word.
 
-JSON and PowerShell are at newer commits of their grammars than in the release
-(`grammars/languages.lock`): JSON reads `1e+10`, PowerShell reads `--name=value`,
-a bare `--` and `&` at the end of a pipeline. Both are MIT as before. Build their
+JSON, PowerShell and Dart are at newer commits of their grammars than in the
+release (`grammars/languages.lock`): JSON reads `1e+10`, PowerShell reads
+`--name=value`, a bare `--` and `&` at the end of a pipeline, Dart reads
+`f.of<Map<K, V>>(x)` as a call. All are MIT as before. Build their
 tables with `go run ./cmd/ts2go -manifest <lines of languages.lock> -outdir <dir>
 -package grammars -compact=true`.
 
