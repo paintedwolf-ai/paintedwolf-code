@@ -34,8 +34,20 @@ func BoundaryWitness(c Contained) ApprovalGrantWitness {
 
 // WitnessEqual reports whether two boundary witnesses describe the same jail.
 func WitnessEqual(a, b ApprovalGrantWitness) bool {
-	return a.FSJailed == b.FSJailed &&
-		a.Egress == b.Egress &&
-		a.RootsDigest == b.RootsDigest &&
-		slices.Equal(a.UnheldPathRules, b.UnheldPathRules)
+	return sameJail(a, b) && slices.Equal(a.UnheldPathRules, b.UnheldPathRules)
+}
+
+// Covers reports whether an approval given for w holds in the jail now: it is
+// the same one, and the card named every path rule that does not hold there.
+func (w ApprovalGrantWitness) Covers(now ApprovalGrantWitness) bool {
+	return sameJail(w, now) && w.NamesRules(now.UnheldPathRules)
+}
+
+// NamesRules reports whether the card named each of the path rules.
+func (w ApprovalGrantWitness) NamesRules(rules []string) bool {
+	return !slices.ContainsFunc(rules, func(rule string) bool { return !slices.Contains(w.UnheldPathRules, rule) })
+}
+
+func sameJail(a, b ApprovalGrantWitness) bool {
+	return a.FSJailed == b.FSJailed && a.Egress == b.Egress && a.RootsDigest == b.RootsDigest
 }

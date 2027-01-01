@@ -47,9 +47,7 @@ func (g *RuleApprovalGate) executionCapabilityCovers(action hitl.ProposedAction)
 // named every path rule that will not hold. A rule added later asks again.
 func namesUnheldRules(grant hitl.ApprovalGrant, capability string, action hitl.ProposedAction) bool {
 	return capability != string(hitl.ExecutionCapabilityHostExecution) ||
-		!slices.ContainsFunc(action.Execution.Contained.UnheldPathRules, func(rule string) bool {
-			return !slices.Contains(grant.Witness.UnheldPathRules, rule)
-		})
+		grant.Witness.NamesRules(action.Execution.Contained.UnheldPathRules)
 }
 
 func executionCapabilityDecision(result *hitl.ApprovalResult) bool {

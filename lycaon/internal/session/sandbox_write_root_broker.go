@@ -101,8 +101,8 @@ func (b *WriteRootCheckpointBroker) pathRule(ctx context.Context, call hitl.Acti
 }
 
 // answersGuard reports whether an approval of granted was given for what the
-// person protects: granted is itself under an ask rule, or in the protected
-// location.
+// person protects: granted is itself under an ask rule, or it is in the
+// protected location or a folder around it, whose card names the location.
 func (b *WriteRootCheckpointBroker) answersGuard(ctx context.Context, call hitl.ActionScope, granted string, ruled bool, location *sensitivepath.Match) bool {
 	if ruled {
 		if _, ok := b.pathRule(ctx, call, granted); !ok {

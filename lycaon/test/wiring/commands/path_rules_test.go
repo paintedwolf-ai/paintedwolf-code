@@ -20,6 +20,30 @@ const (
 	closedText = "the closed word"
 )
 
+// boxFiles are a folder with one file that the rules of a test close.
+var boxFiles = map[string]string{"box/open.txt": plainText + "\n", "box/private/key.txt": closedText + "\n"}
+
+func (s *commandProgramSession) add(t *testing.T, files map[string]string) {
+	t.Helper()
+	for rel, text := range files {
+		path := filepath.Join(s.dir, filepath.FromSlash(rel))
+		testutil.FailErr(t, "make the folder of "+rel, os.MkdirAll(filepath.Dir(path), 0o755))
+		testutil.FailErr(t, "write "+rel, os.WriteFile(path, []byte(text), 0o600))
+	}
+}
+
+func pathRule(pattern, effect string) string {
+	return fmt.Sprintf("  - category: path\n    pattern: %q\n    effect: %s\n", pattern, effect)
+}
+
+// answer approves this one action, or declines it.
+func answer(approve bool) *hitl.DecisionResult {
+	if !approve {
+		return &hitl.DecisionResult{}
+	}
+	return &hitl.DecisionResult{Approved: true, OptionID: hitl.CurrentActionOption().ID}
+}
+
 // A built-in command that walks a folder comes to files that it does not name.
 // A path rule holds for each of them: a reading walk leaves the file out and
 // says so, and a change to the whole folder is settled before it starts.
@@ -44,12 +68,9 @@ func TestPathRulesHoldForFilesThatAWalkComesTo(t *testing.T) {
 		for _, pattern := range []string{"box/private", "key.txt", "**/private/*"} {
 			start := func(t *testing.T, effect string) ruledCall {
 				t.Helper()
-				c := p.inChat(t, ruledAttempt{calls: toolcontract.ToolCommand, args: map[string]any{"command": tc.command}},
-					fmt.Sprintf("  - category: path\n    pattern: %q\n    effect: %s\n", pattern, effect))
-				testutil.FailErr(t, "make the folder", os.MkdirAll(filepath.Join(c.dir, "box", "private"), 0o755))
-				testutil.FailErr(t, "write the plain file", os.WriteFile(filepath.Join(c.dir, "box", "open.txt"), []byte(plainText+"\n"), 0o600))
-				testutil.FailErr(t, "write the closed file", os.WriteFile(filepath.Join(c.dir, "box", "private", "key.txt"), []byte(closedText+"\n"), 0o600))
-				return c
+				s := p.program(t, tc.command, pathRule(pattern, effect))
+				s.add(t, boxFiles)
+				return ruledCall{s, func() error { return s.prompt(t.Context()) }}
 			}
 			unchanged := func(t *testing.T, c ruledCall) {
 				t.Helper()
@@ -97,7 +118,7 @@ func TestPathRulesHoldForFilesThatAWalkComesTo(t *testing.T) {
 						testutil.FailErr(t, "encode the card", err)
 						cards = append(cards, string(raw))
 						unchanged(t, c)
-						_, err = c.h.Sessions.Checkpoints.ResolveCheckpoint(c.h.OwnerCtx(t, t.Context()), card.SessionID, card.ID, card.Kind, &hitl.DecisionResult{Approved: approve}, nil)
+						_, err = c.h.Sessions.Checkpoints.ResolveCheckpoint(c.h.OwnerCtx(t, t.Context()), card.SessionID, card.ID, card.Kind, answer(approve), nil)
 						testutil.FailErr(t, "answer", err)
 						return true
 					})
@@ -132,6 +153,71 @@ func TestPathRulesHoldForFilesThatAWalkComesTo(t *testing.T) {
 					}
 					if tc.gone == "" && tc.made == "" && !strings.Contains(got, closedText) {
 						t.Errorf("the approved file was not read: %s", got)
+					}
+				})
+			}
+		}
+	}
+}
+
+// A worker works in its own copy of the project. A rule for a project file
+// holds for that copy as it does in the chat.
+func TestPathRulesHoldForFilesThatAWorkersWalkComesTo(t *testing.T) {
+	p := newProgramHost(t)
+	for _, tc := range []struct {
+		name, command string
+		walks         bool
+	}{
+		{name: "search", command: "grep -r word box", walks: true},
+		{name: "named file", command: "cat box/private/key.txt"},
+		{name: "copy", command: "cp -r box copy && cat copy/private/key.txt"},
+		{name: "remove", command: "rm -r box && ls"},
+	} {
+		for _, effect := range []string{"deny", "ask"} {
+			for _, approve := range []bool{false, true} {
+				if approve && (effect == "deny" || tc.walks) {
+					continue
+				}
+				t.Run(fmt.Sprintf("%s/%s/%t", tc.name, effect, approve), func(t *testing.T) {
+					c := p.inWorker(t, ruledAttempt{calls: toolcontract.ToolCommand, args: map[string]any{"command": tc.command}, files: boxFiles}, pathRule("box/private", effect))
+					cards := 0
+					done := c.cards(t, func(card wire.CheckpointEvent) bool {
+						cards++
+						_, err := c.h.Sessions.Checkpoints.ResolveCheckpoint(c.h.OwnerCtx(t, t.Context()), card.SessionID, card.ID, card.Kind, answer(approve), nil)
+						testutil.FailErr(t, "answer", err)
+						return true
+					})
+					testutil.FailErr(t, "run", <-done)
+					got := c.result(t)
+					wanted := 0
+					if effect == "ask" && !tc.walks {
+						wanted = 1
+					}
+					if cards != wanted {
+						t.Errorf("%d cards, want %d: %s", cards, wanted, got)
+					}
+					switch {
+					case tc.walks:
+						if !strings.Contains(got, plainText) || !strings.Contains(got, policycode.PathRuleLeftOut.String()) || strings.Contains(got, closedText) {
+							t.Errorf("the search gave %s", got)
+						}
+					case !approve:
+						if strings.Contains(got, closedText) || effect == "deny" && !strings.Contains(got, policycode.ApprovalRuleDenied.String()) {
+							t.Errorf("the refusal is %s", got)
+						}
+					case tc.name == "remove":
+						if strings.Contains(got, policycode.ApprovalRuleDenied.String()) || !strings.Contains(got, `"status":0`) {
+							t.Errorf("the approved removal gave %s", got)
+						}
+					default:
+						if !strings.Contains(got, closedText) {
+							t.Errorf("the approved command gave %s", got)
+						}
+					}
+					for rel, text := range boxFiles {
+						if kept, err := os.ReadFile(filepath.Join(c.dir, filepath.FromSlash(rel))); err != nil || string(kept) != text {
+							t.Errorf("the project's %s holds %q, %v", rel, kept, err)
+						}
 					}
 				})
 			}

@@ -191,6 +191,7 @@ func (p *programHost) inWorker(t *testing.T, a ruledAttempt, rules string) ruled
 	t.Helper()
 	scripts := wiring.NewQueuedWorkerScripts()
 	s := p.withClient(t, scripts.Mock(&p.h), wire.CreateSessionRequest{}, rules)
+	s.add(t, a.files)
 	s.h.SeedProgress(t, t.Context(), s.session)
 	scripts.Push("implementer",
 		wire.ToolCall{ID: "read-1", Name: toolcontract.ToolCommand, Args: map[string]any{"command": "cat -n notes.txt"}},
@@ -219,6 +220,8 @@ type ruledAttempt struct {
 	name, tool, calls, changes string
 	args                       map[string]any
 	inWorker                   bool
+	// files are in the project before the worker starts.
+	files map[string]string
 }
 
 func (p *programHost) attempt(t *testing.T, a ruledAttempt, rules string) ruledCall {

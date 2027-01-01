@@ -11,12 +11,12 @@ x-paintedwolf-category: control-plane
 x-paintedwolf-emit: guard:path_rule_left_out
 message: path rules kept files out of this result
 what: >-
-  This command did not read {% if paintedwolf.left_out_denied %}{{ paintedwolf.left_out_denied }}{% if paintedwolf.left_out_asked %} or {% endif %}{% endif %}{{ paintedwolf.left_out_asked }}{% if paintedwolf.left_out_more %}, nor further files under the same kind of rule{% endif %}.
+  This call did not read {% if paintedwolf.left_out_denied %}{{ paintedwolf.left_out_denied }}{% if paintedwolf.left_out_asked %} or {% endif %}{% endif %}{{ paintedwolf.left_out_asked }}{% if paintedwolf.left_out_more %}, nor further files under the same kind of rule{% endif %}.
 cause: The approval settings have path rules for them, {{ paintedwolf.left_out_rules }}.
-why: The output says nothing about what these files contain.
+why: The result says nothing about what these files contain.
 fix: >-
   {% if paintedwolf.left_out_asked %}To read {{ paintedwolf.left_out_asked }}, name the file in its own command, and the user is asked.{% if paintedwolf.left_out_denied %} {% endif %}{% endif %}{% if paintedwolf.left_out_denied %}Continue without {{ paintedwolf.left_out_denied }}. If the task needs them, ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to change the rule.{% endif %}
-instead: Say which files were left out when you report what this command found
+instead: Say which files were left out when you report the result
 x-paintedwolf-scenarios:
   - id: denied
     vars:

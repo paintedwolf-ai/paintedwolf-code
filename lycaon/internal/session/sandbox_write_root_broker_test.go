@@ -1605,7 +1605,8 @@ func TestAPersonsProtectionHoldsInTheCallsOwnFolders(t *testing.T) {
 }
 
 // A rule and a protected location hold in every folder a call may write
-// without asking, and only an approval given for them answers them.
+// without asking, and only an approval whose card named them answers them. The
+// card of a folder names a protected location inside it, but no rule.
 func TestProtectionHoldsBeforeEveryFolderThatNeedsNoApproval(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", pathgrant.Canonical(t.TempDir()))
 	project, scratch, granted, own := pathgrant.Canonical(t.TempDir()), pathgrant.Canonical(t.TempDir()), pathgrant.Canonical(t.TempDir()), pathgrant.Canonical(t.TempDir())
@@ -1629,11 +1630,12 @@ func TestProtectionHoldsBeforeEveryFolderThatNeedsNoApproval(t *testing.T) {
 		set   func(*WriteRootCheckpointBroker)
 		holds bool
 		asks  bool
+		named bool
 	}{
 		"nothing":            {set: func(*WriteRootCheckpointBroker) {}},
 		"a deny rule":        {set: func(b *WriteRootCheckpointBroker) { b.Rule = rule(settings.ApprovalEffectDeny) }, holds: true},
 		"an ask rule":        {set: func(b *WriteRootCheckpointBroker) { b.Rule = rule(settings.ApprovalEffectAsk) }, holds: true, asks: true},
-		"a protected folder": {set: func(b *WriteRootCheckpointBroker) { b.Locations = locations }, holds: true, asks: true},
+		"a protected folder": {set: func(b *WriteRootCheckpointBroker) { b.Locations = locations }, holds: true, asks: true, named: true},
 	}
 	for place, folder := range places {
 		path := filepath.Join(folder, "kept", "out")
@@ -1652,8 +1654,9 @@ func TestProtectionHoldsBeforeEveryFolderThatNeedsNoApproval(t *testing.T) {
 					ControlPlaneScope: confine.ControlPlaneAccessScope{Roots: []string{own}},
 				})
 				testutil.FailErr(t, "authorize", err)
-				open := !guard.holds || guard.asks && approved
-				if got.Authorized != open || got.Raised != (guard.asks && !approved) {
+				answered := approved || guard.named && place == "granted"
+				open := !guard.holds || guard.asks && answered
+				if got.Authorized != open || got.Raised != (guard.asks && !answered) {
 					t.Errorf("%s in the %s folder, approved %v: %+v", name, place, approved, got)
 				}
 			}
