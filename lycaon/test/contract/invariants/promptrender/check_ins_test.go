@@ -238,11 +238,12 @@ func TestRosterRowsShowWhatBuiltInWorkersCannotDo(t *testing.T) {
 			id = candidate
 		}
 	}
-	type outcome struct{ downloads, surfaceVariable bool }
+	type outcome struct{ downloads, clones, surfaceVariable bool }
 	rows := map[string]outcome{}
-	for _, downloads := range []bool{false, true} {
+	// Whoever can clone can download.
+	for _, can := range []outcome{{}, {downloads: true}, {downloads: true, clones: true}} {
 		for _, surfaceVariable := range []bool{false, true} {
-			view := prompts.SpawnAgentView{ID: id, CanCommand: true, ReadsProject: true, Downloads: downloads, SurfaceVariable: surfaceVariable}
+			view := prompts.SpawnAgentView{ID: id, CanCommand: true, ReadsProject: true, Downloads: can.downloads, Clones: can.clones, SurfaceVariable: surfaceVariable}
 			vars := prompts.SpawnRosterTemplateVars(prompts.SpawnRosterData{SpawnAgents: []prompts.SpawnAgentView{view}, MaxInFlight: spawn.MaxInFlightTaskWorkers}, nil)
 			vars["repo_known_empty"] = false
 			vars["allowed_agents"] = []string{id}
@@ -250,7 +251,7 @@ func TestRosterRowsShowWhatBuiltInWorkersCannotDo(t *testing.T) {
 				anchor.MatchContext{Surface: "coordinator", SessionID: "sess-limits"}, inj, reps[idx].auth.Reader, vars)
 			contractcheck.FailErr(t, "render implement-spawn", err)
 			row := rosterRows(text, agents)[id]
-			state := outcome{downloads, surfaceVariable}
+			state := outcome{can.downloads, can.clones, surfaceVariable}
 			if row == "" {
 				t.Fatalf("%+v has no roster row", state)
 			}
