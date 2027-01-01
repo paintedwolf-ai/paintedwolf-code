@@ -72,7 +72,7 @@ func TestBrokenCSSIsReportedAsNew(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var written Written
-			written.Wrote(Check(t.Context(), "style.css", tc.before, tc.after))
+			written.Merge(Check(t.Context(), "style.css", tc.before, tc.after))
 			facts := written.Findings(t.Context(), strings.Clone)
 			if places, _ := facts["syntax_new"].([]string); len(places) == 0 {
 				t.Fatalf("findings = %v, want a new fault", facts)
