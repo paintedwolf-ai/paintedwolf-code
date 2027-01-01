@@ -84,6 +84,7 @@ var guidanceCaseBuilders = []func(context.Context, *guidanceCaseEnv) ([]guidance
 	workerRoundCases,
 	workerContinuationCases,
 	scanGuidanceCases,
+	scanFinishedCases,
 	rejectCases,
 	continuationRecordCases,
 	sourceChangesCases,

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostcmd"
@@ -22,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
+	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -268,6 +270,71 @@ type scanListStub struct {
 
 func (s scanListStub) ListBySessionID(context.Context, string) ([]api.CodeScan, error) {
 	return s.scans, nil
+}
+
+// scanFinishedCases queue the scan-finished notice with the envelope
+// coordinatorcontrol.Owed makes for every way a scan ends, and render it on
+// stock coordinators through RenderPendingNudge.
+func scanFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
+	reps := coordinatorRepsBy(e.cReps, func(coordRep) bool { return true },
+		func(cr coordRep) string { return offers(cr.auth, "scan_compare", "wait") })
+	statuses := api.CodeScanStatusTerminalValues()
+	names := make([]string, len(statuses))
+	for i, status := range statuses {
+		names[i] = string(status)
+	}
+	coverage := api.AllScanCoverageStatusValues()
+	covered := make([]string, len(coverage))
+	for i, status := range coverage {
+		covered[i] = string(status)
+	}
+	running := [][]string{nil, {"scan-2"}, {"scan-2", "scan-3"}}
+	knobs := []casegen.Knob{
+		repKnob([]string{"profile_has_scan_compare", "profile_has_wait"}, len(reps), func(i int) string { return reps[i].state.ID }),
+		indexKnob("status", []string{"scan_status", "scan_complete"}, names),
+		indexKnob("coverage", []string{"scan_partial"}, covered),
+		indexKnob("found", []string{"scan_findings_count"}, []string{"none", "some"}),
+		indexKnob("compared", []string{"scan_compared", "scan_new_count", "scan_new_critical_count"}, []string{"no", "nothing_new", "new", "new_critical"}),
+		indexKnob("resolved", []string{"scan_resolved_count"}, []string{"none", "some"}),
+		indexKnob("running", []string{"scans_running"}, []string{"none", "one", "two"}),
+	}
+	return []guidanceCase{{
+		unit: "guidance/coordinator-scan-finished", recipient: interactions.RecipientCoordinator, knobs: knobs,
+		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
+			cr := reps[knobValue[int](knobs, set, "rep")]
+			finished := api.CodeScan{
+				ID: "scan-1", Categories: []api.ScanCategory{api.ScanCategorySecurity},
+				Status: statuses[knobValue[int](knobs, set, "status")], CoverageStatus: coverage[knobValue[int](knobs, set, "coverage")],
+				FindingsCount: 4 * knobValue[int](knobs, set, "found"),
+			}
+			owed := &coordinatorcontrol.Owed{
+				CompareScan: func(context.Context, string) (*coordinatorcontrol.ScanComparison, error) {
+					compared := knobValue[int](knobs, set, "compared")
+					// A scan that did not cover everything has no comparison.
+					if compared == 0 || !finished.CoverageStatus.IsEstablishesAbsence() {
+						return nil, nil
+					}
+					out := &coordinatorcontrol.ScanComparison{Resolved: knobValue[int](knobs, set, "resolved")}
+					if finished.FindingsCount > 0 && compared > 1 {
+						out.New, out.NewCritical = 3, compared-2
+					}
+					return out, nil
+				},
+				RunningScans: func(context.Context, string) ([]string, error) {
+					return running[knobValue[int](knobs, set, "running")], nil
+				},
+			}
+			engine := &kick.KickEngine{}
+			engine.SetPromptEngine(e.s.Engine())
+			engine.QueueDeferred("sess-scan", "coordinator-scan-finished", owed.ScanFinishedEnvelope(ctx, "sess-scan", finished).KickOptions()...)
+			engine.TakePendingKickIDUnless("sess-scan", nil)
+			text, _, _, err := engine.RenderPendingNudge(ctx, "sess-scan", kick.CoordinatorKickRenderContext{Reader: cr.auth.Reader})
+			if err != nil {
+				return guidanceRender{}, err
+			}
+			return coordinatorRender(text, cr), nil
+		},
+	}}, nil
 }
 
 // scanGuidanceCases renders scan guidance through scan.GuidanceProvider from
