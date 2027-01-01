@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -41,7 +42,7 @@ func (f *InvocationFacts) ResolvedClasses() toolcontract.InvocationClasses {
 		return toolcontract.InvocationClasses{}
 	}
 	if !f.compiledClassesSet || f.compiledClassesTool != f.Tool {
-		f.compiledClasses = toolcontract.InvocationClassesOf(f.Tool)
+		f.compiledClasses = recordrelations.InvocationClassesOf(f.Tool)
 		f.compiledClassesTool = f.Tool
 		f.compiledClassesSet = true
 	}
@@ -257,6 +258,13 @@ type RefusalsFacts struct {
 	RefusedSignals                []string
 	UnsandboxedRefusals           []string
 	RefusedNestedSandboxProcesses []string
+	// Refused paths whose review was answered or remains open when the result was published.
+	ApprovedWritePaths []string
+	ApprovedReadPaths  []string
+	DeclinedWritePaths []string
+	DeclinedReadPaths  []string
+	PendingWritePaths  []string
+	PendingReadPaths   []string
 }
 
 // capabilityFamilyCount counts the capability families the sandbox

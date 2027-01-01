@@ -101,8 +101,8 @@ func startPlanStep(callID string) scriptedTurnStep {
 		calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 			return []wire.ToolCall{{
 				ID:   callID,
-				Name: "update_progress",
-				Args: map[string]any{"add": []any{map[string]any{"label": "Inspect workspace"}}},
+				Name: "command",
+				Args: RowsCommand("INSERT INTO plan(label) VALUES ('Inspect workspace')"),
 			}}
 		},
 	}
@@ -113,14 +113,10 @@ func bindObjectiveStep(callID, label, checker, selector string) scriptedTurnStep
 		calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 			return []wire.ToolCall{{
 				ID:   callID,
-				Name: "update_progress",
-				Args: map[string]any{
-					"replace": []any{map[string]any{"label": label}},
-					"objective": map[string]any{
-						"artifact":  map[string]any{"kind": "source_tree"},
-						"predicate": map[string]any{"kind": "exit_status", "checker": checker, "selector": selector, "expected": "0"},
-					},
-				},
+				Name: "command",
+				Args: RowsCommand("BEGIN; DELETE FROM plan; INSERT INTO plan(label) VALUES ('" + label + "'); " +
+					"INSERT INTO plan_checks(plan_id, kind, artifact_kind, checker, selector, expected) SELECT id, 'exit_status', 'source_tree', '" +
+					strings.ReplaceAll(checker, "'", "''") + "', '" + selector + "', '0' FROM plan; COMMIT"),
 			}}
 		},
 	}
@@ -678,14 +674,12 @@ func TestVerificationProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *tes
 				},
 			},
 			{
-				// Attempt to manually mark p2 done and relabel it via update_progress.
+				// Attempt to manually mark p2 done and relabel it in the plan.
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
 						ID:   "checklist-relabel",
-						Name: "update_progress",
-						Args: map[string]any{
-							"update": []any{map[string]any{"id": "p2", "label": "Relabeled passed", "state": "done"}},
-						},
+						Name: "command",
+						Args: RowsCommand("UPDATE plan SET label = 'Relabeled passed', state = 'done' WHERE id = 2"),
 					}}
 				},
 			},

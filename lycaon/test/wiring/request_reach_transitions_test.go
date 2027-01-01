@@ -122,11 +122,11 @@ func runMidTurnAskUpgradeScenario(t *testing.T, oracle *reachOracle) {
 				}
 				return askRoundToolCall("read-before-refresh", "command", map[string]any{"command": "cat note.txt"})
 			case 3:
-				return askRoundToolCall("plan", "update_progress", h.ProgressUpdateArgs(t, ctx, sessID, "## Progress\n- [ ] write upgraded.txt\n"))
+				return askRoundToolCall("plan", "command", h.PlanCommand(t, ctx, sessID, "## Progress\n- [ ] write upgraded.txt\n"))
 			case 4:
 				return askRoundToolCall("cmd-write", "command", map[string]any{"command": "printf 'upgraded\\n' > upgraded.txt"})
 			case 5:
-				return askRoundToolCall("plan-done", "update_progress", h.ProgressUpdateArgs(t, ctx, sessID, "## Progress\n- [x] write upgraded.txt\n"))
+				return askRoundToolCall("plan-done", "command", h.PlanCommand(t, ctx, sessID, "## Progress\n- [x] write upgraded.txt\n"))
 			default:
 				return modelcall.Completion{Content: MockCoordinatorCloseoutMarkdown("Upgraded mid-turn and wrote upgraded.txt.", "")}
 			}
@@ -149,10 +149,10 @@ func runMidTurnAskUpgradeScenario(t *testing.T, oracle *reachOracle) {
 	bgTC.Source.Roots[0].ID = bgTC.Source.ActiveRootID
 	bgTC.Source.AskMode, bgTC.Source.ReadOnly = true, true
 	bgTC.Identity.ToolCallID = "ask-bg-job"
-	bgOut, bgErr := h.ToolRegistry.Run(ctx, "pack_board", map[string]any{"detail_level": "compact"}, bgTC)
+	bgOut, bgErr := h.ToolRegistry.Run(ctx, "command", RowsCommand("SELECT count(*) FROM workers"), bgTC)
 	testutil.FailErr(t, "run read-only Ask background context before upgrade", bgErr)
 	if strings.TrimSpace(bgOut) == "" {
-		t.Fatal("expected non-empty pack_board output from pre-upgrade read-only Ask context")
+		t.Fatal("expected the number of workers from pre-upgrade read-only Ask context")
 	}
 
 	bgTC.Identity.ToolCallID = "spawn-ask-scout"
@@ -199,7 +199,7 @@ func verifyPostUpgradeChildRetentionAndRequests(
 	t.Helper()
 	// Background context started in Ask retains read-only enforcement after root upgrade.
 	bgTC.Identity.ToolCallID = "ask-bg-read-after-upgrade"
-	if _, readErr := h.ToolRegistry.Run(ctx, "pack_board", map[string]any{"detail_level": "compact"}, bgTC); readErr != nil {
+	if _, readErr := h.ToolRegistry.Run(ctx, "command", RowsCommand("SELECT count(*) FROM workers"), bgTC); readErr != nil {
 		t.Fatalf("expected pre-upgrade read-only Ask ToolContext to retain read access: %v", readErr)
 	}
 	bgTC.Identity.ToolCallID = "ask-bg-mutate-after-upgrade"
@@ -283,11 +283,11 @@ func runBetweenTurnAskUpgradeScenario(t *testing.T, oracle *reachOracle) {
 			case 2:
 				return modelcall.Completion{Content: "Ask turn recorded refusal."}
 			case 3:
-				return askRoundToolCall("agent-plan", "update_progress", h.ProgressUpdateArgs(t, ctx, sessID, "## Progress\n- [ ] write between.txt\n"))
+				return askRoundToolCall("agent-plan", "command", h.PlanCommand(t, ctx, sessID, "## Progress\n- [ ] write between.txt\n"))
 			case 4:
 				return askRoundToolCall("agent-cmd", "command", map[string]any{"command": "printf 'between\\n' > between.txt"})
 			case 5:
-				return askRoundToolCall("agent-done", "update_progress", h.ProgressUpdateArgs(t, ctx, sessID, "## Progress\n- [x] write between.txt\n"))
+				return askRoundToolCall("agent-done", "command", h.PlanCommand(t, ctx, sessID, "## Progress\n- [x] write between.txt\n"))
 			case 6:
 				return modelcall.Completion{Content: MockCoordinatorCloseoutMarkdown("Wrote between.txt after upgrade.", "")}
 			default:

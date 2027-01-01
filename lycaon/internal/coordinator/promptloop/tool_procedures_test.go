@@ -165,7 +165,7 @@ func TestProseFinishTurnForbidsCoordinatorToolUse(t *testing.T) {
 	procedures := 0
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "submit_verdict"}}},
+			Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "command_output"}}},
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
 			},

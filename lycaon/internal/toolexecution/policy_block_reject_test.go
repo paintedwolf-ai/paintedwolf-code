@@ -157,7 +157,7 @@ func TestExecutorPreservesStructuredFailurePartialOutput(t *testing.T) {
 func TestCoordinatorProfileDenialDoesNotInventDispatchState(t *testing.T) {
 	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{ID: "coordinator", Tools: map[string]bool{"read": true}}})
 	policy := toolprofiles.NewProfilePolicyEngine(boundary)
-	for _, name := range []string{"state_start", "write"} {
+	for _, name := range []string{"web_search", "write"} {
 		decision, err := policy.Evaluate(t.Context(), platform.PolicyContext{ToolName: name, ProfileID: "coordinator"})
 		if err != nil {
 			t.Fatalf("evaluate %s: %v", name, err)
@@ -358,6 +358,8 @@ type fixedDenyGate struct {
 	hitl.ApprovalGate
 	result *hitl.ApprovalResult
 }
+
+func (fixedDenyGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds { return nil }
 
 func (g fixedDenyGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return g.result, nil

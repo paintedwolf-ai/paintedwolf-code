@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/argdiag"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -42,7 +41,7 @@ func TestWorkerPlanPromotesOnlyPermittedResourcesAndActivations(t *testing.T) {
 	if !plan.Deferred("page_open") {
 		t.Fatal("resource promoted its opener")
 	}
-	for _, name := range []string{"git_commit", "workflow_advance", "page_snapshot"} {
+	for _, name := range []string{"git_commit", "restore_version", "page_snapshot"} {
 		if plan.Addressable(name) {
 			t.Fatalf("promoted unavailable tool %s", name)
 		}
@@ -210,42 +209,6 @@ func TestOrderOfferedPreservesRelativeOrderAcrossMembershipChanges(t *testing.T)
 	ledger.RecordOffered(sess.ID, namesOf(readded))
 	if got, want := namesOf(readded), []string{"beta", "alpha", "aardvark", "omega", "delta"}; !slices.Equal(got, want) {
 		t.Fatalf("readded offer = %v, want %v", got, want)
-	}
-}
-
-func TestReviewPhaseOffersItsVerdictSchema(t *testing.T) {
-	catalog := map[string]any{"type": "object", "properties": map[string]any{"verdict": map[string]any{"type": "object"}}}
-	phase := map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"properties": map[string]any{"verdict": map[string]any{
-			"type":     "object",
-			"required": []any{"verdict"},
-			"properties": map[string]any{
-				"verdict": map[string]any{"type": "string", "enum": []any{"CLAIMED"}},
-			},
-		}},
-	}
-	metas := []tools.ToolMeta{{Name: "submit_verdict", ArgsSchema: catalog}, {Name: "read", ArgsSchema: map[string]any{"type": "object"}}}
-	frame := inject.CoordinatorTurnFrame{Runtime: inject.WorkflowRuntimeSnapshot{PhaseExit: &inject.PhaseExitView{SubmitVerdictArgsSchema: phase}}}
-
-	offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), toolsurface.Compile([]string{"submit_verdict", "read"}, nil), "", metas, nil, nil, phaseVerdictSchema(frame))
-	var verdict tools.ToolMeta
-	for _, meta := range offered {
-		if meta.Name == "submit_verdict" {
-			verdict = meta
-		}
-	}
-	props, _ := verdict.ArgsSchema["properties"].(map[string]any)
-	member, _ := props["verdict"].(map[string]any)
-	if got := argdiag.Outline(member); got != "{verdict: CLAIMED}" {
-		t.Fatalf("offered verdict member = %s, want the phase schema", got)
-	}
-	if _, ok := metas[0].ArgsSchema["additionalProperties"]; ok {
-		t.Fatal("offering the phase schema mutated the catalog meta")
-	}
-	if outside := phaseVerdictSchema(inject.CoordinatorTurnFrame{}); outside != nil {
-		t.Fatal("a turn outside a review phase got a phase verdict schema")
 	}
 }
 

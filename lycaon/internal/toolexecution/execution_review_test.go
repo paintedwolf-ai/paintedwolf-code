@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -111,7 +110,7 @@ func TestInvokeNativeArgumentMergeAndDisclosureBounds(t *testing.T) {
 	testutil.FailErr(t, "bind native read", err)
 
 	owner := progresstest.New(t, parent.SessionID)
-	progresstest.SeedRows(t, owner, parent.SessionID, progress.RowSpec{Label: "Inspect"})
+	progresstest.SeedRows(t, owner, parent.SessionID, progresstest.Item{Label: "Inspect"})
 
 	// Negative: disclosure that changes operation attribution (InvokeOwner != nil alongside DisclosedArgv) is refused.
 	var out bytes.Buffer
@@ -226,7 +225,8 @@ func TestFileChangeReviewKeepsTheOneTimeExecutionAnswer(t *testing.T) {
 			if tc.unanswered {
 				stage.Execution.HostExecution = true
 			}
-			err = e.Boundary.fileChangeReviewer("command", map[string]any{"command": "true"}, stage)(t.Context(), []tools.FileChange{tc.change(root)})
+			review, _ := e.Boundary.fileChangeReviews("command", map[string]any{"command": "true"}, stage)
+			err = review(t.Context(), []tools.FileChange{tc.change(root)})
 			if len(tc.gates) == 0 {
 				testutil.FailErr(t, "change a project file", err)
 				if cards.req.Decision != nil {
@@ -342,10 +342,11 @@ func TestFileChangeReviewKeepsTheCallsSocketApprovals(t *testing.T) {
 				return
 			}
 			testutil.FailErr(t, "use the approved socket", err)
-			e.applySocketPreflight(&call, preflight)
+			applySocketPreflight(e.Capabilities, &call, preflight)
 			change := tc.change(root)
 			stage := freshProgramOwnerContext("command", contract, "stage", "project", "chat", call)
-			err = e.Boundary.fileChangeReviewer("command", map[string]any{"command": "true"}, stage)(ctx, []tools.FileChange{change})
+			review, _ := e.Boundary.fileChangeReviews("command", map[string]any{"command": "true"}, stage)
+			err = review(ctx, []tools.FileChange{change})
 			if len(tc.gates) == 0 {
 				testutil.FailErr(t, "change a project file", err)
 				if cards.req.Decision != nil {
@@ -381,7 +382,8 @@ func TestFileChangeReviewKeepsTheCallsSocketApprovals(t *testing.T) {
 			Source:     tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"},
 			Socket:     tools.InvocationSocket{SocketGrants: []confine.SocketGrant{grant}},
 		}
-		if err := e.Boundary.fileChangeReviewer("command", map[string]any{"command": "true"}, call)(ctx, []tools.FileChange{notes(root)}); err == nil {
+		review, _ := e.Boundary.fileChangeReviews("command", map[string]any{"command": "true"}, call)
+		if err := review(ctx, []tools.FileChange{notes(root)}); err == nil {
 			t.Fatal("an unanswered socket went through")
 		}
 		if cards.req.Decision == nil || !slices.Equal(cards.req.Decision.Gates(), []api.ApprovalGate{api.GateUnobservedChannel}) {

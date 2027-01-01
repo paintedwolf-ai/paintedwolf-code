@@ -28,7 +28,7 @@ func measureExecutionStateBlock(ctx context.Context, renderer *prompts.InjectRen
 			}})
 		}
 	}
-	for _, tool := range []string{"update_progress", "request_tools"} {
+	for _, tool := range []string{"skills_read", "request_tools"} {
 		id := "call-" + tool
 		history = append(history, api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: tool, ToolCallID: id, AssistantMessageID: "batch-3", Invocation: &api.InvocationReceipt{ID: id, Tool: tool, ToolCallID: id, Status: api.InvocationStatusCompleted, Invoked: new(true)}}})
 	}

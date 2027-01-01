@@ -2,13 +2,12 @@ id: explore_readonly
 description: Readonly reviewer without command
 command_effects: [read_only]
 record_write_operations:
+  - deliveries.insert
   - shared_findings.insert
 tools:
   recall: sticky
   pack_board: sticky
-  read_review: sticky
   message_coordinator: sticky
-  complete_leg: sticky
   skills_read: sticky
 deny_tools:
   - command

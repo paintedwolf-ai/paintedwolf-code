@@ -359,7 +359,7 @@ func isReaderFactIdentifier(name string) bool {
 		}
 	}
 	switch name {
-	case "is_coordinator", "session_mode", "web_search_enabled", "recall_may_widen", "progress_gated_tools", "root_count", "execution_mode", "has_file_tools":
+	case "is_coordinator", "session_mode", "web_search_enabled", "progress_gated_tools", "root_count", "execution_mode", "has_file_tools":
 		return true
 	}
 	return false

@@ -122,9 +122,12 @@ type Relation struct {
 	WorkerRows          WorkerRows
 	Evidence            Evidence
 	ReadColumns         ReadColumns
+	ShowsEnd            ShowsEnd
 	Untrusted           []string
-	Persistable         bool
-	Completeness        Completeness
+	// FileText are the columns with text of files.
+	FileText     []string
+	Persistable  bool
+	Completeness Completeness
 	// Subject is the word a list of databases uses for what the relation holds,
 	// or empty for a root relation and for one that only qualifies others.
 	Subject       string
@@ -258,6 +261,8 @@ type Request struct {
 	// First is set when the statement needs only the first rows of an order.
 	// SQLite still orders and limits the rows, so a reader may ignore it.
 	First *First
+	// fileTexts collects what ShowsFileText names.
+	fileTexts *[]FileText
 }
 
 // States reports whether the statement itself contains a column's value.
@@ -332,7 +337,8 @@ type CodedError interface {
 func (r Relation) Pins() []Require { return slices.Concat(r.Requires, r.Disambiguates) }
 
 // Example is a query of the right shape for a relation that requires a value:
-// each value that names the record comes from the newest row of its declared source.
+// each value that names the record comes from the newest row of its declared source,
+// or is the declared example.
 // Names are catalog identifiers, never model text.
 func (r Relation) Example() string {
 	pins := r.Pins()
@@ -348,6 +354,10 @@ func (r Relation) Example() string {
 	var groups []*group
 	pin := make([]string, 0, len(pins))
 	for _, q := range pins {
+		if q.Example != "" {
+			pin = append(pin, fmt.Sprintf("r.%s = %s", q.Column, SQLText(q.Example)))
+			continue
+		}
 		var g *group
 		for _, candidate := range groups {
 			if candidate.source == q.From.Relation && candidate.order == q.From.Order {
@@ -412,7 +422,17 @@ func (r *Readers) ReadRows(ctx context.Context, name Name, req Request) ([]ReadR
 		}
 		return nil, nil, denied
 	}
-	return r.reader(name)(ctx, req)
+	req.fileTexts = &[]FileText{}
+	rows, coverage, err := r.reader(name)(ctx, req)
+	if err != nil {
+		return nil, nil, err
+	}
+	if rel, ok := Lookup(string(name)); ok {
+		if err := r.recordFileText(ctx, rel, req, len(rows)); err != nil {
+			return nil, nil, err
+		}
+	}
+	return rows, coverage, nil
 }
 
 // Read calls the reader bound for a relation once and returns its rows as

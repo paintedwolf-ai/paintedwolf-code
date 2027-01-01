@@ -228,7 +228,7 @@ func TestVisibilityClassMembership(t *testing.T) {
 		vis  Visibility
 		want []string
 	}{
-		{VisibilityCoordinatorInternal, []string{"git_status", "pack_board", "read_findings", "read_review", "update_progress"}},
+		{VisibilityCoordinatorInternal, []string{"git_status", "pack_board", "read_findings", "update_progress"}},
 		{VisibilityLongRunning, []string{"command", "instruct_worker", "python", "task", "wait"}},
 	} {
 		got := cfg.ToolsWithVisibility(tc.vis)
@@ -266,8 +266,8 @@ func TestValidateRejectsTitleKeyThatCannotProduceAString(t *testing.T) {
 		key      string
 		contains string
 	}{
-		{"object", "submit_verdict", "verdict", "an object"},
-		{"integer", "wait", "timeout_ms", "an integer"},
+		{"object", "command", "secret_use", "an object"},
+		{"integer", "terminal_read", "timeout_ms", "an integer"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

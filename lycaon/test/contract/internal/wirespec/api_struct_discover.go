@@ -315,13 +315,13 @@ var StructGoInternal = map[string]string{
 	"WorkerJobRoot":             "WorkerTask carries it as json:\"-\"; persisted in worker_jobs.workspace_roots_json",
 	"DetectionPackRejectedRule": "pack loader diagnostic; DetectionPack carries the counts",
 
-	"PromoteOverlayInput":     "promote_overlay tool arguments, not an HTTP body",
-	"WorkerPromoteResolution": "promote_overlay tool argument member",
+	"PromoteOverlayInput":     "landing request of the worker merge service, not an HTTP body",
+	"WorkerPromoteResolution": "landing request member",
 	"WorkerAssignmentFacts":   "internal assignment-readiness evaluation input; never serialized on the wire",
 	"WorkerTaskCharter":       "task tool argument member",
 	"WorkerCancelResult":      "cancel tool response; Den renders worker events instead",
-	"OverlayRejectOutcome":    "reject_overlay tool response; Den renders worker events instead",
-	"ResultWorkerState":       "task, promote_overlay and reject_overlay tool response member",
+	"OverlayRejectOutcome":    "rejection report; Den renders worker events instead",
+	"ResultWorkerState":       "member of landing and rejection reports",
 }
 
 // Union carriers use variant-level checks because their fields span multiple schemas.

@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
@@ -317,25 +316,52 @@ func (r Request) WritesRecord(operation string) bool {
 // RootDatabase is the command word under which this request can query the
 // relation of one folder now, or empty when it cannot.
 func (r Request) RootDatabase(relation recordrelations.Name, rootID string) string {
-	if r.Status(ProgramTool) != Callable || !r.RecordRelation(string(relation), rootID, nil) {
+	operand := r.rootDatabases[rootID]
+	if operand == "" || r.Status(ProgramTool) != Callable || !r.RecordRelation(string(relation), rootID, map[string]bool{rootID: true}) {
 		return ""
 	}
-	return r.rootDatabases[rootID]
+	return operand
 }
+
+// FileHistory is the query for the recorded changes of a file, or of a whole
+// folder without a path, with the command word of its database. Both are empty
+// when this request cannot run it.
+func (r Request) FileHistory(rootID, path string) (database, query string) {
+	relation, args := recordrelations.SourceFiles, map[string]any{}
+	if path != "" {
+		relation, args["path"] = recordrelations.SourceChanges, path
+	}
+	place := func(string) (string, string, bool) {
+		operand := r.RootDatabase(relation, rootID)
+		return operand, path, operand != ""
+	}
+	call, ok := recordrelations.StatementForCall(releasedHistoryTool, args, place)
+	if !ok {
+		return "", ""
+	}
+	return call.Database, call.SQL
+}
+
+// FolderDatabase is the command word for the database of the turn's one folder.
+// It is empty without a folder, and with several, since none of them is meant.
+func (r Request) FolderDatabase() string {
+	if len(r.rootDatabases) != 1 {
+		return ""
+	}
+	for _, operand := range r.rootDatabases {
+		return operand
+	}
+	return ""
+}
+
+// releasedHistoryTool is the released tool whose declared reads state which
+// columns tell a file's history.
+const releasedHistoryTool = "source_history"
 
 // ReadsHistory reports whether the reader can get back what its session said and
-// saw: from the session records or, without those, through recall.
+// saw from the session records.
 func (r Request) ReadsHistory() bool {
-	return r.RecordsDatabase(recordrelations.Messages) != "" || r.recallsHistory()
-}
-
-func (r Request) recallsHistory() bool {
-	return r.Status(toolcontract.ToolRecall) == Callable &&
-		r.AcceptsField(toolcontract.ToolRecall, "query") &&
-		r.AcceptsField(toolcontract.ToolRecall, "history.after_ord") &&
-		r.AcceptsField(toolcontract.ToolRecall, "history.through_ord") &&
-		r.AcceptsField(toolcontract.ToolRecall, "history.message_id") &&
-		r.AcceptsEnumValue(toolcontract.ToolRecall, "history.format", "record")
+	return r.RecordsDatabase(recordrelations.Messages) != ""
 }
 
 // RecordCall runs one statement on the session records, addressed as this turn

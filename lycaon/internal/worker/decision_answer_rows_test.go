@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -53,7 +54,7 @@ type answerBench struct {
 func newAnswerBench(database *db.Store, session string, queue *SQLQueue, ops *workerops.Service) *answerBench {
 	b := &answerBench{db: database, session: session, hidden: hiddenQuestions{}}
 	b.rows = &DecisionAnswerRows{
-		Database: database, Queue: queue, Decisions: ops.Reader.Decisions, Workers: ops, Shown: b.hidden,
+		Database: database, Queue: queue, Decisions: decisions.NewSQL(database), Workers: ops, Shown: b.hidden,
 		Resolver: NewSQLDecisionResolver(sessionstore.NewSQL(database), queue),
 		UserAnswered: func(_ context.Context, _, question string) (bool, error) {
 			return question == "answered-by-user", nil
@@ -100,7 +101,7 @@ func (b *answerBench) answer(t *testing.T, requestID, answer, relayed string) er
 func asking(t *testing.T, f *workerToolsFixture, question api.WorkerDecisionRequest) api.WorkerDecisionRequest {
 	t.Helper()
 	f.deliver(t, "job-1")
-	_, err := f.run(t, InstructWorkerTool, "call-1", map[string]any{"worker": "surveyor", "instructions": "check the encoder"})
+	_, err := f.instruct(t, "call-1", map[string]any{"worker_id": "surveyor", "text": "check the encoder"})
 	testutil.FailErr(t, "instruct", err)
 	question.ChildSessionID, question.WorkerID = "child", latestJob(t, f.db)
 	stored, err := f.decisions.Put(t.Context(), question)

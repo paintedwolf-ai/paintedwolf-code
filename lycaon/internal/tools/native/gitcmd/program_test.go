@@ -72,7 +72,7 @@ func TestProgramEntryRunsGitReadFormsThroughTheUmbrella(t *testing.T) {
 		if err != nil {
 			return command.NativePrepared{}, err
 		}
-		return command.NativePrepared{Command: prepared.Command, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
+		return command.NativePrepared{Command: prepared.Command, Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
 	}}}
 	f.runtime.Owners = func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 		return command.ProgramOwners{Natives: natives}, nil
@@ -123,7 +123,7 @@ func TestProgramEntryInitializesRepositoryAndCommits(t *testing.T) {
 			if err != nil {
 				return command.NativePrepared{}, err
 			}
-			return command.NativePrepared{Command: prepared.Command, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
+			return command.NativePrepared{Command: prepared.Command, Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
 		}}}}, nil
 	}
 	out, err := f.call(t, t.Context(), "git init -q && git add a && git commit -q -m first && git status --short")
@@ -158,7 +158,7 @@ func TestProgramEntryRunsGlobalConfigOverridesNatively(t *testing.T) {
 			if err != nil {
 				return command.NativePrepared{}, err
 			}
-			return command.NativePrepared{Command: prepared.Command, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
+			return command.NativePrepared{Command: prepared.Command, Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
 		}}}}, nil
 	}
 	out, err := f.call(t, t.Context(), "git --no-pager -C fresh -c init.defaultBranch=other init -q -b trunk && git -c init.defaultBranch=other init -q && git add README.txt && "+
@@ -227,8 +227,8 @@ func newProgramFixture(t *testing.T) *programFixture {
 	testutil.FailErr(t, "compile profile effects", err)
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "fixture", CommandEffects: classes}})
 	executor := toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(boundary), registry, "fixture")
-	owner := progress.NewSQLStore(database, store.NewSQL(database))
-	progresstest.SeedRows(t, owner, session, progress.RowSpec{Label: "Run the fixture program"})
+	owner := progresstest.Over(database, progress.NewSQLStore(database, store.NewSQL(database)))
+	progresstest.SeedRows(t, owner, session, progresstest.Item{Label: "Run the fixture program"})
 	background := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	t.Cleanup(func() { _ = background.Lifecycle.Close(context.Background()) })
 	evidenceStore := store.NewSQL(database).Evidence

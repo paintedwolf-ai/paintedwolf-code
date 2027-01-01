@@ -77,7 +77,7 @@ var caseEntries = map[string]caseEntry{
 	oar.AnchorCoordinatorCloseoutCheck: {entryBlock, []string{RecipientCoordinator}, ""},
 	oar.AnchorCoordinatorMidTurnNote:   {entryBlock, []string{RecipientCoordinator}, ""},
 	oar.AnchorCoordinatorPostTurn:      {entryBlock, []string{RecipientCoordinator}, ""},
-	oar.AnchorWorkerReportCheck:        {entryBlock, []string{RecipientWorker, RecipientUnscoped}, "complete_leg"},
+	oar.AnchorWorkerReportCheck:        {entryBlock, []string{RecipientWorker, RecipientUnscoped}, "command"},
 }
 
 // surfaceDependentFacts lists every fact whose runtime value depends on
@@ -151,6 +151,8 @@ var confineFacts = []string{
 	"paintedwolf.refused_capability_families",
 	"paintedwolf.git_transport_cause", "paintedwolf.git_transport_outside_sandbox",
 	"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_failure_outside_sandbox", "paintedwolf.ssh_agent_socket",
+	"paintedwolf.approved_write_paths", "paintedwolf.approved_read_paths",
+	"paintedwolf.declined_write_paths", "paintedwolf.declined_read_paths",
 }
 
 // refusedProgramEnds are the ways a program that the sandbox refused something
@@ -243,6 +245,63 @@ var generatedRefusalSets = append(slices.Clone(sandboxRefusalSets),
 	[]confine.SandboxRefusal{{Operation: "file-write-create", Target: "/work/project/.agents", Process: "mkdir", Count: 1, Recovery: confine.RecoverNone, CreatesDirectory: true, ProjectFolder: &confine.ProjectFolderRefusal{Made: []string{"/work/project/.agents"}}}},
 	[]confine.SandboxRefusal{{Operation: "file-write-create", Target: "/work/project/.agents", Process: "git", Count: 1, Recovery: confine.RecoverNone, CreatesDirectory: true, ProjectFolder: &confine.ProjectFolderRefusal{Made: []string{"/work/project/.agents"}, UnfinishedClone: "/work/project"}}},
 )
+
+// AccessReviewSets are the outcomes a review of refused paths can produce:
+// every mix of approved, declined, and still-pending read and write paths,
+// with and without direction.
+var AccessReviewSets = func() [][]confine.AccessReview {
+	answers := []confine.AccessReviewAnswer{"", confine.AccessApproved, confine.AccessDeclined, confine.AccessPending}
+	var out [][]confine.AccessReview
+	for _, write := range answers {
+		for _, read := range answers {
+			for _, guidance := range []string{"", "Use the project folder."} {
+				if guidance != "" && write != confine.AccessDeclined && read != confine.AccessDeclined {
+					continue
+				}
+				var set []confine.AccessReview
+				for _, review := range []confine.AccessReview{
+					{Access: confine.AccessWrite, Path: "/opt/x", Answer: write},
+					{Access: confine.AccessRead, Path: "/opt/r", Answer: read},
+				} {
+					if review.Answer == "" {
+						continue
+					}
+					if review.Answer == confine.AccessDeclined {
+						review.Guidance = guidance
+					}
+					set = append(set, review)
+				}
+				out = append(out, set)
+			}
+		}
+	}
+	return out
+}()
+
+// LeftOutFacts are the results of calls that leave out files which take an
+// answer of their own, or files of path rules, which the result names elsewhere:
+// how many the first are and what holds them, whether a history lacks commits
+// for them, and whether a copy is incomplete.
+func LeftOutFacts() []guidance.ToolResultFacts {
+	var out []guidance.ToolResultFacts
+	for _, held := range []struct {
+		count     int
+		locations []string
+	}{{0, []string{}}, {2, []string{}}, {2, []string{"A credential file"}}} {
+		for _, commits := range []int{0, 3} {
+			for _, copies := range []bool{false, true} {
+				if held.count == 0 && commits == 0 && !copies {
+					continue
+				}
+				out = append(out, guidance.ToolResultFacts{}.WithFeedback(policycode.FilesLeftOut, map[string]any{
+					"left_out_count": held.count, "left_out_locations": held.locations,
+					"left_out_commits": commits, "copy_lacks_files": copies,
+				}, nil))
+			}
+		}
+	}
+	return out
+}
 
 // anyRefusal stands for a refusal no rule of its own reads the kind of.
 var anyRefusal = []confine.SandboxRefusal{{Operation: "system-info", Target: "net.link.addr", Process: "run", Count: 1, Recovery: confine.RecoverNone}}
@@ -615,7 +674,7 @@ func (p *CaseProducer) toolKnob(rule *oar.Rule, fallback string, sources []strin
 		// Only a search tool has a run of searches that found nothing.
 		add(toolcontract.ToolGrep)
 	}
-	add(fallback, "command", "recall", "task")
+	add(fallback, "command", "task")
 	add(rule.Tools()...)
 	add(literals("tool", sources...)...)
 	add(literals("paintedwolf.operation", sources...)...)
@@ -805,6 +864,19 @@ func confineKnobs(sources []string, sshCauses []confine.SSHFailureCause) []caseg
 		knobs = append(knobs, casegen.Knob{
 			Name: "confine.ssh_failure", Facts: []string{"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_agent_socket", "paintedwolf.ssh_failure_outside_sandbox"}, Values: causes,
 		})
+	}
+	if reads(sources, "paintedwolf.approved_write_paths", "paintedwolf.approved_read_paths",
+		"paintedwolf.declined_write_paths", "paintedwolf.declined_read_paths",
+		"paintedwolf.pending_write_paths", "paintedwolf.pending_read_paths") {
+		sets := make([]any, 0, len(AccessReviewSets))
+		for _, set := range AccessReviewSets {
+			sets = append(sets, set)
+		}
+		knobs = append(knobs, casegen.Knob{Name: "confine.reviews", Facts: []string{
+			"paintedwolf.approved_write_paths", "paintedwolf.approved_read_paths",
+			"paintedwolf.declined_write_paths", "paintedwolf.declined_read_paths",
+			"paintedwolf.pending_write_paths", "paintedwolf.pending_read_paths", "paintedwolf.user_guidance",
+		}, Values: sets})
 	}
 	for i, set := range generatedRefusalSets {
 		knobs = append(knobs, casegen.Knob{Name: fmt.Sprintf("refusal.%d", i), Facts: refusalFacts(set), Values: []any{false, true}})
@@ -1001,6 +1073,8 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 				i, _ := strconv.Atoi(strings.TrimPrefix(name, "refusal."))
 				o.refusals = append(o.refusals, i)
 			}
+		case name == "confine.reviews":
+			o.confine.Reviews = v.([]confine.AccessReview)
 		case name == "doom.count":
 			o.doomCount = v.(int)
 		case name == "doom.code":
@@ -1181,7 +1255,8 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 			})
 			return nil
 		}
-		facts := guidance.ToolResultFacts{Confine: o.confine, SystemRefusal: o.system}
+		facts := guidance.ToolResultFacts{Confine: o.confine}
+		facts.SystemRefusal = o.system
 		if o.checkUnverifiable {
 			facts = facts.WithCode(policycode.VerifyUnverifiable)
 		}

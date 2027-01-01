@@ -3,20 +3,19 @@ id: WORKFLOW_TRANSITION_UNKNOWN
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.next_phase_open, paintedwolf.open_transitions, paintedwolf.phase, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "WORKFLOW_TRANSITION_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:workflow
-message: unknown choice transition_id for the current phase
-what: The transition_id is not declared on the current phase
-cause: transition_id must match a transitions[].id on the active phase
-why: Choice phase transitions accept only an id from the Phase exit choice arms
-fix: Use a transition_id listed in the active-workflow Phase exit section
-instead: Use a transition_id listed in the active-workflow Phase exit section
+message: 'Phase `{{ paintedwolf.phase }}` has no exit with this `transition_id`.'
+what: 'Phase `{{ paintedwolf.phase }}` has no exit with this `transition_id`.'
+cause: 'The value is not one of the exits that the phase declares.'
+why: 'A phase is left only through an exit that it declares.'
+fix: '{% if paintedwolf.open_transitions %}Exits that are open now, as `transition_id`: {{ paintedwolf.open_transitions }}. {% endif %}{% if paintedwolf.next_phase_open %}The next phase is open with the `transition_id` `next`. {% else %}{% if paintedwolf.open_transitions %}{% else %}No exit of this phase is open to you now. {% endif %}{% endif %}Write the row with an exit that is open.'
+instead: 'Leave the phase as it is when no open exit fits the result.'
 x-paintedwolf-scenarios:
-  - id: default
-    vars:
-      phase: decide
-      tool: workflow_transition
-      transition_id: missing
+  - id: open
+    vars: {phase: decide, transition_id: missing, open_transitions: [finish, revise]}
+  - id: none
+    vars: {phase: decide, transition_id: missing}

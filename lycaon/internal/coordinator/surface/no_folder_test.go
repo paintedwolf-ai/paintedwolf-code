@@ -9,7 +9,7 @@ import (
 )
 
 func TestFilterSurfaceToolsForRootCountZeroRoots(t *testing.T) {
-	tools := []string{"task", "pack_board", "web_search", "fetch_url", "wait", "promote_overlay"}
+	tools := []string{"task", "pack_board", "web_search", "fetch_url", "wait"}
 	got, err := FilterSurfaceToolsForRootCount(tools, 0)
 	testutil.FailErr(t, "FilterSurfaceToolsForRootCount", err)
 	want := map[string]bool{"task": true, "web_search": true, "fetch_url": true, "wait": true}

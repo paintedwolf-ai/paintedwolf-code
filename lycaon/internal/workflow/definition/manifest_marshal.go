@@ -248,7 +248,7 @@ func contentReviewToYAML(review *PhaseContentReview) *contentReviewYAML {
 	if review == nil {
 		return nil
 	}
-	return &contentReviewYAML{Tools: append([]string(nil), review.Tools...), Paths: append([]string(nil), review.Paths...)}
+	return &contentReviewYAML{None: review.None, Tools: append([]string(nil), review.Tools...), Paths: append([]string(nil), review.Paths...)}
 }
 
 func manifestAgentYAML(m Manifest) []agentYAML {

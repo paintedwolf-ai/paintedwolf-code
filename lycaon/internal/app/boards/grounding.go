@@ -103,9 +103,6 @@ func (r *Runtime) wireFindingsAndProgress() error {
 	r.deps.Sessions.Manager.Verification.SetProgressStore(r.Progress)
 	r.deps.Execution.Host.Commands.SetVerificationProgress(r.Progress)
 	r.Recall = recall.NewService(r.deps.Storage.Database, r.deps.Storage.Directory)
-	if err := native.RegisterRecallTool(r.deps.Execution.Host.Registry, r.Recall); err != nil {
-		return fmt.Errorf("recall tool: %w", err)
-	}
 	return nil
 }
 

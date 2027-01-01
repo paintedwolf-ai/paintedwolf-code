@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/settings"
 	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -323,7 +324,7 @@ func TestLiveSysVIPCPrivateObjectsEmitNoRefusalsOrCardPlans(t *testing.T) {
 	testutil.FailErr(t, "locate test executable", err)
 
 	f := newCapabilityReviewFixture(t, false)
-	broker := &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: f.checkpoints, Runtime: f.checkpoints.write}
+	broker := &WriteRootCheckpointBroker{Authority: settings.BypassApprovalGate{}, Store: testutil.StandaloneChats{}, Checkpoints: f.checkpoints, Runtime: f.checkpoints.write}
 
 	roots := []string{f.context.ActiveRootPath()}
 	if coverDir := os.Getenv("GOCOVERDIR"); coverDir != "" {
@@ -414,7 +415,7 @@ func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "config"))
 	mgr := newPostToolGuidanceManager(t)
 	f := newCapabilityReviewFixture(t, false)
-	broker := &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: f.checkpoints, Runtime: f.checkpoints.write, ReadRuntime: f.checkpoints.read}
+	broker := &WriteRootCheckpointBroker{Authority: settings.BypassApprovalGate{}, Store: testutil.StandaloneChats{}, Checkpoints: f.checkpoints, Runtime: f.checkpoints.write, ReadRuntime: f.checkpoints.read}
 	const sockPath = "/tmp/scratch/app.sock"
 	wantRef, wantURL := confine.SocketEndpointReferences(sockPath)
 
@@ -519,6 +520,66 @@ func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
 	}
 	if !strings.Contains(otherOut, "capability_request.socket_paths") || strings.Contains(otherOut, "with no approval") {
 		t.Fatalf("other-chat socket refusal did not route to socket review:\n%s", otherOut)
+	}
+}
+
+// One call can carry answered paths, a refusal nobody was asked about and a
+// pending snapshot. Each reaches the agent, and an answered path is never
+// offered as a request again.
+func TestAnsweredPathsReachTheAgentBesideItsOtherObservations(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "config"))
+	mgr := newPostToolGuidanceManager(t)
+	write := confine.SandboxRefusal{Operation: "file-write-create", Target: "/outside/output", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot}
+	read := confine.SandboxRefusal{Operation: "file-read-data", Target: "/protected/input", Grant: "/protected/input", Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath}
+	socket := confine.SandboxRefusal{Operation: "network-outbound", Target: "/tmp/service.sock", Grant: "/tmp/service.sock", Recovery: confine.RecoverSocketPath}
+	answer := func(refusal confine.SandboxRefusal, answer confine.AccessReviewAnswer, direction string) confine.AccessReview {
+		return confine.AccessReview{Access: refusal.ReviewAccess(), Path: refusal.ReviewPath(), Answer: answer, Guidance: direction}
+	}
+	for _, tc := range []struct {
+		name    string
+		reviews []confine.AccessReview
+		code    policycode.Code
+		text    []string
+	}{
+		{"approved write and read", []confine.AccessReview{answer(write, confine.AccessApproved, ""), answer(read, confine.AccessApproved, "")},
+			policycode.SandboxAccessApproved, []string{write.ReviewPath(), read.ReviewPath(), "Try the remaining work again"}},
+		{"approved write, declined read", []confine.AccessReview{answer(write, confine.AccessApproved, ""), answer(read, confine.AccessDeclined, "")},
+			policycode.SandboxAccessApproved, []string{"Reads of " + read.ReviewPath() + " were declined"}},
+		{"declined with direction", []confine.AccessReview{answer(write, confine.AccessDeclined, "Use the project folder."), answer(read, confine.AccessDeclined, "")},
+			policycode.SandboxAccessDeclined, []string{write.ReviewPath(), read.ReviewPath(), "Use the project folder."}},
+		{"pending write and read", []confine.AccessReview{answer(write, confine.AccessPending, ""), answer(read, confine.AccessPending, "")},
+			policycode.SandboxAccessPending, []string{write.ReviewPath(), read.ReviewPath(), "awaiting approval", "still open with no answer yet"}},
+		{"declined write, pending read", []confine.AccessReview{answer(write, confine.AccessDeclined, ""), answer(read, confine.AccessPending, "")},
+			policycode.SandboxAccessDeclined, []string{"Writes to " + write.ReviewPath() + " were declined", "Reads of " + read.ReviewPath() + " are still awaiting approval"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raised := guidance.ToolResultFacts{}.WithFeedback(policycode.SnapshotProgramRunning, map[string]any{
+				"snapshot_program_running": true, "snapshot_written": false, "env_var": "APP_SNAPSHOT", "path": "/scratch/snapshot.png",
+				"live_command_handles": []string{"cmd-1"},
+			}, nil)
+			raised.Confine = confinetest.Judged(confine.Observation{
+				Applied: true, FailedStages: []string{"build"}, Reviews: tc.reviews,
+				Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{write, read, socket}},
+			})
+			out, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"})),
+				&api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, raised)
+			out += facts.HostNote
+			for _, code := range []policycode.Code{tc.code, policycode.SandboxTrySocketPath, policycode.SnapshotProgramRunning} {
+				if !facts.HasCode(code) {
+					t.Errorf("the result lost %s: %s", code, out)
+				}
+			}
+			for _, field := range []string{"capability_request.write_root", "capability_request.read_path"} {
+				if strings.Contains(out, field) {
+					t.Errorf("an answered path is requested again through %s: %s", field, out)
+				}
+			}
+			for _, want := range tc.text {
+				if !strings.Contains(out, want) {
+					t.Errorf("the result lost %q: %s", want, out)
+				}
+			}
+		})
 	}
 }
 

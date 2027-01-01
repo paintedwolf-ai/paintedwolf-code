@@ -5,17 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"testing"
-	"time"
 
-	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
+	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -31,12 +29,16 @@ func startReviewLoopRun(ctx context.Context, t *testing.T, mgr *RunManager) *api
 	return run
 }
 
-func persistReviewResponse(t *testing.T, mgr *RunManager, session string, msg api.Message) {
+// refuseVerdict records the i-th refused verdict of the run's review. Each
+// belongs to a call of its own and has the same mistake when the field is equal.
+func refuseVerdict(t *testing.T, mgr *RunManager, run *api.WorkflowRun, phase string, i int, field string) {
 	t.Helper()
-	assistant := api.Message{ID: msg.ToolResult.AssistantMessageID, Role: api.MessageRoleAssistant, CreatedAt: time.Now().UTC(), ToolCalls: []api.ToolCall{{ID: msg.ToolResult.ToolCallID, Name: "submit_verdict"}}}
-	msg.CreatedAt = assistant.CreatedAt.Add(time.Millisecond)
-	msg.Role = api.MessageRoleTool
-	testutil.FailErr(t, "persist review response", mgr.Transcript.TranscriptStore.AppendMessages(t.Context(), session, assistant, msg))
+	_, err := mgr.Repairs.RecordRefused(t.Context(), workflowreview.RefusedVerdict{
+		RunID: run.ID, Phase: phase, ResponseID: fmt.Sprintf("call-%d", i), AttemptID: fmt.Sprintf("row-%d", i),
+		Submission: map[string]any{"verdict": map[string]any{"verdict": "CLAIMED"}},
+		Feedback:   api.ToolFeedback{Code: policycode.SubmitVerdictInvalid.String(), Details: map[string]any{"field": field}},
+	})
+	testutil.FailErr(t, "record refused verdict", err)
 }
 
 func TestReviewRepairBlocksOnceAndResumeRetainsWork(t *testing.T) {
@@ -44,10 +46,8 @@ func TestReviewRepairBlocksOnceAndResumeRetainsWork(t *testing.T) {
 	setTestRegistry(t, mgr, blueprintMgr, conditionstest.Dependencies())
 	run := startReviewLoopRun(t.Context(), t, mgr)
 	for i := 0; i < 3; i++ {
-		msg := api.Message{ID: fmt.Sprintf("result-%d", i), WorkflowRunID: run.ID, ToolResult: &api.ToolResult{Tool: "submit_verdict", Outcome: api.ToolResultOutcomeRejected, AssistantMessageID: fmt.Sprintf("response-%d", i), ToolCallID: fmt.Sprintf("call-%d", i), Codes: []string{"TOOL_ARGS_INVALID"}, Feedback: []api.ToolFeedback{{Code: "TOOL_ARGS_INVALID", Details: map[string]any{"field": "verdict.coverage"}}}}}
-		persistReviewResponse(t, mgr, run.SessionID, msg)
-		testutil.FailErr(t, "record repair", mgr.Repairs.RecordReviewToolResult(t.Context(), run.SessionID, msg))
-		testutil.FailErr(t, "replay repair", mgr.Repairs.RecordReviewToolResult(t.Context(), run.SessionID, msg))
+		refuseVerdict(t, mgr, run, run.CurrentPhase, i, "verdict.coverage")
+		refuseVerdict(t, mgr, run, run.CurrentPhase, i, "verdict.coverage")
 	}
 	got, err := mgr.Store.Runs.Get(t.Context(), run.ID)
 	testutil.FailErr(t, "get run", err)
@@ -95,31 +95,11 @@ func TestReviewContractBlocksWithoutModelAttempts(t *testing.T) {
 	}
 }
 
-func TestReviewRepairRecoveryCountsResponsesOnce(t *testing.T) {
-	mgr, _, blueprints, _ := testManager(t)
-	setTestRegistry(t, mgr, blueprints, conditionstest.Dependencies())
-	run := startReviewLoopRun(t.Context(), t, mgr)
-	for i := 0; i < 3; i++ {
-		msg := api.Message{ID: fmt.Sprintf("durable-result-%d", i), Role: api.MessageRoleTool, WorkflowRunID: run.ID, CreatedAt: time.Now().UTC(), ToolResult: &api.ToolResult{Tool: "submit_verdict", ToolCallID: fmt.Sprintf("call-%d", i), AssistantMessageID: fmt.Sprintf("response-%d", i), Outcome: api.ToolResultOutcomeRejected, Codes: []string{"TOOL_ARGS_INVALID"}, Feedback: []api.ToolFeedback{{Code: "TOOL_ARGS_INVALID", Details: map[string]any{"workflow_phase": run.CurrentPhase, "field": "verdict.coverage"}}}}}
-		persistReviewResponse(t, mgr, run.SessionID, msg)
-	}
-	testutil.FailErr(t, "recover response accounting", mgr.Repairs.Recover(t.Context()))
-	testutil.FailErr(t, "repeat recovery", mgr.Repairs.Recover(t.Context()))
-	vars, err := mgr.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
-	testutil.FailErr(t, "read recovered episode", err)
-	repair, err := runstate.CurrentReviewRepair(vars, run.CurrentPhase)
-	testutil.FailErr(t, "decode recovered episode", err)
-	if repair == nil || len(repair.Responses) != 3 || repair.State != "blocked" {
-		t.Fatalf("recovery episode: %+v", repair)
-	}
-}
-
 func TestReviewRepairIgnoresResultsFromPriorPhase(t *testing.T) {
 	mgr, _, blueprints, _ := testManager(t)
 	setTestRegistry(t, mgr, blueprints, conditionstest.Dependencies())
 	run := startReviewLoopRun(t.Context(), t, mgr)
-	msg := api.Message{ID: "old-result", WorkflowRunID: run.ID, ToolResult: &api.ToolResult{Tool: "submit_verdict", ToolCallID: "old-call", Outcome: api.ToolResultOutcomeRejected, Codes: []string{"TOOL_ARGS_INVALID"}, Feedback: []api.ToolFeedback{{Code: "TOOL_ARGS_INVALID", Details: map[string]any{"workflow_phase": "previous_phase"}}}}}
-	testutil.FailErr(t, "ignore old result", mgr.Repairs.RecordReviewToolResult(t.Context(), run.SessionID, msg))
+	refuseVerdict(t, mgr, run, "previous_phase", 0, "verdict.coverage")
 	vars, err := mgr.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
 	testutil.FailErr(t, "read current episode", err)
 	repair, err := runstate.CurrentReviewRepair(vars, run.CurrentPhase)
@@ -162,9 +142,7 @@ func TestReviewRepairTotalBudgetBoundsChangingDefects(t *testing.T) {
 	setTestRegistry(t, mgr, blueprints, conditionstest.Dependencies())
 	run := startReviewLoopRun(t.Context(), t, mgr)
 	for i := 0; i < 8; i++ {
-		msg := api.Message{ID: fmt.Sprintf("result-%d", i), WorkflowRunID: run.ID, ToolResult: &api.ToolResult{Tool: "submit_verdict", ToolCallID: fmt.Sprintf("call-%d", i), AssistantMessageID: fmt.Sprintf("response-%d", i), Outcome: api.ToolResultOutcomeRejected, Codes: []string{"TOOL_ARGS_INVALID"}, Feedback: []api.ToolFeedback{{Code: "TOOL_ARGS_INVALID", Details: map[string]any{"field": fmt.Sprintf("verdict.claims[%d]", i)}}}}}
-		persistReviewResponse(t, mgr, run.SessionID, msg)
-		testutil.FailErr(t, "record changing defect", mgr.Repairs.RecordReviewToolResult(t.Context(), run.SessionID, msg))
+		refuseVerdict(t, mgr, run, run.CurrentPhase, i, fmt.Sprintf("verdict.claims[%d]", i))
 		got, err := mgr.Store.Runs.Get(t.Context(), run.ID)
 		testutil.FailErr(t, "read repair state", err)
 		if i < 7 && got.Status != api.WorkflowRunStatusRunning {
@@ -217,64 +195,5 @@ func TestReviewRepairDoesNotInferSameDefectFromCodeOrProse(t *testing.T) {
 	}
 	if episode.Repeated != 0 || len(episode.Responses) != 3 {
 		t.Fatalf("unstructured errors charged the wrong budget: %+v", episode)
-	}
-}
-
-func TestReviewRepairWaitsForWholeResponse(t *testing.T) {
-	assistant := api.Message{ID: "response", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "first", Name: "submit_verdict"}, {ID: "second", Name: "submit_verdict"}}}
-	first := api.Message{ID: "result-1", ToolResult: &api.ToolResult{Tool: "submit_verdict", AssistantMessageID: "response", ToolCallID: "first"}}
-	second := api.Message{ID: "result-2", ToolResult: &api.ToolResult{Tool: "submit_verdict", AssistantMessageID: "response", ToolCallID: "second"}}
-	ready, err := finalReviewResponseResult([]api.Message{assistant, first}, first)
-	testutil.FailErr(t, "inspect unfinished response", err)
-	if ready {
-		t.Fatal("first rejection can interrupt the response's later correction")
-	}
-	history := []api.Message{assistant, first, second}
-	ready, err = finalReviewResponseResult(history, first)
-	testutil.FailErr(t, "replay earlier result", err)
-	if ready {
-		t.Fatal("recovery accounted the earlier candidate")
-	}
-	ready, err = finalReviewResponseResult(history, second)
-	testutil.FailErr(t, "inspect settled response", err)
-	if !ready {
-		t.Fatal("final candidate was not admitted for repair accounting")
-	}
-}
-
-// damagedTranscripts cannot read the messages of one chat.
-type damagedTranscripts struct {
-	reviewTranscript
-	chat string
-}
-
-func (d damagedTranscripts) GetMessages(ctx context.Context, sessionID string) ([]api.Message, error) {
-	if sessionID == d.chat {
-		return nil, errors.New("damaged")
-	}
-	return d.reviewTranscript.GetMessages(ctx, sessionID)
-}
-
-func TestStartRepairsTheReviewsBesideADamagedOne(t *testing.T) {
-	mgr, sessions, blueprints, _ := testManager(t)
-	setTestRegistry(t, mgr, blueprints, conditionstest.Dependencies())
-	run := startReviewLoopRun(t.Context(), t, mgr)
-	testdbseed.InsertWorkflowRun(t, sessions.DB(), "a-damaged-run", "a-damaged", testdbseed.DefaultProjectID)
-	_, err := sessions.DB().ExecContext(t.Context(), "UPDATE workflow_runs SET created_at = '2000-01-01T00:00:00Z', updated_at = '2000-01-01T00:00:00Z' WHERE id = 'a-damaged-run'")
-	testutil.FailErr(t, "list the damaged run first", err)
-	msg := api.Message{ID: "result", WorkflowRunID: run.ID, ToolResult: &api.ToolResult{Tool: "submit_verdict", ToolCallID: "call", AssistantMessageID: "response", Outcome: api.ToolResultOutcomeRejected, Codes: []string{"TOOL_ARGS_INVALID"}, Feedback: []api.ToolFeedback{{Code: "TOOL_ARGS_INVALID", Details: map[string]any{"workflow_phase": run.CurrentPhase, "field": "verdict.coverage"}}}}}
-	persistReviewResponse(t, mgr, run.SessionID, msg)
-	mgr.Repairs.TranscriptStore = damagedTranscripts{mgr.Repairs.TranscriptStore, "a-damaged"}
-
-	items, fault := bootrecovery.SplitItems(mgr.Repairs.Recover(t.Context()))
-	if fault != nil || len(items) != 1 || items[0].ID != "a-damaged-run" {
-		t.Fatalf("recovery reports %v and fault %v", items, fault)
-	}
-	vars, err := mgr.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
-	testutil.FailErr(t, "read recovered run", err)
-	repair, err := runstate.CurrentReviewRepair(vars, run.CurrentPhase)
-	testutil.FailErr(t, "read repair", err)
-	if repair == nil || len(repair.Responses) != 1 {
-		t.Fatalf("the healthy review was not repaired: %+v", repair)
 	}
 }

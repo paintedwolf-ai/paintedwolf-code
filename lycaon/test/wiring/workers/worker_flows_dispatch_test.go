@@ -1,7 +1,6 @@
 package workers
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -9,8 +8,6 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -86,7 +83,7 @@ func TestFlowOneWriteWorkerCorrectedOnce(t *testing.T) {
 		t.Fatalf("the correction ran in lane %+v, not the kept lane %+v", got, lane)
 	}
 
-	f.run("promote_overlay", map[string]any{"overlay_id": r2.ResultID})
+	f.land(r2.ResultID, nil)
 	f.wantPrimary("parser.go", second)
 	f.wantChange("parser-fix", r2.ResultID, workerrecords.ChangeLanded)
 	f.wantChange("parser-fix", r1.ResultID, workerrecords.ChangeLanded)
@@ -113,26 +110,22 @@ func TestFlowThreeWriteWorkersLandWithOneConflict(t *testing.T) {
 	f.drain()
 	a, b, c := f.result("api", 1), f.result("store", 1), f.result("cli", 1)
 
-	f.run("promote_overlay", map[string]any{"overlay_id": a.ResultID})
+	f.land(a.ResultID, nil)
 	f.wantPrimary("shared.go", fromA)
 	// Landing one result freezes no other worker.
 	f.wantState("store", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	f.wantState("cli", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 
-	var preview tooloutput.OverlayToolResult
-	testutil.FailErr(t, "decode preview", json.Unmarshal([]byte(f.run("preview_overlay", map[string]any{"overlay_id": b.ResultID})), &preview))
+	preview := f.changes(b.ResultID)
 	if preview.StatusCounts[api.WorkerPromotePathOutcomeConflict] != 1 || len(preview.NotClean) != 1 ||
 		preview.NotClean[0].Path != "shared.go" || preview.NotClean[0].Status != api.WorkerPromotePathOutcomeConflict {
 		t.Fatalf("preview not clean = %+v (counts %v), want one conflict on shared.go", preview.NotClean, preview.StatusCounts)
 	}
 	f.wantPrimary("shared.go", fromA)
 
-	f.run("promote_overlay", map[string]any{
-		"overlay_id":  b.ResultID,
-		"resolutions": []any{map[string]any{"path": "shared.go", "content": resolved}},
-	})
+	f.land(b.ResultID, map[string]any{"resolutions": []any{map[string]any{"path": "shared.go", "content": resolved}}})
 	f.wantPrimary("shared.go", resolved)
-	f.run("promote_overlay", map[string]any{"overlay_id": c.ResultID})
+	f.land(c.ResultID, nil)
 	f.wantPrimary("extra.go", fromC)
 	for name, round := range map[string]workerrecords.Round{"api": a, "store": b, "cli": c} {
 		f.wantChange(name, round.ResultID, workerrecords.ChangeLanded)
@@ -195,7 +188,7 @@ func TestFlowRejectedResultRestartsFromCleanSource(t *testing.T) {
 	r1 := f.result("fixer", 1)
 	lane := f.lane("fixer")
 
-	f.run("reject_overlay", map[string]any{"overlay_id": r1.ResultID, "reason": "A rewrite, not the two-line fix."})
+	f.reject(r1.ResultID, "A rewrite, not the two-line fix.")
 	f.wantChange("fixer", r1.ResultID, workerrecords.ChangeRejected)
 	if f.disposition("fixer", r1.ResultID).AccountedAt == "" {
 		t.Fatal("the rejection did not account for the result")
@@ -214,7 +207,7 @@ func TestFlowRejectedResultRestartsFromCleanSource(t *testing.T) {
 		t.Fatalf("lane after the rejection = %+v, want a new generation prepared after %s", got, r1.ResultID)
 	}
 
-	f.run("promote_overlay", map[string]any{"overlay_id": r2.ResultID})
+	f.land(r2.ResultID, nil)
 	// The rejected rewrite of a.go is not in what landed.
 	f.wantPrimary("a.go", seedA)
 	f.wantPrimary("b.go", fixedB)
@@ -239,7 +232,7 @@ func TestFlowRejectedSecondRoundReturnsToTheFirst(t *testing.T) {
 	f.drain()
 	r2 := f.result("builder", 2)
 
-	f.run("reject_overlay", map[string]any{"overlay_id": r2.ResultID, "reason": "Round two went wrong."})
+	f.reject(r2.ResultID, "Round two went wrong.")
 	f.wantChange("builder", r2.ResultID, workerrecords.ChangeRejected)
 	if got := f.disposition("builder", r1.ResultID).ChangeState; got != "" {
 		t.Fatalf("rejecting round two changed round one's changes to %q", got)
@@ -253,7 +246,7 @@ func TestFlowRejectedSecondRoundReturnsToTheFirst(t *testing.T) {
 		t.Fatalf("lane = %+v, want one reset after rejecting %s", got, r2.ResultID)
 	}
 
-	f.run("promote_overlay", map[string]any{"overlay_id": r3.ResultID, "drop": []any{"scratch.go"}})
+	f.land(r3.ResultID, map[string]any{"dropped_paths": []any{"scratch.go"}})
 	// Round one's work was carried, round two's was not, the dropped file did not land.
 	f.wantPrimary("a.go", keptA)
 	f.wantPrimary("b.go", seed)
@@ -295,7 +288,7 @@ func TestFlowStoppedWorkerIsRedirected(t *testing.T) {
 		t.Fatalf("redirected worker ran %d rounds in session %s, want a third round in %s",
 			len(redirected.Rounds), redirected.Worker.ChildSessionID, started.Worker.ChildSessionID)
 	}
-	f.run("promote_overlay", map[string]any{"overlay_id": f.result("runner", 3).ResultID})
+	f.land(f.result("runner", 3).ResultID, nil)
 	// The redirected round built on step one.
 	f.wantPrimary("a.go", fast)
 }
@@ -340,11 +333,11 @@ func TestFlowDependentWorkerStartsWhenItsProducerLands(t *testing.T) {
 	}
 
 	f.scripts.Push("implementer", writes("caller.go", caller), delivers("complete", "Updated the caller."))
-	f.run("promote_overlay", map[string]any{"overlay_id": r2.ResultID})
+	f.land(r2.ResultID, nil)
 	f.wantPrimary("schema.go", schemaV2)
 	f.drain()
 	f.wantState("caller", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
-	f.run("promote_overlay", map[string]any{"overlay_id": f.result("caller", 1).ResultID})
+	f.land(f.result("caller", 1).ResultID, nil)
 	f.wantPrimary("caller.go", caller)
 }
 

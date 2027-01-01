@@ -13,13 +13,9 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/oarcore"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -74,99 +70,6 @@ func collectDistinctReachAuthorities(s *Stock, cReps []coordRep, wReps []workerR
 	}
 	for _, i := range distinctReaderIndexes(len(wReps), func(i int) prompts.Reader { return wReps[i].auth.Reader }) {
 		out = append(out, labeledAuth{label: wReps[i].ws.ID, auth: wReps[i].auth})
-	}
-	// Narrowed recall and overlay projections no stock state produces, so the
-	// recall and overlay guidance branches that read those facts render.
-	if len(cReps) > 0 {
-		baseAuth := cReps[0].auth
-		for _, cr := range cReps {
-			if cr.state.RootCount >= 1 && cr.state.SessionMode == api.SessionModeAgent && cr.state.Posture == api.SessionPostureBuild {
-				baseAuth = cr.auth
-				break
-			}
-		}
-		var readerErr error
-		mkSyntheticReachAuth := func(offered []string, metas []tools.ToolMeta, schemas map[string]map[string]any) hoststate.TurnAuthority {
-			a := baseAuth
-			a.Offered = offered
-			a.Metas = metas
-			a.Schemas = schemas
-			a.PostLoadSchemas = nil
-			a.Plan = toolsurface.Compile(offered, nil)
-			a.Reach = toolreach.Offered(offered).WithSchemas(schemas)
-			r, rErr := prompts.NewReader(prompts.HostFacts{
-				Profiles:  s.Profiles,
-				Schemas:   s.Schemas,
-				RootCount: 1,
-				HasGit:    true,
-			}, prompts.TurnProjection{
-				ProfileID:        prompts.CoordinatorProfileID,
-				Plan:             a.Plan,
-				Offered:          offered,
-				ProjectedSchemas: schemas,
-			})
-			if rErr != nil {
-				readerErr = rErr
-			}
-			a.Reader = r
-			return a
-		}
-		partialRecallSchema := map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"history": map[string]any{
-					"type": "object",
-					"properties": map[string]any{
-						"after_ord":   map[string]any{"type": "integer"},
-						"through_ord": map[string]any{"type": "integer"},
-					},
-				},
-			},
-		}
-		narrowAuth := mkSyntheticReachAuth(
-			[]string{"recall"},
-			[]tools.ToolMeta{{Name: "recall", Description: "Recall session history.", ArgsSchema: partialRecallSchema}},
-			map[string]map[string]any{"recall": partialRecallSchema},
-		)
-		out = append(out, labeledAuth{label: "recall-history-only-no-record-no-query", auth: narrowAuth})
-
-		recordNoQuerySchema := map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"history": map[string]any{
-					"type": "object",
-					"properties": map[string]any{
-						"after_ord":   map[string]any{"type": "integer"},
-						"through_ord": map[string]any{"type": "integer"},
-						"search":      map[string]any{"type": "string"},
-						"message_id":  map[string]any{"type": "string"},
-						"offset":      map[string]any{"type": "integer"},
-						"format":      map[string]any{"type": "string", "enum": []any{"prose", "record"}},
-					},
-				},
-			},
-		}
-		recOnlyAuth := mkSyntheticReachAuth(
-			[]string{"recall"},
-			[]tools.ToolMeta{{Name: "recall", Description: "Recall history.", ArgsSchema: recordNoQuerySchema}},
-			map[string]map[string]any{"recall": recordNoQuerySchema},
-		)
-		out = append(out, labeledAuth{label: "recall-record-without-query", auth: recOnlyAuth})
-
-		previewMeta, _ := s.Schemas.ToolMeta("preview_overlay")
-		instructMeta, _ := s.Schemas.ToolMeta("instruct_worker")
-		previewNoPromote := mkSyntheticReachAuth(
-			[]string{"preview_overlay", "instruct_worker"},
-			[]tools.ToolMeta{
-				{Name: "preview_overlay", Description: previewMeta.Description, ArgsSchema: previewMeta.ArgsSchema},
-				{Name: "instruct_worker", Description: instructMeta.Description, ArgsSchema: instructMeta.ArgsSchema},
-			},
-			map[string]map[string]any{"preview_overlay": previewMeta.ArgsSchema, "instruct_worker": instructMeta.ArgsSchema},
-		)
-		out = append(out, labeledAuth{label: "preview-and-instruct-without-promote", auth: previewNoPromote})
-		if readerErr != nil {
-			return nil, readerErr
-		}
 	}
 	return out, nil
 }
@@ -241,9 +144,6 @@ func renderReachBoundGuidance(
 			"level": "summary", "through_ord": 10, "summary_through_ord": 0, "unsummarized_from_ord": 1, "unsummarized_through_ord": 10,
 		}},
 		{"enrich/overlay-rebase-conflict", map[string]any{"overlay_id": "ov-1", "worker": "impl-1", "conflict_paths": []string{"a.go", "b.go"}}},
-		{"recall/body-missing", map[string]any{"handle": readHandle1, "message_id": "m-1", "after_ord": 1, "through_ord": 2}},
-		{"recall/history-continuation", map[string]any{"after_ord": 5, "through_ord": 10}},
-		{"recall/record-request", map[string]any{"message_id": "m-1", "after_ord": 1, "through_ord": 2}},
 		{"utility/command-output-omitted", map[string]any{"cut": false, "unchecked": false, "complete": true, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
 		{"utility/command-output-omitted", map[string]any{"cut": false, "unchecked": false, "complete": true, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": recordrelations.ReadRowCommand(readRelation, "worker-1", int64(5))}},
 		{"utility/command-output-omitted", map[string]any{"cut": false, "unchecked": false, "complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
@@ -263,12 +163,6 @@ func renderReachBoundGuidance(
 			data map[string]any
 		}{guidance.UtilityWorkerReportNotKeptRef, map[string]any{"reason": reason, "chars": 48_000, "max_chars": 20_000, "bytes": 67_108_900, "max_bytes": 67_108_864}})
 	}
-	for _, answer := range openSearchAnswers() {
-		cases = append(cases, struct {
-			ref  string
-			data map[string]any
-		}{"recall/search-answer", answer.OpenFacts()})
-	}
 	for _, data := range workerRepositoryStates() {
 		cases = append(cases, struct {
 			ref  string
@@ -287,35 +181,6 @@ func renderReachBoundGuidance(
 		}
 	}
 	return nil
-}
-
-// openSearchAnswers are the answers a recall search can give: every resolution
-// with rows cut off and with records removed, except where one rules out the other.
-func openSearchAnswers() []recall.Result {
-	hits := []recall.Hit{{Handle: "read#1"}}
-	out := []recall.Result{{Resolution: recall.ResolutionExecutorDegraded}}
-	for _, unknown := range [][]recall.UnknownWorker{
-		{{Field: "worker", Name: "scout"}}, {{Field: "leg", Name: "3"}}, {{Field: "leg", Name: "3"}, {Field: "worker", Name: "audit"}},
-	} {
-		for _, workers := range [][]string{nil, {"survey"}, {"survey", "fix"}} {
-			for _, truncated := range []bool{false, true} {
-				out = append(out, recall.Result{Resolution: recall.ResolutionUnknownWorker, UnknownWorkers: unknown, Workers: workers, Truncated: truncated})
-			}
-		}
-		out = append(out, recall.Result{Resolution: recall.ResolutionUnknownWorker, UnknownWorkers: unknown, Workers: []string{"survey"}, WorkersOmitted: 3})
-	}
-	for _, truncated := range []bool{false, true} {
-		out = append(out,
-			recall.Result{Resolution: recall.ResolutionRecordDeleted, Truncated: truncated, Removed: 1},
-			recall.Result{Resolution: recall.ResolutionScopeEmpty, Truncated: truncated},
-			recall.Result{Resolution: recall.ResolutionNoMatchInScope, Truncated: truncated})
-		for _, removed := range []int{0, 2} {
-			out = append(out,
-				recall.Result{Resolution: recall.ResolutionMatched, Hits: hits, Truncated: truncated, Removed: removed},
-				recall.Result{Resolution: recall.ResolutionExecutorDegraded, Hits: hits, Truncated: truncated, Removed: removed})
-		}
-	}
-	return out
 }
 
 // closedEditorPromptVars mirrors editorPromptVars in
@@ -498,12 +363,6 @@ func renderStructuralGuidanceVariants(
 			ref  string
 			data map[string]any
 		}{"utility/worker-decision-answer", map[string]any{"question": "Which file?", "answer": "main.go", "user": user}})
-	}
-	for _, receipt := range progressReceiptStates() {
-		cases = append(cases, struct {
-			ref  string
-			data map[string]any
-		}{"enrich/progress-receipt", receipt.MessageFacts()})
 	}
 
 	for i, tc := range cases {
@@ -709,37 +568,5 @@ func zeroToolAuthority(base hoststate.TurnAuthority) hoststate.TurnAuthority {
 	out.ProgramReach = nil
 	out.ProgramTable = nil
 	out.Reach = toolreach.Offered(nil)
-	return out
-}
-
-// progressReceiptStates crosses what a progress update can change with what it
-// can leave open.
-func progressReceiptStates() []progress.UpdateReceipt {
-	row := func(id, state string) progress.Row { return progress.Row{ID: id, State: state, Label: "Deliver " + id} }
-	rows := func(before ...progress.Row) []progress.Row { return before }
-	worker := func(n int) *progress.Reconciliation {
-		var left []progress.UnaccountedResult
-		for i := range n {
-			left = append(left, progress.UnaccountedResult{Handle: fmt.Sprintf("result-%d", i)})
-		}
-		return &progress.Reconciliation{Unaccounted: left}
-	}
-	var out []progress.UpdateReceipt
-	for _, open := range [][]progress.Row{nil, rows(row("p3", progress.ProgressStatePending)), rows(row("p3", progress.ProgressStatePending), row("p4", progress.ProgressStatePending))} {
-		for _, unaccounted := range []int{0, 1, 2} {
-			for _, acknowledged := range [][]string{nil, {"result-a"}, {"result-a", "result-b"}} {
-				for _, change := range []struct {
-					changed []progress.Row
-					removed []string
-				}{{}, {changed: rows(row("p1", progress.ProgressStateDone))}, {removed: []string{"p2"}}, {changed: rows(row("p1", progress.ProgressStateDone)), removed: []string{"p2"}}} {
-					out = append(out, progress.NewUpdateReceipt(progress.MutationResult{
-						Updated: len(change.changed)+len(change.removed) > 0, ChangedRows: change.changed, RemovedItemIDs: change.removed,
-						AcknowledgedResults: acknowledged,
-						Snapshot:            progress.Snapshot{Rows: open, Reconciliation: worker(unaccounted)},
-					}))
-				}
-			}
-		}
-	}
 	return out
 }

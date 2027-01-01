@@ -90,7 +90,7 @@ func (b *serveBuilder) wireServer() error {
 		DataDir: b.storage.Directory, StorePath: b.storage.Path, WorkerBranchRoot: b.workerRuntime.BranchRoot,
 		ModuleRoot: b.catalog.ModuleRoot, StoreRevision: b.storage.Revision, MinDenVersion: os.Getenv("LYCAON_MIN_DEN_VERSION")}, Approvals: api.ApprovalsDependencies{
 		SecretIgnores: b.security.Ignores, ManagedSecrets: b.security.Capabilities(), SecretSpans: b.security.Spans,
-		Checkpoints: b.sessions.Checkpoints, ApprovalGate: b.execution.Host.Authority.ApprovalGate(),
+		Checkpoints: b.sessions.Checkpoints, ReviewSkips: b.sessions.ReviewSkips, ApprovalGate: b.execution.Host.Authority.ApprovalGate(),
 		Authority: capabilityadmin.Authority{
 			ChatGrants: chatGrantLedger(b.sessions.Checkpoints), Vault: b.security.Unlocks,
 		}}, Scans: api.ScansDependencies{
@@ -258,6 +258,12 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		// A next turn would take the place of one that still lacks its closeout.
 		After: []string{"answered-turns"},
 		Run:   b.server.Server.Admin.Prompt.Execution.RecoverPromptSubmissions,
+	}); err != nil {
+		return err
+	}
+	if err := b.registerRecovery(bootrecovery.Entry{
+		Name: "scan-requests", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
+		Run: b.scanning.Requests.Recover,
 	}); err != nil {
 		return err
 	}

@@ -3,11 +3,14 @@ package sourceledger
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 )
 
@@ -31,8 +34,9 @@ func (s *History) SessionActivityFloor(ctx context.Context, projectID, sessionID
 
 // EffectsForBriefClass pages the newest of one brief class in
 // (afterOrdinal, throughOrdinal]: the viewer's own command windows when
-// duringCommand is set, otherwise every other actor. Worker branches and the
-// viewer's own writes are in neither, so no class can fill another's page.
+// duringCommand is set, otherwise every other actor. Worker branches, the
+// viewer's own writes and files in the engine's own folders are in neither, so
+// no class can fill another's page.
 func (s *History) EffectsForBriefClass(
 	ctx context.Context,
 	projectID, viewerSessionID string,
@@ -50,9 +54,19 @@ func (s *History) EffectsForBriefClass(
 	if duringCommand {
 		class = 1
 	}
+	engine := confine.CurrentControlPlane()
+	folders, err := outsideRelsJSON(engine.Tops)
+	if err != nil {
+		return nil, err
+	}
+	workspaces, err := outsideRelsJSON(engine.Workspaces)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.queries.ListSourceEffectsForBriefClass(ctx, db.ListSourceEffectsForBriefClassParams{
 		ProjectID: projectID, Ordinal: afterOrdinal, ThroughOrdinal: throughOrdinal,
 		ViewerSessionID: viewerSessionID, DuringCommand: class, PageLimit: int64(limit),
+		EngineFolders: folders, EngineWorkspaces: workspaces,
 	})
 	if err != nil {
 		return nil, err
@@ -62,6 +76,18 @@ func (s *History) EffectsForBriefClass(
 		out = append(out, effectFromFields(effectFieldsOf(r.EffectID, r.ProjectID, r.OperationID, r.FileID, r.BeforeVersionID, r.AfterVersionID, r.RootID, r.Path, r.FromRootID, r.FromPath, r.Op, r.EntryKind, r.Ordinal, r.CreatedTs, r.BranchID, r.Origin, r.Cause, r.ActorLabel, r.SessionID, r.JobID, r.Turn, r.ToolCallID, r.ToolName, r.BatchID, r.CaptureQuality, r.GitTransitionID, r.CommandWindowID)))
 	}
 	return out, nil
+}
+
+// outsideRelsJSON spells host folders as the outside namespace records them.
+func outsideRelsJSON(folders []string) (string, error) {
+	rels := make([]string, 0, len(folders))
+	for _, folder := range folders {
+		if rel, ok := projectroot.OutsideRel(folder); ok {
+			rels = append(rels, rel)
+		}
+	}
+	raw, err := json.Marshal(rels)
+	return string(raw), err
 }
 
 // EffectsBetweenOnBranch pages newest effects in (afterOrdinal, throughOrdinal]

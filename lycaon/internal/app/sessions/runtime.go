@@ -27,6 +27,7 @@ type Runtime struct {
 	Invocations      invocation.Recorder
 	Records          *recordcommits.Store
 	Checkpoints      hitl.CheckpointManager
+	ReviewSkips      *hitl.ContentReviewSkips
 	ApprovalGate     hitl.ApprovalGate
 	Decisions        sessiondecisions.Store
 	GateRepeat       *approvalstate.GateRepeatLedger

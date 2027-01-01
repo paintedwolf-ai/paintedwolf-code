@@ -6,11 +6,12 @@ import (
 	"regexp"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
 	"github.com/lycaon/lycaon/pkg/api"
-	"gopkg.in/yaml.v3"
 )
 
 var templateParamRef = regexp.MustCompile(`\$\{params\.([a-zA-Z0-9_]+)\}`)
@@ -265,25 +266,9 @@ type ComposeFromTemplateRequest struct {
 
 // ComposeFromTemplate expands a template and runs the compose pipeline.
 func (c *Composer) ComposeFromTemplate(ctx context.Context, req ComposeFromTemplateRequest) (*ComposeResult, error) {
-	if c == nil || c.Templates == nil {
-		return nil, fmt.Errorf("workflow templates not configured")
-	}
-	templateID := strings.TrimSpace(req.TemplateID)
-	t, ok := c.Templates[templateID]
-	if !ok {
-		return nil, &ComposeValidationFailed{Errors: []api.ComposeValidationError{{
-			Field:   "template_id",
-			Code:    "unknown_template",
-			Message: fmt.Sprintf("unknown workflow template %q", templateID),
-		}}}
-	}
-	manifestYAML, err := t.Expand(req.Params)
+	manifestYAML, err := c.ExpandTemplate(req.TemplateID, req.Params)
 	if err != nil {
-		return nil, &ComposeValidationFailed{Errors: []api.ComposeValidationError{{
-			Field:   "params",
-			Code:    "template_param_error",
-			Message: err.Error(),
-		}}}
+		return nil, err
 	}
 	return c.Compose(ctx, ComposeRequest{
 		SessionID:      req.SessionID,
@@ -293,4 +278,29 @@ func (c *Composer) ComposeFromTemplate(ctx context.Context, req ComposeFromTempl
 		CreatedBy:      req.CreatedBy,
 		DryRun:         req.DryRun,
 	})
+}
+
+// ExpandTemplate writes the manifest of a template with the given parameters.
+func (c *Composer) ExpandTemplate(id string, params map[string]any) ([]byte, error) {
+	if c == nil || c.Templates == nil {
+		return nil, fmt.Errorf("workflow templates not configured")
+	}
+	id = strings.TrimSpace(id)
+	t, ok := c.Templates[id]
+	if !ok {
+		return nil, &ComposeValidationFailed{Errors: []api.ComposeValidationError{{
+			Field:   "template_id",
+			Code:    "unknown_template",
+			Message: fmt.Sprintf("unknown workflow template %q", id),
+		}}}
+	}
+	manifestYAML, err := t.Expand(params)
+	if err != nil {
+		return nil, &ComposeValidationFailed{Errors: []api.ComposeValidationError{{
+			Field:   "params",
+			Code:    "template_param_error",
+			Message: err.Error(),
+		}}}
+	}
+	return manifestYAML, nil
 }

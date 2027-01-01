@@ -2,15 +2,11 @@ package workflow
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 
-	"github.com/lycaon/lycaon/internal/policycode"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
-	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
@@ -18,11 +14,10 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-// InventoryAccounting answers scan_query's accounting views from a run's
-// accepted evidence and its latest candidate submission.
+// InventoryAccounting accounts for a run's scanner groups from its accepted
+// evidence and its latest candidate submission.
 type InventoryAccounting struct {
 	Runs            runstate.RunsRepository
 	Vars            *runstate.Variables
@@ -32,169 +27,34 @@ type InventoryAccounting struct {
 	Verdicts        *workflowreview.Verdicts
 }
 
+// CandidateState says what the run holds of a verdict that was submitted and not
+// accepted.
+type CandidateState string
+
+const (
+	// CandidateAbsent: no verdict waits for a repair.
+	CandidateAbsent CandidateState = "absent"
+	// CandidateDraft: the verdict is readable, and the rows mark its groups.
+	CandidateDraft CandidateState = "draft"
+	// CandidateInvalid: the verdict has a defect, so no row is marked for it.
+	CandidateInvalid CandidateState = "invalid"
+	// CandidateUnavailable: the chat no longer holds the verdict.
+	CandidateUnavailable CandidateState = "unavailable"
+)
+
+// reviewTranscript holds the refused verdicts of runs that an earlier version left.
+type reviewTranscript interface {
+	GetMessages(context.Context, string) ([]api.Message, error)
+}
+
 // InventoryAccountRow is one group's accounting status in a workflow run.
 type InventoryAccountRow struct {
-	ID             string `json:"id"`
-	Status         string `json:"status"`
-	Selected       bool   `json:"selected"`
-	Locationless   bool   `json:"locationless"`
-	Candidate      bool   `json:"candidate"`
-	MixedLocations bool   `json:"mixed_locations"`
-}
-
-// InventoryAccountingResult is the accounting view of a run's whole inventory.
-type InventoryAccountingResult struct {
-	ScanIDs                []string                `json:"scan_ids"`
-	InventoryRevision      string                  `json:"inventory_revision"`
-	WorkflowRevision       int64                   `json:"workflow_revision"`
-	TotalGroups            int                     `json:"total_groups"`
-	CandidateState         string                  `json:"candidate_state"`
-	CandidateGroups        int                     `json:"candidate_groups"`
-	MixedLocationGroups    int                     `json:"mixed_location_groups"`
-	AcceptedClaimGroups    int                     `json:"accepted_claim_groups"`
-	AcceptedSetAsideGroups int                     `json:"accepted_set_aside_groups"`
-	UnaccountedGroups      int                     `json:"unaccounted_groups"`
-	SelectedGroups         int                     `json:"selected_groups"`
-	LocationlessGroups     int                     `json:"locationless_groups"`
-	Groups                 []InventoryAccountRow   `json:"groups"`
-	Offset                 int                     `json:"offset"`
-	NextOffset             *int                    `json:"next_offset,omitempty"`
-	Truncated              bool                    `json:"truncated,omitempty"`
-	PageContract           tooloutput.PageContract `json:"page_contract"`
-}
-
-// QueryWorkflowInventory projects accounting from accepted run evidence. A
-// selector previews complete group locations without changing their disposition.
-func (m *InventoryAccounting) QueryWorkflowInventory(ctx context.Context, sessionID string, args map[string]any) (string, error) {
-	for key := range args {
-		switch key {
-		case "scan_ids", "view", "inventory_revision", "selector", "offset", "limit", "project_dir":
-		default:
-			return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "scan_query", "field": key, "reason": "accounting_requires_complete_inventory"}}
-		}
-	}
-	run, err := m.Runs.ActiveBySession(ctx, sessionID)
-	if err != nil {
-		return "", err
-	}
-	if run == nil {
-		return "", &toolrejection.ToolReject{Code: policycode.ScanQueryAccountingInactive, Data: map[string]any{"reason": "no_active_workflow_run"}}
-	}
-	unlock := m.Vars.Lock(run.ID)
-	defer unlock()
-	run, err = m.Runs.Get(ctx, run.ID)
-	if err != nil {
-		return "", err
-	}
-	if m.Coverage == nil || m.Coverage.Inventory == nil {
-		return "", fmt.Errorf("workflow scan ledger unavailable")
-	}
-	manifest, err := m.Resolver.ForRun(ctx, run)
-	if err != nil {
-		return "", err
-	}
-	inventory, err := workflowreview.LoadRunInventory(ctx, m.Coverage.Inventory, run.ID)
-	if err != nil {
-		return "", err
-	}
-	if !inventory.Settled {
-		return "", &toolrejection.ToolReject{Code: policycode.SubmitVerdictScansPending}
-	}
-	var ids []string
-	for _, scan := range inventory.Scans {
-		ids = append(ids, scan.ID)
-	}
-	slices.Sort(ids)
-	var requested []string
-	switch supplied := args["scan_ids"].(type) {
-	case []string:
-		requested = append(requested, supplied...)
-	case []any:
-		for _, id := range supplied {
-			if value, ok := id.(string); ok {
-				requested = append(requested, value)
-			}
-		}
-	}
-	slices.Sort(requested)
-	requested = slices.Compact(requested)
-	if !slices.Equal(ids, requested) {
-		return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": "scan_ids", "reason": "run_bound_scan_set_required"}}
-	}
-	revision, err := scanfindings.InventoryRevision(inventory.Scans)
-	if err != nil {
-		return "", err
-	}
-	if expected, _ := args["inventory_revision"].(string); expected != "" && expected != revision {
-		return "", &toolrejection.ToolReject{Code: policycode.ScanInventoryStale, Data: map[string]any{"inventory_revision": revision}}
-	}
-	verdicts, err := workflowpresentation.ReviewVerdicts(ctx, m.Verdicts, run, manifest)
-	if err != nil {
-		return "", err
-	}
-	var linked []string
-	for _, claim := range workflowpresentation.ReconcileClaims(verdicts) {
-		linked = append(linked, claim.ScanGroupIDs...)
-	}
-	account := scanfindings.AccountInventory(inventory.Groups, linked, workflowpresentation.RunSetAsides(verdicts))
-	candidate, candidateState, err := m.candidateInventory(ctx, run, manifest, inventory)
-	if err != nil {
-		return "", err
-	}
-	selector := scanfindings.SetAside{}
-	if raw, ok := args["selector"].(map[string]any); ok {
-		selector.Scanner, _ = raw["scanner"].(string)
-		if paths, ok := raw["paths"].([]any); ok {
-			for _, p := range paths {
-				if path, ok := p.(string); ok {
-					selector.Paths = append(selector.Paths, path)
-				}
-			}
-		}
-	}
-	rows := accountRows(inventory.Groups, account, candidate, selector)
-	selected, locationless, mixed := 0, 0, 0
-	for _, row := range rows {
-		if row.Selected {
-			selected++
-		}
-		if row.Locationless {
-			locationless++
-		}
-		if row.MixedLocations {
-			mixed++
-		}
-	}
-	offset := max(0, inventoryInt(args, "offset", 0))
-	offset = min(offset, len(rows))
-	end := min(offset+min(max(1, inventoryInt(args, "limit", 50)), 100), len(rows))
-	out := InventoryAccountingResult{
-		ScanIDs:                ids,
-		InventoryRevision:      revision,
-		WorkflowRevision:       run.Revision,
-		TotalGroups:            len(rows),
-		CandidateState:         candidateState,
-		CandidateGroups:        candidate.LinkedCount() + candidate.SetAsideCount(),
-		MixedLocationGroups:    mixed,
-		AcceptedClaimGroups:    account.LinkedCount(),
-		AcceptedSetAsideGroups: account.SetAsideCount(),
-		UnaccountedGroups:      len(account.Unaccounted()),
-		SelectedGroups:         selected,
-		LocationlessGroups:     locationless,
-		Groups:                 rows[offset:end],
-		Offset:                 offset,
-		PageContract:           tooloutput.PageContract{Collection: "groups", Revision: revision},
-	}
-	if end < len(rows) {
-		next := end
-		out.NextOffset = &next
-		out.Truncated = true
-	}
-	raw, err := literaljson.Marshal(out)
-	if err != nil {
-		return "", fmt.Errorf("encode inventory accounting: %w", err)
-	}
-	return string(raw), nil
+	ID             string
+	Status         string
+	Selected       bool
+	Locationless   bool
+	Candidate      bool
+	MixedLocations bool
 }
 
 func accountRows(groups []scanfindings.InventoryGroup, account, candidate scanfindings.InventoryAccount, selector scanfindings.SetAside) []InventoryAccountRow {
@@ -219,23 +79,9 @@ func accountRows(groups []scanfindings.InventoryGroup, account, candidate scanfi
 	return rows
 }
 
-func inventoryInt(args map[string]any, key string, fallback int) int {
-	switch n := args[key].(type) {
-	case float64:
-		return int(n)
-	case int:
-		return n
-	case json.Number:
-		if value, err := n.Int64(); err == nil {
-			return int(value)
-		}
-	}
-	return fallback
-}
-
 // candidateInventory never contributes to accepted accounting. Only a decoded,
 // structurally valid candidate can supply the separately labeled draft view.
-func (m *InventoryAccounting) candidateInventory(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, inventory workflowreview.RunInventory) (scanfindings.InventoryAccount, string, error) {
+func (m *InventoryAccounting) candidateInventory(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, inventory workflowreview.RunInventory) (scanfindings.InventoryAccount, CandidateState, error) {
 	empty := scanfindings.AccountInventory(inventory.Groups, nil, nil)
 	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
 	if err != nil {
@@ -245,35 +91,39 @@ func (m *InventoryAccounting) candidateInventory(ctx context.Context, run *api.W
 	if err != nil {
 		return empty, "", err
 	}
-	if repair == nil || repair.CandidateMessageID == "" || m.TranscriptStore == nil {
-		return empty, "absent", nil
+	if repair == nil || repair.Candidate == nil && (repair.CandidateMessageID == "" || m.TranscriptStore == nil) {
+		return empty, CandidateAbsent, nil
 	}
 	phase, err := manifest.CurrentPhase(run)
 	if err != nil {
 		return empty, "", err
 	}
 	if phase.ReviewLoop == nil {
-		return empty, "absent", nil
+		return empty, CandidateAbsent, nil
 	}
-	messages, err := m.TranscriptStore.GetMessages(ctx, run.SessionID)
-	if err != nil {
-		return empty, "", err
-	}
-	for _, msg := range messages {
-		if msg.ID != repair.CandidateMessageID || msg.ToolResult == nil {
-			continue
-		}
-		account, err := m.candidateAccount(ctx, run, *phase.ReviewLoop, msg.ToolResult.ToolArgs, inventory.Groups)
-		if errors.Is(err, errCandidateInvalid) {
-			// A malformed candidate is a labeled draft state, not a read failure.
-			return empty, "invalid", nil
-		}
+	candidate := repair.Candidate
+	if candidate == nil {
+		messages, err := m.TranscriptStore.GetMessages(ctx, run.SessionID)
 		if err != nil {
 			return empty, "", err
 		}
-		return account, "draft", nil
+		i := slices.IndexFunc(messages, func(msg api.Message) bool {
+			return msg.ID == repair.CandidateMessageID && msg.ToolResult != nil
+		})
+		if i < 0 {
+			return empty, CandidateUnavailable, nil
+		}
+		candidate = messages[i].ToolResult.ToolArgs
 	}
-	return empty, "unavailable", nil
+	account, err := m.candidateAccount(ctx, run, *phase.ReviewLoop, candidate, inventory.Groups)
+	if errors.Is(err, errCandidateInvalid) {
+		// A malformed candidate is a labeled draft state, not a read failure.
+		return empty, CandidateInvalid, nil
+	}
+	if err != nil {
+		return empty, "", err
+	}
+	return account, CandidateDraft, nil
 }
 
 // errCandidateInvalid marks a defect in the model-authored candidate verdict.
@@ -284,7 +134,7 @@ var errCandidateInvalid = errors.New("candidate verdict invalid")
 // error is a host read failure.
 func (m *InventoryAccounting) candidateAccount(ctx context.Context, run *api.WorkflowRun, def workflowdef.ReviewLoopDef, args map[string]any, groups []scanfindings.InventoryGroup) (scanfindings.InventoryAccount, error) {
 	var none scanfindings.InventoryAccount
-	verdict, _, _, err := workflowreview.ParseSubmitVerdictArgs(def, args)
+	verdict, _, _, err := workflowreview.ParseSubmission(def, args)
 	if err != nil {
 		return none, fmt.Errorf("%w: %w", errCandidateInvalid, err)
 	}

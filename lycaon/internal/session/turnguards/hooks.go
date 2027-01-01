@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
@@ -18,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -61,6 +63,16 @@ func (m *Service) BeforeWait(ctx context.Context, sessionID, callID string) erro
 		return reject.WithCause(&toolrejection.ToolReject{Code: reject.Code()})
 	}
 	return err
+}
+
+// BeforeRow asks the rules of the posture, the workflow and the project about a
+// row that the session is about to write.
+func (m *Service) BeforeRow(ctx context.Context, sessionID string, op recordrelations.WriteOperation, row map[string]any) error {
+	sess, err := m.store.Get(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	return toolpolicy.NewOperationRules(m.PolicyDependencies()).EvaluateOperation(ctx, sess, op, row)
 }
 
 // BeforeWorkerRow judges a row that starts a worker. starting are the workers

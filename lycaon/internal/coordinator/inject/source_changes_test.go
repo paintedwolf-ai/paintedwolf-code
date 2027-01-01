@@ -15,7 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func sourceChangesTestReader(t *testing.T, withSourceHistory, mutating bool) prompts.Reader {
+func sourceChangesTestReader(t *testing.T, mutating bool) prompts.Reader {
 	t.Helper()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
@@ -26,11 +26,6 @@ func sourceChangesTestReader(t *testing.T, withSourceHistory, mutating bool) pro
 		surfaceID = "implement_investigate"
 	}
 	plan := plans[surfaceID]
-	if withSourceHistory {
-		plan = plan.Promote("source_history")
-	} else {
-		plan = plan.Without("source_history")
-	}
 	r, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
@@ -48,7 +43,7 @@ func sourceChangesTestReader(t *testing.T, withSourceHistory, mutating bool) pro
 
 func TestRenderSourceChangesBlockParity(t *testing.T) {
 	renderer := promptstest.InjectRenderer(t)
-	reader := sourceChangesTestReader(t, true, true)
+	reader := sourceChangesTestReader(t, true)
 	brief := inject.SourceChangeBrief{
 		Files: []inject.SourceChangeFile{
 			{Path: "src/app.ts", Actor: "user", Op: "write", At: "14:02 UTC", Effects: 1},
@@ -72,7 +67,7 @@ func TestRenderSourceChangesBlockParity(t *testing.T) {
 // the two flag shapes must not render the same claim about the counted files.
 func TestACBRF03CountedWorkingSetFilesChangeTheElsewhereClaim(t *testing.T) {
 	renderer := promptstest.InjectRenderer(t)
-	reader := sourceChangesTestReader(t, true, true)
+	reader := sourceChangesTestReader(t, true)
 	render := func(lastRowWorkingSet bool) string {
 		return inject.RenderSourceChangesBlock(context.Background(), renderer, reader, "sess-brief-test", inject.SourceChangeBrief{
 			Files: []inject.SourceChangeFile{
@@ -89,16 +84,22 @@ func TestACBRF03CountedWorkingSetFilesChangeTheElsewhereClaim(t *testing.T) {
 	}
 }
 
-func TestACOC01OwnCommandRowsRenderDifferently(t *testing.T) {
+// The ledger does not know who wrote these files, so the row must not hand on
+// the class of an unattributed change as if it named a writer.
+func TestACOC01OwnCommandRowsNameNoActor(t *testing.T) {
 	renderer := promptstest.InjectRenderer(t)
-	reader := sourceChangesTestReader(t, true, true)
+	reader := sourceChangesTestReader(t, true)
 	render := func(own bool) string {
 		return inject.RenderSourceChangesBlock(context.Background(), renderer, reader, "sess-brief-test", inject.SourceChangeBrief{
 			Files: []inject.SourceChangeFile{{Path: "gen.go", Actor: "external", Op: "create", At: "14:02 UTC", Effects: 1, DuringYourCommand: own}},
 		})
 	}
-	if flagged, plain := render(true), render(false); flagged == plain || plain == "" {
-		t.Fatalf("own command row renders like a foreign row:\n%s", flagged)
+	own, foreign := render(true), render(false)
+	if !strings.Contains(own, "gen.go") || strings.Contains(own, "external") {
+		t.Errorf("own command row must show the file and no actor:\n%s", own)
+	}
+	if !strings.Contains(foreign, "external") {
+		t.Errorf("foreign row lost its actor:\n%s", foreign)
 	}
 }
 
@@ -136,7 +137,7 @@ func TestACBRF06StoredRowsRenderLikeUnflaggedRows(t *testing.T) {
 		t.Fatalf("stored rows = %+v, want one unflagged row", brief.Files)
 	}
 	renderer := promptstest.InjectRenderer(t)
-	got := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, true, true), "sess-brief-test", brief)
+	got := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, true), "sess-brief-test", brief)
 	if !strings.Contains(got, "a.go") {
 		t.Fatalf("rendered stored brief lost its row:\n%s", got)
 	}
@@ -146,7 +147,7 @@ func TestACBRF06StoredRowsRenderLikeUnflaggedRows(t *testing.T) {
 // row, and a brief stored before rows had handles prints none.
 func TestRenderedBriefRowsParseAsTheirOwnCitations(t *testing.T) {
 	renderer := promptstest.InjectRenderer(t)
-	reader := sourceChangesTestReader(t, true, true)
+	reader := sourceChangesTestReader(t, true)
 	brief := inject.SourceChangeBrief{
 		Git:   []inject.SourceGitLine{{Handle: "source_change#4", Kind: "commit", ToRef: "main", At: "14:01 UTC"}},
 		Files: []inject.SourceChangeFile{{Handle: "source_change#5", Path: "config.txt", Actor: "external", Op: "write", At: "14:02 UTC", Effects: 1}},
@@ -173,7 +174,7 @@ func TestRenderedBriefRowsParseAsTheirOwnCitations(t *testing.T) {
 
 func TestRenderSourceChangesBlockEmptyBriefRendersNothing(t *testing.T) {
 	renderer := promptstest.InjectRenderer(t)
-	if got := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, true, true), "sess-brief-test", inject.SourceChangeBrief{}); got != "" {
+	if got := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, true), "sess-brief-test", inject.SourceChangeBrief{}); got != "" {
 		t.Fatalf("empty brief rendered %q, want nothing", got)
 	}
 }
@@ -189,14 +190,12 @@ func TestSourceChangesReadAlikeOnEveryStep(t *testing.T) {
 		"overflow of your own": {Files: files, OwnTruncated: true},
 		"overflow only":        {Truncated: true},
 	} {
-		first := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, true, true), "sess-brief-test", brief)
+		first := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, true), "sess-brief-test", brief)
 		if first == "" {
 			t.Errorf("%s: rendered nothing", name)
 		}
-		for _, step := range [][2]bool{{true, false}, {false, true}, {false, false}} {
-			if got := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, step[0], step[1]), "sess-brief-test", brief); got != first {
-				t.Errorf("%s: history offered=%v, mutation=%v changed the block:\n%s\n%s", name, step[0], step[1], first, got)
-			}
+		if got := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, false), "sess-brief-test", brief); got != first {
+			t.Errorf("%s: a step that only reads changed the block:\n%s\n%s", name, first, got)
 		}
 	}
 }
@@ -210,7 +209,7 @@ func TestTruncatedLineStatesEachClass(t *testing.T) {
 		if err := json.Unmarshal([]byte(stored), &brief); err != nil {
 			t.Fatalf("unmarshal stored brief: %v", err)
 		}
-		return inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, true, true), "sess-brief-test", brief)
+		return inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, true), "sess-brief-test", brief)
 	}
 	const row = `"files":[{"path":"a.go","actor":"user","op":"write","at":"14:02 UTC","effects":1}]`
 	complete := render(`{` + row + `}`)

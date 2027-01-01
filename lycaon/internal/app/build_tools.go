@@ -20,8 +20,10 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -180,9 +182,6 @@ func wireCoordinatorWatchDelivery(
 }
 
 func (b *serveBuilder) registerCoordinatorTools() error {
-	if err := b.workerRuntime.RegisterPlanTools(b.execution.Host.Registry); err != nil {
-		return fmt.Errorf("blueprint worker plan tools: %w", err)
-	}
 	workerOps := &workerops.Service{
 		Coordination:     b.workerRuntime.Topology.Coordination,
 		Reader:           b.boards.WorkerReader(),
@@ -250,7 +249,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	guards := b.sessions.Manager.Coordinator.Guards
 	guard := worker.RowGuard{
 		Start: func(ctx context.Context, sessionID string, args map[string]any, earlier []wire.WorkerTask) error {
-			if err := validateWorkerStart(b.sessions.Manager.Catalog.ViewForSessionID(ctx, sessionID), args); err != nil {
+			if err := validateRow(b.sessions.Manager.Catalog.ViewForSessionID(ctx, sessionID), "workers_insert", recordrelations.Workers, args); err != nil {
 				return err
 			}
 			return guards.BeforeWorkerRow(ctx, sessionID, args, earlier)
@@ -258,6 +257,9 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		Instruct: guards.BeforeInstructionRow,
 	}
 	decided := &worker.ResultDecisionRows{Store: b.storage.Sessions.ResultDecisions, Merge: workerMergeSvc, Results: workerOps}
+	decided.Shape = func(ctx context.Context, sessionID string, columns map[string]any) error {
+		return validateRow(b.sessions.Manager.Catalog.ViewForSessionID(ctx, sessionID), worker.LandingSchema, recordrelations.Landings, columns)
+	}
 	rows := worker.NewWorkerRows(starts, stops, b.workerRuntime.Queue, rounds, guard)
 	rows.OnStart(b.sessions.Manager.Coordinator.Batch.TaskEnqueued)
 	if err := b.bindRecordWrites(rows, decided); err != nil {
@@ -388,6 +390,9 @@ func (b *serveBuilder) wireMCP() error {
 				Provenance: b.storage.Sessions.Evidence, SourceObserver: b.storage.Sessions.Evidence,
 				UnreadMessages: b.boards.WorkerMessages.Unread,
 				SourceRuns:     b.sessions.Manager.Verification, ExternalHidden: programSettings.ExternalHidden(),
+				Owed: func(ctx context.Context, sessionID string) ([]owedresults.Row, error) {
+					return owedresults.Open(ctx, b.storage.Database, sessionID)
+				},
 				Clock: b.startup.cfg.TestProgramClock, GitStartSSH: b.startup.cfg.TestGitStartSSH,
 			}); err != nil {
 				return err

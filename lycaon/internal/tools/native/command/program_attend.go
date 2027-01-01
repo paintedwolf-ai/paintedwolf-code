@@ -250,9 +250,10 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		out.ProgramRefusal = program.ProgramRefusal
 	}
 	storeLateEdits(context.WithoutCancel(callCtx), r.Effects, e.run)
-	reviewProgramPathRefusals(callCtx, r, e.run)
+	r.awaitPathRefusalReview(callCtx, e.run.tc, e.callTC.Effects.Out, e.run.tool, e.run.source)
 	stateObservation(e.callTC, e.run.window.fact())
 	stateProgramFeedback(e)
+	e.run.tc.Effects.LeftOut.State(e.callTC.Effects.Out)
 	for _, end := range ending.shownEnds(e.run) {
 		e.callTC.Effects.Out.AddShownEnd(end)
 	}
@@ -284,7 +285,7 @@ func stateGitNoRepository(e *programEvaluation) {
 	if out == nil || missed == nil || !missed.Load() {
 		return
 	}
-	out.Facts = out.Facts.WithFeedback(policycode.GitNoRepositoryOnWriteLeg, nil, nil)
+	out.Facts = out.Facts.WithFeedback(policycode.GitNoRepositoryOnWriteLeg, map[string]any{"root_id": e.callTC.Source.ActiveRootID}, nil)
 }
 
 // stateTurnDecided names the statements that did not run because the program had
@@ -399,6 +400,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	storeLateEdits(settleCtx, r.Effects, run)
 	e.observeRunningConfinement("")
 	stateProgramFeedback(e)
+	e.run.tc.Effects.LeftOut.State(e.callTC.Effects.Out)
 	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: statement, LeaseID: parked.LeaseID()}
 	if !wakeUntil.IsZero() {
 		result.WakeAt = wakeUntil.UTC().Format(time.RFC3339)
@@ -469,7 +471,7 @@ func (r *ProgramRuntime) recordDetachedSettlement(ctx context.Context, run *prog
 		run.reported.Store(true)
 		ending.feedback = recordDetachedEffects(ctx, r.Effects, run, observationFact(run.window.fact()))
 		ending.fires = ending.takeFires(run)
-		reviewProgramPathRefusals(ctx, r, run)
+		r.reviewDetachedPathRefusals(ctx, run)
 	})
 }
 

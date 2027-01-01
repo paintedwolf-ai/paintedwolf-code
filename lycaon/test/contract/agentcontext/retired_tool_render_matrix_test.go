@@ -87,7 +87,7 @@ func TestRenderedStockCopyNeverNamesFullyRetiredTools(t *testing.T) {
 		}
 		if strings.HasPrefix(binding.Render, "worker-") {
 			for _, profile := range profiles {
-				if !profile.Tools["complete_leg"] {
+				if !slices.Contains(profile.RecordWriteOperations, "deliveries.insert") {
 					continue
 				}
 				t.Run("kick/"+binding.Render+"/"+profile.ID, func(t *testing.T) {

@@ -93,7 +93,7 @@ func nativeReadAdmissionFixture(t *testing.T, inputPath, modelTool string) {
 	bound, err := toolcontract.BindOperation(definition, child, "cat", definition.Facts().Commands[0].Effects[0].Mode, nil)
 	testutil.FailErr(t, "bind native read", err)
 	owner := progresstest.New(t, parent.SessionID)
-	progresstest.SeedRows(t, owner, parent.SessionID, progress.RowSpec{Label: "Inspect"})
+	progresstest.SeedRows(t, owner, parent.SessionID, progresstest.Item{Label: "Inspect"})
 	args := map[string]any{"path": inputPath}
 	prepared, invoked := false, false
 	var stdout bytes.Buffer
@@ -204,7 +204,7 @@ func testNativeOwnerPolicyAfterRecorder(t *testing.T, phases []string) {
 	testutil.FailErr(t, "capture native frame", err)
 	t.Cleanup(frame.Close)
 	progressStore := progresstest.New(t, parent.SessionID)
-	progresstest.SeedRows(t, progressStore, parent.SessionID, progress.RowSpec{Label: "Inspect"})
+	progresstest.SeedRows(t, progressStore, parent.SessionID, progresstest.Item{Label: "Inspect"})
 	for _, phase := range phases {
 		t.Run(phase, func(t *testing.T) {
 			testutil.FailErr(t, "clear only fixture policy", store.PutProject(root, settings.ApprovalConfig{}))
@@ -423,7 +423,7 @@ func TestNativePreparationRechecksAuthorityAfterApproval(t *testing.T) {
 				}}, nil
 			}
 			owner := progresstest.New(t, parent.SessionID)
-			progresstest.SeedRows(t, owner, parent.SessionID, progress.RowSpec{Label: "Inspect"})
+			progresstest.SeedRows(t, owner, parent.SessionID, progresstest.Item{Label: "Inspect"})
 			memory := stageMemory(t, 64<<20)
 			observer := nativeWaitObserver{
 				nativeStartFunc: func(context.Context, toolcontract.BoundOperation, string, toolcontract.ReviewedOperationInputs) error {
@@ -536,7 +536,7 @@ func TestNativeCapabilityDenialSurvivesProducerStop(t *testing.T) {
 			bound, err := toolcontract.BindOperation(definition, child, "cat", definition.Facts().Commands[0].Effects[0].Mode, nil)
 			testutil.FailErr(t, "bind read", err)
 			store := progresstest.New(t, parent.SessionID)
-			progresstest.SeedRows(t, store, parent.SessionID, progress.RowSpec{Label: "Inspect"})
+			progresstest.SeedRows(t, store, parent.SessionID, progresstest.Item{Label: "Inspect"})
 			producer := toolcontract.ProducerResult{Terminal: terminal, EffectCertainty: toolcontract.EffectNone}
 			var failure error
 			if terminal == toolcontract.ProducerCompleted {

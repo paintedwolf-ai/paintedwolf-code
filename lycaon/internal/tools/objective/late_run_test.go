@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -21,7 +22,7 @@ func TestALateRunSettlesTheCheckItWasStartedFor(t *testing.T) {
 	const checker = "tox -e full"
 	storeDB := testdbfixture.Open(t, "late-run.db")
 	testdbseed.InsertWorkflowRun(t, storeDB, "run-1", "sess-1", testdbseed.DefaultProjectID)
-	store := progress.NewSQLStore(storeDB)
+	store := progresstest.Over(storeDB, progress.NewSQLStore(storeDB))
 	recorder := invocation.NewSQLRecorder(storeDB)
 	bindings := recorder.VerificationBindings()
 
@@ -35,7 +36,7 @@ func TestALateRunSettlesTheCheckItWasStartedFor(t *testing.T) {
 		Predicate: progress.VerificationPredicate{Kind: progress.VerificationPredicateExitStatus, Checker: checker, Selector: "full", Expected: "0"},
 	}
 	added, err := store.Apply(t.Context(), "sess-1",
-		progress.Mutation{Add: []progress.AddRowSpec{{Label: "Run the gate", Objective: &spec}}}, progress.ApplyOptions{TurnID: "turn-1"})
+		progresstest.Edit{Add: []progresstest.Item{{Label: "Run the gate", Objective: &spec}}}, progresstest.Turn{ID: "turn-1"})
 	testutil.FailErr(t, "declare a check", err)
 	started := added.Snapshot.Rows[0].Verification
 

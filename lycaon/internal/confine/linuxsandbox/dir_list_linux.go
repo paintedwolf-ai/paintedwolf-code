@@ -28,7 +28,8 @@ func isDirListCall(nr int32) bool {
 }
 
 // performDirList pins the caller's directory descriptor, refuses listing any
-// read-denied location (including one that appeared after launch), and runs
+// read-denied location (including one that appeared after launch), reports a
+// closed folder that an empty listing would misrepresent, and runs
 // the listing call itself on the pinned descriptor so no concurrent thread can
 // swap the descriptor between check and read.
 func (s *supervisor) performDirList(target *targetProcess, n seccompNotif) (int64, unix.Errno, bool) {
@@ -42,7 +43,12 @@ func (s *supervisor) performDirList(target *targetProcess, n seccompNotif) (int6
 	if err != nil {
 		return 0, unix.EACCES, true
 	}
-	if !isPlaceholderDir(dirfd, s.maskDevs) && s.fs.hidesReadPath(where) {
+	if isPlaceholderDir(dirfd, s.maskDevs) {
+		if s.fs.closesFolder(where) {
+			s.refusals.report(Refusal{Operation: refusalRead, Target: where, Process: target.comm()})
+			return 0, unix.EACCES, true
+		}
+	} else if s.fs.hidesReadPath(where) {
 		return 0, unix.EACCES, true
 	}
 	count := uint64(uint32(n.Args[2]))

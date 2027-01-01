@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -13,46 +14,24 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
-// promptToolNames posts one prompt in posture and returns the tool names the
-// coordinator request offered.
-func promptToolNames(t *testing.T, posture wire.SessionPosture) map[string]bool {
-	t.Helper()
-	h := wiring.BuildForTest(t, wiring.WithRecordingLLM())
-	sess := createSessionWithPostureHTTP(t, h.Server, t.TempDir(), posture)
-	// plan_from_blueprint is progress-gated; seed progress so only posture decides.
-	h.SeedProgress(t, context.Background(), sess.ID)
-	postPromptAndWaitIdle(t, h.Server, sess.ID, "review plan scope")
-	names := map[string]bool{}
-	for _, tool := range h.Recording.LastRequest().Tools {
-		names[tool.Name] = true
-	}
-	return names
-}
-
-func TestSpecCoordinatorPromptOmitsPlanFromBlueprint(t *testing.T) {
-	spec := promptToolNames(t, wire.SessionPostureSpec)
-	if len(spec) == 0 {
-		t.Fatal("spec coordinator request offered no tools")
-	}
-	if spec["plan_from_blueprint"] {
-		t.Fatalf("spec coordinator request offers plan_from_blueprint among %d tools", len(spec))
-	}
-}
-
-func TestInvokeStillDeniesWhenToolNotListed(t *testing.T) {
+func TestAPlanningChatMayReadButNotStartPlannedWork(t *testing.T) {
 	h := wiring.BuildForTest(t, wiring.WithRecordingLLM())
 	sess := createSessionWithPostureHTTP(t, h.Server, t.TempDir(), wire.SessionPostureSpec)
 	ctx := context.Background()
 	sessionRec, err := h.Store.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "store.Get failed", err)
-	policy := h.Sessions.Manager.Coordinator.Guards.Policy()
+	guards := h.Sessions.Manager.Coordinator.Guards
+	op, ok := recordrelations.OperationNamed("blueprint_plans.insert")
+	if !ok {
+		t.Fatal("no operation plans workers from a Blueprint")
+	}
 
-	err = policy.EvaluateInvoke(ctx, sessionRec, "plan_from_blueprint", nil)
+	err = guards.BeforeRow(ctx, sess.ID, op, map[string]any{"blueprint_path": "plans/x.md"})
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.SpecPostureDelegationForbidden {
-		t.Fatalf("plan_from_blueprint in spec posture: err = %v, want SPEC_POSTURE_DELEGATION_FORBIDDEN", err)
+		t.Fatalf("a blueprint plan in spec posture: err = %v, want SPEC_POSTURE_DELEGATION_FORBIDDEN", err)
 	}
-	if err := policy.EvaluateInvoke(ctx, sessionRec, toolcontract.ToolCommand, map[string]any{"command": "cat README.md"}); err != nil {
+	if err := guards.Policy().EvaluateInvoke(ctx, sessionRec, toolcontract.ToolCommand, map[string]any{"command": "cat README.md"}); err != nil {
 		t.Fatalf("on-surface read in spec posture: %v", err)
 	}
 }

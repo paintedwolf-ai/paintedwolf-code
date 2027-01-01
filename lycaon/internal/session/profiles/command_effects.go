@@ -2,7 +2,6 @@ package profiles
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostctx"
@@ -30,8 +29,9 @@ func (m *Service) ConstrainCommandProfiles(ctx context.Context, sessionID string
 	return m.ConstrainSessionProfiles(ctx, sess, input)
 }
 
-// ConstrainSessionProfiles applies sess's posture restriction to input; a nil
-// session or an unresolved posture closes the command surface.
+// ConstrainSessionProfiles applies to input what sess's folders, posture and
+// mode leave of it; a nil session or an unresolved posture closes the command
+// surface. Without a folder, a command reaches records only.
 func (m *Service) ConstrainSessionProfiles(ctx context.Context, sess *api.Session, input []sandbox.ToolProfile) []sandbox.ToolProfile {
 	var allowed, posture toolcontract.CommandEffects
 	if m != nil && sess != nil {
@@ -47,7 +47,7 @@ func (m *Service) ConstrainSessionProfiles(ctx context.Context, sess *api.Sessio
 			}
 		}
 	}
-	output := slices.Clone(input)
+	output := sandbox.ProfilesFor(input, m.hasFolder(ctx, sess))
 	for index := range output {
 		granted := output[index].CommandEffects
 		output[index].CommandEffects = granted.RestrictClasses(allowed)
@@ -56,6 +56,15 @@ func (m *Service) ConstrainSessionProfiles(ctx context.Context, sess *api.Sessio
 		}
 	}
 	return output
+}
+
+// hasFolder is false where the folders cannot be read: the narrower reach holds.
+func (m *Service) hasFolder(ctx context.Context, sess *api.Session) bool {
+	if m == nil || sess == nil {
+		return false
+	}
+	has, err := m.workspace.HasFolder(ctx, sess)
+	return err == nil && has
 }
 
 // sessionCommandMode is the mode sess's commands run in. A worker the spawn has

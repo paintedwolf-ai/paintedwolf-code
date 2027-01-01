@@ -177,7 +177,7 @@ func TestCheckerRefinementsValidAndNearbyInvalidPairs(t *testing.T) {
 			ctxVal:  roGitCtx,
 			ctxInv:  roGitCtx,
 			valid:   "Do not call `recall` here.",
-			invalid: "Do not call `promote_overlay` here.",
+			invalid: "Do not call `secret_generate` here.",
 		},
 		{
 			name:    "a_bare_field_span_claims_nothing_but_a_call_argument_does",

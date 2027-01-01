@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -90,9 +91,6 @@ func capPropertyViolation(tool, content string, got toolResultProjection, hostDi
 		return ""
 	}
 	limit := capPropertyResultBytes
-	if tooloutput.IsOverlayPromoteTool(tool) {
-		limit = tooloutput.OverlayToolResultMaxBytes(capPropertyResultBytes)
-	}
 	code := policycode.Code{}
 	for _, candidate := range truncationCodes {
 		if got.facts.HasCode(candidate) {

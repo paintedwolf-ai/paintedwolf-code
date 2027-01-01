@@ -12,18 +12,11 @@ record_write_operations:
   - decision_requests.insert
 tools:
   command: sticky
-  recall: sticky
-  pack_board: sticky
-  read_review: sticky
   web_search: sticky
   fetch_url: sticky
-  scan_query: sticky
   skills_read: sticky
 deny_tools:
   - write
   - grep
   - secret_*
   - git_*
-  - plan_from_blueprint
-  - state_*
-  - scan_pack

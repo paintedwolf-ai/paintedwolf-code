@@ -12,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -24,7 +26,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
-	"gopkg.in/yaml.v3"
 )
 
 func loadValidatedHints(t *testing.T) *guidance.HintConfig {
@@ -457,7 +458,7 @@ func assertAskWorkflowRequiresAgent(t *testing.T, renderToolReject askRejectRend
 	wfRej := &toolrejection.ToolReject{
 		Code: policycode.SessionAskModeWorkflowRequiresAgent,
 		Data: map[string]any{
-			"tool":        "workflow_advance",
+			"tool":        "command",
 			"workflow_id": "feature-build",
 			"phase":       "plan",
 			"requested":   "implement",

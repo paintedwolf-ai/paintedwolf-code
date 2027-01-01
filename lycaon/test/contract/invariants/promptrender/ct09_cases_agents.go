@@ -31,25 +31,9 @@ var projectAgentPairings = []projectAgentPairing{
 	{agent: "web-path-explorer", template: "agents/path-explorer.md", profile: "web_research"},
 	// security_scan_survey's else arm needs no scan tools and no request_tools.
 	{agent: "web-security-reviewer", template: "agents/security-reviewer.md", profile: "web_research"},
-	// validation-execution reaches a worker without complete_leg on the
+	// validation-execution reaches a worker that delivers no result on the
 	// implement_shell include path only through a write profile without it.
 	{agent: "editor-implementer", template: "agents/implementer.md", profile: "editor_file"},
-}
-
-// agentLoadedCase loads named deferred tools for a stock agent, as
-// request_tools loads each schema it is asked for by name.
-type agentLoadedCase struct {
-	agent  string
-	loaded []string
-}
-
-var agentLoadedCases = []agentLoadedCase{
-	// security_scan_survey and security-scan-targeted-context guard on the
-	// three scan tools together and scan_compare alone.
-	{agent: "security-reviewer", loaded: []string{"scan_list", "scan_query", "scan_summary"}},
-	{agent: "security-reviewer", loaded: []string{"scan_query", "scan_summary"}},
-	{agent: "security-reviewer", loaded: []string{"scan_list", "scan_summary"}},
-	{agent: "security-reviewer", loaded: []string{"scan_list", "scan_query"}},
 }
 
 const projectAgentsProjectID = "ct09-project"
@@ -84,21 +68,7 @@ var projectAgentWorkerStates = sync.OnceValues(func() ([]hoststate.WorkerState, 
 		return nil, err
 	}
 	stock := overlays[0]
-	for _, c := range agentLoadedCases {
-		i := slices.IndexFunc(stock.WorkerAgents, func(a hoststate.WorkerAgent) bool { return a.ID == c.agent })
-		if i < 0 {
-			return nil, fmt.Errorf("loaded case: stock agent %s not found", c.agent)
-		}
-		ws, err := hoststate.BuildWorkerState(ctx, stock, stock.WorkerAgents[i], projectAgentSeeds()[0])
-		if err != nil {
-			return nil, err
-		}
-		ws, err = loadDeferredTools(ctx, ws, c.loaded)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, ws)
-	}
+
 	return out, nil
 })
 

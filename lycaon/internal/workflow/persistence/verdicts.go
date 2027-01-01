@@ -2,12 +2,15 @@ package persistence
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"log/slog"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/timelayout"
+
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -33,8 +36,12 @@ func (s *Verdicts) GetVerdictOperation(ctx context.Context, toolCallID string) (
 }
 
 func (s *Verdicts) PrepareVerdictOperation(ctx context.Context, op runstate.VerdictOperation) (*runstate.VerdictOperation, bool, error) {
+	return prepareVerdict(ctx, s.transactions.queries, op)
+}
+
+func prepareVerdict(ctx context.Context, queries *db.Queries, op runstate.VerdictOperation) (*runstate.VerdictOperation, bool, error) {
 	now := timelayout.Format(time.Now().UTC())
-	rows, err := s.transactions.queries.PrepareWorkflowVerdictOperation(ctx, db.PrepareWorkflowVerdictOperationParams{
+	rows, err := queries.PrepareWorkflowVerdictOperation(ctx, db.PrepareWorkflowVerdictOperationParams{
 		ToolCallID: op.ToolCallID, RunID: op.RunID, SourceRevision: op.SourceRevision,
 		Phase: op.Phase, InputDigest: op.InputDigest, EvidenceRecordID: op.EvidenceRecordID,
 		EvidenceJson: op.EvidenceJSON, CreatedAt: now, UpdatedAt: now,
@@ -42,22 +49,23 @@ func (s *Verdicts) PrepareVerdictOperation(ctx context.Context, op runstate.Verd
 	if err != nil {
 		return nil, false, err
 	}
-	stored, ok, err := s.GetVerdictOperation(ctx, op.ToolCallID)
+	row, err := queries.GetWorkflowVerdictOperation(ctx, op.ToolCallID)
+	if err != nil {
+		return nil, false, fmt.Errorf("read prepared verdict operation %s: %w", op.ToolCallID, err)
+	}
+	stored, err := verdictOperationFromRow(row)
 	if err != nil {
 		return nil, false, err
 	}
-	if !ok {
-		return nil, false, fmt.Errorf("verdict operation %s missing after prepare", op.ToolCallID)
-	}
 	if stored.InputDigest != op.InputDigest {
-		return nil, false, fmt.Errorf("submit_verdict tool call %s: %w", op.ToolCallID, runstate.ErrOperationConflict)
+		return nil, false, fmt.Errorf("verdict operation %s: %w", op.ToolCallID, runstate.ErrOperationConflict)
 	}
 	if stored.RunID != op.RunID || stored.SourceRevision != op.SourceRevision || stored.Phase != op.Phase {
 		return nil, false, fmt.Errorf(
 			"verdict operation %s was prepared for run %s phase %s revision %d and cannot apply to run %s phase %s revision %d",
 			op.ToolCallID, stored.RunID, stored.Phase, stored.SourceRevision, op.RunID, op.Phase, op.SourceRevision)
 	}
-	return stored, rows == 1, nil
+	return &stored, rows == 1, nil
 }
 
 func (s *Verdicts) ResolveVerdictOperationDiverged(ctx context.Context, toolCallID, reason string) error {
@@ -86,32 +94,52 @@ func (s *Verdicts) PendingVerdictOperations(ctx context.Context) ([]runstate.Ver
 	if err != nil {
 		return nil, err
 	}
-	out := make([]runstate.VerdictOperation, 0, len(rows))
-	for _, row := range rows {
-		op, err := verdictOperationFromRow(row)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, op)
-	}
-	return out, nil
+	return bootrecovery.Read("workflow verdict", rows, func(row db.WorkflowVerdictOperations) string { return row.ToolCallID }, verdictOperationFromRow)
 }
 
+// CommitVerdictOperation commits a prepared verdict in a transaction of its own.
 func (s *Verdicts) CommitVerdictOperation(ctx context.Context, op runstate.VerdictOperation, run *api.WorkflowRun, projectDir string, vars map[string]any, outcome runstate.ReviewOutcome) error {
-	sourceRevision := run.Revision
-	sourceUpdatedAt := run.UpdatedAt
-	committed := false
-	defer func() {
-		if !committed {
-			run.Revision = sourceRevision
-			run.UpdatedAt = sourceUpdatedAt
-		}
-	}()
+	before := *run
 	tx, err := s.transactions.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := s.commitVerdictTx(ctx, tx, op, run, projectDir, vars, outcome); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		run.Revision, run.UpdatedAt = before.Revision, before.UpdatedAt
+		return err
+	}
+	s.Announce()
+	return nil
+}
+
+// RecordVerdictTx prepares and commits a verdict in the caller's transaction. The
+// caller calls Announce once that has committed.
+func (s *Verdicts) RecordVerdictTx(ctx context.Context, tx *sql.Tx, op runstate.VerdictOperation, run *api.WorkflowRun, projectDir string, vars map[string]any, outcome runstate.ReviewOutcome) (runstate.VerdictOperation, error) {
+	stored, _, err := prepareVerdict(ctx, db.New(tx), op)
+	if err != nil {
+		return op, err
+	}
+	return *stored, s.commitVerdictTx(ctx, tx, *stored, run, projectDir, vars, outcome)
+}
+
+// Announce delivers the events that a committed verdict wrote.
+func (s *Verdicts) Announce() {
+	if s.transactions.outbox != nil {
+		s.transactions.outbox.Notify()
+	}
+}
+
+func (s *Verdicts) commitVerdictTx(ctx context.Context, tx *sql.Tx, op runstate.VerdictOperation, run *api.WorkflowRun, projectDir string, vars map[string]any, outcome runstate.ReviewOutcome) (err error) {
+	before := *run
+	defer func() {
+		if err != nil {
+			run.Revision, run.UpdatedAt = before.Revision, before.UpdatedAt
+		}
+	}()
 	if outcome.Valid && outcome.Terminal {
 		if err := verifyReviewInputsTx(ctx, tx, run.ID, op.Phase, vars); err != nil {
 			return err
@@ -131,7 +159,7 @@ func (s *Verdicts) CommitVerdictOperation(ctx context.Context, op runstate.Verdi
 			return updateErr
 		}
 		if changed == 0 {
-			return s.transactions.revisionConflict(ctx, run.ID, op.SourceRevision)
+			return fmt.Errorf("%w: run %s expected revision %d", runstate.ErrRevisionConflict, run.ID, op.SourceRevision)
 		}
 		run.Revision++
 		run.UpdatedAt = now
@@ -152,15 +180,9 @@ func (s *Verdicts) CommitVerdictOperation(ctx context.Context, op runstate.Verdi
 	if rows != 1 {
 		return fmt.Errorf("verdict operation %s is not recoverable", op.ToolCallID)
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	committed = true
-	if s.transactions.outbox != nil {
-		s.transactions.outbox.Notify()
-	}
 	return nil
 }
+
 func (s *Verdicts) MarkVerdictEvidencePublished(ctx context.Context, toolCallID string) error {
 	return s.transactions.queries.MarkWorkflowVerdictEvidencePublished(ctx, db.MarkWorkflowVerdictEvidencePublishedParams{
 		UpdatedAt: timelayout.Format(time.Now().UTC()), ToolCallID: toolCallID,

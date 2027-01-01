@@ -57,12 +57,10 @@ func TestALandingSaysWhereTheWorkersOwnCommitsAre(t *testing.T) {
 	svc.beforeSettle = nil
 	out, err := svc.PromoteOverlay(t.Context(), "parent", id, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "land", err)
-	text, err := formatOverlayPromoteHostContent(t.Context(), id, out, api.ResultWorkerState{}, nil)
-	testutil.FailErr(t, "say what landed", err)
-	_, after, found := strings.Cut(text, "clone `")
+	_, after, found := strings.Cut(out.Repositories, "clone `")
 	folder, _, closed := strings.Cut(after, "`")
 	if !found || !closed {
-		t.Fatalf("the landing does not say what to clone:\n%s", text)
+		t.Fatalf("the landing does not say what to clone:\n%s", out.Repositories)
 	}
 	clone := filepath.Join(t.TempDir(), "clone")
 	gittest.Run(t, source, "clone", "-q", folder, clone)

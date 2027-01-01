@@ -11,13 +11,14 @@ import (
 	"strings"
 	"time"
 
+	"modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
-	"modernc.org/sqlite"
 )
 
 func finalizeRunResult(ctx context.Context, stderr io.Writer, result Result, err error) (Result, error) {
@@ -503,6 +504,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof, read *
 	}
 	s.countRows(out.rows)
 	s.empty = out.rows == 0 && !out.truncated
+	s.noteShownEnds(plans, out.rows)
 	if read != nil {
 		read.Rows = out.rows
 		read.Totals = credit.tally.totals()

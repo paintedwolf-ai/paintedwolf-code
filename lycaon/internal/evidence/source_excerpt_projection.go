@@ -9,11 +9,8 @@ import (
 
 // providerExcerptBodies selects the source text shown in the tool's provider projection.
 func providerExcerptBodies(rec Record) (bodies []string, sourceVersion bool) {
-	if !toolcontract.IsClass(rec.SourceTool, toolcontract.ClassSourceExcerptProjection) {
-		return rec.Body, false
-	}
 	switch rec.SourceTool {
-	case toolcontract.ToolRecall:
+	case toolcontract.RecordedRecall:
 		for _, body := range rec.Body {
 			if projected, ok := toolpresentation.ProjectRecall(body); ok {
 				bodies = append(bodies, projected.Sources...)
@@ -22,7 +19,7 @@ func providerExcerptBodies(rec Record) (bodies []string, sourceVersion bool) {
 				bodies = append(bodies, body)
 			}
 		}
-	case toolcontract.ToolSourceHistory:
+	case toolpresentation.ReleasedSourceHistory:
 		for _, body := range rec.Body {
 			if projected, ok := toolpresentation.ProjectSourceHistoryVersion(body); ok {
 				bodies = append(bodies, projected.Text)

@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -17,8 +17,11 @@ import (
 
 // GitCommitOpts selects the message, staged paths, signing, and whether to replace HEAD.
 type GitCommitOpts struct {
-	Message    string
-	Paths      []string
+	Message string
+	Paths   []string
+	// FromIndex are those of Paths whose content the commit takes from the
+	// index, so that Git does not read the files.
+	FromIndex  []string
 	StagedOnly bool
 	Amend      bool
 	// Sign explicitly requests a cryptographic commit signature using the
@@ -73,11 +76,11 @@ func (m *gitCommitManager) Commit(ctx context.Context, projectDir string, opts G
 // that is made always gets its index, at the next start if need be: otherwise
 // its files would stand staged to be reverted.
 func (m *gitCommitManager) commitFiles(effect gitstate.Effect, dir string, opts GitCommitOpts, paths []string) (hash string, err error) {
-	scratch, err := gitexec.MakeScratch(effect, "git-commit-index-*")
+	scratch, remove, err := gitexec.MakeScratch(effect, "git-commit-index-*")
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = os.RemoveAll(scratch) }()
+	defer remove()
 	lock, err := m.lockIndex(dir)
 	if err != nil {
 		return "", err
@@ -93,7 +96,7 @@ func (m *gitCommitManager) commitFiles(effect gitstate.Effect, dir string, opts 
 	if len(paths) == 0 {
 		err = stageEverything(effect, dir, lock, private)
 	} else {
-		next, err = stageSelected(effect, dir, lock, private, paths)
+		next, err = stageSelected(effect, dir, lock, private, paths, opts.FromIndex)
 	}
 	if err != nil {
 		return "", err
@@ -160,10 +163,11 @@ func createCommit(effect gitstate.Effect, dir string, args []string, run gitexec
 
 // stageSelected prepares the commit in a private index seeded from HEAD, so
 // unrelated staged work stays staged and out of the commit. Selected paths
-// take their working-tree content, except a staged deletion, which wins even
-// when the file remains on disk. It returns the index the checkout gets after
-// the commit: its own, with the committed entries for the selected paths.
-func stageSelected(effect gitstate.Effect, dir string, lock *indexLock, private gitexec.Opts, paths []string) (string, error) {
+// take their working-tree content, except those in fromIndex and a staged
+// deletion, which wins even when the file remains on disk. It returns the index
+// the checkout gets after the commit: its own, with the committed entries for
+// the selected paths.
+func stageSelected(effect gitstate.Effect, dir string, lock *indexLock, private gitexec.Opts, paths, fromIndex []string) (string, error) {
 	head, err := ResolveOptionalObject(effect, dir, "HEAD^{commit}")
 	if err != nil {
 		return "", err
@@ -181,10 +185,25 @@ func stageSelected(effect gitstate.Effect, dir string, lock *indexLock, private 
 	if err != nil {
 		return "", err
 	}
-	if out, code, err := gitexec.Change(effect, dir, gitAddArgs(paths...), private); err != nil {
+	indexed := func(index operationIndex) operationIndex {
+		entries := operationIndex{}
+		for key, entry := range index {
+			if slices.Contains(fromIndex, key.path) {
+				entries[key] = entry
+			}
+		}
+		return entries
+	}
+	if err := publishIndexDelta(effect, dir, private, indexed(headEntries), indexed(live)); err != nil {
 		return "", err
-	} else if code != 0 {
-		return "", fmt.Errorf("git add failed: %s", strings.TrimSpace(string(out)))
+	}
+	onDisk := slices.DeleteFunc(slices.Clone(paths), func(path string) bool { return slices.Contains(fromIndex, path) })
+	if len(onDisk) > 0 {
+		if out, code, err := gitexec.Change(effect, dir, gitAddArgs(onDisk...), private); err != nil {
+			return "", err
+		} else if code != 0 {
+			return "", fmt.Errorf("git add failed: %s", strings.TrimSpace(string(out)))
+		}
 	}
 	added, err := readOperationIndex(effect, dir, private, paths...)
 	if err != nil {
@@ -210,6 +229,38 @@ func stageSelected(effect gitstate.Effect, dir string, lock *indexLock, private 
 	}
 	refreshIndex(effect, dir, next)
 	return next.IndexFile, nil
+}
+
+// StagedAsOnDisk returns those of paths whose content on disk the index holds
+// already, so that a commit need not read the files.
+func StagedAsOnDisk(ctx context.Context, projectDir string, paths []string) ([]string, error) {
+	dir, err := repositoryProjectDir(projectDir)
+	if err != nil || len(paths) == 0 {
+		return nil, err
+	}
+	index, err := readOperationIndex(ctx, dir, hermeticOpts(0), paths...)
+	if err != nil {
+		return nil, err
+	}
+	var staged []string
+	for _, path := range paths {
+		entry, ok := index[operationIndexKey{path, 0}]
+		if !ok || entry.mode.IsDir() {
+			continue
+		}
+		onDisk, err := readOperationContent(dir, path)
+		if err != nil {
+			return nil, err
+		}
+		stored, err := readRestoreObject(ctx, dir, hermeticOpts(0), restoreTreeEntry{exists: true, object: entry.oid, mode: entry.mode}, "--filters", "--path="+path)
+		if err != nil {
+			return nil, err
+		}
+		if sameContent(onDisk, stored) {
+			staged = append(staged, path)
+		}
+	}
+	return staged, nil
 }
 
 func indexHasPath(index operationIndex, path string) bool {

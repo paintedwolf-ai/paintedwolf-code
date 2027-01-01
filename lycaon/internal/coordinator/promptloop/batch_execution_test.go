@@ -178,11 +178,11 @@ func TestCompleteLegSettleToolResultFailsClosedOnWatcherLag(t *testing.T) {
 		}
 		return nil
 	}}}}
-	tc := api.ToolCall{ID: "call-complete-leg", Name: "complete_leg"}
+	tc := api.ToolCall{ID: "call-deliver", Name: "command"}
 	toolCtx := tools.ToolContext{
 		Source: tools.InvocationSource{WorkerBranchRoot: root, Observations: ledger.Inventory},
 	}
-	msg := api.Message{ID: "msg-complete-leg"}
+	msg := api.Message{ID: "msg-deliver"}
 
 	entered, release := repochangetest.HoldDeliverySynced(t, root)
 
@@ -193,7 +193,7 @@ func TestCompleteLegSettleToolResultFailsClosedOnWatcherLag(t *testing.T) {
 	settledLag, err := batch.settleToolResult(ctx, tc, toolCtx, msg, toolInvocation{invoked: true, captures: toolCaptures{workerReport: &api.WorkerReportAcceptance{WorkerID: "job"}}})
 	testutil.FailErr(t, "settleToolResult during lag", err)
 	if settledLag.sourceRevision != "" || settledLag.sourceRootDigest != "" {
-		t.Fatalf("complete_leg stamped revision during watcher lag: rev=%q root=%q (init=%q)",
+		t.Fatalf("delivery stamped revision during watcher lag: rev=%q root=%q (init=%q)",
 			settledLag.sourceRevision, settledLag.sourceRootDigest, initRev)
 	}
 
@@ -201,7 +201,7 @@ func TestCompleteLegSettleToolResultFailsClosedOnWatcherLag(t *testing.T) {
 	settledAfter, err := batch.settleToolResult(ctx, tc, toolCtx, msg, toolInvocation{invoked: true})
 	testutil.FailErr(t, "settleToolResult after flush", err)
 	if settledAfter.sourceRevision == "" || settledAfter.sourceRevision == initRev || settledAfter.sourceRootDigest != initRoot {
-		t.Fatalf("complete_leg after watcher flush = (rev=%q root=%q), want new revision on %q",
+		t.Fatalf("delivery after watcher flush = (rev=%q root=%q), want new revision on %q",
 			settledAfter.sourceRevision, settledAfter.sourceRootDigest, initRoot)
 	}
 }

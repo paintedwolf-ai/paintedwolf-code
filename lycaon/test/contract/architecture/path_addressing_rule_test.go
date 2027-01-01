@@ -95,18 +95,11 @@ var noneClassifiedPathArgs = map[string]bool{
 	"capture_page/path":                false,
 	"measure_page/path":                false,
 	"page_open/path":                   false,
-	"complete_leg/coverage_gaps.paths": false,
-	"complete_leg/coverage_review.assessments.cited_evidence.path": false,
-	"complete_leg/findings.path":                                   false,
-	"fanout_plan/legs.scope.paths":                                 false,
-	"preview_overlay/path":                                         false,
-	"promote_overlay/resolutions.path":                             false,
-	"scan_query/selector.paths":                                    false,
-	"scan_query/path":                                              false,
-	"submit_verdict/cited_evidence.path":                           false,
-	"task/scope.paths":                                             false,
-	"watch/conditions.path":                                        false,
-	"http_request/capture_tokens.from":                             false,
+	"scan_query/selector.paths":        false,
+	"scan_query/path":                  false,
+	"task/scope.paths":                 false,
+	"watch/conditions.path":            false,
+	"http_request/capture_tokens.from": false,
 }
 
 func TestNoneClassifiedPathArgsResolverCoverage(t *testing.T) {

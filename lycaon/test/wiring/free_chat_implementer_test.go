@@ -53,7 +53,7 @@ func TestFreeChatImplementerTask(t *testing.T) {
 	if err := DrainPendingWorkerJobs(ctx, h, sess.ProjectID, sess.ID); err != nil {
 		testutil.FailErr(t, "DrainPendingWorkerJobs", err)
 	}
-	if err := PromotePendingWriteOverlays(ctx, h, sess.ProjectID, sess.ID); err != nil {
+	if err := PromotePendingWriteOverlays(t, ctx, h, sess.ProjectID, sess.ID); err != nil {
 		testutil.FailErr(t, "PromotePendingWriteOverlays", err)
 	}
 	data, err := os.ReadFile(mainPath)

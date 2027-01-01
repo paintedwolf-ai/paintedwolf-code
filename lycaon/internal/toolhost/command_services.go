@@ -185,6 +185,7 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 				ToolName: tool, Command: commandsurface.PrimaryCommandLine(args, nil), ProposedReadPath: path,
 				ExecutionID:        executionID,
 				ReadDenyPaths:      inputs.ReadDenyPaths,
+				PersonalPlaces:     inputs.PersonalPlaces.Closed,
 				ControlPlaneScope:  scope,
 				SessionScratchRoot: tc.Host.SessionScratchDir,
 				SessionOutputRoot:  tc.Host.SessionOutputDir,
@@ -240,6 +241,8 @@ type ProgramServices struct {
 	ExternalHidden bool
 	// Clock times program waits; nil is the system clock.
 	Clock commandprogram.Clock
+	// Owed lists the finished work that a read of its rows settles.
+	Owed OwedEnds
 	// GitStartSSH starts the managed Git SSH service; nil uses gitexec.StartAgentSSH.
 	GitStartSSH func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
 }
@@ -273,6 +276,7 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 	programs.ExternalHidden = services.ExternalHidden
 	programs.Clock = services.Clock
 	r.owners.clock = services.Clock
+	r.owners.owed = services.Owed
 	r.owners.startSSH = services.GitStartSSH
 	if programs.Executor != nil {
 		programs.Executor.Metadata.SetCommandExternalHidden(services.ExternalHidden)

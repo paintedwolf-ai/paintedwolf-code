@@ -20,13 +20,14 @@ import (
 	"sort"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+	_ "modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
-	"gopkg.in/yaml.v3"
-	_ "modernc.org/sqlite"
 )
 
 func main() {
@@ -72,7 +73,7 @@ func run(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	body, err := render(relations, tables, types, queryTables, catalog.OutcomeNoticesUnknown)
+	body, err := render(relations, tables, types, queryTables, catalog)
 	if err != nil {
 		return err
 	}
@@ -110,6 +111,9 @@ func vocabulary() (recordrelations.Vocabulary, error) {
 	for tool, owner := range tools.Owner {
 		v.Owners[owner] = true
 		v.Tools[tool] = true
+	}
+	for _, owner := range tools.RecordOwners {
+		v.Owners[owner] = true
 	}
 	for kind := range binding.KindShapeMap() {
 		v.EvidenceKinds[kind] = true
@@ -264,7 +268,7 @@ func kinds(values []recordrelations.Kind) string {
 	return strings.Replace(strs(names), "[]string", "[]Kind", 1)
 }
 
-func render(relations []recordrelations.Relation, tables map[recordrelations.Name]recordrelations.Table, types map[string]map[string]columnType, queryTables []recordrelations.QueryTable, outcomeNoticesUnknown string) ([]byte, error) {
+func render(relations []recordrelations.Relation, tables map[recordrelations.Name]recordrelations.Table, types map[string]map[string]columnType, queryTables []recordrelations.QueryTable, catalog recordrelations.Catalog) ([]byte, error) {
 	importSet := map[string]bool{}
 	hasRowValidation := false
 	for _, r := range relations {
@@ -308,12 +312,20 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 		fmt.Fprintf(&b, "\t{Name: %q, Database: %q},\n", t.Name, t.Database)
 	}
 	b.WriteString("}\n\n// OutcomeNoticesUnknown is told when the outcomes of written records cannot be read.\n")
-	fmt.Fprintf(&b, "const OutcomeNoticesUnknown = %q\n\n", outcomeNoticesUnknown)
+	fmt.Fprintf(&b, "const OutcomeNoticesUnknown = %q\n\n", catalog.OutcomeNoticesUnknown)
+	fmt.Fprintf(&b, "// RowCounts is what a result says of the rows that a call wrote.\nvar RowCounts = RowCountText{Changed: %q, Same: %q}\n\n", catalog.RowCounts.Changed, catalog.RowCounts.Same)
+	fmt.Fprintf(&b, "// UnmatchedRows is what a result says of a statement that wrote no row.\nvar UnmatchedRows = UnmatchedText{Change: %q, Add: %q}\n\n", catalog.Unmatched.Change, catalog.Unmatched.Add)
 	b.WriteString("var compiled = []Relation{\n")
 	for _, r := range relations {
 		reads, pattern, watchSuffix := "", "", ""
 		if r.ReadColumns.Declared() {
 			reads = fmt.Sprintf(" ReadColumns: ReadColumns{Identity: %s, Content: %s},", strs(r.ReadColumns.Identity), strs(r.ReadColumns.Content))
+		}
+		if len(r.FileText) > 0 {
+			reads += fmt.Sprintf(" FileText: %s,", strs(r.FileText))
+		}
+		if end := r.ShowsEnd; end.Declared() {
+			reads += fmt.Sprintf(" ShowsEnd: ShowsEnd{Work: %q, ID: %q, By: %s},", end.Work, end.ID, strs(end.By))
 		}
 		if r.Pattern != "" {
 			pattern = fmt.Sprintf(", Pattern: %q", r.Pattern)
@@ -417,7 +429,7 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 			b.WriteString("\treturn nil\n}\n")
 		}
 	}
-	b.WriteString("\n// Readers binds one reader per relation. A reader is called once per\n// statement and returns the rows this actor may see alongside any typed\n// incompleteness gaps.\ntype Readers struct {\n")
+	b.WriteString("\n// Readers binds one reader per relation. A reader is called once per\n// statement and returns the rows this actor may see alongside any typed\n// incompleteness gaps.\ntype Readers struct {\n\t// FileTextShown records text of files before rows with it are returned.\n\tFileTextShown FileTextShown\n")
 	for _, r := range relations {
 		id := ident(string(r.Name))
 		fmt.Fprintf(&b, "\t%s func(context.Context, Request) ([]%sRow, []Incomplete, error)\n", id, id)
@@ -516,7 +528,7 @@ func requires(list []recordrelations.Require) string {
 	}
 	parts := make([]string, len(list))
 	for i, q := range list {
-		parts[i] = fmt.Sprintf("{Column: %q, From: Source{Relation: %q, Column: %q, Order: %q}}", q.Column, q.From.Relation, q.From.Column, q.From.Order)
+		parts[i] = fmt.Sprintf("{Column: %q, From: Source{Relation: %q, Column: %q, Order: %q}, Example: %q}", q.Column, q.From.Relation, q.From.Column, q.From.Order, q.Example)
 	}
 	return "[]Require{" + strings.Join(parts, ", ") + "}"
 }
@@ -639,9 +651,9 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 			}
 			defaults = "map[string]any{" + strings.Join(defParts, ", ") + "}"
 		}
-		ops[i] = fmt.Sprintf("{ID: %q, Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Discriminator: %s, Settles: %q, Turn: %q, Service: %q, Effect: %q, Ask: %q, StableKey: %s, IDColumn: %q, KeyAtCommit: %t, Defaults: %s, HostDefaults: %s, PermanentRows: %t, ImmutableRows: %t, ReadBackStagedOnly: %t, OpensNewRound: %t, Approval: %s, ReleasedTools: %s, ReleasedCalls: %s}",
+		ops[i] = fmt.Sprintf("{ID: %q, Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Discriminator: %s, Settles: %q, Turn: %q, Service: %q, Effect: %q, Ask: %q, StableKey: %s, IDColumn: %q, KeyAtCommit: %t, Defaults: %s, HostDefaults: %s, PermanentRows: %t, ImmutableRows: %t, ReadBackStagedOnly: %t, OpensNewRound: %t, Facts: %s, Approval: %s, ReleasedTools: %s, ReleasedCalls: %s}",
 			op.ID, strings.Join(owners, ", "), strings.Join(forms, ", "), disc, op.Settles, op.Turn, op.Service, op.Effect, op.Ask,
-			strs(op.StableKey), op.IDColumn, op.KeyAtCommit, defaults, strs(op.HostDefaults), op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound,
+			strs(op.StableKey), op.IDColumn, op.KeyAtCommit, defaults, strs(op.HostDefaults), op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound, operationFacts(op.Facts),
 			fmt.Sprintf("RowApproval{Tier: %q, Title: %q, Text: %q, IfWrong: %q, Unjudged: %q}", op.Approval.Tier, op.Approval.Title, op.Approval.Text, op.Approval.IfWrong, op.Approval.Unjudged), strs(op.ReleasedTools), releasedCalls(op.ReleasedCalls))
 	}
 	notices := "nil"
@@ -659,4 +671,12 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 	}
 	return fmt.Sprintf("&WriteSpec{Columns: map[string]WriteColumnSpec{%s}, OwnRows: %t, JobColumn: %q, OutcomeNotices: %s, Operations: []WriteOperation{%s}}",
 		strings.Join(cols, ", "), w.OwnRows, w.JobColumn, notices, strings.Join(ops, ", "))
+}
+
+func operationFacts(facts []recordrelations.OperationFact) string {
+	quoted := make([]string, len(facts))
+	for i, fact := range facts {
+		quoted[i] = fmt.Sprintf("%q", fact)
+	}
+	return "[]OperationFact{" + strings.Join(quoted, ", ") + "}"
 }

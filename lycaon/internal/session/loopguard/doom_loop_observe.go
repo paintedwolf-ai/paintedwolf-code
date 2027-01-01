@@ -5,7 +5,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // ObserveDoomLoopCodeRepeat reports the bounded rejected-response count and matching action.
@@ -57,11 +56,7 @@ func ObserveFruitlessSearch(gc *oar.GuardContext, run int, tool, pattern string)
 	gc.Invocation.Tool = tool
 	gc.DeriveToolClassFacts()
 	gc.SetFruitlessSearchRun(int64(run))
-	code := policycode.DoomLoopFruitlessSearch.String()
-	if strings.TrimSpace(tool) == toolcontract.ToolRecall {
-		code = policycode.DoomLoopFruitlessRecall.String()
-	}
-	gc.PutRejectData(code, map[string]any{
+	gc.PutRejectData(policycode.DoomLoopFruitlessSearch.String(), map[string]any{
 		"tool":    tool,
 		"pattern": pattern,
 		"count":   run,
@@ -82,6 +77,5 @@ func ObserveDoomLoopWarn(gc *oar.GuardContext, count, maxAttempts int, tool stri
 		"max":                  maxAttempts,
 		"deferred_unactivated": gc.Counters.DeferredUnactivated,
 	}
-	putCommandOutputRepeatData(data, tool, args)
 	gc.PutRejectData(policycode.DoomLoopRepeatWarn.String(), data)
 }

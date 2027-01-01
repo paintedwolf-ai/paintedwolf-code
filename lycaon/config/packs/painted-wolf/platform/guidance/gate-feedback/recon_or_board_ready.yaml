@@ -7,6 +7,6 @@ missing_signals:
   - id: no_board_or_recon
     when: "true"
     detail: "No board/roster inject and no completed recon/orientation worker on this session."
-    fix: "Read `pack_board` for the current worker roster and repository snapshot."
+    fix: "Read `workers` in the session records for the current workers."
 satisfy:
   - "Ensure the host injects the board and worker roster on the next coordinator turn."

@@ -14,8 +14,6 @@ tools:
   inspect_source: sticky
   recall: sticky
   pack_board: sticky
-  read_review: sticky
-  source_history: sticky
   restore_version: true
   web_search: sticky
   fetch_url: sticky

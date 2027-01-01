@@ -19,8 +19,10 @@ type ModeCondition struct {
 	MaxOperands          *int     `json:"max_operands,omitempty"`
 	FirstOperand         []string `json:"first_operand,omitempty"`
 	NonAssignmentOperand bool     `json:"non_assignment_operand,omitempty"`
-	Pathspec             bool     `json:"pathspec,omitempty"`
-	ReadOnlyAuthority    bool     `json:"read_only_authority,omitempty"`
+	// NoOperandWith holds when no operand contains the text.
+	NoOperandWith     string `json:"no_operand_with,omitempty"`
+	Pathspec          bool   `json:"pathspec,omitempty"`
+	ReadOnlyAuthority bool   `json:"read_only_authority,omitempty"`
 }
 
 // ModeFacts are the facts a bound invocation offers mode conditions.
@@ -48,6 +50,9 @@ func (c ModeCondition) Holds(f ModeFacts) bool {
 		return false
 	}
 	if c.NonAssignmentOperand && !slices.ContainsFunc(f.Operands, func(op string) bool { return strings.IndexByte(op, '=') <= 0 }) {
+		return false
+	}
+	if c.NoOperandWith != "" && slices.ContainsFunc(f.Operands, func(op string) bool { return strings.Contains(op, c.NoOperandWith) }) {
 		return false
 	}
 	if c.Pathspec && !f.Pathspec {

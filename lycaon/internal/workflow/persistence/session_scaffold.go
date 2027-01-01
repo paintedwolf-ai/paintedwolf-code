@@ -5,9 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/timelayout"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -55,6 +56,15 @@ func (s *SessionScaffoldSQLStore) UpsertVars(ctx context.Context, sessionID stri
 
 func (s *SessionScaffoldSQLStore) InsertVarsTx(ctx context.Context, tx *sql.Tx, sessionID string, vars map[string]any) error {
 	return upsertSessionScaffold(ctx, s.queries.WithTx(tx), sessionID, vars)
+}
+
+func (s *SessionScaffoldSQLStore) UpdateVarsTx(ctx context.Context, tx *sql.Tx, sessionID string, change func(map[string]any) map[string]any) error {
+	within := &SessionScaffoldSQLStore{queries: s.queries.WithTx(tx)}
+	vars, err := within.GetVars(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	return within.UpsertVars(ctx, sessionID, change(vars))
 }
 
 func (s *SessionScaffoldSQLStore) UnfinishedBlueprintLaunches(ctx context.Context) ([]string, error) {

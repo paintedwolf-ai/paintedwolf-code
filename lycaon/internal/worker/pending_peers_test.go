@@ -100,7 +100,7 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 				check("a")
 				return
 			}
-			_, err := h.runTool(t, InstructWorkerTool, "continue", map[string]any{"worker": "editor", "instructions": "revise the edit", "agent_type": "implementer"})
+			_, err := h.instruct(t, "continue", map[string]any{"worker_id": "editor", "text": "revise the edit", "agent_type": "implementer"})
 			testutil.FailErr(t, "instruct", err)
 			testutil.FailErr(t, "deliver prior round", q.MarkOutcomeDelivered(ctx, "b"))
 			claimed, err := q.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "overlay-poller", ExecutionTarget: api.ExecutionTargetLocal})
@@ -183,24 +183,20 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 // to the round handles and each handle leads to the files it changed.
 func (h *overlayDispositionHarness) checkCarriedPaths(t *testing.T, entry api.OverlayMergePlanEntry) {
 	t.Helper()
-	raw, err := h.runTool(t, WorkerHistoryTool, "history", map[string]any{"worker": entry.Worker})
-	testutil.FailErr(t, "history", err)
-	var history struct {
-		Rounds []struct {
-			Handle string `json:"overlay_id"`
-		} `json:"rounds"`
-	}
-	testutil.FailErr(t, "decode history", json.Unmarshal([]byte(raw), &history))
-	if len(history.Rounds) != 2 || (history.Rounds[0].Handle != entry.OverlayID && history.Rounds[1].Handle != entry.OverlayID) {
-		t.Fatalf("wrong worker history: %+v", history)
+	w, err := h.records.Resolve(t.Context(), h.coord, entry.Worker)
+	testutil.FailErr(t, "resolve worker", err)
+	rounds, err := h.records.Rounds(t.Context(), h.coord, w.ID)
+	testutil.FailErr(t, "rounds", err)
+	if len(rounds) != 2 || (rounds[0].ResultID != entry.OverlayID && rounds[1].ResultID != entry.OverlayID) {
+		t.Fatalf("wrong rounds of the worker: %+v", rounds)
 	}
 	var paths []string
-	for _, round := range history.Rounds {
-		raw, err = h.decide(t, recordrelations.ResultChanges, "preview-"+round.Handle, map[string]any{"overlay_id": round.Handle})
+	for _, round := range rounds {
+		raw, err := h.decide(t, recordrelations.ResultChanges, "preview-"+round.ResultID, map[string]any{"overlay_id": round.ResultID})
 		testutil.FailErr(t, "preview history result", err)
 		var preview tooloutput.OverlayToolResult
 		testutil.FailErr(t, "decode preview", json.Unmarshal([]byte(raw), &preview))
-		if preview.ResultHandle != round.Handle || preview.Changed == nil || preview.Changed.Omitted != 0 {
+		if preview.ResultHandle != round.ResultID || preview.Changed == nil || preview.Changed.Omitted != 0 {
 			t.Fatalf("wrong preview %+v", preview)
 		}
 		paths = append(paths, preview.Changed.Sample...)

@@ -390,7 +390,8 @@ func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sess
 	if err != nil {
 		return nil, nil, err
 	}
-	canonical := make([]string, 0, len(preview.Rows))
+	canonical := make([]string, 0, len(preview.Rows)+1)
+	canonical = append(canonical, "candidate|"+preview.CandidateState)
 	rows := make([]recordrelations.ScanAccountingRow, 0, len(preview.Rows))
 	for _, r := range preview.Rows {
 		canonical = append(canonical, fmt.Sprintf("%s|%s|%t|%t|%t|%t", r.GroupID, r.Status, r.Selected, r.Candidate, r.Locationless, r.MixedLocations))
@@ -406,6 +407,7 @@ func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sess
 			ScopeComplete:    boolInt64(preview.ScopeComplete),
 			Withheld:         boolInt64(preview.Withheld),
 			IsSubtotal:       boolInt64(preview.IsSubtotal),
+			CandidateState:   preview.CandidateState,
 		})
 	}
 	var gaps []recordrelations.Incomplete

@@ -1,9 +1,10 @@
 package validation_test
 
 import (
-	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
 
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -47,8 +48,8 @@ func TestRequiredSurfaceToolsFromAdvancePolicy(t *testing.T) {
 	})
 	p := m.PhaseDefs[0]
 	tools := workflowvalidation.RequiredSurfaceToolsForPhase(m, p)
-	if !containsStr(tools, toolcontract.ToolWorkflowAdvance) {
-		t.Fatalf("coordinator advance requires workflow_advance; got %v", tools)
+	if !containsStr(tools, toolcontract.ToolCommand) {
+		t.Fatalf("the exit row of a coordinator needs a command; got %v", tools)
 	}
 	if containsStr(tools, toolcontract.ToolCommand) {
 		t.Fatalf("human_approval alone must not require command; got %v", tools)
@@ -87,7 +88,7 @@ func TestValidateResolvedSurfaceToolsHITL(t *testing.T) {
 		t.Fatalf("expected missing_tool_for_advance_policy; diags=%v", diags)
 	}
 	// No surface-name fork: complete tool set passes on an arbitrary surface id.
-	diags2 := workflowvalidation.ValidateResolvedSurfaceTools(m, p, "not_await_user", []string{"command", "wait", "workflow_advance"})
+	diags2 := workflowvalidation.ValidateResolvedSurfaceTools(m, p, "not_await_user", []string{"command", "wait"})
 	if len(diags2) != 0 {
 		t.Fatalf("complete tool set should pass on any surface id: %v", diags2)
 	}

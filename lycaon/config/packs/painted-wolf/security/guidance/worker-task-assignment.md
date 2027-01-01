@@ -1,6 +1,7 @@
 <!-- lycaon-worker-task-assignment:v1 -->
-{% if can_write.shared_findings_insert %}Tell the other workers the interfaces, assumptions and corrections that they need: {% include "partials/act-note-finding.md" %}. Keep `summary` to one line; exact signatures and examples go into `body`.
+{% if can_write.shared_findings_insert %}Tell the other workers the interfaces, assumptions and corrections that they need:
 
+{% include "partials/act-note-finding.md" %}
 {% endif %}{% if can_read.shared_findings %}Read what they told: `sqlite3 -readonly {{ coordination_records }} "SELECT seq, agent, summary, body, ref FROM shared_findings ORDER BY seq"`.
 
 {% endif %}{% if can_write.notes_insert %}Tell the coordinator what it should know before you deliver:
@@ -12,13 +13,13 @@
 
 {{ scan_inventory }}
 
-{% if profile_has_scan_query %}Use `scan_query` with these `scan_ids`, `kind: sca`, `view: groups` and `offset: next_offset` to retrieve remaining groups. {% elif profile_can_request.scan_query %}Load `scan_query` with `request_tools(need="scan_query")`, then query these `scan_ids` with `kind: sca`, `view: groups` and `offset: next_offset` to retrieve remaining groups. {% endif %}Check applicability, fixed versions and current primary sources independently of proposed claims. Return each assessed group id and its conclusion; unread or inconclusive groups remain unassessed. Published `fixed_versions` are range boundaries, not a guaranteed recommended upgrade.
+{% if can_read.scan_groups %}If `omitted_groups` is present, read the others on the folder's database: `SELECT group_id, rule_id, level, message, finding_count FROM scan_groups WHERE scan_id IN ('<scan_id>') AND kind = 'sca' ORDER BY group_id`. {% endif %}Check applicability, fixed versions and current primary sources independently of proposed claims. Return each assessed group id and its conclusion; unread or inconclusive groups remain unassessed. Published `fixed_versions` are range boundaries, not a guaranteed recommended upgrade.
 
 {% endif %}{% if coverage_assignment %}Coverage review assignment (host scope; candidate judgments remain claims):
 
 {{ coverage_assignment }}
 
-{% if coverage_required %}Assess the assigned `subject.facts` and candidate judgments.{% if profile_has_read_review %} If `next_cursor` is present, retrieve the remaining pages with `read_review(view: "subject", assignment_id: id, cursor: next_cursor)`.{% elif profile_can_request.read_review %} If `next_cursor` is present, load `read_review` with `request_tools(need="read_review")` to retrieve the remaining pages.{% endif %}{% if profile_has_scan_query %} Use `scan_query(view: coverage)` for bounded drilldown and inspect relevant source; samples do not establish full scope.{% elif profile_can_request.scan_query %} Load `scan_query` with `request_tools(need="scan_query")` for bounded coverage drilldown and inspect relevant source; samples do not establish full scope.{% endif %}{% if can_write.deliveries_insert %} Deliver the column `coverage_review` using `subject.facts.revision`, with a cited assessment for every assigned fact.{% else %} Cite an assessment for every assigned fact against `subject.facts.revision`.{% endif %} Use satisfied for obligations, covered or immaterial for resolved gaps, and material_open or essential_open for unanswered work. Report additional discoveries separately; they do not expand this assignment.
+{% if coverage_required %}Assess the assigned `subject.facts` and candidate judgments.{% if can_read.review_subjects %} If `next_cursor` is present, this copy is cut; read the whole with `sqlite3 -readonly {{ coordination_records }} "SELECT facts, candidate FROM review_subjects WHERE assignment_id = '<id>'"`.{% endif %}{% if can_read.scan_coverage %} `SELECT path, line, warning_kind, detail FROM scan_coverage WHERE scan_id = '<scan_id>'` on the folder's database shows what a scan left out; inspect the relevant source too. Samples do not establish full scope.{% endif %}{% if can_write.deliveries_insert %} Deliver the column `coverage_review` using `subject.facts.revision`, with a cited assessment for every assigned fact.{% else %} Cite an assessment for every assigned fact against `subject.facts.revision`.{% endif %} Use satisfied for obligations, covered or immaterial for resolved gaps, and material_open or essential_open for unanswered work. Report additional discoveries separately; they do not expand this assignment.
 {% else %}Complete the assigned investigation or advisory review using its stated criteria. No whole-survey coverage assessment is required.
 {% endif %}
 {% endif %}{% if scan_inventory or coverage_assignment %}The scan data above describes the evidence this assignment is bound to.

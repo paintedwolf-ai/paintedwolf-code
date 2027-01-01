@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 166b9e525a4778b456656ceec016521d02034d11e35b10cc50c289efd2dfd082
+DDL SHA-256 bb6fb30df31c9f886e7ec8c7981786c9b5a9453ced95648ee4d52d2f4fe7ae7f
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -386,7 +386,7 @@ CREATE TABLE scan_latest_attempt(pass_id TEXT NOT NULL PRIMARY KEY, started_at T
 ## scan_accounting
 
 ```sql
-CREATE TABLE scan_accounting(root_id TEXT NOT NULL, group_id TEXT NOT NULL, status TEXT NOT NULL, selected INTEGER NOT NULL, candidate INTEGER NOT NULL, locationless INTEGER NOT NULL, mixed_locations INTEGER NOT NULL, workflow_revision TEXT, scope_complete INTEGER NOT NULL CHECK(scope_complete IN (0,1)), withheld INTEGER NOT NULL CHECK(withheld IN (0,1)), is_subtotal INTEGER NOT NULL CHECK(is_subtotal IN (0,1)), proof_digest TEXT NOT NULL, selector TEXT HIDDEN, inventory_revision TEXT HIDDEN);
+CREATE TABLE scan_accounting(root_id TEXT NOT NULL, group_id TEXT NOT NULL, status TEXT NOT NULL, selected INTEGER NOT NULL, candidate INTEGER NOT NULL, locationless INTEGER NOT NULL, mixed_locations INTEGER NOT NULL, workflow_revision TEXT, candidate_state TEXT NOT NULL CHECK(candidate_state IN ('absent', 'draft', 'invalid', 'unavailable')) /* the verdict submitted and not accepted: absent when none waits for a repair, draft when candidate marks its groups, invalid when a defect keeps them unmarked, unavailable when the chat no longer holds it */, scope_complete INTEGER NOT NULL CHECK(scope_complete IN (0,1)), withheld INTEGER NOT NULL CHECK(withheld IN (0,1)), is_subtotal INTEGER NOT NULL CHECK(is_subtotal IN (0,1)), proof_digest TEXT NOT NULL, selector TEXT HIDDEN, inventory_revision TEXT HIDDEN);
 ```
 
 ## source_files
@@ -398,7 +398,7 @@ CREATE TABLE source_files(root_id TEXT NOT NULL, path TEXT NOT NULL, branch TEXT
 ## source_changes
 
 ```sql
-CREATE TABLE source_changes(seq INTEGER NOT NULL, epoch TEXT NOT NULL, root_id TEXT, path TEXT NOT NULL, actor TEXT NOT NULL, effect_kind TEXT NOT NULL CHECK(effect_kind IN ('write', 'create', 'rename', 'delete')), change_class TEXT NOT NULL, detail TEXT, turn INTEGER, tool TEXT, cause TEXT, from_path TEXT, git_kind TEXT, git_from_ref TEXT, git_to_ref TEXT, git_from_commit TEXT, git_to_commit TEXT, git_detail TEXT, version_id TEXT, parent_version_id TEXT, version_path TEXT, parent_version_path TEXT, worker_id TEXT, timestamp TEXT NOT NULL, PRIMARY KEY(epoch,seq));
+CREATE TABLE source_changes(seq INTEGER NOT NULL, epoch TEXT NOT NULL, root_id TEXT, path TEXT NOT NULL, actor TEXT NOT NULL, effect_kind TEXT NOT NULL CHECK(effect_kind IN ('write', 'create', 'rename', 'delete')), change_class TEXT NOT NULL, detail TEXT, turn INTEGER, tool TEXT, cause TEXT, from_path TEXT, git_kind TEXT, git_from_ref TEXT, git_to_ref TEXT, git_from_commit TEXT, git_to_commit TEXT, git_detail TEXT, during_your_command INTEGER NOT NULL, version_id TEXT, parent_version_id TEXT, version_path TEXT, parent_version_path TEXT, worker_id TEXT, timestamp TEXT NOT NULL, PRIMARY KEY(epoch,seq));
 ```
 
 ## source_lines
@@ -447,6 +447,12 @@ CREATE TABLE observations(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, mes
 
 ```sql
 CREATE TABLE observation_lines(handle_id TEXT NOT NULL, session_id TEXT NOT NULL /* each session numbers its own handles; the lines of this one come first */, line_no INTEGER NOT NULL /* skips the lines a result left out */, stream TEXT /* stdout or stderr; the lines of stderr follow those of stdout */, text TEXT NOT NULL, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id,line_no));
+```
+
+## records.search
+
+```sql
+CREATE TABLE search(rank INTEGER NOT NULL PRIMARY KEY /* 1 is the best match */, kind TEXT NOT NULL, handle_id TEXT, message_id TEXT, session_id TEXT NOT NULL, worker_id TEXT, tool TEXT, path TEXT, url TEXT, snippet TEXT, created_at TEXT, query TEXT HIDDEN /* words that must all occur, a "phrase" in double quotes, OR and NOT in capitals */, scope TEXT HIDDEN /* this chat and its workers; a coordinator can say 'project' or 'all' */);
 ```
 
 ## records.process_details
@@ -671,6 +677,48 @@ CREATE TABLE workflow_run_details(id TEXT NOT NULL PRIMARY KEY, workflow_id TEXT
 CREATE TABLE workflow_phases(run_id TEXT NOT NULL, phase_id TEXT NOT NULL, ordinal INTEGER NOT NULL, is_current INTEGER NOT NULL, terminal INTEGER NOT NULL, next_phase TEXT, human_approval INTEGER NOT NULL, advances_automatically INTEGER NOT NULL, PRIMARY KEY(run_id,phase_id));
 ```
 
+## records.fanout_legs
+
+```sql
+CREATE TABLE fanout_legs(id TEXT NOT NULL PRIMARY KEY, run_id TEXT NOT NULL, phase_id TEXT NOT NULL, workflow_work_id TEXT NOT NULL, agent_type TEXT NOT NULL, subject TEXT NOT NULL, prompt TEXT NOT NULL, done_when TEXT, scope TEXT, rationale TEXT, threat_model TEXT);
+```
+
+## records.phase_exits
+
+```sql
+CREATE TABLE phase_exits(id TEXT NOT NULL PRIMARY KEY, transition_id TEXT);
+```
+
+## records.verdicts
+
+```sql
+CREATE TABLE verdicts(id TEXT NOT NULL PRIMARY KEY, run_id TEXT NOT NULL, phase_id TEXT NOT NULL, verdict TEXT NOT NULL, cited_evidence TEXT, cited_urls TEXT, outcome TEXT, attempt INTEGER);
+```
+
+## records.workflow_compositions
+
+```sql
+CREATE TABLE workflow_compositions(id TEXT NOT NULL PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_version TEXT NOT NULL, name TEXT, manifest TEXT, template_id TEXT, params TEXT, check_only INTEGER, effective_summary TEXT);
+```
+
+## records.workflow_saves
+
+```sql
+CREATE TABLE workflow_saves(id TEXT NOT NULL PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_version TEXT NOT NULL, trigger_label TEXT);
+```
+
+## records.workflow_proposals
+
+```sql
+CREATE TABLE workflow_proposals(id TEXT NOT NULL PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_version TEXT NOT NULL);
+```
+
+## records.blueprint_plans
+
+```sql
+CREATE TABLE blueprint_plans(id TEXT NOT NULL PRIMARY KEY, blueprint_path TEXT NOT NULL);
+```
+
 ## records.secrets
 
 ```sql
@@ -723,6 +771,12 @@ CREATE TABLE worker_details(id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NUL
 
 ```sql
 CREATE TABLE scan_details(id TEXT NOT NULL PRIMARY KEY, categories TEXT, finding_count INTEGER);
+```
+
+## records.scan_requests
+
+```sql
+CREATE TABLE scan_requests(request_id TEXT NOT NULL PRIMARY KEY, categories TEXT /* JSON array of categories; every category when left out */, paths TEXT /* JSON array of files and folders; left out, a coordinator scans its whole folder as one pass and a worker its own copy */, state TEXT CHECK(state IN ('requested', 'started', 'settled', 'failed')) /* settled once every scan that it started has ended, in whatever way; failed when nothing started */, pass_id TEXT /* the pass of a whole folder */, scan_ids TEXT /* JSON array of scan_runs.scan_id; the scanners of a pass join as they start */, selection_fault TEXT /* why the last known scanners ran: the selection of the project could not be read */, error TEXT /* why nothing started */, created_at TEXT);
 ```
 
 ## records.verification_details

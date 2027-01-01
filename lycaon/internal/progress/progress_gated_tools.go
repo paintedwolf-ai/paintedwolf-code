@@ -104,19 +104,3 @@ func IsProgressGatedTool(name string) bool {
 func GatedWithoutPlan(tools []string) bool {
 	return slices.ContainsFunc(tools, IsProgressGatedTool) && !slices.Contains(tools, toolcontract.ToolCommand)
 }
-
-// UngatedLifecycleTools lists the offered lifecycle tools that are not
-// progress-gated.
-func UngatedLifecycleTools(offered map[string]bool) []string {
-	return ungatedLifecycleTools(offered, IsProgressGatedTool)
-}
-
-func ungatedLifecycleTools(offered map[string]bool, gated func(string) bool) []string {
-	var out []string
-	for _, tool := range toolcontract.ClassMembers(toolcontract.ClassWorkerLifecycle) {
-		if offered[tool] && !gated(tool) {
-			out = append(out, tool)
-		}
-	}
-	return out
-}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/credentialstore"
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 const staticCredentialsContext = "mcp static credentials"
@@ -241,7 +242,7 @@ func migrateAndHydrateUserOverlay(
 					return nil, fmt.Errorf("restore uncommitted mcp.yaml overlay: %w", err)
 				}
 			}
-			if err := writeOrRemoveUserMCPConfig(globalPath, *user); err != nil {
+			if err := writeOrRemoveUserMCPConfig(fseffect.PathLocation(globalPath), *user); err != nil {
 				return nil, fmt.Errorf("restore uncommitted mcp.yaml overlay: %w", err)
 			}
 			if recoveryHook != nil {
@@ -294,7 +295,7 @@ func migrateAndHydrateUserOverlay(
 				scrubbed.Providers[i] = ov
 			}
 		}
-		if err := saveUserMCPConfig(globalPath, scrubbed); err != nil {
+		if err := saveUserMCPConfig(fseffect.PathLocation(globalPath), scrubbed); err != nil {
 			return nil, fmt.Errorf("scrub migrated mcp.yaml credentials: %w", err)
 		}
 		user = &scrubbed

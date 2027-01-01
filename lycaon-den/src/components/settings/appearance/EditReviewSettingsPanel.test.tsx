@@ -1,5 +1,5 @@
 import { createSignal, flush } from "solid-js";
-import { fireEvent, render, screen } from "@solidjs/testing-library";
+import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import { createSettingsStore } from "../../../store/settings-store.ts";
 import { assertNamedControl } from "../../../test/controls.ts";
@@ -17,6 +17,8 @@ describe("edit review drafts", () => {
       review_paths: [{ path: "src/**", tool: "" }],
       owned_review_paths: [{ path: "src/**", tool: "" }],
       inherited_review_paths: [],
+      skips: [],
+      revision: "rev-1",
       merged_from: [],
     };
     store.actions.setReview(review, undefined);
@@ -39,7 +41,9 @@ describe("edit review drafts", () => {
       scope: "global" as const,
       review_paths: [{ path: "**", reason: "Every edit asks for review" }],
       owned_review_paths: [],
-      inherited_review_paths: [{ path: "**", reason: "Every edit asks for review" }],
+      inherited_review_paths: [{ rule: { path: "**", reason: "Every edit asks for review" }, origin: "bundled" as const }],
+      skips: [],
+      revision: "rev-broken",
       merged_from: ["bundled"],
       rejected: [{ code: "project_unreadable", detail: ".paintedwolf/review.yaml: unknown field reson" }],
     }, undefined);
@@ -60,6 +64,8 @@ describe("edit review drafts", () => {
       review_paths: [{ path: "src/**", reason: "Local rule" }],
       owned_review_paths: [{ path: "src/**", reason: "Local rule" }],
       inherited_review_paths: [],
+      skips: [],
+      revision: "rev-broken",
       merged_from: ["global"],
       rejected: [{ code: "project_unreadable", detail: ".paintedwolf/review.yaml: unknown field reson" }],
     }, undefined);
@@ -80,6 +86,7 @@ describe("edit review drafts", () => {
         review_paths: [{ path: "src/**", tool: "" }],
         owned_review_paths: [{ path: "src/**", tool: "" }],
         inherited_review_paths: [],
+        skips: [],
         merged_from: [],
       };
       store.actions.setReview(baseReview, undefined);
@@ -163,6 +170,7 @@ describe("edit review drafts", () => {
         review_paths: [{ path: "a/**", tool: "" }],
         owned_review_paths: [{ path: "a/**", tool: "" }],
         inherited_review_paths: [],
+        skips: [],
         merged_from: [],
       };
       const reviewB = {
@@ -171,6 +179,7 @@ describe("edit review drafts", () => {
         review_paths: [{ path: "b/**", tool: "" }],
         owned_review_paths: [{ path: "b/**", tool: "" }],
         inherited_review_paths: [],
+        skips: [],
         merged_from: [],
       };
       const store = createSettingsStore();
@@ -274,6 +283,137 @@ describe("edit review drafts", () => {
     expect(f.path()).toBe("a/**");
     f.view.unmount();
   });
+
+  it("saves only the project's own rules beside the ones it inherits", async () => {
+    const store = createSettingsStore();
+    const project = wireProject("/fixture", "project");
+    const projects = mockProjectsStore([project]);
+    const review = {
+      scope: "project" as const,
+      review_paths: [{ path: "bundled/**" }, { path: "global/**" }, { path: "own/**" }],
+      owned_review_paths: [{ path: "own/**" }],
+      inherited_review_paths: [
+        { rule: { path: "bundled/**" }, origin: "bundled" as const },
+        { rule: { path: "global/**" }, origin: "global" as const, file: "/config/review.yaml" },
+      ],
+      skips: [{ id: "skip-1", path: "own/a.go" }],
+      revision: "rev-1",
+      merged_from: ["bundled", "global", "project"],
+    };
+    store.actions.setReview(review, project.id);
+    const updateReviewSettings = vi.fn().mockResolvedValue({ ...review, revision: "rev-2" });
+    const deleteReviewSkip = vi.fn().mockResolvedValue(undefined);
+    const getReviewSettings = vi.fn().mockResolvedValue({ ...review, skips: [] });
+    const view = render(() => <EditReviewSettingsPanel alwaysProjectScope projectId={project.id}
+      client={{ updateReviewSettings, deleteReviewSkip, getReviewSettings } as never}
+      settingsStore={store} appStore={createAppStore()} projects={projects} />);
+    const inheritedSection = screen.getByTestId("edit-review-inherited");
+    expect(inheritedSection.textContent).toContain("bundled/**");
+    expect(inheritedSection.textContent).toContain("global/**");
+    expect(inheritedSection.textContent).toContain("Built in");
+    expect(inheritedSection.textContent).toContain("All projects");
+    const own = screen.getByTestId("edit-review-path-0");
+    fireEvent.input(own, { target: { value: "own/src/**" } });
+    fireEvent.blur(own);
+    await waitFor(() => expect(updateReviewSettings).toHaveBeenCalled());
+    expect(updateReviewSettings.mock.calls[0]?.[0].review_paths.map((rule: { path: string }) => rule.path)).toEqual(["own/src/**"]);
+
+    fireEvent.click(within(screen.getByTestId("edit-review-skips")).getByRole("button"));
+    await waitFor(() => expect(screen.queryByTestId("edit-review-skips")).toBeNull());
+    expect(deleteReviewSkip).toHaveBeenCalledExactlyOnceWith("skip-1", project.id);
+    view.unmount();
+  });
+});
+
+describe("removing project review exceptions", () => {
+  function setup() {
+    const first = wireProject("/one", "first");
+    const second = wireProject("/two", "second");
+    const projects = mockProjectsStore([first, second]);
+    const [project, setProject] = createSignal(first.id);
+    const store = createSettingsStore();
+    const review = {
+      scope: "project" as const,
+      review_paths: [],
+      owned_review_paths: [],
+      inherited_review_paths: [],
+      skips: [{ id: "a", path: "a.go" }, { id: "b", path: "b.go" }],
+      revision: "old",
+      merged_from: ["project"],
+    };
+    store.actions.setReview(review, first.id);
+    const replies = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
+    const client = {
+      deleteReviewSkip: (id: string) => new Promise<void>((resolve, reject) => {
+        replies.set(id, { resolve, reject });
+      }),
+      getReviewSettings: async () => ({ ...review, skips: [] }),
+    };
+    const view = render(() => <EditReviewSettingsPanel alwaysProjectScope projectId={project()}
+      client={client as never} settingsStore={store} appStore={createAppStore()} projects={projects} />);
+    flush();
+    const buttons = within(screen.getByTestId("edit-review-skips")).getAllByRole("button");
+    for (const button of buttons) fireEvent.click(button);
+    expect([...replies.keys()]).toEqual(["a", "b"]);
+    return { store, review, first, second, replies, view, switchProject: () => setProject(second.id) };
+  }
+
+  it("keeps a confirmed removal when an earlier settings save returns", async () => {
+    const project = wireProject("/fixture", "project");
+    const projects = mockProjectsStore([project]);
+    const store = createSettingsStore();
+    const review = {
+      scope: "project" as const, revision: "start",
+      review_paths: [{ path: "old/**" }], owned_review_paths: [{ path: "old/**" }],
+      inherited_review_paths: [], merged_from: ["project"], skips: [{ id: "a", path: "a.go" }],
+    };
+    store.actions.setReview(review, project.id);
+    let reply!: (response: typeof review) => void;
+    const updateReviewSettings = vi.fn(() => new Promise<typeof review>((resolve) => { reply = resolve; }));
+    const client = { updateReviewSettings, deleteReviewSkip: async () => undefined };
+    const view = render(() => <EditReviewSettingsPanel alwaysProjectScope projectId={project.id}
+      client={client as never} settingsStore={store} appStore={createAppStore()} projects={projects} />);
+    const input = screen.getByTestId("edit-review-path-0");
+    fireEvent.input(input, { target: { value: "new/**" } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(updateReviewSettings).toHaveBeenCalled());
+    fireEvent.click(within(screen.getByTestId("edit-review-skips")).getByRole("button"));
+    await waitFor(() => expect(store.state.review?.skips).toEqual([]));
+    reply({ ...review, revision: "saved", owned_review_paths: [{ path: "new/**" }],
+      review_paths: [{ path: "new/**" }], skips: [...review.skips, { id: "b", path: "b.go" }] });
+    await waitFor(() => expect(store.state.review?.revision).toBe("saved"));
+    expect(store.state.review?.skips).toEqual([{ id: "b", path: "b.go" }]);
+    view.unmount();
+  });
+
+  it("removes only each confirmed file from the current revision, even in reverse order", async () => {
+    const { store, review, first, replies, view } = setup();
+    store.actions.setReview({ ...review, revision: "edited", owned_review_paths: [{ path: "new/**" }] }, first.id);
+    replies.get("b")!.resolve();
+    await waitFor(() => expect(store.state.review?.skips).toEqual([review.skips[0]]));
+    replies.get("a")!.resolve();
+    await waitFor(() => expect(screen.queryByTestId("edit-review-skips")).toBeNull());
+    expect(store.state.review?.revision).toBe("edited");
+    expect(store.state.review?.owned_review_paths).toEqual([{ path: "new/**" }]);
+    view.unmount();
+  });
+
+  it.each(["switch", "unmount"])("ignores both a success and an error after %s", async (event) => {
+    const { store, review, first, second, replies, view, switchProject } = setup();
+    if (event === "switch") switchProject();
+    else view.unmount();
+    const next = { ...review, revision: "next" };
+    store.actions.setReview(next, event === "switch" ? second.id : first.id);
+    flush();
+    replies.get("b")!.resolve();
+    replies.get("a")!.reject(new Error("old project"));
+    await Promise.resolve();
+    await Promise.resolve();
+    flush();
+    expect(store.state.review).toEqual(next);
+    expect(store.state.error).toBeUndefined();
+    if (event === "switch") view.unmount();
+  });
 });
 
 function reviewOf(path: string, revision: string): ReviewSettingsResponse {
@@ -283,6 +423,7 @@ function reviewOf(path: string, revision: string): ReviewSettingsResponse {
     review_paths: [{ path, tool: "" }],
     owned_review_paths: [{ path, tool: "" }],
     inherited_review_paths: [],
+    skips: [],
     merged_from: [],
   };
 }

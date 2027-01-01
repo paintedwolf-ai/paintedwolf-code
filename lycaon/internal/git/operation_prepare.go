@@ -22,6 +22,7 @@ type preparedOperation struct {
 	result        OperationResult
 	files         []RestoreFile
 	written       []string
+	removeScratch func()
 	inputs        map[string]RestoreContent
 	status        string
 	copied        int64
@@ -39,7 +40,7 @@ func recordOperationVisits(ctx context.Context, count int) {
 	}
 }
 
-func (p *preparedOperation) close() { _ = os.RemoveAll(p.scratch) }
+func (p *preparedOperation) close() { p.removeScratch() }
 
 func prepareOperation(ctx context.Context, repo gitrepo.Repo, plan operationPlan) (*preparedOperation, error) {
 	p := &preparedOperation{operationPlan: plan, inputs: map[string]RestoreContent{}, nestedHeads: map[string]string{}}
@@ -69,11 +70,16 @@ func prepareOperation(ctx context.Context, repo gitrepo.Repo, plan operationPlan
 		p.status = string(raw)
 	}
 	recordOperationVisits(ctx, strings.Count(p.status, "\x00"))
-	p.scratch, err = gitexec.MakeScratch(ctx, "git-operation-*")
+	p.scratch, p.removeScratch, err = gitexec.MakeScratch(ctx, "git-operation-*")
 	if err != nil {
 		return nil, err
 	}
-	if err = p.rehearse(gitstate.Rehearse(ctx), repo); err != nil {
+	rehearsing, err := gitexec.InCopy(ctx, p.scratch)
+	if err != nil {
+		p.close()
+		return nil, err
+	}
+	if err = p.rehearse(gitstate.Rehearse(rehearsing), repo); err != nil {
 		var precondition *OperationError
 		if errors.As(err, &precondition) {
 			p.close()

@@ -518,7 +518,7 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 
 	// Negative witness across distinct tool selectors so every tool.rejected rule records #when == false.
 	negCell := cells[0]
-	negTools := map[string]bool{"recall": true, "command": true}
+	negTools := map[string]bool{"command": true}
 	for _, r := range h.Rules.All() {
 		if r != nil && r.Anchor == oar.AnchorToolRejected {
 			for _, t := range r.Tools() {
@@ -611,7 +611,7 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 // depends on the reader, so no fixed occurrence sample can carry it.
 func (h *Harness) observeCitedRecordVerdict(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
 	for idx, cell := range cells {
-		if !slices.Contains(cell.Auth.Offered, toolcontract.ToolSubmitVerdict) && !cell.IsBoundary {
+		if !slices.Contains(cell.Auth.Offered, toolcontract.ToolCommand) && !cell.IsBoundary {
 			continue
 		}
 		sessID := fmt.Sprintf("verdict-cited-%d", idx)
@@ -620,7 +620,7 @@ func (h *Harness) observeCitedRecordVerdict(ctx context.Context, cells []AuthCel
 		data["ungrounded_sample"] = []string{uncreditedHandle}
 		_ = h.takeAdvisories()
 		h.resetExercisedEdges()
-		err := RejectObservation(cell.Context(ctx, sessID), h.BlockPlane, toolcontract.ToolSubmitVerdict, cell.ProfileID, sessID, nil,
+		err := RejectObservation(cell.Context(ctx, sessID), h.BlockPlane, toolcontract.ToolCommand, cell.ProfileID, sessID, nil,
 			&toolrejection.ToolReject{Code: policycode.SubmitVerdictCitationUngrounded, Data: data})
 		h.EvalCount++
 		if ref, ok := guidance.RefusalFromError(err); ok && ref != nil {
@@ -634,7 +634,7 @@ func (h *Harness) observeCitedRecordVerdict(ctx context.Context, cells []AuthCel
 // the real audit and the same frozen request for all points in the sequence.
 func (h *Harness) observeFindingBreaker(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) error {
 	for _, cell := range cells {
-		if cell.Role != RecipientWorker || !slices.Contains(cell.Auth.Offered, "record_finding") || !slices.Contains(cell.Auth.Offered, "recall") {
+		if cell.Role != RecipientWorker || !slices.Contains(cell.Auth.Offered, "command") {
 			continue
 		}
 		service := toolhost.GroundingService{
@@ -655,7 +655,7 @@ func (h *Harness) observeFindingBreaker(ctx context.Context, cells []AuthCell, e
 				return fmt.Errorf("finding audit attempt %d: expected tool rejection, got %w", attempt, auditErr)
 			}
 			h.resetExercisedEdges()
-			err := RejectObservation(cctx, h.BlockPlane, "record_finding", cell.ProfileID, session, map[string]any{"ref": "grep#99"}, tr)
+			err := RejectObservation(cctx, h.BlockPlane, "command", cell.ProfileID, session, map[string]any{"ref": "grep#99"}, tr)
 			h.EvalCount++
 			ref, ok := guidance.RefusalFromError(err)
 			if !ok || ref == nil {

@@ -199,7 +199,7 @@ func TestAskModeWithholdsCommandUtilities(t *testing.T) {
 		narrowedProfiles[i].CommandEffects &= roEffects
 	}
 
-	plan := toolsurface.Compile([]string{"recall", "source_history"}, nil)
+	plan := toolsurface.Compile([]string{"skills_read"}, nil)
 	reader, rErr := prompts.NewReader(prompts.HostFacts{
 		SessionMode: string(api.SessionModeAsk),
 		Profiles:    narrowedProfiles,
@@ -210,7 +210,7 @@ func TestAskModeWithholdsCommandUtilities(t *testing.T) {
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "observe_investigate",
 		Plan:      plan,
-		Offered:   []string{"recall", "source_history"},
+		Offered:   []string{"skills_read"},
 	})
 	contractcheck.FailErr(t, "ask reader", rErr)
 	evalCtx := toolvocabtest.ClaimEvaluationContext{
@@ -223,7 +223,7 @@ func TestAskModeWithholdsCommandUtilities(t *testing.T) {
 	}
 	if got := toolvocabtest.EvaluateClaimBlock(evalCtx, toolvocabtest.ClaimBlock{
 		Label: "ask-valid", Subject: toolvocabtest.SubjectSelfNow(),
-		Text: "Use `source_history` to inspect recorded changes.",
+		Text: "Use `skills_read` to open a skill.",
 	}); len(got) > 0 {
 		t.Fatalf("unexpected Ask violations: %+v", got)
 	}

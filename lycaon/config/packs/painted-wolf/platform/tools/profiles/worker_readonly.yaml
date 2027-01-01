@@ -9,12 +9,8 @@ record_write_operations:
 tools:
   command: sticky
   python: sticky
-  recall: sticky
   view_image: sticky
   view_video: sticky
-  pack_board: sticky
-  read_review: sticky
-  source_history: sticky
 deny_tools:
   - secret_*
   - write
@@ -26,5 +22,3 @@ deny_tools:
   - git_checkout
   - git_merge
   - git_stash
-  - plan_from_blueprint
-  - state_*

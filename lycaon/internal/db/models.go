@@ -410,6 +410,14 @@ type ContentBlobReclaimQueue struct {
 	Sha256    string `json:"sha256"`
 }
 
+type ContentReviewSkips struct {
+	ID        string         `json:"id"`
+	ProjectID string         `json:"project_id"`
+	RootID    sql.NullString `json:"root_id"`
+	Path      string         `json:"path"`
+	EndsAt    sql.NullString `json:"ends_at"`
+}
+
 type CoordinatorCompletionCues struct {
 	SessionID          string `json:"session_id"`
 	IntentID           string `json:"intent_id"`
@@ -1712,6 +1720,20 @@ type ScanPassRootProofs struct {
 	Withheld          int64  `json:"withheld"`
 	ProofDigest       string `json:"proof_digest"`
 	RecordedAt        string `json:"recorded_at"`
+}
+
+type ScanRequests struct {
+	ID             string         `json:"id"`
+	SessionID      string         `json:"session_id"`
+	CategoriesJson string         `json:"categories_json"`
+	PathsJson      sql.NullString `json:"paths_json"`
+	StartJson      string         `json:"start_json"`
+	State          string         `json:"state"`
+	PassID         string         `json:"pass_id"`
+	ScanIdsJson    string         `json:"scan_ids_json"`
+	SelectionFault string         `json:"selection_fault"`
+	Error          string         `json:"error"`
+	CreatedAt      string         `json:"created_at"`
 }
 
 type ScanRunFacts struct {

@@ -60,13 +60,17 @@ type programOwnerTools struct {
 	spills   func(textutil.SpillStorage) textutil.SpillStorage
 	startSSH func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
 	clock    commandprogram.Clock
+	// owed is what a session has not been shown; nil settles nothing by a read.
+	owed OwedEnds
 }
 
 func directProgramOutputAdmission(current *tools.ToolContext) tools.CommandOutputAdmission {
-	return tools.CommandOutputAdmission{Begin: func(context.Context, commandprogram.OutputDestination, tools.CommandOutputTarget) (tools.CommandOutputWrite, error) {
+	return tools.CommandOutputAdmission{Begin: func(_ context.Context, _ commandprogram.OutputDestination, target tools.CommandOutputTarget) (tools.CommandOutputWrite, error) {
 		return tools.CommandOutputWrite{
 			Publish: func(ctx context.Context, apply func(context.Context, tools.ToolContext) (commandprogram.OutputPublished, error)) (commandprogram.OutputPublished, error) {
-				return apply(ctx, *current)
+				tc := *current
+				tc.Files.ApprovedFileAccess = target.Approved
+				return apply(ctx, tc)
 			},
 			Abandon: func(context.Context, error) error { return nil },
 		}, nil
@@ -190,6 +194,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		mutationProgram.Revisions.Memory = memory
 		mutationProgram.Admission = admission
 		mutationProgram.ManagedTemps = mutation.NewManagedTempTracker()
+		mutationProgram.ReviewRead = t.reviewShellRead()
 		textProgram.Revisions.Memory = memory
 		literalOwners, searchOwners, queryOwners, mutationOwners, textOwners := literalProgram, &searchProgram, &queryProgram, &mutationProgram, &textProgram
 		program := mutation.Program{Paths: paths}
@@ -238,7 +243,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			},
 		}
 		// Every sqlite3 of one command shares it: what one read, none may save.
-		owners.Natives[database] = databaseOperation(t.boundary, t.catalog, memory, paths, shell.NewCopyState(), records)
+		owners.Natives[database] = databaseOperation(t.boundary, t.catalog, memory, paths, shell.NewCopyState(), records, t.owed)
 		for _, name := range pathsText {
 			owners.Natives[name] = command.NativeOperation{Tool: name, WritesReference: func(ctx context.Context, _ commandprogram.BoundArgv, argv commandprogram.Fields) bool {
 				return textOwners.WritesReference(ctx, memory, argv)
@@ -376,12 +381,12 @@ func (t programOwnerTools) gitOperation() (func(*mutation.Owners) command.Native
 }
 
 // reviewShellRead asks about a place that the shell looks at before a command
-// runs.
+// runs. The program's later commands read what a yes opens.
 func (t programOwnerTools) reviewShellRead() projectpaths.ReadReview {
 	if t.reviewRead == nil {
 		return nil
 	}
 	return func(ctx context.Context, tc tools.ToolContext, path string) (tools.ToolContext, error) {
-		return t.reviewRead(ctx, tc, "ls", path)
+		return t.reviewRead(ctx, tc, tools.RedirectRead{Operator: "ls", Path: path, Closed: true, ForProgram: true})
 	}
 }

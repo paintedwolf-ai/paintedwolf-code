@@ -6,9 +6,10 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -50,9 +51,9 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		{"command", policycode.DecisionChanged},
 		{"worker_cancel", policycode.WorkerCancelTerminal},
 		{"task", policycode.WorkerTypeUnavailable},
-		{"promote_overlay", policycode.OverlayPromoteNotFound},
+		{"command", policycode.OverlayPromoteNotFound},
 		{"read", policycode.ProjectHasNoRoots},
-		{"workflow_transition", policycode.WorkflowTransitionInactive},
+		{"command", policycode.WorkflowTransitionInactive},
 		{"read", policycode.ReadArgsConflict},
 		{"capture_page", policycode.CaptureActionsBounds},
 		{"page_act", policycode.CaptureActionsBounds},

@@ -10,12 +10,7 @@ record_write_operations:
 tools:
   command: sticky
   python: sticky
-  recall: sticky
   restore_version: sticky
-  scan_query: sticky
-  scan_list: sticky
-  pack_board: sticky
-  read_review: sticky
   skills_read: sticky
   secret_generate: sticky
   secret_list: sticky
@@ -35,8 +30,6 @@ deny_tools:
   - render_view
   - capture_page
   - measure_page
-  - plan_from_blueprint
-  - state_*
   - git_commit
   - git_restore
   - git_checkout

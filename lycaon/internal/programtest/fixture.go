@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -79,7 +80,7 @@ type Fixture struct {
 	Dir         string
 	ScratchDir  string
 	OutputDir   string
-	progress    progress.Store
+	progress    *progresstest.Store
 	Background  *bgprocess.Registry
 	Boundary    *sandbox.Boundary
 	Context     func(string, *tools.ToolContext)
@@ -195,10 +196,10 @@ func New(t testing.TB, options Options) *Fixture {
 	}
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "fixture", Tools: profileTools, CommandEffects: effects}})
 	executor := toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(boundary), registry, "fixture")
-	owner := progress.NewSQLStore(database)
-	_, err = owner.Apply(context.Background(), session, progress.Mutation{
-		Replace: []progress.RowSpec{{Label: "Run the fixture program", State: progress.ProgressStatePending}},
-	}, progress.ApplyOptions{})
+	owner := progresstest.Over(database, progress.NewSQLStore(database))
+	_, err = owner.Apply(context.Background(), session, progresstest.Edit{
+		Replace: []progresstest.Item{{Label: "Run the fixture program", State: progress.ProgressStatePending}},
+	}, progresstest.Turn{})
 	testutil.FailErr(t, "set actual progress", err)
 	var f *Fixture
 	background := options.Background
@@ -275,11 +276,11 @@ func (f *Fixture) ClearProgress() error {
 }
 
 // ReplaceProgress replaces session progress rows observed by reached command writes.
-func (f *Fixture) ReplaceProgress(rows ...progress.RowSpec) error {
+func (f *Fixture) ReplaceProgress(rows ...progresstest.Item) error {
 	if len(rows) == 0 {
 		return f.ClearProgress()
 	}
-	_, err := f.progress.Apply(context.Background(), f.Session, progress.Mutation{Replace: rows}, progress.ApplyOptions{})
+	_, err := f.progress.Apply(context.Background(), f.Session, progresstest.Edit{Replace: rows}, progresstest.Turn{})
 	return err
 }
 
@@ -292,7 +293,7 @@ func (f *Fixture) Progress(t testing.TB, ctx context.Context) string {
 }
 
 // ProgressStore returns the fixture's backing progress store.
-func (f *Fixture) ProgressStore() progress.Store { return f.progress }
+func (f *Fixture) ProgressStore() *progresstest.Store { return f.progress }
 
 // Call opens a real model receipt for one command call and runs the entry.
 func (f *Fixture) Call(t testing.TB, ctx context.Context, source string) (string, error) {

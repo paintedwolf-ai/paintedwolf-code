@@ -96,27 +96,6 @@ func TestAnchorResidueSummarizeUnderWireCeiling(t *testing.T) {
 	}
 }
 
-func TestScanSpillPointer(t *testing.T) {
-	b := evidence.ActiveBinding()
-	if got := b.TranscriptDietForTool("scan_pack"); got != evidence.TranscriptDietSpillPointer {
-		t.Fatalf("scan_pack diet = %q want spill_pointer", got)
-	}
-	msgs := []compaction.ContextMessage{
-		{Role: string(api.MessageRoleUser), Content: "go"},
-		{Role: string(api.MessageRoleAssistant), Content: "scan"},
-		{Role: string(api.MessageRoleTool), ToolName: "scan_pack", Content: strings.Repeat("y", 9000)},
-		{Role: string(api.MessageRoleAssistant), Content: "next"},
-	}
-	class := compaction.ClassifyMessageDiet(compaction.ClassifyMessageDietInput{
-		Index:    2,
-		Messages: msgs,
-		Binding:  b,
-	})
-	if class.Strategy != evidence.TranscriptDietSpillPointer {
-		t.Fatalf("strategy = %q want spill_pointer", class.Strategy)
-	}
-}
-
 func TestWorkerChildEligibleForDiet(t *testing.T) {
 	aged := strings.Repeat("z", 9000)
 	msgs := []compaction.ContextMessage{

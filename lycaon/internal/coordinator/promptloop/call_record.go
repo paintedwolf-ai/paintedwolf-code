@@ -75,6 +75,7 @@ func toolCapturesFrom(tc tools.ToolContext) toolCaptures {
 		programRefusal:           out.ProgramRefusal,
 		programProgressPublished: out.ProgramProgressPublished(),
 		planItemCompleted:        out.PlanItemCompleted(),
+		operations:               out.Operations(),
 		sourceContext:            out.SourceContext,
 		overlayPromotion:         out.OverlayPromotion,
 		ownerRef:                 out.OwnerRef,
@@ -89,11 +90,10 @@ func toolCapturesFrom(tc tools.ToolContext) toolCaptures {
 		commandStarted:           out.Command.Started,
 		sourceRun:                out.SourceRun,
 		cardFacts:                slices.Clone(out.CardFacts),
-		operations:               out.Operations(),
 		workerReport:             out.WorkerReport,
 		completion:               out.Completion,
 		turnEffect:               out.TurnEffect,
-		recordNotices:            guidance.RenderRecordOutcomeNotices(out.Facts.RecordOutcomeNotices),
+		recordNotices:            append(guidance.RenderRowWrites(out.Facts.RowWrites), guidance.RenderRecordOutcomeNotices(out.Facts.RecordOutcomeNotices)...),
 	}
 	if unknown := guidance.RenderRecordOutcomeUnknown(out.Facts); unknown != "" {
 		record.recordNotices = append(record.recordNotices, unknown)

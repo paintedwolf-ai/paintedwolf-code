@@ -3,6 +3,7 @@ package gitcmd
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
@@ -333,4 +335,35 @@ func TestGitRunsOverADraftItCannotSave(t *testing.T) {
 func (h *harness) lookup(name string) (string, bool) {
 	raw, err := os.ReadFile(filepath.Join(h.root, filepath.FromSlash(name)))
 	return string(raw), err == nil
+}
+
+// heldNames holds every file with one of the names.
+type heldNames struct {
+	sandbox.LeftOutFiles
+	names []string
+}
+
+func (h heldNames) Holds(path string) bool { return slices.Contains(h.names, filepath.Base(path)) }
+func (h heldNames) Leave(path string) bool { return h.Holds(path) }
+
+func TestAHeldNameIsReadAsGitListsIt(t *testing.T) {
+	t.Parallel()
+	h := newHistoryHarness(t)
+	const odd = "\nheld"
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(h.root, odd), []byte("canary\n"), 0o600))
+	h.git("add", "-A")
+	h.git("commit", "-m", "odd name")
+	r := leavingRead{p: Prepared{command: &command{}}, dir: h.root, root: h.root, files: heldNames{names: []string{odd}}}
+	for _, args := range [][]string{{"ls-files"}, {"log", "-1"}, {"show", "HEAD"}, {"diff", "HEAD~1", "HEAD"}} {
+		excluded, diagnostics, status, err := r.excluded(t.Context(), nameListings[args[0]].of(args))
+		if err != nil || status != 0 {
+			t.Fatalf("list %v: status %d, %s, %v", args, status, diagnostics, err)
+		}
+		if want := []string{":(top,exclude,literal)" + odd}; !slices.Equal(excluded, want) {
+			t.Errorf("%v leaves out %q, want %q", args, excluded, want)
+		}
+	}
+	if lines, err := r.treeLines(t.Context(), []string{"ls-tree", "--name-only", "-z", "absent"}, []string{h.root}, r.files, io.Discard); err == nil {
+		t.Errorf("a tree that cannot be listed is read as %+v", lines)
+	}
 }

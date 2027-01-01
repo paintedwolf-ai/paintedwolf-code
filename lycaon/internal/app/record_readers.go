@@ -201,6 +201,9 @@ func (r recordReaders) bindSource(_ context.Context, tctx tools.ToolContext, roo
 		return
 	}
 	root := tctx.Source.Roots[i]
+	readers.FileTextShown = func(ctx context.Context, file recordrelations.FileText) error {
+		return tctx.ObserveRootFileDelivery(ctx, file.RootID, file.Path, file.Text)
+	}
 	sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
 		ProjectID:     tctx.Identity.ProjectID,
 		SessionID:     tctx.Identity.SessionID,
@@ -306,6 +309,7 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 		if r.workflows.Store != nil && r.workflows.Store.Runs != nil {
 			deps.WorkflowRuns = appWorkflowRunSource{
 				store:    r.workflows.Store.Runs,
+				verdicts: r.workflows.Store.Verdicts,
 				resolver: &resolver,
 			}
 		}

@@ -13,16 +13,17 @@ import (
 const (
 	maxCoverageSchemaDepth = 8
 	wireSchemaRefPrefix    = "#/components/schemas/"
+	verdictColumn          = "verdicts.verdict"
+	deliverySchema         = "deliveries_insert"
 )
 
-// compareCoverageToolSchemas verifies that a tool's coverage_review schema
-// agrees with OpenAPI CoverageReview, CoverageAssessment, and common input
-// fields of CitationGroundingCitedEvidence without admitting values the typed
-// Go decoders reject.
-func compareCoverageToolSchemas(toolName string, rawArgsSchema map[string]any, wireSchemas map[string]any) []string {
-	review, errs := extractCoverageReviewSchema(toolName, rawArgsSchema)
-	if len(errs) > 0 {
-		return errs
+// compareCoverageSchemas verifies that the coverage review an agent writes, in a
+// delivery or in a verdict, agrees with OpenAPI CoverageReview,
+// CoverageAssessment, and common input fields of CitationGroundingCitedEvidence
+// without admitting values the typed Go decoders reject.
+func compareCoverageSchemas(toolName string, review, wireSchemas map[string]any) []string {
+	if review == nil {
+		return []string{fmt.Sprintf("%s: schema missing coverage_review", toolName)}
 	}
 	wireReview := asMap(wireSchemas["CoverageReview"])
 	if wireReview == nil {
@@ -59,29 +60,19 @@ func compareCoverageToolSchemas(toolName string, rawArgsSchema map[string]any, w
 	return violations
 }
 
-func extractCoverageReviewSchema(toolName string, rawArgsSchema map[string]any) (map[string]any, []string) {
-	if toolName == "submit_verdict" {
-		composed, err := verdictcall.Compose(rawArgsSchema, workflowdef.ReviewLoopDef{
-			VerdictSchema: map[string]string{
-				"verdict":  "ACCEPTED|REVISE",
-				"coverage": workflowdef.VerdictCoverageType,
-			},
-		}, nil)
-		if err != nil {
-			return nil, []string{fmt.Sprintf("%s: compose verdict schema: %v", toolName, err)}
-		}
-		verdict := schemaChild(composed, "verdict")
-		review := schemaChild(verdict, "coverage")
-		if review == nil {
-			return nil, []string{fmt.Sprintf("%s: composed verdict schema missing coverage_review member", toolName)}
-		}
-		return review, nil
+// composedCoverageReview is the coverage member of a verdict as the host composes
+// it from the verdict members.
+func composedCoverageReview(members verdictcall.Catalog) (map[string]any, error) {
+	verdict, err := members.Compose(workflowdef.ReviewLoopDef{
+		VerdictSchema: map[string]string{
+			"verdict":  "ACCEPTED|REVISE",
+			"coverage": workflowdef.VerdictCoverageType,
+		},
+	}, nil)
+	if err != nil {
+		return nil, err
 	}
-	review := schemaChild(rawArgsSchema, "coverage_review")
-	if review == nil {
-		return nil, []string{fmt.Sprintf("%s: schema missing coverage_review property", toolName)}
-	}
-	return review, nil
+	return schemaChild(verdict, "coverage"), nil
 }
 
 func compareSchemaNode(

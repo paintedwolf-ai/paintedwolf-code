@@ -89,11 +89,37 @@ func ProfileReach(
 		Withheld:         relationsWithoutTool(live, frozen),
 		WriteOperations:  writes,
 		CommandScope:     scope,
+		WithoutFolder:    live.WithoutFolder || frozen != nil && frozen.WithoutFolder,
 		RootRelations:    rootRelations,
 		CommandExecution: cmdExec,
 		LoopbackProbe:    len(kinds) > 0 && loopbackProbe,
 		Topology:         topology,
 	}
+}
+
+var recordsOnlyEffects, _ = toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandNetworkEgress)
+
+// forRecordsOnly is p for a session without a folder: a command reads and writes
+// the host's records as p allows, and reaches no file, program or local endpoint.
+// The network effect stays for the tools that fetch; no records command uses it.
+func (p ToolProfile) forRecordsOnly() ToolProfile {
+	if p.CommandScope != recordrelations.CommandScopeRecords {
+		p.CommandScope, p.RootRelations, p.WithoutFolder = recordrelations.CommandScopeRecords, nil, true
+	}
+	loopback, _ := toolcontract.NewCommandTokens(toolcontract.TokenLoopbackProbe)
+	p.CommandEffects = p.CommandEffects.RestrictClasses(recordsOnlyEffects) &^ loopback
+	return p
+}
+
+// ProfilesFor is the one place where a missing folder narrows a session's profiles.
+func ProfilesFor(profiles []ToolProfile, hasFolder bool) []ToolProfile {
+	out := slices.Clone(profiles)
+	if !hasFolder {
+		for i := range out {
+			out[i] = out[i].forRecordsOnly()
+		}
+	}
+	return out
 }
 
 // relationsWithoutTool lists the relations whose required tool the live or the

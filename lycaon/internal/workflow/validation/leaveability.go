@@ -133,15 +133,15 @@ func RequiredSurfaceToolsForPhase(m workflowdef.Manifest, p workflowdef.PhaseDef
 		out = append(out, tool)
 	}
 	if workflowdef.EffectiveAdvancePolicy(m, p) == api.AdvanceWhenGateMetCoordinator {
-		add(toolcontract.ToolWorkflowAdvance)
+		add(toolcontract.ToolCommand)
 	}
 	if PhaseImpliesHITLTools(p) {
 		// A question to the user is a record that command writes.
 		add(toolcontract.ToolCommand)
 	}
-	// Review loops leave through a recorded verdict.
+	// A review phase is left with a verdict, and both are rows that a command writes.
 	if p.ReviewLoop != nil {
-		add(toolcontract.ToolSubmitVerdict)
+		add(toolcontract.ToolCommand)
 	}
 	return out
 }
@@ -167,18 +167,17 @@ func ValidateResolvedSurfaceTools(m workflowdef.Manifest, p workflowdef.PhaseDef
 		}
 		field := fmt.Sprintf("phases[%s]", p.ID)
 		switch tool {
-		case toolcontract.ToolWorkflowAdvance:
-			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_tool_for_advance_policy"),
-				field+".advance",
-				map[string]any{"phase": p.ID, "tool": tool, "surface": surfaceID}))
 		case toolcontract.ToolCommand:
-			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_hitl_tools"),
-				field+".gates",
-				map[string]any{"phase": p.ID, "tool": tool, "surface": surfaceID}))
-		case toolcontract.ToolSubmitVerdict:
-			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_review_verdict_tool"),
-				field+".review_loop",
-				map[string]any{"phase": p.ID, "tool": tool, "surface": surfaceID}))
+			facts := map[string]any{"phase": p.ID, "tool": tool, "surface": surfaceID}
+			if workflowdef.EffectiveAdvancePolicy(m, p) == api.AdvanceWhenGateMetCoordinator {
+				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_tool_for_advance_policy"), field+".advance", facts))
+			}
+			if p.ReviewLoop != nil {
+				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_review_verdict_tool"), field+".review_loop", facts))
+			}
+			if PhaseImpliesHITLTools(p) {
+				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_hitl_tools"), field+".gates", facts))
+			}
 		}
 	}
 	out = append(out, ValidateReviewSpawnRoster(m, p, surfaceID)...)

@@ -8,20 +8,12 @@ record_write_operations:
   - path_reservations.release
   - shared_findings.insert
   - notes.insert
+  - scan_requests.insert
   - decision_requests.insert
 tools:
-  recall: sticky
   restore_version: sticky
-  scan_pack: true
-  scan_list: true
-  scan_summary: true
-  scan_query: true
-  scan_compare: true
-  pack_board: sticky
-  read_review: sticky
   web_search: true
   fetch_url: true
-  source_history: sticky
   command: sticky
   python: sticky
   skills_read: sticky
@@ -43,5 +35,3 @@ tools:
   terminal_snapshot: true
   terminal_close: sticky
 deny_tools:
-  - plan_from_blueprint
-  - state_*

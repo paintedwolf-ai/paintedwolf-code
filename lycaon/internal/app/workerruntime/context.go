@@ -32,7 +32,7 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 		Transcript: deps.Workflows.Manager.Transcript, Asks: deps.Workflows.Manager.Asks,
 		Fanout: deps.Workflows.Manager.Fanout, Phases: deps.Workflows.Manager.Phases,
 		Reports: deps.Workflows.Manager.Reports, Recovery: deps.Workflows.Manager.Recovery,
-		Cleanup: deps.Workflows.Manager, Reviews: deps.Workflows.Manager.Repairs,
+		Cleanup: deps.Workflows.Manager,
 	})
 	deps.Sessions.Manager.Profiles.SetWorkflowToolAccessView(deps.Workflows.Manager.Policy)
 	deps.Sessions.Manager.Stops.SetWorkflowStop(deps.Workflows.Manager.Controls)
@@ -89,10 +89,9 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 	deps.Sessions.Manager.SetCoordinatorTurnFrameSource(&workflowruntime.CoordinatorFrames{
 		Runs: deps.Workflows.Store.Runs, Resolver: &deps.Workflows.Manager.Resolver,
 		Snapshots: deps.Workflows.Manager.Snapshots, Policy: deps.Workflows.Manager.Policy,
-		Obligations:    deps.Workflows.Manager.Obligations,
-		SessionStore:   deps.Workflows.Drafts,
-		ConfigRoot:     deps.Catalog.ModuleRoot,
-		VerdictCatalog: r.SessionVerdictCatalog,
+		Obligations:  deps.Workflows.Manager.Obligations,
+		SessionStore: deps.Workflows.Drafts,
+		ConfigRoot:   deps.Catalog.ModuleRoot,
 	})
 	if deps.Providers.Curator != nil {
 		deps.Sessions.Manager.Coordinator.Closeout.SetSynthesisCurator(deps.Providers.Curator)

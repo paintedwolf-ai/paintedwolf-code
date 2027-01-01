@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -44,19 +43,18 @@ func TestWorkflowVerdictRefusalsRetainPolicyOccurrenceAndStructuredCause(t *test
 			}
 			rule.OnFire = []oar.OnFireAction{oar.OnFireIncrementCounter}
 			ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: t.Name()})
-			out := &tools.ToolInvocationOut{}
 			details := map[string]any{
-				"reason": "invalid {{ literal }} field", "expected_call": "submit_verdict(current schema)",
+				"reason": "invalid {{ literal }} field", "expected_call": "current schema",
 				"attempt": 4, "iteration_cap": 4, "terminal_value": "DECIDED",
 				"missing_reviewers": []string{"reviewer-1"}, "uncited_reviewers": []string{"reviewer-2"},
 				"ungrounded_sample": []string{"missing#3"}, "observed_handles": []string{"observed#4"},
 			}
-			body, original := rejectSubmitVerdict(tools.ToolContext{Effects: tools.InvocationEffects{Out: out}}, policycodetest.Resolve(t, code), "review-phase", details)
+			original := refuseVerdict(&api.WorkflowRun{CurrentPhase: "review-phase"}, policycodetest.Resolve(t, code), details)
 			reject := toolrejection.AsToolReject(original)
-			if body != "" || reject == nil || reject.Code.String() != code {
-				t.Fatalf("verdict refusal: output=%q error=%v want %s", body, original, code)
+			if reject == nil || reject.Code.String() != code {
+				t.Fatalf("verdict refusal: %v want %s", original, code)
 			}
-			failure := plane.RejectObservation(ctx, "submit_verdict", "coordinator", nil, reject)
+			failure := plane.RejectObservation(ctx, "command", "coordinator", nil, reject)
 			refusal, ok := guidance.RefusalFromError(failure)
 			if !ok || refusal.Code().String() != code || toolrejection.AsToolReject(failure) != reject || !carriesRuleCopy(refusal.Copy) {
 				t.Fatalf("lost evaluated refusal or original cause: %v", failure)
@@ -67,12 +65,8 @@ func TestWorkflowVerdictRefusalsRetainPolicyOccurrenceAndStructuredCause(t *test
 			if code == policycode.SubmitVerdictInvalid.String() && !strings.Contains(refusal.Copy["cause"], "invalid {{ literal }} field") {
 				t.Fatalf("host observation was lost or reinterpreted: %+v", refusal.Copy)
 			}
-			feedback := out.Facts.FeedbackFor(policycodetest.Resolve(t, code))
-			if out.Facts.Resolution() != api.ToolResultOutcomeRejected || feedback.Subject == nil || feedback.Subject.ID != "review-phase" {
-				t.Fatalf("lost phase feedback identity: %+v", out.Facts)
-			}
-			if feedback.Details["expected_call"] != details["expected_call"] {
-				t.Fatalf("lost current schema: %+v", feedback.Details)
+			if reject.Data["phase"] != "review-phase" || reject.Data["expected_call"] != details["expected_call"] {
+				t.Fatalf("lost the phase or its schema: %+v", reject.Data)
 			}
 		})
 	}

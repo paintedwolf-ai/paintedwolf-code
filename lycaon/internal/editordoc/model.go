@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -30,6 +31,20 @@ var (
 	// after it was read, as when another file moves to its path.
 	errDocumentRemoved = errors.New("editor document was removed")
 )
+
+// RevisionConflict reports a refused revision check together with the current
+// revision observed at refusal time.
+type RevisionConflict struct {
+	DocumentID string
+	Expected   int64
+	Current    int64
+}
+
+func (e *RevisionConflict) Error() string {
+	return fmt.Sprintf("%s: document %s expected revision %d, found %d", ErrRevisionConflict, e.DocumentID, e.Expected, e.Current)
+}
+
+func (e *RevisionConflict) Unwrap() error { return ErrRevisionConflict }
 
 type Document struct {
 	ID, ProjectID, FileID, RootID, Path string

@@ -26,6 +26,8 @@ type promoteMutation struct {
 	originalMode   os.FileMode
 	target         checkpoint.Content
 	targetExists   bool
+	// authored records that the target bytes came from caller-supplied content or hunks.
+	authored bool
 	// notFile means that a side is a folder or a link, which only a checkpoint can land.
 	notFile bool
 	// noop records an observed live path that neither writes nor deletes in the project.
@@ -185,6 +187,7 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 		} else {
 			body, err = resolvedPrimaryBytes(original, originalExists, path, res)
 		}
+		plan.authored = true
 		plan.target = checkpoint.HeldContent(body)
 	default:
 		err = fmt.Errorf("unknown promote resolution action %q for %q", action, path)

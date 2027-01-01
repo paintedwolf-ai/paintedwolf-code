@@ -27,7 +27,10 @@ func settleParked(r *ProgramRuntime, ctx context.Context, run *programRun, endin
 // raisedFacts reads what the program raised so far and no result told.
 func raisedFacts(run *programRun) guidance.ToolResultFacts {
 	var facts guidance.ToolResultFacts
-	run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) { facts = out.Facts })
+	run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		run.tc.Effects.LeftOut.State(out)
+		facts = out.Facts
+	})
 	return facts
 }
 

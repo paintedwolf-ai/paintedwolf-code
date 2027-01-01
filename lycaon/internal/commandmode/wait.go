@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -88,6 +89,8 @@ func commandHolds(words []string, holds func(toolcontract.CommandSpecification, 
 	if holds(spec, fields) {
 		return true
 	}
-	child, dispatches := ChildArgv(commandprogram.CatalogBinder{}, spec, fields)
-	return dispatches && len(child) > 0 && commandHolds(child, holds, depth+1)
+	children, _ := ChildArgvs(commandprogram.CatalogBinder{}, spec, fields)
+	return slices.ContainsFunc(children, func(child []string) bool {
+		return len(child) > 0 && commandHolds(child, holds, depth+1)
+	})
 }

@@ -10,9 +10,6 @@ record_write_operations:
 tools:
   command: sticky
   python: sticky
-  recall: sticky
-  pack_board: sticky
-  read_review: sticky
   restore_version: sticky
   render_view: sticky
   skills_read: sticky
@@ -20,6 +17,4 @@ tools:
   secret_list: true
   secret_revoke: true
 deny_tools:
-  - plan_from_blueprint
-  - state_*
 write_scope: plan_write

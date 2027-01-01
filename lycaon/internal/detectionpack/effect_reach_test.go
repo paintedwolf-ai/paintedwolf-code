@@ -177,6 +177,7 @@ func TestResolveEffectReachNpm(t *testing.T) {
 	}
 	dir := t.TempDir()
 	testutil.FailErr(t, "npmrc", os.WriteFile(filepath.Join(dir, ".npmrc"), []byte("registry=http://127.0.0.1:4873\n"), 0o600))
+	testutil.FailErr(t, "package", os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"acme"}`), 0o600))
 	args = map[string]any{"command": "npm publish"}
 	if got := ResolveEffectReach("command", args, dir, []string{dir}); got != EffectReachLocal {
 		t.Fatalf("npmrc local = %q", got)

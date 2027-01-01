@@ -375,6 +375,8 @@ func compileFilesystemPlan(rules FilesystemRules) (linuxsandbox.Filesystem, erro
 		switch rule.op {
 		case opRead:
 			pc.readRule(rule)
+		case opReadData:
+			pc.closeFolders(rule)
 		case opWrite, opWriteData:
 			if rule.controlPlaneWrite {
 				for _, match := range rule.matches {
@@ -455,6 +457,17 @@ func (pc *planCompiler) readRule(rule fsRule) {
 		lift(pc.hidden, path, m.subpath != "")
 		if coveredBy(pc.hidden, path) {
 			pc.restored[path] = true
+		}
+	}
+}
+
+// closeFolders hides what the folders hold, with what stays open there restored.
+func (pc *planCompiler) closeFolders(rule fsRule) {
+	for _, m := range rule.matches {
+		pc.hidden[m.subpath] = true
+		pc.fs.Closed = append(pc.fs.Closed, m.subpath)
+		for _, open := range slices.Concat(m.except, slices.DeleteFunc(slices.Clone(m.exceptEntries), func(entry string) bool { return !opensWhole(entry) })) {
+			pc.restored[open] = true
 		}
 	}
 }

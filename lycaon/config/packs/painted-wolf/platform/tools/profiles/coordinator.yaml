@@ -20,28 +20,18 @@ record_write_operations:
   - decision_answers.insert
   - user_questions.insert
   - user_questions.insert_secret
+  - scan_requests.insert
+  - fanout_legs.insert
+  - phase_exits.insert
+  - verdicts.insert
+  - verdicts.repair
+  - workflow_compositions.insert
+  - workflow_saves.insert
+  - workflow_proposals.insert
+  - blueprint_plans.insert
 merge_reconcile_writes: true
 tools:
-  recall: sticky
-  pack_board: sticky
-  read_review: sticky
-  plan_from_blueprint: sticky
-  workflow_compose: sticky
-  workflow_compose_from_template: sticky
-  workflow_catalog_summaries: sticky
-  workflow_persist: sticky
-  workflow_advance: sticky
-  workflow_transition: sticky
-  fanout_plan: sticky
-  submit_verdict: sticky
-  state_start: sticky
-  source_history: sticky
   restore_version: true
-  scan_pack: sticky
-  scan_list: true
-  scan_summary: true
-  scan_query: true
-  scan_compare: true
   web_search: sticky
   fetch_url: sticky
   command: sticky

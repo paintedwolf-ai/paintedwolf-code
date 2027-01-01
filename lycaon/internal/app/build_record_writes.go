@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/call"
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	scanrequests "github.com/lycaon/lycaon/internal/scan/requests"
 	"github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
@@ -20,7 +22,10 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerplan"
+	"github.com/lycaon/lycaon/internal/workflow/draftrows"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 )
 
 // recordWriter is what one relation's writes run on: their service, and the
@@ -43,6 +48,10 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows, decided *wor
 		return errors.New("worker questions need the durable decision store")
 	}
 	requests := &decisions.RequestRows{Store: store}
+	runs := b.workflows.Manager
+	compositions := &draftrows.Compositions{Composer: b.workflows.Composer, Drafts: b.workflows.Drafts}
+	saves := &draftrows.Saves{Persister: b.workflows.Persister, Drafts: b.workflows.Drafts}
+	proposals := &draftrows.Proposals{Resolver: &runs.Resolver, Scaffold: runs.Blueprints.Scaffold}
 	writers := []recordWriter{
 		{relation: recordrelations.Workers, service: workers, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return worker.WorkerRowPreparer{Rows: workers, Tool: tc}
@@ -64,11 +73,29 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows, decided *wor
 		{relation: recordrelations.UserQuestions, service: &workflowinputs.QuestionRows{Asks: asks, Deliver: b.events.Outbox.Notify}, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return workflowinputs.QuestionPreparer{Asks: asks, Boundary: b.execution.Host.Boundary, Tool: tc}
 		}},
+		{relation: recordrelations.ScanRequests, service: b.scanning.Requests, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return scanrequests.Preparer{Rows: b.scanning.Requests, Tool: tc, Scope: b.scanning.ScopeOf}
+		}},
+		{relation: recordrelations.FanoutLegs, service: &runrows.Service{Fanout: runs.Fanout, Phases: runs.Phases, Verdicts: runs.Verdicts}, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return runrows.Preparer{Runs: runs.Store.Runs, Ask: tc.Source.AskMode}
+		}},
+		{relation: recordrelations.WorkflowCompositions, service: compositions, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return compositions.Preparer(tc.ActiveRootPath())
+		}},
+		{relation: recordrelations.WorkflowSaves, service: saves, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return saves.Preparer(tc.ActiveRootPath())
+		}},
+		{relation: recordrelations.WorkflowProposals, service: proposals, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return proposals.Preparer(tc.ActiveRootPath())
+		}},
+		{relation: recordrelations.BlueprintPlans, service: &workerplan.Blueprints{Plan: b.workerRuntime.Plan}, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return workerplan.BlueprintPreparer{Plan: b.workerRuntime.Plan, ProjectID: tc.Identity.ProjectID, WorkspacePath: tc.ActiveRootPath()}
+		}},
 		{relation: recordrelations.SharedFindings, service: &findings.RowService{Store: b.boards.Findings}, preparer: b.findingRowPreparer},
 	}
-	proposals := &watch.ProposalRows{Store: b.watchStore()}
-	writers = append(writers, recordWriter{relation: recordrelations.StandingWatches, service: proposals, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
-		return watch.ProposalPreparer{Rows: proposals, Tool: tc, ProjectChat: b.projectChat}
+	watchProposals := &watch.ProposalRows{Store: b.watchStore()}
+	writers = append(writers, recordWriter{relation: recordrelations.StandingWatches, service: watchProposals, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+		return watch.ProposalPreparer{Rows: watchProposals, Tool: tc, ProjectChat: b.projectChat}
 	}})
 	writes := toolexecution.RecordWrites{
 		Store:    b.sessions.Records,
@@ -77,6 +104,7 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows, decided *wor
 		Settled: func(ctx context.Context, tc tools.ToolContext, records []recordcommits.Record) error {
 			return errors.Join(b.reportDelivered(ctx, tc, records), decided.Settled(ctx, tc, records))
 		},
+		Rules:     b.sessions.Manager.Coordinator.Guards.BeforeRow,
 		Preparers: map[string]func(tools.ToolContext) recordcommits.Preparer{},
 		Minters: map[recordrelations.Name]func(context.Context, string) (int64, error){
 			recordrelations.Plan:       b.boards.Progress.MintItem,
@@ -100,20 +128,19 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows, decided *wor
 	return nil
 }
 
-// validateWorkerStart checks a start against the limits of its row before the
-// policy reads it.
-func validateWorkerStart(view *catalogview.View, args map[string]any) error {
+// validateRow checks the columns of a row against its declared schema.
+func validateRow(view *catalogview.View, schema string, relation recordrelations.Name, args map[string]any) error {
 	if view == nil {
 		return errors.New("session tool catalog unavailable")
 	}
 	if view.Unavailable != nil {
 		return view.Unavailable
 	}
-	meta, ok := view.ToolSchemas.ToolMeta("workers_insert")
+	meta, ok := view.ToolSchemas.ToolMeta(schema)
 	if !ok || !tools.SchemaRequiresValidation(meta.ArgsSchema) {
-		return errors.New("schema of a worker start unavailable")
+		return fmt.Errorf("the shape of a row of %s is unavailable", relation)
 	}
-	if reject := tools.ValidateCallArguments(string(recordrelations.Workers), args, meta.ArgsSchema, tools.ToolContext{}); reject != nil {
+	if reject := tools.ValidateCallArguments(string(relation), args, meta.ArgsSchema, tools.ToolContext{}); reject != nil {
 		return reject
 	}
 	return nil

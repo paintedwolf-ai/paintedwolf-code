@@ -5,8 +5,6 @@ native:
   meta:
     - request_tools
     - skills_read
-    - recall
-    - source_history
     - secret_generate
     - secret_list
     - secret_revoke
@@ -42,9 +40,6 @@ grant_target_scope:
 multi_root:
   path:
     - restore_version
-    - scan_pack
-    - pack_board
-    - source_history
     - view_image
     - view_video
   command:
@@ -53,29 +48,13 @@ multi_root:
     - terminal_open
   none:
     - request_tools
-    - recall
     # skills_read addresses a host resource through the selected skill.
     - skills_read
-    - workflow_transition
-    - workflow_compose
-    - workflow_compose_from_template
-    - workflow_catalog_summaries
-    - workflow_persist
-    - workflow_advance
-    - fanout_plan
-    - submit_verdict
-    - plan_from_blueprint
-    - read_review
-    - state_start
     - web_search
     - fetch_url
     - secret_generate
     - secret_list
     - secret_revoke
-    - scan_list
-    - scan_summary
-    - scan_query
-    - scan_compare
     - render_view
     - capture_page
     - measure_page
@@ -125,6 +104,16 @@ mutates_path:
   # capture_page writes only into a `download_dir` the model supplies.
   - capture_page
 
+# Which calls change files, so that the rules for file changes apply to them.
+# when_arg names the argument that says where a call puts files, for a tool that
+# otherwise only reads. Any other tool whose every call changes files
+# declares the file_change execution capability instead.
+# Codegen: ./task codegen:native-tool-contracts
+file_changes:
+  when_arg:
+    capture_page: download_dir
+    render_view: dest
+
 # Tools whose arguments resolve managed-secret references, and the outbound
 # screen that reviews the resolved execution copy. command and terminal screens
 # run in the executor over process arguments; http_request screens its own wire
@@ -142,7 +131,6 @@ secret_reference_surface:
 spawns_process:
   - command
   - terminal_open
-  - scan_pack
   - render_view
   - view_image
   - view_video
@@ -233,12 +221,6 @@ grant_identity_neutral_args:
     - terminal_capture
   python:
     - purpose
-  source_history:
-    - limit
-    - before_ordinal
-  scan_pack:
-    - completion
-    - timeout_ms
   view_image:
     - scale
     - viewport
@@ -265,7 +247,7 @@ tool_classes:
   task_dispatch: []
   # Hands planned work to workers (OAR tool_is_delegation).
   delegation:
-    - plan_from_blueprint
+  # Puts a workflow in front of the person (OAR tool_is_state).
   # The call's result is where a worker round it admits completes; its
   # agent_type argument names the worker's agent.
   starts_worker_round: []
@@ -292,21 +274,6 @@ tool_classes:
   # Changes part of a file and keeps the rest, so the file's earlier custody
   # stays.
   partial_file_change: []
-  # Settles or inspects worker results, in the order the progress procedure
-  # names them.
-  worker_lifecycle:
-    - pack_board
-  # A turn that calls one of these hands the workflow phase's exit to the
-  # human or the workflow, so the host does not nudge it to leave.
-  defers_phase_exit:
-    - workflow_advance
-    - workflow_transition
-    - submit_verdict
-  # Drills into a stored scan's results.
-  scan_drilldown:
-    - scan_list
-    - scan_summary
-    - scan_query
   # Shows a rendered page.
   page_view:
     - capture_page
@@ -319,7 +286,6 @@ tool_classes:
   # read-only filesystem and git rows, which survey by their contract.
   inline_survey:
     - command
-    - pack_board
   # Produces visual artifacts citable by artifact UUID.
   produces_visual:
     - render_view
@@ -340,10 +306,6 @@ tool_classes:
   static_page_target:
     - page_open
     - measure_page
-  # Source-bearing tools whose results project provider excerpt text.
-  source_excerpt_projection:
-    - recall
-    - source_history
 
 # Pagination arguments checked when an unpaginated survey call overflows.
 # Codegen: ./task codegen:native-tool-contracts
@@ -386,6 +348,10 @@ retired_tool_classes:
   delegate_dispatch: [starts_worker_round]
   verify: [command_surface, execution_receipt, program_execution]
 
+# Subsystem owners whose records no native tool serves.
+# Codegen: ./task codegen:record-relations
+record_owners: [blueprints, workflows]
+
 # In-process tools execute synchronously within the caller's context deadline.
 # Codegen: ./task codegen:native-tool-contracts
 bounded_in_process:
@@ -426,32 +392,19 @@ approval_reversibility:
   command: recoverable
   capture_page: recoverable
   fetch_url: recoverable
-  fanout_plan: reversible
   measure_page: recoverable
-  pack_board: reversible
   page_act: recoverable
   page_close: recoverable
   page_open: recoverable
   page_snapshot: recoverable
-  plan_from_blueprint: reversible
   python: recoverable
-  read_review: reversible
-  recall: reversible
   render_view: recoverable
   restore_version: reversible
   request_tools: reversible
   secret_generate: reversible
   secret_list: reversible
   secret_revoke: irreversible
-  scan_compare: reversible
-  scan_list: reversible
-  scan_pack: reversible
-  scan_query: reversible
-  scan_summary: reversible
-  state_start: reversible
-  submit_verdict: reversible
   skills_read: reversible
-  source_history: reversible
   terminal_close: recoverable
   terminal_open: recoverable
   terminal_read: recoverable
@@ -460,12 +413,6 @@ approval_reversibility:
   view_image: reversible
   view_video: reversible
   web_search: recoverable
-  workflow_advance: reversible
-  workflow_catalog_summaries: reversible
-  workflow_compose: reversible
-  workflow_compose_from_template: reversible
-  workflow_persist: reversible
-  workflow_transition: reversible
 
 # Subsystem owners whose acts are record rows, not tools.
 row_owners: [worker_merge, workers]
@@ -474,33 +421,20 @@ row_owners: [worker_merge, workers]
 owner:
   command: processes
   capture_page: browser
-  fanout_plan: blueprints
   fetch_url: web_research
   measure_page: browser
-  pack_board: board
   page_act: browser
   page_close: browser
   page_open: browser
   page_snapshot: browser
-  plan_from_blueprint: blueprints
   python: processes
-  read_review: board
-  recall: sessions
   render_view: visual
   restore_version: filesystem
   request_tools: tool_surface
   secret_generate: secrets
   secret_list: secrets
   secret_revoke: secrets
-  scan_compare: scans
-  scan_list: scans
-  scan_pack: scans
-  scan_query: scans
-  scan_summary: scans
   skills_read: skills
-  source_history: source_ledger
-  state_start: workflow_state
-  submit_verdict: workflow_verdicts
   terminal_close: terminals
   terminal_open: terminals
   terminal_read: terminals
@@ -509,44 +443,25 @@ owner:
   view_image: visual
   view_video: visual
   web_search: web_research
-  workflow_advance: workflows
-  workflow_catalog_summaries: workflows
-  workflow_compose: workflows
-  workflow_compose_from_template: workflows
-  workflow_persist: workflows
-  workflow_transition: workflows
 
 # Sibling execution policy for each tool.
 batch_policy:
   command: serial
   capture_page: serial
   fetch_url: shared
-  fanout_plan: serial
   measure_page: serial
-  pack_board: serial
   page_act: serial
   page_close: serial
   page_open: serial
   page_snapshot: serial
-  plan_from_blueprint: serial
   python: serial
-  read_review: shared
-  recall: shared
   render_view: serial
   restore_version: serial
   request_tools: serial
   secret_generate: serial
   secret_list: shared
   secret_revoke: serial
-  scan_compare: shared
-  scan_list: shared
-  scan_pack: serial
-  scan_query: shared
-  scan_summary: shared
-  state_start: serial
-  submit_verdict: serial
   skills_read: shared
-  source_history: shared
   terminal_close: serial
   terminal_open: serial
   terminal_read: serial
@@ -555,12 +470,6 @@ batch_policy:
   view_image: shared
   view_video: shared
   web_search: shared
-  workflow_advance: serial
-  workflow_catalog_summaries: shared
-  workflow_compose: serial
-  workflow_compose_from_template: serial
-  workflow_persist: serial
-  workflow_transition: serial
 
 # Per-tool caps for concurrent batches. The host cap remains the ceiling.
 batch_concurrency_limit:
@@ -572,32 +481,19 @@ lifecycle:
   command: effect_attempt
   capture_page: effect_attempt
   fetch_url: effect_attempt
-  fanout_plan: db_transaction
   measure_page: effect_attempt
-  pack_board: read_only
   page_act: effect_attempt
   page_close: ephemeral_control
   page_open: effect_attempt
   page_snapshot: effect_attempt
-  plan_from_blueprint: db_transaction
   python: effect_attempt
-  read_review: read_only
-  recall: read_only
   render_view: effect_attempt
   restore_version: effect_attempt
   request_tools: ephemeral_control
   secret_generate: db_transaction
   secret_list: read_only
   secret_revoke: db_transaction
-  scan_compare: read_only
-  scan_list: read_only
-  scan_pack: durable_job
-  scan_query: read_only
-  scan_summary: read_only
-  state_start: db_transaction
-  submit_verdict: db_transaction
   skills_read: read_only
-  source_history: read_only
   terminal_close: ephemeral_control
   terminal_open: effect_attempt
   terminal_read: ephemeral_control
@@ -606,31 +502,13 @@ lifecycle:
   view_image: read_only
   view_video: read_only
   web_search: effect_attempt
-  workflow_advance: db_transaction
-  workflow_catalog_summaries: read_only
-  workflow_compose: db_transaction
-  workflow_compose_from_template: db_transaction
-  workflow_persist: effect_attempt
-  workflow_transition: db_transaction
 
 # Calls allowed in Ask. Worker and workflow calls check their resolved targets.
 ask_allowed:
   - command
-  - fanout_plan
   - fetch_url
-  - pack_board
   - python
-  - read_review
-  - recall
   - request_tools
-  - scan_compare
-  - scan_list
-  - scan_query
-  - scan_summary
   - secret_list
   - skills_read
-  - source_history
   - web_search
-  - workflow_advance
-  - workflow_catalog_summaries
-  - workflow_transition

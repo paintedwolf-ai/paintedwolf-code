@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 )
 
-func TestAskWorkflowToolErrorIncludesKnownPhaseFacts(t *testing.T) {
+func TestAskPhaseRefusalStatesTheKnownFacts(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -18,21 +18,21 @@ func TestAskWorkflowToolErrorIncludesKnownPhaseFacts(t *testing.T) {
 		{
 			name: "blocked transition",
 			err:  &askPhaseBlockedError{WorkflowID: "fixture", Phase: "survey", TargetPhase: "edit"},
-			want: map[string]any{"tool": "advance", "workflow_id": "fixture", "phase": "survey", "requested": "edit"},
+			want: map[string]any{"workflow_id": "fixture", "phase": "survey", "requested": "edit"},
 		},
 		{
 			name: "ambient phase",
 			err:  &askPhaseBlockedError{WorkflowID: "fixture", Phase: "survey"},
-			want: map[string]any{"tool": "advance", "workflow_id": "fixture", "phase": "survey"},
+			want: map[string]any{"workflow_id": "fixture", "phase": "survey"},
 		},
 		{
 			name: "generic refusal",
 			err:  runstate.ErrAskWorkflowRequiresAgent,
-			want: map[string]any{"tool": "advance"},
+			want: map[string]any{"phase": "survey"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reject := toolrejection.AsToolReject(askWorkflowToolError(tc.err, "advance"))
+			reject := toolrejection.AsToolReject(askPhaseRefusal(tc.err, map[string]any{"phase": "survey"}))
 			if reject == nil || reject.Code != policycode.SessionAskModeWorkflowRequiresAgent || !maps.Equal(reject.Data, tc.want) {
 				t.Fatalf("Ask workflow refusal = %+v, want data %v", reject, tc.want)
 			}

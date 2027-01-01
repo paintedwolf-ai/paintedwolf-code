@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -238,7 +239,7 @@ func DiagnosticFactsFromData(data map[string]any) map[string]any {
 func FactsFromData(data map[string]any) map[string]any {
 	out := DiagnosticFactsFromData(data)
 	if tool, _ := data["tool"].(string); tool != "" {
-		PublishToolProperties(out, toolcontract.InvocationClassesOf(tool))
+		PublishToolProperties(out, recordrelations.InvocationClassesOf(tool))
 	}
 	return out
 }

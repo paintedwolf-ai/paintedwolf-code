@@ -196,6 +196,9 @@ func (r *runtimeResources) performanceGauges() map[string]int64 {
 	for name, value := range db.ProcessWork().Counters() {
 		gauges["store_"+name] = value
 	}
+	for table, held := range db.LongHolds() {
+		gauges["db_writer_long_hold_ns."+table] = held.Nanoseconds()
+	}
 	for name, value := range r.db.MaintenanceWork() {
 		gauges["store_"+name] = value
 	}

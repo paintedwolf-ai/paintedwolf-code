@@ -2,7 +2,6 @@ package workflows
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,12 +14,10 @@ import (
 	"github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/projectroot"
 
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -282,15 +279,8 @@ func TestCoordinatorPackBoardShowsInFlightRosterE2E(t *testing.T) {
 
 	submitBatch(t, h, sess, rec, batchConcurrencyUserPrompt)
 
-	raw, err := h.ToolRegistry.Run(ctx, "pack_board", map[string]any{"detail_level": "compact"}, tools.ToolContext{
-		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}},
-			ActiveRootID: "r1"},
-		Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: sess.ProjectID,
-			Agent: "coordinator"},
-	})
-	testutil.FailErr(t, "pack_board", err)
-	var board api.BoardView
-	testutil.FailErr(t, "decode pack_board", json.Unmarshal([]byte(raw), &board))
+	board, err := h.Boards.Snapshot.BuildView(ctx, sess.ProjectID, dir, sess.ID, api.BoardDetailLevelCompact)
+	testutil.FailErr(t, "build board", err)
 	jobs, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID, api.WorkerStatusPending)
 	testutil.FailErr(t, "pending jobs", err)
 	if len(jobs) != 3 || len(board.Workers) != len(jobs) || board.WorkersOmitted != 0 {
