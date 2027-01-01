@@ -14,7 +14,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | OAR standard profile facts | 18 |
 | OAR host facts | 1067 |
 | OAR observation functions | 7 |
-| Reader scalar facts | 90 |
+| Reader scalar facts | 89 |
 | Reader fact families | 7 |
 | Reader family domains | 6 |
 
@@ -1188,7 +1188,6 @@ Each Reader family key domain is listed once below and referenced by the familie
 
 | Public name | Type | States | Source | Roles | Capture & absence | Shipped consumers |
 |---|---|---|---|---|---|---|
-| `agent_tools` | `[]map[string]any` | Offered worker tools with required argument summaries. | `internal/prompts.publishCoordinatorReaderFacts` (`lycaon/internal/prompts/reader_facts.go`, `pure_derivation`); `internal/prompts.publishWorkerReaderFacts` (`lycaon/internal/prompts/reader_facts.go`, `pure_derivation`) | `coordinator`; `worker` | `request_snapshot` · `zero_default` · `derived`; `request_snapshot` · `zero_default` · `derived` | 0 shipped consumers; available to extensions |
 | `can_any_git_read` | `bool` | At least one workspace root has Git, is not a worker branch, and offers Git inspection forms through command. | `internal/prompts.buildReaderFacts` (`lycaon/internal/prompts/reader_facts.go`, `pure_derivation`) | all roles | `request_snapshot` · `zero_default` · `derived` | `shared/units/git-mutation-user-consent`, `skills/investigate-code-history`, `skills/investigate-code-history/references/history-routing.md` |
 | `can_ask_user_secret` | `bool` | Ask-user is offered and its projected schema accepts response_type secret and the secret object. | `internal/prompts.buildReaderFacts` (`lycaon/internal/prompts/reader_facts.go`, `pure_derivation`) | all roles | `request_snapshot` · `zero_default` · `derived` | `shared/units/managed-secret-tools`, `shared/units/python-managed-requests`, `skills/deploy-to-a-hosting-platform`, `skills/inspect-cloud-services`, `skills/inspect-cloud-services/references/inspect_aws_resources.md`, `skills/inspect-cloud-services/references/inspect_azure_resources.md`, `skills/inspect-cloud-services/references/inspect_gcp_resources.md`, `skills/test-stripe-webhooks`, `skills/use-secrets-without-reading-them` |
 | `can_command_external_selector` | `bool` | Command is offered with external execution and the explicit external selector is visible. | `internal/prompts.buildReaderFacts` (`lycaon/internal/prompts/reader_facts.go`, `pure_derivation`) | all roles | `request_snapshot` · `zero_default` · `derived` | `shared/units/git-mutation-user-consent`, `skills/analyze-a-profiler-trace`, `skills/diagnose-performance/references/diagnose_resource_exhaustion.md`, `skills/reach-a-network-service`, `skills/reach-a-network-service/references/refusals-and-pitfalls.md` |

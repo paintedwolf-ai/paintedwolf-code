@@ -296,7 +296,7 @@ func buildReaderFacts(
 		return nil, nil, nil, err
 	}
 
-	if err := publishRoleReaderScalars(pub, isCoordinator, host.Profiles, profile, surfaceID, offered, requestable, offeredSet, view.Effects, command, schemas, effectiveSchemas, turn.ProjectedSchemas != nil, deps); err != nil {
+	if err := publishRoleReaderScalars(pub, isCoordinator, host.Profiles, profile, surfaceID, offered, requestable, offeredSet, view.Effects, command, schemas, deps); err != nil {
 		return nil, nil, nil, err
 	}
 	if err := publishAllReaderFamilies(pub, readerBindings.Vocabulary(), host.WebSearch, offeredSet, rawCanRequest, view.Held, view.ReadableTables, deps); err != nil {
@@ -516,8 +516,6 @@ func publishRoleReaderScalars(
 	effects toolcontract.CommandEffects,
 	command commandFlags,
 	schemas *toolschema.Config,
-	effectiveSchemas map[string]map[string]any,
-	explicitProjected bool,
 	deps *factToolRecorder,
 ) error {
 	runOffered := offered
@@ -542,29 +540,7 @@ func publishRoleReaderScalars(
 	if err != nil {
 		return err
 	}
-	toolViews := buildAgentToolArgViews(offered, effectiveSchemas, explicitProjected, schemas)
-	return publishWorkerReaderFacts(workerPub, profile, offered, requestable, toolViews, schemas)
-}
-
-func buildAgentToolArgViews(
-	offered []string,
-	effectiveSchemas map[string]map[string]any,
-	explicitProjected bool,
-	schemas *toolschema.Config,
-) []AgentToolArgView {
-	toolViews := make([]AgentToolArgView, 0, len(offered))
-	for _, name := range offered {
-		view := AgentToolArgView{Name: name}
-		if proj, ok := effectiveSchemas[name]; ok {
-			view.RequiredArgs, _ = toolschema.ArgFieldSummary(proj)
-		} else if !explicitProjected && schemas != nil {
-			if meta, ok := schemas.ToolMeta(name); ok {
-				view.RequiredArgs, _ = toolschema.ArgFieldSummary(meta.ArgsSchema)
-			}
-		}
-		toolViews = append(toolViews, view)
-	}
-	return toolViews
+	return publishWorkerReaderFacts(workerPub, profile, offered, requestable, schemas)
 }
 
 func secretVariableReaderFacts(
@@ -634,7 +610,6 @@ func publishCoordinatorReaderFacts(
 		PublishReaderScalar(coordPub, ReaderFactSurfacePublishesText, cv.PublishesText),
 		PublishReaderScalar(coordPub, ReaderFactStepWrites, string(cv.Writes)),
 		PublishReaderScalar(coordPub, ReaderFactCardMayDispatch, cv.MayDispatch),
-		PublishReaderScalar(coordPub, ReaderFactAgentTools, []map[string]any(nil)),
 		PublishReaderScalar(coordPub, ReaderFactWorkerCheckIns, []map[string]any(nil)),
 	)
 }
@@ -643,16 +618,8 @@ func publishWorkerReaderFacts(
 	workerPub *ReaderSourcePublisher,
 	profile sandbox.ToolProfile,
 	offered, requestable []string,
-	toolViews []AgentToolArgView,
 	schemas *toolschema.Config,
 ) error {
-	toolsCtx := make([]map[string]any, len(toolViews))
-	for i, t := range toolViews {
-		toolsCtx[i] = map[string]any{
-			"name":          t.Name,
-			"required_args": t.RequiredArgs,
-		}
-	}
 	var reqCaps []string
 	if len(requestable) > 0 {
 		roster, err := RequestableTools(requestable, schemas)
@@ -672,7 +639,6 @@ func publishWorkerReaderFacts(
 		PublishReaderScalar(workerPub, ReaderFactSurfacePublishesText, false),
 		PublishReaderScalar(workerPub, ReaderFactStepWrites, ""),
 		PublishReaderScalar(workerPub, ReaderFactCardMayDispatch, false),
-		PublishReaderScalar(workerPub, ReaderFactAgentTools, toolsCtx),
 		PublishReaderScalar(workerPub, ReaderFactWorkerCheckIns, CheckInVars(CheckIns(slices.Concat(offered, requestable)))),
 	)
 }
