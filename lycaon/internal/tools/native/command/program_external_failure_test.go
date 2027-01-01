@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -44,7 +45,7 @@ func TestExternalLaunchFailurePreservesTypedRefusal(t *testing.T) {
 }
 
 func TestObservationMergePreservesEarlierRefusalsAndFailedStagesAcrossPipeline(t *testing.T) {
-	first := confine.Observation{
+	first := confinetest.Judged(confine.Observation{
 		Applied:           true,
 		Signals:           []string{confine.SignalBoundaryRefused},
 		FailedStages:      []string{"/usr/local/bin/gh pr view"},
@@ -61,7 +62,7 @@ func TestObservationMergePreservesEarlierRefusalsAndFailedStagesAcrossPipeline(t
 				},
 			},
 		},
-	}
+	})
 	second := confine.Observation{
 		Applied:           true,
 		TerminationReason: "exited",
@@ -81,7 +82,7 @@ func TestObservationMergePreservesEarlierRefusalsAndFailedStagesAcrossPipeline(t
 		t.Fatalf("merged refusals = %+v", merged.Refusals)
 	}
 
-	repeated := merged.Merge(confine.Observation{
+	repeated := merged.Merge(confinetest.Judged(confine.Observation{
 		Applied:      true,
 		FailedStages: []string{"/usr/local/bin/gh pr view", "/usr/bin/curl https://api.github.com"},
 		Refusals: confine.SandboxRefusals{
@@ -96,7 +97,7 @@ func TestObservationMergePreservesEarlierRefusalsAndFailedStagesAcrossPipeline(t
 				},
 			},
 		},
-	})
+	}))
 	if repeated.Refusals.Witness != confine.WitnessIncomplete {
 		t.Fatalf("merged witness = %q, want %q", repeated.Refusals.Witness, confine.WitnessIncomplete)
 	}

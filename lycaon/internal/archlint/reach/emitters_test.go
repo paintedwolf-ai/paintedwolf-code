@@ -55,7 +55,6 @@ func TestRunReportsWhatTheProductNeverEmits(t *testing.T) {
 		"unfired-anchor anchor.unfired",
 		"unproduced-fact paintedwolf.declared_only",
 		"unproduced-fact paintedwolf.never_field",
-		"unproduced-fact paintedwolf.table_compared",
 	}
 	if len(keys) != len(want) {
 		t.Fatalf("findings = %q, want %q", keys, want)

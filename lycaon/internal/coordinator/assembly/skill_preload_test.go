@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
@@ -45,7 +46,12 @@ func skillEngine(t *testing.T, skills selectedSkill) *AssemblyEngine {
 
 func placedSkills(t *testing.T, e *AssemblyEngine, sessionID string, messages ...api.Message) []api.Message {
 	t.Helper()
-	return testTurnContext(e).interleaveSkillGuidance(t.Context(), &api.Session{ID: sessionID}, "coordinator", inject.CoordinatorTurnFrame{}, nil, nil, messages)
+	return placedSkillsFor(t, e, &api.Session{ID: sessionID}, "coordinator", messages)
+}
+
+func placedSkillsFor(t *testing.T, e *AssemblyEngine, sess *api.Session, profile string, messages []api.Message) []api.Message {
+	t.Helper()
+	return testTurnContext(e).interleaveSkillGuidance(t.Context(), sess, profile, inject.CoordinatorTurnFrame{}, nil, nil, messages)
 }
 
 func isProcedure(m api.Message) bool { return m.RequestAssembly.Role == requestframe.SkillProcedure }
@@ -70,10 +76,23 @@ func TestSkillPreloadInjectUsesRenderedProcedureWithoutRoster(t *testing.T) {
 	}
 }
 
-// What a request carried stays as it was in every later request of the chat:
-// a turn, another skill, a steering message and a change of what the step
-// offers only add to history.
+// What a request carried stays as it was in every later request of the chat or
+// worker: a turn or round, another skill, a steering message and a change of
+// what the step offers only add to history.
 func TestPlacedGuidanceOnlyAddsToHistory(t *testing.T) {
+	t.Run("chat", func(t *testing.T) {
+		checkPlacedGuidanceOnlyAdds(t, &api.Session{ID: "chat"}, "coordinator", "")
+	})
+	t.Run("worker", func(t *testing.T) {
+		const agent = "implementer"
+		profile, err := prompts.ToolProfileForAgent(agent)
+		testutil.FailErr(t, "worker profile", err)
+		checkPlacedGuidanceOnlyAdds(t, &api.Session{ID: "worker", ParentSessionID: "chat", AgentType: agent}, profile, api.MessageKindWorkerAssignment)
+	})
+}
+
+func checkPlacedGuidanceOnlyAdds(t *testing.T, sess *api.Session, profile string, opener api.MessageKind) {
+	t.Helper()
 	turn, preload, pointer := "", (*turnload.SkillPreload)(nil), (*turnload.SkillRank)(nil)
 	e := skillEngine(t, selectedSkill{turn: &turn, preload: &preload, pointer: &pointer})
 	fix := turnload.SkillPreload{Name: "fix-a-bug", Body: "Reproduce it first."}
@@ -84,7 +103,7 @@ func TestPlacedGuidanceOnlyAddsToHistory(t *testing.T) {
 	add := func(role api.MessageRole, id string, calls ...api.ToolCall) {
 		m := api.Message{ID: id, Ord: int64(len(history) + 1), Role: role, Content: id, ToolCalls: calls}
 		if role == api.MessageRoleUser {
-			m.Origin, m.Authority = api.MessageOriginUser, api.ContentAuthorityUser
+			m.Origin, m.Authority, m.Kind = api.MessageOriginUser, api.ContentAuthorityUser, opener
 		}
 		history = append(history, m)
 	}
@@ -96,7 +115,7 @@ func TestPlacedGuidanceOnlyAddsToHistory(t *testing.T) {
 	procedures, rows := 0, 0
 	send := func(step string) {
 		t.Helper()
-		sent := placedSkills(t, e, "chat", history...)
+		sent := placedSkillsFor(t, e, sess, profile, history)
 		if len(sent) < len(before) {
 			t.Fatalf("%s: the request lost rows", step)
 		}
@@ -146,7 +165,7 @@ func TestPlacedGuidanceOnlyAddsToHistory(t *testing.T) {
 	history = history[2:]
 	turn, preload, pointer = "u7", &fix, nil
 	add(api.MessageRoleUser, "u7")
-	sent := placedSkills(t, e, "chat", history...)
+	sent := placedSkillsFor(t, e, sess, profile, history)
 	if last := sent[len(sent)-1]; !isProcedure(last) || !strings.Contains(last.Content, fix.Body) {
 		t.Fatalf("a cut procedure was not sent again: %+v", last)
 	}

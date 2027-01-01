@@ -36,6 +36,21 @@ type SnapshotCaptureResult struct {
 	Caption   string `json:"caption,omitempty"`
 }
 
+// noteSnapshotProgramRunning says what a snapshot program that has not exited
+// has left at the path it was given.
+func noteSnapshotProgramRunning(tctx tools.ToolContext, handle, envVar, path string) {
+	if tctx.Effects.Out == nil {
+		return
+	}
+	info, err := os.Stat(path)
+	written := err == nil && info.Size() > 0
+	tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		out.Facts = out.Facts.WithFeedback(policycode.SnapshotProgramRunning, map[string]any{
+			"snapshot_program_running": true, "snapshot_written": written, "env_var": envVar, "path": path, "live_command_handles": []string{handle},
+		}, nil)
+	})
+}
+
 func runCommandSnapshotCapture(
 	ctx context.Context,
 	registry *bgprocess.Registry,
@@ -109,6 +124,7 @@ func runCommandSnapshotCapture(
 		return RunOutcome{}, err
 	}
 	if !outcome.Finished {
+		noteSnapshotProgramRunning(tctx, outcome.Handle, envVar, outPath)
 		return outcome, nil
 	}
 	if outcome.Snapshot.ExitCode != 0 || outcome.Snapshot.TerminationReason != bgprocess.TerminationExited {

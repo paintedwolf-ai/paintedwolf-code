@@ -65,6 +65,8 @@ func hasOwnFolder(task *api.WorkerTask) bool {
 	switch workerrecords.WorkspaceKindOf(task) {
 	case api.WorkerWorkspaceKindProject, api.WorkerWorkspaceKindReviewedState:
 		return false
+	case api.WorkerWorkspaceKindOwnFolder, api.WorkerWorkspaceKindUnreadable:
+		return true
 	}
 	return true
 }

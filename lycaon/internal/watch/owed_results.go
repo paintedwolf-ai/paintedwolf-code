@@ -38,7 +38,7 @@ func closeOwedByDeliveryTx(ctx context.Context, tx *sql.Tx, sessionID, deliveryI
 	if len(shown) == 0 {
 		return nil
 	}
-	_, err = owedresults.CloseTx(ctx, tx, sessionID, owedresults.ClosedBySubscription, deliveryID, shown)
+	_, err = owedresults.CloseTx(ctx, tx, sessionID, deliveryID, shown)
 	return err
 }
 

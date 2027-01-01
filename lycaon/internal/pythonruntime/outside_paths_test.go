@@ -209,7 +209,7 @@ func TestOutsidePathSummaryMergeAndSaturation(t *testing.T) {
 	gate := NewViewGate()
 	gate.Activate()
 	rec := NewOutsidePathRecorder(gate)
-	rec.attempts = math.MaxInt32
+	rec.summary.Attempts = math.MaxInt32
 	rec.Record("/overflow")
 	if got := rec.Summary(); got == nil || got.Attempts != math.MaxInt32 {
 		t.Fatalf("recorder saturation = %+v, want MaxInt32", got)

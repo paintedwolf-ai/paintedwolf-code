@@ -54,7 +54,7 @@ func TestRefusalEndsTheProcessWaitWithItsReport(t *testing.T) {
 	testutil.WaitFor(t, "the refusal report is delivered", func() bool { return len(delivered()) == 1 })
 	loop.Turns.WaitForAsyncTurns(t.Context())
 	winner := delivered()[0]
-	if winner.Outcome != "refused" || winner.Report != report || winner.Handles[0] != "command-1" {
+	if winner.Outcome != awaitstore.OutcomeRunning || winner.Report != report || winner.Handles[0] != "command-1" {
 		t.Fatalf("refusal winner = %+v", winner)
 	}
 	if loop.Waits.IsSleeping("s1") {
@@ -197,5 +197,32 @@ func TestCommandEndSurvivesARefusedLeaseWrite(t *testing.T) {
 	loop.Turns.WaitForAsyncTurns(ctx)
 	if got := delivered(); len(got) != 1 || got[0].Report != "first report" {
 		t.Fatalf("recorded command end = %+v", got)
+	}
+}
+
+// A wait that reaches its deadline carries what the sandbox refused the job it
+// was for, and that job is not what ended it.
+func TestADeadlineNamesWhatTheAwaitedJobWasRefused(t *testing.T) {
+	loop, _, reg := completionWaitFixture(t)
+	delivered := recordDeliveries(loop)
+	deps := loopDepsSnapshotForTest(loop)
+	const report = "handle=command-1 state=running"
+	deps.RefusedWhileRunning = func(sessionID string, handles []string, anyProcess bool) string {
+		if sessionID != "s1" || !slices.Equal(handles, []string{"command-1"}) || anyProcess {
+			t.Errorf("asked for %s %v any=%t", sessionID, handles, anyProcess)
+		}
+		return report
+	}
+	loop.SetDeps(deps)
+	args := completionWaitArgs()
+	delete(args, "until_complete")
+	args["timeout_ms"] = 1
+	_, err := reg.Run(t.Context(), "wait", args, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s1",
+		ProjectID: testdbseed.DefaultProjectID}})
+	testutil.FailErr(t, "park process wait", err)
+	testutil.WaitFor(t, "the deadline is delivered", func() bool { return len(delivered()) == 1 })
+	loop.Turns.WaitForAsyncTurns(t.Context())
+	if winner := delivered()[0]; winner.Outcome != awaitstore.OutcomeTimedOut || winner.Report != report {
+		t.Fatalf("deadline winner = %+v", winner)
 	}
 }

@@ -264,7 +264,7 @@ func (p *parkedProgram) Promote(ctx context.Context, start func() (tools.Promote
 		p.finish(context.WithoutCancel(ctx), *pending)
 		return err
 	}
-	winner := programWinner(p.programID, awaitstore.OutcomeRefused, promoted.Result)
+	winner := programWinner(p.programID, awaitstore.OutcomeRunning, promoted.Result)
 	winner.Handle = promoted.Handle
 	delivered = p.finish(context.WithoutCancel(ctx), parkedEvent{winner: winner})
 	return err
@@ -480,7 +480,7 @@ func (l *WaitSubscriptions) resumeResolvedLease(ctx context.Context, lease await
 	if coordinator {
 		activity := l.Waits.beginWaitDelivery(ctx, lease.SessionID, lease.ToolCallID)
 		delivery := l.Deliveries.rememberWaitDelivery(ctx, lease.SessionID, lease.ProjectID, lease.ID, winner, activity)
-		if winner.Kind == string(WaitTriggerProgramDone) && winner.Outcome == awaitstore.OutcomeRefused && delivery != nil {
+		if winner.Kind == string(WaitTriggerProgramDone) && winner.Outcome == awaitstore.OutcomeRunning && delivery != nil {
 			l.Nudges.routeProgramRefusal(ctx, lease.SessionID, lease.ID, &delivery.handoff)
 		}
 	}

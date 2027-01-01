@@ -81,16 +81,6 @@ type Part struct {
 	Data  []byte
 }
 
-// Contains reports whether one part holds all of encoded.
-func Contains(parts []Part, encoded []byte) bool {
-	for _, part := range parts {
-		if bytes.Contains(part.Data, encoded) {
-			return true
-		}
-	}
-	return false
-}
-
 // Stream names the retained output a window is cut from.
 type Stream struct {
 	Name, Ref, Path string

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
@@ -74,12 +73,11 @@ func (s *Queue) HandleUpdateSessionQueue(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		if req.Transient {
-			clientID := strings.TrimSpace(req.ClientID)
-			if clientID == "" {
-				s.responses.Fail(w, api.ApiErrorCodeInvalidRequest, "transient hold requires client_id")
+			if !requestscope.ValidClientID(req.ClientID) {
+				s.responses.Fail(w, api.ApiErrorCodeInvalidRequest, requestscope.InvalidClientID)
 				return
 			}
-			draft, err = s.Sessions.Chats.Drafts.SetTransientHold(ctx, id, clientID, *req.Hold)
+			draft, err = s.Sessions.Chats.Drafts.SetTransientHold(ctx, id, req.ClientID, *req.Hold)
 		} else {
 			draft, err = s.Sessions.Chats.Drafts.SetHold(ctx, id, req.ExpectedRevision, *req.Hold)
 		}
