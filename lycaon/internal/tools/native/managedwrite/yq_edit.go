@@ -359,13 +359,13 @@ func (r *editRun) unmarkedError(err error) error {
 	if !errors.As(err, &reject) {
 		return err
 	}
-	reject = reject.Clone()
-	for key, value := range reject.Data {
+	shown := reject.Clone()
+	for key, value := range shown.Data {
 		if text, isText := value.(string); isText {
-			reject.Data[key] = r.unmarked(text)
+			shown.Data[key] = r.unmarked(text)
 		}
 	}
-	return reject
+	return shown
 }
 
 const (

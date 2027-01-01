@@ -240,13 +240,6 @@ type wiredStage struct {
 	intoNext *consumerWriter
 }
 
-// redirectFiles holds the call-level copies of the output streams.
-type redirectFiles struct {
-	spec   *RedirectSpec
-	stdout *os.File
-	stderr *os.File
-}
-
 func validatePipelineStages(stages []Stage) error {
 	if len(stages) == 0 {
 		return fmt.Errorf("pipeline requires at least one stage")
@@ -260,51 +253,6 @@ func validatePipelineStages(stages []Stage) error {
 		}
 	}
 	return ValidateStreams(stages)
-}
-
-func openRedirectFiles(spec *RedirectSpec) (redirectFiles, error) {
-	files := redirectFiles{spec: spec}
-	if spec == nil {
-		return files, nil
-	}
-	var err error
-	if spec.Stdout != nil {
-		files.stdout, err = openOutputFile(spec, *spec.Stdout)
-		if err != nil {
-			return files, err
-		}
-	}
-	if spec.Stderr != nil {
-		// Shared targets need one descriptor to preserve write offsets.
-		if spec.Stdout != nil && spec.Stderr.Location == spec.Stdout.Location {
-			files.stderr = files.stdout
-			return files, nil
-		}
-		files.stderr, err = openOutputFile(spec, *spec.Stderr)
-		if err != nil {
-			files.close()
-			return files, err
-		}
-	}
-	return files, nil
-}
-
-func (f redirectFiles) commit(ctx context.Context) error {
-	if f.spec == nil || f.spec.Commit == nil {
-		return nil
-	}
-	for i, pair := range []struct {
-		file   *os.File
-		target *OutputTarget
-	}{{f.stdout, f.spec.Stdout}, {f.stderr, f.spec.Stderr}} {
-		if pair.file == nil || pair.target == nil || (i == 1 && f.stderr == f.stdout) {
-			continue
-		}
-		if err := commitOutputFile(ctx, f.spec, pair.file, *pair.target); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // openOutputFile opens a review buffer when output commits through Commit,
@@ -333,28 +281,15 @@ func closeOutputFile(spec *RedirectSpec, file *os.File) {
 	}
 }
 
-func (f redirectFiles) close() {
-	closeOutputFile(f.spec, f.stdout)
-	if f.stderr != f.stdout {
-		closeOutputFile(f.spec, f.stderr)
-	}
-}
-
 // callStreams are the call's output writers every stage's default streams reach.
 type callStreams struct {
 	stdout io.Writer
 	stderr io.Writer
 }
 
-func newCallStreams(opts ExecOpts, stdout, stderr io.Writer, redirect redirectFiles) callStreams {
+func newCallStreams(opts ExecOpts, stdout, stderr io.Writer) callStreams {
 	if opts.Stdout != nil {
 		stdout = opts.Stdout
-	}
-	if redirect.stdout != nil {
-		stdout = io.MultiWriter(stdout, redirect.stdout)
-	}
-	if redirect.stderr != nil {
-		stderr = io.MultiWriter(stderr, redirect.stderr)
 	}
 	return callStreams{stdout: stdout, stderr: stderr}
 }
@@ -571,12 +506,6 @@ func runPipeline(ctx context.Context, stages []Stage, opts ExecOpts, waitDelay t
 		defer closeStdin()
 	}
 
-	redirect, err := openRedirectFiles(opts.Redirect)
-	if err != nil {
-		return nil, err
-	}
-	defer redirect.close()
-
 	capture := newCappedOutput(maxOut, opts.KeepOutputTail)
 	errCapture := capture
 	if opts.SeparateStderr || opts.Stdout != nil {
@@ -586,7 +515,7 @@ func runPipeline(ctx context.Context, stages []Stage, opts ExecOpts, waitDelay t
 	if waitDelay <= 0 {
 		waitDelay = PipelineWaitDelay
 	}
-	call := newCallStreams(opts, capture, errCapture, redirect)
+	call := newCallStreams(opts, capture, errCapture)
 	run := newSequenceRun(stages, opts, call, stdinReader, waitDelay)
 	if err := run.start(runCtx); err != nil {
 		if !errors.Is(runCtx.Err(), context.DeadlineExceeded) {
@@ -609,9 +538,6 @@ func runPipeline(ctx context.Context, stages []Stage, opts ExecOpts, waitDelay t
 	res, err := run.finalize(capture.Bytes(), capture.Truncated(), maxOut)
 	if res != nil && opts.SeparateStderr {
 		res.Stderr = errCapture.Bytes()
-	}
-	if commitErr := redirect.commit(ctx); commitErr != nil {
-		err = errors.Join(err, fmt.Errorf("%w: %w", ErrRedirectCommit, commitErr))
 	}
 	return res, err
 }

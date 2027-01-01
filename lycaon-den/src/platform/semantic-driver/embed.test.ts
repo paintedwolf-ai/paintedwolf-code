@@ -125,12 +125,12 @@ it("the embedded driver tracks XHR on send, finishes cleanly, and enforces selec
     expect(effect.requests).toEqual([{ seq: 1, method: "GET", url: "/embed-xhr", status: 200 }]);
 
     // Option identity selection and disabled optgroup guard.
-    const picked = await driver.select({ testid: "embed-select", value: "Second" });
+    const picked = driver.select({ testid: "embed-select", value: "Second" });
     expect(picked.ok).toBe(true);
     expect(select.selectedIndex).toBe(1);
     expect(select.selectedOptions[0]).toBe(select.options[1]);
 
-    const refused = await driver.select({ testid: "embed-select", value: "blocked" });
+    const refused = driver.select({ testid: "embed-select", value: "blocked" });
     expect(refused.ok).toBe(false);
     expect(refused.error).toBe("option not enabled");
     expect(select.selectedIndex).toBe(1);
@@ -143,7 +143,7 @@ it("the embedded driver tracks XHR on send, finishes cleanly, and enforces selec
       },
       { once: true },
     );
-    const cleared = await driver.select({ testid: "embed-select", value: "First" });
+    const cleared = driver.select({ testid: "embed-select", value: "First" });
     expect(cleared.ok).toBe(true);
     expect(cleared.selected).toBeNull();
   } finally {

@@ -561,6 +561,10 @@ func appendExpandedGSSResultPaths(dst []glrStack, source glrStack, capPerStack i
 			candidate := source
 			candidate.gss = gssStack{}
 			candidate.entries = entries
+			candidate.score = 0
+			for i := range entries {
+				candidate.score += int(stackEntryDynamicPrecedence(entries[i]))
+			}
 			// The source aggregate describes its original contiguous path (if
 			// any), not this newly materialized packed-link alternative.
 			candidate.invalidateCEntryAgg()

@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -45,7 +44,7 @@ func TestProgramEntrySearchesIndexedAndLiveSource(t *testing.T) {
 	catalog := sourcecatalog.New()
 	catalog.SetScopes(partialCommandIndexScope{})
 	t.Cleanup(func() { testutil.FailErr(t, "drain command source catalog", catalog.Drain(context.Background())) })
-	_, _, err := catalog.ObserveWithin(t.Context(), testdbseed.DefaultProjectID, []sourcecatalog.Root{{ID: "r1", Path: f.Dir}}, time.Minute)
+	_, err := catalog.Snapshot(t.Context(), testdbseed.DefaultProjectID, []sourcecatalog.Root{{ID: "r1", Path: f.Dir}})
 	testutil.FailErr(t, "observe partial index", err)
 	testutil.WaitFor(t, "the catalog index is published", func() bool {
 		status, err := catalog.Trees.IndexStatus(t.Context(), testdbseed.DefaultProjectID, sourcecatalog.Root{ID: "r1", Path: f.Dir})

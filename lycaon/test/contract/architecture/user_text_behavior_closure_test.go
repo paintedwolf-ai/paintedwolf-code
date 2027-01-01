@@ -2,6 +2,7 @@ package contract
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,7 +11,7 @@ import (
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-// Every boolean gate in a coordinator template is a fact the host declares:
+// Every name a condition of a coordinator template reads is a fact the host declares:
 // a reader fact from the production vocabulary, or one of the occurrence
 // values the coordinator render sites supply.
 func TestCoordinatorPromptBooleanGatesRegistered(t *testing.T) {
@@ -30,8 +31,8 @@ func TestCoordinatorPromptBooleanGatesRegistered(t *testing.T) {
 		case bannedCoordinatorGateNameRE.MatchString(site.gate):
 			violations = append(violations, site.rel+": forbidden NL-style prompt gate "+site.gate)
 		case vocab.AllowsReference(site.gate):
-		case coordinatorOccurrenceGates[site.gate]:
-			usedOccurrence[site.gate] = true
+		case coordinatorOccurrenceGates[gateRoot(site.gate)]:
+			usedOccurrence[gateRoot(site.gate)] = true
 		default:
 			violations = append(violations, site.rel+": undeclared coordinator boolean gate "+site.gate)
 		}
@@ -45,6 +46,31 @@ func TestCoordinatorPromptBooleanGatesRegistered(t *testing.T) {
 		}
 	}
 	contractcheck.FailViolations(t, "coordinator prompt gate closure violations", violations)
+}
+
+func TestTemplateConditionNamesReadsTheWholeCondition(t *testing.T) {
+	t.Parallel()
+	for source, want := range map[string][]string{
+		`{% if first and second %}x{% endif %}`:                                                             {"first", "second"},
+		`{% if first or not second %}x{% endif %}`:                                                          {"first", "second"},
+		`{% if not (first and second) %}x{% endif %}`:                                                       {"first", "second"},
+		`{% if first %}x{% elif second and third %}y{% else %}z{% endif %}`:                                 {"first", "second", "third"},
+		`{% if first > limit and mode == "second" %}x{% endif %}`:                                           {"first", "limit", "mode"},
+		`{% if "item" in first.items %}x{% endif %}`:                                                        {"first.items"},
+		`{% if first|length > 1 %}{% if second %}x{% endif %}{% endif %}`:                                   {"first", "second"},
+		`{% for item in list %}{% if item.ok and first %}x{% endif %}{% endfor %}{% if item %}y{% endif %}`: {"first", "item"},
+		`{% set local = first %}{% if local and second %}x{% endif %}`:                                      {"second"},
+		`{% for item in list %}{% if not forloop.Last %}, {% endif %}{% endfor %}{{ first }}`:               nil,
+	} {
+		got, err := templateConditionNames(source)
+		contractcheck.FailErr(t, source, err)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s reads %v, want %v", source, got, want)
+		}
+	}
+	if _, err := templateConditionNames(`{% if first and %}x{% endif %}`); err == nil {
+		t.Error("a condition the template grammar refuses was accepted")
+	}
 }
 
 func TestKickContractTriggerClassesNotUserText(t *testing.T) {

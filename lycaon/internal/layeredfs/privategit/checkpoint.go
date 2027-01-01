@@ -19,21 +19,19 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
-// CaptureCheckpointGitState captures a coherent CheckpointGitState (HEAD, detached HEAD,
-// refs, deleted refs, tags and stashes) and imports any new private objects
-// into the engine-retained object store under a checkpoint lease.
-func (m *Manager) CaptureCheckpointGitState(
-	ctx context.Context,
-	viewID, checkpointID string,
-) (*CheckpointGitState, error) {
-	return captureCheckpointGitState(ctx, m, viewID, checkpointID)
+// HeldGitState is what one view's repository named at one moment. Its objects are kept by Retain.
+type HeldGitState struct {
+	m            *Manager
+	repo         *openedRepo
+	checkpointID string
+	state        checkpointedRepo
+	tips         []string
 }
 
-func captureCheckpointGitState(
-	ctx context.Context,
-	m *Manager,
-	viewID, checkpointID string,
-) (*CheckpointGitState, error) {
+// ReadCheckpointGitState reads HEAD, refs, deleted refs, tags and stashes of a view's repository. A caller
+// that holds the view reads them as of the files it captures under the same hold. Keeping the objects
+// takes longer than a view may be held, and Git never changes an object, so Retain does that afterwards.
+func (m *Manager) ReadCheckpointGitState(ctx context.Context, viewID, checkpointID string) (*HeldGitState, error) {
 	if strings.TrimSpace(checkpointID) == "" {
 		return nil, fmt.Errorf("privategit: checkpointID is required")
 	}
@@ -41,7 +39,6 @@ func captureCheckpointGitState(
 	if err != nil {
 		return nil, err
 	}
-
 	if view.core != nil {
 		tok, bErr := view.core.BeginCheckpointBarrier(ctx)
 		if bErr == nil {
@@ -50,7 +47,6 @@ func captureCheckpointGitState(
 			return nil, bErr
 		}
 	}
-
 	if err := ensureViewRepoInitialized(ctx, m, view, "."); err != nil {
 		return nil, err
 	}
@@ -65,29 +61,15 @@ func captureCheckpointGitState(
 	if repo == nil {
 		return nil, layeredfs.ErrGitPending
 	}
-	if m.cfg.FailObjectRetentionHook != nil {
-		if err := m.cfg.FailObjectRetentionHook(viewID, "."); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrCorruptObjectStore, err)
-		}
-	}
-
 	opened, err := openViewRepo(m, view, repo.privateGitDir)
 	if err != nil {
 		return nil, err
 	}
-	defer opened.close()
-	state, reachableOIDs, err := opened.checkpointState(ctx, m.store)
+	state, tips, err := opened.checkpointState(ctx, m.store.ObjectsDir())
 	if err != nil {
+		opened.close()
 		return nil, err
 	}
-	var leaseID string
-	if len(reachableOIDs) > 0 {
-		leaseID, err = m.store.RetainForCheckpoint(checkpointID, reachableOIDs)
-		if err != nil {
-			return nil, err
-		}
-	}
-
 	for initRef := range repo.initialRefs {
 		if _, exists := state.refs[initRef]; !exists {
 			state.DeletedRefs = append(state.DeletedRefs, initRef)
@@ -96,8 +78,42 @@ func captureCheckpointGitState(
 	sort.Strings(state.DeletedRefs)
 	state.InitialRefs = maps.Clone(repo.initialRefs)
 	state.ViewID, state.WorkerID, state.CheckpointID = viewID, workerID, checkpointID
-	state.Artifact = CheckpointGitArtifacts{LeaseID: leaseID, ReachableOIDs: reachableOIDs}
-	return &state.CheckpointGitState, nil
+	return &HeldGitState{m: m, repo: opened, checkpointID: checkpointID, state: state, tips: tips}, nil
+}
+
+// Close gives up the repository. It may follow Retain.
+func (h *HeldGitState) Close() { h.repo.close() }
+
+// Retain imports the objects the state names into the engine's object store under the checkpoint's lease.
+func (h *HeldGitState) Retain(ctx context.Context) (*CheckpointGitState, error) {
+	if h.m.cfg.FailObjectRetentionHook != nil {
+		if err := h.m.cfg.FailObjectRetentionHook(h.state.ViewID, "."); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrCorruptObjectStore, err)
+		}
+	}
+	reachable, err := h.repo.retain(ctx, h.m.store, h.tips)
+	if err != nil {
+		return nil, err
+	}
+	var leaseID string
+	if len(reachable) > 0 {
+		leaseID, err = h.m.store.RetainForCheckpoint(h.checkpointID, reachable)
+		if err != nil {
+			return nil, err
+		}
+	}
+	h.state.Artifact = CheckpointGitArtifacts{LeaseID: leaseID, ReachableOIDs: reachable}
+	return &h.state.CheckpointGitState, nil
+}
+
+// CaptureCheckpointGitState reads a view's repository and keeps the objects it names.
+func (m *Manager) CaptureCheckpointGitState(ctx context.Context, viewID, checkpointID string) (*CheckpointGitState, error) {
+	held, err := m.ReadCheckpointGitState(ctx, viewID, checkpointID)
+	if err != nil {
+		return nil, err
+	}
+	defer held.Close()
+	return held.Retain(ctx)
 }
 
 // VerifyCheckpointHistory verifies that all objects referenced by a retained checkpoint
@@ -145,13 +161,13 @@ type checkpointedRepo struct {
 	refs map[string]string
 }
 
-// checkpointState reads the repository and retains what it names, returning the retained objects.
-func (r *openedRepo) checkpointState(ctx context.Context, store *RetainedObjectStore) (checkpointedRepo, []string, error) {
+// checkpointState reads the repository and every object it names.
+func (r *openedRepo) checkpointState(ctx context.Context, objectsDir string) (checkpointedRepo, []string, error) {
 	head, err := r.head()
 	if err != nil {
 		return checkpointedRepo{}, nil, err
 	}
-	tips, refs, err := r.tips(ctx, store.ObjectsDir())
+	tips, refs, err := r.tips(ctx, objectsDir)
 	if err != nil {
 		return checkpointedRepo{}, nil, err
 	}
@@ -174,8 +190,7 @@ func (r *openedRepo) checkpointState(ctx context.Context, store *RetainedObjectS
 			state.Refs[ref] = oid
 		}
 	}
-	reachable, err := r.retain(ctx, store, tips)
-	return state, reachable, err
+	return state, tips, nil
 }
 
 // repoHead is a repository's HEAD: the commit it reaches, and the branch it names unless detached.

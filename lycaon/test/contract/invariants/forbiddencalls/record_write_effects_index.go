@@ -253,11 +253,17 @@ func indexLocalFuncs(prog *invariants.Program) map[*types.Var][]callableTarget {
 	return out
 }
 
+// isTestSupport reports a package that imports testing. Only tests link it, so
+// its types never stand behind an interface of a running host.
+func isTestSupport(pkg *invariants.TypedPackage) bool {
+	return slices.ContainsFunc(pkg.Types.Imports(), func(imported *types.Package) bool { return imported.Path() == "testing" })
+}
+
 func indexNamedTypes(prog *invariants.Program) []*types.Named {
 	var out []*types.Named
 	for _, path := range prog.Order {
 		pkg := prog.Packages[path]
-		if pkg == nil || pkg.Types == nil {
+		if pkg == nil || pkg.Types == nil || isTestSupport(pkg) {
 			continue
 		}
 		scope := pkg.Types.Scope()

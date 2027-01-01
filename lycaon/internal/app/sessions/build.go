@@ -129,6 +129,13 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 		}); err != nil {
 			return nil, err
 		}
+		if err := deps.RegisterRecovery(bootrecovery.Entry{
+			Name: "answered-turns", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+			After: []string{"session-turns"},
+			Run:   func(c context.Context) error { return mgr.Runner.FinishAnsweredTurns(c, "") },
+		}); err != nil {
+			return nil, err
+		}
 	}
 
 	ledger := deps.Storage.SourceLedger

@@ -22,7 +22,22 @@ func recognized(m gotreesitter.QueryMatch, w *treeWalk) bool {
 	if definition == nil {
 		return true
 	}
-	return !brokenBetween(name, definition) && !signatureBroken(definition, name, w)
+	return !w.definition(definition).unopened && !misnamedConstructor(definition, name, w) &&
+		!brokenBetween(name, definition) && !signatureBroken(definition, name, w)
+}
+
+// misnamedConstructor reports a call that recovery read as a constructor: one
+// has the name of its type.
+func misnamedConstructor(definition, name *gotreesitter.Node, w *treeWalk) bool {
+	if definition.Type(w.lang) != "constructor_declaration" {
+		return false
+	}
+	for node := definition.Parent(); node != nil; node = node.Parent() {
+		if of := node.ChildByFieldName("name", w.lang); of != nil {
+			return !fault(of) && of.Text(w.src) != name.Text(w.src)
+		}
+	}
+	return false
 }
 
 // definitionAndName returns no definition for a match that is none. One without
@@ -47,6 +62,9 @@ func definitionAndName(m gotreesitter.QueryMatch) (definition, name *gotreesitte
 type definitionFacts struct {
 	bodyStart uint32
 	hasBody   bool
+	// unopened marks a block without parameters whose opening sign is missing.
+	// Only that sign tells its labels from other text.
+	unopened bool
 	// toNames holds the names and every node between them and the definition.
 	toNames map[*gotreesitter.Node]bool
 }
@@ -56,12 +74,29 @@ func (w *treeWalk) definition(node *gotreesitter.Node) *definitionFacts {
 	if facts == nil {
 		facts = &definitionFacts{toNames: map[*gotreesitter.Node]bool{}}
 		facts.bodyStart, facts.hasBody = bodyStart(w, node)
+		facts.unopened = !facts.hasBody && unopened(node, w)
 		if w.definitions == nil {
 			w.definitions = map[*gotreesitter.Node]*definitionFacts{}
 		}
 		w.definitions[node] = facts
 	}
 	return facts
+}
+
+func unopened(definition *gotreesitter.Node, w *treeWalk) bool {
+	if !definition.HasErrorOrMissing() {
+		return false
+	}
+	var absent bool
+	last := definition.ChildCount() - 1
+	i := -1
+	for child := range w.children(definition) {
+		if i++; isParameters(child, w) {
+			return false
+		}
+		absent = absent || i < last && child.HasErrorOrMissing() && child.StartByte() == child.EndByte()
+	}
+	return absent
 }
 
 // addName is told every name of a tree before the first one is judged.

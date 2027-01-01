@@ -299,7 +299,9 @@ func (h *HeldPage) Act(ctx context.Context, actions []CaptureAction, onAction fu
 	if err != nil {
 		return ActReport{}, err
 	}
-	return h.actReport(ctx, results, mark)
+	// The steps are done even when they used up the drive's time, so they are still reported.
+	report, err := h.actReport(context.WithoutCancel(ctx), results, mark)
+	return report, withCompleted(err, actions, results)
 }
 
 func (h *HeldPage) actReport(ctx context.Context, results []json.RawMessage, mark evidenceMark) (ActReport, error) {
@@ -499,7 +501,7 @@ func (h *HeldPage) captureDrive(ctx context.Context, req CaptureRequest) (Captur
 	if err != nil {
 		return CaptureResult{
 			ActionLog: report.Results,
-		}, err
+		}, withCompleted(err, req.Actions, report.Results)
 	}
 	out.ActionLog = report.Results
 	return out, nil
@@ -526,6 +528,11 @@ func (h *HeldPage) timelineCapture(ctx context.Context, req CaptureRequest) (Cap
 		}
 		return projected, err
 	}
+	out, err := h.timelineResult(ctx, req, rec)
+	return out, withCompleted(err, req.Actions, rec.Results)
+}
+
+func (h *HeldPage) timelineResult(ctx context.Context, req CaptureRequest, rec Recording) (CaptureResult, error) {
 	ctx, cancel := pageOperationContext(ctx, h.Page, RasterizeTimeout)
 	defer cancel()
 	page := h.Page.Context(ctx)

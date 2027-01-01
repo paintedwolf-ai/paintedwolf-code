@@ -64,8 +64,8 @@ func TestWorkerModelPartsSeparateHostAndUntrustedWorkerText(t *testing.T) {
 	if !hasJSON {
 		t.Fatalf("worker body missing report JSON:\n%s", body)
 	}
-	parsedReport, ok := workercompletion.ParseWorkerCompletionReport(reportRaw)
-	if !ok || len(parsedReport.Findings) != 1 || parsedReport.Findings[0].Note != longNote {
+	parsedReport := submittedReport(t, reportRaw)
+	if len(parsedReport.Findings) != 1 || parsedReport.Findings[0].Note != longNote {
 		t.Fatalf("worker report truncated or altered:\nparsed=%+v\nraw=%s", parsedReport, body)
 	}
 	if strings.Count(body, "Survey complete with figures & links") != 1 {

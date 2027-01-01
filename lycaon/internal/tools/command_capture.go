@@ -9,8 +9,8 @@ const (
 )
 
 // captureExclusiveArgs are the command arguments a capture cannot combine
-// with: each routes streams or lifetime the capture session owns.
-var captureExclusiveArgs = []string{CommandTerminalCapture, CommandSnapshotCapture, "progress_update", "pipeline", "stdin", "stdin_from", "stdout_to", "stderr_to", "background"}
+// with: the host session owns the capture's streams and lifetime.
+var captureExclusiveArgs = []string{CommandTerminalCapture, CommandSnapshotCapture, "progress_update"}
 
 // CommandRunsAsWritten reports a call whose words reach the program without
 // expansion: a terminal, or a command's capture. A folder is reached there

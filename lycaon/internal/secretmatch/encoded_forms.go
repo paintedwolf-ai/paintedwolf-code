@@ -60,8 +60,9 @@ func URIComponent(value string) string {
 }
 
 const (
-	// minBase64Part is the shortest part of an encoding that identifies a value.
-	minBase64Part  = 8
+	// minBase64Part is the shortest part of an encoding that identifies a value,
+	// and what base64 decides of five bytes wherever they start.
+	minBase64Part  = 6
 	maxBase64Parts = 6
 )
 

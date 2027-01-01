@@ -437,8 +437,7 @@ func publishProfileAndRunnerScalars(
 	secretProcessEnvAdmitted bool,
 	deps *factToolRecorder,
 ) error {
-	writeTools := fileChangingTools(offeredSet, effects)
-	runnerMutates := commandEffectFlags(true, effects).mutation
+	writeTools := toolcontract.FileChangingTools(func(name string) bool { return offeredSet[name] }, effects)
 	pageControlTools := enabledToolFamilyMembers(offeredSet, "page")
 	retrievalTools := offeredRetrievalTools(offeredSet)
 	scanDrilldownTools := scanDrilldownToolsForCheck(offeredSet)
@@ -448,7 +447,7 @@ func publishProfileAndRunnerScalars(
 	}
 	deps.bool("private_tmp_programs", len(privateTmpPrograms) > 0, "command")
 	allReachable := toolNameSet(append(slices.Clone(offered), requestable...))
-	mutationCapable := toolSetMutationCapable(allReachable, runnerMutates)
+	mutationCapable := toolcontract.CanChangeFiles(func(name string) bool { return allReachable[name] }, effects)
 	connects := command.mutation && command.externalExec
 	localListenTools := runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityLocalListen, "capability_request.local_listen", connects)
 	loopbackConnectTools := runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityLoopbackConnect, "capability_request.loopback_connect", connects)
@@ -486,15 +485,6 @@ func publishProfileAndRunnerScalars(
 		PublishReaderScalar(buildPub, ReaderFactRunnerSocksProxyTools, deps.tools("runner_socks_proxy_tools", projectedSchemaTools(offered, effectiveSchemas, "socks_proxy", false))),
 		PublishReaderScalar(buildPub, ReaderFactRunnerWriteRootTools, deps.tools("runner_write_root_tools", runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityWriteRoot, "capability_request.write_root", command.mutation && command.externalExec))),
 	)
-}
-
-// fileChangingTools are the offered tools that may change files under effects.
-func fileChangingTools(offered map[string]bool, effects toolcontract.CommandEffects) []string {
-	order := nativeWriteTools
-	if commandEffectFlags(true, effects).mutation {
-		order = slices.Concat([]string{toolcontract.ToolCommand, toolcontract.ToolPython}, nativeWriteTools)
-	}
-	return orderedEnabledTools(order, offered)
 }
 
 func anyOfferedInClass(offered map[string]bool, class toolcontract.Class) bool {
@@ -630,7 +620,7 @@ func publishCoordinatorReaderFacts(
 			return err
 		}
 		cv = CoordinatorSurfaceCardVars(card, offered, SurfaceReach{
-			ChangesFiles: len(fileChangingTools(offeredSet, effects)) > 0,
+			ChangesFiles: toolcontract.CanChangeFiles(func(name string) bool { return offeredSet[name] }, effects),
 			CommandRuns:  command.mutation || command.externalExec,
 			EveryPath:    toolcontract.SurfaceAdmitsProductWrites(surfaceID) || !sandbox.ScopeSet(scopeData.WriteGlobs),
 		})

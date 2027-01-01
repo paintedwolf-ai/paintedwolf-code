@@ -134,7 +134,6 @@ func (r *Registry) launchAdmittedPipeline(ctx, runCtx context.Context, proc *Pro
 		InlineEnv:      req.InlineEnv,
 		PathExtra:      req.PathExtra,
 		ServiceEnv:     req.ServiceEnv,
-		Stdin:          req.Stdin,
 		Redirect:       req.Redirect,
 		Started: func(pid int) {
 			r.jobs.recordStagePID(proc.Handle, pid)

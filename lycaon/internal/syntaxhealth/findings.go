@@ -18,13 +18,45 @@ const (
 	placeTextMaxRunes = 80
 )
 
+// findings are what the check names of one or more files, each list a fact.
+type findings struct {
+	found, isNew, earlier, ageUnknown, expected, more []string
+	overTime, overLimit, stoppedWithCall, checkFailed []string
+}
+
+func (f *findings) add(o findings) {
+	f.found, f.isNew = append(f.found, o.found...), append(f.isNew, o.isNew...)
+	f.earlier, f.ageUnknown = append(f.earlier, o.earlier...), append(f.ageUnknown, o.ageUnknown...)
+	f.expected, f.more = append(f.expected, o.expected...), append(f.more, o.more...)
+	f.overTime, f.overLimit = append(f.overTime, o.overTime...), append(f.overLimit, o.overLimit...)
+	f.stoppedWithCall, f.checkFailed = append(f.stoppedWithCall, o.stoppedWithCall...), append(f.checkFailed, o.checkFailed...)
+}
+
+func (f findings) facts() map[string]any {
+	facts := map[string]any{}
+	for name, values := range map[string][]string{
+		"syntax_found": f.found, "syntax_new": f.isNew, "syntax_earlier": f.earlier, "syntax_age_unknown": f.ageUnknown,
+		"syntax_expected": f.expected, "syntax_more": f.more,
+		"syntax_unchecked_time": f.overTime, "syntax_unchecked_limit": f.overLimit,
+		"syntax_unchecked_stopped": f.stoppedWithCall, "syntax_unchecked_failed": f.checkFailed,
+	} {
+		if len(values) > 0 {
+			facts[name] = values
+		}
+	}
+	return facts
+}
+
+func (f findings) onlyEarlier() bool {
+	return len(f.earlier) > 0 && len(f.isNew)+len(f.ageUnknown) == 0
+}
+
 // Findings are the facts that a call's result states of its files. It is nil
 // when the check found nothing that the call brought in or left in the text it
 // changed. quote screens a source line before it is shown.
 func (w *Written) Findings(ctx context.Context, quote func(string) string) map[string]any {
-	facts := map[string]any{}
 	named, left := 0, 0
-	var all []map[string][]string
+	var all []findings
 	for _, file := range w.files {
 		switch {
 		case file.unheld && file.weight != nothingToName:
@@ -34,26 +66,27 @@ func (w *Written) Findings(ctx context.Context, quote func(string) string) map[s
 		}
 	}
 	// A file with earlier faults only does not take the place of a new fault.
-	onlyEarlier := func(lists map[string][]string) int {
-		if len(lists[ageEarlier]) > 0 && len(lists[ageNew])+len(lists[ageUnknown]) == 0 {
+	slices.SortStableFunc(all, func(a, b findings) int {
+		switch {
+		case a.onlyEarlier() == b.onlyEarlier():
+			return 0
+		case a.onlyEarlier():
 			return 1
 		}
-		return 0
-	}
-	slices.SortStableFunc(all, func(a, b map[string][]string) int { return onlyEarlier(a) - onlyEarlier(b) })
-	for _, lists := range all {
-		if len(lists["syntax_found"]) > 0 {
+		return -1
+	})
+	var sum findings
+	for _, file := range all {
+		if len(file.found) > 0 {
 			if named >= maxNamedFiles {
 				left++
 				continue
 			}
 			named++
 		}
-		for name, values := range lists {
-			held, _ := facts[name].([]string)
-			facts[name] = append(held, values...)
-		}
+		sum.add(file)
 	}
+	facts := sum.facts()
 	if left > 0 {
 		facts["syntax_files_left_out"] = left
 	}
@@ -63,42 +96,51 @@ func (w *Written) Findings(ctx context.Context, quote func(string) string) map[s
 	return facts
 }
 
-func (f writtenFile) findings(ctx context.Context, quote func(string) string) map[string][]string {
+func (f writtenFile) findings(ctx context.Context, quote func(string) string) findings {
 	if f.report.Failure != nil {
-		return map[string][]string{uncheckedFact(f.report.Failure): {f.path}}
+		return unchecked(f.path, f.report.Failure)
 	}
-	lists := map[string][]string{}
+	var out findings
 	shown := 0
 	for _, place := range f.places(ctx) {
 		if shown == maxNamedPlaces {
-			lists["syntax_more"] = []string{f.path}
+			out.more = []string{f.path}
 			break
 		}
 		shown++
 		at := fmt.Sprintf("%s:%d:%d", f.path, place.Row, place.Col)
-		lists[place.age] = append(lists[place.age], at+lineText(f.after, place.Row, quote))
+		shownAt := at + lineText(f.after, place.Row, quote)
+		switch place.age {
+		case ageNew:
+			out.isNew = append(out.isNew, shownAt)
+		case ageEarlier:
+			out.earlier = append(out.earlier, shownAt)
+		case ageUnknown:
+			out.ageUnknown = append(out.ageUnknown, shownAt)
+		}
 		if place.Kind == DiagnosticMissing && strings.TrimSpace(place.NodeType) != "" {
-			lists["syntax_expected"] = append(lists["syntax_expected"], at+" `"+place.NodeType+"`")
+			out.expected = append(out.expected, at+" `"+place.NodeType+"`")
 		}
 	}
 	if shown > 0 {
-		lists["syntax_found"] = []string{f.path}
+		out.found = []string{f.path}
 	}
-	return lists
+	return out
 }
 
-// uncheckedFact sorts the reasons why a text has no verdict.
-func uncheckedFact(failure *tsparse.Failure) string {
+// unchecked sorts the reasons why a text has no verdict.
+func unchecked(path string, failure *tsparse.Failure) findings {
+	files := []string{path}
 	switch failure.Reason {
 	case string(gotreesitter.ParseStopTimeout):
-		return "syntax_unchecked_time"
+		return findings{overTime: files}
 	case tsparse.ReasonCanceled, tsparse.ReasonDeadline, string(gotreesitter.ParseStopCancelled):
-		return "syntax_unchecked_stopped"
+		return findings{stoppedWithCall: files}
 	case string(gotreesitter.ParseStopMemoryBudget), string(gotreesitter.ParseStopIterationLimit),
 		string(gotreesitter.ParseStopStackDepthLimit), string(gotreesitter.ParseStopNodeLimit):
-		return "syntax_unchecked_limit"
+		return findings{overLimit: files}
 	}
-	return "syntax_unchecked_failed"
+	return findings{checkFailed: files}
 }
 
 func lineText(text string, row int, quote func(string) string) string {
@@ -121,16 +163,17 @@ func lineText(text string, row int, quote func(string) string) string {
 	return " " + fence + runeclamp.Clamp(line, placeTextMaxRunes) + fence
 }
 
-// The ages of a fault, each the name of its fact.
+type faultAge int
+
 const (
-	ageNew     = "syntax_new"
-	ageEarlier = "syntax_earlier"
-	ageUnknown = "syntax_age_unknown"
+	ageNew faultAge = iota
+	ageEarlier
+	ageUnknown
 )
 
 type place struct {
 	Diagnostic
-	age string
+	age faultAge
 }
 
 // places are the faults worth naming, new ones first: every new one, and an
@@ -140,19 +183,19 @@ func (f writtenFile) places(ctx context.Context) []place {
 	if base.Exists && base.Text == f.after {
 		return nil
 	}
-	age := func(Diagnostic) string { return ageNew }
+	age := func(Diagnostic) faultAge { return ageNew }
 	change := span{0, len(f.after), len(f.after)}
 	switch {
 	case base.Unknown:
-		age = func(Diagnostic) string { return ageUnknown }
+		age = func(Diagnostic) faultAge { return ageUnknown }
 	case base.Exists:
 		change = changedSpan(base.Text, f.after)
 		before := Analyze(ctx, f.report.Language, f.path, []byte(base.Text), tsparse.Validation)
 		if before.Failure != nil {
-			age = func(Diagnostic) string { return ageUnknown }
+			age = func(Diagnostic) faultAge { return ageUnknown }
 		} else {
 			known := knownFaults{text: base.Text, faults: slices.Clone(before.all()), change: change}
-			age = func(fault Diagnostic) string {
+			age = func(fault Diagnostic) faultAge {
 				switch {
 				case known.take(f.after, fault):
 					return ageEarlier

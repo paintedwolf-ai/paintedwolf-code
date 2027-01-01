@@ -51,7 +51,7 @@ func runCommandTerminalCapture(
 		// The terminal owns stdin, stdout, and stderr; a file redirection has nowhere to attach.
 		return RunOutcome{}, &argv.RedirectionError{Issue: argv.IssueSurfaceUnsupported, Operator: argv.RenderRedirects(stages[0].Redirects)}
 	}
-	ioParams, err := CommandIO(ctx, boundary, tctx, plan, args, toolName)
+	ioParams, err := CommandIO(ctx, boundary, tctx, plan, nil, toolName)
 	if err != nil {
 		return RunOutcome{}, err
 	}
@@ -62,9 +62,6 @@ func runCommandTerminalCapture(
 	}
 	if err := tools.ValidateWorkerBranch(ctx, tctx); err != nil {
 		return RunOutcome{}, err
-	}
-	if reject := rejectPwdEnvMismatch(tctx, args, CanonicalCommandKey(tctx, args), cwd, cwdDisplay); reject != nil {
-		return RunOutcome{}, reject
 	}
 	commandLine := CanonicalCommandKey(tctx, args)
 	approach := commandFailureApproachKey(CanonicalToolArgs(tctx, args))

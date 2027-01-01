@@ -402,7 +402,7 @@
           }
         }
       },
-      "notes": "Formats %s %b %c %d %i %o %u %x %X %f %F %e %E %g %G %%; fixed C locale, numeric fractions retained. Backslash a b e f n r t v backslash, octal/hex escapes; unknown conversion rejects. Repeat format for remaining args, missing numeric0/text empty. No %n or host pointer. Positional arguments beginning with - are data unless matching a declared leading option; arbitrary words are accepted for true/false/:. Scalar NUL is refused before dispatch.",
+      "notes": "Formats %s %b %c %d %i %o %u %x %X %f %F %e %E %g %G %%; * takes a width or precision from the next argument; fixed C locale, numeric fractions retained. Backslash a b e f n r t v backslash, octal/hex escapes; unknown conversion rejects. Repeat format for remaining args, missing numeric0/text empty. No %n or host pointer. Positional arguments beginning with - are data unless matching a declared leading option; arbitrary words are accepted for true/false/:. Scalar NUL is refused before dispatch.",
       "reuse": {
         "implementation": "lycaon/internal/exec/io.go",
         "tests": [

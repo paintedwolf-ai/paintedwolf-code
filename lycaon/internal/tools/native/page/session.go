@@ -248,9 +248,7 @@ func mapPageLifecycleReject(err error, id string, open []string) error {
 		code = policycode.PageNotRunning
 		reason = "not_running"
 	}
-	reject := &toolrejection.ToolReject{Code: code, Data: map[string]any{"id": id, "reason": reason}}
-	reject.SetOpenHandles(open)
-	return reject
+	return &toolrejection.ToolReject{Code: code, Data: toolrejection.WithOpenHandles(map[string]any{"id": id, "reason": reason}, open)}
 }
 
 // attachPageVisual makes a page result's raster or recording the tool's visual. A timeline

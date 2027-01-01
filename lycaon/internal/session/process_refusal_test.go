@@ -291,6 +291,31 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 	}
 }
 
+// The report of a command's end says what its last writes raised.
+func TestCommandEndTellsWhatItsWritesRaised(t *testing.T) {
+	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := NewHost(sessionStore, Models{Limits: settings.DefaultSessionLimits()}, nil)
+	policy := &refusalPolicy{Service: newPostToolGuidanceManager(t).ToolPolicy}
+	mgr.Processes.ToolPolicy = policy
+	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	raised := map[policycode.Code]map[string]any{
+		policycode.SyntaxCheckFindings: {"syntax_found": []string{"late.go"}, "syntax_new": []string{"late.go:2:1 `func (`"}},
+		policycode.EditDidNotMatch:     {"searched_all": []string{"a.go"}},
+	}
+	for code, details := range raised {
+		mgr.Processes.HandleCommandCompletion(t.Context(), bgprocess.Completion{
+			SessionID: sess.ID, Handle: "command-" + code.String(), OriginTool: "command", TerminationReason: bgprocess.TerminationExited,
+			FinishedAt: time.Now(), Feedback: []api.ToolFeedback{{Code: code.String(), Details: details}},
+		})
+		for other := range raised {
+			if policy.result.HasCode(other) != (other == code) {
+				t.Errorf("a command that raised %s tells of %s: %v", code, other, policy.result.HasCode(other))
+			}
+		}
+	}
+}
+
 func TestCommandCompletionWakesWorkerProcessWait(t *testing.T) {
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := NewHost(sessionStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)

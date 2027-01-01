@@ -117,8 +117,8 @@ var producerFacts = map[string]bool{
 	"paintedwolf.session_mode": true, "paintedwolf.session_posture": true,
 	"paintedwolf.worker_leg": true, "paintedwolf.anchor": true, "paintedwolf.tool_profile": true,
 	"paintedwolf.principal": true, "paintedwolf.principal_roles": true, "paintedwolf.credential_decisions": true,
-	"paintedwolf.command_form": true, "paintedwolf.native_operation": true,
-	"paintedwolf.tool_is_task": true, "paintedwolf.tool_is_state": true, "paintedwolf.tool_is_delegation": true,
+	"paintedwolf.native_operation": true,
+	"paintedwolf.tool_is_task":     true, "paintedwolf.tool_is_state": true, "paintedwolf.tool_is_delegation": true,
 	"paintedwolf.tool_payload_chunkable": true,
 	"paintedwolf.repeat_count":           true, "paintedwolf.repeated_rejection_code": true, "paintedwolf.deferred_unactivated": true,
 }
@@ -825,7 +825,7 @@ func confineKnobs(sources []string, sshCauses []confine.SSHFailureCause) []caseg
 	}
 	knobs := []casegen.Knob{
 		{Name: "confine.applied", Facts: append([]string{"paintedwolf.confine_applied"}, confineFacts...), Values: []any{true, false}},
-		{Name: "confine.running", Facts: []string{"paintedwolf.process_running", "paintedwolf.sandbox_advice_applies"}, Values: []any{false, true}},
+		{Name: "confine.running", Facts: []string{"paintedwolf.process_running", "paintedwolf.failed_stages", "paintedwolf.sandbox_advice_applies"}, Values: []any{false, true}},
 		{Name: "confine.refused_program", Facts: []string{
 			"paintedwolf.refused_failed_commands", "paintedwolf.refused_failed_operations",
 			"paintedwolf.refused_stopped_commands", "paintedwolf.refused_stopped_operations",

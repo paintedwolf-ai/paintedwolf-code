@@ -178,11 +178,7 @@ func newViewPublisher(cv *claim.ClaimedView, store *checkpoint.Store, services *
 		ParentCheckpoints: cv.Metadata.Checkpoints.ParentCheckpointIDs,
 		Callbacks: checkpoint.BarrierCallbacks{
 			AcquireAdapterBarrier: func(ctx context.Context) (layeredfs.BarrierToken, func() error, error) {
-				receipt, release, err := cv.Adapter.CheckpointBarrier(ctx, prepared.ViewID)
-				if err != nil {
-					return layeredfs.BarrierToken{}, nil, err
-				}
-				return receipt.Token, release, nil
+				return cv.Adapter.CheckpointBarrier(ctx, prepared.ViewID)
 			},
 			CommitRetention: func(ctx context.Context, checkpointID string, blobs, gitObjects []string) error {
 				return services.recovery.CommitCheckpointRetention(ctx, cv.Identity.WorkerID, checkpointID, blobs, gitObjects, cv.Metadata.Checkpoints.ParentCheckpointIDs)

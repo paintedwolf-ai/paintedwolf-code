@@ -18,7 +18,7 @@ func TestInterruptedWorkSurvivesUnreadableRecordAndRetry(t *testing.T) {
 	path := filepath.Join(source, "unsealed")
 	save := func(c *recovery.Coordinator) *recovery.InterruptedWorkingRecord {
 		t.Helper()
-		rec, err := c.PreserveInterruptedWorkingStorage("worker", "round", "view", "base", source, recovery.PhaseActiveMutation, "", nil, nil, true, "stopped")
+		rec, err := c.PreserveInterruptedWorkingStorage("worker", "round", "view", "base", source, nil, recovery.PhaseActiveMutation, "", nil, nil, true, "stopped")
 		testutil.FailErr(t, "save interrupted bytes", err)
 		return rec
 	}
@@ -66,7 +66,7 @@ func TestInterruptedWorkStopsAtARecordTheFileSystemCannotRead(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newRecoveryFixture(t)
 			save := func() (*recovery.InterruptedWorkingRecord, error) {
-				return fx.coord.PreserveInterruptedWorkingStorage("worker", "round", tc.view, "base", t.TempDir(), recovery.PhaseActiveMutation, "", nil, nil, true, "stopped")
+				return fx.coord.PreserveInterruptedWorkingStorage("worker", "round", tc.view, "base", t.TempDir(), nil, recovery.PhaseActiveMutation, "", nil, nil, true, "stopped")
 			}
 			if tc.before != nil {
 				rec, err := save()

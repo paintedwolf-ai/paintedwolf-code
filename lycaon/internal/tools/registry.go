@@ -104,6 +104,7 @@ type ToolInvocationOut struct {
 	// ChangedFiles tracks observed completed file effect paths in effect order,
 	// capped in memory at MaxChangedFiles with overflow spilled to an anonymous spool.
 	ChangedFiles ChangedFilesState
+	filesChanged bool
 	// OwnerInvoked is set at the handler boundary.
 	OwnerInvoked bool
 	// OwnerRef identifies a concrete resource of the selected subsystem.
@@ -125,7 +126,9 @@ type ToolInvocationOut struct {
 	omittedFileEdits fileedit.Omitted
 	// written follows the call's text files for the syntax check.
 	written syntaxhealth.Written
-	Visual  *VisualCapture
+	// writtenSecrets are the values that those texts were written with.
+	writtenSecrets []*secretcap.Resolution
+	Visual         *VisualCapture
 	// ExternalAccess is Den UI metadata for exceptional external-access on this result.
 	ExternalAccess *api.ExternalAccess
 	// Skill is Den UI metadata for the skill a skills_read activation resolved to.
@@ -141,6 +144,8 @@ type ToolInvocationOut struct {
 	ProgramRefusal           *ProgramRefusalVisibility
 	programProgressPublished atomic.Bool
 	planItemCompleted        atomic.Bool
+	// storeEdits is set once the call of a program has returned.
+	storeEdits atomic.Pointer[func(context.Context)]
 	// CommandStarted records whether any operation started in the program.
 	CommandStarted bool
 	// CommandDeliveryReject records a refused output delivery after evaluation.

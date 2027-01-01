@@ -469,15 +469,14 @@ func isHighRiskTool(name string, args map[string]any) bool {
 	return NamedAgentChangesFiles(name, args)
 }
 
-// NamedAgentChangesFiles reports a worker-round call whose named agent's tool
-// profile grants a tool that changes files.
+// NamedAgentChangesFiles reports a worker-round call whose named agent can
+// change files.
 func NamedAgentChangesFiles(name string, args map[string]any) bool {
 	agent, ok := namedAgent(name, args)
 	return ok && agentProfileChangesFiles(agent)
 }
 
-// agentProfileChangesFiles reports whether agent's tool profile grants a tool
-// whose contract declares the file-change capability.
+// agentProfileChangesFiles reports whether agent's tool profile can change files.
 func agentProfileChangesFiles(agent string) bool {
 	profileID, ok := agentdef.ToolProfileFor(agent)
 	if !ok {
@@ -488,13 +487,8 @@ func agentProfileChangesFiles(agent string) bool {
 		return false
 	}
 	for _, profile := range profiles {
-		if profile.ID != profileID {
-			continue
-		}
-		for tool, granted := range profile.Tools {
-			if granted && toolcontract.ChangesFiles(tool) && profile.ToolAllowed(tool) {
-				return true
-			}
+		if profile.ID == profileID {
+			return toolcontract.CanChangeFiles(profile.ToolAllowed, profile.CommandEffects)
 		}
 	}
 	return false

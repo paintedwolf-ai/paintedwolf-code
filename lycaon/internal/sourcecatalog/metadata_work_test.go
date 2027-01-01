@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -133,7 +132,7 @@ func TestUnreachableFoldersLeaveOthersTheirPlaces(t *testing.T) {
 		})
 	}
 
-	list, _, err := catalog.ObserveWithin(t.Context(), "p", []Root{reachable}, time.Minute)
+	list, err := catalog.Snapshot(t.Context(), "p", []Root{reachable})
 	testutil.FailErr(t, "list the reachable folder", err)
 	if len(list.Entries) != 1 {
 		t.Fatalf("list of the reachable folder = %+v", list.Entries)

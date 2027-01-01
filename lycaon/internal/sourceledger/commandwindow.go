@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcescope"
@@ -349,6 +351,17 @@ func (o *OpenCommandWindow) IsSettled() bool {
 	o.store.windowsMu.Lock()
 	defer o.store.windowsMu.Unlock()
 	return !o.window.incomplete
+}
+
+// ChangedFiles reports whether the window has recorded a changed file beyond the
+// chat's scratch folder. Before settlement the record can still grow.
+func (o *OpenCommandWindow) ChangedFiles(ctx context.Context) (changed bool, err error) {
+	scratch, _ := projectroot.OutsideRel(fspath.CanonicalPath(o.window.sessionScratch))
+	err = o.store.sqlDB.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM source_operations o JOIN source_effects e ON e.operation_id = o.id
+		WHERE o.command_window_id = ?1 AND NOT (e.root_id = ?2 AND ?3 != '' AND (e.path = ?3 OR substr(e.path, 1, length(?3) + 1) = ?3 || '/'))
+	)`, o.ID, o.window.outside.rootID, scratch).Scan(&changed)
+	return changed, err
 }
 
 // PrepareReceipt reports whether the terminal coverage can be embedded directly.

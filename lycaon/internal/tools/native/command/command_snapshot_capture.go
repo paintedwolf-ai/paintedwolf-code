@@ -109,28 +109,20 @@ func runCommandSnapshotCapture(
 		extraWriteRoots = append(extraWriteRoots, filepath.Dir(outPath))
 	}
 
-	childEnv := make(map[string]any)
-	if existingEnv, ok := args["env"].(map[string]any); ok {
-		for k, v := range existingEnv {
-			childEnv[k] = v
-		}
-	}
-	childEnv[envVar] = outPath
-	childEnv[snapshotEnvScale] = fmt.Sprintf("%.1f", scale)
+	hostEnv := map[string]string{envVar: outPath, snapshotEnvScale: fmt.Sprintf("%.1f", scale)}
 	if strings.TrimSpace(view) != "" {
-		childEnv[snapshotEnvView] = strings.TrimSpace(view)
+		hostEnv[snapshotEnvView] = strings.TrimSpace(view)
 	}
 
 	argsCopy := make(map[string]any, len(args))
 	for k, v := range args {
 		argsCopy[k] = v
 	}
-	argsCopy["env"] = childEnv
 	delete(argsCopy, "snapshot_capture")
 
 	outcome, err := runCommandForeground(
 		ctx, registry, tracker, runner, boundary, argsCopy, tctx,
-		WaitBudget(argsCopy), true, extraWriteRoots, toolName,
+		WaitBudget(argsCopy), true, extraWriteRoots, hostEnv, toolName,
 	)
 	if err != nil {
 		return RunOutcome{}, err

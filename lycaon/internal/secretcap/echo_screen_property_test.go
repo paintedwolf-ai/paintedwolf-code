@@ -5,11 +5,24 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
+
+var base64Run = regexp.MustCompile(`[A-Za-z0-9+/_-]{8,}={0,2}`)
+
+func decodeBase64Run(run string) ([]byte, bool) {
+	raw := strings.TrimRight(run, "=")
+	encoding := base64.RawStdEncoding
+	if strings.ContainsAny(raw, "-_") {
+		encoding = base64.RawURLEncoding
+	}
+	decoded, err := encoding.DecodeString(raw)
+	return decoded, err == nil
+}
 
 func outputHoldsEcho(text, value string) bool {
 	if strings.Contains(text, value) {

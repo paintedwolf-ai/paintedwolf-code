@@ -59,9 +59,6 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if err != nil {
 			return "", err
 		}
-		if _, hasPipeline := args["pipeline"]; hasPipeline {
-			return "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "pipeline_not_supported", "field": "pipeline"})
-		}
 		plan, err := tctx.CommandPlan(map[string]any{"command": in.Command})
 		if err != nil {
 			if errors.Is(err, argv.ErrShellMetacharacters) || errors.Is(err, argv.ErrUnterminatedQuote) ||
@@ -293,7 +290,7 @@ func parseTerminalOpenArgs(args map[string]any) (terminalOpenArgs, error) {
 			env[k] = s
 		}
 		if err := lycexec.ValidateInlineEnv(env); err != nil {
-			return terminalOpenArgs{}, err
+			return terminalOpenArgs{}, toolrejection.RejectInvalidArguments(policycode.EnvKeyInvalid, map[string]any{"reason": err.Error()})
 		}
 		out.Env = env
 	}

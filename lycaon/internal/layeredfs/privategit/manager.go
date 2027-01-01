@@ -79,6 +79,11 @@ func privateRepositoriesDir(backing, viewID string) string {
 	return filepath.Join(viewDirUnder(backing, viewID), "private-git")
 }
 
+// RepositoriesDir holds the private repositories of a mounted view.
+func (m *Manager) RepositoriesDir(viewID string) string {
+	return privateRepositoriesDir(m.cfg.BackingDir, viewID)
+}
+
 func privateGitDirUnder(backing, viewID, repoRel string) string {
 	return filepath.Join(privateRepositoriesDir(backing, viewID), sanitizeRepoKey(repoRel), ".git")
 }

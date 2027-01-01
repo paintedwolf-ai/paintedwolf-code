@@ -135,8 +135,6 @@ host_facts:
    type: string
  - name: paintedwolf.operation
    type: string
- - name: paintedwolf.command_form
-   type: string
  - name: paintedwolf.response_tools_callable
    type: bool
    observation: True when terminal-empty recovery may request an offered native tool on the frozen request.
@@ -250,7 +248,7 @@ host_facts:
    observation: Closed tokens observed at the confinement boundary (name_resolution_denied, write_denied, socks_proxy, proxy_door_unused, grant and deny outcomes); empty when none were observed.
  - name: paintedwolf.failed_stages
    type: list<string>
-   observation: Command lines of the invocation's stages that have failed so far; empty when none has or when the invocation spawned no process.
+   observation: Command lines of the finished invocation's failed stages; empty when all succeeded, while it runs, or when the invocation spawned no process.
  - name: paintedwolf.process_running
    type: bool
    observation: True when the invocation's process was still running when observed.
@@ -1307,9 +1305,6 @@ host_facts:
  - name: paintedwolf.secret_line_text
    type: string
    diagnostic: true
- - name: paintedwolf.secret_line_edit
-   type: bool
-   diagnostic: true
  - name: paintedwolf.secret_value_null
    type: bool
    diagnostic: true
@@ -2343,8 +2338,6 @@ host_facts:
    type: bool
  - name: paintedwolf.can_write
    type: bool
- - name: paintedwolf.can_edit
-   type: bool
  - name: paintedwolf.can_list_dir
    type: bool
  - name: paintedwolf.can_find
@@ -2786,9 +2779,6 @@ host_facts:
  - name: paintedwolf.redirection_issue
    type: string
    diagnostic: true
- - name: paintedwolf.redirection_conflict
-   type: bool
-   diagnostic: true
  - name: paintedwolf.redirection_pipe
    type: bool
    diagnostic: true
@@ -3019,6 +3009,12 @@ host_facts:
  - name: paintedwolf.limit_observation_known
    type: bool
  - name: paintedwolf.jobs_stopped
+   type: int
+   diagnostic: true
+ - name: paintedwolf.input_sent
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.completed_action_count
    type: int
    diagnostic: true
  - name: paintedwolf.step_timeout_ms
