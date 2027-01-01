@@ -279,6 +279,7 @@ func TestAProjectFilledFromOutsideGivesItsFilesTheirOrigin(t *testing.T) {
 // and what Git takes from it has these. That holds for each work tree of the
 // repository, and in a later command.
 func TestContentKeepsItsOriginThroughTheObjectStore(t *testing.T) {
+	t.Parallel()
 	const local = ""
 	for source, want := range map[string]map[string]string{
 		`git add page.txt; echo edited > page.txt; git restore page.txt`:                       {"page.txt": pageURL},
@@ -534,6 +535,7 @@ func TestFilesOfUnreadableOriginCanStillBeRead(t *testing.T) {
 // Without the origin of the source, no file appears or changes, and the agent
 // reads why.
 func TestFilesOfUnreadableOriginStayAsTheyAre(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{
 		`tee other.txt < page.txt`, `sort -o other.txt page.txt`, `cat page.txt > other.txt`,
 		`cp page.txt copy.txt`, `mv page.txt copy.txt`, `tar -cf other.txt page.txt`, `zip -q new.zip page.txt`, `gzip page.txt`,

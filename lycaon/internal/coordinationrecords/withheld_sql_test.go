@@ -147,28 +147,25 @@ func buildWithheldSQLSources(includeHiddenRoot bool) (Deps, *stubWorkerSource, *
 	return base, wSrc, ovSrc, revSrc
 }
 
-// TestWithheldThroughSQLWithBoundReadersAndReach exercises coordinator, worker,
-// reviewer, and missing-identity worker roles through real SQL with both bound
-// readers and Reach attached, checking exact single withheld reporting when
-// rows or folders are left out and zero withheld when the query asks only for
-// the caller's own visible rows.
-func TestWithheldThroughSQLWithBoundReadersAndReach(t *testing.T) {
+type withheldSQLCase struct {
+	name           string
+	includeHid     bool
+	onlyOwnSubject bool
+	deps           func(Deps) Deps
+	reach          *recordrelations.Reach
+	relation       string
+	sql            string
+	wantRows       int
+	wantWithheld   int
+	wantFirstInt   *int64
+	wantDenied     bool
+}
+
+// withheldSQLCases reads each relation as a coordinator, a worker, a reviewer and
+// a worker without an identity.
+func withheldSQLCases() []withheldSQLCase {
 	allVisible := map[string]bool{"root-vis": true, "root-hidden": true}
 	onlyVis := map[string]bool{"root-vis": true}
-
-	type sqlCase struct {
-		name           string
-		includeHid     bool
-		onlyOwnSubject bool
-		deps           func(Deps) Deps
-		reach          *recordrelations.Reach
-		relation       string
-		sql            string
-		wantRows       int
-		wantWithheld   int
-		wantFirstInt   *int64
-		wantDenied     bool
-	}
 
 	coordReach := &recordrelations.Reach{
 		Kinds: recordrelations.AllKinds(),
@@ -234,7 +231,7 @@ func TestWithheldThroughSQLWithBoundReadersAndReach(t *testing.T) {
 	}
 
 	oneInt := int64(1)
-	cases := []sqlCase{
+	return []withheldSQLCase{
 		// Coordinator sees all rows with zero withheld when all roots are visible.
 		{name: "coord/workers", deps: withAllRoots(nil), reach: coordReach, relation: "workers", sql: "SELECT * FROM workers", wantRows: 2, wantWithheld: 0},
 		{name: "coord/worker_paths", deps: withAllRoots(nil), reach: coordReach, relation: "worker_paths", sql: "SELECT * FROM worker_paths", wantRows: 2, wantWithheld: 0},
@@ -295,8 +292,15 @@ func TestWithheldThroughSQLWithBoundReadersAndReach(t *testing.T) {
 		{name: "anon/review_subjects", deps: asAnon, reach: anonReach, relation: "review_subjects", sql: "SELECT * FROM review_subjects", wantDenied: true},
 		{name: "anon/workflows", deps: asAnon, reach: anonReach, relation: "workflows", sql: "SELECT * FROM workflows", wantDenied: true},
 	}
+}
 
-	for _, tc := range cases {
+// TestWithheldThroughSQLWithBoundReadersAndReach exercises coordinator, worker,
+// reviewer, and missing-identity worker roles through real SQL with both bound
+// readers and Reach attached, checking exact single withheld reporting when
+// rows or folders are left out and zero withheld when the query asks only for
+// the caller's own visible rows.
+func TestWithheldThroughSQLWithBoundReadersAndReach(t *testing.T) {
+	for _, tc := range withheldSQLCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			deps, _, _, revSrc := buildWithheldSQLSources(tc.includeHid)
 			if tc.onlyOwnSubject {
