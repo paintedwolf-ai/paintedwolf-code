@@ -2040,9 +2040,14 @@ type SourceCommandWindowCoverage struct {
 	OmittedBoundaries int64  `json:"omitted_boundaries"`
 }
 
-type SourceCommandWindowObjects struct {
-	WindowID string `json:"window_id"`
-	Sha256   string `json:"sha256"`
+type SourceCommandWindowStarts struct {
+	WindowID       string         `json:"window_id"`
+	Path           string         `json:"path"`
+	SnapshotID     sql.NullString `json:"snapshot_id"`
+	ExactFile      int64          `json:"exact_file"`
+	FileSha256     string         `json:"file_sha256"`
+	FileSize       int64          `json:"file_size"`
+	SessionScratch string         `json:"session_scratch"`
 }
 
 type SourceCommandWindows struct {

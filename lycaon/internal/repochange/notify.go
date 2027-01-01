@@ -11,15 +11,16 @@ import (
 type Kind int
 
 const (
-	// HeadMoved means a commit landed — committed history changed. Tags and
-	// remote branches may have changed with it.
+	// HeadMoved means this checkout stands on another commit or branch, or may:
+	// its position could not be read. Other refs may have changed with it.
 	HeadMoved Kind = iota + 1
 	// WorktreeChanged means files changed in the working tree.
 	WorktreeChanged
 	// IndexChanged invalidates status without asserting a source or HEAD change.
 	IndexChanged
-	// RefsChanged means a tag or a remote branch changed, as after a fetch or a
-	// push. A local branch that moved with them raises HeadMoved of its own.
+	// RefsChanged means a tag, a remote branch or a branch of another checkout
+	// changed, as after a fetch, a push or a commit there. This checkout did not
+	// move.
 	RefsChanged
 
 	kindEnd

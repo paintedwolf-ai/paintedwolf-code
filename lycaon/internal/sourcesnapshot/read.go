@@ -200,14 +200,21 @@ func (s *Store) manifestEntriesUnder(ctx context.Context, manifest, rootPath, di
 	return nil
 }
 
+// HashedEntry is a file whose bytes no repository holds.
+type HashedEntry struct {
+	Entry
+	// Stored says that the content store has the bytes.
+	Stored bool
+}
+
 // HashedEntries lists files whose bytes need explicit retention, bounded by size and count.
-func (s *Store) HashedEntries(ctx context.Context, id string, maxSize int64, limit int) ([]Entry, error) {
+func (s *Store) HashedEntries(ctx context.Context, id string, maxSize int64, limit int) ([]HashedEntry, error) {
 	view, err := s.open(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	defer view.release()
-	var out []Entry
+	var out []HashedEntry
 	for _, root := range view.Roots {
 		if len(out) >= limit {
 			break
@@ -223,7 +230,7 @@ func (s *Store) HashedEntries(ctx context.Context, id string, maxSize int64, lim
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, entry)
+			out = append(out, HashedEntry{Entry: entry, Stored: row.InStore != 0})
 		}
 	}
 	return out, nil

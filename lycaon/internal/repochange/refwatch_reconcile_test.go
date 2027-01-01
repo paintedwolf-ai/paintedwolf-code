@@ -170,9 +170,9 @@ func TestRefWatchRegistrationPreservesTransitions(t *testing.T) {
 	}{
 		{"index", IndexChanged},
 		{"HEAD", HeadMoved},
-		{"packed-refs", HeadMoved},
+		{"packed-refs", RefsChanged},
 		{"refs/heads/main", HeadMoved},
-		{"refs/heads/topic", HeadMoved},
+		{"refs/heads/topic", RefsChanged},
 		{"logs/HEAD", HeadMoved},
 		{"refs/tags/v1", RefsChanged},
 		{"refs/remotes/origin/main", RefsChanged},
@@ -384,7 +384,7 @@ func TestChangedRefsAreToldApart(t *testing.T) {
 	}{
 		{"packed tag", map[string]string{"packed-refs": "# pack-refs with: peeled\n" + tag}, []Kind{RefsChanged}},
 		{"packed remote branch", map[string]string{"packed-refs": remote}, []Kind{RefsChanged}},
-		{"packed branch", map[string]string{"packed-refs": branch}, []Kind{HeadMoved}},
+		{"packed branch", map[string]string{"packed-refs": branch}, []Kind{RefsChanged}},
 		{"log of a remote branch", map[string]string{"logs/refs/remotes/origin/main": "fetch\n"}, nil},
 		{"pull", map[string]string{"refs/remotes/origin/main": remote[:41], "refs/heads/main": remote[:41]}, []Kind{HeadMoved}},
 	} {

@@ -94,6 +94,9 @@ type openCommandWindow struct {
 	toolCallID     string
 	toolName       string
 	started        time.Time
+	// interrupted means the app stopped during the window, so what differs now
+	// may be anybody's change.
+	interrupted bool
 	// startSnapshotID anchors subsequent changes. It moves when the window
 	// re-anchors and when a pass settles drift the window did not claim.
 	startSnapshotID string
@@ -225,13 +228,13 @@ func (s *Commands) OpenCommandWindow(ctx context.Context, in CommandWindowInput)
 	if err := s.insertWindow(ctx, window, in.CommandLine); err != nil {
 		return nil, err
 	}
-	var starts []string
+	var starts []windowStart
 	if snapshotID != "" {
-		starts = append(starts, snapshotID)
+		starts = append(starts, windowStart{snapshotID: snapshotID})
 	}
 	starts = append(starts, s.baselineOutside(ctx, window, in.Outside)...)
 	if len(starts) > 0 {
-		if err := s.retention.Retain(ctx, window.id, window.retained, starts...); err != nil {
+		if err := s.retention.Retain(ctx, window, starts...); err != nil {
 			// No window opens, so nothing else would end the row.
 			return nil, errors.Join(err, s.finishWindow(context.WithoutCancel(ctx), window, "", nil, time.Now().UTC()))
 		}
@@ -570,6 +573,7 @@ func (s *Commands) notePassCompleted(projectID string, roots []RootSpec) {
 
 // RecoverInterruptedWindows settles rows an earlier process left running:
 // memory is the only record of an open window, so all of them are interrupted.
+// Their starts beyond the project stay for RecordInterruptedFolders.
 // A failure leaves it to be retried; no window opens until it has succeeded.
 func (s *Commands) RecoverInterruptedWindows(ctx context.Context) error {
 	s.windowRecoveryMu.Lock()
@@ -583,7 +587,7 @@ func (s *Commands) RecoverInterruptedWindows(ctx context.Context) error {
 	if err := s.queries.InterruptRunningSourceCommandWindows(ctx, now); err != nil {
 		return err
 	}
-	if _, err := s.queries.DeleteSettledSourceCommandWindowObjects(ctx); err != nil {
+	if err := s.queries.DeleteInterruptedAttachedStarts(ctx); err != nil {
 		return err
 	}
 	if _, err := s.queries.DeleteUnreferencedEndedSourceCommandWindows(ctx); err != nil {
@@ -709,6 +713,7 @@ type Commands struct {
 	sqlDB            db.Handle
 	windowRecoveryMu sync.Mutex
 	windowsRecovered bool
+	interrupted      interruptedFolders
 	// windowSettle starts one settle period. Guarded by windowsMu.
 	windowSettle func() <-chan time.Time
 	windowsMu    sync.Mutex

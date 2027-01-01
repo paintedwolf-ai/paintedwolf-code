@@ -215,7 +215,7 @@ var tableLifetimes = map[string]tableLifetime{
 	"source_chat_locations":             cascadeOwnedBy("sessions"),
 	"source_checkpoints":                cascadeOwnedBy("projects"),
 	"source_command_window_coverage":    cascadeOwnedBy("source_command_windows"),
-	"source_command_window_objects":     cascadeOwnedBy("source_command_windows"),
+	"source_command_window_starts":      cascadeOwnedBy("source_command_windows"),
 	"source_command_windows":            cascadeOwnedBy("projects"),
 	"source_effects":                    cascadeOwnedBy("projects"),
 	"source_files":                      cascadeOwnedBy("projects"),

@@ -4823,29 +4823,28 @@ BEGIN
     WHERE EXISTS (SELECT 1 FROM source_blob_objects WHERE sha256 = OLD.sha256);
 END;
 
--- Bytes a command observation window retained at its start: the files git
--- and history could not answer for, so a file the command rewrites or
--- removes still has a before-image. Released with the window.
-CREATE TABLE IF NOT EXISTS source_command_window_objects (
+-- Where a command's observation began: one file list per folder. It keeps the
+-- contents the list names, so a file the command rewrites or removes still has a
+-- before-image. Deleted when the window ends; after a stop of the app, a start
+-- beyond the project stays until its folder has been compared.
+-- path is a folder or file beyond the project, and empty for the attached roots.
+-- snapshot_id is NULL for a folder that did not exist and for an exact file,
+-- whose content file_sha256 names; an empty hash is a file that did not exist.
+-- session_scratch is the chat's own folder, which its commands may record.
+CREATE TABLE IF NOT EXISTS source_command_window_starts (
     window_id TEXT NOT NULL REFERENCES source_command_windows(id) ON DELETE CASCADE,
-    sha256 TEXT NOT NULL REFERENCES source_blob_objects(sha256),
-    PRIMARY KEY (window_id, sha256)
+    path TEXT NOT NULL,
+    snapshot_id TEXT REFERENCES source_snapshots(id),
+    exact_file INTEGER NOT NULL DEFAULT 0 CHECK (exact_file IN (0, 1)),
+    file_sha256 TEXT NOT NULL DEFAULT '',
+    file_size INTEGER NOT NULL DEFAULT 0 CHECK (file_size >= 0),
+    session_scratch TEXT NOT NULL DEFAULT '',
+    CHECK (exact_file = 0 OR snapshot_id IS NULL),
+    CHECK (exact_file = 1 OR (file_sha256 = '' AND file_size = 0)),
+    PRIMARY KEY (window_id, path)
 ) STRICT, WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS idx_source_command_window_objects_sha ON source_command_window_objects(sha256);
-
-CREATE TRIGGER IF NOT EXISTS clear_referenced_command_window_blob
-AFTER INSERT ON source_command_window_objects
-BEGIN
-    DELETE FROM source_blob_reclaim_queue WHERE sha256 = NEW.sha256;
-END;
-
-CREATE TRIGGER IF NOT EXISTS queue_deleted_command_window_blob
-AFTER DELETE ON source_command_window_objects
-BEGIN
-    INSERT OR IGNORE INTO source_blob_reclaim_queue (sha256)
-    SELECT OLD.sha256
-    WHERE EXISTS (SELECT 1 FROM source_blob_objects WHERE sha256 = OLD.sha256);
-END;
+CREATE INDEX IF NOT EXISTS idx_source_command_window_starts_snapshot
+    ON source_command_window_starts(snapshot_id) WHERE snapshot_id IS NOT NULL;
 
 CREATE TRIGGER IF NOT EXISTS clear_referenced_source_version_blob
 AFTER INSERT ON source_versions
@@ -5487,9 +5486,6 @@ CREATE TRIGGER IF NOT EXISTS history_clock_source_manifest_chunks_delete AFTER D
 CREATE TRIGGER IF NOT EXISTS history_clock_worker_baseline_objects_insert AFTER INSERT ON worker_baseline_objects BEGIN UPDATE history_storage_clock SET generation = generation + 1 WHERE id = 1; END;
 CREATE TRIGGER IF NOT EXISTS history_clock_worker_baseline_objects_update AFTER UPDATE ON worker_baseline_objects BEGIN UPDATE history_storage_clock SET generation = generation + 1 WHERE id = 1; END;
 CREATE TRIGGER IF NOT EXISTS history_clock_worker_baseline_objects_delete AFTER DELETE ON worker_baseline_objects BEGIN UPDATE history_storage_clock SET generation = generation + 1 WHERE id = 1; END;
-CREATE TRIGGER IF NOT EXISTS history_clock_source_command_window_objects_insert AFTER INSERT ON source_command_window_objects BEGIN UPDATE history_storage_clock SET generation = generation + 1 WHERE id = 1; END;
-CREATE TRIGGER IF NOT EXISTS history_clock_source_command_window_objects_update AFTER UPDATE ON source_command_window_objects BEGIN UPDATE history_storage_clock SET generation = generation + 1 WHERE id = 1; END;
-CREATE TRIGGER IF NOT EXISTS history_clock_source_command_window_objects_delete AFTER DELETE ON source_command_window_objects BEGIN UPDATE history_storage_clock SET generation = generation + 1 WHERE id = 1; END;
 
 CREATE TRIGGER IF NOT EXISTS history_clock_prompt_submissions_insert AFTER INSERT ON prompt_submissions BEGIN UPDATE history_storage_clock SET generation = generation + 1 WHERE id = 1; END;
 
