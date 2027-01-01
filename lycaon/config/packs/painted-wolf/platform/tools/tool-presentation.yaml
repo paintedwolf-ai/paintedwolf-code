@@ -149,13 +149,6 @@ retired_tools:
     title_keys: []
     activity: {headline: "recording review", salience: primary, role: coordination}
     noun: phase
-  workers_insert:
-    label: "Start worker"
-    title_keys: [name]
-    title_fallback: "Worker"
-    running_label: "Spawning worker…"
-    visibility: long_running
-    activity: {headline: "delegating work", salience: defining, role: coordination}
   workflow_advance:
     label: "Workflow step"
     running_label: "Moving to the next phase…"
@@ -706,6 +699,13 @@ tools:
     running_label: "Reading worker history…"
     title_keys: [worker]
     activity: {headline: "reviewing workers", salience: supporting, role: investigation}
+  workers_insert:
+    label: "Start worker"
+    title_keys: [name]
+    title_fallback: "Worker"
+    running_label: "Spawning worker…"
+    visibility: long_running
+    activity: {headline: "delegating work", salience: defining, role: coordination}
   write:
     label: "Write file"
     kind: write

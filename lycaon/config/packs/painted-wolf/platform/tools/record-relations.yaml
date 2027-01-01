@@ -1562,7 +1562,7 @@ relations:
           permanent_rows: true
           immutable_rows: true
           read_back_staged_only: true
-          released_tools: [workflow_advance, workflow_transition]
+          released_tools: [workflow_advance, workflow_transition, state_update]
           released_calls:
             workflow_advance: { set: { transition_id: next } }
             workflow_transition: { columns: { transition_id: transition_id } }
