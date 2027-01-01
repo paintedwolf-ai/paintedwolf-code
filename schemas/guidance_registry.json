@@ -1646,7 +1646,7 @@
     "MID_TURN_NOTE_UNGROUNDED": {
       "category": "recoverable",
       "emit": "guard:mid_turn_note",
-      "summary": "Not shown to the user: your text beside the last tool calls cites nothing. Those calls were not affected; their results say what ran."
+      "summary": "Not shown to the user: your text beside the last tool calls cites nothing. The results of those calls say what ran."
     },
     "MID_TURN_NOTE_URL_ONLY_UNGROUND": {
       "branch_instruction": "Continue from the tool results above and observe the page before citing it",
