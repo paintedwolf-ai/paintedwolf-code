@@ -24,6 +24,12 @@ var (
 	ErrWorkspaceCheckerUnavailable = errors.New("git workspace checker unavailable")
 )
 
+// ChangesUnread reports whether report is of a round whose changes could not be
+// read. Such a report is dirty and has neither paths nor a summary.
+func ChangesUnread(report *api.WorkerChangeReport) bool {
+	return report != nil && report.WorkspaceDirty && report.Changed == nil && len(report.ChangedPaths) == 0
+}
+
 // WorkspaceChangeObservation is the host inspection of a worker-owned baseline.
 // Reported file names and primary-workspace dirt are not baseline observations.
 type WorkspaceChangeObservation struct {

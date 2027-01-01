@@ -26,6 +26,7 @@ const (
 	detailRoundIncomplete = "round_incomplete"
 	detailSummaryEmpty    = "summary_empty"
 	detailFileUnmodified  = "file_unmodified"
+	detailFileUnreadable  = "file_unreadable"
 	detailRunFailed       = "run_failed"
 	detailRunMissing      = "run_missing"
 	detailRunUnreadable   = "run_unreadable"
@@ -34,15 +35,15 @@ const (
 
 // DeliveryInput is what a round delivered, for criteria evaluation.
 type DeliveryInput struct {
-	Worker        workerrecords.Worker
-	Job           *api.WorkerTask
-	JobComplete   bool
-	Summary       string
-	ModifiedPaths []string
-	SurveyError   error
-	CheckError    error
-	ChangeReport  *api.WorkerChangeReport
-	Recorded      []workerrecords.CriterionOutcome
+	Worker      workerrecords.Worker
+	Job         *api.WorkerTask
+	JobComplete bool
+	Summary     string
+	CheckError  error
+	// ChangeReport is the stored report. Closeout has nothing else to go by, so
+	// delivery uses nothing else either.
+	ChangeReport *api.WorkerChangeReport
+	Recorded     []workerrecords.CriterionOutcome
 }
 
 // EvaluateRoundDelivery uses the worker that ran the job being settled.
@@ -67,11 +68,7 @@ func (s *Service) EvaluateCriteria(ctx context.Context, in DeliveryInput) ([]wor
 	if len(in.Worker.Criteria) == 0 {
 		return nil, nil
 	}
-	paths := in.ModifiedPaths
-	if in.SurveyError != nil {
-		paths = nil
-	}
-	changed := collectModifiedPaths(paths, in.ChangeReport)
+	changed := reportedPaths(in.ChangeReport)
 	recorded := make(map[string]workerrecords.CriterionOutcome, len(in.Recorded))
 	for _, previous := range in.Recorded {
 		recorded[previous.Criterion] = previous
@@ -105,7 +102,11 @@ func (s *Service) EvaluateCriteria(ctx context.Context, in DeliveryInput) ([]wor
 					return nil, err
 				}
 				if dropped {
-					previous.Passed, previous.Detail = false, detailFileUnmodified
+					previous.Passed = false
+					previous.Detail, err = s.checkFileModified(ctx, target, &files)
+					if err != nil {
+						return nil, err
+					}
 				}
 			}
 			out = append(out, previous)
@@ -150,10 +151,12 @@ type roundFiles struct {
 }
 
 // earlierChanges are the paths of a worker's earlier rounds, apart by whether
-// the round's change still stands or was shelved, rejected or undone.
+// the round's change still stands or was shelved, rejected or undone. unread says
+// that a round still stands whose changes could not be read.
 type earlierChanges struct {
 	standing []string
 	dropped  []string
+	unread   bool
 }
 
 // checkFileModified passes when this round changed target, or an earlier round of
@@ -173,8 +176,8 @@ func (s *Service) checkFileModified(ctx context.Context, target string, files *r
 	if slices.ContainsFunc(files.earlier.standing, covered) {
 		return "", nil
 	}
-	if files.in.SurveyError != nil {
-		return "", files.in.SurveyError
+	if files.earlier.unread || workercompletion.ChangesUnread(files.in.ChangeReport) {
+		return detailFileUnreadable, nil
 	}
 	return detailFileUnmodified, nil
 }
@@ -247,11 +250,12 @@ func (s *Service) changesBefore(ctx context.Context, in DeliveryInput) (earlierC
 		if !ok || job == nil || job.Result == nil {
 			continue
 		}
-		paths := collectModifiedPaths(nil, job.Result.ChangeReport)
+		paths := reportedPaths(job.Result.ChangeReport)
 		if dropped[round.ResultID] {
 			out.dropped = append(out.dropped, paths...)
 		} else {
 			out.standing = append(out.standing, paths...)
+			out.unread = out.unread || workercompletion.ChangesUnread(job.Result.ChangeReport)
 		}
 	}
 	return out, nil
@@ -301,13 +305,13 @@ func checkTestPass(cmd string, checks []workercompletion.WorkerInvocationReceipt
 	return detailRunMissing
 }
 
-func collectModifiedPaths(diverged []string, report *api.WorkerChangeReport) []string {
-	raw := append([]string(nil), diverged...)
-	if report != nil {
-		raw = append(raw, report.ChangedPaths...)
-		for _, stat := range report.DiffStat {
-			raw = append(raw, stat.Path)
-		}
+func reportedPaths(report *api.WorkerChangeReport) []string {
+	if report == nil {
+		return nil
+	}
+	raw := slices.Clone(report.ChangedPaths)
+	for _, stat := range report.DiffStat {
+		raw = append(raw, stat.Path)
 	}
 	return cleanPaths(raw)
 }

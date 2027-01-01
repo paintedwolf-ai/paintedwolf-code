@@ -41,10 +41,9 @@ func TestEachCriterionIsDecidedByItsOwnEvidence(t *testing.T) {
 		},
 	}
 	delivered := workerplan.DeliveryInput{
-		Job:           &api.WorkerTask{ID: "job", ChildSessionID: "child"},
-		JobComplete:   true,
-		Summary:       "Implemented package changes.",
-		ModifiedPaths: []string{"pkg/diverged.go"},
+		Job:         &api.WorkerTask{ID: "job", ChildSessionID: "child"},
+		JobComplete: true,
+		Summary:     "Implemented package changes.",
 		ChangeReport: &api.WorkerChangeReport{
 			SourceRevision: "rev", SourceRootDigest: "root", SettledCheckIds: []string{"first", "second", "third", "fourth"},
 			ChangedPaths: []string{"pkg/reported.go"},
@@ -55,6 +54,8 @@ func TestEachCriterionIsDecidedByItsOwnEvidence(t *testing.T) {
 	incomplete.JobComplete, incomplete.Summary = false, "   "
 	noSession := delivered
 	noSession.Job = &api.WorkerTask{ID: "job"}
+	unread := delivered
+	unread.ChangeReport = &api.WorkerChangeReport{WorkspaceDirty: true}
 
 	for _, tc := range []struct {
 		criterion string
@@ -65,10 +66,10 @@ func TestEachCriterionIsDecidedByItsOwnEvidence(t *testing.T) {
 		{"job:complete", incomplete, "round_incomplete"},
 		{"summary:present", delivered, ""},
 		{"summary:present", incomplete, "summary_empty"},
-		{"file:modified:pkg/diverged.go", delivered, ""},
 		{"file:modified:pkg/reported.go", delivered, ""},
 		{"file:modified:pkg/stat.go", delivered, ""},
 		{"file:modified:pkg/untouched.go", delivered, "file_unmodified"},
+		{"file:modified:pkg/reported.go", unread, "file_unreadable"},
 		{"file:modified:", delivered, "target_empty"},
 		{"test:pass:go test ./flaky/...", delivered, ""},
 		{"test:pass:go test ./broken/...", delivered, "run_failed"},
@@ -182,7 +183,7 @@ func TestARecordedFilePassEndsWithTheChangeBehindIt(t *testing.T) {
 						env.startRound(t, w.ID, job.ID)
 						env.jobs[job.ID] = job
 						outcomes, err := env.svc.EvaluateRoundDelivery(t.Context(), workerplan.DeliveryInput{
-							Job: job, JobComplete: true, ModifiedPaths: paths, ChangeReport: job.Result.ChangeReport,
+							Job: job, JobComplete: true, ChangeReport: job.Result.ChangeReport,
 						})
 						testutil.FailErr(t, "evaluate delivery", err)
 						results = append(results, env.settleRound(t, job.ID))
@@ -235,7 +236,58 @@ func rewindLanding(t *testing.T, env *planEnv, result string) {
 	testutil.FailErr(t, "commit rewind", err)
 }
 
-func TestUnreadableEvidenceKeepsTestUnknownAndPreservesSurveyErrors(t *testing.T) {
+// Changes that could not be read are unknown, in every later answer too: after
+// another round, and whether or not the delivery stored its outcome. Another
+// readable change, or dropping the unread round, settles the question.
+func TestUnreadChangesStayUnreadUntilCloseout(t *testing.T) {
+	const criterion = "file:modified:first.go"
+	unread := &api.WorkerChangeReport{WorkspaceDirty: true}
+	paths := func(paths ...string) *api.WorkerChangeReport { return &api.WorkerChangeReport{ChangedPaths: paths} }
+	for name, tc := range map[string]struct {
+		rounds []*api.WorkerChangeReport
+		reject bool
+		detail string
+	}{
+		"only round":             {rounds: []*api.WorkerChangeReport{unread}, detail: "file_unreadable"},
+		"before a readable one":  {rounds: []*api.WorkerChangeReport{unread, paths("second.go")}, detail: "file_unreadable"},
+		"after a readable one":   {rounds: []*api.WorkerChangeReport{paths("second.go"), unread}, detail: "file_unreadable"},
+		"rejected":               {rounds: []*api.WorkerChangeReport{unread, paths("second.go")}, reject: true, detail: "file_unmodified"},
+		"changed in a later one": {rounds: []*api.WorkerChangeReport{unread, paths("first.go")}},
+		"changed before":         {rounds: []*api.WorkerChangeReport{paths("first.go"), unread}},
+	} {
+		for _, recorded := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/recorded=%v", name, recorded), func(t *testing.T) {
+				env := newPlanEnv(t)
+				w := env.worker(t, workerrecords.WorkerSpec{Name: "writer", Criteria: []string{criterion}})
+				for i, report := range tc.rounds {
+					job := &api.WorkerTask{
+						ID: fmt.Sprintf("round-%d", i), ParentSessionID: env.coord.SessionID, Status: api.WorkerStatusComplete,
+						Result: &api.WorkerResult{ChangeReport: report},
+					}
+					env.startRound(t, w.ID, job.ID)
+					env.jobs[job.ID] = job
+					outcomes, err := env.svc.EvaluateRoundDelivery(t.Context(), workerplan.DeliveryInput{Job: job, JobComplete: true, ChangeReport: report})
+					testutil.FailErr(t, "evaluate delivery", err)
+					result := env.settleRound(t, job.ID)
+					if recorded {
+						env.recordOutcomes(t, result, outcomes...)
+					}
+					if tc.reject && i == 0 {
+						_, err := env.records.SetChange(t.Context(), env.coord, workerrecords.Op{ID: "reject"}, result, workerrecords.Change{State: workerrecords.ChangeRejected})
+						testutil.FailErr(t, "reject the unread round", err)
+					}
+				}
+				verdict := env.closeout(t)
+				if verdict.OK != (tc.detail == "") || len(verdict.Outcomes) != 1 && tc.detail != "" ||
+					tc.detail != "" && verdict.Outcomes[0].Detail != tc.detail {
+					t.Fatalf("closeout = %+v, want detail %q", verdict, tc.detail)
+				}
+			})
+		}
+	}
+}
+
+func TestUnreadableEvidenceKeepsTestUnknown(t *testing.T) {
 	env := newPlanEnv(t)
 	env.source.err = errors.New("evidence store offline")
 	env.source.runs = map[string][]workercompletion.WorkerInvocationReceipt{"child": {receipt("first", "go test ./...", evidence.GateVerdictPassed)}}
@@ -247,20 +299,6 @@ func TestUnreadableEvidenceKeepsTestUnknownAndPreservesSurveyErrors(t *testing.T
 	testutil.FailErr(t, "evaluate unavailable test", err)
 	if len(out) != 1 || out[0].Passed || out[0].Detail != "run_unreadable" {
 		t.Fatalf("unavailable check = %+v", out)
-	}
-	in := workerplan.DeliveryInput{
-		Worker:        workerrecords.Worker{Criteria: []string{"file:modified:edited.go"}},
-		SurveyError:   env.source.err,
-		ModifiedPaths: []string{"edited.go"},
-	}
-	if outcomes, err := env.svc.EvaluateCriteria(t.Context(), in); !errors.Is(err, env.source.err) || len(outcomes) != 0 {
-		t.Fatalf("partial survey produced outcomes %v, error %v", outcomes, err)
-	}
-	in.ChangeReport = &api.WorkerChangeReport{ChangedPaths: []string{"edited.go"}}
-	outcomes, err := env.svc.EvaluateCriteria(t.Context(), in)
-	testutil.FailErr(t, "evaluate reported edit", err)
-	if len(outcomes) != 1 || !outcomes[0].Passed {
-		t.Fatalf("reported edit = %v", outcomes)
 	}
 }
 

@@ -69,6 +69,10 @@ func (c RoundChanges) report(previous *api.WorkerChangeReport, saved bool) *api.
 	report.WorkspaceDirty = c.Err != nil || (!saved && (len(c.Paths) != 0 || c.gitOnly))
 	report.ChangedPaths = slices.Clone(c.Paths)
 	report.Changed = c.changed
+	if c.Err == nil && c.changed == nil && c.gitOnly {
+		// The folder was read: only its Git refs changed, and no file did.
+		report.Changed = &api.ChangedPathSummary{}
+	}
 	report.DiffStat = nil
 	report.SettledCheckIds = c.checkIDs
 	report.SourceRevision, report.SourceRootDigest = c.source.Revision, c.source.RootDigest

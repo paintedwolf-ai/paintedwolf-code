@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestFileModifiedCriterionMatchesPathglobCovers(t *testing.T) {
@@ -25,10 +26,10 @@ func TestFileModifiedCriterionMatchesPathglobCovers(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			outcomes, err := env.svc.EvaluateCriteria(t.Context(), workerplan.DeliveryInput{
-				Worker:        workerrecords.Worker{Criteria: []string{tc.criterion}},
-				JobComplete:   true,
-				Summary:       "done",
-				ModifiedPaths: tc.modified,
+				Worker:       workerrecords.Worker{Criteria: []string{tc.criterion}},
+				JobComplete:  true,
+				Summary:      "done",
+				ChangeReport: &api.WorkerChangeReport{ChangedPaths: tc.modified},
 			})
 			testutil.FailErr(t, tc.name, err)
 			want := workerrecords.CriterionOutcome{Criterion: tc.criterion, Passed: tc.wantPass, Detail: tc.wantDet}
