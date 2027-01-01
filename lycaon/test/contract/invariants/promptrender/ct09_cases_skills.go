@@ -611,8 +611,6 @@ const (
 	srcWorkerHostResources = "toolvocab.SkillToolsOfferedForReader admits a host_resources skill only with runner_host_resources_tools, the tools whose schema accepts " +
 		"capability_request.host_resources (command, terminal_open, verify); native-tools.yaml lists all three under requires_worker_branch, so the agent is " +
 		"mutation-capable and internal/worker/task_tool.go refuses its zero-root spawn (WORKER_WORKSPACE_REQUIRED)"
-	srcWorkerChildTools = "internal/toolpolicy/engine.go:ListForPrompt drops tools whose contract admits only worker children " +
-		"(native-tools.yaml session_scope request_decision: worker_child) from a coordinator"
 	srcCoordinatorNoParent = "internal/session/readerfacts/resolver.go:Derive sets WorkerLeg from the session's parent, which a coordinator has not"
 	srcCoordinatorBranch   = "internal/session/workerworkspace/worker_tool_coord.go:OnWorkerBranch is false for a session without a parent"
 )
@@ -663,7 +661,6 @@ func (p *skillCaseProducer) skillDerived(site interactions.ConditionSite, recipi
 		}
 	}
 	for _, f := range []independence.Fixed{
-		{Atom: "profile_has_request_decision", Value: independence.False, Source: srcWorkerChildTools},
 		{Atom: "on_worker_branch", Value: independence.False, Source: srcCoordinatorBranch},
 	} {
 		if has(f.Atom) {

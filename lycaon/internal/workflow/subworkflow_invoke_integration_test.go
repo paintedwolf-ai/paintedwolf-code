@@ -108,10 +108,10 @@ func TestPlanImplementPhaseInvokesImplementChild(t *testing.T) {
 	})
 	reject := &workflowinputs.AskUserReject{}
 	if !errors.As(err, &reject) || reject.Code != policycode.AskUserInheritedBlueprintForbidden {
-		t.Fatalf("ask_user under inherited Blueprint err = %v want ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN", err)
+		t.Fatalf("question under inherited Blueprint err = %v want ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN", err)
 	}
 	if reject.Data["blueprint_status"] != "approved" || reject.Data["parent_run_id"] != parent.ID {
-		t.Fatalf("ask_user reject data = %+v", reject.Data)
+		t.Fatalf("question reject data = %+v", reject.Data)
 	}
 	replayed, err := mgr.Children.InvokeChild(ctx, parent.ID, workflowdef.InvokeWorkflowSpec{
 		WorkflowID: "implement", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintInherit,

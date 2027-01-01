@@ -470,11 +470,10 @@ func selectCellsForRejectedRule(rule *oar.Rule, rIdx int, cells []AuthCell) []Au
 			fmt.Fprintf(&toolBits, "|%s=%d", t, cell.Auth.Reach.Status(t))
 		}
 		sig := fmt.Sprintf(
-			"%s|%s|%s|%s|%s|cmd=%t|req=%t|ask=%t|mp=%t|fu=%t|ws=%t|mut=%v|ext=%v|git=%v%s",
+			"%s|%s|%s|%s|%s|cmd=%t|req=%t|mp=%t|fu=%t|ws=%t|mut=%v|ext=%v|git=%v%s",
 			cell.Role, cell.Mode, cell.Posture, surfPart, profPart,
 			slices.Contains(cell.Auth.Offered, "command"),
 			slices.Contains(cell.Auth.Offered, "request_tools"),
-			slices.Contains(cell.Auth.Offered, "ask_user"),
 			slices.Contains(cell.Auth.Offered, "measure_page"),
 			slices.Contains(cell.Auth.Offered, "fetch_url"),
 			slices.Contains(cell.Auth.Offered, "web_search"),
@@ -828,7 +827,7 @@ func resolveRejectedInvocation(
 			reqs := cell.Auth.Reader.Requestable()
 			if len(reqs) == 0 {
 				if cell.IsBoundary {
-					return "ask_user", args, data, false
+					return "recall", args, data, false
 				}
 				return "", nil, nil, false
 			}

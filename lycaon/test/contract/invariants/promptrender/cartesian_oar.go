@@ -409,7 +409,7 @@ func buildOARBoundaryCells(s *Stock, existing []oarproducers.AuthCell) []oarprod
 	})
 
 	reqMeta, _ := s.Schemas.ToolMeta("request_tools")
-	defAskPlan := toolsurface.Compile([]string{"request_tools"}, []string{"ask_user", "command"})
+	defAskPlan := toolsurface.Compile([]string{"request_tools"}, []string{"web_search", "command"})
 	defAskSchemas := map[string]map[string]any{"request_tools": reqMeta.ArgsSchema}
 	defAskLive := toolreach.Freeze([]string{"request_tools"}, defAskPlan).WithProgramTable(base.ProgramTable).WithSchemas(defAskSchemas)
 	defAskAuth := base
@@ -440,7 +440,7 @@ func buildOARBoundaryCells(s *Stock, existing []oarproducers.AuthCell) []oarprod
 	})
 
 	emptyObj := map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{}}
-	narrowLoaderPlan := toolsurface.Compile([]string{"request_tools", "terminal_send"}, []string{"ask_user", "command"})
+	narrowLoaderPlan := toolsurface.Compile([]string{"request_tools", "terminal_send"}, []string{"web_search", "command"})
 	narrowLoaderReach := toolreach.Freeze([]string{"request_tools", "terminal_send"}, narrowLoaderPlan).
 		WithProgramTable(base.ProgramTable).
 		WithSchemas(map[string]map[string]any{"request_tools": emptyObj, "terminal_send": emptyObj})

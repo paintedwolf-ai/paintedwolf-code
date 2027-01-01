@@ -195,7 +195,7 @@ workflow_compose:
     rule: Author the workflow.
   exit: plan
   publishes_mid_turn_text: true
-  floor: [recall, workflow_compose, workflow_compose_from_template, workflow_catalog_summaries, workflow_persist, state_start]
+  floor: [recall, command, workflow_compose, workflow_compose_from_template, workflow_catalog_summaries, workflow_persist, state_start]
 
 plan_stub:
   requires_agent: true

@@ -201,7 +201,7 @@ func TestAskUserTextResolveAndKick(t *testing.T) {
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fx.sess.ID,
 		Agent:      orchestration.ProfileCoordinator,
 		ToolCallID: "call_text"}})
-	testutil.FailErr(t, "ask_user", err)
+	testutil.FailErr(t, "ask", err)
 	var body map[string]any
 	testutil.FailErr(t, "unmarshal", json.Unmarshal([]byte(out), &body))
 	phaseID, _ := body["phase_id"].(string)
@@ -277,7 +277,7 @@ func TestAskUserSecretNeverPersistsTheRawResponse(t *testing.T) {
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fx.sess.ID,
 		Agent:      orchestration.ProfileCoordinator,
 		ToolCallID: "call_secret"}})
-	testutil.FailErr(t, "ask_user secret", err)
+	testutil.FailErr(t, "ask secret", err)
 	var pending map[string]any
 	testutil.FailErr(t, "decode pending", json.Unmarshal([]byte(out), &pending))
 	phaseID, _ := pending["phase_id"].(string)
@@ -320,7 +320,7 @@ func TestAskUserSecretDiscardsNewCapabilityWhenThePendingAskTurnsStale(t *testin
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fx.sess.ID,
 		Agent:      orchestration.ProfileCoordinator,
 		ToolCallID: "call_secret_stale"}})
-	testutil.FailErr(t, "ask_user secret", err)
+	testutil.FailErr(t, "ask secret", err)
 	var pending map[string]any
 	testutil.FailErr(t, "decode pending", json.Unmarshal([]byte(out), &pending))
 	phaseID, _ := pending["phase_id"].(string)
@@ -370,7 +370,7 @@ func TestAskUserSingleChoiceSyntheticResolve(t *testing.T) {
 		"options":       []any{"REST", "GraphQL"},
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fx.sess.ID,
 		Agent: orchestration.ProfileCoordinator}})
-	testutil.FailErr(t, "ask_user", err)
+	testutil.FailErr(t, "ask", err)
 	var body map[string]any
 	testutil.FailErr(t, "unmarshal", json.Unmarshal([]byte(out), &body))
 	phaseID, _ := body["phase_id"].(string)
@@ -397,7 +397,7 @@ func TestAskUserCardOrdFollowsToolRow(t *testing.T) {
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fx.sess.ID,
 		Agent:      orchestration.ProfileCoordinator,
 		ToolCallID: "call_ord"}})
-	testutil.FailErr(t, "ask_user", err)
+	testutil.FailErr(t, "ask", err)
 	var body map[string]any
 	testutil.FailErr(t, "unmarshal", json.Unmarshal([]byte(out), &body))
 	phaseID, _ := body["phase_id"].(string)
@@ -443,7 +443,7 @@ func askUserOrdPair(t *testing.T, fx *askUserFixture, ctx context.Context, phase
 		}
 	}
 	if toolOrd == 0 {
-		t.Fatalf("ask_user tool row %q missing or unstamped ord", toolCallID)
+		t.Fatalf("question tool row %q missing or unstamped ord", toolCallID)
 	}
 	if cardOrd == 0 {
 		t.Fatalf("workflow_feedback card for %q missing or unstamped ord", phaseID)

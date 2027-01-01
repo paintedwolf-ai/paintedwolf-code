@@ -24,7 +24,7 @@ func TestAskUserTextResolveStampsHitlConsultedCurrentPhase(t *testing.T) {
 		"prompt": "Scope?",
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fx.sess.ID,
 		Agent: orchestration.ProfileCoordinator}})
-	testutil.FailErr(t, "ask_user", err)
+	testutil.FailErr(t, "ask", err)
 	var body map[string]any
 	testutil.FailErr(t, "unmarshal", json.Unmarshal([]byte(out), &body))
 	phaseID, _ := body["phase_id"].(string)
@@ -53,7 +53,7 @@ func TestAskUserChoiceResolveStampsHitlConsultedCurrentPhase(t *testing.T) {
 		"options":       []any{"small", "medium"},
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fx.sess.ID,
 		Agent: orchestration.ProfileCoordinator}})
-	testutil.FailErr(t, "ask_user", err)
+	testutil.FailErr(t, "ask", err)
 	var body map[string]any
 	testutil.FailErr(t, "unmarshal", json.Unmarshal([]byte(out), &body))
 	phaseID, _ := body["phase_id"].(string)
