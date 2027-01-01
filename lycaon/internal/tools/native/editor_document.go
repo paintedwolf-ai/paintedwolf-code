@@ -24,6 +24,33 @@ func loadAgentSourceText(ctx context.Context, tool string, tctx tools.ToolContex
 	if err != nil {
 		return sourceview.Text{}, err
 	}
+	return agentReadText(ctx, tctx, resolved, st)
+}
+
+// loadReplacedText reads the text that a whole-file replacement overwrites. An
+// edit merges into text the chat has not read; a replacement would lose that
+// text, so it needs a read of the current one.
+func loadReplacedText(ctx context.Context, tool string, tctx tools.ToolContext, resolved projectpaths.Resolved) (sourceview.Text, error) {
+	current, err := sourceview.LoadText(ctx, tool, sourceview.AccessMutate, tctx, resolved)
+	if err != nil {
+		return sourceview.Text{}, err
+	}
+	read, err := agentReadText(ctx, tctx, resolved, current)
+	if err != nil || current.Editor == nil || current.Editor.Absent {
+		return read, err
+	}
+	if read.Editor.Text != current.Editor.Text {
+		return sourceview.Text{}, editorReadRequired(resolved, current.Editor.ID)
+	}
+	return current, nil
+}
+
+func editorReadRequired(resolved projectpaths.Resolved, documentID string) error {
+	return &toolrejection.ToolReject{Code: policycode.EditorDocumentReadRequired, Data: map[string]any{"path": resolved.DisplayPath, "document_id": documentID}}
+}
+
+// agentReadText returns st as the chat last read it.
+func agentReadText(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, st sourceview.Text) (sourceview.Text, error) {
 	if st.Editor == nil {
 		return st, nil
 	}
@@ -33,7 +60,7 @@ func loadAgentSourceText(ctx context.Context, tool string, tctx tools.ToolContex
 	}
 	base, err := documents.AgentReadBase(ctx, tctx.Identity.ProjectID, tctx.Identity.SessionID, st.Editor.ID, tctx.Source.EditorReadBases)
 	if errors.Is(err, tools.ErrEditorReadRequired) {
-		return sourceview.Text{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentReadRequired, Data: map[string]any{"path": resolved.DisplayPath, "document_id": st.Editor.ID}}
+		return sourceview.Text{}, editorReadRequired(resolved, st.Editor.ID)
 	}
 	if err != nil && base.ID == "" {
 		return sourceview.Text{}, err
@@ -90,7 +117,11 @@ func (l landing) publicationNote() string {
 	return note
 }
 
-type editorTextProposal struct{ Authored, Reviewed string }
+type editorTextProposal struct {
+	Authored, Reviewed string
+	// Replaces means that the text becomes the whole file, never a merge.
+	Replaces bool
+}
 
 // landEditedText updates the source document or file. It is the final
 // content guard: review gates can change the text a tool proposed.
@@ -138,6 +169,9 @@ func landEditedText(ctx context.Context, tctx tools.ToolContext, tool string, re
 		return landing{}, err
 	}
 	preview := previews[0]
+	if proposal.Replaces && !st.Editor.Absent && preview.Before.Text != st.Editor.Text {
+		return landing{}, tools.ErrEditorDocumentMoved
+	}
 	change := editorFileChange(tctx, documentEditTarget(resolved), preview)
 	if err := tctx.ReviewFileChanges(ctx, change); err != nil {
 		tctx.WithholdFileDelivery(ctx)
