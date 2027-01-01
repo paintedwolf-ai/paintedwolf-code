@@ -5,13 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	catalogdb "github.com/lycaon/lycaon/internal/db"
 	"log/slog"
 	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	catalogdb "github.com/lycaon/lycaon/internal/db"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/configdir"

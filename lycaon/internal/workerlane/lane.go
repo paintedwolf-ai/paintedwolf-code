@@ -286,6 +286,9 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	discard := func(ctx context.Context, binding *workspace.Binding) error {
 		return s.workspaces.DestroyWorkerWorkspace(ctx, binding)
 	}
+	if err := s.records.ReserveFolder(ctx, prep.ViewID); err != nil {
+		return Binding{}, fmt.Errorf("reserve the folder of lane generation %d: %w", generation, err)
+	}
 	var root string
 	err = prep.Publish(ctx, s.workspaces, discard, func(binding *workspace.Binding, _ workspace.SandboxLayout, _ *workspacebaseline.SourceSnapshot) error {
 		root = binding.Root

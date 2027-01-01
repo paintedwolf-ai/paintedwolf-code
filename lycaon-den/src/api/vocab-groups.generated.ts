@@ -181,6 +181,7 @@ export const API_ERROR_CODE_GROUPS = {
   overlay_format_unsupported: [],
   overlay_format_invalid: [],
   project_settings_need_repair: ["refused_before_write"],
+  device_settings_need_repair: ["refused_before_write"],
   project_limits_device_only: ["refused_before_write"],
   project_spend_looser: ["refused_before_write"],
   project_spend_ceiling_required: ["refused_before_write"],

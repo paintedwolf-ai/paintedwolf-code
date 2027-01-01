@@ -1556,6 +1556,11 @@ type ResultDecisions struct {
 	SettledAt            sql.NullString `json:"settled_at"`
 }
 
+type ReleasedFiles struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
 type RewindOperations struct {
 	ID                      string         `json:"id"`
 	SessionID               string         `json:"session_id"`

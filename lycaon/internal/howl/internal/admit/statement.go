@@ -121,13 +121,15 @@ type Refusal struct {
 	ReadOnly bool
 	// Records is set for a write to a record relation or into the records
 	// database; Target names the object the statement tried to change.
-	Records        bool
-	Target         string
-	Database       string
-	Function       string
-	NotAvailable   *recordrelations.NotAvailableError
-	HostOwned      *recordrelations.HostOwnedError
-	RequestInvalid *recordrelations.RequestInvalidError
+	Records bool
+	Target  string
+	// OnlyCoordinator is set for a worker's change of its coordinator's rows.
+	OnlyCoordinator bool
+	Database        string
+	Function        string
+	NotAvailable    *recordrelations.NotAvailableError
+	HostOwned       *recordrelations.HostOwnedError
+	RequestInvalid  *recordrelations.RequestInvalidError
 }
 
 func (r *Refusal) Error() string { return fmt.Sprintf("managed SQLite refused operation %d", r.Code) }
@@ -393,6 +395,9 @@ func (a Policy) judge(p *Plan, v Action) *Refusal {
 	}
 	refusal := &Refusal{Code: v.Code, ReadOnly: a.readOnlyViolation(v)}
 	refusal.Target, refusal.Records = a.recordWrite(v)
+	if rel, ok := recordrelations.Lookup(refusal.Target); ok && refusal.Records && a.Reach != nil {
+		refusal.OnlyCoordinator = a.Reach.Topology.OnlyCoordinatorWrites(rel)
+	}
 	if v.Code == sqlite.AuthFunction {
 		refusal.Function = Fold(v.Y)
 	}
