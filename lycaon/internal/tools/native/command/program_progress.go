@@ -7,13 +7,13 @@ import (
 	"maps"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools/native/reporting"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -102,7 +102,7 @@ func applyProgramProgress(
 		return nil, recoverCommittedProgressSettlementFault(settleCtx, r, run, res, detailRef, settleErr)
 	}
 	receipt := progress.NewUpdateReceipt(res.Outcome, nil)
-	receipt.Message = reporting.ProgressReceiptMessage(ctx, receipt)
+	receipt.Message = guidance.ProgressReceiptMessage(ctx, receipt.MessageFacts())
 	return &receipt, nil
 }
 

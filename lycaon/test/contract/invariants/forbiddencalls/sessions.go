@@ -247,6 +247,7 @@ var matcherNeedleArgs = map[string][]int{
 var matcherNonNeedle = map[string]bool{
 	"QuoteMeta":     true, // escapes literal regexp input; it performs no comparison
 	"Clone":         true, // copies its input; it performs no comparison
+	"ContainsFunc":  true, // rune predicate, not a string needle
 	"Fields":        true,
 	"FieldsFunc":    true, // splits on a rune predicate; there is no needle
 	"FieldsSeq":     true, // splits on whitespace; there is no needle

@@ -1,4 +1,4 @@
-package invariants_test
+package specsync_test
 
 import (
 	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"

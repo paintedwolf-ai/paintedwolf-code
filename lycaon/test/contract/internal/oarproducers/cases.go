@@ -771,7 +771,7 @@ func confineKnobs(sources []string, sshCauses []confine.SSHFailureCause) []caseg
 	}
 	knobs := []casegen.Knob{
 		{Name: "confine.applied", Facts: append([]string{"paintedwolf.confine_applied"}, confineFacts...), Values: []any{true, false}},
-		{Name: "confine.running", Facts: []string{"paintedwolf.process_running", "paintedwolf.sandbox_advice_applies"}, Values: []any{false, true}},
+		{Name: "confine.running", Facts: []string{"paintedwolf.process_running", "paintedwolf.failed_stages", "paintedwolf.sandbox_advice_applies"}, Values: []any{false, true}},
 		{Name: "confine.refused_program", Facts: []string{
 			"paintedwolf.refused_failed_commands", "paintedwolf.refused_failed_operations",
 			"paintedwolf.refused_stopped_commands", "paintedwolf.refused_stopped_operations",

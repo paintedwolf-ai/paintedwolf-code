@@ -41,7 +41,9 @@ func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
 	gc.Execution.NetworkMode = obs.Network
 	gc.Execution.DenialSubject = obs.DenialSubject
 	gc.Execution.ConfineSignals = append([]string(nil), obs.Signals...)
-	gc.Execution.FailedStages = append([]string(nil), obs.FailedStages...)
+	if !obs.Running {
+		gc.Execution.FailedStages = append([]string(nil), obs.FailedStages...)
+	}
 	gc.Execution.CompletedStages = append([]string(nil), obs.SucceededStages...)
 	gc.Execution.ProcessRunning = obs.Running
 	observeRefusedPrograms(gc, obs)

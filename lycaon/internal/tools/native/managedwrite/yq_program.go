@@ -22,6 +22,15 @@ const (
 	problemUnused    = "unused"
 )
 
+// problemFlags has none for problemInspects, which the refusal states by default.
+var problemFlags = map[string]string{
+	problemDefines:   "secret_expression_defines",
+	problemKey:       "secret_expression_key",
+	problemEncoding:  "secret_expression_encoding",
+	problemStructure: "secret_expression_structure",
+	problemUnused:    "secret_expression_unused",
+}
+
 // The functions a checked program calls in place of jq's own.
 const (
 	encodeFunction = "_secret_encode"
@@ -80,8 +89,8 @@ func expressionReject(problem, expression, variable string) error {
 		"secret_expression": expression,
 		"secret_variable":   strings.TrimPrefix(variable, "$"),
 	}
-	if problem != problemInspects {
-		data["secret_expression_"+problem] = true
+	if flag := problemFlags[problem]; flag != "" {
+		data[flag] = true
 	}
 	return &toolrejection.ToolReject{Code: policycode.SecretValueOpaque, NoFallback: true, Data: data}
 }
@@ -270,9 +279,10 @@ func (c *composer) object(o *gojq.Object, held bool) error {
 			c.written = append(c.written, member.Key)
 			continue
 		}
-		name := &gojq.ObjectKeyVal{Key: member.Key, KeyString: member.KeyString, KeyQuery: member.KeyQuery}
-		if c.carries(name) || held && (!constant(member.KeyQuery) || member.KeyString != nil && member.KeyString.Queries != nil) {
-			return c.reject(problemKey, name)
+		name := *member
+		name.Val = nil
+		if c.carries(&name) || held && (!constant(member.KeyQuery) || member.KeyString != nil && member.KeyString.Queries != nil) {
+			return c.reject(problemKey, &name)
 		}
 		if err := c.check(member.Val, held); err != nil {
 			return err

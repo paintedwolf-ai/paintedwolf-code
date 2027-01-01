@@ -237,7 +237,7 @@ func TestADamagedPassLeavesTheOthersReadable(t *testing.T) {
 		}},
 		{"scanners of an older pass", `UPDATE security_full_passes SET scanners_json = '{}' WHERE id = 'pass-0'`, "pass-0", map[string]answer{
 			passes: {"pass-1", true}, current: {"pass-1", false}, latest: {"pass-1", false},
-			totals: {"1", false}, found: {"fp-0,fp-1", false}, counts: {"pass-1=1", true},
+			totals: {"1", false}, found: {"fp-0,fp-1", true}, counts: {"pass-1=1", true},
 		}},
 		{"scanners of the newest pass", `UPDATE security_full_passes SET scanners_json = '{}' WHERE id = 'pass-1'`, "pass-1", map[string]answer{
 			passes: {"pass-0", true}, current: {"pass-0", true}, latest: {"", true},
@@ -249,7 +249,7 @@ func TestADamagedPassLeavesTheOthersReadable(t *testing.T) {
 		}},
 		{"roots of an older pass", `UPDATE security_full_passes SET required_roots_json = json_remove(required_roots_json, '$[0].scanners') WHERE id = 'pass-0'`, "pass-0", map[string]answer{
 			passes: {"pass-1", true}, current: {"pass-1", false}, latest: {"pass-1", false},
-			totals: {"1", false}, found: {"fp-0,fp-1", false}, counts: {"pass-1=1", true},
+			totals: {"1", false}, found: {"fp-0,fp-1", true}, counts: {"pass-1=1", true},
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -281,6 +281,59 @@ func TestADamagedPassLeavesTheOthersReadable(t *testing.T) {
 				}
 				if want.gap && !slices.Equal(got, []recordrelations.CoverageEntry{gap}) || !want.gap && len(got) != 0 {
 					t.Errorf("%s lacks %+v, want a gap for %s: %v", query, got, tc.pass, want.gap)
+				}
+			}
+		})
+	}
+}
+
+// The newest pass does not say for which project it scanned the folder, so its
+// scans stay in view and every answer names it as unreadable. Another folder's
+// damaged pass is not mentioned.
+func TestPassWithUnreadableRootsStaysWithItsFolder(t *testing.T) {
+	const latest = "SELECT count(DISTINCT pass_id) FROM scan_status WHERE latest_attempt = 1"
+	for _, tc := range []struct{ name, roots string }{
+		{"not a list", `{"not":"an-array"}`},
+		{"a list of no roots", `[1]`},
+		{"an empty list", `[ ]`},
+		{"no project", `[{}]`},
+		{"an empty project", `[{"root_id":"r","incarnation":"i","project_id":"","scanners":["opengrep"]}]`},
+		{"a project that is no name", `[{"root_id":"r","incarnation":"i","project_id":7,"scanners":["opengrep"]}]`},
+		{"no root id", `[{"root_id":" ","incarnation":"i","project_id":"PROJECT","scanners":["opengrep"]}]`},
+		{"an incarnation that is no text", `[{"root_id":"r","incarnation":7,"project_id":"PROJECT","scanners":["opengrep"]}]`},
+		{"no scanners", `[{"root_id":"r","incarnation":"i","project_id":"PROJECT"}]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, scope := upgradedPassStore(t, earlierPass)
+			roots := strings.ReplaceAll(tc.roots, "PROJECT", scope.ProjectID)
+			_, err := store.DB().ExecContext(t.Context(), `UPDATE security_full_passes SET required_roots_json = ? WHERE id = 'pass-1'`, roots)
+			testutil.FailErr(t, "damage roots", err)
+			_, err = store.DB().ExecContext(t.Context(), `
+				INSERT INTO security_full_passes (id, canonical_path, scanners_json, trigger, requested_at, started_at, required_roots_json)
+				VALUES ('pass-elsewhere', '/repo/elsewhere', '["opengrep"]', 'manual', '2026-10-22T00:00:00Z', '2026-10-22T00:00:01Z', ?)`, roots)
+			testutil.FailErr(t, "damage another folder's pass", err)
+			prov := &scanrecords.Provider{Coordinator: scanbase.NewCoordinator(store, nil, nil), Passes: store.FullPasses}
+			readers := &recordrelations.Readers{}
+			prov.BindRoot(readers, scope, "session")
+			prov.BindSession(readers, sessionScope(scanrecords.SessionSummaryScope{ProjectID: scope.ProjectID, SessionID: "session", Authorized: true, Folders: []scanfindings.InventoryScope{{RootPath: releasedFolder}}}))
+			for _, read := range []struct {
+				query, rows string
+				session     bool
+			}{
+				{query: "SELECT pass_id FROM scan_passes", rows: "pass-0"},
+				{query: "SELECT pass_id FROM scan_latest_attempt"},
+				{query: "SELECT group_concat(scan_id) FROM (SELECT scan_id FROM scan_runs ORDER BY 1)", rows: "scan-0,scan-1"},
+				{query: "SELECT group_concat(fingerprint) FROM (SELECT fingerprint FROM scan_findings ORDER BY 1)", rows: "fp-0,fp-1"},
+				{query: releasedStatusQuery, rows: "1", session: true},
+				{query: latest, rows: "0", session: true},
+			} {
+				out, res, err := recordtest.Query(t.Context(), readers, read.session, read.query)
+				testutil.FailErr(t, read.query, err)
+				if got := strings.TrimSpace(out); got != read.rows {
+					t.Errorf("%s = %q, want %q", read.query, got, read.rows)
+				}
+				if len(res.Coverage) != 1 || res.Coverage[0].Reason != recordrelations.ReasonUnreadable || res.Coverage[0].Subject != "pass-1" || res.Coverage[0].Count != 1 {
+					t.Errorf("%s lacks %+v, want only the unreadable pass", read.query, res.Coverage)
 				}
 			}
 		})

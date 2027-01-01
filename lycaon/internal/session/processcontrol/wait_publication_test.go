@@ -25,7 +25,7 @@ func TestHandlesRunningHoldsUntilTerminalReportPublishesAndEmitsValueFreePhase(t
 	f := &completionFixture{}
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	service := newCompletionFixtureService(t, f)
-	service.Background = bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	service.Background = bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{Runs: service.Runs})
 	t.Cleanup(func() { _ = service.Background.Lifecycle.Close(context.Background()) })
 
 	var mu sync.Mutex
@@ -60,6 +60,7 @@ func TestHandlesRunningHoldsUntilTerminalReportPublishesAndEmitsValueFreePhase(t
 	service.HandleCommandCompletion(phaseCtx, bgprocess.Completion{
 		SessionID:         "session",
 		Handle:            handle,
+		Attempt:           1,
 		OriginTool:        "command",
 		ToolCallID:        "call-34",
 		TerminationReason: bgprocess.TerminationExited,
@@ -118,7 +119,7 @@ func TestProcessReportIsSavedByALaterPass(t *testing.T) {
 	`)
 	testutil.FailErr(t, "install failing trigger", err)
 	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
-		SessionID: "session", Handle: "handle", OriginTool: "command", ToolCallID: "call",
+		SessionID: "session", Handle: "handle", Attempt: startRun(t, service, "handle"), OriginTool: "command", ToolCallID: "call",
 		TerminationReason: bgprocess.TerminationExited, FinishedAt: time.Now().UTC(),
 	})
 	if _, ok := service.Report("session", "handle"); ok {

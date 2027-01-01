@@ -751,6 +751,7 @@ func TestVerificationProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *tes
 			SessionID:     sess.ID,
 			RootSessionID: sess.ID,
 			Handle:        actualHandle,
+			Attempt:       1,
 			ExitCode:      2,
 			OriginTool:    "command",
 			ToolCallID:    "checklist-bg",

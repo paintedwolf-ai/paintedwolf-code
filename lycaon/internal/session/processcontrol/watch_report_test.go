@@ -43,6 +43,7 @@ func TestWatchIntegrationRecordsCommandSettlements(t *testing.T) {
 	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
 		SessionID:  "session",
 		Handle:     "handle",
+		Attempt:    startRun(t, service, "handle"),
 		OriginTool: "command",
 		ExitCode:   1,
 		FinishedAt: now,
