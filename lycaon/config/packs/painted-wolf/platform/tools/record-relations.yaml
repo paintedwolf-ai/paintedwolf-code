@@ -490,13 +490,13 @@ relations:
     released_reads:
       source_history:
         - only: { mode: [diff], version_id: [""], base_version_id: [""] }
-          select: [hunk, text]
+          select: [hunk, op, text]
           where:
             - { column: path, argument: path, file: true }
             - { column: base_version_id, is: baseline }
             - { column: head_version_id, is: head }
         - only: { mode: [diff] }
-          select: [hunk, text]
+          select: [hunk, op, text]
           where:
             - { column: path, argument: path, file: true }
             - { column: base_version_id, argument: base_version_id, from: { relation: source_changes, column: parent_version_id, key: version_id, argument: version_id } }
