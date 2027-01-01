@@ -105,9 +105,12 @@ func countedCoordinate(finding WorkerFindingInput, ev evidence.Ledger, res evide
 		return res
 	}
 	rec, ok := evidence.ResolveHandle(ev, res.Handle)
-	// A write receipt grounds authorship separately from a source observation.
+	// A write receipt grounds authorship separately from a source observation. A page
+	// served from a file shows the page, never a line of that file.
+	shape := evidence.RecordShape(rec)
+	servedFile := shape == evidence.ShapeSurfaceSnapshot && strings.TrimSpace(finding.Path) != ""
 	if !ok || evidence.ActiveBinding().IsMutationKind(rec.Kind) ||
-		(rec.SourceDelivery == nil && evidence.RecordShape(rec) != evidence.ShapeFileRegion) {
+		(rec.SourceDelivery == nil && shape != evidence.ShapeFileRegion && !servedFile) {
 		return res
 	}
 	support := evidence.CoordinateSupport(rec, res.Path, finding.Line, finding.Line)
