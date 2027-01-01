@@ -185,6 +185,7 @@ func (l *toolBatch) appendParallelOutcomeLocked(
 	out.persistedStored = rows
 	out.persistedTransient = transients
 	commit.turnTools = l.settleToolRow(ctx, commit.sess, commit.sessionID, out.toolName, out.toolMsg.ToolResult, commit.turnTools, commit.st)
+	commit.turnTools = append(commit.turnTools, out.operations...)
 	if out.taskCommitted {
 		commit.taskEnqueuedThisTurn++
 	}
