@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -27,6 +28,16 @@ func ReviewBatch[S any](ctx context.Context, tc tools.ToolContext, steps []S, pr
 	var matched []tools.FileChange
 	var deniedErr error
 	preparing := tc
+	if ask := tc.Files.FileReadReview; ask != nil {
+		// A step asks about a file it reads before it knows its change.
+		preparing.Files.FileReadReview = func(ctx context.Context, approved []pathgrant.Path, reads tools.FileReads) error {
+			err := ask(ctx, approved, reads)
+			if err != nil {
+				deniedErr = err
+			}
+			return err
+		}
+	}
 	preparing.Effects.Presence = nil
 	reached, shown := false, 0
 	preparing.Files.FileChangeReview = func(ctx context.Context, changes []tools.FileChange) error {
@@ -55,6 +66,7 @@ func ReviewBatch[S any](ctx context.Context, tc tools.ToolContext, steps []S, pr
 	for _, step := range steps {
 		reached = false
 		if err := prepare(preparing, step); err != nil && !(reached && errors.Is(err, errReviewPending)) {
+			// The run itself meets any other failure, after the steps before it.
 			break
 		}
 	}
