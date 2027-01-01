@@ -233,6 +233,8 @@ type ProgramServices struct {
 	Sessions       command.SessionOwners
 	Provenance     command.ProgramProvenance
 	SourceObserver invocation.ProgramSourceObserver
+	// RecordSources finds the source locations that delivered record rows come from.
+	RecordSources command.RecordSources
 	// UnreadMessages finds the worker messages a program's output may complete.
 	UnreadMessages messagereads.Unread
 	// SourceRuns records the run evidence of a program that ended parked.
@@ -266,7 +268,7 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 		return fmt.Errorf("command program evidence services are not configured")
 	}
 	programs.Provenance, programs.SourceObserver = services.Provenance, services.SourceObserver
-	programs.UnreadMessages = services.UnreadMessages
+	programs.UnreadMessages, programs.RecordSources = services.UnreadMessages, services.RecordSources
 	programs.Recorder, programs.Blobs, programs.Projector = services.Recorder, services.Blobs, services.Projector
 	programs.Progress, programs.Sessions, programs.SourceRuns = services.Progress, services.Sessions, services.SourceRuns
 	programs.Supervisor.Interrupter = services.Recorder

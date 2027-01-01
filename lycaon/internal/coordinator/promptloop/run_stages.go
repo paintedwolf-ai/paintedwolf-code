@@ -94,8 +94,10 @@ type turnStreamState struct {
 
 type turnBatchState struct {
 	// carrierRepairs holds when the batch's own text corrects the kept report.
-	carrierRepairs       bool
-	turnTools            []string
+	carrierRepairs bool
+	turnTools      []string
+	// parked means a wait holds the turn, which goes on later.
+	parked               bool
 	tasksDispatchedCount int
 	// Read-only streaks count consecutive batches that observed without acting.
 	readOnlyBatches        int
@@ -427,6 +429,7 @@ func (l *PromptLoop) endOrContinueAfterBatch(
 		return out, ErrOwnerUnsettled
 	}
 	st.turnTools = append(st.turnTools, batchTurnTools...)
+	st.parked = batchResult.parked
 	st.tasksDispatchedCount += taskEnqueuedThisTurn
 	if breakToolLoop {
 		out.breakLoop = true
@@ -602,6 +605,7 @@ func (l *PromptLoop) finalizePromptLoopRun(
 		}
 		return &PromptRunResult{
 			TurnTools:            st.turnTools,
+			Parked:               st.parked,
 			Reach:                st.requestReach(),
 			TasksDispatchedCount: st.tasksDispatchedCount,
 			Outcome:              outcome,
@@ -614,6 +618,7 @@ func (l *PromptLoop) finalizePromptLoopRun(
 		LastOutputID:         st.output.id,
 		LastAssistantContent: st.lastAssistantContent,
 		TurnTools:            st.turnTools,
+		Parked:               st.parked,
 		Reach:                st.requestReach(),
 		TasksDispatchedCount: st.tasksDispatchedCount,
 		Outcome:              outcome,
