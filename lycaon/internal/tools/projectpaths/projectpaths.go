@@ -95,7 +95,7 @@ func ResolveWriteRootRelative(
 	check func(Resolved) error,
 ) (Resolved, error) {
 	if sandbox.HasParentTraversal(relPath) {
-		return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, relPath), relPath)
+		return Resolved{}, mapResolveErr(tctx, fmt.Errorf("%w: %q", projectroot.ErrPathEscape, relPath), relPath)
 	}
 	if strings.ContainsRune(relPath, 0) {
 		return Resolved{}, fmt.Errorf("path contains NUL byte")
@@ -106,7 +106,7 @@ func ResolveWriteRootRelative(
 	}
 	cleanRel := filepath.ToSlash(filepath.Clean(relPath))
 	if cleanRel == "" || cleanRel == "." || cleanRel == "/" || strings.HasPrefix(cleanRel, "../") || cleanRel == ".." {
-		return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, relPath), relPath)
+		return Resolved{}, mapResolveErr(tctx, fmt.Errorf("%w: %q", projectroot.ErrPathEscape, relPath), relPath)
 	}
 	if class, denied := repositoryMetadataClass(cleanRel); denied {
 		return Resolved{}, gitInternalsWriteReject(relPath, class)
@@ -142,7 +142,7 @@ func ResolveWriteRootRelative(
 			return Resolved{}, reject
 		}
 		if settingsoverlay.IsRecoveryRelPath(child.ScopeRel) || settingsoverlay.HasRecoverySegment(child.Abs) {
-			return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, relPath), relPath)
+			return Resolved{}, appStorageReject(relPath)
 		}
 		if class, denied := repositoryMetadataClass(child.ScopeRel); denied {
 			return Resolved{}, gitInternalsWriteReject(child.DisplayPath, class)
@@ -201,7 +201,7 @@ func ResolveReview(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolCont
 		return Resolved{}, err
 	}
 	if resolved.External {
-		return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, modelPath), modelPath)
+		return Resolved{}, mapResolveErr(tctx, fmt.Errorf("%w: %q", projectroot.ErrPathEscape, modelPath), modelPath)
 	}
 	if _, err := ResolveRead(ctx, b, tctx, modelPath); err != nil {
 		return Resolved{}, err
@@ -294,7 +294,7 @@ func WriteRefusal(tctx tools.ToolContext, modelPath string) error {
 			return gitInternalsWriteReject(modelPath, class)
 		}
 		if settingsoverlay.HasRecoverySegment(name) {
-			return surveyPathEscapeReject(modelPath)
+			return appStorageReject(modelPath)
 		}
 	}
 	return nil
@@ -336,7 +336,7 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 	// without a branch writes there too.
 	if scratchResolved, ok, err := resolveSessionArea(ctx, b, tctx, modelPath, op); ok || err != nil {
 		if err != nil {
-			return Resolved{}, mapResolveErr(err, modelPath)
+			return Resolved{}, mapResolveErr(tctx, err, modelPath)
 		}
 		return scratchResolved, nil
 	}
@@ -390,7 +390,7 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 		if ordinary, ok, scopeErr := resolveFilesystemPath(ctx, b, tctx, modelPath, op); ok || scopeErr != nil {
 			return ordinary, scopeErr
 		}
-		return Resolved{}, mapResolveErr(err, modelPath)
+		return Resolved{}, mapResolveErr(tctx, err, modelPath)
 	}
 	if reject := controlPlaneReject(tctx, abs, op); reject != nil {
 		return Resolved{}, reject
@@ -411,7 +411,7 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 			}
 		}
 		if check != nil {
-			return Resolved{}, mapResolveErr(check, modelPath)
+			return Resolved{}, mapResolveErr(tctx, check, modelPath)
 		}
 	}
 	return placed, nil
@@ -425,7 +425,7 @@ func placeInFolder(tctx tools.ToolContext, root projectroot.RootRef, abs, modelP
 	}
 	scopeRel := projectroot.ScopeRel(root, abs)
 	if settingsoverlay.IsRecoveryRelPath(scopeRel) || settingsoverlay.HasRecoverySegment(abs) {
-		return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, modelPath), modelPath)
+		return Resolved{}, appStorageReject(modelPath)
 	}
 	if op == sandbox.PathOpRead && settingsoverlay.IsRecoveryOnlyDir(abs) {
 		return Resolved{}, &os.PathError{Op: "stat", Path: modelPath, Err: os.ErrNotExist}
@@ -477,26 +477,39 @@ func resolveHostDataRead(tctx tools.ToolContext, modelPath string) (Resolved, bo
 	}, true, nil
 }
 
-func mapResolveErr(err error, modelPath string) error {
+func mapResolveErr(tctx tools.ToolContext, err error, modelPath string) error {
 	if errors.Is(err, sandbox.ErrPathEscape) {
-		return surveyPathEscapeReject(modelPath)
+		return surveyPathEscapeReject(tctx, modelPath)
 	}
 	switch {
 	case errors.Is(err, projectroot.ErrNoProjectRoots):
 		return noRootsReject()
 	case errors.Is(err, projectroot.ErrPathEscape):
-		return surveyPathEscapeReject(modelPath)
+		return surveyPathEscapeReject(tctx, modelPath)
 	default:
 		return err
 	}
 }
 
-// surveyPathEscapeReject names the boundary in fixed copy: the reason never
-// echoes err.Error(), whose payload can carry host absolute paths.
-func surveyPathEscapeReject(modelPath string) error {
+// surveyPathEscapeReject refuses a path outside the attached folders.
+func surveyPathEscapeReject(tctx tools.ToolContext, modelPath string) error {
+	place := modelPath
+	if !filepath.IsAbs(place) {
+		place = filepath.Join(tctx.ActiveRootPath(), place)
+	}
+	return pathEscapeReject(modelPath, appStorage(tctx, place, false))
+}
+
+// appStorageReject refuses a path already found in the app's own storage,
+// which its spelling need not show.
+func appStorageReject(modelPath string) error { return pathEscapeReject(modelPath, true) }
+
+// pathEscapeReject names the boundary in fixed copy: the reason never echoes
+// err.Error(), whose payload can carry host absolute paths.
+func pathEscapeReject(modelPath string, ownStorage bool) error {
 	return &toolrejection.ToolReject{
 		Code: policycode.SurveyPathEscape,
-		Data: map[string]any{"path": modelPath, "reason": "path escapes the attached folders"},
+		Data: map[string]any{"path": modelPath, "app_storage": ownStorage, "reason": "path escapes the attached folders"},
 	}
 }
 

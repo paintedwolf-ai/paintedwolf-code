@@ -239,7 +239,7 @@ func (p BoundPath) Lookup(follow bool) (fseffect.EntryStat, bool, error) {
 func (p BoundPath) stat(follow, lookup bool) (fseffect.EntryStat, bool, error) {
 	if settingsoverlay.IsRecoveryRelPath(p.Resolved.ScopeRel) || settingsoverlay.HasRecoverySegment(p.Resolved.Abs) || settingsoverlay.IsRecoveryOnlyDir(p.Resolved.Abs) {
 		if lookup {
-			return fseffect.EntryStat{}, false, surveyPathEscapeReject(p.Resolved.DisplayPath)
+			return fseffect.EntryStat{}, false, appStorageReject(p.Resolved.DisplayPath)
 		}
 		return fseffect.EntryStat{}, false, PathOperationError(p.Resolved.DisplayPath, &fs.PathError{Op: "stat", Path: p.Resolved.DisplayPath, Err: fs.ErrNotExist})
 	}

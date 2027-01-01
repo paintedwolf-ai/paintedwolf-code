@@ -136,7 +136,7 @@ func (g GlobFiles) Entry(ctx context.Context, path string) (commandsurface.GlobE
 	link := stat.Mode&os.ModeSymlink != 0
 	found := commandsurface.GlobEntry{Dir: stat.Mode.IsDir() && !link, Link: link}
 	if place := g.Paths.Place(path, false); link && g.Review != nil && filepath.IsAbs(place) && place != g.Paths.Absolute(path) {
-		found.Refused = globRefusal(path, surveyPathEscapeReject(path))
+		found.Refused = globRefusal(path, surveyPathEscapeReject(g.Paths.context, path))
 	}
 	return found, true, nil
 }
