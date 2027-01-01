@@ -85,6 +85,8 @@ func AuditMidTurnNote(in MidTurnNoteInput) MidTurnNoteAudit {
 	if sources := CloseoutUnobservedImageSources(draft.Parsed, in.Evidence.URLSeen); len(sources) > 0 {
 		return audit.withhold(policycode.MidTurnNoteImageUnobserved.String(), OffenderHintData(sources))
 	}
+	judge := CloseoutJudge{Roots: in.Roots, SurfaceID: in.SurfaceID, Evidence: in.Evidence, Presentable: in.Presentable}
+	draft = judge.narrow(draft, DraftParseOptions(in.Roots, in.Evidence.Ledger))
 	resolved := ResolveDraftCitations(in.Roots, in.SurfaceID, draft, in.Evidence, in.Presentable)
 	var unknownArtifacts, unresolved []string
 	for _, rejected := range resolved.Rejected() {
@@ -113,7 +115,7 @@ func AuditMidTurnNote(in MidTurnNoteInput) MidTurnNoteAudit {
 		_, attached = in.Received.BindCurrentSample(CoordinatorCompletionReport{}, in.Roots)
 	}
 	if !cited && in.CitationsRequired && len(attached.CitedEvidence) == 0 && len(attached.CitedURLs) == 0 {
-		return audit.withhold(policycode.MidTurnNoteUngrounded.String(), midTurnHandleData(draftHintData(nil, in.Evidence.Ledger), in.RecentHandles))
+		return audit.withhold(policycode.MidTurnNoteUngrounded.String(), nil)
 	}
 	content := strings.TrimSpace(PresentCloseoutMarkdown(draft, resolved))
 	if content == "" && len(draft.ArtifactIDs) == 0 {
@@ -174,6 +176,11 @@ func midTurnSyntaxOffenders(draft CloseoutDraft) []string {
 		}
 	}
 	return offenders
+}
+
+// HasRepairDirective reports a readable `[cite: c1 => …]` in text.
+func HasRepairDirective(text string) bool {
+	return len(draftRepairs(ParseCloseoutDraft(text, midTurnStructuralOptions()))) > 0
 }
 
 // midTurnStructuralOptions parse text with no ledger at hand: registered handle

@@ -15,12 +15,12 @@ func repairOptions() citationmd.Options {
 // retainedFor is a cycle refused once on draft.
 func retainedFor(content string, reportPhase bool, forcedBy ...string) RetainedCloseout {
 	retained := RetainedCloseout{Active: true, ForcedBy: forcedBy}
-	retained.Retain(ReadCloseoutReport(content, RetainedCloseout{}, reportPhase, repairOptions()).Draft)
+	retained.Retain(ReadCloseoutReport(content, RetainedCloseout{}, reportPhase, repairOptions(), nil).Draft)
 	return retained
 }
 
 func repair(retained RetainedCloseout, raw string, reportPhase bool) CloseoutRead {
-	return ReadCloseoutReport(raw, retained, reportPhase, repairOptions())
+	return ReadCloseoutReport(raw, retained, reportPhase, repairOptions(), nil)
 }
 
 func TestCitationRepairDirectives(t *testing.T) {
@@ -123,7 +123,7 @@ func TestUnchangedAnswerStaysUnchangedAsEvidenceGrows(t *testing.T) {
 	const draft = "One [read#9:1], and [src/late.go] follows."
 	retained := retainedFor(draft, false, policycode.InvestHandleNotObserved.String())
 	later := citationmd.Options{KnownPath: func(name string) bool { return name == "src/late.go" }}
-	if read := ReadCloseoutReport(draft, retained, false, later); len(read.RepairDefects) != 0 {
+	if read := ReadCloseoutReport(draft, retained, false, later, nil); len(read.RepairDefects) != 0 {
 		t.Fatalf("defects = %+v", read.RepairDefects)
 	}
 }
@@ -147,7 +147,7 @@ func TestCitationRepairRefusalsAreAtomic(t *testing.T) {
 		{"link for a citation", "[cite: c1 => <https://example.test/new>]", retained, RepairWrongKind, 1},
 		{"one bad target of two applies neither", "[cite: c1 => read#5:1]\n[cite: c9 => read#5:2]", retained, RepairUnknownTarget, 1},
 		{"a bag of citations has no mapping", "[read#5:1] [read#5:2]", retained, RepairCitationBag, 1},
-		{"a changed conclusion", "One [read#5:1], two [read#5:2], and it was fine.", retained, RepairNarrativeChange, 1},
+		{"a changed conclusion", "One [read#5:1], two [read#5:2], and it was fine.", retained, RepairNothingObserved, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			read := repair(tc.retained, tc.raw, false)
@@ -162,7 +162,7 @@ func TestCitationRepairRefusalsAreAtomic(t *testing.T) {
 }
 
 func TestRepairOutsideACycleIsRefused(t *testing.T) {
-	read := ReadCloseoutReport("Done.\n[cite: c1 => read#5:1]", RetainedCloseout{}, false, repairOptions())
+	read := ReadCloseoutReport("Done.\n[cite: c1 => read#5:1]", RetainedCloseout{}, false, repairOptions(), nil)
 	if len(read.RepairDefects) != 1 || read.RepairDefects[0].Reason != RepairOutsideCycle {
 		t.Fatalf("defects = %+v", read.RepairDefects)
 	}
@@ -418,7 +418,7 @@ func TestALinkWrittenAsCodeKeepsTheNarrative(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got := repair(retainedFor(tc.draft, false), tc.raw, false)
 			if tc.refused {
-				if len(got.RepairDefects) != 1 || got.RepairDefects[0].Reason != RepairNarrativeChange || got.Draft.Synthesis != tc.draft {
+				if len(got.RepairDefects) != 1 || got.RepairDefects[0].Reason != RepairNothingObserved || got.Draft.Synthesis != tc.draft {
 					t.Fatalf("read = %+v, want the retained answer", got)
 				}
 				return

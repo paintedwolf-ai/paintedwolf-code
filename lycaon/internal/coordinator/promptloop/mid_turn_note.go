@@ -112,7 +112,7 @@ func (l *toolBatch) auditCarrier(ctx context.Context, sess *api.Session, session
 			text = hostmarker.StripParrotedTransportMarkers(screened.Content)
 		}
 	}
-	if strings.TrimSpace(text) == "" {
+	if strings.TrimSpace(text) == "" || l.Closeout.repairsRetained(ctx, sess, surfaceID, text) {
 		return guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnSilent}
 	}
 	reader := l.Closeout.Deps.EvidenceLedger

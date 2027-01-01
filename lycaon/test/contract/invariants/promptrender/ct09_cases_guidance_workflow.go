@@ -583,6 +583,10 @@ func citationGroundingCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 				report := guidance.FormatOffenderReport(list(sizes[knobValue[int](knobs, set, part.knob)], part.item))
 				data[part.key+"_count"], data[part.key+"_sample"], data[part.key+"_omitted"] = report.Count, report.Sample, report.Omitted
 			}
+			data["source_needed"], data["citation_directive"] = true, "c1"
+			if sizes[knobValue[int](knobs, set, "urls")] > 0 {
+				data["link_directive"], data["link_directive_url"] = "c2", "https://example.test/page1"
+			}
 			if err := prompts.MergeCoordinatorKickVarsForTools(data, cr.auth.Reader); err != nil {
 				return guidanceRender{}, err
 			}
@@ -595,51 +599,69 @@ func citationGroundingCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 	}, citationRepairOfferCase(reps)}, nil
 }
 
-// citationRepairOfferCase crosses what a rejected reference is with what the reader
-// can answer: an observed page to link, a retained answer shown whole, and a last
-// response refused for its wording.
+// citationRepairOfferCase crosses what each rejected reference is with the pages
+// observed and with why the last reply changed nothing. Together they decide which
+// answers the text may offer.
 func citationRepairOfferCase(reps []coordRep) guidanceCase {
 	targets := []struct{ label, markdown string }{
-		{"citation", "The timeout moved [gone.go:42]."},
+		{"unknown-path", "The timeout moved [gone.go:42]."},
+		{"lines-not-shown", "The timeout moved [src/a.go:42]."},
+		{"several-paths", "The timeout moved [b.go:3]."},
+		{"wrong-excerpt", `The timeout moved [read#1:3 "other text"].`},
 		{"address", "See https://example.test/unseen."},
 		{"labelled-link", "Per [the guide](https://example.test/unseen)."},
-		{"citation-and-address", "The timeout moved [gone.go:42]. See https://example.test/unseen."},
+		{"path-and-address", "The timeout moved [gone.go:42]. See https://example.test/unseen."},
 	}
 	pages := []struct{ label, url string }{
 		{"no-page", ""}, {"observed-page", "https://example.test/seen"}, {"this-machine", "http://localhost:8080/"}, {"project-capture", egress.StaticCaptureOrigin},
 	}
+	replies := []guidance.RepairDefect{
+		{},
+		{Reason: guidance.RepairUnknownTarget, Target: "c9", Value: "read#1"},
+		{Reason: guidance.RepairStaleTarget, Target: "c9", Value: "read#1"},
+		{Reason: guidance.RepairDuplicateTarget, Target: "c1", Value: "read#1"},
+		{Reason: guidance.RepairWrongKind, Target: "c1", Value: "https://example.test/seen"},
+		{Reason: guidance.RepairCitationBag},
+		{Reason: guidance.RepairOutsideCycle, Target: "c1", Value: "read#1"},
+		{Reason: guidance.RepairNothingObserved},
+		{Reason: guidance.RepairMoreOpen},
+		{Reason: guidance.RepairMalformed, Value: "[cite: c1 =>]"},
+	}
 	type offer struct {
-		markdown, page   string
-		cut, wordChanged bool
+		markdown, page string
+		reply          guidance.RepairDefect
 	}
 	// The sweep moves one input at a time, and these decide the text together.
 	var offers []offer
 	var labels []string
 	for _, target := range targets {
 		for _, page := range pages {
-			for _, cut := range []bool{false, true} {
-				for _, changed := range []bool{false, true} {
-					offers = append(offers, offer{target.markdown, page.url, cut, changed})
-					labels = append(labels, fmt.Sprintf("%s/%s/cut=%v/words-changed=%v", target.label, page.label, cut, changed))
-				}
+			for _, reply := range replies {
+				offers = append(offers, offer{target.markdown, page.url, reply})
+				labels = append(labels, fmt.Sprintf("%s/%s/reply=%s", target.label, page.label, reply.Reason))
 			}
 		}
 	}
 	knobs := []casegen.Knob{
 		repKnob([]string{"session_records", "profile_has_recall", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("offer", []string{
-			"repair_targets", "target.web_link", "target.address", "citation_directive", "link_directive", "link_directive_url",
-			"observed_urls_sample", "retained_answer_cut", "drafted_synthesis", "narrative_changed",
+			"repair_targets", "target.web_link", "target.address", "target.use", "target.candidates", "target.defect", "citation_directive", "link_directive",
+			"link_directive_url", "observed_urls_sample", "source_needed", "repair_observations", "drafted_synthesis", "refused_repairs", "refused.reason",
 		}, labels),
+		indexKnob("answer", []string{"retained_answer_cut"}, []string{"whole", "cut"}),
+		indexKnob("tools", []string{"resume_work_allowed"}, []string{"none", "offered"}),
 	}
 	return guidanceCase{
 		unit: "guidance/coordinator-citation-grounding", recipient: interactions.RecipientCoordinator, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			cr := reps[knobValue[int](knobs, set, "rep")]
 			chosen := offers[knobValue[int](knobs, set, "offer")]
-			records := []evidence.Record{{Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "src/a.go", LineRanges: []evidence.LineRange{{Start: 1, End: 9}}}}
-			if page := chosen.page; page != "" {
-				records = append(records, evidence.Record{Handle: "page#1", Kind: "page", Shape: evidence.ShapeURL, URL: page})
+			var records []evidence.Record
+			for i, path := range []string{"src/a.go", "one/b.go", "two/b.go"} {
+				records = append(records, evidence.Record{Handle: fmt.Sprintf("read#%d", i+1), Kind: "read", Shape: evidence.ShapeFileRegion, Path: path, Body: []string{"3|moved"}, LineRanges: []evidence.LineRange{{Start: 3, End: 3}}})
+			}
+			if chosen.page != "" {
+				records = append(records, evidence.Record{Handle: "page#1", Kind: "page", Shape: evidence.ShapeURL, URL: chosen.page})
 			}
 			ev := guidance.CloseoutEvidence{Ledger: evidence.AssembleLedger(records)}
 			var roots evidence.CitationRoots
@@ -647,11 +669,13 @@ func citationRepairOfferCase(reps []coordRep) guidanceCase {
 			resolved := guidance.ResolveDraftCitations(roots, "implement_investigate", draft, ev, nil)
 			eval := guidance.EvaluateDraftCitations(draft, resolved)
 			data := guidance.CloseoutRepairHintData(roots, draft, resolved, ev, eval.Offenders)
-			if chosen.wordChanged {
-				maps.Copy(data, guidance.CitationRepairRefusalData([]guidance.RepairDefect{{Reason: guidance.RepairNarrativeChange}}))
+			if chosen.reply.Reason != "" {
+				maps.Copy(data, guidance.CitationRepairRefusalData([]guidance.RepairDefect{chosen.reply}))
 			}
 			data["drafted_synthesis"] = draft.Synthesis
-			data["retained_answer_cut"] = chosen.cut
+			data["retained_answer_cut"] = knobValue[int](knobs, set, "answer") == 1
+			data["resume_work_allowed"] = knobValue[int](knobs, set, "tools") == 1
+			data["attempt"], data["max_attempts"] = 1, 3
 			if err := prompts.MergeCoordinatorKickVarsForTools(data, cr.auth.Reader); err != nil {
 				return guidanceRender{}, err
 			}

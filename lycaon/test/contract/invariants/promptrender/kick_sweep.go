@@ -528,6 +528,9 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"observed_urls_sample":      []string{"https://example.com"},
 		"observed_urls_omitted":     1,
 		"repair_observations":       true,
+		"source_needed":             true,
+		"link_directive":            "c1",
+		"refused_repairs":           []map[string]any{{"reason": "unknown_target", "target": "c9"}},
 		"drafted_synthesis":         "Draft body.",
 		"gate_obligations": []map[string]any{
 			{"id": "plan_stub_valid", "purpose": "Plan sections", "required": []string{"Goal"}, "missing": []string{"Goal missing"}, "satisfy": []string{"Add Goal"}},

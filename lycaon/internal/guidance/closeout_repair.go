@@ -32,7 +32,7 @@ const citationRepairKeyField = "citation_repair_key"
 func CloseoutRepairHintData(roots evidence.CitationRoots, draft CloseoutDraft, resolved DraftCitationResolution, ev CloseoutEvidence, offenders []string) map[string]any {
 	data := draftHintData(offenders, ev.Ledger)
 	links := linkableURLs(ev.Ledger)
-	citationID, linkID, linkURL := "", "", ""
+	citationID, linkID, linkURL, sourceNeeded := "", "", "", false
 	outcomes := make(map[int]OccurrenceResolution, len(resolved.Occurrences))
 	for _, outcome := range resolved.Occurrences {
 		outcomes[outcome.OccurrenceIndex] = outcome
@@ -76,8 +76,13 @@ func CloseoutRepairHintData(roots evidence.CitationRoots, draft CloseoutDraft, r
 				if linkID == "" && len(links) > 0 {
 					linkID, linkURL = occurrence.RepairID, links[0]
 				}
-			} else if citationID == "" {
-				citationID = occurrence.RepairID
+			} else {
+				if citationID == "" {
+					citationID = occurrence.RepairID
+				}
+				_, usable := target["use"]
+				_, several := target["candidates"]
+				sourceNeeded = sourceNeeded || !usable && !several
 			}
 			targets = append(targets, target)
 		case occurrence.Owner != DraftFieldSynthesis:
@@ -86,7 +91,8 @@ func CloseoutRepairHintData(roots evidence.CitationRoots, draft CloseoutDraft, r
 	}
 	data["repair_targets"] = targets
 	data["citation_directive"], data["link_directive"], data["link_directive_url"] = citationID, linkID, linkURL
-	data["narrative_changed"] = false
+	data["source_needed"] = sourceNeeded
+	data["refused_repairs"] = []map[string]any{}
 	data["repair_observations"] = ""
 	data["document_citation_targets"] = document
 	data["retained_document"] = ReportDocumentFence(draft)
@@ -196,18 +202,10 @@ func citationRepairOffer(roots evidence.CitationRoots, ev evidence.Ledger, citat
 		path = cited.Path
 	}
 	end := max(citation.EndLine, citation.Line)
-	var active []evidence.Record
+	active := currentRecords(ev, path)
 	newest := ""
-	handles := ev.ByPath[path]
-	for i := len(handles) - 1; i >= 0; i-- {
-		rec, ok := evidence.ResolveHandle(ev, handles[i])
-		if !ok || rec.SupersededBy != "" || rec.IsGate() {
-			continue
-		}
-		active = append(active, rec)
-		if newest == "" && !rec.Survey {
-			newest = handles[i]
-		}
+	if i := slices.IndexFunc(active, func(rec evidence.Record) bool { return !rec.Survey }); i >= 0 {
+		newest = active[i].Handle
 	}
 	if run, ok := evidence.LongestObservedRun(active, path, citation.Line, end); ok {
 		return map[string]any{"use": citationmd.Citation{Path: path, Line: run.Start, EndLine: run.End}.Token()}
@@ -275,7 +273,11 @@ func CitationRepairRefusalData(defects []RepairDefect) map[string]any {
 	}
 	data := OffenderHintData(offenders)
 	data[citationRepairKeyField] = strings.Join(keys, ",")
-	data["narrative_changed"] = slices.ContainsFunc(defects, func(d RepairDefect) bool { return d.Reason == RepairNarrativeChange })
+	refused := make([]map[string]any, 0, len(defects))
+	for _, defect := range defects {
+		refused = append(refused, map[string]any{"target": defect.Target, "value": defect.Value, "reason": string(defect.Reason)})
+	}
+	data["refused_repairs"] = refused
 	return data
 }
 

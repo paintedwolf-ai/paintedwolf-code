@@ -326,10 +326,10 @@ anchors:
         citation_directive: { type: string }
         link_directive: { type: string }
         link_directive_url: { type: string }
-        narrative_changed: { type: bool }
+        refused_repairs: { type: "object[]" }
+        source_needed: { type: bool }
         retained_answer_cut: { type: bool }
         repair_observations: { type: string }
-        offenders_sample: { type: string }
         observed_handles_sample: { type: string }
         observed_handles_omitted: { type: int }
         observed_paths_sample: { type: string }

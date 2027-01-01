@@ -12,9 +12,12 @@ import (
 
 var (
 	handleWithCoordinate = regexp.MustCompile(`^(` + hostmarker.EvidenceHandlePattern + `)(?::(?:line[ \t]*)?([0-9]+)(?:-(?:line[ \t]*)?([0-9]+))?)?$`)
-	coordinateTail       = regexp.MustCompile(`:(?:line[ \t]*)?([0-9]+)(?:-(?:line[ \t]*)?([0-9]+))?$`)
-	artifactID           = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	repairTarget         = regexp.MustCompile(`^c[1-9][0-9]*$`)
+	// handleWithPath is a handle joined to the path it observed, as in `read#3/a.go:42`.
+	handleWithPath = regexp.MustCompile(`^(` + hostmarker.EvidenceHandlePattern + `)/`)
+	linesOnly      = regexp.MustCompile(`^([0-9]+)(?:-([0-9]+))?$`)
+	coordinateTail = regexp.MustCompile(`:(?:line[ \t]*)?([0-9]+)(?:-(?:line[ \t]*)?([0-9]+))?$`)
+	artifactID     = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	repairTarget   = regexp.MustCompile(`^c[1-9][0-9]*$`)
 )
 
 // parsedMember is one typed member of a node, with its span inside the node.
@@ -60,9 +63,14 @@ func parseNode(token string, mode bodyMode, attempt, indexed bool, opts Options)
 func parseCitationGroup(body string, attempt, indexed bool, opts Options) parsedNode {
 	node := parsedNode{kind: KindCitation}
 	r := memberReader{body: body, gate: &memberGate{opts: opts, indexed: indexed}}
+	var previous *Citation
 	for {
 		start := r.skipSpace()
-		citation, code := r.member()
+		citation, code := r.furtherLines(previous)
+		if citation == nil && code == "" {
+			citation, code = r.member()
+		}
+		previous = citation
 		end := start + len(strings.TrimRight(body[start:r.at], " \t\r"))
 		switch {
 		case code != "" && (attempt || code == IssueInvalidRange):
@@ -173,7 +181,7 @@ func (r *memberReader) quoted() (string, bool) {
 
 func (r *memberReader) atQuote() bool { return !r.done() && r.body[r.at] == '"' }
 
-// member parses `handle[:lines] [path[:lines]] ["excerpt"]` or
+// member parses `handle[:lines] [path[:lines]] ["excerpt"]`, `handle/path[:lines]` or
 // `path[:lines] ["excerpt"]`. A well-formed member that is no attempt yields nil
 // with no code.
 func (r *memberReader) member() (*Citation, IssueCode) {
@@ -189,6 +197,11 @@ func (r *memberReader) member() (*Citation, IssueCode) {
 			if code := setLines(c, match[2], match[3]); code != "" {
 				return nil, code
 			}
+			return r.afterHandle(c)
+		}
+		if match := handleWithPath.FindStringSubmatch(lexeme); match != nil && (r.gate == nil || r.gate.opts.claimsHandle(terminalKind(match[1]))) {
+			c.Handle = match[1]
+			r.at = saved + len(match[0])
 			return r.afterHandle(c)
 		}
 		if strings.Contains(lexeme, "#") {
@@ -208,6 +221,23 @@ func (r *memberReader) member() (*Citation, IssueCode) {
 		return nil, code
 	}
 	return citation, code
+}
+
+// furtherLines reads a member that is only `line[-line]` as more lines of the source
+// the member before it names, as in `[a.go:3,9-12]`. It yields nil for any other member.
+func (r *memberReader) furtherLines(previous *Citation) (*Citation, IssueCode) {
+	if previous == nil || previous.Line == 0 || r.atQuote() {
+		return nil, ""
+	}
+	saved := r.at
+	lexeme := r.lexeme()
+	match := linesOnly.FindStringSubmatch(lexeme)
+	if r.skipSpace(); match == nil || !r.done() && r.body[r.at] != ',' || r.gate.opts.known(lexeme) {
+		r.at = saved
+		return nil, ""
+	}
+	c := &Citation{Handle: previous.Handle, Path: previous.Path}
+	return c, setLines(c, match[1], match[2])
 }
 
 func terminalKind(handle string) string {

@@ -86,7 +86,6 @@ func TestWithheldMidTurnNoteCopyStatesToolsAlreadyRan(t *testing.T) {
 		"paintedwolf.offender_sample":             "bad#1",
 	}
 	for _, code := range []string{
-		policycode.MidTurnNoteUngrounded.String(),
 		policycode.MidTurnNoteHandleUnground.String(),
 		policycode.MidTurnNoteUrlOnlyUnground.String(),
 		policycode.MidTurnNoteArtifactUnknown.String(),

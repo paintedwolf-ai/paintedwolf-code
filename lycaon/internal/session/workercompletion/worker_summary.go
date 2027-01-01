@@ -120,12 +120,10 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 		obs.RejectDataCodes = append(obs.RejectDataCodes, code)
 	}
 
+	roots := evidence.CitationRoots{ProjectDir: in.ProjectDir, Roots: in.ProjectRoots, ActiveRootID: in.ActiveRootID}
+	audit.recordUnobservedLines(dropUnobservedLines(&report, roots, audit.ev))
 	citationEval := guidance.EvaluateWorkerCitations(
-		evidence.CitationRoots{
-			ProjectDir:   in.ProjectDir,
-			Roots:        in.ProjectRoots,
-			ActiveRootID: in.ActiveRootID,
-		},
+		roots,
 		workerReportCitations(report),
 		report.CitedURLs,
 		workerNarrativeInput(report),
@@ -391,6 +389,22 @@ func (r WorkerSummaryEvalResult) PolicyFeedback() *api.WorkerPolicyFeedback {
 		return nil
 	}
 	return &api.WorkerPolicyFeedback{Code: r.HintCode.String(), Effect: string(r.HintEffect), Copy: maps.Clone(r.HintCopy), Details: jsonvalue.CloneMap(r.HintData)}
+}
+
+// dropUnobservedLines leaves a finding at its observed source when the line it names
+// was not observed, and returns how each was cited. An assessment's citation backs a
+// decision about a claim, so it keeps its line and goes back to the worker.
+func dropUnobservedLines(report *WorkerCompletionReport, roots evidence.CitationRoots, ev evidence.Ledger) []string {
+	inputs := workerFindingsInput(report.Findings)
+	report.Findings = append([]WorkerFinding(nil), report.Findings...)
+	var dropped []string
+	for i, input := range inputs {
+		if cited, ok := guidance.CitedLineUnobserved(roots, input, ev); ok {
+			report.Findings[i].Line = 0
+			dropped = append(dropped, cited)
+		}
+	}
+	return dropped
 }
 
 // applyLineCorrections writes host-corrected lines back onto the citations

@@ -273,7 +273,7 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 	}
 
 	if completion != nil && len(completion.ToolCalls) > 0 {
-		return l.processPromptLoopToolTurn(ctx, sess, sessionID, in, surfaceID, userPrompt, st, assistantMsg, completion)
+		return l.processPromptLoopToolTurn(ctx, sess, sessionID, in, surfaceID, userPrompt, st, assistantMsg, completion, !sess.IsWorkerChild() && step+1 >= maxIter)
 	}
 
 	l.Projection.touchProgress(ctx, st)
@@ -355,6 +355,7 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 	st *promptLoopTurnState,
 	assistantMsg api.Message,
 	completion *modelcall.Completion,
+	lastTurn bool,
 ) (promptLoopAssistantTurnResult, error) {
 	var out promptLoopAssistantTurnResult
 	if st != nil {
@@ -411,6 +412,9 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 	st.history, err = l.Tools.reloadHistoryAfterToolCompaction(ctx, sessionID, sess, surfaceID, st.history, st)
 	if err != nil {
 		return out, err
+	}
+	if repaired, applied, err := l.applyRepairBesideTools(ctx, sess, sessionID, surfaceID, st, assistantMsg, lastTurn); err != nil || applied {
+		return repaired, err
 	}
 	out.continueLoop = true
 	return out, nil
