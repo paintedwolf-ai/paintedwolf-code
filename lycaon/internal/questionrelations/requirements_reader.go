@@ -72,19 +72,21 @@ func ReadRequirements(ctx context.Context, rc ReaderContext, req recordrelations
 }
 
 func readWorkersIdleRequirement(ctx context.Context, rc ReaderContext, sessionID, id string) (recordrelations.RequirementsRow, error) {
-	if rc.Guards.WorkerCycleIsIdle == nil {
-		return recordrelations.RequirementsRow{}, fmt.Errorf("%w: WorkerCycleIsIdle", ErrGuardUnavailable)
+	if rc.Guards.WorkerCycle == nil {
+		return recordrelations.RequirementsRow{}, fmt.Errorf("%w: WorkerCycle", ErrGuardUnavailable)
 	}
-	idle, err := rc.Guards.WorkerCycleIsIdle(ctx, rc.Tx, sessionID)
+	cycle, err := rc.Guards.WorkerCycle(ctx, rc.Tx, sessionID)
 	undecided := errors.Is(err, ErrGuardUndecided)
 	if err != nil && !undecided {
 		return recordrelations.RequirementsRow{}, err
 	}
 	state, reason := string(questionledgers.ReqOpen), "workers_running"
-	if undecided {
+	switch {
+	case undecided:
 		state, reason = string(questionledgers.ReqUnknown), "worker_needs_recovery"
-	}
-	if idle {
+	case cycle.Blocked != "":
+		state, reason = string(questionledgers.ReqBlocked), cycle.Blocked
+	case cycle.Idle:
 		state, reason = string(questionledgers.ReqMet), "idle"
 	}
 	return recordrelations.RequirementsRow{

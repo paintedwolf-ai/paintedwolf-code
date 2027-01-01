@@ -15,7 +15,7 @@ import (
 )
 
 // ErrGuardUnavailable is returned when an authoritative host guard fact
-// (such as WorkerCycleIsIdle or pending user input) is unavailable. A missing
+// (such as WorkerCycle or pending user input) is unavailable. A missing
 // authority never fabricates a met requirement.
 var ErrGuardUnavailable = errors.New("questionrelations: authoritative guard fact unavailable")
 
@@ -23,13 +23,21 @@ var ErrGuardUnavailable = errors.New("questionrelations: authoritative guard fac
 // settle the answer. The requirement then reads as unknown.
 var ErrGuardUndecided = errors.New("questionrelations: the host cannot tell yet")
 
+// WorkerCycle is where a session's workers stand.
+type WorkerCycle struct {
+	// Idle holds once no worker has work left and every outcome is delivered.
+	Idle bool
+	// Blocked names why a worker cannot go on until its lead acts.
+	Blocked string
+}
+
 // GuardFacts provides the transaction-aware host guard predicates that
 // requirement readers evaluate inside the read snapshot.
 type GuardFacts struct {
-	// WorkerCycleIsIdle applies the coordinator's wake rule inside tx, including
+	// WorkerCycle applies the coordinator's wake rule inside tx, including
 	// outcomes not delivered yet. Required for workers_idle; nil returns
 	// ErrGuardUnavailable.
-	WorkerCycleIsIdle func(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error)
+	WorkerCycle func(ctx context.Context, tx *sql.Tx, sessionID string) (WorkerCycle, error)
 	// ResultCarriesOn reports, inside tx, whether the worker of each finished
 	// job works on by itself, so nothing waits on that result. A job absent
 	// from the answer has not finished, or its records cannot say. Required for
