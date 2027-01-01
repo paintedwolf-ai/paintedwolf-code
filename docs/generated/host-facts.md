@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 1018 |
+| OAR host facts | 1019 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 103 |
 | Reader fact families | 7 |
@@ -84,6 +84,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.agent_type` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `REPO_EMPTY_READ_ONLY_WORKER (copy)`, `SESSION_ASK_MODE_ACTIVE (copy)`, `TASK_SCOPE_PROFILE_READ_ONLY (copy)`, `TASK_SCOPE_READ_MUTATION_DENIED (copy)`, `TASK_SCOPE_WRITE_REQUIRED (copy)`, `TASK_SCOPE_WRITE_REQUIRED (next-steps)` |
 | `paintedwolf.allowed` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `JQ_FORMAT_INVALID (copy)` |
 | `paintedwolf.anchor` | `string` | `internal/oar.publishOccurrenceAnchor` (`lycaon/internal/oar/occurrence.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `engine` | 0 shipped consumers; available to extensions |
+| `paintedwolf.app_storage` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SURVEY_PATH_ESCAPE (copy)` |
 | `paintedwolf.approval_expired` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SANDBOX_APPROVAL_UNAVAILABLE (copy)` |
 | `paintedwolf.approval_refused_automatically` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SANDBOX_APPROVAL_UNAVAILABLE (copy)` |
 | `paintedwolf.approval_stopped_by_host` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SANDBOX_APPROVAL_UNAVAILABLE (copy)` |
