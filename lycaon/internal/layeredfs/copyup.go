@@ -235,7 +235,7 @@ func writeBaseStream(c *Core, r io.Reader) (string, string, string, int64, error
 
 	f, err := createExclusiveBackingFile(baseDirFD, baseName, basePath, 0o600)
 	if err != nil {
-		return "", "", "", 0, err
+		return "", "", "", 0, c.backing.fileError(err)
 	}
 	h := sha256.New()
 	n, copyErr := io.Copy(io.MultiWriter(f, h), r)

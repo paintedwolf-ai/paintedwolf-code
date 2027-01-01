@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -80,5 +81,62 @@ func TestRecordsThatAreGoneAreWrittenAgain(t *testing.T) {
 	}
 	if len(names) != 2 || names[0] != "after.txt" || names[1] != "before.txt" {
 		t.Fatalf("recorded changes %q", names)
+	}
+}
+
+// A file the view holds is never reported as absent because its storage is. Programs in the view and the
+// host's own readers take "no such file" as a fact about the file.
+func TestStorageThatIsGoneIsNoMissingFile(t *testing.T) {
+	t.Parallel()
+	qp := QualifiedPath{RootID: "primary", Rel: "a.txt"}
+	size := int64(1)
+	uses := map[string]func(*Core, EntryAttr) error{
+		"read":          func(c *Core, _ EntryAttr) error { _, err := c.ReadFile(qp); return err },
+		"open to read":  func(c *Core, _ EntryAttr) error { _, _, err := c.Open(qp, OpenReadOnly, 0); return err },
+		"open to write": func(c *Core, _ EntryAttr) error { _, _, err := c.Open(qp, OpenReadWrite, 0); return err },
+		"cut short":     func(c *Core, _ EntryAttr) error { _, err := c.SetAttr(qp, SetAttrRequest{Size: &size}); return err },
+		"cut short by its node": func(c *Core, a EntryAttr) error {
+			_, err := c.SetAttrNode(a.NodeID, a.Generation, SetAttrRequest{Size: &size})
+			return err
+		},
+		"read by its node": func(c *Core, a EntryAttr) error { _, err := c.OpenBackingReader(a.NodeID, a.Generation); return err },
+		"read what it was": func(c *Core, _ EntryAttr) error { _, _, err := c.ReadBase(qp, 1<<10); return err },
+		"create another": func(c *Core, _ EntryAttr) error {
+			_, _, err := c.Open(QualifiedPath{RootID: "primary", Rel: "new.txt"}, OpenReadWrite|OpenCreate|OpenExclusive, 0o644)
+			return err
+		},
+		"copy another up": func(c *Core, _ EntryAttr) error {
+			_, _, err := c.Open(QualifiedPath{RootID: "primary", Rel: "b.txt"}, OpenReadWrite, 0)
+			return err
+		},
+		"flush": func(c *Core, _ EntryAttr) error { return c.FlushChangedFiles(t.Context()) },
+	}
+	for name, use := range uses {
+		for _, parked := range []bool{false, true} {
+			core, trunk, backing := newSingleRootTestCore(t)
+			for _, file := range []string{"a.txt", "b.txt"} {
+				testutil.FailErr(t, "seed "+file, os.WriteFile(filepath.Join(trunk, file), []byte("trunk\n"), 0o644))
+			}
+			attr, err := core.WriteFile(qp, []byte("one\n"), 0o644)
+			testutil.FailErr(t, "write", err)
+			if parked && !core.ParkBacking() {
+				t.Fatal("an idle view did not park")
+			}
+			testutil.FailErr(t, "lose the storage", os.RemoveAll(backing))
+			err = use(core, attr)
+			if !errors.Is(err, ErrWorkingStorageLost) || MapErrno(err) == syscall.ENOENT {
+				t.Errorf("%s, parked %v: %v (%v)", name, parked, err, MapErrno(err))
+			}
+		}
+	}
+	core, _, backing := newSingleRootTestCore(t)
+	_, err := core.WriteFile(qp, []byte("one\n"), 0o644)
+	testutil.FailErr(t, "write", err)
+	if !core.ParkBacking() {
+		t.Fatal("an idle view did not park")
+	}
+	testutil.FailErr(t, "take the volume away", os.RemoveAll(filepath.Dir(backing)))
+	if _, err := core.ReadFile(qp); !errors.Is(err, ErrBackingUnavailable) || MapErrno(err) == syscall.ENOENT {
+		t.Errorf("read without the volume: %v (%v)", err, MapErrno(err))
 	}
 }

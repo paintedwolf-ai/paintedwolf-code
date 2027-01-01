@@ -17,16 +17,16 @@ func (b *backingWorkspace) withWorkDirFD(fn func(dirFD int) error) error {
 		fd := int(b.workDirFile.Fd())
 		err := fn(fd)
 		b.mu.RUnlock()
-		return err
+		return b.fileError(err)
 	}
 	workDir := b.workDir
 	b.mu.RUnlock()
 	tmp, err := openDirNoFollow(workDir)
 	if err != nil {
-		return err
+		return b.fileError(err)
 	}
 	defer func() { _ = tmp.Close() }()
-	return fn(int(tmp.Fd()))
+	return b.fileError(fn(int(tmp.Fd())))
 }
 
 func (b *backingWorkspace) withJournalDirFD(fn func(dirFD int, dirPath string) error) error {
@@ -224,13 +224,13 @@ func initWorkingFromBase(c *Core, base BaseCapture) (string, string, error) {
 		}
 		baseFile, err := openBackingFileRO(int(c.backing.baseDirFile.Fd()), filepath.Base(base.BackingFile), base.BackingFile)
 		if err != nil {
-			return "", "", err
+			return "", "", c.backing.fileError(err)
 		}
 		defer func() { _ = baseFile.Close() }()
 
 		wf, err := createExclusiveBackingFile(workDirFD, workName, workPath, 0o600)
 		if err != nil {
-			return "", "", err
+			return "", "", c.backing.fileError(err)
 		}
 		_, copyErr := io.Copy(wf, baseFile)
 		closeErr := wf.Close()
@@ -248,7 +248,7 @@ func initWorkingFromBase(c *Core, base BaseCapture) (string, string, error) {
 
 	wf, err := createExclusiveBackingFile(workDirFD, workName, workPath, 0o600)
 	if err != nil {
-		return "", "", err
+		return "", "", c.backing.fileError(err)
 	}
 	if err := wf.Close(); err != nil {
 		_ = unlinkBackingFile(workDirFD, workName)

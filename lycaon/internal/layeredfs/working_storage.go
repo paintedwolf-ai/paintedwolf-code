@@ -19,16 +19,39 @@ func CheckWorkingStorage(root string, place os.FileInfo) error {
 		return nil
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%w: %w", ErrBackingUnavailable, err)
+		return backingUnavailable(err)
 	}
 	now, err := os.Stat(filepath.Dir(root))
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrBackingUnavailable, err)
+		return backingUnavailable(err)
 	}
 	if !now.IsDir() || place != nil && !os.SameFile(now, place) {
 		return fmt.Errorf("%w: another folder is now at %s", ErrBackingUnavailable, filepath.Dir(root))
 	}
 	return fmt.Errorf("%w: %s", ErrWorkingStorageLost, root)
+}
+
+// backingUnavailable keeps the cause as text only. As an error, "no such file" about the storage would
+// read as the absence of whichever file was asked for.
+func backingUnavailable(cause error) error {
+	return fmt.Errorf("%w: %s", ErrBackingUnavailable, cause.Error())
+}
+
+// fileError explains a failed use of one of the view's files. A view never loses a file it holds, so
+// one that is missing can mean that the storage is.
+func (b *backingWorkspace) fileError(err error) error {
+	if errors.Is(err, os.ErrNotExist) {
+		if state := b.check(); state != nil {
+			return state
+		}
+	}
+	return err
+}
+
+// openWorkingFile opens what the view holds for a file with open.
+func (b *backingWorkspace) openWorkingFile(open func(dirFD int, name, path string) (*os.File, error), name, path string) (*os.File, error) {
+	f, err := open(int(b.workDirFile.Fd()), name, path)
+	return f, b.fileError(err)
 }
 
 // WorkingStorage checks the view's own working storage.

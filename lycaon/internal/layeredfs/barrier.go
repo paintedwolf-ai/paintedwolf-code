@@ -457,11 +457,11 @@ func flushDirtyFiles(ctx context.Context, c *Core, changed map[string]uint64) er
 	return flushErr
 }
 
-// flushDirtyFile flushes one file. One that is gone needs no flush.
+// flushDirtyFile flushes one file. One that is gone from storage that is there needs no flush.
 func flushDirtyFile(c *Core, path string) error {
 	hookErr := runJournalSyncHook(c, "dirty_backing:"+path)
 	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
+	if err = c.backing.fileError(err); errors.Is(err, os.ErrNotExist) {
 		return hookErr
 	}
 	if err != nil {

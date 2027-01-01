@@ -57,7 +57,7 @@ func (p *osLowerProvider) unpark() error {
 	}
 	f, err := openDirNoFollow(p.rootPath)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrBackingUnavailable, err)
+		return backingUnavailable(err)
 	}
 	info, err := f.Stat()
 	if err != nil || p.parkedAs == nil || !os.SameFile(info, p.parkedAs) {
