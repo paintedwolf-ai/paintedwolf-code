@@ -68,7 +68,7 @@
 #               what stands before the number of a row that where finds
 # Every entry states either fields or reader.
 
-owners: [findings, progress]
+owners: [findings, progress, scans]
 
 outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
 
@@ -1838,6 +1838,57 @@ relations:
         - { store: main, table: history_pruned_bodies, contract: transactional }
       keys:
         - { columns: [id], stability: stable, disclosure: retained }
+  scan_requests:
+    database: records
+    kind: session
+    owner: scans
+    evidence: { kind: none }
+    untrusted: [selection_fault, error]
+    persistable: false
+    completeness: delivery_only
+    subject: scans
+    reader: none
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: main, table: scan_requests, contract: transactional }
+        - { store: main, table: security_full_passes, contract: transactional }
+        - { store: main, table: code_scans, contract: transactional }
+      keys:
+        - { columns: [request_id], stability: stable, disclosure: retained }
+    write:
+      columns:
+        request_id: host
+        categories: { authority: agent, shape: json }
+        paths: { authority: agent, shape: json }
+        state: host
+        pass_id: host
+        scan_ids: host
+        selection_fault: host
+        error: host
+        created_at: host
+      operations:
+        - id: scan_requests.insert
+          owner:
+            - role: coordinator_session
+            - role: worker_leg
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/scan/requests.(*Rows).Apply
+          effect: host_state
+          stable_key: [request_id]
+          id_column: request_id
+          permanent_rows: true
+          immutable_rows: true
+          defaults: { categories: '["all"]' }
+          approval:
+            tier: reversible
+            title: Scan the project's code
+            text: |-
+              Categories: {categories}
+              Only: {paths}
+          released_tools: [scan_pack]
   verification_details:
     database: records
     kind: session
