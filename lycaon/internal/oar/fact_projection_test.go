@@ -1,7 +1,6 @@
 package oar
 
 import (
-	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
 
@@ -19,25 +17,6 @@ func mustActivation(t *testing.T, gc *GuardContext) map[string]any {
 	act, err := ProjectActivation(gc)
 	testutil.FailErr(t, "ProjectActivation", err)
 	return act
-}
-
-func bindNativeOperation(t *testing.T, operation string) toolcontract.BoundOperation {
-	t.Helper()
-	contract, ok := toolcontract.Lookup(operation)
-	if !ok {
-		t.Fatalf("%s contract absent", operation)
-	}
-	definition, err := toolcontract.ToolOperation(operation, json.RawMessage(`{"type":"object"}`), contract)
-	testutil.FailErr(t, "freeze "+operation, err)
-	command := definition.Facts().Commands[0]
-	mode := ""
-	if len(command.Effects) > 0 {
-		mode = command.Effects[0].Mode
-	}
-	inv := toolcontract.OperationInvocation{Kind: toolcontract.ProgramChildInvocation, ActorID: "fixture-person", SessionID: "fixture-session", Identity: toolcontract.ExecutionIdentity{ProgramID: "program", NodeID: "node", ExecutionID: operation + "-child"}, Scope: toolcontract.OperationScope{Kind: toolcontract.SessionOperationScope}, CatalogDigest: toolcontract.LanguageCatalogDigest(), SourceUnitID: "submitted", Span: toolcontract.SourceSpan{EndByte: 8, Line: 1, Column: 1}}
-	bound, err := toolcontract.BindOperation(definition, inv, command.Name, mode, nil)
-	testutil.FailErr(t, "bind "+operation, err)
-	return bound
 }
 
 // A post-invoke sandbox refusal states each refused socket's endpoint

@@ -164,6 +164,7 @@ func (r modelRun) extend(changes []lineChange, files []string, back map[int]bool
 }
 
 func TestEndingHistoryIsTheReplayOfTheChangesThatStay(t *testing.T) {
+	t.Parallel()
 	for _, endings := range [][modelLines]string{{"\n", "\n", "\n"}, {"\r\n", "\n", "\r\n"}, {"\n", "\n", "\r\n"}} {
 		t.Run(fmt.Sprintf("%q", endings), func(t *testing.T) {
 			t.Parallel()

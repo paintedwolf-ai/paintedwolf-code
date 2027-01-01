@@ -113,6 +113,7 @@ func TestPermittedWritersRequireFreshLoad(t *testing.T) {
 	tc.good = "v.Get(); write()"
 	for name, bad := range map[string]string{"loader never loads": "write()", "loader loads too late": "write(); v.Get()"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			handed := tc
 			handed.bad = bad
 			handed.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":Variables.stampLocked:load")

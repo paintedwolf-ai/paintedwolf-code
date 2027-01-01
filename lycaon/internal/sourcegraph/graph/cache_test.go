@@ -129,7 +129,7 @@ func TestReadersDoNotShareWorkingMemory(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s refused by the others: %v", root, err)
 		}
-		defer release()
+		t.Cleanup(release)
 		if _, err := c.reserveTransient(t.Context(), root, 1, nil); !errors.Is(err, ErrLimit) {
 			t.Fatalf("%s exceeded its own bound: %v", root, err)
 		}

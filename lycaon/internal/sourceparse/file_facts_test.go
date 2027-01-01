@@ -312,6 +312,7 @@ func TestAnswersWithoutGapsMissNothing(t *testing.T) {
 		for path, text := range files {
 			for i, damaged := range []string{text[:len(text)/2], text + "\n)(\n", "\x00"} {
 				t.Run(fmt.Sprint(path, i), func(t *testing.T) {
+					t.Parallel()
 					changed := maps.Clone(files)
 					changed[path] = damaged
 					part := openStored(t, changed)
@@ -330,11 +331,17 @@ func TestAnswersWithoutGapsMissNothing(t *testing.T) {
 		}
 	}
 	for name, files := range callProjects() {
-		t.Run(name, func(t *testing.T) { check(t, files) })
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			check(t, files)
+		})
 	}
 	for _, fx := range originRouteFixtures {
 		for form, files := range map[string]workspace{"files": fx.files, "alias": fx.aliasFiles, "member": fx.memberFiles} {
-			t.Run(fx.route+"/"+fx.lang+"/"+form, func(t *testing.T) { check(t, files) })
+			t.Run(fx.route+"/"+fx.lang+"/"+form, func(t *testing.T) {
+				t.Parallel()
+				check(t, files)
+			})
 		}
 	}
 }

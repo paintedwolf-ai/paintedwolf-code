@@ -144,7 +144,7 @@ func freeLoopbackPort(t *testing.T) uint16 {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	testutil.FailErr(t, "allocate loopback port", err)
-	port := uint16(ln.Addr().(*net.TCPAddr).Port) //nolint:gosec // Port comes from net.Listen on loopback.
+	port := uint16(ln.Addr().(*net.TCPAddr).Port)
 	testutil.FailErr(t, "release probe port", ln.Close())
 	return port
 }

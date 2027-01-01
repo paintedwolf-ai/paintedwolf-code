@@ -195,6 +195,7 @@ func tightLimits(full statement, numbers ...int) []int64 {
 // in earlier ones that left syntax cached. This holds for every relation a
 // path prefix can scope, over the whole tree and under a prefix.
 func TestRelationsIndependentOfEarlierStatements(t *testing.T) {
+	t.Parallel()
 	const files, inside = 24, 12
 	tables := prefixTables(t)
 	scopes := []string{"", " WHERE path LIKE 'in/%'"}

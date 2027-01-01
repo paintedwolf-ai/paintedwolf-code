@@ -138,9 +138,10 @@ func TestWorkerGitPreservesEditsAndResult(t *testing.T) {
 			f.wantPrimary("a.go", original)
 			expected := map[string]string{"contents": tc.want}
 			for _, call := range tc.next {
-				if call.ID == "restored" {
+				switch call.ID {
+				case "restored":
 					expected[call.ID] = original
-				} else if call.ID == "restore" || call.ID == "status" {
+				case "restore", "status":
 					expected[call.ID] = ""
 				}
 			}

@@ -35,6 +35,7 @@ func TestAProgramGetsNoTextOfAClosedFile(t *testing.T) {
 		"write after rename": {flags: write | pythonruntime.OpenTruncate, renamed: true, opened: true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			docs := NewMemoryDocumentStore()
 			docs.SetSaved("ws", "", "closed.txt", []byte("kept"), 0o600)
 			a := NewOverlayAdapter(OverlayConfig{

@@ -58,7 +58,7 @@ func TestToolhostFzfFilterAndRedirectedNoMatch(t *testing.T) {
 // answers for a form the command cannot run.
 func TestToolhostFzfFormsNeverRunAnInstalledFzf(t *testing.T) {
 	bin := t.TempDir()
-	testutil.FailErr(t, "write installed fzf", os.WriteFile(filepath.Join(bin, "fzf"), []byte("#!/bin/sh\necho installed\n"), 0o700)) //nolint:gosec // The fixture must be executable.
+	testutil.FailErr(t, "write installed fzf", os.WriteFile(filepath.Join(bin, "fzf"), []byte("#!/bin/sh\necho installed\n"), 0o700))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	env := newPipeSemanticsEnv(t)
 
@@ -106,7 +106,7 @@ func TestToolhostFzfFormsNeverRunAnInstalledFzf(t *testing.T) {
 func TestToolhostFzfShellOptionStartsNothingWithoutAScreen(t *testing.T) {
 	env := newPipeSemanticsEnv(t)
 	shell := filepath.Join(env.Dir, "shell.sh")
-	testutil.FailErr(t, "write the shell", os.WriteFile(shell, []byte("#!/bin/sh\ntouch started\n"), 0o700)) //nolint:gosec // The fixture must be executable.
+	testutil.FailErr(t, "write the shell", os.WriteFile(shell, []byte("#!/bin/sh\ntouch started\n"), 0o700))
 	for _, options := range []string{
 		"", "--preview 'echo {}'", "--bind 'start:execute(echo)'", "--bind 'load:become(echo)'", "--select-1 --bind 'start:reload(echo)'",
 	} {
@@ -607,7 +607,6 @@ func TestToolhostFzfOptionFileMissingUnreadableEmptyAndAuthorityRefusal(t *testi
 }
 
 func TestToolhostFzfFilterModeCatalogFlags(t *testing.T) {
-	t.Parallel()
 	env := newPipeSemanticsEnv(t)
 
 	cases := []struct {
@@ -739,6 +738,7 @@ func TestToolhostFzfSortOptionalNumericBindingAndClassification(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			fields := make(commandprogram.Fields, len(tc.argv))
 			for i, w := range tc.argv {
 				fields[i] = commandprogram.Field{Value: w}
@@ -810,6 +810,7 @@ func TestToolhostFzfPipelineRefusalPreservedAcrossStageOrderings(t *testing.T) {
 				orderName = "stage1_refuses_first"
 			}
 			t.Run(tc.name+"/"+orderName, func(t *testing.T) {
+				t.Parallel()
 				env := newPipeSemanticsEnv(t)
 				for _, name := range []string{"in.txt", "stage0_done.txt", "stage0_second.txt", "stage1_gate.txt"} {
 					// Keep stage files empty so stage0_first completes without blocking on

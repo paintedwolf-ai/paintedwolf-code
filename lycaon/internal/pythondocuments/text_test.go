@@ -1157,7 +1157,7 @@ func verifyFirstReadStampChanges(t *testing.T, dir string, sz int) {
 				if err != nil {
 					return
 				}
-				_, _ = wf.Write([]byte("appended-log-line\n"))
+				_, _ = wf.WriteString("appended-log-line\n")
 				_ = wf.Close()
 			},
 		},

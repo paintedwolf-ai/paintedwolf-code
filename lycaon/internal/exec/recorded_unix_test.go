@@ -53,6 +53,7 @@ func startRecorded(t *testing.T, way, rest string) (cmd *exec.Cmd, first, progra
 // is complete exactly when no program of the command can run, and it leaves alone
 // whom nothing proves to be the command's.
 func TestARecordedCommandHasEndedOnlyWithAllItsPrograms(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		way, rest string
 		gone      bool // the first process, before the end
@@ -96,6 +97,7 @@ func TestARecordedCommandHasEndedOnlyWithAllItsPrograms(t *testing.T) {
 
 // Who settles the command's folder later learns each program that its stop left.
 func TestAnIncompleteStopRecordsThePrograms(t *testing.T) {
+	t.Parallel()
 	for _, way := range []string{stopRefused, stopIgnored} {
 		t.Run(way, func(t *testing.T) {
 			t.Parallel()

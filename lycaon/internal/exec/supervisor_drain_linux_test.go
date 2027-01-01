@@ -37,6 +37,7 @@ func (w *cancelOnChild) Write(p []byte) (int, error) {
 // Draining output can never decide when to kill the supervisor. A primary
 // that exits on request keeps its own status while the child needs escalation.
 func TestDrainBudgetStartsAfterSupervisorExit(t *testing.T) {
+	t.Parallel()
 	const script = `trap 'echo done > finished; exit 23' TERM
 sh -c 'trap "" TERM; echo $$; exec sleep 15' &
 wait`

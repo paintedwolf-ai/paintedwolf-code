@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/overlayplan"
 	"os"
 	"path/filepath"
 	"slices"
@@ -761,12 +760,6 @@ func (h promoteCaptureHook) RecordPromotedPrimaryPaths(context.Context, string, 
 	if h != nil {
 		h()
 	}
-}
-
-type promoteSessionHook struct{}
-
-func (promoteSessionHook) OpenResults(context.Context, string, string, string) ([]overlayplan.LatestResult, error) {
-	return nil, nil
 }
 
 func TestLiveNoopAndDropObservedAcrossLanding(t *testing.T) {
