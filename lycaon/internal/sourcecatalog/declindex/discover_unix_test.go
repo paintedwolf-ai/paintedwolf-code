@@ -40,15 +40,15 @@ func TestDiscoverFilesFromRootFIFOReplacesFolderReturnsIncompleteWithoutBlocking
 		}
 
 		mgr := NewManager(Host{})
-		files, discErrs, incomplete, reasons, _, _, err := discoverFilesFromRoot(
+		found, err := discoverFilesFromRoot(
 			context.Background(), osRoot, opener, "sub", mgr.admission(Query{}), mgr.stampOf, false,
 		)
 		testutil.FailErr(t, "discoverFilesFromRoot", err)
 		if !replaced {
 			t.Fatal("expected beforeOpenDir hook to replace start folder with FIFO")
 		}
-		if len(files) != 0 || !incomplete || !slices.Contains(reasons, ReasonDiscoveryError) || len(discErrs) == 0 {
-			t.Fatalf("got (files=%d, incomplete=%v, reasons=%v, errs=%+v), want incomplete with discovery_error", len(files), incomplete, reasons, discErrs)
+		if len(found.files) != 0 || !found.incomplete || !slices.Contains(found.reasons, ReasonDiscoveryError) || len(found.errors) == 0 {
+			t.Fatalf("got (files=%d, incomplete=%v, reasons=%v, errs=%+v), want incomplete with discovery_error", len(found.files), found.incomplete, found.reasons, found.errors)
 		}
 	})
 
@@ -78,15 +78,15 @@ func TestDiscoverFilesFromRootFIFOReplacesFolderReturnsIncompleteWithoutBlocking
 		}
 
 		mgr := NewManager(Host{})
-		files, discErrs, incomplete, reasons, _, _, err := discoverFilesFromRoot(
+		found, err := discoverFilesFromRoot(
 			context.Background(), osRoot, opener, "sub/a.go", mgr.admission(Query{}), mgr.stampOf, false,
 		)
 		testutil.FailErr(t, "discoverFilesFromRoot", err)
 		if !replaced {
 			t.Fatal("expected beforeOpenDir hook to replace parent folder with FIFO")
 		}
-		if len(files) != 0 || !incomplete || !slices.Contains(reasons, ReasonDiscoveryError) || len(discErrs) == 0 {
-			t.Fatalf("got (files=%d, incomplete=%v, reasons=%v, errs=%+v), want incomplete with discovery_error", len(files), incomplete, reasons, discErrs)
+		if len(found.files) != 0 || !found.incomplete || !slices.Contains(found.reasons, ReasonDiscoveryError) || len(found.errors) == 0 {
+			t.Fatalf("got (files=%d, incomplete=%v, reasons=%v, errs=%+v), want incomplete with discovery_error", len(found.files), found.incomplete, found.reasons, found.errors)
 		}
 	})
 
@@ -115,15 +115,15 @@ func TestDiscoverFilesFromRootFIFOReplacesFolderReturnsIncompleteWithoutBlocking
 		}
 
 		mgr := NewManager(Host{})
-		_, discErrs, incomplete, reasons, _, _, err := discoverFilesFromRoot(
+		found, err := discoverFilesFromRoot(
 			context.Background(), osRoot, opener, ".", mgr.admission(Query{}), mgr.stampOf, false,
 		)
 		testutil.FailErr(t, "discoverFilesFromRoot", err)
 		if !replaced {
 			t.Fatal("expected beforeOpenDir hook to replace nested folder with FIFO")
 		}
-		if !incomplete || !slices.Contains(reasons, ReasonDiscoveryError) || len(discErrs) == 0 || discErrs[0].Path != "sub/nested" {
-			t.Fatalf("got (incomplete=%v, reasons=%v, errs=%+v), want incomplete with discovery_error on sub/nested", incomplete, reasons, discErrs)
+		if !found.incomplete || !slices.Contains(found.reasons, ReasonDiscoveryError) || len(found.errors) == 0 || found.errors[0].Path != "sub/nested" {
+			t.Fatalf("got (incomplete=%v, reasons=%v, errs=%+v), want incomplete with discovery_error on sub/nested", found.incomplete, found.reasons, found.errors)
 		}
 	})
 }

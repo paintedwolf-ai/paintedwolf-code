@@ -102,41 +102,17 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 	admit := m.admission(req)
 
 	// Check pinned catalog coverage first to avoid whole-tree rediscovery on warm lookups.
-	var (
-		cleanIdx     CleanIndex
-		catalogClean bool
-	)
+	var cleanIdx CleanIndex
 	if req.OpenCleanIndex != nil {
 		if idx, ok := req.OpenCleanIndex(ctx); ok && idx != nil {
 			cleanIdx = idx
-			catalogClean = true
 			defer func() { _ = cleanIdx.Close() }()
 		}
 	}
 
 	proof := currentProof(ctx, req, cleanIdx)
-	if seq, id, owed, ok := store.matchesCoverage(proof, meta, req); ok {
-		state := reconciled{revision: meta.revision}
-		if len(owed) > 0 && !req.keepsFailures() {
-			state, err = m.readOwed(ctx, store, db, req, admit, meta, seq, id, owed)
-			if err != nil {
-				return DeclarationResult{}, err
-			}
-			meta.revision = state.revision
-		}
-		res, err := finalizeResult(ctx, db, store, req, parserVersion, state, meta.totalFiles, nil, nil, true, admit)
-		if err != nil {
-			return res, err
-		}
-		countFiles(store, res)
-		// On expiry the whole answer goes; it is not read a second time.
-		if !m.revalidateCoverage(ctx, db, store, req, cleanIdx, proof, meta, seq) {
-			if err := ctx.Err(); err != nil {
-				return DeclarationResult{}, err
-			}
-			return DeclarationResult{}, pagedview.ErrExpired
-		}
-		return res, nil
+	if res, covered, err := m.answerCovered(ctx, db, store, req, parserVersion, admit, cleanIdx, proof, meta); covered || err != nil {
+		return res, err
 	}
 	if req.WarmOnly && store.currentFill() != nil {
 		return leftUnscanned(ReasonWarming, parserVersion), nil
@@ -150,19 +126,6 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 		}
 		return leftUnscanned(reason, parserVersion), nil
 	}
-
-	// Discover the broad authoritative file set (HumanAudience, IncludeHidden=true)
-	// so narrower query scopes (e.g. AgentAudience or IncludeHidden=false) never
-	// tombstone valid files in the shared store.
-	var (
-		broadFiles          []DiscoveredFile
-		discoveryErrors     []DeclarationFileError
-		discoveryIncomplete bool
-		incompleteReasons   []IncompleteReason
-		skippedByAdmits     bool
-		treeWalks           int
-		osRoot              *os.Root
-	)
 
 	osRoot, openRootErr := os.OpenRoot(store.rootPath)
 	if openRootErr != nil {
@@ -181,64 +144,35 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 	restrictedCaller := req.Admits != nil || req.AdmitsDir != nil || req.facts.AdmitsDir != nil || req.Boundary.Path != nil || req.Scope != broadScope
 	subtree := req.SubtreePrefix
 
-	if catalogClean {
-		// Pinned clean catalog supplies the complete regular-file population without a tree walk.
-		workcount.For("catalog_declaration_catalog_discoveries").Add(store.rootID, 1)
-		broadFiles, err = cleanIdx.DiscoverFiles(ctx)
-		if err != nil {
-			return DeclarationResult{}, err
-		}
-	} else {
-		treeWalks = 1
-		declTreeWalks.Add(store.rootID, 1)
-		skipRegularLstat := meta.totalFiles == 0
-		broadFiles, discoveryErrors, discoveryIncomplete, incompleteReasons, skippedByAdmits, req.SubtreePrefix, err = discoverFilesFromRoot(
-			ctx, osRoot, opener, subtree, admit, m.stampOf, skipRegularLstat,
-		)
-		if err != nil {
-			return DeclarationResult{}, err
-		}
+	// Discover the broad authoritative file set (HumanAudience, IncludeHidden=true)
+	// so narrower query scopes (e.g. AgentAudience or IncludeHidden=false) never
+	// tombstone valid files in the shared store.
+	found, err := m.discover(ctx, store, osRoot, opener, req, admit, cleanIdx, meta.totalFiles == 0)
+	if err != nil {
+		return DeclarationResult{}, err
 	}
-
-	broadSet := make(map[string]struct{}, len(broadFiles))
-	admittedSet := make(map[string]struct{}, len(broadFiles))
-	if catalogClean {
-		for _, f := range broadFiles {
-			broadSet[f.Path] = struct{}{}
-			if !admit.file(f.Path) {
-				continue
-			}
-			admittedSet[f.Path] = struct{}{}
-		}
-	} else {
-		// DiscoverFilesFromRoot already enforced req.Scope, boundary,
-		// and req.Admits for every returned file.
-		for _, f := range broadFiles {
-			broadSet[f.Path] = struct{}{}
-			admittedSet[f.Path] = struct{}{}
-		}
-	}
+	req.SubtreePrefix = found.start
 
 	// listed tells a file that is gone from one the walk did not look for. Only
 	// the listing knows a name's spelling: on a volume that ignores case, an old
 	// spelling still opens the renamed file.
 	listed := func(p string) bool {
-		return catalogClean ||
-			(PathInSubtree(p, subtree) || PathInSubtree(p, req.SubtreePrefix)) && !pathUnsettled(p, discoveryErrors)
+		return cleanIdx != nil ||
+			(PathInSubtree(p, subtree) || PathInSubtree(p, req.SubtreePrefix)) && !pathUnsettled(p, found.errors)
 	}
 	dirty := store.snapshotDirty()
-	state := reconciled{revision: meta.revision, incomplete: discoveryIncomplete, reasons: incompleteReasons}
+	state := reconciled{revision: meta.revision, incomplete: found.incomplete, reasons: found.reasons}
 	var scan scanFiles
 	state, scan, err = m.reconcileStore(
 		ctx, db, store, osRoot, opener, req, parserVersion,
 		admit, listed, restrictedCaller,
-		broadFiles, broadSet, admittedSet, dirty, state,
+		found.files, found.all, found.admitted, dirty, state,
 	)
 	if err != nil {
 		return DeclarationResult{
 			FilesScanned:      state.scanned,
 			FilesReused:       state.reused,
-			TreeWalks:         treeWalks,
+			TreeWalks:         found.treeWalks,
 			ParserVersion:     parserVersion,
 			Revision:          state.revision,
 			Unscanned:         true,
@@ -248,13 +182,13 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 	}
 
 	if len(state.unread) > 0 {
-		req.facts.unread = filefacts.NewUnread(len(admittedSet), unreadPaths(state.unread, req.facts.Drafts))
+		req.facts.unread = filefacts.NewUnread(len(found.admitted), unreadPaths(state.unread, req.facts.Drafts))
 	}
 	var res DeclarationResult
 	for {
 		res, err = finalizeResult(
-			ctx, db, store, req, parserVersion, state, len(broadFiles),
-			admittedSet, discoveryErrors, false, admit,
+			ctx, db, store, req, parserVersion, state, len(found.files),
+			found.admitted, found.errors, false, admit,
 		)
 		if !errors.Is(err, filefacts.ErrUnread) {
 			break
@@ -263,18 +197,18 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 			break
 		}
 	}
-	res.TreeWalks = treeWalks
+	res.TreeWalks = found.treeWalks
 	countFiles(store, res)
 	if err != nil {
 		return res, err
 	}
 
 	if req.SubtreePrefix == "." && !restrictedCaller {
-		store.settleAbsentPaths(broadSet, discoveryErrors, verifiedSeq)
+		store.settleAbsentPaths(found.all, found.errors, verifiedSeq)
 	}
 	if !state.incomplete && len(state.unread) == 0 {
 		var clean []string
-		for p := range admittedSet {
+		for p := range found.admitted {
 			if dirty.requiredSeq(p) > dirty.verifiedSeq(p) {
 				clean = append(clean, p)
 			}
@@ -283,9 +217,9 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 	}
 	if req.SubtreePrefix == "." && proof.valid() && !req.WarmOnly && !state.incomplete && len(state.unread) == 0 &&
 		!m.isRootFenced(req.ProjectID, store.rootPath) {
-		complete := !skippedByAdmits
-		if catalogClean {
-			complete = req.Admits == nil && req.AdmitsDir == nil && req.facts.AdmitsDir == nil || len(admittedSet) == len(broadSet)
+		complete := !found.skipped
+		if cleanIdx != nil {
+			complete = req.Admits == nil && req.AdmitsDir == nil && req.facts.AdmitsDir == nil || len(found.admitted) == len(found.all)
 		}
 		if (complete || req.facts.AdmitsKey != "") && currentProof(ctx, req, cleanIdx) == proof {
 			var owed []string
@@ -307,6 +241,37 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 		}
 	}
 	return res, nil
+}
+
+// answerCovered answers from the files that an earlier question covered. It
+// reports false where that coverage does not reach this question.
+func (m *Manager) answerCovered(ctx context.Context, db *sql.DB, store *Store, req Query, parserVersion string, admit admission, cleanIdx CleanIndex, proof coverageProof, meta metaRecord) (DeclarationResult, bool, error) {
+	seq, id, owed, ok := store.matchesCoverage(proof, meta, req)
+	if !ok {
+		return DeclarationResult{}, false, nil
+	}
+	state := reconciled{revision: meta.revision}
+	if len(owed) > 0 && !req.keepsFailures() {
+		var err error
+		state, err = m.readOwed(ctx, store, db, req, admit, meta, seq, id, owed)
+		if err != nil {
+			return DeclarationResult{}, false, err
+		}
+		meta.revision = state.revision
+	}
+	res, err := finalizeResult(ctx, db, store, req, parserVersion, state, meta.totalFiles, nil, nil, true, admit)
+	if err != nil {
+		return res, false, err
+	}
+	countFiles(store, res)
+	// On expiry the whole answer goes; it is not read a second time.
+	if !m.revalidateCoverage(ctx, db, store, req, cleanIdx, proof, meta, seq) {
+		if err := ctx.Err(); err != nil {
+			return DeclarationResult{}, false, err
+		}
+		return DeclarationResult{}, false, pagedview.ErrExpired
+	}
+	return res, true, nil
 }
 
 func countFiles(store *Store, res DeclarationResult) {
