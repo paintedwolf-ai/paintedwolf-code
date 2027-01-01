@@ -679,14 +679,14 @@ func TestOwedPassProofsInvariantAcrossSequences(t *testing.T) {
 				if !slices.Equal(allOwed, passOwed) {
 					t.Fatalf("%s: all owed %+v != pass owed %+v", phase, allOwed, passOwed)
 				}
-				recs, err := f.store.FullPasses.ListAllPasses(t.Context())
-				testutil.FailErr(t, phase+" ListAllPasses", err)
-				idx := slices.IndexFunc(recs, func(r scanbase.PassRecord) bool { return r.PassID == pass.ID })
+				listed, err := f.store.FullPasses.ListPassesWithScansForProject(t.Context(), "proj-two", scanbase.PassStatusOptions{})
+				testutil.FailErr(t, phase+" list passes", err)
+				idx := slices.IndexFunc(listed, func(p scanbase.PassWithScans) bool { return p.Pass.PassID == pass.ID })
 				if idx < 0 {
-					t.Fatalf("%s: pass %s missing from ListAllPasses", phase, pass.ID)
+					t.Fatalf("%s: pass %s missing from its project", phase, pass.ID)
 				}
-				if recs[idx].ProofsOwed != int64(len(passOwed)) {
-					t.Fatalf("%s: pass ProofsOwed=%d != query len=%d (%+v)", phase, recs[idx].ProofsOwed, len(passOwed), passOwed)
+				if listed[idx].Pass.ProofsOwed != int64(len(passOwed)) {
+					t.Fatalf("%s: pass ProofsOwed=%d != query len=%d (%+v)", phase, listed[idx].Pass.ProofsOwed, len(passOwed), passOwed)
 				}
 				return passOwed
 			}

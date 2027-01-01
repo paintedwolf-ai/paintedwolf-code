@@ -204,6 +204,10 @@ func TestRawSignalsRule(t *testing.T) {
 import "syscall"
 func Signal() { syscall.Kill(1, 0) }
 `,
+		"lycaon/internal/osprocess/signal_linux.go": `package osprocess
+import "syscall"
+func Signal() { syscall.Kill(1, 0) }
+`,
 	}
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
@@ -371,8 +375,8 @@ func TestPrivateGitUsesTheRecordedBranch(t *testing.T) {
 		site               string
 	}{
 		{"branch", "tc.WorkerBranchID", "", 0, 0, ""},
-		{"job", "tc.WorkerJobID", "", 4, 35, "PrepareGitView"},
-		{"second entrance", "tc.WorkerBranchID", "var other = git.PrepareViewGitOperation", 5, 13, "<package>"},
+		{"job", "tc.WorkerJobID", "", 4, 39, "PrepareGitView"},
+		{"second entrance", "tc.WorkerBranchID", "var other = git.PrepareViewGitOperation", 5, 17, "<package>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files := map[string]string{
@@ -399,15 +403,20 @@ func TestPrivateGitEffects(t *testing.T) {
 		col        int
 	}{
 		{"binding", "c.RegisterSeedBase()", 0},
-		{"second writer", "c.WriteFile()", 28},
-		{"method value", "_ = c.Apply", 32},
-		{"launch", "git.WithHostPurpose()", 28},
-		{"launch alias", "_ = git.WithHostPurpose", 32},
+		{"second writer", "c.WriteFile()", 30},
+		{"method value", "_ = c.Apply", 34},
+		{"launch", "git.WithHostPurpose()", 32},
+		{"launch alias", "_ = git.WithHostPurpose", 36},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files := map[string]string{
 				"lycaon/internal/gitexec/git.go":    "package gitexec; func WithHostPurpose() {}",
 				"lycaon/internal/layeredfs/core.go": "package layeredfs; type Core struct{}; func (*Core) RegisterSeedBase() {}; func (*Core) WriteFile() {}; func (*Core) Apply() {}",
+				"lycaon/internal/layeredfs/privategit/check_repo.go": `package privategit
+import git "github.com/lycaon/lycaon/internal/gitexec"
+type checkRepo struct{}
+func (*checkRepo) run() { git.WithHostPurpose() }
+`,
 				"lycaon/" + file: `package privategit
 import git "github.com/lycaon/lycaon/internal/gitexec"
 import fs "github.com/lycaon/lycaon/internal/layeredfs"

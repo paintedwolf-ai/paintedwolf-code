@@ -247,7 +247,7 @@ func TestFullPassGoesOnWithoutAMemberDeselectedWhileWaiting(t *testing.T) {
 // A pass freezes the roots it must cover, so it is not recorded while the
 // projects cannot be read.
 func TestFullPassIsNotRecordedWithoutItsRoots(t *testing.T) {
-	cadence, store, dir, _ := attachedCadence(t)
+	cadence, store, dir, canonical := attachedCadence(t)
 	unread := errors.New("projects unread")
 	cadence.RootVisible = func(context.Context, string, string) (bool, error) { return true, nil }
 	cadence.RootIdentity = func(context.Context, string, string) (scanbase.RequiredRoot, bool, error) {
@@ -257,10 +257,12 @@ func TestFullPassIsNotRecordedWithoutItsRoots(t *testing.T) {
 	if !errors.Is(err, unread) {
 		t.Errorf("request error = %v, want the failed read", err)
 	}
-	passes, err := store.FullPasses.ListAllPasses(t.Context())
+	passes, err := store.FullPasses.ListPassesWithScansForProject(t.Context(), "p", scanbase.PassStatusOptions{})
 	testutil.FailErr(t, "list passes", err)
-	if len(passes) != 0 {
-		t.Errorf("passes = %+v, want none", passes)
+	rootless, err := store.FullPasses.PassIDsWithoutRoots(t.Context(), canonical)
+	testutil.FailErr(t, "list passes without roots", err)
+	if len(passes) != 0 || len(rootless) != 0 {
+		t.Errorf("passes = %+v, without roots = %v, want none", passes, rootless)
 	}
 }
 

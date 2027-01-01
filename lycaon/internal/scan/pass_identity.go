@@ -690,37 +690,6 @@ func (s *FullPassStore) PassRecord(ctx context.Context, passID string) (*PassRec
 	return result, err
 }
 
-// ListAllPasses returns every durable scan pass with its frozen required roots.
-// Corrupt or contradictory required_roots_json fails closed with ErrCorruptPassRoots.
-// Historical rows lacking frozen required roots stay incomplete and never
-// synthesize a physical path as a root ID.
-func (s *FullPassStore) ListAllPasses(ctx context.Context) ([]PassRecord, error) {
-	if s == nil || s.tx.db == nil {
-		return nil, nil
-	}
-	return s.passRecords(ctx, db.ListFullPassesInOrderParams{})
-}
-
-func (s *FullPassStore) passRecords(ctx context.Context, scope db.ListFullPassesInOrderParams) ([]PassRecord, error) {
-	var out []PassRecord
-	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
-		raw, err := qtx.ListFullPassesInOrder(ctx, scope)
-		if err != nil {
-			return err
-		}
-		summaries, err := s.readPassSummaries(ctx, qtx, raw, scope.CanonicalPath)
-		if err != nil {
-			return err
-		}
-		out = make([]PassRecord, 0, len(summaries))
-		for _, sum := range summaries {
-			out = append(out, sum.rec)
-		}
-		return nil
-	})
-	return out, err
-}
-
 func flag(set bool) int64 {
 	if set {
 		return 1
