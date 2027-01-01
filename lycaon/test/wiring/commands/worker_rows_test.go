@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -657,4 +659,41 @@ for sql in (%q, %q):
 `, reads, bounds, stops)))
 		stopped(t, s, results[0].Content)
 	})
+}
+
+// A chat's command names a working worker by name or by id, for an instruction
+// and for a note. A worker that the chat does not have gets nothing.
+func TestACommandNamesItsWorkerByNameOrID(t *testing.T) {
+	p := newProgramHost(t)
+	working := func(t *testing.T) (*commandProgramSession, string) {
+		t.Helper()
+		s := p.startsWorkers(t, "true", wire.CreateSessionRequest{}, "")
+		s.helper(t, false)
+		return s, s.column(t, `SELECT id FROM workers WHERE session_id = ?`)[0]
+	}
+	s, id := working(t)
+	other, otherID := working(t)
+	for _, relation := range []string{"instructions", "notes"} {
+		for how, tc := range map[string]struct {
+			worker string
+			told   bool
+		}{
+			"name":                   {"helper", true},
+			"id":                     {id, true},
+			"an unknown name":        {"nobody", false},
+			"the id of another chat": {otherID, false},
+		} {
+			t.Run(relation+" by "+how, func(t *testing.T) {
+				text := "For " + uuid.NewString()
+				got := s.runs(t, p, recordsProgram(fmt.Sprintf("INSERT INTO %s(worker_id, text) VALUES ('%s', '%s')", relation, tc.worker, text)))
+				const read = `SELECT m.body FROM worker_messages m JOIN workers w ON w.id = m.worker_id WHERE w.session_id = ?`
+				if told := slices.Contains(s.column(t, read), text); told != tc.told {
+					t.Errorf("the worker was told: %t, want %t: %s", told, tc.told, got)
+				}
+				if slices.Contains(other.column(t, read), text) {
+					t.Errorf("the worker of another chat was told: %s", got)
+				}
+			})
+		}
+	}
 }

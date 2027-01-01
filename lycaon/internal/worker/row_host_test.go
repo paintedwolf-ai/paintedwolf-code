@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -52,6 +53,9 @@ func (h RowHost) Write(t testing.TB, operation string, tc tools.ToolContext, arg
 		}
 		row.Before = map[string]any{"worker_id": w.ID, "name": w.Name}
 		row.Values = map[string]any{"stop": "requested", "stop_reason": args["reason"]}
+	}
+	if err := row.Authorize(t, recordaccess.Topology(tc)); err != nil {
+		return recordcommits.RowResult{}, err
 	}
 	rows := NewWorkerRows(h.Starts, h.Stops, h.Queue, h.Rounds, RowGuard{
 		Start:    func(context.Context, string, map[string]any, []api.WorkerTask) error { return nil },
