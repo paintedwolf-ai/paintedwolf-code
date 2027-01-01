@@ -24,6 +24,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -561,7 +562,7 @@ func sessionPrepareResolveCheckpoint(ctx context.Context, s *conformanceSweep, _
 	before := "conformance\n"
 	resp, err := s.host.Sessions.Checkpoints.RequestCheckpoint(ctx, hitl.CheckpointRequest{
 		SessionID: s.fixture.session.ID, Kind: wire.CheckpointKindContentApply,
-		ContentApply: &hitl.ContentApplyPayload{Tool: "edit", ToolCallID: uuid.NewString(), Path: "README.md", Before: &before, After: "changed\n"},
+		ContentApply: &hitl.ContentApplyPayload{Tool: toolcontract.ToolWrite, ToolCallID: uuid.NewString(), Path: "README.md", Before: &before, After: "changed\n"},
 	})
 	if err != nil {
 		return successInputs{}, err
