@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 1007 |
+| OAR host facts | 1009 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 99 |
 | Reader fact families | 7 |
@@ -729,6 +729,8 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.python_indent_lines` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `MUTATION_BROKE_PARSE (copy)`, `MUTATION_REPAIR_NOT_IMPROVED (copy)` |
 | `paintedwolf.python_invalid_prepared_url` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_EFFECT_NOT_ALLOWED (copy)` |
 | `paintedwolf.python_outside_attempts` | `int` | `internal/oar.InvocationFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `PYTHON_PATH_OUTSIDE_FOLDERS` |
+| `paintedwolf.python_outside_looks` | `int` | `internal/oar.InvocationFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `PYTHON_LOOK_OUTSIDE_FOLDERS` |
+| `paintedwolf.python_outside_looks_display` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `PYTHON_LOOK_OUTSIDE_FOLDERS (copy)` |
 | `paintedwolf.python_outside_paths_display` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `PYTHON_PATH_OUTSIDE_FOLDERS (copy)` |
 | `paintedwolf.python_outside_read_route` | `string` | `internal/oar.InvocationFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `PYTHON_PATH_OUTSIDE_FOLDERS` |
 | `paintedwolf.python_outside_route_command` | `bool` | `internal/oar.InvocationFacts` (`lycaon/internal/oar/context_facts.go`, `pure_derivation`) | all applicable anchors | `occurrence` · `explicit_zero_distinct` · `authoritative` | `PYTHON_PATH_OUTSIDE_FOLDERS (copy)` |

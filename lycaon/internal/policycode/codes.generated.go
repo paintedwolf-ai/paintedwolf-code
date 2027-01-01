@@ -373,6 +373,7 @@ var (
 	ProjectHasNoRoots                           = Code{"PROJECT_HAS_NO_ROOTS", api.ToolResultUiVisibilityNormal}
 	PythonCancelled                             = Code{"PYTHON_CANCELLED", api.ToolResultUiVisibilityBenign}
 	PythonDatabaseProtected                     = Code{"PYTHON_DATABASE_PROTECTED", api.ToolResultUiVisibilityBenign}
+	PythonLookOutsideFolders                    = Code{"PYTHON_LOOK_OUTSIDE_FOLDERS", api.ToolResultUiVisibilityBenign}
 	PythonMemoryLimitExceeded                   = Code{"PYTHON_MEMORY_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	PythonOutputLimitExceeded                   = Code{"PYTHON_OUTPUT_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	PythonPathOutsideFolders                    = Code{"PYTHON_PATH_OUTSIDE_FOLDERS", api.ToolResultUiVisibilityBenign}

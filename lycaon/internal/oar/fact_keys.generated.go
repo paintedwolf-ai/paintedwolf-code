@@ -696,6 +696,8 @@ var (
 	KeyPythonIndentLines                        = NewFactKey[[]string]("paintedwolf.python_indent_lines", oarcore.TypeListString)
 	KeyPythonInvalidPreparedURL                 = NewFactKey[bool]("paintedwolf.python_invalid_prepared_url", oarcore.TypeBool)
 	KeyPythonOutsideAttempts                    = NewFactKey[int64]("paintedwolf.python_outside_attempts", oarcore.TypeInt)
+	KeyPythonOutsideLooks                       = NewFactKey[int64]("paintedwolf.python_outside_looks", oarcore.TypeInt)
+	KeyPythonOutsideLooksDisplay                = NewFactKey[string]("paintedwolf.python_outside_looks_display", oarcore.TypeString)
 	KeyPythonOutsidePathsDisplay                = NewFactKey[string]("paintedwolf.python_outside_paths_display", oarcore.TypeString)
 	KeyPythonOutsideReadRoute                   = NewFactKey[string]("paintedwolf.python_outside_read_route", oarcore.TypeString)
 	KeyPythonOutsideRouteCommand                = NewFactKey[bool]("paintedwolf.python_outside_route_command", oarcore.TypeBool)

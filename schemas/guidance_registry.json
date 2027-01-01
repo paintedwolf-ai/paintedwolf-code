@@ -2125,6 +2125,11 @@
       "emit": "guard:python_runtime_stop",
       "summary": "The Python run stopped when it used a session database as an ordinary file."
     },
+    "PYTHON_LOOK_OUTSIDE_FOLDERS": {
+      "category": "advisory",
+      "emit": "guard:python",
+      "summary": "This Python cannot see outside its folders, so it reports {% if paintedwolf.python_outside_looks_display %}{{ paintedwolf.python_outside_looks_display }}{% else %}a path there{% endif %} as missing whether or not anything is there."
+    },
     "PYTHON_MEMORY_LIMIT_EXCEEDED": {
       "category": "recoverable",
       "emit": "guard:python_runtime_stop",
