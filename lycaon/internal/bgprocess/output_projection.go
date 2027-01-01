@@ -53,10 +53,14 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 	if head > proc.screenedThrough {
 		proc.lostAt = head
 	}
-	through := head
+	through, longest := head, int64(0)
 	defer func() {
 		proc.screenedThrough = through
-		proc.buffer.markScreened(next)
+		if through < next {
+			// The buffer need not keep what screening did not reach.
+			longest = 0
+		}
+		proc.buffer.markScreened(next, longest)
 	}()
 	r.jobs.mu.Lock()
 	projector := r.projector

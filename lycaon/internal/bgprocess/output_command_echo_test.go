@@ -95,6 +95,7 @@ func TestCommandOutputWithholdsEvictedManagedTail(t *testing.T) {
 	h.write("stderr", "secret-value")
 	h.write("stdout", strings.Repeat("B", 12))
 	h.write("stdout", strings.Repeat("C", 12))
+	h.write("stdout", strings.Repeat("D", 12))
 	snapshot, err := h.reg.Output.ReadCommandOutput(t.Context(), "s1", "h1", 0)
 	if err != nil {
 		t.Fatalf("read command output: %v", err)
@@ -135,10 +136,15 @@ func TestCommandOutputWithholdsTheTailOfAValueNoScreeningSaw(t *testing.T) {
 							if at := h.proc.buffer.Head() - int64(before); 0 < at && at < int64(len(projectionSecret)) {
 								inside++
 							}
+							// A reader may show some beginning of a value still being written.
+							begun := ""
+							if written := []int{first, second}; i < len(written) && written[i] < len(projectionSecret) {
+								begun = projectionSecret[:written[i]]
+							}
 							shown := readEveryOutput(t, h, &told)
 							for _, text := range shown {
-								rest := strings.ReplaceAll(text, commandEchoReference, "")
-								if strings.Trim(rest, "ABCDE") != "" || i == len(later)-1 && !strings.HasSuffix(text, commandEchoReference+"E") {
+								rest := strings.Trim(strings.ReplaceAll(text, commandEchoReference, ""), "ABCDE")
+								if !strings.HasPrefix(begun, rest) || i == len(later)-1 && !strings.HasSuffix(text, commandEchoReference+"E") {
 									t.Fatalf("%d before, parts end at %d and %d, %d after, %d writes unseen, write %d: output = %q", before, first, second, after, unseen, i, text)
 								}
 							}
