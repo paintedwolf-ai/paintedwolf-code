@@ -125,7 +125,7 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 		}
 		primaryText, primaryTextOK := openPromoteText(project.content)
 		if !primaryTextOK {
-			return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel, notMergeable)}
+			return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel, notMergeable(project.content, branchBytes))}
 		}
 		base, _, err := baseline.Content(ctx, rel)
 		if err != nil {
@@ -153,7 +153,7 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 		}
 		branchText, branchTextOK := openPromoteText(branchBytes)
 		if !branchTextOK {
-			return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel, notMergeable)}
+			return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel, notMergeable(project.content, branchBytes))}
 		}
 		base, _, err := baseline.Content(ctx, rel)
 		if err != nil {
@@ -189,7 +189,7 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 	primaryText, primaryTextOK := openPromoteText(project.content)
 	branchText, branchTextOK := openPromoteText(branchBytes)
 	if !primaryTextOK || !branchTextOK {
-		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel, notMergeable)}
+		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel, notMergeable(project.content, branchBytes))}
 	}
 	if len(project.content) > 0 && primaryText.encoding != branchText.encoding {
 		return promotePathVerdict{isConflict: true, conflict: encodingConflict(rel, primaryText, branchText)}
@@ -200,7 +200,7 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 	}
 	landed, err := textfile.EncodeBounded(merged, branchText.encoding, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
 	if err != nil {
-		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel, notMergeable)}
+		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel, "the merged text is over 2 MiB or has characters that the file's encoding cannot hold — choose keep_ours, keep_theirs, or drop")}
 	}
 	return promotePathVerdict{landed: landed}
 }
@@ -312,7 +312,14 @@ func openPromoteText(raw []byte) (promoteText, bool) {
 }
 
 // notMergeable says why two versions of a file need a choice.
-const notMergeable = "a version cannot be compared as text — choose keep_ours, keep_theirs, or drop"
+func notMergeable(versions ...[]byte) string {
+	for _, version := range versions {
+		if len(version) > promoteConflictMaxFileBytes {
+			return "a version is over 2 MiB, too large to compare — choose keep_ours, keep_theirs, or drop"
+		}
+	}
+	return "a version cannot be compared as text — choose keep_ours, keep_theirs, or drop"
+}
 
 func artifactConflict(rel, why string) PromoteConflict {
 	return PromoteConflict{
