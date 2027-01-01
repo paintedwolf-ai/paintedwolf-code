@@ -100,7 +100,6 @@ var readerScalarBehavioralFamily = map[string]string{
 	"profile_has_write_tools":          "catalog_and_runner",
 	"profile_mutation_capable":         "catalog_and_runner",
 	"progress_gated_tools":             "catalog_and_runner",
-	"progress_ungated_lifecycle_tools": "catalog_and_runner",
 	"python_resolves_secrets":          "catalog_and_runner",
 	"runner_capability_request_tools":  "catalog_and_runner",
 	"runner_direct_ip_tools":           "catalog_and_runner",
