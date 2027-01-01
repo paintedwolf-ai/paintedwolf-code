@@ -77,6 +77,7 @@ export const TOOL_TITLE_FALLBACKS: Readonly<Record<string, string>> = {
   watch: "Watch conditions",
   watch_control: "Watch",
   worker_cancel: "Worker",
+  workers_insert: "Worker",
   workflow_compose: "Workflow definition",
 };
 
@@ -184,6 +185,7 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   web_search: ["query", "period"],
   worker_cancel: ["worker", "reason"],
   worker_history: ["worker"],
+  workers_insert: ["name"],
   workflow_advance: [],
   workflow_catalog_summaries: [],
   workflow_compose: [],
@@ -353,6 +355,7 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   web_search: "Search the web",
   worker_cancel: "Cancel worker",
   worker_history: "Read worker history",
+  workers_insert: "Start worker",
   workflow_advance: "Workflow step",
   workflow_catalog_summaries: "Workflow catalog",
   workflow_compose: "Workflow",
@@ -446,6 +449,7 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   web_search: "Searching…",
   worker_cancel: "Stopping a worker…",
   worker_history: "Reading worker history…",
+  workers_insert: "Spawning worker…",
   workflow_advance: "Moving to the next phase…",
   workflow_catalog_summaries: "Reading the workflow catalog…",
   workflow_compose: "Composing the workflow…",
@@ -467,6 +471,7 @@ export const LONG_RUNNING_COORDINATOR_TOOLS: readonly string[] = [
   "python",
   "task",
   "wait",
+  "workers_insert",
 ] as const;
 
 /** Program activity class for tools that project command-program rows. */
@@ -719,6 +724,7 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   web_search: { headline: "researching", weight: 3, role: "research" },
   worker_cancel: { headline: "directing workers", weight: 3, role: "coordination" },
   worker_history: { headline: "reviewing workers", weight: 1, role: "investigation" },
+  workers_insert: { headline: "delegating work", weight: 6, role: "coordination" },
   workflow_advance: { headline: "managing workflow", weight: 3, role: "coordination" },
   workflow_catalog_summaries: { headline: "managing workflow", weight: 3, role: "coordination" },
   workflow_compose: { headline: "managing workflow", weight: 3, role: "coordination" },
