@@ -36,6 +36,7 @@ class AnalysisSetupTests(unittest.TestCase):
             scripts.mkdir(parents=True)
             shutil.copyfile(ROOT / "scripts/ci_policy/provision.sh", scripts / "provision.sh")
             shutil.copyfile(ROOT / "scripts/ci_policy/go_retry.py", scripts / "go_retry.py")
+            (scripts / "__init__.py").write_text("")
             (scripts / "hosted_plan.py").write_text(
                 'def lanes():\n'
                 '    return {"external": {"targets": ["test:digest"], "arguments": ["example.com/shell/syntax"]}}\n')
