@@ -31,7 +31,7 @@ func TestConstructionRunsSuppliedScannerRegistry(t *testing.T) {
 	cfg.TestScanRegistry = registry
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "build with supplied registry", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 	if app.Server.Admin.Scan.Registry != registry {
 		t.Fatal("application construction replaced supplied registry")
 	}
@@ -49,7 +49,7 @@ func TestConstructionRunsProvisionedAdvisoryDatabase(t *testing.T) {
 	cfg.TestAdvisoryDatabase = constructionAdvisoryExport(t)
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "build with provisioned advisories", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 	scanner, err := app.Server.Admin.Scan.Registry.Get("lycaon-sca")
 	testutil.FailErr(t, "resolve provisioned dependency scanner", err)
 	fixture := filepath.Join(configlayout.FindModuleRoot(), "test", "testdata", "scan")

@@ -326,6 +326,11 @@ tool_classes:
   # Runs project code as a host program (OAR tool_is_program).
   program_execution:
     - command
+  # Starts or drives an installed program in a terminal. It may run where
+  # command may start such a program.
+  terminal_program:
+    - terminal_open
+    - terminal_send
   # A call the coordinator's execution state lists as an execution row.
   execution_receipt:
     - command

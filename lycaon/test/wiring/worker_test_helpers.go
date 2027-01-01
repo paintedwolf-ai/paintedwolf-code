@@ -253,13 +253,22 @@ func workerCycleQuiescent(
 	return err == nil && idle
 }
 
-// FailOnEndedWorker fails t when a worker job in the project ended without completing, so a
-// wait for an outcome that needs the job stops on the job's own failure.
+// FailOnEndedWorker fails t when a worker job in the project ended without completing, or
+// completed with a failed result and no change to land, so a wait for an outcome that needs
+// the job stops on the job's own failure.
 func FailOnEndedWorker(t testing.TB, h *Harness, ctx context.Context, projectID string) {
 	t.Helper()
-	ended, err := h.Workers.Tasks.List(ctx, projectID, api.WorkerStatusFailed, api.WorkerStatusCanceled)
+	ended, err := h.Workers.Tasks.List(ctx, projectID, api.WorkerStatusFailed, api.WorkerStatusCanceled, api.WorkerStatusComplete)
 	testutil.FailErr(t, "list ended worker jobs", err)
 	for _, task := range ended {
+		if task.Status == api.WorkerStatusComplete {
+			succeeded := task.Result != nil && api.WorkerSummaryStatus(task.Result.Status).IsSucceeded()
+			if !succeeded && !api.WorkerTaskOverlayOpen(&task) {
+				result, _ := json.Marshal(task.Result)
+				t.Fatalf("worker job %s (%s) completed with a failed result and no change to land: %s", task.ID, task.AgentType, result)
+			}
+			continue
+		}
 		t.Fatalf("worker job %s (%s) ended %s: %s", task.ID, task.AgentType, task.Status, task.Error)
 	}
 }

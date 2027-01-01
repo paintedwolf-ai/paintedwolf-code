@@ -48,26 +48,26 @@ func (r OperationRequest) indexOnly() bool { return r.Kind == "add" || r.Kind ==
 func (p *operationPlan) stageEntries() error {
 	r := p.request
 	if len(r.Entries) == 0 {
-		return operationRefusal("explicit_paths_required")
+		return operationRefusal(RefusedPathsRequired)
 	}
 	if r.ExpectedEntries == nil {
-		return operationRefusal("expected_index_required")
+		return operationRefusal(RefusedIndexEntryInvalid)
 	}
 	paths := make([]string, 0, len(r.Entries))
 	for _, entry := range r.Entries {
 		if strings.ContainsRune(entry.Path, 0) {
-			return operationRefusal("invalid_repository_path", entry.Path)
+			return operationRefusal(RefusedPathOutsideRepository, entry.Path)
 		}
 		if !entry.Remove && entry.Mode != "100644" && entry.Mode != "100755" && entry.Mode != "120000" {
-			return operationRefusal("invalid_index_mode", entry.Path)
+			return operationRefusal(RefusedIndexEntryInvalid, entry.Path)
 		}
 		if entry.ObjectID != "" && (!validObjectID(entry.ObjectID) || entry.Content != nil || entry.Stages != nil || entry.Remove) {
-			return operationRefusal("invalid_index_object", entry.Path)
+			return operationRefusal(RefusedIndexEntryInvalid, entry.Path)
 		}
 		paths = append(paths, entry.Path)
 	}
 	if len(uniquePaths(paths)) != len(paths) {
-		return operationRefusal("duplicate_repository_paths")
+		return operationRefusal(RefusedIndexEntryInvalid)
 	}
 	if err := validRepositoryPaths(paths, false); err != nil {
 		return err
@@ -85,23 +85,23 @@ func expectedOperationIndex(entries []ExpectedIndexEntry) (operationIndex, error
 	out := make(operationIndex, len(entries))
 	for _, entry := range entries {
 		if entry.Path == "" || strings.ContainsRune(entry.Path, 0) {
-			return nil, operationRefusal("invalid_repository_path", entry.Path)
+			return nil, operationRefusal(RefusedPathOutsideRepository, entry.Path)
 		}
 		if err := validRepositoryPaths([]string{entry.Path}, false); err != nil {
 			return nil, err
 		}
 		if entry.Stage < 0 || entry.Stage > 3 {
-			return nil, operationRefusal("invalid_expected_index", entry.Path)
+			return nil, operationRefusal(RefusedIndexEntryInvalid, entry.Path)
 		}
 		if entry.Mode != "100644" && entry.Mode != "100755" && entry.Mode != "120000" && entry.Mode != "160000" {
-			return nil, operationRefusal("invalid_index_mode", entry.Path)
+			return nil, operationRefusal(RefusedIndexEntryInvalid, entry.Path)
 		}
 		if !validObjectID(entry.ObjectID) {
-			return nil, operationRefusal("invalid_index_object", entry.Path)
+			return nil, operationRefusal(RefusedIndexEntryInvalid, entry.Path)
 		}
 		mode, err := strconv.ParseUint(entry.Mode, 8, 32)
 		if err != nil {
-			return nil, operationRefusal("invalid_index_mode", entry.Path)
+			return nil, operationRefusal(RefusedIndexEntryInvalid, entry.Path)
 		}
 		out[operationIndexKey{path: entry.Path, stage: entry.Stage}] = operationIndexEntry{
 			oid:  entry.ObjectID,
@@ -154,7 +154,7 @@ func (p *operationPlan) runStage(effect gitstate.Effect, dir string) ([]byte, in
 		}
 	}
 	if p.expectedStageBefore == nil {
-		return nil, 1, operationRefusal("expected_index_required")
+		return nil, 1, operationRefusal(RefusedIndexEntryInvalid)
 	}
 	return p.publishStageUnderIndexLock(effect, dir, removals, info.Bytes())
 }
@@ -197,7 +197,7 @@ func (p *operationPlan) publishStageUnderIndexLock(effect gitstate.Effect, dir s
 		return nil, 1, err
 	}
 	if !operationIndexEqual(current, p.expectedStageBefore) {
-		return []byte("index changed concurrently"), 1, operationRefusal("index_changed")
+		return []byte("index changed concurrently"), 1, operationRefusal(RefusedRepositoryChanged)
 	}
 
 	scratchDir, err := gitexec.MakeScratch(effect, "git-stage-index-*")

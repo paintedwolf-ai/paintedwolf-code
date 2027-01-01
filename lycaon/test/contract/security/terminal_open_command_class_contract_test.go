@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -125,7 +126,7 @@ func TestTerminalOpenNotArgvRejectObservation(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	contractcheck.FailErr(t, "register", native.RegisterTerminalSessionTools(reg, bg))
 
-	exec := toolexecution.NewExecutor(nil, reg, "implement")
+	exec := toolexecution.NewExecutor(toolstest.OpenPolicy{}, reg, "implement")
 
 	_, err := exec.Invoke(context.Background(), "terminal_open", map[string]any{"command": "go test; rm -rf /"}, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "sess",

@@ -356,7 +356,7 @@ func TestGitWorktreeLandNamesAnIgnoredFileInTheWay(t *testing.T) {
 	testutil.FailErr(t, "own file", os.WriteFile(filepath.Join(binding.Toplevel, ".env"), []byte("mine\n"), 0o644))
 	w := contractfixture.LandWorktree(t, srv, sess.ID)
 	resp := contractfixture.DecodeErr(t, w)
-	if w.Code != http.StatusConflict || resp.Details["reason"] != git.ReasonIgnoredFilesInTheWay || !reflect.DeepEqual(resp.Details["conflicts"], []any{".env"}) {
+	if w.Code != http.StatusConflict || resp.Details["reason"] != string(git.RefusedIgnoredFilesInTheWay) || !reflect.DeepEqual(resp.Details["conflicts"], []any{".env"}) {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
 	if got, err := os.ReadFile(filepath.Join(binding.Toplevel, ".env")); err != nil || string(got) != "mine\n" {

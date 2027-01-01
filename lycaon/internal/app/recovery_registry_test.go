@@ -35,7 +35,7 @@ func TestBuiltRecoveryRegistryShape(t *testing.T) {
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
 	app, err := Build(t.Context(), testBuildConfig(t, configlayout.FindModuleRoot()))
 	testutil.FailErr(t, "Build failed", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 
 	kinds := map[bootrecovery.Kind]int{}
 	phase := map[string]bootrecovery.Phase{}
