@@ -10,7 +10,8 @@ import (
 )
 
 // promoteConflictMaxFileBytes bounds the text that a conflict compares and
-// shows. A larger file that only one side changed still lands.
+// shows. A larger file that only one side changed still lands where the digest
+// of its start version is recorded.
 const promoteConflictMaxFileBytes = 2 << 20 // 2 MiB
 
 // PromoteConflict explains why a path needs coordinator reconcile.
@@ -22,9 +23,12 @@ type PromoteConflict struct {
 	Primary           string   `json:"primary,omitempty"`
 	Branch            string   `json:"branch,omitempty"`
 	Hunks             []api.WorkerMergeHunk
-	Summary           []string `json:"summary,omitempty"`
+	// why holds every cause; the pack words them when the conflict is shown.
+	why []conflictWhy
 	// baseUnknown means Base is empty because no base is known.
 	baseUnknown bool
+	// entryOnly means that a side is no regular file and only the project's can stay.
+	entryOnly bool
 }
 
 // baseDelta is what the worker changed since the base, or nothing when no base
@@ -36,19 +40,16 @@ func (c PromoteConflict) baseDelta() string {
 	return BranchDelta(c.Base, c.Branch)
 }
 
-// promoteReasonUnreadable marks a path whose versions could not all be read.
-const promoteReasonUnreadable = "unreadable merge inputs"
-
 // PromoteMergeResult is the exact content one path gets without a conflict.
 type PromoteMergeResult struct {
 	Path    string
-	Content string
+	Content checkpoint.Content
 }
 
 type promotePrimarySnapshot struct {
 	attrs      map[string][]byte
 	id, parent string
-	content    []byte
+	content    checkpoint.Content
 	exists     bool
 	mode       os.FileMode
 	// unread means the file could not be read, so the other fields say nothing.
@@ -75,8 +76,14 @@ func fillMergeResult(ctx context.Context, out *api.WorkerMergeResult, assessment
 		return nil
 	}
 	out.CleanPaths = append([]string(nil), assessment.CleanPaths...)
-	for _, c := range assessment.Conflicts {
-		out.Conflicts = append(out.Conflicts, projectConflictForOutput(c, opts.Detail))
+	why := make([][]string, len(assessment.Conflicts))
+	for i, c := range assessment.Conflicts {
+		text, err := c.whyText(ctx)
+		if err != nil {
+			return err
+		}
+		why[i] = text
+		out.Conflicts = append(out.Conflicts, projectConflictForOutput(c, opts.Detail, text))
 	}
 	out.PathStatus = buildPathStatus(assessment, out.Applied, opts.Dropped)
 	ready, err := buildReadyResolutions(ctx, assessment)
@@ -87,22 +94,22 @@ func fillMergeResult(ctx context.Context, out *api.WorkerMergeResult, assessment
 	out.OverlapOverlayIDs = assessment.overlapHandles()
 	out.UnknownOverlap = assessment.UnknownOverlap
 	if len(assessment.Conflicts) > 0 {
-		out.ConflictDigest = buildConflictDigest(assessment.Conflicts)
+		out.ConflictDigest = buildConflictDigest(assessment.Conflicts, why)
 	}
 	return nil
 }
 
-func buildConflictDigest(conflicts []PromoteConflict) []api.WorkerPromoteConflictDigest {
+func buildConflictDigest(conflicts []PromoteConflict, why [][]string) []api.WorkerPromoteConflictDigest {
 	if len(conflicts) == 0 {
 		return nil
 	}
 	out := make([]api.WorkerPromoteConflictDigest, 0, len(conflicts))
-	for _, c := range conflicts {
+	for i, c := range conflicts {
 		tier := ClassifyConflictTier(c)
 		branchDelta := BranchDelta(c.Primary, c.Branch)
 		out = append(out, tooloutput.BuildConflictDigestRow(
 			c.Path,
-			digestSummaryForConflict(c, tier),
+			digestSummaryForConflict(c, tier, why[i]),
 			c.Hunks,
 			shortenDeltaForInline(branchDelta),
 			shortenDeltaForInline(c.baseDelta()),
