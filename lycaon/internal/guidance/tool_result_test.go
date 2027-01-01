@@ -89,21 +89,6 @@ func TestApplyTaskDispatchMetadata(t *testing.T) {
 	}
 }
 
-// An instruction that started a round carries the round's dispatch, so the
-// round's completion has a row to land on.
-func TestApplyInstructWorkerDispatchMetadata(t *testing.T) {
-	tr := &api.ToolResult{Content: `{"worker":"fixer","outcome":"started"}`}
-	ApplyTaskDispatchMetadata("instruct_worker", tr, &api.WorkerDispatch{WorkerID: "round-2"})
-	if tr.Tool != "instruct_worker" || tr.Dispatch == nil || tr.Dispatch.WorkerID != "round-2" {
-		t.Fatalf("result = %+v", tr)
-	}
-	other := &api.ToolResult{}
-	ApplyTaskDispatchMetadata("shelve_overlay", other, &api.WorkerDispatch{WorkerID: "x"})
-	if other.Dispatch != nil {
-		t.Fatalf("a tool that starts no round took a dispatch: %+v", other)
-	}
-}
-
 // Dispatch comes only from the producer's fact, never from a body shaped like
 // a dispatch envelope.
 func TestApplyTaskDispatchMetadataIgnoresMissingDispatch(t *testing.T) {

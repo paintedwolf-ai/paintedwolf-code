@@ -25,9 +25,9 @@ import (
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/zstdcodec"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -49,8 +49,7 @@ var refusalCodes = []policycode.Code{policycode.ToolResultTooLarge, policycode.T
 // whole, or cut to the cap with a receipt and spilled in full, or refused
 // with a typed code; none reaches the model past its cap unannounced.
 func TestEveryCatalogToolResultIsFittedToItsCap(t *testing.T) {
-	ids, err := toolstest.ParseCatalogToolIDs()
-	testutil.FailErr(t, "read the tool catalog", err)
+	ids := toolcontract.ContractNames()
 	if len(ids) == 0 {
 		t.Fatal("the tool catalog names no tools")
 	}

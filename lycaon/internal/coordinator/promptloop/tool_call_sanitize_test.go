@@ -203,7 +203,7 @@ func TestEmptyToolOfferReplacesPriorTurnAllowlist(t *testing.T) {
 func TestRetainOfferedToolCallsDropsUnoffered(t *testing.T) {
 	calls := []api.ToolCall{
 		{ID: "tc1", Name: "read", Args: map[string]any{"path": "x.go"}},
-		{ID: "tc2", Name: "update_progress", Args: map[string]any{"content": "x"}},
+		{ID: "tc2", Name: "command", Args: map[string]any{"content": "x"}},
 	}
 	got := retainOfferedToolCalls(nil, "a1", calls, []string{"read"})
 	if len(got) != 1 || got[0].ID != "tc1" {
@@ -214,7 +214,7 @@ func TestRetainOfferedToolCallsDropsUnoffered(t *testing.T) {
 func TestRetainOfferedToolCallsEmptyOfferKeepsAnsweredOnly(t *testing.T) {
 	calls := []api.ToolCall{
 		{ID: "tc1", Name: "read"},
-		{ID: "tc2", Name: "update_progress"},
+		{ID: "tc2", Name: "command"},
 	}
 	history := []api.Message{{
 		Role:       api.MessageRoleTool,
@@ -229,7 +229,7 @@ func TestRetainOfferedToolCallsEmptyOfferKeepsAnsweredOnly(t *testing.T) {
 func TestRetainOfferedToolCallsNilOfferKeepsAll(t *testing.T) {
 	calls := []api.ToolCall{
 		{ID: "tc1", Name: "read"},
-		{ID: "tc2", Name: "update_progress"},
+		{ID: "tc2", Name: "command"},
 	}
 	got := retainOfferedToolCalls(nil, "a1", calls, nil)
 	if len(got) != 2 {
