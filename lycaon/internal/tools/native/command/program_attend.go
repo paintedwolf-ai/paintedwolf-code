@@ -283,7 +283,7 @@ func stateGitNoRepository(e *programEvaluation) {
 	if out == nil || missed == nil || !missed.Load() {
 		return
 	}
-	out.Facts = out.Facts.WithFeedback(policycode.GitNoRepositoryOnWriteLeg, nil, nil)
+	out.Facts = out.Facts.WithFeedback(policycode.GitNoRepositoryOnWriteLeg, map[string]any{"root_id": e.callTC.Source.ActiveRootID}, nil)
 }
 
 // stateTurnDecided names the statements that did not run because the program had

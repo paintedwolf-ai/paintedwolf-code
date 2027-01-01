@@ -278,8 +278,12 @@ func nodeSpan(n syntax.Node) toolcontract.SourceSpan {
 	return toolcontract.SourceSpan{StartByte: int(n.Pos().Offset()), EndByte: int(n.End().Offset()), Line: int(n.Pos().Line()), Column: int(n.Pos().Col())}
 }
 func (c *programCompiler) unsupported(n syntax.Node, expected string) {
+	c.unsupportedAs(n, "unsupported_form", expected)
+}
+
+func (c *programCompiler) unsupportedAs(n syntax.Node, kind, expected string) {
 	if c.err == nil {
-		c.err = &SyntaxDiagnostic{Code: policycode.CommandSyntaxUnsupported, Span: c.span(n), Expected: expected, Parser: &toolcontract.ParserDiagnostic{Kind: "unsupported_form", Message: expected}}
+		c.err = &SyntaxDiagnostic{Code: policycode.CommandSyntaxUnsupported, Span: c.span(n), Expected: expected, Parser: &toolcontract.ParserDiagnostic{Kind: kind, Message: expected}}
 	}
 }
 func (c *programCompiler) limit(n syntax.Node, id string, observed int64) {

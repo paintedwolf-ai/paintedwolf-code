@@ -132,7 +132,7 @@ Structured tool names, `Code:` meanings, rule effects, theme tokens, and other m
 
 Path addressing is agent-public too. Structured fields and `cwd` take `$name/path`, `@<label>/path` (`scratch` and `output` are host-owned) or host paths; command uses `$name` variables and direct Python uses `os.environ["name"]`, both treating `@` literally.
 
-`PYTHON_PATH_OUTSIDE_FOLDERS`, `PYTHON_LOOK_OUTSIDE_FOLDERS` and `VERSION_FILE_NOT_RETAINED` are additive `agent-public` post-invoke advisories; see [Agent tool feedback](agent-tool-feedback.md#portable-python-outside-path-advisory).
+`PYTHON_PATH_OUTSIDE_FOLDERS`, `PYTHON_LOOK_OUTSIDE_FOLDERS`, `VERSION_FILE_NOT_RETAINED` and `ROW_SECRET_REPLACED` are additive `agent-public` post-invoke advisories; see [Agent tool feedback](agent-tool-feedback.md#portable-python-outside-path-advisory).
 
 - do not reuse a retired id for a different meaning;
 - mark it deprecated and name a successor;

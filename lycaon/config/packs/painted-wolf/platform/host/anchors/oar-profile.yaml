@@ -1119,6 +1119,9 @@ host_facts:
  - name: paintedwolf.parser_nul_byte
    type: bool
    diagnostic: true
+ - name: paintedwolf.parser_creation_mask
+   type: bool
+   diagnostic: true
  - name: paintedwolf.parser_invalid_utf8
    type: bool
    diagnostic: true
@@ -1505,6 +1508,18 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.opaque_operation
    type: string
+   diagnostic: true
+ - name: paintedwolf.secret_in_sql
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_row_tables
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.row_secret_references
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.row_secret_masks
+   type: list<string>
    diagnostic: true
  - name: paintedwolf.secret_expression
    type: string
@@ -2953,6 +2968,12 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.state
+   type: string
+   diagnostic: true
+ - name: paintedwolf.file_history_database
+   type: string
+   diagnostic: true
+ - name: paintedwolf.file_history_query
    type: string
    diagnostic: true
  - name: paintedwolf.version_binary

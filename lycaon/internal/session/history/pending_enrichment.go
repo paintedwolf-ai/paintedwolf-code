@@ -70,7 +70,10 @@ func (p *pendingEnrichment) nextRevision(ctx context.Context, st Compaction, ses
 	return rev, nil
 }
 
-func (p *pendingEnrichment) forget(sessionID string) {
+// prefixReplaced records that the rendered prefix is a new one. A cut, a repair
+// and a cold open replace it anyway and take the staged record with them, so the
+// next summary may again replace it once on its own.
+func (p *pendingEnrichment) prefixReplaced(sessionID string) {
 	if sessionID == "" {
 		return
 	}
@@ -139,7 +142,7 @@ func (p *pendingEnrichment) adopt(ctx context.Context, st Compaction, sess *api.
 		return nil, false, nil
 	}
 	if boundary == enrichmentBoundaryColdOpen || boundary == enrichmentBoundaryNecessaryCut {
-		p.forget(sess.ID)
+		p.prefixReplaced(sess.ID)
 	}
 	pending, ok, err := st.GetPendingCompactionEnrichment(ctx, sess.ID)
 	if err != nil || !ok || pending == nil {

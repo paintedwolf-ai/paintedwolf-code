@@ -711,8 +711,12 @@ func evidenceReaders(session, rootID string) *recordrelations.Readers {
 		ScanTotals:        oneRow(recordrelations.ScanTotalsRow{RootId: rootID, Severity: &high, State: &openState, Scanner: &opengrep, FindingCount: 1}),
 		ScanTotalsForPass: oneRow(recordrelations.ScanTotalsForPassRow{RootId: rootID, ScanId: "scan-1", Severity: &high, State: &openState, Scanner: &opengrep, FindingCount: 1}),
 		SourceChanges:     oneRow(recordrelations.SourceChangesRow{Epoch: "e-" + rootID, Seq: 1, RootId: &rootID, Path: "a.go", Actor: "coordinator", EffectKind: api.SourceChangeOpWrite, ChangeClass: "edit", Timestamp: "2026-12-20T00:00:00Z"}),
-		SourceDiff:        oneRow(recordrelations.SourceDiffRow{Hunk: 1, Op: "+", Text: "line"}),
-		SourceLines:       oneRow(recordrelations.SourceLinesRow{RootId: rootID, Path: "a.go", StartLine: 1, EndLine: 2, Actor: "coordinator"}),
+		SourceDiff: func(_ context.Context, req recordrelations.Request) ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
+			req.ShowsFileText(recordrelations.FileText{RootID: rootID, Path: "a.go", Text: "line"})
+			return []recordrelations.SourceDiffRow{{Hunk: 1, Op: "+", Text: "line"}}, nil, nil
+		},
+		FileTextShown: func(context.Context, recordrelations.FileText) error { return nil },
+		SourceLines:   oneRow(recordrelations.SourceLinesRow{RootId: rootID, Path: "a.go", StartLine: 1, EndLine: 2, Actor: "coordinator"}),
 	}
 }
 

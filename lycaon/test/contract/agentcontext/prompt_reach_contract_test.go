@@ -207,7 +207,7 @@ func TestAskModeWithholdsCommandUtilities(t *testing.T) {
 	}
 	askMetas := promptloop.ProjectAskToolMetas([]tools.ToolMeta{{Name: "ask_user", ArgsSchema: askMeta.ArgsSchema}})
 
-	plan := toolsurface.Compile([]string{"recall", "source_history", "ask_user"}, nil)
+	plan := toolsurface.Compile([]string{"recall", "ask_user"}, nil)
 	reader, rErr := prompts.NewReader(prompts.HostFacts{
 		SessionMode: string(api.SessionModeAsk),
 		Profiles:    narrowedProfiles,
@@ -218,7 +218,7 @@ func TestAskModeWithholdsCommandUtilities(t *testing.T) {
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "observe_investigate",
 		Plan:      plan,
-		Offered:   []string{"recall", "source_history", "ask_user"},
+		Offered:   []string{"recall", "ask_user"},
 	})
 	contractcheck.FailErr(t, "ask reader", rErr)
 	evalCtx := toolvocabtest.ClaimEvaluationContext{
@@ -231,7 +231,7 @@ func TestAskModeWithholdsCommandUtilities(t *testing.T) {
 	}
 	if got := toolvocabtest.EvaluateClaimBlock(evalCtx, toolvocabtest.ClaimBlock{
 		Label: "ask-valid", Subject: toolvocabtest.SubjectSelfNow(),
-		Text: "Use `source_history` to inspect recorded changes and `ask_user(prompt=\"Clarify?\")` when needed.",
+		Text: "Use `recall` to find earlier messages and `ask_user(prompt=\"Clarify?\")` when needed.",
 	}); len(got) > 0 {
 		t.Fatalf("unexpected Ask violations: %+v", got)
 	}

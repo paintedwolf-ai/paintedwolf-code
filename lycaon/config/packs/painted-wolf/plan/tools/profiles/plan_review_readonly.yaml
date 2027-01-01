@@ -16,7 +16,6 @@ tools:
   read_review: sticky
   request_decision: sticky
   message_coordinator: sticky
-  source_history: sticky
   skills_read: sticky
   wait: sticky
   watch: sticky

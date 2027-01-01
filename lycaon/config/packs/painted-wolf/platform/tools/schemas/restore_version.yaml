@@ -1,5 +1,5 @@
 tags: [edit, filesystem]
-description: "Restore a file to a previously retained source version as a forward mutation in the source ledger. Read the whole existing file in an earlier response before restoring (EDITOR_DOCUMENT_READ_REQUIRED). Where offered, source_history inspects available versions and diffs."
+description: "Restore a text file to an earlier recorded version. This is saved as a new change, so nothing is lost. Read the whole existing file in an earlier response before restoring (EDITOR_DOCUMENT_READ_REQUIRED). Where the folder's database can be queried, its table source_changes lists the versions: SELECT seq, timestamp, actor, version_id, version_path FROM source_changes WHERE path = '<path inside the folder>' ORDER BY seq DESC. version_path opens that version's text."
 path_arguments: [path]
 schema:
   type: object
@@ -10,9 +10,9 @@ schema:
       description: File path relative to the session folder, `@label/path` for any attached folder, `@scratch/path` for session scratch, or absolute, to restore.
     version_id:
       type: string
-      description: Retained version ID to restore. If omitted, defaults to the immediate predecessor version.
+      description: Version to restore, a version_id of source_changes. Without it, the version before the current one.
     base_version_id:
       type: string
-      description: Optional compare-and-swap guard. If provided, the restore is refused if the current file does not match this version ID.
+      description: The version_id that you expect the file to have now. The restore is refused when the file has changed since.
   required: [path]
   additionalProperties: false

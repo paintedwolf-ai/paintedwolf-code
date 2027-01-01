@@ -128,6 +128,9 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 		}
 	}
 	applyDatabaseRecovery(ctx, gc, profile, tr)
+	if tr.History != nil {
+		gc.ObserveFileHistory(tr.History.RootID, tr.History.Path)
+	}
 	res, err := bp.Pipeline.EvaluateBlock(ctx, anchor, gc)
 	if err != nil {
 		if gc.ObservedRejectCode.IsZero() {

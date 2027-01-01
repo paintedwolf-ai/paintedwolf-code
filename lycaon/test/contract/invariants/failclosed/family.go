@@ -119,5 +119,16 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 		Claim:   "A search result derives whether it is incomplete from its coverage gaps, so a partial result always names what was not covered.",
 		Anchors: []invariants.Anchor{invariants.Decl(symbolSearchDir, "Result.Incomplete")},
 		Check:   symbolsearchIncompleteFollowsGaps,
+	}, {
+		Name:  "stream-screening-says-whether-it-was-cut",
+		Claim: "Every screening of captured output says whether its input was cut, so the start of a secret at the cut is held back.",
+		Anchors: []invariants.Anchor{
+			invariants.Decl(secretMatchDir, "StreamPolicy"),
+			invariants.Decl(captureProjectionDir, "StreamOptions"),
+		},
+		Exempt: []invariants.Exemption{
+			{Call: "check", Finding: "violation", Key: "internal/bgprocess/output_command.go:(*Output).screenWindow", Reason: "the end of a running program's output is open, not cut: a prompt that waits for input has to stay readable, and only the output rows hold back a managed value that may have begun"},
+		},
+		Check: streamScreeningSaysWhetherItWasCut,
 	},
 }}

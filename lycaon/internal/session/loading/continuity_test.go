@@ -35,7 +35,7 @@ func allCoordinatorTestMetas() []tools.ToolMeta {
 		"answer_decision", "ask_user", "command", "command_output",
 		"fetch_url", "instruct_worker", "pack_board", "preview_overlay", "promote_overlay",
 		"python", "read_findings", "read_review", "recall", "reject_overlay",
-		"request_tools", "secret_generate", "shelve_overlay", "skills_read", "source_history",
+		"request_tools", "secret_generate", "shelve_overlay", "skills_read",
 		"task", "terminal_open", "update_progress",
 		"wait", "watch", "web_search", "worker_cancel", "worker_history",
 	}

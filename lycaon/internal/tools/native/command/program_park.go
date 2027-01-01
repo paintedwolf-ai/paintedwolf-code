@@ -267,7 +267,7 @@ func screenSignaled(ctx context.Context, projector *captureprojection.Projector,
 // carriesSecret reports text that output screening would redact or cannot screen.
 func carriesSecret(ctx context.Context, projector *captureprojection.Projector, run *programRun, text string) bool {
 	screening := run.capture.Screening
-	screening.Policy = secretmatch.StreamPolicy{ManagedEchoes: true}
+	screening.Policy = secretmatch.StreamPolicy{ManagedEchoes: true, Cut: false}
 	screened, err := projector.ScreenStream(ctx, run.capture.Scope, "capture.native", strings.NewReader(text), io.Discard, screening)
 	return err != nil || screened.Redacted
 }
